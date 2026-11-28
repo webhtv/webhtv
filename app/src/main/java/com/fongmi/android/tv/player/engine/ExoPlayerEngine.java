@@ -67,6 +67,9 @@ public class ExoPlayerEngine implements PlayerEngine {
     private final ExoDolbyVisionPlaybackState dolbyVisionPlaybackState;
     private final ExoFrameSchedulingSessionLock frameSchedulingSessionLock;
     private PlaySpec spec;
+    private PlaySpec queuedVod;
+    private String queuedVodId;
+    private ExoPlayer.PreloadConfiguration previousVodPreload;
     private String activeFormat;
     private ExoPlayer player;
     private ExoAssSession assSession;
@@ -192,6 +195,87 @@ public class ExoPlayerEngine implements PlayerEngine {
     }
 
     @Override
+    public boolean appendVodPlaylistItem(PlaySpec next, String mediaId) {
+        if (player == null || next == null || queuedVod != null || spec == null || spec.getDrm() != null
+                || !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
+                || spec.isParseSource() || next.getDrm() != null || next.isParseSource()
+                || !com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
+                || !com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                || player.getMediaItemCount() != 1 || player.getCurrentMediaItemIndex() != 0
+                || player.getCurrentMediaItem() == null || mediaId.equals(player.getCurrentMediaItem().mediaId)
+                || player.isCurrentMediaItemLive() || player.isPlayingAd() || player.getShuffleModeEnabled()
+                || player.getRepeatMode() != Player.REPEAT_MODE_OFF || player.getVideoFormat() == null
+                || MimeTypes.VIDEO_DOLBY_VISION.equals(player.getVideoFormat().sampleMimeType)
+                || player.getCurrentTracks().containsType(C.TRACK_TYPE_TEXT)) return false;
+        var hdr = dolbyVisionPlaybackState.snapshot();
+        if (hdr.hdr10FallbackActive() || hdr.p81ConversionActive()) return false;
+        try {
+            MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
+            var source = ExoUtil.createQueuedVodSource(item);
+            queuedVod = next;
+            queuedVodId = mediaId;
+            previousVodPreload = player.getPreloadConfiguration();
+            player.addMediaSource(source);
+            player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
+            return true;
+        } catch (RuntimeException refused) {
+            cancelVodPlaylistItem();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean commitVodPlaylistItem(PlaySpec next, String mediaId) {
+        if (player == null || queuedVod != next || !Objects.equals(queuedVodId, mediaId)
+                || player.getMediaItemCount() != 2 || player.getCurrentMediaItemIndex() != 1
+                || player.getCurrentMediaItem() == null || !mediaId.equals(player.getCurrentMediaItem().mediaId)) return false;
+        restoreVodPreloadConfiguration();
+        queuedVod = null;
+        queuedVodId = null;
+        spec = next;
+        activeFormat = next.getFormat();
+        resetAttemptedFormats();
+        subtitleSession.reset();
+        resourceClassification = PlaybackResourceClassifier.classifyRequest(next.getUrl(), next.getFormat(), activeFormat);
+        playWhenReady = player.getPlayWhenReady();
+        firstFrameRendered = false;
+        compressedAudioDirectPolicy.prepareForPlayback(spec.getUrl(), false);
+        cancelTunnelingProgressWatchdog();
+        cancelDecoderRuntimeStableWindow();
+        armTunnelingWatchdog();
+        preCache.stop("vod-queue-transition");
+        player.removeMediaItems(0, 1);
+        return true;
+    }
+
+    @Override
+    public boolean claimVodQueueRefusal(Throwable error) {
+        return queuedVod != null && queuedVodId != null
+                && com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(error, queuedVodId)
+                && com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(queuedVod.getParseResult(), error);
+    }
+
+    @Override
+    public void cancelVodPlaylistItem() {
+        if (queuedVod == null) return;
+        restoreVodPreloadConfiguration();
+        if (player != null) {
+            int nextIndex = player.getCurrentMediaItemIndex() + 1;
+            if (nextIndex >= 0 && nextIndex < player.getMediaItemCount()
+                    && Objects.equals(queuedVodId, player.getMediaItemAt(nextIndex).mediaId)) {
+                player.removeMediaItem(nextIndex);
+            }
+        }
+        queuedVod = null;
+        queuedVodId = null;
+    }
+
+    private void restoreVodPreloadConfiguration() {
+        if (player != null && previousVodPreload != null) player.setPreloadConfiguration(previousVodPreload);
+        previousVodPreload = null;
+    }
+
+    @Override
     public Player getPlayer() {
         return player;
     }
@@ -206,6 +290,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void release() {
+        cancelVodPlaylistItem();
         compressedAudioDirectPolicy.resetOutputProgress();
         Runnable cacheRelease = null;
         if (cacheSessionActive) {
@@ -229,6 +314,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public Player rebuild(Player.Listener listener) {
+        cancelVodPlaylistItem();
         ExoFrameSchedulingPlayerSettings schedulingSettings =
                 settingsForRebuild();
         compressedAudioDirectPolicy.resetOutputProgress();
@@ -549,6 +635,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void stop() {
+        cancelVodPlaylistItem();
         compressedAudioDirectPolicy.resetOutputProgress();
         preCache.stop("player-stop");
         cancelDecoderRuntimeStableWindow();
@@ -988,6 +1075,7 @@ public class ExoPlayerEngine implements PlayerEngine {
     }
 
     private void startInternal(long position, boolean playWhenReady, boolean pcmRetry) {
+        cancelVodPlaylistItem();
         compressedAudioDirectPolicy.prepareForPlayback(spec.getUrl(), pcmRetry);
         this.playWhenReady = playWhenReady;
         firstFrameRendered = false;

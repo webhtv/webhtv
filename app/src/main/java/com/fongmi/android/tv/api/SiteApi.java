@@ -50,7 +50,21 @@ public class SiteApi {
     }
 
     public static final class PreparedTransportRefused extends IOException {
-        public PreparedTransportRefused() { super("Prepared playback transport refused"); }
+        private final String mediaId;
+
+        public PreparedTransportRefused() { this(null); }
+
+        public PreparedTransportRefused(@Nullable String mediaId) {
+            super("Prepared playback transport refused");
+            this.mediaId = mediaId;
+        }
+    }
+
+    public static boolean isPreparedTransportRefusalFor(Throwable error, String mediaId) {
+        for (int i = 0; error != null && i < 12; i++, error = error.getCause()) {
+            if (error instanceof PreparedTransportRefused refused && mediaId.equals(refused.mediaId)) return true;
+        }
+        return false;
     }
 
     public static boolean claimPreparedTransportRefusal(@Nullable Result result, Throwable error) {
@@ -246,6 +260,66 @@ public class SiteApi {
                     && api.equals(live.getApi()) && ext.equals(live.getExt()) && headers.equals(live.getHeader())
                     && vipFlags.equals(VodConfig.get().getFlags()) && live.getPlayUrl().isEmpty();
         }
+    }
+
+    public static boolean canReuseExoPlaylistResult(PreparedPythonPlayer prepared) {
+        return com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
+                && prepared.matches(VodConfig.get().getSite(prepared.key()), prepared.key(), prepared.flag(), prepared.id(), PlayerSetting.EXO);
+    }
+
+    @Nullable
+    public static Result prepareExoPlaylistResult(PreparedPythonPlayer prepared, java.util.function.Consumer<okhttp3.Call> ownCall) {
+        if (!canReuseExoPlaylistResult(prepared)) return null;
+        Result result = Result.fromJson(prepared.raw());
+        if (!isDirectPreparedResult(result, prepared.flag()) || result.hasPosition()) return null;
+        HttpUrl url = HttpUrl.parse(result.getRealUrl());
+        if (url == null) return null;
+        boolean hls = url.encodedPath().toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8");
+        String expected = hls ? androidx.media3.common.MimeTypes.APPLICATION_M3U8 : androidx.media3.common.MimeTypes.VIDEO_MP4;
+        String format = result.getFormat();
+        if (format != null && !format.isBlank() && !expected.equals(format)) return null;
+        result.setKey(prepared.key());
+        result.setHeader(prepared.headers());
+        if (hls && !isSimpleVodPlaylist(url, result.getHeader(), ownCall)) return null;
+        PREPARED_MEDIA.put(result, true);
+        return result;
+    }
+
+    private static boolean isSimpleVodPlaylist(HttpUrl url, Map<String, String> headers, java.util.function.Consumer<okhttp3.Call> ownCall) {
+        var client = OkHttp.player();
+        var dns = client.dns();
+        var guarded = client.newBuilder().proxy(java.net.Proxy.NO_PROXY)
+                .followRedirects(false).followSslRedirects(false).addInterceptor(SiteApi::followPreparedRedirects)
+                .dns(host -> {
+                    var addresses = dns.lookup(host);
+                    if (addresses.stream().anyMatch(address -> address.isLoopbackAddress() || address.isAnyLocalAddress()))
+                        throw new java.net.UnknownHostException("Local playlist destination refused");
+                    return addresses;
+                }).callTimeout(3, java.util.concurrent.TimeUnit.SECONDS).build();
+        try {
+            var request = new okhttp3.Request.Builder().url(url);
+            headers.forEach(request::header);
+            request.removeHeader("Range");
+            var call = guarded.newCall(request.build());
+            ownCall.accept(call);
+            try (Response response = call.execute()) {
+                if (!response.isSuccessful()) return false;
+                var preview = response.peekBody(65537);
+                if (preview.contentLength() > 65536) return false;
+                String text = preview.string();
+                return text.startsWith("#EXTM3U") && text.contains("#EXT-X-ENDLIST")
+                        && !text.contains("#EXT-X-STREAM-INF") && !text.contains("#EXT-X-KEY")
+                        && !text.contains("#EXT-X-MEDIA:");
+            }
+        } catch (IOException | RuntimeException notVerified) {
+            return false;
+        }
+    }
+
+    public static void commitExoPlaylistSource(PreparedPythonPlayer prepared) {
+        if (!canReuseExoPlaylistResult(prepared)) return;
+        Source.get().stop();
+        prepared.site().recent();
     }
 
     public static boolean supportsPythonPreload(String key) {

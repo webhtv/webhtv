@@ -130,6 +130,7 @@ public class PlayerManager implements ParseCallback {
 
     public static final String RELOAD_LUT_WARMUP = "__webhtv_lut_warmup_reload__";
     public static final String RELOAD_PREPARED_REFUSED = "reload-prepared-refused";
+    public static final String RELOAD_VOD_QUEUE_REFUSED = "reload-vod-queue-refused";
     private static final String NETWORK_GUARD_DEBUG = "EXO_NETWORK_GUARD";
 
     private static void logNetworkGuard(String message) {
@@ -476,6 +477,28 @@ public class PlayerManager implements ParseCallback {
 
     public MediaItem getCurrentMediaItem() {
         return player.getCurrentMediaItem();
+    }
+
+    public PlaySpec appendPreparedVod(Result result, String mediaId, MediaMetadata metadata) {
+        if (spec == null || engine == null || result == null || mediaId == null) return null;
+        PlaySpec next = PlaySpec.from(result, spec.getKey(), metadata);
+        next.setHeaders(new java.util.HashMap<>(next.getHeaders()));
+        next.checkUa();
+        next.setPlaybackTraceId(playbackTrace.current());
+        return engine.appendVodPlaylistItem(next, mediaId) ? next : null;
+    }
+
+    public boolean commitPreparedVod(PlaySpec next, String mediaId) {
+        if (engine == null || next == null || !engine.commitVodPlaylistItem(next, mediaId)) return false;
+        spec = next;
+        bindPlaybackTrace();
+        initTrack = false;
+        applySubtitleStyle();
+        return true;
+    }
+
+    public void cancelPreparedVod(Player expected) {
+        if (engine != null && expected != null && engine.getPlayer() == expected) engine.cancelVodPlaylistItem();
     }
 
     public boolean isCurrentVodResult(Result result) {
@@ -7711,7 +7734,14 @@ public class PlayerManager implements ParseCallback {
             if (retryMpvSurfaceDirectFailure(e)) return;
             if (retryMpvVulkanBackendFailure(e)) return;
             if (retryMpvAutoVulkanFailure(e)) return;
-            if (spec != null && com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(spec.getParseResult(), e)) {
+            if (engine.claimVodQueueRefusal(e)) {
+                callback.onReload(RELOAD_VOD_QUEUE_REFUSED);
+                return;
+            }
+            MediaItem currentVod = player == null ? null : player.getCurrentMediaItem();
+            if (spec != null && currentVod != null
+                    && com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(e, currentVod.mediaId)
+                    && com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(spec.getParseResult(), e)) {
                 callback.onReload(RELOAD_PREPARED_REFUSED);
                 return;
             }

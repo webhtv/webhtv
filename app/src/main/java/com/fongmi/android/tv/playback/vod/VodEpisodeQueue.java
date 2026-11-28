@@ -1,0 +1,196 @@
+package com.fongmi.android.tv.playback.vod;
+
+import android.net.Uri;
+
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.Player;
+
+import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.engine.PlaySpec;
+import com.fongmi.android.tv.player.exo.NextEpisodePreload;
+import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.ui.player.ShortDramaQueueCoordinator;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+
+/** Owns the single native successor of the current VOD page. Main-thread only. */
+public final class VodEpisodeQueue implements Player.Listener {
+    public record Cutover(NextEpisodePreload.Target target, NextEpisodePreload.PlaylistDraft draft,
+                          long predecessorPosition, long predecessorDuration) {}
+
+    private record Pending(PlayerManager owner, Player player, MediaItem previous, NextEpisodePreload.Target target,
+                           NextEpisodePreload.PlaylistDraft draft, String mediaId, PlaySpec spec, Runnable releaseTraffic) {}
+
+    private final ShortDramaQueueCoordinator state = new ShortDramaQueueCoordinator();
+    private final Predicate<NextEpisodePreload.Target> stillSelected;
+    private final Consumer<Cutover> beforeCommit;
+    private final Consumer<Cutover> onCommit;
+    private final BiConsumer<Cutover, Boolean> onFallback;
+    private Pending pending;
+    private Result applying;
+    private NextEpisodePreload.Target refused;
+    private long predecessorPosition;
+    private long predecessorDuration;
+
+    public VodEpisodeQueue(Predicate<NextEpisodePreload.Target> stillSelected, Consumer<Cutover> beforeCommit,
+                           Consumer<Cutover> onCommit, BiConsumer<Cutover, Boolean> onFallback) {
+        this.stillSelected = stillSelected;
+        this.beforeCommit = beforeCommit;
+        this.onCommit = onCommit;
+        this.onFallback = onFallback;
+    }
+
+    public void offer(PlayerManager owner, NextEpisodePreload.Target target, NextEpisodePreload.PlaylistDraft draft,
+                      MediaMetadata metadata) {
+        if (isRefused(target)) return;
+        if (pending != null) {
+            if (owner != pending.owner() || owner.getPlayer() != pending.player()
+                    || pending.player().getCurrentMediaItem() != pending.previous()
+                    || !pending.target().equals(target) || !pending.draft().canKeepQueued(pending.player())) {
+                cancel();
+            } else samplePredecessor(pending.player());
+            return;
+        }
+        if (owner == null || target == null || draft == null || !draft.isCurrent() || !stillSelected.test(target)) return;
+        Player nativePlayer = owner.getPlayer();
+        if (nativePlayer == null || nativePlayer.getCurrentMediaItem() == null || target.current().equals(target.next())) return;
+        MediaItem previous = nativePlayer.getCurrentMediaItem();
+        Result result = draft.result();
+        String path = Uri.parse(result.getRealUrl()).getPath();
+        if (path == null) return;
+        var kind = path.toLowerCase(Locale.ROOT).endsWith(".m3u8")
+                ? ShortDramaQueueCoordinator.MediaKind.HLS : ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_MP4;
+        var current = new ShortDramaQueueCoordinator.Episode(target.current(), "", 0);
+        var next = new ShortDramaQueueCoordinator.Episode(target.next(), "", 1);
+        var generation = state.begin(new ShortDramaQueueCoordinator.Session(target.content(), target.site(), target.line(),
+                target.flag(), List.of(current, next), 0, false)).generation();
+        var slot = state.acceptResolved(generation, next,
+                new ShortDramaQueueCoordinator.ResolvedItem(result.getRealUrl(), result.getHeader(), result.getFormat(), kind));
+        if (slot == null) return;
+        Runnable releaseTraffic = draft.takeTrafficLease(nativePlayer);
+        if (releaseTraffic == null) { state.invalidate(); return; }
+        PlaySpec spec = owner.appendPreparedVod(result, slot.mediaId(), metadata);
+        if (spec == null) {
+            releaseTraffic.run();
+            state.invalidate();
+            return;
+        }
+        pending = new Pending(owner, nativePlayer, previous, target, draft, slot.mediaId(), spec, releaseTraffic);
+        samplePredecessor(nativePlayer);
+        nativePlayer.addListener(this);
+    }
+
+    private void samplePredecessor(Player player) {
+        predecessorPosition = player.getCurrentPosition();
+        predecessorDuration = player.getDuration();
+    }
+
+    public boolean isRefused(NextEpisodePreload.Target target) {
+        if (target == null || refused == null) return false;
+        if (refused.equals(target)) return true;
+        refused = null;
+        return false;
+    }
+
+    public boolean isApplying(Result result) { return result != null && result == applying; }
+
+    public void cancel() {
+        Pending entry = take();
+        state.invalidate();
+        if (entry != null) entry.owner().cancelPreparedVod(entry.player());
+    }
+
+    public boolean failQueuedItem() {
+        Pending entry = take();
+        state.invalidate();
+        if (entry == null) return false;
+        if (entry.owner().getPlayer() != entry.player()) return true;
+        MediaItem active = entry.player().getCurrentMediaItem();
+        boolean moved = active != null && entry.mediaId().equals(active.mediaId);
+        boolean ended = entry.player().getPlaybackState() == Player.STATE_ENDED;
+        boolean atEnd = predecessorDuration > 0 && entry.player().getCurrentPosition() >= predecessorDuration - 250;
+        entry.owner().cancelPreparedVod(entry.player());
+        refused = entry.target();
+        onFallback.accept(cutover(entry), moved || ended || atEnd);
+        return true;
+    }
+
+    private Pending take() {
+        Pending entry = pending;
+        pending = null;
+        if (entry != null) {
+            entry.player().removeListener(this);
+            entry.releaseTraffic().run();
+        }
+        return entry;
+    }
+
+    @Override
+    public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+        Pending entry = pending;
+        if (entry == null || !Objects.equals(oldPosition.mediaItem, entry.previous())) return;
+        if (newPosition.mediaItem != null && entry.mediaId().equals(newPosition.mediaItem.mediaId)) {
+            predecessorPosition = oldPosition.positionMs;
+        } else if (reason == Player.DISCONTINUITY_REASON_SEEK) cancel();
+    }
+
+    @Override
+    public void onMediaItemTransition(MediaItem item, int reason) {
+        Pending entry = pending;
+        if (entry == null || item == null || !entry.mediaId().equals(item.mediaId)) return;
+        take();
+        var transition = state.onMediaItemTransition(state.snapshot().generation(), item.mediaId,
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ? ShortDramaQueueCoordinator.TransitionReason.AUTO
+                        : ShortDramaQueueCoordinator.TransitionReason.MANUAL);
+        state.invalidate();
+        if (entry.owner().getPlayer() != entry.player()) return;
+        Cutover cutover = cutover(entry);
+        if (transition == null || !entry.draft().isCurrent() || !PlayerSetting.isAutoPlay() || !stillSelected.test(entry.target())
+                || entry.player().isCurrentMediaItemLive()
+                || !hasSupportedSuccessorVideo(entry.player().getCurrentTracks())
+                || entry.player().getCurrentTracks().containsType(androidx.media3.common.C.TRACK_TYPE_TEXT)) {
+            entry.owner().cancelPreparedVod(entry.player());
+            refused = entry.target();
+            onFallback.accept(cutover, true);
+            return;
+        }
+        beforeCommit.accept(cutover);
+        if (!entry.owner().commitPreparedVod(entry.spec(), entry.mediaId())) {
+            entry.owner().cancelPreparedVod(entry.player());
+            refused = entry.target();
+            onFallback.accept(cutover, true);
+            return;
+        }
+        applying = entry.draft().result();
+        try { onCommit.accept(cutover); }
+        finally { applying = null; }
+    }
+
+    private static boolean hasSupportedSuccessorVideo(androidx.media3.common.Tracks tracks) {
+        boolean video = false;
+        for (var group : tracks.getGroups()) {
+            if (group.getType() != androidx.media3.common.C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSelected(i)) continue;
+                var format = group.getTrackFormat(i);
+                String codec = format.codecs == null ? "" : format.codecs.toLowerCase(Locale.ROOT);
+                if (!java.util.Set.of("video/avc", "video/hevc", "video/av01", "video/x-vnd.on2.vp9")
+                        .contains(java.util.Objects.toString(format.sampleMimeType, ""))
+                        || codec.contains("dvhe") || codec.contains("dvh1") || codec.contains("dva1") || codec.contains("dvav")) return false;
+                video = true;
+            }
+        }
+        return video;
+    }
+
+    private Cutover cutover(Pending entry) {
+        return new Cutover(entry.target(), entry.draft(), predecessorPosition, predecessorDuration);
+    }
+}

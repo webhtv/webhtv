@@ -302,7 +302,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             server.etag = "\"page-fixture\"";
             server.start();
             String siteKey = "esp14-fixture-" + UUID.randomUUID();
-            String id = "controlled-show";
+            String id = "controlled-show-" + UUID.randomUUID();
             var site = new com.fongmi.android.tv.bean.Site();
             site.setKey(siteKey);
             site.setName("E-SP14 fixture");
@@ -355,9 +355,30 @@ public class NextEpisodeMediaSourceDeviceTest {
             String content = siteKey + com.fongmi.android.tv.db.AppDatabase.SYMBOL + id
                     + com.fongmi.android.tv.db.AppDatabase.SYMBOL + com.fongmi.android.tv.api.config.VodConfig.getCid();
             String identity = NextEpisodeCache.identity(content, server.url("episode.mp4"), "");
+            var queuePlayer = new java.util.concurrent.atomic.AtomicReference<androidx.media3.common.Player>();
+            var nativeTransition = new java.util.concurrent.atomic.AtomicBoolean();
+            var queueSeen = new java.util.concurrent.atomic.AtomicBoolean();
             if (python) {
+                main(() -> {
+                    var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                    var nativePlayer = view.getPlayer();
+                    queuePlayer.set(nativePlayer);
+                    nativePlayer.addListener(new androidx.media3.common.Player.Listener() {
+                        @Override public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
+                            if (timeline.getWindowCount() == 2) queueSeen.set(true);
+                        }
+                        @Override public void onMediaItemTransition(androidx.media3.common.MediaItem item, int reason) {
+                            if (item != null && reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                                    item.requestMetadata.mediaUri != null && item.requestMetadata.mediaUri.toString().equals(server.url("episode.mp4"))) {
+                                nativeTransition.set(true);
+                            }
+                        }
+                    });
+                });
                 awaitPage(() -> server.pythonNextResolutions.get() != 0, 38_000, "Python should request the next result before the current episode ends");
                 main(() -> assertTrue("the current episode is still playing", isPlayingPageUri(page.get(), server.url("current.mp4"))));
+                if (!rejected) awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2,
+                        10_000, "a real native successor must be appended while current playback continues");
             } else {
                 awaitPage(() -> NextEpisodeCache.readyKey(identity, android.os.SystemClock.elapsedRealtime()) != null,
                         34_000, "real VOD clock should warm its adjacent episode");
@@ -382,8 +403,14 @@ public class NextEpisodeMediaSourceDeviceTest {
             if (python) {
                 assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.pythonNextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
+                assertTrue("positive and rejected cases must both exercise the native queue", queueSeen.get());
                 main(() -> {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                    if (!rejected) {
+                        org.junit.Assert.assertSame("switch must keep the same native player", queuePlayer.get(), view.getPlayer());
+                        assertTrue("Player reported AUTO without a fresh setMediaItem", nativeTransition.get());
+                        assertEquals("one predecessor was removed at commit", 1, view.getPlayer().getMediaItemCount());
+                    }
                     var extras = view.getPlayer().getCurrentMediaItem().requestMetadata.extras;
                     assertEquals("only the accepted prepared cutover keeps guarded transport", !rejected,
                             extras != null && extras.getBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT));
