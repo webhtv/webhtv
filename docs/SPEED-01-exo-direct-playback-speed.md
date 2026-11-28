@@ -127,6 +127,29 @@ E11 的成功路径判定。
 - 仅一次实现brief run1/3，最终冻结恰好9个生产/测试路径；Lead另负责本文与索引，共11个任务路径。所有已发现问题已交回原子任务修正，无新增unrouted defect。普通1x直接/offload能力与PCM/FFmpeg路径保持，不更新依赖/native，不变更UI样式。
 - 本地闭环：以 `Task-Guard: SPEED-01-BLACKOUT` 的原子提交为最终源码状态，annotated tag模式 `recovery/SPEED-01-BLACKOUT/<timestamp>`；完整commit/tag及验证文本由 `.codex/task-state/current` 的finish记录和本地Git保存，不推送。回滚仅对此提交执行 `git revert`。
 
+## 8. 2026-11-28 emulator-5558 可覆盖场景验证
+
+本节为触摸空指针修复前的阶段记录。后续已在 `8631e0be9aa983e5cf22ba62b21643c264c155c9` 修复 `VerticalPageSwitcher`，并在5558通过真实长按3x/松手1x、快速长按/短按及设备回归5/5；最终触摸验证以 [FORK-3-vertical-page-switch.md](FORK-3-vertical-page-switch.md) 为准，不把下面的历史阻断当作当前未修复状态。电视版设备实播及厂商压缩直出场景仍未验证。
+
+- 用户要求仅在5558验证可覆盖场景，本轮不修改生产/测试代码或扩大UI修复。Android9/API28、x86_64模拟器（ARM64应用翻译），`1920x1080`；重新构建Mobile64 Debug一次，`BUILD SUCCESSFUL in 2m41s`，安装后直接读取BuildConfig确认源码revision为`d72f02ba9ed5533c147d300e82be205871ac1895`。APK：`app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk`。
+- 输入：设备已有 `/sdcard/Movies/mov_bbb.mp4`（320x176、约10.026s）；实际Exo输出为PCM。保留原设置，不删除应用数据，不操作其它模拟器。
+- **完整触摸手势：阻断/未通过。** 真实 `adb -s emulator-5558 shell input touchscreen swipe 380 220 380 220 1200` 在ACTION_DOWN触摸链路导致 `VerticalPageSwitcher.onTouchEvent:70` 对空View调用animate，栈接到`VideoActivity:1993`，发生于速度回调之前。合成MotionEvent也复现，最终以真实ADB输入与CustomActivityOnCrash完整栈裁决；不是只因合成器选择旧Activity。该类不在本次音频修复diff中。本轮只记录，不擅自修UI，也不将完整长按记为通过。日志：`F:/temp/speed01-5558-touch-crash.log`。
+- 为继续用户明确要求的可验证部分，临时Frida观察器以实际resumed VideoActivity在main线程调用已有`onSpeedUp/onSpeedEnd`，不修改其实现/生产代码/音频能力或设置。只读观察Player时钟、真实视频renderer生命周期和片源重建调用。此为**回调/内核集成验证，不是完整触摸验证，也不是厂商直出能力模拟**。
+
+| 可验证场景 | 墙钟/媒体推进 | 实测速率 | 结果 |
+| --- | --- | --- | --- |
+| PCM正常播放 | 682ms / 678ms | 0.994x | 通过 |
+| onSpeedUp进入3x | 696ms / 2145ms | 3.082x | 通过，不仅检查速度标签 |
+| onSpeedEnd后过渡结束 | 800ms / 784ms | 0.980x | 通过 |
+| 50ms及200ms两次快速速度回调后 | 898ms / 901ms | 1.003x | 通过，最终1x |
+
+- 最终采样均`STATE_READY`、`playing=true`、PCM，Player hash始终`87892556`。观察注册覆盖：`PlayerManager.rebuildAudioPipeline/rebuildPlayer`、`ExoPlayerEngine.startInternal`、`MediaCodecVideoRenderer.onPositionReset/onDisabled/onReset/onCodecReleased`；测量阶段计数均0。测量前/场景间显式seek作为fixture准备排除，不冒充seek验证。速度回调计数：普通1Up/1End，快速2Up/2End。
+- 首次紧接松手的窗口曾测得约1.56x，证明已缓冲音频的速率过渡并非瞬时；将最终验证窗口移到缓冲过渡结束后才得到0.980x/1.003x。不声称零切速延迟或立即1x。
+- 同视口、同片源、同主题的Before/During/After实际screencap均有画面；证据拼图`F:/temp/speed01-5558-evidence.png`，原图`F:/temp/speed01-5558-{before,during,after}.png`。三张采样帧不能证明每一帧都不黑；结合测量期间video生命周期0重置，只确认这条PCM回调路径未重建视频。
+- 可复用记录：`F:/temp/speed01-5558-results.json`；时钟/计数`F:/temp/speed01-5558-settled-clock.log`及同名JS；画面捕获`F:/temp/speed01-5558-visual-final.log`。测试观察器的初始线程、Activity或Python运行环境问题已分类纠正，不计作App速度回归；真实触摸崩溃独立保留。
+- **未覆盖**：OnePlus厂商AAC压缩直出转PCM、HDMI/AVR直通、offload、隧道、DRM硬件输出；模拟器实际从PCM起播，不得沿用此前harness结果冒充这些设备能力已通过。
+- 收尾：恢复原速度1x/非repeat，结束本轮播放并返回原Launcher；只停止本轮127.0.0.1:27058观察器、移除5558对应forward和本轮设备截图，保留本地证据及固定版APK。不清除数据，不改变持久用户配置。本轮没有生产代码改动。
+
 ## Recovery anchor
 
 - 目标：在保留真实倍速和1x直通的前提下，非隧道EXO音频切PCM不重建视频或重载片源。
