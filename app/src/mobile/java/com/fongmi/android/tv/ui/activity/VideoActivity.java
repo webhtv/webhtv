@@ -697,6 +697,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         super.onNewIntent(intent);
         String id = Objects.toString(intent.getStringExtra("id"), "");
         if (TextUtils.isEmpty(id) || id.equals(oldId)) return;
+        invalidateVodRequests();
         mBinding.swipeLayout.setRefreshing(true);
         saveHistory();
         getIntent().putExtras(intent);
@@ -1338,9 +1339,18 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mViewModel.detailContent(getKey(), getId());
     }
 
-    private void getDetail(Vod item) {
-        invalidateAutoDanmaku();
+    private void invalidateVodRequests() {
+        mPendingDetailVod = null;
         mPendingPlayerResult = null;
+        if (mViewModel != null) {
+            mViewModel.cancelDetailContent();
+            mViewModel.cancelPlayerContent();
+        }
+    }
+
+    private void getDetail(Vod item) {
+        invalidateVodRequests();
+        invalidateAutoDanmaku();
         revealManualSearch = false;
         if (!isAutoMode()) mViewModel.stopSearch();
         saveHistory();
@@ -1476,6 +1486,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void setPlayer(Result result) {
+        if (result == null) return;
         invalidateAutoDanmaku();
         if (isFinishing() || isDestroyed()) return;
         if (service() == null) {
