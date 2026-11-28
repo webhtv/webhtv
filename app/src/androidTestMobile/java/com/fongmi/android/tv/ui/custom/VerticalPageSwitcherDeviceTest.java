@@ -60,6 +60,29 @@ public class VerticalPageSwitcherDeviceTest extends TestCase {
         });
     }
 
+    public void testMissingPreviewDoesNotQueryOrTakeOverPlayerGesture() {
+        main(() -> {
+            VerticalPageSwitcher switcher = new VerticalPageSwitcher(page(), null,
+                    new VerticalPageSwitcher.Listener() {
+                        @Override public boolean isEnabled() { return true; }
+                        @Override public boolean canSwitch(int offset) {
+                            throw new AssertionError("No episode query without a preview");
+                        }
+                        @Override public void onSwitch(int offset) {
+                            throw new AssertionError("No episode switch without a preview");
+                        }
+                        @Override public void onPreparePeer(int offset) {
+                            throw new AssertionError("No preparation without a preview");
+                        }
+                        @Override public void onCancelBaseGesture() {
+                            throw new AssertionError("The player must keep the gesture");
+                        }
+                    });
+            passesThrough(switcher);
+        });
+    }
+
+
     private static View page() {
         View view = new FrameLayout(InstrumentationRegistry.getInstrumentation().getTargetContext());
         view.layout(0, 0, 1000, 1000);

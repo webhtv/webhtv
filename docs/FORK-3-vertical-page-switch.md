@@ -1,5 +1,16 @@
 # FORK-3 竖屏短剧整页上下滑切集
 
+## 当前恢复锚点：2026-11-28 beta 同步
+
+- 用户明确要求提交/推送、合并最新beta并中文PR；当前`dev3`基线`94fda2788987027a6e9066a243b14fac90cdc2d6`，merge head `be252a3d070b9e30eb3c8bc23e97a575f18603b5`，guard `FORK-3-BETA-SYNC`保护276初始dirty路径。
+- 目标beta位于`Silent1566/webhtv`，本地beta追踪`origin/beta`；CLI默认上游和旧upstream remote没有beta，不修改remote配置，PR显式指定该fork仓库的`dev3 → beta`。最新远端SHA已通过Git fetch与GitHub分支API核对一致。
+- 外部提交处置：`6acdda877ba54dd5b3ed6fc5ff59b95c34e4aaa9`是同一空peer触摸修复，保留；`be252a3d070b9e30eb3c8bc23e97a575f18603b5`是将它合入beta的PR #606 merge，保留。origin/dev3为前者且已是beta祖先，合并beta即保留远端dev3，不强推、不直接推beta。无依赖/native/接口升级。
+- 单一add/add冲突：Mobile设备测试同名，本地5例与远端1例意图合并为6例，保留项目已有TestCase/main线程捕获风格；新增严格回调断言防止缺peer时查询/切换/预备集数或取消播放器手势。生产文件自动合并，保留远端全事件peer缺失放行与本地page/feature启用前置检查，不改阈值或动画。
+- 边界仅guard声明的VerticalPageSwitcher.java、Mobile设备测试与本文；合并run1已完成验收。冲突复审发现新增用例插入时漏了page() helper声明，已在同一边界修正并经过最终编译/设备6用例验证，未交付错误代码。
+- 合并后单次组合Gradle验证 **BUILD SUCCESSFUL in 11m**：Mobile64 Java、APK/设备测试APK，以及Leanback64 Java编译通过；定向XML为音频策略11、速度状态4、手势判定3，共 **18测试、0失败/错误/跳过**，日志`F:/temp/fork3-beta-merge-validation-20261128.log`。编译缓存/资源重建导致耗时超初估，未扩展矩阵或降低门槛。
+- 安装合并后的Mobile64及设备测试APK到5558，同一设备回归套件 **OK (6 tests)**，日志`F:/temp/fork3-beta-merged-device-20261128.log`。电视版仅编译通过，遥控器实播未测；真实长按/松手实测为前述修复阶段证据，不混称合并后已重跑。厂商音频直出/HDMI/offload/DRM硬件仍未覆盖。
+- 当前同步验收后以`Task-Guard: FORK-3-BETA-SYNC`原子merge提交和`recovery/FORK-3-BETA-SYNC/<timestamp>`annotated tag闭环；将推送dev3及本任务新标签，在Silent1566/webhtv创建中文dev3→beta PR，不直接推beta、不强推、不推全部tags。下一动作：执行该闭环并交付PR链接。历史触摸/倍速证据如下。
+
 ## Recovery anchor
 
 - 目标：竖屏全屏播放时，上下滑直接切上一集/下一集（抖音式整页切换），不破坏既有亮度/音量/进度手势。
