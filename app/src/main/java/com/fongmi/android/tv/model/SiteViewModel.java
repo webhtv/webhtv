@@ -11,6 +11,9 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.exception.ExtractException;
+import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.playback.vod.VodPlayRequest;
+import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.player.karaoke.KaraokeResult;
 import com.fongmi.android.tv.setting.SiteHealthStore;
 import com.fongmi.android.tv.utils.Task;
@@ -46,6 +49,7 @@ public class SiteViewModel extends ViewModel {
     private final Map<TaskType, AtomicInteger> taskIds;
     private final List<Future<?>> searchFuture;
     private final ListeningExecutorService playerExecutor;
+    private final VodPlaybackController playback = new VodPlaybackController();
     private final AtomicInteger searchEpoch;
     private KaraokeResult karaokeResult;
     private int karaokeResultAction;
@@ -107,8 +111,9 @@ public class SiteViewModel extends ViewModel {
     public SiteViewModel init() {
         search.setValue(null);
         searchProgress.setValue(null);
+        cancelDetailContent();
         result.setValue(null);
-        player.setValue(null);
+        cancelPlayerContent();
         action.setValue(null);
         return this;
     }
@@ -126,11 +131,51 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void detailContent(String key, String id) {
-        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id));
+        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id), null, null, true);
+    }
+
+    public void cancelDetailContent() {
+        Objects.requireNonNull(taskIds.get(TaskType.RESULT)).incrementAndGet();
+        ListenableFuture<?> future = futures.remove(TaskType.RESULT);
+        if (future != null) future.cancel(true);
     }
 
     public void playerContent(String key, String flag, String id) {
-        execute(TaskType.PLAYER, player, () -> SiteApi.playerContent(key, flag, id));
+        VodPlayRequest request = VodPlayRequest.create(key, flag, id);
+        playback.requestPlayer(request);
+        cancelPlayerFuture();
+        player.setValue(null);
+        FluentFuture<Result> future = FluentFuture.from(playerExecutor.submit(
+                        () -> SiteApi.playerContent(request.getKey(), request.getFlag(), request.getId())))
+                .withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+        futures.put(TaskType.PLAYER, future);
+        future.addCallback(Task.callback(
+                result -> publishPlayer(new PlaybackResult<>(request, result)),
+                error -> {
+                    if (error instanceof CancellationException) return;
+                    Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
+                    App.post(() -> {
+                        if (playback.applyPlayback(new PlaybackResult<>(request, failure), player::setValue)) {
+                            error.printStackTrace();
+                        }
+                    });
+                }
+        ), MoreExecutors.directExecutor());
+    }
+
+    public void cancelPlayerContent() {
+        playback.invalidate();
+        cancelPlayerFuture();
+        player.setValue(null);
+    }
+
+    private void cancelPlayerFuture() {
+        ListenableFuture<?> future = futures.remove(TaskType.PLAYER);
+        if (future != null) future.cancel(true);
+    }
+
+    private void publishPlayer(PlaybackResult<VodPlayRequest> result) {
+        App.post(() -> playback.applyPlayback(result, player::setValue));
     }
 
     public void searchContent(Site site, String keyword, boolean quick, String page) {
@@ -188,28 +233,43 @@ public class SiteViewModel extends ViewModel {
     }
 
     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable, Consumer<Result> onSuccess, Consumer<Throwable> onError) {
+        execute(type, liveData, callable, onSuccess, onError, false);
+    }
+
+    private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
+                         Consumer<Result> onSuccess, Consumer<Throwable> onError, boolean guardDelivery) {
         AtomicInteger taskId = Objects.requireNonNull(taskIds.get(type));
         int currentId = taskId.incrementAndGet();
         ListenableFuture<?> old = futures.get(type);
         if (old != null) old.cancel(true);
-        ListeningExecutorService executor = type == TaskType.PLAYER ? playerExecutor : Task.executor();
-        FluentFuture<Result> future = FluentFuture.from(executor.submit(callable)).withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+        FluentFuture<Result> future = FluentFuture.from(Task.executor().submit(callable)).withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
         futures.put(type, future);
         future.addCallback(Task.callback(
                 result -> {
                     if (taskId.get() != currentId) return;
                     if (onSuccess != null) onSuccess.accept(result);
-                    liveData.postValue(result);
+                    publishResult(liveData, result, taskId, currentId, guardDelivery);
                 },
                 error -> {
                     if (taskId.get() != currentId) return;
                     if (error instanceof CancellationException) return;
                     if (onError != null) onError.accept(error);
-                    if (error instanceof ExtractException) liveData.postValue(Result.error(error.getMessage()));
-                    else liveData.postValue(Result.empty());
+                    Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
+                    publishResult(liveData, failure, taskId, currentId, guardDelivery);
                     error.printStackTrace();
                 }
         ), MoreExecutors.directExecutor());
+    }
+
+    private void publishResult(MutableLiveData<Result> liveData, Result result, AtomicInteger taskId,
+                               int currentId, boolean guardDelivery) {
+        if (!guardDelivery) {
+            liveData.postValue(result);
+            return;
+        }
+        App.post(() -> {
+            if (taskId.get() == currentId) liveData.setValue(result);
+        });
     }
 
     public int stopSearch() {
@@ -223,6 +283,8 @@ public class SiteViewModel extends ViewModel {
     protected void onCleared() {
         super.onCleared();
         stopSearch();
+        cancelDetailContent();
+        playback.invalidate();
         futures.values().forEach(future -> future.cancel(true));
         playerExecutor.shutdownNow();
     }

@@ -656,8 +656,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         super.onNewIntent(intent);
         String id = Objects.toString(intent.getStringExtra("id"), "");
         if (TextUtils.isEmpty(id) || id.equals(oldId)) return;
+        invalidateVodRequests();
         saveHistory();
         getIntent().putExtras(intent);
+        detailRequested = false;
         checkId();
     }
 
@@ -1169,9 +1171,18 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mViewModel.detailContent(getKey(), getId());
     }
 
-    private void getDetail(Vod item) {
-        invalidateAutoDanmaku();
+    private void invalidateVodRequests() {
+        mPendingDetail = null;
         mPendingPlayer = null;
+        if (mViewModel != null) {
+            mViewModel.cancelDetailContent();
+            mViewModel.cancelPlayerContent();
+        }
+    }
+
+    private void getDetail(Vod item) {
+        invalidateVodRequests();
+        invalidateAutoDanmaku();
         cancelKeySeek();
         revealManualSearch = false;
         if (!isAutoMode()) mViewModel.stopSearch();
@@ -1299,6 +1310,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void setPlayer(Result result) {
+        if (result == null) return;
         invalidateAutoDanmaku();
         cancelKeySeek();
         if (isFinishing() || isDestroyed()) return;
