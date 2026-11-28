@@ -86,6 +86,7 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
+import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.model.SearchProgress;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
 import com.fongmi.android.tv.player.PlayerHelper;
@@ -2251,16 +2252,11 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         return false;
     }
 
-    private int getSelectedEpisodePosition(List<Episode> items) {
-        for (int i = 0; i < items.size(); i++) if (items.get(i).isSelected()) return i;
-        return 0;
-    }
-
     private void renderAudioQueueList() {
         if (mAudioQueueAdapter == null) return;
         Flag flag = getFlag();
         List<Episode> items = flag == null ? new ArrayList<>() : flag.getEpisodes();
-        int selected = getSelectedEpisodePosition(items);
+        int selected = VodPlaybackController.selectedEpisodePosition(items);
         mAudioQueueAdapter.setItems(items, selected);
         if (mAudioQueueList != null && selected >= 0) {
             mAudioQueueList.post(() -> {
@@ -3196,27 +3192,24 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void checkNext(boolean notify) {
-        if (mHistory.isRevPlay()) onPrev(notify);
-        else onNext(notify);
+        moveEpisode(true, notify);
     }
 
     private void checkPrev() {
-        if (mHistory.isRevPlay()) onNext(true);
-        else onPrev(true);
+        moveEpisode(false, true);
     }
 
-    private void onNext(boolean notify) {
+    private void moveEpisode(boolean next, boolean notify) {
         cancelKeySeek();
-        Episode item = mEpisodeAdapter.getNext();
+        Episode item = getAdjacentEpisode(next);
+        if (item == null) return;
         if (!item.isSelected()) onItemClick(item);
-        else if (notify) Notify.show(mHistory.isRevPlay() ? R.string.error_play_prev : R.string.error_play_next);
+        else if (notify) Notify.show(next ? R.string.error_play_next : R.string.error_play_prev);
     }
 
-    private void onPrev(boolean notify) {
-        cancelKeySeek();
-        Episode item = mEpisodeAdapter.getPrev();
-        if (!item.isSelected()) onItemClick(item);
-        else if (notify) Notify.show(mHistory.isRevPlay() ? R.string.error_play_next : R.string.error_play_prev);
+    private Episode getAdjacentEpisode(boolean next) {
+        int offset = VodPlaybackController.episodeOffset(next, mHistory != null && mHistory.isRevPlay());
+        return mEpisodeAdapter.getRelative(offset);
     }
 
     private void onScale() {
@@ -5752,8 +5745,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private boolean hasNextEpisode() {
-        Episode item = mHistory.isRevPlay() ? mEpisodeAdapter.getPrev() : mEpisodeAdapter.getNext();
-        return !item.isSelected();
+        Episode item = getAdjacentEpisode(true);
+        return item != null && !item.isSelected();
     }
 
     private void setTrackVisible() {
