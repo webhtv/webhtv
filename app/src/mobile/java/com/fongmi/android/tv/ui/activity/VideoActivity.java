@@ -93,6 +93,7 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
+import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
 import com.fongmi.android.tv.playback.PlaybackOrientation;
 import com.fongmi.android.tv.player.PlayerHelper;
@@ -1624,7 +1625,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.reverse.setVisibility(size < 2 ? View.GONE : View.VISIBLE);
         mBinding.episode.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mBinding.more.setVisibility(View.GONE);
-        List<EpisodeGroupAdapter.Group> groups = EpisodeGroupAdapter.build(size, getSelectedEpisodePosition(items), mHistory != null && mHistory.isRevSort());
+        List<EpisodeGroupAdapter.Group> groups = EpisodeGroupAdapter.build(size, VodPlaybackController.selectedEpisodePosition(items), mHistory != null && mHistory.isRevSort());
         mEpisodeGroupAdapter.addAll(groups);
         mBinding.episodeGroup.setVisibility(groups.size() > 1 ? View.VISIBLE : View.GONE);
         setEpisodeItems(items);
@@ -1713,11 +1714,6 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 ResUtil.isLand(this));
         int span = width / ResUtil.dp2px(ideal);
         return Math.max(2, Math.min(getEpisodeSpanCount(), span));
-    }
-
-    private int getSelectedEpisodePosition(List<Episode> items) {
-        for (int i = 0; i < items.size(); i++) if (items.get(i).isSelected()) return i;
-        return 0;
     }
 
     private void syncSelectedEpisode(Flag flag) {
@@ -2007,6 +2003,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private void checkNext(boolean notify) {
         setR1Callback();
         Episode item = getAdjacentEpisode(1);
+        if (item == null) return;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("audio-auto-next", "fallback next notify=%s selected=%s name=%s adapter=%d", notify, item.isSelected(), item.getName(), mEpisodeAdapter.getItemCount());
         if (!item.isSelected()) onItemClick(item);
         else if (notify) Notify.show(R.string.error_play_next);
@@ -2015,24 +2012,25 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private void checkPrev() {
         setR1Callback();
         Episode item = getAdjacentEpisode(-1);
+        if (item == null) return;
         if (!item.isSelected()) onItemClick(item);
         else Notify.show(R.string.error_play_prev);
     }
 
-    private Episode getAdjacentEpisode(int offset) {
+    private List<Episode> getNavigationEpisodes() {
         Flag flag = getFlag();
-        List<Episode> items = mAudioStageVisible ? mEpisodeAdapter.getItems() : flag == null ? mEpisodeAdapter.getItems() : flag.getEpisodes();
-        if (items.isEmpty()) return new Episode();
-        int position = getSelectedEpisodePosition(items) + offset;
-        position = Math.max(0, Math.min(position, items.size() - 1));
-        return items.get(position);
+        return VodPlaybackController.navigationEpisodes(mEpisodeAdapter.getItems(),
+                flag == null ? null : flag.getEpisodes(), mAudioStageVisible);
+    }
+
+    private Episode getAdjacentEpisode(int offset) {
+        return VodPlaybackController.relativeEpisode(getNavigationEpisodes(), offset);
     }
 
     private boolean hasAdjacentEpisode(int offset) {
-        Flag flag = getFlag();
-        List<Episode> items = mAudioStageVisible ? mEpisodeAdapter.getItems() : flag == null ? mEpisodeAdapter.getItems() : flag.getEpisodes();
+        List<Episode> items = getNavigationEpisodes();
         if (items.isEmpty()) return false;
-        int position = getSelectedEpisodePosition(items) + offset;
+        int position = VodPlaybackController.selectedEpisodePosition(items) + offset;
         return position >= 0 && position < items.size();
     }
 
@@ -2389,7 +2387,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         Flag flag = getFlag();
         List<Episode> items = flag == null ? new ArrayList<>() : flag.getEpisodes();
         restoreLearnedAudioQueueMetadata(items);
-        int selected = getSelectedEpisodePosition(items);
+        int selected = VodPlaybackController.selectedEpisodePosition(items);
         mAudioQueueAdapter.setItems(items, selected);
         if (mAudioQueueList != null && selected >= 0) {
             mAudioQueueList.post(() -> mAudioQueueList.scrollToPosition(selected));
@@ -6175,7 +6173,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private boolean hasNextEpisode() {
-        return !getAdjacentEpisode(1).isSelected();
+        Episode item = getAdjacentEpisode(1);
+        return item != null && !item.isSelected();
     }
 
     private void setTrackVisible() {
