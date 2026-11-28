@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
@@ -29,6 +30,8 @@ import com.fongmi.android.tv.player.audio.PlaybackMediaClock;
 import com.fongmi.android.tv.player.audio.PlaybackMediaSignalHub;
 import com.fongmi.android.tv.player.exo.ErrorMsgProvider;
 import com.fongmi.android.tv.player.exo.ExoAudioOutputState;
+import com.fongmi.android.tv.player.exo.ExoAudioSpeedTransition;
+import com.fongmi.android.tv.player.exo.ExoSpeedAudioRenderer;
 import com.fongmi.android.tv.player.exo.ExoDecoderRuntimeProfiles;
 import com.fongmi.android.tv.player.exo.ExoDecoderRuntimeSession;
 import com.fongmi.android.tv.player.exo.ExoCompressedAudioDirectPolicy;
@@ -68,6 +71,7 @@ public class ExoPlayerEngine implements PlayerEngine {
     private final Set<String> attemptedFormats;
     private final ExoDecoderRuntimeSession decoderRuntimeSession;
     private final ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy;
+    private final ExoAudioSpeedTransition audioSpeedTransition = new ExoAudioSpeedTransition();
     private final ExoDolbyVisionPlaybackState dolbyVisionPlaybackState;
     private final ExoFrameSchedulingSessionLock frameSchedulingSessionLock;
     private final PlaybackMediaSignalHub mediaSignals;
@@ -251,6 +255,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void release() {
+        invalidateAudioSpeedTransition();
         audioOutputAttemptGeneration++;
         compressedAudioDirectPolicy.resetOutputProgress();
         Runnable cacheRelease = null;
@@ -275,6 +280,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public Player rebuild(Player.Listener listener) {
+        invalidateAudioSpeedTransition();
         ExoFrameSchedulingPlayerSettings schedulingSettings =
                 settingsForRebuild();
         audioOutputAttemptGeneration++;
@@ -898,13 +904,66 @@ public class ExoPlayerEngine implements PlayerEngine {
                 output.sampleRate(), output.tunneling(), reason);
     }
 
+    public boolean isTunnelingEnabledForSession() {
+        return tunnelingEnabledForSession;
+    }
+
     /**
      * Forwards the rate the app is applying so the compressed-direct policy can refuse a vendor
      * output that cannot implement it. Must happen before the player applies the parameters: the
      * format/output claim is decided during configuration, not by the rate value seen later.
      */
     public void setPlaybackSpeed(float speed) {
+        compressedAudioDirectPolicy.setSpeedPcmEnabled(!tunnelingEnabledForSession);
         compressedAudioDirectPolicy.setPlaybackSpeed(speed);
+    }
+
+    public boolean applyPlaybackParametersForSpeed(PlaybackParameters parameters, Runnable rejected) {
+        compressedAudioDirectPolicy.setSpeedPcmEnabled(!tunnelingEnabledForSession);
+        ExoAudioSpeedTransition.Request request = audioSpeedTransition.request(parameters);
+        if (tunnelingEnabledForSession) return false;
+        ExoSpeedAudioRenderer audio = compressedAudioDirectPolicy.getSpeedAudioRenderer();
+        if (audio == null || (!audio.needsPcmTransition() && !audioSpeedTransition.pending())) {
+            compressedAudioDirectPolicy.setPlaybackSpeed(parameters.speed);
+            return false;
+        }
+        audioSpeedTransition.begin(request);
+        ExoPlayer expectedPlayer = player;
+        long expectedAttempt = audioOutputAttemptGeneration;
+        audio.setSpeedListener(new ExoSpeedAudioRenderer.Listener() {
+            @Override
+            public void onReady(ExoAudioSpeedTransition.Request ready) {
+                App.post(() -> {
+                    if (player != expectedPlayer || audioOutputAttemptGeneration != expectedAttempt
+                            || !audioSpeedTransition.complete(ready)) return;
+                    expectedPlayer.setPlaybackParameters(ready.parameters());
+                    PlaybackTrace.log("exo-audio-direct", getPlaybackTraceId(),
+                            "speed pcm-configured=%.3f generation=%d", ready.parameters().speed, ready.generation());
+                });
+            }
+
+            @Override
+            public void onUnavailable(ExoAudioSpeedTransition.Request unavailable) {
+                App.post(() -> {
+                    if (player != expectedPlayer || audioOutputAttemptGeneration != expectedAttempt
+                            || !audioSpeedTransition.complete(unavailable)) return;
+                    PlaybackTrace.log("exo-audio-direct", getPlaybackTraceId(),
+                            "speed pcm-unavailable=%.3f generation=%d", unavailable.parameters().speed,
+                            unavailable.generation());
+                    rejected.run();
+                });
+            }
+        });
+        expectedPlayer.createMessage(audio).setType(ExoSpeedAudioRenderer.MSG_SET_AUDIO_SPEED)
+                .setPayload(request).send();
+        return true;
+    }
+
+    private void invalidateAudioSpeedTransition() {
+        audioSpeedTransition.invalidate();
+        compressedAudioDirectPolicy.setPcmSpeedTransitionPending(false);
+        ExoSpeedAudioRenderer audio = compressedAudioDirectPolicy.getSpeedAudioRenderer();
+        if (audio != null) audio.setSpeedListener(null);
     }
 
     private boolean isAudioDiagnosticsFailure(PlaybackException error, Format selectedAudio) {
@@ -1188,6 +1247,7 @@ public class ExoPlayerEngine implements PlayerEngine {
     }
 
     private void startInternal(long position, boolean playWhenReady, boolean pcmRetry) {
+        invalidateAudioSpeedTransition();
         audioOutputAttemptGeneration++;
         compressedAudioDirectPolicy.prepareForPlayback(spec.getUrl(), pcmRetry);
         preCache.setPlaylistPreloadDurationMs(player, 0);
