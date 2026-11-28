@@ -9,6 +9,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
+import androidx.media3.mpvplayer.VodMpvQueueTransport;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.SiteApi;
@@ -43,23 +44,26 @@ public final class NextEpisodePreload {
     public record Target(String content, String site, String line, String current, String flag, String next) {}
 
     private final VodPreloader playback = new VodPreloader();
-    private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedPythonPlayer payload, Result playlistResult) {}
+    private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedPythonPlayer payload, PlaylistDraft playlistResult) {}
 
     private final NextEpisodeResolution<Resolved> resolved = new NextEpisodeResolution<>();
     private Target candidate;
     private Player player;
     private MediaItem current;
     private boolean attempted;
+    private PlaylistDraft lastDraft;
 
-    public void tick(Player exo, Target target, long now, boolean queueAllowed) {
+    public void tick(Player exo, Target target, long now, boolean queueAllowed, boolean mpv) {
         MediaItem item = exo == null ? null : exo.getCurrentMediaItem();
         // Inline WebHome resolution uses the foreground Source even via SiteApi's isolated entry.
-        if (item == null || target == null || WebHomeInlineVodStore.KEY.equals(target.site())
+        if (item == null || target == null || mpv && (!queueAllowed || !SiteApi.supportsPythonPreload(target.site()))
+                || WebHomeInlineVodStore.KEY.equals(target.site())
                 || !PreloadSetting.isNextEpisodePreload()) {
             reset();
             return;
         }
         if (exo != player || item != current || !target.equals(candidate)) {
+            if (active != null && active.owner == this) active.traceCancel("tick_owner_changed");
             reset();
             player = exo;
             current = item;
@@ -68,12 +72,13 @@ public final class NextEpisodePreload {
         boolean playing = exo.isPlaying() && !exo.isPlayingAd();
         if (!safeBuffer(exo)) {
             playback.update(toTarget(target), now, playing, false);
+            if (active != null && active.owner == this) active.traceCancel("tick_buffer_gate");
             cancelOwned();
             return;
         }
         if (active != null) {
             if (active.owner == this) {
-                if (!systemAllows(active.session)) cancelOwned();
+                if (!systemAllows(active.session)) { active.traceCancel("system"); cancelOwned(); }
                 else if (!queueAllowed) active.stopPlaylistProbe();
             }
             return;
@@ -87,25 +92,57 @@ public final class NextEpisodePreload {
                 && NextEpisodeResolution.withinWindow(exo.getCurrentPosition(), exo.getDuration(),
                         exo.getPlaybackParameters().speed);
         if (playback.update(toTarget(target), now, playing,
-                withinWindow && !attempted && !traffic.isActive(session) && systemAllows(session)) == null) return;
-        var registration = traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
-        if (!registration.active()) return;
+                withinWindow && !attempted && (mpv || !traffic.isActive(session)) && systemAllows(session)) == null) return;
+        var registration = mpv ? null : traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
+        if (!mpv && !registration.active()) return;
         attempted = true;
-        Job job = new Job(this, exo, target, session, registration, python, queueAllowed);
+        Job job = new Job(this, exo, target, session, registration, python, queueAllowed, mpv);
         active = job;
         exo.addListener(job);
         WORKER.execute(job);
+    }
+
+    private static boolean unsupportedMpvAdPolicy(Result result, boolean mpv) {
+        if (!mpv || !com.fongmi.android.tv.setting.Setting.isAdblock()) return false;
+        var uri = okhttp3.HttpUrl.parse(result.getRealUrl());
+        return uri != null && uri.encodedPath().toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8");
     }
 
     private static VodPreloader.Target toTarget(Target target) {
         return new VodPreloader.Target(target.content(), target.site(), target.flag(), target.current(), target.next());
     }
 
-    public record PlaylistDraft(Result result, SiteApi.PreparedPythonPlayer prepared,
-                                PlaybackAutoContext.SessionToken session) {
+    public static final class PlaylistDraft {
+        private final Result result;
+        private final SiteApi.PreparedPythonPlayer prepared;
+        private final PlaybackAutoContext.SessionToken session;
+        private final boolean mpv;
+        private VodMpvQueueTransport transport;
+
+        private PlaylistDraft(Result result, SiteApi.PreparedPythonPlayer prepared, PlaybackAutoContext.SessionToken session,
+                              boolean mpv, VodMpvQueueTransport transport) {
+            this.result = result;
+            this.prepared = prepared;
+            this.session = session;
+            this.mpv = mpv;
+            this.transport = transport;
+        }
+
+        public Result result() { return result; }
+        public SiteApi.PreparedPythonPlayer prepared() { return prepared; }
+        public boolean mpv() { return mpv; }
+        public VodMpvQueueTransport takeTransport() {
+            var old = transport;
+            transport = null;
+            return old;
+        }
+        public void closeUnused() {
+            var unused = takeTransport();
+            if (unused != null) com.fongmi.android.tv.utils.Task.execute(unused::close);
+        }
         public boolean isCurrent() {
             return session.equals(PlaybackAutoContextStore.process().snapshot().session())
-                    && SiteApi.canReuseExoPlaylistResult(prepared);
+                    && SiteApi.canReuseExoPlaylistResult(prepared) && !unsupportedMpvAdPolicy(result, mpv);
         }
 
         public boolean canKeepQueued(Player player) {
@@ -116,8 +153,10 @@ public final class NextEpisodePreload {
         }
 
         public Runnable takeTrafficLease(Player player) {
+            if (!canKeepQueued(player)) return null;
+            if (mpv) return transport == null ? null : () -> { };
             var coordinator = ExoPreloadTrafficCoordinator.process();
-            if (!canKeepQueued(player) || coordinator.isActive(session)) return null;
+            if (coordinator.isActive(session)) return null;
             var lease = coordinator.acquire(session, ExoPreloadTrafficCoordinator.Source.MEDIA3);
             return lease.active() ? lease::close : null;
         }
@@ -129,7 +168,7 @@ public final class NextEpisodePreload {
         var entry = resolved.peek(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(), target.flag(), target.next()), now);
         if (entry == null || entry.current() != current
                 || !entry.session().equals(PlaybackAutoContextStore.process().snapshot().session())) return null;
-        return entry.playlistResult() == null ? null : new PlaylistDraft(entry.playlistResult(), entry.payload(), entry.session());
+        return entry.playlistResult();
     }
 
     public SiteApi.PreparedPythonPlayer takePrepared(Player activePlayer, String content, String site,
@@ -148,6 +187,8 @@ public final class NextEpisodePreload {
 
     public void reset() {
         cancelOwned();
+        if (lastDraft != null) lastDraft.closeUnused();
+        lastDraft = null;
         resolved.clear();
         playback.reset();
         candidate = null;
@@ -167,9 +208,13 @@ public final class NextEpisodePreload {
     }
 
     private static boolean safeBuffer(Player player) {
+        long duration = player.getDuration();
         return player.isPlaying() && player.getPlaybackState() == Player.STATE_READY
-                && !player.isPlayingAd() && player.getDuration() > 0
-                && player.getTotalBufferedDuration() >= BUFFER_MS;
+                && !player.isPlayingAd() && duration > 0
+                && (player.getTotalBufferedDuration() >= BUFFER_MS
+                    || player instanceof androidx.media3.mpvplayer.MpvPlayer mpv
+                    && (mpv.isCurrentInputFullyBuffered() || duration > player.getCurrentPosition()
+                    && player.getTotalBufferedDuration() >= duration - player.getCurrentPosition()));
     }
 
     private static boolean systemAllows(PlaybackAutoContext.SessionToken session) {
@@ -198,6 +243,7 @@ public final class NextEpisodePreload {
         private final Target target;
         private final PlaybackAutoContext.SessionToken session;
         private final boolean python;
+        private final boolean mpv;
         private final VodResolveClient resolver;
         private final ExoPreloadTrafficCoordinator.Registration registration;
         private final int configuration = VodConfig.getCid();
@@ -207,29 +253,45 @@ public final class NextEpisodePreload {
         private volatile boolean cancelled;
         private volatile boolean playlistAllowed;
         private volatile okhttp3.Call playlistProbe;
+        private volatile VodMpvQueueTransport mpvProbe;
         private boolean detached;
 
         Job(NextEpisodePreload owner, Player player, Target target, PlaybackAutoContext.SessionToken session,
-            ExoPreloadTrafficCoordinator.Registration registration, boolean python, boolean playlistAllowed) {
+            ExoPreloadTrafficCoordinator.Registration registration, boolean python, boolean playlistAllowed, boolean mpv) {
             this.owner = owner;
             this.player = player;
             this.target = target;
             this.session = session;
             this.registration = registration;
             this.python = python;
+            this.mpv = mpv;
             this.playlistAllowed = playlistAllowed;
             this.resolver = python ? new VodResolveClient(App.get()) : null;
         }
 
         @Override public void onEvents(Player player, Player.Events events) {
-            if (!safeBuffer(player) || player.getCurrentMediaItem() != owner.current) cancel();
-            else if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) stopPlaylistProbe();
+            if (!safeBuffer(player) || player.getCurrentMediaItem() != owner.current) {
+                traceCancel(player.getCurrentMediaItem() != owner.current ? "event_media_identity" : "event_buffer_gate");
+                cancel();
+            }
+        }
+
+        @Override public void onPositionDiscontinuity(Player.PositionInfo from, Player.PositionInfo to, int reason) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) stopPlaylistProbe();
+        }
+
+        void traceCancel(String reason) {
+            if (mpv && !cancelled && com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE",
+                    "cancel_reason=" + reason + " state=" + player.getPlaybackState() + " playing=" + player.isPlaying()
+                            + " bufferMs=" + player.getTotalBufferedDuration() + " pos=" + player.getCurrentPosition());
         }
 
         void stopPlaylistProbe() {
             playlistAllowed = false;
             okhttp3.Call call = playlistProbe;
             if (call != null) call.cancel();
+            VodMpvQueueTransport lease = mpvProbe;
+            if (lease != null) com.fongmi.android.tv.utils.Task.execute(lease::close);
         }
 
         void cancel() {
@@ -248,19 +310,37 @@ public final class NextEpisodePreload {
         @Override public void run() {
             Publication completed = null;
             SiteApi.PreparedPythonPlayer preparedResult = null;
-            Result playlistResult = null;
+            PlaylistDraft playlistResult = null;
             try {
                 if (!available()) return;
                 if (python) {
                     if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_start");
                     preparedResult = SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver);
+                    if (mpv && com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", "resolved=" + (preparedResult != null) + " queueAllowed=" + playlistAllowed + " cancelled=" + cancelled);
                     if (preparedResult != null) {
                         var raw = preparedResult;
                         App.post(() -> publishPrepared(raw, null));
-                        if (playlistAllowed && available()) playlistResult = SiteApi.prepareExoPlaylistResult(raw, call -> {
-                            playlistProbe = call;
-                            if (!playlistAllowed || cancelled) call.cancel();
-                        });
+                        if (playlistAllowed && available()) {
+                            Result queueResult = SiteApi.prepareExoPlaylistResult(raw, call -> {
+                                playlistProbe = call;
+                                if (!playlistAllowed || cancelled) call.cancel();
+                            }, !mpv);
+                            if (queueResult != null && playlistAllowed && available() && !unsupportedMpvAdPolicy(queueResult, mpv)) {
+                                VodMpvQueueTransport proxy = null;
+                                if (mpv) {
+                                    var spec = PlaySpec.from(queueResult, target.content(), androidx.media3.common.MediaMetadata.EMPTY);
+                                    spec.setHeaders(new java.util.HashMap<>(spec.getHeaders()));
+                                    try {
+                                        proxy = VodMpvQueueTransport.openBound(queueResult.getRealUrl(), spec.checkUa().getHeaders(), lease -> {
+                                            mpvProbe = lease;
+                                            if (!playlistAllowed || cancelled) lease.close();
+                                        });
+                                    } finally { mpvProbe = null; }
+                                }
+                                playlistResult = new PlaylistDraft(queueResult, raw, session, mpv, proxy);
+                                if (mpv && com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", "lease_ready");
+                            }
+                        }
                     }
                     return;
                 }
@@ -298,20 +378,24 @@ public final class NextEpisodePreload {
                     MediaSourceFactory.releaseCacheSession();
                     mediaBusy = false;
                 }
-            } catch (Exception ignored) {
-                // A speculative error is not a playback error.
+            } catch (Exception blocked) {
+                if (mpv && !cancelled && com.fongmi.android.tv.BuildConfig.DEBUG)
+                    android.util.Log.d("P12-MPV-QUEUE", "queue_preparation_declined " + blocked.getClass().getSimpleName());
             } finally {
                 Publication result = completed;
                 SiteApi.PreparedPythonPlayer prepared = preparedResult;
-                Result nextPlaylistResult = playlistResult;
+                PlaylistDraft nextPlaylistResult = playlistResult;
                 App.post(() -> {
-                    if (prepared != null && nextPlaylistResult != null && playlistAllowed) publishPrepared(prepared, nextPlaylistResult);
+                    if (prepared != null && nextPlaylistResult != null) {
+                        if (playlistAllowed) publishPrepared(prepared, nextPlaylistResult);
+                        else nextPlaylistResult.closeUnused();
+                    }
                     if (result != null && active == this && available()
                             && player.getCurrentMediaItem() == owner.current && safeBuffer(player)) {
                         NextEpisodeCache.publishReady(result.identity(), result.key(), result.deadline(), result.version());
                     }
                     cancel();
-                    registration.close();
+                    if (registration != null) registration.close();
                     if (active == this) active = null;
                 });
             }
@@ -323,8 +407,19 @@ public final class NextEpisodePreload {
             return true;
         }
 
-        private void publishPrepared(SiteApi.PreparedPythonPlayer prepared, Result next) {
-            if (active != this || !available() || !safeBuffer(player) || player.getCurrentMediaItem() != owner.current) return;
+        private void publishPrepared(SiteApi.PreparedPythonPlayer prepared, PlaylistDraft next) {
+            if (active != this || !available() || !safeBuffer(player) || player.getCurrentMediaItem() != owner.current) {
+                if (mpv && com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE",
+                        "publication_declined active=" + (active == this) + " valid=" + available()
+                                + " bufferMs=" + player.getTotalBufferedDuration() + " cancelled=" + cancelled
+                                + " sameItem=" + (player.getCurrentMediaItem() == owner.current));
+                if (next != null) next.closeUnused();
+                return;
+            }
+            if (next != null) {
+                if (owner.lastDraft != null) owner.lastDraft.closeUnused();
+                owner.lastDraft = next;
+            }
             owner.resolved.publish(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(),
                     target.flag(), target.next()), new Resolved(session, owner.current, prepared, next), prepared.created());
             if (next == null && com.fongmi.android.tv.BuildConfig.DEBUG)

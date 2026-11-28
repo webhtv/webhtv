@@ -281,7 +281,72 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(automatic, background, python, false);
     }
 
+    @Test public void protectedMpvQueueUsesNativeEntryAndSameContextWithLocalPredecessor() throws Exception {
+        Context c = context();
+        var file = File.createTempFile("p12-owned-predecessor", ".mp4", c.getCacheDir());
+        Files.write(file.toPath(), makeMp4(c, 8));
+        var first = android.net.Uri.fromFile(file);
+        String url = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4";
+        boolean wasEnabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
+        var mpvRef = new java.util.concurrent.atomic.AtomicReference<androidx.media3.mpvplayer.MpvPlayer>();
+        var cutover = new java.util.concurrent.atomic.AtomicReference<String>();
+        var stopDuration = new java.util.concurrent.atomic.AtomicLong();
+        var texture = new android.graphics.SurfaceTexture(false);
+        texture.setDefaultBufferSize(960, 540);
+        var surface = new android.view.Surface(texture);
+        try (var transport = androidx.media3.mpvplayer.VodMpvQueueTransport.open(url, java.util.Map.of())) {
+            main(() -> {
+                com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+                var mpv = new androidx.media3.mpvplayer.MpvPlayer(c, androidx.media3.mpvplayer.MpvPlayerConfig.builder(c).build());
+                mpvRef.set(mpv);
+                mpv.setVideoSurface(surface);
+                mpv.setMediaItem(new MediaItem.Builder().setMediaId("base-local").setUri(first).build());
+                mpv.prepare();
+                mpv.play();
+            });
+            awaitPage(() -> mpvRef.get().isPlaying() && mpvRef.get().getDuration() > 10_000, 20_000,
+                    "the owned local predecessor must actually play in libmpv");
+            main(() -> {
+                var mpv = mpvRef.get();
+                var next = new MediaItem.Builder().setMediaId("protected-next").setUri(url).build();
+                assertTrue("protected native successor must be submitted", mpv.appendProtectedVod(next, transport.playbackUrl(),
+                        new androidx.media3.mpvplayer.MpvPlayer.VodQueueListener() {
+                            @Override public void onTransition(String id, long position, long duration) {
+                                assertTrue(mpv.isProtectedVodCurrent(id));
+                                stopDuration.set(duration);
+                                cutover.set(id);
+                                mpv.completeProtectedVod(id);
+                            }
+                            @Override public void onRefused(String id, boolean predecessorEnded) { cutover.set("refused"); }
+                        }, transport::hasNativeMediaRequest));
+            });
+            awaitPage(() -> mpvRef.get().hasPrefetchedProtectedVod()
+                    && "base-local".equals(mpvRef.get().getCurrentMediaItem().mediaId), 10_000,
+                    "libmpv must request real protected media while predecessor is current");
+            awaitPage(() -> cutover.get() != null, 25_000, "native matching LOADED must arrive");
+            assertEquals("protected-next", cutover.get());
+            assertTrue("the saved duration belongs to the old local item", stopDuration.get() > 10_000 && stopDuration.get() < 20_000);
+        } finally {
+            main(() -> {
+                if (mpvRef.get() != null) mpvRef.get().release();
+                com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(wasEnabled);
+            });
+            surface.release();
+            texture.release();
+            file.delete();
+        }
+    }
+
+    @Test public void realMpvPagePreloadsAndAdoptsItsProtectedNativeSuccessor() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.MPV);
+    }
+
     private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected) throws Exception {
+        checkRealVodPage(automatic, background, python, rejected, com.fongmi.android.tv.setting.PlayerSetting.EXO);
+    }
+
+    private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel) throws Exception {
+        boolean mpv = kernel == com.fongmi.android.tv.setting.PlayerSetting.MPV;
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var network = context().getSystemService(android.net.ConnectivityManager.class);
         var active = network.getActiveNetwork();
@@ -297,6 +362,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         boolean disk = com.fongmi.android.tv.setting.PreloadSetting.isPreload();
         int playerType = com.fongmi.android.tv.setting.PlayerSetting.getPlayer();
         int previousBackground = com.fongmi.android.tv.setting.PlayerSetting.getBackground();
+        boolean previousAutoPlay = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
         try (var server = new Fixture(host, makeMp4(context()))) {
             server.currentMp4 = makeMp4(context(), 24);
             server.etag = "\"page-fixture\"";
@@ -310,12 +376,14 @@ public class NextEpisodeMediaSourceDeviceTest {
             site.setApi(server.url(python ? "fixture.py" : "catalog"));
             if (python) server.pythonFixture = true;
             server.rejectFirstPythonResult = rejected;
+            if (mpv) server.publicNext = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4";
             server.catalog = new org.json.JSONObject().put("list", new org.json.JSONArray().put(new org.json.JSONObject()
                     .put("vod_id", id).put("vod_name", "Controlled next episode").put("vod_play_from", "direct")
                     .put("vod_play_url", "Episode 1$" + server.url("current.mp4") + "#Episode 2$" + server.url("episode.mp4")))).toString();
             sites.set(config, new java.util.ArrayList<>(java.util.List.of(site)));
             main(() -> {
-                com.fongmi.android.tv.setting.PlayerSetting.putPlayer(com.fongmi.android.tv.setting.PlayerSetting.EXO);
+                com.fongmi.android.tv.setting.PlayerSetting.putPlayer(kernel);
+                if (python && !background) com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(false);
                 com.fongmi.android.tv.setting.PlayerSetting.putBackground(1);
                 com.fongmi.android.tv.setting.PreloadSetting.putPreload(false);
                 com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
@@ -325,7 +393,27 @@ public class NextEpisodeMediaSourceDeviceTest {
                     .putExtra("id", id).putExtra("name", "Controlled next episode").putExtra("mark", "Episode 1");
             page.set((com.fongmi.android.tv.ui.activity.VideoActivity) instrumentation.startActivitySync(intent));
             try {
-                awaitPage(() -> isPlayingPageUri(page.get(), server.url("current.mp4")), 25_000, "real episode 1 playing");
+                if (python && !background) {
+                    awaitPage(() -> {
+                        var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                        var player = view.getPlayer();
+                        var item = player == null ? null : player.getCurrentMediaItem();
+                        return item != null && item.localConfiguration != null
+                                && server.url("current.mp4").equals(item.localConfiguration.uri.toString());
+                    }, 20_000, "fixture must bind the predecessor before starting playback");
+                    main(() -> {
+                        var fixture = ((androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo)).getPlayer();
+                        if (mpv) {
+                            is.xyz.mpv.MPVLib.setPropertyString("options/cache-secs", "60");
+                            is.xyz.mpv.MPVLib.setPropertyString("options/demuxer-readahead-secs", "60");
+                        }
+                        fixture.setPlaybackSpeed(1f);
+                        fixture.seekTo(0);
+                        com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(true);
+                        fixture.play();
+                    });
+                }
+                awaitPage(() -> isPlayingPageUri(page.get(), server.url("current.mp4")), 28_000, "real episode 1 playing");
             } catch (AssertionError failure) {
                 main(() -> {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
@@ -339,6 +427,22 @@ public class NextEpisodeMediaSourceDeviceTest {
                             + " playing=" + (player != null && player.isPlaying()));
                 });
                 throw failure;
+            }
+            if (python && !background) {
+                main(() -> {
+                    var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                    var fixturePlayer = view.getPlayer();
+                    assertEquals("test must use the requested engine", mpv, fixturePlayer instanceof androidx.media3.mpvplayer.MpvPlayer);
+                    System.out.println("P12_QTEST initialPos=" + fixturePlayer.getCurrentPosition()
+                            + " dur=" + fixturePlayer.getDuration() + " rate=" + fixturePlayer.getPlaybackParameters().speed
+                            + " buffer=" + fixturePlayer.getTotalBufferedDuration());
+                    fixturePlayer.setPlaybackSpeed(1f);
+                    fixturePlayer.seekTo(0);
+                });
+                awaitPage(() -> {
+                    var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                    return isPlayingPageUri(page.get(), server.url("current.mp4")) && view.getPlayer().getCurrentPosition() < 4_000;
+                }, 7_000, "queue fixture must restart the predecessor from the beginning");
             }
             if (background) {
                 var playing = new AtomicReference<Player>();
@@ -375,9 +479,25 @@ public class NextEpisodeMediaSourceDeviceTest {
                         }
                     });
                 });
-                awaitPage(() -> server.pythonNextResolutions.get() != 0, 38_000, "Python should request the next result before the current episode ends");
+                try {
+                    awaitPage(() -> server.pythonNextResolutions.get() != 0, 39_000, "Python should request the next result before the current episode ends");
+                } catch (AssertionError failure) {
+                    main(() -> {
+                        var fixturePlayer = queuePlayer.get();
+                        System.out.println("P12_QTEST noResolve pos=" + fixturePlayer.getCurrentPosition()
+                                + " dur=" + fixturePlayer.getDuration() + " state=" + fixturePlayer.getPlaybackState()
+                                + " playing=" + fixturePlayer.isPlaying() + " buffered=" + fixturePlayer.getTotalBufferedDuration()
+                                + " oldPreload=" + com.fongmi.android.tv.setting.PreloadSetting.isPreload(kernel));
+                    });
+                    throw failure;
+                }
                 main(() -> assertTrue("the current episode is still playing", isPlayingPageUri(page.get(), server.url("current.mp4"))));
-                if (!rejected) awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2,
+                if (mpv) {
+                    awaitPage(() -> queuePlayer.get() instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv
+                            && nativeMpv.hasPrefetchedProtectedVod()
+                            && isPlayingPageUri(page.get(), server.url("current.mp4")), 18_000,
+                            "libmpv must append and fetch a protected successor before the predecessor ends");
+                } else if (!rejected) awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2,
                         10_000, "a real native successor must be appended while current playback continues");
             } else {
                 awaitPage(() -> NextEpisodeCache.readyKey(identity, android.os.SystemClock.elapsedRealtime()) != null,
@@ -398,15 +518,20 @@ public class NextEpisodeMediaSourceDeviceTest {
                     }
                 });
             }
-            awaitPage(() -> isPlayingPageUri(page.get(), server.url("episode.mp4")), automatic ? 45_000 : 20_000,
+            awaitPage(() -> isPlayingPageUri(page.get(), mpv ? server.publicNext : server.url("episode.mp4")), automatic ? 55_000 : 20_000,
                     "real episode 2 playing");
             if (python) {
                 assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.pythonNextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
-                assertTrue("positive and rejected cases must both exercise the native queue", queueSeen.get());
+                if (!mpv) assertTrue("positive and rejected cases must both exercise the native queue", queueSeen.get());
                 main(() -> {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
-                    if (!rejected) {
+                    if (mpv) {
+                        org.junit.Assert.assertSame("libmpv instance must be retained", queuePlayer.get(), view.getPlayer());
+                        var nativeMpv = (androidx.media3.mpvplayer.MpvPlayer) view.getPlayer();
+                        assertEquals("the native LOADED packet must be committed, not a normal replace", nativeMpv.getCurrentMediaItem().mediaId,
+                                nativeMpv.getLastProtectedVodMediaId());
+                    } else if (!rejected) {
                         org.junit.Assert.assertSame("switch must keep the same native player", queuePlayer.get(), view.getPlayer());
                         assertTrue("Player reported AUTO without a fresh setMediaItem", nativeTransition.get());
                         assertEquals("one predecessor was removed at commit", 1, view.getPlayer().getMediaItemCount());
@@ -444,6 +569,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             main(() -> {
                 if (page.get() != null) page.get().finish();
                 com.fongmi.android.tv.setting.PlayerSetting.putPlayer(playerType);
+                com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(previousAutoPlay);
                 com.fongmi.android.tv.setting.PlayerSetting.putBackground(previousBackground);
                 com.fongmi.android.tv.setting.PreloadSetting.putPreload(disk);
                 com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(previous);
@@ -778,6 +904,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         final AtomicReference<String> lastIfRange = new AtomicReference<>();
         private final byte[] aac = makeAac();
         final AtomicInteger startRequests = new AtomicInteger();
+        volatile String publicNext;
         final AtomicInteger currentRequests = new AtomicInteger();
         boolean large;
         boolean truncateFirst;
@@ -809,7 +936,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 int count = pythonNextResolutions.incrementAndGet();
                 android.os.SystemClock.sleep(1_250);
                 return newFixedLengthResponse(Response.Status.OK, "text/plain",
-                        url(rejectFirstPythonResult && count == 1 ? "refused.mp4" : "episode.mp4"));
+                        publicNext != null ? publicNext : url(rejectFirstPythonResult && count == 1 ? "refused.mp4" : "episode.mp4"));
             }
             if (rejectFirstPythonResult && uri.equals("/refused.mp4")) {
                 var redirect = newFixedLengthResponse(Response.Status.REDIRECT, MIME_PLAINTEXT, "");

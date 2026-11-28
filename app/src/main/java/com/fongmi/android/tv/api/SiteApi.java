@@ -268,7 +268,7 @@ public class SiteApi {
     }
 
     @Nullable
-    public static Result prepareExoPlaylistResult(PreparedPythonPlayer prepared, java.util.function.Consumer<okhttp3.Call> ownCall) {
+    public static Result prepareExoPlaylistResult(PreparedPythonPlayer prepared, java.util.function.Consumer<okhttp3.Call> ownCall, boolean verifyManifest) {
         if (!canReuseExoPlaylistResult(prepared)) return null;
         Result result = Result.fromJson(prepared.raw());
         if (!isDirectPreparedResult(result, prepared.flag()) || result.hasPosition()) return null;
@@ -280,7 +280,7 @@ public class SiteApi {
         if (format != null && !format.isBlank() && !expected.equals(format)) return null;
         result.setKey(prepared.key());
         result.setHeader(prepared.headers());
-        if (hls && !isSimpleVodPlaylist(url, result.getHeader(), ownCall)) return null;
+        if (hls && verifyManifest && !isSimpleVodPlaylist(url, result.getHeader(), ownCall)) return null;
         PREPARED_MEDIA.put(result, true);
         return result;
     }
@@ -342,11 +342,15 @@ public class SiteApi {
         if (script == null) return null;
         String extend = "[]".equals(ext.trim()) ? "{}" : ext;
         String raw = client.resolve(new VodResolveClient.Request(script, key, extend, flag, id, vipFlags));
-        if (raw == null || raw.length() > 64 * 1024) return null;
-        if (!isDirectPreparedResult(Result.fromJson(raw), flag)) return null;
+        if (raw == null || raw.length() > 64 * 1024) { queueProbe("worker_result_unavailable"); return null; }
+        if (!isDirectPreparedResult(Result.fromJson(raw), flag)) { queueProbe("direct_result_declined"); return null; }
         var prepared = new PreparedPythonPlayer(site, key, api, ext, flag, id, cid, headers, vipFlags,
                 SystemClock.elapsedRealtime(), raw);
         return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
+    }
+
+    private static void queueProbe(String phase) {
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", phase);
     }
 
     private static boolean isDirectPreparedResult(Result result, String flag) {

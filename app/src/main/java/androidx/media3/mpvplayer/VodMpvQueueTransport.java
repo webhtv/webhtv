@@ -1,0 +1,528 @@
+package androidx.media3.mpvplayer;
+
+import com.fongmi.android.tv.api.SiteApi;
+
+import java.io.ByteArrayInputStream;
+import java.io.Closeable;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import fi.iki.elonen.NanoHTTPD;
+import fi.iki.elonen.NanoHTTPD.Response.Status;
+import okhttp3.Call;
+import okhttp3.Dns;
+import okhttp3.Headers;
+import okhttp3.HttpUrl;
+import okhttp3.Interceptor;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+
+/** A lease for one verified remote VOD item, independent of the shared playback proxy. */
+public final class VodMpvQueueTransport implements Closeable {
+
+    private static final String LOOPBACK = "127.0.0.1";
+    private static final String PLAYLIST_MIME = "application/vnd.apple.mpegurl";
+    private static final String MP4_MIME = "video/mp4";
+    private static final String TS_MIME = "video/mp2t";
+    private static final NanoHTTPD.Response.IStatus BAD_GATEWAY = new NanoHTTPD.Response.IStatus() {
+        @Override
+        public String getDescription() { return "502 Bad Gateway"; }
+
+        @Override
+        public int getRequestStatus() { return 502; }
+    };
+    private static final int MAX_PLAYLIST_BYTES = 512 * 1024;
+    private static final int MAX_SEGMENTS = 2048;
+    private static final int MAX_REQUESTS = 8;
+    private static final int MAX_LOCAL_CONNECTIONS = 16;
+    private static final Pattern RANGE = Pattern.compile("bytes=([0-9]{0,19})-([0-9]{0,19})");
+    private static final Pattern CONTENT_RANGE = Pattern.compile("bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})");
+    private static final Pattern UNSATISFIABLE = Pattern.compile("bytes \\*/[0-9]{1,19}");
+    private static final Pattern TARGET_DURATION = Pattern.compile("#EXT-X-TARGETDURATION:[1-9][0-9]{0,9}");
+    private static final Pattern EXTINF = Pattern.compile("(#EXTINF:[0-9]{1,10}(?:\\.[0-9]{1,9})?,).*");
+    private static final String BYTE_RANGE = "[1-9][0-9]{0,18}(?:@[0-9]{1,19})?";
+    private static final Pattern EXT_BYTE_RANGE = Pattern.compile("#EXT-X-BYTERANGE:" + BYTE_RANGE);
+    // The shared rewriter leaves inline data URIs unchanged; this lease cannot.
+    private static final Pattern EXT_MAP = Pattern.compile("#EXT-X-MAP:URI=\"(?!data:)[^\"]+\"(?:,BYTERANGE=\"" + BYTE_RANGE + "\")?");
+    private static final Pattern VALUE_TAG = Pattern.compile("#EXT-X-(?:VERSION|MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE):[0-9]{1,19}");
+    private static final Pattern LITERAL_ADDRESS = Pattern.compile("[0-9.]+");
+    private static final Set<String> TRANSPORT_HEADERS = Set.of("accept-encoding", "connection", "content-length",
+            "expect", "host", "if-range", "keep-alive", "proxy-authenticate", "proxy-authorization",
+            "proxy-connection", "range", "te", "trailer", "transfer-encoding", "upgrade");
+
+    private final HttpUrl upstream;
+    private final boolean hls;
+    private final Headers headers;
+    private final OkHttpClient client;
+    private final String prefix = "/mpv-vod-queue/" + UUID.randomUUID() + "/";
+    private final String rootPath;
+    private final Loopback server = new Loopback();
+    private final Set<Call> active = new HashSet<>();
+    private boolean closed;
+    private byte[] playlist;
+    private Map<String, HttpUrl> resources = Map.of();
+    private String playbackUrl;
+    private volatile boolean nativeMediaRequest;
+
+    private VodMpvQueueTransport(HttpUrl upstream, Headers headers, Interceptor exchange) {
+        this.upstream = upstream;
+        this.headers = headers;
+        hls = upstream.encodedPath().toLowerCase(Locale.ROOT).endsWith(".m3u8");
+        rootPath = prefix + (hls ? "index.m3u8" : "index.mp4");
+        OkHttpClient.Builder builder = new OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+                .connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
+                .dns(host -> requirePublicAddresses(Dns.SYSTEM.lookup(host)))
+                .addInterceptor(SiteApi::followPreparedRedirects)
+                .addInterceptor(chain -> {
+                    Request request = chain.request();
+                    requireTarget(request.url());
+                    if (!sameOrigin(upstream, request.url())) {
+                        Request.Builder sanitized = request.newBuilder();
+                        for (String name : headers.names()) sanitized.removeHeader(name);
+                        request = sanitized.build();
+                    }
+                    return chain.proceed(request);
+                });
+        if (exchange != null) builder.addInterceptor(exchange);
+        client = builder.build();
+    }
+
+    /** Verifies the item and starts its loopback lease; call on a worker. */
+    public static VodMpvQueueTransport open(String upstream, Map<String, String> headers) throws IOException {
+        return open(upstream, headers, null);
+    }
+
+    // The test exchange runs after the same target, redirect, and header policy as real traffic.
+    static VodMpvQueueTransport open(String upstream, Map<String, String> headers, Interceptor exchange) throws IOException {
+        return open(upstream, headers, exchange, ignored -> { });
+    }
+
+    public static VodMpvQueueTransport openBound(String upstream, Map<String, String> headers,
+                                                  java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
+        return open(upstream, headers, null, owner);
+    }
+
+    private static VodMpvQueueTransport open(String upstream, Map<String, String> headers, Interceptor exchange,
+                                              java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
+        VodMpvQueueTransport lease = null;
+        try {
+            if (upstream == null || !SiteApi.isRemoteDirectUrl(upstream)) throw refused();
+            HttpUrl target = HttpUrl.get(upstream);
+            requireTarget(target);
+            Headers.Builder fixed = new Headers.Builder();
+            if (headers != null) {
+                for (Map.Entry<String, String> header : headers.entrySet()) {
+                    if (!TRANSPORT_HEADERS.contains(header.getKey().toLowerCase(Locale.ROOT))) {
+                        fixed.set(header.getKey(), header.getValue());
+                    }
+                }
+            }
+            lease = new VodMpvQueueTransport(target, fixed.build(), exchange);
+            owner.accept(lease);
+            lease.prepare();
+            synchronized (lease.active) {
+                if (lease.closed) throw refused();
+                lease.server.start(5000, true);
+                lease.playbackUrl = "http://" + lease.server.authority() + lease.rootPath;
+            }
+            return lease;
+        } catch (IOException | RuntimeException ignored) {
+            if (lease != null) lease.close();
+            throw refused();
+        }
+    }
+
+    public boolean hasNativeMediaRequest() { return nativeMediaRequest; }
+
+    public String playbackUrl() {
+        return playbackUrl;
+    }
+
+    @Override
+    public void close() {
+        List<Call> calls;
+        synchronized (active) {
+            if (closed) return;
+            closed = true;
+            calls = List.copyOf(active);
+        }
+        for (Call call : calls) call.cancel();
+        server.stop();
+        client.connectionPool().evictAll();
+    }
+
+    private void prepare() throws IOException {
+        String probe = hls ? null : "bytes=0-15";
+        try (Fetch fetch = fetch(upstream, false, probe, true)) {
+            Response response = fetch.response;
+            requireIdentity(response);
+            if (!hls) {
+                if (response.code() != 200 && response.code() != 206) throw refused();
+                if (response.code() == 206) checkContentRange(response, probe, false);
+                if (!isMp4(response.peekBody(16).bytes())) throw refused();
+                return;
+            }
+            if (response.code() != 200 || response.body().contentLength() > MAX_PLAYLIST_BYTES) throw refused();
+            var source = response.body().source();
+            if (source.request(MAX_PLAYLIST_BYTES + 1L)) throw refused();
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source.readByteArray())).toString();
+            String checked = checkedPlaylist(text);
+            Map<String, HttpUrl> paths = new HashMap<>();
+            Map<HttpUrl, String> names = new HashMap<>();
+            HttpUrl base = response.request().url();
+            var result = HlsPlaylistRewriter.rewrite(checked, null, (uri, cacheable, context) -> {
+                HttpUrl target = base.resolve(uri);
+                try {
+                    requireTarget(target);
+                } catch (IOException denied) {
+                    throw new IllegalArgumentException();
+                }
+                String path = target.encodedPath().toLowerCase(Locale.ROOT);
+                if (path.endsWith(".m3u") || path.endsWith(".m3u8") || names.size() >= MAX_SEGMENTS) {
+                    throw new IllegalArgumentException();
+                }
+                // The locked FFmpeg HLS demuxer requires a recognized segment extension.
+                String suffix = isFragmentedMp4(path) ? ".mp4" : ".ts";
+                String route = names.computeIfAbsent(target, ignored -> prefix + "resource/" + names.size() + suffix);
+                paths.put(route, target);
+                return new HlsPlaylistRewriter.MappedUri(route, route);
+            });
+            playlist = result.text().getBytes(StandardCharsets.UTF_8);
+            if (playlist.length > 2 * MAX_PLAYLIST_BYTES) throw refused();
+            resources = Map.copyOf(paths);
+        }
+    }
+
+    private static String checkedPlaylist(String text) throws IOException {
+        String[] lines = text.split("\n", -1);
+        if (!lines[0].equals("#EXTM3U") && !lines[0].equals("#EXTM3U\r")) throw refused();
+        StringBuilder result = new StringBuilder("#EXTM3U\n");
+        int segments = 0;
+        boolean targetDuration = false;
+        boolean pendingSegment = false;
+        boolean byterange = false;
+        boolean ended = false;
+        for (int i = 1; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty() || (line.startsWith("#") && !line.startsWith("#EXT"))) continue;
+            if (ended || line.length() > 4096 || line.contains("{$") || line.chars().anyMatch(Character::isISOControl)) {
+                throw refused();
+            }
+            if (!line.startsWith("#")) {
+                if (!pendingSegment || ++segments > MAX_SEGMENTS) throw refused();
+                pendingSegment = false;
+                byterange = false;
+            } else if (line.equals("#EXT-X-ENDLIST")) {
+                ended = true;
+            } else if (TARGET_DURATION.matcher(line).matches()) {
+                if (targetDuration) throw refused();
+                targetDuration = true;
+            } else if (line.startsWith("#EXTINF:")) {
+                Matcher duration = EXTINF.matcher(line);
+                if (pendingSegment || !duration.matches()) throw refused();
+                pendingSegment = true;
+                line = duration.group(1);
+            } else if (EXT_BYTE_RANGE.matcher(line).matches()) {
+                if (!pendingSegment || byterange) throw refused();
+                byterange = true;
+            } else if (!VALUE_TAG.matcher(line).matches() && !EXT_MAP.matcher(line).matches()
+                    && !line.equals("#EXT-X-PLAYLIST-TYPE:VOD") && !line.equals("#EXT-X-DISCONTINUITY")
+                    && !line.equals("#EXT-X-INDEPENDENT-SEGMENTS") && !line.equals("#EXT-X-KEY:METHOD=NONE")) {
+                throw refused();
+            }
+            result.append(line).append('\n');
+        }
+        if (!ended || !targetDuration || pendingSegment || segments == 0) throw refused();
+        return result.toString();
+    }
+
+    private Fetch fetch(HttpUrl url, boolean head, String range, boolean probe) throws IOException {
+        Request.Builder request = new Request.Builder().url(url).headers(headers).header("Accept-Encoding", "identity");
+        if (head) request.head();
+        if (range != null) request.header("Range", range);
+        Call call = client.newCall(request.build());
+        if (probe) call.timeout().timeout(12, TimeUnit.SECONDS);
+        synchronized (active) {
+            if (closed || active.size() >= MAX_REQUESTS) throw refused();
+            active.add(call);
+        }
+        try {
+            return new Fetch(call, call.execute());
+        } catch (IOException | RuntimeException ignored) {
+            release(call);
+            throw refused();
+        }
+    }
+
+    private void release(Call call) {
+        synchronized (active) {
+            active.remove(call);
+        }
+    }
+
+    private NanoHTTPD.Response relay(HttpUrl target, boolean ts, boolean head, String range) throws IOException {
+        Fetch fetch = fetch(target, head, range, false);
+        boolean streaming = false;
+        try {
+            Response response = fetch.response;
+            requireIdentity(response);
+            if (response.code() == 416 && range != null) {
+                var result = empty(Status.RANGE_NOT_SATISFIABLE);
+                String contentRange = response.header("Content-Range", "");
+                if (UNSATISFIABLE.matcher(contentRange).matches()) result.addHeader("Content-Range", contentRange);
+                return result;
+            }
+            boolean partial = response.code() == 206;
+            if (!partial && response.code() != 200) throw refused();
+            long length = partial ? checkContentRange(response, range, head) : responseLength(response, head);
+            if (!head) {
+                if (hls) {
+                    byte[] bytes = response.peekBody(ts ? 189 : 16).bytes();
+                    if (!(ts ? isTs(bytes) : isFragment(bytes))) throw refused();
+                } else if (!partial || (length >= 16 && response.header("Content-Range", "").startsWith("bytes 0-"))) {
+                    if (!isMp4(response.peekBody(16).bytes())) throw refused();
+                }
+            }
+            Status status = partial ? Status.PARTIAL_CONTENT : Status.OK;
+            String mime = ts ? TS_MIME : MP4_MIME;
+            var body = head ? new ByteArrayInputStream(new byte[0]) : fetch.stream();
+            NanoHTTPD.Response result = length >= 0
+                    ? NanoHTTPD.newFixedLengthResponse(status, mime, body, length)
+                    : NanoHTTPD.newChunkedResponse(status, mime, body);
+            if (partial) result.addHeader("Content-Range", response.header("Content-Range"));
+            if (partial || "bytes".equalsIgnoreCase(response.header("Accept-Ranges"))) result.addHeader("Accept-Ranges", "bytes");
+            streaming = !head;
+            return result;
+        } finally {
+            if (!streaming) fetch.close();
+        }
+    }
+
+    private static void requireIdentity(Response response) throws IOException {
+        List<String> encodings = response.headers("Content-Encoding");
+        if (!encodings.isEmpty() && (encodings.size() != 1 || !encodings.get(0).equalsIgnoreCase("identity"))) throw refused();
+    }
+
+    private static long responseLength(Response response, boolean head) throws IOException {
+        List<String> lengths = response.headers("Content-Length");
+        if (lengths.isEmpty()) return head ? -1 : response.body().contentLength();
+        if (lengths.size() != 1) throw refused();
+        long length = Long.parseLong(lengths.get(0));
+        if (length < 0 || (!head && response.body().contentLength() >= 0 && response.body().contentLength() != length)) throw refused();
+        return length;
+    }
+
+    private static long checkContentRange(Response response, String range, boolean head) throws IOException {
+        if (range == null || response.headers("Content-Range").size() != 1) throw refused();
+        Matcher requested = RANGE.matcher(range);
+        Matcher returned = CONTENT_RANGE.matcher(response.header("Content-Range", ""));
+        if (!requested.matches() || !returned.matches()) throw refused();
+        long start = Long.parseLong(returned.group(1));
+        long end = Long.parseLong(returned.group(2));
+        long total = Long.parseLong(returned.group(3));
+        long length = end - start + 1;
+        long declared = responseLength(response, head);
+        if (end < start || end >= total || (declared >= 0 && length != declared)) throw refused();
+        String first = requested.group(1);
+        String last = requested.group(2);
+        if (first.isEmpty()) {
+            if (start != Math.max(0, total - Long.parseLong(last)) || end != total - 1) throw refused();
+        } else if (start != Long.parseLong(first) || (!last.isEmpty() && end > Long.parseLong(last))) {
+            throw refused();
+        }
+        return length;
+    }
+
+    private static boolean validRange(String value) {
+        Matcher match = RANGE.matcher(value);
+        if (!match.matches()) return false;
+        String start = match.group(1);
+        String end = match.group(2);
+        try {
+            if (start.isEmpty()) return !end.isEmpty() && Long.parseLong(end) > 0;
+            return end.isEmpty() ? Long.parseLong(start) >= 0 : Long.parseLong(start) <= Long.parseLong(end);
+        } catch (NumberFormatException malformed) {
+            return false;
+        }
+    }
+
+    private static boolean isFragmentedMp4(String path) {
+        return path.endsWith(".mp4") || path.endsWith(".m4s") || path.endsWith(".m4a")
+                || path.endsWith(".cmfv") || path.endsWith(".cmfa") || path.endsWith(".mov");
+    }
+
+    private static boolean isMp4(byte[] prefix) {
+        if (prefix.length < 16 || !hasBox(prefix, "ftyp")) return false;
+        long size = ByteBuffer.wrap(prefix).getInt() & 0xffffffffL;
+        return size >= 16 && (size % 4) == 0;
+    }
+
+    private static boolean isFragment(byte[] prefix) {
+        return isMp4(prefix) || hasBox(prefix, "styp") || hasBox(prefix, "sidx")
+                || hasBox(prefix, "moof") || hasBox(prefix, "mdat") || hasBox(prefix, "emsg");
+    }
+
+    private static boolean isTs(byte[] prefix) {
+        return prefix.length != 0 && prefix[0] == 0x47 && (prefix.length < 189 || prefix[188] == 0x47);
+    }
+
+    private static boolean hasBox(byte[] prefix, String type) {
+        return prefix.length >= 8 && prefix[4] == type.charAt(0) && prefix[5] == type.charAt(1)
+                && prefix[6] == type.charAt(2) && prefix[7] == type.charAt(3);
+    }
+
+    private static boolean sameOrigin(HttpUrl first, HttpUrl second) {
+        return first.host().equals(second.host()) && first.port() == second.port() && first.scheme().equals(second.scheme());
+    }
+
+    private static void requireTarget(HttpUrl target) throws IOException {
+        if (target == null || target.fragment() != null || !target.username().isEmpty() || !target.password().isEmpty()) {
+            throw refused();
+        }
+        String host = target.host();
+        if (host.equals("localhost") || host.endsWith(".localhost") || host.endsWith(".")) throw refused();
+        if (host.indexOf(':') >= 0 || LITERAL_ADDRESS.matcher(host).matches()) {
+            requirePublicAddresses(List.of(InetAddress.getByName(host)));
+        }
+    }
+
+    static List<InetAddress> requirePublicAddresses(List<InetAddress> addresses) throws UnknownHostException {
+        if (addresses.isEmpty()) throw new UnknownHostException("Queue transport destination refused");
+        for (InetAddress address : addresses) {
+            byte[] bytes = address.getAddress();
+            int first = bytes[0] & 0xff;
+            int second = bytes[1] & 0xff;
+            if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                    || address.isSiteLocalAddress() || address.isMulticastAddress()
+                    || (bytes.length == 4 && (first == 0 || first >= 224 || (first == 100 && second >= 64 && second <= 127)))
+                    || (bytes.length == 16 && (first & 0xe0) != 0x20)) {
+                throw new UnknownHostException("Queue transport destination refused");
+            }
+        }
+        return addresses;
+    }
+
+    private static IOException refused() {
+        return new IOException("Queue transport refused");
+    }
+
+    private static NanoHTTPD.Response empty(NanoHTTPD.Response.IStatus status) {
+        return NanoHTTPD.newFixedLengthResponse(status, "text/plain", "");
+    }
+
+    private final class Loopback extends NanoHTTPD {
+        Loopback() {
+            super(LOOPBACK, 0);
+            setAsyncRunner(new DefaultAsyncRunner() {
+                @Override
+                public void exec(ClientHandler handler) {
+                    synchronized (active) {
+                        if (closed || getRunning().size() >= MAX_LOCAL_CONNECTIONS) handler.close();
+                        else super.exec(handler);
+                    }
+                }
+            });
+        }
+
+        String authority() {
+            return LOOPBACK + ":" + getListeningPort();
+        }
+
+        @Override
+        protected boolean useGzipWhenAccepted(NanoHTTPD.Response response) {
+            return false;
+        }
+
+        @Override
+        public NanoHTTPD.Response serve(IHTTPSession request) {
+            NanoHTTPD.Response result = serveLease(request);
+            result.closeConnection(true);
+            result.addHeader("Cache-Control", "no-store");
+            return result;
+        }
+
+        private NanoHTTPD.Response serveLease(IHTTPSession request) {
+            if (!authority().equals(request.getHeaders().get("host"))) return empty(Status.NOT_FOUND);
+            String query = request.getQueryParameterString();
+            if (query != null && !query.isEmpty()) return empty(Status.NOT_FOUND);
+            String path = request.getUri();
+            boolean root = rootPath.equals(path);
+            HttpUrl target = root ? upstream : resources.get(path);
+            if (target == null) return empty(Status.NOT_FOUND);
+            boolean head = request.getMethod() == Method.HEAD;
+            if (!head && request.getMethod() != Method.GET) {
+                var result = empty(Status.METHOD_NOT_ALLOWED);
+                result.addHeader("Allow", "GET, HEAD");
+                return result;
+            }
+            String range = request.getHeaders().get("range");
+            if (range != null && !validRange(range)) return empty(Status.RANGE_NOT_SATISFIABLE);
+            if (root && hls) {
+                return newFixedLengthResponse(Status.OK, PLAYLIST_MIME, new ByteArrayInputStream(playlist), playlist.length);
+            }
+            try {
+                if (!head) nativeMediaRequest = true;
+                return relay(target, hls && path.endsWith(".ts"), head, range);
+            } catch (IOException | RuntimeException ignored) {
+                return empty(BAD_GATEWAY);
+            }
+        }
+    }
+
+    private final class Fetch implements Closeable {
+        private final Call call;
+        private final Response response;
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        Fetch(Call call, Response response) {
+            this.call = call;
+            this.response = response;
+        }
+
+        FilterInputStream stream() {
+            return new FilterInputStream(response.body().byteStream()) {
+                @Override
+                public int read(byte[] bytes, int offset, int length) throws IOException {
+                    try {
+                        return super.read(bytes, offset, length);
+                    } catch (IOException ignored) {
+                        throw refused();
+                    }
+                }
+
+                @Override
+                public void close() {
+                    Fetch.this.close();
+                }
+            };
+        }
+
+        @Override
+        public void close() {
+            if (!released.compareAndSet(false, true)) return;
+            try {
+                response.close();
+            } finally {
+                release(call);
+            }
+        }
+    }
+}
