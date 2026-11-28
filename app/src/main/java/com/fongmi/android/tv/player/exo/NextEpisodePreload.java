@@ -19,6 +19,8 @@ import com.fongmi.android.tv.player.PlaybackAutoContextStore;
 import com.fongmi.android.tv.player.PlaybackResourceClassifier;
 import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.playback.vod.VodPreloader;
+import com.fongmi.android.tv.playback.vod.NextEpisodeResolution;
+import com.fongmi.android.tv.playback.vod.isolation.VodResolveClient;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.web.WebHomeInlineVodStore;
@@ -41,6 +43,9 @@ public final class NextEpisodePreload {
     public record Target(String content, String site, String line, String current, String flag, String next) {}
 
     private final VodPreloader playback = new VodPreloader();
+    private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedPythonPlayer payload) {}
+
+    private final NextEpisodeResolution<Resolved> resolved = new NextEpisodeResolution<>();
     private Target candidate;
     private Player player;
     private MediaItem current;
@@ -72,12 +77,18 @@ public final class NextEpisodePreload {
         }
         var session = PlaybackAutoContextStore.process().snapshot().session();
         var traffic = ExoPreloadTrafficCoordinator.process();
+        boolean python = SiteApi.supportsPythonPreload(target.site());
+        boolean withinWindow = !python || item.localConfiguration != null
+                && item.localConfiguration.drmConfiguration == null && !exo.isCurrentMediaItemLive()
+                && SiteApi.isRemoteDirectUrlShape(item.localConfiguration.uri.toString())
+                && NextEpisodeResolution.withinWindow(exo.getCurrentPosition(), exo.getDuration(),
+                        exo.getPlaybackParameters().speed);
         if (playback.update(toTarget(target), now, playing,
-                !attempted && !traffic.isActive(session) && systemAllows(session)) == null) return;
+                withinWindow && !attempted && !traffic.isActive(session) && systemAllows(session)) == null) return;
         var registration = traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
         if (!registration.active()) return;
         attempted = true;
-        Job job = new Job(this, exo, target, session, registration);
+        Job job = new Job(this, exo, target, session, registration, python);
         active = job;
         exo.addListener(job);
         WORKER.execute(job);
@@ -87,8 +98,23 @@ public final class NextEpisodePreload {
         return new VodPreloader.Target(target.content(), target.site(), target.flag(), target.current(), target.next());
     }
 
+    public SiteApi.PreparedPythonPlayer takePrepared(Player activePlayer, String content, String site,
+                                                      String line, String flag, String id) {
+        if (activePlayer != player || !PreloadSetting.isNextEpisodePreload()) {
+            resolved.clear();
+            return null;
+        }
+        var prepared = resolved.take(new NextEpisodeResolution.Key(content, site, line, flag, id),
+                android.os.SystemClock.elapsedRealtime());
+        cancelOwned();
+        if (prepared == null || prepared.current() != activePlayer.getCurrentMediaItem()
+                || !prepared.session().equals(PlaybackAutoContextStore.process().snapshot().session())) return null;
+        return prepared.payload();
+    }
+
     public void reset() {
         cancelOwned();
+        resolved.clear();
         playback.reset();
         candidate = null;
         current = null;
@@ -137,6 +163,8 @@ public final class NextEpisodePreload {
         private final Player player;
         private final Target target;
         private final PlaybackAutoContext.SessionToken session;
+        private final boolean python;
+        private final VodResolveClient resolver;
         private final ExoPreloadTrafficCoordinator.Registration registration;
         private final int configuration = VodConfig.getCid();
         private final NextEpisodeRequest.TransferCancellation transfer = new NextEpisodeRequest.TransferCancellation();
@@ -146,12 +174,14 @@ public final class NextEpisodePreload {
         private boolean detached;
 
         Job(NextEpisodePreload owner, Player player, Target target, PlaybackAutoContext.SessionToken session,
-            ExoPreloadTrafficCoordinator.Registration registration) {
+            ExoPreloadTrafficCoordinator.Registration registration, boolean python) {
             this.owner = owner;
             this.player = player;
             this.target = target;
             this.session = session;
             this.registration = registration;
+            this.python = python;
+            this.resolver = python ? new VodResolveClient(App.get()) : null;
         }
 
         @Override public void onEvents(Player player, Player.Events events) {
@@ -163,6 +193,7 @@ public final class NextEpisodePreload {
             NextEpisodeCache current = task;
             if (current != null) current.cancel();
             transfer.cancel();
+            if (resolver != null) resolver.close();
             if (!detached) {
                 detached = true;
                 player.removeListener(this);
@@ -171,8 +202,14 @@ public final class NextEpisodePreload {
 
         @Override public void run() {
             Publication completed = null;
+            SiteApi.PreparedPythonPlayer preparedResult = null;
             try {
                 if (!available()) return;
+                if (python) {
+                    if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_start");
+                    preparedResult = SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver);
+                    return;
+                }
                 Result result = SiteApi.directPlayerContentForPreload(target.site(), target.flag(), target.next());
                 if (!available() || !eligible(result)) return;
                 PlaySpec spec = PlaySpec.from(result, "", null).checkUa();
@@ -211,7 +248,14 @@ public final class NextEpisodePreload {
                 // A speculative error is not a playback error.
             } finally {
                 Publication result = completed;
+                SiteApi.PreparedPythonPlayer prepared = preparedResult;
                 App.post(() -> {
+                    if (prepared != null && active == this && available() && safeBuffer(player)
+                            && player.getCurrentMediaItem() == owner.current && target.equals(owner.candidate)) {
+                        owner.resolved.publish(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(),
+                                target.flag(), target.next()), new Resolved(session, owner.current, prepared), prepared.created());
+                        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_ready");
+                    }
                     if (result != null && active == this && available()
                             && player.getCurrentMediaItem() == owner.current && safeBuffer(player)) {
                         NextEpisodeCache.publishReady(result.identity(), result.key(), result.deadline(), result.version());

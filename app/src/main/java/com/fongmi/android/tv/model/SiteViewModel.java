@@ -141,12 +141,17 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void playerContent(String key, String flag, String id) {
+        playerContent(key, flag, id, null);
+    }
+
+    public void playerContent(String key, String flag, String id, SiteApi.PreparedPythonPlayer prepared) {
         VodPlayRequest request = VodPlayRequest.create(key, flag, id);
         playback.requestPlayer(request);
         cancelPlayerFuture();
         player.setValue(null);
         FluentFuture<Result> future = FluentFuture.from(playerExecutor.submit(
-                        () -> SiteApi.playerContent(request.getKey(), request.getFlag(), request.getId())))
+                        () -> SiteApi.playerContent(request.getKey(), request.getFlag(), request.getId(),
+                                com.fongmi.android.tv.setting.PlayerSetting.getPlayer(), prepared)))
                 .withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
         futures.put(TaskType.PLAYER, future);
         future.addCallback(Task.callback(

@@ -1,7 +1,13 @@
 import os
 import requests
 from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import ast
 import json
+import hashlib
+import sys
+import types
+import uuid
 
 
 def spider(cache, api, file_name=None):
@@ -10,6 +16,95 @@ def spider(cache, api, file_name=None):
     download(path, api)
     name = name.split('.')[0]
     return SourceFileLoader(name, path).load_module().Spider()
+
+
+def spider_with_version(cache, api, file_name=None):
+    name = file_name or os.path.basename(api)
+    path = cache + '/' + name
+    download(path, api)
+    name = name.split('.')[0]
+    with open(path, "rb") as source:
+        snapshot = source.read()
+    code = compile(snapshot, path, "exec")
+    spec = spec_from_loader(name, SourceFileLoader(name, path))
+    previous = sys.modules.get(name)
+    module = previous if previous is not None else module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        exec(code, module.__dict__)
+        return module.Spider(), hashlib.sha256(snapshot).hexdigest()
+    except BaseException:
+        if previous is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = previous
+        raise
+
+
+def spider_from_snapshot(cache, snapshot, file_name):
+    name = file_name.split('.')[0]
+    path = cache + '/' + file_name
+    if not isinstance(snapshot, bytes):
+        snapshot = bytes(int(value) & 255 for value in snapshot)
+    writeFile(path, snapshot)
+    code = compile(snapshot, path, "exec")
+    spec = spec_from_loader(name, SourceFileLoader(name, path))
+    module = module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        exec(code, module.__dict__)
+        return module.Spider()
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+
+
+_LOCAL_BRIDGE_NAMES = {"Proxy", "getProxyUrl", "getCache", "setCache", "delCache", "removeCache"}
+_LOCAL_BRIDGE_MODULES = {"java", "com", "android", "threading", "multiprocessing", "subprocess"}
+
+
+def _preload_code(source, path):
+    tree = ast.parse(source, filename=path)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _LOCAL_BRIDGE_NAMES:
+            return None
+        if isinstance(node, ast.Name) and node.id in _LOCAL_BRIDGE_NAMES:
+            return None
+        if isinstance(node, ast.alias) and (node.name in _LOCAL_BRIDGE_NAMES
+                                            or node.name.split('.')[0] in _LOCAL_BRIDGE_MODULES):
+            return None
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split('.')[0] in _LOCAL_BRIDGE_MODULES:
+            return None
+    return compile(tree, path, "exec")
+
+
+def _no_local_bridge(*args, **kwargs):
+    raise RuntimeError("local proxy/cache unavailable while preparing another episode")
+
+
+def preload_player_content(path, site_key, extend, flag, episode, vip_flags, snapshot=None):
+    if snapshot is None:
+        with open(path, "rb") as source:
+            snapshot = source.read()
+    if not isinstance(snapshot, (str, bytes)):
+        snapshot = bytes(int(value) & 255 for value in snapshot)
+    code = _preload_code(snapshot, path)
+    if code is None:
+        return None
+    name = "_webhtv_preload_" + uuid.uuid4().hex
+    module = types.ModuleType(name)
+    module.__file__ = path
+    sys.modules[name] = module
+    try:
+        exec(code, module.__dict__)
+        instance = module.Spider()
+        instance.siteKey = site_key
+        for helper in _LOCAL_BRIDGE_NAMES - {"Proxy"}:
+            setattr(instance, helper, _no_local_bridge)
+        init(instance, extend)
+        return playerContent(instance, flag, episode, vip_flags)
+    finally:
+        sys.modules.pop(name, None)
 
 
 def download(path, api):

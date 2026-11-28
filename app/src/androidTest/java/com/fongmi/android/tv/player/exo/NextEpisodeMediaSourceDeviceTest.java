@@ -224,7 +224,64 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(false, true);
     }
 
+    @Test public void preparedTransportRefusesLocalRedirectBeforeRequest() throws Exception {
+        var manager = context().getSystemService(android.net.ConnectivityManager.class);
+        var addresses = manager.getLinkProperties(manager.getActiveNetwork()).getLinkAddresses();
+        String host = addresses.stream().map(android.net.LinkAddress::getAddress)
+                .filter(java.net.Inet4Address.class::isInstance).findFirst().orElseThrow().getHostAddress();
+        var unwanted = new AtomicInteger();
+        var server = new NanoHTTPD(host, 0) {
+            @Override public Response serve(IHTTPSession request) {
+                if (request.getUri().equals("/final.mp4")) return newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "safe");
+                if (request.getUri().startsWith("/proxy")) {
+                    unwanted.incrementAndGet();
+                    return newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "unsafe");
+                }
+                var response = newFixedLengthResponse(Response.Status.REDIRECT, MIME_PLAINTEXT, "");
+                response.addHeader("Location", request.getUri().equals("/good.mp4") ? "/final.mp4" : "/proxy.mp4");
+                return response;
+            }
+        };
+        try {
+            server.start();
+            var client = new okhttp3.OkHttpClient.Builder().followRedirects(false)
+                    .addInterceptor(com.fongmi.android.tv.api.SiteApi::followPreparedRedirects).build();
+            String base = "http://" + host + ":" + server.getListeningPort();
+            try (var response = client.newCall(new okhttp3.Request.Builder().url(base + "/good.mp4").build()).execute()) {
+                assertEquals("safe", response.body().string());
+            }
+            org.junit.Assert.assertThrows(java.io.IOException.class,
+                    () -> client.newCall(new okhttp3.Request.Builder().url(base + "/bad.mp4").build()).execute().close());
+            assertEquals("proxy must never receive a request", 0, unwanted.get());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test public void pythonPreparedResultsDoNotAcceptExtractorOriginsWithMediaSuffixes() {
+        assertTrue(com.fongmi.android.tv.api.SiteApi.isRemoteDirectUrl("https://cdn.example/video.mp4"));
+        org.junit.Assert.assertFalse(com.fongmi.android.tv.api.SiteApi.isRemoteDirectUrl("https://www.youtube.com/video.mp4"));
+        org.junit.Assert.assertFalse(com.fongmi.android.tv.api.SiteApi.isRemoteDirectUrl("https://youtu.be/playlist.m3u8"));
+        org.junit.Assert.assertFalse(com.fongmi.android.tv.api.SiteApi.isRemoteDirectUrl("https://cdn.example/indirect.strm"));
+    }
+
+    @Test public void realPythonPagePreResolvesAndDoesNotRepeatTheSlowNextEpisodeRequest() throws Exception {
+        checkRealVodPage(true, false, true);
+    }
+
     private void checkRealVodPage(boolean automatic, boolean background) throws Exception {
+        checkRealVodPage(automatic, background, false);
+    }
+
+    @Test public void refusedPreparedRedirectTriggersOneNormalResolveOnTheSameCutover() throws Exception {
+        checkRealVodPage(true, false, true, true);
+    }
+
+    private void checkRealVodPage(boolean automatic, boolean background, boolean python) throws Exception {
+        checkRealVodPage(automatic, background, python, false);
+    }
+
+    private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected) throws Exception {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var network = context().getSystemService(android.net.ConnectivityManager.class);
         var active = network.getActiveNetwork();
@@ -249,8 +306,10 @@ public class NextEpisodeMediaSourceDeviceTest {
             var site = new com.fongmi.android.tv.bean.Site();
             site.setKey(siteKey);
             site.setName("E-SP14 fixture");
-            site.setType(1);
-            site.setApi(server.url("catalog"));
+            site.setType(python ? 3 : 1);
+            site.setApi(server.url(python ? "fixture.py" : "catalog"));
+            if (python) server.pythonFixture = true;
+            server.rejectFirstPythonResult = rejected;
             server.catalog = new org.json.JSONObject().put("list", new org.json.JSONArray().put(new org.json.JSONObject()
                     .put("vod_id", id).put("vod_name", "Controlled next episode").put("vod_play_from", "direct")
                     .put("vod_play_url", "Episode 1$" + server.url("current.mp4") + "#Episode 2$" + server.url("episode.mp4")))).toString();
@@ -296,10 +355,15 @@ public class NextEpisodeMediaSourceDeviceTest {
             String content = siteKey + com.fongmi.android.tv.db.AppDatabase.SYMBOL + id
                     + com.fongmi.android.tv.db.AppDatabase.SYMBOL + com.fongmi.android.tv.api.config.VodConfig.getCid();
             String identity = NextEpisodeCache.identity(content, server.url("episode.mp4"), "");
-            awaitPage(() -> NextEpisodeCache.readyKey(identity, android.os.SystemClock.elapsedRealtime()) != null,
-                    34_000, "real VOD clock should warm its adjacent episode");
+            if (python) {
+                awaitPage(() -> server.pythonNextResolutions.get() != 0, 38_000, "Python should request the next result before the current episode ends");
+                main(() -> assertTrue("the current episode is still playing", isPlayingPageUri(page.get(), server.url("current.mp4"))));
+            } else {
+                awaitPage(() -> NextEpisodeCache.readyKey(identity, android.os.SystemClock.elapsedRealtime()) != null,
+                        34_000, "real VOD clock should warm its adjacent episode");
+            }
             int starts = server.startRequests.get();
-            assertTrue(starts > 0);
+            if (!python) assertTrue(starts > 0);
             if (!automatic) {
                 var activityClass = com.fongmi.android.tv.ui.activity.VideoActivity.class;
                 var getFlag = activityClass.getDeclaredMethod("getFlag");
@@ -315,6 +379,17 @@ public class NextEpisodeMediaSourceDeviceTest {
             }
             awaitPage(() -> isPlayingPageUri(page.get(), server.url("episode.mp4")), automatic ? 45_000 : 20_000,
                     "real episode 2 playing");
+            if (python) {
+                assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.pythonNextResolutions.get());
+                assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
+                main(() -> {
+                    var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                    var extras = view.getPlayer().getCurrentMediaItem().requestMetadata.extras;
+                    assertEquals("only the accepted prepared cutover keeps guarded transport", !rejected,
+                            extras != null && extras.getBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT));
+                });
+                return;
+            }
             if (server.conditionalRequests.get() == 0) {
                 main(() -> {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
@@ -666,6 +741,10 @@ public class NextEpisodeMediaSourceDeviceTest {
         volatile byte[] mp4;
         volatile byte[] currentMp4;
         volatile String catalog;
+        volatile boolean pythonFixture;
+        volatile boolean rejectFirstPythonResult;
+        final AtomicInteger refusedProxyRequests = new AtomicInteger();
+        final AtomicInteger pythonNextResolutions = new AtomicInteger();
         volatile String etag;
         final AtomicInteger conditionalRequests = new AtomicInteger();
         final AtomicReference<String> lastConditionalRange = new AtomicReference<>();
@@ -687,6 +766,30 @@ public class NextEpisodeMediaSourceDeviceTest {
             String uri = request.getUri();
             if (uri.equals("/current.mp4")) currentRequests.incrementAndGet();
             if (uri.equals("/catalog") && catalog != null) return newFixedLengthResponse(Response.Status.OK, "application/json", catalog);
+            if (pythonFixture && uri.equals("/fixture.py")) {
+                return newFixedLengthResponse(Response.Status.OK, "text/plain", "import json\nimport urllib.request\n"
+                        + "class Spider:\n"
+                        + "    def getDependence(self): return []\n"
+                        + "    def init(self, extend): pass\n"
+                        + "    def detailContent(self, ids):\n"
+                        + "        with urllib.request.urlopen('" + url("catalog") + "') as r: return json.load(r)\n"
+                        + "    def playerContent(self, flag, episode, vip):\n"
+                        + "        if episode.endswith('/episode.mp4'):\n"
+                        + "            with urllib.request.urlopen('" + url("resolve-python") + "') as r: episode = r.read().decode()\n"
+                        + "        return {'url': episode, 'parse': 0}\n");
+            }
+            if (pythonFixture && uri.equals("/resolve-python")) {
+                int count = pythonNextResolutions.incrementAndGet();
+                android.os.SystemClock.sleep(1_250);
+                return newFixedLengthResponse(Response.Status.OK, "text/plain",
+                        url(rejectFirstPythonResult && count == 1 ? "refused.mp4" : "episode.mp4"));
+            }
+            if (rejectFirstPythonResult && uri.equals("/refused.mp4")) {
+                var redirect = newFixedLengthResponse(Response.Status.REDIRECT, MIME_PLAINTEXT, "");
+                redirect.addHeader("Location", "/proxy.mp4");
+                return redirect;
+            }
+            if (rejectFirstPythonResult && uri.equals("/proxy.mp4")) refusedProxyRequests.incrementAndGet();
             if (uri.equals("/vod.m3u8")) {
                 String playlist = splitRanges ? "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:3\n"
                         + "#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3,\n#EXT-X-BYTERANGE:512@0\nstart.aac\n"
