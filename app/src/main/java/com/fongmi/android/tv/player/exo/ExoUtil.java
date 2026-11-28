@@ -299,7 +299,7 @@ public class ExoUtil {
     public static Map<String, String> extractHeaders(MediaItem item) {
         Bundle extras = item.requestMetadata.extras;
         if (extras == null) return new HashMap<>();
-        return extras.keySet().stream().filter(key -> extras.getString(key) != null).collect(Collectors.toMap(key -> key, extras::getString));
+        return extras.keySet().stream().filter(key -> !NextEpisodePreload.STARTUP_CACHE_EXTRA.equals(key) && extras.getString(key) != null).collect(Collectors.toMap(key -> key, extras::getString));
     }
 
     private static int getVideoRenderMode(int decode) {

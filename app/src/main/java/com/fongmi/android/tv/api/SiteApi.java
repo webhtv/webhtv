@@ -195,6 +195,21 @@ public class SiteApi {
     }
 
     @NonNull
+    public static Result directPlayerContentForPreload(String key, String flag, String id) {
+        if (WebHomeInlineVodStore.KEY.equals(key)) return Result.empty();
+        Site site = VodConfig.get().getSite(key);
+        if (site.isEmpty() || site.getType() >= 3 || !site.getPlayUrl().isEmpty() || !Sniffer.isVideoFormat(id)) {
+            return Result.empty();
+        }
+        Result result = new Result();
+        result.setUrl(id);
+        result.setFlag(flag);
+        result.setHeader(new java.util.HashMap<>(site.getHeader()));
+        result.setParse(0);
+        return result;
+    }
+
+    @NonNull
     public static Result searchContent(@NonNull Site site, @NonNull String keyword, boolean quick, @NonNull String page) throws Exception {
         SpiderDebug.log("search", "site=%s,keyword=%s,quick=%s,page=%s", site.getName(), keyword, quick, page);
         boolean hasPage = !page.equals("1");
