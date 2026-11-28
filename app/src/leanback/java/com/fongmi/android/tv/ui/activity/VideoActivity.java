@@ -1304,6 +1304,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void getPlayer(Flag flag, Episode episode) {
+        getPlayer(flag, episode, null);
+    }
+
+    private void getPlayer(Flag flag, Episode episode, SiteApi.PreparedPythonPlayer prepared) {
         invalidateAutoDanmaku();
         mPendingPlayer = null;
         cancelKeySeek();
@@ -1327,7 +1331,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (shouldUseImmersiveAudio()) setAudioStageVisible(true);
         SpiderDebug.log("video-flow", "player audio stage cost=%dms visible=%s", System.currentTimeMillis() - step, isMusicLike());
         step = System.currentTimeMillis();
-        mViewModel.playerContent(getKey(), playFlag, episode.getUrl());
+        if (prepared == null) mViewModel.playerContent(getKey(), playFlag, episode.getUrl());
+        else mViewModel.playerContent(getKey(), playFlag, episode.getUrl(), prepared);
         SpiderDebug.log("video-flow", "player content request dispatch cost=%dms", System.currentTimeMillis() - step);
         mBinding.widget.title.setSelected(true);
         updateHistory(episode);
@@ -3412,6 +3417,11 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void onRefresh() {
         cancelKeySeek();
+        Flag targetFlag = mFlagAdapter.getItemCount() == 0 ? null : getFlag();
+        Episode targetEpisode = targetFlag == null || mEpisodeAdapter.getItemCount() == 0 ? null : getEpisode();
+        var prepared = targetEpisode == null || player() == null ? null : mNextEpisodePreload.takePrepared(
+                player().getPlayer(), getHistoryKey(), getKey(), targetFlag.getFlag(),
+                getEpisodePlayFlag(targetFlag, targetEpisode), targetEpisode.getUrl());
         saveHistory();
         player().stop();
         player().clear();
@@ -3420,7 +3430,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         clearKaraokeState();
         if (mFlagAdapter.getItemCount() == 0) return;
         if (mEpisodeAdapter.getItemCount() == 0) return;
-        getPlayer(getFlag(), getEpisode());
+        Flag flag = getFlag();
+        Episode episode = getEpisode();
+        getPlayer(flag, episode, flag == targetFlag && episode == targetEpisode ? prepared : null);
     }
 
     private boolean onResetToggle() {
@@ -5624,6 +5636,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     @Override
     protected void onReload(String msg) {
+        if (PlayerManager.RELOAD_PREPARED_REFUSED.equals(msg)) {
+            if (player() != null && mViewModel != null && isOwner()
+                    && player().isCurrentVodResult(mViewModel.getPlayer().getValue())) {
+                mNextEpisodePreload.reset();
+                onRefresh();
+            }
+            return;
+        }
         if (PlayerManager.RELOAD_LUT_WARMUP.equals(msg)) {
             if (SpiderDebug.isEnabled()) SpiderDebug.log("lut-ui", "auto refresh after lut warmup playback failure key=%s episode=%s", getKey(), getEpisode() == null ? null : getEpisode().getName());
             onRefresh();

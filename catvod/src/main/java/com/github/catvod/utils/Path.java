@@ -34,8 +34,13 @@ public class Path {
         return file != null && file.exists() && file.length() > 0;
     }
 
+    private static volatile File rootOverride;
+
+    public static void setRootOverride(File root) { rootOverride = root; }
+
     public static File root() {
-        return Environment.getExternalStorageDirectory();
+        File root = rootOverride;
+        return root == null ? Environment.getExternalStorageDirectory() : root;
     }
 
     public static File cache() {

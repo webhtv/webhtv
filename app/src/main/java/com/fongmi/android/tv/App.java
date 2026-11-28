@@ -2,6 +2,8 @@ package com.fongmi.android.tv;
 
 import android.app.Activity;
 import android.app.Application;
+
+import com.fongmi.android.tv.playback.vod.isolation.VodResolveService;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
@@ -89,14 +91,14 @@ public class App extends Application implements Application.ActivityLifecycleCal
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(base);
-        if (PlaybackRecoveryMonitor.isRecoveryProcess(base)) return;
+        if (PlaybackRecoveryMonitor.isRecoveryProcess(base) || VodResolveService.isWorkerProcess(base)) return;
         Init.set(base);
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
-        if (PlaybackRecoveryMonitor.isRecoveryProcess(this)) return;
+        if (PlaybackRecoveryMonitor.isRecoveryProcess(this) || VodResolveService.isWorkerProcess(this)) return;
         PlaybackMemoryMonitor.process().initialize(this);
         PlaybackSystemConditionMonitor.process().initialize(this);
         Setting.applyLanguage();
@@ -116,13 +118,13 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     @Override
     public void onTrimMemory(int level) {
-        if (!PlaybackRecoveryMonitor.isRecoveryProcess(this)) PlaybackMemoryMonitor.process().onTrimMemory(level);
+        if (!PlaybackRecoveryMonitor.isRecoveryProcess(this) && !VodResolveService.isWorkerProcess(this)) PlaybackMemoryMonitor.process().onTrimMemory(level);
         super.onTrimMemory(level);
     }
 
     @Override
     public void onLowMemory() {
-        if (!PlaybackRecoveryMonitor.isRecoveryProcess(this)) PlaybackMemoryMonitor.process().onLowMemory();
+        if (!PlaybackRecoveryMonitor.isRecoveryProcess(this) && !VodResolveService.isWorkerProcess(this)) PlaybackMemoryMonitor.process().onLowMemory();
         super.onLowMemory();
     }
 

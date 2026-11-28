@@ -292,7 +292,7 @@ public class MediaSourceFactory implements MediaSource.Factory {
         }
     }
 
-    static boolean isConcatenatingUrl(String url) {
+    public static boolean isConcatenatingUrl(String url) {
         return url != null && url.contains(CONCAT_SOURCE_SEPARATOR) && url.contains(CONCAT_DURATION_SEPARATOR);
     }
 
@@ -321,9 +321,11 @@ public class MediaSourceFactory implements MediaSource.Factory {
         applyHeaders(getHttpDataSourceFactory(), headers);
         String url = mediaItem.requestMetadata.mediaUri != null ? mediaItem.requestMetadata.mediaUri.toString() : "";
         AssFontSet fonts = assSession == null ? null : assSession.beginMediaFonts();
-        if (isConcatenatingUrl(url)) return createConcatenatingMediaSource(mediaItem, url);
-        if (NextEpisodePreload.canReadStartupCache(mediaItem)) {
-            return createPlaybackSourceWithStartupCache(mediaItem, headers, fonts);
+        boolean prepared = mediaItem.requestMetadata.extras != null
+                && mediaItem.requestMetadata.extras.getBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT);
+        if (!prepared && isConcatenatingUrl(url)) return createConcatenatingMediaSource(mediaItem, url);
+        if (prepared || NextEpisodePreload.canReadStartupCache(mediaItem)) {
+            return createPlaybackSourceWithStartupCache(mediaItem, headers, fonts, prepared);
         }
         if (fonts != null || mediaItem.localConfiguration != null && mediaItem.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context) {
             // Bind the collection to this source's extractors. Old loaders cannot populate a new video.
@@ -336,11 +338,28 @@ public class MediaSourceFactory implements MediaSource.Factory {
     }
 
     private MediaSource createPlaybackSourceWithStartupCache(MediaItem item, Map<String, String> headers,
-                                                              @Nullable AssFontSet fonts) {
-        var http = new OkHttpDataSource.Factory(OkHttp.player());
+                                                              @Nullable AssFontSet fonts, boolean prepared) {
+        var client = OkHttp.player();
+        if (prepared) {
+            var dns = client.dns();
+            client = client.newBuilder().followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY)
+                    .addInterceptor(com.fongmi.android.tv.api.SiteApi::followPreparedRedirects)
+                    .dns(host -> {
+                        var addresses = dns.lookup(host);
+                        if (addresses.stream().anyMatch(address -> address.isLoopbackAddress() || address.isAnyLocalAddress())) {
+                            var error = new java.net.UnknownHostException("Prepared playback local destination refused");
+                            error.initCause(new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused());
+                            throw error;
+                        }
+                        return addresses;
+                    }).build();
+        }
+        var http = new OkHttpDataSource.Factory(client);
         applyHeaders(http, headers);
-        var upstream = new DefaultDataSource.Factory(App.get(), http);
-        var cache = createPlaybackCacheDataSource(getCache(), upstream, headers, item);
+        DataSource.Factory cache = prepared
+                ? new androidx.media3.datasource.ResolvingDataSource.Factory(getCacheDataSource(http),
+                        com.fongmi.android.tv.api.SiteApi::checkPreparedDataSpec)
+                : createPlaybackCacheDataSource(getCache(), new DefaultDataSource.Factory(App.get(), http), headers, item);
         var tracked = new PlaybackBytePositionDataSource.Factory(cache);
         var prioritized = new PriorityTaskDataSource.Factory(tracked, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK, false);
         var extractors = fonts != null || item.localConfiguration != null
