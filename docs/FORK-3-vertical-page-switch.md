@@ -1,11 +1,40 @@
 # FORK-3 竖屏短剧整页上下滑切集
 
+## 当前恢复锚点：2026-11-28 beta 同步
+
+- 用户明确要求提交/推送、合并最新beta并中文PR；当前`dev3`基线`94fda2788987027a6e9066a243b14fac90cdc2d6`，merge head `be252a3d070b9e30eb3c8bc23e97a575f18603b5`，guard `FORK-3-BETA-SYNC`保护276初始dirty路径。
+- 目标beta位于`Silent1566/webhtv`，本地beta追踪`origin/beta`；CLI默认上游和旧upstream remote没有beta，不修改remote配置，PR显式指定该fork仓库的`dev3 → beta`。最新远端SHA已通过Git fetch与GitHub分支API核对一致。
+- 外部提交处置：`6acdda877ba54dd5b3ed6fc5ff59b95c34e4aaa9`是同一空peer触摸修复，保留；`be252a3d070b9e30eb3c8bc23e97a575f18603b5`是将它合入beta的PR #606 merge，保留。origin/dev3为前者且已是beta祖先，合并beta即保留远端dev3，不强推、不直接推beta。无依赖/native/接口升级。
+- 单一add/add冲突：Mobile设备测试同名，本地5例与远端1例意图合并为6例，保留项目已有TestCase/main线程捕获风格；新增严格回调断言防止缺peer时查询/切换/预备集数或取消播放器手势。生产文件自动合并，保留远端全事件peer缺失放行与本地page/feature启用前置检查，不改阈值或动画。
+- 边界仅guard声明的VerticalPageSwitcher.java、Mobile设备测试与本文；合并run1已完成验收。冲突复审发现新增用例插入时漏了page() helper声明，已在同一边界修正并经过最终编译/设备6用例验证，未交付错误代码。
+- 合并后单次组合Gradle验证 **BUILD SUCCESSFUL in 11m**：Mobile64 Java、APK/设备测试APK，以及Leanback64 Java编译通过；定向XML为音频策略11、速度状态4、手势判定3，共 **18测试、0失败/错误/跳过**，日志`F:/temp/fork3-beta-merge-validation-20261128.log`。编译缓存/资源重建导致耗时超初估，未扩展矩阵或降低门槛。
+- 安装合并后的Mobile64及设备测试APK到5558，同一设备回归套件 **OK (6 tests)**，日志`F:/temp/fork3-beta-merged-device-20261128.log`。电视版仅编译通过，遥控器实播未测；真实长按/松手实测为前述修复阶段证据，不混称合并后已重跑。厂商音频直出/HDMI/offload/DRM硬件仍未覆盖。
+- 当前同步验收后以`Task-Guard: FORK-3-BETA-SYNC`原子merge提交和`recovery/FORK-3-BETA-SYNC/<timestamp>`annotated tag闭环；将推送dev3及本任务新标签，在Silent1566/webhtv创建中文dev3→beta PR，不直接推beta、不强推、不推全部tags。下一动作：执行该闭环并交付PR链接。历史触摸/倍速证据如下。
+
 ## Recovery anchor
 
 - 目标：竖屏全屏播放时，上下滑直接切上一集/下一集（抖音式整页切换），不破坏既有亮度/音量/进度手势。
-- 状态：实施中。来源 fork `wyicibo1-netizen/webhtv`（`dc1cc9d1f96cde9fcff3a1dcd6230b260571be33` 主提交 + `05e7c88b1cb7e97c3a5c7d56c46af6becbfe7852` 双层页去闪 + `dc580f7b1c33551213dbfb8b182638c4b7f484da` 黑场过渡）。
-- 分支/HEAD：`dev2` / `84a839632f5207f26c24eb7b16425be4e2e9ec8a`。
-- 下一步：装机验收（截图 + 手势实测）后提交。
+- 当前续修（2026-11-28）：用户要求修复5558长按触发崩溃；准确栈为`VerticalPageSwitcher.onTouchEvent:70`空peer动画调用，在倍速回调之前。最小修复为ACTION_DOWN先检查page/peer/功能启用，再访问View；不改变已启用的切页/回弹规则。
+- 分支/基线：`dev3` / `d72f02ba9ed5533c147d300e82be205871ac1895`；guard `FORK-3-TOUCH-NULL`。本轮仅`VerticalPageSwitcher.java`、Mobile专用`VerticalPageSwitcherDeviceTest.java`、本文3路径。277初始dirty路径（包括未提交SPEED-01验证记录）全部保护，不纳入提交。
+- 当前状态：已实施并验证，仅移动ACTION_DOWN检查顺序并补page/peer非空判断；设备回归RED 5例4失败→GREEN 5/5，已有判定单测3/3；Mobile64新APK构建/安装及5558真实长按/快速松手/短按通过。当前进程崩溃日志0行，视频生命周期/片源重建测量计数0；只待guard finish提交/tag。
+- 验收：缺页/缺peer或disabled完整触摸序列返回false且不改View；enabled依然跟手/取消；设备红灯后最小修复转绿，最终安装APK用真实系统输入验证长按、松手/快速重复及实际3x/1x，不再用纯回调冒充完整手势。
+- 回滚：本轮最终`Task-Guard: FORK-3-TOUCH-NULL`原子提交及`recovery/FORK-3-TOUCH-NULL/<timestamp>`；不改播放器/native/依赖，不推送。旧fork来源及历史设备记录保留如下。
+- 下一步：完成本地guard finish原子提交与annotated恢复tag；更广泛厂商音频直出仍沿SPEED-01真机验证边界，不把本轮PCM/触摸修复冒充所有设备已验。
+
+## 2026-11-28 横屏/平板触摸崩溃续修验收
+
+- 根因：`episodePeer`只在默认layout声明，layout-land/layout-sw600dp/layout-sw600dp-land缺失；旧ACTION_DOWN先访问peer.animate再检查enabled，因此正常横屏触摸也崩溃，尚未进入倍速回调。修复在reset后、任何View操作前判断page/peer可用与enabled，不改监听器接线/阈值/动画。
+- 五例Mobile专用真实Android测试位于`app/src/androidTestMobile/java/com/fongmi/android/tv/ui/custom/VerticalPageSwitcherDeviceTest.java`，避免影响Leanback编译：disabled+缺peer、enabled+缺peer、缺page完整DOWN/MOVE/UP/CANCEL放行；disabled不修改View状态；enabled仍跟手、显示peer并可取消。主线程异常转交JUnit而不吞掉失败。
+- RED：对原安装版本运行同一测试，5测试4失败（空View第70/67行及disabled修改translation）；日志`F:/temp/fork3-touch-device-red-20261128.log`。测试APK构建成功2m33s。GREEN：安装修复APK后同一测试APK、同一命令，**OK (5 tests)**；日志`F:/temp/fork3-touch-device-green-20261128.log`。
+- 同一次最终Gradle调用：`:app:testMobileArm64_v8aDebugUnitTest --tests *VerticalPageSwitchGesturesTest :app:assembleMobileArm64_v8aDebug`，**BUILD SUCCESSFUL in 3m26s**；已有单测XML3测试、0失败/错误/跳过；日志`F:/temp/fork3-touch-fix-build-20261128.log`。普通编译/APK测试不替代实际装机输入。
+- 5558/API28实际样片为设备既有`/sdcard/Movies/mov_bbb.mp4`，PCM。因保留的用户详情模式将推送送到TMDB详情页，最终使用已有direct-mode Intent extras、app自身run-as identity与明确`--user 0`打开非exported VideoActivity，没有修改设置/manifest；冷启动/权限参数错误已纠正，不算生产回归。
+- **真实输入而非回调模拟**：系统`input touchscreen swipe 380 220 380 220`，分别1600ms长按、650ms快速长按与200ms短按。Python驱动同步发送ADB输入，Frida仅观察真实原函数、主线程时钟与视频生命周期（使用工具官方Java bridge），不调用onSpeedUp/onSpeedEnd冒充触摸。初版CLI输出缓冲曾使输入晚到、不触发回调，改为同步RPC驱动后才裁决通过。
+- 实际函数返回时观察：普通`onSpeedUp=3`→`onSpeedEnd=1`，快速同样3→1；普通/快速各1Up1End，200ms短按没有新增Up/End。有效回调时间普通1133ms、快速168ms，App PID始终22914、Player hash57326315、恢复后STATE_READY/playing=true/PCM。
+- 稳定恢复窗口：普通506ms媒体/504ms墙钟≈1.004x，快速505/507≈0.996x。切速受已有音频缓冲影响；未声称零延迟或把跨3x→1x混合窗口称稳态3x。
+- 观察注册覆盖`rebuildAudioPipeline/rebuildPlayer/startInternal`及video `onPositionReset/onDisabled/onReset/onCodecReleased`，测量阶段计数均0；fixture准备seek排除。当前PID crash buffer**0行**，`F:/temp/fork3-final-crash-buffer.log`。完整JSON及实际输入记录`F:/temp/fork3-native-result.json`、`fork3-native-speed-confirmed.log`、可复跑驱动`fork3-native-driver.py`/`fork3-real-rpc.js`。
+- 同视口前/中/后实际screencap保存在`F:/temp/fork3-native-{before,during,after}.png`，中间帧有视频及倍速HUD；只证明采样画面，不扩展为全帧或厂商硬件证明。已仅清理本轮27158观察器、对应5558 forward与设备临时截图，保持新APK安装/原数据和速度1x；其它模拟器未操作。
+- 最终生产diff仅一行检查移动/补null条件，`git diff --check`退出0；277初始dirty路径含SPEED-01未提交验证文档保持，任务提交恰好3路径。未改播放器/native/依赖/UI版式，无新发现未路由缺陷。
+- 原子源码状态以`Task-Guard: FORK-3-TOUCH-NULL`提交及`recovery/FORK-3-TOUCH-NULL/<timestamp>`annotated tag定位；完整ID和验证文本由guard finish本地记录保存，不推送。回滚仅revert该原子提交。
 
 ## 决策：移植（窄适配），不引入新版式
 

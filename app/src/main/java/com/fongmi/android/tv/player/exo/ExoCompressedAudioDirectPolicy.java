@@ -31,6 +31,7 @@ import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.crawler.diagnostics.DiagnosticEvent;
 
 import java.nio.ByteBuffer;
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -183,6 +184,31 @@ public final class ExoCompressedAudioDirectPolicy
         }
     }
 
+    private volatile boolean pcmSpeedTransitionPending;
+    private volatile boolean speedPcmEnabled = true;
+    private volatile WeakReference<ExoSpeedAudioRenderer> speedAudioRenderer = new WeakReference<>(null);
+
+    void registerSpeedAudioRenderer(ExoSpeedAudioRenderer renderer) {
+        speedAudioRenderer = new WeakReference<>(renderer);
+    }
+
+    void releaseSpeedAudioRenderer(ExoSpeedAudioRenderer renderer) {
+        if (speedAudioRenderer.get() == renderer) speedAudioRenderer = new WeakReference<>(null);
+    }
+
+    public ExoSpeedAudioRenderer getSpeedAudioRenderer() {
+        return speedAudioRenderer.get();
+    }
+
+    public void setSpeedPcmEnabled(boolean enabled) {
+        speedPcmEnabled = enabled;
+    }
+
+    public void setPcmSpeedTransitionPending(boolean pending) {
+        pcmSpeedTransitionPending = pending;
+        if (pending) vendorDirectConfigs.clear();
+    }
+
     /**
      * Sets the rate the next output selection must serve. A non-1.0 rate cannot run on the vendor
      * compressed output: nothing in that path implements rate change (this build leaves Media3's
@@ -194,13 +220,14 @@ public final class ExoCompressedAudioDirectPolicy
     }
 
     private boolean speedRequiresPcm() {
-        return Math.abs(playbackSpeed - 1f) > 0.001f;
+        return pcmSpeedTransitionPending
+                || (speedPcmEnabled && Math.abs(playbackSpeed - 1f) > 0.001f);
     }
 
     @Override
     public AudioOffloadSupport getAudioOffloadSupport(
             Format format, AudioAttributes audioAttributes) {
-        if (!audioPassthroughEnabled) return AudioOffloadSupport.DEFAULT_UNSUPPORTED;
+        if (!audioPassthroughEnabled || speedRequiresPcm()) return AudioOffloadSupport.DEFAULT_UNSUPPORTED;
         OutputKey key = OutputKey.from(format);
         DirectKey directKey = key == null ? null
                 : new DirectKey(key, effectiveAttributes(audioAttributes));
@@ -253,7 +280,9 @@ public final class ExoCompressedAudioDirectPolicy
             @Override
             public AudioOutputProvider.FormatSupport getFormatSupport(
                     AudioOutputProvider.FormatConfig config) {
-                if (!audioPassthroughEnabled && !MimeTypes.AUDIO_RAW.equals(config.format.sampleMimeType)) {
+                if ((!audioPassthroughEnabled || speedRequiresPcm())
+                        && !MimeTypes.AUDIO_RAW.equals(config.format.sampleMimeType)) {
+                    vendorDirectConfigs.clear();
                     return AudioOutputProvider.FormatSupport.UNSUPPORTED;
                 }
                 AudioOutputProvider.FormatSupport standard =
@@ -307,8 +336,9 @@ public final class ExoCompressedAudioDirectPolicy
             public AudioOutputProvider.OutputConfig getOutputConfig(
                     AudioOutputProvider.FormatConfig config)
                     throws AudioOutputProvider.ConfigurationException {
-                if (!audioPassthroughEnabled && !MimeTypes.AUDIO_RAW.equals(config.format.sampleMimeType)) {
-                    throw new AudioOutputProvider.ConfigurationException("Audio passthrough is disabled");
+                if ((!audioPassthroughEnabled || speedRequiresPcm())
+                        && !MimeTypes.AUDIO_RAW.equals(config.format.sampleMimeType)) {
+                    throw new AudioOutputProvider.ConfigurationException("Encoded output requires native playback speed and passthrough");
                 }
                 OutputKey key = OutputKey.from(config.format);
                 AudioAttributes attributes = effectiveAttributes(config.audioAttributes);

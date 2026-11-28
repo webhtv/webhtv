@@ -1674,41 +1674,42 @@ public class PlayerManager implements ParseCallback {
         logNetworkGuard(String.format(java.util.Locale.US,
                 "apply request reason=%s requested=%.3f current=%.3f user=%.3f state=%d playing=%s loading=%s",
                 reason, speed, current, userPlaybackSpeed, player.getPlaybackState(), player.isPlaying(), player.isLoading()));
+        if (prepareExoAudioForSpeed(speed, current, reason)) return;
         if (Math.abs(current - speed) < 0.001f) return;
-        prepareExoAudioForSpeed(speed, current, reason);
         player.setPlaybackParameters(player.getPlaybackParameters().withSpeed(speed));
         logNetworkGuard(String.format(java.util.Locale.US,
                 "apply result reason=%s requested=%.3f actual=%.3f", reason, speed, player.getPlaybackParameters().speed));
         PlaybackTrace.log("exo-network-protection", playbackTrace.current(), "speed %.3f->%.3f reason=%s user=%.2f", current, speed, reason, userPlaybackSpeed);
     }
 
-    /**
-     * Tells the EXO engine the rate before the player applies it, and gives an already running
-     * compressed output the chance to become PCM once. A vendor compressed track is decoded by the
-     * device, so neither the sink's processors nor a later speed value can change its rate; only a
-     * pipeline that selects the format again at this rate can. Rebuilding on every change would
-     * reload the media for nothing, hence the one-shot guards: the rate has to leave 1x, the
-     * current output still has to be that compressed output, and a rebuild that re-applies the
-     * speed must not arrive here again.
-     */
-    private void prepareExoAudioForSpeed(float speed, float current, String reason) {
-        if (!(engine instanceof ExoPlayerEngine exo)) return;
+    private boolean prepareExoAudioForSpeed(float speed, float current, String reason) {
+        if (!(engine instanceof ExoPlayerEngine exo)) return false;
+        Player expectedPlayer = player;
+        if (exo.applyPlaybackParametersForSpeed(player.getPlaybackParameters().withSpeed(speed), () -> {
+            if (player != expectedPlayer || engine != exo) return;
+            userPlaybackSpeed = player.getPlaybackParameters().speed;
+            networkProtectionSpeed = 1f;
+            Notify.show(R.string.error_play_stage_audio_output);
+        })) return true;
         exo.setPlaybackSpeed(speed);
-        if (speedChangeAudioRebuildInProgress
-                || Math.abs(speed - 1f) < 0.001f
+        // Tunneling remains the existing shared audio/video contract, outside this audio-only seam.
+        if (speedChangeAudioRebuildInProgress || Math.abs(speed - 1f) < 0.001f
                 || Math.abs(current - 1f) >= 0.001f
-                || player.getPlaybackState() != Player.STATE_READY) return;
+                || player.getPlaybackState() != Player.STATE_READY) return false;
         AudioPlaybackDiagnostics.OutputMode mode = getAudioPlaybackDiagnostics().outputMode();
         if (mode != AudioPlaybackDiagnostics.OutputMode.PASSTHROUGH
-                && mode != AudioPlaybackDiagnostics.OutputMode.COMPRESSED_DIRECT) return;
+                && mode != AudioPlaybackDiagnostics.OutputMode.COMPRESSED_DIRECT) return false;
+        // Non-tunneled PCM/FFmpeg outputs never need the old whole-player rebuild.
+        if (!exo.isTunnelingEnabledForSession()) return false;
         speedChangeAudioRebuildInProgress = true;
         try {
             PlaybackTrace.log("exo-audio-direct", playbackTrace.current(),
-                    "speed %.3f->%.3f reason=%s rebuild=pcm", current, speed, reason);
+                    "speed %.3f->%.3f reason=%s rebuild=pcm tunnel=true", current, speed, reason);
             rebuildAudioPipeline();
         } finally {
             speedChangeAudioRebuildInProgress = false;
         }
+        return false;
     }
 
     private void resetNetworkProtectionSession(String reason) {
