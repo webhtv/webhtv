@@ -18,12 +18,18 @@ public final class NextEpisodeResolution<T> {
     }
 
     public T take(Key key, long now) {
-        Entry<T> previous = entry;
+        T previous = peek(key, now);
         clear();
-        if (previous == null || !previous.key().equals(key) || now < previous.at()
-                || now - previous.at() > MAX_AGE_MS) return null;
+        return previous;
+    }
+
+    public T peek(Key key, long now) {
+        Entry<T> previous = entry;
+        if (previous == null || !previous.key().equals(key) || !isFresh(previous.at(), now)) return null;
         return previous.value();
     }
+
+    public static boolean isFresh(long readyAt, long now) { return now >= readyAt && now - readyAt <= MAX_AGE_MS; }
 
     public void clear() { entry = null; }
 

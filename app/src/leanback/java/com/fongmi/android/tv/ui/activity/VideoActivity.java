@@ -1174,29 +1174,104 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private final NextEpisodePreload mNextEpisodePreload = new NextEpisodePreload();
+    private final com.fongmi.android.tv.playback.vod.VodEpisodeQueue mVodEpisodeQueue =
+            new com.fongmi.android.tv.playback.vod.VodEpisodeQueue(this::canCommitVodEpisodeQueue,
+                    this::saveVodQueuePredecessor, this::applyVodEpisodeQueue, this::fallbackVodEpisodeQueue);
     private boolean mNextEpisodePreloadForeground;
 
-    private void updateNextEpisodePreload() {
+    private NextEpisodePreload.Target nextEpisodePreloadTarget() {
         if (!mNextEpisodePreloadForeground || isInPictureInPictureMode()
                 || !com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
                 || !isOwner() || isFinishing() || isDestroyed() || mHistory == null || service() == null
                 || player() == null || !player().isExo() || player().isRepeatOne() || isAudioOnly() || isMusicLike()
                 || mHistory.getOpening() > 0 || hasDiscNavigationTimeline()) {
-            mNextEpisodePreload.reset();
-            return;
+            return null;
         }
+        return logicalVodQueueTarget();
+    }
+
+    private NextEpisodePreload.Target logicalVodQueueTarget() {
         Flag flag = getFlag();
         Episode current = getEpisode();
         Episode next = getAdjacentEpisode(true);
-        NextEpisodePreload.Target target = flag == null || current == null || next == null || next.isSelected()
+        return flag == null || current == null || next == null || next.isSelected()
                 || next.getUrl().isEmpty() ? null
                 : new NextEpisodePreload.Target(getHistoryKey(), getKey(), flag.getFlag(), current.getUrl(),
                         getEpisodePlayFlag(flag, next), next.getUrl());
-        mNextEpisodePreload.tick(player().getPlayer(), target, android.os.SystemClock.elapsedRealtime());
+    }
+
+    private void updateNextEpisodePreload() {
+        var target = nextEpisodePreloadTarget();
+        if (target == null) {
+            resetNextEpisodePreload();
+            return;
+        }
+        var owner = player();
+        var nativePlayer = owner.getPlayer();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (mVodEpisodeQueue.isRefused(target)) { resetNextEpisodePreload(); return; }
+        mNextEpisodePreload.tick(nativePlayer, target, now, mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay());
+        var draft = canCommitVodEpisodeQueue(target) ? mNextEpisodePreload.peekPlaylistResult(nativePlayer, target, now) : null;
+        mVodEpisodeQueue.offer(owner, mHistory.getEnding() > 0 ? null : target, draft,
+                draft == null ? null : buildMetadata().buildUpon().setSubtitle(getAdjacentEpisode(true).getName()).build());
+    }
+
+    private boolean canCommitVodEpisodeQueue(NextEpisodePreload.Target target) {
+        return target.equals(nextEpisodePreloadTarget()) && mHistory.getEnding() <= 0;
+    }
+
+    private void resetNextEpisodePreload() {
+        mVodEpisodeQueue.cancel();
+        mNextEpisodePreload.reset();
+    }
+
+    private void fallbackVodEpisodeQueue(com.fongmi.android.tv.playback.vod.VodEpisodeQueue.Cutover cutover, boolean moved) {
+        if (isFinishing() || isDestroyed() || !isOwner() || player() == null || mViewModel == null
+                || !cutover.target().equals(logicalVodQueueTarget())) return;
+        resetNextEpisodePreload();
+        if (!moved) { onRefresh(); return; }
+        saveVodQueuePredecessor(cutover);
+        Episode next = getAdjacentEpisode(true);
+        Flag flag = getFlag();
+        if (next == null || flag == null) return;
+        mFlagAdapter.toggle(next);
+        setEpisodeAdapter(flag.getEpisodes());
+        updateHistory(next, false);
+        onRefresh(false);
+    }
+
+    private void saveVodQueuePredecessor(com.fongmi.android.tv.playback.vod.VodEpisodeQueue.Cutover cutover) {
+        if (mHistory == null || service() == null || !isOwner()) return;
+        if (cutover.predecessorPosition() >= 0) mHistory.setPosition(cutover.predecessorPosition());
+        if (cutover.predecessorDuration() > 0) mHistory.setDuration(cutover.predecessorDuration());
+        PlaybackEventCollector.get().updateHistory(mHistory);
+        PlaybackEventCollector.get().onStop(null);
+        if (!Setting.isIncognito()) {
+            mHistory.setCreateTime(System.currentTimeMillis());
+            saveHistorySnapshot(false);
+        }
+    }
+
+    private void applyVodEpisodeQueue(com.fongmi.android.tv.playback.vod.VodEpisodeQueue.Cutover cutover) {
+        Flag flag = getFlag();
+        Episode next = getAdjacentEpisode(true);
+        if (flag == null || next == null || mViewModel == null) {
+            fallbackVodEpisodeQueue(cutover, true);
+            return;
+        }
+        mFlagAdapter.toggle(next);
+        setEpisodeAdapter(flag.getEpisodes());
+        prepareVodEpisodeUi(flag, next);
+        mBinding.widget.title.setSelected(true);
+        updateHistory(next, false);
+        resetNextEpisodePreload();
+        mViewModel.adoptVodPlaylistResult(cutover.draft().result(), cutover.draft().prepared());
+        onTracksChanged();
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE", "native_transition");
     }
 
     private void invalidateVodRequests() {
-        mNextEpisodePreload.reset();
+        resetNextEpisodePreload();
         mPendingDetail = null;
         mPendingPlayer = null;
         if (mViewModel != null) {
@@ -1307,7 +1382,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         getPlayer(flag, episode, null);
     }
 
-    private void getPlayer(Flag flag, Episode episode, SiteApi.PreparedPythonPlayer prepared) {
+    private String prepareVodEpisodeUi(Flag flag, Episode episode) {
         invalidateAutoDanmaku();
         mPendingPlayer = null;
         cancelKeySeek();
@@ -1318,7 +1393,6 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         String previousEpisodeKey = Objects.toString(mPlaybackEpisodeKey, "");
         mPlaybackEpisodeKey = audioQueueEpisodeKey(episode);
         mSkipKaraokeTrackAutoLoad = isMusicLike() && !TextUtils.isEmpty(previousEpisodeKey) && !TextUtils.equals(previousEpisodeKey, mPlaybackEpisodeKey);
-        SpiderDebug.log("video-flow", "player start key=%s flag=%s episode=%s url=%s", getKey(), playFlag, episode.getName(), episode.getUrl());
         mInlineLyrics = getEpisodeInlineLyrics(episode);
         long step = System.currentTimeMillis();
         applyPlaybackArtwork(episode);
@@ -1331,9 +1405,15 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (shouldUseImmersiveAudio()) setAudioStageVisible(true);
         SpiderDebug.log("video-flow", "player audio stage cost=%dms visible=%s", System.currentTimeMillis() - step, isMusicLike());
         step = System.currentTimeMillis();
+        return playFlag;
+    }
+
+    private void getPlayer(Flag flag, Episode episode, SiteApi.PreparedPythonPlayer prepared) {
+        String playFlag = prepareVodEpisodeUi(flag, episode);
+        SpiderDebug.log("video-flow", "player start key=%s flag=%s episode=%s url=%s", getKey(), playFlag, episode.getName(), episode.getUrl());
         if (prepared == null) mViewModel.playerContent(getKey(), playFlag, episode.getUrl());
         else mViewModel.playerContent(getKey(), playFlag, episode.getUrl(), prepared);
-        SpiderDebug.log("video-flow", "player content request dispatch cost=%dms", System.currentTimeMillis() - step);
+        SpiderDebug.log("video-flow", "player content dispatch complete");
         mBinding.widget.title.setSelected(true);
         updateHistory(episode);
         showProgress();
@@ -1365,6 +1445,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mBinding.control.parse.setVisibility(isUseParse() ? View.VISIBLE : View.GONE);
         PlayerManager danmakuManager = player();
         String beforeTrace = danmakuManager.getPlaybackTraceId();
+        if (mVodEpisodeQueue.isApplying(result)) {
+            player().setMetadata(buildMetadata());
+            player().setDanmaku(Danmaku.empty());
+            searchAutoDanmaku(result, danmakuManager, com.fongmi.android.tv.player.PlaybackTrace.NONE);
+            return;
+        }
         if (mHistory.getPosition() > 0 || mHistory.getOpening() > 0 || isUseParse()) {
             NextEpisodePreload.discardReady();
         }
@@ -3416,13 +3502,18 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void onRefresh() {
+        onRefresh(true);
+    }
+
+    private void onRefresh(boolean savePrevious) {
+        mVodEpisodeQueue.cancel();
         cancelKeySeek();
         Flag targetFlag = mFlagAdapter.getItemCount() == 0 ? null : getFlag();
         Episode targetEpisode = targetFlag == null || mEpisodeAdapter.getItemCount() == 0 ? null : getEpisode();
         var prepared = targetEpisode == null || player() == null ? null : mNextEpisodePreload.takePrepared(
                 player().getPlayer(), getHistoryKey(), getKey(), targetFlag.getFlag(),
                 getEpisodePlayFlag(targetFlag, targetEpisode), targetEpisode.getUrl());
-        saveHistory();
+        if (savePrevious) saveHistory();
         player().stop();
         player().clear();
         mClock.setCallback(null);
@@ -3885,6 +3976,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             mHistory.setCreateTime(System.currentTimeMillis());
         }
         if (exit && service() != null) PlaybackEventCollector.get().onStop(player());
+        saveHistorySnapshot(exit);
+    }
+
+    private void saveHistorySnapshot(boolean exit) {
         if (!canSavePlaybackHistory(mHistory)) return;
         History history = mHistory.copy();
         Task.execute(() -> {
@@ -3901,9 +3996,13 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void updateHistory(Episode item) {
+        updateHistory(item, true);
+    }
+
+    private void updateHistory(Episode item, boolean sampleCurrent) {
         boolean sameEpisode = item.matchesName(mHistory.getEpisode());
         boolean sameFlag = TextUtils.equals(mHistory.getVodFlag(), getFlag().getFlag());
-        if ((!sameEpisode || !sameFlag) && service() != null) {
+        if (sampleCurrent && (!sameEpisode || !sameFlag) && service() != null) {
             updatePlaybackHistoryPosition();
             PlaybackEventCollector.get().onStop(player());
         }
@@ -5636,10 +5735,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     @Override
     protected void onReload(String msg) {
+        if (PlayerManager.RELOAD_VOD_QUEUE_REFUSED.equals(msg)) {
+            mVodEpisodeQueue.failQueuedItem();
+            return;
+        }
         if (PlayerManager.RELOAD_PREPARED_REFUSED.equals(msg)) {
             if (player() != null && mViewModel != null && isOwner()
                     && player().isCurrentVodResult(mViewModel.getPlayer().getValue())) {
-                mNextEpisodePreload.reset();
+                resetNextEpisodePreload();
                 onRefresh();
             }
             return;
@@ -6547,7 +6650,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     protected void onStop() {
         mNextEpisodePreloadForeground = false;
-        mNextEpisodePreload.reset();
+        resetNextEpisodePreload();
         cancelKeySeek();
         super.onStop();
         if (mOsd != null) mOsd.stop();
@@ -6589,7 +6692,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     @Override
     protected void onDestroy() {
-        mNextEpisodePreload.reset();
+        resetNextEpisodePreload();
         mDanmakuRetired = true;
         invalidateAutoDanmaku();
         cancelKeySeek();

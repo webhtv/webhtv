@@ -343,12 +343,17 @@ public class MediaSourceFactory implements MediaSource.Factory {
         if (prepared) {
             var dns = client.dns();
             client = client.newBuilder().followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY)
-                    .addInterceptor(com.fongmi.android.tv.api.SiteApi::followPreparedRedirects)
+                    .addInterceptor(chain -> {
+                        try { return com.fongmi.android.tv.api.SiteApi.followPreparedRedirects(chain); }
+                        catch (com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused refused) {
+                            throw new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId);
+                        }
+                    })
                     .dns(host -> {
                         var addresses = dns.lookup(host);
                         if (addresses.stream().anyMatch(address -> address.isLoopbackAddress() || address.isAnyLocalAddress())) {
                             var error = new java.net.UnknownHostException("Prepared playback local destination refused");
-                            error.initCause(new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused());
+                            error.initCause(new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId));
                             throw error;
                         }
                         return addresses;
@@ -358,7 +363,12 @@ public class MediaSourceFactory implements MediaSource.Factory {
         applyHeaders(http, headers);
         DataSource.Factory cache = prepared
                 ? new androidx.media3.datasource.ResolvingDataSource.Factory(getCacheDataSource(http),
-                        com.fongmi.android.tv.api.SiteApi::checkPreparedDataSpec)
+                        spec -> {
+                            try { return com.fongmi.android.tv.api.SiteApi.checkPreparedDataSpec(spec); }
+                            catch (com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused refused) {
+                                throw new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId);
+                            }
+                        })
                 : createPlaybackCacheDataSource(getCache(), new DefaultDataSource.Factory(App.get(), http), headers, item);
         var tracked = new PlaybackBytePositionDataSource.Factory(cache);
         var prioritized = new PriorityTaskDataSource.Factory(tracked, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK, false);

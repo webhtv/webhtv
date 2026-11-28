@@ -168,6 +168,13 @@ public class SiteViewModel extends ViewModel {
         ), MoreExecutors.directExecutor());
     }
 
+    public void adoptVodPlaylistResult(Result result, SiteApi.PreparedPythonPlayer prepared) {
+        playback.invalidate();
+        cancelPlayerFuture();
+        playerExecutor.submit(() -> SiteApi.commitExoPlaylistSource(prepared));
+        player.setValue(result);
+    }
+
     public void cancelPlayerContent() {
         playback.invalidate();
         cancelPlayerFuture();

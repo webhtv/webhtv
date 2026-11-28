@@ -43,7 +43,7 @@ public final class NextEpisodePreload {
     public record Target(String content, String site, String line, String current, String flag, String next) {}
 
     private final VodPreloader playback = new VodPreloader();
-    private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedPythonPlayer payload) {}
+    private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedPythonPlayer payload, Result playlistResult) {}
 
     private final NextEpisodeResolution<Resolved> resolved = new NextEpisodeResolution<>();
     private Target candidate;
@@ -51,7 +51,7 @@ public final class NextEpisodePreload {
     private MediaItem current;
     private boolean attempted;
 
-    public void tick(Player exo, Target target, long now) {
+    public void tick(Player exo, Target target, long now, boolean queueAllowed) {
         MediaItem item = exo == null ? null : exo.getCurrentMediaItem();
         // Inline WebHome resolution uses the foreground Source even via SiteApi's isolated entry.
         if (item == null || target == null || WebHomeInlineVodStore.KEY.equals(target.site())
@@ -72,7 +72,10 @@ public final class NextEpisodePreload {
             return;
         }
         if (active != null) {
-            if (active.owner == this && !systemAllows(active.session)) cancelOwned();
+            if (active.owner == this) {
+                if (!systemAllows(active.session)) cancelOwned();
+                else if (!queueAllowed) active.stopPlaylistProbe();
+            }
             return;
         }
         var session = PlaybackAutoContextStore.process().snapshot().session();
@@ -88,7 +91,7 @@ public final class NextEpisodePreload {
         var registration = traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
         if (!registration.active()) return;
         attempted = true;
-        Job job = new Job(this, exo, target, session, registration, python);
+        Job job = new Job(this, exo, target, session, registration, python, queueAllowed);
         active = job;
         exo.addListener(job);
         WORKER.execute(job);
@@ -96,6 +99,37 @@ public final class NextEpisodePreload {
 
     private static VodPreloader.Target toTarget(Target target) {
         return new VodPreloader.Target(target.content(), target.site(), target.flag(), target.current(), target.next());
+    }
+
+    public record PlaylistDraft(Result result, SiteApi.PreparedPythonPlayer prepared,
+                                PlaybackAutoContext.SessionToken session) {
+        public boolean isCurrent() {
+            return session.equals(PlaybackAutoContextStore.process().snapshot().session())
+                    && SiteApi.canReuseExoPlaylistResult(prepared);
+        }
+
+        public boolean canKeepQueued(Player player) {
+            if (!isCurrent() || !systemAllows(session) || !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
+                    || !player.isPlaying() || player.isPlayingAd() || player.getPlaybackState() != Player.STATE_READY) return false;
+            long duration = player.getDuration();
+            return safeBuffer(player) || duration > 0 && player.getBufferedPosition() >= duration - Math.min(50, duration);
+        }
+
+        public Runnable takeTrafficLease(Player player) {
+            var coordinator = ExoPreloadTrafficCoordinator.process();
+            if (!canKeepQueued(player) || coordinator.isActive(session)) return null;
+            var lease = coordinator.acquire(session, ExoPreloadTrafficCoordinator.Source.MEDIA3);
+            return lease.active() ? lease::close : null;
+        }
+    }
+
+    public PlaylistDraft peekPlaylistResult(Player activePlayer, Target target, long now) {
+        if (activePlayer == null || activePlayer != player || target == null || !target.equals(candidate)
+                || activePlayer.getCurrentMediaItem() != current || !PreloadSetting.isNextEpisodePreload()) return null;
+        var entry = resolved.peek(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(), target.flag(), target.next()), now);
+        if (entry == null || entry.current() != current
+                || !entry.session().equals(PlaybackAutoContextStore.process().snapshot().session())) return null;
+        return entry.playlistResult() == null ? null : new PlaylistDraft(entry.playlistResult(), entry.payload(), entry.session());
     }
 
     public SiteApi.PreparedPythonPlayer takePrepared(Player activePlayer, String content, String site,
@@ -171,25 +205,36 @@ public final class NextEpisodePreload {
         private volatile NextEpisodeCache task;
         private volatile boolean mediaBusy;
         private volatile boolean cancelled;
+        private volatile boolean playlistAllowed;
+        private volatile okhttp3.Call playlistProbe;
         private boolean detached;
 
         Job(NextEpisodePreload owner, Player player, Target target, PlaybackAutoContext.SessionToken session,
-            ExoPreloadTrafficCoordinator.Registration registration, boolean python) {
+            ExoPreloadTrafficCoordinator.Registration registration, boolean python, boolean playlistAllowed) {
             this.owner = owner;
             this.player = player;
             this.target = target;
             this.session = session;
             this.registration = registration;
             this.python = python;
+            this.playlistAllowed = playlistAllowed;
             this.resolver = python ? new VodResolveClient(App.get()) : null;
         }
 
         @Override public void onEvents(Player player, Player.Events events) {
             if (!safeBuffer(player) || player.getCurrentMediaItem() != owner.current) cancel();
+            else if (events.contains(Player.EVENT_POSITION_DISCONTINUITY)) stopPlaylistProbe();
+        }
+
+        void stopPlaylistProbe() {
+            playlistAllowed = false;
+            okhttp3.Call call = playlistProbe;
+            if (call != null) call.cancel();
         }
 
         void cancel() {
             synchronized (this) { cancelled = true; }
+            stopPlaylistProbe();
             NextEpisodeCache current = task;
             if (current != null) current.cancel();
             transfer.cancel();
@@ -203,11 +248,20 @@ public final class NextEpisodePreload {
         @Override public void run() {
             Publication completed = null;
             SiteApi.PreparedPythonPlayer preparedResult = null;
+            Result playlistResult = null;
             try {
                 if (!available()) return;
                 if (python) {
                     if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_start");
                     preparedResult = SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver);
+                    if (preparedResult != null) {
+                        var raw = preparedResult;
+                        App.post(() -> publishPrepared(raw, null));
+                        if (playlistAllowed && available()) playlistResult = SiteApi.prepareExoPlaylistResult(raw, call -> {
+                            playlistProbe = call;
+                            if (!playlistAllowed || cancelled) call.cancel();
+                        });
+                    }
                     return;
                 }
                 Result result = SiteApi.directPlayerContentForPreload(target.site(), target.flag(), target.next());
@@ -249,13 +303,9 @@ public final class NextEpisodePreload {
             } finally {
                 Publication result = completed;
                 SiteApi.PreparedPythonPlayer prepared = preparedResult;
+                Result nextPlaylistResult = playlistResult;
                 App.post(() -> {
-                    if (prepared != null && active == this && available() && safeBuffer(player)
-                            && player.getCurrentMediaItem() == owner.current && target.equals(owner.candidate)) {
-                        owner.resolved.publish(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(),
-                                target.flag(), target.next()), new Resolved(session, owner.current, prepared), prepared.created());
-                        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_ready");
-                    }
+                    if (prepared != null && nextPlaylistResult != null && playlistAllowed) publishPrepared(prepared, nextPlaylistResult);
                     if (result != null && active == this && available()
                             && player.getCurrentMediaItem() == owner.current && safeBuffer(player)) {
                         NextEpisodeCache.publishReady(result.identity(), result.key(), result.deadline(), result.version());
@@ -271,6 +321,14 @@ public final class NextEpisodePreload {
             if (cancelled) return false;
             mediaBusy = true;
             return true;
+        }
+
+        private void publishPrepared(SiteApi.PreparedPythonPlayer prepared, Result next) {
+            if (active != this || !available() || !safeBuffer(player) || player.getCurrentMediaItem() != owner.current) return;
+            owner.resolved.publish(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(),
+                    target.flag(), target.next()), new Resolved(session, owner.current, prepared, next), prepared.created());
+            if (next == null && com.fongmi.android.tv.BuildConfig.DEBUG)
+                android.util.Log.i("E-SP14-RESOLVE", "candidate_ready");
         }
 
         private boolean available() {

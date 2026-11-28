@@ -57,6 +57,14 @@ public interface PlayerEngine {
         getPlayer().stop();
     }
 
+    default boolean appendVodPlaylistItem(PlaySpec next, String mediaId) { return false; }
+
+    default boolean commitVodPlaylistItem(PlaySpec next, String mediaId) { return false; }
+
+    default void cancelVodPlaylistItem() { }
+
+    default boolean claimVodQueueRefusal(Throwable error) { return false; }
+
     void setMetadata(MediaMetadata data);
 
     boolean isLive();
