@@ -1,0 +1,313 @@
+package com.fongmi.android.tv.player.exo;
+
+import android.app.ActivityManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.os.PowerManager;
+
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.Player;
+
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.api.SiteApi;
+import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.player.PlaybackAutoContext;
+import com.fongmi.android.tv.player.PlaybackAutoContextStore;
+import com.fongmi.android.tv.player.PlaybackResourceClassifier;
+import com.fongmi.android.tv.player.engine.PlaySpec;
+import com.fongmi.android.tv.playback.vod.VodPreloader;
+import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.setting.PreloadSetting;
+import com.fongmi.android.tv.web.WebHomeInlineVodStore;
+import com.github.catvod.net.OkHttp;
+
+import java.io.IOException;
+import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.HttpUrl;
+
+/** Main-thread owner of a single speculative next-episode task. */
+public final class NextEpisodePreload {
+    private static final long BUFFER_MS = 12_000;
+    private static final Executor WORKER = Executors.newSingleThreadExecutor();
+    private static Job active;
+
+    public record Target(String content, String site, String line, String current, String flag, String next) {}
+
+    private final VodPreloader playback = new VodPreloader();
+    private Target candidate;
+    private Player player;
+    private MediaItem current;
+    private boolean attempted;
+
+    public void tick(Player exo, Target target, long now) {
+        MediaItem item = exo == null ? null : exo.getCurrentMediaItem();
+        // Inline WebHome resolution uses the foreground Source even via SiteApi's isolated entry.
+        if (item == null || target == null || WebHomeInlineVodStore.KEY.equals(target.site())
+                || !PreloadSetting.isNextEpisodePreload()) {
+            reset();
+            return;
+        }
+        if (exo != player || item != current || !target.equals(candidate)) {
+            reset();
+            player = exo;
+            current = item;
+            candidate = target;
+        }
+        boolean playing = exo.isPlaying() && !exo.isPlayingAd();
+        if (!safeBuffer(exo)) {
+            playback.update(toTarget(target), now, playing, false);
+            cancelOwned();
+            return;
+        }
+        if (active != null) {
+            if (active.owner == this && !systemAllows(active.session)) cancelOwned();
+            return;
+        }
+        var session = PlaybackAutoContextStore.process().snapshot().session();
+        var traffic = ExoPreloadTrafficCoordinator.process();
+        if (playback.update(toTarget(target), now, playing,
+                !attempted && !traffic.isActive(session) && systemAllows(session)) == null) return;
+        var registration = traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
+        if (!registration.active()) return;
+        attempted = true;
+        Job job = new Job(this, exo, target, session, registration);
+        active = job;
+        exo.addListener(job);
+        WORKER.execute(job);
+    }
+
+    private static VodPreloader.Target toTarget(Target target) {
+        return new VodPreloader.Target(target.content(), target.site(), target.flag(), target.current(), target.next());
+    }
+
+    public void reset() {
+        cancelOwned();
+        playback.reset();
+        candidate = null;
+        current = null;
+        player = null;
+        attempted = false;
+    }
+
+    private void cancelOwned() {
+        if (active != null && active.owner == this) active.cancel();
+    }
+
+    static boolean yieldToCurrentEpisode() {
+        if (active == null) return false;
+        active.cancel();
+        return active.mediaBusy;
+    }
+
+    private static boolean safeBuffer(Player player) {
+        return player.isPlaying() && player.getPlaybackState() == Player.STATE_READY
+                && !player.isPlayingAd() && player.getDuration() > 0
+                && player.getTotalBufferedDuration() >= BUFFER_MS;
+    }
+
+    private static boolean systemAllows(PlaybackAutoContext.SessionToken session) {
+        App app = App.get();
+        ConnectivityManager connectivity = app.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities network = connectivity == null ? null : connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
+        if (network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return false;
+        PowerManager power = app.getSystemService(PowerManager.class);
+        if (power == null || power.isPowerSaveMode()) return false;
+        if (android.os.Build.VERSION.SDK_INT >= 29 && power.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_SEVERE) return false;
+        var memory = ExoMemoryPressureCoordinator.process().currentDecision(session);
+        if (memory != null && memory.preloadPaused()) return false;
+        ActivityManager manager = app.getSystemService(ActivityManager.class);
+        if (manager == null) return false;
+        var info = new ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(info);
+        return !info.lowMemory;
+    }
+
+    private record Publication(String identity, String key, long deadline, NextEpisodeRequest.Version version) {}
+
+    private static final class Job implements Runnable, Player.Listener {
+        private final NextEpisodePreload owner;
+        private final Player player;
+        private final Target target;
+        private final PlaybackAutoContext.SessionToken session;
+        private final ExoPreloadTrafficCoordinator.Registration registration;
+        private final int configuration = VodConfig.getCid();
+        private final NextEpisodeRequest.TransferCancellation transfer = new NextEpisodeRequest.TransferCancellation();
+        private volatile NextEpisodeCache task;
+        private volatile boolean mediaBusy;
+        private volatile boolean cancelled;
+        private boolean detached;
+
+        Job(NextEpisodePreload owner, Player player, Target target, PlaybackAutoContext.SessionToken session,
+            ExoPreloadTrafficCoordinator.Registration registration) {
+            this.owner = owner;
+            this.player = player;
+            this.target = target;
+            this.session = session;
+            this.registration = registration;
+        }
+
+        @Override public void onEvents(Player player, Player.Events events) {
+            if (!safeBuffer(player) || player.getCurrentMediaItem() != owner.current) cancel();
+        }
+
+        void cancel() {
+            synchronized (this) { cancelled = true; }
+            NextEpisodeCache current = task;
+            if (current != null) current.cancel();
+            transfer.cancel();
+            if (!detached) {
+                detached = true;
+                player.removeListener(this);
+            }
+        }
+
+        @Override public void run() {
+            Publication completed = null;
+            try {
+                if (!available()) return;
+                Result result = SiteApi.directPlayerContentForPreload(target.site(), target.flag(), target.next());
+                if (!available() || !eligible(result)) return;
+                PlaySpec spec = PlaySpec.from(result, "", null).checkUa();
+                var classification = PlaybackResourceClassifier.classifyRequest(spec.getUrl(), null, spec.getFormat());
+                boolean hls = classification.protocol() == PlaybackAutoContext.Protocol.HLS;
+                if (!hls && classification.protocol() != PlaybackAutoContext.Protocol.PROGRESSIVE_HTTP) return;
+                if (classification.streamKind() == PlaybackAutoContext.StreamKind.LIVE
+                        || classification.streamKind() == PlaybackAutoContext.StreamKind.LOW_LATENCY_LIVE) return;
+                if (!beginMedia()) return;
+                MediaSourceFactory.acquireCacheSession();
+                try {
+                    if (!MediaSourceFactory.getCacheWriteDecision().writeAllowed() || !available()) return;
+                    Map<String, String> headers = Map.copyOf(spec.getHeaders());
+                    var policy = new NextEpisodeRequest(hls ? null : spec.getUrl());
+                    var clientBuilder = OkHttp.player().newBuilder().followRedirects(false).followSslRedirects(false)
+                            .callTimeout(5, TimeUnit.SECONDS).retryOnConnectionFailure(false).eventListener(transfer);
+                    clientBuilder.interceptors().remove(OkHttp.authInterceptor());
+                    clientBuilder.interceptors().remove(OkHttp.requestInterceptor());
+                    clientBuilder.networkInterceptors().remove(OkHttp.responseInterceptor());
+                    clientBuilder.addNetworkInterceptor(policy::intercept);
+                    var upstream = MediaSourceFactory.createNextEpisodeUpstream(clientBuilder.build(), headers);
+                    String identity = NextEpisodeCache.identity(target.content(), spec.getUrl(), spec.getFormat());
+                    String writeKey = java.util.UUID.randomUUID().toString();
+                    var cache = new NextEpisodeCache(MediaSourceFactory.getCache(), upstream, headers, this::available, writeKey);
+                    task = cache;
+                    if (cancelled) cache.cancel();
+                    var item = new MediaItem.Builder().setUri(spec.getUrl());
+                    if (hls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+                    cache.prefetch(item.build(), hls);
+                    if (cache.hasWrittenData()) completed = new Publication(identity, writeKey, policy.deadline(), policy.version());
+                } finally {
+                    MediaSourceFactory.releaseCacheSession();
+                    mediaBusy = false;
+                }
+            } catch (Exception ignored) {
+                // A speculative error is not a playback error.
+            } finally {
+                Publication result = completed;
+                App.post(() -> {
+                    if (result != null && active == this && available()
+                            && player.getCurrentMediaItem() == owner.current && safeBuffer(player)) {
+                        NextEpisodeCache.publishReady(result.identity(), result.key(), result.deadline(), result.version());
+                    }
+                    cancel();
+                    registration.close();
+                    if (active == this) active = null;
+                });
+            }
+        }
+
+        private synchronized boolean beginMedia() {
+            if (cancelled) return false;
+            mediaBusy = true;
+            return true;
+        }
+
+        private boolean available() {
+            return !cancelled && configuration == VodConfig.getCid() && PreloadSetting.isNextEpisodePreload() && systemAllows(session)
+                    && session.equals(PlaybackAutoContextStore.process().snapshot().session());
+        }
+    }
+
+    static okhttp3.Response checkResponse(okhttp3.Interceptor.Chain chain) throws IOException {
+        var request = chain.request();
+        if (request.url().queryParameter("auth") != null) throw new IOException("stateful auth query");
+        var response = chain.proceed(request);
+        String range = request.header("Range");
+        if (!response.isSuccessful() || !response.cacheControl().isPublic() || response.cacheControl().noStore()
+                || response.cacheControl().isPrivate() || response.header("Vary") != null
+                || response.header("Set-Cookie") != null || response.header("Content-Encoding") != null
+                || response.header("Icy-MetaInt") != null
+                || !validRange(range, response)) {
+            response.close();
+            throw new IOException("response not eligible for next episode cache");
+        }
+        return response;
+    }
+
+    static boolean validRange(String range, okhttp3.Response response) {
+        if (range == null) return response.code() == 200 && response.header("Content-Range") == null;
+        if (response.code() != 206 || !range.startsWith("bytes=")
+                || response.headers("Content-Range").size() != 1) return false;
+        String value = response.header("Content-Range", "");
+        var requested = range.substring(6).split("-", -1);
+        var actual = value.startsWith("bytes ") ? value.substring(6).split("[-/]", -1) : new String[0];
+        if (requested.length != 2 || actual.length != 3) return false;
+        try {
+            long first = Long.parseLong(actual[0]);
+            long last = Long.parseLong(actual[1]);
+            long size = Long.parseLong(actual[2]);
+            if (first < 0 || last < first || last >= size || first != Long.parseLong(requested[0])) return false;
+            long expectedEnd = requested[1].isEmpty() ? size - 1 : Math.min(size - 1, Long.parseLong(requested[1]));
+            return last == expectedEnd && response.body().contentLength() == last - first + 1;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
+    public static final String STARTUP_CACHE_EXTRA = "com.fongmi.android.tv.extra.NEXT_EPISODE_CACHE";
+
+    static boolean canReadStartupCache(MediaItem item) {
+        if (item.localConfiguration == null || item.requestMetadata.extras == null
+                || !item.requestMetadata.extras.getBoolean(STARTUP_CACHE_EXTRA)) return false;
+        String identity = NextEpisodeCache.identity(item.mediaId, item.localConfiguration.uri.toString(),
+                item.localConfiguration.mimeType);
+        return NextEpisodeCache.readyKey(identity, android.os.SystemClock.elapsedRealtime()) != null;
+    }
+
+    public static void discardReady() {
+        NextEpisodeCache.discardReady();
+        if (active != null) active.cancel();
+    }
+
+    public static MediaItem enableStartupCache(MediaItem item, long position) {
+        if (!PreloadSetting.isNextEpisodePreload() || position != C.TIME_UNSET && position != 0
+                || item.localConfiguration == null || item.localConfiguration.drmConfiguration != null) return item;
+        var original = item.requestMetadata;
+        var extras = original.extras == null ? new android.os.Bundle() : new android.os.Bundle(original.extras);
+        extras.putBoolean(STARTUP_CACHE_EXTRA, true);
+        return item.buildUpon().setRequestMetadata(original.buildUpon().setExtras(extras).build()).build();
+    }
+
+    public static boolean eligible(Result result) {
+        if (result == null || result.hasMsg() || result.getDrm() != null || result.needParse()
+                || result.shouldUseParse() || result.getUrl().isMulti()) return false;
+        String uri = result.getRealUrl();
+        HttpUrl url = HttpUrl.parse(uri);
+        return url != null && url.username().isEmpty() && url.password().isEmpty()
+                && url.queryParameter("auth") == null && !UrlLocal.isLocal(url.host()) && !MediaSourceFactory.isConcatenatingUrl(uri);
+    }
+
+    private static final class UrlLocal {
+        static boolean isLocal(String host) {
+            return host.equals("localhost") || host.endsWith(".localhost") || host.equals("::1")
+                    || host.startsWith("127.") || host.equals("0.0.0.0") || host.startsWith("::ffff:");
+        }
+    }
+}

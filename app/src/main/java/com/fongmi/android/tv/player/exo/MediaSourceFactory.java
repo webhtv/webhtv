@@ -15,6 +15,7 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.CacheKeyFactory;
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
@@ -86,11 +87,23 @@ public class MediaSourceFactory implements MediaSource.Factory {
     }
 
     static DataSource.Factory createUpstreamDataSourceFactory(Map<String, String> headers) {
-        OkHttpDataSource.Factory factory = new OkHttpDataSource.Factory(OkHttp.player());
+        return createUpstreamDataSourceFactory(OkHttp.player(), headers);
+    }
+
+    static DataSource.Factory createNextEpisodeUpstream(okhttp3.Call.Factory client, Map<String, String> headers) {
+        return createUpstreamDataSourceFactory(client, headers, false);
+    }
+
+    static DataSource.Factory createUpstreamDataSourceFactory(okhttp3.Call.Factory client, Map<String, String> headers) {
+        return createUpstreamDataSourceFactory(client, headers, true);
+    }
+
+    private static DataSource.Factory createUpstreamDataSourceFactory(okhttp3.Call.Factory client, Map<String, String> headers, boolean wait) {
+        OkHttpDataSource.Factory factory = new OkHttpDataSource.Factory(client);
         applyHeaders(factory, headers);
         DataSource.Factory upstream = new DefaultDataSource.Factory(App.get(), factory);
-        DataSource.Factory recovered = new HttpEofRecoveryDataSource.Factory(upstream);
-        return new PriorityTaskDataSource.Factory(recovered, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK_PRELOAD, true);
+        DataSource.Factory transport = wait ? new HttpEofRecoveryDataSource.Factory(upstream) : upstream;
+        return new PriorityTaskDataSource.Factory(transport, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK_PRELOAD, wait);
     }
 
     /** The two phases that decide which ceiling applies to the playback cache. */
@@ -304,10 +317,14 @@ public class MediaSourceFactory implements MediaSource.Factory {
     @NonNull
     @Override
     public MediaSource createMediaSource(@NonNull MediaItem mediaItem) {
-        applyHeaders(getHttpDataSourceFactory(), ExoUtil.extractHeaders(mediaItem));
+        Map<String, String> headers = ExoUtil.extractHeaders(mediaItem);
+        applyHeaders(getHttpDataSourceFactory(), headers);
         String url = mediaItem.requestMetadata.mediaUri != null ? mediaItem.requestMetadata.mediaUri.toString() : "";
         AssFontSet fonts = assSession == null ? null : assSession.beginMediaFonts();
         if (isConcatenatingUrl(url)) return createConcatenatingMediaSource(mediaItem, url);
+        if (NextEpisodePreload.canReadStartupCache(mediaItem)) {
+            return createPlaybackSourceWithStartupCache(mediaItem, headers, fonts);
+        }
         if (fonts != null || mediaItem.localConfiguration != null && mediaItem.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context) {
             // Bind the collection to this source's extractors. Old loaders cannot populate a new video.
             // Container ASS needs its attachments even when no external subtitle was configured.
@@ -316,6 +333,60 @@ public class MediaSourceFactory implements MediaSource.Factory {
                     .createMediaSource(mediaItem);
         }
         else return defaultMediaSourceFactory.createMediaSource(mediaItem);
+    }
+
+    private MediaSource createPlaybackSourceWithStartupCache(MediaItem item, Map<String, String> headers,
+                                                              @Nullable AssFontSet fonts) {
+        var http = new OkHttpDataSource.Factory(OkHttp.player());
+        applyHeaders(http, headers);
+        var upstream = new DefaultDataSource.Factory(App.get(), http);
+        var cache = createPlaybackCacheDataSource(getCache(), upstream, headers, item);
+        var tracked = new PlaybackBytePositionDataSource.Factory(cache);
+        var prioritized = new PriorityTaskDataSource.Factory(tracked, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK, false);
+        var extractors = fonts != null || item.localConfiguration != null
+                && item.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context
+                ? Media3DiagnosticBridge.extractors(buildExtractorsFactory(fonts), item) : getExtractorsFactory();
+        return new DefaultMediaSourceFactory(prioritized, extractors)
+                .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled())
+                .createMediaSource(item);
+    }
+
+    static DataSource.Factory createPlaybackCacheDataSource(Cache cache, DataSource.Factory upstream,
+                                                             Map<String, String> headers, MediaItem item) {
+        var ordinary = new CacheDataSource.Factory().setCache(cache)
+                .setUpstreamDataSourceFactory(new HttpEofRecoveryDataSource.Factory(upstream))
+                .setCacheWriteDataSinkFactory(null).setEventListener(PlaybackCacheMetrics.listener())
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+        return () -> new NextEpisodeStartupDataSource(cache, ordinary, headers, item);
+    }
+
+    static DataSource.Factory versionedContinuation(Map<String, String> headers, NextEpisodeRequest.Version version) {
+        var client = OkHttp.player().newBuilder().followRedirects(false).followSslRedirects(false)
+                // A natural switch can occur long after the speculative HTTP/1 connection went idle.
+                .connectionPool(new okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS))
+                .retryOnConnectionFailure(false).connectTimeout(2, java.util.concurrent.TimeUnit.SECONDS);
+        client.interceptors().remove(OkHttp.authInterceptor());
+        client.interceptors().remove(OkHttp.requestInterceptor());
+        client.networkInterceptors().remove(OkHttp.responseInterceptor());
+        client.addNetworkInterceptor(chain -> NextEpisodeRequest.openVersionedSuffix(chain, version));
+        var http = new OkHttpDataSource.Factory(client.build());
+        applyHeaders(http, headers);
+        return new HttpEofRecoveryDataSource.Factory(http);
+    }
+
+    static CacheKeyFactory cacheKeyFactory(Map<String, String> headers) {
+        String namespace = cacheNamespace(headers);
+        return spec -> namespace + "|" + CacheKeyFactory.DEFAULT.buildCacheKey(spec);
+    }
+
+    static String cacheNamespace(Map<String, String> headers) {
+        var ordered = new java.util.TreeMap<>(headers);
+        StringBuilder snapshot = new StringBuilder();
+        for (var entry : ordered.entrySet()) {
+            snapshot.append(entry.getKey().length()).append(':').append(entry.getKey());
+            snapshot.append(entry.getValue().length()).append(':').append(entry.getValue());
+        }
+        return com.google.common.hash.Hashing.sha256().hashUnencodedChars(snapshot).toString();
     }
 
     private MediaSource createConcatenatingMediaSource(MediaItem mediaItem, String url) {

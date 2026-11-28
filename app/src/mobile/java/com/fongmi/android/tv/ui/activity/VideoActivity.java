@@ -94,6 +94,7 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
+import com.fongmi.android.tv.player.exo.NextEpisodePreload;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
 import com.fongmi.android.tv.playback.PlaybackOrientation;
 import com.fongmi.android.tv.player.PlayerHelper;
@@ -1340,7 +1341,30 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mViewModel.detailContent(getKey(), getId());
     }
 
+    private final NextEpisodePreload mNextEpisodePreload = new NextEpisodePreload();
+    private boolean mNextEpisodePreloadForeground;
+
+    private void updateNextEpisodePreload() {
+        if (!mNextEpisodePreloadForeground || isInPictureInPictureMode()
+                || !com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
+                || !isOwner() || isFinishing() || isDestroyed() || mHistory == null || service() == null
+                || player() == null || !player().isExo() || player().isRepeatOne() || isAudioOnly() || isMusicLike()
+                || mHistory.getOpening() > 0 || hasDiscNavigationTimeline()) {
+            mNextEpisodePreload.reset();
+            return;
+        }
+        Flag flag = getFlag();
+        Episode current = getEpisode();
+        Episode next = getAdjacentEpisode(1);
+        NextEpisodePreload.Target target = flag == null || current == null || next == null || next.isSelected()
+                || next.getUrl().isEmpty() ? null
+                : new NextEpisodePreload.Target(getHistoryKey(), getKey(), flag.getFlag(), current.getUrl(),
+                        getEpisodePlayFlag(flag, next), next.getUrl());
+        mNextEpisodePreload.tick(player().getPlayer(), target, android.os.SystemClock.elapsedRealtime());
+    }
+
     private void invalidateVodRequests() {
+        mNextEpisodePreload.reset();
         mPendingDetailVod = null;
         mPendingPlayerResult = null;
         if (mViewModel != null) {
@@ -1511,6 +1535,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.parse.setVisibility(isUseParse() ? View.VISIBLE : View.GONE);
         PlayerManager danmakuManager = player();
         String beforeTrace = danmakuManager.getPlaybackTraceId();
+        if (mHistory.getPosition() > 0 || mHistory.getOpening() > 0 || isUseParse()) {
+            NextEpisodePreload.discardReady();
+        }
         startPlayer(getHistoryKey(), result, isUseParse(), getSite().getTimeout(), buildMetadata());
         searchAutoDanmaku(result, danmakuManager, beforeTrace);
     }
@@ -6022,6 +6049,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     public void onTimeChanged(long time) {
+        updateNextEpisodePreload();
         if (!isOwner()) return;
         long position, duration;
         mHistory.setCreateTime(time);
@@ -6584,6 +6612,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, @NonNull Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (isInPictureInPictureMode) mNextEpisodePreload.reset();
         if (!isFullscreen()) setVideoView(isInPictureInPictureMode);
         if (isInPictureInPictureMode) {
             hideControl();
@@ -6657,6 +6686,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onStart() {
+        mNextEpisodePreloadForeground = true;
         super.onStart();
         mClock.stop().start();
         if (mOsd != null) mOsd.start();
@@ -6669,6 +6699,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onStop() {
+        mNextEpisodePreloadForeground = false;
+        mNextEpisodePreload.reset();
         super.onStop();
         if (mOsd != null) mOsd.stop();
         if (mKaraoke != null) mKaraoke.clear();
@@ -6701,6 +6733,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onDestroy() {
+        mNextEpisodePreload.reset();
         mDanmakuRetired = true;
         invalidateAutoDanmaku();
         if (mCustomButtonPlayer != null) {
