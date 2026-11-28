@@ -1,0 +1,32 @@
+# P12：MPV 下一集有界队列
+
+- 用户 2026-11-29 明确授权 Exo 及 MPV（无新 UI、无 native 或依赖升级）。完成标准：同 libmpv 上一个安全相邻后继，受控预取及真实条目过渡，任何失配回普通路径；MPV 分块验证/可回滚。起点当前已发布本地 bdec36b38fc05f9ae4c6189979790eab4a4d2ce3；F:/wmq 单独预备可独立验证的传输和 Lua，接入应用时以最终已验收 Exo 基线另行守护。原 Silent1566、现有 Exo queue 专题、dev2 和设备不覆盖。
+- A，锁定 [FongMi/mpv cca559b41ceb0bb7731cf6ef2e1f33276cd30c42](https://github.com/FongMi/mpv/tree/cca559b41ceb0bb7731cf6ef2e1f33276cd30c42) 的 player/command.c cmp_loadfile 返回 playlist_entry_id；include/mpv/client.h:1500–1528 start/end payload 带 id；player/loadfile.c 1380–1389 的 prefetch 不应用后继逐文件参数。DOCS/man/lua.rst:416–432 支持脚本事件原位取 payload，不需要修改 JNI/lock。查于 2026-11-29。
+- B，KO 0.3.5 APK SHA256 320308308a5cb7f1e49969501a83c15c156808a5dc031f9a4d8bdf7216b2a5f4，classes4.dex：KotvMpvPlugin.ensurePlayer@0265..0269启用 prefetch-playlist，queueNext@004d..0071 native append；只参考机制，不复制代码/库，也不能据此保证鉴权隔离。
+- A，本地 MpvPlayer:495–496,592–595 只暴露单 MediaItem；MPVLib 当前回调丢失 native entry id，单凭 START/EVENT、时序猜测或后置路径属性不可确认接管。MpvHlsProxy 有 HlsPlaylistRewriter 可复用但共享会话、auth/缓存切换不适合提前注册。SiteApi 已有 prepared redirect/request guard，源地址沿用其校验与 direct-only。旧 E-SP14 与当前 MPV 其它行为不改。
+- 做法比较：不变仍 stop/replace；照 KO 直接 append 不能证明身份与每项认证；选每槽独立回环 URL（只持已验证 HTTP(S)、独立 URL/headers、最多一待播、有效期关闭，沿 guard 负责各跳及 HLS，禁止原始签名泄露）＋Lua 顺序传条目身份。采用受限 app-only 改动，不接外部配置、自定义任意命令/本地路径、无 native ABI 变更。真机效果未知，先要求保护回退正确。
+- **冻结的预备接口：** Java VodMpvQueueTransport.open(String upstream, Map<String,String> headers) throws IOException，instance playbackUrl() 返回 app-owned authenticated loopback URL，close() 幂等；有限 VOD HLS / MP4，未知协议回退。Lua script webhtv_vod_queue；webhtv-arm(epoch, uri)、webhtv-ack(epoch, seq)、webhtv-cancel(epoch)；观察 user-data/webhtv-vod-queue String，epoch|seq|event|baseId|nextId|reason，事件 ARMED, STARTED, LOADED, EOF, FAILED, DISCARDED。先由 Lua 确证 native ids，再通知 Java；禁止跨所有权槽误退。
+- 验收：正常视频和失败回退，旧 EOF 不双 advance/淆入新条目，未就在途取消，worker stream 切后接管，HLS/重定向安全，首次原生近无缝时序；旧路和非已验证候选保持替换，不能用 script 单测代表实际播放。分别聚焦模块验证后，在 Exo 合格基线接双端。
+- 回滚：仅撤此阶段，保留 E-SP8 及 E-SP14。无 GitHub push。
+
+**Recovery anchor：** F:/wmq P12 guard active；唯一下一步：完成独立传输与 Lua，组合进最终已验收的 Exo 基线再做实机。
+
+- 01:13 pass: F:/wmq 两独立模块已回执（传输专用 8 项加已有 rewriter 8 项绿；Lua fixture 打印 PASS 但 Windows 退出挂，另有桌面原生 IPC 观测 ARMED/EOF/STARTED/LOADED）。F:/wmn Java 原生语义分支测试 3/3。完整接入基线为已验证 Exo 9bcdac656a16da7c6857183ce4d7d25f3a073e8c，P12 此后只在 F:/wmp。
+
+- 01:21 正式组合已接 MpvPlayer/Engine、双端 Activity、共用队列和租约转移；脚本用本地 App 资产和 scoped 原生事件，Java 严格 packet 3/3。控制夹具要求前一集还在播时已有真正非 Range 0-15 探测的原生请求；切后同 libmpv、verified LOADED ID 本身须成为当前、只解析一次。首包构建/设备测试进行中，尚未验收。
+
+- 01:26–35：首轮两个装机用例失败；Exo 实际第一帧在 38.78/46.60 秒，距结束只有约 8 秒，不是足 15 秒的有效预载场景。定向回到 0 后 P12 组合里的 Exo 用例通过。MPV 尚无成功接用；本地 RFC1918 fixture 不能证明公网保护路径，不放宽 DNS，换公开 Media3 MP4，真实 token 化请求标志区别开服探测。同时修复独立审查三项：STARTED 不发布、保留旧原生时钟/普通错误、重建同项保持租约且不得重新开裸原址。
+
+**Recovery anchor：** F:/wmp P12 代码未提交，Android 终局尚未通过。唯一下一步：收集公开 MP4 的 Android MPV 端到端结果及第二轮复审；没有真实提前媒体请求和 matching LOADED 不装 5556。
+
+- 01:50：Android 5558 原生组件用例实际通过（同 libmpv、受保护真实媒体请求在上一集仍为 current 时到达、匹配 LOADED 并准确保留旧集 duration）。页面用例尚失败；固定暂停起点后证据为约 18.64/30.50 秒，MPV 返回 11833 ms，解析工作被 `event_buffer_gate` 取消而不是内核 append 失败。改用原生既有 eof-cached + 受限时间戳完整尾端，并不降低仍未读完整源的 12 s 门槛；新包运行双核复验。最近审查指出的后继属性重放、旧 READY、ARMED 超时、裸 URL 格式重试均修复。
+
+**Recovery anchor（01:52）：** E-SP8 已验证限定控制场景并原子提交但没合入。P12 在 F:/wmp 未提交，5556 未变。唯一下一步：收集现版完整页面两核的检验与最后复审，再按通过的阶段安全交付。
+
+## 02:10 最终验证
+
+- 5558 Android esp12proof 完整 MPV 播放页 1/1：02:10:18.576 预解析启动，22.349 就绪，24.205 受保护租约可用、24.557 原生已入队；独立断言后继确有非探测的受保护媒体 GET 而前项仍在播；50.051 匹配 LOADED、同 libmpv 接管、站源仅一次。Mobile Debug 及 Leanback Java 编译通过。
+- 同一组合代码下 Exo 完整页同实例 AUTO 通过（02:02:35.451）。最终小改仅为 MPV 预备 Request 的可变 UA 副本，未改变 Exo；E-SP8 原单后继/错误回退 2/2 已记录。已有 Android 原生双视频、Java 金丝雀协议 3/3、独立传输/重写器 16/16 和桌面真实 Lua ID 顺序。
+- 审查三轮：旧 HLS/广告会话清空，广告过滤中的 HLS 走普通；后继终止使用精确原生 ID + scoped TERMINATED 并保留到 ack；后继匹配属性/TrackList 才重放、前项状态不可污染。没有推送、不覆盖 5556 暂停现场；这些验证不能作为所有线上来源零黑帧或具体首帧耗时的数据。
+
+**Recovery anchor（02:10）：** F:/wmp P12 受限准入下的两内核受控实现通过，验收为 APK 测试，不对真实 5556 的窗口、黑帧或主清单/加密/广告等非适配来源作承诺。唯一下一步：原子提交并建恢复标签、在 Silent1566 保留 E-SP8 / P12 独立合并记录。

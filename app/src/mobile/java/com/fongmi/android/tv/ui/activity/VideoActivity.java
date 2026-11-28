@@ -1351,7 +1351,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         if (!mNextEpisodePreloadForeground || isInPictureInPictureMode()
                 || !com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
                 || !isOwner() || isFinishing() || isDestroyed() || mHistory == null || service() == null
-                || player() == null || !player().isExo() || player().isRepeatOne() || isAudioOnly() || isMusicLike()
+                || player() == null || !player().isExo() && !player().isMpv() || player().isRepeatOne() || isAudioOnly() || isMusicLike()
                 || mHistory.getOpening() > 0 || hasDiscNavigationTimeline()) {
             return null;
         }
@@ -1378,7 +1378,9 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         var nativePlayer = owner.getPlayer();
         long now = android.os.SystemClock.elapsedRealtime();
         if (mVodEpisodeQueue.isRefused(target)) { resetNextEpisodePreload(); return; }
-        mNextEpisodePreload.tick(nativePlayer, target, now, mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay());
+        boolean queueAllowed = mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay()
+                && (!owner.isMpv() || !com.fongmi.android.tv.setting.PreloadSetting.isPreload(PlayerSetting.MPV));
+        mNextEpisodePreload.tick(nativePlayer, target, now, queueAllowed, owner.isMpv());
         var draft = canCommitVodEpisodeQueue(target) ? mNextEpisodePreload.peekPlaylistResult(nativePlayer, target, now) : null;
         mVodEpisodeQueue.offer(owner, mHistory.getEnding() > 0 ? null : target, draft,
                 draft == null ? null : buildMetadata().buildUpon().setSubtitle(getAdjacentEpisode(1).getName()).build());
@@ -1435,7 +1437,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         resetNextEpisodePreload();
         mViewModel.adoptVodPlaylistResult(cutover.draft().result(), cutover.draft().prepared());
         onTracksChanged();
-        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE", "native_transition");
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i(
+                cutover.draft().mpv() ? "P12-MPV-QUEUE" : "E-SP8-QUEUE", "native_transition");
     }
 
     private void invalidateVodRequests() {
