@@ -103,9 +103,11 @@ public final class NextEpisodePreload {
         var traffic = ExoPreloadTrafficCoordinator.process();
         boolean python = SiteApi.supportsPythonPreload(target.site());
         boolean typeFour = !mpv && SiteApi.supportsTypeFourPreload(target.site());
-        boolean currentRouteAllowed = !(python || typeFour) || item.localConfiguration != null
-                && item.localConfiguration.drmConfiguration == null && !exo.isCurrentMediaItemLive()
-                && SiteApi.isRemoteDirectUrlShape(item.localConfiguration.uri.toString());
+        var currentMedia = item.localConfiguration;
+        String currentUri = currentMedia == null ? "" : currentMedia.uri.toString();
+        boolean currentRouteAllowed = !(python || typeFour) || currentMedia != null
+                && currentMedia.drmConfiguration == null && !exo.isCurrentMediaItemLive()
+                && (SiteApi.isRemoteDirectUrlShape(currentUri) || !mpv && queueAllowed && SiteApi.isExtensionlessExoPreloadRoute(currentUri));
         boolean withinWindow = !(python || typeFour) || NextEpisodeResolution.withinWindow(exo.getCurrentPosition(), exo.getDuration(),
                         exo.getPlaybackParameters().speed)
                 && (!typeFour || exo.getDuration() - exo.getCurrentPosition()
@@ -260,6 +262,10 @@ public final class NextEpisodePreload {
             trace("fallback_mpv_requires_ordinary_resolution");
             return null;
         }
+        if (prepared.payload().queueOnly()) {
+            trace("fallback_requires_ordinary_resolution");
+            return null;
+        }
         trace("fallback_reuse_result");
         return prepared.payload();
     }
@@ -409,6 +415,11 @@ public final class NextEpisodePreload {
                             + " bufferMs=" + player.getTotalBufferedDuration() + " pos=" + player.getCurrentPosition());
         }
 
+        private void ownPlaylistProbe(okhttp3.Call call) {
+            playlistProbe = call;
+            if (!playlistAllowed || !available()) call.cancel();
+        }
+
         void stopPlaylistProbe() {
             playlistAllowed = false;
             okhttp3.Call call = playlistProbe;
@@ -442,10 +453,11 @@ public final class NextEpisodePreload {
                     if (reuse == null) {
                         rawResolveStarted = true;
                         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_start");
+                        java.util.function.Consumer<okhttp3.Call> ownMp4Probe = !mpv && playlistAllowed ? this::ownPlaylistProbe : null;
                         preparedResult = typeFour ? SiteApi.preloadTypeFourPlayer(target.site(), target.flag(), target.next(), call -> {
                             typeFourProbe = call;
                             if (cancelled) call.cancel();
-                        }) : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver);
+                        }, ownMp4Probe) : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver, ownMp4Probe);
                     } else {
                         preparedResult = reuse;
                     }
@@ -454,10 +466,7 @@ public final class NextEpisodePreload {
                         var raw = preparedResult;
                         if (reuse == null) App.post(() -> publishPrepared(raw, null));
                         if (playlistAllowed && available()) {
-                            Result queueResult = SiteApi.prepareExoPlaylistResult(raw, call -> {
-                                playlistProbe = call;
-                                if (!playlistAllowed || cancelled) call.cancel();
-                            }, !mpv);
+                            Result queueResult = SiteApi.prepareExoPlaylistResult(raw, this::ownPlaylistProbe, !mpv);
                             if (queueResult != null && playlistAllowed && available() && !unsupportedMpvAdPolicy(queueResult, mpv)) {
                                 VodMpvQueueTransport proxy = null;
                                 if (mpv) {

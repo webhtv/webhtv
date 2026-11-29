@@ -102,8 +102,10 @@ public final class VodEpisodeQueue implements Player.Listener {
         var next = new ShortDramaQueueCoordinator.Episode(target.next(), "", 1);
         var generation = state.begin(new ShortDramaQueueCoordinator.Session(target.content(), target.site(), target.line(),
                 target.flag(), List.of(current, next), 0, false)).generation();
+        String queueUri = draft.prepared().queueOnly()
+                ? okhttp3.HttpUrl.get(result.getRealUrl()).uri().toASCIIString() : result.getRealUrl();
         var slot = state.acceptResolved(generation, next,
-                new ShortDramaQueueCoordinator.ResolvedItem(result.getRealUrl(), result.getHeader(), result.getFormat(), kind));
+                new ShortDramaQueueCoordinator.ResolvedItem(queueUri, result.getHeader(), result.getFormat(), kind));
         if (slot == null) { trace(target, "candidate_not_eligible"); return; }
         Runnable releaseTraffic = draft.takeTrafficLease(nativePlayer);
         if (releaseTraffic == null) {

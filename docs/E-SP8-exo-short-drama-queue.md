@@ -155,3 +155,24 @@
 - 产物：F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，com.fongmi.android.tv.espseekproof，SHA256 bd16ee918b33a4daeb99300764403b712d8df82033eb3e085dc2005d1e654eb1。仅5560独立测试包更新；5558及其它用户包/设置/数据未改。运行时没有加入定时重试，没有增加媒体请求或延长25s/放宽6s门槛。
 
 **Recovery anchor：** 本诊断单元通过8项设备验证、双端编译和独立审查；所有代码属于当前守护六文件，native生成目录已移回任务状态区。唯一下一步：守护原子提交/恢复标签并本地合入Silent1566，不推送。实际5558解析超时的具体阶段仍待含新诊断的现场复测；external-loopback预载仍不支持，不能将本次验收等同用户线路预载成功。
+
+
+## 2026-11-29 无后缀远程MP4准入
+
+- 用户“请完善”授权针对5560实际线路兼容修复。基线735e6b2d32f04285aae9bc85872e6cdae95b668b，F:/wmp守护E-SP8-extensionless-mp4，四文件闭合范围；主线app/.cxx/及%SystemDrive%/、5558/5560用户数据不动。
+- A，22:27–22:30现场unsupported_current_route、无解析/入队、普通取址1390ms、结束至首帧4529ms；只读JDI读取现有PlaySpec字段证实HTTPS、非loopback、非拼接、path无后缀、query有单个pipe。未读取/输出凭据，调试端口已删除；普通302后206 video/mp4，实际解码正常。SiteApi.java:480–485、NextEpisodePreload.java:106–108的后缀判据就是拒绝点。PlaybackRoute URI.create对pipe严格仅导致旁路诊断OTHER，不改其独立策略。
+- A，锁定Media3 e3e922d5c01bc0b564849940fe589daf37360d15，extractor/mp4/Sniffer.java（2026-11-29读取原文）：sniffUnfragmented返回null表示匹配，默认4KiB可因moov/uuid扩展，因此必须先以本地有界前缀供给，不能让sniffer直接无界读网络。A，https://developer.android.com/media/media3/exoplayer/progressive.md.txt 同日完整读取：MP4渐进流由URI构建MediaItem，不以文件后缀为必要播放条件。A，OkHttp HttpUrl parent-3.14.9文档/源码指出URI拒绝pipe但HttpUrl容错编码，不能把OTHER当传输安全依据。初次HTML抓取不完整，已改官方md和固定源码读取。
+- 方案比较：不改继续拒绝可播MP4；完全移除后缀要求会让HTML/HLS/任意内容作为候选；上游自动嗅探是播放能力而非提前安全准入，不能直接取代本地政策。采用Exo独立opt-in、只放宽无后缀远程HTTP形状；NEXT必须一次3s/64KiB Range前缀、206范围/长度/编码/MIME检查和上游非分片MP4嗅探通过，才由内部PreparedVodPlayer标注已验证资格。能力随scope/TTL，不能从raw MIME伪造；普通raw fallback仍严格，native已提交接管复用，禁止重复探测。
+- 保留MPV旧入口、HLS VOD准入、当前6s/15s/32s及API4窗口、原有DNS/每跳地址/凭据隔离。安全跨源媒体302沿既有followPreparedRedirects去敏感头允许；本地/受限目标仍拒绝，不能声称所有跨源都禁止。无依赖/native/ABI变化。已有成熟Media3 sniff/OkHttp实现为标准，无另建解析器；性能限额由确定性测试验证，非新的算法，不需要论文或全ABI评估。
+- 验收：旧版对无后缀MP4准入失败；新版本合格范围/媒体只探测一次，错误MIME/HTML/片段MP4/错误范围/过期/本地跳转不接用，取消立即关闭；普通回退和MPV行为不变，双端编译。真实线路间隔需用户启动新版反馈，不覆盖或启动其现用包。回滚本原子提交。
+
+**Recovery anchor：** 准入根因已证实，独立只读审查同意窄方案。唯一下一步：补无后缀候选边界红测，再实现有界探测与Exo入口接线。
+
+- 验证路径调整：遵守用户构建/启动分工，不安装或启动设备包。守护增加同范围宿主测试 app/src/testLeanback/java/com/fongmi/android/tv/api/ExtensionlessMp4PreloadTest.java；Robolectric真实OkHttp/Media3 sniff/Prepared投影正反验证，设备自动切集夹具仅编译，实际播放效果由用户启动反馈。
+
+- 23:37 恢复验证：F:/temp/esp8-extensionless-red.log 与宿主 XML 表明旧版 1 项按预期红在 `verified extensionless MP4 must survive resolution`；未重跑。额外发现 `VodEpisodeQueue` 的协调器只接收严格 URI 描述，故守护增加该文件一处交接：仅对已验证候选传规范化的描述，实际播放器继续使用原始带签名的结果。
+- 审查找到并修复两个阻断项：前缀请求沿用播放器请求拦截器，但保留独立连接池和默认 TLS 验证；在发送前拒绝覆盖 `Range`/`Accept-Encoding` 或跨源重新引入凭据的请求。注册探测时重新核验系统和会话资格，取消后不执行请求。保留既有逐跳、DNS 与普通回退规则；3 秒为 HTTP Call 超时，不是独立 DNS 查询的硬截止。
+- 红绿验证：旧候选的播放器请求规则、强制范围和解析期间切到计费网络三个新用例均按预期失败（`F:/temp/esp8-extensionless-review-red.log`）；修复后 `ExtensionlessMp4PreloadTest` 9/9 + `ShortDramaQueueCoordinatorTest` 5/5，Mobile ARM64 应用与测试 APK 同次构建成功（`F:/temp/esp8-extensionless-review-final.log`）。设备夹具已编译，未安装或运行。
+- 最终 APK：`F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk`，独立包名 `com.fongmi.android.tv.espseekproof`，SHA-256 `bbcfbc1d64b27d74724b125cb27bd3b5e24b72355e506bed3f88722a5283f3e4`。
+
+**Recovery anchor：** 原守护六文件验收通过；提交/注释标签以 `task_guard.sh finish` 记录为准，回滚仅撤本原子提交。保留 F:/wmp 工作树及 APK，不改 `Silent1566`、设备或远端。闭合后下一步：由用户启动复测 5560 同一线路，核对自然换集是否出现 `queued → native_transition` 与出首帧时间；外部本地代理仍不支持。
