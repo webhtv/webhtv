@@ -130,6 +130,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         if (java.util.Objects.equals(tracedTarget, target) && phase.equals(queuePhase)) return;
         tracedTarget = target;
         queuePhase = phase;
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=queue phase=%s", phase);
         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE", "phase=" + phase);
     }
 
@@ -226,12 +227,16 @@ public final class VodEpisodeQueue implements Player.Listener {
         if (!entry.owner().commitPreparedVod(entry.spec(), entry.mediaId())) {
             entry.owner().cancelPreparedVod(entry.player());
             refused = entry.target();
+            trace(entry.target(), "fallback_commit_rejected");
             onFallback.accept(cutover, true);
             return;
         }
         applying = entry.draft().result();
-        try { onCommit.accept(cutover); }
-        finally { applying = null; }
+        try {
+            onCommit.accept(cutover);
+            com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=queue phase=native_transition engine=%s",
+                    entry.draft().mpv() ? "mpv" : "exo");
+        } finally { applying = null; }
     }
 
     private static boolean hasSupportedSuccessorVideo(androidx.media3.common.Tracks tracks) {

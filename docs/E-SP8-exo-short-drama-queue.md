@@ -60,3 +60,13 @@
 - **最终验收**：5556 单集全屏自然结束，旧版精确红在“末集必须显示已有控件”，`F:/temp/esp8-last-episode-before.png` 无控件。修正后等两次绘制实际取得不同画面 `F:/temp/esp8-last-episode-after.png`，标题、返回、播放、进度和操作条可见，源没有被再次解析。Mobile 和 Leanback 编译成功；同一版本真实 AES 视频在 13:27:00.848 仍原生切集（通过）。测试图同一内容/尺寸/主题，未部署到 5558。
 
 **Recovery anchor：** 原生切集视觉本轮未证实 App 黑帧，不加覆盖层；已验证的原子改动仅为末集既有控件保留和相应测试。唯一下一步：提交、恢复标签与 Silent1566 本地合入。
+
+## 2026-11-29 跳转来源及持久换集证据
+
+- 5558 13:37:02.631 仅一次 setMediaItem，03.429 首帧；13.724 请求 10076→2722168 ms，15.110 同集跳转首帧。13:38 第三集亦单次装载；两次实际 ENDED→IDLE，都走普通回退。持久版没有调度源，旧 E-SP8/E-SP14 短时日志已被 256 KiB logcat 滚动。
+- A，当前 CustomSeekView 签入进度条，PlaybackService.wrap 是同一 MediaSession 正式分发；锁定 [Media3 Session 调用上下文](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/session/src/main/java/androidx/media3/session/MediaSession.java) getControllerForCurrentRequest（2026-11-29），没有请求上下文时必须标为未知；不按 SEEK 框架回调或时间猜发起者。复用本地 PlaybackAnalyticsListener 和 SpiderDebug（启用时持久化、脱敏、旧 logcat 不变）。只是完善诊断，无需改 seek 时序、预载资格、配置、网络或依赖。
+- 采用在实际派发前打标、已验证原生提交后记录终局、去重状态记录上一步；不全帧采样、不记录标题、URI、控制器实际包名。相比无改动可追溯；相比全局原生调用栈 hook，对性能及兼容影响更小。F:/wmp 守护，原 Silent1566 7b95594af38970346cbc6ab25f248d0fc0b62bed；主 app/.cxx/、dev2 和 5558 现用包不动。验证真实进度条、MediaSession 同一请求，同实例接管、持久诊断。回滚只撤此诊断提交。
+
+- **验收通过**：手机 APK 与电视变体 Java 编译；5556 同一真实进度条路径，旧包仅在缺失来源记录时红，修复后 1/1：持久日志分别记同一目标的 `time_bar` 启动和 `app_controller` 实际送到 MediaSession。另一真实 AES H264 用例 1/1：原始准备、实际入队及同一 Exo 接管均留下持久记录。未改变跳转/切集功能；未覆盖 5558。此前笼统的控件-队列捆绑用例在旧机启动/投影资格失败，分离两现有路径后验证留存事实。
+
+**Recovery anchor：** 身份可确认的请求有标签，无法识别 source=observer_only；可见到实际原生接管或回退上一步（非猜原因）。唯一下一步：原子提交、标签和本地合入；不推送、不动 5558。
