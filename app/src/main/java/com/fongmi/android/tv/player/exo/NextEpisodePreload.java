@@ -107,7 +107,7 @@ public final class NextEpisodePreload {
         String currentUri = currentMedia == null ? "" : currentMedia.uri.toString();
         boolean currentRouteAllowed = !(python || typeFour) || currentMedia != null
                 && currentMedia.drmConfiguration == null && !exo.isCurrentMediaItemLive()
-                && (SiteApi.isRemoteDirectUrlShape(currentUri) || !mpv && queueAllowed && SiteApi.isExtensionlessExoPreloadRoute(currentUri));
+                && (!mpv && queueAllowed ? SiteApi.isRemotePreparedHttpShape(currentUri) : SiteApi.isRemoteDirectUrlShape(currentUri));
         boolean withinWindow = !(python || typeFour) || NextEpisodeResolution.withinWindow(exo.getCurrentPosition(), exo.getDuration(),
                         exo.getPlaybackParameters().speed)
                 && (!typeFour || exo.getDuration() - exo.getCurrentPosition()
@@ -453,11 +453,11 @@ public final class NextEpisodePreload {
                     if (reuse == null) {
                         rawResolveStarted = true;
                         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_start");
-                        java.util.function.Consumer<okhttp3.Call> ownMp4Probe = !mpv && playlistAllowed ? this::ownPlaylistProbe : null;
+                        java.util.function.Consumer<okhttp3.Call> ownMediaProbe = !mpv && playlistAllowed ? this::ownPlaylistProbe : null;
                         preparedResult = typeFour ? SiteApi.preloadTypeFourPlayer(target.site(), target.flag(), target.next(), call -> {
                             typeFourProbe = call;
                             if (cancelled) call.cancel();
-                        }, ownMp4Probe) : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver, ownMp4Probe);
+                        }, ownMediaProbe) : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver, ownMediaProbe);
                     } else {
                         preparedResult = reuse;
                     }

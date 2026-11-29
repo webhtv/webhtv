@@ -363,6 +363,11 @@ public class NextEpisodeMediaSourceDeviceTest {
                 false, false, false, DiagnosticCase.EXTENSIONLESS);
     }
 
+    @Test public void realExoPreloadsTransportStreamDespiteMisleadingSuffix() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO,
+                false, false, false, DiagnosticCase.PROGRESSIVE_TS);
+    }
+
     @Test public void realExoKeepsDelayedResolutionThroughFullyBufferedTail() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.TAIL);
     }
@@ -552,7 +557,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS }
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -609,10 +614,18 @@ public class NextEpisodeMediaSourceDeviceTest {
             var site = new com.fongmi.android.tv.bean.Site();
             site.setKey(siteKey);
             site.setName("E-SP14 fixture");
-            boolean extensionless = diagnostic == DiagnosticCase.EXTENSIONLESS;
-            boolean typeFour = diagnostic == DiagnosticCase.TYPE_FOUR || diagnostic == DiagnosticCase.QUEUE_LIFETIME || extensionless;
-            server.extensionless = extensionless;
-            if (extensionless) server.publicNext = server.url("download-next?sign=a|b");
+            boolean transportStream = diagnostic == DiagnosticCase.PROGRESSIVE_TS;
+            boolean sniffedProgressive = diagnostic == DiagnosticCase.EXTENSIONLESS || transportStream;
+            boolean typeFour = diagnostic == DiagnosticCase.TYPE_FOUR || diagnostic == DiagnosticCase.QUEUE_LIFETIME
+                    || sniffedProgressive;
+            server.extensionless = sniffedProgressive;
+            if (sniffedProgressive) server.publicNext = server.url((transportStream ? "download-next.mpd" : "download-next") + "?sign=a|b");
+            if (transportStream) {
+                try (var source = new java.io.DataInputStream(instrumentation.getContext().getAssets().open("vod-queue/sample_h264.ts"))) {
+                    server.nextTransportStream = new byte[48_880];
+                    source.readFully(server.nextTransportStream);
+                }
+            }
             site.setType(typeFour ? 4 : python ? 3 : 1);
             site.setApi(server.url(typeFour ? "player-api" : python ? "fixture.py" : "catalog"));
             server.typeFourFixture = typeFour;
@@ -844,7 +857,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                             "libmpv must append and fetch a protected successor before the predecessor ends");
                 } else if (!rejected) awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2,
                         10_000, "a real native successor must be appended while current playback continues");
-                if (extensionless) awaitPage(() -> server.extensionlessMediaStarts.get() > 0
+                if (sniffedProgressive) awaitPage(() -> server.extensionlessMediaStarts.get() > 0
                                 && isPlayingPageUri(page.get(), server.currentPlaybackUrl()), 6_000,
                         "native Exo must request media beyond the verification probe before the predecessor ends");
                 if (encryptedHls) awaitPage(() -> server.aesKeyGets.get() > 0 && server.aesSegmentGets.get() > 0
@@ -903,15 +916,15 @@ public class NextEpisodeMediaSourceDeviceTest {
                     if (diagnostic == DiagnosticCase.TAIL_START) assertTrue(
                             "the shorter-than-12s runway must be admitted by a fully buffered tail",
                             since.contains("actor=prepare phase=resolving_on_buffered_tail"));
-                    if (diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour && !extensionless) {
+                    if (diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour && !sniffedProgressive) {
                         assertTrue("persist the validated one-variant preview", since.contains("actor=hls_preview phase=single_variant_vod"));
                         assertTrue("both preview and actual playback read the original master", server.masterGets.get() >= 2);
                     }
                     if (diagnostic == DiagnosticCase.TAIL) assertTrue("the delayed producer must really stay alive in the buffered tail",
                             since.contains("actor=prepare phase=continuing_buffered_tail"));
-                    if (extensionless) {
+                    if (sniffedProgressive) {
                         assertEquals("one bounded prefix probe", 1, server.extensionlessProbes.get());
-                        assertTrue(since.contains("phase=extensionless_mp4_probe outcome=accepted"));
+                        assertTrue(since.contains("phase=vod_prefix kind=progressive outcome=accepted"));
                     }
                     assertTrue("actual candidate must survive logcat rotation", since.contains("actor=prepare phase=queue_draft_ready")
                             && since.contains("actor=queue phase=queued"));
@@ -1295,6 +1308,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         private final String host;
         volatile byte[] mp4;
         volatile byte[] currentMp4;
+        volatile byte[] nextTransportStream;
         volatile String catalog;
         volatile boolean pythonFixture;
         volatile boolean typeFourFixture;
@@ -1408,8 +1422,10 @@ public class NextEpisodeMediaSourceDeviceTest {
                     }
                 }, 64 * 1024);
             }
+            boolean signedNext = uri.equals("/download-next") || uri.equals("/download-next.mpd");
             byte[] bytes = large && uri.equals("/start.aac") ? new byte[MAX_BYTES + 8000]
-                    : uri.endsWith(".aac") ? aac : isCurrent ? currentMp4 : mp4;
+                    : uri.endsWith(".aac") ? aac : isCurrent ? currentMp4
+                    : signedNext && nextTransportStream != null ? nextTransportStream : mp4;
             if (bytes == null) return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "");
             String ifMatch = request.getHeaders().get("if-match");
             if (ifMatch != null) {
@@ -1419,7 +1435,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 if (!ifMatch.equals(etag)) return newFixedLengthResponse(Response.Status.PRECONDITION_FAILED, MIME_PLAINTEXT, "changed");
             }
             String range = request.getHeaders().get("range");
-            if (uri.equals("/download-next")) {
+            if (signedNext) {
                 if (!"a|b".equals(request.getParms().get("sign"))) return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "");
                 if ("bytes=0-65535".equals(range)) extensionlessProbes.incrementAndGet();
                 else extensionlessMediaStarts.incrementAndGet();

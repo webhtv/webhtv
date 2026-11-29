@@ -53,6 +53,8 @@ public class ExtensionlessMp4PreloadTest {
     private String base;
     private final AtomicInteger probes = new AtomicInteger();
     private volatile String mode = "valid";
+    private volatile String mediaPath = "/download?sign=a|b";
+    private final AtomicInteger playlistReads = new AtomicInteger();
     private volatile String redirectedUrl;
     private volatile Runnable onResolve = () -> {};
     private boolean enabled;
@@ -79,13 +81,28 @@ public class ExtensionlessMp4PreloadTest {
                 if (request.getPath().startsWith("/api")) {
                     onResolve.run();
                     return new MockResponse().setHeader("Content-Type", "application/json")
-                            .setBody("{\"parse\":0,\"url\":\"" + base + "/download?sign=a|b\",\"header\":{\"User-Agent\":\"RangeFixture\",\"Authorization\":\"fixture-only\",\"Cookie\":\"test=value\"}}");
+                            .setBody("{\"parse\":0,\"url\":\"" + base + mediaPath + "\",\"header\":{\"User-Agent\":\"RangeFixture\",\"Authorization\":\"fixture-only\",\"Cookie\":\"test=value\"}}");
                 }
                 if (request.getPath().startsWith("/seed")) return new MockResponse().setResponseCode(204);
                 if (redirectedUrl != null) return new MockResponse().setResponseCode(302).setHeader("Location", redirectedUrl);
+                if (request.getHeader("Range") == null) {
+                    playlistReads.incrementAndGet();
+                    var body = mode.startsWith("playlist") ? new Buffer().writeUtf8(playlist()) : new Buffer().write(prefix(false));
+                    return new MockResponse().setHeader("Content-Type", "text/plain").setBody(body);
+                }
                 probes.incrementAndGet();
                 assertEquals("bytes=0-65535", request.getHeader("Range"));
                 byte[] prefix = prefix(mode.equals("fragmented"));
+                if (mode.equals("ts")) {
+                    prefix = new byte[188 * 32];
+                    for (int i = 0; i < prefix.length; i += 188) {
+                        prefix[i] = 0x47;
+                        prefix[i + 1] = 0x1f;
+                        prefix[i + 2] = (byte) 0xff;
+                        prefix[i + 3] = 0x10;
+                    }
+                }
+                if (mode.startsWith("playlist")) prefix = playlist().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
                 boolean wrongPolicy = mode.equals("player-policy") && (!"fixture-auth".equals(request.getRequestUrl().queryParameter("auth"))
                         || !"configured".equals(request.getHeader("X-Media-Route")));
                 if (mode.equals("html") || wrongPolicy) prefix = "<html>not a video</html>".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -93,6 +110,10 @@ public class ExtensionlessMp4PreloadTest {
                         .setHeader("Content-Type", mode.equals("mime") ? "text/html" : "video/mp4")
                         .setHeader("Content-Range", mode.equals("range") ? "bytes 10-41/100000" : "bytes 0-" + (prefix.length - 1) + "/100000")
                         .setBody(new Buffer().write(prefix));
+                if (mode.equals("ignored")) response.removeHeader("Content-Range");
+                if (mode.equals("unknown-total")) response.setHeader("Content-Range", "bytes 0-" + (prefix.length - 1) + "/*");
+                if (mode.equals("chunked-extra")) response.setChunkedBody(new Buffer().write(prefix).writeByte(0), 8);
+                if (mode.equals("ts") || mode.startsWith("playlist")) response.setHeader("Content-Type", "application/octet-stream");
                 if (mode.equals("encoding")) response.setHeader("Content-Encoding", "gzip");
                 if (mode.equals("local")) response.setResponseCode(302).setHeader("Location", "http://127.0.0.1:" + server.getPort() + "/blocked");
                 return response;
@@ -108,6 +129,11 @@ public class ExtensionlessMp4PreloadTest {
         server.shutdown();
         client.connectionPool().evictAll();
         client.dispatcher().executorService().shutdownNow();
+    }
+
+    private String playlist() {
+        return "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nclip.ts\n"
+                + (mode.equals("playlist-vod") ? "#EXT-X-ENDLIST\n" : "");
     }
 
     private static byte[] prefix(boolean fragmented) {
@@ -127,7 +153,8 @@ public class ExtensionlessMp4PreloadTest {
         assertNotNull("verified extensionless MP4 must survive resolution", prepared);
         var queued = SiteApi.prepareExoPlaylistResult(prepared, call -> fail("do not re-probe a verified candidate"), true);
         assertNotNull(queued);
-        assertEquals("video/mp4", queued.getFormat());
+        assertEquals(androidx.media3.common.C.CONTENT_TYPE_OTHER, androidx.media3.common.util.Util
+                .inferContentTypeForUriAndMimeType(android.net.Uri.parse(queued.getRealUrl()), queued.getFormat()));
         assertEquals(base + "/download?sign=a|b", queued.getRealUrl());
         assertEquals("RangeFixture", queued.getHeader().get("User-Agent"));
         assertNull("MPV must not consume the Exo capability", SiteApi.prepareExoPlaylistResult(prepared, call -> fail(), false));
@@ -135,8 +162,80 @@ public class ExtensionlessMp4PreloadTest {
         assertEquals(1, probes.get());
     }
 
+    @Test public void otherProgressiveContainerIsDetectedWithoutUsingItsSuffix() {
+        mode = "ts";
+        for (String path : List.of("/download?sign=a|b", "/download.mpd?sign=a|b")) {
+            mediaPath = path;
+            var prepared = resolve(call -> {});
+            assertNotNull("MPEG-TS must be recognized from its content: " + path, prepared);
+            var queued = SiteApi.prepareExoPlaylistResult(prepared, call -> fail("progressive preview must not be repeated"), true);
+            assertNotNull(queued);
+            assertEquals(base + path, queued.getRealUrl());
+            assertEquals(androidx.media3.common.C.CONTENT_TYPE_OTHER, androidx.media3.common.util.Util
+                    .inferContentTypeForUriAndMimeType(android.net.Uri.parse(queued.getRealUrl()), queued.getFormat()));
+        }
+        assertEquals(2, probes.get());
+    }
+
+    @Test public void validProgressiveResponsesAreNotRestrictedToMp4MimeOr206() {
+        for (String valid : List.of("mime", "ignored", "fragmented")) {
+            mode = valid;
+            var prepared = resolve(call -> {});
+            assertNotNull(valid, prepared);
+            assertNotNull(valid, SiteApi.prepareExoPlaylistResult(prepared, call -> fail(), true));
+        }
+    }
+
+    @Test public void hlsDetectionDoesNotExpandNativeHlsTransport() {
+        mode = "playlist-vod";
+        for (String path : List.of("/download?sign=a|b", "/download.mkv?sign=a|b")) {
+            mediaPath = path;
+            var prepared = resolve(call -> {});
+            assertNotNull(path, prepared);
+            assertNull(path, SiteApi.prepareExoPlaylistResult(prepared, call -> fail("do not start new HLS transport"), true));
+        }
+        assertEquals(0, playlistReads.get());
+        mediaPath = "/download.m3u8";
+        var ordinary = resolve(call -> fail("ordinary HLS already has a manifest check"));
+        assertNotNull(ordinary);
+        var queued = SiteApi.prepareExoPlaylistResult(ordinary, call -> {}, true);
+        assertNotNull("ordinary HLS must stay eligible", queued);
+        assertEquals("application/x-mpegURL", queued.getFormat());
+        assertEquals(1, playlistReads.get());
+        mode = "playlist-live";
+        assertNull(SiteApi.prepareExoPlaylistResult(ordinary, call -> {}, true));
+    }
+
+    @Test public void progressiveContentBehindM3u8StillUsesItsExtractor() {
+        mediaPath = "/download.m3u8";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        var queued = SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true);
+        assertNotNull("a misleading m3u8 suffix must not block progressive media", queued);
+        assertEquals(androidx.media3.common.C.CONTENT_TYPE_OTHER, androidx.media3.common.util.Util
+                .inferContentTypeForUriAndMimeType(android.net.Uri.parse(queued.getRealUrl()), queued.getFormat()));
+    }
+
+    @Test public void hlsBehindMp4CannotEnterAsProgressive() {
+        mediaPath = "/download.mp4";
+        mode = "playlist-live";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull("an MP4 suffix is not proof of a progressive stream", SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
+    }
+
+    @Test public void acceptsUnknownRangeTotalWithMatchingPrefix() {
+        mode = "unknown-total";
+        assertNotNull(resolve(call -> {}));
+    }
+
+    @Test public void rejectsChunkedRangeWithExtraBodyBytes() {
+        mode = "chunked-extra";
+        assertNull("the actual body must match the declared range", resolve(call -> {}));
+    }
+
     @Test public void rejectionMatrixNeverIssuesPreparedTransport() throws Exception {
-        for (String invalid : List.of("mime", "html", "fragmented", "ignored", "range", "encoding", "local")) {
+        for (String invalid : List.of("html", "range", "encoding", "local")) {
             mode = invalid;
             assertNull(invalid, resolve(call -> {}));
         }
@@ -170,12 +269,12 @@ public class ExtensionlessMp4PreloadTest {
         }
     }
 
-    @Test public void suffixlessExoRouteDoesNotIncludeOtherFormatsOrLocalResources() {
-        assertTrue(SiteApi.isExtensionlessExoPreloadRoute("https://example.invalid/media/stream?sign=a|b"));
+    @Test public void exoHttpRouteIgnoresSuffixButStillExcludesLocalResources() {
+        assertTrue(SiteApi.isRemotePreparedHttpShape("https://example.invalid/media/stream?sign=a|b"));
         assertFalse(SiteApi.isRemoteDirectUrlShape("https://example.invalid/media/stream?sign=a|b"));
-        assertFalse(SiteApi.isExtensionlessExoPreloadRoute("https://example.invalid/media/stream.mkv"));
-        assertFalse(SiteApi.isExtensionlessExoPreloadRoute("http://127.0.0.1/media/stream"));
-        assertFalse(SiteApi.isExtensionlessExoPreloadRoute("https://example.invalid/proxy/stream"));
+        assertTrue(SiteApi.isRemotePreparedHttpShape("https://example.invalid/media/stream.mkv"));
+        assertFalse(SiteApi.isRemotePreparedHttpShape("http://127.0.0.1/media/stream"));
+        assertFalse(SiteApi.isRemotePreparedHttpShape("https://example.invalid/proxy/stream"));
     }
 
     private void usePlayerPolicy(String headers) {

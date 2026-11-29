@@ -176,3 +176,16 @@
 - 最终 APK：`F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk`，独立包名 `com.fongmi.android.tv.espseekproof`，SHA-256 `bbcfbc1d64b27d74724b125cb27bd3b5e24b72355e506bed3f88722a5283f3e4`。
 
 **Recovery anchor：** 原守护六文件验收通过；提交/注释标签以 `task_guard.sh finish` 记录为准，回滚仅撤本原子提交。保留 F:/wmp 工作树及 APK，不改 `Silent1566`、设备或远端。闭合后下一步：由用户启动复测 5560 同一线路，核对自然换集是否出现 `queued → native_transition` 与出首帧时间；外部本地代理仍不支持。
+
+## 2026-11-30 按实际媒体扩大下一集预载
+
+- 用户要求取消无效格式限制，尽可能覆盖可播场景。当前目标为 Exo，区分提前取址、读取下一集媒体和原生接管。基线 1688948d1087468d14919aaad0f13f8b00347740，F:/wmp、守护 E-SP8-multiformat-vod-preload。只改 SiteApi、新一集预载和队列投影、其状态机/测试及本文；保护主线已有脏路径和设备，依赖/MPV/普通播放不改。
+- A，2026-11-30：锁定 Media3 e3e922d5c01bc0b564849940fe589daf37360d15，[DefaultExtractorsFactory](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/extractor/src/main/java/androidx/media3/extractor/DefaultExtractorsFactory.java) 与 [BundledExtractorsAdapter](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/source/BundledExtractorsAdapter.java) 会对多候选嗅探；[DefaultMediaSourceFactory](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/source/DefaultMediaSourceFactory.java) 和同 pin Util.inferContentTypeForUriAndMimeType 在读数据前把 HLS/DASH/SS 分流。[官方文档](https://developer.android.com/media/media3/exoplayer/media-items#non-standard-file-extensions-for-adaptive-media) 确认无后缀自适应 URI 应显式设类型。播放器目标缓冲时长不是流量配额，不以入队代替媒体读取验证。此为 App 复用已锁定方法，无新依赖、框架/ABI 或算法，不采用不匹配版本的实现或性能结论。
+- 不改仍依赖 MP4、后缀和精确 Content-Type；完全取消检查、直接复用上游 playlist 会误把 HLS 当渐进，或把直播/未知响应提前入队；选保留常规成功直通、对其他直连用可取消限量预览，复用 Media3 extractors 确认渐进容器。HTTP 200 可在预算内预览，206 校验零起点/范围；错误响应头不能代替实际内容，也不是唯一拒绝理由。识别到 HLS 时显式设类型，并用现有有限点播/实际传输检查，不能判定时不原生入队。结果仍绑定同站源、会话、地址、请求头和 TTL；失败正常回退，保留前台优先与逐跳保护。
+- 先验收直连：普通和切换签名参数的 MP4、分片 MP4、MPEG-TS 等渐进容器、无/误后缀 HLS、服务器忽略 Range 正反、live/HTML/错误范围、取消/计费网络与原队列回归。宿主夹具验证实际探测器与 HTTP 路径；设备夹具要能区分前缀读、真实下一集媒体提前读、原生接管，设备由用户启动复测。回滚独立提交，不影响上轮恢复点。DASH/SS 多资源、外部共享代理、DRM、需额外解析和交替轨道须按资源所有权和缓存接用另验收，不以拒绝或仅解析声称已预载。
+
+- 独立审查确认：常规后缀也可能与媒体内容冲突；206 未知总长合法，而 chunked 响应实际长度仍须吻合。4 项审查用例红转绿（F:/temp/esp8-multiformat-review-red.log）。新增 HLS 会扩大分片/密钥独立请求的凭据与 DNS 保护缺口，已撤回新增 HLS 入队，只留原有 HLS VOD 准入；无/误后缀 HLS 的接入应跟完成逐请求隔离的传输一起交付。已确认图片、无受支持视频轨道、直播及不适配轨道不会走原生接管（VodEpisodeQueue.advance/hasSupportedSuccessorVideo）。
+- 最终验收：最初三项误拒红测（F:/temp/esp8-multiformat-red.log），最终 Leanback 宿主 33/33（准入 16、HLS 6、解析会话 6、队列 5），Mobile ARM64 应用与测试 APK 同次成功（F:/temp/esp8-multiformat-review-final.log）。真实 H.264 TS 用例覆盖误后缀及前集结束前的实际媒体请求，已编译、未装包/运行。合法无 Range 200、未知总长 206、误后缀渐进媒体按内容识别；无后缀 HLS 与 .mp4 伪后缀 HLS 未进入新传输，原 .m3u8 正常 VOD 保留。
+- APK：F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，独立测试包 com.fongmi.android.tv.espseekproof，SHA-256 c9ff4ecb503cc60756f30db4d7b1370782a2e7588035618973f28f32c340dbd6。上一版 APK 保存在守护忽略产物区。
+
+**Recovery anchor：** 本原子阶段仅扩大安全直连渐进媒体，八文件验收通过，提交和注释标签以 task_guard.sh finish 记录为准。现有 HLS/MPV、主线、设备及远端不动。闭合后唯一下一步：在独立原子阶段收紧已准备 HLS 的实际子请求凭据和 DNS 边界，再接入无/误后缀 HLS；后续扩多变体、其他自适应和有状态源。设备真实切集由用户启动实测。
