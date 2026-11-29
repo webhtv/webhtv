@@ -189,3 +189,22 @@
 - APK：F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，独立测试包 com.fongmi.android.tv.espseekproof，SHA-256 c9ff4ecb503cc60756f30db4d7b1370782a2e7588035618973f28f32c340dbd6。上一版 APK 保存在守护忽略产物区。
 
 **Recovery anchor：** 本原子阶段仅扩大安全直连渐进媒体，八文件验收通过，提交和注释标签以 task_guard.sh finish 记录为准。现有 HLS/MPV、主线、设备及远端不动。闭合后唯一下一步：在独立原子阶段收紧已准备 HLS 的实际子请求凭据和 DNS 边界，再接入无/误后缀 HLS；后续扩多变体、其他自适应和有状态源。设备真实切集由用户启动实测。
+
+
+## 2026-11-30 HLS 下一集复用普通播放解析与传输
+
+- 用户要求在当前集可播放的前提下尽量减少预载特有限制。现场 F:/temp/esp8-5560-20261130-0055/events.txt：00:49 HLS 被 URL 形状门槛拒；00:52 正常清单预览 3 秒失败，随后有界前缀很快读到 HLS；只复用取址。另一次无可用解析结果，不能归因 HLS。本阶段修前两条；从 29d9c591630c15d52302f845a9604c53622d7438 开守护 E-SP8-hls-preload-parity，主线脏路径与 5560 现用包不动。
+- A，2026-11-30：[锁定 DefaultHlsPlaylistParserFactory](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer_hls/src/main/java/androidx/media3/exoplayer/hls/playlist/DefaultHlsPlaylistParserFactory.java) 与 [DefaultHlsPlaylistTracker](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer_hls/src/main/java/androidx/media3/exoplayer/hls/playlist/DefaultHlsPlaylistTracker.java#L410-L448) 用同一解析器区分多变体和媒体清单，实际从主播放组开始而非遍历所有码率；[RFC 8216 §4.3.3.4](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.3.4) 以 ENDLIST 表示不再添加分片，并不要求 URL 后缀。现有 NextEpisodeCache 已用同 pin 解析器及 2 MiB 预算；不另建格式清单/协议或变更依赖、ABI。协议判据和行为由一手代码/标准与现有夹具足够核对，不依赖二手基准或他家未锁版本。
+- 比较：不改保留两条确定误拒；完全交给原生入队会在未区分直播、后台目标/凭据前开始准备，且未来项错误可能使当前集 onRefresh；选复用 Media3 解析与普通 HLS 媒体源，完整首读用于资格判断，不重复独立 3 秒确认；必要时读清单，主清单只核验首个声明的媒体流，实际多码率选择由 Media3。解析后仍区分有限点播、DRM 及资源目标；当前优先、取消与一次回退保留。传输中源站剧集凭据不转交其他源，但准许公共 CDN 和目标自身的已配置请求规则；DNS 和直接 IP 同样拒绝环回/未指定/链路本地。仅影响 prepared，普通播放、MPV 和共享代理会话策略不改变。
+- 验收：过去被当成普通播放回退的无/误后缀和正常后缀 HLS 使用同一个首次完整清单达成候选；主清单多码率只探初始流并隔离跨源凭据；直播、不合格资源、取消及原渐进/MPV 路径回归。设备夹具须证明当前集结束前真正 GET 密钥和分片，真实 5560 由用户启动复测。回滚此阶段原子提交。
+
+- 红绿证据：旧版无/误后缀及多码率 2 项准确失败（F:/temp/esp8-hls-parity-red.log）；审查普通 Media3 的清单头后，另补宽松空白+AES-128 正常播放同等准入红测（F:/temp/esp8-hls-parity-whitespace-red.log）。新版宿主 32/32：通用/HLS 与保护 21、解析会话 6、队列 5；应用及 AndroidTest ARM64 APK 成功（F:/temp/esp8-hls-parity-final.log）。设备用例包含无后缀有签名的双变体清单、旧集结束前实际读取分片/密钥、同一 Exo 原生切集；只编译，未操作 5560。
+- 候选 APK：F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，包名 com.fongmi.android.tv.espseekproof，SHA-256 34f43df1947e6df6e01f94eb8092520ddd79fbb53b67b5e6b88c4063e23ca44b。上一版 APK 已归档到原守护忽略区。
+
+- 独立审查的两项阻断均通过红绿验证：候选请求的 auth 按 scheme/host/port 复制为私有状态，不写前台；站源头只保留源内，跨源仅带通用媒体头，目的端显式配置通过单独拦截器快照处理；预载源自身的 401/403 绑定 mediaId 并触发一次普通回退。未入队的预解析复用不再标记预载传输。另拒绝只有 preload hint 的空表。现有 MPV 拦截器入口仍使用原重定向语义。
+- 新守护 E-SP8-hls-preload-isolated 领用本任务原七文件草稿，加两处 catvod 拦截器。五项审查红测 F:/temp/esp8-hls-isolation-red-direct.log；用 --no-build-cache 避开共享 Gradle 缓存竞争后，绿测 36/36 和 Mobile ARM64 应用/设备夹具构建成功（F:/temp/esp8-hls-isolation-final.log）。最终候选 APK SHA-256 f148ce8b50c8c9b26d4c0540b0c7b737a268c1659e27f4de59716dbbe2743ecb。
+- 用户设置本轮无人值守实播目标，已通过只读历史确认 5560 的隔离包 com.fongmi.android.tv.espseekproof 最近两条为《藏海传》《沉靡》。只允许同包保留数据更新；旧包 c9ff4ecb… 在前一守护忽略产物区，主线和正式包不动。
+
+- **5560 两条实际线路验收通过。** 只对隔离包使用保留数据的升级，设备 APK 摘要核实为最终候选。通过原最近观看线路、定位在片尾前、让当前集自然播完，未手点下一集。《藏海传》热播[采] 线路2(lz) 第 4→5 集：HLS 首读和单变体通过，01:53:29.172 入队、01:53:50.301 原生接管；《沉靡》木偶[盘] E03→E04：渐进前缀通过，02:01:01.093 入队、02:02:22.165 原生接管。媒体会话和历史记录分别确认目标集，退出回到最近观看。脱敏证据 F:/temp/esp8-5560-night-replay/review.md。读字节事件不能可靠按未来集归因，不据此报预读字节或全线路覆盖。正式包未动。
+
+**Recovery anchor：** 用户指定两条实际验收已通过，源的局部回滚以本原子提交/本地恢复标签为准。守护闭合以 task_guard.sh finish 结果为准。正式包、主线和远端未改。

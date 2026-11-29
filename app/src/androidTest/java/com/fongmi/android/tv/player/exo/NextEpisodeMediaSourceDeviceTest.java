@@ -376,24 +376,30 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.SINGLE_VARIANT);
     }
 
-    @Test public void singleVariantProbeNeverFollowsChildRedirectOffOrigin() throws Exception {
+    @Test public void realExoPreloadsEncryptedHlsFromOpaqueMultivariantPlaylist() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO,
+                false, true, false, DiagnosticCase.OPAQUE_MULTI_HLS);
+    }
+
+    @Test public void preparedHlsChildCanRedirectWithoutForwardingEpisodeCredentials() throws Exception {
         var network = context().getSystemService(android.net.ConnectivityManager.class);
         var properties = network.getLinkProperties(network.getActiveNetwork());
         String host = properties.getLinkAddresses().stream().map(android.net.LinkAddress::getAddress)
                 .filter(java.net.Inet4Address.class::isInstance).findFirst().orElseThrow().getHostAddress();
         var offOriginReads = new AtomicInteger();
-        var childReads = new AtomicInteger();
+        var originAuth = new AtomicReference<String>();
+        var foreignAuth = new AtomicReference<String>();
         var offOrigin = new NanoHTTPD(host, 0) {
             @Override public Response serve(IHTTPSession request) {
                 offOriginReads.incrementAndGet();
-                return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-ENDLIST\n");
+                foreignAuth.set(request.getHeaders().get("authorization"));
+                return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl",
+                        "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nclip.ts\n#EXT-X-ENDLIST\n");
             }
         };
         var root = new NanoHTTPD(host, 0) {
             @Override public Response serve(IHTTPSession request) {
-                if (request.getUri().equals("/one.m3u8")) return newFixedLengthResponse(Response.Status.OK,
-                        "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nchild.m3u8\n");
-                childReads.incrementAndGet();
+                originAuth.set(request.getHeaders().get("authorization"));
                 var response = newFixedLengthResponse(Response.Status.REDIRECT, MIME_PLAINTEXT, "");
                 response.addHeader("Location", "http://" + host + ":" + offOrigin.getListeningPort() + "/vod.m3u8");
                 return response;
@@ -402,13 +408,14 @@ public class NextEpisodeMediaSourceDeviceTest {
         try {
             offOrigin.start();
             root.start();
-            var verify = com.fongmi.android.tv.api.SiteApi.class.getDeclaredMethod("isQueueVodPlaylist",
-                    okhttp3.HttpUrl.class, java.util.Map.class, java.util.function.Consumer.class);
-            verify.setAccessible(true);
             var input = okhttp3.HttpUrl.get("http://" + host + ":" + root.getListeningPort() + "/one.m3u8");
-            assertEquals(false, verify.invoke(null, input, java.util.Map.of(), (java.util.function.Consumer<okhttp3.Call>) ignored -> {}));
-            assertEquals("the same-origin child must be checked", 1, childReads.get());
-            assertEquals("do not send even a probe to the other origin", 0, offOriginReads.get());
+            var guarded = com.fongmi.android.tv.api.SiteApi.preparedMediaClient(com.github.catvod.net.OkHttp.player(), input, "fixture");
+            var request = new okhttp3.Request.Builder().url(input.resolve("child.m3u8"))
+                    .header("Authorization", "episode-fixture").build();
+            try (var response = guarded.newCall(request).execute()) { assertEquals(200, response.code()); }
+            assertEquals("episode-fixture", originAuth.get());
+            assertEquals(1, offOriginReads.get());
+            assertNull(foreignAuth.get());
         } finally {
             root.stop();
             offOrigin.stop();
@@ -557,7 +564,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS }
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS, OPAQUE_MULTI_HLS }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -615,9 +622,10 @@ public class NextEpisodeMediaSourceDeviceTest {
             site.setKey(siteKey);
             site.setName("E-SP14 fixture");
             boolean transportStream = diagnostic == DiagnosticCase.PROGRESSIVE_TS;
+            boolean opaqueHls = diagnostic == DiagnosticCase.OPAQUE_MULTI_HLS;
             boolean sniffedProgressive = diagnostic == DiagnosticCase.EXTENSIONLESS || transportStream;
             boolean typeFour = diagnostic == DiagnosticCase.TYPE_FOUR || diagnostic == DiagnosticCase.QUEUE_LIFETIME
-                    || sniffedProgressive;
+                    || sniffedProgressive || opaqueHls;
             server.extensionless = sniffedProgressive;
             if (sniffedProgressive) server.publicNext = server.url((transportStream ? "download-next.mpd" : "download-next") + "?sign=a|b");
             if (transportStream) {
@@ -642,7 +650,8 @@ public class NextEpisodeMediaSourceDeviceTest {
                     assertEquals("fixture length must match the pinned TS sample", -1, source.read());
                     server.encryptedSegment = cipher.doFinal(fixture);
                 }
-                server.publicNext = server.url(diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour ? "single-variant.m3u8" : "encrypted.m3u8");
+                server.publicNext = server.url(opaqueHls ? "download-list?sign=a|b"
+                        : diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour ? "single-variant.m3u8" : "encrypted.m3u8");
             }
             server.catalog = new org.json.JSONObject().put("list", new org.json.JSONArray().put(new org.json.JSONObject()
                     .put("vod_id", id).put("vod_name", "Controlled next episode").put("vod_play_from", "direct")
@@ -916,12 +925,16 @@ public class NextEpisodeMediaSourceDeviceTest {
                     if (diagnostic == DiagnosticCase.TAIL_START) assertTrue(
                             "the shorter-than-12s runway must be admitted by a fully buffered tail",
                             since.contains("actor=prepare phase=resolving_on_buffered_tail"));
-                    if (diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour && !sniffedProgressive) {
+                    if (diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour && !sniffedProgressive && !opaqueHls) {
                         assertTrue("persist the validated one-variant preview", since.contains("actor=hls_preview phase=single_variant_vod"));
                         assertTrue("both preview and actual playback read the original master", server.masterGets.get() >= 2);
                     }
                     if (diagnostic == DiagnosticCase.TAIL) assertTrue("the delayed producer must really stay alive in the buffered tail",
                             since.contains("actor=prepare phase=continuing_buffered_tail"));
+                    if (opaqueHls) {
+                        assertTrue(since.contains("actor=hls_preview phase=multivariant_vod"));
+                        assertTrue("actual HLS reads the signed root", server.masterGets.get() >= 2);
+                    }
                     if (sniffedProgressive) {
                         assertEquals("one bounded prefix probe", 1, server.extensionlessProbes.get());
                         assertTrue(since.contains("phase=vod_prefix kind=progressive outcome=accepted"));
@@ -1358,12 +1371,18 @@ public class NextEpisodeMediaSourceDeviceTest {
             }
             boolean isCurrent = uri.equals("/current.mp4") || uri.equals("/download-current");
             if (isCurrent) currentRequests.incrementAndGet();
+            if (encryptedSegment != null && uri.equals("/download-list")) {
+                if (!"a|b".equals(request.getParms().get("sign"))) return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "");
+                masterGets.incrementAndGet();
+                return newFixedLengthResponse(Response.Status.OK, "application/octet-stream",
+                        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000\nencrypted.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nencrypted-high.m3u8\n");
+            }
             if (encryptedSegment != null && uri.equals("/single-variant.m3u8")) {
                 if (request.getMethod() == Method.GET) masterGets.incrementAndGet();
                 return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl",
                         "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000\nencrypted.m3u8\n");
             }
-            if (encryptedSegment != null && uri.equals("/encrypted.m3u8")) {
+            if (encryptedSegment != null && (uri.equals("/encrypted.m3u8") || uri.equals("/encrypted-high.m3u8"))) {
                 String playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n#EXT-X-PLAYLIST-TYPE:VOD\n"
                         + "#EXT-X-KEY:METHOD=AES-128,URI=\"" + url("cipher.key") + "\",IV=0x00000000000000000000000000000000\n"
                         + "#EXTINF:5.0,\nmedia0.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:5.0,\nmedia1.ts\n#EXT-X-ENDLIST\n";

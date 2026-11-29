@@ -220,7 +220,6 @@ public class SiteApi {
             result.setKey(key);
             if (usePrepared) {
                 if (!isDirectPreparedResult(result, flag)) return playerContent(key, flag, id, playerType, null);
-                PREPARED_MEDIA.put(result, true);
                 if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_consumed");
             }
             return result;
@@ -234,7 +233,6 @@ public class SiteApi {
             if (usePrepared) {
                 if (!isDirectPreparedResult(result, flag)) return playerContent(key, flag, id, playerType, null);
                 result.setKey(key);
-                PREPARED_MEDIA.put(result, true);
                 if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_consumed");
             }
             return result;
@@ -259,7 +257,11 @@ public class SiteApi {
         }
     }
 
-    private record VerifiedVodMedia(HttpUrl url, Map<String, String> headers, String format) {}
+    private record HlsPreview(HttpUrl url, byte[] bytes) {}
+
+    private record VodDetection(String format, @Nullable HlsPreview hls) {}
+
+    private record VerifiedVodMedia(HttpUrl url, Map<String, String> headers, VodDetection detection) {}
 
     public record PreparedVodPlayer(Site site, int siteType, String key, String api, String ext, String flag, String id,
                                        int cid, Map<String, String> headers, List<String> vipFlags, long created,
@@ -307,9 +309,7 @@ public class SiteApi {
                     || !verified.url().equals(url)) return null;
             result.setHeader(prepared.headers());
             if (!verified.headers().equals(mediaProbeHeaders(result))) return null;
-            format = verified.format();
-            if (isHls(format) && (!isRemoteDirectUrl(value) || !isHls(legacyPlaylistFormat(url))
-                    || !acceptsPlaylistFormat(result, format))) return null;
+            format = verified.detection().format();
         } else {
             if (!isRemoteDirectUrl(value)) return null;
             format = legacyPlaylistFormat(url);
@@ -318,11 +318,12 @@ public class SiteApi {
         result.setKey(prepared.key());
         result.setHeader(prepared.headers());
         if (isHls(format) && verifyManifest
-                && !isQueueVodPlaylist(url, verified == null ? result.getHeader() : verified.headers(), ownCall)) {
+                && !isQueueVodPlaylist(url, verified == null ? mediaProbeHeaders(result) : verified.headers(), ownCall,
+                        verified == null ? null : verified.detection().hls())) {
             if (verified != null) return null;
             var progressive = verifyVodMedia(result, prepared.flag(), prepared.headers(), ownCall);
-            if (progressive == null || isHls(progressive.format())) return null;
-            format = progressive.format();
+            if (progressive == null || isHls(progressive.detection().format())) return null;
+            format = progressive.detection().format();
         }
         if (verifyManifest) result.setFormat(format);
         PREPARED_MEDIA.put(result, true);
@@ -360,35 +361,30 @@ public class SiteApi {
         if (!isSafePreparedTarget(url)) return null;
         result.setHeader(siteHeaders);
         Map<String, String> headers = mediaProbeHeaders(result);
-        String format = probeVodPrefix(url, headers, ownProbe);
-        String kind = format == null ? "unknown" : isHls(format) ? "hls" : "progressive";
-        SpiderDebug.log("exo-next-episode", "actor=prepare phase=vod_prefix kind=%s outcome=%s", kind, format == null ? "rejected" : "accepted");
-        return format == null ? null : new VerifiedVodMedia(url, Map.copyOf(headers), format);
+        VodDetection detection = probeVodPrefix(url, headers, ownProbe);
+        String kind = detection == null ? "unknown" : isHls(detection.format()) ? "hls" : "progressive";
+        SpiderDebug.log("exo-next-episode", "actor=prepare phase=vod_prefix kind=%s outcome=%s", kind, detection == null ? "rejected" : "accepted");
+        if (detection == null && isHls(result.getFormat())) detection = new VodDetection(result.getFormat(), null);
+        return detection == null ? null : new VerifiedVodMedia(url, Map.copyOf(headers), detection);
     }
 
     @Nullable
-    private static String probeVodPrefix(HttpUrl url, Map<String, String> headers, Consumer<Call> ownProbe) {
+    private static VodDetection probeVodPrefix(HttpUrl url, Map<String, String> headers, Consumer<Call> ownProbe) {
         String rangeHeader = "bytes=0-" + (VOD_PREFIX_BYTES - 1);
         try {
             var player = OkHttp.player();
             var dns = player.dns();
             var builder = new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
                     .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-                    .callTimeout(3, TimeUnit.SECONDS).dns(host -> {
-                        var addresses = dns.lookup(host);
-                        if (addresses.stream().anyMatch(address -> address.isLoopbackAddress() || address.isAnyLocalAddress()
-                                || address.isLinkLocalAddress())) throw new java.net.UnknownHostException("Prepared media destination refused");
-                        return addresses;
-                    });
+                    .callTimeout(3, TimeUnit.SECONDS).dns(host -> preparedMediaAddresses(dns.lookup(host), null));
             // Match playback's request rules without inheriting its TLS or connection pool.
             builder.interceptors().addAll(player.interceptors());
             builder.networkInterceptors().addAll(player.networkInterceptors());
-            var client = builder.addInterceptor(SiteApi::followPreparedRedirects).addNetworkInterceptor(chain -> {
+            isolatePreparedInterceptors(builder, url);
+            var client = builder.addInterceptor(chain -> followPreparedRedirects(chain, null, true)).addNetworkInterceptor(chain -> {
                 var request = chain.request();
                 if (!request.headers("Range").equals(List.of(rangeHeader))
-                        || !request.headers("Accept-Encoding").equals(List.of("identity"))
-                        || !sameOrigin(url, request.url()) && (request.header("Authorization") != null
-                            || request.header("Cookie") != null || request.header("Proxy-Authorization") != null))
+                        || !request.headers("Accept-Encoding").equals(List.of("identity")))
                     throw new PreparedTransportRefused();
                 return chain.proceed(request);
             }).build();
@@ -402,8 +398,10 @@ public class SiteApi {
                 if (response.headers("Content-Encoding").size() > 1
                         || !"identity".equalsIgnoreCase(response.header("Content-Encoding", "identity"))) return null;
                 byte[] prefix;
+                boolean complete;
                 if (response.code() == 200) {
                     prefix = response.peekBody(VOD_PREFIX_BYTES).bytes();
+                    complete = prefix.length < VOD_PREFIX_BYTES || response.body().contentLength() == prefix.length;
                 } else if (response.code() == 206 && response.headers("Content-Range").size() == 1) {
                     var range = VOD_PREFIX_RANGE.matcher(response.header("Content-Range", ""));
                     if (!range.matches()) return null;
@@ -416,8 +414,13 @@ public class SiteApi {
                     var source = body.source();
                     prefix = source.readByteArray(size);
                     if (contentLength < 0 && !source.exhausted()) return null;
+                    complete = !"*".equals(total) && Long.parseLong(total) == size;
                 } else return null;
-                return call.isCanceled() ? null : detectVodFormat(prefix, response);
+                if (call.isCanceled()) return null;
+                String format = detectVodFormat(prefix, response);
+                if (format == null) return null;
+                var hls = isHls(format) && complete ? new HlsPreview(response.request().url(), prefix) : null;
+                return new VodDetection(format, hls);
             }
         } catch (IOException | RuntimeException refused) {
             return null;
@@ -425,9 +428,8 @@ public class SiteApi {
     }
 
     @Nullable
-    private static String detectVodFormat(byte[] prefix, Response response) {
-        if (prefix.length >= 8 && new String(prefix, 0, 7, java.nio.charset.StandardCharsets.US_ASCII).equals("#EXTM3U")
-                && (prefix[7] == '\n' || prefix[7] == '\r')) return androidx.media3.common.MimeTypes.APPLICATION_M3U8;
+    private static String detectVodFormat(byte[] prefix, Response response) throws IOException {
+        if (hasHlsHeader(prefix)) return androidx.media3.common.MimeTypes.APPLICATION_M3U8;
         var factory = new androidx.media3.extractor.DefaultExtractorsFactory();
         for (var extractor : factory.createExtractors(android.net.Uri.parse(response.request().url().toString()), response.headers().toMultimap())) {
             var stream = new ByteArrayInputStream(prefix);
@@ -442,65 +444,75 @@ public class SiteApi {
         return null;
     }
 
-    private record QueuePlaylistOrigin(HttpUrl url) {}
+    private static boolean hasHlsHeader(byte[] prefix) throws IOException {
+        try (var source = new java.io.InputStreamReader(new ByteArrayInputStream(prefix), java.nio.charset.StandardCharsets.UTF_8)) {
+            int ch = source.read();
+            while (ch == '\ufeff' || Character.isWhitespace(ch)) ch = source.read();
+            for (int i = 0; i < "#EXTM3U".length(); i++) {
+                if (ch != "#EXTM3U".charAt(i)) return false;
+                ch = source.read();
+            }
+            while (ch == '\ufeff' || Character.isWhitespace(ch) && ch != '\n' && ch != '\r') ch = source.read();
+            return ch == '\n' || ch == '\r';
+        }
+    }
 
-    private static boolean isQueueVodPlaylist(HttpUrl url, Map<String, String> headers, java.util.function.Consumer<okhttp3.Call> ownCall) {
-        var client = OkHttp.player();
-        var dns = client.dns();
-        var guarded = client.newBuilder().proxy(java.net.Proxy.NO_PROXY)
-                .followRedirects(false).followSslRedirects(false).addInterceptor(chain -> {
-                    var origin = chain.request().tag(QueuePlaylistOrigin.class);
-                    return followPreparedRedirects(chain, origin == null ? null : origin.url());
-                }).dns(host -> {
-                    var addresses = dns.lookup(host);
-                    if (addresses.stream().anyMatch(address -> address.isLoopbackAddress() || address.isAnyLocalAddress()))
-                        throw new java.net.UnknownHostException("Local playlist destination refused");
-                    return addresses;
-                }).callTimeout(3, java.util.concurrent.TimeUnit.SECONDS).build();
+    private static final int HLS_PREPARE_BYTES = 2 * 1024 * 1024;
+
+    private static boolean isQueueVodPlaylist(HttpUrl url, Map<String, String> headers, Consumer<Call> ownCall,
+                                              @Nullable HlsPreview first) {
+        var guarded = preparedMediaClient(OkHttp.player(), url, null);
+        var parser = new androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory();
+        parser.setAdblock(com.fongmi.android.tv.setting.Setting.isAdblock());
         try {
-            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
-            return inspectQueuePlaylist(guarded, url, headers, ownCall, deadline, 65536, null);
-        } catch (IOException | RuntimeException notVerified) {
+            HlsPreview root = first == null ? readHlsPreview(guarded, url, headers, ownCall, HLS_PREPARE_BYTES) : first;
+            var parsed = parser.createPlaylistParser().parse(android.net.Uri.parse(root.url().toString()),
+                    new ByteArrayInputStream(root.bytes()));
+            if (parsed instanceof androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist media)
+                return checkHlsMedia(root.url(), media, "accepted");
+            if (!(parsed instanceof androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist master)
+                    || master.variants.isEmpty() || !master.sessionKeyDrmInitData.isEmpty())
+                return hlsQueuePreview("no_usable_variant", false);
+            var firstVariant = HttpUrl.parse(master.variants.get(0).url.toString());
+            HlsPreview child = readHlsPreview(guarded, firstVariant, headers, ownCall, HLS_PREPARE_BYTES - root.bytes().length);
+            var variant = parser.createPlaylistParser(master, null).parse(android.net.Uri.parse(child.url().toString()),
+                    new ByteArrayInputStream(child.bytes()));
+            return variant instanceof androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist media
+                    ? checkHlsMedia(child.url(), media, master.variants.size() == 1 ? "single_variant_vod" : "multivariant_vod")
+                    : hlsQueuePreview("invalid_media_playlist", false);
+        } catch (PreparedTransportRefused refused) {
+            return hlsQueuePreview("unsafe_destination", false);
+        } catch (java.io.InterruptedIOException interrupted) {
+            return hlsQueuePreview("preview_interrupted", false);
+        } catch (androidx.media3.common.ParserException invalid) {
+            return hlsQueuePreview("invalid_manifest", false);
+        } catch (IOException | RuntimeException unavailable) {
             return hlsQueuePreview("preview_unavailable", false);
         }
     }
 
-    private static boolean inspectQueuePlaylist(okhttp3.OkHttpClient guarded, HttpUrl url, Map<String, String> headers,
-                                                java.util.function.Consumer<okhttp3.Call> ownCall, long deadline,
-                                                int byteLimit, @Nullable QueuePlaylistOrigin origin) throws IOException {
-        if (deadline - System.nanoTime() <= 0) return hlsQueuePreview("preview_unavailable", false);
-        if (byteLimit <= 0) return hlsQueuePreview("preview_too_large", false);
-        var request = new okhttp3.Request.Builder().url(url).tag(QueuePlaylistOrigin.class, origin);
+    private static HlsPreview readHlsPreview(okhttp3.OkHttpClient guarded, @Nullable HttpUrl url,
+                                             Map<String, String> headers, Consumer<Call> ownCall, int byteLimit) throws IOException {
+        if (!isSafePreparedTarget(url)) throw new PreparedTransportRefused();
+        if (byteLimit <= 0) throw new IOException("Manifest budget exhausted");
+        var request = new okhttp3.Request.Builder().url(url);
         headers.forEach(request::header);
-        request.removeHeader("Range");
-        var call = guarded.newCall(request.build());
-        call.timeout().deadlineNanoTime(deadline);
+        var call = guarded.newCall(request.removeHeader("Range").build());
         ownCall.accept(call);
-        HttpUrl child;
-        HttpUrl actual;
-        int remainingBytes;
-        Map<String, String> childHeaders = new java.util.HashMap<>();
+        if (call.isCanceled()) throw new java.io.InterruptedIOException("Manifest read cancelled");
         try (Response response = call.execute()) {
-            if (!response.isSuccessful()) return hlsQueuePreview("http_rejected", false);
-            var preview = response.peekBody(byteLimit + 1L);
-            if (preview.contentLength() > byteLimit) return hlsQueuePreview("preview_too_large", false);
-            remainingBytes = byteLimit - (int) preview.contentLength();
-            actual = response.request().url();
-            String manifest = preview.string();
-            var decision = com.fongmi.android.tv.player.exo.HlsQueueAdmission.check(manifest,
-                    key -> isSafePreparedTarget(actual.resolve(key)));
-            if (decision == com.fongmi.android.tv.player.exo.HlsQueueAdmission.Decision.ACCEPTED)
-                return hlsQueuePreview(origin == null ? "accepted" : "single_variant_vod", true);
-            String variant = origin == null ? com.fongmi.android.tv.player.exo.HlsQueueAdmission.singleVariantUri(manifest) : null;
-            if (variant == null) return hlsQueuePreview(decision.name().toLowerCase(java.util.Locale.ROOT), false);
-            child = actual.resolve(variant);
-            if (!isSafePreparedTarget(child) || !sameOrigin(actual, child)) return hlsQueuePreview("unsafe_variant_target", false);
-            for (String header : headers.keySet()) {
-                String value = response.request().header(header);
-                if (value != null) childHeaders.put(header, value);
-            }
+            if (response.code() != 200) throw new IOException("Manifest response is not complete");
+            byte[] bytes = response.peekBody(byteLimit + 1L).bytes();
+            if (bytes.length > byteLimit) throw new IOException("Manifest budget exhausted");
+            if (call.isCanceled()) throw new java.io.InterruptedIOException("Manifest read cancelled");
+            return new HlsPreview(response.request().url(), bytes);
         }
-        return inspectQueuePlaylist(guarded, child, childHeaders, ownCall, deadline, remainingBytes, new QueuePlaylistOrigin(actual));
+    }
+
+    private static boolean checkHlsMedia(HttpUrl url, androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist media, String accepted) {
+        boolean eligible = com.fongmi.android.tv.player.exo.HlsQueueAdmission.isPlayableVod(media,
+                child -> isSafePreparedTarget(url.resolve(child)));
+        return hlsQueuePreview(eligible ? accepted : "not_preparable_vod", eligible);
     }
 
     private static boolean hlsQueuePreview(String outcome, boolean allowed) {
@@ -542,7 +554,7 @@ public class SiteApi {
         Result result = Result.fromJson(raw);
         long created = SystemClock.elapsedRealtime();
         boolean direct = isDirectPreparedResult(result, flag);
-        VerifiedVodMedia verified = shouldPreviewVod(result, direct, ownMediaProbe) ? verifyVodMedia(result, flag, headers, ownMediaProbe) : null;
+        VerifiedVodMedia verified = verifyVodMedia(result, flag, headers, ownMediaProbe);
         if (!direct && verified == null) { queueProbe("direct_result_declined"); return null; }
         var prepared = new PreparedVodPlayer(site, 3, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified);
         return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
@@ -610,7 +622,7 @@ public class SiteApi {
             Result result = Result.fromJson(raw);
             long created = SystemClock.elapsedRealtime();
             boolean direct = isDirectPreparedResult(result, flag);
-            VerifiedVodMedia verified = shouldPreviewVod(result, direct, ownMediaProbe) ? verifyVodMedia(result, flag, headers, ownMediaProbe) : null;
+            VerifiedVodMedia verified = verifyVodMedia(result, flag, headers, ownMediaProbe);
             if (!direct && verified == null) return null;
             if (result.hasPosition()) return null;
             var prepared = new PreparedVodPlayer(site, 4, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified);
@@ -622,13 +634,6 @@ public class SiteApi {
 
     private static void queueProbe(String phase) {
         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", phase);
-    }
-
-    private static boolean shouldPreviewVod(Result result, boolean direct, @Nullable Consumer<Call> ownProbe) {
-        if (ownProbe == null) return false;
-        if (!direct) return true;
-        String legacy = legacyPlaylistFormat(HttpUrl.get(result.getRealUrl()));
-        return !isHls(legacy) || !acceptsPlaylistFormat(result, legacy);
     }
 
     private static boolean isDirectPreparedResult(Result result, String flag) {
@@ -672,6 +677,8 @@ public class SiteApi {
     private static boolean isPreparedTargetShape(@Nullable HttpUrl url) {
         if (url == null || !url.username().isEmpty() || !url.password().isEmpty()) return false;
         String host = url.host();
+        if (com.google.common.net.InetAddresses.isInetAddress(host)
+                && unsupportedPreparedAddress(com.google.common.net.InetAddresses.forString(host))) return false;
         String path = com.google.common.base.Ascii.toLowerCase(url.pathSegments().get(0));
         return !path.startsWith("proxy") && url.queryParameter("do") == null
                 && url.port() != com.github.catvod.Proxy.getPort()
@@ -701,11 +708,84 @@ public class SiteApi {
         return followPreparedRedirects(chain, null);
     }
 
+    public static okhttp3.OkHttpClient preparedMediaClient(okhttp3.OkHttpClient player, HttpUrl episode,
+                                                            @Nullable String mediaId) {
+        var dns = player.dns();
+        var builder = player.newBuilder().proxy(java.net.Proxy.NO_PROXY).connectionPool(new okhttp3.ConnectionPool())
+                .followRedirects(false).followSslRedirects(false)
+                .dns(host -> preparedMediaAddresses(dns.lookup(host), mediaId));
+        isolatePreparedInterceptors(builder, episode);
+        builder.interceptors().add(0, chain -> chain.proceed(scopeEpisodeHeaders(chain.request(), episode)));
+        return builder.addInterceptor(chain -> {
+            try {
+                Response response = followPreparedRedirects(chain, null, true);
+                if (mediaId != null && (response.code() == 401 || response.code() == 403)) {
+                    response.close();
+                    throw new PreparedTransportRefused(mediaId);
+                }
+                return response;
+            } catch (PreparedTransportRefused refused) {
+                if (mediaId == null) throw refused;
+                throw new PreparedTransportRefused(mediaId);
+            }
+        }).build();
+    }
+
+    private static void isolatePreparedInterceptors(okhttp3.OkHttpClient.Builder builder, HttpUrl episode) {
+        builder.cookieJar(okhttp3.CookieJar.NO_COOKIES);
+        builder.interceptors().replaceAll(interceptor -> {
+            if (interceptor instanceof com.github.catvod.net.interceptor.RequestInterceptor request)
+                return request.isolatedPlayback(episode);
+            if (interceptor instanceof com.github.catvod.net.interceptor.AuthInterceptor)
+                return new com.github.catvod.net.interceptor.AuthInterceptor();
+            return interceptor;
+        });
+        builder.networkInterceptors().replaceAll(interceptor -> interceptor instanceof com.github.catvod.net.interceptor.ResponseInterceptor response
+                ? response.isolatedPlayback() : interceptor);
+    }
+
+    private static List<java.net.InetAddress> preparedMediaAddresses(List<java.net.InetAddress> addresses,
+                                                                     @Nullable String mediaId) throws java.net.UnknownHostException {
+        if (addresses.stream().anyMatch(SiteApi::unsupportedPreparedAddress)) {
+            var error = new java.net.UnknownHostException("Prepared media destination refused");
+            error.initCause(mediaId == null ? new PreparedTransportRefused() : new PreparedTransportRefused(mediaId));
+            throw error;
+        }
+        return addresses;
+    }
+
+    private static boolean unsupportedPreparedAddress(java.net.InetAddress address) {
+        return address.isLoopbackAddress() || address.isAnyLocalAddress() || address.isLinkLocalAddress();
+    }
+
+    private static final java.util.Set<String> PUBLIC_MEDIA_HEADERS = java.util.Set.of(
+            "user-agent", "accept", "accept-language", "accept-encoding", "range", "if-range",
+            "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "cache-control", "origin", "referer");
+
+    private static okhttp3.Request scopeEpisodeHeaders(okhttp3.Request request, HttpUrl episode) {
+        if (sameOrigin(episode, request.url())) return request;
+        var scoped = request.newBuilder();
+        for (String name : request.headers().names()) {
+            if (!PUBLIC_MEDIA_HEADERS.contains(com.google.common.base.Ascii.toLowerCase(name))) scoped.removeHeader(name);
+        }
+        String referer = request.header("Referer");
+        if (referer != null) {
+            HttpUrl url = HttpUrl.parse(referer);
+            if (url == null) scoped.removeHeader("Referer");
+            else scoped.header("Referer", url.newBuilder().username("").password("").encodedPath("/").query(null).fragment(null).build().toString());
+        }
+        return scoped.build();
+    }
+
     private static boolean sameOrigin(HttpUrl first, HttpUrl second) {
         return first.host().equals(second.host()) && first.port() == second.port() && first.scheme().equals(second.scheme());
     }
 
     private static Response followPreparedRedirects(okhttp3.Interceptor.Chain chain, @Nullable HttpUrl origin) throws IOException {
+        return followPreparedRedirects(chain, origin, false);
+    }
+
+    private static Response followPreparedRedirects(okhttp3.Interceptor.Chain chain, @Nullable HttpUrl origin, boolean scoped) throws IOException {
         okhttp3.Request request = chain.request();
         for (int hop = 0; hop < 5; hop++) {
             if (!isSafePreparedTarget(request.url()) || origin != null && !sameOrigin(origin, request.url())) throw new PreparedTransportRefused();
@@ -716,10 +796,12 @@ public class SiteApi {
             response.close();
             if (!isSafePreparedTarget(target) || origin != null && !sameOrigin(origin, target)) throw new PreparedTransportRefused();
             var redirected = request.newBuilder().url(target);
-            if (!sameOrigin(request.url(), target)) {
-                redirected.removeHeader("Authorization").removeHeader("Cookie").removeHeader("Proxy-Authorization");
+            if (scoped) request = scopeEpisodeHeaders(redirected.build(), request.url());
+            else {
+                if (!sameOrigin(request.url(), target))
+                    redirected.removeHeader("Authorization").removeHeader("Cookie").removeHeader("Proxy-Authorization");
+                request = redirected.build();
             }
-            request = redirected.build();
         }
         throw new PreparedTransportRefused();
     }

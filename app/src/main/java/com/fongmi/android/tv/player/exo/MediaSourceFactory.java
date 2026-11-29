@@ -341,23 +341,8 @@ public class MediaSourceFactory implements MediaSource.Factory {
                                                               @Nullable AssFontSet fonts, boolean prepared) {
         var client = OkHttp.player();
         if (prepared) {
-            var dns = client.dns();
-            client = client.newBuilder().followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY)
-                    .addInterceptor(chain -> {
-                        try { return com.fongmi.android.tv.api.SiteApi.followPreparedRedirects(chain); }
-                        catch (com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused refused) {
-                            throw new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId);
-                        }
-                    })
-                    .dns(host -> {
-                        var addresses = dns.lookup(host);
-                        if (addresses.stream().anyMatch(address -> address.isLoopbackAddress() || address.isAnyLocalAddress())) {
-                            var error = new java.net.UnknownHostException("Prepared playback local destination refused");
-                            error.initCause(new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId));
-                            throw error;
-                        }
-                        return addresses;
-                    }).build();
+            var episode = okhttp3.HttpUrl.get(item.localConfiguration.uri.toString());
+            client = com.fongmi.android.tv.api.SiteApi.preparedMediaClient(client, episode, item.mediaId);
         }
         var http = new OkHttpDataSource.Factory(client);
         applyHeaders(http, headers);

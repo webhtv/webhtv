@@ -56,6 +56,7 @@ public class ExtensionlessMp4PreloadTest {
     private volatile String mediaPath = "/download?sign=a|b";
     private final AtomicInteger playlistReads = new AtomicInteger();
     private volatile String redirectedUrl;
+    private volatile String variantUrl;
     private volatile Runnable onResolve = () -> {};
     private boolean enabled;
 
@@ -84,6 +85,7 @@ public class ExtensionlessMp4PreloadTest {
                             .setBody("{\"parse\":0,\"url\":\"" + base + mediaPath + "\",\"header\":{\"User-Agent\":\"RangeFixture\",\"Authorization\":\"fixture-only\",\"Cookie\":\"test=value\"}}");
                 }
                 if (request.getPath().startsWith("/seed")) return new MockResponse().setResponseCode(204);
+                if (request.getPath().equals("/denied")) return new MockResponse().setResponseCode(403);
                 if (redirectedUrl != null) return new MockResponse().setResponseCode(302).setHeader("Location", redirectedUrl);
                 if (request.getHeader("Range") == null) {
                     playlistReads.incrementAndGet();
@@ -110,7 +112,9 @@ public class ExtensionlessMp4PreloadTest {
                         .setHeader("Content-Type", mode.equals("mime") ? "text/html" : "video/mp4")
                         .setHeader("Content-Range", mode.equals("range") ? "bytes 10-41/100000" : "bytes 0-" + (prefix.length - 1) + "/100000")
                         .setBody(new Buffer().write(prefix));
-                if (mode.equals("ignored")) response.removeHeader("Content-Range");
+                if (mode.startsWith("playlist") || mode.equals("ignored")) {
+                    response.setResponseCode(200).removeHeader("Content-Range");
+                }
                 if (mode.equals("unknown-total")) response.setHeader("Content-Range", "bytes 0-" + (prefix.length - 1) + "/*");
                 if (mode.equals("chunked-extra")) response.setChunkedBody(new Buffer().write(prefix).writeByte(0), 8);
                 if (mode.equals("ts") || mode.startsWith("playlist")) response.setHeader("Content-Type", "application/octet-stream");
@@ -132,8 +136,17 @@ public class ExtensionlessMp4PreloadTest {
     }
 
     private String playlist() {
-        return "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nclip.ts\n"
-                + (mode.equals("playlist-vod") ? "#EXT-X-ENDLIST\n" : "");
+        if (mode.equals("playlist-master")) {
+            return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=180000\n" + variantUrl
+                    + "\n#EXT-X-STREAM-INF:BANDWIDTH=640000\nother.m3u8\n";
+        }
+        if (mode.equals("playlist-hint")) return "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TARGETDURATION:5\n"
+                + "#EXT-X-PART-INF:PART-TARGET=1\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"clip.ts\"\n#EXT-X-ENDLIST\n";
+        String clip = mode.equals("playlist-unsafe") ? "file:///fixture/clip.ts" : "clip.ts";
+        String leading = mode.equals("playlist-aes") ? " \n" : "";
+        String key = mode.equals("playlist-aes") ? "#EXT-X-KEY:METHOD=AES-128,URI=\"fixture.key\"\n" : "";
+        return leading + "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n" + key + "#EXTINF:5,\n" + clip + "\n"
+                + (mode.equals("playlist-live") ? "" : "#EXT-X-ENDLIST\n");
     }
 
     private static byte[] prefix(boolean fragmented) {
@@ -186,24 +199,131 @@ public class ExtensionlessMp4PreloadTest {
         }
     }
 
-    @Test public void hlsDetectionDoesNotExpandNativeHlsTransport() {
+    @Test public void fullHlsPrefixIsReusedRegardlessOfSuffix() {
         mode = "playlist-vod";
-        for (String path : List.of("/download?sign=a|b", "/download.mkv?sign=a|b")) {
+        for (String path : List.of("/download?sign=a|b", "/download.mp4?sign=a|b", "/download.m3u8?sign=a|b")) {
             mediaPath = path;
             var prepared = resolve(call -> {});
             assertNotNull(path, prepared);
-            assertNull(path, SiteApi.prepareExoPlaylistResult(prepared, call -> fail("do not start new HLS transport"), true));
+            var queued = SiteApi.prepareExoPlaylistResult(prepared, call -> fail("do not request a complete playlist twice"), true);
+            assertNotNull("eligible HLS: " + path, queued);
+            assertEquals("application/x-mpegURL", queued.getFormat());
+            assertEquals(base + path, queued.getRealUrl());
         }
         assertEquals(0, playlistReads.get());
-        mediaPath = "/download.m3u8";
-        var ordinary = resolve(call -> fail("ordinary HLS already has a manifest check"));
-        assertNotNull(ordinary);
-        var queued = SiteApi.prepareExoPlaylistResult(ordinary, call -> {}, true);
-        assertNotNull("ordinary HLS must stay eligible", queued);
-        assertEquals("application/x-mpegURL", queued.getFormat());
-        assertEquals(1, playlistReads.get());
+    }
+
+    @Test public void multipleVariantsCanQueueWithoutForwardingTheEpisodeCredentials() throws Exception {
+        try (var cdn = new MockWebServer()) {
+            var address = InetAddress.getByName(HttpUrl.get(base).host());
+            cdn.start(address, 0);
+            variantUrl = "http://" + address.getHostAddress() + ":" + cdn.getPort() + "/variant.m3u8";
+            cdn.enqueue(new MockResponse().setHeader("Content-Type", "application/x-mpegURL").setBody(
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nclip.ts\n#EXT-X-ENDLIST\n"));
+            mode = "playlist-master";
+            var prepared = resolve(call -> {});
+            assertNotNull(SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
+            var request = cdn.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(request);
+            assertNull(request.getHeader("Authorization"));
+            assertNull(request.getHeader("Cookie"));
+            assertEquals("RangeFixture", request.getHeader("User-Agent"));
+            assertEquals(1, cdn.getRequestCount());
+            assertEquals(0, playlistReads.get());
+        }
+    }
+
+    @Test public void opaqueAesPlaylistUsesOrdinaryWhitespaceTolerantParsing() {
+        mode = "playlist-aes";
+        var prepared = resolve(call -> {});
+        assertNotNull("ordinary HLS accepts leading whitespace and AES-128", prepared);
+        assertNotNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail("complete manifest needs no more requests"), true));
+        assertEquals(0, playlistReads.get());
+        assertEquals(2, server.getRequestCount());
+    }
+
+    @Test public void confirmedLiveHlsDoesNotEnterTheVodQueue() {
         mode = "playlist-live";
-        assertNull(SiteApi.prepareExoPlaylistResult(ordinary, call -> {}, true));
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
+    }
+
+    @Test public void playlistWithNonMediaTransportDoesNotQueue() {
+        mode = "playlist-unsafe";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail("validate the complete playlist in memory"), true));
+    }
+
+    @Test public void preparedMediaClientScopesCredentialsForIndependentRequests() throws Exception {
+        try (var cdn = new MockWebServer()) {
+            cdn.start(InetAddress.getByName(HttpUrl.get(base).host()), 0);
+            cdn.enqueue(new MockResponse().setBody("segment"));
+            var guarded = SiteApi.preparedMediaClient(client, HttpUrl.get(base), "fixture");
+            var initial = new Request.Builder().url(base + "/seed").header("Authorization", "episode-auth")
+                    .header("Cookie", "episode=value").header("X-Episode-Token", "episode-only")
+                    .header("User-Agent", "RangeFixture");
+            try (Response response = guarded.newCall(initial.build()).execute()) { assertEquals(204, response.code()); }
+            var origin = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(origin);
+            assertEquals("episode-auth", origin.getHeader("Authorization"));
+            assertNotNull(origin.getHeader("Cookie"));
+            var media = initial.url(cdn.url("/clip.ts")).build();
+            try (Response response = guarded.newCall(media).execute()) { assertEquals(200, response.code()); }
+            var foreign = cdn.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(foreign);
+            assertNull(foreign.getHeader("Authorization"));
+            assertNull(foreign.getHeader("Cookie"));
+            assertEquals("RangeFixture", foreign.getHeader("User-Agent"));
+            assertNull(foreign.getHeader("X-Episode-Token"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://169.254.0.1/media"));
+        }
+    }
+
+    @Test public void preparedRequestDoesNotReplaceForegroundAuthentication() throws Exception {
+        var ordinary = client.newBuilder().addInterceptor(new RequestInterceptor()).build();
+        var seed = new Request.Builder().url(base + "/seed?auth=foreground").build();
+        try (var response = ordinary.newCall(seed).execute()) { assertEquals(204, response.code()); }
+        assertNotNull(server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS));
+        var prepared = SiteApi.preparedMediaClient(ordinary, HttpUrl.get(base + "/stream?auth=successor"), "fixture");
+        var candidate = new Request.Builder().url(base + "/seed?auth=successor").build();
+        try (var response = prepared.newCall(candidate).execute()) { assertEquals(204, response.code()); }
+        assertNotNull(server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS));
+        var later = new Request.Builder().url(base + "/seed").build();
+        try (var response = ordinary.newCall(later).execute()) { assertEquals(204, response.code()); }
+        assertEquals("foreground", server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS).getRequestUrl().queryParameter("auth"));
+    }
+
+    @Test public void failedNativeAdmissionStillReusesTheResultWithOrdinaryTransport() throws Exception {
+        mode = "playlist-live";
+        mediaPath = "/download.m3u8";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
+        int before = server.getRequestCount();
+        var result = SiteApi.playerContent(site.getKey(), "line", "next", com.fongmi.android.tv.setting.PlayerSetting.EXO, prepared);
+        assertEquals("no second resolution", before, server.getRequestCount());
+        assertEquals(base + mediaPath, result.getRealUrl());
+        assertFalse("ordinary fallback must not inherit the prepared transport", SiteApi.usesPreparedTransport(result));
+    }
+
+    @Test public void forbiddenPreparedResponseKeepsTheCandidateIdentity() throws Exception {
+        var prepared = SiteApi.preparedMediaClient(client, HttpUrl.get(base), "next-fixture");
+        var request = new Request.Builder().url(base + "/denied").build();
+        try (var response = prepared.newCall(request).execute()) {
+            fail("a guarded authorization refusal needs typed fallback, not a generic HTTP error");
+        } catch (java.io.IOException failure) {
+            assertTrue(SiteApi.isPreparedTransportRefusalFor(failure, "next-fixture"));
+            assertFalse(SiteApi.isPreparedTransportRefusalFor(failure, "current-fixture"));
+        }
+    }
+
+    @Test public void aPreloadHintAloneIsNotPlayableVod() {
+        mode = "playlist-hint";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail(), true));
     }
 
     @Test public void progressiveContentBehindM3u8StillUsesItsExtractor() {
