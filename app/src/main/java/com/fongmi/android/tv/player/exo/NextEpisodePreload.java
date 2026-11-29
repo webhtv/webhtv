@@ -103,21 +103,22 @@ public final class NextEpisodePreload {
         var traffic = ExoPreloadTrafficCoordinator.process();
         boolean python = SiteApi.supportsPythonPreload(target.site());
         boolean typeFour = !mpv && SiteApi.supportsTypeFourPreload(target.site());
-        boolean withinWindow = !(python || typeFour) || item.localConfiguration != null
+        boolean currentRouteAllowed = !(python || typeFour) || item.localConfiguration != null
                 && item.localConfiguration.drmConfiguration == null && !exo.isCurrentMediaItemLive()
-                && SiteApi.isRemoteDirectUrlShape(item.localConfiguration.uri.toString())
-                && NextEpisodeResolution.withinWindow(exo.getCurrentPosition(), exo.getDuration(),
+                && SiteApi.isRemoteDirectUrlShape(item.localConfiguration.uri.toString());
+        boolean withinWindow = !(python || typeFour) || NextEpisodeResolution.withinWindow(exo.getCurrentPosition(), exo.getDuration(),
                         exo.getPlaybackParameters().speed)
                 && (!typeFour || exo.getDuration() - exo.getCurrentPosition()
                         <= TYPE_FOUR_WINDOW_MS * exo.getPlaybackParameters().speed);
-        boolean admitted = withinWindow && (mpv || !traffic.isActive(session)) && systemAllows(session);
+        boolean admitted = currentRouteAllowed && withinWindow && (mpv || !traffic.isActive(session)) && systemAllows(session);
         var saved = resolved.peek(key(target), now);
         boolean usable = saved != null && SiteApi.canReuseExoPlaylistResult(saved.payload());
         var draft = usable ? saved.playlistResult() : null;
         boolean retry = !mpv && attempted && (python || typeFour) && queueAllowed && recovery.pending()
                 && admitted && (draft == null || !draft.isCurrent());
         if (playback.update(toTarget(target), now, playing, admitted && !attempted) == null && !retry) {
-            if (!withinWindow) trace("outside_preload_window");
+            if (!currentRouteAllowed) trace("unsupported_current_route");
+            else if (!withinWindow) trace("outside_preload_window");
             else if (!admitted && draft == null) trace("waiting_system_or_traffic");
             else if (!attempted) trace("waiting_actual_playback");
             return;

@@ -30,6 +30,17 @@ import java.util.concurrent.Executors;
 /** Private worker for validating the Python runtime boundary. */
 public final class VodResolveService extends Service {
     public static final int RESOLVE = 1;
+    static final int PROGRESS = 2;
+
+    static String stageName(int stage) {
+        return switch (stage) {
+            case 1 -> "runtime";
+            case 2 -> "snapshot";
+            case 3 -> "initializing";
+            case 4 -> "player";
+            default -> null;
+        };
+    }
     private static final int MAX_SCRIPT = 128 * 1024;
     private static final int MAX_RESULT = 64 * 1024;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -95,7 +106,14 @@ public final class VodResolveService extends Service {
             Path.setRootOverride(context.root());
             server.start(3_000, true);
             Proxy.setLoopbackLease(server.getListeningPort(), lease);
-            var spider = new Loader().initSnapshot(script, site, extend, server::use);
+            progress(remote, lease, 1);
+            var loader = new Loader();
+            progress(remote, lease, 2);
+            var spider = loader.initSnapshot(script, site, extend, selected -> {
+                server.use(selected);
+                progress(remote, lease, 3);
+            });
+            progress(remote, lease, 4);
             String raw = spider.playerContent(flag, episode, flags);
             if (raw == null || raw.length() > MAX_RESULT) throw new IllegalStateException("invalid result");
             result = new Bundle();
@@ -136,6 +154,13 @@ public final class VodResolveService extends Service {
         Bundle reply = new Bundle();
         reply.putString("error", reason);
         return reply;
+    }
+
+    private static void progress(Messenger remote, String lease, int stage) {
+        Message message = Message.obtain(null, PROGRESS);
+        message.getData().putString("lease", lease);
+        message.getData().putInt("stage", stage);
+        try { remote.send(message); } catch (RemoteException callerGone) { }
     }
 
     private static void reply(Messenger remote, Bundle data) {

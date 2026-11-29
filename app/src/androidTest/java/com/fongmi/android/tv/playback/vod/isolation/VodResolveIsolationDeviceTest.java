@@ -60,8 +60,10 @@ public class VodResolveIsolationDeviceTest {
             assertTrue("private process must bind", bound.await(10, TimeUnit.SECONDS));
             Message task = Message.obtain(null, VodResolveService.RESOLVE);
             task.replyTo = new Messenger(new Handler(Looper.getMainLooper(), message -> {
-                reply.set(message.getData());
-                done.countDown();
+                if (message.what == VodResolveService.RESOLVE) {
+                    reply.set(message.getData());
+                    done.countDown();
+                }
                 return true;
             }));
             String lease = java.util.UUID.randomUUID().toString();
@@ -116,8 +118,109 @@ public class VodResolveIsolationDeviceTest {
         assertTrue("unbinding must end the worker process", dead.await(10, TimeUnit.SECONDS));
     }
 
+
+    @Test public void resolverPersistsSuccessfulStagesWithoutCredentials() throws Exception {
+        checkResolverDiagnostic("def init(self, ext): pass", "return {'url': 'https://example.invalid/next.mp4'}",
+                "resolved", "player", true);
+    }
+
+    @Test public void resolverPersistsInitializationFailureWithoutExceptionMessage() throws Exception {
+        checkResolverDiagnostic("def init(self, ext): raise RuntimeError('private-fixture-token')", "return {}",
+                "worker_error", "initializing", false);
+    }
+
+    @Test public void resolverTimeoutIdentifiesPlayerContentStage() throws Exception {
+        checkResolverDiagnostic("def init(self, ext): pass", "import time; time.sleep(35); return {}",
+                "timeout", "player", false);
+    }
+
+    private void checkResolverDiagnostic(String init, String playerBody, String outcome, String stage,
+                                         boolean succeeds) throws Exception {
+        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        boolean logging = com.github.catvod.crawler.DebugLogStore.isEnabled();
+        String marker = "resolver-fixture-" + java.util.UUID.randomUUID();
+        com.github.catvod.crawler.DebugLogStore.setEnabled(true);
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "%s", marker);
+        try (var client = new VodResolveClient(context)) {
+            String script = "class Spider:\n    def getDependence(self): return []\n    " + init
+                    + "\n    def playerContent(self, flag, episode, vip): " + playerBody + "\n";
+            String raw = client.resolve(new VodResolveClient.Request(script.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    "diagnostic-fixture", "private-fixture-token", "line", "episode", java.util.List.of()));
+            if (succeeds) assertNotNull("real worker must return a result", raw);
+            else assertNull("failed worker must not return a result", raw);
+            String log = com.github.catvod.crawler.DebugLogStore.text();
+            int where = log.indexOf(marker);
+            assertTrue("fixture boundary retained", where >= 0);
+            log = log.substring(where);
+            assertTrue("resolver terminal outcome must be persisted: " + outcome,
+                    log.contains("actor=resolver") && log.contains("outcome=" + outcome));
+            assertTrue("last actual worker stage must be persisted: " + stage, log.contains("lastStage=" + stage));
+            assertTrue("received worker progress must be persisted", log.contains("phase=runtime"));
+            assertTrue("diagnostics must never include exception messages or input credentials", !log.contains("private-fixture-token"));
+        } finally {
+            com.github.catvod.crawler.DebugLogStore.setEnabled(logging);
+        }
+    }
+
+
+    @Test public void resultAfterDeadlineCannotWinTheTimeoutRace() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var context = instrumentation.getTargetContext();
+        boolean logging = com.github.catvod.crawler.DebugLogStore.isEnabled();
+        String marker = "deadline-fixture-" + java.util.UUID.randomUUID();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var server = new fi.iki.elonen.NanoHTTPD("127.0.0.1", 0) {
+            @Override public Response serve(IHTTPSession request) {
+                entered.countDown();
+                try { release.await(20, TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                return newFixedLengthResponse("ready");
+            }
+        };
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        com.github.catvod.crawler.DebugLogStore.setEnabled(true);
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "%s", marker);
+        try (var client = new VodResolveClient(context)) {
+            server.start();
+            String script = String.format(java.util.Locale.ROOT, """
+                    import urllib.request
+                    class Spider:
+                        def getDependence(self): return []
+                        def init(self, ext): pass
+                        def playerContent(self, flag, episode, vip):
+                            urllib.request.urlopen('http://127.0.0.1:%d/ready').close()
+                            return {'url': 'https://example.invalid/late.mp4'}
+                    """, server.getListeningPort());
+            var result = executor.submit(() -> client.resolve(new VodResolveClient.Request(
+                    script.getBytes(java.nio.charset.StandardCharsets.UTF_8), "race-fixture", "{}", "line", "2", java.util.List.of())));
+            assertTrue("real playerContent must already be waiting", entered.await(17, TimeUnit.SECONDS));
+            var started = VodResolveClient.class.getDeclaredField("startedAt");
+            started.setAccessible(true);
+            instrumentation.runOnMainSync(() -> {
+                try { started.setLong(client, android.os.SystemClock.elapsedRealtime() - 25_001); }
+                catch (IllegalAccessException inaccessible) { throw new AssertionError(inaccessible); }
+            });
+            release.countDown();
+            assertNull("a callback after the deadline must not beat timeout finalization", result.get(5, TimeUnit.SECONDS));
+            String log = com.github.catvod.crawler.DebugLogStore.text();
+            log = log.substring(log.indexOf(marker));
+            assertTrue("deadline rejection must be reported as timeout", log.contains("outcome=timeout"));
+            assertTrue("late callback must not be reported as success", !log.contains("outcome=resolved"));
+        } finally {
+            release.countDown();
+            server.stop();
+            executor.shutdownNow();
+            com.github.catvod.crawler.DebugLogStore.setEnabled(logging);
+        }
+    }
+
     @Test public void closingClientDoesNotWaitForTheRunningPythonTask() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        boolean logging = com.github.catvod.crawler.DebugLogStore.isEnabled();
+        String marker = "cancel-fixture-" + java.util.UUID.randomUUID();
+        com.github.catvod.crawler.DebugLogStore.setEnabled(true);
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "%s", marker);
         var started = new CountDownLatch(1);
         var server = new fi.iki.elonen.NanoHTTPD("127.0.0.1", 0) {
             @Override public Response serve(IHTTPSession request) {
@@ -144,9 +247,15 @@ public class VodResolveIsolationDeviceTest {
             assertTrue("Python must already be executing", started.await(17, TimeUnit.SECONDS));
             client.close();
             assertNull("closing wakes the caller without taking a late result", future.get(3, TimeUnit.SECONDS));
+            client.close();
+            String log = com.github.catvod.crawler.DebugLogStore.text();
+            log = log.substring(log.indexOf(marker));
+            assertEquals("closing must persist exactly one terminal outcome", 1, log.split("outcome=cancelled", -1).length - 1);
+            assertTrue("cancelled request must not also resolve", !log.contains("outcome=resolved"));
         } finally {
             server.stop();
             worker.shutdownNow();
+            com.github.catvod.crawler.DebugLogStore.setEnabled(logging);
         }
     }
 }
