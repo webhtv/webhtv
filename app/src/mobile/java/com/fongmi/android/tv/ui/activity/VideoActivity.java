@@ -6081,8 +6081,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 player().reset();
                 break;
             case Player.STATE_ENDED:
+                boolean terminalFullscreen = isFullscreen() && !isInPictureInPictureMode() && !mAudioStageVisible
+                        && mEpisodeAdapter.getItemCount() > 0 && !hasNextEpisode();
                 checkEnded(true);
                 updatePlayControl(false, syncPiPForPlaybackMode());
+                if (terminalFullscreen) {
+                    showControl();
+                    App.removeCallbacks(mR1);
+                }
                 break;
         }
     }

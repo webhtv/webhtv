@@ -345,6 +345,10 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(automatic, background, python, rejected, com.fongmi.android.tv.setting.PlayerSetting.EXO);
     }
 
+    @Test public void lastFullscreenEpisodeKeepsExistingPlaybackControls() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, false, true);
+    }
+
     @Test public void realExoPagePrefetchesAes128HlsKeyAndSegmentsAndKeepsNativePlayer() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true);
     }
@@ -364,6 +368,11 @@ public class NextEpisodeMediaSourceDeviceTest {
 
     private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel,
                                   boolean seekAfterReady, boolean encryptedHls) throws Exception {
+        checkRealVodPage(automatic, background, python, rejected, kernel, seekAfterReady, encryptedHls, false);
+    }
+
+    private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel,
+                                  boolean seekAfterReady, boolean encryptedHls, boolean terminal) throws Exception {
         boolean mpv = kernel == com.fongmi.android.tv.setting.PlayerSetting.MPV;
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var network = context().getSystemService(android.net.ConnectivityManager.class);
@@ -382,7 +391,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         int previousBackground = com.fongmi.android.tv.setting.PlayerSetting.getBackground();
         boolean previousAutoPlay = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
         try (var server = new Fixture(host, makeMp4(context()))) {
-            server.currentMp4 = makeMp4(context(), 24);
+            server.currentMp4 = makeMp4(context(), terminal ? 7 : 24);
             server.etag = "\"page-fixture\"";
             server.start();
             String siteKey = "esp14-fixture-" + UUID.randomUUID();
@@ -409,7 +418,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             }
             server.catalog = new org.json.JSONObject().put("list", new org.json.JSONArray().put(new org.json.JSONObject()
                     .put("vod_id", id).put("vod_name", "Controlled next episode").put("vod_play_from", "direct")
-                    .put("vod_play_url", "Episode 1$" + server.url("current.mp4") + "#Episode 2$" + server.url("episode.mp4")))).toString();
+                    .put("vod_play_url", "Episode 1$" + server.url("current.mp4") + (terminal ? "" : "#Episode 2$" + server.url("episode.mp4"))))).toString();
             sites.set(config, new java.util.ArrayList<>(java.util.List.of(site)));
             main(() -> {
                 com.fongmi.android.tv.setting.PlayerSetting.putPlayer(kernel);
@@ -489,6 +498,37 @@ public class NextEpisodeMediaSourceDeviceTest {
             String content = siteKey + com.fongmi.android.tv.db.AppDatabase.SYMBOL + id
                     + com.fongmi.android.tv.db.AppDatabase.SYMBOL + com.fongmi.android.tv.api.config.VodConfig.getCid();
             String identity = NextEpisodeCache.identity(content, server.url("episode.mp4"), "");
+            if (terminal) {
+                main(() -> {
+                    try {
+                        for (String method : new String[]{"enterFullscreen", "hideControl"}) {
+                            var action = page.get().getClass().getDeclaredMethod(method);
+                            action.setAccessible(true);
+                            action.invoke(page.get());
+                        }
+                    } catch (ReflectiveOperationException e) { throw new AssertionError("Enter full screen and hide controls", e); }
+                });
+                awaitPage(() -> {
+                    var ac = page.get();
+                    var view = (androidx.media3.ui.PlayerView) ac.findViewById(com.fongmi.android.tv.R.id.exo);
+                    return view.getWidth() >= ac.getWindow().getDecorView().getWidth() * .85
+                            && view.getPlayer() != null && view.getPlayer().getPlaybackState() == Player.STATE_ENDED;
+                }, 22_000, "the sole episode must naturally end in full screen");
+                var drawn = new java.util.concurrent.CountDownLatch(1);
+                main(() -> {
+                    var controls = page.get().findViewById(com.fongmi.android.tv.R.id.control);
+                    assertTrue("terminal playback must reveal controls rather than leave a blank full-screen page", controls.isShown());
+                    controls.postOnAnimation(() -> controls.postOnAnimation(drawn::countDown));
+                });
+                assertTrue("the controls must reach a rendered frame", drawn.await(2, java.util.concurrent.TimeUnit.SECONDS));
+                var frame = instrumentation.getUiAutomation().takeScreenshot();
+                assertNotNull(frame);
+                try (var output = new java.io.FileOutputStream(new File(context().getCacheDir(), "esp8-terminal-controls.png"))) {
+                    assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output));
+                }
+                assertEquals("the last episode does not trigger a new source request", 0, server.pythonNextResolutions.get());
+                return;
+            }
             var queuePlayer = new java.util.concurrent.atomic.AtomicReference<androidx.media3.common.Player>();
             var nativeTransition = new java.util.concurrent.atomic.AtomicBoolean();
             var queueSeen = new java.util.concurrent.atomic.AtomicBoolean();
