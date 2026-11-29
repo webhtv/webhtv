@@ -37,7 +37,14 @@ import okhttp3.HttpUrl;
 
 /** Main-thread owner of a single speculative next-episode task. */
 public final class NextEpisodePreload {
-    private static final long BUFFER_MS = 12_000;
+    /**
+     * Foreground runway required before a speculative next-episode resolve may run. It must stay
+     * below this player's steady-state buffer ceiling: a 48-minute HLS episode was measured at
+     * 11.0-11.7s buffered while playing READY, so a 12s gate could never be met and every attempt
+     * was interrupted. Six seconds is still well above the rebuffer watermark, and
+     * interruptForBuffer still cancels the job if the runway really collapses.
+     */
+    private static final long BUFFER_MS = 6_000;
     private static final long TYPE_FOUR_WINDOW_MS = 25_000;
     private static final Executor WORKER = Executors.newSingleThreadExecutor();
     private static Job active;
