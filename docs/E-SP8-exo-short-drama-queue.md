@@ -45,3 +45,18 @@
 - **验收通过**：策略 JVM 4/4；Mobile/AndroidTest 和 Leanback Java 编译；5556 原数据未覆盖，独立 `espseekproof` 重定向安全回退 1/1、真实 AES H264 视频 1/1。11:16:40.422 `hls_admission=accepted`、41.019 `queued`；测试断言旧集仍在播时密钥和密文分片已实际 GET、Python 解析仅一次；11:17:06.220 同一 Exo AUTO 并移除旧项。首次两次加密测试问题分别是 Android InputStream API 及旧 MP4 断言地址，修测试后保留全部断言。
 
 **Recovery anchor：** 旧 `KEY` 全拒已改为只接纳标准 AES-128 identity／NONE；有界和受保护请求不变，5556 通过。唯一下一步：原子提交和恢复点，在本地 Silent1566 合入。5558 原应用不覆盖；没有此 APK 在用户剧集上的间隔或黑帧测量。
+
+## 2026-11-29 自然回退等待时保留末帧
+
+- 5558 同步实拍 12:28:17.966 AUTO、18.151 首帧、无 BUFFERING 或全黑；另外两段全黑在旧集仍 READY，不能认定是队列清屏，禁止修改或跳过视频内容。已确认可优化的 App 行为：早前 11:39:56.278 ENDED → 11:40:05.479 setMediaItem → 06.004 首帧；两端 VideoActivity.onRefresh 先 stop/clear 再发起下一集取址。
+- A，已有本地 PixelDiagnosticProbe.java:78 使用 Platform PixelCopy(SurfaceView)，API24 与原 Surface 受保护路径不改；[Android PixelCopy 官方接口](https://developer.android.com/reference/android/view/PixelCopy#request(android.view.SurfaceView,android.graphics.Bitmap,android.view.PixelCopy.OnPixelCopyFinishedListener,android.os.Handler)) 按 Handler 异步返回结果或失败。Media3 Player.Vod 默认不留旧画面；同一已完成解码可以读取 Surface 最后一帧、不能从 API 推断新内容首帧。仅 App 表现与生命周期补充，无需修改 native、算法、依赖或上游 commit；不扩展无关 prior art。
+- 比较：不改等待全黑；全局 keepContentOnPlayerReset 或保留旧播放器能影响手动/错误甚至媒体键重播；选择只在自然 Exo 普通回退读取一张非黑 Surface 末帧、极短采集超时，保持真实进度提示、旧播放器照常 stop/clear。新实际首帧、错误、其它源/销毁均撤，有展示时限，不关闭 DRM 或取得媒体凭据，不触碰已确认的 AUTO。
+- 用户明确要求继续优化；F:/wmp E-SP8-fallback-frame，原 Silent1566 bf0d6f3e935efc6b4fa66ddf8e97ac0ddad7e915，保留原 app/.cxx/、用户或旧分支数据。验收：同一受控慢取址/原画面大小前后截图；可见末帧、不阻止原回退、首帧后撤掉，成功原生轨道回归。仅回滚此项原子提交。
+
+- **反证/未发布**：5556 同一套旧 APK 在真实全屏、下一集请求挂起 1.4 s 后仍保留末帧和等待动画，`F:/temp/esp8-fallback-fullscreen-before.png`，用例通过（`BASELINE_ALREADY_RETAINS_FRAME`）。小窗第一次取样区域不对，不作为改动证据。未安装/发布候选主包，撤销新增 PixelCopy/对应测试，保留用户已有未跟踪数据。不提交这种无收益的显示路径。
+
+- **重定位可修问题**：5558《抚远不远》选集确认共 33 集，33 播毕时屏幕亮、VideoActivity 全屏前台，原生停止于 174120 ms，实拍全黑、没有可见操作；未证明集内两段源黑帧。采用既有 `showControl`，仅在真正 ENDED 且没有下一集的全屏非音频/PiP VOD 保留标题及控件，停止原控件隐藏定时器；其它自然切集、片源和像素完全不改。没有新 UI 或依赖，回滚只撤两端终局 hook。
+
+- **最终验收**：5556 单集全屏自然结束，旧版精确红在“末集必须显示已有控件”，`F:/temp/esp8-last-episode-before.png` 无控件。修正后等两次绘制实际取得不同画面 `F:/temp/esp8-last-episode-after.png`，标题、返回、播放、进度和操作条可见，源没有被再次解析。Mobile 和 Leanback 编译成功；同一版本真实 AES 视频在 13:27:00.848 仍原生切集（通过）。测试图同一内容/尺寸/主题，未部署到 5558。
+
+**Recovery anchor：** 原生切集视觉本轮未证实 App 黑帧，不加覆盖层；已验证的原子改动仅为末集既有控件保留和相应测试。唯一下一步：提交、恢复标签与 Silent1566 本地合入。

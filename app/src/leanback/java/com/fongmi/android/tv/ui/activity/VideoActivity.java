@@ -5780,7 +5780,13 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                 player().reset();
                 break;
             case Player.STATE_ENDED:
+                boolean terminalFullscreen = isFullscreen() && !isInPictureInPictureMode() && !mAudioStageVisible
+                        && mEpisodeAdapter.getItemCount() > 0 && !hasNextEpisode();
                 checkEnded(true);
+                if (terminalFullscreen) {
+                    showControl(getFocus2());
+                    App.removeCallbacks(mR1);
+                }
                 break;
         }
     }
