@@ -5,7 +5,10 @@ import android.text.TextUtils;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.TmdbItem;
+import com.fongmi.android.tv.bean.TmdbSeasonProgress;
 import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.playback.HistoryResumePayload;
+import com.fongmi.android.tv.playback.TmdbSeasonProgressStore;
 
 import java.util.List;
 import java.util.Collection;
@@ -238,7 +241,7 @@ public final class FollowingStore {
             }
             if (latest != null) projectHistory(latest, item.trackedSeason);
         } else {
-            History history = History.find(item.cid, sourceHistoryKey(item.siteKey, item.vodId));
+            History history = findSourceHistory(item.cid, item.siteKey, item.vodId);
             if (history != null) projectHistory(history);
         }
     }
@@ -246,22 +249,62 @@ public final class FollowingStore {
     public static History historyFor(Following item, FollowingSource source) {
         if (item == null) return null;
         if (item.tmdbId > 0) {
+            String mediaType = FollowingIdentity.normalizeMediaType(item.mediaType);
+            TmdbSeasonProgress progress = TmdbSeasonProgressStore.find(
+                    item.cid, mediaType, item.tmdbId, item.trackedSeason);
+            if (progress != null) {
+                History route = History.find(item.cid, progress.sourceHistoryKey);
+                if (route != null && route.getTmdbId() == item.tmdbId
+                        && TextUtils.equals(mediaType, FollowingIdentity.normalizeMediaType(route.getMediaType()))) {
+                    History selected = route.copy();
+                    TmdbSeasonProgressStore.apply(selected, progress);
+                    History restored = HistoryResumePayload.restore(item.cid, HistoryResumePayload.encode(selected));
+                    if (restored != null) return restored;
+                }
+            }
             List<History> histories = AppDatabase.get().getHistoryDao().findByTmdbIdentity(
-                    item.cid, FollowingIdentity.normalizeMediaType(item.mediaType), item.tmdbId);
+                    item.cid, mediaType, item.tmdbId);
             History preferred = null;
             History anySource = null;
             for (History history : histories) {
                 if (!seasonMatches(history.getTmdbSeasonNumber(), item.trackedSeason)) continue;
-                if (anySource == null || history.getCreateTime() > anySource.getCreateTime()) anySource = history;
-                if (source == null || TextUtils.equals(history.getSiteKey(), source.siteKey)) {
-                    if (preferred == null || history.getCreateTime() > preferred.getCreateTime()) preferred = history;
+                History restored = HistoryResumePayload.restore(item.cid, HistoryResumePayload.encode(history));
+                if (restored == null) continue;
+                if (anySource == null || restored.getCreateTime() > anySource.getCreateTime()) anySource = restored;
+                if (source == null || TextUtils.equals(restored.getSiteKey(), source.siteKey)) {
+                    if (preferred == null || restored.getCreateTime() > preferred.getCreateTime()) preferred = restored;
                 }
             }
             if (preferred != null) return preferred;
             if (anySource != null) return anySource;
         }
-        if (source != null) return History.find(item.cid, sourceHistoryKey(source.siteKey, source.vodId));
-        return History.find(item.cid, sourceHistoryKey(item.siteKey, item.vodId));
+        History history = source == null ? findSourceHistory(item.cid, item.siteKey, item.vodId)
+                : findSourceHistory(item.cid, source.siteKey, source.vodId);
+        if (history == null || !seasonMatches(history.getTmdbSeasonNumber(), item.trackedSeason)) return null;
+        if (item.tmdbId > 0 && history.getTmdbId() > 0
+                && (history.getTmdbId() != item.tmdbId || !TextUtils.equals(
+                        FollowingIdentity.normalizeMediaType(history.getMediaType()),
+                        FollowingIdentity.normalizeMediaType(item.mediaType)))) return null;
+        return HistoryResumePayload.restore(item.cid, HistoryResumePayload.encode(history));
+    }
+
+    private static History findSourceHistory(int cid, String siteKey, String vodId) {
+        String legacyKey = sourceHistoryKey(siteKey, vodId);
+        if (TextUtils.isEmpty(legacyKey)) return null;
+        History exact = History.find(cid, legacyKey + AppDatabase.SYMBOL + cid);
+        if (exact != null) return exact;
+        exact = History.find(cid, legacyKey);
+        if (exact != null) return exact;
+        if (!TextUtils.equals(siteKey, FollowingIdentity.normalize(siteKey))
+                || !TextUtils.equals(vodId, FollowingIdentity.normalize(vodId))) return null;
+        History matched = null;
+        for (History history : AppDatabase.get().getHistoryDao().find(cid)) {
+            if (!TextUtils.equals(siteKey, FollowingIdentity.normalize(history.getSiteKey()))
+                    || !TextUtils.equals(vodId, FollowingIdentity.normalize(history.getVodId()))) continue;
+            if (matched != null) return null;
+            matched = history;
+        }
+        return matched;
     }
 
     public static <T> T runInTransaction(Callable<T> action) {

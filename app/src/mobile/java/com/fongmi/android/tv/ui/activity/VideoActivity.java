@@ -890,7 +890,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     /** 追更页通过 flavor 专用入口调用；普通历史记录仍使用原有模式路由。 */
     public static void startFromFollowingHistory(Activity activity, History item) {
-        startFromHistory(activity, item);
+        HistoryResumeCoordinator.open(activity, item);
     }
 
     /**

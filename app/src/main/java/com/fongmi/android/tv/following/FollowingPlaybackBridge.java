@@ -105,8 +105,8 @@ public final class FollowingPlaybackBridge {
         FollowingSource source = new FollowingSource();
         source.followingKey = item.identityKey;
         source.cid = item.cid;
-        source.siteKey = item.siteKey;
-        source.vodId = item.vodId;
+        source.siteKey = safe(siteKey(history));
+        source.vodId = safe(vodId(history));
         source.vodName = item.vodName;
         source.vodPic = item.vodPic;
         source.vodFlag = safe(history.getVodFlag());
