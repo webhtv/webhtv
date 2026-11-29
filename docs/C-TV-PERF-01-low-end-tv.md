@@ -7,10 +7,10 @@
 - 目标：减少电视端可证明的重复工作，保留功能、画质、兼容性与安全；不承诺未测得的真机帧率收益。
 - 用户已批准（2026-11-29，“开始吧”）：测速惰性读取；自动同步先复现后去重；启动 I/O 只定位；本地提交/恢复标签，不推送。
 - 基线：dev4 / b842f54baa76f324f8425713b7c347f1de7567b5；初始工作区干净，无受保护脏路径。
-- 当前阶段：S1 run1已通过Lead验收：leanback23/23、独立mobile23/23，零失败/错误/跳过，46条原断言保留；即将guard原子提交及tag。S3已完成no-change，S2准备完成待开启。
+- 当前阶段：S1已提交8be04d6ae6b2dee12083e5b792fbd779bf591183，恢复tag recovery/C-TV-PERF-01-speed/20261129131849-8be04d6ae6b2。S2 run2经Lead独验16/16通过，即将由guard C-TV-PERF-01-sync提交/tag；基线为S1提交。S3定位完成no-change。
 - 执行预算：20:40 CST 开始，35–50 分钟；预计21:15–21:30完成。阶段时间：S1 10–15分钟、S2 15–20分钟、验收收尾10–15分钟；S3并行。
 - 未闭合：本轮尚无运行期性能数据；仅有 Android 9 / 约4GB / ARM翻译模拟器，无目标低配真机。
-- 唯一下一动作：finish S1 guard提交并建tag，然后启动S2两文件scope并授权既有代理实施。
+- 唯一下一动作：finish S2 guard原子提交并创建恢复tag，随后向用户交付首轮结果与真机验证限制；不扩展优化。验证通过后的提交由Task-Guard: C-TV-PERF-01-sync定位，tag前缀recovery/C-TV-PERF-01-sync/。
 
 ## 1. 设计、边界和决策
 
@@ -75,21 +75,21 @@
 
 ### S1 测速惰性读取（实施run 1/3）
 
-- [ ] 先添加真实生产采样路径的查询计数回归，观察旧实现失败（不是仅测mock或复制算法）。
-- [ ] 保留既有来源优先级、双计数器每次基线推进、reset中proven-live保留、本地播放门控、同毫秒行为。
-- [ ] 无有效时间/正流量/已证明可用后空闲时内核查询0；未知或冻结计数器且无增量时按需查询1。
-- [ ] 覆盖计数器倒退/失效、内核切换、reset及显示source/bytes/text等价。
-- [ ] 运行PlaybackSpeedMeterTest及必要定向邻居；Lead读完整diff并独立验证，检查leanback/mobile编译可达。
-- [ ] 更新记录，guard finish原子提交并创建恢复标签。
+- [x] 先添加真实生产采样路径的查询计数回归，观察旧实现失败（不是仅测mock或复制算法）。
+- [x] 保留既有来源优先级、双计数器每次基线推进、reset中proven-live保留、本地播放门控、同毫秒行为。
+- [x] 无有效时间/正流量/已证明可用后空闲时内核查询0；未知或冻结计数器且无增量时按需查询1。
+- [x] 覆盖计数器倒退/失效、内核切换、reset及显示source/bytes/text等价。
+- [x] 运行PlaybackSpeedMeterTest及必要定向邻居；Lead读完整diff并独立验证，检查leanback/mobile编译可达。
+- [x] 更新记录，guard finish原子提交并创建恢复标签。
 
-### S2 自动同步去重（准备run 1/3完成，实施run 0/3）
+### S2 自动同步去重（准备run 1/3完成，实施run 2/3）
 
 准备结论：现有Robolectric与MockWebServer足够；预计只改PlaybackRemoteSyncer.java并新增app/src/testLeanback/java/com/fongmi/android/tv/playback/PlaybackRemoteSyncerTest.java。控制Task.execute队列、推进真实App Handler周期、阻塞真实HTTP，基线需出现2≠1断言失败；不以测试锁类替代生产接线。保留TvAppExitSourceTest的started保护；准备阶段未运行测试。
 
-- [ ] 以固定到期源、阻塞第一轮请求并触发周期轮，验证基线同源重叠；复现不了则不改。
-- [ ] 仅自动入口同源单飞，不阻塞其他源、不吞手动刷新、不改时间/游标或伪造成功。
-- [ ] 覆盖异常释放、不同源并行、停止/重启、旧轮完成不得释放新轮；保留隐身/总开关/到期条件。
-- [ ] 定向真实调度/网络边界测试，Lead独立验收；第二guard单独提交/标签。
+- [x] 以固定到期源、阻塞第一轮请求并触发周期轮，验证基线同源重叠；复现不了则不改。
+- [x] 仅自动入口同源单飞，不阻塞其他源、不吞手动刷新、不改时间/游标或伪造成功。
+- [x] 覆盖异常释放、不同源并行、停止/重启、旧轮完成不得释放新轮；保留隐身/总开关/到期条件。
+- [x] 定向真实调度/网络边界测试，Lead独立验收；第二guard单独提交/标签。
 
 ### S3 启动I/O定位（诊断run 1/3，Lead验收完成：no-change）
 
@@ -112,6 +112,26 @@
 Lead拥有文档与提交。子代理不得提交、启动guard或编辑其他任务边界。每brief最多3次执行；独立只读/诊断任务并行，代码单元因原子guard要求顺序收尾。
 
 ## 5. 验证记录与回滚
+
+### S2 实现与测试证据
+
+- 基线：8be04d6ae6b2dee12083e5b792fbd779bf591183。仅修改PlaybackRemoteSyncer.java并新增testLeanback PlaybackRemoteSyncerTest.java，无新依赖/协议/存储改动。
+- 自动入口按源ID持有占用，锁内只做准入和状态；网络和结果处理在锁外。每代startup/periodic捕获generation；stop保留未结束请求占用，finally释放，旧排队任务和旧扫描不进入新代。sync(String)手动路径及后续算法未改。
+- 有效红灯：真实start→3秒Handler周期→worker→HTTP，1测试/1断言失败，expected1 actual2；marker requests=2 peak=2 periodicCompleted=false。先前工具/Conscrypt/编译失败不算red。
+- 最终子任务green：新增Syncer9/9、Payload7/7；重叠窗口requests=1 peak=1 periodicCompleted=true，restart peak=1；markResult外逸后真实重试retryRequests=2 storedCursor=true。
+- 测试覆盖：同源去重/不同源继续、手动真实返回、HTTP及JSON失败、markResult外逸释放、stop/restart占用、旧worker/扫描隔离、3秒/5分钟原周期、启用/隐身/due门禁。使用既有Robolectric+MockWebServer，真实HTTP和Store，只有Task队列/配置以及单个异常方法的测试shadow。
+- 环境：tools.pwsh子环境ENOENT、Node引号/PATHEXT及Conscrypt JNI分别修复；仅明文HTTP测试采用既有ConscryptMode.OFF，不改变产品TLS。4秒worker完成等待一度超时，改为测试专用20秒且不降低业务断言；生产10秒网络timeout不改。Lead确认同时存在其他工作区Gradle构建，争用只是可能因素；未终止他人进程。
+- run1证据：F:/temp/webhtv-tvperf/sync/{red.xml,release-final-syncer.xml,final-com.fongmi.android.tv.playback.PlaybackRemoteSyncPayloadTest.xml,final.diff,HANDOFF.md}。Lead独立16项为15通过/1超时，日志lead-final-gradle.log，已退回run2，不接受run1绿色报告直接交付。
+- run2决定性诊断：diagnostic-PlaybackRemoteSyncerTest.xml采样serverRequests=0，线程栈DefaultNativeRuntimeLoader.maybeCopyFonts → ShadowNativeSQLiteConnection.nativeOpen → Room → Config.find → PlaybackConfigIdentity.keyForCid → sync。Room创建是懒开库，首次native解压/字体复制落入业务等待；因此测试setup显式getWritableDatabase，保留真实Room和20秒等待。此前把争用列为可能因素，现不把它当根因。仅修测试、生产无追加改动；两次16项稳定性验证均通过（1m29s、1m19s，均实际执行）。
+- Lead最终独验（2026-11-29 22:21 CST）：同一9项Syncer+7项Payload组合16/16，0失败/错误/跳过，BUILD SUCCESSFUL in 1m42s。marker保持requests=1/peak=1、restart peak=1、外逸异常retryRequests=2且storedCursor=true；git diff --check通过。日志run2/lead-final-gradle.log，原始XML在app/build/test-results/testLeanbackArm64_v8aDebugUnitTest。
+- Lead最终审查通过：生产没有追加改动，setup只预开真实Room；固定127.0.0.1并断言NO_PROXY，成功路径诊断采样已移除，超时才输出栈。无未路由的已知缺陷。已知mobile旧断言按用户决定排除，真机CPU/帧/起播收益未测。
+- 预计时间未达成：20:40–22:21约101分钟；主要超时来自mobile首次编译、Windows/Robolectric环境及夹具首次native初始化定位。已停止可选研究/验证，未用降门禁换收尾。
+
+### S2 已路由的范围外测试问题
+
+- Mobile TvAppExitSourceTest 共8项，7通过，backgroundResumeIsDebouncedAndWorkerStopIsVisible在:92失败：断言resumeBackgroundServices首句必须是removeCallbacks。原基线b842f54baa76f324f8425713b7c347f1de7567b5中首句已是OriginSessionBootstrap.isWorker()保护；Lead读取原基线并核对App.java与该测试本轮diff为空。
+- 该失败不是本轮同步逻辑回归。用户通过existing_exit_test_scope选择“保持本轮范围，另行处理旧测试”；只排除这一个已证实的既有源码断言失败，不改安全保护，不宣称mobile全套全绿。
+- Lead要求补充markResult外逸异常后的finally释放回归；HTTP/解析失败返回Result不能代替此边界。
 
 ### S1 执行证据
 
