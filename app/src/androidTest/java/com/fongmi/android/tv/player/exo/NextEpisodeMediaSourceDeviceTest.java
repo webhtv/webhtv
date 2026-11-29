@@ -490,7 +490,11 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME }
+    @Test public void realExoStartsPreloadInFullyBufferedTail() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.TAIL_START);
+    }
+
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -537,7 +541,8 @@ public class NextEpisodeMediaSourceDeviceTest {
         int previousBackground = com.fongmi.android.tv.setting.PlayerSetting.getBackground();
         boolean previousAutoPlay = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
         try (var server = new Fixture(host, makeMp4(context()))) {
-            server.currentMp4 = makeMp4(context(), terminal ? 7 : diagnostic == DiagnosticCase.TAIL ? 17 : 24);
+            server.currentMp4 = makeMp4(context(), terminal ? 7
+                    : diagnostic == DiagnosticCase.TAIL ? 17 : diagnostic == DiagnosticCase.TAIL_START ? 9 : 24);
             if (diagnostic == DiagnosticCase.TAIL) server.tailResolveGate = new java.util.concurrent.CountDownLatch(1);
             server.etag = "\"page-fixture\"";
             server.start();
@@ -733,8 +738,20 @@ public class NextEpisodeMediaSourceDeviceTest {
                         }
                     });
                 });
+                if (diagnostic == DiagnosticCase.TAIL_START) {
+                    awaitPage(() -> queuePlayer.get() != null && queuePlayer.get().getDuration() > 0, 8_000,
+                            "fixture clip must report its duration");
+                    main(() -> {
+                        long duration = queuePlayer.get().getDuration();
+                        assertTrue("fixture must leave under 12s of runway at the 15s preload mark, duration=" + duration,
+                                duration >= 18_000 && duration <= 26_500);
+                    });
+                }
                 try {
-                    awaitPage(() -> server.nextResolutions.get() != 0, 39_000, "Python should request the next result before the current episode ends");
+                    awaitPage(() -> server.nextResolutions.get() != 0, 39_000,
+                            diagnostic == DiagnosticCase.TAIL_START
+                                    ? "preload must start when the fully buffered tail is shorter than 12s"
+                                    : "Python should request the next result before the current episode ends");
                 } catch (AssertionError failure) {
                     main(() -> {
                         var fixturePlayer = queuePlayer.get();
@@ -816,8 +833,12 @@ public class NextEpisodeMediaSourceDeviceTest {
             if (python) {
                 assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.nextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
-                if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour) {
+                if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour
+                        || diagnostic == DiagnosticCase.TAIL_START) {
                     String since = debugAfter(commandMarker);
+                    if (diagnostic == DiagnosticCase.TAIL_START) assertTrue(
+                            "the shorter-than-12s runway must be admitted by a fully buffered tail",
+                            since.contains("actor=prepare phase=resolving_on_buffered_tail"));
                     if (diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour) {
                         assertTrue("persist the validated one-variant preview", since.contains("actor=hls_preview phase=single_variant_vod"));
                         assertTrue("both preview and actual playback read the original master", server.masterGets.get() >= 2);

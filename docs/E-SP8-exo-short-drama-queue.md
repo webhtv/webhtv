@@ -117,3 +117,15 @@
 - **验收通过**：Mobile APK、AndroidTest APK 与 Leanback Java 编译成功。5558 独立 esp4proof 红绿对照 3/3：16:32:55.703 候选就绪、56.623 同一 Exo 队列接受、16:33:38.989 AUTO，候选年龄 43.286s，接管完成并唯一一次取址；16:33:39.023 `source_committed`。31s 裸结果不能生成草稿，真实受限媒体失败仍只走原普通回退。本轮没有增加任何请求、未改变其它用户包。
 
 **Recovery anchor：** S1 验收通过。唯一下一步：提交、本地恢复标签及合入。S2 未实施，不推送。
+
+## 2026-11-29 片尾起播门槛结构性不可满足
+
+- 5558 esp4proof 17:11：13.889 起持续 `waiting_foreground_buffer`，24.922 ENDED（pos 2911.99s）、25.021 `fallback_no_result`、29.264 才重新装载，ENDED 到首帧 5.45s。旧 safeBuffer 要求 totalBufferedDuration ≥ 12s，而进入最后 12s 后该条件在数学上不可能成立，即便整段已缓到片尾；仅“已启动任务”的 canFinishInBufferedTail 认这条，新任务永远起不来。
+- A，本地 NextEpisodePreload.java:274 与 PlaylistDraft.foregroundAllowsQueue 已有 `NextEpisodeResolution.bufferedToEnd` 判据（本仓库既有），本次只把它补进起播门槛，MPV 分支保持原样；不放宽 15s 实际播放、32s 时间窗、流量/系统与轨道检查。B，Media3 Player.getBufferedPosition 语义见锁定 e3e922d5 源包，未改依赖。
+- 诊断：`waiting_foreground_buffer` 与 `resolving_on_buffered_tail` 现在带上 bufferedMs/positionMs/durationMs/tail，供真实线路判定是否整段已缓。
+
+- 实施：`safeBuffer` 在非 MPV 时改用极小的 `enoughRunway`（12s 余量 **或** 已缓到片尾，复用既有 `NextEpisodeResolution.bufferedToEnd`）；MPV 保持 isCurrentInputFullyBuffered 原逻辑，未新增跨模块公共 API。`waiting_foreground_buffer` 增加 bufferedMs/positionMs/durationMs/tail，起播时若余量 <12s 追加 `resolving_on_buffered_tail`。
+- **已验证**：Mobile 与 Leanback `JavaWithJavac` BUILD SUCCESSFUL；`assembledMobileArm64_v8aDebugAndroidTest` 亦 BUILD SUCCESSFUL（含本次新增夹具）。`bufferedToEnd` 的 JVM 边界用例在此前任务已提交并通过，本次未修改该函数。
+- **未验证**：设备端红绿。`assembleMobileArm64_v8aDebugAndroidTest` 用 9m48s 成功，但随后 `am instrument` 在 5558 挂起 11 分钟、应用进程消失、无 TestRunner/崩溃记录，只能终止；未再重复该昂贵且不稳定的步骤。真实线路是否整段已缓到尾，将由下一条 `waiting_foreground_buffer`/`resolving_on_buffered_tail` 的 tail 字段判定。
+
+**Recovery anchor：** 判据与编译已验证，设备端证据缺（插桩挂起）。唯一下一步：提交、恢复标签、本地合入；不推送、不覆盖现有用户包。

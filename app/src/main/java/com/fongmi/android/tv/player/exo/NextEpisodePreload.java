@@ -79,7 +79,7 @@ public final class NextEpisodePreload {
         boolean normalBuffer = safeBuffer(exo);
         if (!normalBuffer && (active == null || active.owner != this || !active.canFinishInBufferedTail())) {
             playback.update(toTarget(target), now, playing, false);
-            trace("waiting_foreground_buffer");
+            traceBufferGate(exo);
             if (active != null && active.owner == this) active.interruptForBuffer("tick_buffer_gate");
             return;
         }
@@ -124,6 +124,7 @@ public final class NextEpisodePreload {
         attempted = true;
         var reuse = retry && usable ? saved.payload() : null;
         trace(reuse != null ? "recovering_queue_draft" : retry ? "retrying_interrupted_resolution" : "resolving");
+        if (exo.getTotalBufferedDuration() < BUFFER_MS) trace("resolving_on_buffered_tail");
         Job job = new Job(this, exo, target, session, registration, python, typeFour, queueAllowed, mpv, reuse);
         active = job;
         exo.addListener(job);
@@ -138,6 +139,19 @@ public final class NextEpisodePreload {
 
     private static NextEpisodeResolution.Key key(Target target) {
         return new NextEpisodeResolution.Key(target.content(), target.site(), target.line(), target.flag(), target.next());
+    }
+
+    private void traceBufferGate(Player gate) {
+        if ("waiting_foreground_buffer".equals(lastPhase)) return;
+        lastPhase = "waiting_foreground_buffer";
+        long duration = gate.getDuration();
+        boolean tail = NextEpisodeResolution.bufferedToEnd(duration, gate.getBufferedPosition());
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                "actor=prepare phase=waiting_foreground_buffer playing=%s state=%d bufferedMs=%d positionMs=%d durationMs=%d tail=%s",
+                gate.isPlaying(), gate.getPlaybackState(), gate.getTotalBufferedDuration(),
+                gate.getCurrentPosition(), duration, tail);
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE",
+                "phase=waiting_foreground_buffer bufferedMs=" + gate.getTotalBufferedDuration() + " tail=" + tail);
     }
 
     private void trace(String phase) {
@@ -275,10 +289,20 @@ public final class NextEpisodePreload {
         long duration = player.getDuration();
         return player.isPlaying() && player.getPlaybackState() == Player.STATE_READY
                 && !player.isPlayingAd() && duration > 0
-                && (player.getTotalBufferedDuration() >= BUFFER_MS
-                    || player instanceof androidx.media3.mpvplayer.MpvPlayer mpv
-                    && (mpv.isCurrentInputFullyBuffered() || duration > player.getCurrentPosition()
-                    && player.getTotalBufferedDuration() >= duration - player.getCurrentPosition()));
+                && (player instanceof androidx.media3.mpvplayer.MpvPlayer mpv
+                    ? mpv.isCurrentInputFullyBuffered() || duration > player.getCurrentPosition()
+                    && player.getTotalBufferedDuration() >= duration - player.getCurrentPosition()
+                    : enoughRunway(duration, player.getBufferedPosition(), player.getTotalBufferedDuration()));
+    }
+
+    /**
+     * Twelve seconds of runway is the ordinary rule, but it can never be met inside the last
+     * twelve seconds of an episode even when the whole tail is already downloaded. In that case a
+     * fully buffered tail is just as safe: playback cannot starve, so the inline resolve may start.
+     */
+    private static boolean enoughRunway(long duration, long bufferedPosition, long totalBufferedMs) {
+        return duration > 0 && (totalBufferedMs >= BUFFER_MS
+                || NextEpisodeResolution.bufferedToEnd(duration, bufferedPosition));
     }
 
     private static boolean systemAllows(PlaybackAutoContext.SessionToken session) {
