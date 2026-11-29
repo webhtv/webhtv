@@ -75,7 +75,8 @@ public final class NextEpisodePreload {
             currentSession = session;
         }
         boolean playing = exo.isPlaying() && !exo.isPlayingAd();
-        if (!safeBuffer(exo)) {
+        boolean normalBuffer = safeBuffer(exo);
+        if (!normalBuffer && (active == null || active.owner != this || !active.canFinishInBufferedTail())) {
             playback.update(toTarget(target), now, playing, false);
             trace("waiting_foreground_buffer");
             if (active != null && active.owner == this) active.interruptForBuffer("tick_buffer_gate");
@@ -84,7 +85,10 @@ public final class NextEpisodePreload {
         if (active != null) {
             if (active.owner == this) {
                 if (!systemAllows(active.session)) { active.traceCancel("system"); cancelOwned(); }
-                else if (!queueAllowed) active.stopPlaylistProbe();
+                else {
+                    if (!queueAllowed) active.stopPlaylistProbe();
+                    if (!normalBuffer) trace("continuing_buffered_tail");
+                }
             }
             return;
         }
@@ -181,8 +185,7 @@ public final class NextEpisodePreload {
         public boolean canKeepQueued(Player player) {
             if (!isCurrent() || !systemAllows(session) || !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
                     || !player.isPlaying() || player.isPlayingAd() || player.getPlaybackState() != Player.STATE_READY) return false;
-            long duration = player.getDuration();
-            return safeBuffer(player) || duration > 0 && player.getBufferedPosition() >= duration - Math.min(50, duration);
+            return safeBuffer(player) || NextEpisodeResolution.bufferedToEnd(player.getDuration(), player.getBufferedPosition());
         }
 
         public Runnable takeTrafficLease(Player player) {
@@ -303,6 +306,7 @@ public final class NextEpisodePreload {
         private volatile NextEpisodeCache task;
         private volatile boolean mediaBusy;
         private volatile boolean cancelled;
+        private volatile boolean rawResolveStarted;
         private boolean interrupted;
         private volatile boolean playlistAllowed;
         private volatile okhttp3.Call playlistProbe;
@@ -328,7 +332,7 @@ public final class NextEpisodePreload {
             if (player.getCurrentMediaItem() != owner.current) {
                 traceCancel("event_media_identity");
                 cancel();
-            } else if (!safeBuffer(player)) interruptForBuffer("event_buffer_gate");
+            } else if (!safeBuffer(player) && !canFinishInBufferedTail()) interruptForBuffer("event_buffer_gate");
         }
 
         @Override public void onPositionDiscontinuity(Player.PositionInfo from, Player.PositionInfo to, int reason) {
@@ -389,6 +393,7 @@ public final class NextEpisodePreload {
                 if (!available()) return;
                 if (python) {
                     if (reuse == null) {
+                        rawResolveStarted = true;
                         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_start");
                         preparedResult = SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver);
                     } else {
@@ -489,7 +494,7 @@ public final class NextEpisodePreload {
 
         private void publishPrepared(SiteApi.PreparedPythonPlayer prepared, PlaylistDraft next) {
             if (!sameScope() || !SiteApi.canReuseExoPlaylistResult(prepared)
-                    || !(next == null && interrupted) && (!available() || !safeBuffer(player))) {
+                    || !(next == null && interrupted) && (!available() || !safeBuffer(player) && !canFinishInBufferedTail())) {
                 if (mpv && com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE",
                         "publication_declined active=" + (active == this) + " valid=" + available()
                                 + " bufferMs=" + player.getTotalBufferedDuration() + " cancelled=" + cancelled
@@ -506,6 +511,17 @@ public final class NextEpisodePreload {
                     target.flag(), target.next()), new Resolved(session, owner.current, prepared, next), prepared.created());
             if (next == null && com.fongmi.android.tv.BuildConfig.DEBUG)
                 android.util.Log.i("E-SP14-RESOLVE", "candidate_ready");
+        }
+
+        private boolean canFinishInBufferedTail() {
+            if (!rawResolveStarted || cancelled || mpv || !(player instanceof androidx.media3.exoplayer.ExoPlayer)
+                    || !sameScope() || !player.isPlaying() || player.getPlaybackState() != Player.STATE_READY
+                    || player.isPlayingAd() || player.isCurrentMediaItemLive()) return false;
+            long duration = player.getDuration();
+            long position = player.getCurrentPosition();
+            long buffered = player.getBufferedPosition();
+            return position >= 0 && position < duration && buffered > position
+                    && NextEpisodeResolution.bufferedToEnd(duration, buffered);
         }
 
         private boolean sameScope() {

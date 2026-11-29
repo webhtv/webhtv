@@ -58,4 +58,12 @@ public class NextEpisodeResolutionTest {
         org.junit.Assert.assertEquals("prepared", cache.take(same, 12000));
         org.junit.Assert.assertNull(cache.take(same, 12000));
     }
+    @org.junit.Test public void knownBufferedEndpointMustActuallyReachTail() {
+        org.junit.Assert.assertTrue(NextEpisodeResolution.bufferedToEnd(32_600, 32_600));
+        org.junit.Assert.assertTrue(NextEpisodeResolution.bufferedToEnd(32_600, 32_550));
+        org.junit.Assert.assertFalse(NextEpisodeResolution.bufferedToEnd(32_600, 32_549));
+        org.junit.Assert.assertFalse(NextEpisodeResolution.bufferedToEnd(32_600, 26_000));
+        org.junit.Assert.assertFalse(NextEpisodeResolution.bufferedToEnd(0, 32_600));
+        org.junit.Assert.assertFalse(NextEpisodeResolution.bufferedToEnd(-9223372036854775807L, 32_600));
+    }
 }

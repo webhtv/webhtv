@@ -357,7 +357,11 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.QUEUE);
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE }
+    @Test public void realExoKeepsDelayedResolutionThroughFullyBufferedTail() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.TAIL);
+    }
+
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -404,7 +408,8 @@ public class NextEpisodeMediaSourceDeviceTest {
         int previousBackground = com.fongmi.android.tv.setting.PlayerSetting.getBackground();
         boolean previousAutoPlay = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
         try (var server = new Fixture(host, makeMp4(context()))) {
-            server.currentMp4 = makeMp4(context(), terminal ? 7 : 24);
+            server.currentMp4 = makeMp4(context(), terminal ? 7 : diagnostic == DiagnosticCase.TAIL ? 17 : 24);
+            if (diagnostic == DiagnosticCase.TAIL) server.tailResolveGate = new java.util.concurrent.CountDownLatch(1);
             server.etag = "\"page-fixture\"";
             server.start();
             String siteKey = "esp14-fixture-" + UUID.randomUUID();
@@ -609,6 +614,19 @@ public class NextEpisodeMediaSourceDeviceTest {
                     throw failure;
                 }
                 main(() -> assertTrue("the current episode is still playing", isPlayingPageUri(page.get(), server.url("current.mp4"))));
+                if (diagnostic == DiagnosticCase.TAIL) {
+                    try {
+                        awaitPage(() -> {
+                            var fixturePlayer = queuePlayer.get();
+                            long duration = fixturePlayer.getDuration();
+                            long remaining = duration - fixturePlayer.getCurrentPosition();
+                            return isPlayingPageUri(page.get(), server.url("current.mp4"))
+                                    && remaining >= 4500 && remaining <= 10_000
+                                    && fixturePlayer.getTotalBufferedDuration() < 12_000
+                                    && fixturePlayer.getBufferedPosition() >= duration - 50;
+                        }, 16_000, "release the already started resolver only after the old Exo buffer is a confirmed sub-12s tail");
+                    } finally { server.tailResolveGate.countDown(); }
+                }
                 if (mpv) {
                     awaitPage(() -> queuePlayer.get() instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv
                             && nativeMpv.hasPrefetchedProtectedVod()
@@ -652,8 +670,10 @@ public class NextEpisodeMediaSourceDeviceTest {
             if (python) {
                 assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.pythonNextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
-                if (diagnostic == DiagnosticCase.QUEUE) {
+                if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL) {
                     String since = debugAfter(commandMarker);
+                    if (diagnostic == DiagnosticCase.TAIL) assertTrue("the delayed producer must really stay alive in the buffered tail",
+                            since.contains("actor=prepare phase=continuing_buffered_tail"));
                     assertTrue("actual candidate must survive logcat rotation", since.contains("actor=prepare phase=queue_draft_ready")
                             && since.contains("actor=queue phase=queued"));
                     assertTrue("actual native commit must survive logcat rotation", since.contains("actor=queue phase=native_transition"));
@@ -1041,6 +1061,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         volatile boolean rejectFirstPythonResult;
         final AtomicInteger refusedProxyRequests = new AtomicInteger();
         final AtomicInteger pythonNextResolutions = new AtomicInteger();
+        volatile java.util.concurrent.CountDownLatch tailResolveGate;
         static final byte[] AES_KEY = "queue-test-key!!".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         final AtomicInteger aesKeyGets = new AtomicInteger();
         final AtomicInteger aesSegmentGets = new AtomicInteger();
@@ -1097,7 +1118,11 @@ public class NextEpisodeMediaSourceDeviceTest {
             }
             if (pythonFixture && uri.equals("/resolve-python")) {
                 int count = pythonNextResolutions.incrementAndGet();
-                android.os.SystemClock.sleep(1_250);
+                if (tailResolveGate == null) android.os.SystemClock.sleep(1_250);
+                else {
+                    try { tailResolveGate.await(20, java.util.concurrent.TimeUnit.SECONDS); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                }
                 return newFixedLengthResponse(Response.Status.OK, "text/plain",
                         publicNext != null ? publicNext : url(rejectFirstPythonResult && count == 1 ? "refused.mp4" : "episode.mp4"));
             }
