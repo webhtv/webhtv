@@ -25,6 +25,8 @@
 
 ### 当前任务队列
 
+- `C-TV-PERF-01`（common/App，非上游移植）：低配电视首轮性能优化；2026-11-29测速按需读取已通过leanback/mobile各23项与Lead验收，Task-Guard C-TV-PERF-01-speed收尾；自动同步待复现后实施，启动I/O定位以证据不足保持no-change；实施与验证记录：[C-TV-PERF-01-low-end-tv.md](C-TV-PERF-01-low-end-tv.md)。不改依赖/native/画质/默认参数，独立单元分别提交与恢复标签。
+
 | 顺序 | 任务 ID | 类别 | 功能/能力 | 状态 | 唯一文档 |
 | ---: | --- | --- | --- | --- | --- |
 | 既有App修复续修 | `SPEED-01` | Exo/App，非上游移植 | 压缩直出长按倍速转PCM时保留视频和片源，处理PCM就绪与快速松手竞态 | 2026-11-28局部音频切換已实施并经Lead独立验收：Gradle15/15、真实renderer等harness23/23、Mobile64 Java编译通过；以Task-Guard SPEED-01-BLACKOUT及恢复tag闭环，不推送；目标手机实测待复核，不改依赖/native | [SPEED-01-exo-direct-playback-speed.md](SPEED-01-exo-direct-playback-speed.md) |
