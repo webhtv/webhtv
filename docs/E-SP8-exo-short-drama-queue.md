@@ -104,3 +104,16 @@
 - **验证通过**：Mobile/Leanback 编译；5558 独立 `esp4proof`，API4 越界（相同编码的一次 GET、跨源零访问、POST 零额外请求）1/1，真实 opaque ID 的单变体 AES H264 1/1：16:02:48.400 候选 ready、48.470 子清单通过，旧集仍播已取密钥和分片，16:03:12.892 同 Exo AUTO、12.925 提交，仅一次取址。通用 handoff 改动后同源 Python AES 回归 1/1。没有把该控制复现冒称为 5554 现用包复测。
 
 **Recovery anchor：** 受限 type4 GET 和专用时窗均已验证；仅 Exo，普通路径/原有保护不变。唯一下一步：原子提交、本地标签及合入；保留所有旧用户包、数据和分支，未推送。
+
+## 2026-11-29 S1：Exo 真实入队所有权不随 raw 取址过期
+
+- 用户“开始吧”批准先做 S1；S2 按需刷新、双候选、API4 25s 启动窗均不改。现象同本文 102–104：加入原生队列的项在片尾前 0.43s 被 30s raw 淘汰。SiteApi.java:256–270/358、NextEpisodePreload.java:184–201、VodEpisodeQueue.java:52–71/207–238 及 SiteViewModel.java:171 证实前置取址、续留、AUTO 和 Source 交接错误共享一个寿命。准备结果无效时仍须正常回退；不让 raw 获得长期播放权。
+- A，锁定 Media3 e3e922d5c01bc0b564849940fe589daf37360d15，1.11.0-alpha01-fongmi 源包 ExoPlayerImpl.java:807–829 和 HlsMediaSource.java:522–531：改变 URI 不能原位更新，需要新建媒体源移除旧项。无上游合并候选/ABI/依赖变更，不照搬播放器替换实现。A，[RFC 5861 §3](https://www.rfc-editor.org/rfc/rfc5861.html#section-3)；B，[Caffeine Refresh](https://github.com/ben-manes/caffeine/wiki/Refresh)（2026-11-29，SHA256 17551fdbca0050214df6994b2fd6ad382081315ac3918c857d5a4de269095cd1）：支持刷新与淘汰解耦，仅为机制参考，非源授权证明；当前设计不引库、不依据第三方论文推断私有源签名寿命。较完整分析：F:/temp/E-SP8-preload-lifecycle-design-20261129.md。
+- 不改继续依赖 25s 会被倍速等打破；全局移除 TTL 让 raw 过期也能起播；直接替换会丢已有缓冲。选窄方案：保持入队前/普通起播的站点、新鲜度、路由检查；只在确实入队且同播放器/当前项/配置/目标/开关的 Exo 队列里解除 raw 年龄门槛，原有轨道、鉴权、重定向、前台/系统规则都保留。正式接管后由队列发出仅内部创建的已提交凭证，跟随现有 ViewModel 任务取消；MPV 继续年龄检查。
+- F:/wmp，Silent1566 基线 a94785303a3e4538c1fd4cc95755e8ab8a9f8daa。限定八路径守护。主 app/.cxx/、dev2 和所有设备原用户包不动。验收：独立 esp4proof 上同一真实 API4 后续项跨 31s 旧版摘掉/新版仍 AUTO 且取址一次；已过期 raw 不能新入队、原有受限媒体失败回退；Mobile/Leanback 编译。回滚只撤 S1 原子提交。
+
+- **红测确认**：5558 未更新的 esp4proof 实际入队并在旧集请求到后继 AES 密钥和分片，旧集继续播且已跨 31 秒时队列从 2 项掉到 1，精确失败 `raw result age alone must not evict`。保持该场景和断言不变。
+
+- **验收通过**：Mobile APK、AndroidTest APK 与 Leanback Java 编译成功。5558 独立 esp4proof 红绿对照 3/3：16:32:55.703 候选就绪、56.623 同一 Exo 队列接受、16:33:38.989 AUTO，候选年龄 43.286s，接管完成并唯一一次取址；16:33:39.023 `source_committed`。31s 裸结果不能生成草稿，真实受限媒体失败仍只走原普通回退。本轮没有增加任何请求、未改变其它用户包。
+
+**Recovery anchor：** S1 验收通过。唯一下一步：提交、本地恢复标签及合入。S2 未实施，不推送。

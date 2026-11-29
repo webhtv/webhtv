@@ -186,14 +186,20 @@ public final class NextEpisodePreload {
                     && SiteApi.canReuseExoPlaylistResult(prepared) && !unsupportedMpvAdPolicy(result, mpv);
         }
 
-        public boolean canKeepQueued(Player player) {
-            if (!isCurrent() || !systemAllows(session) || !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
+        public boolean isQueuedScopeCurrent() {
+            if (mpv) return isCurrent();
+            return session.equals(PlaybackAutoContextStore.process().snapshot().session())
+                    && SiteApi.matchesQueuedExoVodScope(prepared);
+        }
+
+        public boolean foregroundAllowsQueue(Player player) {
+            if (!systemAllows(session) || !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
                     || !player.isPlaying() || player.isPlayingAd() || player.getPlaybackState() != Player.STATE_READY) return false;
             return safeBuffer(player) || NextEpisodeResolution.bufferedToEnd(player.getDuration(), player.getBufferedPosition());
         }
 
         public Runnable takeTrafficLease(Player player) {
-            if (!canKeepQueued(player)) return null;
+            if (!isCurrent() || !foregroundAllowsQueue(player)) return null;
             if (mpv) return transport == null ? null : () -> { };
             var coordinator = ExoPreloadTrafficCoordinator.process();
             if (coordinator.isActive(session)) return null;

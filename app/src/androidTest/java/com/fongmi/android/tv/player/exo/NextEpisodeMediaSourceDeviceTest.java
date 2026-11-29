@@ -459,7 +459,38 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR }
+    @Test public void realExoOwnedSuccessorSurvivesThirtySecondResolveAge() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.QUEUE_LIFETIME);
+    }
+
+    @Test public void expiredRawResolutionCannotBeAdmitted() throws Exception {
+        var config = com.fongmi.android.tv.api.config.VodConfig.get();
+        var sites = config.getClass().getDeclaredField("sites");
+        sites.setAccessible(true);
+        Object original = sites.get(config);
+        boolean enabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
+        try {
+            var site = new com.fongmi.android.tv.bean.Site();
+            site.setKey("raw-age-fixture");
+            site.setApi("https://example.invalid/player-api");
+            site.setType(4);
+            sites.set(config, java.util.List.of(site));
+            com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+            long now = android.os.SystemClock.elapsedRealtime();
+            String raw = "{\"parse\":0,\"url\":\"https://example.invalid/episode.mp4\"}";
+            var fresh = new com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                    "direct", "opaque-next", config.getCid(), site.getHeader(), config.getFlags(), now, raw);
+            var stale = new com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                    "direct", "opaque-next", config.getCid(), site.getHeader(), config.getFlags(), now - 31_000, raw);
+            assertNotNull(com.fongmi.android.tv.api.SiteApi.prepareExoPlaylistResult(fresh, call -> {}, false));
+            assertNull(com.fongmi.android.tv.api.SiteApi.prepareExoPlaylistResult(stale, call -> {}, false));
+        } finally {
+            com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(enabled);
+            sites.set(config, original);
+        }
+    }
+
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -515,7 +546,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             var site = new com.fongmi.android.tv.bean.Site();
             site.setKey(siteKey);
             site.setName("E-SP14 fixture");
-            boolean typeFour = diagnostic == DiagnosticCase.TYPE_FOUR;
+            boolean typeFour = diagnostic == DiagnosticCase.TYPE_FOUR || diagnostic == DiagnosticCase.QUEUE_LIFETIME;
             site.setType(typeFour ? 4 : python ? 3 : 1);
             site.setApi(server.url(typeFour ? "player-api" : python ? "fixture.py" : "catalog"));
             server.typeFourFixture = typeFour;
@@ -738,6 +769,20 @@ public class NextEpisodeMediaSourceDeviceTest {
                 if (encryptedHls) awaitPage(() -> server.aesKeyGets.get() > 0 && server.aesSegmentGets.get() > 0
                                 && isPlayingPageUri(page.get(), server.url("current.mp4")), 13_000,
                         "Exo must GET both the AES key and ciphertext before predecessor end");
+                if (diagnostic == DiagnosticCase.QUEUE_LIFETIME) {
+                    main(() -> {
+                        var nativePlayer = queuePlayer.get();
+                        assertTrue("leave enough media time to cross the clock boundary", nativePlayer.getDuration() - nativePlayer.getCurrentPosition() > 19_000);
+                        nativePlayer.setPlaybackSpeed(0.55f);
+                    });
+                    long admittedBy = android.os.SystemClock.elapsedRealtime();
+                    awaitPage(() -> android.os.SystemClock.elapsedRealtime() - admittedBy >= 31_000,
+                            36_000, "real queued successor must age beyond the raw address limit");
+                    main(() -> {
+                        assertTrue("predecessor must still be playing", isPlayingPageUri(page.get(), server.url("current.mp4")));
+                        assertEquals("raw result age alone must not evict the already native successor", 2, queuePlayer.get().getMediaItemCount());
+                    });
+                }
                 if (seekAfterReady) {
                     final long targetMs = 25_000;
                     main(() -> { seekInProgress.set(true); queuePlayer.get().seekTo(targetMs); });
@@ -771,9 +816,9 @@ public class NextEpisodeMediaSourceDeviceTest {
             if (python) {
                 assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.nextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
-                if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || diagnostic == DiagnosticCase.TYPE_FOUR) {
+                if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour) {
                     String since = debugAfter(commandMarker);
-                    if (diagnostic == DiagnosticCase.SINGLE_VARIANT || diagnostic == DiagnosticCase.TYPE_FOUR) {
+                    if (diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour) {
                         assertTrue("persist the validated one-variant preview", since.contains("actor=hls_preview phase=single_variant_vod"));
                         assertTrue("both preview and actual playback read the original master", server.masterGets.get() >= 2);
                     }
