@@ -349,9 +349,15 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, false, true);
     }
 
-    @Test public void realExoPagePrefetchesAes128HlsKeyAndSegmentsAndKeepsNativePlayer() throws Exception {
-        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true);
+    @Test public void realTimeBarRetainsDispatchProvenance() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, false, false, DiagnosticCase.SEEK);
     }
+
+    @Test public void realExoPagePrefetchesAes128HlsKeyAndSegmentsAndKeepsNativePlayer() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.QUEUE);
+    }
+
+    private enum DiagnosticCase { NONE, SEEK, QUEUE }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -373,6 +379,13 @@ public class NextEpisodeMediaSourceDeviceTest {
 
     private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel,
                                   boolean seekAfterReady, boolean encryptedHls, boolean terminal) throws Exception {
+        checkRealVodPage(automatic, background, python, rejected, kernel, seekAfterReady, encryptedHls, terminal, DiagnosticCase.NONE);
+    }
+
+    private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel,
+                                  boolean seekAfterReady, boolean encryptedHls, boolean terminal, DiagnosticCase diagnostic) throws Exception {
+        boolean previousLogging = com.github.catvod.crawler.DebugLogStore.isEnabled();
+        String commandMarker = "vod-actor-fixture-" + UUID.randomUUID();
         boolean mpv = kernel == com.fongmi.android.tv.setting.PlayerSetting.MPV;
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var network = context().getSystemService(android.net.ConnectivityManager.class);
@@ -529,6 +542,32 @@ public class NextEpisodeMediaSourceDeviceTest {
                 assertEquals("the last episode does not trigger a new source request", 0, server.pythonNextResolutions.get());
                 return;
             }
+            if (diagnostic != DiagnosticCase.NONE) main(() -> {
+                if (!previousLogging) com.github.catvod.crawler.DebugLogStore.setEnabled(true);
+                com.github.catvod.crawler.SpiderDebug.log("exo-seek", "fixture=%s", commandMarker);
+            });
+            if (diagnostic == DiagnosticCase.SEEK) {
+                main(() -> {
+                    try {
+                        var get = page.get().getClass().getDeclaredMethod("getSeekView");
+                        get.setAccessible(true);
+                        var seek = (com.fongmi.android.tv.ui.custom.CustomSeekView) get.invoke(page.get());
+                        var bar = (androidx.media3.ui.TimeBar) seek.findViewById(com.fongmi.android.tv.R.id.timeBar);
+                        assertNotNull(bar);
+                        seek.onScrubStop(bar, 8_000, false);
+                    } catch (ReflectiveOperationException e) { throw new AssertionError("real time bar", e); }
+                });
+                awaitPage(() -> {
+                    var v = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                    long pos = v.getPlayer().getCurrentPosition();
+                    return pos >= 7800 && pos <= 13_000 && isPlayingPageUri(page.get(), server.url("current.mp4"));
+                }, 8_000, "real seek must land in the same media item");
+                String since = debugAfter(commandMarker);
+                assertTrue("real time bar must persist the originating seek dispatch", since.contains("phase=command_dispatch source=time_bar")
+                        && since.contains("targetMs=8000"));
+                assertTrue("the owned MediaSession must persist the delivered command", since.contains("phase=command_dispatch source=app_controller"));
+                return;
+            }
             var queuePlayer = new java.util.concurrent.atomic.AtomicReference<androidx.media3.common.Player>();
             var nativeTransition = new java.util.concurrent.atomic.AtomicBoolean();
             var queueSeen = new java.util.concurrent.atomic.AtomicBoolean();
@@ -613,6 +652,12 @@ public class NextEpisodeMediaSourceDeviceTest {
             if (python) {
                 assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.pythonNextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
+                if (diagnostic == DiagnosticCase.QUEUE) {
+                    String since = debugAfter(commandMarker);
+                    assertTrue("actual candidate must survive logcat rotation", since.contains("actor=prepare phase=queue_draft_ready")
+                            && since.contains("actor=queue phase=queued"));
+                    assertTrue("actual native commit must survive logcat rotation", since.contains("actor=queue phase=native_transition"));
+                }
                 if (!mpv) assertTrue("positive and rejected cases must both exercise the native queue", queueSeen.get());
                 main(() -> {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
@@ -663,10 +708,18 @@ public class NextEpisodeMediaSourceDeviceTest {
                 com.fongmi.android.tv.setting.PlayerSetting.putBackground(previousBackground);
                 com.fongmi.android.tv.setting.PreloadSetting.putPreload(disk);
                 com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(previous);
+                if (diagnostic != DiagnosticCase.NONE && !previousLogging) com.github.catvod.crawler.DebugLogStore.setEnabled(false);
             });
             NextEpisodeCache.discardReady();
             sites.set(config, previousSites);
         }
+    }
+
+    private static String debugAfter(String marker) {
+        String log = com.github.catvod.crawler.DebugLogStore.text();
+        int where = log.indexOf(marker);
+        assertTrue("diagnostic snapshot must retain test boundary", where >= 0);
+        return log.substring(where);
     }
 
     private static boolean isPlayingPageUri(android.app.Activity activity, String uri) {

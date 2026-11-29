@@ -134,7 +134,10 @@ public final class NextEpisodePreload {
 
     private void trace(String phase) {
         if (phase.equals(lastPhase)) return;
+        String previous = lastPhase;
         lastPhase = phase;
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=prepare phase=%s previous=%s",
+                phase, previous == null ? "unobserved" : previous);
         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "phase=" + phase);
     }
 
