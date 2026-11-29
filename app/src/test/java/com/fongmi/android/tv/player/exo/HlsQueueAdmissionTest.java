@@ -36,4 +36,26 @@ public class HlsQueueAdmissionTest {
         assertEquals(INVALID_KEY, HlsQueueAdmission.check(vod("#EXT-X-KEY:METHOD=AES-128,URI=\"{$key}\"\n"), uri -> true));
         assertEquals(INVALID_KEY, HlsQueueAdmission.check(vod("#EXT-X-KEY:METHOD=AES-128,URI=\"key\",IV=garbage\n"), uri -> true));
     }
+    @Test public void extractsOnlyTheActualSingleVariantUri() {
+        org.junit.Assert.assertEquals("sub/index.m3u8?token=a,b", HlsQueueAdmission.singleVariantUri(
+                "#EXTM3U\r\n#EXT-X-VERSION:3\r\n#EXT-X-INDEPENDENT-SEGMENTS\r\n"
+                        + "#EXT-X-STREAM-INF:BANDWIDTH=700000,CODECS=\"avc1.64001f,mp4a.40.2\",CLOSED-CAPTIONS=NONE\r\n"
+                        + "sub/index.m3u8?token=a,b\r\n"));
+    }
+
+    @Test public void doesNotExtractAlternateNestedOrAmbiguousMasterLayouts() {
+        String header = "#EXTM3U\n";
+        String branch = "#EXT-X-STREAM-INF:BANDWIDTH=700000";
+        for (String body : new String[]{
+                branch + "\na.m3u8\n" + branch + "\na.m3u8\n",
+                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"alt\",URI=\"audio.m3u8\"\n" + branch + "\na.m3u8\n",
+                branch + ",SUBTITLES=\"s\"\na.m3u8\n",
+                branch + ",BANDWIDTH=12\na.m3u8\n",
+                branch + "\n#EXT-X-ENDLIST\na.m3u8\n",
+                branch + "\n{$variant}.m3u8\n",
+                "#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"key\"\n" + branch + "\na.m3u8\n",
+                branch + "\n"}) {
+            org.junit.Assert.assertNull(HlsQueueAdmission.singleVariantUri(header + body));
+        }
+    }
 }
