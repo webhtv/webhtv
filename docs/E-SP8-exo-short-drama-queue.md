@@ -128,4 +128,7 @@
 - **已验证**：Mobile 与 Leanback `JavaWithJavac` BUILD SUCCESSFUL；`assembledMobileArm64_v8aDebugAndroidTest` 亦 BUILD SUCCESSFUL（含本次新增夹具）。`bufferedToEnd` 的 JVM 边界用例在此前任务已提交并通过，本次未修改该函数。
 - **未验证**：设备端红绿。`assembleMobileArm64_v8aDebugAndroidTest` 用 9m48s 成功，但随后 `am instrument` 在 5558 挂起 11 分钟、应用进程消失、无 TestRunner/崩溃记录，只能终止；未再重复该昂贵且不稳定的步骤。真实线路是否整段已缓到尾，将由下一条 `waiting_foreground_buffer`/`resolving_on_buffered_tail` 的 tail 字段判定。
 
-**Recovery anchor：** 判据与编译已验证，设备端证据缺（插桩挂起）。唯一下一步：提交、恢复标签、本地合入；不推送、不覆盖现有用户包。
+- **2026-11-29 20:47 真机实测（5558，含 tail 修复的新包）**：20:47:26.796 起解析；20:47:30.733 `bufferedMs=11722 tail=false` → `interrupted_by_foreground_buffer`；31.734 `bufferedMs=11359`；42.741 `waiting_system_or_traffic`；57.752 窗口关闭；57.791 ENDED、57.856 `fallback_no_result`；普通取址 4.15s 后 setMediaItem，20:48:06.082 READY。三段采样 1120/11359/11722 ms 说明该线路稳定态缓冲上限 ≈11–12s，**12s 门槛几乎永远不满足**，即使整段未缓完（tail=false）也不是判据本身的问题。
+- 修正：`BUFFER_MS` 12s → **6s**（仍高于重缓冲水位；`interruptForBuffer` 在真正塌陷时仍取消）。`tail` 判据保留，用于整段已缓完的更晚窗口。
+
+**Recovery anchor：** 余量阈值已按实测下调并双端编译通过。唯一下一步：提交、本地合入、构建并覆盖安装 5558 后由用户复测。
