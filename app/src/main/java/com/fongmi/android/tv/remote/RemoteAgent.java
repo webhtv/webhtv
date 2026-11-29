@@ -3,6 +3,7 @@ package com.fongmi.android.tv.remote;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.diagnostics.StartupTrace;
 import com.fongmi.android.tv.remote.RemoteModels.PollResponse;
 import com.fongmi.android.tv.remote.RemoteModels.RemoteCommand;
 import com.fongmi.android.tv.remote.RemoteModels.RemoteCommandResult;
@@ -68,7 +69,14 @@ public final class RemoteAgent {
 
     private synchronized void start(boolean manageService) {
         try {
-            RemoteStore.reloadFromFile();
+            long reloadStart = StartupTrace.begin();
+            boolean reloadOk = false;
+            try {
+                RemoteStore.reloadFromFile();
+                reloadOk = true;
+            } finally {
+                StartupTrace.end("remote.reload_call", reloadStart, reloadOk);
+            }
             RemoteStoreFile store = RemoteStore.get();
             Set<String> active = new HashSet<>();
             boolean keepOnline = false;
