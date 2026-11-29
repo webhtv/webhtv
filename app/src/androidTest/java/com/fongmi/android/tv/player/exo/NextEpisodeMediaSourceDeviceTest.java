@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.player.exo;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -492,6 +493,58 @@ public class NextEpisodeMediaSourceDeviceTest {
 
     @Test public void realExoStartsPreloadInFullyBufferedTail() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.TAIL_START);
+    }
+
+
+    @Test public void unsupportedCurrentRouteIsNotReportedAsOutsideWindow() throws Exception {
+        var config = com.fongmi.android.tv.api.config.VodConfig.get();
+        var sites = config.getClass().getDeclaredField("sites");
+        sites.setAccessible(true);
+        Object previousSites = sites.get(config);
+        boolean enabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
+        boolean logging = com.github.catvod.crawler.DebugLogStore.isEnabled();
+        var preload = new NextEpisodePreload();
+        String marker = "route-fixture-" + UUID.randomUUID();
+        var site = new com.fongmi.android.tv.bean.Site();
+        site.setKey("route-fixture");
+        site.setType(4);
+        site.setApi("https://example.invalid/player-api");
+        try {
+            sites.set(config, java.util.List.of(site));
+            com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+            com.github.catvod.crawler.DebugLogStore.setEnabled(true);
+            com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "%s", marker);
+            var item = new androidx.media3.common.MediaItem.Builder().setUri("http://127.0.0.1:9876/proxy/episode.mp4").build();
+            var player = (androidx.media3.common.Player) java.lang.reflect.Proxy.newProxyInstance(
+                    androidx.media3.common.Player.class.getClassLoader(), new Class[]{androidx.media3.common.Player.class},
+                    (proxy, method, args) -> switch (method.getName()) {
+                        case "getCurrentMediaItem" -> item;
+                        case "isPlaying" -> true;
+                        case "isPlayingAd", "isCurrentMediaItemLive" -> false;
+                        case "getPlaybackState" -> androidx.media3.common.Player.STATE_READY;
+                        case "getDuration", "getBufferedPosition" -> 100_000L;
+                        case "getCurrentPosition" -> 80_000L;
+                        case "getTotalBufferedDuration" -> 20_000L;
+                        case "getPlaybackParameters" -> androidx.media3.common.PlaybackParameters.DEFAULT;
+                        default -> throw new AssertionError("unexpected player call " + method.getName());
+                    });
+            long now = android.os.SystemClock.elapsedRealtime();
+            main(() -> {
+                for (int seconds = 0; seconds <= 20; seconds++) {
+                    preload.tick(player, new NextEpisodePreload.Target("show", site.getKey(), "line", "one", "line", "two"),
+                            now + seconds * 1_000L, true, false);
+                }
+            });
+            String log = debugAfter(marker);
+            assertTrue("local route must have its own diagnostic", log.contains("phase=unsupported_current_route"));
+            assertFalse("route rejection is not a time-window failure", log.contains("phase=outside_preload_window"));
+            assertFalse("diagnostic fix must not start a disallowed request", log.contains("phase=resolving"));
+        } finally {
+            main(preload::reset);
+            sites.set(config, previousSites);
+            com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(enabled);
+            com.github.catvod.crawler.DebugLogStore.setEnabled(logging);
+        }
     }
 
     private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START }

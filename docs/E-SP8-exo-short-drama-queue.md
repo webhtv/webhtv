@@ -132,3 +132,26 @@
 - 修正：`BUFFER_MS` 12s → **6s**（仍高于重缓冲水位；`interruptForBuffer` 在真正塌陷时仍取消）。`tail` 判据保留，用于整段已缓完的更晚窗口。
 
 **Recovery anchor：** 余量阈值已按实测下调并双端编译通过。唯一下一步：提交、本地合入、构建并覆盖安装 5558 后由用户复测。
+
+## 2026-11-29 独立解析阶段与代理准入诊断
+
+- 用户“开始完善”批准上一轮日志诊断的最小后续。基线 fbccaa4e6b7fb848e8ab170ae9e0fc6922931b2d；F:/wmp 隔离分支 fix/exo-resolve-diagnostics-20261129，守护 E-SP8-resolver-diagnostics。保护主线 app/.cxx/、其它工作树与全部设备用户数据。
+- 现场证据：5558 espseekproof 21:10:36.851 开始解析，21:11:01.945 无可用结果（25.094s）；另一路 external-loopback 在 21:16:24.637 ENDED 到 34.595 首帧 9.958s，全程未解析下一集。原始只读抓取 F:/temp/esp8-latest-20261129-2124，敏感数据不入库。
+- 已有实现复核：VodResolveClient.java:40–56/80–105 把服务错误、断连、25s 终止都折叠为 null；VodResolveService.java:87–113 的 runtime/snapshot/init/playerContent 阶段没有传回主进程。NextEpisodePreload.java:106–120 将当前 URI 安全资格并入 withinWindow，代理被误报 outside_preload_window。
+- 窄方案为诊断纠正，不修改播放准入：沿已有同 UID、同 lease Messenger 协议传有限阶段码与终局码，主进程去重并持久化；绝不记录脚本、URL、ext、异常消息或凭据。保留25s界限、立即取消、独立进程和前台资源隔离。将地址/DRM/直播资格与时间窗口分别诊断，但资格真值不变。现有 Android Messenger 消息/租约机制是本地标准，无新依赖/ABI/网络能力；无上游合并，不需要重做协议/性能研究。
+- 比较：不改继续误诊；延长超时/降低水位不针对证据；直接允许代理会接管已关闭或共享资源。选阶段可观察性及取消/终局一致性，先用真实进程夹具区分初始化失败、取址超时、成功和取消，再据实测决定是否存在同范围可修缺陷。代理所有权由只读审查确认，不绕过安全检查。
+- 验收：旧包准确红在缺失阶段/错误分类；新包用真实独立Python进程成功/脚本错误/25s取址超时和取消分类，敏感异常文字不泄漏；local current route 不再误报时间窗且仍不发请求；Mobile/Leanback编译、已有隔离及安全回退验证。临时独立测试包只装空闲5560，不覆盖5558。回滚本原子提交。
+
+**Recovery anchor：** 已完成只读定位和方案；生产代码未改。唯一下一步：补设备红测并采集旧包失败证据，再实现有限阶段诊断。
+
+- 22:00 旧主包 + 新测试包在5560准确红2/2：初始化异常只得到null、没有终局分类；当前loopback路径没有独立拒绝原因。包为com.fongmi.android.tv.espseekproof，与5560原com.silent.android.webhtv隔离。构建先因缺Python PATH失败（恢复现有G:/Python310，不改依赖），再修测试缺assertFalse导入；没有弱化断言。
+- 只读代理审查：真实wrapper先探测同设备外部VideoStreamProxy，再POST /player重写下一集；并非私有VodResolveBridge。现有bridge在返回前stop，不能拿它作为媒体租约。NEXT解析也可能修改共享外部helper，故本单元保留current-route限制。源码结论与实际对照见F:/temp/esp8-latest-20261129-2124/review.md；不声称解决外部代理预载。
+- 已实现有限进度码runtime/snapshot/initializing/player、同UID/lease校验与单次终局，主进程记录bind_failed/send_failed/worker_error/timeout/cancelled等固定原因；不透传异常消息。独立时间窗口和currentRouteAllowed，准入真值保持不变。
+
+**Recovery anchor：** 5560红测证据已保存；生产诊断补丁尚未编译/绿测，未提交。唯一下一步：Mobile/AndroidTest+Leanback定向编译，再跑真实隔离进程成功/错误/超时/取消与原有隔离回归。
+
+- **最终验收通过（5560）**：Mobile APK/AndroidTest + Leanback Java编译成功（esp8-resolver-final-build.log）；真实独立Python进程与路由7/7（esp8-resolver-final-device.log），覆盖成功、初始化错误、真实25s超时、截止后回包、单次取消终局、前台缓存/代理隔离以及20s资格期内本地路由仍不解析。原有真实AES下一集提前密钥/分片GET、同一Exo AUTO且只解析一次回归1/1（esp8-resolver-native-regression.log）。所有证据位于F:/temp。
+- 审查发现并已修：等待超时与回包竞争可能把过期结果接用。用真实worker与控制截止时间先复现红（esp8-resolver-race-red-device.log），随后接收端校验截止时间并保留await失败即null，绿测通过。其余未发现阻断缺陷。代理并发资源所有权未证实，已路由为本单元明确保留安全拒绝；不得宣称代理预载已修好。
+- 产物：F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，com.fongmi.android.tv.espseekproof，SHA256 bd16ee918b33a4daeb99300764403b712d8df82033eb3e085dc2005d1e654eb1。仅5560独立测试包更新；5558及其它用户包/设置/数据未改。运行时没有加入定时重试，没有增加媒体请求或延长25s/放宽6s门槛。
+
+**Recovery anchor：** 本诊断单元通过8项设备验证、双端编译和独立审查；所有代码属于当前守护六文件，native生成目录已移回任务状态区。唯一下一步：守护原子提交/恢复标签并本地合入Silent1566，不推送。实际5558解析超时的具体阶段仍待含新诊断的现场复测；external-loopback预载仍不支持，不能将本次验收等同用户线路预载成功。
