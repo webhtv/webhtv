@@ -1411,7 +1411,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         return playFlag;
     }
 
-    private void getPlayer(Flag flag, Episode episode, SiteApi.PreparedPythonPlayer prepared) {
+    private void getPlayer(Flag flag, Episode episode, SiteApi.PreparedVodPlayer prepared) {
         String playFlag = prepareVodEpisodeUi(flag, episode);
         SpiderDebug.log("video-flow", "player start key=%s flag=%s episode=%s url=%s", getKey(), playFlag, episode.getName(), episode.getUrl());
         if (prepared == null) mViewModel.playerContent(getKey(), playFlag, episode.getUrl());

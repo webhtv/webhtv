@@ -38,6 +38,7 @@ import okhttp3.HttpUrl;
 /** Main-thread owner of a single speculative next-episode task. */
 public final class NextEpisodePreload {
     private static final long BUFFER_MS = 12_000;
+    private static final long TYPE_FOUR_WINDOW_MS = 25_000;
     private static final Executor WORKER = Executors.newSingleThreadExecutor();
     private static Job active;
 
@@ -45,7 +46,7 @@ public final class NextEpisodePreload {
 
     private final VodPreloader playback = new VodPreloader();
     private final NextEpisodeResolution.Recovery recovery = new NextEpisodeResolution.Recovery();
-    private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedPythonPlayer payload, PlaylistDraft playlistResult) {}
+    private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedVodPlayer payload, PlaylistDraft playlistResult) {}
 
     private final NextEpisodeResolution<Resolved> resolved = new NextEpisodeResolution<>();
     private Target candidate;
@@ -94,16 +95,19 @@ public final class NextEpisodePreload {
         }
         var traffic = ExoPreloadTrafficCoordinator.process();
         boolean python = SiteApi.supportsPythonPreload(target.site());
-        boolean withinWindow = !python || item.localConfiguration != null
+        boolean typeFour = !mpv && SiteApi.supportsTypeFourPreload(target.site());
+        boolean withinWindow = !(python || typeFour) || item.localConfiguration != null
                 && item.localConfiguration.drmConfiguration == null && !exo.isCurrentMediaItemLive()
                 && SiteApi.isRemoteDirectUrlShape(item.localConfiguration.uri.toString())
                 && NextEpisodeResolution.withinWindow(exo.getCurrentPosition(), exo.getDuration(),
-                        exo.getPlaybackParameters().speed);
+                        exo.getPlaybackParameters().speed)
+                && (!typeFour || exo.getDuration() - exo.getCurrentPosition()
+                        <= TYPE_FOUR_WINDOW_MS * exo.getPlaybackParameters().speed);
         boolean admitted = withinWindow && (mpv || !traffic.isActive(session)) && systemAllows(session);
         var saved = resolved.peek(key(target), now);
         boolean usable = saved != null && SiteApi.canReuseExoPlaylistResult(saved.payload());
         var draft = usable ? saved.playlistResult() : null;
-        boolean retry = !mpv && attempted && python && queueAllowed && recovery.pending()
+        boolean retry = !mpv && attempted && (python || typeFour) && queueAllowed && recovery.pending()
                 && admitted && (draft == null || !draft.isCurrent());
         if (playback.update(toTarget(target), now, playing, admitted && !attempted) == null && !retry) {
             if (!withinWindow) trace("outside_preload_window");
@@ -120,7 +124,7 @@ public final class NextEpisodePreload {
         attempted = true;
         var reuse = retry && usable ? saved.payload() : null;
         trace(reuse != null ? "recovering_queue_draft" : retry ? "retrying_interrupted_resolution" : "resolving");
-        Job job = new Job(this, exo, target, session, registration, python, queueAllowed, mpv, reuse);
+        Job job = new Job(this, exo, target, session, registration, python, typeFour, queueAllowed, mpv, reuse);
         active = job;
         exo.addListener(job);
         WORKER.execute(job);
@@ -151,12 +155,12 @@ public final class NextEpisodePreload {
 
     public static final class PlaylistDraft {
         private final Result result;
-        private final SiteApi.PreparedPythonPlayer prepared;
+        private final SiteApi.PreparedVodPlayer prepared;
         private final PlaybackAutoContext.SessionToken session;
         private final boolean mpv;
         private VodMpvQueueTransport transport;
 
-        private PlaylistDraft(Result result, SiteApi.PreparedPythonPlayer prepared, PlaybackAutoContext.SessionToken session,
+        private PlaylistDraft(Result result, SiteApi.PreparedVodPlayer prepared, PlaybackAutoContext.SessionToken session,
                               boolean mpv, VodMpvQueueTransport transport) {
             this.result = result;
             this.prepared = prepared;
@@ -166,7 +170,7 @@ public final class NextEpisodePreload {
         }
 
         public Result result() { return result; }
-        public SiteApi.PreparedPythonPlayer prepared() { return prepared; }
+        public SiteApi.PreparedVodPlayer prepared() { return prepared; }
         public boolean mpv() { return mpv; }
         public VodMpvQueueTransport takeTransport() {
             var old = transport;
@@ -207,7 +211,7 @@ public final class NextEpisodePreload {
         return entry.playlistResult();
     }
 
-    public SiteApi.PreparedPythonPlayer takePrepared(Player activePlayer, String content, String site,
+    public SiteApi.PreparedVodPlayer takePrepared(Player activePlayer, String content, String site,
                                                       String line, String flag, String id) {
         if (activePlayer != player || !PreloadSetting.isNextEpisodePreload()) {
             trace("fallback_scope_or_disabled");
@@ -297,9 +301,10 @@ public final class NextEpisodePreload {
         private final Target target;
         private final PlaybackAutoContext.SessionToken session;
         private final boolean python;
+        private final boolean typeFour;
         private final boolean mpv;
         private final VodResolveClient resolver;
-        private final SiteApi.PreparedPythonPlayer reuse;
+        private final SiteApi.PreparedVodPlayer reuse;
         private final ExoPreloadTrafficCoordinator.Registration registration;
         private final int configuration = VodConfig.getCid();
         private final NextEpisodeRequest.TransferCancellation transfer = new NextEpisodeRequest.TransferCancellation();
@@ -310,18 +315,20 @@ public final class NextEpisodePreload {
         private boolean interrupted;
         private volatile boolean playlistAllowed;
         private volatile okhttp3.Call playlistProbe;
+        private volatile okhttp3.Call typeFourProbe;
         private volatile VodMpvQueueTransport mpvProbe;
         private boolean detached;
 
         Job(NextEpisodePreload owner, Player player, Target target, PlaybackAutoContext.SessionToken session,
-            ExoPreloadTrafficCoordinator.Registration registration, boolean python, boolean playlistAllowed, boolean mpv,
-            SiteApi.PreparedPythonPlayer reuse) {
+            ExoPreloadTrafficCoordinator.Registration registration, boolean python, boolean typeFour, boolean playlistAllowed, boolean mpv,
+            SiteApi.PreparedVodPlayer reuse) {
             this.owner = owner;
             this.player = player;
             this.target = target;
             this.session = session;
             this.registration = registration;
             this.python = python;
+            this.typeFour = typeFour;
             this.mpv = mpv;
             this.playlistAllowed = playlistAllowed;
             this.reuse = reuse;
@@ -351,7 +358,7 @@ public final class NextEpisodePreload {
         }
 
         private void requestRecovery(String reason) {
-            if (!mpv && python && active == this && sameScope()) {
+            if (!mpv && (python || typeFour) && active == this && sameScope()) {
                 interrupted = true;
                 owner.recovery.request();
                 owner.trace(reason);
@@ -374,6 +381,8 @@ public final class NextEpisodePreload {
 
         void cancel() {
             synchronized (this) { cancelled = true; }
+            var resolve = typeFourProbe;
+            if (resolve != null) resolve.cancel();
             stopPlaylistProbe();
             NextEpisodeCache current = task;
             if (current != null) current.cancel();
@@ -387,15 +396,18 @@ public final class NextEpisodePreload {
 
         @Override public void run() {
             Publication completed = null;
-            SiteApi.PreparedPythonPlayer preparedResult = null;
+            SiteApi.PreparedVodPlayer preparedResult = null;
             PlaylistDraft playlistResult = null;
             try {
                 if (!available()) return;
-                if (python) {
+                if (python || typeFour) {
                     if (reuse == null) {
                         rawResolveStarted = true;
                         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_start");
-                        preparedResult = SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver);
+                        preparedResult = typeFour ? SiteApi.preloadTypeFourPlayer(target.site(), target.flag(), target.next(), call -> {
+                            typeFourProbe = call;
+                            if (cancelled) call.cancel();
+                        }) : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver);
                     } else {
                         preparedResult = reuse;
                     }
@@ -466,13 +478,13 @@ public final class NextEpisodePreload {
                     android.util.Log.d("P12-MPV-QUEUE", "queue_preparation_declined " + blocked.getClass().getSimpleName());
             } finally {
                 Publication result = completed;
-                SiteApi.PreparedPythonPlayer prepared = preparedResult;
+                SiteApi.PreparedVodPlayer prepared = preparedResult;
                 PlaylistDraft nextPlaylistResult = playlistResult;
                 App.post(() -> {
                     if (prepared != null && nextPlaylistResult != null) {
                         if (playlistAllowed) publishPrepared(prepared, nextPlaylistResult);
                         else nextPlaylistResult.closeUnused();
-                    } else if (python && active == this && sameScope() && !interrupted) {
+                    } else if ((python || typeFour) && active == this && sameScope() && !interrupted) {
                         owner.trace(prepared == null ? "resolver_no_usable_result" : "queue_projection_unavailable");
                     }
                     if (result != null && active == this && available()
@@ -492,7 +504,7 @@ public final class NextEpisodePreload {
             return true;
         }
 
-        private void publishPrepared(SiteApi.PreparedPythonPlayer prepared, PlaylistDraft next) {
+        private void publishPrepared(SiteApi.PreparedVodPlayer prepared, PlaylistDraft next) {
             if (!sameScope() || !SiteApi.canReuseExoPlaylistResult(prepared)
                     || !(next == null && interrupted) && (!available() || !safeBuffer(player) && !canFinishInBufferedTail())) {
                 if (mpv && com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE",

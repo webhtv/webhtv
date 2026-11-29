@@ -91,3 +91,16 @@
 - **验收通过**：判定 JVM 6/6；Mobile/AndroidTest 和电视端 Java 编译成功；5554 设备 2/2。跨端口重定向用例确认请求了同源子项、其它源收到 0 请求。真实加密 TS 单变体用例在旧集仍播时实际获取后继密钥和分片、站源取址一次、15:08:54.982 同一 Exo AUTO，原主清单 URL 没替换。诊断里有 `actor=hls_preview phase=single_variant_vod`。没有把该数据当作 5556 原线路的切集延时。
 
 **Recovery anchor：** 同源单变体修复与边界均已验证；唯一下一步：原子提交、本地恢复标签和合入，不覆盖 5556/5558 或推送。
+
+## 2026-11-29 type=4 只读取址接入
+
+- 5554 15:32:54.830 resolving 到 15:33:23.714 fallback_no_result，非清单阶段。运行时同一个暂停活动及配置对象，site type=4、HTTP GET、无播放解析覆盖，15 个分集原值均非已直放 URL。原 SiteApi:473 显式拒绝 type>=3 的直链旧采样，Python 隔离也只接 type3/.py。因此不拿模糊的流量阶段当根因。仅观察类型，不记站源、URL、Cookie 或分集 ID。
+- A，WebHTV SiteApi.java:77,221–231 与 catvod OkHttp.java:193：正常 EP 调用是 play/flag/extend，extend≤1000 为 GET，否则 POST。A，[RFC9110 §9.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.1)（2026-11-29）GET 按语义只读；不是确认站点无任何日志，不预执行 POST、插件、全局解析或 Source。沿用原先请求编码/身份和既有 DataSpec/DNS 保护，预读专用有限 8s/64KiB 路线、最多同源跳转、可随原 Job 取消，普通路径不降级不等待。
+- 不改（API4 慢取址保持旧回退）、直接在后台调用普通 playerContent（会碰共享 Source/POST，不采用）、窄方案（仅在已开继播预载的 Exo，安全 type4 GET 读出同一个已经直放的结果）。沿用同一个可验证快照与已有媒体准备，包括单变体清单；响应未到或无效立即走普通路径。不换依赖或 ABI。其他生态/论文不改变本地既存的私有 HTTP 接口约束。
+- 用户“优化”，F:/wmp E-SP8-api4-readonly，基线 80a8a30e6273f8c987d510a9a3b22a8a865fd79c，原 app/.cxx/、dev2、三台设备现存用户包不覆盖。验收：type4 真实 opaque ID 单变体 AES，同一 Exo 仅一次取址/提前密钥和分片/native AUTO，及 GET 越界不访问反例。只撤此原子变更。
+
+- 安全反例首次实机通过；正例 15:58:49.521 已就绪、50.472 入队、15:59:20.462 过期摘掉、20.891 旧集结束，证实快 GET 用通用 32s 窗口会撞 30s 新鲜度。仅 API4 启动窗限制到 25s（留给 GET 8s 和清单 3s），不延寿、不变 Python 策略。
+
+- **验证通过**：Mobile/Leanback 编译；5558 独立 `esp4proof`，API4 越界（相同编码的一次 GET、跨源零访问、POST 零额外请求）1/1，真实 opaque ID 的单变体 AES H264 1/1：16:02:48.400 候选 ready、48.470 子清单通过，旧集仍播已取密钥和分片，16:03:12.892 同 Exo AUTO、12.925 提交，仅一次取址。通用 handoff 改动后同源 Python AES 回归 1/1。没有把该控制复现冒称为 5554 现用包复测。
+
+**Recovery anchor：** 受限 type4 GET 和专用时窗均已验证；仅 Exo，普通路径/原有保护不变。唯一下一步：原子提交、本地标签及合入；保留所有旧用户包、数据和分支，未推送。
