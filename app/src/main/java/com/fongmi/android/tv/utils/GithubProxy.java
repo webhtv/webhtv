@@ -20,7 +20,10 @@ public final class GithubProxy {
             "https://github.chenc.dev/",
             "https://gh-proxy.org/",
             "https://gh.monlor.com/",
-            "https://gh.acmsz.top/"
+            "https://gh.acmsz.top/",
+            // 下面两个是按"整链接"写法实测可用、且不在其它分支默认清单里的源
+            "https://hk.gh-proxy.com/",
+            "https://ghproxy.imciel.com/"
     };
 
     private GithubProxy() {
@@ -95,6 +98,16 @@ public final class GithubProxy {
             if (item.toLowerCase(Locale.ROOT).equals(normalized)) return true;
         }
         return false;
+    }
+
+    /** 配置里的源是否全部是内置源：用户没加过自定义源，才适合补全默认清单。 */
+    public static boolean onlyBuiltIn(String configured) {
+        List<String> list = sources(configured);
+        if (list.isEmpty()) return true;
+        for (String item : list) {
+            if (!isBuiltIn(item)) return false;
+        }
+        return true;
     }
 
     public static String setActive(String source) {

@@ -552,9 +552,17 @@ private AudioHistory.Record audioHistoryRecord;
         dispatchNavigate(NavigationCallback::onNext, 1);
     }
 
+    /**
+     * 上一集/下一集。
+     *
+     * <p>前台播放界面注册了导航回调时，一律交给它跑完整切集（就是控制栏上集/下集按钮的同一个
+     * {@code checkNext/checkPrev}）：改标题、挪焦点、写历史都由它做。只有没有界面（纯后台播放）
+     * 时才退回浏览树换条目——{@code navigateItem} 只换 mediaItem，界面上的标题和焦点都不动，
+     * 遥控器媒体键以前就是掉进了这条分支，看着像"切了但没反应"。
+     */
     private void dispatchNavigate(Consumer<NavigationCallback> action, int delta) {
         if (!isPlayerAvailable()) return;
-        if (hasNavigationCallback() && isNavigationOwner()) dispatch(action);
+        if (hasNavigationCallback()) dispatch(action);
         else navigateItem(delta);
     }
 

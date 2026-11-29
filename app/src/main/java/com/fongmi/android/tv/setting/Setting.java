@@ -926,7 +926,23 @@ public class Setting {
 
     public static String getGithubProxy() {
         migrateLegacyGithubProxy();
+        migrateGithubProxyBuiltIns();
         return Prefers.getString("github_proxy", com.fongmi.android.tv.utils.GithubProxy.defaultSources());
+    }
+
+    /**
+     * 内置加速源补充后对老配置生效一次：只把缺的内置源补到末尾，保持用户现有顺序与生效源。
+     *
+     * <p>只跑一次（标记落盘），之后用户在界面里删掉的源不会再被补回来；名单里含自定义源的
+     * 用户完全不动，避免打乱他自己维护的清单。
+     */
+    private static synchronized void migrateGithubProxyBuiltIns() {
+        if (Prefers.getBoolean("github_proxy_builtin_v2", false)) return;
+        String current = Prefers.getString("github_proxy", "");
+        if (!current.isEmpty() && com.fongmi.android.tv.utils.GithubProxy.onlyBuiltIn(current)) {
+            putGithubProxy(com.fongmi.android.tv.utils.GithubProxy.addSources(current, com.fongmi.android.tv.utils.GithubProxy.defaultSources()));
+        }
+        Prefers.put("github_proxy_builtin_v2", true);
     }
 
     public static void putGithubProxy(String value) {

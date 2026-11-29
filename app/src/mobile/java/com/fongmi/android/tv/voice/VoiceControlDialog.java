@@ -549,8 +549,28 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             moveFirstRowIn();
             moveMediaRowIn();
         }
-        int pad = (int) com.fongmi.android.tv.utils.ResUtil.dp2px(landscape ? 6 : 16);
-        binding.getRoot().setPadding(pad, binding.getRoot().getPaddingTop(), pad, binding.getRoot().getPaddingBottom());
+        // 触摸板铺满整屏时，只有最外层面板留 5dp 内边距，画面容器本身不留任何内外距
+        boolean edge = !landscape && left.weight == 1;
+        int pad = edge ? (int) com.fongmi.android.tv.utils.ResUtil.dp2px(5) : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(landscape ? 6 : 16);
+        int padBottom = edge ? (int) com.fongmi.android.tv.utils.ResUtil.dp2px(5) : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(16);
+        left.topMargin = edge ? 0 : (int) com.fongmi.android.tv.utils.ResUtil.dp2px(8);
+        left.bottomMargin = edge ? 0 : left.bottomMargin;
+        if (edge) {
+            // 镜像套了两层容器（padWrap + pad），两层的内边距和外边距都要清零，任何一层留着都贴不了边
+            left.setMarginStart(0);
+            left.setMarginEnd(0);
+            binding.padWrap.setPadding(0, 0, 0, 0);
+            binding.pad.setPadding(0, 0, 0, 0);
+            android.view.ViewGroup.LayoutParams inner = binding.pad.getLayoutParams();
+            if (inner instanceof android.view.ViewGroup.MarginLayoutParams) {
+                android.view.ViewGroup.MarginLayoutParams innerMargin = (android.view.ViewGroup.MarginLayoutParams) inner;
+                innerMargin.setMarginStart(0);
+                innerMargin.setMarginEnd(0);
+                innerMargin.topMargin = 0;
+                innerMargin.bottomMargin = 0;
+            }
+        }
+        binding.getRoot().setPadding(pad, binding.getRoot().getPaddingTop(), pad, padBottom);
         binding.padWrap.setLayoutParams(left);
         android.view.ViewGroup.LayoutParams padParams = binding.pad.getLayoutParams();
         if (padParams != null) {
@@ -697,8 +717,15 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         }
         winWidth = width;
         dialog.getWindow().setLayout(winWidth, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (landscape) winX = 0;
-        else if (padVisible) winX = Math.max(0, (screen - winWidth) / 2);
+        if (landscape) {
+            winX = 0;
+        } else if (padVisible) {
+            winX = Math.max(0, (screen - winWidth) / 2);
+        } else {
+            // 方向键形态缩到右下角：右边留 12dp，纵向交给 moveWindow 贴底
+            winX = Math.max(0, screen - winWidth - (int) com.fongmi.android.tv.utils.ResUtil.dp2px(12));
+            winY = resources.getDisplayMetrics().heightPixels;
+        }
         binding.getRoot().post(() -> moveWindow(winX, winY, binding.getRoot().getHeight()));
     }
 
@@ -706,6 +733,11 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     private void setupPad() {
         binding.pad.setBackground(null);
         binding.padShot.setBackground(null);
+        // 手动矩阵只按"算的时候"的尺寸生效：面板展开、折叠态切换会让 padShot 变宽变高，
+        // 尺寸变了必须按新尺寸重算，否则画面还按旧尺寸缩放并偏在一侧，点哪都错位
+        binding.padShot.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) redrawShotMatrix();
+        });
         binding.padShot.setOnTouchListener((view, event) -> {
             String target = Prefers.getString(KEY_TARGET, "");
             if (TextUtils.isEmpty(target) || binding.padShot.getWidth() <= 0 || binding.padShot.getHeight() <= 0) return false;
@@ -925,7 +957,17 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         binding.padHint.setVisibility(android.view.View.VISIBLE);
     }
 
-    /** 面板高度按远程画面的宽高比走，画面不拉伸，横向/纵向自动跟着变。 */
+    /** 用当前 drawable 和当前控件尺寸重算矩阵（尺寸变化、比例变化都走这里）。 */
+    private String lastSizeTag;
+
+    private void redrawShotMatrix() {
+        if (binding == null) return;
+        android.graphics.drawable.Drawable drawable = binding.padShot.getDrawable();
+        if (drawable instanceof android.graphics.drawable.BitmapDrawable) {
+            applyShotMatrix(((android.graphics.drawable.BitmapDrawable) drawable).getBitmap());
+        }
+    }
+
     /** 按当前是否旋转，给 ImageView 一个"旋转 90° + 等比缩放居中"的矩阵。 */
     private void applyShotMatrix(android.graphics.Bitmap bitmap) {
         if (binding == null) return;
@@ -935,11 +977,41 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         int bw = bitmap.getWidth();
         int bh = bitmap.getHeight();
         if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) return;
+        // 画面绘制用的就是 padShot 自己的宽高：它没铺满外层 pad 时，缩放和居中都会按偏小的尺寸算，
+        // 画面就整体偏在一侧。这里发现差值就强行铺满，并记一行实测尺寸便于核对。
+        int padW = binding.pad.getWidth();
+        int padH = binding.pad.getHeight();
+        boolean fixW = padW > vw + 4;
+        boolean fixH = padH > vh + 4;
+        if (fixW || fixH) {
+            android.view.ViewGroup.LayoutParams lp = view.getLayoutParams();
+            if (lp != null) {
+                boolean changed = false;
+                if (fixW && lp.width != android.view.ViewGroup.LayoutParams.MATCH_PARENT) {
+                    lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                    changed = true;
+                }
+                if (fixH && lp.height != android.view.ViewGroup.LayoutParams.MATCH_PARENT) {
+                    lp.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                    changed = true;
+                }
+                if (changed) view.setLayoutParams(lp);
+            }
+        }
+        String sizeTag = vw + "x" + vh + "/pad" + padW + "x" + padH + "/root" + binding.getRoot().getWidth() + "x" + binding.getRoot().getHeight();
+        if (!sizeTag.equals(lastSizeTag)) {
+            lastSizeTag = sizeTag;
+            com.github.catvod.crawler.DebugLogStore.add("voice", "画面尺寸 view=" + sizeTag + " 帧=" + bw + "x" + bh);
+        }
         if (!padRotate()) {
             view.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
             view.setImageMatrix(null);
             return;
         }
+        // MATRIX 模式不会自己重置 drawable 边界：之前按 fitCenter 铺过一次的旧边界还在，
+        // 矩阵却按原始帧尺寸算，旋转后的画面就会整体偏移。这里先把边界钉回帧尺寸。
+        android.graphics.drawable.Drawable drawable = view.getDrawable();
+        if (drawable != null) drawable.setBounds(0, 0, bw, bh);
         view.setScaleType(android.widget.ImageView.ScaleType.MATRIX);
         float scale = Math.min(vw / (float) bh, vh / (float) bw);
         android.graphics.Matrix matrix = new android.graphics.Matrix();
@@ -959,6 +1031,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         }
     }
 
+    /** 面板高度按远程画面的宽高比走，画面不拉伸，横向/纵向自动跟着变。 */
     private void applyPadRatio(int width, int height) {
         if (binding == null) return;
         android.view.ViewGroup.LayoutParams padParams = binding.pad.getLayoutParams();
