@@ -1435,7 +1435,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.control.title.setSelected(true);
         updateHistory(next, false);
         resetNextEpisodePreload();
-        mViewModel.adoptVodPlaylistResult(cutover.draft().result(), cutover.draft().prepared());
+        mViewModel.adoptVodPlaylistResult(cutover.draft().result(), cutover.handoff());
         onTracksChanged();
         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i(
                 cutover.draft().mpv() ? "P12-MPV-QUEUE" : "E-SP8-QUEUE", "native_transition");

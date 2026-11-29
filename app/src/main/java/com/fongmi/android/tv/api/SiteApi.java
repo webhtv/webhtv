@@ -258,8 +258,11 @@ public class SiteApi {
                                        String raw) {
         private boolean matches(Site live, String key, String flag, String id, int playerType) {
             long age = SystemClock.elapsedRealtime() - created;
-            return age >= 0 && age <= 30_000 && playerType == PlayerSetting.EXO && site == live
-                    && siteType == live.getType() && cid == VodConfig.getCid() && this.key.equals(key) && this.flag.equals(flag) && this.id.equals(id)
+            return age >= 0 && age <= 30_000 && matchesScope(live, key, flag, id, playerType);
+        }
+
+        private boolean matchesScope(Site live, String key, String flag, String id, int playerType) {
+            return playerType == PlayerSetting.EXO && site == live && siteType == live.getType() && cid == VodConfig.getCid() && this.key.equals(key) && this.flag.equals(flag) && this.id.equals(id)
                     && api.equals(live.getApi()) && ext.equals(live.getExt()) && headers.equals(live.getHeader())
                     && vipFlags.equals(VodConfig.get().getFlags()) && live.getPlayUrl().isEmpty();
         }
@@ -268,6 +271,11 @@ public class SiteApi {
     public static boolean canReuseExoPlaylistResult(PreparedVodPlayer prepared) {
         return com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
                 && prepared.matches(VodConfig.get().getSite(prepared.key()), prepared.key(), prepared.flag(), prepared.id(), PlayerSetting.EXO);
+    }
+
+    public static boolean matchesQueuedExoVodScope(PreparedVodPlayer prepared) {
+        return com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
+                && prepared.matchesScope(VodConfig.get().getSite(prepared.key()), prepared.key(), prepared.flag(), prepared.id(), PlayerSetting.EXO);
     }
 
     @Nullable
@@ -355,10 +363,12 @@ public class SiteApi {
         return allowed;
     }
 
-    public static void commitExoPlaylistSource(PreparedVodPlayer prepared) {
-        if (!canReuseExoPlaylistResult(prepared)) return;
+    public static void commitExoPlaylistSource(com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff handoff) {
+        PreparedVodPlayer prepared = handoff.prepared();
+        if (!(handoff.mpv() ? canReuseExoPlaylistResult(prepared) : matchesQueuedExoVodScope(prepared))) return;
         Source.get().stop();
         if (prepared.siteType() == 3) prepared.site().recent();
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=handoff phase=source_committed");
     }
 
     public static boolean supportsPythonPreload(String key) {

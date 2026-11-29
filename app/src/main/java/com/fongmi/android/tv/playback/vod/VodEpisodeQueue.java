@@ -6,6 +6,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.engine.PlaySpec;
@@ -23,7 +24,25 @@ import java.util.function.Predicate;
 /** Owns the single native successor of the current VOD page. Main-thread only. */
 public final class VodEpisodeQueue implements Player.Listener {
     public record Cutover(NextEpisodePreload.Target target, NextEpisodePreload.PlaylistDraft draft,
-                          long predecessorPosition, long predecessorDuration) {}
+                          long predecessorPosition, long predecessorDuration, SourceHandoff handoff) {
+        private Cutover committed() {
+            return new Cutover(target, draft, predecessorPosition, predecessorDuration,
+                    new SourceHandoff(draft.prepared(), draft.mpv()));
+        }
+    }
+
+    public static final class SourceHandoff {
+        private final SiteApi.PreparedVodPlayer prepared;
+        private final boolean mpv;
+
+        private SourceHandoff(SiteApi.PreparedVodPlayer prepared, boolean mpv) {
+            this.prepared = prepared;
+            this.mpv = mpv;
+        }
+
+        public SiteApi.PreparedVodPlayer prepared() { return prepared; }
+        public boolean mpv() { return mpv; }
+    }
 
     private record Pending(PlayerManager owner, Player player, MediaItem previous, NextEpisodePreload.Target target,
                            NextEpisodePreload.PlaylistDraft draft, String mediaId, PlaySpec spec, Runnable releaseTraffic) {}
@@ -56,11 +75,11 @@ public final class VodEpisodeQueue implements Player.Listener {
             boolean nativeHandoff = pending.player() instanceof androidx.media3.mpvplayer.MpvPlayer mpv
                     && mpv.isProtectedVodTransitioning(pending.mediaId());
             boolean same = owner == pending.owner() && owner.getPlayer() == pending.player()
-                    && pending.target().equals(target) && pending.draft().isCurrent();
+                    && pending.target().equals(target) && pending.draft().isQueuedScopeCurrent();
             if (!same || !nativeHandoff && pending.player().getCurrentMediaItem() != pending.previous()) {
                 trace(pending.target(), "detached_scope_changed");
                 cancel();
-            } else if (!nativeHandoff && !pending.draft().canKeepQueued(pending.player())) {
+            } else if (!nativeHandoff && !pending.draft().foregroundAllowsQueue(pending.player())) {
                 trace(pending.target(), "detached_waiting_foreground");
                 cancel();
             } else samplePredecessor(pending.player());
@@ -214,7 +233,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         state.invalidate();
         if (entry.owner().getPlayer() != entry.player()) return;
         Cutover cutover = cutover(entry);
-        if (transition == null || !entry.draft().isCurrent() || !PlayerSetting.isAutoPlay() || !stillSelected.test(entry.target())
+        if (transition == null || !entry.draft().isQueuedScopeCurrent() || !PlayerSetting.isAutoPlay() || !stillSelected.test(entry.target())
                 || !mpv && (entry.player().isCurrentMediaItemLive()
                         || !hasSupportedSuccessorVideo(entry.player().getCurrentTracks())
                         || entry.player().getCurrentTracks().containsType(androidx.media3.common.C.TRACK_TYPE_TEXT))) {
@@ -233,7 +252,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         }
         applying = entry.draft().result();
         try {
-            onCommit.accept(cutover);
+            onCommit.accept(cutover.committed());
             com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=queue phase=native_transition engine=%s",
                     entry.draft().mpv() ? "mpv" : "exo");
         } finally { applying = null; }
@@ -257,6 +276,6 @@ public final class VodEpisodeQueue implements Player.Listener {
     }
 
     private Cutover cutover(Pending entry) {
-        return new Cutover(entry.target(), entry.draft(), predecessorPosition, predecessorDuration);
+        return new Cutover(entry.target(), entry.draft(), predecessorPosition, predecessorDuration, null);
     }
 }

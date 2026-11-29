@@ -168,10 +168,11 @@ public class SiteViewModel extends ViewModel {
         ), MoreExecutors.directExecutor());
     }
 
-    public void adoptVodPlaylistResult(Result result, SiteApi.PreparedVodPlayer prepared) {
+    public void adoptVodPlaylistResult(Result result, com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff handoff) {
+        if (handoff == null) return;
         playback.invalidate();
         cancelPlayerFuture();
-        playerExecutor.submit(() -> SiteApi.commitExoPlaylistSource(prepared));
+        futures.put(TaskType.PLAYER, playerExecutor.submit(() -> SiteApi.commitExoPlaylistSource(handoff)));
         player.setValue(result);
     }
 
