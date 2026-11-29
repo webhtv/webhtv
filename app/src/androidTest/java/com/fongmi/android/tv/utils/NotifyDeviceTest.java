@@ -5,8 +5,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.junit.Assume.assumeFalse;
+import static org.junit.Assume.assumeTrue;
 
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.pm.PackageInfo;
@@ -20,6 +23,7 @@ import androidx.core.app.NotificationChannelCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.filters.SdkSuppress;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
@@ -33,6 +37,7 @@ import org.junit.runner.RunWith;
 import java.lang.reflect.Field;
 
 @RunWith(AndroidJUnit4.class)
+@SdkSuppress(minSdkVersion = 26)
 public final class NotifyDeviceTest {
     private static final String TAG = "NotifyDeviceTest";
     private static final String FOREIGN_PACKAGE = "com.android.settings";
@@ -43,6 +48,7 @@ public final class NotifyDeviceTest {
     private NotificationManager manager;
     private Hook originalHook;
     private StatusBarNotification previousNotification;
+    private NotificationChannel originalDefaultChannel;
 
     @Before
     public void prepare() throws Exception {
@@ -69,6 +75,7 @@ public final class NotifyDeviceTest {
         if (manager == null) return;
         manager.cancel(9527);
         manager.deleteNotificationChannel(PROBE_CHANNEL);
+        if (originalDefaultChannel != null) manager.createNotificationChannel(originalDefaultChannel);
         if (previousNotification != null) {
             manager.notify(previousNotification.getTag(), previousNotification.getId(),
                     previousNotification.getNotification());
@@ -77,7 +84,7 @@ public final class NotifyDeviceTest {
 
     @Test
     public void legacyContextIsRejectedButFixedChannelUsesTheRealUid() throws Exception {
-        assertTrue("allow-mode device precondition", manager.areNotificationsEnabled());
+        assumeTrue("requires enabled system notifications", manager.areNotificationsEnabled());
         useForeignHook();
         SecurityException rejection = null;
         try {
@@ -90,17 +97,28 @@ public final class NotifyDeviceTest {
         assertNotNull("the old application-context call must fail the real Binder UID check", rejection);
         Log.i(TAG, "legacy UID rejection=" + rejection.getMessage());
 
+        originalDefaultChannel = manager.getNotificationChannel("default");
+        assertNotNull("application startup must supply the default channel", originalDefaultChannel);
+        String markerName = "UID probe " + SystemClock.uptimeMillis();
+        NotificationChannel markedChannel = manager.getNotificationChannel("default");
+        markedChannel.setName(markerName);
+        manager.createNotificationChannel(markedChannel);
+        assertEquals("the metadata probe must be established before the fixed call", markerName,
+                manager.getNotificationChannel("default").getName().toString());
+
         Notify.createChannel();
 
-        assertNotNull("the fixed call must create the real application's default channel",
-                manager.getNotificationChannel("default"));
+        NotificationChannel restoredChannel = manager.getNotificationChannel("default");
+        assertNotNull("the fixed call must keep the real application's default channel", restoredChannel);
+        assertEquals("the fixed call must update channel metadata through the real UID", "TV",
+                restoredChannel.getName().toString());
         assertEquals(FOREIGN_PACKAGE, app.getPackageName());
         Log.i(TAG, "fixed channel accepted; source hook preserved");
     }
 
     @Test
     public void notificationPostsWhileTheSourceHookRemainsActive() throws Exception {
-        assertTrue("allow-mode device precondition", manager.areNotificationsEnabled());
+        assumeTrue("requires enabled system notifications", manager.areNotificationsEnabled());
         useForeignHook();
         Notify.createChannel();
 
@@ -113,7 +131,7 @@ public final class NotifyDeviceTest {
 
     @Test
     public void disabledNotificationsAreSkippedWithoutCrashing() throws Exception {
-        assertFalse("ignore-mode device precondition", manager.areNotificationsEnabled());
+        assumeFalse("requires disabled system notifications", manager.areNotificationsEnabled());
         useForeignHook();
         Notify.createChannel();
 

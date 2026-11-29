@@ -33,9 +33,9 @@
 - Built notification test APK SHA-256: aeb4a6e87347833b9a5b48da38ebe9a34a513b94db70fb58834d13b266b5237c.
 - The runtime test log confirmed production revision aede1304107fe42fc6cc43276d908332c798fd05.
 
-## Device tests: 3/3 passed
+## Device tests: three state-matched scenario paths passed
 
-1. Legacy context rejection and corrected channel creation: use the real Hook API to change App.getPackageName() to the existing foreign package com.android.settings. The caller UID is 10143; the foreign package UID is 1000. The old NotificationManagerCompat.from(app) call throws a real SecurityException. Notify.createChannel() succeeds for the real application's default channel and leaves the source hook active.
+1. Legacy context rejection and corrected channel creation: use the real Hook API to change App.getPackageName() to the existing foreign package com.android.settings. The caller UID is 10143; the foreign package UID is 1000. The old NotificationManagerCompat.from(app) call throws a real SecurityException. The initial focused test confirmed the default channel was available after Notify.createChannel(); the review follow-up below strengthens this to an observable metadata update while the source hook stays active.
 2. Corrected posting with the source hook active: Notify.show() produces notification 9527 under the real application UID; the hook remains active. The real NotificationManager active-notification list supplies the assertion.
 3. Notifications disabled: the actual system notification master switch is off and NotificationManager.areNotificationsEnabled() is false. Notify.createChannel()/Notify.show() do not crash; notification 9527 remains absent throughout a three-second observation; the source hook remains active.
 
@@ -60,13 +60,28 @@
 - The verified TV debug application remains installed on 5556; last update 2026-11-29 11:25:43. No APK was published and no commit/tag was pushed.
 - Local evidence/rollback directory: C:/Users/Maple/AppData/Local/Temp/webhtv-notify-5556-20261129.
 - Key evidence: before-device.txt, before-app.apk, before-data.tar, apk-provenance.json, build-notify-only.log, instrument-allow.log, instrument-master-disabled.log, disabled-live-logcat.txt, cold-notifications-disabled.log, cold-default-1.log, cold-default-2.log, their retained state logs, notification-settings-restored.xml, restored-appop.txt, device-after.txt, device-summary.json, home-settled.png and home-settled.xml.
-- Lead review: the final device-test addition was read, production tracked diff was empty, the three scoped test outcomes and three launch outcomes were checked, and the settled screenshot was inspected. No unresolved defect was found in the notification verification boundary. The unrelated full-suite compilation limitation remains explicitly excluded.
+- Initial lead acceptance covered the focused, state-matched device outcomes and cold starts. A subsequent PR review identified test-discovery/API compatibility issues and a channel-observability gap; all were routed to the bounded test-only repair below. The production notification diff remained unchanged.
+
+## PR review and test-portability follow-up
+
+- Read-only PR review run 1 found three new harness issues: conflicting state precondition assertions in an ordinary class run; unguarded API-26 channel operations on API 24–25; and a pre-existing-channel check that did not prove the fixed channel call executed.
+- Repair run 1 edited only NotifyDeviceTest.java. Production Notify.java and other tests were not changed.
+- Added class-level SdkSuppress(minSdkVersion = 26) for all channel-dependent fixtures/tests. API 24–25 exclusion is source-gated and compiled; no lower-API device execution is claimed.
+- State-inapplicable scenarios now use explicit JUnit assumeTrue/assumeFalse guards. Assumption skips are not counted as executed scenario passes.
+- The channel case saves original metadata, sets and reads back a unique temporary channel-name marker using the real manager, calls Notify.createChannel() under the foreign Hook, and requires the name to become TV. A missing call or swallowed rejection leaves the marker and fails. Teardown restores the original metadata; no pre-existing default channel is deleted.
+- Focused repair APK build passed in 4m 58s, exit 0; compiler source list was NotifyDeviceTest.java only. Repaired test APK SHA-256: 3b243b32763ef91773cd1c8de16e909250e84a5d5c70aa117d18f10fb9fb9430, independently checked by Lead before installation.
+- Parent ran the entire class, without method filters, in both platform notification states on 5556:
+  - Notifications enabled: two executed tests passed, one state-inapplicable test assumption-skipped; zero failures.
+  - Notifications disabled: one executed test passed, two state-inapplicable tests assumption-skipped; zero failures.
+- Across those two runs, all three scenario paths executed successfully, including the channel-marker assertion. Original master-switch/app-op state and visible channel names were restored (enabled / default; TV and Advanced labels unchanged); the temporary test APK was removed.
+- Evidence: C:/Users/Maple/AppData/Local/Temp/webhtv-notify-portability-20261129/{build-notify-only-repair-run1.log,build-summary.json,unfiltered-enabled.log,unfiltered-disabled.log,device-matrix-summary.json,before-state.json,restored-state.json,matrix-live-logcat.txt}.
+- Final read-only PR review run 2/3 accepted the repair: all three original findings resolved; no new critical, important or minor blocker. Lead independently checked the diff, repaired APK hash, native pass/skip matrix and restoration evidence.
 
 ## Recovery anchor
 
 - Objective/acceptance: scoped 5556 notification UID, allowed/disabled notifications and cold-start verification; passed as recorded above.
 - Current files: NotifyDeviceTest.java and this record only. Production fix remains aede1304107fe42fc6cc43276d908332c798fd05.
-- Completed evidence: focused build, matching certificates, preserving APK update, 3/3 real-device notification tests, three cold starts, settled home UI and restoration/cleanup.
+- Completed evidence: initial focused build/device scenarios/cold starts/UI/restoration; PR-review harness repair; rebuilt test APK; unfiltered enabled/disabled class matrix with explicit pass/skip counts and channel metadata restoration.
 - Unverified production edits: none. Remaining coverage limits: original TCL firmware/device and broader player/full-suite behavior.
 - Recovery: original APK/private-data archive; local closure uses task_guard finish and the annotated tag prefix recovery/tv-notify-5556-20261129/.
-- Next action: only if further device coverage is requested, reproduce the original scenario on the TCL television using a build containing the verified production fix.
+- Next action: only if additional runtime coverage is requested, reproduce the original scenario on the TCL television. The guarded repair closure and Chinese dev3-to-beta PR delivery are recorded by the integration task and local recovery tags.
