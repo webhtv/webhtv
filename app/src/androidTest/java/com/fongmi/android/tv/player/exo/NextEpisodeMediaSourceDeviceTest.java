@@ -404,7 +404,62 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT }
+    @Test public void realExoQueuesTypeFourGetFromOpaqueIds() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.TYPE_FOUR);
+    }
+
+    @Test public void typeFourSpeculativeGetNeverFollowsOffOriginOrUsesPost() throws Exception {
+        var network = context().getSystemService(android.net.ConnectivityManager.class);
+        var properties = network.getLinkProperties(network.getActiveNetwork());
+        String host = properties.getLinkAddresses().stream().map(android.net.LinkAddress::getAddress)
+                .filter(java.net.Inet4Address.class::isInstance).findFirst().orElseThrow().getHostAddress();
+        var otherOrigin = new AtomicInteger();
+        var apiReads = new AtomicInteger();
+        var matchingGet = new AtomicInteger();
+        var trap = new NanoHTTPD(host, 0) {
+            @Override public Response serve(IHTTPSession request) {
+                otherOrigin.incrementAndGet();
+                return newFixedLengthResponse(Response.Status.OK, "application/json", "{}");
+            }
+        };
+        var api = new NanoHTTPD(host, 0) {
+            @Override public Response serve(IHTTPSession request) {
+                apiReads.incrementAndGet();
+                if (request.getMethod() == Method.GET && "opaque next &?".equals(request.getParms().get("play"))
+                        && "line-a".equals(request.getParms().get("flag"))) matchingGet.incrementAndGet();
+                var response = newFixedLengthResponse(Response.Status.REDIRECT, MIME_PLAINTEXT, "");
+                response.addHeader("Location", "http://" + host + ":" + trap.getListeningPort() + "/elsewhere");
+                return response;
+            }
+        };
+        var config = com.fongmi.android.tv.api.config.VodConfig.get();
+        var sites = config.getClass().getDeclaredField("sites");
+        sites.setAccessible(true);
+        var original = sites.get(config);
+        try {
+            trap.start();
+            api.start();
+            var site = new com.fongmi.android.tv.bean.Site();
+            site.setKey("type4-redirect-fixture");
+            site.setType(4);
+            site.setApi("http://" + host + ":" + api.getListeningPort() + "/player-api");
+            sites.set(config, java.util.List.of(site));
+            assertNull(com.fongmi.android.tv.api.SiteApi.preloadTypeFourPlayer(site.getKey(), "line-a", "opaque next &?", call -> {}));
+            assertEquals("one ordinary-shaped GET", 1, matchingGet.get());
+            assertEquals("the other origin must not see any request", 0, otherOrigin.get());
+            char[] oversized = new char[1001];
+            java.util.Arrays.fill(oversized, 'a');
+            site.setExt(new String(oversized));
+            assertNull(com.fongmi.android.tv.api.SiteApi.preloadTypeFourPlayer(site.getKey(), "line-a", "opaque next &?", call -> {}));
+            assertEquals("never speculate the ordinary POST branch", 1, apiReads.get());
+        } finally {
+            sites.set(config, original);
+            api.stop();
+            trap.stop();
+        }
+    }
+
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -460,9 +515,11 @@ public class NextEpisodeMediaSourceDeviceTest {
             var site = new com.fongmi.android.tv.bean.Site();
             site.setKey(siteKey);
             site.setName("E-SP14 fixture");
-            site.setType(python ? 3 : 1);
-            site.setApi(server.url(python ? "fixture.py" : "catalog"));
-            if (python) server.pythonFixture = true;
+            boolean typeFour = diagnostic == DiagnosticCase.TYPE_FOUR;
+            site.setType(typeFour ? 4 : python ? 3 : 1);
+            site.setApi(server.url(typeFour ? "player-api" : python ? "fixture.py" : "catalog"));
+            server.typeFourFixture = typeFour;
+            if (python && !typeFour) server.pythonFixture = true;
             server.rejectFirstPythonResult = rejected;
             if (mpv) server.publicNext = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4";
             if (encryptedHls) {
@@ -475,11 +532,12 @@ public class NextEpisodeMediaSourceDeviceTest {
                     assertEquals("fixture length must match the pinned TS sample", -1, source.read());
                     server.encryptedSegment = cipher.doFinal(fixture);
                 }
-                server.publicNext = server.url(diagnostic == DiagnosticCase.SINGLE_VARIANT ? "single-variant.m3u8" : "encrypted.m3u8");
+                server.publicNext = server.url(diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour ? "single-variant.m3u8" : "encrypted.m3u8");
             }
             server.catalog = new org.json.JSONObject().put("list", new org.json.JSONArray().put(new org.json.JSONObject()
                     .put("vod_id", id).put("vod_name", "Controlled next episode").put("vod_play_from", "direct")
-                    .put("vod_play_url", "Episode 1$" + server.url("current.mp4") + (terminal ? "" : "#Episode 2$" + server.url("episode.mp4"))))).toString();
+                    .put("vod_play_url", typeFour ? "Episode 1$opaque-current#Episode 2$opaque-next"
+                            : "Episode 1$" + server.url("current.mp4") + (terminal ? "" : "#Episode 2$" + server.url("episode.mp4"))))).toString();
             sites.set(config, new java.util.ArrayList<>(java.util.List.of(site)));
             main(() -> {
                 com.fongmi.android.tv.setting.PlayerSetting.putPlayer(kernel);
@@ -587,7 +645,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 try (var output = new java.io.FileOutputStream(new File(context().getCacheDir(), "esp8-terminal-controls.png"))) {
                     assertTrue(frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output));
                 }
-                assertEquals("the last episode does not trigger a new source request", 0, server.pythonNextResolutions.get());
+                assertEquals("the last episode does not trigger a new source request", 0, server.nextResolutions.get());
                 return;
             }
             if (diagnostic != DiagnosticCase.NONE) main(() -> {
@@ -645,7 +703,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                     });
                 });
                 try {
-                    awaitPage(() -> server.pythonNextResolutions.get() != 0, 39_000, "Python should request the next result before the current episode ends");
+                    awaitPage(() -> server.nextResolutions.get() != 0, 39_000, "Python should request the next result before the current episode ends");
                 } catch (AssertionError failure) {
                     main(() -> {
                         var fixturePlayer = queuePlayer.get();
@@ -687,7 +745,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                             && Math.abs(queuePlayer.get().getCurrentPosition() - targetMs) < 9_000
                             && queueDetached.get() && queuePlayer.get().getMediaItemCount() == 2,
                             11_000, "native successor must be ready again after a real same-item seek");
-                    assertEquals("seek must not repeat the completed Python resolution", 1, server.pythonNextResolutions.get());
+                    assertEquals("seek must not repeat the completed Python resolution", 1, server.nextResolutions.get());
                 }
             } else {
                 awaitPage(() -> NextEpisodeCache.readyKey(identity, android.os.SystemClock.elapsedRealtime()) != null,
@@ -711,11 +769,11 @@ public class NextEpisodeMediaSourceDeviceTest {
             awaitPage(() -> isPlayingPageUri(page.get(), server.nextPlaybackUrl()), automatic ? 55_000 : 20_000,
                     "real episode 2 playing");
             if (python) {
-                assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.pythonNextResolutions.get());
+                assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.nextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
-                if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT) {
+                if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || diagnostic == DiagnosticCase.TYPE_FOUR) {
                     String since = debugAfter(commandMarker);
-                    if (diagnostic == DiagnosticCase.SINGLE_VARIANT) {
+                    if (diagnostic == DiagnosticCase.SINGLE_VARIANT || diagnostic == DiagnosticCase.TYPE_FOUR) {
                         assertTrue("persist the validated one-variant preview", since.contains("actor=hls_preview phase=single_variant_vod"));
                         assertTrue("both preview and actual playback read the original master", server.masterGets.get() >= 2);
                     }
@@ -1105,9 +1163,10 @@ public class NextEpisodeMediaSourceDeviceTest {
         volatile byte[] currentMp4;
         volatile String catalog;
         volatile boolean pythonFixture;
+        volatile boolean typeFourFixture;
         volatile boolean rejectFirstPythonResult;
         final AtomicInteger refusedProxyRequests = new AtomicInteger();
-        final AtomicInteger pythonNextResolutions = new AtomicInteger();
+        final AtomicInteger nextResolutions = new AtomicInteger();
         volatile java.util.concurrent.CountDownLatch tailResolveGate;
         static final byte[] AES_KEY = "queue-test-key!!".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         final AtomicInteger masterGets = new AtomicInteger();
@@ -1136,6 +1195,14 @@ public class NextEpisodeMediaSourceDeviceTest {
 
         @Override public Response serve(IHTTPSession request) {
             String uri = request.getUri();
+            if (typeFourFixture && uri.equals("/player-api")) {
+                String play = request.getParms().get("play");
+                if (play == null) return newFixedLengthResponse(Response.Status.OK, "application/json", catalog);
+                if ("opaque-next".equals(play)) nextResolutions.incrementAndGet();
+                String media = "opaque-next".equals(play) ? publicNext : url("current.mp4");
+                return newFixedLengthResponse(Response.Status.OK, "application/json",
+                        "{\"parse\":0,\"url\":" + org.json.JSONObject.quote(media) + "}");
+            }
             if (uri.equals("/current.mp4")) currentRequests.incrementAndGet();
             if (encryptedSegment != null && uri.equals("/single-variant.m3u8")) {
                 if (request.getMethod() == Method.GET) masterGets.incrementAndGet();
@@ -1170,7 +1237,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                         + "        return {'url': episode, 'parse': 0}\n");
             }
             if (pythonFixture && uri.equals("/resolve-python")) {
-                int count = pythonNextResolutions.incrementAndGet();
+                int count = nextResolutions.incrementAndGet();
                 if (tailResolveGate == null) android.os.SystemClock.sleep(1_250);
                 else {
                     try { tailResolveGate.await(20, java.util.concurrent.TimeUnit.SECONDS); }

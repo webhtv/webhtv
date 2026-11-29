@@ -144,7 +144,7 @@ public class SiteViewModel extends ViewModel {
         playerContent(key, flag, id, null);
     }
 
-    public void playerContent(String key, String flag, String id, SiteApi.PreparedPythonPlayer prepared) {
+    public void playerContent(String key, String flag, String id, SiteApi.PreparedVodPlayer prepared) {
         VodPlayRequest request = VodPlayRequest.create(key, flag, id);
         playback.requestPlayer(request);
         cancelPlayerFuture();
@@ -168,7 +168,7 @@ public class SiteViewModel extends ViewModel {
         ), MoreExecutors.directExecutor());
     }
 
-    public void adoptVodPlaylistResult(Result result, SiteApi.PreparedPythonPlayer prepared) {
+    public void adoptVodPlaylistResult(Result result, SiteApi.PreparedVodPlayer prepared) {
         playback.invalidate();
         cancelPlayerFuture();
         playerExecutor.submit(() -> SiteApi.commitExoPlaylistSource(prepared));
