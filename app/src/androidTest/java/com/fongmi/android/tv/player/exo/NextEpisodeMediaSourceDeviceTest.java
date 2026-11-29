@@ -345,6 +345,10 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(automatic, background, python, rejected, com.fongmi.android.tv.setting.PlayerSetting.EXO);
     }
 
+    @Test public void realExoPagePrefetchesAes128HlsKeyAndSegmentsAndKeepsNativePlayer() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true);
+    }
+
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
     }
@@ -355,6 +359,11 @@ public class NextEpisodeMediaSourceDeviceTest {
 
     private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel,
                                   boolean seekAfterReady) throws Exception {
+        checkRealVodPage(automatic, background, python, rejected, kernel, seekAfterReady, false);
+    }
+
+    private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel,
+                                  boolean seekAfterReady, boolean encryptedHls) throws Exception {
         boolean mpv = kernel == com.fongmi.android.tv.setting.PlayerSetting.MPV;
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var network = context().getSystemService(android.net.ConnectivityManager.class);
@@ -386,6 +395,18 @@ public class NextEpisodeMediaSourceDeviceTest {
             if (python) server.pythonFixture = true;
             server.rejectFirstPythonResult = rejected;
             if (mpv) server.publicNext = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4";
+            if (encryptedHls) {
+                try (var source = instrumentation.getContext().getAssets().open("vod-queue/sample_h264.ts")) {
+                    var cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");
+                    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(Fixture.AES_KEY, "AES"),
+                            new javax.crypto.spec.IvParameterSpec(new byte[16]));
+                    byte[] fixture = new byte[48_880];
+                    new java.io.DataInputStream(source).readFully(fixture);
+                    assertEquals("fixture length must match the pinned TS sample", -1, source.read());
+                    server.encryptedSegment = cipher.doFinal(fixture);
+                }
+                server.publicNext = server.url("encrypted.m3u8");
+            }
             server.catalog = new org.json.JSONObject().put("list", new org.json.JSONArray().put(new org.json.JSONObject()
                     .put("vod_id", id).put("vod_name", "Controlled next episode").put("vod_play_from", "direct")
                     .put("vod_play_url", "Episode 1$" + server.url("current.mp4") + "#Episode 2$" + server.url("episode.mp4")))).toString();
@@ -490,7 +511,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                         }
                         @Override public void onMediaItemTransition(androidx.media3.common.MediaItem item, int reason) {
                             if (item != null && reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
-                                    item.requestMetadata.mediaUri != null && item.requestMetadata.mediaUri.toString().equals(server.url("episode.mp4"))) {
+                                    item.requestMetadata.mediaUri != null && item.requestMetadata.mediaUri.toString().equals(server.nextPlaybackUrl())) {
                                 nativeTransition.set(true);
                             }
                         }
@@ -516,6 +537,9 @@ public class NextEpisodeMediaSourceDeviceTest {
                             "libmpv must append and fetch a protected successor before the predecessor ends");
                 } else if (!rejected) awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2,
                         10_000, "a real native successor must be appended while current playback continues");
+                if (encryptedHls) awaitPage(() -> server.aesKeyGets.get() > 0 && server.aesSegmentGets.get() > 0
+                                && isPlayingPageUri(page.get(), server.url("current.mp4")), 13_000,
+                        "Exo must GET both the AES key and ciphertext before predecessor end");
                 if (seekAfterReady) {
                     final long targetMs = 25_000;
                     main(() -> { seekInProgress.set(true); queuePlayer.get().seekTo(targetMs); });
@@ -544,7 +568,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                     }
                 });
             }
-            awaitPage(() -> isPlayingPageUri(page.get(), mpv ? server.publicNext : server.url("episode.mp4")), automatic ? 55_000 : 20_000,
+            awaitPage(() -> isPlayingPageUri(page.get(), server.nextPlaybackUrl()), automatic ? 55_000 : 20_000,
                     "real episode 2 playing");
             if (python) {
                 assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.pythonNextResolutions.get());
@@ -924,6 +948,10 @@ public class NextEpisodeMediaSourceDeviceTest {
         volatile boolean rejectFirstPythonResult;
         final AtomicInteger refusedProxyRequests = new AtomicInteger();
         final AtomicInteger pythonNextResolutions = new AtomicInteger();
+        static final byte[] AES_KEY = "queue-test-key!!".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        final AtomicInteger aesKeyGets = new AtomicInteger();
+        final AtomicInteger aesSegmentGets = new AtomicInteger();
+        volatile byte[] encryptedSegment;
         volatile String etag;
         final AtomicInteger conditionalRequests = new AtomicInteger();
         final AtomicReference<String> lastConditionalRange = new AtomicReference<>();
@@ -931,6 +959,8 @@ public class NextEpisodeMediaSourceDeviceTest {
         private final byte[] aac = makeAac();
         final AtomicInteger startRequests = new AtomicInteger();
         volatile String publicNext;
+
+        String nextPlaybackUrl() { return publicNext != null ? publicNext : url("episode.mp4"); }
         final AtomicInteger currentRequests = new AtomicInteger();
         boolean large;
         boolean truncateFirst;
@@ -945,6 +975,20 @@ public class NextEpisodeMediaSourceDeviceTest {
         @Override public Response serve(IHTTPSession request) {
             String uri = request.getUri();
             if (uri.equals("/current.mp4")) currentRequests.incrementAndGet();
+            if (encryptedSegment != null && uri.equals("/encrypted.m3u8")) {
+                String playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+                        + "#EXT-X-KEY:METHOD=AES-128,URI=\"" + url("cipher.key") + "\",IV=0x00000000000000000000000000000000\n"
+                        + "#EXTINF:5.0,\nmedia0.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:5.0,\nmedia1.ts\n#EXT-X-ENDLIST\n";
+                return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", playlist);
+            }
+            if (encryptedSegment != null && uri.equals("/cipher.key")) {
+                if (request.getMethod() == Method.GET) aesKeyGets.incrementAndGet();
+                return newFixedLengthResponse(Response.Status.OK, "application/octet-stream", new ByteArrayInputStream(AES_KEY), AES_KEY.length);
+            }
+            if (encryptedSegment != null && (uri.equals("/media0.ts") || uri.equals("/media1.ts"))) {
+                if (request.getMethod() == Method.GET) aesSegmentGets.incrementAndGet();
+                return newFixedLengthResponse(Response.Status.OK, "video/mp2t", new ByteArrayInputStream(encryptedSegment), encryptedSegment.length);
+            }
             if (uri.equals("/catalog") && catalog != null) return newFixedLengthResponse(Response.Status.OK, "application/json", catalog);
             if (pythonFixture && uri.equals("/fixture.py")) {
                 return newFixedLengthResponse(Response.Status.OK, "text/plain", "import json\nimport urllib.request\n"

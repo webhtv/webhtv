@@ -280,12 +280,12 @@ public class SiteApi {
         if (format != null && !format.isBlank() && !expected.equals(format)) return null;
         result.setKey(prepared.key());
         result.setHeader(prepared.headers());
-        if (hls && verifyManifest && !isSimpleVodPlaylist(url, result.getHeader(), ownCall)) return null;
+        if (hls && verifyManifest && !isQueueVodPlaylist(url, result.getHeader(), ownCall)) return null;
         PREPARED_MEDIA.put(result, true);
         return result;
     }
 
-    private static boolean isSimpleVodPlaylist(HttpUrl url, Map<String, String> headers, java.util.function.Consumer<okhttp3.Call> ownCall) {
+    private static boolean isQueueVodPlaylist(HttpUrl url, Map<String, String> headers, java.util.function.Consumer<okhttp3.Call> ownCall) {
         var client = OkHttp.player();
         var dns = client.dns();
         var guarded = client.newBuilder().proxy(java.net.Proxy.NO_PROXY)
@@ -303,17 +303,23 @@ public class SiteApi {
             var call = guarded.newCall(request.build());
             ownCall.accept(call);
             try (Response response = call.execute()) {
-                if (!response.isSuccessful()) return false;
+                if (!response.isSuccessful()) return hlsQueuePreview("http_rejected", false);
                 var preview = response.peekBody(65537);
-                if (preview.contentLength() > 65536) return false;
-                String text = preview.string();
-                return text.startsWith("#EXTM3U") && text.contains("#EXT-X-ENDLIST")
-                        && !text.contains("#EXT-X-STREAM-INF") && !text.contains("#EXT-X-KEY")
-                        && !text.contains("#EXT-X-MEDIA:");
+                if (preview.contentLength() > 65536) return hlsQueuePreview("preview_too_large", false);
+                var actual = response.request().url();
+                var decision = com.fongmi.android.tv.player.exo.HlsQueueAdmission.check(preview.string(),
+                        key -> isSafePreparedTarget(actual.resolve(key)));
+                return hlsQueuePreview(decision.name().toLowerCase(java.util.Locale.ROOT),
+                        decision == com.fongmi.android.tv.player.exo.HlsQueueAdmission.Decision.ACCEPTED);
             }
         } catch (IOException | RuntimeException notVerified) {
-            return false;
+            return hlsQueuePreview("preview_unavailable", false);
         }
+    }
+
+    private static boolean hlsQueuePreview(String outcome, boolean allowed) {
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE", "hls_admission=" + outcome);
+        return allowed;
     }
 
     public static void commitExoPlaylistSource(PreparedPythonPlayer prepared) {
