@@ -34,3 +34,14 @@
 - **最后验证通过：** `esp8-seek-scoped-build.log` Mobile/AndroidTest 及 Leanback Java 编译、定向会话恢复 JVM 5/5；5558 独立 `espseekproof` Exo/MPV 各 1/1。Exo 10:19:04.864 同集 seek 摘除后继、05.800 重新入队（936 ms）、26.810 同实例 AUTO，解析仅一次。MPV 继续旧原生预载/接管（10:20:37.438），未启用本次新恢复政策。日志只记录脱敏阶段和离队原因。
 
 **Recovery anchor：** E-SP8 同集拖动优化通过控制验证；本阶段只有 Exo 恢复和双端诊断，MPV 原策略保留；重新测试不等于已升级旧 `esp12proof`。唯一下一步：原子提交、恢复标签和本地独立合入，5556/用户原测试包不覆盖，不推送。
+
+## 2026-11-29 普通 AES-128 HLS 无法入队
+
+- 现场 5558 espseekproof：10:42、10:43 两次都有有效原始结果却 queue_projection_unavailable。10:50 只挂投影工作线程，实际没有 position／自定义 MIME，HTTP 200，3893 字节 #EXTM3U 有 ENDLIST、不是主清单、无交替轨道、含非 NONE KEY，投影返回 null。已解析媒体对象的 128 个样本分片均有整段 AES-128 key URI，零 DRM、全为 HTTP(S)；未输出 URI／密钥，诊断端口已清理。
+- A，2026-11-29，[RFC 8216 §4.3.2.4 / §5](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.2.4) 明确定义 AES-128 identity 整段、NONE、Key URI、IV、密钥格式—not SAMPLE-AES/DRM。[锁定 Media3 HlsPlaylistParser](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer_hls/src/main/java/androidx/media3/exoplayer/hls/playlist/HlsPlaylistParser.java) 只将 identity + AES-128 映射为 fullSegmentEncryptionKeyUri，且现有普通 guarded Media3 路径已成功播放该线路；采用于既有标准，不更换库/ABI。不是新的协议设计；同 pin 真实 H264 测试样例 [sample_h264.ts](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/test_data/src/test/assets/media/ts/sample_h264.ts)，SHA256 BA13E872DC7B002CC609873F80F1E0617A80A0B0FEBF9EC172FE55DDFB1CE259、48880 bytes，仅测试 APK。单纯规则误拒不需要 benchmark 或他库加密架构；设备试播验证实际。
+- 比较：不改会在已取址后仍停止/替换；完全把清单资格交给上游会提前读取尚未明确合格的非 VOD／DRM／主清单资源；选择利用现有 Media3 解密能力，只允许有限媒体清单的标准 AES-128 identity / NONE，密钥 URI 在预检使用原有安全目标函数；实际请求继续通过 MediaSourceFactory 同一 DataSpec/DNS/每跳重定向防护。保持 SAMPLE-AES／非 identity／不明密钥／DRM／主清单／直播回退。MPV 和所有业务时钟、15/12/32 s/有效期不改。
+- 用户当前“请修复”针对上述黑屏及清单误拒；F:/wmp E-SP8-aes-hls，基线 015fb189b707d6440096ec00a3ab227ca136689c，保留 Silent1566 预存 app/.cxx/、dev2 和现有用户包。验收：可接受与拒绝策略正反用例，设备真实 AES 视频仍是同一播放器，密钥和分片在自然结束前被读到且仅一次站源解析；拒绝线路不绕过；回滚仅撤销此原子提交。
+
+- **验收通过**：策略 JVM 4/4；Mobile/AndroidTest 和 Leanback Java 编译；5556 原数据未覆盖，独立 `espseekproof` 重定向安全回退 1/1、真实 AES H264 视频 1/1。11:16:40.422 `hls_admission=accepted`、41.019 `queued`；测试断言旧集仍在播时密钥和密文分片已实际 GET、Python 解析仅一次；11:17:06.220 同一 Exo AUTO 并移除旧项。首次两次加密测试问题分别是 Android InputStream API 及旧 MP4 断言地址，修测试后保留全部断言。
+
+**Recovery anchor：** 旧 `KEY` 全拒已改为只接纳标准 AES-128 identity／NONE；有界和受保护请求不变，5556 通过。唯一下一步：原子提交和恢复点，在本地 Silent1566 合入。5558 原应用不覆盖；没有此 APK 在用户剧集上的间隔或黑帧测量。
