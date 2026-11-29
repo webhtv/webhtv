@@ -38,6 +38,8 @@ public final class VodEpisodeQueue implements Player.Listener {
     private NextEpisodePreload.Target refused;
     private long predecessorPosition;
     private long predecessorDuration;
+    private NextEpisodePreload.Target tracedTarget;
+    private String queuePhase;
 
     public VodEpisodeQueue(Predicate<NextEpisodePreload.Target> stillSelected, Consumer<Cutover> beforeCommit,
                            Consumer<Cutover> onCommit, BiConsumer<Cutover, Boolean> onFallback) {
@@ -49,18 +51,26 @@ public final class VodEpisodeQueue implements Player.Listener {
 
     public void offer(PlayerManager owner, NextEpisodePreload.Target target, NextEpisodePreload.PlaylistDraft draft,
                       MediaMetadata metadata) {
-        if (isRefused(target)) return;
+        if (isRefused(target)) { trace(target, "fallback_previously_refused"); return; }
         if (pending != null) {
             boolean nativeHandoff = pending.player() instanceof androidx.media3.mpvplayer.MpvPlayer mpv
                     && mpv.isProtectedVodTransitioning(pending.mediaId());
-            if (owner != pending.owner() || owner.getPlayer() != pending.player() || !pending.target().equals(target)
-                    || !pending.draft().isCurrent() || !nativeHandoff && (pending.player().getCurrentMediaItem() != pending.previous()
-                    || !pending.draft().canKeepQueued(pending.player()))) {
+            boolean same = owner == pending.owner() && owner.getPlayer() == pending.player()
+                    && pending.target().equals(target) && pending.draft().isCurrent();
+            if (!same || !nativeHandoff && pending.player().getCurrentMediaItem() != pending.previous()) {
+                trace(pending.target(), "detached_scope_changed");
+                cancel();
+            } else if (!nativeHandoff && !pending.draft().canKeepQueued(pending.player())) {
+                trace(pending.target(), "detached_waiting_foreground");
                 cancel();
             } else samplePredecessor(pending.player());
             return;
         }
-        if (owner == null || target == null || draft == null || !draft.isCurrent() || !stillSelected.test(target)) return;
+        if (owner == null || target == null || !stillSelected.test(target)) return;
+        if (draft == null || !draft.isCurrent()) {
+            trace(target, "waiting_valid_draft");
+            return;
+        }
         Player nativePlayer = owner.getPlayer();
         if (nativePlayer == null || nativePlayer.getCurrentMediaItem() == null || target.current().equals(target.next())) return;
         MediaItem previous = nativePlayer.getCurrentMediaItem();
@@ -75,9 +85,13 @@ public final class VodEpisodeQueue implements Player.Listener {
                 target.flag(), List.of(current, next), 0, false)).generation();
         var slot = state.acceptResolved(generation, next,
                 new ShortDramaQueueCoordinator.ResolvedItem(result.getRealUrl(), result.getHeader(), result.getFormat(), kind));
-        if (slot == null) return;
+        if (slot == null) { trace(target, "candidate_not_eligible"); return; }
         Runnable releaseTraffic = draft.takeTrafficLease(nativePlayer);
-        if (releaseTraffic == null) { state.invalidate(); return; }
+        if (releaseTraffic == null) {
+            trace(target, "waiting_foreground_or_traffic");
+            state.invalidate();
+            return;
+        }
         var transport = draft.mpv() ? draft.takeTransport() : null;
         var mpvListener = draft.mpv() ? new androidx.media3.mpvplayer.MpvPlayer.VodQueueListener() {
             @Override public void onTransition(String mediaId, long position, long duration) {
@@ -100,6 +114,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         } : null;
         PlaySpec spec = owner.appendPreparedVod(result, slot.mediaId(), metadata, transport, mpvListener);
         if (spec == null) {
+            trace(target, "engine_declined_queue");
             if (transport != null) com.fongmi.android.tv.utils.Task.execute(transport::close);
             releaseTraffic.run();
             state.invalidate();
@@ -108,6 +123,14 @@ public final class VodEpisodeQueue implements Player.Listener {
         pending = new Pending(owner, nativePlayer, previous, target, draft, slot.mediaId(), spec, releaseTraffic);
         samplePredecessor(nativePlayer);
         nativePlayer.addListener(this);
+        trace(target, "queued");
+    }
+
+    private void trace(NextEpisodePreload.Target target, String phase) {
+        if (java.util.Objects.equals(tracedTarget, target) && phase.equals(queuePhase)) return;
+        tracedTarget = target;
+        queuePhase = phase;
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE", "phase=" + phase);
     }
 
     private void samplePredecessor(Player player) {
@@ -167,7 +190,11 @@ public final class VodEpisodeQueue implements Player.Listener {
         if (entry == null || !Objects.equals(oldPosition.mediaItem, entry.previous())) return;
         if (newPosition.mediaItem != null && entry.mediaId().equals(newPosition.mediaItem.mediaId)) {
             predecessorPosition = oldPosition.positionMs;
-        } else if (reason == Player.DISCONTINUITY_REASON_SEEK) cancel();
+        } else if (reason == Player.DISCONTINUITY_REASON_SEEK
+                || !entry.draft().mpv() && reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+            trace(entry.target(), "detached_by_seek");
+            cancel();
+        }
     }
 
     @Override

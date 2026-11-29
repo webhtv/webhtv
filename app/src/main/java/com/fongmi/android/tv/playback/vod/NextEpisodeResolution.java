@@ -13,6 +13,21 @@ public final class NextEpisodeResolution<T> {
 
     private Entry<T> entry;
 
+    public static final class Recovery {
+        private boolean pending;
+        private boolean used;
+
+        public void request() { if (!used) pending = true; }
+        public boolean pending() { return pending; }
+        public boolean claim() {
+            if (!pending) return false;
+            used = true;
+            pending = false;
+            return true;
+        }
+        public void reset() { pending = used = false; }
+    }
+
     public void publish(Key key, T value, long now) {
         entry = new Entry<>(Objects.requireNonNull(key), Objects.requireNonNull(value), now);
     }
