@@ -48,6 +48,10 @@ public final class NextEpisodeResolution<T> {
 
     public void clear() { entry = null; }
 
+    public static boolean bufferedToEnd(long duration, long bufferedPosition) {
+        return duration > 0 && bufferedPosition >= duration - Math.min(50, duration);
+    }
+
     public static boolean withinWindow(long position, long duration, float speed) {
         return position >= 0 && duration > position && Float.isFinite(speed) && speed > 0
                 && (duration - position) <= WINDOW_MS * speed;
