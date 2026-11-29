@@ -345,7 +345,16 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(automatic, background, python, rejected, com.fongmi.android.tv.setting.PlayerSetting.EXO);
     }
 
+    @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
+        checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
+    }
+
     private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel) throws Exception {
+        checkRealVodPage(automatic, background, python, rejected, kernel, false);
+    }
+
+    private void checkRealVodPage(boolean automatic, boolean background, boolean python, boolean rejected, int kernel,
+                                  boolean seekAfterReady) throws Exception {
         boolean mpv = kernel == com.fongmi.android.tv.setting.PlayerSetting.MPV;
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var network = context().getSystemService(android.net.ConnectivityManager.class);
@@ -462,6 +471,9 @@ public class NextEpisodeMediaSourceDeviceTest {
             var queuePlayer = new java.util.concurrent.atomic.AtomicReference<androidx.media3.common.Player>();
             var nativeTransition = new java.util.concurrent.atomic.AtomicBoolean();
             var queueSeen = new java.util.concurrent.atomic.AtomicBoolean();
+            var seekInProgress = new java.util.concurrent.atomic.AtomicBoolean();
+            var sameItemSeek = new java.util.concurrent.atomic.AtomicBoolean();
+            var queueDetached = new java.util.concurrent.atomic.AtomicBoolean();
             if (python) {
                 main(() -> {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
@@ -470,6 +482,11 @@ public class NextEpisodeMediaSourceDeviceTest {
                     nativePlayer.addListener(new androidx.media3.common.Player.Listener() {
                         @Override public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
                             if (timeline.getWindowCount() == 2) queueSeen.set(true);
+                            else if (seekInProgress.get() && timeline.getWindowCount() == 1) queueDetached.set(true);
+                        }
+                        @Override public void onPositionDiscontinuity(Player.PositionInfo from, Player.PositionInfo to, int reason) {
+                            if (seekInProgress.get() && reason == Player.DISCONTINUITY_REASON_SEEK
+                                    && from.mediaItem != null && java.util.Objects.equals(from.mediaItem, to.mediaItem)) sameItemSeek.set(true);
                         }
                         @Override public void onMediaItemTransition(androidx.media3.common.MediaItem item, int reason) {
                             if (item != null && reason == androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
@@ -499,6 +516,15 @@ public class NextEpisodeMediaSourceDeviceTest {
                             "libmpv must append and fetch a protected successor before the predecessor ends");
                 } else if (!rejected) awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2,
                         10_000, "a real native successor must be appended while current playback continues");
+                if (seekAfterReady) {
+                    final long targetMs = 25_000;
+                    main(() -> { seekInProgress.set(true); queuePlayer.get().seekTo(targetMs); });
+                    awaitPage(() -> sameItemSeek.get() && isPlayingPageUri(page.get(), server.url("current.mp4"))
+                            && Math.abs(queuePlayer.get().getCurrentPosition() - targetMs) < 9_000
+                            && queueDetached.get() && queuePlayer.get().getMediaItemCount() == 2,
+                            11_000, "native successor must be ready again after a real same-item seek");
+                    assertEquals("seek must not repeat the completed Python resolution", 1, server.pythonNextResolutions.get());
+                }
             } else {
                 awaitPage(() -> NextEpisodeCache.readyKey(identity, android.os.SystemClock.elapsedRealtime()) != null,
                         34_000, "real VOD clock should warm its adjacent episode");

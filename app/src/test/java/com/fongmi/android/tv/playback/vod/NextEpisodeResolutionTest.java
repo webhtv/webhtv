@@ -33,4 +33,29 @@ public class NextEpisodeResolutionTest {
         assertFalse(NextEpisodeResolution.withinWindow(10_000, -1, 1));
         assertFalse(NextEpisodeResolution.withinWindow(100_000, 100_000, 1));
     }
+    @org.junit.Test public void sameEpisodeRecoveryIsSingleUseAndResetsOnlyWithNewOwner() {
+        var recovery = new NextEpisodeResolution.Recovery();
+        org.junit.Assert.assertFalse(recovery.pending());
+        recovery.request();
+        recovery.request();
+        org.junit.Assert.assertTrue(recovery.pending());
+        org.junit.Assert.assertTrue(recovery.claim());
+        recovery.request();
+        org.junit.Assert.assertFalse(recovery.claim());
+        recovery.reset();
+        recovery.request();
+        org.junit.Assert.assertTrue(recovery.claim());
+    }
+
+    @org.junit.Test public void keepReadyResultForProjectionWithoutConsumingIt() {
+        var cache = new NextEpisodeResolution<String>();
+        var same = new NextEpisodeResolution.Key("title", "site", "line", "flag", "next");
+        var differentLine = new NextEpisodeResolution.Key("title", "site", "other", "flag", "next");
+        cache.publish(same, "prepared", 1000);
+        org.junit.Assert.assertEquals("prepared", cache.peek(same, 9000));
+        org.junit.Assert.assertEquals("prepared", cache.peek(same, 12000));
+        org.junit.Assert.assertNull(cache.peek(differentLine, 12000));
+        org.junit.Assert.assertEquals("prepared", cache.take(same, 12000));
+        org.junit.Assert.assertNull(cache.take(same, 12000));
+    }
 }
