@@ -285,39 +285,69 @@ public class SiteApi {
         return result;
     }
 
+    private record QueuePlaylistOrigin(HttpUrl url) {}
+
     private static boolean isQueueVodPlaylist(HttpUrl url, Map<String, String> headers, java.util.function.Consumer<okhttp3.Call> ownCall) {
         var client = OkHttp.player();
         var dns = client.dns();
         var guarded = client.newBuilder().proxy(java.net.Proxy.NO_PROXY)
-                .followRedirects(false).followSslRedirects(false).addInterceptor(SiteApi::followPreparedRedirects)
-                .dns(host -> {
+                .followRedirects(false).followSslRedirects(false).addInterceptor(chain -> {
+                    var origin = chain.request().tag(QueuePlaylistOrigin.class);
+                    return followPreparedRedirects(chain, origin == null ? null : origin.url());
+                }).dns(host -> {
                     var addresses = dns.lookup(host);
                     if (addresses.stream().anyMatch(address -> address.isLoopbackAddress() || address.isAnyLocalAddress()))
                         throw new java.net.UnknownHostException("Local playlist destination refused");
                     return addresses;
                 }).callTimeout(3, java.util.concurrent.TimeUnit.SECONDS).build();
         try {
-            var request = new okhttp3.Request.Builder().url(url);
-            headers.forEach(request::header);
-            request.removeHeader("Range");
-            var call = guarded.newCall(request.build());
-            ownCall.accept(call);
-            try (Response response = call.execute()) {
-                if (!response.isSuccessful()) return hlsQueuePreview("http_rejected", false);
-                var preview = response.peekBody(65537);
-                if (preview.contentLength() > 65536) return hlsQueuePreview("preview_too_large", false);
-                var actual = response.request().url();
-                var decision = com.fongmi.android.tv.player.exo.HlsQueueAdmission.check(preview.string(),
-                        key -> isSafePreparedTarget(actual.resolve(key)));
-                return hlsQueuePreview(decision.name().toLowerCase(java.util.Locale.ROOT),
-                        decision == com.fongmi.android.tv.player.exo.HlsQueueAdmission.Decision.ACCEPTED);
-            }
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+            return inspectQueuePlaylist(guarded, url, headers, ownCall, deadline, 65536, null);
         } catch (IOException | RuntimeException notVerified) {
             return hlsQueuePreview("preview_unavailable", false);
         }
     }
 
+    private static boolean inspectQueuePlaylist(okhttp3.OkHttpClient guarded, HttpUrl url, Map<String, String> headers,
+                                                java.util.function.Consumer<okhttp3.Call> ownCall, long deadline,
+                                                int byteLimit, @Nullable QueuePlaylistOrigin origin) throws IOException {
+        if (deadline - System.nanoTime() <= 0) return hlsQueuePreview("preview_unavailable", false);
+        if (byteLimit <= 0) return hlsQueuePreview("preview_too_large", false);
+        var request = new okhttp3.Request.Builder().url(url).tag(QueuePlaylistOrigin.class, origin);
+        headers.forEach(request::header);
+        request.removeHeader("Range");
+        var call = guarded.newCall(request.build());
+        call.timeout().deadlineNanoTime(deadline);
+        ownCall.accept(call);
+        HttpUrl child;
+        HttpUrl actual;
+        int remainingBytes;
+        Map<String, String> childHeaders = new java.util.HashMap<>();
+        try (Response response = call.execute()) {
+            if (!response.isSuccessful()) return hlsQueuePreview("http_rejected", false);
+            var preview = response.peekBody(byteLimit + 1L);
+            if (preview.contentLength() > byteLimit) return hlsQueuePreview("preview_too_large", false);
+            remainingBytes = byteLimit - (int) preview.contentLength();
+            actual = response.request().url();
+            String manifest = preview.string();
+            var decision = com.fongmi.android.tv.player.exo.HlsQueueAdmission.check(manifest,
+                    key -> isSafePreparedTarget(actual.resolve(key)));
+            if (decision == com.fongmi.android.tv.player.exo.HlsQueueAdmission.Decision.ACCEPTED)
+                return hlsQueuePreview(origin == null ? "accepted" : "single_variant_vod", true);
+            String variant = origin == null ? com.fongmi.android.tv.player.exo.HlsQueueAdmission.singleVariantUri(manifest) : null;
+            if (variant == null) return hlsQueuePreview(decision.name().toLowerCase(java.util.Locale.ROOT), false);
+            child = actual.resolve(variant);
+            if (!isSafePreparedTarget(child) || !sameOrigin(actual, child)) return hlsQueuePreview("unsafe_variant_target", false);
+            for (String header : headers.keySet()) {
+                String value = response.request().header(header);
+                if (value != null) childHeaders.put(header, value);
+            }
+        }
+        return inspectQueuePlaylist(guarded, child, childHeaders, ownCall, deadline, remainingBytes, new QueuePlaylistOrigin(actual));
+    }
+
     private static boolean hlsQueuePreview(String outcome, boolean allowed) {
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=hls_preview phase=%s", outcome);
         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE", "hls_admission=" + outcome);
         return allowed;
     }
@@ -413,18 +443,25 @@ public class SiteApi {
     }
 
     public static Response followPreparedRedirects(okhttp3.Interceptor.Chain chain) throws IOException {
+        return followPreparedRedirects(chain, null);
+    }
+
+    private static boolean sameOrigin(HttpUrl first, HttpUrl second) {
+        return first.host().equals(second.host()) && first.port() == second.port() && first.scheme().equals(second.scheme());
+    }
+
+    private static Response followPreparedRedirects(okhttp3.Interceptor.Chain chain, @Nullable HttpUrl origin) throws IOException {
         okhttp3.Request request = chain.request();
         for (int hop = 0; hop < 5; hop++) {
-            if (!isSafePreparedTarget(request.url())) throw new PreparedTransportRefused();
+            if (!isSafePreparedTarget(request.url()) || origin != null && !sameOrigin(origin, request.url())) throw new PreparedTransportRefused();
             Response response = chain.proceed(request);
             if (!response.isRedirect()) return response;
             HttpUrl target = response.headers("Location").size() == 1
                     ? request.url().resolve(response.header("Location", "")) : null;
             response.close();
-            if (!isSafePreparedTarget(target)) throw new PreparedTransportRefused();
+            if (!isSafePreparedTarget(target) || origin != null && !sameOrigin(origin, target)) throw new PreparedTransportRefused();
             var redirected = request.newBuilder().url(target);
-            if (!request.url().host().equals(target.host()) || request.url().port() != target.port()
-                    || !request.url().scheme().equals(target.scheme())) {
+            if (!sameOrigin(request.url(), target)) {
                 redirected.removeHeader("Authorization").removeHeader("Cookie").removeHeader("Proxy-Authorization");
             }
             request = redirected.build();

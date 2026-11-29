@@ -80,3 +80,14 @@
 - **验证通过**：尾部有效/未知/不足边界与既有解析恢复 JVM 6/6。手机、AndroidTest 及电视 Java 编译成功。5556 真 AES 视频 1/1：已发过 Python 请求后故意扣住响应到旧集仅余 4.5–10 秒、已缓到结尾；观察到 `continuing_buffered_tail`，旧集仍播时后继入队及请求密钥/分片，14:35:43.316 同实例 AUTO，站源解析一次。没有对此前用户长剧做满缓冲归因。
 
 **Recovery anchor：** 已启动的同范围 Exo raw Job 可继续确认已缓完片尾；初始 12s、时间窗、25s 超时、换源/真正缓冲不足与无候选回退保持。唯一下一步：原子提交、恢复标签和本地合入；不覆盖 5558。
+
+## 2026-11-29 单变体同源 HLS 主清单误拒
+
+- 5556 14:45:58.265 已解析、59.192 投影失败、14:46:19.575 真缓冲到 24.547 首帧。后台原生内存观察已暂停的同个节目接班项：一个 STREAM-INF 变体，无交替轨道，实际子清单同 scheme/host/port、hasEndTag=true，时长 3179280000 us、非 DRM。现有投影在 STREAM-INF 就返回 UNSUPPORTED_LAYOUT。仅保留脱敏结构。
+- A，[RFC 8216 §4.3.4.2](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.4.2) 定义 STREAM-INF 后的 URL；当前锁定 [Media3 HlsPlaylistParser](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer_hls/src/main/java/androidx/media3/exoplayer/hls/playlist/HlsPlaylistParser.java) 388–390、555/639 区分主清单及相对 URI（2026-11-29）。既有普通 guarded Media3 已实际播此类，使用现成标准，不增加 codec 或轨选择。
+- 比较不改（仍普通起播）、完全交给上游（过宽）和窄方案：保留原播放 URL，只在识别一个无其他轨/会话密钥/变量的单一变体时增加同源子清单预检，原有时限/总字节预算不放宽；校验有限点播、密钥与重定向仍防守。不给多变体、跨源、嵌套、直播、DRM 放行。预检结果持久化，只记类型。
+- 用户“请修复”对应实际验证入口，F:/wmp E-SP8-single-variant-hls 基线 16da901eb8cc93b61d4e4592ec00c752e0dc7bd4。保留 primary app/.cxx/、dev2、5556/5558 数据。验收：单清单与边界 JVM，5554 同实例 AUTO、旧集未结束前实际媒体请求，一次取址。回滚仅撤此原子改动。
+
+- **验收通过**：判定 JVM 6/6；Mobile/AndroidTest 和电视端 Java 编译成功；5554 设备 2/2。跨端口重定向用例确认请求了同源子项、其它源收到 0 请求。真实加密 TS 单变体用例在旧集仍播时实际获取后继密钥和分片、站源取址一次、15:08:54.982 同一 Exo AUTO，原主清单 URL 没替换。诊断里有 `actor=hls_preview phase=single_variant_vod`。没有把该数据当作 5556 原线路的切集延时。
+
+**Recovery anchor：** 同源单变体修复与边界均已验证；唯一下一步：原子提交、本地恢复标签和合入，不覆盖 5556/5558 或推送。

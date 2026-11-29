@@ -32,16 +32,48 @@ public final class HlsQueueAdmission {
         return ended ? Decision.ACCEPTED : Decision.NOT_FINITE_VOD;
     }
 
-    private static Decision checkKey(String source, Predicate<String> safeKey) {
+    public static String singleVariantUri(String manifest) {
+        String[] lines = manifest.split("\\r?\\n");
+        if (lines.length == 0 || !"#EXTM3U".equals(lines[0])) return null;
+        boolean variantDeclared = false;
+        String uri = null;
+        for (int i = 1; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty() || line.startsWith("#") && !line.startsWith("#EXT")) continue;
+            if (!variantDeclared && (line.matches("#EXT-X-VERSION:[0-9]+") || line.equals("#EXT-X-INDEPENDENT-SEGMENTS"))) continue;
+            if (line.startsWith("#EXT-X-STREAM-INF:") && !variantDeclared) {
+                var attrs = parseAttributes(line.substring("#EXT-X-STREAM-INF:".length()));
+                if (attrs == null || attrs.containsKey("AUDIO") || attrs.containsKey("VIDEO") || attrs.containsKey("SUBTITLES")
+                        || !"NONE".equals(attrs.getOrDefault("CLOSED-CAPTIONS", "NONE"))) return null;
+                String bandwidth = attrs.get("BANDWIDTH");
+                if (bandwidth == null || !bandwidth.matches("[0-9]{1,10}")) return null;
+                long bits = Long.parseLong(bandwidth);
+                if (bits <= 0 || bits > Integer.MAX_VALUE) return null;
+                variantDeclared = true;
+            } else if (variantDeclared && uri == null && !line.startsWith("#")) {
+                if (line.contains("{$") || line.chars().anyMatch(c -> c <= 32 || c == 127 || c == '\\')) return null;
+                uri = line;
+            } else return null;
+        }
+        return uri;
+    }
+
+    private static Map<String, String> parseAttributes(String source) {
         Map<String, String> values = new HashMap<>();
         var cursor = ATTRIBUTE.matcher(source);
         for (int i = 0; i < source.length(); ) {
             if (!cursor.region(i, source.length()).lookingAt() || values.putIfAbsent(cursor.group(1), cursor.group(2)) != null)
-                return Decision.INVALID_KEY;
+                return null;
             i = cursor.end();
             if (i == source.length()) break;
-            if (source.charAt(i++) != ',' || i == source.length()) return Decision.INVALID_KEY;
+            if (source.charAt(i++) != ',' || i == source.length()) return null;
         }
+        return values;
+    }
+
+    private static Decision checkKey(String source, Predicate<String> safeKey) {
+        var values = parseAttributes(source);
+        if (values == null) return Decision.INVALID_KEY;
         String method = values.get("METHOD");
         if (method == null) return Decision.INVALID_KEY;
         if ("NONE".equals(method)) return values.size() == 1 ? Decision.ACCEPTED : Decision.INVALID_KEY;
