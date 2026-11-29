@@ -927,6 +927,7 @@ public class Setting {
     public static String getGithubProxy() {
         migrateLegacyGithubProxy();
         migrateGithubProxyBuiltIns();
+        migrateGithubProxyRetired();
         return Prefers.getString("github_proxy", com.fongmi.android.tv.utils.GithubProxy.defaultSources());
     }
 
@@ -943,6 +944,20 @@ public class Setting {
             putGithubProxy(com.fongmi.android.tv.utils.GithubProxy.addSources(current, com.fongmi.android.tv.utils.GithubProxy.defaultSources()));
         }
         Prefers.put("github_proxy_builtin_v2", true);
+    }
+
+    /**
+     * 内置清单里下线的代理，已经保存过的配置也一并剔除，
+     * 否则升级后的设备在「关于 - 加速源」里仍会看到这一条。
+     */
+    private static synchronized void migrateGithubProxyRetired() {
+        if (Prefers.getBoolean("github_proxy_builtin_v3", false)) return;
+        Prefers.put("github_proxy_builtin_v3", true);
+        String current = Prefers.getString("github_proxy", "");
+        if (current.isEmpty()) return;
+        String dropped = com.fongmi.android.tv.utils.GithubProxy.dropSource(current, "https://ghproxy.imciel.com/");
+        if (dropped.equals(current)) return;
+        putGithubProxy(dropped.isEmpty() ? com.fongmi.android.tv.utils.GithubProxy.defaultSources() : dropped);
     }
 
     public static void putGithubProxy(String value) {
