@@ -86,11 +86,19 @@ public final class VodEpisodeQueue implements Player.Listener {
             if (!same || !nativeHandoff && pending.player().getCurrentMediaItem() != pending.previous()) {
                 trace(pending.target(), "detached_scope_changed");
                 cancel();
-            } else if (!nativeHandoff && !foregroundAllowsPending(pending)) {
-                trace(pending.target(), "detached_waiting_foreground");
-                var yielded = pending.draft();
-                cancel();
-                yielded.markForegroundYielded();
+            } else if (!nativeHandoff && pending.player() instanceof androidx.media3.mpvplayer.MpvPlayer mpv) {
+                var block = pending.draft().mpvForegroundQueueBlock(mpv);
+                if (block == null) {
+                    samplePredecessor(pending.player());
+                } else if (block.retainQueuedSuccessor()) {
+                    trace(pending.target(), "waiting_foreground_tail");
+                    samplePredecessor(pending.player());
+                } else {
+                    mpv.logVodForegroundBlock(pending.mediaId(), "foreground_blocked", block.reason(), block.sample());
+                    detachWaitingForeground(pending);
+                }
+            } else if (!nativeHandoff && !pending.draft().foregroundAllowsQueue(pending.player())) {
+                detachWaitingForeground(pending);
             } else samplePredecessor(pending.player());
             return;
         }
@@ -164,13 +172,11 @@ public final class VodEpisodeQueue implements Player.Listener {
         trace(target, "queued");
     }
 
-    private boolean foregroundAllowsPending(Pending entry) {
-        if (!(entry.player() instanceof androidx.media3.mpvplayer.MpvPlayer mpv))
-            return entry.draft().foregroundAllowsQueue(entry.player());
-        var block = entry.draft().mpvForegroundQueueBlock(mpv);
-        if (block == null) return true;
-        mpv.logVodForegroundBlock(entry.mediaId(), "foreground_blocked", block.reason(), block.sample());
-        return false;
+    private void detachWaitingForeground(Pending entry) {
+        trace(entry.target(), "detached_waiting_foreground");
+        var yielded = entry.draft();
+        cancel();
+        yielded.markForegroundYielded();
     }
 
     private void trace(NextEpisodePreload.Target target, String phase) {

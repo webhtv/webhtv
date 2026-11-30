@@ -127,4 +127,16 @@
 
 - **最终验收：** 79/79 宿主定向测试，含准备/队列原门槛对照和真实诊断缓冲区序列化。Lead 对照原系统、缓冲与广告条件；新路径在暂停探测/撤队前记同一次判定，不修改门槛、EXO、网络或重试。Mobile ARM64 成功（F:/temp/p12-mpv-foreground-decision-verified.log），APK SHA-256 7e51bca2fc0e21d697246a730432f8fec67b00f8932696e38cf831ae07db16cf。未在 5560 安装或启动，未推送。
 
-**Recovery anchor：** 以守护提交和恢复标签为准；用户在 5560 自行复测后，只需读取 mpv.event/source=protected-vod 的 prepare_interrupted / prepare_probe_disabled 或带 operationId 的 foreground_blocked，核对 reason、state、positionMs、durationMs、bufferedMs、value 与 flags。
+
+## 2026-11-30 保留尾段暂缺缓冲时已预热的 MPV 后继
+
+- 用户明确授权：已入队且合法的 MPV 后继，不应只因尾段暂差缓冲就撤销。暂停/未播放、广告、自动续播/广告策略/范围变化、系统资源和换源等硬撤销仍保留。
+- 现场 18:43 operationId=3 已读 7481 字节；旧集仍 READY/playing，foreground_blocked reason=tail_not_confirmed，position=820778/duration=836181，bufferedPosition=835962，差 219ms。撤销后 operationId=4 到 EOF 才完成首读/接管。VodEpisodeQueue.offer 对已 pending 项复查缓冲失败时无差别 cancel()，丢掉原生单后继及在途租约。F:/temp/esp8-mpv-foreground-detail-5560/18-43.txt。
+- 修改边界：仅在系统、选源、策略与播放状态均通过、唯一失败为 tail_not_confirmed 或 at_end_without_full_tail（播放器仍 READY/playing、没有广告/seek、未确认已满尾）时保留已经追加的 MPV 单后继；原生自然 EOF、媒体请求与 LOADED 接管继续走既有验证。其他失败原因仍撤销并沿用已有单次重试。未追加的草稿仍受初始缓冲闸门。
+- 基线 a8e549e1875c4f4bb0fcc03ffc7346e3ac3f61d4，任务守护 P12-mpv-retain-warm-successor，MPV 前台判据、episode queue、现有 Robolectric 文件和此 P12 文档四文件。Mobile ARM64、决策边界测试。不修改主线、Exo、Lua/native 或 5560；本地提交及恢复标签可回退，不推送。
+
+- 实现窄分类：只有 tail_not_confirmed 或 at_end_without_full_tail，且同一 MPV item/session/ad-policy、仍 READY/playing、无广告/待 seek、无系统策略阻断、缓冲位置有效、尾部尚未达到完整缓冲容差时，已入队单后继保持 armed 并继续采样 predecessor；不提交第二个后继、不新开传输也不重试。暂停、BUFFERING、seek、autoplay、广告策略、scope 和系统资源等不通过时仍撤销。实际 handoff 仍由既有 native EOF/LOADED 触发。
+
+- 最终验收：7 组定向 86/86（Extensionless 31、relay 3、传输 19、MPV 广告边界 9、源时间轴 13、解析 6、短剧协调器 5）；覆盖有效尾差/EOF 等待、暂停、BUFFERING、广告、seek、系统门槛与已满尾不保留。Mobile ARM64 和 AndroidTest 编译/打包成功，F:/temp/p12-mpv-retain-warm-successor-final.log。调试包路径 app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，测试 APK 为 outputs/apk/androidTest/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug-androidTest.apk；未安装 5560。
+
+**Recovery anchor：** 等候尾差时仍只有原生一个 MPV 后继，真正 EOF/LOADED、广告策略及硬取消门槛未改；本地原子提交与恢复标签是唯一闭合步骤。

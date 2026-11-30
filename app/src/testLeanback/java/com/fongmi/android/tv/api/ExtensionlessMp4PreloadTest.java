@@ -466,6 +466,34 @@ public class ExtensionlessMp4PreloadTest {
         assertEquals("player_not_ready", reason.apply(buffering, true));
     }
 
+    @Test public void queuedMpvSuccessorSurvivesOnlyAValidTransientTailGap() {
+        var gap = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 820778, 836181, 15280, 835962, false, false, false);
+        var pause = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                false, false, 820778, 836181, 15280, 835962, false, false, false);
+        var seek = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 820778, 836181, 15280, 835962, false, false, true);
+        var retain = new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", gap);
+        assertTrue(retain.retainQueuedSuccessor());
+        var eofPending = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 836181, 836181, 0, 835962, false, false, false);
+        assertTrue(new NextEpisodePreload.MpvForegroundBlock("at_end_without_full_tail", eofPending).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", pause).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", seek).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("not_playing", gap).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("player_not_ready", new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_BUFFERING, false, false, 820778, 836181, 15280, 835962, false, false, false)).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("playing_ad", new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, true, true, 820778, 836181, 15280, 835962, false, false, false)).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("memory_policy_paused", gap).retainQueuedSuccessor());
+        var unknownBuffer = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 820778, 836181, 15280, -1, false, false, false);
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", unknownBuffer).retainQueuedSuccessor());
+        var full = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 820778, 836181, 15403, 836181, true, false, false);
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", full).retainQueuedSuccessor());
+    }
+
     @Test public void acceptsUnknownRangeTotalWithMatchingPrefix() {
         mode = "unknown-total";
         assertNotNull(resolve(call -> {}));

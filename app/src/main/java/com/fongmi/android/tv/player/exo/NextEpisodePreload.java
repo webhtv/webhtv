@@ -384,7 +384,18 @@ public final class NextEpisodePreload {
         return active.mediaBusy;
     }
 
-    public record MpvForegroundBlock(String reason, androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample sample) { }
+    public record MpvForegroundBlock(String reason, androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample sample) {
+        public boolean retainQueuedSuccessor() {
+            if (sample == null || sample.state() != Player.STATE_READY || !sample.playing() || sample.playingAd()
+                    || sample.seekTargetPending() || sample.nativeFullyBuffered() || sample.durationMs() <= 0
+                    || sample.positionMs() < 0 || sample.bufferedPositionMs() < 0
+                    || NextEpisodeResolution.bufferedToEnd(sample.durationMs(), sample.bufferedPositionMs())) return false;
+            long duration = sample.durationMs();
+            if ("at_end_without_full_tail".equals(reason)) return sample.positionMs() >= duration;
+            if (!"tail_not_confirmed".equals(reason) || sample.positionMs() >= duration) return false;
+            return sample.bufferedMs() >= 0 && sample.bufferedMs() < duration - sample.positionMs();
+        }
+    }
 
     private static String mpvBufferBlockReason(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample sample,
                                                boolean queued) {
