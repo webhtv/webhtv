@@ -23,7 +23,7 @@ local function valid_uri(uri)
     local port, file = uri:match("^http://127%.0%.0%.1:([1-9][0-9]*)/mpv%-vod%-queue/"
         .. uuid_v4 .. "/([a-z0-9.]+)$")
     return port and #port <= 5 and tonumber(port) <= 65535
-        and (file == "index.m3u8" or file == "index.mp4")
+        and (file == "index.m3u8" or file == "index.mp4" or file == "index.media")
 end
 
 local function native_id(id)

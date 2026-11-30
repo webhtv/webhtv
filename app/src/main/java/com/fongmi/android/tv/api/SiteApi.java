@@ -335,8 +335,6 @@ public class SiteApi {
         if (!canReuseExoPlaylistResult(prepared) || prepared.verifiedMedia() != null) return null;
         Result result = Result.fromJson(prepared.raw());
         if (!isMpvPreparedCandidate(result, prepared.flag()) || result.hasPosition()) return null;
-        String format = legacyPlaylistFormat(HttpUrl.get(result.getRealUrl()));
-        if (!acceptsPlaylistFormat(result, format)) return null;
         result.setKey(prepared.key());
         result.setHeader(prepared.headers());
         PREPARED_MEDIA.put(result, true);
@@ -689,11 +687,7 @@ public class SiteApi {
     }
 
     public static boolean isMpvPreparedHttpUrl(String value) {
-        HttpUrl url = preparedHttpUrl(value);
-        if (!isSafePreparedTarget(url)) return false;
-        String path = com.google.common.base.Ascii.toLowerCase(url.encodedPath());
-        var segments = url.pathSegments();
-        return path.endsWith(".mp4") || path.endsWith(".m3u8") || !segments.get(segments.size() - 1).contains(".");
+        return isSafePreparedTarget(preparedHttpUrl(value));
     }
 
     public static boolean isRemotePreparedHttpShape(String value) {

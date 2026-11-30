@@ -612,6 +612,9 @@ public final class NextEpisodePreload {
                                                 VodMpvQueueTransport.refusalDestination(refused));
                                         return;
                                     } finally { mpvProbe = null; }
+                                    String manifestMime = proxy.manifestMimeType();
+                                    if (manifestMime != null) queueResult.setFormat(manifestMime.contains("mpegurl")
+                                            ? MimeTypes.APPLICATION_M3U8 : manifestMime);
                                 }
                                 var draft = new PlaylistDraft(queueResult, raw, session, mpv, proxy);
                                 if (draft.hlsAdPolicy != null && !draft.hlsAdPolicy.equals(adPolicy)) {

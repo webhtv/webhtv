@@ -283,11 +283,23 @@ public class NextEpisodeMediaSourceDeviceTest {
     }
 
     @Test public void protectedMpvQueueUsesNativeEntryAndSameContextWithLocalPredecessor() throws Exception {
+        checkProtectedMpvQueue(null);
+    }
+
+    @Test public void protectedMpvQueuePrefetchesAndAdoptsMkvThroughTheSameNativePlayer() throws Exception {
+        try (var asset = context().getAssets().open("exo-ass/sample-embedded.mkv")) {
+            checkProtectedMpvQueue(asset.readAllBytes());
+        }
+    }
+
+    private void checkProtectedMpvQueue(byte[] mkv) throws Exception {
         Context c = context();
         var file = File.createTempFile("p12-owned-predecessor", ".mp4", c.getCacheDir());
         Files.write(file.toPath(), makeMp4(c, 8));
         var first = android.net.Uri.fromFile(file);
-        String url = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4";
+        String url = mkv == null
+                ? "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4"
+                : "https://media.example/next.mkv?signature=fixture%7Cvalue";
         boolean wasEnabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
         var mpvRef = new java.util.concurrent.atomic.AtomicReference<androidx.media3.mpvplayer.MpvPlayer>();
         var cutover = new java.util.concurrent.atomic.AtomicReference<String>();
@@ -295,7 +307,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         var texture = new android.graphics.SurfaceTexture(false);
         texture.setDefaultBufferSize(960, 540);
         var surface = new android.view.Surface(texture);
-        try (var transport = androidx.media3.mpvplayer.VodMpvQueueTransport.open(url, java.util.Map.of())) {
+        try (var transport = protectedMpvFixture(url, mkv)) {
             main(() -> {
                 com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
                 var mpv = new androidx.media3.mpvplayer.MpvPlayer(c, androidx.media3.mpvplayer.MpvPlayerConfig.builder(c).build());
@@ -310,23 +322,26 @@ public class NextEpisodeMediaSourceDeviceTest {
             main(() -> {
                 var mpv = mpvRef.get();
                 var next = new MediaItem.Builder().setMediaId("protected-next").setUri(url).build();
-                assertTrue("protected native successor must be submitted", mpv.appendProtectedVod(next, transport.playbackUrl(),
+                assertTrue("protected native successor must be submitted", mpv.appendProtectedVod(next, transport,
                         new androidx.media3.mpvplayer.MpvPlayer.VodQueueListener() {
                             @Override public void onTransition(String id, long position, long duration) {
                                 assertTrue(mpv.isProtectedVodCurrent(id));
                                 stopDuration.set(duration);
                                 cutover.set(id);
-                                mpv.completeProtectedVod(id);
+                                mpv.completeProtectedVod(id, transport);
                             }
                             @Override public void onRefused(String id, boolean predecessorEnded) { cutover.set("refused"); }
-                        }, transport::hasNativeMediaRequest));
+                        }));
             });
-            awaitPage(() -> mpvRef.get().hasPrefetchedProtectedVod()
+            awaitPage(() -> mpvRef.get().hasPrefetchedProtectedVod() && hasActualProtectedMpvMediaRead(transport)
                     && "base-local".equals(mpvRef.get().getCurrentMediaItem().mediaId), 10_000,
-                    "libmpv must request real protected media while predecessor is current");
+                    "libmpv must read real protected media bytes while predecessor is current");
             awaitPage(() -> cutover.get() != null, 25_000, "native matching LOADED must arrive");
             assertEquals("protected-next", cutover.get());
             assertTrue("the saved duration belongs to the old local item", stopDuration.get() > 10_000 && stopDuration.get() < 20_000);
+            awaitPage(() -> "protected-next".equals(mpvRef.get().getCurrentMediaItem().mediaId)
+                    && mpvRef.get().isPlaying() && mpvRef.get().getCurrentPosition() > 0, 10_000,
+                    "the same native player must actually play the adopted media, not merely append it");
         } finally {
             main(() -> {
                 if (mpvRef.get() != null) mpvRef.get().release();
@@ -336,6 +351,50 @@ public class NextEpisodeMediaSourceDeviceTest {
             texture.release();
             file.delete();
         }
+    }
+
+    private static boolean hasActualProtectedMpvMediaRead(androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
+        try {
+            var evidenceMethod = transport.getClass().getDeclaredMethod("queueEvidence");
+            evidenceMethod.setAccessible(true);
+            Object evidence = evidenceMethod.invoke(transport);
+            var readMethod = evidence.getClass().getDeclaredMethod("firstMediaRead");
+            readMethod.setAccessible(true);
+            return readMethod.invoke(evidence) != null;
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("actual native media byte-read evidence must be observable", failure);
+        }
+    }
+
+    private static androidx.media3.mpvplayer.VodMpvQueueTransport protectedMpvFixture(String url, byte[] mkv) throws Exception {
+        if (mkv == null) return androidx.media3.mpvplayer.VodMpvQueueTransport.open(url, Map.of());
+        var open = androidx.media3.mpvplayer.VodMpvQueueTransport.class.getDeclaredMethod(
+                "open", String.class, Map.class, okhttp3.Interceptor.class);
+        open.setAccessible(true);
+        okhttp3.Interceptor exchange = chain -> {
+            var request = chain.request();
+            assertEquals("fixture|value", request.url().queryParameter("signature"));
+            String range = request.header("Range");
+            int first = 0;
+            int last = mkv.length - 1;
+            if (range != null) {
+                String[] bounds = range.substring("bytes=".length()).split("-", -1);
+                first = bounds[0].isEmpty() ? Math.max(0, mkv.length - Integer.parseInt(bounds[1])) : Integer.parseInt(bounds[0]);
+                last = bounds[0].isEmpty() || bounds[1].isEmpty() ? mkv.length - 1
+                        : Math.min(last, Integer.parseInt(bounds[1]));
+            }
+            var response = new okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .message("fixture").header("Content-Type", "video/x-matroska");
+            if (first > last) return response.code(416).header("Content-Range", "bytes */" + mkv.length)
+                    .body(okhttp3.ResponseBody.create(new byte[0], null)).build();
+            byte[] bytes = request.method().equals("HEAD") ? new byte[0] : java.util.Arrays.copyOfRange(mkv, first, last + 1);
+            response.code(range == null ? 200 : 206).header("Content-Length", Integer.toString(last - first + 1))
+                    .header("Accept-Ranges", "bytes")
+                    .body(okhttp3.ResponseBody.create(bytes, okhttp3.MediaType.get("video/x-matroska")));
+            if (range != null) response.header("Content-Range", "bytes " + first + "-" + last + "/" + mkv.length);
+            return response.build();
+        };
+        return (androidx.media3.mpvplayer.VodMpvQueueTransport) open.invoke(null, url, Map.of(), exchange);
     }
 
     @Test public void realMpvPagePreloadsAndAdoptsItsProtectedNativeSuccessor() throws Exception {

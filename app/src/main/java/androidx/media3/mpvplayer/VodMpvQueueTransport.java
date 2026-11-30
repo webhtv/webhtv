@@ -6,10 +6,25 @@ import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.StringReader;
+import java.io.Writer;
+import java.util.ArrayDeque;
+import java.util.IdentityHashMap;
+import java.util.ArrayList;
+import java.util.concurrent.ConcurrentHashMap;
+
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.xml.sax.InputSource;
 import java.net.InetAddress;
 import java.net.Proxy;
 import java.net.UnknownHostException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -39,8 +54,10 @@ public final class VodMpvQueueTransport implements Closeable {
 
     private static final String LOOPBACK = "127.0.0.1";
     private static final String PLAYLIST_MIME = "application/vnd.apple.mpegurl";
-    private static final String MP4_MIME = "video/mp4";
-    private static final String TS_MIME = "video/mp2t";
+    private static final String BINARY_MIME = "application/octet-stream";
+    private static final int SNIFF_BYTES = 4096;
+    private static final int MAX_MANIFEST_DEPTH = 8;
+    private static final int MAX_DASH_MATERIALIZED_NODES = 16_384;
     private static final NanoHTTPD.Response.IStatus BAD_GATEWAY = new NanoHTTPD.Response.IStatus() {
         @Override
         public String getDescription() { return "502 Bad Gateway"; }
@@ -49,49 +66,47 @@ public final class VodMpvQueueTransport implements Closeable {
         public int getRequestStatus() { return 502; }
     };
     private static final int MAX_PLAYLIST_BYTES = 512 * 1024;
+    private static final int MAX_DASH_MATERIALIZED_CHARS = MAX_PLAYLIST_BYTES;
+    private static final int MAX_NATIVE_PROBE_BYTES = 10 * 1024 * 1024;
     private static final int MAX_SEGMENTS = 2048;
     private static final int MAX_REQUESTS = 8;
     private static final int MAX_LOCAL_CONNECTIONS = 16;
     private static final Pattern RANGE = Pattern.compile("bytes=([0-9]{0,19})-([0-9]{0,19})");
     private static final Pattern CONTENT_RANGE = Pattern.compile("(?i)bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19}|\\*)");
     private static final Pattern UNSATISFIABLE = Pattern.compile("bytes \\*/[0-9]{1,19}");
-    private static final Pattern TARGET_DURATION = Pattern.compile("#EXT-X-TARGETDURATION:[1-9][0-9]{0,9}");
-    private static final Pattern EXTINF = Pattern.compile("(#EXTINF:[0-9]{1,10}(?:\\.[0-9]{1,9})?,).*");
-    private static final String BYTE_RANGE = "[1-9][0-9]{0,18}(?:@[0-9]{1,19})?";
-    private static final Pattern EXT_BYTE_RANGE = Pattern.compile("#EXT-X-BYTERANGE:" + BYTE_RANGE);
-    // The shared rewriter leaves inline data URIs unchanged; this lease cannot.
-    private static final Pattern EXT_MAP = Pattern.compile("#EXT-X-MAP:URI=\"(?!data:)[^\"]+\"(?:,BYTERANGE=\"" + BYTE_RANGE + "\")?");
-    private static final Pattern VALUE_TAG = Pattern.compile("#EXT-X-(?:VERSION|MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE):[0-9]{1,19}");
     private static final Pattern LITERAL_ADDRESS = Pattern.compile("[0-9.]+");
     private static final Set<String> TRANSPORT_HEADERS = Set.of("accept-encoding", "connection", "content-length",
             "expect", "host", "if-range", "keep-alive", "proxy-authenticate", "proxy-authorization",
             "proxy-connection", "range", "te", "trailer", "transfer-encoding", "upgrade");
 
     private final HttpUrl upstream;
-    private final boolean hls;
+    private boolean hls;
     private final java.util.function.UnaryOperator<String> hlsAdFilter;
-    private HlsAdTimeline adTimeline = HlsAdTimeline.NONE;
+    private volatile HlsAdTimeline directAdTimeline;
+    private final Map<HlsPlaylistRewriter.Variant, HlsAdTimeline> variantAdTimelines = new ConcurrentHashMap<>();
+    private volatile int declaredVideoVariantCount;
     private final Headers headers;
     private final OkHttpClient client;
     private final String prefix = "/mpv-vod-queue/" + UUID.randomUUID() + "/";
-    private final String rootPath;
+    private String rootPath;
     private final Loopback server = new Loopback();
     private final Set<Call> active = new HashSet<>();
     private boolean closed;
     private byte[] playlist;
-    private Map<String, HttpUrl> resources = Map.of();
+    private final Map<String, Resource> resources = new ConcurrentHashMap<>();
+    private final Map<ResourceKey, String> resourceNames = new HashMap<>();
+    private final List<Template> templates = new ArrayList<>();
+    private int manifestBytes;
+    private String rootMime;
     private String playbackUrl;
     private volatile boolean nativeMediaRequest;
     private final MpvVodQueueEvidence queueEvidence = new MpvVodQueueEvidence();
-    private java.util.Set<String> mediaResourcePaths = java.util.Set.of();
 
     private VodMpvQueueTransport(HttpUrl upstream, Headers headers, Interceptor exchange,
                                  java.util.function.UnaryOperator<String> hlsAdFilter) {
         this.upstream = upstream;
         this.headers = headers;
         this.hlsAdFilter = hlsAdFilter;
-        hls = upstream.encodedPath().toLowerCase(Locale.ROOT).endsWith(".m3u8");
-        rootPath = prefix + (hls ? "index.m3u8" : "index.mp4");
         OkHttpClient.Builder builder = new OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
                 .connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
@@ -171,7 +186,14 @@ public final class VodMpvQueueTransport implements Closeable {
 
     public Boolean hlsAdblockAtPrepare() { return hls ? hlsAdFilter != null : null; }
 
-    HlsAdTimeline adTimeline() { return adTimeline; }
+    HlsAdTimeline adTimeline() { return adTimeline(0); }
+
+    HlsAdTimeline adTimeline(long selectedBitsPerSecond) {
+        return MpvHlsProxy.resolveAdTimeline(directAdTimeline, variantAdTimelines,
+                selectedBitsPerSecond, declaredVideoVariantCount);
+    }
+
+    public String manifestMimeType() { return rootMime; }
 
     public String playbackUrl() {
         return playbackUrl;
@@ -190,164 +212,643 @@ public final class VodMpvQueueTransport implements Closeable {
         client.connectionPool().evictAll();
     }
 
+    private enum Kind { MEDIA, HLS, DASH }
+
+    private record ResourceKey(HttpUrl url, HlsPlaylistRewriter.UriRole role,
+                               HlsPlaylistRewriter.Variant variant) {}
+
+    private static final class Resource {
+        final ResourceKey key;
+        final int depth;
+        volatile byte[] manifest;
+        volatile String mime;
+        Resource(ResourceKey key, int depth) { this.key = key; this.depth = depth; }
+    }
+
     private void prepare() throws IOException {
-        if (!hls) {
-            String probe = "bytes=0-15";
-            try (Fetch fetch = fetch(upstream, false, probe, true)) {
-                Response response = fetch.response;
-                requireIdentity(response);
-                if (response.code() != 200 && response.code() != 206) throw refusedHttp(response);
-                CheckedRange partial = response.code() == 206 ? checkContentRange(response, probe, false) : null;
-                byte[] prefix = response.peekBody(partial == null ? 16 : partial.length() + 1).bytes();
-                if (partial != null && prefix.length != partial.length()) throw refused("range_body_length");
-                if (!isMp4(prefix)) throw refused("not_mp4_prefix");
+        String probe = upstream.encodedPath().toLowerCase(Locale.ROOT).endsWith(".m3u8")
+                ? null : "bytes=0-" + (SNIFF_BYTES - 1);
+        try (Fetch fetch = fetch(upstream, false, probe, true)) {
+            Response response = fetch.response;
+            requireIdentity(response);
+            if (response.code() != 200 && response.code() != 206) throw refusedHttp(response);
+            CheckedRange partial = response.code() == 206 ? checkContentRange(response, probe, false) : null;
+            if (partial == null) responseLength(response, false);
+            byte[] bytes = response.peekBody(partial == null ? SNIFF_BYTES : partial.length() + 1).bytes();
+            if (partial != null && bytes.length != partial.length()) throw refused("range_body_length");
+            long length = partial == null ? responseLength(response, false) : partial.length();
+            Kind kind = classify(bytes, response.header("Content-Type"));
+            if (kind == Kind.MEDIA && needsNativeProbe(bytes, partial, length)) {
+                kind = partial == null ? classifyNativeWindow(response, null, length) : probeNativeReferenceWindow();
             }
-            return;
-        }
-        Manifest manifest = readManifest(upstream, MAX_PLAYLIST_BYTES);
-        String child = singleVariantUri(manifest.text());
-        if (child != null) {
-            manifest = readManifest(manifest.url().resolve(child), MAX_PLAYLIST_BYTES - manifest.bytes());
-        }
-        String checked = checkedPlaylist(manifest.text());
-        if (hlsAdFilter != null) {
-            try {
-                adTimeline = HlsAdTimeline.from(manifest.text(), hlsAdFilter.apply(manifest.text()));
-            } catch (RuntimeException unavailable) {
-                throw refused("hls_ad_policy_unavailable");
+            if (kind != Kind.MEDIA) {
+                hls = kind == Kind.HLS;
+                rootMime = hls ? PLAYLIST_MIME : "application/dash+xml";
+                Manifest manifest = partial == null ? readManifest(response) : readManifest(upstream);
+                playlist = prepareManifest(manifest, null, 0, kind);
             }
         }
-        Map<String, HttpUrl> paths = new HashMap<>();
-        Map<HttpUrl, String> names = new HashMap<>();
-        var mediaPaths = new java.util.HashSet<String>();
-        var nonMediaPaths = new java.util.HashSet<String>();
-        HttpUrl base = manifest.url();
-        var result = HlsPlaylistRewriter.rewrite(checked, null, (uri, cacheable, context) -> {
-            HttpUrl target = base.resolve(uri);
-            try {
-                requireTarget(target);
-            } catch (IOException denied) {
-                throw new IllegalArgumentException();
+        rootPath = prefix + (hls ? "index.m3u8" : "index.media");
+    }
+
+    private static boolean needsNativeProbe(byte[] bytes, CheckedRange partial, long length) {
+        if (bytes.length >= MAX_NATIVE_PROBE_BYTES || (partial == null ? length == bytes.length : partial.total() == bytes.length)) return false;
+        if (bytes.length > 0 && bytes[0] == 0) return false;
+        return !matroskaProbeWins(bytes) && !transportStreamProbeWins(bytes);
+    }
+
+    // Match the pinned MPEG-TS probe at its initial 2 KiB window; weaker scores still need reference inspection.
+    private static boolean transportStreamProbeWins(byte[] bytes) {
+        int size = Math.min(bytes.length, 2048);
+        int count = size / 204;
+        if (count < 10) return false;
+        int pid = ((bytes[1] & 0xff) << 8 | (bytes[2] & 0xff)) & 0x1fff;
+        for (int packetSize : new int[]{188, 192, 204}) {
+            int[] phases = new int[packetSize];
+            int total = 0;
+            int best = 0;
+            for (int i = 0; i < packetSize * count - 3; i++) {
+                if ((bytes[i] & 0xff) != 0x47 || pid != 0x1fff && (bytes[i + 3] & 0x30) == 0) continue;
+                int phase = i % packetSize;
+                best = Math.max(best, ++phases[phase]);
+                total++;
             }
-            String path = target.encodedPath().toLowerCase(Locale.ROOT);
-            if (path.endsWith(".m3u") || path.endsWith(".m3u8") || names.size() >= MAX_SEGMENTS) {
-                throw new IllegalArgumentException();
-            }
-            // The locked FFmpeg HLS demuxer requires a recognized segment extension.
-            String suffix = isFragmentedMp4(path) ? ".mp4" : ".ts";
-            String route = names.computeIfAbsent(target, ignored -> prefix + "resource/" + names.size() + suffix);
-            paths.put(route, target);
-            if (context.role() == HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT) mediaPaths.add(route);
-            else nonMediaPaths.add(route);
-            return new HlsPlaylistRewriter.MappedUri(route, route);
-        });
-        playlist = result.text().getBytes(StandardCharsets.UTF_8);
-        if (playlist.length > 2 * MAX_PLAYLIST_BYTES) throw refused("manifest_length");
-        resources = Map.copyOf(paths);
-        // A shared byte-range URI cannot prove that the initialization read was media.
-        mediaPaths.removeAll(nonMediaPaths);
-        mediaResourcePaths = java.util.Set.copyOf(mediaPaths);
+            int score = best - Math.max(total - 10 * best, 0) / 10;
+            if (score * 10 / count >= 10) return true;
+        }
+        return false;
+    }
+
+    // A complete EBML header with a known DocType scores MAX in pinned libavformat.
+    private static boolean matroskaProbeWins(byte[] bytes) {
+        if (bytes.length < 5 || bytes[0] != (byte) 0x1a || bytes[1] != 0x45
+                || bytes[2] != (byte) 0xdf || bytes[3] != (byte) 0xa3) return false;
+        int size = 1;
+        int mask = 0x80;
+        int first = bytes[4] & 0xff;
+        while (mask != 0 && (first & mask) == 0) { mask >>= 1; size++; }
+        if (mask == 0 || 4 + size > bytes.length) return false;
+        long length = first & (mask - 1);
+        for (int i = 5; i < 4 + size; i++) length = (length << 8) | (bytes[i] & 0xff);
+        if (length == (1L << (7 * size)) - 1 || length > bytes.length - 4 - size) return false;
+        String header = new String(bytes, 4 + size, (int) length, StandardCharsets.US_ASCII);
+        return header.contains("matroska") || header.contains("webm");
+    }
+
+    private Kind probeNativeReferenceWindow() throws IOException {
+        String range = "bytes=0-" + (MAX_NATIVE_PROBE_BYTES - 1);
+        try (Fetch fetch = fetch(upstream, false, range, true)) {
+            Response response = fetch.response;
+            requireIdentity(response);
+            if (response.code() != 200 && response.code() != 206) throw refusedHttp(response);
+            CheckedRange partial = response.code() == 206 ? checkContentRange(response, range, false) : null;
+            long length = partial == null ? responseLength(response, false) : partial.length();
+            return classifyNativeWindow(response, partial, length);
+        }
+    }
+
+    private static Kind classifyNativeWindow(Response response, CheckedRange partial, long length) throws IOException {
+        long limit = partial != null && length < MAX_NATIVE_PROBE_BYTES ? length + 1 : MAX_NATIVE_PROBE_BYTES;
+        byte[] bytes = response.peekBody(limit).bytes();
+        if (partial != null && length < MAX_NATIVE_PROBE_BYTES && bytes.length != length) throw refused("probe_range_body");
+        if (bytes.length < MAX_NATIVE_PROBE_BYTES && (partial != null ? partial.total() != bytes.length
+                : length >= 0 && length != bytes.length)) throw refused("probe_window_incomplete");
+        return classify(bytes, response.header("Content-Type"));
     }
 
     private record Manifest(HttpUrl url, String text, int bytes) {}
 
-    private Manifest readManifest(HttpUrl url, int limit) throws IOException {
-        if (limit <= 0) throw refused("manifest_length");
+    private static String normalizedText(byte[] bytes) {
+        java.nio.charset.Charset charset = StandardCharsets.UTF_8;
+        if (bytes.length >= 2 && (bytes[0] & 255) == 255 && (bytes[1] & 255) == 254) charset = StandardCharsets.UTF_16LE;
+        else if (bytes.length >= 2 && (bytes[0] & 255) == 254 && (bytes[1] & 255) == 255) charset = StandardCharsets.UTF_16BE;
+        String text = new String(bytes, charset).stripLeading();
+        if (text.startsWith("\uFEFF")) text = text.substring(1).stripLeading();
+        return text;
+    }
+
+    private static Kind classify(byte[] bytes, String contentType) throws IOException {
+        String text = normalizedText(bytes);
+        String mime = contentType == null ? "" : contentType.toLowerCase(Locale.ROOT);
+        if (text.startsWith("#EXTM3U") || mime.contains("mpegurl") || mime.contains("m3u8")) return Kind.HLS;
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (mime.contains("dash+xml") || lower.startsWith("<mpd")
+                || lower.startsWith("<?xml") && lower.contains("<mpd")) return Kind.DASH;
+        boolean sdpBody = SDP_CONNECTION.matcher(text).find();
+        if (mime.contains("application/sdp") || lower.startsWith("v=0") || sdpBody
+                || lower.startsWith("# mpv edl") || lower.startsWith("[playlist]")
+                || lower.startsWith("[reference]") || lower.startsWith("[internetshortcut]") || lower.startsWith("<asx")
+                || lower.startsWith("<smil") || lower.startsWith("<playlist")
+                || lower.startsWith("<!doctype") || lower.startsWith("<?xml")
+                || mime.contains("scpls") || mime.contains("xspf") || mime.contains("asx")) {
+            throw refused("unguarded_references");
+        }
+        return Kind.MEDIA;
+    }
+
+    private Manifest readManifest(HttpUrl url) throws IOException {
         requireTarget(url);
         try (Fetch fetch = fetch(url, false, null, true)) {
             Response response = fetch.response;
             requireIdentity(response);
             if (response.code() != 200) throw refusedHttp(response);
-            if (response.body().contentLength() > limit) throw refused("manifest_length");
-            var source = response.body().source();
-            if (source.request(limit + 1L)) throw refused("manifest_length");
-            byte[] bytes = source.readByteArray();
-            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            return new Manifest(response.request().url(), text, bytes.length);
+            return readManifest(response);
         }
     }
 
-    private static final Pattern VARIANT_ATTRIBUTE = Pattern.compile("([A-Z0-9-]+)=(\"[^\"\\r\\n]*\"|[^,\"\\r\\n]+)");
-
-    private static String singleVariantUri(String manifest) {
-        String[] lines = manifest.split("\\r?\\n");
-        if (lines.length == 0 || !"#EXTM3U".equals(lines[0])) return null;
-        boolean declared = false;
-        String uri = null;
-        for (int i = 1; i < lines.length; i++) {
-            String line = lines[i].trim();
-            if (line.isEmpty() || line.startsWith("#") && !line.startsWith("#EXT")) continue;
-            if (!declared && (line.matches("#EXT-X-VERSION:[0-9]+") || line.equals("#EXT-X-INDEPENDENT-SEGMENTS"))) continue;
-            if (!declared && line.startsWith("#EXT-X-STREAM-INF:")) {
-                var attrs = variantAttributes(line.substring("#EXT-X-STREAM-INF:".length()));
-                if (attrs == null || attrs.containsKey("AUDIO") || attrs.containsKey("VIDEO") || attrs.containsKey("SUBTITLES")
-                        || !"NONE".equals(attrs.getOrDefault("CLOSED-CAPTIONS", "NONE"))) return null;
-                String bandwidth = attrs.get("BANDWIDTH");
-                if (bandwidth == null || !bandwidth.matches("[0-9]{1,10}")) return null;
-                long bits = Long.parseLong(bandwidth);
-                if (bits <= 0 || bits > Integer.MAX_VALUE) return null;
-                declared = true;
-            } else if (declared && uri == null && !line.startsWith("#")) {
-                if (line.contains("{$") || line.chars().anyMatch(c -> c <= 32 || c == 127 || c == '\\')) return null;
-                uri = line;
-            } else return null;
+    private Manifest readManifest(Response response) throws IOException {
+        long length = responseLength(response, false);
+        if (length > MAX_PLAYLIST_BYTES) throw refused("manifest_length");
+        var source = response.body().source();
+        if (source.request(MAX_PLAYLIST_BYTES + 1L)) throw refused("manifest_length");
+        byte[] bytes = source.readByteArray();
+        if (length >= 0 && bytes.length != length) throw refused("manifest_body_length");
+        synchronized (resources) {
+            if (bytes.length > MAX_PLAYLIST_BYTES - manifestBytes) throw refused("manifest_length");
+            manifestBytes += bytes.length;
         }
-        return uri;
+        return new Manifest(response.request().url(), normalizedText(bytes), bytes.length);
     }
 
-    private static Map<String, String> variantAttributes(String line) {
-        Map<String, String> out = new HashMap<>();
-        var token = VARIANT_ATTRIBUTE.matcher(line);
-        for (int i = 0; i < line.length();) {
-            if (!token.region(i, line.length()).lookingAt() || out.putIfAbsent(token.group(1), token.group(2)) != null) return null;
-            i = token.end();
-            if (i == line.length()) break;
-            if (line.charAt(i++) != ',' || i == line.length()) return null;
-        }
-        return out;
+    private byte[] prepareManifest(Manifest manifest, HlsPlaylistRewriter.Variant inherited,
+                                   int depth, Kind kind) throws IOException {
+        if (depth > MAX_MANIFEST_DEPTH) throw refused("manifest_depth");
+        String text = kind == Kind.HLS ? rewriteHls(manifest, inherited, depth) : rewriteDash(manifest, depth);
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 2 * MAX_PLAYLIST_BYTES) throw refused("manifest_length");
+        return bytes;
     }
 
-    private static String checkedPlaylist(String text) throws IOException {
-        String[] lines = text.split("\n", -1);
-        if (!lines[0].equals("#EXTM3U") && !lines[0].equals("#EXTM3U\r")) throw refused();
-        StringBuilder result = new StringBuilder("#EXTM3U\n");
-        int segments = 0;
-        boolean targetDuration = false;
-        boolean pendingSegment = false;
-        boolean byterange = false;
-        boolean ended = false;
-        for (int i = 1; i < lines.length; i++) {
-            String line = lines[i].trim();
-            if (line.isEmpty() || (line.startsWith("#") && !line.startsWith("#EXT"))) continue;
-            if (ended || line.length() > 4096 || line.contains("{$") || line.chars().anyMatch(Character::isISOControl)) {
-                throw refused();
+    private static String resourceSuffix(HttpUrl url, HlsPlaylistRewriter.UriRole role) {
+        if (role == HlsPlaylistRewriter.UriRole.VARIANT_PLAYLIST) return ".m3u8";
+        String path = url.encodedPath().toLowerCase(Locale.ROOT);
+        int slash = path.lastIndexOf('/');
+        int dot = path.lastIndexOf('.');
+        if (dot > slash && dot + 1 < path.length()) {
+            String extension = path.substring(dot + 1);
+            if (extension.length() <= 12 && extension.chars().allMatch(ch -> ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9')) {
+                return isFragmentedMp4(path) ? ".mp4" : "." + extension;
             }
-            if (!line.startsWith("#")) {
-                if (!pendingSegment || ++segments > MAX_SEGMENTS) throw refused();
-                pendingSegment = false;
-                byterange = false;
-            } else if (line.equals("#EXT-X-ENDLIST")) {
-                ended = true;
-            } else if (TARGET_DURATION.matcher(line).matches()) {
-                if (targetDuration) throw refused();
-                targetDuration = true;
-            } else if (line.startsWith("#EXTINF:")) {
-                Matcher duration = EXTINF.matcher(line);
-                if (pendingSegment || !duration.matches()) throw refused();
-                pendingSegment = true;
-                line = duration.group(1);
-            } else if (EXT_BYTE_RANGE.matcher(line).matches()) {
-                if (!pendingSegment || byterange) throw refused();
-                byterange = true;
-            } else if (!VALUE_TAG.matcher(line).matches() && !EXT_MAP.matcher(line).matches()
-                    && !line.equals("#EXT-X-PLAYLIST-TYPE:VOD") && !line.equals("#EXT-X-DISCONTINUITY")
-                    && !line.equals("#EXT-X-INDEPENDENT-SEGMENTS") && !line.equals("#EXT-X-KEY:METHOD=NONE")) {
-                throw refused();
-            }
-            result.append(line).append('\n');
         }
-        if (!ended || !targetDuration || pendingSegment || segments == 0) throw refused();
-        return result.toString();
+        return role == HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT ? ".ts" : ".bin";
+    }
+
+    private String register(HttpUrl url, HlsPlaylistRewriter.UriRole role,
+                            HlsPlaylistRewriter.Variant variant, int depth) throws IOException {
+        requireTarget(url);
+        ResourceKey key = new ResourceKey(url, role, variant);
+        synchronized (resources) {
+            String existing = resourceNames.get(key);
+            if (existing != null) return existing;
+            if (resources.size() + templates.size() >= MAX_SEGMENTS) throw refused("resource_count");
+            String suffix = resourceSuffix(url, role);
+            String path = prefix + "resource/" + (resources.size() + templates.size()) + suffix;
+            resourceNames.put(key, path);
+            resources.put(path, new Resource(key, depth));
+            return path;
+        }
+    }
+
+    private String rewriteHls(Manifest manifest, HlsPlaylistRewriter.Variant inherited, int depth) throws IOException {
+        String text = manifest.text();
+        if (!text.startsWith("#EXTM3U")) throw refused("manifest");
+        boolean master = text.contains("#EXT-X-STREAM-INF:");
+        if (!master && !text.contains("#EXT-X-ENDLIST")) throw refused("not_vod");
+        if (master && text.contains("#EXT-X-ENDLIST")) throw refused("manifest");
+        if (text.contains("#EXT-X-CONTENT-STEERING:")) throw refused("hls_external_steering");
+        if (text.contains("{$")) throw refused("unresolved_hls_variable");
+        for (String line : text.split("\n")) {
+            if (line.length() > 8192) throw refused("manifest_line");
+            validateHlsUriAttributes(line.trim());
+        }
+        HlsPlaylistRewriter.Result rewritten;
+        try {
+            rewritten = HlsPlaylistRewriter.rewrite(text, inherited, (uri, cacheable, context) -> {
+                try {
+                    HttpUrl target = manifest.url().resolve(uri);
+                    String path = register(target, context.role(), context.variant(), depth + 1);
+                    return new HlsPlaylistRewriter.MappedUri(path, path);
+                } catch (IOException denied) { throw new IllegalArgumentException(denied); }
+            });
+        } catch (IllegalArgumentException failure) { throw refused("manifest_target"); }
+        if (depth == 0) declaredVideoVariantCount = (int) rewritten.variants().stream()
+                .filter(entry -> entry.variant().kind() == HlsPlaylistRewriter.VariantKind.STREAM).count();
+        if (!master && hlsAdFilter != null) {
+            HlsAdTimeline timeline;
+            try { timeline = HlsAdTimeline.from(text, hlsAdFilter.apply(text)); }
+            catch (RuntimeException unavailable) { throw refused("hls_ad_policy_unavailable"); }
+            if (inherited == null) {
+                if (depth == 0) directAdTimeline = timeline;
+            } else if (inherited.kind() == HlsPlaylistRewriter.VariantKind.STREAM) {
+                variantAdTimelines.merge(inherited, timeline,
+                        (first, next) -> first.sameCuts(next) ? first : HlsAdTimeline.NONE);
+            }
+        }
+        // URI attributes left inline by the rewriter must not carry a remote location.
+        var attribute = Pattern.compile("(?:[A-Z0-9-]*URI)=\"([^\"]*)\"").matcher(rewritten.text());
+        while (attribute.find()) {
+            String uri = attribute.group(1);
+            if (!uri.startsWith(prefix) && !uri.startsWith("data:")) throw refused("manifest_uri");
+        }
+        return rewritten.text();
+    }
+
+    private static void validateHlsUriAttributes(String line) throws IOException {
+        if (!line.startsWith("#") || !line.regionMatches(true, 0, "#EXT", 0, 4)
+                || !URI_ASSIGNMENT.matcher(line).find()) return;
+        int colon = line.indexOf(':');
+        if (colon < 0) throw refused("manifest_uri");
+        Set<String> names = new HashSet<>();
+        int cursor = colon + 1;
+        while (cursor < line.length()) {
+            while (cursor < line.length() && Character.isWhitespace(line.charAt(cursor))) cursor++;
+            int nameStart = cursor;
+            while (cursor < line.length() && isAttributeNameChar(line.charAt(cursor))) cursor++;
+            if (cursor == nameStart) throw refused("manifest_uri");
+            String name = line.substring(nameStart, cursor);
+            if (!names.add(name)) throw refused("manifest_uri");
+            boolean spacedName = cursor < line.length() && Character.isWhitespace(line.charAt(cursor));
+            while (cursor < line.length() && Character.isWhitespace(line.charAt(cursor))) cursor++;
+            if (name.equalsIgnoreCase("URI") && spacedName) throw refused("manifest_uri");
+            if (cursor >= line.length() || line.charAt(cursor++) != '=') throw refused("manifest_uri");
+            boolean spacedValue = cursor < line.length() && Character.isWhitespace(line.charAt(cursor));
+            while (cursor < line.length() && Character.isWhitespace(line.charAt(cursor))) cursor++;
+            boolean quoted = cursor < line.length() && line.charAt(cursor) == '"';
+            if (quoted && spacedValue) throw refused("manifest_uri");
+            int valueStart = quoted ? ++cursor : cursor;
+            if (quoted) {
+                while (cursor < line.length() && line.charAt(cursor) != '"') {
+                    if (Character.isISOControl(line.charAt(cursor))) throw refused("manifest_uri");
+                    cursor++;
+                }
+                if (cursor >= line.length()) throw refused("manifest_uri");
+                String value = line.substring(valueStart, cursor++);
+                while (cursor < line.length() && Character.isWhitespace(line.charAt(cursor))) cursor++;
+                if (name.equalsIgnoreCase("URI")) {
+                    if (!name.equals("URI") || value.isEmpty()) throw refused("manifest_uri");
+                    if (value.regionMatches(true, 0, "data:", 0, 5)
+                            && !line.startsWith("#EXT-X-KEY:") && !line.startsWith("#EXT-X-SESSION-KEY:")) {
+                        throw refused("inline_manifest_reference");
+                    }
+                }
+            } else {
+                while (cursor < line.length() && line.charAt(cursor) != ',') {
+                    char ch = line.charAt(cursor++);
+                    if (ch == '"' || Character.isISOControl(ch)) throw refused("manifest_uri");
+                }
+                String value = line.substring(valueStart, cursor).trim();
+                if (value.isEmpty() || name.equalsIgnoreCase("URI")) throw refused("manifest_uri");
+            }
+            if (cursor == line.length()) return;
+            if (line.charAt(cursor++) != ',') throw refused("manifest_uri");
+            if (cursor == line.length()) throw refused("manifest_uri");
+        }
+    }
+
+    private static boolean isAttributeNameChar(char value) {
+        return value >= 'A' && value <= 'Z' || value >= 'a' && value <= 'z'
+                || value >= '0' && value <= '9' || value == '-';
+    }
+
+    private static final Pattern URI_ASSIGNMENT = Pattern.compile("(?i)URI\\s*=");
+    private static final Pattern SDP_CONNECTION = Pattern.compile("(?m)^\r?c=IN IP");
+    private static final Pattern DASH_VARIABLE = Pattern.compile("\\$\\$|\\$(RepresentationID|Number|Bandwidth|Time)(%0([1-9][0-9]?)d)?\\$");
+
+    private record Substitution(String name, int width, Set<String> allowed) {}
+
+    private record Template(String pathPrefix, Pattern leaf, String remote,
+                            List<Substitution> substitutions, HlsPlaylistRewriter.UriRole role, int depth) {
+        HttpUrl resolve(String path) throws IOException {
+            if (!path.startsWith(pathPrefix)) return null;
+            Matcher match = leaf.matcher(path.substring(pathPrefix.length()));
+            if (!match.matches()) return null;
+            String result = remote;
+            Map<String, String> values = new HashMap<>();
+            for (int i = 0; i < substitutions.size(); i++) {
+                Substitution substitution = substitutions.get(i);
+                String value = match.group(i + 1);
+                if (substitution.name().equals("RepresentationID")) {
+                    if (!substitution.allowed().contains(value)) return null;
+                } else {
+                    if (value.length() > Math.max(19, substitution.width())) return null;
+                    try { if (Long.parseLong(value) < 0) return null; }
+                    catch (NumberFormatException invalid) { return null; }
+                }
+                String canonical = substitution.name().equals("RepresentationID") ? value : Long.toString(Long.parseLong(value));
+                if (!substitution.name().equals("RepresentationID")) {
+                    String expected = substitution.width() == 0 ? canonical
+                            : String.format(Locale.ROOT, "%0" + substitution.width() + "d", Long.parseLong(value));
+                    if (!expected.equals(value)) return null;
+                }
+                String previous = values.putIfAbsent(substitution.name(), canonical);
+                if (previous != null && !previous.equals(canonical)) return null;
+                result = result.replace("WEBHTVTEMPLATE" + i + "END", value);
+            }
+            HttpUrl target = HttpUrl.parse(result);
+            requireTarget(target);
+            return target;
+        }
+    }
+
+    private String registerTemplate(HttpUrl base, String uri, Element owner, HlsPlaylistRewriter.UriRole role, int depth) throws IOException {
+        Matcher matcher = DASH_VARIABLE.matcher(uri);
+        StringBuilder remote = new StringBuilder();
+        StringBuilder leaf = new StringBuilder("item");
+        StringBuilder regex = new StringBuilder("item");
+        List<Substitution> substitutions = new ArrayList<>();
+        int position = 0;
+        while (matcher.find()) {
+            String literal = uri.substring(position, matcher.start());
+            if (literal.contains("$")) throw refused("dash_template");
+            remote.append(literal);
+            if (matcher.group().equals("$$")) remote.append('$');
+            else {
+                String name = matcher.group(1);
+                int width = matcher.group(3) == null ? 0 : Integer.parseInt(matcher.group(3));
+                if (width > 19 || name.equals("RepresentationID") && width != 0) throw refused("dash_template");
+                Set<String> allowed = name.equals("RepresentationID") ? representationIds(owner) : Set.of();
+                if (name.equals("RepresentationID") && allowed.isEmpty()) throw refused("dash_template");
+                int index = substitutions.size();
+                remote.append("WEBHTVTEMPLATE").append(index).append("END");
+                leaf.append('-').append(matcher.group());
+                regex.append('-').append(name.equals("RepresentationID") ? "([A-Za-z0-9_.~-]{1,128})" : "([0-9]{1,19})");
+                substitutions.add(new Substitution(name, width, allowed));
+            }
+            position = matcher.end();
+        }
+        String tail = uri.substring(position);
+        if (tail.contains("$") || uri.contains("WEBHTVTEMPLATE")) throw refused("dash_template");
+        remote.append(tail);
+        if (substitutions.isEmpty()) return register(base.resolve(remote.toString()), role, null, depth);
+        // Only URL path/query values may vary; scheme, authority and traversal cannot be substituted.
+        HttpUrl checked = base.resolve(remote.toString());
+        requireTarget(checked);
+        if (checked.host().contains("WEBHTVTEMPLATE".toLowerCase(Locale.ROOT))
+                || checked.username().contains("WEBHTVTEMPLATE") || checked.password().contains("WEBHTVTEMPLATE")) throw refused("dash_template");
+        synchronized (resources) {
+            if (resources.size() + templates.size() >= MAX_SEGMENTS) throw refused("resource_count");
+            String path = prefix + "template/" + (resources.size() + templates.size()) + "/";
+            templates.add(new Template(path, Pattern.compile(regex + "\\.m4s"), checked.toString(), List.copyOf(substitutions), role, depth));
+            return path + leaf + ".m4s";
+        }
+    }
+
+    private static Set<String> representationIds(Element owner) {
+        Set<String> ids = new HashSet<>();
+        for (Node current = owner; current instanceof Element element; current = current.getParentNode()) {
+            if (localName(element).equals("Representation")) {
+                String id = element.getAttribute("id");
+                if (id.matches("[A-Za-z0-9_.~-]{1,128}")) ids.add(id);
+                return Set.copyOf(ids);
+            }
+            var representations = element.getElementsByTagNameNS("*", "Representation");
+            for (int i = 0; i < representations.getLength(); i++) {
+                String id = ((Element) representations.item(i)).getAttribute("id");
+                if (id.matches("[A-Za-z0-9_.~-]{1,128}")) ids.add(id);
+            }
+            if (!ids.isEmpty()) return Set.copyOf(ids);
+        }
+        return Set.of();
+    }
+
+    private String rewriteDash(Manifest manifest, int depth) throws IOException {
+        try {
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setNamespaceAware(true);
+            String upper = manifest.text().toUpperCase(Locale.ROOT);
+            if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) throw refused("dash_entity");
+            factory.setExpandEntityReferences(false);
+            var builder = factory.newDocumentBuilder();
+            builder.setEntityResolver((publicId, systemId) -> { throw new org.xml.sax.SAXException("External entity refused"); });
+            var document = builder.parse(new InputSource(new StringReader(manifest.text())));
+            Element root = document.getDocumentElement();
+            if (!localName(root).equals("MPD") || "dynamic".equals(root.getAttribute("type"))) throw refused("dash_manifest");
+            materializeDashSegments(root);
+            rewriteDashElement(root, manifest.url(), depth + 1, 0);
+            TransformerFactory transforms = TransformerFactory.newInstance();
+            var output = new BoundedStringWriter(2 * MAX_PLAYLIST_BYTES);
+            transforms.newTransformer().transform(new DOMSource(document), new StreamResult(output));
+            return output.toString();
+        } catch (IOException failure) { throw failure; }
+        catch (Exception invalid) { throw refused("dash_manifest"); }
+    }
+
+    private record DashCost(long nodes, long chars) {}
+
+    private static final class BoundedStringWriter extends Writer {
+        private final StringBuilder value = new StringBuilder();
+        private final int limit;
+        BoundedStringWriter(int limit) { this.limit = limit; }
+        private void reserve(int length) throws IOException {
+            if (length < 0 || length > limit - value.length()) throw new IOException("Manifest output bound");
+        }
+        @Override public void write(char[] data, int offset, int length) throws IOException {
+            reserve(length);
+            value.append(data, offset, length);
+        }
+        @Override public void write(String data, int offset, int length) throws IOException {
+            reserve(length);
+            value.append(data, offset, offset + length);
+        }
+        @Override public void write(int character) throws IOException {
+            reserve(1);
+            value.append((char) character);
+        }
+        @Override public void flush() { }
+        @Override public void close() { }
+        @Override public String toString() { return value.toString(); }
+    }
+
+    private static DashCost dashCost(Element root, IdentityHashMap<Element, DashCost> cache) throws IOException {
+        DashCost known = cache.get(root);
+        if (known != null) return known;
+        long nodes = 0;
+        long chars = 0;
+        ArrayDeque<Node> pending = new ArrayDeque<>();
+        pending.push(root);
+        while (!pending.isEmpty()) {
+            Node node = pending.pop();
+            nodes++;
+            if (nodes > MAX_DASH_MATERIALIZED_NODES || chars > MAX_DASH_MATERIALIZED_CHARS) {
+                throw refused("dash_expansion");
+            }
+            String name = node.getNodeName();
+            if (name != null) chars += name.length();
+            String text = node.getNodeValue();
+            if (text != null) chars += text.length();
+            if (node instanceof Element element) {
+                var attributes = element.getAttributes();
+                for (int i = 0; i < attributes.getLength(); i++) {
+                    Node attribute = attributes.item(i);
+                    nodes++;
+                    chars += attribute.getNodeName().length();
+                    if (attribute.getNodeValue() != null) chars += attribute.getNodeValue().length();
+                }
+            }
+            for (Node child = node.getFirstChild(); child != null; child = child.getNextSibling()) pending.push(child);
+        }
+        DashCost cost = new DashCost(nodes, chars);
+        cache.put(root, cost);
+        return cost;
+    }
+
+    private static void preflightDashMaterialization(Element root, org.w3c.dom.NodeList representations) throws IOException {
+        if (representations.getLength() > MAX_SEGMENTS) throw refused("resource_count");
+        IdentityHashMap<Element, DashCost> costs = new IdentityHashMap<>();
+        long expandedNodes = 0;
+        long expandedChars = 0;
+        for (int i = 0; i < representations.getLength(); i++) {
+            Node representation = representations.item(i);
+            for (Node scope = representation; scope instanceof Element owner; scope = scope.getParentNode()) {
+                for (Node node = owner.getFirstChild(); node != null; node = node.getNextSibling()) {
+                    if (!(node instanceof Element descriptor) || !segmentDescriptor(descriptor)) continue;
+                    DashCost cost = dashCost(descriptor, costs);
+                    expandedNodes += cost.nodes();
+                    expandedChars += cost.chars();
+                    if (expandedNodes > MAX_DASH_MATERIALIZED_NODES
+                            || expandedChars > MAX_DASH_MATERIALIZED_CHARS) throw refused("dash_expansion");
+                }
+            }
+        }
+    }
+
+    private static boolean segmentDescriptor(Element element) {
+        return List.of("SegmentTemplate", "SegmentList", "SegmentBase").contains(localName(element));
+    }
+
+    private static void materializeDashSegments(Element root) throws IOException {
+        var representations = root.getElementsByTagNameNS("*", "Representation");
+        preflightDashMaterialization(root, representations);
+        for (int i = 0; i < representations.getLength(); i++) {
+            Element representation = (Element) representations.item(i);
+            Element combined = null;
+            for (Node scope = representation; scope instanceof Element owner; scope = scope.getParentNode()) {
+                for (Node node = owner.getFirstChild(); node != null; node = node.getNextSibling()) {
+                    if (!(node instanceof Element descriptor) || !segmentDescriptor(descriptor)) continue;
+                    if (combined == null) combined = (Element) descriptor.cloneNode(true);
+                    else if (localName(combined).equals(localName(descriptor))) {
+                        var attributes = descriptor.getAttributes();
+                        for (int j = 0; j < attributes.getLength(); j++) {
+                            Node attribute = attributes.item(j);
+                            if (!combined.hasAttribute(attribute.getNodeName())) combined.setAttributeNS(
+                                    attribute.getNamespaceURI(), attribute.getNodeName(), attribute.getNodeValue());
+                        }
+                        Set<String> present = new HashSet<>();
+                        for (Node next = combined.getFirstChild(); next != null; next = next.getNextSibling()) {
+                            if (next instanceof Element existing) present.add(localName(existing));
+                        }
+                        for (Node child = descriptor.getFirstChild(); child != null; child = child.getNextSibling()) {
+                            if (child instanceof Element inherited && !present.contains(localName(inherited))) combined.appendChild(inherited.cloneNode(true));
+                        }
+                    }
+                    break;
+                }
+            }
+            if (combined != null) {
+                List<Node> old = new ArrayList<>();
+                for (Node child = representation.getFirstChild(); child != null; child = child.getNextSibling()) {
+                    if (child instanceof Element descriptor && segmentDescriptor(descriptor)) old.add(child);
+                }
+                for (Node child : old) representation.removeChild(child);
+                representation.appendChild(combined);
+            }
+        }
+        // All effective descriptors now live under the representation whose BaseURL applies.
+        var all = root.getElementsByTagNameNS("*", "*");
+        List<Node> obsolete = new ArrayList<>();
+        for (int i = 0; i < all.getLength(); i++) {
+            Element element = (Element) all.item(i);
+            if (segmentDescriptor(element) && element.getParentNode() instanceof Element parent
+                    && !localName(parent).equals("Representation")) obsolete.add(element);
+        }
+        for (Node node : obsolete) node.getParentNode().removeChild(node);
+    }
+
+    private static String localName(Element element) {
+        return element.getLocalName() == null ? element.getTagName() : element.getLocalName();
+    }
+
+    private static HttpUrl resolveDashBase(HttpUrl inherited, Element element) throws IOException {
+        String xmlBase = element.getAttributeNS(XMLConstants.XML_NS_URI, "base");
+        HttpUrl base = xmlBase.isEmpty() ? inherited : inherited.resolve(xmlBase);
+        requireTarget(base);
+        HttpUrl target = base.resolve(element.getTextContent().strip());
+        requireTarget(target);
+        return target;
+    }
+
+    private void rewriteDashElement(Element element, HttpUrl inheritedBase, int depth, int xmlDepth) throws IOException {
+        if (xmlDepth > 128) throw refused("manifest_depth");
+        HttpUrl base = inheritedBase;
+        String xmlBase = element.getAttributeNS(XMLConstants.XML_NS_URI, "base");
+        if (!xmlBase.isEmpty()) {
+            base = base.resolve(xmlBase);
+            requireTarget(base);
+            element.removeAttributeNS(XMLConstants.XML_NS_URI, "base");
+        }
+        List<Element> children = new ArrayList<>();
+        List<Element> bases = new ArrayList<>();
+        for (Node node = element.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element child) {
+                children.add(child);
+                if (localName(child).equals("BaseURL")) bases.add(child);
+            }
+        }
+        HttpUrl childBase = base;
+        if (!bases.isEmpty()) {
+            childBase = resolveDashBase(base, bases.get(0));
+            requireTarget(childBase);
+            for (Element item : bases) {
+                HttpUrl target = resolveDashBase(base, item);
+                item.removeAttributeNS(XMLConstants.XML_NS_URI, "base");
+                item.setTextContent(register(target, element.getElementsByTagNameNS("*", "SegmentBase").getLength() > 0
+                        ? HlsPlaylistRewriter.UriRole.OTHER : HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT, null, depth));
+            }
+        }
+        String name = localName(element);
+        if (name.equals("SegmentTemplate")) {
+            for (String attribute : List.of("media", "initialization", "index")) {
+                if (element.hasAttribute(attribute)) element.setAttribute(attribute,
+                        registerTemplate(childBase, element.getAttribute(attribute), element,
+                                attribute.equals("media") ? HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT : HlsPlaylistRewriter.UriRole.OTHER, depth));
+            }
+        } else if (name.equals("SegmentURL") || name.equals("Initialization") || name.equals("RepresentationIndex")) {
+            for (String attribute : List.of("media", "index", "sourceURL")) {
+                if (element.hasAttribute(attribute)) element.setAttribute(attribute,
+                        register(childBase.resolve(element.getAttribute(attribute)),
+                                name.equals("SegmentURL") ? HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT : HlsPlaylistRewriter.UriRole.OTHER,
+                                null, depth));
+            }
+        }
+        if (name.equals("UTCTiming") && element.hasAttribute("value")
+                && !element.getAttribute("schemeIdUri").contains("direct")) {
+            element.setAttribute("value", register(childBase.resolve(element.getAttribute("value")),
+                    HlsPlaylistRewriter.UriRole.OTHER, null, depth));
+        }
+        if (name.equals("Location") || name.equals("PatchLocation")) throw refused("dash_reference");
+        var attributes = element.getAttributes();
+        for (int i = 0; i < attributes.getLength(); i++) {
+            Node attribute = attributes.item(i);
+            String attributeName = attribute.getNodeName();
+            if ("href".equals(attribute.getLocalName()) || "href".equals(attributeName)) throw refused("dash_reference");
+            String value = attribute.getNodeValue();
+            if (!attributeName.startsWith("xmlns") && !attributeName.equals("schemeIdUri")
+                    && !attributeName.endsWith("schemaLocation") && (value.startsWith("http:") || value.startsWith("https:")
+                    || value.startsWith("file:") || value.startsWith("//"))) throw refused("dash_reference");
+        }
+        for (Element child : children) if (!localName(child).equals("BaseURL")) rewriteDashElement(child, childBase, depth, xmlDepth + 1);
+    }
+
+    private Resource resource(String path) throws IOException {
+        Resource fixed = resources.get(path);
+        if (fixed != null) return fixed;
+        synchronized (resources) {
+            for (Template template : templates) {
+                HttpUrl url = template.resolve(path);
+                if (url != null) return new Resource(new ResourceKey(url, template.role(), null), template.depth());
+            }
+        }
+        return null;
     }
 
     private Fetch fetch(HttpUrl url, boolean head, String range, boolean probe) throws IOException {
@@ -374,7 +875,27 @@ public final class VodMpvQueueTransport implements Closeable {
         }
     }
 
-    private NanoHTTPD.Response relay(HttpUrl target, boolean ts, boolean head, String range, boolean media) throws IOException {
+    private NanoHTTPD.Response manifestResponse(byte[] bytes, String mime, boolean head) {
+        return NanoHTTPD.newFixedLengthResponse(Status.OK, mime,
+                new ByteArrayInputStream(head ? new byte[0] : bytes), bytes.length);
+    }
+
+    private static byte[] sniff(Response response, long length) throws IOException {
+        return response.peekBody(length >= 0 ? Math.min(length, SNIFF_BYTES) : SNIFF_BYTES).bytes();
+    }
+
+    private boolean countsAsMedia(Resource resource) {
+        if (resource == null) return true;
+        if (resource.key.role() != HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT) return false;
+        for (Resource other : resources.values()) {
+            if (other.key.url().equals(resource.key.url())
+                    && other.key.role() != HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT) return false;
+        }
+        return true;
+    }
+
+    private NanoHTTPD.Response relay(HttpUrl target, Resource resource, boolean head, String range) throws IOException {
+        if (resource != null && resource.manifest != null) return manifestResponse(resource.manifest, resource.mime, head);
         Fetch fetch = fetch(target, head, range, false);
         boolean streaming = false;
         try {
@@ -390,17 +911,27 @@ public final class VodMpvQueueTransport implements Closeable {
             if (!partial && response.code() != 200) throw refusedHttp(response);
             CheckedRange checked = partial ? checkContentRange(response, range, head) : null;
             long length = checked == null ? responseLength(response, head) : checked.length();
-            if (!head) {
-                if (hls) {
-                    byte[] bytes = response.peekBody(ts ? 189 : 16).bytes();
-                    if (!(ts ? isTs(bytes) : isFragment(bytes))) throw refused();
-                } else if (checked == null || checked.start() == 0 && length >= 16) {
-                    if (!isMp4(response.peekBody(16).bytes())) throw refused("not_mp4_prefix");
+            if (!head && (checked == null || checked.start() == 0)) {
+                byte[] initial = sniff(response, length);
+                Kind kind = classify(initial, response.header("Content-Type"));
+                if (kind == Kind.MEDIA && needsNativeProbe(initial, checked, length)) {
+                    kind = classifyNativeWindow(response, checked, length);
+                }
+                if (kind != Kind.MEDIA) {
+                    if (partial) throw refused("manifest_range");
+                    int depth = resource == null ? 0 : resource.depth;
+                    byte[] bytes = prepareManifest(readManifest(response), resource == null ? null : resource.key.variant(), depth, kind);
+                    String mime = kind == Kind.HLS ? PLAYLIST_MIME : "application/dash+xml";
+                    if (resource != null) {
+                        resource.mime = mime;
+                        resource.manifest = bytes;
+                    }
+                    return manifestResponse(bytes, mime, false);
                 }
             }
             Status status = partial ? Status.PARTIAL_CONTENT : Status.OK;
-            String mime = ts ? TS_MIME : MP4_MIME;
-            var body = head ? new ByteArrayInputStream(new byte[0]) : fetch.stream(media);
+            String mime = response.header("Content-Type", BINARY_MIME);
+            var body = head ? new ByteArrayInputStream(new byte[0]) : fetch.stream(countsAsMedia(resource));
             NanoHTTPD.Response result = length >= 0
                     ? NanoHTTPD.newFixedLengthResponse(status, mime, body, length)
                     : NanoHTTPD.newChunkedResponse(status, mime, body);
@@ -434,7 +965,7 @@ public final class VodMpvQueueTransport implements Closeable {
         return length;
     }
 
-    private record CheckedRange(long start, long length) {}
+    private record CheckedRange(long start, long length, long total) {}
 
     private static CheckedRange checkContentRange(Response response, String range, boolean head) throws IOException {
         if (range == null || response.headers("Content-Range").size() != 1) throw refused("content_range");
@@ -457,7 +988,7 @@ public final class VodMpvQueueTransport implements Closeable {
             } else if (start != Long.parseLong(first) || (!last.isEmpty() && end > Long.parseLong(last))) {
                 throw refused("content_range");
             }
-            return new CheckedRange(start, length);
+            return new CheckedRange(start, length, total);
         } catch (ArithmeticException | NumberFormatException malformed) {
             throw refused("content_range");
         }
@@ -479,26 +1010,6 @@ public final class VodMpvQueueTransport implements Closeable {
     private static boolean isFragmentedMp4(String path) {
         return path.endsWith(".mp4") || path.endsWith(".m4s") || path.endsWith(".m4a")
                 || path.endsWith(".cmfv") || path.endsWith(".cmfa") || path.endsWith(".mov");
-    }
-
-    private static boolean isMp4(byte[] prefix) {
-        if (prefix.length < 16 || !hasBox(prefix, "ftyp")) return false;
-        long size = ByteBuffer.wrap(prefix).getInt() & 0xffffffffL;
-        return size >= 16 && (size % 4) == 0;
-    }
-
-    private static boolean isFragment(byte[] prefix) {
-        return isMp4(prefix) || hasBox(prefix, "styp") || hasBox(prefix, "sidx")
-                || hasBox(prefix, "moof") || hasBox(prefix, "mdat") || hasBox(prefix, "emsg");
-    }
-
-    private static boolean isTs(byte[] prefix) {
-        return prefix.length != 0 && prefix[0] == 0x47 && (prefix.length < 189 || prefix[188] == 0x47);
-    }
-
-    private static boolean hasBox(byte[] prefix, String type) {
-        return prefix.length >= 8 && prefix[4] == type.charAt(0) && prefix[5] == type.charAt(1)
-                && prefix[6] == type.charAt(2) && prefix[7] == type.charAt(3);
     }
 
     private static boolean sameOrigin(HttpUrl first, HttpUrl second) {
@@ -614,7 +1125,10 @@ public final class VodMpvQueueTransport implements Closeable {
             if (query != null && !query.isEmpty()) return empty(Status.NOT_FOUND);
             String path = request.getUri();
             boolean root = rootPath.equals(path);
-            HttpUrl target = root ? upstream : resources.get(path);
+            Resource resource;
+            try { resource = root ? null : resource(path); }
+            catch (IOException denied) { return empty(Status.NOT_FOUND); }
+            HttpUrl target = root ? upstream : resource == null ? null : resource.key.url();
             if (target == null) return empty(Status.NOT_FOUND);
             boolean head = request.getMethod() == Method.HEAD;
             if (!head && request.getMethod() != Method.GET) {
@@ -624,12 +1138,10 @@ public final class VodMpvQueueTransport implements Closeable {
             }
             String range = request.getHeaders().get("range");
             if (range != null && !validRange(range)) return empty(Status.RANGE_NOT_SATISFIABLE);
-            if (root && hls) {
-                return newFixedLengthResponse(Status.OK, PLAYLIST_MIME, new ByteArrayInputStream(playlist), playlist.length);
-            }
+            if (root && playlist != null) return manifestResponse(playlist, rootMime, head);
             try {
                 if (!head) nativeMediaRequest = true;
-                return relay(target, hls && path.endsWith(".ts"), head, range, !hls || mediaResourcePaths.contains(path));
+                return relay(target, resource, head, range);
             } catch (IOException | RuntimeException ignored) {
                 return empty(BAD_GATEWAY);
             }

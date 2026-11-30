@@ -90,6 +90,11 @@ local function runtime(prefetch_value)
 end
 
 local function verify()
+    local generic = runtime(false)
+    generic.arm("1", root .. "index.media")
+    generic.expect("1", 1, "ARMED", 81, 150)
+    equal(generic.appended, 1)
+
     local s = runtime(false)
     local initial_writes = s.writes
     s.arm("1", uri)
@@ -121,6 +126,10 @@ local function verify()
     s.ack("1", "4")
     equal(s.output, "")
     s.done(150, "eof")
+    s.expect("1", 5, "TERMINATED", 81, 150, "NEXT_EOF")
+    s.done(150, "eof")
+    s.expect("1", 5, "TERMINATED", 81, 150, "NEXT_EOF")
+    s.ack("1", "5")
     equal(s.output, "")
 
     s = runtime(true)

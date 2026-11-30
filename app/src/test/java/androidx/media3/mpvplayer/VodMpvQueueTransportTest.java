@@ -7,6 +7,10 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.experimental.runners.Enclosed;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
@@ -35,7 +39,10 @@ import okio.Okio;
 import okio.Source;
 import okio.Timeout;
 
+@RunWith(Enclosed.class)
 public class VodMpvQueueTransportTest {
+
+    public static class HostTransport {
 
     private static final String MP4 = "https://media.example/next.mp4?signature=private";
     private static final String HLS = "https://media.example/hls/next.m3u8?signature=private";
@@ -48,14 +55,14 @@ public class VodMpvQueueTransportTest {
     private static final String MEDIA_PLAYLIST = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n";
 
     @Test
-    public void opaqueDownloadBecomesMp4LeaseOnlyAfterMediaProof() throws Exception {
+    public void opaqueDownloadBecomesGenericLeaseWithoutFormatProof() throws Exception {
         String opaque = "https://media.example/download?signature=fixture%7Cvalue";
         List<Request> upstream = new CopyOnWriteArrayList<>();
         try (var lease = open(opaque, Map.of("User-Agent", "item-agent"), request -> {
             upstream.add(request);
             return video(request);
         })) {
-            assertTrue(lease.playbackUrl().matches(LEASE + "index\\.mp4"));
+            assertTrue(lease.playbackUrl().matches(LEASE + "index\\.media"));
             assertFalse("prefix verification is not native prefetch", lease.hasNativeMediaRequest());
             try (var input = local(lease.playbackUrl()).getInputStream()) {
                 assertArrayEquals(VIDEO, input.readAllBytes());
@@ -65,6 +72,54 @@ public class VodMpvQueueTransportTest {
             assertEquals(upstream.get(0).url(), upstream.get(1).url());
         }
         assertThrows(IOException.class, () -> open(opaque, Map.of(), request -> playlist(request, MEDIA_PLAYLIST)));
+    }
+
+    @Test
+    public void progressiveMediaIsNotRestrictedToMp4HeadersSuffixesOrMimeTypes() throws Exception {
+        byte[] bytes = {(byte) 0x1a, 0x45, (byte) 0xdf, (byte) 0xa3, (byte) 0x93, 0x42, (byte) 0x82, (byte) 0x88,
+                'm', 'a', 't', 'r', 'o', 's', 'k', 'a', 0, 1, 2, 3, 4, 5, 6, 7};
+        List<String> paths = List.of("download", "episode.mkv", "episode.webm", "episode.ts", "episode.flv", "episode.custom");
+        for (String path : paths) {
+            List<Request> requests = new CopyOnWriteArrayList<>();
+            try (var lease = open("https://media.example/" + path + "?signature=fixture%7Cvalue", Map.of(), request -> {
+                requests.add(request);
+                return progressive(request, bytes, "application/octet-stream");
+            })) {
+                assertTrue(path, lease.playbackUrl().matches(LEASE + "index\\.media"));
+                assertEquals("bytes=0-4095", requests.get(0).header("Range"));
+                assertEquals(null, lease.queueEvidence().firstMediaRead());
+                assertFalse(lease.hasNativeMediaRequest());
+                var full = local(lease.playbackUrl());
+                try (var body = full.getInputStream()) {
+                    assertEquals(200, full.getResponseCode());
+                    assertTrue(full.getContentType().startsWith("application/octet-stream"));
+                    assertArrayEquals(bytes, body.readAllBytes());
+                }
+                assertTrue(lease.queueEvidence().firstMediaRead().bytes() > 0);
+                var range = local(lease.playbackUrl());
+                range.setRequestProperty("Range", "bytes=16-");
+                try (var body = range.getInputStream()) {
+                    assertEquals(206, range.getResponseCode());
+                    assertEquals("bytes 16-23/24", range.getHeaderField("Content-Range"));
+                    assertArrayEquals(Arrays.copyOfRange(bytes, 16, 24), body.readAllBytes());
+                }
+                assertEquals("fixture|value", requests.get(0).url().queryParameter("signature"));
+            }
+        }
+    }
+
+    @Test
+    public void progressiveContentTypeIsPreservedInsteadOfInventingMp4() throws Exception {
+        for (String mime : List.of("video/x-matroska", "video/webm", "video/mp2t", "text/plain")) {
+            byte[] payload = {(byte) 0x47, 1, 2, 3, 4, 5, 6, 7};
+            try (var lease = open("https://media.example/stream", Map.of(), request -> progressive(request, payload, mime))) {
+                var full = local(lease.playbackUrl());
+                try (var body = full.getInputStream()) {
+                    assertTrue(mime, full.getContentType().startsWith(mime));
+                    assertArrayEquals(payload, body.readAllBytes());
+                }
+            }
+        }
     }
 
     @Test
@@ -93,7 +148,7 @@ public class VodMpvQueueTransportTest {
 
     @Test
     public void mp4AdmissionProbeAndNativeHeadDoNotCountAsMediaRead() throws Exception {
-        try (var lease = open(MP4, Map.of(), VodMpvQueueTransportTest::video)) {
+        try (var lease = open(MP4, Map.of(), HostTransport::video)) {
             assertEquals(null, lease.queueEvidence().firstMediaRead());
             var head = local(lease.playbackUrl());
             head.setRequestMethod("HEAD");
@@ -144,7 +199,7 @@ public class VodMpvQueueTransportTest {
         });
         String playback = lease.playbackUrl();
         try (lease) {
-            assertTrue(playback.matches(LEASE + "index\\.mp4"));
+            assertTrue(playback.matches(LEASE + "index\\.media"));
             HttpURLConnection full = local(playback);
             full.setRequestProperty("Authorization", "must-not-forward");
             full.setRequestProperty("Cookie", "must-not-forward");
@@ -230,15 +285,18 @@ public class VodMpvQueueTransportTest {
     }
 
     @Test
-    public void masterWithMultipleVariantsDoesNotFetchAnyChild() {
+    public void masterWithMultipleVariantsDoesNotEagerlyFetchAnyChild() throws Exception {
         List<Request> upstream = new CopyOnWriteArrayList<>();
         String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=540000\na.m3u8\n"
                 + "#EXT-X-STREAM-INF:BANDWIDTH=720000\nb.m3u8\n";
-        assertThrows(IOException.class, () -> open(HLS, Map.of(), request -> {
+        try (var lease = open(HLS, Map.of(), request -> {
             upstream.add(request);
             return playlist(request, master);
-        }));
-        assertEquals(1, upstream.size());
+        })) {
+            assertEquals(1, upstream.size());
+            assertEquals(2L, localText(lease.playbackUrl()).lines().filter(line -> line.startsWith("#EXT-X-STREAM-INF")).count());
+            assertEquals(1, upstream.size());
+        }
     }
 
     @Test
@@ -263,15 +321,15 @@ public class VodMpvQueueTransportTest {
             }
             return playlist(request, MEDIA_PLAYLIST + "#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n");
         })) {
+            assertEquals(1, upstream.size());
+            String master = localText(lease.playbackUrl());
+            String child = master.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            String media = localText(URI.create(lease.playbackUrl()).resolve(child).toString());
             assertEquals(2, upstream.size());
             assertEquals("/hls/variant/finite.m3u8", upstream.get(1).url().encodedPath());
-            try (var body = local(lease.playbackUrl()).getInputStream()) {
-                String text = new String(body.readAllBytes(), StandardCharsets.UTF_8);
-                assertTrue(text.contains("#EXTINF:6,"));
-                assertTrue(text.contains("/resource/0.ts"));
-                assertFalse(text.contains("variant/finite.m3u8"));
-                assertFalse(text.contains("#EXT-X-STREAM-INF"));
-            }
+            assertTrue(media.contains("#EXTINF:6,"));
+            assertFalse(media.contains("variant/finite.m3u8"));
+            assertFalse(media.contains("#EXT-X-STREAM-INF"));
         }
     }
 
@@ -335,7 +393,7 @@ public class VodMpvQueueTransportTest {
     public void untrustedRootsRedirectsAndLocalRoutesAreDenied() throws Exception {
         for (String input : List.of("file:///tmp/next.mp4", "http://127.0.0.1/next.mp4", "http://0.0.0.0/next.mp4",
                 "https://media.example/proxy/next.mp4", "https://media.example/next.mp4?do=fetch",
-                "https://member@media.example/next.mp4", "https://media.example/next.ts")) {
+                "https://member@media.example/next.mp4")) {
             assertThrows(IOException.class, () -> open(input, Map.of(), request -> {
                 throw new AssertionError("An untrusted root reached the upstream exchange");
             }));
@@ -346,9 +404,9 @@ public class VodMpvQueueTransportTest {
             return redirect(request, "http://localhost/next.mp4");
         }));
         assertEquals(1, upstream.size());
-        try (VodMpvQueueTransport lease = open(MP4, Map.of(), VodMpvQueueTransportTest::video)) {
+        try (VodMpvQueueTransport lease = open(MP4, Map.of(), HostTransport::video)) {
             String root = lease.playbackUrl();
-            assertEquals(404, local(root.replace("index.mp4", "unknown")).getResponseCode());
+            assertEquals(404, local(root.replace("index.media", "unknown")).getResponseCode());
             assertEquals(404, local(root.replace("/mpv-vod-queue/", "/wrong-token/")).getResponseCode());
             HttpURLConnection post = local(root);
             post.setRequestMethod("POST");
@@ -427,14 +485,12 @@ public class VodMpvQueueTransportTest {
                 MEDIA_PLAYLIST + "#EXT-X-CONTENT-STEERING:SERVER-URI=\"https://other.example/steer\"\n"
                         + "#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n",
                 MEDIA_PLAYLIST + "#EXTINF:6,\nhttp://127.0.0.1/segment.ts\n#EXT-X-ENDLIST\n",
-                MEDIA_PLAYLIST + "#EXT-X-MAP:URI=\"data:,inline\"\n#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n",
-                MEDIA_PLAYLIST + "#EXTINF:6,\nnested.m3u8\n#EXT-X-ENDLIST\n",
                 MEDIA_PLAYLIST + "#" + "x".repeat(1024 * 1024) + "\n#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n")) {
             assertThrows(IOException.class, () -> open(HLS, Map.of(), request -> playlist(request, manifest)));
         }
         assertThrows(IOException.class,
                 () -> open(MP4, Map.of(), request -> playlist(request, MEDIA_PLAYLIST)));
-        try (VodMpvQueueTransport lease = open(HLS, Map.of(), VodMpvQueueTransportTest::playlistForPath)) {
+        try (VodMpvQueueTransport lease = open(HLS, Map.of(), HostTransport::playlistForPath)) {
             String root = lease.playbackUrl();
             try (var body = local(root).getInputStream()) {
                 String playlist = new String(body.readAllBytes(), StandardCharsets.UTF_8);
@@ -525,6 +581,384 @@ public class VodMpvQueueTransportTest {
         }
     }
 
+
+    @Test
+    public void opaqueMultivariantAesHlsKeepsAllReferencesOnTheLease() throws Exception {
+        String master = "\uFEFF \t\n#EXTM3U\n#EXT-X-UNKNOWN:harmless\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"main\",URI=\"audio\"\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=540000,AUDIO=\"audio\"\nlow\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=720000,AUDIO=\"audio\"\nhigh\n";
+        String child = MEDIA_PLAYLIST + "#EXT-X-KEY:METHOD=AES-128,X-UNKNOWN=\"safe,comma\",URI=\"https://cdn.example/key.key?token=private\",IV=0x00000000000000000000000000000001\n"
+                + "#EXT-X-MAP:URI=\"init\"\n#EXT-X-UNKNOWN:harmless\n#EXTINF:6,\nencrypted.mkv\n#EXT-X-ENDLIST\n";
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        byte[] encrypted = new byte[]{1, 2, 3, 4, 5, 6, 7, 8};
+        try (var lease = open("https://media.example/download?signature=fixture%7Cvalue",
+                Map.of("Authorization", "only-origin"), request -> {
+                    requests.add(request);
+                    String path = request.url().encodedPath();
+                    if (path.equals("/download")) return answer(request, 200, "application/octet-stream", master.getBytes(StandardCharsets.UTF_8)).build();
+                    if (List.of("/low", "/high", "/audio").contains(path)) return playlist(request, child);
+                    return answer(request, 200, "application/octet-stream", encrypted).build();
+                })) {
+            assertTrue(lease.playbackUrl().matches(LEASE + "index\\.m3u8"));
+            String rewritten = localText(lease.playbackUrl());
+            assertEquals(2L, rewritten.lines().filter(line -> line.startsWith("#EXT-X-STREAM-INF")).count());
+            assertTrue(rewritten.contains("#EXT-X-UNKNOWN:harmless"));
+            String variant = rewritten.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            String media = localText(URI.create(lease.playbackUrl()).resolve(variant).toString());
+            assertTrue(media.contains("METHOD=AES-128"));
+            assertTrue(media.contains("X-UNKNOWN=\"safe,comma\""));
+            assertTrue(media.contains("IV=0x00000000000000000000000000000001"));
+            assertFalse(media.contains("cdn.example"));
+            assertFalse(media.contains("token=private"));
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+            var keyMatch = java.util.regex.Pattern.compile("(?:^|,)URI=\"([^\"]+)\"").matcher(media.lines()
+                    .filter(line -> line.startsWith("#EXT-X-KEY")).findFirst().orElseThrow());
+            assertTrue(keyMatch.find());
+            String key = keyMatch.group(1);
+            assertTrue(key.endsWith(".key"));
+            try (var body = local(URI.create(lease.playbackUrl()).resolve(key).toString()).getInputStream()) {
+                assertArrayEquals(encrypted, body.readAllBytes());
+            }
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+            Request keyRequest = requests.get(requests.size() - 1);
+            assertEquals("cdn.example", keyRequest.url().host());
+            assertEquals(null, keyRequest.header("Authorization"));
+            String segment = media.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            assertTrue(segment.endsWith(".mkv"));
+            try (var body = local(URI.create(lease.playbackUrl()).resolve(segment).toString()).getInputStream()) {
+                assertArrayEquals(encrypted, body.readAllBytes());
+            }
+            assertTrue(lease.queueEvidence().firstMediaRead().bytes() > 0);
+        }
+    }
+
+    @Test
+    public void dashReferencesAndDeclaredTemplateSubstitutionsStayOnTheLease() throws Exception {
+        String manifest = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\"><BaseURL>https://cdn.example/vod/</BaseURL>"
+                + "<Period><AdaptationSet><Representation id=\"video.1\" bandwidth=\"1000\">"
+                + "<SegmentTemplate initialization=\"init-$RepresentationID$.mp4?secret=init\" media=\"chunk-$RepresentationID$-$Number%05d$.m4s?secret=media\"/>"
+                + "</Representation></AdaptationSet></Period></MPD>";
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        try (var lease = open("https://media.example/download", Map.of("Authorization", "origin-only"), request -> {
+            requests.add(request);
+            return request.url().host().equals("media.example")
+                    ? answer(request, 200, "application/dash+xml", manifest.getBytes(StandardCharsets.UTF_8)).build()
+                    : video(request);
+        })) {
+            assertTrue(lease.playbackUrl().matches(LEASE + "index\\.media"));
+            String xml = localText(lease.playbackUrl());
+            var initMatch = java.util.regex.Pattern.compile("initialization=\"([^\"]+)\"").matcher(xml);
+            assertTrue(initMatch.find());
+            String initRoute = initMatch.group(1).replace("$RepresentationID$", "video.1");
+            try (var body = local(URI.create(lease.playbackUrl()).resolve(initRoute).toString()).getInputStream()) {
+                assertArrayEquals(VIDEO, body.readAllBytes());
+            }
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+            assertFalse(xml.contains("cdn.example"));
+            assertFalse(xml.contains("secret="));
+            var match = java.util.regex.Pattern.compile("media=\"([^\"]+)\"").matcher(xml);
+            assertTrue(match.find());
+            String route = match.group(1).replace("$RepresentationID$", "video.1").replace("$Number%05d$", "00007");
+            String nativeUrl = URI.create(lease.playbackUrl()).resolve(route).toString();
+            try (var body = local(nativeUrl).getInputStream()) { assertArrayEquals(VIDEO, body.readAllBytes()); }
+            Request target = requests.get(requests.size() - 1);
+            assertEquals("https://cdn.example/vod/chunk-video.1-00007.m4s?secret=media", target.url().toString());
+            assertEquals(null, target.header("Authorization"));
+            int before = requests.size();
+            assertEquals(404, local(nativeUrl.replace("video.1", "foreign")).getResponseCode());
+            assertEquals(before, requests.size());
+        }
+    }
+
+    @Test
+    public void unguardedReferenceDocumentsAndXmlEntitiesAreNeverForwardedRaw() {
+        for (String document : List.of(
+                "<MPD><BaseURL>http://127.0.0.1/media</BaseURL></MPD>",
+                "<!DOCTYPE MPD [<!ENTITY ex SYSTEM 'http://127.0.0.1/private'>]><MPD><BaseURL>&ex;</BaseURL></MPD>",
+                "# mpv EDL v0\nhttp://127.0.0.1/media\n",
+                "[playlist]\nFile1=http://127.0.0.1/media\nNumberOfEntries=1\n",
+                "[InternetShortcut]\nURL=http://127.0.0.1/media\n",
+                "#EXTM3U\nhttp://127.0.0.1/media\n")) {
+            assertThrows(IOException.class, () -> open("https://media.example/download", Map.of(), request ->
+                    answer(request, 200, "application/octet-stream", document.getBytes(StandardCharsets.UTF_8)).build()));
+        }
+    }
+
+
+    @Test
+    public void recursiveVariantsResolveAdTimelineUsingTheSelectedBitrate() throws Exception {
+        String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=540000\nlow\n#EXT-X-STREAM-INF:BANDWIDTH=720000\nhigh\n";
+        String low = MEDIA_PLAYLIST + "#EXTINF:6,\na.ts\n#EXTINF:6,\nspot.ts\n#EXTINF:6,\nz.ts\n#EXT-X-ENDLIST\n";
+        String filtered = MEDIA_PLAYLIST + "#EXTINF:6,\na.ts\n#EXTINF:6,\nz.ts\n#EXT-X-ENDLIST\n";
+        try (var lease = VodMpvQueueTransport.open(HLS, Map.of(), chain -> {
+            String path = chain.request().url().encodedPath();
+            return playlist(chain.request(), path.endsWith(".m3u8") ? master : path.endsWith("low") ? low : filtered);
+        }, text -> text.replace("#EXTINF:6,\nspot.ts\n", ""))) {
+            List<String> variants = localText(lease.playbackUrl()).lines().filter(line -> !line.isBlank() && !line.startsWith("#")).toList();
+            localText(URI.create(lease.playbackUrl()).resolve(variants.get(0)).toString());
+            assertEquals(List.of(new HlsAdTimeline.Range(6000, 12000)), lease.adTimeline(540000).ranges());
+            assertTrue(lease.adTimeline().ranges().isEmpty());
+            localText(URI.create(lease.playbackUrl()).resolve(variants.get(1)).toString());
+            assertTrue(lease.adTimeline(720000).ranges().isEmpty());
+            assertTrue(lease.adTimeline().ranges().isEmpty());
+        }
+    }
+
+    @Test
+    public void dashHierarchicalBaseAndInitializationRangesRemainGuarded() throws Exception {
+        String xml = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" xml:base=\"https://cdn.example/root/\"><Period>"
+                + "<BaseURL>child/</BaseURL><AdaptationSet><Representation id=\"v\"><BaseURL>video/</BaseURL>"
+                + "<SegmentList><Initialization sourceURL=\"init.mp4?sig=i\" range=\"0-15\"/>"
+                + "<SegmentURL media=\"part.m4s?sig=p\" mediaRange=\"16-23\" index=\"idx\" indexRange=\"0-7\"/>"
+                + "</SegmentList></Representation></AdaptationSet></Period></MPD>";
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        try (var lease = open("https://media.example/download", Map.of(), request -> {
+            requests.add(request);
+            return request.url().host().equals("media.example")
+                    ? answer(request, 200, "application/dash+xml", xml.getBytes(StandardCharsets.UTF_8)).build() : video(request);
+        })) {
+            String prepared = localText(lease.playbackUrl());
+            assertFalse(prepared.contains("cdn.example"));
+            assertFalse(prepared.contains("xml:base="));
+            assertTrue(prepared.contains("mediaRange=\"16-23\""));
+            var match = java.util.regex.Pattern.compile("sourceURL=\"([^\"]+)\"").matcher(prepared);
+            assertTrue(match.find());
+            var init = local(URI.create(lease.playbackUrl()).resolve(match.group(1)).toString());
+            init.setRequestProperty("Range", "bytes=0-15");
+            try (var body = init.getInputStream()) {
+                assertEquals(206, init.getResponseCode());
+                assertArrayEquals(Arrays.copyOfRange(VIDEO, 0, 16), body.readAllBytes());
+            }
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+            Request target = requests.get(requests.size() - 1);
+            assertEquals("https://cdn.example/root/child/video/init.mp4?sig=i", target.url().toString());
+            assertEquals("bytes=0-15", target.header("Range"));
+        }
+    }
+
+    @Test
+    public void absentMimeDoesNotInventAContainerAndHeadRemainsBodyless() throws Exception {
+        try (var lease = open(MP4, Map.of(), request -> video(request).newBuilder().removeHeader("Content-Type").build())) {
+            var get = local(lease.playbackUrl());
+            try (var body = get.getInputStream()) {
+                assertTrue(get.getContentType().startsWith("application/octet-stream"));
+                assertArrayEquals(VIDEO, body.readAllBytes());
+            }
+            var head = local(lease.playbackUrl());
+            head.setRequestMethod("HEAD");
+            try (var body = head.getInputStream()) {
+                assertEquals(VIDEO.length, head.getContentLength());
+                assertEquals(-1, body.read());
+            }
+        }
+    }
+
+
+    @Test
+    public void utf16ReferenceDocumentsCannotBypassTheNativePlaylistGuard() {
+        for (String text : List.of("[InternetShortcut]\nURL=http://127.0.0.1/private\n",
+                "[playlist]\nFile1=http://127.0.0.1/private\n", "#EXTM3U\nhttp://127.0.0.1/private\n")) {
+            byte[] bytes = ("\uFEFF" + text).getBytes(StandardCharsets.UTF_16LE);
+            assertThrows(IOException.class, () -> open("https://media.example/download", Map.of(), request ->
+                    answer(request, 200, "application/octet-stream", bytes).build()));
+        }
+    }
+
+
+    @Test
+    public void duplicateOrUnquotedHlsUriAttributesCannotEscapeTheRewriter() {
+        for (String tag : List.of(
+                "#EXT-X-KEY:METHOD=AES-128,URI=\"key\",URI=http://127.0.0.1/private",
+                "#EXT-X-KEY:METHOD=AES-128,URI=\"key\",URI=\"http://127.0.0.1/private\"",
+                "#EXT-X-MAP:URI=\"init\",URI=http://127.0.0.1/private",
+                "#EXT-X-MEDIA:TYPE=AUDIO,URI=\"audio\",URI=http://127.0.0.1/private",
+                "#EXT-X-KEY:METHOD=AES-128,URI =\"http://127.0.0.1/private\"",
+                "#EXT-X-KEY:METHOD=AES-128,X=x\"abc,URI=http://127.0.0.1/private,Y=\"abc,URI=\"safe\"",
+                "#EXT-X-KEY:METHOD=AES-128,X= \"a,URI=http://127.0.0.1/private\"")) {
+            String manifest = MEDIA_PLAYLIST + tag + "\n#EXTINF:6,\npart.ts\n#EXT-X-ENDLIST\n";
+            assertThrows(IOException.class, () -> open(HLS, Map.of(), request -> playlist(request, manifest)));
+        }
+    }
+
+
+    @Test
+    public void inheritedDashTemplateUsesEachRepresentationsEffectiveBase() throws Exception {
+        String xml = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"><Period><AdaptationSet>"
+                + "<SegmentTemplate media=\"$Number$.m4s\" initialization=\"init.mp4\"/>"
+                + "<Representation id=\"low\" bandwidth=\"100\"><BaseURL>video-low/</BaseURL></Representation>"
+                + "<Representation id=\"high\" bandwidth=\"200\" xml:base=\"nested/\"><BaseURL>video-high/</BaseURL></Representation>"
+                + "</AdaptationSet></Period></MPD>";
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        try (var lease = open("https://media.example/root/manifest", Map.of(), request -> {
+            requests.add(request);
+            return request.url().encodedPath().endsWith("/manifest")
+                    ? answer(request, 200, "application/dash+xml", xml.getBytes(StandardCharsets.UTF_8)).build() : video(request);
+        })) {
+            String prepared = localText(lease.playbackUrl());
+            var matcher = java.util.regex.Pattern.compile("media=\"([^\"]+)\"").matcher(prepared);
+            List<String> media = new java.util.ArrayList<>();
+            while (matcher.find()) media.add(matcher.group(1));
+            assertEquals(2, media.size());
+            for (String route : media) {
+                try (var body = local(URI.create(lease.playbackUrl()).resolve(route.replace("$Number$", "7")).toString()).getInputStream()) {
+                    assertArrayEquals(VIDEO, body.readAllBytes());
+                }
+            }
+            assertEquals("/root/video-low/7.m4s", requests.get(requests.size() - 2).url().encodedPath());
+            assertEquals("/root/nested/video-high/7.m4s", requests.get(requests.size() - 1).url().encodedPath());
+        }
+    }
+
+
+    @Test
+    public void sdpMimetypeAndLoopbackRtpReferencesNeverReachNativeAsMedia() {
+        for (String mime : List.of("application/sdp", "application/octet-stream")) {
+            String sdp = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=fixture\r\nt=0 0\r\n"
+                    + "c=IN IP4 127.0.0.1\r\nm=audio 40000 RTP/AVP 0\r\n";
+            List<Request> requests = new CopyOnWriteArrayList<>();
+            assertThrows(IOException.class, () -> open("https://media.example/download", Map.of(), request -> {
+                requests.add(request);
+                return answer(request, 200, mime, sdp.getBytes(StandardCharsets.UTF_8)).build();
+            }));
+            assertEquals(1, requests.size());
+        }
+    }
+
+    @Test
+    public void inheritedDashDescriptorExpansionIsBoundedBeforeCloning() {
+        StringBuilder timeline = new StringBuilder();
+        for (int i = 0; i < 100; i++) timeline.append("<S t=\"").append(i * 2L).append("\" d=\"2\"/>\n");
+        StringBuilder representations = new StringBuilder();
+        for (int i = 0; i < 800; i++) representations.append("<Representation id=\"v").append(i)
+                .append("\" bandwidth=\"1000\"><BaseURL>video/").append(i).append("/</BaseURL></Representation>");
+        String xml = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"><Period><AdaptationSet>"
+                + "<SegmentTemplate media=\"$Number$.m4s\"><SegmentTimeline>" + timeline + "</SegmentTimeline></SegmentTemplate>"
+                + representations + "</AdaptationSet></Period></MPD>";
+        assertTrue(xml.getBytes(StandardCharsets.UTF_8).length < 512 * 1024);
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        assertThrows(IOException.class, () -> open("https://media.example/download", Map.of(), request -> {
+            requests.add(request);
+            return answer(request, 200, "application/dash+xml", xml.getBytes(StandardCharsets.UTF_8)).build();
+        }));
+        assertEquals(1, requests.size());
+    }
+
+
+
+    @Test
+    public void largeTransportStreamStartsWithoutBufferingTheSegment() throws Exception {
+        byte[] ts = new byte[188 * 512];
+        for (int i = 0; i < ts.length; i += 188) {
+            ts[i] = 0x47;
+            ts[i + 1] = 0x1f;
+            ts[i + 2] = (byte) 0xff;
+            ts[i + 3] = 0x10;
+        }
+        var unblock = new CountDownLatch(1);
+        var executor = Executors.newSingleThreadExecutor();
+        try (var lease = open("https://media.example/episode.ts", Map.of(), request -> {
+            if (request.header("Range") != null) return progressive(request, ts, "video/mp2t");
+            var data = new Source() {
+                int position;
+                @Override public long read(Buffer sink, long count) throws IOException {
+                    if (position >= 4096) {
+                        try { if (!unblock.await(6, TimeUnit.SECONDS)) throw new IOException("blocked fixture tail"); }
+                        catch (InterruptedException interrupted) { throw new IOException(interrupted); }
+                    }
+                    if (position >= ts.length) return -1;
+                    int read = (int) Math.min(count, position < 4096 ? 4096 - position : ts.length - position);
+                    sink.write(ts, position, read);
+                    position += read;
+                    return read;
+                }
+                @Override public Timeout timeout() { return Timeout.NONE; }
+                @Override public void close() { unblock.countDown(); }
+            };
+            return answer(request, 200, "video/mp2t", ts)
+                    .body(ResponseBody.create(Okio.buffer(data), MediaType.get("video/mp2t"), ts.length)).build();
+        })) {
+            var first = executor.submit(() -> {
+                var connection = local(lease.playbackUrl());
+                try (var body = connection.getInputStream()) { return body.read(); }
+                finally { connection.disconnect(); }
+            });
+            try { assertEquals(Integer.valueOf(0x47), first.get(3, TimeUnit.SECONDS)); }
+            finally { unblock.countDown(); }
+        } finally {
+            unblock.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void sdpConnectionLineIsDetectedEvenWithoutVersionLine() {
+        for (String sdp : List.of("x=ignored\r\nc=IN IP4 127.0.0.1\r\nm=audio 40000 RTP/AVP 0\r\n",
+                "x=" + (char) 1 + "ignored\r\nc=IN IP4 127.0.0.1\r\nm=audio 40000 RTP/AVP 0\r\n")) {
+            List<Request> requests = new CopyOnWriteArrayList<>();
+            assertThrows(IOException.class, () -> open("https://media.example/download", Map.of(), request -> {
+                requests.add(request);
+                return answer(request, 200, "application/octet-stream", sdp.getBytes(StandardCharsets.UTF_8)).build();
+            }));
+            assertEquals(1, requests.size());
+        }
+    }
+
+
+    @Test
+    public void nativeProbeWindowFindsSdpReferencesBeyondTheAdmissionPrefix() {
+        for (String padding : List.of("a".repeat(4092), String.valueOf((char) 1).repeat(4092))) {
+            byte[] bytes = ("x=" + padding + "\r\nc=IN IP4 127.0.0.1\r\nm=audio 40000 RTP/AVP 0\r\n")
+                    .getBytes(StandardCharsets.UTF_8);
+            List<Request> requests = new CopyOnWriteArrayList<>();
+            assertThrows(IOException.class, () -> open("https://media.example/download", Map.of(), request -> {
+                requests.add(request);
+                return progressive(request, bytes, "application/octet-stream");
+            }));
+            assertEquals(2, requests.size());
+            assertEquals("bytes=0-10485759", requests.get(1).header("Range"));
+        }
+    }
+
+
+
+    @Test
+    public void ambiguousTextNeedsTheCompleteNativeProbeWindow() {
+        byte[] prefix = "x=".concat("a".repeat(4094)).getBytes(StandardCharsets.US_ASCII);
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        assertThrows(IOException.class, () -> open("https://media.example/download", Map.of(), request -> {
+            requests.add(request);
+            return answer(request, 206, "application/octet-stream", prefix)
+                    .header("Content-Range", "bytes 0-4095/*").build();
+        }));
+        assertEquals(2, requests.size());
+        assertEquals("bytes=0-10485759", requests.get(1).header("Range"));
+    }
+
+
+    @Test
+    public void actualNativeRootAndLazyChildCannotChangeIntoHiddenSdp() throws Exception {
+        byte[] sdp = ("x=" + "a".repeat(4092) + "\r\nc=IN IP4 127.0.0.1\r\nm=audio 40000 RTP/AVP 0\r\n")
+                .getBytes(StandardCharsets.UTF_8);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        try (var lease = open(MP4, Map.of(), request -> calls.incrementAndGet() == 1
+                ? video(request) : answer(request, 200, "application/octet-stream", sdp).build())) {
+            assertEquals(502, local(lease.playbackUrl()).getResponseCode());
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+        }
+        String manifest = MEDIA_PLAYLIST + "#EXTINF:6,\npart.ts\n#EXT-X-ENDLIST\n";
+        try (var lease = open(HLS, Map.of(), request -> request.url().encodedPath().endsWith(".m3u8")
+                ? playlist(request, manifest) : answer(request, 200, "application/octet-stream", sdp).build())) {
+            String route = localText(lease.playbackUrl()).lines().filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            assertEquals(502, local(URI.create(lease.playbackUrl()).resolve(route).toString()).getResponseCode());
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+        }
+    }
+
+    private static String localText(String url) throws IOException {
+        try (var body = local(url).getInputStream()) { return new String(body.readAllBytes(), StandardCharsets.UTF_8); }
+    }
+
     private static Response playlistForPath(Request request) {
         if (request.url().encodedPath().endsWith(".m3u8")) {
             return playlist(request, MEDIA_PLAYLIST + "#EXTINF:6,\nopaque\n#EXT-X-ENDLIST\n");
@@ -559,6 +993,19 @@ public class VodMpvQueueTransportTest {
                 .header("Content-Range", "bytes " + start + "-" + end + "/24").build();
     }
 
+    private static Response progressive(Request request, byte[] bytes, String mime) {
+        String range = request.header("Range");
+        if (range == null) return answer(request, 200, mime, bytes).build();
+        String[] bounds = range.substring("bytes=".length()).split("-", -1);
+        int first = bounds[0].isEmpty() ? Math.max(0, bytes.length - Integer.parseInt(bounds[1])) : Integer.parseInt(bounds[0]);
+        int last = bounds[0].isEmpty() || bounds[1].isEmpty() ? bytes.length - 1
+                : Math.min(bytes.length - 1, Integer.parseInt(bounds[1]));
+        if (first > last) return answer(request, 416, mime, new byte[0])
+                .header("Content-Range", "bytes */" + bytes.length).build();
+        return answer(request, 206, mime, Arrays.copyOfRange(bytes, first, last + 1))
+                .header("Content-Range", "bytes " + first + "-" + last + "/" + bytes.length).build();
+    }
+
     private static Response playlist(Request request, String body) {
         return answer(request, 200, "application/vnd.apple.mpegurl", body.getBytes(StandardCharsets.UTF_8)).build();
     }
@@ -575,5 +1022,34 @@ public class VodMpvQueueTransportTest {
 
     private interface Fixture {
         Response reply(Request request) throws IOException;
+    }
+    }
+
+    @RunWith(RobolectricTestRunner.class)
+    @Config(sdk = 28, manifest = Config.NONE, application = android.app.Application.class)
+    public static class AndroidXmlParser {
+        @Test public void androidDomParsesSafeDashAndRejectsExternalEntities() throws Exception {
+            String property = "javax.xml.parsers.DocumentBuilderFactory";
+            String previous = System.getProperty(property);
+            try {
+                System.setProperty(property, "org.apache.harmony.xml.parsers.DocumentBuilderFactoryImpl");
+                assertEquals("org.apache.harmony.xml.parsers.DocumentBuilderFactoryImpl",
+                        javax.xml.parsers.DocumentBuilderFactory.newInstance().getClass().getName());
+                String safe = "<MPD><Period><AdaptationSet><Representation id=\"v.1\"><BaseURL>https://cdn.example/video.mp4</BaseURL>"
+                        + "<SegmentBase indexRange=\"16-23\"><Initialization range=\"0-15\"/></SegmentBase>"
+                        + "</Representation></AdaptationSet></Period></MPD>";
+                try (var lease = HostTransport.open("https://media.example/download", Map.of(), request ->
+                        HostTransport.answer(request, 200, "application/dash+xml", safe.getBytes(StandardCharsets.UTF_8)).build())) {
+                    String rewritten = HostTransport.localText(lease.playbackUrl());
+                    assertFalse(rewritten.contains("cdn.example"));
+                    assertTrue(rewritten.contains("indexRange=\"16-23\""));
+                }
+                String unsafe = "<!DOCTYPE MPD [<!ENTITY ex SYSTEM 'http://127.0.0.1/private'>]><MPD><BaseURL>&ex;</BaseURL></MPD>";
+                assertThrows(IOException.class, () -> HostTransport.open("https://media.example/download", Map.of(), request ->
+                        HostTransport.answer(request, 200, "application/dash+xml", unsafe.getBytes(StandardCharsets.UTF_8)).build()));
+            } finally {
+                if (previous == null) System.clearProperty(property); else System.setProperty(property, previous);
+            }
+        }
     }
 }

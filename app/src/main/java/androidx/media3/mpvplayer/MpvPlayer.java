@@ -233,6 +233,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     private VodQueueSlot vodQueue;
     private VodQueueSlot committedVodQueue;
     private MpvVodQueueEvidence committedVodEvidence;
+    private VodMpvQueueTransport committedVodTransport;
     private MpvVodQueueEvidence.AdSeek pendingVodAdSeek;
     private long terminatedVodGeneration;
     private final Runnable committedVodTerminalTimeout = this::expireCommittedVodTerminal;
@@ -810,7 +811,10 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     private HlsAdTimeline currentHlsAdTimeline() {
         HlsAdTimeline prepared = hlsAdBoundary.committedTimeline(currentPlayableUri);
         if (prepared == null) return hlsProxy.adTimeline(cachedSelectedHlsBitrate);
-        return com.fongmi.android.tv.setting.Setting.isAdblock() ? prepared : HlsAdTimeline.NONE;
+        if (!com.fongmi.android.tv.setting.Setting.isAdblock()) return HlsAdTimeline.NONE;
+        var transport = committedVodTransport;
+        return transport != null && transport.playbackUrl().equals(currentPlayableUri)
+                ? transport.adTimeline(cachedSelectedHlsBitrate) : prepared;
     }
 
     private long resolveHlsAdSeekTarget(long positionMs) {
@@ -1887,7 +1891,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 || next == null || next.localConfiguration == null || mediaItem == null || !fileLoaded
                 || !canYieldVodQueueEndEvents() || repeatOne || !isPlayingInternal() || playbackState != Player.STATE_READY
                 || cachedDurationMs <= 0 || cachedDurationMs - cachedPositionMs < 500
-                || protectedUri == null || !protectedUri.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/mpv-vod-queue/[a-f0-9-]{36}/index\\.(m3u8|mp4)")) return false;
+                || protectedUri == null || !protectedUri.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/mpv-vod-queue/[a-f0-9-]{36}/index\\.(m3u8|mp4|media)")) return false;
         var slot = new VodQueueSlot(next, protectedUri, listener, propertyGeneration.get(),
                 cachedPositionMs, cachedDurationMs, mediaRequested, evidence);
         vodQueue = slot;
@@ -1967,6 +1971,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
 
     public void bindCommittedVodAdTimeline(VodMpvQueueTransport transport) {
         pendingVodAdSeek = null;
+        committedVodTransport = transport;
         committedVodEvidence = transport == null ? null : transport.queueEvidence();
         hlsAdBoundary.bindCommittedTimeline(transport == null ? null : transport.playbackUrl(),
                 transport == null ? null : transport.adTimeline());
@@ -1990,12 +1995,13 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         bindCommittedVodAdTimeline(transport);
         logVodFirstRead(slot);
         if (slot.evidence != null) diagnostics.vodQueueEvidence(slot.evidence, slot.evidence.finished(true, slot.eofObservedNanos));
+        var adTimeline = currentHlsAdTimeline();
         if (committedVodEvidence != null && transport.hlsAdblockAtPrepare() != null) {
             diagnostics.vodQueueEvidence(committedVodEvidence,
-                    committedVodEvidence.adPlan(transport.adTimeline().ranges().size(), transport.hlsAdblockAtPrepare()));
+                    committedVodEvidence.adPlan(adTimeline.ranges().size(), transport.hlsAdblockAtPrepare()));
         }
-        if (transport != null && !transport.adTimeline().ranges().isEmpty()) {
-            PlaybackTrace.log("mpv-adblock", playbackTraceId, "source=prepared timeline=source ranges=%d", transport.adTimeline().ranges().size());
+        if (transport != null && !adTimeline.ranges().isEmpty()) {
+            PlaybackTrace.log("mpv-adblock", playbackTraceId, "source=prepared timeline=source ranges=%d", adTimeline.ranges().size());
             updateHlsAdBoundary(cachedPositionMs);
             maybeSkipHlsAd();
         }
@@ -2112,7 +2118,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 mediaItem = slot.item;
                 currentPlayableUri = slot.protectedUri;
                 currentLikelyHls = isLikelyHls(mediaItem, currentPlayableUri);
-                currentLikelyDash = false;
+                currentLikelyDash = isLikelyDash(mediaItem, currentPlayableUri);
                 currentIsoUri = null;
                 discMenuActive = false;
                 hlsProxy.clear();

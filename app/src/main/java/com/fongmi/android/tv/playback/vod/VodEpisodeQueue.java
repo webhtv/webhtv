@@ -118,8 +118,8 @@ public final class VodEpisodeQueue implements Player.Listener {
         Result result = draft.result();
         String path = Uri.parse(result.getRealUrl()).getPath();
         if (path == null) return;
-        boolean hls = draft.mpv() ? path.toLowerCase(Locale.ROOT).endsWith(".m3u8")
-                : androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(result.getFormat());
+        boolean hls = androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(result.getFormat())
+                || draft.mpv() && path.toLowerCase(Locale.ROOT).endsWith(".m3u8");
         var kind = hls ? ShortDramaQueueCoordinator.MediaKind.HLS : ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_HTTP;
         var current = new ShortDramaQueueCoordinator.Episode(target.current(), "", 0);
         var next = new ShortDramaQueueCoordinator.Episode(target.next(), "", 1);
