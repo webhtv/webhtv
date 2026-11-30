@@ -124,7 +124,7 @@ public final class VodMpvQueueTransport implements Closeable {
                                               java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
         VodMpvQueueTransport lease = null;
         try {
-            if (upstream == null || !SiteApi.isRemoteDirectUrl(upstream)) throw refused();
+            if (upstream == null || !SiteApi.isMpvPreparedHttpUrl(upstream)) throw refused();
             HttpUrl target = HttpUrl.get(upstream);
             requireTarget(target);
             Headers.Builder fixed = new Headers.Builder();

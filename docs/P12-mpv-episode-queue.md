@@ -30,3 +30,17 @@
 - 审查三轮：旧 HLS/广告会话清空，广告过滤中的 HLS 走普通；后继终止使用精确原生 ID + scoped TERMINATED 并保留到 ack；后继匹配属性/TrackList 才重放、前项状态不可污染。没有推送、不覆盖 5556 暂停现场；这些验证不能作为所有线上来源零黑帧或具体首帧耗时的数据。
 
 **Recovery anchor（02:10）：** F:/wmp P12 受限准入下的两内核受控实现通过，验收为 APK 测试，不对真实 5556 的窗口、黑帧或主清单/加密/广告等非适配来源作承诺。唯一下一步：原子提交并建恢复标签、在 Silent1566 保留 E-SP8 / P12 独立合并记录。
+
+
+## 2026-11-30 MPV 下一集和本集磁盘预载的入口
+
+- 5560 F:/temp/esp8-mpv-latest-5560/review.md：10:25、10:26 两次自然切集均没有 resolving/queued，结束后普通起播分别 4.076/7.509 秒。现存配置 exo_next_episode_preload=true、perf_mpv_preload=true；双端 2a66c66a433 的入口是设置互斥，因此当前配置必然阻止 MPV 下一集候选，跟源端解析慢不同。原日志不足以定位这两条线路各自的其他条件。
+- A，2026-11-30，[mpv 官方 --prefetch-playlist](https://mpv.io/manual/stable/#options-prefetch-playlist) 说明前项读取完再开后一项；仓内 P12 最终记录实证已验证 pin 原生握手。NextEpisodePreload.safeBuffer 的 MPV 分支已经要求当前集尾部有完整缓冲或 MPV eof-cached 的保守证据，发布与入队已有前台复验；本集磁盘设置不代表此刻还在请求。原样会永久挡住两项都开的稳定会话；单纯强制关闭磁盘丢失本集收益；选移除设置级互斥，保留实际前台和单后继门槛，不改 MPV 配置、Lua、播放器库或 ABI。
+- 顺手修同一入口的已知范围差异：仅将既有具备同源/直连约束的 Type4 GET 用于 MPV，当前可播远程 HTTP 不再必须有后缀；MPV 候选原地址不变，由原有本地租约凭实际 MP4 前缀确认无后缀渐进媒体，绝不放行不明内容。既有有限 HLS、广告、拒绝本地地址、DNS、逐跳和签名查询规则保留；不扩大到代理、多变体、加密或不同播放引擎。无可用候选时原播放不受影响；日志区分策略、站源、路由与传输拒绝。
+- 回滚只撤本原子提交；F:/wmp、P12-mpv-preload-availability、基线 4fabc3da54，保护主线 %SystemDrive%/、app/.cxx/ 与 5560。红绿覆盖 Type4 MPV 调度、无后缀 MP4 租约/不放行错误媒体，跑 MPV/选集/EXO 相关回归。复用真实 MPV 接管夹具，启用两项并编译，设备由用户复测，不把受控测试或打包视为两条线上线路成功。
+
+- 旧版确认红两项：Type4 在 MPV 候选范围还未绑定，符合响应内容的无后缀 MP4 未进租约。F:/temp/p12-mpv-preload-availability-red.log。第一轮绿测有 1 项已有保护失败（显式 `.ts` 未经放行却到了探测层）；已修正为仅放宽无后缀，并保留显式非 MP4/HLS 后缀在请求前拒绝，不改原断言。
+
+- **最终验收：** 旧版 2 红，新版 50/50（传输 9、原生队列转发 3、取址/安全 27、解析时序 6、协调器 5）；Mobile ARM64 应用和 AndroidTest 完成（F:/temp/p12-mpv-preload-availability-verified.log）。独立只读及主审核对两端设置闸门、前台重验、Type4 同源 GET、直连与无后缀验证、原地址不变；未发现本差异引入的阻断。APK SHA-256 337ebbe79e2b18c0fd06da44f505c4a5f80283eadc829c0a18a35db1f10c9732。真实 MPV 双开关 Type4 接管夹具只编译，未装机；无后缀的字节和签名由传输 JVM 验证。不宣称用户两条线上线路已经原生接管，也未扩大 HLS master/加密或代理支持。
+
+**Recovery anchor：** 本地守护闭合以原子提交及注释恢复标签为准；唯一现场下一步是在用户启动的 5560 新包保留双开关、用原线路自然切集，核对 queued 与 native_transition engine=mpv 或新增明确拒绝原因。主线、设备及远端未改。

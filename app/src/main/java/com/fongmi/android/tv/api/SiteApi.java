@@ -330,6 +330,19 @@ public class SiteApi {
         return result;
     }
 
+    @Nullable
+    public static Result prepareMpvPlaylistResult(PreparedVodPlayer prepared) {
+        if (!canReuseExoPlaylistResult(prepared) || prepared.verifiedMedia() != null) return null;
+        Result result = Result.fromJson(prepared.raw());
+        if (!isMpvPreparedCandidate(result, prepared.flag()) || result.hasPosition()) return null;
+        String format = legacyPlaylistFormat(HttpUrl.get(result.getRealUrl()));
+        if (!acceptsPlaylistFormat(result, format)) return null;
+        result.setKey(prepared.key());
+        result.setHeader(prepared.headers());
+        PREPARED_MEDIA.put(result, true);
+        return result;
+    }
+
     private static boolean isHls(String format) {
         return androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(format);
     }
@@ -539,6 +552,12 @@ public class SiteApi {
     public static PreparedVodPlayer preloadPythonPlayer(String key, String flag, String id,
                                                             VodResolveClient client, @Nullable Consumer<Call> ownMediaProbe)
             throws InterruptedException {
+        return preloadPythonPlayer(key, flag, id, client, ownMediaProbe, false);
+    }
+
+    @Nullable
+    public static PreparedVodPlayer preloadPythonPlayer(String key, String flag, String id,
+            VodResolveClient client, @Nullable Consumer<Call> ownMediaProbe, boolean mpv) throws InterruptedException {
         Site site = VodConfig.get().getSite(key);
         if (!BaseLoader.get().supportsPythonPreload(site) || !site.getPlayUrl().isEmpty()) return null;
         String api = site.getApi();
@@ -553,8 +572,8 @@ public class SiteApi {
         if (raw == null || raw.length() > 64 * 1024) { queueProbe("worker_result_unavailable"); return null; }
         Result result = Result.fromJson(raw);
         long created = SystemClock.elapsedRealtime();
-        boolean direct = isDirectPreparedResult(result, flag);
-        VerifiedVodMedia verified = verifyVodMedia(result, flag, headers, ownMediaProbe);
+        boolean direct = mpv ? isMpvPreparedCandidate(result, flag) : isDirectPreparedResult(result, flag);
+        VerifiedVodMedia verified = mpv ? null : verifyVodMedia(result, flag, headers, ownMediaProbe);
         if (!direct && verified == null) { queueProbe("direct_result_declined"); return null; }
         var prepared = new PreparedVodPlayer(site, 3, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified);
         return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
@@ -585,6 +604,12 @@ public class SiteApi {
     @Nullable
     public static PreparedVodPlayer preloadTypeFourPlayer(String key, String flag, String id,
                                                           Consumer<Call> ownCall, @Nullable Consumer<Call> ownMediaProbe) {
+        return preloadTypeFourPlayer(key, flag, id, ownCall, ownMediaProbe, false);
+    }
+
+    @Nullable
+    public static PreparedVodPlayer preloadTypeFourPlayer(String key, String flag, String id,
+            Consumer<Call> ownCall, @Nullable Consumer<Call> ownMediaProbe, boolean mpv) {
         Site site = VodConfig.get().getSite(key);
         if (!supportsTypeFourPreload(key, site)) return null;
         String api = site.getApi();
@@ -621,8 +646,8 @@ public class SiteApi {
             }
             Result result = Result.fromJson(raw);
             long created = SystemClock.elapsedRealtime();
-            boolean direct = isDirectPreparedResult(result, flag);
-            VerifiedVodMedia verified = verifyVodMedia(result, flag, headers, ownMediaProbe);
+            boolean direct = mpv ? isMpvPreparedCandidate(result, flag) : isDirectPreparedResult(result, flag);
+            VerifiedVodMedia verified = mpv ? null : verifyVodMedia(result, flag, headers, ownMediaProbe);
             if (!direct && verified == null) return null;
             if (result.hasPosition()) return null;
             var prepared = new PreparedVodPlayer(site, 4, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified);
@@ -634,6 +659,10 @@ public class SiteApi {
 
     private static void queueProbe(String phase) {
         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", phase);
+    }
+
+    private static boolean isMpvPreparedCandidate(Result result, String flag) {
+        return hasDirectPreparedFields(result, flag) && isMpvPreparedHttpUrl(result.getRealUrl());
     }
 
     private static boolean isDirectPreparedResult(Result result, String flag) {
@@ -657,6 +686,14 @@ public class SiteApi {
         if (url == null) return false;
         String path = com.google.common.base.Ascii.toLowerCase(url.encodedPath());
         return path.endsWith(".mp4") || path.endsWith(".m3u8");
+    }
+
+    public static boolean isMpvPreparedHttpUrl(String value) {
+        HttpUrl url = preparedHttpUrl(value);
+        if (!isSafePreparedTarget(url)) return false;
+        String path = com.google.common.base.Ascii.toLowerCase(url.encodedPath());
+        var segments = url.pathSegments();
+        return path.endsWith(".mp4") || path.endsWith(".m3u8") || !segments.get(segments.size() - 1).contains(".");
     }
 
     public static boolean isRemotePreparedHttpShape(String value) {

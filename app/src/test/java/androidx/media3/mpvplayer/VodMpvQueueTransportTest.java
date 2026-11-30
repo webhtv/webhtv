@@ -48,6 +48,26 @@ public class VodMpvQueueTransportTest {
     private static final String MEDIA_PLAYLIST = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n";
 
     @Test
+    public void opaqueDownloadBecomesMp4LeaseOnlyAfterMediaProof() throws Exception {
+        String opaque = "https://media.example/download?signature=fixture%7Cvalue";
+        List<Request> upstream = new CopyOnWriteArrayList<>();
+        try (var lease = open(opaque, Map.of("User-Agent", "item-agent"), request -> {
+            upstream.add(request);
+            return video(request);
+        })) {
+            assertTrue(lease.playbackUrl().matches(LEASE + "index\\.mp4"));
+            assertFalse("prefix verification is not native prefetch", lease.hasNativeMediaRequest());
+            try (var input = local(lease.playbackUrl()).getInputStream()) {
+                assertArrayEquals(VIDEO, input.readAllBytes());
+            }
+            assertTrue(lease.hasNativeMediaRequest());
+            assertEquals("fixture|value", upstream.get(0).url().queryParameter("signature"));
+            assertEquals(upstream.get(0).url(), upstream.get(1).url());
+        }
+        assertThrows(IOException.class, () -> open(opaque, Map.of(), request -> playlist(request, MEDIA_PLAYLIST)));
+    }
+
+    @Test
     public void mp4LeaseStreamsToEofAndPreservesSingleRangeSemantics() throws Exception {
         List<Request> upstream = new CopyOnWriteArrayList<>();
         VodMpvQueueTransport lease = open(MP4, Map.of("User-Agent", "item-agent"), request -> {

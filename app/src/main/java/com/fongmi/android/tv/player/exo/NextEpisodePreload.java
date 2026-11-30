@@ -67,10 +67,20 @@ public final class NextEpisodePreload {
     public void tick(Player exo, Target target, long now, boolean queueAllowed, boolean mpv) {
         MediaItem item = exo == null ? null : exo.getCurrentMediaItem();
         // Inline WebHome resolution uses the foreground Source even via SiteApi's isolated entry.
-        if (item == null || target == null || mpv && (!queueAllowed || !SiteApi.supportsPythonPreload(target.site()))
-                || WebHomeInlineVodStore.KEY.equals(target.site())
+        if (item == null || target == null || WebHomeInlineVodStore.KEY.equals(target.site())
                 || !PreloadSetting.isNextEpisodePreload()) {
             reset();
+            return;
+        }
+        if (mpv && !queueAllowed) {
+            rejectMpvQueue(com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
+                    ? "mpv_ending_skip" : "mpv_auto_advance_disabled");
+            return;
+        }
+        boolean mpvPython = mpv && SiteApi.supportsPythonPreload(target.site());
+        boolean mpvTypeFour = mpv && !mpvPython && SiteApi.supportsTypeFourPreload(target.site());
+        if (mpv && !mpvPython && !mpvTypeFour) {
+            rejectMpvQueue("mpv_source_unsupported");
             return;
         }
         var session = PlaybackAutoContextStore.process().snapshot().session();
@@ -101,13 +111,13 @@ public final class NextEpisodePreload {
             return;
         }
         var traffic = ExoPreloadTrafficCoordinator.process();
-        boolean python = SiteApi.supportsPythonPreload(target.site());
-        boolean typeFour = !mpv && SiteApi.supportsTypeFourPreload(target.site());
+        boolean python = mpv ? mpvPython : SiteApi.supportsPythonPreload(target.site());
+        boolean typeFour = mpv ? mpvTypeFour : SiteApi.supportsTypeFourPreload(target.site());
         var currentMedia = item.localConfiguration;
         String currentUri = currentMedia == null ? "" : currentMedia.uri.toString();
         boolean currentRouteAllowed = !(python || typeFour) || currentMedia != null
                 && currentMedia.drmConfiguration == null && !exo.isCurrentMediaItemLive()
-                && (!mpv && queueAllowed ? SiteApi.isRemotePreparedHttpShape(currentUri) : SiteApi.isRemoteDirectUrlShape(currentUri));
+                && (queueAllowed ? SiteApi.isRemotePreparedHttpShape(currentUri) : SiteApi.isRemoteDirectUrlShape(currentUri));
         boolean withinWindow = !(python || typeFour) || NextEpisodeResolution.withinWindow(exo.getCurrentPosition(), exo.getDuration(),
                         exo.getPlaybackParameters().speed)
                 && (!typeFour || exo.getDuration() - exo.getCurrentPosition()
@@ -139,6 +149,13 @@ public final class NextEpisodePreload {
         active = job;
         exo.addListener(job);
         WORKER.execute(job);
+    }
+
+    private void rejectMpvQueue(String reason) {
+        String previous = lastPhase;
+        reset();
+        lastPhase = previous;
+        trace(reason);
     }
 
     private static boolean unsupportedMpvAdPolicy(Result result, boolean mpv) {
@@ -457,7 +474,8 @@ public final class NextEpisodePreload {
                         preparedResult = typeFour ? SiteApi.preloadTypeFourPlayer(target.site(), target.flag(), target.next(), call -> {
                             typeFourProbe = call;
                             if (cancelled) call.cancel();
-                        }, ownMediaProbe) : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver, ownMediaProbe);
+                        }, ownMediaProbe, mpv)
+                                : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver, ownMediaProbe, mpv);
                     } else {
                         preparedResult = reuse;
                     }
@@ -466,8 +484,14 @@ public final class NextEpisodePreload {
                         var raw = preparedResult;
                         if (reuse == null) App.post(() -> publishPrepared(raw, null));
                         if (playlistAllowed && available()) {
-                            Result queueResult = SiteApi.prepareExoPlaylistResult(raw, this::ownPlaylistProbe, !mpv);
-                            if (queueResult != null && playlistAllowed && available() && !unsupportedMpvAdPolicy(queueResult, mpv)) {
+                            Result queueResult = mpv ? SiteApi.prepareMpvPlaylistResult(raw)
+                                    : SiteApi.prepareExoPlaylistResult(raw, this::ownPlaylistProbe, true);
+                            boolean adPolicy = queueResult != null && unsupportedMpvAdPolicy(queueResult, mpv);
+                            if (mpv && (queueResult == null || adPolicy)) {
+                                com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=prepare phase=%s",
+                                        adPolicy ? "mpv_hls_ad_policy" : "mpv_result_not_direct");
+                            }
+                            if (queueResult != null && playlistAllowed && available() && !adPolicy) {
                                 VodMpvQueueTransport proxy = null;
                                 if (mpv) {
                                     var spec = PlaySpec.from(queueResult, target.content(), androidx.media3.common.MediaMetadata.EMPTY);
@@ -477,6 +501,9 @@ public final class NextEpisodePreload {
                                             mpvProbe = lease;
                                             if (!playlistAllowed || cancelled) lease.close();
                                         });
+                                    } catch (java.io.IOException refused) {
+                                        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=prepare phase=mpv_transport_refused");
+                                        return;
                                     } finally { mpvProbe = null; }
                                 }
                                 playlistResult = new PlaylistDraft(queueResult, raw, session, mpv, proxy);

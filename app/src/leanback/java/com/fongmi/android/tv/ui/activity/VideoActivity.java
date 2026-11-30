@@ -1210,8 +1210,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         var nativePlayer = owner.getPlayer();
         long now = android.os.SystemClock.elapsedRealtime();
         if (mVodEpisodeQueue.isRefused(target)) { resetNextEpisodePreload(); return; }
-        boolean queueAllowed = mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay()
-                && (!owner.isMpv() || !com.fongmi.android.tv.setting.PreloadSetting.isPreload(PlayerSetting.MPV));
+        boolean queueAllowed = mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay();
         mNextEpisodePreload.tick(nativePlayer, target, now, queueAllowed, owner.isMpv());
         var draft = canCommitVodEpisodeQueue(target) ? mNextEpisodePreload.peekPlaylistResult(nativePlayer, target, now) : null;
         mVodEpisodeQueue.offer(owner, mHistory.getEnding() > 0 ? null : target, draft,

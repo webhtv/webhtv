@@ -344,6 +344,44 @@ public class ExtensionlessMp4PreloadTest {
         assertNull("an MP4 suffix is not proof of a progressive stream", SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
     }
 
+    @Test public void mpvKeepsTypeFourScopeForALaterBufferedTail() {
+        var preload = new com.fongmi.android.tv.player.exo.NextEpisodePreload();
+        var target = new com.fongmi.android.tv.player.exo.NextEpisodePreload.Target(
+                "history", site.getKey(), "line", "current", "line", "next");
+        var item = new androidx.media3.common.MediaItem.Builder().setUri("https://media.example/download").build();
+        var player = (androidx.media3.common.Player) java.lang.reflect.Proxy.newProxyInstance(
+                androidx.media3.common.Player.class.getClassLoader(), new Class<?>[]{androidx.media3.common.Player.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getCurrentMediaItem" -> item;
+                    case "getDuration" -> 120_000L;
+                    case "getCurrentPosition", "getBufferedPosition", "getTotalBufferedDuration" -> 3_000L;
+                    case "getPlaybackState" -> androidx.media3.common.Player.STATE_READY;
+                    case "isPlaying", "isPlayingAd" -> false;
+                    default -> null;
+                });
+        preload.tick(player, target, android.os.SystemClock.elapsedRealtime(), true, true);
+        assertEquals("supported Type4 must not fail the MPV resolver gate", target,
+                ReflectionHelpers.getField(preload, "candidate"));
+        assertEquals(0, server.getRequestCount());
+    }
+
+    @Test public void mpvTypeFourPassesOpaqueResultToTheProtectedLeaseWithoutExoProbing() throws Exception {
+        var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(prepared);
+        var result = SiteApi.prepareMpvPlaylistResult(prepared);
+        assertNotNull(result);
+        assertEquals(base + "/download?sign=a|b", result.getRealUrl());
+        assertEquals("RangeFixture", result.getHeader().get("User-Agent"));
+        assertTrue(SiteApi.usesPreparedTransport(result));
+        var request = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+        assertNotNull(request);
+        assertEquals("GET", request.getMethod());
+        assertEquals("next", request.getRequestUrl().queryParameter("play"));
+        assertEquals("line", request.getRequestUrl().queryParameter("flag"));
+        assertEquals(1, server.getRequestCount());
+        assertEquals(0, probes.get());
+    }
+
     @Test public void acceptsUnknownRangeTotalWithMatchingPrefix() {
         mode = "unknown-total";
         assertNotNull(resolve(call -> {}));
