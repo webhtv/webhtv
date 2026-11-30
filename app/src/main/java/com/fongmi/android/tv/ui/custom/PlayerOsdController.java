@@ -114,6 +114,8 @@ public class PlayerOsdController {
     private final DecimalFormat refreshFormat;
     private final DecimalFormat bitrateFormat;
     private final DecimalFormat frameDropRateFormat;
+    private DecimalFormat networkProtectionRatioFormat;
+    private Locale networkProtectionRatioLocale;
     private final PlaybackSpeedMeter speedMeter = new PlaybackSpeedMeter();
     private long lastSpeedKBps;
     private String lastSpeedText;
@@ -979,6 +981,15 @@ public class PlayerOsdController {
         lastSpeedText = speedMeter.getText();
     }
 
+    private String formatNetworkProtectionRatio(double speed) {
+        Locale locale = Locale.getDefault();
+        if (networkProtectionRatioFormat == null || !locale.equals(networkProtectionRatioLocale)) {
+            networkProtectionRatioFormat = new DecimalFormat("0.00x");
+            networkProtectionRatioLocale = locale;
+        }
+        return networkProtectionRatioFormat.format(speed);
+    }
+
     private DiagnosticsText getDiagnostics(PlayerManager player) {
         GpuLoadMonitor.process().requestSample();
         resourceMonitor.requestSample();
@@ -997,8 +1008,8 @@ public class PlayerOsdController {
         String networkProtection = player.getNetworkProtectionText();
         String strategy = join(" / ",
                 TextUtils.isEmpty(networkProtection) ? "" : networkProtection,
-                "可支撑 " + new DecimalFormat("0.00x").format(player.getNetworkProtectionSupportedSpeed()),
-                "当前 " + new DecimalFormat("0.00x").format(player.getEffectiveSpeed()));
+                "可支撑 " + formatNetworkProtectionRatio(player.getNetworkProtectionSupportedSpeed()),
+                "当前 " + formatNetworkProtectionRatio(player.getEffectiveSpeed()));
         boolean localSource = PlaybackDiagnosticsSourcePolicy.isLocal(player.getUrl());
         String currentNetworkSpeed = !TextUtils.isEmpty(lastSpeedText)
                 ? lastSpeedText : getBandwidthEstimateText(snapshot);
