@@ -442,12 +442,12 @@ public class PlayerOsdController {
             diagnosticsPanel.setLayoutParams(params);
         }
         diagnosticsPanel.setPadding(dp(land ? 8 : 5), dp(land ? 7 : 5), dp(land ? 8 : 7), dp(land ? 7 : 5));
-        diagnostics.setMaxWidth(width);
-        diagnosticsExtra.setMaxWidth(width);
+        if (diagnostics.getMaxWidth() != width) diagnostics.setMaxWidth(width);
+        if (diagnosticsExtra.getMaxWidth() != width) diagnosticsExtra.setMaxWidth(width);
         if (rootHeight > 0) {
             int maxHeight = Math.round(rootHeight * (land ? 0.84f : 1.0f));
-            diagnostics.setMaxHeight(maxHeight);
-            diagnosticsExtra.setMaxHeight(maxHeight);
+            if (diagnostics.getMaxHeight() != maxHeight) diagnostics.setMaxHeight(maxHeight);
+            if (diagnosticsExtra.getMaxHeight() != maxHeight) diagnosticsExtra.setMaxHeight(maxHeight);
         }
         diagnostics.setTextScaleX(land ? 0.96f : 0.92f);
         diagnosticsExtra.setTextScaleX(land ? 0.96f : 0.92f);
