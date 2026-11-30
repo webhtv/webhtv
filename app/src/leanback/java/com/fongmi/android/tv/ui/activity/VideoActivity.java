@@ -910,7 +910,7 @@ private boolean runtimeSourceOnly;
 
     /** 追更页通过 flavor 专用入口调用，并遵循当前详情页模式。 */
     public static void startFromFollowingHistory(Activity activity, History item) {
-        startFromHistory(activity, item);
+        HistoryResumeCoordinator.open(activity, item);
     }
 
     /**
