@@ -39,13 +39,20 @@ import org.junit.runner.RunWith;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import fi.iki.elonen.NanoHTTPD;
@@ -60,6 +67,7 @@ import static org.junit.Assume.assumeTrue;
 public class TvOrdinaryPlaybackFirstFrameDeviceTest {
     private static final String SITE = "tv32_detail_fixture";
     private static final int EPISODES = 80;
+    private static final Pattern SINGLE_RANGE = Pattern.compile("(?i)^bytes=([0-9]*)-([0-9]*)$");
     private static final int HTTP_DELAY_MS = 240;
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
 
@@ -78,9 +86,162 @@ public class TvOrdinaryPlaybackFirstFrameDeviceTest {
             Setting.putTmdbConfig("");
             Setting.putDetailOpenMode(Setting.DETAIL_OPEN_DIRECT);
             loadSite(server.base() + "/config.json");
-            for (int i = 1; i <= 5; i++) measure(context, server, i);
+            if ("true".equals(InstrumentationRegistry.getArguments().getString("tvRangeFixture"))) {
+                Bundle arguments = InstrumentationRegistry.getArguments();
+                int pair = Integer.parseInt(arguments.getString("tvRangePair", "0"));
+                String arm = arguments.getString("tvRangeArm", "");
+                assertTrue("pair must be 1..6", pair >= 1 && pair <= 6);
+                assertTrue("arm must be explicit", "ignore".equals(arm) || "honor".equals(arm));
+                measureRangeArm(context, server, pair, "ignore".equals(arm));
+            } else {
+                for (int i = 1; i <= 5; i++) measure(context, server, i);
+            }
         } finally {
             server.stop();
+        }
+    }
+
+    private void measureRangeArm(Context context, Fixture server, int pair, boolean legacy) throws Exception {
+        String mode = legacy ? "200" : "206";
+        Run run = new Run("range-" + pair + "-" + mode,
+                List.of("Aurora", "Cobalt", "Jasper", "Marlin", "Timber", "Beryl").get(pair - 1)
+                        + (legacy ? " Pine" : " Willow"), !legacy);
+        server.active.set(run);
+        Intent intent = new Intent(context, VideoActivity.class)
+                .putExtra("detail_mode", Setting.DETAIL_OPEN_DIRECT).putExtra("fusion", false)
+                .putExtra("auto_play", false).putExtra("key", SITE).putExtra("id", run.id)
+                .putExtra("name", run.title).putExtra("pic", "").putExtra("mark", "");
+        long start = SystemClock.elapsedRealtimeNanos();
+        AvProbe output = new AvProbe(Uri.parse(server.base() + "/selected-" + run.id + ".mkv"));
+        long position;
+        try (ActivityScenario<VideoActivity> scenario = ActivityScenario.launch(intent)) {
+            AtomicReference<View> target = new AtomicReference<>();
+            scenario.onActivity(activity -> observeEpisode(activity, run, target));
+            assertTrue("Range fixture did not reach second episode", run.ready.await(20, TimeUnit.SECONDS));
+            AtomicReference<ExoPlayer> selected = new AtomicReference<>();
+            scenario.onActivity(activity -> {
+                assertTrue("second episode lost focus", target.get() != null && target.get().isFocused());
+                RecyclerView flags = activity.findViewById(R.id.flag);
+                assertEquals("fixture must retain both episode lines", 2, flags.getAdapter().getItemCount());
+                assertTrue("expected real Exo engine", activity.player().getPlayer() instanceof ExoPlayer);
+                ExoPlayer exo = (ExoPlayer) activity.player().getPlayer();
+                exo.addAnalyticsListener(output);
+                selected.set(exo);
+            });
+            try {
+                assertEquals("did not wait for explicit OK", 0, run.playCount.get());
+                run.okAt = SystemClock.elapsedRealtimeNanos();
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+                assertTrue("selected episode was not requested", run.play.await(15, TimeUnit.SECONDS));
+                assertTrue("selected media not opened", run.media.await(15, TimeUnit.SECONDS));
+                assertTrue("selected media did not produce frame and audio", output.ready.await(18, TimeUnit.SECONDS));
+                var done = new CountDownLatch(1);
+                var result = new AtomicReference<PlaybackProof>();
+                assertTrue(new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    try { result.set(PlaybackProof.capture(selected.get())); }
+                    finally { done.countDown(); }
+                }, 900));
+                assertTrue("selected media did not keep progressing", done.await(10, TimeUnit.SECONDS));
+                PlaybackProof playback = result.get();
+                assertNotNull(playback);
+                assertEquals(output.expected, playback.uri());
+                assertEquals("video/avc", playback.mime());
+                assertEquals(960, playback.width());
+                assertEquals(540, playback.height());
+                assertTrue(playback.playing() && playback.video() && playback.audio()
+                        && playback.rendered() >= 3 && playback.positionMs() >= 450);
+                position = playback.positionMs();
+            } finally {
+                scenario.onActivity(activity -> selected.get().removeAnalyticsListener(output));
+            }
+        } finally {
+            server.active.compareAndSet(run, null);
+        }
+        assertEquals(1, run.detailCount.get());
+        assertEquals(1, run.playCount.get());
+        int requests = run.rangeRequests.get();
+        assertTrue("selected playback must request a byte range", requests > 0);
+        assertEquals("no malformed selected Range requests", 0, run.invalidRanges.get());
+        assertTrue("both arms must exercise seeking", run.nonzeroOffsets.get() > 0);
+        if (legacy) {
+            assertEquals("legacy mode must ignore each requested Range", requests, run.ignoredRangeResponses.get());
+            assertEquals("legacy mode must not return 206", 0, run.partialResponses.get());
+            assertEquals("legacy full response byte count", (long) requests * server.mediaBytes.length, run.ignoredRangeBodyBytes.get());
+        } else {
+            assertEquals("every requested range must receive 206", requests, run.partialResponses.get());
+            assertEquals("partial mode ignored Range", 0, run.ignoredRangeResponses.get());
+            assertEquals("invalid range syntax or boundary", 0, run.invalidRanges.get());
+            assertTrue("partial mode must request a non-zero seek offset", run.nonzeroOffsets.get() > 0);
+            assertTrue("partial response bodies not counted", run.rangeBodyBytes.get() > 0);
+            assertEquals(run.requestedRangeBytes.get(), run.rangeBodyBytes.get());
+        }
+        for (RangeReply reply : run.rangeReplies()) {
+            assertTrue(reply.status() == (legacy ? 200 : 206));
+            Bundle trace = new Bundle(1);
+            trace.putString("stream", String.format(Locale.ROOT,
+                    "tv32-range-http-v1 block=%d arm=%s pid=%d range=%s status=%d offset=%d length=%d total=%d%n",
+                    pair, legacy ? "ignore" : "honor", Process.myPid(), reply.range(), reply.status(),
+                    reply.offset(), reply.length(), server.mediaBytes.length));
+            instrumentation.sendStatus(0, trace);
+        }
+        Bundle row = new Bundle(1);
+        row.putString("stream", String.format(Locale.ROOT,
+                "tv32-range-ab-v1 block=%d arm=%s pid=%d focus_us=%d ok_us=%d play_us=%d media_us=%d frame_us=%d audio_us=%d position_ms=%d range_requests=%d partial=%d ignored=%d invalid=%d nonzero=%d request_bytes=%d partial_body_bytes=%d ignored_full_bytes=%d full_responses=%d detail=1 play=1 lines=2 abi_bits=32%n",
+                pair, legacy ? "ignore" : "honor", Process.myPid(), us(start, run.readyAt), us(start, run.okAt),
+                us(start, run.playAt), us(start, run.mediaAt), us(start, output.frameAt), us(start, output.audioAt),
+                position, requests, run.partialResponses.get(), run.ignoredRangeResponses.get(), run.invalidRanges.get(),
+                run.nonzeroOffsets.get(), run.requestedRangeBytes.get(), run.rangeBodyBytes.get(),
+                run.ignoredRangeBodyBytes.get(), run.fullResponses.get()));
+        instrumentation.sendStatus(0, row);
+    }
+
+    @Test
+    public void verifyFixtureByteRangeResponses() throws Exception {
+        byte[] body = new byte[32];
+        for (int i = 0; i < body.length; i++) body[i] = (byte) i;
+        Fixture server = new Fixture(body);
+        server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true);
+        try {
+            Run run = new Run("http-contract", "Protocol-only fixture", true);
+            server.active.set(run);
+            String url = server.base() + "/selected-" + run.id + ".mkv";
+            assertHttp(url, null, 200, null, body);
+            assertHttp(url, "bytes=2-5", 206, "bytes 2-5/32", Arrays.copyOfRange(body, 2, 6));
+            assertHttp(url, "bytes=28-", 206, "bytes 28-31/32", Arrays.copyOfRange(body, 28, 32));
+            assertHttp(url, "bytes=-4", 206, "bytes 28-31/32", Arrays.copyOfRange(body, 28, 32));
+            assertHttp(url, "bytes=30-1000", 206, "bytes 30-31/32", Arrays.copyOfRange(body, 30, 32));
+            assertHttp(url, "bytes=32-", 416, "bytes */32", null);
+            assertHttp(url, "bytes=9-3", 416, "bytes */32", null);
+            assertHttp(url, "bytes=9999999999999999999999-", 416, "bytes */32", null);
+            assertHttp(url, "bytes=-", 416, "bytes */32", null);
+            Run legacy = new Run("http-control", "Protocol-only control", false);
+            server.active.set(legacy);
+            assertHttp(server.base() + "/selected-" + legacy.id + ".mkv",
+                    "bytes=3-7", 200, null, body);
+        } finally {
+            server.stop();
+        }
+    }
+
+    private static void assertHttp(String url, String range, int status, String contentRange, byte[] expected) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setConnectTimeout(3000);
+        connection.setReadTimeout(3000);
+        connection.setRequestProperty("Accept-Encoding", "identity");
+        if (range != null) connection.setRequestProperty("Range", range);
+        try {
+            assertEquals("HTTP status for " + range, status, connection.getResponseCode());
+            assertEquals("HTTP content range for " + range, contentRange, connection.getHeaderField("Content-Range"));
+            if (expected != null) {
+                assertEquals(expected.length, connection.getContentLength());
+                try (var input = connection.getInputStream(); var output = new ByteArrayOutputStream()) {
+                    byte[] chunk = new byte[64];
+                    for (int size; (size = input.read(chunk)) != -1; ) output.write(chunk, 0, size);
+                    assertTrue("wrong byte slice for " + range, Arrays.equals(expected, output.toByteArray()));
+                }
+            }
+        } finally {
+            connection.disconnect();
         }
     }
 
@@ -268,14 +429,34 @@ public class TvOrdinaryPlaybackFirstFrameDeviceTest {
                 + (view.getAdapter() == null ? -1 : view.getAdapter().getItemCount()) + ":" + view.getChildCount();
     }
 
+    private record RangeReply(String range, int status, int offset, int length) { }
+
     private static final class Run {
         final String id, title, selected, lineA, lineB;
         final AtomicInteger detailCount = new AtomicInteger(), playCount = new AtomicInteger();
+        final AtomicInteger rangeRequests = new AtomicInteger(), partialResponses = new AtomicInteger();
+        final AtomicInteger ignoredRangeResponses = new AtomicInteger(), invalidRanges = new AtomicInteger();
+        final AtomicInteger nonzeroOffsets = new AtomicInteger(), fullResponses = new AtomicInteger();
+        final AtomicLong requestedRangeBytes = new AtomicLong(), rangeBodyBytes = new AtomicLong(), ignoredRangeBodyBytes = new AtomicLong();
+        final boolean honorRange;
+        final List<RangeReply> replies = new ArrayList<>();
+
+        synchronized void record(RangeReply response) {
+            assertTrue("unbounded media request count", replies.size() < 32);
+            replies.add(response);
+        }
+
+        synchronized List<RangeReply> rangeReplies() { return List.copyOf(replies); }
         final CountDownLatch ready = new CountDownLatch(1), play = new CountDownLatch(1), media = new CountDownLatch(1);
         volatile long requestAt, replyAt, readyAt, okAt, playAt, mediaAt;
 
         Run(String id, String distinctName) {
+            this(id, distinctName, true);
+        }
+
+        Run(String id, String distinctName, boolean honorRange) {
             this.id = id;
+            this.honorRange = honorRange;
             this.title = "TV Detail Fixture " + distinctName;
             this.selected = "a002-" + id;
             this.lineA = Fixture.episodes("a", id);
@@ -323,15 +504,78 @@ public class TvOrdinaryPlaybackFirstFrameDeviceTest {
                 return json(Map.of("list", List.of()));
             }
             if (path.endsWith(".mkv")) {
-                if (run != null && path.equals("/selected-" + run.id + ".mkv") && run.mediaAt == 0) {
+                if (run == null || !path.equals("/selected-" + run.id + ".mkv")) return fullBody(mediaBytes, null);
+                if (run.mediaAt == 0) {
                     run.mediaAt = SystemClock.elapsedRealtimeNanos();
                     run.media.countDown();
                 }
-                // Payload is used only to prove that the resolved media was opened.
-                return newFixedLengthResponse(Response.Status.OK, "video/x-matroska",
-                        new ByteArrayInputStream(mediaBytes), mediaBytes.length);
+                return serveMedia(request, run);
             }
             return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "unknown fixture route");
+        }
+
+        private Response serveMedia(IHTTPSession request, Run run) {
+            String range = header(request.getHeaders(), "Range");
+            if (range == null) return fullBody(mediaBytes, run);
+            range = range.trim();
+            run.rangeRequests.incrementAndGet();
+            Matcher match = SINGLE_RANGE.matcher(range);
+            if (!match.matches()) return invalidRange(run);
+            long first, last;
+            try {
+                if (match.group(1).isEmpty()) {
+                    long tail = Long.parseLong(match.group(2));
+                    if (tail <= 0) return invalidRange(run);
+                    first = Math.max(0L, mediaBytes.length - tail);
+                    last = mediaBytes.length - 1L;
+                } else {
+                    first = Long.parseLong(match.group(1));
+                    last = match.group(2).isEmpty() ? mediaBytes.length - 1L : Long.parseLong(match.group(2));
+                }
+            } catch (NumberFormatException invalid) {
+                return invalidRange(run);
+            }
+            if (first >= mediaBytes.length || last < first) return invalidRange(run);
+            last = Math.min(last, mediaBytes.length - 1L);
+            int length = Math.toIntExact(last - first + 1);
+            run.requestedRangeBytes.addAndGet(length);
+            if (first > 0) run.nonzeroOffsets.incrementAndGet();
+            if (!run.honorRange) {
+                run.ignoredRangeResponses.incrementAndGet();
+                run.ignoredRangeBodyBytes.addAndGet(mediaBytes.length);
+                run.record(new RangeReply(range, 200, 0, mediaBytes.length));
+                return fullBody(mediaBytes, run);
+            }
+            run.partialResponses.incrementAndGet();
+            run.rangeBodyBytes.addAndGet(length);
+            run.record(new RangeReply(range, 206, Math.toIntExact(first), length));
+            Response response = newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, "video/x-matroska",
+                    new ByteArrayInputStream(mediaBytes, Math.toIntExact(first), length), length);
+            response.addHeader("Accept-Ranges", "bytes");
+            response.addHeader("Content-Range", "bytes " + first + "-" + last + "/" + mediaBytes.length);
+            return response;
+        }
+
+        private Response invalidRange(Run run) {
+            run.invalidRanges.incrementAndGet();
+            Response response = newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE,
+                    "text/plain", "invalid range");
+            response.addHeader("Content-Range", "bytes */" + mediaBytes.length);
+            return response;
+        }
+
+        private static String header(Map<String, String> headers, String name) {
+            for (Map.Entry<String, String> entry : headers.entrySet())
+                if (name.equalsIgnoreCase(entry.getKey())) return entry.getValue();
+            return null;
+        }
+
+        private Response fullBody(byte[] body, Run run) {
+            if (run != null) run.fullResponses.incrementAndGet();
+            Response response = newFixedLengthResponse(Response.Status.OK, "video/x-matroska",
+                    new ByteArrayInputStream(body), body.length);
+            if (run != null && run.honorRange) response.addHeader("Accept-Ranges", "bytes");
+            return response;
         }
 
         private static String episodes(String prefix, String runId) {
