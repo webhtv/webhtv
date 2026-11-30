@@ -53,7 +53,7 @@ public final class VodMpvQueueTransport implements Closeable {
     private static final int MAX_REQUESTS = 8;
     private static final int MAX_LOCAL_CONNECTIONS = 16;
     private static final Pattern RANGE = Pattern.compile("bytes=([0-9]{0,19})-([0-9]{0,19})");
-    private static final Pattern CONTENT_RANGE = Pattern.compile("bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})");
+    private static final Pattern CONTENT_RANGE = Pattern.compile("(?i)bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19}|\\*)");
     private static final Pattern UNSATISFIABLE = Pattern.compile("bytes \\*/[0-9]{1,19}");
     private static final Pattern TARGET_DURATION = Pattern.compile("#EXT-X-TARGETDURATION:[1-9][0-9]{0,9}");
     private static final Pattern EXTINF = Pattern.compile("(#EXTINF:[0-9]{1,10}(?:\\.[0-9]{1,9})?,).*");
@@ -124,7 +124,7 @@ public final class VodMpvQueueTransport implements Closeable {
                                               java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
         VodMpvQueueTransport lease = null;
         try {
-            if (upstream == null || !SiteApi.isMpvPreparedHttpUrl(upstream)) throw refused();
+            if (upstream == null || !SiteApi.isMpvPreparedHttpUrl(upstream)) throw refused("target");
             HttpUrl target = HttpUrl.get(upstream);
             requireTarget(target);
             Headers.Builder fixed = new Headers.Builder();
@@ -144,9 +144,9 @@ public final class VodMpvQueueTransport implements Closeable {
                 lease.playbackUrl = "http://" + lease.server.authority() + lease.rootPath;
             }
             return lease;
-        } catch (IOException | RuntimeException ignored) {
+        } catch (IOException | RuntimeException failure) {
             if (lease != null) lease.close();
-            throw refused();
+            throw safeFailure(failure);
         }
     }
 
@@ -175,12 +175,15 @@ public final class VodMpvQueueTransport implements Closeable {
             Response response = fetch.response;
             requireIdentity(response);
             if (!hls) {
-                if (response.code() != 200 && response.code() != 206) throw refused();
-                if (response.code() == 206) checkContentRange(response, probe, false);
-                if (!isMp4(response.peekBody(16).bytes())) throw refused();
+                if (response.code() != 200 && response.code() != 206) throw refusedHttp(response.code());
+                CheckedRange partial = response.code() == 206 ? checkContentRange(response, probe, false) : null;
+                byte[] prefix = response.peekBody(partial == null ? 16 : partial.length() + 1).bytes();
+                if (partial != null && prefix.length != partial.length()) throw refused("range_body_length");
+                if (!isMp4(prefix)) throw refused("not_mp4_prefix");
                 return;
             }
-            if (response.code() != 200 || response.body().contentLength() > MAX_PLAYLIST_BYTES) throw refused();
+            if (response.code() != 200) throw refusedHttp(response.code());
+            if (response.body().contentLength() > MAX_PLAYLIST_BYTES) throw refused("manifest_length");
             var source = response.body().source();
             if (source.request(MAX_PLAYLIST_BYTES + 1L)) throw refused();
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source.readByteArray())).toString();
@@ -266,9 +269,9 @@ public final class VodMpvQueueTransport implements Closeable {
         }
         try {
             return new Fetch(call, call.execute());
-        } catch (IOException | RuntimeException ignored) {
+        } catch (IOException | RuntimeException failure) {
             release(call);
-            throw refused();
+            throw call.isCanceled() ? refused("cancelled") : safeFailure(failure);
         }
     }
 
@@ -291,14 +294,15 @@ public final class VodMpvQueueTransport implements Closeable {
                 return result;
             }
             boolean partial = response.code() == 206;
-            if (!partial && response.code() != 200) throw refused();
-            long length = partial ? checkContentRange(response, range, head) : responseLength(response, head);
+            if (!partial && response.code() != 200) throw refusedHttp(response.code());
+            CheckedRange checked = partial ? checkContentRange(response, range, head) : null;
+            long length = checked == null ? responseLength(response, head) : checked.length();
             if (!head) {
                 if (hls) {
                     byte[] bytes = response.peekBody(ts ? 189 : 16).bytes();
                     if (!(ts ? isTs(bytes) : isFragment(bytes))) throw refused();
-                } else if (!partial || (length >= 16 && response.header("Content-Range", "").startsWith("bytes 0-"))) {
-                    if (!isMp4(response.peekBody(16).bytes())) throw refused();
+                } else if (checked == null || checked.start() == 0 && length >= 16) {
+                    if (!isMp4(response.peekBody(16).bytes())) throw refused("not_mp4_prefix");
                 }
             }
             Status status = partial ? Status.PARTIAL_CONTENT : Status.OK;
@@ -318,37 +322,52 @@ public final class VodMpvQueueTransport implements Closeable {
 
     private static void requireIdentity(Response response) throws IOException {
         List<String> encodings = response.headers("Content-Encoding");
-        if (!encodings.isEmpty() && (encodings.size() != 1 || !encodings.get(0).equalsIgnoreCase("identity"))) throw refused();
+        if (!encodings.isEmpty() && (encodings.size() != 1 || !encodings.get(0).equalsIgnoreCase("identity")))
+            throw refused("content_encoding");
     }
 
     private static long responseLength(Response response, boolean head) throws IOException {
         List<String> lengths = response.headers("Content-Length");
         if (lengths.isEmpty()) return head ? -1 : response.body().contentLength();
-        if (lengths.size() != 1) throw refused();
-        long length = Long.parseLong(lengths.get(0));
-        if (length < 0 || (!head && response.body().contentLength() >= 0 && response.body().contentLength() != length)) throw refused();
+        if (lengths.size() != 1) throw refused("content_length");
+        long length;
+        try {
+            length = Long.parseLong(lengths.get(0));
+        } catch (NumberFormatException malformed) {
+            throw refused("content_length");
+        }
+        if (length < 0 || (!head && response.body().contentLength() >= 0 && response.body().contentLength() != length))
+            throw refused("content_length");
         return length;
     }
 
-    private static long checkContentRange(Response response, String range, boolean head) throws IOException {
-        if (range == null || response.headers("Content-Range").size() != 1) throw refused();
+    private record CheckedRange(long start, long length) {}
+
+    private static CheckedRange checkContentRange(Response response, String range, boolean head) throws IOException {
+        if (range == null || response.headers("Content-Range").size() != 1) throw refused("content_range");
         Matcher requested = RANGE.matcher(range);
         Matcher returned = CONTENT_RANGE.matcher(response.header("Content-Range", ""));
-        if (!requested.matches() || !returned.matches()) throw refused();
-        long start = Long.parseLong(returned.group(1));
-        long end = Long.parseLong(returned.group(2));
-        long total = Long.parseLong(returned.group(3));
-        long length = end - start + 1;
-        long declared = responseLength(response, head);
-        if (end < start || end >= total || (declared >= 0 && length != declared)) throw refused();
-        String first = requested.group(1);
-        String last = requested.group(2);
-        if (first.isEmpty()) {
-            if (start != Math.max(0, total - Long.parseLong(last)) || end != total - 1) throw refused();
-        } else if (start != Long.parseLong(first) || (!last.isEmpty() && end > Long.parseLong(last))) {
-            throw refused();
+        if (!requested.matches() || !returned.matches()) throw refused("content_range");
+        try {
+            long start = Long.parseLong(returned.group(1));
+            long end = Long.parseLong(returned.group(2));
+            long total = "*".equals(returned.group(3)) ? -1 : Long.parseLong(returned.group(3));
+            if (end < start || total >= 0 && end >= total) throw refused("content_range");
+            long length = Math.addExact(end - start, 1);
+            long declared = responseLength(response, head);
+            if (declared >= 0 && length != declared) throw refused("range_body_length");
+            String first = requested.group(1);
+            String last = requested.group(2);
+            if (first.isEmpty()) {
+                if (total < 0 || start != Math.max(0, total - Long.parseLong(last)) || end != total - 1)
+                    throw refused("content_range");
+            } else if (start != Long.parseLong(first) || (!last.isEmpty() && end > Long.parseLong(last))) {
+                throw refused("content_range");
+            }
+            return new CheckedRange(start, length);
+        } catch (ArithmeticException | NumberFormatException malformed) {
+            throw refused("content_range");
         }
-        return length;
     }
 
     private static boolean validRange(String value) {
@@ -395,10 +414,10 @@ public final class VodMpvQueueTransport implements Closeable {
 
     private static void requireTarget(HttpUrl target) throws IOException {
         if (target == null || target.fragment() != null || !target.username().isEmpty() || !target.password().isEmpty()) {
-            throw refused();
+            throw refused("target");
         }
         String host = target.host();
-        if (host.equals("localhost") || host.endsWith(".localhost") || host.endsWith(".")) throw refused();
+        if (host.equals("localhost") || host.endsWith(".localhost") || host.endsWith(".")) throw refused("target");
         if (host.indexOf(':') >= 0 || LITERAL_ADDRESS.matcher(host).matches()) {
             requirePublicAddresses(List.of(InetAddress.getByName(host)));
         }
@@ -420,8 +439,37 @@ public final class VodMpvQueueTransport implements Closeable {
         return addresses;
     }
 
-    private static IOException refused() {
-        return new IOException("Queue transport refused");
+    private static final class Refusal extends IOException {
+        final String reason;
+        Refusal(String reason) {
+            super("Queue transport refused: " + reason);
+            this.reason = reason;
+        }
+    }
+
+    public static String refusalReason(IOException error) {
+        return error instanceof Refusal refusal ? refusal.reason : "other";
+    }
+
+    private static Refusal safeFailure(Throwable error) {
+        if (error instanceof Refusal refusal) return refusal;
+        if (error instanceof SiteApi.PreparedTransportRefused) return refused("target");
+        if (error instanceof UnknownHostException) return refused("dns_or_address");
+        if (error instanceof javax.net.ssl.SSLException) return refused("tls");
+        if (error instanceof java.io.InterruptedIOException) return refused("timeout_or_interrupted");
+        return refused(error instanceof IOException ? "network_io" : "invalid_response");
+    }
+
+    private static Refusal refusedHttp(int status) {
+        return refused(status >= 100 && status <= 599 ? "http_" + status : "http_status");
+    }
+
+    private static Refusal refused(String reason) {
+        return new Refusal(reason);
+    }
+
+    private static Refusal refused() {
+        return refused("policy");
     }
 
     private static NanoHTTPD.Response empty(NanoHTTPD.Response.IStatus status) {

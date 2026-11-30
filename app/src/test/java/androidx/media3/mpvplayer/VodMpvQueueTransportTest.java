@@ -68,6 +68,39 @@ public class VodMpvQueueTransportTest {
     }
 
     @Test
+    public void unknownTotalAllowsStartBasedRangesButCannotProveASuffix() throws Exception {
+        try (var lease = open(MP4, Map.of(), request -> {
+            Response response = video(request);
+            String range = response.header("Content-Range", "");
+            return response.code() != 206 ? response : response.newBuilder()
+                    .header("Content-Range", range.replace("bytes ", "Bytes ").replace("/24", "/*")).build();
+        })) {
+            HttpURLConnection forward = local(lease.playbackUrl());
+            forward.setRequestProperty("Range", "bytes=16-");
+            try (var body = forward.getInputStream()) {
+                assertEquals(206, forward.getResponseCode());
+                assertEquals("Bytes 16-23/*", forward.getHeaderField("Content-Range"));
+                assertArrayEquals(Arrays.copyOfRange(VIDEO, 16, 24), body.readAllBytes());
+            }
+            HttpURLConnection suffix = local(lease.playbackUrl());
+            suffix.setRequestProperty("Range", "bytes=-4");
+            assertEquals(502, suffix.getResponseCode());
+            suffix.disconnect();
+        }
+        assertThrows(IOException.class, () -> open(MP4, Map.of(), request -> video(request).newBuilder()
+                .header("Content-Range", "bytes 1-16/*").build()));
+    }
+
+    @Test
+    public void failedAdmissionRetainsHttpStatusWithoutExposingCredentialsOrBody() {
+        IOException refused = assertThrows(IOException.class, () -> open(MP4,
+                Map.of("Authorization", "fixture-credential"), request ->
+                        answer(request, 403, "text/plain", "fixture-response".getBytes(StandardCharsets.US_ASCII)).build()));
+        assertEquals("Queue transport refused: http_403", refused.getMessage());
+        assertEquals(null, refused.getCause());
+    }
+
+    @Test
     public void mp4LeaseStreamsToEofAndPreservesSingleRangeSemantics() throws Exception {
         List<Request> upstream = new CopyOnWriteArrayList<>();
         VodMpvQueueTransport lease = open(MP4, Map.of("User-Agent", "item-agent"), request -> {

@@ -502,7 +502,9 @@ public final class NextEpisodePreload {
                                             if (!playlistAllowed || cancelled) lease.close();
                                         });
                                     } catch (java.io.IOException refused) {
-                                        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=prepare phase=mpv_transport_refused");
+                                        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                                                "actor=prepare phase=mpv_transport_refused reason=%s",
+                                                VodMpvQueueTransport.refusalReason(refused));
                                         return;
                                     } finally { mpvProbe = null; }
                                 }

@@ -44,3 +44,16 @@
 - **最终验收：** 旧版 2 红，新版 50/50（传输 9、原生队列转发 3、取址/安全 27、解析时序 6、协调器 5）；Mobile ARM64 应用和 AndroidTest 完成（F:/temp/p12-mpv-preload-availability-verified.log）。独立只读及主审核对两端设置闸门、前台重验、Type4 同源 GET、直连与无后缀验证、原地址不变；未发现本差异引入的阻断。APK SHA-256 337ebbe79e2b18c0fd06da44f505c4a5f80283eadc829c0a18a35db1f10c9732。真实 MPV 双开关 Type4 接管夹具只编译，未装机；无后缀的字节和签名由传输 JVM 验证。不宣称用户两条线上线路已经原生接管，也未扩大 HLS master/加密或代理支持。
 
 **Recovery anchor：** 本地守护闭合以原子提交及注释恢复标签为准；唯一现场下一步是在用户启动的 5560 新包保留双开关、用原线路自然切集，核对 queued 与 native_transition engine=mpv 或新增明确拒绝原因。主线、设备及远端未改。
+
+
+## 2026-11-30 MPV 租约 Range 与拒绝定位
+
+- 新包 5560 F:/temp/esp8-mpv-followup-5560/latest.txt：12:19:43.986 启动，45.054 取址成功，45.965 mpv_transport_refused，旧集结束到首帧 4.925 秒。旧版把地址、网络、响应和媒体校验合为一个原因；未保存具体响应，不推断该现场必然属于 Range。
+- 已确定的可复现互操作缺陷：VodMpvQueueTransport 的 Content-Range 只收十进制总长；[RFC 9110 §14.4](https://www.rfc-editor.org/rfc/rfc9110.html#name-content-range) 原文 range-resp = incl-range "/" ( complete-length / "*" )。2026-11-30 从 RFC 原文读取；本仓 SiteApi.VOD_PREFIX_RANGE（锁定基线 c06278cda3）也已接受星号。选 MPV 允许带明确定义的起讫范围，当总长未知仍不能验证尾部 suffix，不照搬取消校验的做法；留住准确的起点、长度、包体及 MP4 验证，不改受保护地址/DNS/凭据/其他内核。
+- 从现有守护复用最窄链路：在 MPV 传输失败处保留有限的固定原因（包括 HTTP 状态），不携带异常消息、URL、头、凭据或私网信息；NextEpisodePreload 打印该原因并保留普通切集回退。测试只用合成受保护响应，证明合法范围可读、未定尾部与不匹配响应仍拒绝，拒绝输出脱敏。F:/wmp，基线 c06278cda3，守护 P12-mpv-lease-content-range，以上 4 文件，自测不安装或启动 5560，不推送。
+
+- 旧版已准确红 2 项（F:/temp/p12-mpv-lease-range-red.log）。已在同一受保护租约内允许合法未知总长的起始范围，保留未知总长的 suffix 拒绝；按解析后的起点复验 MP4，有限前缀也检查实际包体长度。加入固定脱敏拒绝码。
+
+- 2 项旧版红，新版 52/52（MPV 传输 11，队列转发 3，取址与保护 27，解析时序 6，协调器 5），Mobile ARM64 APK 成功，F:/temp/p12-mpv-lease-range-final.log。复查 206 无总长仅对可证明起点的区间适用；未知总长的后缀请求、错位与长度不符失败，解析后的 0 起点继续验证 MP4。HTTP 状态码为固定脱敏串，未保存底层异常。APK SHA-256 e2a9706dab66feb2816e354e258614bd7a7d8e8450c7c43df9e4dbb85f47416a。
+
+**Recovery anchor：** 原子闭合以 task_guard.sh finish、提交与恢复标签为准。唯一现场后续是用户在 5560 启动新包、用《沉靡》原线路自然切集，核对 queued/native_transition 或新增 mpv_transport_refused reason。未装机、无远端或主线变更；协议红绿不能证明这就是先前的线上拒绝原因。
