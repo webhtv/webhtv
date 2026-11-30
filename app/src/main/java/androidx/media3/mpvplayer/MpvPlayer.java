@@ -1911,6 +1911,31 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         return covered >= position && covered >= cachedDurationMs - Math.min(250, cachedDurationMs);
     }
 
+    public record VodForegroundSample(int state, boolean playing, boolean playingAd, long positionMs, long durationMs,
+                                      long bufferedMs, long bufferedPositionMs, boolean cacheEof,
+                                      boolean nativeFullyBuffered, boolean seekTargetPending) {
+        int flags() {
+            return (playing ? 1 : 0) | (playingAd ? 2 : 0) | (cacheEof ? 4 : 0)
+                    | (nativeFullyBuffered ? 8 : 0) | (seekTargetPending ? 16 : 0);
+        }
+    }
+
+    public VodForegroundSample vodForegroundSample() {
+        return new VodForegroundSample(getPlaybackState(), isPlaying(), isPlayingAd(), getCurrentPosition(), getDuration(),
+                getTotalBufferedDuration(), getBufferedPosition(), cachedCacheEof, isCurrentInputFullyBuffered(),
+                seekPositionState.hasTarget());
+    }
+
+    public void logVodForegroundBlock(String mediaId, String phase, String reason, VodForegroundSample sample) {
+        if (mediaId == null) {
+            diagnostics.vodPreparationBlock(phase, reason, sample);
+            return;
+        }
+        var slot = vodQueue;
+        if (slot != null && slot.evidence != null && mediaId.equals(slot.item.mediaId))
+            diagnostics.vodQueueEvidence(slot.evidence, slot.evidence.foregroundBlocked(reason, sample));
+    }
+
     public boolean hasArmedProtectedVod() {
         return vodQueue != null && vodQueue.relay.holdNativeCompletion();
     }

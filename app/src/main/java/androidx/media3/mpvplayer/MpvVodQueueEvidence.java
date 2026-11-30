@@ -47,6 +47,21 @@ final class MpvVodQueueEvidence {
         report.facts().accept(event);
     }
 
+    private static void foregroundFacts(DiagnosticEvent event, String reason, MpvPlayer.VodForegroundSample sample) {
+        event.observed("reason", reason).observed("state", sample.state()).observed("positionMs", sample.positionMs())
+                .observed("durationMs", sample.durationMs()).observed("bufferedMs", sample.bufferedMs())
+                .observed("value", sample.bufferedPositionMs()).observed("flags", sample.flags());
+    }
+
+    static void decoratePreparation(DiagnosticEvent event, String phase, String reason, MpvPlayer.VodForegroundSample sample) {
+        event.observed("operation", "vod-preparation").observed("phase", phase).pin("mpv-vod-" + phase);
+        foregroundFacts(event, reason, sample);
+    }
+
+    Report foregroundBlocked(String reason, MpvPlayer.VodForegroundSample sample) {
+        return new Report("foreground_blocked", event -> foregroundFacts(event, reason, sample));
+    }
+
     Report queued() { return new Report("queued", event -> event.observed("outcome", "native_armed")); }
 
     Report read(MediaRead read, Long eofObservedNanos) {

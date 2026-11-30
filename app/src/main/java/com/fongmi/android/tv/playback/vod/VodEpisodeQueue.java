@@ -86,7 +86,7 @@ public final class VodEpisodeQueue implements Player.Listener {
             if (!same || !nativeHandoff && pending.player().getCurrentMediaItem() != pending.previous()) {
                 trace(pending.target(), "detached_scope_changed");
                 cancel();
-            } else if (!nativeHandoff && !pending.draft().foregroundAllowsQueue(pending.player())) {
+            } else if (!nativeHandoff && !foregroundAllowsPending(pending)) {
                 trace(pending.target(), "detached_waiting_foreground");
                 var yielded = pending.draft();
                 cancel();
@@ -162,6 +162,15 @@ public final class VodEpisodeQueue implements Player.Listener {
         samplePredecessor(nativePlayer);
         nativePlayer.addListener(this);
         trace(target, "queued");
+    }
+
+    private boolean foregroundAllowsPending(Pending entry) {
+        if (!(entry.player() instanceof androidx.media3.mpvplayer.MpvPlayer mpv))
+            return entry.draft().foregroundAllowsQueue(entry.player());
+        var block = entry.draft().mpvForegroundQueueBlock(mpv);
+        if (block == null) return true;
+        mpv.logVodForegroundBlock(entry.mediaId(), "foreground_blocked", block.reason(), block.sample());
+        return false;
     }
 
     private void trace(NextEpisodePreload.Target target, String phase) {

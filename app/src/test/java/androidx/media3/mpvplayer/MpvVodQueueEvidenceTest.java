@@ -67,7 +67,10 @@ public class MpvVodQueueEvidenceTest {
         var evidence = new MpvVodQueueEvidence(() -> 100L);
         evidence.noteMediaRead(16);
         var seek = evidence.beginAdSeek(1, 150L, 1200L, 8000L);
+        var sample = new MpvPlayer.VodForegroundSample(3, true, false, 744155, 766933,
+                22720, 766875, false, false, true);
         var phases = List.of(evidence.queued(), evidence.read(evidence.firstMediaRead(), 140L),
+                evidence.foregroundBlocked("tail_not_confirmed", sample),
                 evidence.finished(true, 140L), evidence.finished(false, null), evidence.adPlan(2, true),
                 evidence.adSeekRequested(seek, true, false), evidence.adSeekLanded(seek, 7990L));
         var clock = new DiagnosticLogBuffer.Clock() {
@@ -88,7 +91,19 @@ public class MpvVodQueueEvidenceTest {
                 evidence.decorate(event, phase);
                 buffer.event(event);
             }
+            var preparing = new DiagnosticEvent(MpvVodQueueEvidence.EVENT_NAME, "p-test-1", "player-1", 1, 1);
+            MpvVodQueueEvidence.decoratePreparation(preparing, "prepare_interrupted", "tail_not_confirmed", sample);
+            buffer.event(preparing);
+            var disabledProbe = new DiagnosticEvent(MpvVodQueueEvidence.EVENT_NAME, "p-test-1", "player-1", 1, 1);
+            MpvVodQueueEvidence.decoratePreparation(disabledProbe, "prepare_probe_disabled", "seek_discontinuity", sample);
+            buffer.event(disabledProbe);
             var text = buffer.snapshot(0, buffer.runId(), buffer.generation()).text();
+            assertTrue(text.contains("prepare_probe_disabled"));
+            assertTrue(text.contains("seek_discontinuity"));
+            assertTrue(text.contains("prepare_interrupted"));
+            assertTrue(text.contains("vod-preparation"));
+            assertTrue(text.contains("tail_not_confirmed"));
+            assertTrue(text.contains("766875"));
             for (var phase : phases) assertTrue(phase.phase(), text.contains("\"value\":\"" + phase.phase() + "\""));
             assertTrue(text.contains("\"event\":\"mpv.event\""));
             assertTrue(text.contains("\"value\":\"vod-queue\""));

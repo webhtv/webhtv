@@ -61,6 +61,7 @@ public final class NextEpisodePreload {
     private MediaItem current;
     private PlaybackAutoContext.SessionToken currentSession;
     private String lastPhase;
+    private String lastMpvForegroundReason;
     private boolean attempted;
     private PlaylistDraft lastDraft;
     private boolean mpvForegroundRetryUsed;
@@ -93,19 +94,31 @@ public final class NextEpisodePreload {
             candidate = target;
             currentSession = session;
         }
-        boolean playing = exo.isPlaying() && !exo.isPlayingAd();
-        boolean normalBuffer = safeBuffer(exo);
+        var mpvSample = exo instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv ? nativeMpv.vodForegroundSample() : null;
+        boolean playing = mpvSample == null ? exo.isPlaying() && !exo.isPlayingAd()
+                : mpvSample.playing() && !mpvSample.playingAd();
+        String bufferBlock = mpvSample == null ? null : mpvBufferBlockReason(mpvSample, false);
+        boolean normalBuffer = mpvSample == null ? safeBuffer(exo) : bufferBlock == null;
         if (!normalBuffer && (active == null || active.owner != this || !active.canFinishInBufferedTail())) {
             playback.update(toTarget(target), now, playing, false);
-            traceBufferGate(exo);
-            if (active != null && active.owner == this) active.interruptForBuffer("tick_buffer_gate");
+            Job job = active;
+            boolean owned = job != null && job.owner == this;
+            traceBufferGate(exo, mpvSample, bufferBlock, owned && !job.cancelled);
+            if (owned) job.interruptForBuffer("tick_buffer_gate");
             return;
         }
-        if (active != null) {
-            if (active.owner == this) {
-                if (!systemAllows(active.session)) { active.traceCancel("system"); cancelOwned(); }
-                else {
-                    if (!queueAllowed) active.stopPlaylistProbe();
+        Job inFlight = active;
+        if (inFlight != null) {
+            if (inFlight.owner == this) {
+                String systemDenial = systemBlock(inFlight.session);
+                if (systemDenial != null) {
+                    if (mpvSample != null && !inFlight.cancelled)
+                        ((androidx.media3.mpvplayer.MpvPlayer) exo).logVodForegroundBlock(null,
+                                "prepare_interrupted", systemDenial, mpvSample);
+                    inFlight.traceCancel("system");
+                    cancelOwned();
+                } else {
+                    if (!queueAllowed) inFlight.stopPlaylistProbe();
                     if (!normalBuffer) trace("continuing_buffered_tail");
                 }
             }
@@ -123,7 +136,9 @@ public final class NextEpisodePreload {
                         exo.getPlaybackParameters().speed)
                 && (!typeFour || exo.getDuration() - exo.getCurrentPosition()
                         <= TYPE_FOUR_WINDOW_MS * exo.getPlaybackParameters().speed);
-        boolean admitted = currentRouteAllowed && withinWindow && (mpv || !traffic.isActive(session)) && systemAllows(session);
+        boolean routeReady = currentRouteAllowed && withinWindow && (mpv || !traffic.isActive(session));
+        String systemDenial = routeReady ? systemBlock(session) : null;
+        boolean admitted = routeReady && systemDenial == null;
         var saved = resolved.peek(key(target), now);
         boolean usable = saved != null && SiteApi.canReuseExoPlaylistResult(saved.payload());
         var draft = usable ? saved.playlistResult() : null;
@@ -134,7 +149,15 @@ public final class NextEpisodePreload {
         if (playback.update(toTarget(target), now, playing, admitted && !attempted) == null && !retry) {
             if (!currentRouteAllowed) trace("unsupported_current_route");
             else if (!withinWindow) trace("outside_preload_window");
-            else if (!admitted && draft == null) trace("waiting_system_or_traffic");
+            else if (!admitted && draft == null) {
+                if (mpvSample != null && systemDenial != null && (!"waiting_system_or_traffic".equals(lastPhase)
+                        || !java.util.Objects.equals(lastMpvForegroundReason, systemDenial))) {
+                    ((androidx.media3.mpvplayer.MpvPlayer) exo).logVodForegroundBlock(null,
+                            "prepare_wait", systemDenial, mpvSample);
+                    lastMpvForegroundReason = systemDenial;
+                }
+                trace("waiting_system_or_traffic");
+            }
             else if (!attempted) trace("waiting_actual_playback");
             return;
         }
@@ -173,17 +196,27 @@ public final class NextEpisodePreload {
         return true;
     }
 
-    private void traceBufferGate(Player gate) {
-        if ("waiting_foreground_buffer".equals(lastPhase)) return;
+    private void traceBufferGate(Player gate, androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample sample,
+                                 String reason, boolean interrupting) {
+        boolean repeat = "waiting_foreground_buffer".equals(lastPhase)
+                && (sample == null || java.util.Objects.equals(lastMpvForegroundReason, reason));
+        if (sample != null && (interrupting || !repeat)) {
+            ((androidx.media3.mpvplayer.MpvPlayer) gate).logVodForegroundBlock(null,
+                    interrupting ? "prepare_interrupted" : "prepare_wait", reason, sample);
+        }
+        if (repeat) return;
         lastPhase = "waiting_foreground_buffer";
-        long duration = gate.getDuration();
-        boolean tail = NextEpisodeResolution.bufferedToEnd(duration, gate.getBufferedPosition());
+        lastMpvForegroundReason = reason;
+        long duration = sample == null ? gate.getDuration() : sample.durationMs();
+        long buffered = sample == null ? gate.getTotalBufferedDuration() : sample.bufferedMs();
+        boolean tail = NextEpisodeResolution.bufferedToEnd(duration,
+                sample == null ? gate.getBufferedPosition() : sample.bufferedPositionMs());
         com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
                 "actor=prepare phase=waiting_foreground_buffer playing=%s state=%d bufferedMs=%d positionMs=%d durationMs=%d tail=%s",
-                gate.isPlaying(), gate.getPlaybackState(), gate.getTotalBufferedDuration(),
-                gate.getCurrentPosition(), duration, tail);
+                sample == null ? gate.isPlaying() : sample.playing(), sample == null ? gate.getPlaybackState() : sample.state(),
+                buffered, sample == null ? gate.getCurrentPosition() : sample.positionMs(), duration, tail);
         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE",
-                "phase=waiting_foreground_buffer bufferedMs=" + gate.getTotalBufferedDuration() + " tail=" + tail);
+                "phase=waiting_foreground_buffer bufferedMs=" + buffered + " tail=" + tail);
     }
 
     private void trace(String phase) {
@@ -247,6 +280,14 @@ public final class NextEpisodePreload {
             if (mpv) return isCurrent();
             return session.equals(PlaybackAutoContextStore.process().snapshot().session())
                     && SiteApi.matchesQueuedExoVodScope(prepared);
+        }
+
+        public MpvForegroundBlock mpvForegroundQueueBlock(androidx.media3.mpvplayer.MpvPlayer player) {
+            String reason = systemBlock(session);
+            if (reason == null && !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()) reason = "autoplay_disabled";
+            var sample = player.vodForegroundSample();
+            if (reason == null) reason = mpvBufferBlockReason(sample, true);
+            return reason == null ? null : new MpvForegroundBlock(reason, sample);
         }
 
         public boolean foregroundAllowsQueue(Player player) {
@@ -327,6 +368,7 @@ public final class NextEpisodePreload {
         player = null;
         currentSession = null;
         lastPhase = null;
+        lastMpvForegroundReason = null;
         attempted = false;
         mpvForegroundRetryUsed = false;
         recovery.reset();
@@ -340,6 +382,22 @@ public final class NextEpisodePreload {
         if (active == null) return false;
         active.cancel();
         return active.mediaBusy;
+    }
+
+    public record MpvForegroundBlock(String reason, androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample sample) { }
+
+    private static String mpvBufferBlockReason(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample sample,
+                                               boolean queued) {
+        if (sample.state() != Player.STATE_READY) return "player_not_ready";
+        if (sample.playingAd()) return "playing_ad";
+        if (!sample.playing()) return "not_playing";
+        long duration = sample.durationMs();
+        if (duration <= 0) return "duration_unavailable";
+        if (sample.nativeFullyBuffered() || queued && NextEpisodeResolution.bufferedToEnd(duration, sample.bufferedPositionMs()))
+            return null;
+        long position = sample.positionMs();
+        if (position >= duration) return "at_end_without_full_tail";
+        return sample.bufferedMs() >= duration - position ? null : "tail_not_confirmed";
     }
 
     private static boolean safeBuffer(Player player) {
@@ -363,21 +421,28 @@ public final class NextEpisodePreload {
     }
 
     private static boolean systemAllows(PlaybackAutoContext.SessionToken session) {
+        return systemBlock(session) == null;
+    }
+
+    private static String systemBlock(PlaybackAutoContext.SessionToken session) {
         App app = App.get();
         ConnectivityManager connectivity = app.getSystemService(ConnectivityManager.class);
         NetworkCapabilities network = connectivity == null ? null : connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
-        if (network == null || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                || !network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return false;
+        if (network == null) return "network_unavailable";
+        if (!network.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return "network_unvalidated";
+        if (!network.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return "metered_network";
         PowerManager power = app.getSystemService(PowerManager.class);
-        if (power == null || power.isPowerSaveMode()) return false;
-        if (android.os.Build.VERSION.SDK_INT >= 29 && power.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_SEVERE) return false;
+        if (power == null) return "power_status_unavailable";
+        if (power.isPowerSaveMode()) return "power_save";
+        if (android.os.Build.VERSION.SDK_INT >= 29 && power.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_SEVERE)
+            return "thermal_limit";
         var memory = ExoMemoryPressureCoordinator.process().currentDecision(session);
-        if (memory != null && memory.preloadPaused()) return false;
+        if (memory != null && memory.preloadPaused()) return "memory_policy_paused";
         ActivityManager manager = app.getSystemService(ActivityManager.class);
-        if (manager == null) return false;
+        if (manager == null) return "memory_status_unavailable";
         var info = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(info);
-        return !info.lowMemory;
+        return info.lowMemory ? "device_low_memory" : null;
     }
 
     private record Publication(String identity, String key, long deadline, NextEpisodeRequest.Version version) {}
@@ -433,6 +498,11 @@ public final class NextEpisodePreload {
             if (reason != Player.DISCONTINUITY_REASON_SEEK && reason != Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) return;
             if (java.util.Objects.equals(from.mediaItem, owner.current) && java.util.Objects.equals(to.mediaItem, owner.current))
                 requestRecovery("interrupted_by_seek");
+            if (mpv && playlistAllowed && !cancelled && active == this
+                    && player instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv) {
+                nativeMpv.logVodForegroundBlock(null, "prepare_probe_disabled", "seek_discontinuity",
+                        nativeMpv.vodForegroundSample());
+            }
             stopPlaylistProbe();
         }
 

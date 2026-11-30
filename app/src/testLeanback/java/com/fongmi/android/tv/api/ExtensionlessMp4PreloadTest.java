@@ -5,6 +5,8 @@ import static org.junit.Assert.*;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 
+import androidx.media3.common.Player;
+
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Result;
@@ -444,6 +446,24 @@ public class ExtensionlessMp4PreloadTest {
         assertFalse(claim.apply(mpv, false));
         assertTrue(claim.apply(mpv, true));
         assertFalse(claim.apply(mpv, true));
+    }
+
+    @Test public void mpvForegroundDiagnosticPreservesThePrepareAndQueuedTailRules() {
+        var gap = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 744155, 766933, 22720, 766875, false, false, true);
+        var nearEnd = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 747172, 766933, 19750, 766922, false, false, false);
+        var buffering = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_BUFFERING,
+                false, false, 747172, 766933, 19761, 766933, true, true, false);
+        java.util.function.BiFunction<androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample, Boolean, String> reason =
+                (sample, queued) -> ReflectionHelpers.callStaticMethod(NextEpisodePreload.class, "mpvBufferBlockReason",
+                        ReflectionHelpers.ClassParameter.from(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample.class, sample),
+                        ReflectionHelpers.ClassParameter.from(boolean.class, queued));
+        assertEquals("tail_not_confirmed", reason.apply(gap, false));
+        assertEquals("tail_not_confirmed", reason.apply(gap, true));
+        assertEquals("tail_not_confirmed", reason.apply(nearEnd, false));
+        assertNull(reason.apply(nearEnd, true));
+        assertEquals("player_not_ready", reason.apply(buffering, true));
     }
 
     @Test public void acceptsUnknownRangeTotalWithMatchingPrefix() {

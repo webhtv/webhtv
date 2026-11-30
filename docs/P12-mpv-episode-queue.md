@@ -116,3 +116,15 @@
 - **最终验收：** 两端内核选择都会刷新既有设置行；MPV / EXO 显示并保留同一键，IJK 仍隐藏。Lead 对照原 foreground 门槛和接管模型未调整，只有确因前台撤队的同源同会话草稿才可复用仍有效的地址、受保护重建一次。六组宿主测试 65/65，覆盖未满足前台不耗次数、EXO 不进新路径、MPV 最多一次；编过 Leanback，Mobile ARM64 构建成功（F:/temp/p12-mpv-setting-and-recovery-final.log）。APK SHA-256 d59e14521f9f4398e8a7bc49daa062ba4eddda10b1c2d64a35eb7cdc5a920419。未装 5560、未推送。
 
 **Recovery anchor：** 闭合以守护提交和恢复标签为准。现场下一步用新包在 MPV 播放设置核对开关，原线路恢复充分尾段缓冲后观察 mpv_retrying_after_foreground_yield 和后继 committed；这个改动不替未达到前台条件的线路主动入队。
+
+
+## 2026-11-30 记录 MPV 前台保护的实际失败细节
+
+- 5560 验证 ab4aa10bcb：18:02:46 candidate 1 queued，18:03:08 已读 8192 字节且 before_eof_observed，18:03:09 committed、计划 2 区间（《藏海传》11→12）。《沉靡》E12→E13 的 18:03:56.260 尾段未确认，探测本地 cancelled；18:03:59.261 日志 tail=true 但准备未完成，普通切集。没有证据表明当时为 HTTP 403，也不从分别采样的数字推断拖动或精确缓存缺口。证据 F:/temp/esp8-mpv-foreground-detail-5560/latest.txt。
+- A，2026-11-30 锁定 ab4aa10bcb：NextEpisodePreload.tick/safeBuffer 与 PlaylistDraft.foregroundAllowsQueue 的差异是 MPV 准备阶段要求 native 完整或总缓冲到片尾，入队复查另外接受原 bufferedToEnd 容差。保留二者与系统/广告/播放门槛，不尝试放宽来隐藏问题；旧总括日志/事后采样不能解释这次失败，选择从原判断的同一快照记录固定失败码。现有注册 mpv.event / DiagnosticLogBuffer 已验证可用，不新增公共白名单、网络、依赖或落盘通道；本轮是已确定的 App 局部诊断修正。
+- 事件 source=protected-vod。已入队以 operation=vod-queue、operationId、phase=foreground_blocked 关联撤队；未入队使用 vod-preparation / prepare_wait、prepare_interrupted 或 prepare_probe_disabled，以 playerInstanceId/mediaGeneration 关联。当前 Job 拖动直接禁用探测与缓冲、系统中断分开记录，避免把 seek 错算成尾段不足。reason 是第一个未满足的门槛，state/positionMs/durationMs/bufferedMs 为原样采样，value 为绝对缓冲位置（毫秒）。flags 位掩码：1 正在播，2 播放广告，4 缓存 EOF，8 native 确认全尾，16 有尚待落地的 app seek 目标；字段不含媒体地址或凭据。固定 pin、同等待原因去重，实际中断与撤队单独保留。
+- F:/wmp ab4aa10bcb96e252ccdc5be4256b83c96e6949b7，守护 P12-mpv-foreground-decision-logs。限定 MPV 采样、日志、预载/队列门槛接点、两项现有测试及本文；不改主线路径/设备、阈值、重试或 EXO。以字段可入实际缓冲、准备与队列原规则对照、ARM64 构建验收；本地提交/恢复标签回滚，不推送。
+
+- **最终验收：** 79/79 宿主定向测试，含准备/队列原门槛对照和真实诊断缓冲区序列化。Lead 对照原系统、缓冲与广告条件；新路径在暂停探测/撤队前记同一次判定，不修改门槛、EXO、网络或重试。Mobile ARM64 成功（F:/temp/p12-mpv-foreground-decision-verified.log），APK SHA-256 7e51bca2fc0e21d697246a730432f8fec67b00f8932696e38cf831ae07db16cf。未在 5560 安装或启动，未推送。
+
+**Recovery anchor：** 以守护提交和恢复标签为准；用户在 5560 自行复测后，只需读取 mpv.event/source=protected-vod 的 prepare_interrupted / prepare_probe_disabled 或带 operationId 的 foreground_blocked，核对 reason、state、positionMs、durationMs、bufferedMs、value 与 flags。
