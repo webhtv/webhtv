@@ -27,6 +27,7 @@
 
 - `C-TV-PERF-05`（common/电视播放基线）：5556/Leanback ARMv7、生成的离线 AVC+PCM、真实 Exo 首帧、前后跳转和释放。独立包 3/3 会话通过，原 APK 和主偏好本轮前后不变；仅设备测试及基线：[唯一任务文档](C-TV-PERF-05-playback-baseline.md)。
 - `C-TV-PERF-06`（common/电视持续播放基线）：5556/Leanback ARMv7，隔离播放 344.8 秒，7/7 样本和清理门禁通过；记录 PSS、解码掉帧与缓冲欠载，不改生产行为：[唯一任务文档](C-TV-PERF-06-playback-soak.md)。
+- `C-TV-PERF-07`（common/电视卡片绑定）：在三种电视卡片重绑时复用点击/长按回调，保持分派与图片清理；ARMv7 定向 2/2：[唯一任务文档](C-TV-PERF-07-card-binding.md)。
 
 - `C-TV-PERF-04`（common/电视浏览基线）：5556/Leanback ARMv7，固定本地目录、真实焦点移动和帧统计，5556 已三轮通过（60 次焦点移动、1248 帧、0 回调丢弃）并恢复原包；只新增测试，未改 UI 或宣称提速。[唯一任务文档](C-TV-PERF-04-browse-baseline.md)。
 
