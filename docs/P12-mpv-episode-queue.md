@@ -140,3 +140,15 @@
 - 最终验收：7 组定向 86/86（Extensionless 31、relay 3、传输 19、MPV 广告边界 9、源时间轴 13、解析 6、短剧协调器 5）；覆盖有效尾差/EOF 等待、暂停、BUFFERING、广告、seek、系统门槛与已满尾不保留。Mobile ARM64 和 AndroidTest 编译/打包成功，F:/temp/p12-mpv-retain-warm-successor-final.log。调试包路径 app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，测试 APK 为 outputs/apk/androidTest/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug-androidTest.apk；未安装 5560。
 
 **Recovery anchor：** 等候尾差时仍只有原生一个 MPV 后继，真正 EOF/LOADED、广告策略及硬取消门槛未改；本地原子提交与恢复标签是唯一闭合步骤。
+
+## 2026-11-30 MPV 准备阶段与尾段容差一致
+
+- 基线 39eb4ff56de60bc2b61b8da9cd205844d2037465；用户要求继续最新日志对应的修复。前轮任务已提交，本轮保留并显式接纳两个任务自有修改，建立 P12-mpv-prepare-tail-tolerance 守护；限定 NextEpisodePreload、ExtensionlessMp4PreloadTest 与本文，不修改其他代码、主线保护路径或设备。
+- 现场 20:16:31 prepare_interrupted/tail_not_confirmed：position=741643、duration=765419、bufferedMs=23755、bufferedPosition=765397，末尾差22ms；还没到 native queued。之前 219ms 案例属于已入队保留，本轮不是同一阶段。日志证据来自 2026-11-30 5560 新版读取；不以原始日志将未确认因果归给拖动。
+- A，基线内 NextEpisodeResolution.bufferedToEnd 接受 duration-min(50,duration)，PlaylistDraft 的队列检查也用此标准；MPV prepare/tick 和 Job.onEvents/publishPrepared 的 safeBuffer 却要求总缓冲精确大于剩余时长。采用既有标准，不新定阈值。保持旧样会因22ms末包时戳差中止；扩大到数百毫秒缺证据不选；统一现有50ms容差是最小修正。无需上游、JNI、Lua、依赖或新取址策略。
+- 最小验证：真实22ms、50ms容差边界、51ms/219ms拒绝，READY/playing/广告和未知时长等限制保留；tick、活动Job及发布检查一致，EXO逻辑不变。宿主定向与Mobile ARM64构建；现场仍由用户启动复测。不推送，原子提交与本地恢复标签作为回滚点。
+
+- 实现验收：MPV tick、Job.onEvents 和 publishPrepared 共用 mpvBufferBlockReason，统一到既有 bufferedToEnd；EXO 的 enoughRunway 保持不变。已有旧版红测 F:/temp/p12-mpv-retain-warm-successor-tolerance-red.log 在 11ms 合法尾差断言失败；本轮额外固定现场22ms和0/1/49/50/51/58/219ms边界、暂停/BUFFERING/广告/未知时长与缓冲位置。没有改变219ms已入队保留逻辑，也不放行较大缺口的新准备任务。
+- **最终验收：** Lead 完整检查两个代码/测试差异，8组定向90/90无跳过，实际22ms和容差边界用例通过。Mobile ARM64与AndroidTest构建成功，F:/temp/p12-mpv-prepare-tail-tolerance-verified.log。APK SHA-256 39fab536827a05ec550ef9a463d0ce4edf04ca8566fcb1914cafd73dd7bc1407，包名 com.fongmi.android.tv.espseekproof；旧已安装APK保存在 ignored task-state 的 baseline.apk。无新增待处理审查阻断。
+
+**Recovery anchor：** 代码及构建已验收，原子提交和恢复标签标识本轮完成；现场唯一下一步由用户启动新包，以《沉靡》原线路验证22ms尾差不再中断准备，并核对同一operationId的提前媒体首读/committed。未安装或启动5560、未推送、主线未改。

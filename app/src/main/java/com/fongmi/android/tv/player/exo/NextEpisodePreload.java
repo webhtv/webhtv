@@ -97,7 +97,7 @@ public final class NextEpisodePreload {
         var mpvSample = exo instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv ? nativeMpv.vodForegroundSample() : null;
         boolean playing = mpvSample == null ? exo.isPlaying() && !exo.isPlayingAd()
                 : mpvSample.playing() && !mpvSample.playingAd();
-        String bufferBlock = mpvSample == null ? null : mpvBufferBlockReason(mpvSample, false);
+        String bufferBlock = mpvSample == null ? null : mpvBufferBlockReason(mpvSample);
         boolean normalBuffer = mpvSample == null ? safeBuffer(exo) : bufferBlock == null;
         if (!normalBuffer && (active == null || active.owner != this || !active.canFinishInBufferedTail())) {
             playback.update(toTarget(target), now, playing, false);
@@ -286,7 +286,7 @@ public final class NextEpisodePreload {
             String reason = systemBlock(session);
             if (reason == null && !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()) reason = "autoplay_disabled";
             var sample = player.vodForegroundSample();
-            if (reason == null) reason = mpvBufferBlockReason(sample, true);
+            if (reason == null) reason = mpvBufferBlockReason(sample);
             return reason == null ? null : new MpvForegroundBlock(reason, sample);
         }
 
@@ -397,14 +397,13 @@ public final class NextEpisodePreload {
         }
     }
 
-    private static String mpvBufferBlockReason(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample sample,
-                                               boolean queued) {
+    private static String mpvBufferBlockReason(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample sample) {
         if (sample.state() != Player.STATE_READY) return "player_not_ready";
         if (sample.playingAd()) return "playing_ad";
         if (!sample.playing()) return "not_playing";
         long duration = sample.durationMs();
         if (duration <= 0) return "duration_unavailable";
-        if (sample.nativeFullyBuffered() || queued && NextEpisodeResolution.bufferedToEnd(duration, sample.bufferedPositionMs()))
+        if (sample.nativeFullyBuffered() || NextEpisodeResolution.bufferedToEnd(duration, sample.bufferedPositionMs()))
             return null;
         long position = sample.positionMs();
         if (position >= duration) return "at_end_without_full_tail";
@@ -412,13 +411,12 @@ public final class NextEpisodePreload {
     }
 
     private static boolean safeBuffer(Player player) {
+        if (player instanceof androidx.media3.mpvplayer.MpvPlayer mpv)
+            return mpvBufferBlockReason(mpv.vodForegroundSample()) == null;
         long duration = player.getDuration();
         return player.isPlaying() && player.getPlaybackState() == Player.STATE_READY
                 && !player.isPlayingAd() && duration > 0
-                && (player instanceof androidx.media3.mpvplayer.MpvPlayer mpv
-                    ? mpv.isCurrentInputFullyBuffered() || duration > player.getCurrentPosition()
-                    && player.getTotalBufferedDuration() >= duration - player.getCurrentPosition()
-                    : enoughRunway(duration, player.getBufferedPosition(), player.getTotalBufferedDuration()));
+                && enoughRunway(duration, player.getBufferedPosition(), player.getTotalBufferedDuration());
     }
 
     /**

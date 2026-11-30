@@ -455,15 +455,36 @@ public class ExtensionlessMp4PreloadTest {
                 true, false, 747172, 766933, 19750, 766922, false, false, false);
         var buffering = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_BUFFERING,
                 false, false, 747172, 766933, 19761, 766933, true, true, false);
-        java.util.function.BiFunction<androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample, Boolean, String> reason =
-                (sample, queued) -> ReflectionHelpers.callStaticMethod(NextEpisodePreload.class, "mpvBufferBlockReason",
-                        ReflectionHelpers.ClassParameter.from(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample.class, sample),
-                        ReflectionHelpers.ClassParameter.from(boolean.class, queued));
-        assertEquals("tail_not_confirmed", reason.apply(gap, false));
-        assertEquals("tail_not_confirmed", reason.apply(gap, true));
-        assertEquals("tail_not_confirmed", reason.apply(nearEnd, false));
-        assertNull(reason.apply(nearEnd, true));
-        assertEquals("player_not_ready", reason.apply(buffering, true));
+        java.util.function.Function<androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample, String> reason =
+                sample -> ReflectionHelpers.callStaticMethod(NextEpisodePreload.class, "mpvBufferBlockReason",
+                        ReflectionHelpers.ClassParameter.from(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample.class, sample));
+        assertEquals("tail_not_confirmed", reason.apply(gap));
+        assertNull(reason.apply(nearEnd));
+        assertEquals("player_not_ready", reason.apply(buffering));
+    }
+
+    @Test public void mpvPrepareUsesExistingFiftyMillisecondTailToleranceWithoutBypassingPlaybackState() {
+        java.util.function.Function<androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample, String> reason =
+                sample -> ReflectionHelpers.callStaticMethod(NextEpisodePreload.class, "mpvBufferBlockReason",
+                        ReflectionHelpers.ClassParameter.from(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample.class, sample));
+        var captured = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 741643, 765419, 23755, 765397, false, false, false);
+        assertNull("22ms tail gap from the real prepare cancellation", reason.apply(captured));
+        for (long gap : new long[]{0, 1, 22, 49, 50, 51, 58, 219}) {
+            var sample = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                    true, false, 741643, 765419, 23776 - gap, 765419 - gap, false, false, false);
+            assertEquals("tail gap " + gap, gap <= 50 ? null : "tail_not_confirmed", reason.apply(sample));
+        }
+        assertEquals("not_playing", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, false, false, 741643, 765419, 23755, 765397, false, false, false)));
+        assertEquals("player_not_ready", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_BUFFERING, true, false, 741643, 765419, 23755, 765397, false, false, false)));
+        assertEquals("playing_ad", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, true, true, 741643, 765419, 23755, 765397, false, false, false)));
+        assertEquals("duration_unavailable", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, true, false, 741643, 0, 23755, 765397, false, false, false)));
+        assertEquals("tail_not_confirmed", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, true, false, 741643, 765419, 23755, -1, false, false, false)));
     }
 
     @Test public void queuedMpvSuccessorSurvivesOnlyAValidTransientTailGap() {
