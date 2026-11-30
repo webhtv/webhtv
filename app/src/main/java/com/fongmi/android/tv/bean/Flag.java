@@ -102,8 +102,9 @@ public class Flag implements Parcelable, Diffable<Flag> {
         String[] urls = splitEpisodes(url);
         for (int i = 0; i < urls.length; i++) {
             String[] split = urls[i].split("\\$", 2);
-            String number = String.format(Locale.getDefault(), "%02d", i + 1);
-            Episode episode = split.length > 1 ? Episode.create(split[0].isEmpty() ? number : split[0].trim(), split[1]) : Episode.create(number, urls[i]);
+            String name = split.length > 1 && !split[0].isEmpty()
+                    ? split[0].trim() : String.format(Locale.getDefault(), "%02d", i + 1);
+            Episode episode = Episode.create(name, split.length > 1 ? split[1] : urls[i]);
             if (!getEpisodes().contains(episode)) getEpisodes().add(episode);
         }
     }
