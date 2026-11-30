@@ -199,4 +199,20 @@
         第二份声明，已随本次统一删除。
     -->
     <integer name="webhtv_focus_scale_duration">150</integer>
+    <!--
+        SMB 浏览页把背景铺在全局壁纸上，前景因此固定为亮色；弹窗不在这套值里，
+        它们跟着系统暗/亮切换。
+
+        这套值只在 values/ 声明、不设 values-night 覆盖：一旦允许日夜各取一套，
+        「面板跟随主题变浅 + 文字仍固定白」或反过来的组合就会出现低对比度。
+        名字不用 webhtv_color_ 前缀，避免进入 ThemeTokens 的角色契约（那 49 项由
+        ThemeContractTest 冻结，ThemeBinder 也会按用户主题改写这些角色值）。
+    -->
+    <color name="webhtv_wall_dialog_on_surface">#FFFFFF</color>
+    <color name="webhtv_wall_dialog_on_surface_variant">#D9FFFFFF</color>
+    <color name="webhtv_wall_dialog_control">#33FFFFFF</color>
+    <!-- 顶部入口按钮当前所在的视图：底色抬到 40% 白，回到浏览态时换回 20% 白。 -->
+    <color name="webhtv_wall_dialog_control_active">#66FFFFFF</color>
+    <color name="webhtv_wall_dialog_outline_variant">#26FFFFFF</color>
+    <color name="webhtv_wall_scrim">#4D000000</color>
 </resources>

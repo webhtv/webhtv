@@ -277,4 +277,31 @@
         <item name="android:textAppearance">@style/TextAppearance.WebHTV.BodyMedium</item>
         <item name="backgroundTint">@color/webhtv_color_primary</item>
     </style>
+
+    <!--
+        SMB 页弹窗：面板色、文字色与形状都不自己做，全部沿用 Activity 主题里
+        materialAlertDialogTheme 绑定的 ThemeOverlay.WebHTV.Dialog——
+        也就是其它页面弹窗那一套，配色跟着系统暗/亮走，圆角 22dp
+        （alertDialogStyle = MaterialAlertDialog.WebHTV.Rounded）。
+
+        这里只声明字号，由 SmbBrowserActivity 用 ContextThemeWrapper 包一层叠加：
+        标题 20sp 加粗、正文 15sp，比 Material 默认的对话框字号小一档。
+        刻意不带 parent，避免把父 overlay 里的 color* 角色钉成固定 token，
+        挡掉用户自定义主题在运行时的改写。
+    -->
+    <style name="ThemeOverlay.WebHTV.Dialog.Smb">
+        <item name="materialAlertDialogTitleTextStyle">@style/TextAppearance.WebHTV.DialogTitle</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/TextAppearance.WebHTV.DialogBody</item>
+    </style>
+
+    <style name="TextAppearance.WebHTV.DialogTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+
+    <style name="TextAppearance.WebHTV.DialogBody" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
 </resources>

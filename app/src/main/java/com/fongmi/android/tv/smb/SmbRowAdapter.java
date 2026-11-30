@@ -18,8 +18,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.setting.Setting;
-import com.google.android.material.color.MaterialColors;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -126,8 +126,7 @@ public class SmbRowAdapter extends BaseAdapter {
         WrapTitle(Context context) {
             super(context);
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            setTextColor(MaterialColors.getColor(context,
-                    com.google.android.material.R.attr.colorOnSurface, 0xFFFFFFFF));
+            setTextColor(context.getColor(R.color.webhtv_wall_dialog_on_surface));
             setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             setGravity(Gravity.TOP | Gravity.START);
             setIncludeFontPadding(false);
@@ -249,8 +248,7 @@ public class SmbRowAdapter extends BaseAdapter {
     }
 
     private View build(Holder holder) {
-        int variant = MaterialColors.getColor(context,
-                com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFFB8C4D8);
+        int variant = context.getColor(R.color.webhtv_wall_dialog_on_surface_variant);
 
         FrameLayout row = new FrameLayout(context);
         row.setPadding(dp(10), dp(8), dp(12), dp(8));
