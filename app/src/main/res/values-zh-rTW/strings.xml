@@ -3194,6 +3194,7 @@
     <string name="voice_overlay_ready">已選擇裝置，將重新配對</string>
     <string name="voice_overlay_pairing">等待電視端確認…</string>
     <string name="voice_overlay_paired">配對成功</string>
+    <string name="voice_pair_required">還沒做區域網路控制配對。請到對端「增強功能 → 區域網路控制授權」把本機配對進去。</string>
     <string name="voice_overlay_pair_failed">配對失敗：%1$s</string>
     <string name="voice_overlay_empty">請先說一句或輸入指令</string>
     <string name="voice_overlay_unrecognized">沒聽清，請再說一次</string>
@@ -3294,4 +3295,16 @@
 <string name="following_calendar_empty_month">本月暫無排期</string>
 <string name="following_calendar_empty_week">本週暫無排期</string>
 <string name="following_calendar_month_scroll">滑動查看整月</string>
+    <!-- 上游同步新增：退出确认与新增片段类型 -->
+    <string name="exit_confirm_background">後台播放</string>
+    <string name="exit_confirm_message">應用將關閉，播放和後台服務也會停止。</string>
+    <string name="exit_confirm_playing_message">目前正在播放；後台播放會繼續播放，完全退出會停止播放和後台服務。</string>
+    <string name="exit_confirm_positive">完全退出</string>
+    <string name="exit_confirm_title">退出應用</string>
+    <string name="intro_skip_confirm_advertisement">跳過片內廣告</string>
+    <string name="intro_skip_confirm_intermission">跳過中場休息</string>
+    <string name="intro_skip_confirm_post_credits">跳過片尾彩蛋</string>
+    <string name="intro_skip_kind_advertisement">片內廣告</string>
+    <string name="intro_skip_kind_intermission">中場休息</string>
+    <string name="intro_skip_kind_post_credits">片尾彩蛋</string>
 </resources>

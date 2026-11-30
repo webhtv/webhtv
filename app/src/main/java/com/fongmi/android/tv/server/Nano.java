@@ -3,7 +3,6 @@ package com.fongmi.android.tv.server;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.impl.Process;
-import com.fongmi.android.tv.server.process.Action;
 import com.fongmi.android.tv.server.process.Cache;
 import com.fongmi.android.tv.server.process.DebugLogs;
 import com.fongmi.android.tv.server.process.DriveCheck;
@@ -17,6 +16,7 @@ import com.fongmi.android.tv.server.process.PlaybackProgressApi;
 import com.fongmi.android.tv.server.process.PlaybackRecordApi;
 import com.fongmi.android.tv.server.process.Proxy;
 import com.fongmi.android.tv.server.process.CatMessage;
+import com.fongmi.android.tv.server.process.ConfigImport;
 import com.fongmi.android.tv.server.process.RemoteTrustSetup;
 import com.fongmi.android.tv.server.process.SpiderApi;
 import com.fongmi.android.tv.server.process.VodApi;
@@ -46,7 +46,6 @@ public class Nano extends NanoHTTPD {
 
     private void addProcess() {
         process = new ArrayList<>();
-        process.add(new Action());
         process.add(new Cache());
         process.add(new DebugLogs());
         process.add(new DriveCheck());
@@ -106,9 +105,22 @@ public class Nano extends NanoHTTPD {
     public Response serve(IHTTPSession session) {
         try {
             String url = session.getUri().trim();
+            if (LanTlsPolicy.rejectPlaintext(url)) {
+                Response denied = error(Response.Status.FORBIDDEN, "Secure LAN transport required");
+                denied.closeConnection(true);
+                return denied;
+            }
             Map<String, String> files = new HashMap<>();
+            boolean pcImport = ConfigImport.PATH.equals(url);
+            if (pcImport) {
+                // 限制必须先于通用 parseBody：未知长度、分块或超大请求体不得被读取。
+                ConfigImport.Rejection rejection = ConfigImport.bodyGuard(session.getMethod().name(), session.getHeaders());
+                if (rejection != null) return reject(rejection);
+            }
             if (session.getMethod() == Method.POST && shouldParseBody(url)) parse(session, files);
-            if (shouldLogRequest(url)) SpiderDebug.log("server", "%s %s params=%s", session.getMethod(), url, session.getParms());
+            if (pcImport) SpiderDebug.log("server", "%s %s bodyLength=%s pcMark=%s", session.getMethod(), url,
+                    session.getHeaders().get("content-length"), session.getHeaders().containsKey(ConfigImport.PC_HEADER));
+            else if (shouldLogRequest(url)) SpiderDebug.log("server", "%s %s params=%s", session.getMethod(), url, session.getParms());
             if (url.startsWith("/tvbus")) return ok(LiveConfig.getResp());
             if (url.startsWith("/device")) return ok(Device.get().toString());
             // 实验室模板从外部目录下载脚本；未放置离线包时退回内置版本，不覆盖用户脚本。
@@ -122,6 +134,11 @@ public class Nano extends NanoHTTPD {
             SpiderDebug.log("server", "serve error: %s", t.getMessage());
             return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "Server Error");
         }
+    }
+
+    private Response reject(ConfigImport.Rejection rejection) {
+        Response.Status status = Response.Status.lookup(rejection.getStatus());
+        return newFixedLengthResponse(status == null ? Response.Status.BAD_REQUEST : status, MIME_PLAINTEXT, rejection.getMessage());
     }
 
     private boolean shouldParseBody(String url) {

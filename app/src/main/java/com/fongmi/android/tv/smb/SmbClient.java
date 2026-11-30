@@ -15,6 +15,7 @@ import com.hierynomus.msfscc.fileinformation.FileStandardInformation;
 import com.hierynomus.mssmb2.SMB2CreateDisposition;
 import com.hierynomus.mssmb2.SMB2ShareAccess;
 import com.hierynomus.smbj.SMBClient;
+import com.hierynomus.smbj.SmbConfig;
 import com.hierynomus.smbj.auth.AuthenticationContext;
 import com.hierynomus.smbj.connection.Connection;
 import com.hierynomus.smbj.session.Session;
@@ -30,10 +31,22 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 public final class SmbClient {
 
     private SmbClient() {
+    }
+
+    /** 连接与读写超时：避免对方 NAS 掉线或半开连接时列表页一直转圈。 */
+    private static final long CONNECT_TIMEOUT_MS = 6000;
+    private static final long SO_TIMEOUT_MS = 20000;
+
+    private static SMBClient newClient() {
+        return new SMBClient(SmbConfig.builder()
+                .withTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .withSoTimeout(SO_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .build());
     }
 
     /**
@@ -77,7 +90,7 @@ public final class SmbClient {
 
     public static List<String> listShares(String host, String username, String password, String domain) throws Exception {
         List<String> result = new ArrayList<>();
-        try (SMBClient client = new SMBClient();
+        try (SMBClient client = newClient();
              Connection connection = connect(client, host);
              Session session = authenticate(connection, username, password, domain)) {
             RPCTransport transport = SMBTransportFactories.SRVSVC.getTransport(session);
@@ -98,7 +111,7 @@ public final class SmbClient {
     public static List<Entry> listFiles(String host, String shareName, String path,
                                         String username, String password, String domain) throws Exception {
         List<Entry> result = new ArrayList<>();
-        try (SMBClient client = new SMBClient();
+        try (SMBClient client = newClient();
              Connection connection = connect(client, host);
              Session session = authenticate(connection, username, password, domain)) {
             Share remote = session.connectShare(shareName);
@@ -170,7 +183,7 @@ public final class SmbClient {
 
     public static RemoteFile openFile(String host, String shareName, String path,
                                       String username, String password, String domain) throws Exception {
-        SMBClient client = new SMBClient();
+        SMBClient client = newClient();
         Connection connection = null;
         Session session = null;
         DiskShare share = null;
@@ -251,7 +264,7 @@ public final class SmbClient {
 
         static Pooled create(String host, String shareName,
                              String username, String password, String domain) throws Exception {
-            SMBClient client = new SMBClient();
+            SMBClient client = newClient();
             Connection connection = null;
             Session session = null;
             DiskShare share = null;

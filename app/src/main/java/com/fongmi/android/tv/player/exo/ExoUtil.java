@@ -922,7 +922,7 @@ public class ExoUtil {
                 decoderRuntimeSession,
                 decoderOutput,
                 frameSchedulingDecision,
-                dolbyVisionPlaybackState, diagnostics) {
+                dolbyVisionPlaybackState, diagnostics, directPolicy) {
             @Override
             protected AudioSink buildAudioSink(@NonNull Context context, boolean enableFloatOutput, boolean enableAudioOutputPlaybackParams) {
                 return ExoUtil.buildAudioSink(
@@ -1130,6 +1130,7 @@ public class ExoUtil {
     private static class FfmpegRenderersFactory extends DefaultRenderersFactory {
 
         @Nullable private final ExoDiagnosticCollector diagnostics;
+        private final ExoCompressedAudioDirectPolicy directPolicy;
         private final int audioRenderMode;
         private final int videoRenderMode;
         private final boolean audioPrefer;
@@ -1155,9 +1156,11 @@ public class ExoUtil {
                         frameSchedulingDecision,
                 @Nullable ExoDolbyVisionPlaybackState
                         dolbyVisionPlaybackState,
-                @Nullable ExoDiagnosticCollector diagnostics) {
+                @Nullable ExoDiagnosticCollector diagnostics,
+                ExoCompressedAudioDirectPolicy directPolicy) {
             super(context);
             this.diagnostics = diagnostics;
+            this.directPolicy = directPolicy;
             this.audioRenderMode = audioRenderMode;
             this.videoRenderMode = videoRenderMode;
             this.audioPrefer = audioPrefer;
@@ -1182,9 +1185,16 @@ public class ExoUtil {
             if (diagnostics != null) audioCodecSelector = ExoDiagnosticCodecAdapter.selector(audioCodecSelector, diagnostics, "audio-hardware-first / ALAC-FFmpeg-policy");
             // Audio fallback is part of the playback contract. It only runs
             // after decoder initialization fails and does not affect buffers.
+            int firstAudioRenderer = out.size();
             super.buildAudioRenderers(context, audioRenderMode,
                     audioCodecSelector, true, audioSink, eventHandler,
                     eventListener, out);
+            for (int i = firstAudioRenderer; i < out.size(); i++) {
+                if (out.get(i) instanceof MediaCodecAudioRenderer) {
+                    out.set(i, new ExoSpeedAudioRenderer(context, getCodecAdapterFactory(),
+                            audioCodecSelector, true, eventHandler, eventListener, audioSink, directPolicy));
+                }
+            }
             if (audioRenderMode == EXTENSION_RENDERER_MODE_OFF) return;
             try {
                 out.add(getExtensionRendererIndex(audioRenderMode, audioPrefer, out), new CompatFfmpegAudioRenderer(context, eventHandler, eventListener, audioSink, softVideoTune));

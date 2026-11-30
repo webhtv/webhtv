@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogVoiceControlBinding;
+import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.ServerToken;
 import androidx.fragment.app.DialogFragment;
 import com.fongmi.android.tv.utils.NsdDeviceDiscovery;
@@ -338,6 +339,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     private void handleResult(String target, String text, Result result) {
         if (result.code == 401) {
             if (isLocal(target)) show(str(R.string.voice_overlay_failed, "401"));
+            else if (needsLanPairing(result)) show(R.string.voice_pair_required);
             else pair(target, text);
             return;
         }
@@ -379,6 +381,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             handler.post(() -> {
                 if (result.code == 401) {
                     if (isLocal(target)) show(str(R.string.voice_overlay_failed, "401"));
+                    else if (needsLanPairing(result)) show(R.string.voice_pair_required);
                     else pair(target, "");
                     return;
                 }
@@ -401,6 +404,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             handler.post(() -> {
                 if (result.code == 401) {
                     if (isLocal(target)) show(str(R.string.voice_overlay_failed, "401"));
+                    else if (needsLanPairing(result)) show(R.string.voice_pair_required);
                     else pair(target, "");
                     return;
                 }
@@ -1060,7 +1064,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     private Frame shot(String target) {
         HttpURLConnection connection = null;
         try {
-            String url = target + "/voice?cmd=shot" + selfParam(target) + (TextUtils.isEmpty(token(target)) ? "" : "&token=" + token(target));
+            String url = target + "/voice?cmd=shot" + selfParam(target) + deviceParam(target) + (TextUtils.isEmpty(token(target)) ? "" : "&token=" + token(target));
             connection = (HttpURLConnection) new URL(url).openConnection();
             connection.setUseCaches(false);
             connection.setConnectTimeout(1200);
@@ -1237,7 +1241,15 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
 
     private String token(String target) {
         if (isLocal(target)) return ServerToken.get();
+        // 局域网配对各下发的语音令牌优先：配对过的设备直接发指令，不再弹“允许语音控制”。
+        String paired = VoicePairTokens.get(target);
+        if (!TextUtils.isEmpty(paired)) return paired;
         return tokenOf(target);
+    }
+
+    /** 非本机请求带上本机设备号，服务端据此找到该设备被配对时下发的语音令牌。 */
+    private String deviceParam(String target) {
+        return isLocal(target) ? "" : "&device=" + Device.identityUuid();
     }
 
     // ---------------------------------------------------------------- 设备库
@@ -1329,6 +1341,11 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     }
 
     // ---------------------------------------------------------------- 配对
+
+    /** 新版接收端在 401 里带这个原因：该机还没在「局域网控制授权」里配对，引导用户去对端配对即可。 */
+    private boolean needsLanPairing(Result result) {
+        return result != null && result.reason != null && result.reason.contains("pair-required");
+    }
 
     /** 电视端弹确认框，用户同意后把令牌交回来并重发一次刚才的命令。 */
     private void pair(String target, String text) {
@@ -1593,7 +1610,8 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
 
     // ---------------------------------------------------------------- 网络
 
-    private record Result(int code, String body) {
+    /** @param reason 服务端在响应头里给出的附加原因（目前用于“尚未配对，需要去对端授权”）。 */
+    private record Result(int code, String body, String reason) {
     }
 
     /** 探活用：连接 900ms、读取 1200ms 就够，离线的设备立刻失败，不拖着自动切换。 */
@@ -1608,7 +1626,7 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
     private Result request(String base, String query, String token, int connectMs, int readMs) {
         HttpURLConnection connection = null;
         try {
-            String url = base + "/voice?" + query + (TextUtils.isEmpty(token) ? "" : "&token=" + token);
+            String url = base + "/voice?" + query + deviceParam(base) + (TextUtils.isEmpty(token) ? "" : "&token=" + token);
             connection = (HttpURLConnection) new URL(url).openConnection();
             connection.setConnectTimeout(connectMs);
             connection.setReadTimeout(readMs);
@@ -1616,9 +1634,10 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
             int code = connection.getResponseCode();
             InputStream stream = code >= 200 && code < 300 ? connection.getInputStream() : connection.getErrorStream();
             String body = stream == null ? "" : read(stream);
-            return new Result(code, body);
+            String reason = connection.getHeaderField("X-WebHtv-Voice-Reason");
+            return new Result(code, body, reason == null ? "" : reason.trim());
         } catch (Exception e) {
-            return new Result(-1, e.getMessage());
+            return new Result(-1, e.getMessage(), "");
         } finally {
             if (connection != null) connection.disconnect();
         }

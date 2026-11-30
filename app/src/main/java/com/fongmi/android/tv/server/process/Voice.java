@@ -10,7 +10,9 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.server.LanPeers;
 import com.fongmi.android.tv.server.ServerToken;
+import com.fongmi.android.tv.server.VoiceDeviceTokens;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
@@ -53,16 +55,47 @@ public class Voice implements Process {
         return switch (cmd) {
             case "ping" -> Nano.ok(identity());
             case "pair" -> pair();
-            default -> authorized(params) ? dispatch(cmd, params) : unauthorized();
+            default -> authorized(session, params) ? dispatch(cmd, params) : unauthorized();
         };
     }
 
-    private boolean authorized(Map<String, String> params) {
-        return ServerToken.matches(params.get("token"));
+    /**
+     * 鉴权顺序：
+     * <p>① 本机回环来源直接放行（手机控制自己，不需要令牌；不认 {@code self=1} 参数，
+     * 那只是“作用域”开关，谁都能传）；
+     * <p>② 局域网已配对设备：{@code device} + 配对时下发的语音令牌，且该设备仍在配对列表里；
+     * <p>③ 兼容旧客户端：整机唯一的 {@code ServerToken}。
+     *
+     * <p>局域网接收关闭时，配对设备的令牌一律不认（等于把外部语音入口关掉），但本机回环不受影响。
+     */
+    private boolean authorized(IHTTPSession session, Map<String, String> params) {
+        if (isLoopback(session)) return true;
+        String device = params.get("device");
+        String token = params.get("token");
+        if (!TextUtils.isEmpty(device) && LanPeers.get().isEnabled() && VoiceDeviceTokens.matches(device, token)) return true;
+        return ServerToken.matches(token);
     }
 
+    /** 只接受 IP 字面量，避免主机名经 DNS 解析拿到回环权限。 */
+    private static boolean isLoopback(IHTTPSession session) {
+        String address = session.getRemoteIpAddress();
+        if (address == null) return false;
+        if (!address.matches("[0-9A-Fa-f:.\\[\\]]+")) return false;
+        try {
+            return java.net.InetAddress.getByName(address).isLoopbackAddress();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 401 带上原因头：新版手机端据此提示“去对端 增强功能 → 局域网控制授权 配对”，
+     * 不再触发旧的“电视弹窗允许语音控制”。旧版手机端不看这个头，行为不变。
+     */
     private Response unauthorized() {
-        return Nano.error(Response.Status.UNAUTHORIZED, "unauthorized");
+        Response response = Nano.error(Response.Status.UNAUTHORIZED, "unauthorized");
+        response.addHeader("X-WebHtv-Voice-Reason", "pair-required");
+        return response;
     }
 
     private Response dispatch(String cmd, Map<String, String> params) {

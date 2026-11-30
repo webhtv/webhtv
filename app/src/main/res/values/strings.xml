@@ -3303,6 +3303,7 @@
     <string name="voice_overlay_ready">Device selected, pairing again</string>
     <string name="voice_overlay_pairing">Waiting for confirmation on the TV...</string>
     <string name="voice_overlay_paired">Paired</string>
+    <string name="voice_pair_required">Not paired for LAN control yet. Open “Enhance → LAN control access” on the receiver and pair this phone there.</string>
     <string name="voice_overlay_pair_failed">Pairing failed: %1$s</string>
     <string name="voice_overlay_empty">Say or type a command first</string>
     <string name="voice_overlay_unrecognized">Not recognized, please try again</string>
@@ -3403,4 +3404,16 @@
 <string name="following_calendar_empty_week">No episodes scheduled this week</string>
 <string name="following_calendar_empty_month">No episodes scheduled this month</string>
 <string name="following_calendar_month_scroll">Swipe to see the whole month</string>
+    <!-- 上游同步新增：退出确认与新增片段类型 -->
+    <string name="exit_confirm_background">Background playback</string>
+    <string name="exit_confirm_message">The app, playback, and background services will stop.</string>
+    <string name="exit_confirm_playing_message">Playback is active. Background playback keeps it playing; Exit completely stops playback and background services.</string>
+    <string name="exit_confirm_positive">Exit completely</string>
+    <string name="exit_confirm_title">Exit app</string>
+    <string name="intro_skip_confirm_advertisement">Skip in-video ad</string>
+    <string name="intro_skip_confirm_intermission">Skip intermission</string>
+    <string name="intro_skip_confirm_post_credits">Skip post-credits scene</string>
+    <string name="intro_skip_kind_advertisement">In-video ad</string>
+    <string name="intro_skip_kind_intermission">Intermission</string>
+    <string name="intro_skip_kind_post_credits">Post-credits</string>
 </resources>

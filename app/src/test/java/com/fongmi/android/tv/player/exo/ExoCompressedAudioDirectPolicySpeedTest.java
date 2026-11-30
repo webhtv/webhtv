@@ -3,6 +3,7 @@ package com.fongmi.android.tv.player.exo;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertFalse;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
@@ -105,6 +106,72 @@ public class ExoCompressedAudioDirectPolicySpeedTest {
                         .getFormatSupport(formatConfig(format())).supportLevel);
     }
 
+    @Test
+    public void nonNativeSpeed_withdrawsStandardPassthroughAndOffload() {
+        AudioOutputProvider.FormatSupport direct = AudioOutputProvider.FormatSupport.UNSUPPORTED
+                .buildUpon().setFormatSupportLevel(AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY)
+                .setIsFormatSupportedForOffload(true).build();
+        ExoCompressedAudioDirectPolicy policy = policy();
+        AudioOutputProvider wrapped = policy.wrapOutputProvider(provider(direct));
+        assertEquals(direct, wrapped.getFormatSupport(formatConfig(format())));
+        policy.setPlaybackSpeed(3f);
+        assertEquals(AudioOutputProvider.FormatSupport.UNSUPPORTED,
+                wrapped.getFormatSupport(formatConfig(format())));
+        assertThrows(AudioOutputProvider.ConfigurationException.class,
+                () -> wrapped.getOutputConfig(formatConfig(format())));
+        policy.setPlaybackSpeed(1f);
+        assertEquals(direct, wrapped.getFormatSupport(formatConfig(format())));
+    }
+
+    @Test
+    public void nonNativeSpeed_withdrawsOffloadProviderWithoutBlacklistingOneX() {
+        AudioOffloadSupport supported = new AudioOffloadSupport.Builder()
+                .setIsFormatSupported(true).build();
+        ExoCompressedAudioDirectPolicy policy = new ExoCompressedAudioDirectPolicy(
+                (format, attributes) -> supported, (format, attributes) -> true,
+                Clock.DEFAULT, config -> { throw new AudioOutputProvider.InitializationException(); });
+        assertEquals(supported, policy.getAudioOffloadSupport(format(), AudioAttributes.DEFAULT));
+        policy.setPlaybackSpeed(3f);
+        assertFalse(policy.getAudioOffloadSupport(format(), AudioAttributes.DEFAULT).isFormatSupported);
+        policy.setPlaybackSpeed(1f);
+        assertEquals(supported, policy.getAudioOffloadSupport(format(), AudioAttributes.DEFAULT));
+    }
+
+    @Test
+    public void nonNativeSpeed_preservesPcmSupport() {
+        AudioOutputProvider.FormatSupport direct = AudioOutputProvider.FormatSupport.UNSUPPORTED
+                .buildUpon().setFormatSupportLevel(AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY).build();
+        ExoCompressedAudioDirectPolicy policy = policy();
+        AudioOutputProvider wrapped = policy.wrapOutputProvider(provider(direct));
+        policy.setPlaybackSpeed(3f);
+        Format pcm = new Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW)
+                .setPcmEncoding(C.ENCODING_PCM_16BIT).setSampleRate(48000).setChannelCount(2).build();
+        assertEquals(direct, wrapped.getFormatSupport(formatConfig(pcm)));
+    }
+
+    @Test
+    public void releasingSpeedBeforePcmReady_doesNotReadmitEncodedMidDrain() {
+        ExoCompressedAudioDirectPolicy policy = policy();
+        AudioOutputProvider wrapped = policy.wrapOutputProvider(unsupportedProvider());
+        policy.setPcmSpeedTransitionPending(true);
+        policy.setPlaybackSpeed(1f);
+        assertEquals(AudioOutputProvider.FormatSupport.UNSUPPORTED,
+                wrapped.getFormatSupport(formatConfig(format())));
+        policy.setPcmSpeedTransitionPending(false);
+        assertEquals(AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY,
+                wrapped.getFormatSupport(formatConfig(format())).supportLevel);
+    }
+
+    @Test
+    public void tunneledSession_keepsItsExistingEncodedContract() {
+        ExoCompressedAudioDirectPolicy policy = policy();
+        policy.setSpeedPcmEnabled(false);
+        policy.setPlaybackSpeed(3f);
+        AudioOutputProvider wrapped = policy.wrapOutputProvider(unsupportedProvider());
+        assertEquals(AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY,
+                wrapped.getFormatSupport(formatConfig(format())).supportLevel);
+    }
+
     private static AudioOutputProvider.OutputConfig outputConfig(AudioOutputProvider wrapped) {
         try {
             AudioOutputProvider.OutputConfig config =
@@ -140,10 +207,14 @@ public class ExoCompressedAudioDirectPolicySpeedTest {
     }
 
     private static AudioOutputProvider unsupportedProvider() {
+        return provider(AudioOutputProvider.FormatSupport.UNSUPPORTED);
+    }
+
+    private static AudioOutputProvider provider(AudioOutputProvider.FormatSupport support) {
         return new AudioOutputProvider() {
             @Override
             public FormatSupport getFormatSupport(FormatConfig config) {
-                return FormatSupport.UNSUPPORTED;
+                return support;
             }
 
             @Override
