@@ -30,6 +30,7 @@
 - `C-TV-PERF-07`（common/电视卡片绑定）：在三种电视卡片重绑时复用点击/长按回调，保持分派与图片清理；ARMv7 定向 2/2：[唯一任务文档](C-TV-PERF-07-card-binding.md)。
 - `C-TV-PERF-08`（common/遥控逐帧拆分）：同场景分解 UI、渲染及位图赋值；隔离 ARMv7 三轮、60 次移动和 1206 帧，通过设备清理门禁：[唯一任务文档](C-TV-PERF-08-catalog-frame-profile.md)。
 - `C-TV-PERF-09`（common/缺海报占位）：点播回退构造从 2 次降为 1 次，保持显示样式与图片请求；ARMv7 定向 2/2：[唯一任务文档](C-TV-PERF-09-poster-fallback.md)。
+- `C-TV-PERF-10`（common/电视 Exo 首访对照）：隔离 ARMv7 五组 10 次出帧与解绑；新/热会话各列中位约 2309/445 ms，主要差距在构造和选轨通知前，未改正式播放：[唯一任务文档](C-TV-PERF-10-cold-first-frame.md)。
 
 - `C-TV-PERF-04`（common/电视浏览基线）：5556/Leanback ARMv7，固定本地目录、真实焦点移动和帧统计，5556 已三轮通过（60 次焦点移动、1248 帧、0 回调丢弃）并恢复原包；只新增测试，未改 UI 或宣称提速。[唯一任务文档](C-TV-PERF-04-browse-baseline.md)。
 

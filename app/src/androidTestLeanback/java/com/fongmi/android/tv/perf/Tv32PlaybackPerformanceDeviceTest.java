@@ -43,7 +43,7 @@ public class Tv32PlaybackPerformanceDeviceTest {
     }
 
     private void measure(int run) throws IOException {
-        AssPrototypeActivity activity = open();
+        AssPrototypeActivity activity = open(false);
         State startup;
         State forward;
         State backward;
@@ -69,13 +69,55 @@ public class Tv32PlaybackPerformanceDeviceTest {
         instrumentation.sendStatus(0, result);
     }
 
-    private AssPrototypeActivity open() throws IOException {
+    @Test
+    public void measureOfflineColdAndWarmFirstFrame() throws IOException {
+        assertFalse("measurement must run in a 32-bit process", Process.is64Bit());
+        int pair = Integer.parseInt(InstrumentationRegistry.getArguments().getString("coldPair", "1"));
+        assertTrue("pair number outside fixture bounds", pair >= 1 && pair <= 5);
+        measureStart(pair, "first");
+        measureStart(pair, "repeat");
+    }
+
+    private void measureStart(int pair, String session) throws IOException {
+        AssPrototypeActivity activity = open(true);
+        State state;
+        var result = new AtomicReference<AssPrototypeActivity.StartTiming>();
+        try {
+            state = await(activity, session, value -> value.startupMs >= 0 && value.playing
+                    && value.durationMs >= 8000 && value.rendered >= 3);
+            assertEquals("fixed test asset must decode as AVC", "video/avc", state.mime);
+            assertEquals("fixed fixture width", 960, state.width);
+            assertEquals("fixed fixture height", 540, state.height);
+            instrumentation.runOnMainSync(() -> result.set(activity.startTiming()));
+        } finally {
+            instrumentation.runOnMainSync(activity::finish);
+            assertReleased(activity);
+        }
+        var frame = result.get();
+        assertNotNull("startup profile not enabled", frame);
+        assertTrue("incomplete startup checkpoints", frame.engineUs() >= 0 && frame.setupUs() >= 0
+                && frame.decoderInitMs() >= 0 && frame.firstUs() > 0
+                && frame.submitUs() >= 0 && frame.submitUs() <= frame.firstUs()
+                && frame.tracksUs() >= 0 && frame.tracksUs() <= frame.firstUs()
+                && frame.decoderUs() >= 0 && frame.decoderUs() <= frame.firstUs());
+        assertTrue("unexpected decoder label", frame.decoder().matches("[A-Za-z0-9._-]+"));
+        var output = new Bundle(1);
+        output.putString("stream", String.format(Locale.ROOT,
+                "tv32-first-frame-v1 pair=%d session=%s pid=%d engine_us=%d setup_us=%d submit_us=%d tracks_us=%d "
+                        + "decoder_us=%d decoder_init_ms=%d first_us=%d total_us=%d decoder=%s rendered=%d released=1 abi_bits=32%n",
+                pair, session, Process.myPid(), frame.engineUs(), frame.setupUs(), frame.submitUs(), frame.tracksUs(),
+                frame.decoderUs(), frame.decoderInitMs(), frame.firstUs(), frame.totalUs(), frame.decoder(), state.rendered));
+        instrumentation.sendStatus(0, output);
+    }
+
+    private AssPrototypeActivity open(boolean profileStartup) throws IOException {
         String className = AssPrototypeActivity.class.getName();
         var monitor = instrumentation.addMonitor(className, null, false);
         String component = instrumentation.getTargetContext().getPackageName() + "/" + className;
         try {
             String command = "timeout -k 2 15 am start -W --user 0 -f 0x10008000 -n " + component
-                    + " --ez enabled false --ez no_subtitle true";
+                    + " --ez enabled false --ez no_subtitle true"
+                    + (profileStartup ? " --ez profile_startup true" : "");
             try (InputStream reply = new ParcelFileDescriptor.AutoCloseInputStream(
                     instrumentation.getUiAutomation().executeShellCommand(command))) {
                 byte[] buffer = new byte[4096];

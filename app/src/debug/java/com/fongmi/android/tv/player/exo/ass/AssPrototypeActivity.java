@@ -11,11 +11,13 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 
+import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
@@ -48,6 +50,7 @@ public final class AssPrototypeActivity extends Activity implements Player.Liste
     private String run;
     private PlaySpec spec;
     private PlaybackException error;
+    private StartProbe startProbe;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -81,13 +84,17 @@ public final class AssPrototypeActivity extends Activity implements Player.Liste
         boolean embedded = intent.getBooleanExtra("embedded", false);
         if (videoUri == null) videoUri = "asset:///exo-ass/" + (embedded ? "sample-embedded.mkv" : "sample-fonts.mkv");
         if (assUri == null) assUri = "asset:///exo-ass/animated.ass";
+        if (intent.getBooleanExtra("profile_startup", false)) startProbe = new StartProbe();
         engine = new ExoPlayerEngine(PlayerEngine.HARD, this);
+        if (startProbe != null) startProbe.createdNs = System.nanoTime();
         bindPlayer();
+        if (startProbe != null) player.addAnalyticsListener(startProbe);
         spec = PlaySpec.from("E4-LIBASS-prototype", videoUri, Collections.emptyMap(), MediaMetadata.EMPTY);
         if (!embedded && !intent.getBooleanExtra("no_subtitle", false))
             spec.setSub(Sub.create("ASS prototype", assUri, "zh", MimeTypes.TEXT_SSA));
         startedNs = System.nanoTime();
         engine.start(spec);
+        if (startProbe != null) startProbe.returnedNs = System.nanoTime();
     }
 
     private void bindPlayer() {
@@ -144,11 +151,51 @@ public final class AssPrototypeActivity extends Activity implements Player.Liste
     }
 
     @Override public void onRenderedFirstFrame() {
-        if (startupMs < 0) startupMs = (System.nanoTime() - startedNs) / 1_000_000;
+        if (startupMs < 0) {
+            long frameNs = System.nanoTime();
+            startupMs = (frameNs - startedNs) / 1_000_000;
+            if (startProbe != null) startProbe.firstNs = frameNs;
+        }
         if (seekNs != 0) { seekMs = (System.nanoTime() - seekNs) / 1_000_000; seekNs = 0; }
     }
 
     @Override public void onPlayerError(PlaybackException error) { this.error = error; }
+
+    public record StartTiming(long engineUs, long setupUs, long submitUs, long tracksUs, long decoderUs,
+                              long decoderInitMs, long firstUs, long totalUs, String decoder) { }
+
+    public StartTiming startTiming() {
+        StartProbe probe = startProbe;
+        if (probe == null) return null;
+        return new StartTiming(elapsedUs(probe.beginNs, probe.createdNs), elapsedUs(probe.createdNs, startedNs),
+                elapsedUs(startedNs, probe.returnedNs), elapsedUs(startedNs, probe.tracksNs),
+                elapsedUs(startedNs, probe.decoderNs), probe.decoderInitMs, elapsedUs(startedNs, probe.firstNs),
+                elapsedUs(probe.beginNs, probe.firstNs), probe.decoder);
+    }
+
+    private static long elapsedUs(long start, long end) {
+        return start != 0 && end >= start ? (end - start) / 1_000 : -1;
+    }
+
+    private static final class StartProbe implements AnalyticsListener {
+        final long beginNs = System.nanoTime();
+        long createdNs, returnedNs, tracksNs, decoderNs, firstNs;
+        long decoderInitMs = -1;
+        String decoder = "";
+
+        @Override
+        public void onTracksChanged(EventTime time, Tracks tracks) {
+            if (tracksNs == 0 && tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) tracksNs = System.nanoTime();
+        }
+
+        @Override
+        public void onVideoDecoderInitialized(EventTime time, String name, long initializedMs, long durationMs) {
+            if (decoderNs != 0) return;
+            decoderNs = System.nanoTime();
+            decoderInitMs = durationMs;
+            decoder = name;
+        }
+    }
 
     public JSONObject metrics() {
         try {
