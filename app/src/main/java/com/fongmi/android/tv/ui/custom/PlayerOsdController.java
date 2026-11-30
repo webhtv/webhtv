@@ -423,8 +423,9 @@ public class PlayerOsdController {
         updateDiagnosticsWidth();
         diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
         diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
-        diagnostics.setText(land ? text.main() : text.all());
-        diagnosticsExtra.setText(text.extra());
+        String main = land ? text.main() : text.all();
+        if (!TextUtils.equals(diagnostics.getText(), main)) diagnostics.setText(main);
+        if (!TextUtils.equals(diagnosticsExtra.getText(), text.extra())) diagnosticsExtra.setText(text.extra());
         diagnosticsExtra.setVisibility(land && !TextUtils.isEmpty(text.extra()) ? View.VISIBLE : View.GONE);
         diagnosticsPanel.setVisibility(TextUtils.isEmpty(text.all()) ? View.GONE : View.VISIBLE);
     }
