@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.custom;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -948,17 +949,22 @@ public class PlayerOsdController {
 
     private void setTextSize(float sp) {
         topLeft.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        topLeft.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(topLeft)) topLeft.setTextColor(0xFFFFFFFF);
         topRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        topRight.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(topRight)) topRight.setTextColor(0xFFFFFFFF);
         bottomLeft.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        bottomLeft.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(bottomLeft)) bottomLeft.setTextColor(0xFFFFFFFF);
         bottomRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        bottomRight.setTextColor(0xFFFFFFFF);
-        diagnostics.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(bottomRight)) bottomRight.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(diagnostics)) diagnostics.setTextColor(0xFFFFFFFF);
         diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
-        diagnosticsExtra.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(diagnosticsExtra)) diagnosticsExtra.setTextColor(0xFFFFFFFF);
         diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
+    }
+
+    private boolean needsWhiteTextColor(TextView textView) {
+        ColorStateList colors = textView.getTextColors();
+        return colors.isStateful() || colors.getDefaultColor() != 0xFFFFFFFF;
     }
 
     private void hidePersistent() {
