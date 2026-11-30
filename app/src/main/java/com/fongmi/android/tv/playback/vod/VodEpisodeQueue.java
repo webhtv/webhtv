@@ -99,6 +99,11 @@ public final class VodEpisodeQueue implements Player.Listener {
         }
         Player nativePlayer = owner.getPlayer();
         if (nativePlayer == null || nativePlayer.getCurrentMediaItem() == null || target.current().equals(target.next())) return;
+        if (draft.mpv() && nativePlayer instanceof androidx.media3.mpvplayer.MpvPlayer mpv
+                && !mpv.canYieldVodQueueEndEvents()) {
+            trace(target, "waiting_mpv_ad_boundary");
+            return;
+        }
         MediaItem previous = nativePlayer.getCurrentMediaItem();
         Result result = draft.result();
         String path = Uri.parse(result.getRealUrl()).getPath();

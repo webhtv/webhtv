@@ -213,6 +213,7 @@ public class MpvPlayerEngine implements PlayerEngine {
                 || next.getDrm() != null || next.isParseSource()) return false;
         MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
         if (!(lease instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)
+                || !transport.playbackUrl().equals(proxyUri)
                 || !player.appendProtectedVod(item, proxyUri, listener, transport::hasNativeMediaRequest)) return false;
         pendingProtectedVod = new ProtectedVod(next, mediaId, proxyUri, lease);
         return true;
@@ -220,7 +221,8 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     public boolean commitProtectedVod(PlaySpec next, String mediaId) {
         if (pendingProtectedVod == null || pendingProtectedVod.spec() != next
-                || !pendingProtectedVod.id().equals(mediaId) || !player.isProtectedVodCurrent(mediaId)) return false;
+                || !pendingProtectedVod.id().equals(mediaId) || !player.isProtectedVodCurrent(mediaId)
+                || !(pendingProtectedVod.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)) return false;
         closeProtectedVod(activeProtectedVod);
         activeProtectedVod = pendingProtectedVod;
         pendingProtectedVod = null;
@@ -228,7 +230,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         playWhenReady = player.getPlayWhenReady();
         retriedFormat = false;
         player.setPlaybackTraceId(next.getPlaybackTraceId());
-        player.completeProtectedVod(mediaId);
+        player.completeProtectedVod(mediaId, transport);
         return true;
     }
 
@@ -255,8 +257,11 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     private MediaItem mediaItemForPlayback(PlaySpec target) {
         MediaItem item = ExoUtil.getMediaItem(target, decode);
-        if (activeProtectedVod == null || activeProtectedVod.spec() != target) return item;
-        var local = android.net.Uri.parse(activeProtectedVod.uri());
+        var transport = activeProtectedVod != null && activeProtectedVod.spec() == target
+                && activeProtectedVod.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport lease ? lease : null;
+        player.bindCommittedVodAdTimeline(transport);
+        if (transport == null) return item;
+        var local = android.net.Uri.parse(transport.playbackUrl());
         return item.buildUpon().setUri(local).setRequestMetadata(new MediaItem.RequestMetadata.Builder()
                 .setMediaUri(local).build()).build();
     }

@@ -789,16 +789,22 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         return Futures.immediateVoidFuture();
     }
 
+    private HlsAdTimeline currentHlsAdTimeline() {
+        HlsAdTimeline prepared = hlsAdBoundary.committedTimeline(currentPlayableUri);
+        if (prepared == null) return hlsProxy.adTimeline(cachedSelectedHlsBitrate);
+        return com.fongmi.android.tv.setting.Setting.isAdblock() ? prepared : HlsAdTimeline.NONE;
+    }
+
     private long resolveHlsAdSeekTarget(long positionMs) {
         return currentLikelyHls
-                ? hlsProxy.adTimeline(cachedSelectedHlsBitrate).skipTargetMs(positionMs)
+                ? currentHlsAdTimeline().skipTargetMs(positionMs)
                 : positionMs;
     }
 
     private void maybeSkipHlsAd() {
         if (!currentLikelyHls || !fileLoaded || !playbackRestarted || !playWhenReady
                 || released || stopping || eofReached || !initialized) return;
-        HlsAdTimeline timeline = hlsProxy.adTimeline(cachedSelectedHlsBitrate);
+        HlsAdTimeline timeline = currentHlsAdTimeline();
         long targetMs = hlsAdSkipState.nextTargetMs(timeline, cachedPositionMs);
         if (targetMs < 0) return;
         PlaybackTrace.log("mpv-adblock", playbackTraceId,
@@ -810,7 +816,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     private void updateHlsAdBoundary(long positionMs) {
         if (!initialized || !fileLoaded || released || stopping) return;
         HlsAdTimeline.Range next = currentLikelyHls
-                ? hlsProxy.adTimeline(cachedSelectedHlsBitrate).nextRange(positionMs) : null;
+                ? hlsAdBoundary.nextNativeRange(currentHlsAdTimeline(), positionMs, vodQueue != null || committedVodQueue != null)
+                : null;
         if (next == null) {
             if (hlsAdBoundary.pending() && hlsAdOriginalEnd != null) {
                 // Lift the clip before seeking into the final programme part,
@@ -892,23 +899,31 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
 
     private void restoreHlsAdBoundary() {
         if (hlsAdOriginalEnd != null && initialized) {
-            if (hlsAdAppliedEnd != null
-                    && hlsAdAppliedEnd.equals(stringProperty("options/end", "none"))) {
-                safeSetPropertyString("file-local-options/end", hlsAdOriginalEnd);
-            }
-            if ("always".equals(stringProperty("options/keep-open", "no"))) {
-                safeSetPropertyString("file-local-options/keep-open", hlsAdOriginalKeepOpen);
-            }
-            if ("no".equals(stringProperty("options/keep-open-pause", "yes"))) {
-                safeSetPropertyString("file-local-options/keep-open-pause", hlsAdOriginalKeepOpenPause);
-            }
-            safeSetPropertyString("file-local-options/loop-file", repeatOne ? "inf" : "no");
+            boolean restored = restoreHlsAdOption("end", hlsAdAppliedEnd, hlsAdOriginalEnd);
+            restored &= restoreHlsAdOption("keep-open", "always", hlsAdOriginalKeepOpen);
+            restored &= restoreHlsAdOption("keep-open-pause", "no", hlsAdOriginalKeepOpenPause);
+            restored &= setHlsAdOption("loop-file", repeatOne ? "inf" : "no");
+            if (!restored) return;
         }
         hlsAdOriginalEnd = null;
         hlsAdOriginalKeepOpen = null;
         hlsAdOriginalKeepOpenPause = null;
         hlsAdAppliedEnd = null;
         hlsAdBoundary.arm(null);
+    }
+
+    private boolean restoreHlsAdOption(String option, String applied, String original) {
+        if (applied == null) return true;
+        String current = stringProperty("options/" + option, null);
+        return current != null && (!applied.equals(current) || setHlsAdOption(option, original));
+    }
+
+    private boolean setHlsAdOption(String option, String value) {
+        try {
+            return mpvSetPropertyString("file-local-options/" + option, value) >= 0;
+        } catch (Throwable unavailable) {
+            return false;
+        }
     }
 
     @Override
@@ -1698,7 +1713,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             }
             applyPreloadDiskCacheMode();
             applyCacheTimePolicy();
-            if (currentIsoUri == null && shouldProxyHls(currentPlayableUri, currentLikelyHls)) {
+            if (currentIsoUri == null && hlsAdBoundary.committedTimeline(currentPlayableUri) == null
+                    && shouldProxyHls(currentPlayableUri, currentLikelyHls)) {
                 String originalUri = currentPlayableUri;
                 currentPlayableUri = hlsProxy.proxy(
                         originalUri, headers,
@@ -1828,10 +1844,14 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         }
     }
 
+    public boolean canYieldVodQueueEndEvents() {
+        return hlsAdBoundary.canYieldNativeEndEvents(hlsAdOriginalEnd != null);
+    }
+
     public boolean appendProtectedVod(MediaItem next, String protectedUri, VodQueueListener listener, java.util.function.BooleanSupplier mediaRequested) {
         if (released || !initialized || !vodQueueScriptLoaded || vodQueue != null || listener == null
                 || next == null || next.localConfiguration == null || mediaItem == null || !fileLoaded
-                || repeatOne || !isPlayingInternal() || playbackState != Player.STATE_READY
+                || !canYieldVodQueueEndEvents() || repeatOne || !isPlayingInternal() || playbackState != Player.STATE_READY
                 || cachedDurationMs <= 0 || cachedDurationMs - cachedPositionMs < 500
                 || protectedUri == null || !protectedUri.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}/mpv-vod-queue/[a-f0-9-]{36}/index\\.(m3u8|mp4)")) return false;
         var slot = new VodQueueSlot(next, protectedUri, listener, propertyGeneration.get(), cachedPositionMs, cachedDurationMs, mediaRequested);
@@ -1883,8 +1903,18 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         queueMessage("webhtv-cancel", Long.toString(slot.relay.epoch()));
     }
 
+    public void bindCommittedVodAdTimeline(VodMpvQueueTransport transport) {
+        hlsAdBoundary.bindCommittedTimeline(transport == null ? null : transport.playbackUrl(),
+                transport == null ? null : transport.adTimeline());
+    }
+
     public void completeProtectedVod(String mediaId) {
+        completeProtectedVod(mediaId, null);
+    }
+
+    public void completeProtectedVod(String mediaId, VodMpvQueueTransport transport) {
         if (!isProtectedVodCurrent(mediaId)) return;
+        if (transport != null && !transport.playbackUrl().equals(currentPlayableUri)) return;
         var slot = vodQueue;
         lastProtectedVodMediaId = mediaId;
         priorVodGeneration = slot.baseGeneration + 1;
@@ -1893,6 +1923,12 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         committedVodQueue = slot;
         vodQueue = null;
         mainHandler.removeCallbacks(vodQueueTimeout);
+        bindCommittedVodAdTimeline(transport);
+        if (transport != null && !transport.adTimeline().ranges().isEmpty()) {
+            PlaybackTrace.log("mpv-adblock", playbackTraceId, "source=prepared timeline=source ranges=%d", transport.adTimeline().ranges().size());
+            updateHlsAdBoundary(cachedPositionMs);
+            maybeSkipHlsAd();
+        }
     }
 
     private void clearVodQueueEventFence() {
@@ -2983,8 +3019,10 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 startStateRefresh();
             }
             case MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                boolean finishingAdSeek = hlsAdBoundary.pending();
                 hlsAdBoundary.playbackRestarted(doubleSecondsToMs(
                         doubleProperty("playback-time", cachedPositionMs / SECONDS_TO_MS), cachedPositionMs));
+                if (finishingAdSeek && !hlsAdBoundary.pending() && hlsAdBoundary.range() == null) restoreHlsAdBoundary();
                 playbackRestarted = true;
                 if (config.deferStartupTrackRefresh()) {
                     scheduleTrackRefresh("event=playback-restart");

@@ -162,7 +162,7 @@ public class VodMpvQueueTransportTest {
     }
 
     @Test
-    public void hlsAdPolicyAcceptsUnchangedPlanButRejectsSourceTimelineCuts() throws Exception {
+    public void hlsLeasePreservesOriginalSegmentsWhenPlanHasSourceTimelineCuts() throws Exception {
         String first = "#EXTINF:6,\na.ts\n";
         String last = "#EXTINF:6,\nc.ts\n#EXT-X-ENDLIST\n";
         String original = MEDIA_PLAYLIST + first + "#EXTINF:6,\nspot.ts\n" + last;
@@ -174,9 +174,25 @@ public class VodMpvQueueTransportTest {
                 assertEquals(3L, prepared.lines().filter(line -> line.startsWith("#EXTINF:")).count());
             }
         }
-        IOException refused = assertThrows(IOException.class, () -> VodMpvQueueTransport.open(HLS, Map.of(),
-                chain -> playlist(chain.request(), original), text -> filtered));
-        assertEquals("hls_ad_requires_ordinary_playback", VodMpvQueueTransport.refusalReason(refused));
+        try (var lease = VodMpvQueueTransport.open(HLS, Map.of(), chain -> playlist(chain.request(), original), text -> filtered);
+             var stream = local(lease.playbackUrl()).getInputStream()) {
+            String prepared = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            assertEquals(3L, prepared.lines().filter(line -> line.startsWith("#EXTINF:")).count());
+            assertTrue(prepared.contains("/resource/1.ts"));
+            assertTrue(prepared.contains("#EXT-X-ENDLIST"));
+            assertEquals(List.of(new HlsAdTimeline.Range(6000, 12000)), lease.adTimeline().ranges());
+            assertEquals(12000, lease.adTimeline().skipTargetMs(7000));
+            assertEquals(14000, lease.adTimeline().skipTargetMs(14000));
+        }
+    }
+
+    @Test
+    public void adPlanningExceptionStillRefusesTheLease() {
+        IOException refusal = assertThrows(IOException.class, () -> VodMpvQueueTransport.open(HLS, Map.of(),
+                chain -> playlist(chain.request(), MEDIA_PLAYLIST + "#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n"),
+                ignored -> { throw new IllegalArgumentException("fixture detail"); }));
+        assertEquals("hls_ad_policy_unavailable", VodMpvQueueTransport.refusalReason(refusal));
+        assertFalse(refusal.getMessage().contains("fixture detail"));
     }
 
     @Test

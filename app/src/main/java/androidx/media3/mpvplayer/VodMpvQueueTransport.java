@@ -70,6 +70,7 @@ public final class VodMpvQueueTransport implements Closeable {
     private final HttpUrl upstream;
     private final boolean hls;
     private final java.util.function.UnaryOperator<String> hlsAdFilter;
+    private HlsAdTimeline adTimeline = HlsAdTimeline.NONE;
     private final Headers headers;
     private final OkHttpClient client;
     private final String prefix = "/mpv-vod-queue/" + UUID.randomUUID() + "/";
@@ -166,6 +167,8 @@ public final class VodMpvQueueTransport implements Closeable {
 
     public Boolean hlsAdblockAtPrepare() { return hls ? hlsAdFilter != null : null; }
 
+    HlsAdTimeline adTimeline() { return adTimeline; }
+
     public String playbackUrl() {
         return playbackUrl;
     }
@@ -204,13 +207,11 @@ public final class VodMpvQueueTransport implements Closeable {
         }
         String checked = checkedPlaylist(manifest.text());
         if (hlsAdFilter != null) {
-            final HlsAdTimeline timeline;
             try {
-                timeline = HlsAdTimeline.from(manifest.text(), hlsAdFilter.apply(manifest.text()));
+                adTimeline = HlsAdTimeline.from(manifest.text(), hlsAdFilter.apply(manifest.text()));
             } catch (RuntimeException unavailable) {
                 throw refused("hls_ad_policy_unavailable");
             }
-            if (!timeline.ranges().isEmpty()) throw refused("hls_ad_requires_ordinary_playback");
         }
         Map<String, HttpUrl> paths = new HashMap<>();
         Map<HttpUrl, String> names = new HashMap<>();

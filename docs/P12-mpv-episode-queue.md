@@ -73,3 +73,21 @@
 - **最终验收：** 独立复审通过；Lead 复核设置递增、草稿回收、队列校验和 MPV LOADED 发布前的普通回退。Robolectric 复现回切后草稿/已转移资格永久失效，不以它证明 libmpv 实机定时。七组宿主定向 77/77，Mobile ARM64 构建成功（F:/temp/p12-mpv-ad-generation-final.log）。SHA-256 94e08c80f4b919f7367f85c385326fbee8d3f80696098d9500b8fd0bca7b5a14。未安装设备，未合入主线、未推送。
 
 **Recovery anchor：** 守护闭合以原子提交和本地注释标签为准。现场下一步是用户启动调试包在 5560 重放原两条线路，区分 queued/native_transition engine=mpv、HLS 有实际可执行广告切点而回退，或 http_403 同源/跨源。未证明《沉靡》的现场 403 成因。
+
+
+## 2026-11-30 接管带广告跳过区间的保护 HLS
+
+- 新版 d083b0ada4 已装 5560，F:/temp/esp8-mpv-policy-followup-5560/latest.txt：14:37:55.949 取址就绪，14:37:58.434 hls_ad_requires_ordinary_playback，无入队；旧集结束至第 9 集首帧 4.059 秒。用户要求继续修复该链路；《沉靡》的 403 及其它 HLS 类型另议。
+- A，2026-11-30 仓内锁定代码：普通 MpvHlsProxy.applyAdblock:822 使用 Media3 HlsAdsParser.process 的输出和原清单计算 HlsAdTimeline。MpvPlayer:792–813 消费同一原始时间轴的起点、停止边界与跳过目标。P12 VodEpisodeQueue / MpvPlayerEngine.commitProtectedVod:221–232 在验证当前候选和租约后才提交；同一活跃租约可由 mediaItemForPlayback:256–261 在重载时恢复。无上游、依赖、Lua 或 native 更新；成熟做法是重用仓内原有时间轴/边界状态，不需要导入外部广告算法。协议规则沿用原 P12，未新增媒体类型。
+- 比较：不改将继续回退有实际区间的普通有限 HLS；使用删片清单会改变源时钟、持续时间和 seek 语义，直接放行也会漏掉普通跳过；选维持目录映射但不删原分片，把既有 HlsAdTimeline 绑定已提交的唯一保护地址。只在实际接管或重载同一活跃租约时恢复；待接管、取消或不同源不得借用。在当前设置关闭时不跳；已准备的策略代际检验、地址/DNS、HLS 形态及 Range 检验不放宽。
+- F:/wmp 基线 d083b0ada48b126ea36bbfe44ff210449ff1f762，守护 P12-mpv-prepared-hls-ad-timeline。限定 MPV 传输、播放/接管绑定、原广告边界对象及两个对应测试和本文。保护主线脏路径/设备。验收：旧版实测同类切点输入红；新保护清单保留三段且计算原源时间；地址作用域隔离、重载同一租约、广告边界回归和 ARM64。APP 由用户装机复测，代码提交及标签可独立回退；不推送。
+
+- 旧版红测准确命中保护租约不能接受有切点的有限 HLS（F:/temp/p12-mpv-prepared-ad-timeline-red.log）。新增边界回归要求切点为原始时钟 6000–12000 ms、仍保留三段，以及只给已提交的唯一地址使用；错误检测仍拒绝并脱敏。
+
+- 首轮宿主 85/85，但审查发现已接管源的临时广告封口会被 MPV 队列事件围栏消费，可能卡死、触发终止计时或误送 NEXT_EOF（MpvPlayer.holdVodQueueEvent、applyPropertyUpdate 与 webhtv_vod_queue.lua 的 end-file）。P12-mpv-prepared-hls-ad-eof 守护收纳原七文件草稿及 VodEpisodeQueue。改为队列掌握结束事件时不创建临时 native clip，沿用原 time-pos / 源时间 seek；真正结束仍走既有 native 确认。实际处于普通 clip 或待确认广告 seek 时只等待、不转移草稿，避免两种结束所有权同时生效。普通无队列的 native clip 逻辑不变。
+
+- EOF 版已构建，但复审发现 `PLAYBACK_RESTART` 可以先清除广告 seek pending、尚未恢复临时 `keep-open`/`end` 等设置。本轮让原生选项仍在恢复这一事实也阻止入队；无后续临时边界的广告 seek 结束后立即恢复。保留原选项仅在仍由本广告临时接管时回写的规则；setter 或查询未成功，不清恢复状态、不让队列接管。宿主回归覆盖 seek 已落地但选项仍活跃的窗口。
+
+- **最终验收：** 3/3 独立只读复审通过；Lead 复核原清单/租约绑定、广告对源时间 seek、真实 EOF 不经人工广告口及临时选项恢复失败不交接。8 组宿主定向 87/87，Mobile ARM64 构建成功（F:/temp/p12-mpv-prepared-ad-option-handoff-final.log）。APK SHA-256 570810d08712c6f2dc9e6dde7514bc12e619c3715d3f32f5dbaa06849fbf8e7b。宿主验证交接判定，不代替原生实际切集；不改 EXO、主线、远端或设备。
+
+**Recovery anchor：** 原子闭合以守护提交和注释恢复标签为准。唯一现场后续：用户在 5560 启动新包并保持广告过滤，用《藏海传》原线自然切集，核对 queued/native_transition engine=mpv、mpv-adblock source=prepared 及随后的广告源时钟 seek；《沉靡》403 不在此修复范围。
