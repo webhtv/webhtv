@@ -35,6 +35,7 @@
 - `C-TV-PERF-12`（common/电视 Exo 加载到选轨）：隔离 ARMv7 五对通过，最大成对中位差为 selector 返回到主线程通知 +195 ms；仅文档留证：[唯一任务文档](C-TV-PERF-12-exo-track-gap.md)。
 - `C-TV-PERF-13`（common/电视 Exo 选轨后投递）：隔离 ARMv7 五对通过；主要差在 post→主线程开始执行（+176 ms），仅文档留证：[唯一任务文档](C-TV-PERF-13-exo-dispatch.md)。
 - `C-TV-PERF-14`（common/电视 Exo 轮询反证）：同 APK 十对/20 次通过；去轮询后投递差仍达预设阈值（4/5），仅文档留证：[唯一任务文档](C-TV-PERF-14-exo-wait-ab.md)。
+- `C-TV-PERF-15`（common/电视普通详情可操作基线）：5556 ARMv7 固定双线路三轮、第二集聚焦/OK/正确媒体端点通过，默认跳过；未改生产：[唯一任务文档](C-TV-PERF-15-detail-ready.md)。
 
 - `C-TV-PERF-04`（common/电视浏览基线）：5556/Leanback ARMv7，固定本地目录、真实焦点移动和帧统计，5556 已三轮通过（60 次焦点移动、1248 帧、0 回调丢弃）并恢复原包；只新增测试，未改 UI 或宣称提速。[唯一任务文档](C-TV-PERF-04-browse-baseline.md)。
 
