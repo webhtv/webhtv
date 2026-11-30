@@ -152,3 +152,17 @@
 - **最终验收：** Lead 完整检查两个代码/测试差异，8组定向90/90无跳过，实际22ms和容差边界用例通过。Mobile ARM64与AndroidTest构建成功，F:/temp/p12-mpv-prepare-tail-tolerance-verified.log。APK SHA-256 39fab536827a05ec550ef9a463d0ce4edf04ca8566fcb1914cafd73dd7bc1407，包名 com.fongmi.android.tv.espseekproof；旧已安装APK保存在 ignored task-state 的 baseline.apk。无新增待处理审查阻断。
 
 **Recovery anchor：** 代码及构建已验收，原子提交和恢复标签标识本轮完成；现场唯一下一步由用户启动新包，以《沉靡》原线路验证22ms尾差不再中断准备，并核对同一operationId的提前媒体首读/committed。未安装或启动5560、未推送、主线未改。
+
+## 2026-11-30 MPV 已入队生命周期不沿用解析缓存过期
+
+- 目标：修复用户《沉靡》E16→E17未接管。当前完整轮转日志纠正此前只见E17启动信息的错误结论：21:02:38.173候选2 queued，21:02:39 waiting_foreground_tail保留；21:03:06.013 detached_scope_changed，06.022读到7478字节、06.023 cancelled，06.214旧集EOF，随后普通reload。不存在这一时段的foreground_blocked。F:/temp/esp8-mpv-latest-demilimi-5560/queue-events.txt；历史日志未输出prepared.created或scope各字段变化，因此30秒年龄与现场相符但需确定性回归证明代码缺陷，不假称线上唯一因果已原生复现。
+- A，2026-11-30，48313cb901e657f1d26f4058fda30e808508960d：SiteApi.PreparedVodPlayer.matches:276–284把30秒重用TTL与matchesScope分开，EXO queued用无TTL的matchesQueuedExoVodScope:293–295；NextEpisodePreload.PlaylistDraft.isQueuedScopeCurrent:279–282却让MPV回到isCurrent的TTL。提交Source的SiteApi.commitExoPlaylistSource:537–542也给MPV套上相同TTL，必须同步修正，否则播放器已接管但旧Source未清理。VodEpisodeQueue.offer:85、advance:270都是已拥有native单后继的scope检查，首次入队仍走isCurrent:106。
+- 方案：复用已有EXO的队列scope契约，保留当前session、site对象/type/cid/api/ext/header/vip flags/flag/id、预载开关，MPV另保留ad-policy代际。不重建租约、不延长未消费结果TTL、不新增候选数或请求，TTL不代表实际URL有效期：服务器拒绝、租约关闭或native失败仍走原普通回退。对比不改会到期撤队；无界延长全部解析缓存会用旧地址且超范围，不选；选择只对实际已提交的两处队列路径移除年龄限制。现有本地标准已明确，本轮不移植上游或扩展网络功能。
+- F:/wmp基线48313cb901e657f1d26f4058fda30e808508960d，守护P12-mpv-queued-scope-lifetime；四文件SiteApi、NextEpisodePreload、现有Robolectric夹具与本文。保护主线%SystemDrive%/、app/.cxx/，设备不改。验收：31秒时未入队仍过期、已入队scope仍有效；真实scope/开关/广告代际变化仍拒绝；Source接管年龄无关但scope拒绝有效。Mobile ARM64与有限回归，提交/tag独立回滚，不推送。
+
+- 旧版两个红测均精准命中：已转移真实HLS租约31秒后isQueuedScopeCurrent错误失效；已核实的MPV handoff在31秒后不清理旧Source。F:/temp/p12-mpv-queued-scope-lifetime-red.log。实现仅将这两处切至既有无年龄scope校验，保留首次入队TTL和MPV广告代际。基线APK已按指纹保存到忽略目录baseline.apk。
+
+- **最终验收：** 两个31秒旧版红测已转绿，6组70/70无跳过。真实保护租约已转移后超过TTL仍有效；新建投影仍因过期拒绝；API变化、预载关闭和广告代际往返仍阻断旧候选；已提交MPV Source在31秒后可清理前驱，外来scope或关闭预载仍不执行。Lead复核首次入队isCurrent、重试usable以及native和来源安全链路未改；已发现的两个TTL误用均在本轮修复。
+- Mobile ARM64及AndroidTest编译打包成功，F:/temp/p12-mpv-queued-scope-lifetime-verified.log。APK SHA-256 7fa6193b3a3723aa6995173dbf6e07c2490cf4e545077b32a2d711903800fe39。已安装旧版包按指纹保存在ignored任务目录baseline.apk。未安装或启动5560，未合并主线或推送。
+
+**Recovery anchor：** 本轮由守护提交和恢复标签闭合。现场唯一下一步为用户在新包《沉靡》原线路自然切集，候选已入队后跨30秒不应仅因年龄出现detached_scope_changed，并核对同operationId的提前媒体首读及committed。当前回归证明可复现TTL缺陷已修，真实线上新包尚未实测。

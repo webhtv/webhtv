@@ -277,9 +277,8 @@ public final class NextEpisodePreload {
         }
 
         public boolean isQueuedScopeCurrent() {
-            if (mpv) return isCurrent();
             return session.equals(PlaybackAutoContextStore.process().snapshot().session())
-                    && SiteApi.matchesQueuedExoVodScope(prepared);
+                    && SiteApi.matchesQueuedExoVodScope(prepared) && (!mpv || isMpvAdPolicyCurrent());
         }
 
         public MpvForegroundBlock mpvForegroundQueueBlock(androidx.media3.mpvplayer.MpvPlayer player) {

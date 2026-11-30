@@ -536,7 +536,7 @@ public class SiteApi {
 
     public static void commitExoPlaylistSource(com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff handoff) {
         PreparedVodPlayer prepared = handoff.prepared();
-        if (!(handoff.mpv() ? canReuseExoPlaylistResult(prepared) : matchesQueuedExoVodScope(prepared))) return;
+        if (!matchesQueuedExoVodScope(prepared)) return;
         Source.get().stop();
         if (prepared.siteType() == 3) prepared.site().recent();
         com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=handoff phase=source_committed");

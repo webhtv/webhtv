@@ -421,6 +421,88 @@ public class ExtensionlessMp4PreloadTest {
         }
     }
 
+    @Test public void mpvQueuedLeaseOutlivesResolverTtlButRejectsScopeAndPolicyChanges() throws Exception {
+        boolean adblock = com.fongmi.android.tv.setting.Setting.isAdblock();
+        com.fongmi.android.tv.setting.Setting.putAdblock(false);
+        try {
+            mediaPath = "/single.m3u8";
+            var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+            assertNotNull(prepared);
+            var result = SiteApi.prepareMpvPlaylistResult(prepared);
+            assertNotNull(result);
+            var transportType = androidx.media3.mpvplayer.VodMpvQueueTransport.class;
+            var open = transportType.getDeclaredMethod("open", String.class, Map.class, Interceptor.class);
+            open.setAccessible(true);
+            Interceptor exchange = chain -> new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(ResponseBody.create(MediaType.parse("application/vnd.apple.mpegurl"),
+                            "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n")).build();
+            try (var lease = (androidx.media3.mpvplayer.VodMpvQueueTransport) open.invoke(null,
+                    "https://media.example/next.m3u8", Map.of(), exchange)) {
+                var session = PlaybackAutoContextStore.process().snapshot().session();
+                var ctor = NextEpisodePreload.PlaylistDraft.class.getDeclaredConstructor(Result.class,
+                        SiteApi.PreparedVodPlayer.class, session.getClass(), boolean.class, transportType);
+                ctor.setAccessible(true);
+                var draft = ctor.newInstance(result, prepared, session, true, lease);
+                assertTrue(draft.isCurrent());
+                assertSame(lease, draft.takeTransport());
+                assertTrue(draft.isQueuedScopeCurrent());
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31));
+                assertFalse("expired resolution must not admit a new candidate", draft.isCurrent());
+                assertNull("expired resolution must not create another protected projection", SiteApi.prepareMpvPlaylistResult(prepared));
+                assertTrue("native queue ownership must outlive the resolver cache TTL", draft.isQueuedScopeCurrent());
+                String api = site.getApi();
+                site.setApi(base + "/different-api");
+                assertFalse("site changes must still invalidate the queue", draft.isQueuedScopeCurrent());
+                site.setApi(api);
+                assertTrue(draft.isQueuedScopeCurrent());
+                PreloadSetting.putNextEpisodePreload(false);
+                assertFalse("turning preload off must still invalidate the queue", draft.isQueuedScopeCurrent());
+                PreloadSetting.putNextEpisodePreload(true);
+                assertTrue(draft.isQueuedScopeCurrent());
+                com.fongmi.android.tv.setting.Setting.putAdblock(true);
+                com.fongmi.android.tv.setting.Setting.putAdblock(false);
+                assertFalse("changing ad policy and back must not revive old HLS", draft.isQueuedScopeCurrent());
+            }
+        } finally {
+            com.fongmi.android.tv.setting.Setting.putAdblock(adblock);
+        }
+    }
+
+    @Test public void committedMpvSourceIgnoresResolverAgeButStillRequiresLiveScope() throws Exception {
+        var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(prepared);
+        var ctor = com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff.class
+                .getDeclaredConstructor(SiteApi.PreparedVodPlayer.class, boolean.class);
+        ctor.setAccessible(true);
+        var handoff = ctor.newInstance(prepared, true);
+        var source = com.fongmi.android.tv.player.Source.get();
+        Object originalExtractors = ReflectionHelpers.getField(source, "extractors");
+        var stopped = new AtomicInteger();
+        var extractorType = com.fongmi.android.tv.player.Source.Extractor.class;
+        var extractor = java.lang.reflect.Proxy.newProxyInstance(extractorType.getClassLoader(),
+                new Class<?>[]{extractorType}, (proxy, method, args) -> {
+                    if (method.getName().equals("stop")) stopped.incrementAndGet();
+                    return method.getReturnType() == boolean.class ? false : null;
+                });
+        ReflectionHelpers.setField(source, "extractors", List.of(extractor));
+        try {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31));
+            assertFalse(SiteApi.canReuseExoPlaylistResult(prepared));
+            SiteApi.commitExoPlaylistSource(handoff);
+            assertEquals("verified native handoff must retire the old Source after 30s", 1, stopped.get());
+            String api = site.getApi();
+            site.setApi(base + "/different-api");
+            SiteApi.commitExoPlaylistSource(handoff);
+            assertEquals("foreign site must not retire the current Source", 1, stopped.get());
+            site.setApi(api);
+            PreloadSetting.putNextEpisodePreload(false);
+            SiteApi.commitExoPlaylistSource(handoff);
+            assertEquals("disabled preload must not apply the handoff", 1, stopped.get());
+        } finally {
+            ReflectionHelpers.setField(source, "extractors", originalExtractors);
+        }
+    }
+
     @Test public void cancelledMpvDraftCanRebuildOnlyOnceAfterForegroundIsSafeAgain() throws Exception {
         var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
         assertNotNull(prepared);
