@@ -214,7 +214,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
         if (!(lease instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)
                 || !transport.playbackUrl().equals(proxyUri)
-                || !player.appendProtectedVod(item, proxyUri, listener, transport::hasNativeMediaRequest)) return false;
+                || !player.appendProtectedVod(item, transport, listener)) return false;
         pendingProtectedVod = new ProtectedVod(next, mediaId, proxyUri, lease);
         return true;
     }

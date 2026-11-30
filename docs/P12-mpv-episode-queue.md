@@ -91,3 +91,17 @@
 - **最终验收：** 3/3 独立只读复审通过；Lead 复核原清单/租约绑定、广告对源时间 seek、真实 EOF 不经人工广告口及临时选项恢复失败不交接。8 组宿主定向 87/87，Mobile ARM64 构建成功（F:/temp/p12-mpv-prepared-ad-option-handoff-final.log）。APK SHA-256 570810d08712c6f2dc9e6dde7514bc12e619c3715d3f32f5dbaa06849fbf8e7b。宿主验证交接判定，不代替原生实际切集；不改 EXO、主线、远端或设备。
 
 **Recovery anchor：** 原子闭合以守护提交和注释恢复标签为准。唯一现场后续：用户在 5560 启动新包并保持广告过滤，用《藏海传》原线自然切集，核对 queued/native_transition engine=mpv、mpv-adblock source=prepared 及随后的广告源时钟 seek；《沉靡》403 不在此修复范围。
+
+
+## 2026-11-30 MPV 下一集结构化验收证据
+
+- 5560 d083/84db 后续实测：F:/temp/esp8-mpv-ad-timeline-check-5560/events.txt 可见 15:52:29.361 旧集原生 EOF、同 MPV 实例 76 ms 后 START_FILE 和 1.215 秒恢复，但缺少 queued、已准备广告与真正跳过文本。用户要求完善观测。本轮仅日志，不等于改变排队、网络、广告或装机验证。
+- A，同日仓内锁定代码 84dbcc5b88：已有 MpvDiagnosticCollector / PlaybackDiagnosticCollector.emit 与 DebugLogStore.acceptsEvent 的 mpv.* 管道，相关结构化 mpv.event 在现场持久。MpvVodQueueRelay 校验 ARMED/EOF/STARTED/LOADED 的原生条目；VodMpvQueueTransport.relay/Fetch.stream 是非 HEAD、通过保护的媒体 body；HlsPlaylistRewriter.UriRole 区分媒体与 MAP。普通时间点由 MpvPlayer.applyPropertyUpdate 验代际，MpvSeekPositionState 的缓存目标不能证明落地。选一个新会话内非 URI 的数字 queueId 和少数固定阶段；仍保留旧文字日志。全量打印头或请求不能建立因果且泄密，不选；仅重复旧文字可能再次被轮转，不选。使用现有诊断缓冲和有限固定 pin 键，不新增持久存储、外部算法或依赖。
+- 证据定义：MEDIA_SEGMENT 或 MP4 的首个真实正数 body read；HEAD、清单、初始化分片和逾前缀探测不记。与 Java 收到已核实的 Lua 前驱 EOF 属性的单调时钟比较（不是精确视频首帧、渲染时长或包解析完成）。提交后才发广告计划阶段；自动 seek 请求与同代际、请求后真实 native restart/原始 time-pos 落点分开。人工/新 seek 和新媒体取消旧确认。若缺原生证据则标未知，不靠默认时间补。只记录数值/枚举，不传 URL、清单、媒体名或凭据。
+- 守护 P12-mpv-vod-evidence-logs，F:/wmp 基线 84dbcc5b885814fd1f81c8bbb60cee5292f75d8b。八文件实现/测试及本文；保留主线原脏路径和所有设备。验收：纯时钟先后和广告 seek 归属、真实租约 body 及 HLS MAP 不计；旧播放/保护回归和 ARM64 调试 APK；现场由用户复测。不推送，回滚本提交。
+
+- 初版固定阶段 queued / first_media_read / committed / cancelled / ad_plan_bound / ad_seek_requested / ad_seek_landed；三轮审查中的有效报告验证 mpv.vod.queue 及新字段会触发 DiagnosticEvent 白名单拒绝，另有并发捕获与 seek 拒绝误判。最终复用已登记 mpv.event（source=protected-vod，observed.operation=vod-queue，operationId 为候选 ID），不扩大守护或公共模型；原生同步返回、独占命令、随后同代际 SEEK/PLAYBACK_RESTART 和 raw 落点才算确认。首批正数 body 在同一锁内取单调时钟并发布，避免并发时较晚的时钟先占位。单调时钟采在属性/重启回调入口，证据记录在 app 处理/提交时；before_eof_observed 仅相对已观察的前驱结束。共享初始化/媒体字节范围的同一资源无法证明角色，保守不计。计划绑定与实际广告 seek 落地分开，持久化只占有限的固定 pin 槽位。
+
+- **最终验收：** 前两次审查异常无结果，第三次定位三个上述阻断；在预算耗尽后由 Lead 在原八文件内修正和独立验收，无新的风险遗留到发布。实际白名单 10 个键均已登记，生产构造器的七个阶段均通过诊断事件序列化并进入实际 DiagnosticLogBuffer；已通过首读时钟/发布原子性、拒绝及重叠 seek 不记落地、新同代际 SEEK 与 RESTART/raw 位置的回归。十组定向 102/102，Mobile ARM64 调试包成功（F:/temp/p12-mpv-vod-evidence-verified.log），SHA-256 fa56289edab1c57799a7a9ed06e49f3b2141afb4a67ff3cc71334344136d490c。未装设备或推送，未改播放策略。
+
+**Recovery anchor：** 原子闭合以守护提交和注释恢复标签为准。唯一现场后续：用户在 5560 用新版回放原线路；筛选 mpv.event/source=protected-vod/observed.operation=vod-queue，按 observed.operationId 关联。first_media_read.reason=before_eof_observed 才有提前观察证据；committed、ad_plan_bound 与 ad_seek_landed 分别确认正式接管、绑定区间、已观测原生跳转落点。

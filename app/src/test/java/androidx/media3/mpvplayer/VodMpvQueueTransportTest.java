@@ -92,6 +92,40 @@ public class VodMpvQueueTransportTest {
     }
 
     @Test
+    public void mp4AdmissionProbeAndNativeHeadDoNotCountAsMediaRead() throws Exception {
+        try (var lease = open(MP4, Map.of(), VodMpvQueueTransportTest::video)) {
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+            var head = local(lease.playbackUrl());
+            head.setRequestMethod("HEAD");
+            assertEquals(200, head.getResponseCode());
+            head.disconnect();
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+            try (var body = local(lease.playbackUrl()).getInputStream()) {
+                assertArrayEquals(VIDEO, body.readAllBytes());
+            }
+            assertTrue(lease.queueEvidence().firstMediaRead().bytes() > 0);
+        }
+    }
+
+    @Test
+    public void hlsByteRangeSharedWithMapIsNotConclusiveMediaEvidence() throws Exception {
+        String manifest = MEDIA_PLAYLIST + "#EXT-X-MAP:URI=\"shared.mp4\",BYTERANGE=\"16@0\"\n"
+                + "#EXTINF:6,\n#EXT-X-BYTERANGE:8@16\nshared.mp4\n#EXT-X-ENDLIST\n";
+        try (var lease = open(HLS, Map.of(), request -> request.url().encodedPath().endsWith(".m3u8")
+                ? playlist(request, manifest) : video(request))) {
+            String localPath;
+            try (var body = local(lease.playbackUrl()).getInputStream()) {
+                localPath = new String(body.readAllBytes(), StandardCharsets.UTF_8).lines()
+                        .filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            }
+            var segment = local(URI.create(lease.playbackUrl()).resolve(localPath).toString());
+            segment.setRequestProperty("Range", "bytes=0-15");
+            try (var body = segment.getInputStream()) { assertEquals(16, body.readAllBytes().length); }
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
+        }
+    }
+
+    @Test
     public void failedAdmissionRetainsHttpStatusWithoutExposingCredentialsOrBody() {
         IOException refused = assertThrows(IOException.class, () -> open(MP4,
                 Map.of("Authorization", "fixture-credential"), request ->
@@ -351,6 +385,7 @@ public class VodMpvQueueTransportTest {
             try (var body = local(lease.playbackUrl()).getInputStream()) {
                 rewritten = new String(body.readAllBytes(), StandardCharsets.UTF_8);
             }
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
             assertTrue(rewritten.contains("#EXT-X-BYTERANGE:8@16\n"));
             assertTrue(rewritten.contains("#EXT-X-ENDLIST"));
             assertFalse(rewritten.contains("secret="));
@@ -369,12 +404,14 @@ public class VodMpvQueueTransportTest {
             try (var body = local(root.resolve(init).toString()).getInputStream()) {
                 assertArrayEquals(VIDEO, body.readAllBytes());
             }
+            assertEquals(null, lease.queueEvidence().firstMediaRead());
             HttpURLConnection ranged = local(root.resolve(segment).toString());
             ranged.setRequestProperty("Range", "bytes=16-23");
             assertEquals(206, ranged.getResponseCode());
             try (var body = ranged.getInputStream()) {
                 assertArrayEquals(Arrays.copyOfRange(VIDEO, 16, 24), body.readAllBytes());
             }
+            assertTrue(lease.queueEvidence().firstMediaRead().bytes() > 0);
             Request target = upstream.get(upstream.size() - 1);
             assertEquals("/vod/segment.m4s", target.url().encodedPath());
             assertEquals("segment", target.url().queryParameter("secret"));

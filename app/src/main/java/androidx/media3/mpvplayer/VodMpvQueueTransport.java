@@ -82,6 +82,8 @@ public final class VodMpvQueueTransport implements Closeable {
     private Map<String, HttpUrl> resources = Map.of();
     private String playbackUrl;
     private volatile boolean nativeMediaRequest;
+    private final MpvVodQueueEvidence queueEvidence = new MpvVodQueueEvidence();
+    private java.util.Set<String> mediaResourcePaths = java.util.Set.of();
 
     private VodMpvQueueTransport(HttpUrl upstream, Headers headers, Interceptor exchange,
                                  java.util.function.UnaryOperator<String> hlsAdFilter) {
@@ -165,6 +167,8 @@ public final class VodMpvQueueTransport implements Closeable {
 
     public boolean hasNativeMediaRequest() { return nativeMediaRequest; }
 
+    MpvVodQueueEvidence queueEvidence() { return queueEvidence; }
+
     public Boolean hlsAdblockAtPrepare() { return hls ? hlsAdFilter != null : null; }
 
     HlsAdTimeline adTimeline() { return adTimeline; }
@@ -215,6 +219,8 @@ public final class VodMpvQueueTransport implements Closeable {
         }
         Map<String, HttpUrl> paths = new HashMap<>();
         Map<HttpUrl, String> names = new HashMap<>();
+        var mediaPaths = new java.util.HashSet<String>();
+        var nonMediaPaths = new java.util.HashSet<String>();
         HttpUrl base = manifest.url();
         var result = HlsPlaylistRewriter.rewrite(checked, null, (uri, cacheable, context) -> {
             HttpUrl target = base.resolve(uri);
@@ -231,11 +237,16 @@ public final class VodMpvQueueTransport implements Closeable {
             String suffix = isFragmentedMp4(path) ? ".mp4" : ".ts";
             String route = names.computeIfAbsent(target, ignored -> prefix + "resource/" + names.size() + suffix);
             paths.put(route, target);
+            if (context.role() == HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT) mediaPaths.add(route);
+            else nonMediaPaths.add(route);
             return new HlsPlaylistRewriter.MappedUri(route, route);
         });
         playlist = result.text().getBytes(StandardCharsets.UTF_8);
         if (playlist.length > 2 * MAX_PLAYLIST_BYTES) throw refused("manifest_length");
         resources = Map.copyOf(paths);
+        // A shared byte-range URI cannot prove that the initialization read was media.
+        mediaPaths.removeAll(nonMediaPaths);
+        mediaResourcePaths = java.util.Set.copyOf(mediaPaths);
     }
 
     private record Manifest(HttpUrl url, String text, int bytes) {}
@@ -363,7 +374,7 @@ public final class VodMpvQueueTransport implements Closeable {
         }
     }
 
-    private NanoHTTPD.Response relay(HttpUrl target, boolean ts, boolean head, String range) throws IOException {
+    private NanoHTTPD.Response relay(HttpUrl target, boolean ts, boolean head, String range, boolean media) throws IOException {
         Fetch fetch = fetch(target, head, range, false);
         boolean streaming = false;
         try {
@@ -389,7 +400,7 @@ public final class VodMpvQueueTransport implements Closeable {
             }
             Status status = partial ? Status.PARTIAL_CONTENT : Status.OK;
             String mime = ts ? TS_MIME : MP4_MIME;
-            var body = head ? new ByteArrayInputStream(new byte[0]) : fetch.stream();
+            var body = head ? new ByteArrayInputStream(new byte[0]) : fetch.stream(media);
             NanoHTTPD.Response result = length >= 0
                     ? NanoHTTPD.newFixedLengthResponse(status, mime, body, length)
                     : NanoHTTPD.newChunkedResponse(status, mime, body);
@@ -618,7 +629,7 @@ public final class VodMpvQueueTransport implements Closeable {
             }
             try {
                 if (!head) nativeMediaRequest = true;
-                return relay(target, hls && path.endsWith(".ts"), head, range);
+                return relay(target, hls && path.endsWith(".ts"), head, range, !hls || mediaResourcePaths.contains(path));
             } catch (IOException | RuntimeException ignored) {
                 return empty(BAD_GATEWAY);
             }
@@ -635,12 +646,25 @@ public final class VodMpvQueueTransport implements Closeable {
             this.response = response;
         }
 
-        FilterInputStream stream() {
+        FilterInputStream stream(boolean media) {
             return new FilterInputStream(response.body().byteStream()) {
+                private void noteRead(int count) {
+                    if (media) queueEvidence.noteMediaRead(count);
+                }
+
+                @Override
+                public int read() throws IOException {
+                    int value = super.read();
+                    if (value >= 0) noteRead(1);
+                    return value;
+                }
+
                 @Override
                 public int read(byte[] bytes, int offset, int length) throws IOException {
                     try {
-                        return super.read(bytes, offset, length);
+                        int count = super.read(bytes, offset, length);
+                        noteRead(count);
+                        return count;
                     } catch (IOException ignored) {
                         throw refused();
                     }
