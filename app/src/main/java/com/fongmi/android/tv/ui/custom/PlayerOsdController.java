@@ -362,7 +362,8 @@ public class PlayerOsdController {
         }
         String title = showTitle ? source.getTitle() : "";
         String size = showResolution && player != null ? player.getSizeText() : "";
-        topLeft.setText(join("\n", title, size));
+        String text = join("\n", title, size);
+        if (!TextUtils.equals(topLeft.getText(), text)) topLeft.setText(text);
         topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
     }
 
@@ -370,7 +371,8 @@ public class PlayerOsdController {
         // 控制栏显示时，强制显示标题和分辨率
         String title = source.getTitle();
         String size = player != null ? player.getSizeText() : "";
-        topLeft.setText(join("\n", title, size));
+        String text = join("\n", title, size);
+        if (!TextUtils.equals(topLeft.getText(), text)) topLeft.setText(text);
         topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
     }
 
