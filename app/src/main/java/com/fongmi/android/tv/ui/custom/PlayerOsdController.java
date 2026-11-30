@@ -398,14 +398,16 @@ public class PlayerOsdController {
             bottomLeft.setVisibility(View.GONE);
             return;
         }
-        bottomLeft.setText(Util.timeMs(position) + " / " + Util.timeMs(duration));
+        String text = Util.timeMs(position) + " / " + Util.timeMs(duration);
+        if (!TextUtils.equals(bottomLeft.getText(), text)) bottomLeft.setText(text);
         bottomLeft.setVisibility(View.VISIBLE);
     }
 
     private void setBottomRight() {
         bottomRight.setVisibility(PlayerSetting.isOsdTraffic() ? View.VISIBLE : View.GONE);
         if (!PlayerSetting.isOsdTraffic()) return;
-        bottomRight.setText(lastSpeedText);
+        String text = lastSpeedText == null ? "" : lastSpeedText;
+        if (!TextUtils.equals(bottomRight.getText(), text)) bottomRight.setText(text);
         bottomRight.setVisibility(TextUtils.isEmpty(lastSpeedText) ? View.GONE : View.VISIBLE);
     }
 
