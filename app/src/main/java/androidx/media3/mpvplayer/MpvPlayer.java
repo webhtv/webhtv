@@ -242,6 +242,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     private final Runnable vodQueueTimeout = this::expireVodQueue;
 
     public interface VodQueueListener {
+        default boolean canTransition(String mediaId) { return true; }
         void onTransition(String mediaId, long predecessorPosition, long predecessorDuration);
         void onRefused(String mediaId, boolean predecessorEnded);
         default void onPredecessorFailed(String mediaId) { }
@@ -1983,6 +1984,10 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 armVodQueueTimeout(3500);
             }
             case LOADED -> {
+                if (!slot.listener.canTransition(slot.item.mediaId)) {
+                    expireVodQueue();
+                    return;
+                }
                 mainHandler.removeCallbacks(vodQueueTimeout);
                 slot.transitioned = true;
                 propertySnapshot.beginFile(slot.baseGeneration + 1);

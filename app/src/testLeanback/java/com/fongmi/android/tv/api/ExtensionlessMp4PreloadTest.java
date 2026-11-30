@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.player.PlaybackAutoContextStore;
 import com.fongmi.android.tv.player.exo.NextEpisodePreload;
@@ -380,6 +381,42 @@ public class ExtensionlessMp4PreloadTest {
         assertEquals("line", request.getRequestUrl().queryParameter("flag"));
         assertEquals(1, server.getRequestCount());
         assertEquals(0, probes.get());
+    }
+
+    @Test public void adblockRoundTripNeverReusesTheOldMpvHlsDraftOrQueuedScope() throws Exception {
+        boolean saved = com.fongmi.android.tv.setting.Setting.isAdblock();
+        com.fongmi.android.tv.setting.Setting.putAdblock(false);
+        try {
+            mediaPath = "/single.m3u8";
+            var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+            assertNotNull(prepared);
+            var result = SiteApi.prepareMpvPlaylistResult(prepared);
+            assertNotNull(result);
+            var transportType = androidx.media3.mpvplayer.VodMpvQueueTransport.class;
+            var openLease = transportType.getDeclaredMethod("open", String.class, Map.class, Interceptor.class);
+            openLease.setAccessible(true);
+            Interceptor exchange = chain -> new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(ResponseBody.create(MediaType.parse("application/vnd.apple.mpegurl"),
+                            "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n")).build();
+            try (var lease = (androidx.media3.mpvplayer.VodMpvQueueTransport) openLease.invoke(null,
+                    "https://media.example/next.m3u8", Map.of(), exchange)) {
+                var session = PlaybackAutoContextStore.process().snapshot().session();
+                var ctor = com.fongmi.android.tv.player.exo.NextEpisodePreload.PlaylistDraft.class.getDeclaredConstructor(
+                        Result.class, SiteApi.PreparedVodPlayer.class, session.getClass(), boolean.class, transportType);
+                ctor.setAccessible(true);
+                var draft = ctor.newInstance(result, prepared, session, true, lease);
+                assertTrue(draft.isCurrent());
+                assertSame(lease, draft.takeTransport());
+                assertTrue(draft.isQueuedScopeCurrent());
+                com.fongmi.android.tv.setting.Setting.putAdblock(true);
+                assertFalse(draft.isQueuedScopeCurrent());
+                com.fongmi.android.tv.setting.Setting.putAdblock(false);
+                assertFalse("past HLS policy must not revive for admission", draft.isCurrent());
+                assertFalse("a queued lease may not be promoted under a prior policy", draft.isQueuedScopeCurrent());
+            }
+        } finally {
+            com.fongmi.android.tv.setting.Setting.putAdblock(saved);
+        }
     }
 
     @Test public void acceptsUnknownRangeTotalWithMatchingPrefix() {

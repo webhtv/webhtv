@@ -57,3 +57,19 @@
 - 2 项旧版红，新版 52/52（MPV 传输 11，队列转发 3，取址与保护 27，解析时序 6，协调器 5），Mobile ARM64 APK 成功，F:/temp/p12-mpv-lease-range-final.log。复查 206 无总长仅对可证明起点的区间适用；未知总长的后缀请求、错位与长度不符失败，解析后的 0 起点继续验证 MP4。HTTP 状态码为固定脱敏串，未保存底层异常。APK SHA-256 e2a9706dab66feb2816e354e258614bd7a7d8e8450c7c43df9e4dbb85f47416a。
 
 **Recovery anchor：** 原子闭合以 task_guard.sh finish、提交与恢复标签为准。唯一现场后续是用户在 5560 启动新包、用《沉靡》原线路自然切集，核对 queued/native_transition 或新增 mpv_transport_refused reason。未装机、无远端或主线变更；协议红绿不能证明这就是先前的线上拒绝原因。
+
+
+## 2026-11-30 MPV HLS 单变体与租约请求标识
+
+- F:/temp/esp8-mpv-range-check-5560/latest.txt：新版 12:54《藏海传》成功取址却被 mpv_hls_ad_policy 拒绝；《沉靡》12:56 mpv_transport_refused/http_403。后者不是 Range 校验，现有现场不知道 403 的跳转归属或具体授权原因。
+- A，锁定工作树 e705982e02、2026-11-30：MpvHlsProxy.applyAdblock:815–836 的普通 MPV 路径保持原分片时钟，用 Media3 HlsAdsParser.process 和 HlsAdTimeline.from 算源时间切点。不能把过滤后的清单直接给下一集（会改变 seek、IV、分片同步），也不能忽略广告设置。选择只为普通判定无需跳过的有限 HLS 建租约；有可执行切点、检测异常或策略变化仍取原普通路径；普通映射未能产生可靠切点时两边均不跳过。单变体主清单复用此前审核的保守识别（29d9c59163 的 HlsQueueAdmission.singleVariantUri），只接一层、一个独立视频入口；媒体清单、加密、地址及资源仍用原有严格 P12 约束。保留原时钟，不新增依赖或上游变更。
+- A，同日仓内普通 MpvPlayer.applyMediaOptions:3176–3188 经 MpvRequestHeaderPolicy 写入 User-Agent；SiteApi.PUBLIC_MEDIA_HEADERS:798–800 将 UA 列为可跨源的常规媒体头。MPV 租约对每个异源请求清掉输入头的方式会一并丢 UA。只保留 UA，仍清 Cookie、Authorization、Referer、自定义头，继续按跳验证目标、Range 和字节。HTTP 拒绝另记同源/跨源，不把源 URL 或服务器响应带进日志，也不宣称该差异定性了现场 403。原样将永久拦两种可复现类型；直接放行广告策略或所有转发头则错误，选择本单位的窄修复。
+- 守护 P12-mpv-hls-ad-policy-relay，基线 e705982e02e0a243d8c6afa0efe5afaa9954cb89，限定 MPV 租约、共享入队调用、原 JVM 夹具和本文。原主线脏路径、EXO、正式与 5560 包不改；不推送。验收：单变体映射与有广告回退、策略快照、跨源 UA 与凭据拒绝定向对照、原有失败回退和 Mobile ARM64 构建；两条真实来源由用户复测。回滚仅撤本提交。
+
+- 旧版 2 项红：受保护租约拒绝合法单变体、跨源去 UA 的对应夹具得到 403（F:/temp/p12-mpv-hls-ua-red.log）。实现后新增有切点回退、异源仍隔离凭据、多变体不请求子表及 HTTP 状态归属用例；宿主隔离 Android 的定位步骤以纯时间轴映射验证，运行时直接使用已锁定的原 HlsAdsParser.process。
+
+- 首轮宿主 76/76、ARM64 构建后，独立审查以旧候选可能在开关回切后复活为阻断。保留原草稿，P12-mpv-ad-policy-generation 守护增加设置、队列、播放器提交候选回调及 Robolectric 用例，共八文件。无其它工作树变更。旧版回切用例准确红在 past HLS policy must not revive for admission（F:/temp/p12-mpv-ad-generation-red-direct.log）。同布尔值不表示同策略；实际变化递增代际，探测前后的快照必须一致，未入队清理旧租约，已入队在刷新及 MPV LOADED 发布前复核，由原一次普通回退接管。已提交播放的时间轴不动。
+
+- **最终验收：** 独立复审通过；Lead 复核设置递增、草稿回收、队列校验和 MPV LOADED 发布前的普通回退。Robolectric 复现回切后草稿/已转移资格永久失效，不以它证明 libmpv 实机定时。七组宿主定向 77/77，Mobile ARM64 构建成功（F:/temp/p12-mpv-ad-generation-final.log）。SHA-256 94e08c80f4b919f7367f85c385326fbee8d3f80696098d9500b8fd0bca7b5a14。未安装设备，未合入主线、未推送。
+
+**Recovery anchor：** 守护闭合以原子提交和本地注释标签为准。现场下一步是用户启动调试包在 5560 重放原两条线路，区分 queued/native_transition engine=mpv、HLS 有实际可执行广告切点而回退，或 http_403 同源/跨源。未证明《沉靡》的现场 403 成因。

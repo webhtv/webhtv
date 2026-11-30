@@ -74,8 +74,15 @@ public final class VodEpisodeQueue implements Player.Listener {
         if (pending != null) {
             boolean nativeHandoff = pending.player() instanceof androidx.media3.mpvplayer.MpvPlayer mpv
                     && mpv.isProtectedVodTransitioning(pending.mediaId());
-            boolean same = owner == pending.owner() && owner.getPlayer() == pending.player()
-                    && pending.target().equals(target) && pending.draft().isQueuedScopeCurrent();
+            boolean sameTarget = owner == pending.owner() && owner.getPlayer() == pending.player()
+                    && pending.target().equals(target);
+            if (sameTarget && !pending.draft().isMpvAdPolicyCurrent()) {
+                trace(pending.target(), "mpv_hls_ad_policy_changed");
+                if (nativeHandoff) failQueuedItem(true);
+                else cancel();
+                return;
+            }
+            boolean same = sameTarget && pending.draft().isQueuedScopeCurrent();
             if (!same || !nativeHandoff && pending.player().getCurrentMediaItem() != pending.previous()) {
                 trace(pending.target(), "detached_scope_changed");
                 cancel();
@@ -115,6 +122,9 @@ public final class VodEpisodeQueue implements Player.Listener {
         }
         var transport = draft.mpv() ? draft.takeTransport() : null;
         var mpvListener = draft.mpv() ? new androidx.media3.mpvplayer.MpvPlayer.VodQueueListener() {
+            @Override public boolean canTransition(String mediaId) {
+                return pending != null && pending.mediaId().equals(mediaId) && pending.draft().isMpvAdPolicyCurrent();
+            }
             @Override public void onTransition(String mediaId, long position, long duration) {
                 if (pending == null || !pending.mediaId().equals(mediaId)) return;
                 predecessorPosition = position;

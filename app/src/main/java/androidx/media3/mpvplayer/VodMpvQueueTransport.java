@@ -69,6 +69,7 @@ public final class VodMpvQueueTransport implements Closeable {
 
     private final HttpUrl upstream;
     private final boolean hls;
+    private final java.util.function.UnaryOperator<String> hlsAdFilter;
     private final Headers headers;
     private final OkHttpClient client;
     private final String prefix = "/mpv-vod-queue/" + UUID.randomUUID() + "/";
@@ -81,9 +82,11 @@ public final class VodMpvQueueTransport implements Closeable {
     private String playbackUrl;
     private volatile boolean nativeMediaRequest;
 
-    private VodMpvQueueTransport(HttpUrl upstream, Headers headers, Interceptor exchange) {
+    private VodMpvQueueTransport(HttpUrl upstream, Headers headers, Interceptor exchange,
+                                 java.util.function.UnaryOperator<String> hlsAdFilter) {
         this.upstream = upstream;
         this.headers = headers;
+        this.hlsAdFilter = hlsAdFilter;
         hls = upstream.encodedPath().toLowerCase(Locale.ROOT).endsWith(".m3u8");
         rootPath = prefix + (hls ? "index.m3u8" : "index.mp4");
         OkHttpClient.Builder builder = new OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
@@ -96,7 +99,9 @@ public final class VodMpvQueueTransport implements Closeable {
                     requireTarget(request.url());
                     if (!sameOrigin(upstream, request.url())) {
                         Request.Builder sanitized = request.newBuilder();
-                        for (String name : headers.names()) sanitized.removeHeader(name);
+                        for (String name : headers.names()) {
+                            if (!"User-Agent".equalsIgnoreCase(name)) sanitized.removeHeader(name);
+                        }
                         request = sanitized.build();
                     }
                     return chain.proceed(request);
@@ -112,15 +117,22 @@ public final class VodMpvQueueTransport implements Closeable {
 
     // The test exchange runs after the same target, redirect, and header policy as real traffic.
     static VodMpvQueueTransport open(String upstream, Map<String, String> headers, Interceptor exchange) throws IOException {
-        return open(upstream, headers, exchange, ignored -> { });
+        return open(upstream, headers, exchange, null);
     }
 
-    public static VodMpvQueueTransport openBound(String upstream, Map<String, String> headers,
+    static VodMpvQueueTransport open(String upstream, Map<String, String> headers, Interceptor exchange,
+                                    java.util.function.UnaryOperator<String> hlsAdFilter) throws IOException {
+        return open(upstream, headers, exchange, hlsAdFilter, ignored -> { });
+    }
+
+    public static VodMpvQueueTransport openBound(String upstream, Map<String, String> headers, boolean adblock,
                                                   java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
-        return open(upstream, headers, null, owner);
+        return open(upstream, headers, null,
+                adblock ? androidx.media3.exoplayer.hls.playlist.HlsAdsParser::process : null, owner);
     }
 
     private static VodMpvQueueTransport open(String upstream, Map<String, String> headers, Interceptor exchange,
+                                              java.util.function.UnaryOperator<String> hlsAdFilter,
                                               java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
         VodMpvQueueTransport lease = null;
         try {
@@ -135,7 +147,7 @@ public final class VodMpvQueueTransport implements Closeable {
                     }
                 }
             }
-            lease = new VodMpvQueueTransport(target, fixed.build(), exchange);
+            lease = new VodMpvQueueTransport(target, fixed.build(), exchange, hlsAdFilter);
             owner.accept(lease);
             lease.prepare();
             synchronized (lease.active) {
@@ -151,6 +163,8 @@ public final class VodMpvQueueTransport implements Closeable {
     }
 
     public boolean hasNativeMediaRequest() { return nativeMediaRequest; }
+
+    public Boolean hlsAdblockAtPrepare() { return hls ? hlsAdFilter != null : null; }
 
     public String playbackUrl() {
         return playbackUrl;
@@ -170,48 +184,115 @@ public final class VodMpvQueueTransport implements Closeable {
     }
 
     private void prepare() throws IOException {
-        String probe = hls ? null : "bytes=0-15";
-        try (Fetch fetch = fetch(upstream, false, probe, true)) {
-            Response response = fetch.response;
-            requireIdentity(response);
-            if (!hls) {
-                if (response.code() != 200 && response.code() != 206) throw refusedHttp(response.code());
+        if (!hls) {
+            String probe = "bytes=0-15";
+            try (Fetch fetch = fetch(upstream, false, probe, true)) {
+                Response response = fetch.response;
+                requireIdentity(response);
+                if (response.code() != 200 && response.code() != 206) throw refusedHttp(response);
                 CheckedRange partial = response.code() == 206 ? checkContentRange(response, probe, false) : null;
                 byte[] prefix = response.peekBody(partial == null ? 16 : partial.length() + 1).bytes();
                 if (partial != null && prefix.length != partial.length()) throw refused("range_body_length");
                 if (!isMp4(prefix)) throw refused("not_mp4_prefix");
-                return;
             }
-            if (response.code() != 200) throw refusedHttp(response.code());
-            if (response.body().contentLength() > MAX_PLAYLIST_BYTES) throw refused("manifest_length");
-            var source = response.body().source();
-            if (source.request(MAX_PLAYLIST_BYTES + 1L)) throw refused();
-            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source.readByteArray())).toString();
-            String checked = checkedPlaylist(text);
-            Map<String, HttpUrl> paths = new HashMap<>();
-            Map<HttpUrl, String> names = new HashMap<>();
-            HttpUrl base = response.request().url();
-            var result = HlsPlaylistRewriter.rewrite(checked, null, (uri, cacheable, context) -> {
-                HttpUrl target = base.resolve(uri);
-                try {
-                    requireTarget(target);
-                } catch (IOException denied) {
-                    throw new IllegalArgumentException();
-                }
-                String path = target.encodedPath().toLowerCase(Locale.ROOT);
-                if (path.endsWith(".m3u") || path.endsWith(".m3u8") || names.size() >= MAX_SEGMENTS) {
-                    throw new IllegalArgumentException();
-                }
-                // The locked FFmpeg HLS demuxer requires a recognized segment extension.
-                String suffix = isFragmentedMp4(path) ? ".mp4" : ".ts";
-                String route = names.computeIfAbsent(target, ignored -> prefix + "resource/" + names.size() + suffix);
-                paths.put(route, target);
-                return new HlsPlaylistRewriter.MappedUri(route, route);
-            });
-            playlist = result.text().getBytes(StandardCharsets.UTF_8);
-            if (playlist.length > 2 * MAX_PLAYLIST_BYTES) throw refused();
-            resources = Map.copyOf(paths);
+            return;
         }
+        Manifest manifest = readManifest(upstream, MAX_PLAYLIST_BYTES);
+        String child = singleVariantUri(manifest.text());
+        if (child != null) {
+            manifest = readManifest(manifest.url().resolve(child), MAX_PLAYLIST_BYTES - manifest.bytes());
+        }
+        String checked = checkedPlaylist(manifest.text());
+        if (hlsAdFilter != null) {
+            final HlsAdTimeline timeline;
+            try {
+                timeline = HlsAdTimeline.from(manifest.text(), hlsAdFilter.apply(manifest.text()));
+            } catch (RuntimeException unavailable) {
+                throw refused("hls_ad_policy_unavailable");
+            }
+            if (!timeline.ranges().isEmpty()) throw refused("hls_ad_requires_ordinary_playback");
+        }
+        Map<String, HttpUrl> paths = new HashMap<>();
+        Map<HttpUrl, String> names = new HashMap<>();
+        HttpUrl base = manifest.url();
+        var result = HlsPlaylistRewriter.rewrite(checked, null, (uri, cacheable, context) -> {
+            HttpUrl target = base.resolve(uri);
+            try {
+                requireTarget(target);
+            } catch (IOException denied) {
+                throw new IllegalArgumentException();
+            }
+            String path = target.encodedPath().toLowerCase(Locale.ROOT);
+            if (path.endsWith(".m3u") || path.endsWith(".m3u8") || names.size() >= MAX_SEGMENTS) {
+                throw new IllegalArgumentException();
+            }
+            // The locked FFmpeg HLS demuxer requires a recognized segment extension.
+            String suffix = isFragmentedMp4(path) ? ".mp4" : ".ts";
+            String route = names.computeIfAbsent(target, ignored -> prefix + "resource/" + names.size() + suffix);
+            paths.put(route, target);
+            return new HlsPlaylistRewriter.MappedUri(route, route);
+        });
+        playlist = result.text().getBytes(StandardCharsets.UTF_8);
+        if (playlist.length > 2 * MAX_PLAYLIST_BYTES) throw refused("manifest_length");
+        resources = Map.copyOf(paths);
+    }
+
+    private record Manifest(HttpUrl url, String text, int bytes) {}
+
+    private Manifest readManifest(HttpUrl url, int limit) throws IOException {
+        if (limit <= 0) throw refused("manifest_length");
+        requireTarget(url);
+        try (Fetch fetch = fetch(url, false, null, true)) {
+            Response response = fetch.response;
+            requireIdentity(response);
+            if (response.code() != 200) throw refusedHttp(response);
+            if (response.body().contentLength() > limit) throw refused("manifest_length");
+            var source = response.body().source();
+            if (source.request(limit + 1L)) throw refused("manifest_length");
+            byte[] bytes = source.readByteArray();
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            return new Manifest(response.request().url(), text, bytes.length);
+        }
+    }
+
+    private static final Pattern VARIANT_ATTRIBUTE = Pattern.compile("([A-Z0-9-]+)=(\"[^\"\\r\\n]*\"|[^,\"\\r\\n]+)");
+
+    private static String singleVariantUri(String manifest) {
+        String[] lines = manifest.split("\\r?\\n");
+        if (lines.length == 0 || !"#EXTM3U".equals(lines[0])) return null;
+        boolean declared = false;
+        String uri = null;
+        for (int i = 1; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty() || line.startsWith("#") && !line.startsWith("#EXT")) continue;
+            if (!declared && (line.matches("#EXT-X-VERSION:[0-9]+") || line.equals("#EXT-X-INDEPENDENT-SEGMENTS"))) continue;
+            if (!declared && line.startsWith("#EXT-X-STREAM-INF:")) {
+                var attrs = variantAttributes(line.substring("#EXT-X-STREAM-INF:".length()));
+                if (attrs == null || attrs.containsKey("AUDIO") || attrs.containsKey("VIDEO") || attrs.containsKey("SUBTITLES")
+                        || !"NONE".equals(attrs.getOrDefault("CLOSED-CAPTIONS", "NONE"))) return null;
+                String bandwidth = attrs.get("BANDWIDTH");
+                if (bandwidth == null || !bandwidth.matches("[0-9]{1,10}")) return null;
+                long bits = Long.parseLong(bandwidth);
+                if (bits <= 0 || bits > Integer.MAX_VALUE) return null;
+                declared = true;
+            } else if (declared && uri == null && !line.startsWith("#")) {
+                if (line.contains("{$") || line.chars().anyMatch(c -> c <= 32 || c == 127 || c == '\\')) return null;
+                uri = line;
+            } else return null;
+        }
+        return uri;
+    }
+
+    private static Map<String, String> variantAttributes(String line) {
+        Map<String, String> out = new HashMap<>();
+        var token = VARIANT_ATTRIBUTE.matcher(line);
+        for (int i = 0; i < line.length();) {
+            if (!token.region(i, line.length()).lookingAt() || out.putIfAbsent(token.group(1), token.group(2)) != null) return null;
+            i = token.end();
+            if (i == line.length()) break;
+            if (line.charAt(i++) != ',' || i == line.length()) return null;
+        }
+        return out;
     }
 
     private static String checkedPlaylist(String text) throws IOException {
@@ -294,7 +375,7 @@ public final class VodMpvQueueTransport implements Closeable {
                 return result;
             }
             boolean partial = response.code() == 206;
-            if (!partial && response.code() != 200) throw refusedHttp(response.code());
+            if (!partial && response.code() != 200) throw refusedHttp(response);
             CheckedRange checked = partial ? checkContentRange(response, range, head) : null;
             long length = checked == null ? responseLength(response, head) : checked.length();
             if (!head) {
@@ -441,9 +522,11 @@ public final class VodMpvQueueTransport implements Closeable {
 
     private static final class Refusal extends IOException {
         final String reason;
-        Refusal(String reason) {
+        final String destination;
+        Refusal(String reason, String destination) {
             super("Queue transport refused: " + reason);
             this.reason = reason;
+            this.destination = destination;
         }
     }
 
@@ -460,12 +543,18 @@ public final class VodMpvQueueTransport implements Closeable {
         return refused(error instanceof IOException ? "network_io" : "invalid_response");
     }
 
-    private static Refusal refusedHttp(int status) {
-        return refused(status >= 100 && status <= 599 ? "http_" + status : "http_status");
+    public static String refusalDestination(IOException error) {
+        return error instanceof Refusal refusal ? refusal.destination : "unknown";
+    }
+
+    private Refusal refusedHttp(Response response) {
+        int status = response.code();
+        return new Refusal(status >= 100 && status <= 599 ? "http_" + status : "http_status",
+                sameOrigin(upstream, response.request().url()) ? "same_origin" : "cross_origin");
     }
 
     private static Refusal refused(String reason) {
-        return new Refusal(reason);
+        return new Refusal(reason, "unknown");
     }
 
     private static Refusal refused() {

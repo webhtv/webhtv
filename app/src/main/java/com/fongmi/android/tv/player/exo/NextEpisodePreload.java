@@ -158,12 +158,6 @@ public final class NextEpisodePreload {
         trace(reason);
     }
 
-    private static boolean unsupportedMpvAdPolicy(Result result, boolean mpv) {
-        if (!mpv || !com.fongmi.android.tv.setting.Setting.isAdblock()) return false;
-        var uri = okhttp3.HttpUrl.parse(result.getRealUrl());
-        return uri != null && uri.encodedPath().toLowerCase(java.util.Locale.ROOT).endsWith(".m3u8");
-    }
-
     private static NextEpisodeResolution.Key key(Target target) {
         return new NextEpisodeResolution.Key(target.content(), target.site(), target.line(), target.flag(), target.next());
     }
@@ -199,6 +193,7 @@ public final class NextEpisodePreload {
         private final SiteApi.PreparedVodPlayer prepared;
         private final PlaybackAutoContext.SessionToken session;
         private final boolean mpv;
+        private final com.fongmi.android.tv.setting.Setting.AdblockPolicy hlsAdPolicy;
         private VodMpvQueueTransport transport;
 
         private PlaylistDraft(Result result, SiteApi.PreparedVodPlayer prepared, PlaybackAutoContext.SessionToken session,
@@ -207,6 +202,8 @@ public final class NextEpisodePreload {
             this.prepared = prepared;
             this.session = session;
             this.mpv = mpv;
+            this.hlsAdPolicy = transport == null || transport.hlsAdblockAtPrepare() == null ? null
+                    : com.fongmi.android.tv.setting.Setting.adblockPolicy();
             this.transport = transport;
         }
 
@@ -224,7 +221,11 @@ public final class NextEpisodePreload {
         }
         public boolean isCurrent() {
             return session.equals(PlaybackAutoContextStore.process().snapshot().session())
-                    && SiteApi.canReuseExoPlaylistResult(prepared) && !unsupportedMpvAdPolicy(result, mpv);
+                    && SiteApi.canReuseExoPlaylistResult(prepared) && isMpvAdPolicyCurrent();
+        }
+
+        public boolean isMpvAdPolicyCurrent() {
+            return hlsAdPolicy == null || hlsAdPolicy.equals(com.fongmi.android.tv.setting.Setting.adblockPolicy());
         }
 
         public boolean isQueuedScopeCurrent() {
@@ -255,7 +256,16 @@ public final class NextEpisodePreload {
         var entry = resolved.peek(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(), target.flag(), target.next()), now);
         if (entry == null || entry.current() != current
                 || !entry.session().equals(PlaybackAutoContextStore.process().snapshot().session())) return null;
-        return entry.playlistResult();
+        var draft = entry.playlistResult();
+        if (draft != null && !draft.isMpvAdPolicyCurrent()) {
+            draft.closeUnused();
+            if (lastDraft == draft) lastDraft = null;
+            resolved.clear();
+            attempted = false;
+            trace("mpv_hls_ad_policy_changed");
+            return null;
+        }
+        return draft;
     }
 
     public SiteApi.PreparedVodPlayer takePrepared(Player activePlayer, String content, String site,
@@ -486,29 +496,35 @@ public final class NextEpisodePreload {
                         if (playlistAllowed && available()) {
                             Result queueResult = mpv ? SiteApi.prepareMpvPlaylistResult(raw)
                                     : SiteApi.prepareExoPlaylistResult(raw, this::ownPlaylistProbe, true);
-                            boolean adPolicy = queueResult != null && unsupportedMpvAdPolicy(queueResult, mpv);
-                            if (mpv && (queueResult == null || adPolicy)) {
-                                com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=prepare phase=%s",
-                                        adPolicy ? "mpv_hls_ad_policy" : "mpv_result_not_direct");
+                            if (mpv && queueResult == null) {
+                                com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=prepare phase=mpv_result_not_direct");
                             }
-                            if (queueResult != null && playlistAllowed && available() && !adPolicy) {
+                            if (queueResult != null && playlistAllowed && available()) {
                                 VodMpvQueueTransport proxy = null;
+                                var adPolicy = mpv ? com.fongmi.android.tv.setting.Setting.adblockPolicy() : null;
                                 if (mpv) {
                                     var spec = PlaySpec.from(queueResult, target.content(), androidx.media3.common.MediaMetadata.EMPTY);
                                     spec.setHeaders(new java.util.HashMap<>(spec.getHeaders()));
                                     try {
-                                        proxy = VodMpvQueueTransport.openBound(queueResult.getRealUrl(), spec.checkUa().getHeaders(), lease -> {
+                                        proxy = VodMpvQueueTransport.openBound(queueResult.getRealUrl(), spec.checkUa().getHeaders(),
+                                                adPolicy.enabled(), lease -> {
                                             mpvProbe = lease;
                                             if (!playlistAllowed || cancelled) lease.close();
                                         });
                                     } catch (java.io.IOException refused) {
                                         com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
-                                                "actor=prepare phase=mpv_transport_refused reason=%s",
-                                                VodMpvQueueTransport.refusalReason(refused));
+                                                "actor=prepare phase=mpv_transport_refused reason=%s destination=%s",
+                                                VodMpvQueueTransport.refusalReason(refused),
+                                                VodMpvQueueTransport.refusalDestination(refused));
                                         return;
                                     } finally { mpvProbe = null; }
                                 }
-                                playlistResult = new PlaylistDraft(queueResult, raw, session, mpv, proxy);
+                                var draft = new PlaylistDraft(queueResult, raw, session, mpv, proxy);
+                                if (draft.hlsAdPolicy != null && !draft.hlsAdPolicy.equals(adPolicy)) {
+                                    draft.closeUnused();
+                                    return;
+                                }
+                                playlistResult = draft;
                                 if (mpv && com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", "lease_ready");
                             }
                         }
@@ -588,6 +604,12 @@ public final class NextEpisodePreload {
                                 + " bufferMs=" + player.getTotalBufferedDuration() + " cancelled=" + cancelled
                                 + " sameItem=" + (player.getCurrentMediaItem() == owner.current));
                 if (next != null) next.closeUnused();
+                return;
+            }
+            if (next != null && !next.isMpvAdPolicyCurrent()) {
+                next.closeUnused();
+                owner.attempted = false;
+                owner.trace("mpv_hls_ad_policy_changed");
                 return;
             }
             owner.trace(next == null ? "prepared_result_ready" : "queue_draft_ready");

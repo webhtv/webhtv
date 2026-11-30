@@ -97,6 +97,7 @@ public class VodMpvQueueTransportTest {
                 Map.of("Authorization", "fixture-credential"), request ->
                         answer(request, 403, "text/plain", "fixture-response".getBytes(StandardCharsets.US_ASCII)).build()));
         assertEquals("Queue transport refused: http_403", refused.getMessage());
+        assertEquals("same_origin", VodMpvQueueTransport.refusalDestination(refused));
         assertEquals(null, refused.getCause());
     }
 
@@ -158,6 +159,94 @@ public class VodMpvQueueTransportTest {
         }
         lease.close();
         assertThrows(IOException.class, () -> local(playback).getResponseCode());
+    }
+
+    @Test
+    public void hlsAdPolicyAcceptsUnchangedPlanButRejectsSourceTimelineCuts() throws Exception {
+        String first = "#EXTINF:6,\na.ts\n";
+        String last = "#EXTINF:6,\nc.ts\n#EXT-X-ENDLIST\n";
+        String original = MEDIA_PLAYLIST + first + "#EXTINF:6,\nspot.ts\n" + last;
+        String filtered = MEDIA_PLAYLIST + first + last;
+        try (var lease = VodMpvQueueTransport.open(HLS, Map.of(), chain -> playlist(chain.request(), original), text -> text)) {
+            assertEquals(Boolean.TRUE, lease.hlsAdblockAtPrepare());
+            try (var stream = local(lease.playbackUrl()).getInputStream()) {
+                String prepared = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                assertEquals(3L, prepared.lines().filter(line -> line.startsWith("#EXTINF:")).count());
+            }
+        }
+        IOException refused = assertThrows(IOException.class, () -> VodMpvQueueTransport.open(HLS, Map.of(),
+                chain -> playlist(chain.request(), original), text -> filtered));
+        assertEquals("hls_ad_requires_ordinary_playback", VodMpvQueueTransport.refusalReason(refused));
+    }
+
+    @Test
+    public void masterWithMultipleVariantsDoesNotFetchAnyChild() {
+        List<Request> upstream = new CopyOnWriteArrayList<>();
+        String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=540000\na.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=720000\nb.m3u8\n";
+        assertThrows(IOException.class, () -> open(HLS, Map.of(), request -> {
+            upstream.add(request);
+            return playlist(request, master);
+        }));
+        assertEquals(1, upstream.size());
+    }
+
+    @Test
+    public void deniedRedirectReportsOnlyTheDestinationClass() {
+        var error = assertThrows(IOException.class, () -> open(MP4, Map.of(), request ->
+                request.url().host().equals("media.example")
+                        ? redirect(request, "https://cdn.example/fixture?private=fixture")
+                        : answer(request, 403, "text/plain", new byte[0]).build()));
+        assertEquals("http_403", VodMpvQueueTransport.refusalReason(error));
+        assertEquals("cross_origin", VodMpvQueueTransport.refusalDestination(error));
+        assertFalse(error.getMessage().contains("fixture"));
+    }
+
+    @Test
+    public void singleVariantMasterUsesTheFinalMediaPlaylistBase() throws Exception {
+        List<Request> upstream = new CopyOnWriteArrayList<>();
+        try (var lease = open(HLS, Map.of(), request -> {
+            upstream.add(request);
+            if (request.url().encodedPath().endsWith("/next.m3u8")) {
+                return playlist(request, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=540000,CODECS=\"avc1.64001e,mp4a.40.2\"\n"
+                        + "variant/finite.m3u8\n");
+            }
+            return playlist(request, MEDIA_PLAYLIST + "#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n");
+        })) {
+            assertEquals(2, upstream.size());
+            assertEquals("/hls/variant/finite.m3u8", upstream.get(1).url().encodedPath());
+            try (var body = local(lease.playbackUrl()).getInputStream()) {
+                String text = new String(body.readAllBytes(), StandardCharsets.UTF_8);
+                assertTrue(text.contains("#EXTINF:6,"));
+                assertTrue(text.contains("/resource/0.ts"));
+                assertFalse(text.contains("variant/finite.m3u8"));
+                assertFalse(text.contains("#EXT-X-STREAM-INF"));
+            }
+        }
+    }
+
+    @Test
+    public void crossOriginProbeUsesPublicUaWithoutSharingSourceHeaders() throws Exception {
+        List<Request> upstream = new CopyOnWriteArrayList<>();
+        Map<String, String> headers = Map.of("User-Agent", "KnownPlayAgent", "Authorization", "origin-credential",
+                "Cookie", "origin-cookie", "X-Playback-Token", "origin-token", "Referer", "https://source.example/");
+        try (var lease = open(MP4, headers, request -> {
+            upstream.add(request);
+            if (request.url().host().equals("media.example")) return redirect(request, "https://cdn.example/asset");
+            return "KnownPlayAgent".equals(request.header("User-Agent")) ? video(request)
+                    : answer(request, 403, "text/plain", new byte[0]).build();
+        })) {
+            try (var body = local(lease.playbackUrl()).getInputStream()) {
+                assertArrayEquals(VIDEO, body.readAllBytes());
+            }
+        }
+        var foreign = upstream.stream().filter(request -> request.url().host().equals("cdn.example")).toList();
+        assertTrue(foreign.size() >= 2);
+        for (Request request : foreign) {
+            assertEquals("KnownPlayAgent", request.header("User-Agent"));
+            for (String field : List.of("Authorization", "Cookie", "X-Playback-Token", "Referer"))
+                assertEquals(null, request.header(field));
+        }
     }
 
     @Test
