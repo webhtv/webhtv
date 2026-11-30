@@ -32,6 +32,7 @@
 - `C-TV-PERF-09`（common/缺海报占位）：点播回退构造从 2 次降为 1 次，保持显示样式与图片请求；ARMv7 定向 2/2：[唯一任务文档](C-TV-PERF-09-poster-fallback.md)。
 - `C-TV-PERF-10`（common/电视 Exo 首访对照）：隔离 ARMv7 五组 10 次出帧与解绑；新/热会话各列中位约 2309/445 ms，主要差距在构造和选轨通知前，未改正式播放：[唯一任务文档](C-TV-PERF-10-cold-first-frame.md)。
 - `C-TV-PERF-11`（common/电视 Exo 首播细分）：ARMv7 五对通过；加载通知至选轨通知成对中位差 +482 ms，Exo 构建 +277 ms；临时探针已复原，仅封存证据：[唯一任务文档](C-TV-PERF-11-exo-start-split.md)。
+- `C-TV-PERF-12`（common/电视 Exo 加载到选轨）：隔离 ARMv7 五对通过，最大成对中位差为 selector 返回到主线程通知 +195 ms；仅文档留证：[唯一任务文档](C-TV-PERF-12-exo-track-gap.md)。
 
 - `C-TV-PERF-04`（common/电视浏览基线）：5556/Leanback ARMv7，固定本地目录、真实焦点移动和帧统计，5556 已三轮通过（60 次焦点移动、1248 帧、0 回调丢弃）并恢复原包；只新增测试，未改 UI 或宣称提速。[唯一任务文档](C-TV-PERF-04-browse-baseline.md)。
 
