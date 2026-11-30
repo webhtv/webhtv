@@ -34,6 +34,7 @@
     <string name="pause">Pause</string>
     <string name="play_op">OP</string>
     <string name="play_ed">ED</string>
+    <string name="playback_tail_progress">%1$s · Finishing</string>
     <string name="play_exo">EXO</string>
     <string name="play_next">Next</string>
     <string name="play_prev">Prev</string>
