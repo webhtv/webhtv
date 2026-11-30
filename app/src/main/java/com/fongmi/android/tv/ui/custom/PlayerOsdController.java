@@ -95,6 +95,7 @@ public class PlayerOsdController {
     private static final long SPEED_SAMPLE_THROTTLE_MS = 500L;
 
     private final SimpleDateFormat timeFormat;
+    private Date timeDate;
     private final TextView topLeft;
     private final TextView topRight;
     private final TextView bottomLeft;
@@ -379,14 +380,20 @@ public class PlayerOsdController {
         topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
     }
 
+    private String formatTime(long now) {
+        if (timeDate == null) timeDate = new Date(now);
+        else timeDate.setTime(now);
+        return timeFormat.format(timeDate);
+    }
+
     private void setTopRight() {
         topRight.setVisibility(PlayerSetting.isOsdTime() ? View.VISIBLE : View.GONE);
-        if (PlayerSetting.isOsdTime()) topRight.setText(timeFormat.format(new Date()));
+        if (PlayerSetting.isOsdTime()) topRight.setText(formatTime(System.currentTimeMillis()));
     }
 
     private void setTopRightForControls() {
         // 控制栏显示时，强制显示时间，无论用户设置
-        topRight.setText(timeFormat.format(new Date()));
+        topRight.setText(formatTime(System.currentTimeMillis()));
         topRight.setVisibility(View.VISIBLE);
     }
 
