@@ -28,7 +28,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
 
     private static final int MAX_UPDATE_INTERVAL_MS = 1000;
     private static final int MIN_UPDATE_INTERVAL_MS = 200;
-    private static final long TAIL_DISPLAY_DELAY_MS = 1_000;
     private static final long DISK_RANGE_GAP_TOLERANCE_MS = 2000;
     private static final long PAUSED_BUFFER_LOG_INTERVAL_MS = 5000;
     private static final long SEEK_POSITION_TOLERANCE_MS = 1500;
@@ -43,11 +42,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
     private long currentDuration;
     private long currentPosition;
     private long currentBuffered;
-    private long tailSinceMs = C.TIME_UNSET;
-    private long tailDuration;
-    @Nullable private MediaItem tailItem;
-    private boolean tailVisible;
-    private boolean positionLabelDirty;
     private boolean scrubbing;
     private boolean attached;
     private Player player;
@@ -82,7 +76,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
     public void setPlayer(Player player) {
         if (this.player != null) this.player.removeListener(this);
         clearPendingSeek();
-        resetTailObservation();
         this.player = player;
         if (player != null) player.addListener(this);
         if (attached) updateTimeline();
@@ -97,7 +90,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
     public void setProgressPlayer(@Nullable Player progressPlayer) {
         if (this.progressPlayer == progressPlayer) return;
         this.progressPlayer = progressPlayer;
-        resetTailObservation();
         lastPausedBufferLogAtMs = 0;
         lastPausedBufferedPosition = 0;
         if (SpiderDebug.isEnabled()) {
@@ -143,18 +135,12 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
             timeBar.setDuration(duration);
             durationView.setText(stringToTime(duration));
         }
-        boolean moved = position != currentPosition;
-        currentPosition = position;
-        boolean tail = observeTail(progress, reportedPosition, duration);
-        if (!scrubbing && (moved || tail != tailVisible || positionLabelDirty)) {
-            timeBar.setPosition(position);
-            String time = stringToTime(position);
-            positionView.setText(tail ? getResources().getString(R.string.playback_tail_progress, time) : time);
-            if (tail && !tailVisible && SpiderDebug.isEnabled()) {
-                SpiderDebug.log("playback-progress", "action=tail-display positionMs=%d durationMs=%d", reportedPosition, duration);
+        if (position != currentPosition) {
+            currentPosition = position;
+            if (!scrubbing) {
+                timeBar.setPosition(position);
+                positionView.setText(stringToTime(position));
             }
-            tailVisible = tail;
-            positionLabelDirty = false;
         }
         if (buffered != currentBuffered) {
             currentBuffered = buffered;
@@ -166,32 +152,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
         } else {
             postDelayed(runnable, MAX_UPDATE_INTERVAL_MS);
         }
-    }
-
-    private boolean observeTail(Player progress, long position, long duration) {
-        if (!(progress instanceof androidx.media3.exoplayer.ExoPlayer) || duration <= 0 || position < duration
-                || scrubbing || pendingSeekPosition != C.TIME_UNSET || !progress.isPlaying()
-                || progress.isPlayingAd() || progress.isCurrentMediaItemLive()) {
-            resetTailObservation();
-            return false;
-        }
-        MediaItem item = progress.getCurrentMediaItem();
-        if (item == null) {
-            resetTailObservation();
-            return false;
-        }
-        long now = SystemClock.elapsedRealtime();
-        if (tailSinceMs == C.TIME_UNSET || !item.equals(tailItem) || tailDuration != duration) {
-            tailItem = item;
-            tailDuration = duration;
-            tailSinceMs = now;
-        }
-        return now - tailSinceMs >= TAIL_DISPLAY_DELAY_MS;
-    }
-
-    private void resetTailObservation() {
-        tailSinceMs = C.TIME_UNSET;
-        tailItem = null;
     }
 
     private long effectiveBufferedPosition(Player progress) {
@@ -234,9 +194,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
 
     private void resetView() {
         clearPendingSeek();
-        resetTailObservation();
-        tailVisible = false;
-        positionLabelDirty = false;
         positionView.setText("00:00");
         durationView.setText("00:00");
         timeBar.setPosition(currentPosition = 0);
@@ -281,8 +238,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
         long position = duration > 0 ? Util.constrainValue(positionMs, 0, duration) : Math.max(0, positionMs);
         removeCallbacks(runnable);
         if (!scrubbing) clearPendingSeek();
-        resetTailObservation();
-        positionLabelDirty = true;
         scrubbing = true;
         timeBar.setPosition(position);
         positionView.setText(stringToTime(position));
@@ -343,7 +298,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
     @Override
     protected void onDetachedFromWindow() {
         attached = false;
-        resetTailObservation();
         removeCallbacks(runnable);
         super.onDetachedFromWindow();
     }
@@ -356,8 +310,6 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
     @Override
     public void onScrubStart(@NonNull TimeBar timeBar, long position) {
         clearPendingSeek();
-        resetTailObservation();
-        positionLabelDirty = true;
         scrubbing = true;
         positionView.setText(stringToTime(position));
     }

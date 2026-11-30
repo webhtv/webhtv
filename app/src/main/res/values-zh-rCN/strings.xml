@@ -33,7 +33,6 @@
     <string name="pause">暂停</string>
     <string name="play_op">片头</string>
     <string name="play_ed">片尾</string>
-    <string name="playback_tail_progress">%1$s · 片尾播放中</string>
     <string name="play_exo">EXO</string>
     <string name="play_next">下集</string>
     <string name="play_prev">上集</string>
