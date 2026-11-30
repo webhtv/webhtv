@@ -105,3 +105,14 @@
 - **最终验收：** 前两次审查异常无结果，第三次定位三个上述阻断；在预算耗尽后由 Lead 在原八文件内修正和独立验收，无新的风险遗留到发布。实际白名单 10 个键均已登记，生产构造器的七个阶段均通过诊断事件序列化并进入实际 DiagnosticLogBuffer；已通过首读时钟/发布原子性、拒绝及重叠 seek 不记落地、新同代际 SEEK 与 RESTART/raw 位置的回归。十组定向 102/102，Mobile ARM64 调试包成功（F:/temp/p12-mpv-vod-evidence-verified.log），SHA-256 fa56289edab1c57799a7a9ed06e49f3b2141afb4a67ff3cc71334344136d490c。未装设备或推送，未改播放策略。
 
 **Recovery anchor：** 原子闭合以守护提交和注释恢复标签为准。唯一现场后续：用户在 5560 用新版回放原线路；筛选 mpv.event/source=protected-vod/observed.operation=vod-queue，按 observed.operationId 关联。first_media_read.reason=before_eof_observed 才有提前观察证据；committed、ad_plan_bound 与 ad_seek_landed 分别确认正式接管、绑定区间、已观测原生跳转落点。
+
+
+## 2026-11-30 MPV 开关与撤队后的单次恢复
+
+- F:/temp/esp8-mpv-vod-evidence-followup-5560/latest.txt：f3105f9197 的候选 1/2 分别已原生入队、读到 7482/7477 字节，在旧集结束前因 detached_waiting_foreground 取消；《藏海传》随后一次 fallback_no_result / waiting_foreground_buffer。这不能证明拖动触发，也不能推断所有缓冲已完整。现有保护不放宽。
+- A，同日仓内锁定代码：两端 setNextEpisodePreloadText 只显示 EXO，而 PreloadSetting 用共享 exo_next_episode_preload，两个 VideoActivity 均可用于 MPV。仅改可见性，保留原设置和 IJK 隐藏。NextEpisodePreload.tick:126–148 只许 EXO 恢复；VodEpisodeQueue.offer:85–92 有前台门槛变坏时撤掉候选，PlaylistDraft.takeTransport:213–216 已转移，不能复用旧租约。保持原状将卡在已消费草稿；继续保留候选等缓冲会削弱前台保护，不选。选同目标和当前媒体 / 已校验设置与会话，等原有 safeBuffer、真实可播窗口等均恢复后，复用仍有效的准备结果重新建立一次完整保护租约。不改 EXO 恢复、上游/native、网络约束或 TTL。
+- F:/wmp 基线 f3105f9197fa2a5fc2afbbc175ebef8ea9699d1f，守护 P12-mpv-preload-setting-and-recovery；两端设置、队列与预载、现有 Robolectric 夹具及本文共六文件。验收：同一集的前台门槛未恢复不得消耗机会，恢复后最多一次；普通停止/切源不投递重试；MPV/EXO 同设置、IJK 不显示；Leanback 定向与 Mobile ARM64。主线脏路径/设备不动；本地提交与标签回滚，不推送。
+
+- **最终验收：** 两端内核选择都会刷新既有设置行；MPV / EXO 显示并保留同一键，IJK 仍隐藏。Lead 对照原 foreground 门槛和接管模型未调整，只有确因前台撤队的同源同会话草稿才可复用仍有效的地址、受保护重建一次。六组宿主测试 65/65，覆盖未满足前台不耗次数、EXO 不进新路径、MPV 最多一次；编过 Leanback，Mobile ARM64 构建成功（F:/temp/p12-mpv-setting-and-recovery-final.log）。APK SHA-256 d59e14521f9f4398e8a7bc49daa062ba4eddda10b1c2d64a35eb7cdc5a920419。未装 5560、未推送。
+
+**Recovery anchor：** 闭合以守护提交和恢复标签为准。现场下一步用新包在 MPV 播放设置核对开关，原线路恢复充分尾段缓冲后观察 mpv_retrying_after_foreground_yield 和后继 committed；这个改动不替未达到前台条件的线路主动入队。

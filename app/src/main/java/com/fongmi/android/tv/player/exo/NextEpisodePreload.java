@@ -63,6 +63,7 @@ public final class NextEpisodePreload {
     private String lastPhase;
     private boolean attempted;
     private PlaylistDraft lastDraft;
+    private boolean mpvForegroundRetryUsed;
 
     public void tick(Player exo, Target target, long now, boolean queueAllowed, boolean mpv) {
         MediaItem item = exo == null ? null : exo.getCurrentMediaItem();
@@ -126,7 +127,9 @@ public final class NextEpisodePreload {
         var saved = resolved.peek(key(target), now);
         boolean usable = saved != null && SiteApi.canReuseExoPlaylistResult(saved.payload());
         var draft = usable ? saved.playlistResult() : null;
-        boolean retry = !mpv && attempted && (python || typeFour) && queueAllowed && recovery.pending()
+        boolean mpvRetry = mpv && (python || typeFour) && queueAllowed && claimMpvForegroundRetry(draft,
+                normalBuffer && admitted && saved != null && saved.current() == current);
+        boolean retry = mpv ? mpvRetry : attempted && (python || typeFour) && queueAllowed && recovery.pending()
                 && admitted && (draft == null || !draft.isCurrent());
         if (playback.update(toTarget(target), now, playing, admitted && !attempted) == null && !retry) {
             if (!currentRouteAllowed) trace("unsupported_current_route");
@@ -140,10 +143,11 @@ public final class NextEpisodePreload {
             trace("waiting_system_or_traffic");
             return;
         }
-        if (retry) recovery.claim();
+        if (retry && !mpv) recovery.claim();
         attempted = true;
         var reuse = retry && usable ? saved.payload() : null;
-        trace(reuse != null ? "recovering_queue_draft" : retry ? "retrying_interrupted_resolution" : "resolving");
+        trace(mpvRetry ? "mpv_retrying_after_foreground_yield"
+                : reuse != null ? "recovering_queue_draft" : retry ? "retrying_interrupted_resolution" : "resolving");
         if (exo.getTotalBufferedDuration() < BUFFER_MS) trace("resolving_on_buffered_tail");
         Job job = new Job(this, exo, target, session, registration, python, typeFour, queueAllowed, mpv, reuse);
         active = job;
@@ -160,6 +164,13 @@ public final class NextEpisodePreload {
 
     private static NextEpisodeResolution.Key key(Target target) {
         return new NextEpisodeResolution.Key(target.content(), target.site(), target.line(), target.flag(), target.next());
+    }
+
+    private boolean claimMpvForegroundRetry(PlaylistDraft draft, boolean ready) {
+        if (!ready || !attempted || mpvForegroundRetryUsed || draft == null
+                || !draft.mpvForegroundYielded || !draft.isQueuedScopeCurrent()) return false;
+        mpvForegroundRetryUsed = true;
+        return true;
     }
 
     private void traceBufferGate(Player gate) {
@@ -195,6 +206,7 @@ public final class NextEpisodePreload {
         private final boolean mpv;
         private final com.fongmi.android.tv.setting.Setting.AdblockPolicy hlsAdPolicy;
         private VodMpvQueueTransport transport;
+        private boolean mpvForegroundYielded;
 
         private PlaylistDraft(Result result, SiteApi.PreparedVodPlayer prepared, PlaybackAutoContext.SessionToken session,
                               boolean mpv, VodMpvQueueTransport transport) {
@@ -210,6 +222,9 @@ public final class NextEpisodePreload {
         public Result result() { return result; }
         public SiteApi.PreparedVodPlayer prepared() { return prepared; }
         public boolean mpv() { return mpv; }
+        public void markForegroundYielded() {
+            if (mpv && transport == null) mpvForegroundYielded = true;
+        }
         public VodMpvQueueTransport takeTransport() {
             var old = transport;
             transport = null;
@@ -265,7 +280,7 @@ public final class NextEpisodePreload {
             trace("mpv_hls_ad_policy_changed");
             return null;
         }
-        return draft;
+        return draft != null && draft.mpvForegroundYielded ? null : draft;
     }
 
     public SiteApi.PreparedVodPlayer takePrepared(Player activePlayer, String content, String site,
@@ -313,6 +328,7 @@ public final class NextEpisodePreload {
         currentSession = null;
         lastPhase = null;
         attempted = false;
+        mpvForegroundRetryUsed = false;
         recovery.reset();
     }
 

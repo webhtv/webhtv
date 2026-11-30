@@ -88,7 +88,9 @@ public final class VodEpisodeQueue implements Player.Listener {
                 cancel();
             } else if (!nativeHandoff && !pending.draft().foregroundAllowsQueue(pending.player())) {
                 trace(pending.target(), "detached_waiting_foreground");
+                var yielded = pending.draft();
                 cancel();
+                yielded.markForegroundYielded();
             } else samplePredecessor(pending.player());
             return;
         }

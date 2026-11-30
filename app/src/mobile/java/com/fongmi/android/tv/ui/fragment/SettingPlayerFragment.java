@@ -348,7 +348,8 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     }
 
     private void setNextEpisodePreloadText() {
-        mBinding.nextEpisodePreload.setVisibility(PlayerSetting.getPlayer() == PlayerSetting.EXO ? View.VISIBLE : View.GONE);
+        int kernel = PlayerSetting.getPlayer();
+        mBinding.nextEpisodePreload.setVisibility(kernel == PlayerSetting.EXO || kernel == PlayerSetting.MPV ? View.VISIBLE : View.GONE);
         mBinding.nextEpisodePreloadText.setText(getSwitch(PreloadSetting.isNextEpisodePreload()));
     }
 

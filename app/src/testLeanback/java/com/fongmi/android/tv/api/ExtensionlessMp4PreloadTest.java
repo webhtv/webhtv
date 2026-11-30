@@ -419,6 +419,33 @@ public class ExtensionlessMp4PreloadTest {
         }
     }
 
+    @Test public void cancelledMpvDraftCanRebuildOnlyOnceAfterForegroundIsSafeAgain() throws Exception {
+        var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(prepared);
+        var result = SiteApi.prepareMpvPlaylistResult(prepared);
+        assertNotNull(result);
+        var session = PlaybackAutoContextStore.process().snapshot().session();
+        var ctor = NextEpisodePreload.PlaylistDraft.class.getDeclaredConstructor(Result.class,
+                SiteApi.PreparedVodPlayer.class, session.getClass(), boolean.class,
+                androidx.media3.mpvplayer.VodMpvQueueTransport.class);
+        ctor.setAccessible(true);
+        var mpv = ctor.newInstance(result, prepared, session, true, null);
+        var exo = ctor.newInstance(result, prepared, session, false, null);
+        var preload = new NextEpisodePreload();
+        ReflectionHelpers.setField(preload, "attempted", true);
+        java.util.function.BiFunction<NextEpisodePreload.PlaylistDraft, Boolean, Boolean> claim = (draft, ready) ->
+                ReflectionHelpers.callInstanceMethod(preload, "claimMpvForegroundRetry",
+                        ReflectionHelpers.ClassParameter.from(NextEpisodePreload.PlaylistDraft.class, draft),
+                        ReflectionHelpers.ClassParameter.from(boolean.class, ready));
+        assertFalse(claim.apply(mpv, true));
+        exo.markForegroundYielded();
+        assertFalse(claim.apply(exo, true));
+        mpv.markForegroundYielded();
+        assertFalse(claim.apply(mpv, false));
+        assertTrue(claim.apply(mpv, true));
+        assertFalse(claim.apply(mpv, true));
+    }
+
     @Test public void acceptsUnknownRangeTotalWithMatchingPrefix() {
         mode = "unknown-total";
         assertNotNull(resolve(call -> {}));
