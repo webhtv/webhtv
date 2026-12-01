@@ -20,7 +20,7 @@
 |P1 已验证功能推送|accepted1|git push --atomic origin dev3+本次legacy恢复tag，退出0|
 |M1 beta集成|accepted1|实际merge tree 811baf3989cbe2ab6a87309a32679cd0ea89a8c6；78 incoming blob逐一与origin/beta一致，30 feature blob与dev3基线一致；0 conflict/0 path overlap；无手工代码编辑|
 |V1 Lead验收|accepted1|2026-12-01 23:25 +08；同一Gradle进程BUILD SUCCESSFUL：41 suite/276 tests，0 failure/error/skip；Leanback ARM64定向JVM、Mobile与Leanback ARM64 Java compile均通过；源码hash运行中0变更；CRLF-aware staged diff --check退出0|
-|C1闭环与PR|in_progress1|本记录写入上述实际验证后调用guard finish，生成merge commit+annotated recovery tag；随后原子普通push dev3和新tag，并创建base beta/head dev3中文PR；不触碰276原有未跟踪文件|
+|C1闭环与PR|accepted1|guard finish生成merge commit 6ea99fe5e56c57bbb559cde5fed7861643d08ddd和annotated tag recovery/MERGE-BETA-LEGACY-PUSH-20261201/20261201153108-6ea99fe5e56c；原子push dev3+tag退出0；PR #614 标题/描述中文，OPEN，head=dev3@6ea99fe5e56c57bbb559cde5fed7861643d08ddd，base=beta@27640216c55910a99d5c3a02b5bf40229957a557；未直接push beta/自动合并|
 
 - 实際合并后必须 MERGE_HEAD=27640216c55910a99d5c3a02b5bf40229957a557，HEAD仍107506447a…直到guardfinish。没有冲突标记或unmergedindex，不手工改业务文件。
 - 验证关键同步/旧HTTP发送、取消、配置字段、TLS安全门槛、NSD与远程同步/启动trace、剧集索引/速度/OSD改动对应回归；同一Gradle进程 --offline --no-parallel，Leanback ARM64定向JVM以及Mobile ARM64 Java。仅Java/契约集成，不全ABI/native重建或再次完整APK/设备上传。
@@ -29,4 +29,4 @@
 - 回滚锚点已推送107506447a…；未commit merge若失败可仅git merge --abort恢复（保护dirty不清理），已commit则revert merge需后续明确任务，不移动已发布tag。
 
 ## Recovery anchor
-基线dev3 107506447a7805e1c9de21c204f3b7d265810bc3；MERGE_HEAD=27640216c55910a99d5c3a02b5bf40229957a557；merge tree=811baf3989cbe2ab6a87309a32679cd0ea89a8c6。78 beta blobs+30 feature blobs保持，41 suite/276 tests全通过，Mobile/Leanback ARM64 Java与CRLF-aware whitespace检查通过；Gradle日志和验证摘要在F:/temp/merge-beta-legacy-push-20261201。guard MERGE-BETA-LEGACY-PUSH-20261201 active，276预存dirty受保护。唯一下一步：guard finish原子提交并加恢复tag，然后原子push dev3+该tag并创建中文dev3→beta PR；禁止直接push beta。
+合并提交 6ea99fe5e56c57bbb559cde5fed7861643d08ddd 父节点为已推送 dev3 基线107506447a7805e1c9de21c204f3b7d265810bc3与origin/beta27640216c55910a99d5c3a02b5bf40229957a557；恢复标签 recovery/MERGE-BETA-LEGACY-PUSH-20261201/20261201153108-6ea99fe5e56c 已推送。78 beta blobs+30 feature blobs保持，41 suite/276 tests全通过，Mobile/Leanback ARM64 Java与CRLF-aware whitespace检查通过；Gradle日志与摘要在F:/temp/merge-beta-legacy-push-20261201。dev3+tag原子推送成功；中文PR #614 https://github.com/Silent1566/webhtv/pull/614 已确认OPEN，head为合并提交，base为beta27640216c55910a99d5c3a02b5bf40229957a557。未直接push beta、未自动合PR；276个任务前未跟踪文件未纳入提交。交付完成。
