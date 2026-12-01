@@ -207,4 +207,45 @@
 - **最终产物验收：** Mobile ARM64 应用包及 AndroidTest 包构建 exit0，F:/temp/p12-mpv-native-build-final.log（3m52s）；AndroidTest 新增真实 MKV 同实例、旧集前正数媒体 body 首读及实际起播断言，仅编译未装机运行。应用 APK 168807044 bytes，SHA256 0812174549cba6adeaf648c31f2fb7578e1b54f1616a488654ab0cc94d23d3a0；测试 APK SHA256 c0b4208e4a5d91b6eeeb2c6eb8a364679f7c413348faf806a0cb79aa9bb9625c。应用包 com.fongmi.android.tv.espseekproof / arm64-v8a，v2签名校验通过；与 baseline.apk 的27个 .so 字节身份完全一致，打包Lua与本轮源字节一致。
 - 最终接受：Lead 在子代理第三轮编译失败后仅对该任务边界接手修正、独立检验；112宿主 + Lua全序列 + 两APK构建/签名/27库身份通过。审查指出的HLS目标漏出、DASH继承/扩展、Android XML、初始化首读误判、SDP实际Response与native探测窗以及TS整段延迟均已路由到回归和实现，不留已知阻断到交付。没有设备实际原线路成功证据；不宣称任意外部引用/所有协议百分百预载。
 
-**Recovery anchor（2026-12-01 02:10 UTC+8）：** P12-mpv-native-media-admission 已完成代码与构建验收，11个路径是唯一任务改动；main的%SystemDrive%/和app/.cxx/保持原样，isolated工作树本次生成app/.cxx将移入ignored任务输出。唯一下一步：guard finish 原子提交并创建注释恢复标签，交付上述已核验调试包；不推送、不安装/启动5560。
+## 2026-12-01 实测 MPV HLS 后继有队列但 EOF 前没有媒体读取
+
+- 目标：在用户持续要求普通播放与预载能力一致的授权下，补上 MPV 已证实的 HLS 实际分片预热；对同一候选、同一已选线路、仅一个有界媒体前缀使用同一受保护上游响应供 native 后续继续读，不预取完整集、不读多变体、不放松 DNS/凭据/Range/取消/前台/广告规则。
+- 活动目标最近两部：沉靡 E18、藏海传15。原始设置和历史已备份至 F:/wmp/.codex/task-state/generated/P12-device-matrix/5560/20261201-024351/settings-history.tar。安装新包后实测沉靡 E17→E18：MPV operationId=1 在EOF前实际读取7477字节，committed和native_transition engine=mpv；E18实际播放。沉靡 EXO 同候选 queued/source_committed/native_transition engine=exo，但 ExoPlayer 在 E18 4K HEVC 3840x2160 初始化 OMX.google.hevc.decoder 失败，未首帧；不能报告 EXO播放通过。藏海传 EXO E16→17 同样在 EOF 前 queued、source_committed/native_transition engine=exo，E17 media3-first-frame-callback 后实际播放。
+- 藏海传 MPV E15→16 的候选operationId=2 queued后至EOF没有first_media_read，cancelled reason=not_observed；再一轮 E17→18 候选operationId=3同样 queued并在EOF前not_observed取消；之后普通 MPV E18播放。两轮证据：生成路径下 canghai-mpv-e15-events.jsonl 和最新 capture-mpv-final.py。根因为锁定 MPV 上游的HLS机制，而不是后缀/解码猜测。
+- A级一手来源：官方 https://mpv.io/manual/stable/#options 手册（2026-12-01），prefetch-playlist明确不影响HLS；HLS按单个media-item处理，分片预取由demuxer/cache负责。上一次实现只把下一集装入native playlist并打开prefetch-playlist，progressive确实会取媒体而下一集M3U8不会。当前代码/host测试没有创建或确认“候选HLS首segment body已在EOF前ready且接管后复用”的保证。官方资料与现场多候选 not_observed 连续red吻合。
+- 方案比较：不变会持续queued但无片段、回普通切集；原生开关无效，继续调开关或任意放宽主集保护无效/会影响当前集；对所有变体或整段另发预取违反单候选和资源预算。采用lease内部仅选取实际bitrate对应的首个HLS Media Segment，发起一次限时受保护GET，最多warm前缀256 KiB，将同一Fetch响应绑在该resource直到loopback/native消费或close；音频rendition/AES key/MAP/初始化和master playlist均不得误当媒体。继承现有token/DNS/redirect/同origin认证/Range/身份编码/8并发请求、16本地连接和close取消。Range读同一暖响应可验证字节/原内容长度；缺少明确可选HLS媒体资源/多变体bitrate不匹配时不改用不对应线路伪造首读，记录候选未预热并安全回普通流程。
+- 不改变 queue cancellation rules：用户seek/换线/关闭预载/广告代际变化/系统或当前集状态失效，原本会关闭transport和active Fetch；预热数据属于同一transport、单segment、每transport≤256KiB，与解析缓存TTL生命周期分开，close即清除。成功证据在一个queueId下是首segment有正数真实媒体body读取且 before_eof_observed → committed/native_transition；只有armed/HEAD/manifest/key/MAP不算。
+- P12唯一文档复用；本子任务守护P12-mpv-hls-segment-prefetch已经启动，基线72f8a484dd，范围7路径：Transport、MpvPlayer HLS selected-rate getter、NextEpisodePreload调用、transport Robolectric、相关候选测试、MKV/HLS native instrumentation及本文。无pre-existing dirty路径。当前未修改代码，先进行同响应暖segment红测试。
+
+Recovery anchor（2026-12-01 04:48 UTC+8）：MPV progressive场景已真机通过；藏海传两次MPV HLS候选确认为queued→not_observed。唯一下一步：为HLS selected media response与same-lease loopback replay添加 RED host test，并核验实际selected variant取值。
+
+
+### 2026-12-01 设备矩阵与暖响应实现进展
+
+- 受保护HLS单媒体前缀已接入openBound生产路径：当前MPV observed selected bitrate传入；master只选exact匹配/唯一variant，单条guarded Fetch/256KiB prefix供同一lease native读取和Range回放。状态ready不等同已提交，继续以同queueId下媒体实读、native LOADED/committed、实际画面验收；未知线路仅不预热，不能新设准入闸门。
+- 本轮116定向宿主测试全过、真实5560 HLS instrumentation两次OK（同一libmpv、上集仍current时真实段读取、复用segment上游GET、native接管实际续播）。API28不支持InputStream.readAllBytes，设备fixture已换兼容读法；保留实际MKV与唯一可信HLS native测试，删除重复未运行草稿。
+- 5560原线路藏海传E18→19：07:31:06.949 hls_media_warm status=ready；07:31:07.692 queueId1 queued；07:31:29.246 first_media_read before_eof_observed bytes=262144；07:31:30.182 committed和ad_plan_bound count2；07:31:30.217 native_transition engine=mpv；E19持续播放，07:36:31.650 ad_seek_landed。脱敏证据忽略目录20261201-024351/canghai-mpv-hls-final-events.jsonl。resume定位测试只改一行History position，事前完整DB/prefs归档并核对SQLite integrity，结束需恢复原始测试前记录/开关。
+- 沉靡EXO的队列交接03:23:40.636已确认native_transition，随后E18本集解码配置失败；本轮直接打开E18并明确软解也仍MediaCodecVideoRenderer error，OMX.google.hevc.decoder 3840x2160 HEVC配置未成功，无首帧。暂不把“声明format_supported=YES”当可实际解码，也不因这个测试擅改EXO/native/依赖；它是失败验收案例，不能报告四组全过。
+- 独立暖响应复审发现3个错误，均以新测试复现：shared MAP/segment字节被误作媒体；HLS BYTERANGE目标在2MiB但暖byte0；unknown-total chunked300KiB却伪造206 end400000。已修prewarm/replay共用countsAsMedia，byteRange资源不预热但原native Range保持，未知总长且超prefix请求回原已校验Range。重跑全套F:/temp/p12-mpv-hls-range-green.log，结果待收。
+
+Recovery anchor（2026-12-01 08:10 UTC+8）：guard P12-mpv-hls-segment-prefetch active，6文件未提交，base72f8a484dd；最新设备测试包67e8…dffc但共享初始化/范围修正尚未重新打包。唯一下一步：收最终范围/证据回归及只读复审，再重建安装后跑最新包native HLS/MKV与原线路Canghai/EXO，恢复测试前历史与设置并闭合提交/tag。
+
+
+### 最终验收（2026-12-01）
+
+- 本子任务按Lead-Core完成，独立暖响应审查先指出shared MAP媒体首读、BYTERANGE错误前缀、unknown-total虚假206以及PART优先于完整segment。各项都有明确失败回归；最终仅从rewritten.segments第一个完整EXTINF资源定暖目标、共享role不计媒体、BYTERANGE不暖但保留原正确Range、未知总长超prefix回origin checked Range，Fetch正常/异常消费及close均释放。最后只读复核对新snapshot给出clean，最终接受由Lead独立完整diff与120宿主测试、实际native和原站证据共同决定。
+- **120/120宿主测试通过，0失败/0跳过**：F:/temp/p12-mpv-hls-accepted-units.log；最终Mobile ARM64应用和AndroidTest构建exit0：F:/temp/p12-mpv-hls-accepted-build.log。真实5560原生HLS暖段同响应复用/EOF接管及真实MKV接管 **2/2通过**：F:/temp/p12-mpv-hls-final-native-device.log。设备fixture只使用已存在公开测试asset，未修改上游/ABI/native，27个.so与原基线逐文件SHA256完全相同，v2签名验证通过。
+- 最终应用SHA256 **cabd30d58ce08c84a1d8ca8f94985deaa5a362051e83d6c98b34492e7cf7d4f8**，168807068bytes；AndroidTest SHA256 **1fd506f677b3dd1a52856ad85893350457dc646a251d17a1d31fafd3d7d88591**。两个包已install-r至emulator-5560，未卸载或清数据，其他模拟器不操作。真实原站矩阵见 F:/temp/p12-preload-matrix-5560/verification.md（配套4组脱敏JSONL与状态）。
+
+| 真实来源 | 核心 | 最终自然切集 | 提前读取/交接 | 实际播放验收 |
+|---|---|---|---|---|
+| 藏海传 热播[采]原线路 | EXO | 19→20 | 08:22:35.686 queued；08:22:58.033 source_committed；08:22:58.041 native_transition | 08:22:58.223 media3-first-frame-callback，下一集持续播放，通过 |
+| 藏海传同站同线 | MPV | 20→21 | hls_media_warm ready；op1 first_media_read=262144/before_eof_observed，08:25:51.003 committed，08:25:51.045 native_transition | 21集实际播放，通过；此前E18→19也实测成功并观察到ad_seek_landed |
+| 沉靡 木偶[盘]baidu | MPV | E17→E18 | op1 first_media_read=7481/before_eof_observed，08:30:58.437 committed，08:30:58.474 native_transition | E18实际播放，通过 |
+| 沉靡同站同线 | EXO | E17→E18 | 08:35:04.904 queued，08:36:18.966 source_committed，08:36:18.975 native_transition | **播放未通过**：E18 HEVC3840×2160的OMX.google.hevc.decoder在MediaCodec.native_configure抛IllegalArgumentException，STATE_ERROR=7，无E18首帧 |
+
+- 未通过EXO案例在此前72f8a484dd及本轮直接E18/界面软解重试均存在，不把声明format_supported=YES当真实支持，也不把queue交接当画面成功；EXO/native解码改造不在HLS预热修复边界，本次未扩大到原生依赖。完成的是四组真实验证及本轮确认HLS缺口的修复，**不声称4组全部通过或已修复EXO的4K解码问题**。
+- 原始DB/prefs在开始已备份。所有片尾resume fixture只在app force-stop后改测试进度、核心，再由应用自然EOF；无按“下一集”模拟自动事件。完成后恢复原两条History全部字段与初始应用preferences的精确字节：沉靡E18=7844ms，藏海传15=9129ms，player=2、两个预载true。意外测试新音乐记录仅删该新key，无关旧记录保留。恢复前后均有独立归档，SQLite integrity=ok；恢复JSON在ignored P12-device-matrix/5560/restore-20261201-083849/restoration.json，preferences SHA256 c90d3b61bfb8a227b51e085454e6d0527c481d9d604e29eeb96b1920a27c59cf。应用最终不继续播放。
+- 主工作树%SystemDrive%/和app/.cxx/原有脏路径未触碰；isolated本轮生成app/.cxx归档至ignored任务输出，不纳入提交。仅HLS子任务6路径变更，允许7路径scope未扩展；无push/merge。此前估时已超，额外成本来自真实HLS缺口修复、独立边界回归、UI自动化就绪及4K慢解码等待；最终不以估时降低验收或跳过失败结果。
+
+**Recovery anchor（最终闭合前）：** guard P12-mpv-hls-segment-prefetch active，base72f8a484dd；全部代码与构建验收完成，四组原站3通过/1独立解码失败已诚实记录，设备设置/原进度已恢复。唯一下一步：guard finish 原子提交与annotated recovery tag；随后按验证已全部执行的事实结束验证目标，不宣称四组播放全绿。

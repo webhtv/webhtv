@@ -600,8 +600,10 @@ public final class NextEpisodePreload {
                                     var spec = PlaySpec.from(queueResult, target.content(), androidx.media3.common.MediaMetadata.EMPTY);
                                     spec.setHeaders(new java.util.HashMap<>(spec.getHeaders()));
                                     try {
+                                        long selectedHlsBitrate = player instanceof androidx.media3.mpvplayer.MpvPlayer nativePlayer
+                                                ? nativePlayer.selectedHlsBitrateForPreload() : 0;
                                         proxy = VodMpvQueueTransport.openBound(queueResult.getRealUrl(), spec.checkUa().getHeaders(),
-                                                adPolicy.enabled(), lease -> {
+                                                adPolicy.enabled(), selectedHlsBitrate, lease -> {
                                             mpvProbe = lease;
                                             if (!playlistAllowed || cancelled) lease.close();
                                         });
@@ -615,6 +617,10 @@ public final class NextEpisodePreload {
                                     String manifestMime = proxy.manifestMimeType();
                                     if (manifestMime != null) queueResult.setFormat(manifestMime.contains("mpegurl")
                                             ? MimeTypes.APPLICATION_M3U8 : manifestMime);
+                                    if (manifestMime != null && manifestMime.contains("mpegurl")) {
+                                        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                                                "actor=prepare phase=hls_media_warm status=%s", proxy.hlsWarmStatus());
+                                    }
                                 }
                                 var draft = new PlaylistDraft(queueResult, raw, session, mpv, proxy);
                                 if (draft.hlsAdPolicy != null && !draft.hlsAdPolicy.equals(adPolicy)) {

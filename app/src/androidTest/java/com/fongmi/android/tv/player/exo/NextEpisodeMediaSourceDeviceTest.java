@@ -286,9 +286,101 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkProtectedMpvQueue(null);
     }
 
+    @Test public void protectedMpvQueueWarmsAndReusesItsSelectedHlsSegment() throws Exception {
+        byte[] segment;
+        try (var input = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("vod-queue/sample_h264.ts")) {
+            segment = readFixtureBytes(input);
+        }
+        final byte[] media = segment;
+        var requests = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        okhttp3.Interceptor exchange = chain -> {
+            var request = chain.request();
+            assertEquals("fixture|value", request.url().queryParameter("signature"));
+            String path = request.url().encodedPath();
+            requests.add(path);
+            if (path.endsWith("/next.m3u8")) {
+                String manifest = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n"
+                        + "#EXTINF:8,\nhttps://media.example/cdn/segment.ts?signature=fixture%7Cvalue\n"
+                        + "#EXT-X-ENDLIST\n";
+                return new okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200).message("master fixture").header("Content-Type", "application/vnd.apple.mpegurl")
+                        .body(okhttp3.ResponseBody.create(manifest, okhttp3.MediaType.get("application/vnd.apple.mpegurl"))).build();
+            }
+            if (path.endsWith("/segment.ts")) {
+                String range = request.header("Range");
+                int start = 0;
+                int end = media.length - 1;
+                if (range != null) {
+                    String[] values = range.substring("bytes=".length()).split("-", -1);
+                    start = values[0].isEmpty() ? Math.max(0, media.length - Integer.parseInt(values[1])) : Integer.parseInt(values[0]);
+                    end = values[0].isEmpty() || values[1].isEmpty() ? media.length - 1 : Math.min(end, Integer.parseInt(values[1]));
+                }
+                byte[] body = request.method().equals("HEAD") ? new byte[0] : java.util.Arrays.copyOfRange(media, start, end + 1);
+                var response = new okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(range == null ? 200 : 206).message("HLS segment fixture").header("Content-Type", "video/mp2t")
+                        .header("Accept-Ranges", "bytes").header("Content-Length", Integer.toString(body.length))
+                        .body(okhttp3.ResponseBody.create(body, okhttp3.MediaType.get("video/mp2t")));
+                if (range != null) response.header("Content-Range", "bytes " + start + "-" + end + "/" + media.length);
+                return response.build();
+            }
+            throw new java.io.IOException("Unexpected fixture request");
+        };
+        var open = androidx.media3.mpvplayer.VodMpvQueueTransport.class.getDeclaredMethod("open",
+                String.class, Map.class, okhttp3.Interceptor.class, java.util.function.UnaryOperator.class,
+                java.util.function.Consumer.class, long.class, boolean.class);
+        open.setAccessible(true);
+        boolean wasEnabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
+        var transport = (androidx.media3.mpvplayer.VodMpvQueueTransport) open.invoke(null,
+                "https://media.example/hls/next.m3u8?signature=fixture%7Cvalue", Map.of(), exchange, null,
+                (java.util.function.Consumer<androidx.media3.mpvplayer.VodMpvQueueTransport>) ignored -> { }, 0L, true);
+        assertEquals("ready", transport.hlsWarmStatus());
+        assertTrue(hasActualProtectedMpvMediaRead(transport));
+        var c = context();
+        var local = File.createTempFile("p12-hls-predecessor", ".mp4", c.getCacheDir());
+        Files.write(local.toPath(), makeMp4(c, 8));
+        var texture = new android.graphics.SurfaceTexture(false);
+        texture.setDefaultBufferSize(960, 540);
+        var surface = new android.view.Surface(texture);
+        var playerRef = new java.util.concurrent.atomic.AtomicReference<androidx.media3.mpvplayer.MpvPlayer>();
+        var transitioned = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            main(() -> {
+                com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+                var player = new androidx.media3.mpvplayer.MpvPlayer(c, androidx.media3.mpvplayer.MpvPlayerConfig.builder(c).build());
+                playerRef.set(player); player.setVideoSurface(surface);
+                player.setMediaItem(new MediaItem.Builder().setMediaId("hls-base").setUri(android.net.Uri.fromFile(local)).build());
+                player.prepare(); player.play();
+            });
+            awaitPage(() -> playerRef.get().isPlaying() && playerRef.get().getDuration() > 10_000, 20_000,
+                    "predecessor must play before arming the protected HLS candidate");
+            main(() -> assertTrue(playerRef.get().appendProtectedVod(
+                    new MediaItem.Builder().setMediaId("selected-hls").setUri(transport.playbackUrl())
+                            .setMimeType(MimeTypes.APPLICATION_M3U8).build(), transport,
+                    new androidx.media3.mpvplayer.MpvPlayer.VodQueueListener() {
+                        @Override public void onTransition(String id, long position, long duration) {
+                            assertEquals("selected-hls", id); transitioned.set(true); playerRef.get().completeProtectedVod(id, transport);
+                        }
+                        @Override public void onRefused(String id, boolean predecessorEnded) { transitioned.set(true); }
+                    })));
+            awaitPage(() -> transport.hasNativeMediaRequest() && playerRef.get().getCurrentMediaItem().mediaId.equals("hls-base"),
+                    8_000, "native must fetch the armed HLS media lease while predecessor remains current");
+            awaitPage(() -> transitioned.get(), 20_000, "native MPV loads the HLS successor");
+            assertTrue(transport.hasReplayedHlsWarmMedia());
+            assertEquals("one origin GET warmed the exact selected segment; MPV reuses its response", 1,
+                    requests.stream().filter(path -> path.endsWith("/segment.ts")).count());
+            awaitPage(() -> "selected-hls".equals(playerRef.get().getCurrentMediaItem().mediaId)
+                            && playerRef.get().isPlaying() && playerRef.get().getCurrentPosition() > 0,
+                    10_000, "the same native instance plays the prewarmed HLS segment");
+        } finally {
+            main(() -> { if (playerRef.get() != null) playerRef.get().release();
+                com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(wasEnabled); });
+            transport.close(); surface.release(); texture.release(); local.delete();
+        }
+    }
+
     @Test public void protectedMpvQueuePrefetchesAndAdoptsMkvThroughTheSameNativePlayer() throws Exception {
         try (var asset = context().getAssets().open("exo-ass/sample-embedded.mkv")) {
-            checkProtectedMpvQueue(asset.readAllBytes());
+            checkProtectedMpvQueue(readFixtureBytes(asset));
         }
     }
 
@@ -351,6 +443,14 @@ public class NextEpisodeMediaSourceDeviceTest {
             texture.release();
             file.delete();
         }
+    }
+
+    private static byte[] readFixtureBytes(java.io.InputStream input) throws IOException {
+        var output = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) >= 0) output.write(buffer, 0, count);
+        return output.toByteArray();
     }
 
     private static boolean hasActualProtectedMpvMediaRead(androidx.media3.mpvplayer.VodMpvQueueTransport transport) {

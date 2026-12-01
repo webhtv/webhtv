@@ -3,6 +3,9 @@ package androidx.media3.mpvplayer;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.fail;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -583,6 +586,259 @@ public class VodMpvQueueTransportTest {
 
 
     @Test
+    public void selectedHlsFirstSegmentIsWarmBeforeNativeReadAndSameResponseIsReplayed() throws Exception {
+        String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=540000\nlow/playlist.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=720000\nhigh/playlist.m3u8\n";
+        String media = MEDIA_PLAYLIST + "#EXTINF:6,\nsegment.ts\n#EXTINF:6,\nsecond.ts\n#EXT-X-ENDLIST\n";
+        byte[] segment = new byte[300 * 1024];
+        Arrays.fill(segment, (byte) 0x47);
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        var lowGets = new java.util.concurrent.atomic.AtomicInteger();
+        var highGets = new java.util.concurrent.atomic.AtomicInteger();
+        try (var lease = openBoundForTest("https://media.example/hls/master.m3u8?signature=fixture%7Cvalue",
+                Map.of(), request -> {
+                    requests.add(request);
+                    String path = request.url().encodedPath();
+                    if (path.endsWith("/master.m3u8")) return answer(request, 200, "application/vnd.apple.mpegurl",
+                            master.getBytes(StandardCharsets.UTF_8)).build();
+                    if (path.endsWith("/low/playlist.m3u8") || path.endsWith("/high/playlist.m3u8")) return playlist(request, media);
+                    if (path.endsWith("/low/segment.ts")) {
+                        lowGets.incrementAndGet();
+                        return answer(request, 200, "video/mp2t", segment).build();
+                    }
+                    if (path.endsWith("/high/segment.ts")) {
+                        highGets.incrementAndGet();
+                        return answer(request, 200, "video/mp2t", segment).build();
+                    }
+                    throw new IOException("Unexpected selected HLS target");
+                }, 540000L)) {
+            assertEquals("ready", lease.hlsWarmStatus());
+            assertFalse("preparing candidate must not say MPV has replayed it", lease.hasReplayedHlsWarmMedia());
+            var firstRead = lease.queueEvidence().firstMediaRead();
+            assertNotNull("bound lease warms real media before native HLS opens", firstRead);
+            assertTrue(firstRead.bytes() > 0 && firstRead.bytes() <= 256 * 1024);
+            assertFalse("warm-up is not an MPV loopback request", lease.hasNativeMediaRequest());
+            assertEquals(1, lowGets.get());
+            assertEquals(0, highGets.get());
+            assertEquals("fixture|value", requests.get(0).url().queryParameter("signature"));
+            String rewritten = localText(lease.playbackUrl());
+            String selected = rewritten.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            String selectedPlaylistUrl = URI.create(lease.playbackUrl()).resolve(selected).toString();
+            String selectedPlaylist = localText(selectedPlaylistUrl);
+            String firstSegment = selectedPlaylist.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            String segmentUrl = URI.create(selectedPlaylistUrl).resolve(firstSegment).toString();
+            var cachedRange = local(segmentUrl);
+            cachedRange.setRequestProperty("Range", "bytes=100-200");
+            try (var body = cachedRange.getInputStream()) {
+                assertEquals(206, cachedRange.getResponseCode());
+                assertEquals("bytes 100-200/" + segment.length, cachedRange.getHeaderField("Content-Range"));
+                assertArrayEquals(Arrays.copyOfRange(segment, 100, 201), body.readAllBytes());
+            }
+            try (var body = local(segmentUrl).getInputStream()) { assertArrayEquals(segment, body.readAllBytes()); }
+            assertEquals("native HLS replays the warmed response without a second origin GET", 1, lowGets.get());
+            assertEquals(0, highGets.get());
+            assertTrue(lease.hasNativeMediaRequest());
+            assertTrue("the protected loopback actually replayed the warm response", lease.hasReplayedHlsWarmMedia());
+            assertEquals(firstRead, lease.queueEvidence().firstMediaRead());
+        }
+    }
+
+    @Test
+    public void warmingSharedMapAndMediaDoesNotInventConclusiveMediaEvidence() throws Exception {
+        String media = MEDIA_PLAYLIST + "#EXT-X-MAP:URI=\"shared.ts\"\n"
+                + "#EXTINF:6,\nshared.ts\n#EXTINF:6,\nnext.ts\n#EXT-X-ENDLIST\n";
+        byte[] shared = new byte[]{0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 1};
+        try (var lease = openBoundForTest("https://media.example/hls/media.m3u8", Map.of(), request ->
+                request.url().encodedPath().endsWith(".m3u8") ? playlist(request, media)
+                        : answer(request, 200, "video/mp4", shared).build(), 0L)) {
+            assertEquals("ready", lease.hlsWarmStatus());
+            assertNull("shared MAP bytes cannot prove an actual media-only read", lease.queueEvidence().firstMediaRead());
+            String localPlaylist = localText(lease.playbackUrl());
+            String first = localPlaylist.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            try (var body = local(URI.create(lease.playbackUrl()).resolve(first).toString()).getInputStream()) {
+                assertArrayEquals(shared, body.readAllBytes());
+            }
+            assertNull("replay of the same shared input is still not positive media evidence", lease.queueEvidence().firstMediaRead());
+        }
+    }
+
+    @Test
+    public void warmupDoesNotMistakePackedHlsByteZeroForADistantMediaRange() throws Exception {
+        String manifest = MEDIA_PLAYLIST + "#EXTINF:6,\n#EXT-X-BYTERANGE:188@2097152\npacked.ts\n#EXT-X-ENDLIST\n";
+        byte[] packed = new byte[2097152 + 188];
+        for (int i = 2097152; i < packed.length; i++) packed[i] = (byte) 0x47;
+        var mediaRequests = new CopyOnWriteArrayList<Request>();
+        try (var lease = openBoundForTest(HLS, Map.of(), request -> {
+            if (request.url().encodedPath().endsWith(".m3u8")) return playlist(request, manifest);
+            mediaRequests.add(request);
+            return progressive(request, packed, "video/mp2t");
+        }, 0)) {
+            assertNull("a prefix from byte zero is not the declared HLS range", lease.queueEvidence().firstMediaRead());
+            assertEquals("warmup must not download outside the declared media range", 0, mediaRequests.size());
+            String localPath = localText(lease.playbackUrl()).lines()
+                    .filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            var segment = local(URI.create(lease.playbackUrl()).resolve(localPath).toString());
+            segment.setRequestProperty("Range", "bytes=2097152-2097339");
+            try (var body = segment.getInputStream()) {
+                assertEquals(206, segment.getResponseCode());
+                assertArrayEquals(Arrays.copyOfRange(packed, 2097152, 2097340), body.readAllBytes());
+            }
+            assertEquals(1, mediaRequests.size());
+            assertEquals("bytes=2097152-2097339", mediaRequests.get(0).header("Range"));
+            assertNotNull("the real native range read can establish media evidence", lease.queueEvidence().firstMediaRead());
+        }
+    }
+
+    @Test
+    public void unknownLengthWarmResponseCannotInventAnUnverifiedRangeEnd() throws Exception {
+        String manifest = MEDIA_PLAYLIST + "#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n";
+        byte[] segment = new byte[300 * 1024];
+        for (int i = 0; i < segment.length; i++) segment[i] = (byte) (i * 17);
+        var requests = new CopyOnWriteArrayList<Request>();
+        try (var lease = openBoundForTest(HLS, Map.of(), request -> {
+            if (request.url().encodedPath().endsWith(".m3u8")) return playlist(request, manifest);
+            requests.add(request);
+            if (request.header("Range") != null) return progressive(request, segment, "video/mp2t");
+            return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("chunked")
+                    .header("Content-Type", "video/mp2t")
+                    .body(ResponseBody.create(MediaType.get("video/mp2t"), -1, new Buffer().write(segment))).build();
+        }, 0)) {
+            assertEquals("ready", lease.hlsWarmStatus());
+            String path = localText(lease.playbackUrl()).lines()
+                    .filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            var range = local(URI.create(lease.playbackUrl()).resolve(path).toString());
+            range.setRequestProperty("Range", "bytes=200000-400000");
+            try (var body = range.getInputStream()) {
+                assertEquals(206, range.getResponseCode());
+                assertEquals("bytes 200000-307199/307200", range.getHeaderField("Content-Range"));
+                assertEquals(107200, range.getContentLengthLong());
+                assertArrayEquals(Arrays.copyOfRange(segment, 200000, segment.length), body.readAllBytes());
+            }
+            assertEquals("unknown totals require the origin's checked Range reply", 2, requests.size());
+            assertEquals("bytes=200000-400000", requests.get(1).header("Range"));
+        }
+    }
+
+    @Test
+    public void selectedHlsWarmupUsesTheFirstFullSegmentInsteadOfAnEarlierPartHint() throws Exception {
+        String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=540000\nvideo/playlist.m3u8\n";
+        String media = MEDIA_PLAYLIST + "#EXT-X-PART:DURATION=0.5,URI=\"part.ts\"\n"
+                + "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"hint.ts\"\n"
+                + "#EXTINF:6,\nfull.ts\n#EXT-X-ENDLIST\n";
+        var paths = new CopyOnWriteArrayList<String>();
+        try (var lease = openBoundForTest("https://media.example/hls/master.m3u8", Map.of(), request -> {
+            String path = request.url().encodedPath(); paths.add(path);
+            if (path.endsWith("master.m3u8")) return playlist(request, master);
+            if (path.endsWith("playlist.m3u8")) return playlist(request, media);
+            if (path.endsWith("full.ts")) return answer(request, 200, "video/mp2t", VIDEO).build();
+            throw new IOException("the pinned native HLS demuxer does not request PART hints");
+        }, 540000L)) {
+            assertEquals("ready", lease.hlsWarmStatus());
+            assertFalse(paths.stream().anyMatch(path -> path.endsWith("part.ts") || path.endsWith("hint.ts")));
+            assertEquals(1, paths.stream().filter(path -> path.endsWith("full.ts")).count());
+            String variant = localText(lease.playbackUrl()).lines()
+                    .filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            String variantUrl = URI.create(lease.playbackUrl()).resolve(variant).toString();
+            String segment = localText(variantUrl).lines()
+                    .filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            try (var body = local(URI.create(variantUrl).resolve(segment).toString()).getInputStream()) {
+                assertArrayEquals(VIDEO, body.readAllBytes());
+            }
+            assertTrue(lease.hasReplayedHlsWarmMedia());
+            assertEquals(1, paths.stream().filter(path -> path.endsWith("full.ts")).count());
+        }
+    }
+
+    @Test
+    public void closingHlsLeaseReleasesTheRetainedWarmResponse() throws Exception {
+        String media = MEDIA_PLAYLIST + "#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n";
+        byte[] segment = new byte[300 * 1024];
+        Arrays.fill(segment, (byte) 0x47);
+        var mediaGets = new java.util.concurrent.atomic.AtomicInteger();
+        var closed = new CountDownLatch(1);
+        Interceptor exchange = chain -> {
+            if (chain.request().url().encodedPath().endsWith(".m3u8")) return playlist(chain.request(), media);
+            mediaGets.incrementAndGet();
+            ResponseBody body = new ResponseBody() {
+                private final Buffer data = new Buffer().write(segment);
+                private final okio.BufferedSource source = Okio.buffer(new Source() {
+                    @Override public long read(Buffer sink, long count) throws IOException {
+                        if (data.size() == 0) return -1;
+                        return data.read(sink, Math.min(count, data.size()));
+                    }
+                    @Override public Timeout timeout() { return Timeout.NONE; }
+                    @Override public void close() { closed.countDown(); }
+                });
+                @Override public MediaType contentType() { return MediaType.get("video/mp2t"); }
+                @Override public long contentLength() { return segment.length; }
+                @Override public okio.BufferedSource source() { return source; }
+            };
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("warm fixture").header("Content-Type", "video/mp2t")
+                    .header("Content-Length", Integer.toString(segment.length)).body(body).build();
+        };
+        var lease = openWarmHls("https://media.example/hls/media.m3u8", Map.of(), exchange, 0L);
+        try {
+            assertEquals("ready", lease.hlsWarmStatus());
+            assertEquals(1, mediaGets.get());
+            assertTrue(lease.queueEvidence().firstMediaRead().bytes() > 0);
+        } finally { lease.close(); }
+        assertTrue("closing the candidate lease releases its still-warm network response",
+                closed.await(2, TimeUnit.SECONDS));
+        assertEquals(1, mediaGets.get());
+    }
+
+    @Test
+    public void mismatchedSelectedHlsBitrateDoesNotProbeAnotherVariant() throws Exception {
+        String master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=540000\nlow.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=720000\nhigh.m3u8\n";
+        var requests = new CopyOnWriteArrayList<Request>();
+        try (var lease = open("https://media.example/hls/master.m3u8", Map.of(), request -> {
+            requests.add(request);
+            if (request.url().encodedPath().endsWith("/master.m3u8")) return answer(request, 200,
+                    "application/vnd.apple.mpegurl", master.getBytes(StandardCharsets.UTF_8)).build();
+            return playlist(request, MEDIA_PLAYLIST + "#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n");
+        })) {
+            var warm = VodMpvQueueTransport.class.getDeclaredMethod("prewarmFirstHlsMedia", long.class);
+            warm.setAccessible(true);
+            assertFalse((Boolean) warm.invoke(lease, 999000L));
+            assertNull(lease.queueEvidence().firstMediaRead());
+            assertEquals("unknown bandwidth must not probe a neighbouring variant", 1, requests.size());
+        }
+    }
+
+    @Test
+    public void cachedHlsWarmPrefixServesExactRangesWithoutASecondRequest() throws Exception {
+        String media = MEDIA_PLAYLIST + "#EXTINF:6,\nsegment.ts\n#EXT-X-ENDLIST\n";
+        byte[] segment = new byte[300 * 1024];
+        for (int i = 0; i < segment.length; i++) segment[i] = (byte) (i * 31);
+        var segmentGets = new java.util.concurrent.atomic.AtomicInteger();
+        try (var lease = open("https://media.example/hls/media.m3u8", Map.of(), request -> {
+            if (request.url().encodedPath().endsWith(".m3u8")) return playlist(request, media);
+            segmentGets.incrementAndGet();
+            return answer(request, 200, "video/mp2t", segment).header("Accept-Ranges", "bytes").build();
+        })) {
+            var warm = VodMpvQueueTransport.class.getDeclaredMethod("prewarmFirstHlsMedia", long.class);
+            warm.setAccessible(true);
+            assertTrue((Boolean) warm.invoke(lease, 0L));
+            String root = lease.playbackUrl();
+            String mediaPlaylist = localText(root);
+            String first = mediaPlaylist.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).findFirst().orElseThrow();
+            String segmentUrl = URI.create(root).resolve(first).toString();
+            var range = local(segmentUrl);
+            range.setRequestProperty("Range", "bytes=100-200");
+            try (var body = range.getInputStream()) {
+                assertEquals(206, range.getResponseCode());
+                assertEquals("bytes 100-200/" + segment.length, range.getHeaderField("Content-Range"));
+                assertArrayEquals(Arrays.copyOfRange(segment, 100, 201), body.readAllBytes());
+            }
+            var playback = local(segmentUrl);
+            try (var body = playback.getInputStream()) { assertArrayEquals(segment, body.readAllBytes()); }
+            assertEquals("the remaining prefix plus response body reuses one guarded GET", 1, segmentGets.get());
+        }
+    }
+
+    @Test
     public void opaqueMultivariantAesHlsKeepsAllReferencesOnTheLease() throws Exception {
         String master = "\uFEFF \t\n#EXTM3U\n#EXT-X-UNKNOWN:harmless\n"
                 + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"main\",URI=\"audio\"\n"
@@ -969,6 +1225,21 @@ public class VodMpvQueueTransportTest {
     private static VodMpvQueueTransport open(String url, Map<String, String> headers, Fixture fixture) throws IOException {
         Interceptor exchange = chain -> fixture.reply(chain.request());
         return VodMpvQueueTransport.open(url, headers, exchange);
+    }
+
+    private static VodMpvQueueTransport openWarmHls(String url, Map<String, String> headers, Interceptor exchange,
+                                                     long bitrate) throws Exception {
+        var method = VodMpvQueueTransport.class.getDeclaredMethod("open", String.class, Map.class,
+                Interceptor.class, java.util.function.UnaryOperator.class, java.util.function.Consumer.class,
+                long.class, boolean.class);
+        method.setAccessible(true);
+        return (VodMpvQueueTransport) method.invoke(null, url, headers, exchange, null,
+                (java.util.function.Consumer<VodMpvQueueTransport>) ignored -> { }, bitrate, true);
+    }
+
+    private static VodMpvQueueTransport openBoundForTest(String url, Map<String, String> headers,
+                                                           Fixture fixture, long bitrate) throws Exception {
+        return openWarmHls(url, headers, chain -> fixture.reply(chain.request()), bitrate);
     }
 
     private static HttpURLConnection local(String url) throws IOException {
