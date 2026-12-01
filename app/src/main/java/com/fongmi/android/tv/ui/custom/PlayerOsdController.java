@@ -1017,11 +1017,13 @@ public class PlayerOsdController {
         int rebufferCount = player.isExo() ? snapshot.rebufferCount() : player.getRebufferCount();
         long rebufferTotalMs = player.isExo() ? snapshot.rebufferTotalMs() : player.getRebufferTotalMs();
         String rebuffer = rebufferCount <= 0 ? "0 次" : rebufferCount + " 次 / " + formatDuration(rebufferTotalMs);
-        long stableThroughput = player.getNetworkProtectionStableThroughput();
-        long consumption = player.getNetworkProtectionConsumption();
         boolean localSource = PlaybackDiagnosticsSourcePolicy.isLocal(player.getUrl());
+        long stableThroughput = 0;
+        long consumption = 0;
         String strategy = "";
         if (player.isExo() && !localSource) {
+            stableThroughput = player.getNetworkProtectionStableThroughput();
+            consumption = player.getNetworkProtectionConsumption();
             String networkProtection = player.getNetworkProtectionText();
             strategy = join(" / ",
                     TextUtils.isEmpty(networkProtection) ? "" : networkProtection,
