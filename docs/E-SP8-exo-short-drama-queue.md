@@ -297,3 +297,41 @@
 **Recovery anchor（已验收）：** 目标：同媒体错误/停止后重播能恢复周期预载，开关/轨道状态安全。F:/wes fix/exo-subtitle-preload-20261201，基线 86ccac92aa981c02518dba42c69fd81d1be56c26；本轮四文件改动、red/green、双端构建、proof/标准包及用户状态恢复均验证。未改缓冲/解码/媒体准入/上游/native；超时外挂字幕与原始物理片尾时钟继续按先前决定延期。回滚：撤销本原子提交及同名恢复标签。唯一下一步：守护原子commit与注释恢复标签；不推送/不合并。
 
 - 20:23有效红测：realExoPageResumesPreloadAfterErrorRecovery在旧生产代码上26.117s明确失败“recovered playback must resume scheduled history/preload ticks without a new track callback”。已验证初次轨道初始化、真实onError停止、同项onPlay恢复及当前字幕，未手调定时回调；证据recovery-preload/red-device.log。现双端仅在STATE_READY补mClock.setCallback(this)，不重置PlayerManager.initTrack，不动底层。
+
+
+## 2026-12-01 原生接管后时钟领先与停滞
+
+- 用户在最新真实站源报告后授权“完善吧”。远端pull后仍d22a709547f78ba3d8fdf5dfdd0cb7cbf3e29239；隔离F:/wes基线f62b04aade34129633f38d647778ca5df4621177，初始干净。guard E-SP8-cutover-clock已启动；当前先只增测试/记录，生产尚未改。Lead-Core拥有App/回归，exo-cutover-clock-audit只读run1/1已hand_back，0修改。
+- 证据 latest-user-20261201-205451 seq1..2495连续：20:50:26 queued，20:50:34原生后继buffer约39s，20:51:29 source_committed/native_transition；前驱duration2824545，raw2836475，AUTO回调新pos0而getter12309；后继12309保持10s、有60sbuffer后StuckPlayerException。真实AudioTrack bytes/playhead持续增长，不将其冒充物理显示。
+- 锁定源码：Media3 exoplayer sources SHA256 4d158d63ab0a99688880d6acfdc73ed340f09fa9ac9dd1934fbaa0babfcad086，DefaultMediaClock:164-188在standalone领先renderer时停表等待；Internal:3325-3359先发布AUTO再updatePlaybackPositions；MediaPeriodQueue:239-249连续renderer offset。App remove前驱晚于raw越界，页面无seek，排除其为初始错位因。该机制待受控回归证实。
+- 方案边界：不关闭StuckPlayerDetector、不强制seek/reprepare或新增媒体限制。首先评估已锁定ExoPlayer.Builder.enablePerStreamMediaProgression:588-602（默认false），让audio提前换流、不等慢视频EOS。官方release notes https://github.com/androidx/media/releases （2026-12-01访问）描述减少playlist延迟与避免短内容stuck；本地Internal:2775-2792已有实现，无需升级依赖。是否采用由慢视频受控red/green与正常subtitle/recovery/seek/cancel结果决定，不将官方描述当本场景实证。
+- 备选：维持现状不满足续播；时钟强制reanchor需修改Media3所有产物且可能造成音画跳变，未确认前不采用；只cap公共读值已经证明不能解决内部时钟。若逐轨机制不能通过，则明确重新定位，不用第四次盲补。暂不触碰native或锁文件，不扩大超时字幕问题。
+
+**Recovery anchor（21:27）：** 本轮未有生产变更；完成源码/日志边界审查，下一步新增并执行受控慢视频尾部的真实Exo时钟红测，验证per-stream机制是否解决，禁止用手动seek重启替代。
+
+- 22:05新证据与最窄扩域：受控视频EOS延迟12.5s旧配置仍从66ms正常过渡，否定单纯“慢视频EOS”足以触发；同站源直接Exo队列（无App remove或额外seek）旧版AUTO getter4624ms而期望<2000，per-stream唯一变量仍6364ms，故不采用实验开关。全部证据cutover-clock/clock-red2-device.log、real-red-device.log、real-perstream-device.log；生产仍未改。
+- 改选已确认内部时钟契约：DefaultMediaClock新限界重载仅限制standalone备用时钟，音频renderer clock不截断；Internal仅在有限非live/non-dynamic、非ad、独立window片尾且next已入队时传known renderer-end。清除fallback尾部债务，不reset renderers/seek/重播，保存原生buffer与媒体时长/后继时间轴；默认旧调用无限界，live/unknown/midperiod不变。先deterministic clock红测+上述真实站源红测再green，不以纯UI clamp冒充修复。
+- 依赖维护仍同一E-SP8原子单元，追加Java-only patch/script及media3-exoplayer AAR/sources/module/checksum与media-lock，不改native/ABI或其它module。沿已有build_media3_ass_observer.py:70-145的精确javac/repack与class-byte保留标准。上游源码/官方API及相关issue共支持“standalone可跨尾并等待renderer”机制；原样per-stream方案实测失败；不改方案失败；本地限界方案将以真实站源结果选择。算法论文/benchmark不适用于该离散状态机bug，安全/网络/包native大小无新增契约；重点风险是live/ad/seek中误限界和双字幕/慢renderer尾部回归。回滚撤本guard原子变更，baseline f62b04aade34129633f38d647778ca5df4621177。
+
+**Recovery anchor（22:07）：** 只有测试与记录修改；本轮guard已扩入Java-only Media3修复路径，尚无依赖产物修改。唯一下一步：运行确定性备用时钟红测，再生成最小两类补丁并对照真实站源；原生库保持不动。
+
+- 22:25审查阻断已回退：finite-end clamp虽unit通过，但非strict容器最后帧可能晚于timeline duration，截断会阻塞decoder尾帧，且12.5s慢尾可能将watchdog移到前驱；此候选不交付、不宣称成功。perStream已实测否定。改为原生maybeUpdatePlayingPeriod确认跨window后，若当前使用standalone只将其reset到新period renderer start，保持真实renderer clock与全部队列/输出不变；不截断前驱，不resetRendererPosition。触发严格限两边非ad、不同window UID、两边known finite duration且非live/non-dynamic；同window/seek/直播保持旧行为。
+- exo-cutover-clock-audit run2（复核续用同child，无实现文件写入）确认transition-only解除旧EOF blocker，提出双侧window守护与renderer-clock/no-transition两负例，已落实。脚本reason改为deterministic，避免残留被拒方案。候选重打包再构建中；上一轮resync-build被共享G:/GradleCache build-cache锁阻塞失败，现使用--no-build-cache，不终止其他用户Java进程。
+
+- 22:43候选真实源结果仍未验收：AUTO getter已为0（旧版4624、perStream6364），但14s内“首帧事件+5s时钟”组合条件超时；完整日志可见持续FFmpeg EAGAIN/READ_FRAME，未记录组合两分量，不能据此唯一归因时钟或解码。resync-final-build成功（--no-build-cache），baseline改名unit准确red +12.309s；候选unit与12.5s慢EOS两项green。
+- 23:02新增观测，仅改测试不动候选：原SurfaceTexture无人updateTexImage，换为锁定Media3 PlaceholderSurface/EGL持续消费；加VideoFrameMetadataListener记录AUTO后视频PTS/帧数，同时暂保留旧首帧组合门槛用于区别陈旧期待。只读审查续用exo-cutover-clock-audit核查same-stream首帧语义。5560已重新核对proof APK SHA256 ed02dfc7ac1d9afbacea03ff63a4bdaba3f5a2aef7dfd9fd26f2c37347936aaf与磁盘候选一致。
+
+- 23:04实播观测已区分失败分量：AUTO后约14s player位置到10400ms、READY、buffered60832ms、无PlayerError；视频frame metadata收50帧，PTS从2824545000跨到7440000，表明下一源帧已输出且PTS重新起算。`onRenderedFirstFrame(EventTime)`在clock-next仍未收到是错误测试前提：该事件报告Renderer/Surface上的首帧，不保证同一renderer连续切换period后重报；既有断言要求每次AUTO都有新first-frame事件，不能等价“有视频画面”。FFmpeg同期EAGAIN日志仍保留，不将这些分离成假设已修的独立缺陷。
+- 修正仅限测试：切换到锁定的真实PlaceholderSurface消费输出，利用video-frame metadata测前驱PTS→切集后重置的新PTS，且断言后继PTS跨度>5s、后继位置跨越原10s watchdog点、观察期间持续至少20帧；不改生产代码或播放器准入。夹具只读审查已完成：DecoderVideoRenderer:386-413、1051-1057不保证连续换流重发首帧；阅读期事件归属也可能超前实际输出；边界PTS为前驱/后继首样本跨偏移的歧义帧，不计后继。按回卷后的多帧局部PTS及renderedOutputBufferCount（surface调用返回后才增加，:682-686）双证据，要求12s窗口后时钟、PTS、输出计数都增长。EGL持续消费也用于慢尾夹具。FFmpeg警告尚存在，不声称修复解码器或证明屏幕显示。
+- 安装失败实因为APK文件名是arm64_v8a而非arm64-v8a，包一直在磁盘，不是构建/播放器失败。修正后按Gradle实际输出文件名封存AndroidTest，运行同站源与最窄风险用例。
+
+### 本轮验收（2026-12-01）
+
+- 选择：仅在非广告、有限点播的不同窗口原生接管时，把正在使用的备用时钟重新对齐后继起点；不重置已选 renderer 时钟或解码/缓冲、不强制 seek/重播、不关闭停滞检测、不增加媒体准入限制。独立复核排除已弃用的前驱末端 clamp 与首帧事件误判。
+- 5560 隔离包已核实 SHA-256       ed02dfc7ac1d9afbacea03ff63a4bdaba3f5a2aef7dfd9fd26f2c37347936aaf。真实站源同一 Exo 实例 AUTO 以 0 ms 开始，约20.2秒后播放器到16.865s、仍 READY、buffered 67.168s；下一集视频局部 PTS 0.040→14.920s，额外12s观察内42个视频输出缓冲成功提交到消费面。acceptance-real-device.log：OK (1 test)；数值见 acceptance-real-logcat.txt。这不是物理屏截图，也不宣称清除了 FFmpeg EAGAIN 或全来源覆盖。
+- acceptance-regression-device.log：OK (6 tests)，149.036s。备用时钟+12.309s红测/绿测，选中真实时钟与未切集时不改、12.5s慢EOS，真实页面正常字幕接管/错误恢复、同集seek后重新入队及取消后正确字幕。保留前述字幕播放限制相关的既有延期决定。
+- Mobile ARM64 proof/AndroidTest 和 Leanback ARM64 Java 构建通过；标准包 Mobile ARM64 调试签名通过，未安装：`F:/wes/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk`、SHA-256 `DEEC84D8F4BC47AA0CAB704CB58F1825BCF466D4F47C65E8BB519D8680D00CAE`。基线、实测及交付包50个 .so 逐项字节一致。
+- 发布核验：补丁按现有19处锁定补丁惯例采用LF字节，SHA-256 `0cf34f02493864385586deed17fd8f1510c358007cf93cd9e24a74cac1f4f065`；锁与12个sidecar、Gradle元数据一致，AAR 950类目中8变更、942逐字节不变，sources仅改2项，复打包3/3一致。原生正式构建的重叠Java补丁按顺序独立验证，末态两源码与重打包逐字节一致。Windows检出的旧补丁使用CRLF，核验按仓库原始LF字节；未改全局换行设置。索引已链接本任务；checkpoint脚本在此环境缺rg，等价检查已确认历史checkpoint、恢复锚点、下一步和完整commit ID。
+- 已恢复隔离包测试前数据库/WAL/SHM和全部三份 SharedPreferences，SHA-256 6/6 一致；正式包未动。此任务生成的 app/.cxx 已移到忽略的状态区保护；主工作区原目录未改。
+
+**Recovery anchor（23:43，已验收）：** F:/wes / fix/exo-subtitle-preload-20261201，守护 E-SP8-cutover-clock，基线 `f62b04aade34129633f38d647778ca5df4621177`。时钟、设备回归、构建/签名、重打包及恢复均验收，证据位于 .codex/task-state/cutover-clock；只提交上述Java补丁、打包产物、设备测试和本文。回滚：撤销本任务原子提交，隔离分支原基线可恢复。唯一下一步：task_guard finish 原子提交并创建注释恢复标签；不推送、不合并。

@@ -80,6 +80,10 @@
       {
         "path": "third_party/patches/media3-exo-avs3.patch",
         "sha256": "d3e867c2e41cb917a1876aef333167a48e369b2174b087e233185fe5bd37dcf3"
+      },
+      {
+        "path": "third_party/patches/media3-exo-period-clock-boundary.patch",
+        "sha256": "0cf34f02493864385586deed17fd8f1510c358007cf93cd9e24a74cac1f4f065"
       }
     ],
     "artifact_overrides": [
@@ -103,9 +107,9 @@
       },
       {
         "coordinate": "androidx.media3:media3-exoplayer:1.11.0-alpha01-fongmi",
-        "aar_sha256": "47f90bd4fc52567738847ceb59c435ddeb6d35b987866d6899de87de3170bdf6",
-        "sources_sha256": "4d158d63ab0a99688880d6acfdc73ed340f09fa9ac9dd1934fbaa0babfcad086",
-        "reason": "Committed local baseline including ASS; AV-DIAG-01 optional owner hooks, all unrelated class bytes preserved"
+        "aar_sha256": "e10d7b59e6797d4dcc22cea97cedda089d38d076405c1803aecb013f00327b7c",
+        "sources_sha256": "d93063f4f8c4b67d206bbfe7c5c670a3be034b8ac4108f4a6d7c8425a44bca42",
+        "reason": "Committed local baseline including ASS and AV-DIAG-01; E-SP8 finite cross-window VOD native-transition fallback-clock resync; all unrelated classes preserved"
       },
       {
         "coordinate": "androidx.media3:media3-exoplayer-dash:1.11.0-alpha01-fongmi",
