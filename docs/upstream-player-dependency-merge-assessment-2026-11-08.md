@@ -34,6 +34,8 @@
 | 中高 | C-TV-PROXY-RESPONSE | 实施候选，窄适配 | QuickJS proxy2保留第4响应头、null/bytes规范；保留旧3/4/5项base64协议，不直接换新stream-token |
 | 中 | E-TV-CONTENT-TYPE | 有条件候选 | 无扩展名播放源在prepare前确定类型；先证明Media3源码/产物API可用，保留代理、DRM与本地提取器 |
 | 中 | C-TV-ASYNC-RESULT-OWNERSHIP | 实施候选，窄适配 | 旧弹幕/尺寸更新不污染切集后的新播放；目前cancel网络不能撤销已入主线程队列回调 |
+| 高 | C-TV-VOD-CONTROLLER | 请求/结果及选集导航两阶段已本地合入 | [VOD 控制器对齐记录](C-TV-VOD-CONTROLLER-request-coordination.md)；后续逐项评估，不捆绑预载、Live 或播放器改造 |
+| 高 | E-SP14 | 媒体阶段已本地合入；Python 阶段 Mobile 六项及 5556 现场通过、Leanback 编译 | [下一集起播及独立 Python 预解析](E-SP14-exo-next-episode-preload.md)；默认关闭，受保护直连一次性接用，未命中/拒绝走原路；不升级依赖 |
 | 中 | E4-LIBASS外挂配置子项 | 沿既有任务补充 | null/空字幕过滤、稳定选轨身份；上游UUID不能直接替换本地ASS index解析契约，不重做libass |
 | 低/待需求 | 通知封面、SAF ABI、直播回看、目录筛选、网页工作台 | 有条件或暂缓 | 各自补确切失败样本/交互合同/安全边界，不以框架更整齐为合入理由 |
 | 暂缓 | C-TV-MOTION-INTERPOLATION | 独立 Exo→MPV 阶段 | 新光流插帧不同于本地已有MPV通用平滑运动；需要新renderer/native/API/同锁双ABI制品和GPU/画质/功耗验证，不能只合设置页 |

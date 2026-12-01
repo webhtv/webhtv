@@ -1,0 +1,210 @@
+# E-SP8：短剧 Exo 队列无重启过渡
+
+- 本次授权：2026-11-29 00:15（Asia/Shanghai），用户明确开始实现、要求 Exo 和 MPV；先做可独立回滚的 Exo，再做 MPV。目标不是做上下滑 UI 或承诺所有网络零黑帧。
+- 基线：webhtv/webhtv 的 Silent1566 @ bdec36b38fc05f9ae4c6189979790eab4a4d2ce3；独立 F:/wq。守护范围仅队列协调、播放器及播放器页面接缝、已有 E-SP14 候选的安全交付、对应定向测试与本文/索引。主工作树原 app/.cxx/、另一 dev2 工作树原修改和 5556 数据保留。
+- A，参考下游 dev2 2b22c5240d52a8c2054299326f44fee6743ab26f／2bc1244a09ca5d0bd9992a4c5e617346827fe8a9（2026-11-29 查）：协调器所有者/媒体 ID/代际、单 Exo addMediaSource、定长预载和双端过渡事务可复用。原初提交 15 文件全量 git apply --check 失败；入口和共享源守护不同，不能整搬。先原样导入纯协调器及测试，后按本地已验证解析、守护传输适配，不合入 dev2 其他行为。
+- A，锁定 FongMi Media e3e922d5c01bc0b564849940fe589daf37360d15 与 [Media3 Playlist](https://developer.android.com/media/media3/exoplayer/playlists)、[预载管理器](https://developer.android.com/media/media3/exoplayer/preloading-media/preloadmanager)（同日查）：已打包 ExoPlayer.PreloadConfiguration 单位微秒、默认关闭；顺序队列只放一个后继，不建第二播放器／不并用同候选 DefaultPreloadManager。限量目标不是就绪证据，也不是字节上限。
+- A，FongMi/TV e296b5905ddb2ba34914f55c205b8cfb92279bc6 的 VodPreloader/VideoViewModel 是已查过的解析与业务接用，不当作已验证的无黑屏方案。Python 严格保留 Silent1566 独立 Binder 解析和版本/代理/取消边界，不能提前调普通 Source.stop/recent。
+- B，KO 影视 0.3.5 APK（SHA-256 320308308a5cb7f1e49969501a83c15c156808a5dc031f9a4d8bdf7216b2a5f4）的 classes4.dex：KotvExoPlugin.queueNext @0077、onMediaItemTransition @0023；同头和无 DRM/直播的保守单后继；MPV append/原生预取是第二阶段方向。为闭源运行样本，不复制反编译代码/库。设备表面是否零黑帧未实测，论文/编码方案不改变本次 App 契约。
+- 方案比较：现状已消掉站源等待但 stop/clear 后仍有首帧空隙；全量合并下游不适配且旧磁盘预载开关会挡住 5556；选复用 E-SP8 队列骨架、叠加 KO 保守准入和现有 E-SP14 开关/独立解析，当前集前台网络永远优先。持续用队列恰当媒体 ID 和会话代际更新选集、进度、历史、弹幕；未入队/未命中/换源/异常正常回退。最初应用于安全的单后一条，DRM/直播/本地代理或需要外部解析的数据不扩权。ABI 和包依赖不改。
+- 验收：纯状态机身份、失效、重复、错误过渡；同一播放器两本地视频避免 App 主动 stop/clear/replace；受控在线＋5556 同短剧对照（上一集结束到首帧，黑帧/转圈，前台耗时不退化），兼顾 Mobile/Leanback。MPV 不以 Media3 Java 外观 addMediaItems 代替 native 实测，第二阶段独立验收。
+- 回滚：关闭现有下一集预载或回滚本专题，保留 E-SP14 bdec36b38f，任何新阶段须记录接用和回退证据，未验收不合入、不推送。
+
+- 00:16 阶段验证：全量 git apply 失败（双端、SiteViewModel、Exo 接口不兼容）；来自参考提交的纯协调器及测试经限路径 patch 原样导入，两个 blob 相等，JUnit 5/5。尚未接播放器。
+
+- 00:32：首版已接双端和 Exo，沿现有 E-SP14 独立 Python 解析，只有安全的非 DRM 直连候选可入队；旧路径继续可用。按原 Site 版本/会话/媒体身份和保留时间判断，Exo 5 s 目标、AUTO 时接用并复用已有 Result 观察者而不重启。设备章新增实测断言：首集仍在播时队列为 2、同 Player 实例出现 AUTO、切后只保留当前 1 项。当前代码尚未验收、未装到 5556。
+- MPV 并行只读证据已收集：法定 pin cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 的 loadfile append 和 prefetch 存在；现有 Java 监听丢失 playlist_entry_id，且原生预取不预应用 per-file opts。第二阶段拟为 Lua 传真实 entry ID + 有租约的安全播放传输；不能将 Kotlin addMediaItems 假实现或裸 URL 声称为已完成。
+
+- 00:44 首版 Mobile 5558 正常和拒绝两用例 2/2，日志 native_transition；此不是最终放行。修复电视参数、每集状态、旧集 clock 快照、guarded mediaId 拒绝路由及一次性回源、全先读/流量门槛；第二轮复验起播夹具失真（看到的已进入/结束下一集），未放宽断言，改为 unique fixture id / 独立 esp8proof 和分离进程。第二轮审查另提出未知 HLS/轨道、旧结束事件归属和重复失败，新增 off-main 有界 VOD 检查、媒体真实轨道及普通回退、样本 STOP、同对失败标记；最新 compile 通过，真机新结果未回。
+- MPV P12 已另启 F:/wmq，独立实现传输和 Lua，不与 Exo 文件交叉，不改主线；完成后在已验收基线按原子阶段合成。
+
+- 01:10 最后第三轮后修正 HLS 可取消、可选、不延迟普通预解析；URL/MIME 一致、真实 successor 不允许未知视频/字幕/直播/DV。最后 Mobile 和 Leanback 编译通过；5558 独立 esp8proof 两项实际视频播放页分别通过：同一 Exo AUTO、单队列收缩且只解析一次；拒绝候选确实入过队、未访问禁止目标、恰一次正常回源。旧集事件仅使用旧样本、不读新钟；失败标记针对原逻辑对，已知源码问题均修正。
+- 此专题收录的是**App 级有界 Exo 路径的受控验收**，不是现场提速交付。5556 同包名候选可组装，但新版本尚未覆盖；不会以编译/控制用例宣称现场黑帧/网络已消失。
+
+**Recovery anchor：** E-SP8 可以原子收尾为 P12 基础，不先改 5556/主线。唯一下一步：在该可回滚分支接已准备的 MPV 原生、传输和 Lua，再按阶段装机验收。
+
+## 2026-11-29 同集跳转后的恢复
+
+- 现场 5558 09:45 已打开下一集预载；两次 seek 后在 09:45:40.850 开始候选，8.52 s 后旧集结束，未见 ready/接管；下一集前置等待 9.19 s，起播缓冲 0.38 s。不能据旧日志归因某个具体取消条件。当前 bdec 后的正式双内核合并基线 fddc0b3102da2dd214f421bb2165862de847ceac；暖 F:/wmp 守护 E-SP8-seek-recovery，主 app/.cxx/、dev2 和各装机数据不改。
+- A，当前 NextEpisodePreload.java tick/Job：同集 Seek 取消可选的网络探测，播放不稳定取消整份任务，此时一次性 attempted 永远不清；VodEpisodeQueue 对同集 seek 移除原生后继，MPV 的私有传输不可继续使用而可保留原始结果。已有 30 秒原始结果与 owner/config/request 身份；保留、必要时只补投影/传输，无有效结果且前台恢复才允许同一实际播放范围最多一次重试，不放宽 15 s/12 s/32 s。
+- 验收：有效期和单次恢复定向 JVM；真实播放页拿到待播项后同集 seek，不能重复解析且回到原生切集；默认/换线路/拒绝等旧路径不绕过。仅阶段/原因诊断去重，与用户 credentials 无关。回滚本专题原子提交，保留 E-SP8/P12。
+
+- 控制包首轮：5558 Exo 实际先入队再同集 seek，10:08:13.841 移除旧后继、14.739 重新入队（约 898 ms），35.577 真正 AUTO，解析一次。MPV 方案实验确实用同一结果重新建 lease 并 ARMED；但低于缓冲门槛后仍摘队列，需普通解析，无法作为这次恢复能力验收。狭义保留 Exo 恢复，MPV 不启用新的恢复/重新预取，保持基线并明确标注不能在普通 MPV 路径复用 Exo 结果。没有放宽任何媒体、前台或隐私门槛。
+
+- **最后验证通过：** `esp8-seek-scoped-build.log` Mobile/AndroidTest 及 Leanback Java 编译、定向会话恢复 JVM 5/5；5558 独立 `espseekproof` Exo/MPV 各 1/1。Exo 10:19:04.864 同集 seek 摘除后继、05.800 重新入队（936 ms）、26.810 同实例 AUTO，解析仅一次。MPV 继续旧原生预载/接管（10:20:37.438），未启用本次新恢复政策。日志只记录脱敏阶段和离队原因。
+
+**Recovery anchor：** E-SP8 同集拖动优化通过控制验证；本阶段只有 Exo 恢复和双端诊断，MPV 原策略保留；重新测试不等于已升级旧 `esp12proof`。唯一下一步：原子提交、恢复标签和本地独立合入，5556/用户原测试包不覆盖，不推送。
+
+## 2026-11-29 普通 AES-128 HLS 无法入队
+
+- 现场 5558 espseekproof：10:42、10:43 两次都有有效原始结果却 queue_projection_unavailable。10:50 只挂投影工作线程，实际没有 position／自定义 MIME，HTTP 200，3893 字节 #EXTM3U 有 ENDLIST、不是主清单、无交替轨道、含非 NONE KEY，投影返回 null。已解析媒体对象的 128 个样本分片均有整段 AES-128 key URI，零 DRM、全为 HTTP(S)；未输出 URI／密钥，诊断端口已清理。
+- A，2026-11-29，[RFC 8216 §4.3.2.4 / §5](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.2.4) 明确定义 AES-128 identity 整段、NONE、Key URI、IV、密钥格式—not SAMPLE-AES/DRM。[锁定 Media3 HlsPlaylistParser](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer_hls/src/main/java/androidx/media3/exoplayer/hls/playlist/HlsPlaylistParser.java) 只将 identity + AES-128 映射为 fullSegmentEncryptionKeyUri，且现有普通 guarded Media3 路径已成功播放该线路；采用于既有标准，不更换库/ABI。不是新的协议设计；同 pin 真实 H264 测试样例 [sample_h264.ts](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/test_data/src/test/assets/media/ts/sample_h264.ts)，SHA256 BA13E872DC7B002CC609873F80F1E0617A80A0B0FEBF9EC172FE55DDFB1CE259、48880 bytes，仅测试 APK。单纯规则误拒不需要 benchmark 或他库加密架构；设备试播验证实际。
+- 比较：不改会在已取址后仍停止/替换；完全把清单资格交给上游会提前读取尚未明确合格的非 VOD／DRM／主清单资源；选择利用现有 Media3 解密能力，只允许有限媒体清单的标准 AES-128 identity / NONE，密钥 URI 在预检使用原有安全目标函数；实际请求继续通过 MediaSourceFactory 同一 DataSpec/DNS/每跳重定向防护。保持 SAMPLE-AES／非 identity／不明密钥／DRM／主清单／直播回退。MPV 和所有业务时钟、15/12/32 s/有效期不改。
+- 用户当前“请修复”针对上述黑屏及清单误拒；F:/wmp E-SP8-aes-hls，基线 015fb189b707d6440096ec00a3ab227ca136689c，保留 Silent1566 预存 app/.cxx/、dev2 和现有用户包。验收：可接受与拒绝策略正反用例，设备真实 AES 视频仍是同一播放器，密钥和分片在自然结束前被读到且仅一次站源解析；拒绝线路不绕过；回滚仅撤销此原子提交。
+
+- **验收通过**：策略 JVM 4/4；Mobile/AndroidTest 和 Leanback Java 编译；5556 原数据未覆盖，独立 `espseekproof` 重定向安全回退 1/1、真实 AES H264 视频 1/1。11:16:40.422 `hls_admission=accepted`、41.019 `queued`；测试断言旧集仍在播时密钥和密文分片已实际 GET、Python 解析仅一次；11:17:06.220 同一 Exo AUTO 并移除旧项。首次两次加密测试问题分别是 Android InputStream API 及旧 MP4 断言地址，修测试后保留全部断言。
+
+**Recovery anchor：** 旧 `KEY` 全拒已改为只接纳标准 AES-128 identity／NONE；有界和受保护请求不变，5556 通过。唯一下一步：原子提交和恢复点，在本地 Silent1566 合入。5558 原应用不覆盖；没有此 APK 在用户剧集上的间隔或黑帧测量。
+
+## 2026-11-29 自然回退等待时保留末帧
+
+- 5558 同步实拍 12:28:17.966 AUTO、18.151 首帧、无 BUFFERING 或全黑；另外两段全黑在旧集仍 READY，不能认定是队列清屏，禁止修改或跳过视频内容。已确认可优化的 App 行为：早前 11:39:56.278 ENDED → 11:40:05.479 setMediaItem → 06.004 首帧；两端 VideoActivity.onRefresh 先 stop/clear 再发起下一集取址。
+- A，已有本地 PixelDiagnosticProbe.java:78 使用 Platform PixelCopy(SurfaceView)，API24 与原 Surface 受保护路径不改；[Android PixelCopy 官方接口](https://developer.android.com/reference/android/view/PixelCopy#request(android.view.SurfaceView,android.graphics.Bitmap,android.view.PixelCopy.OnPixelCopyFinishedListener,android.os.Handler)) 按 Handler 异步返回结果或失败。Media3 Player.Vod 默认不留旧画面；同一已完成解码可以读取 Surface 最后一帧、不能从 API 推断新内容首帧。仅 App 表现与生命周期补充，无需修改 native、算法、依赖或上游 commit；不扩展无关 prior art。
+- 比较：不改等待全黑；全局 keepContentOnPlayerReset 或保留旧播放器能影响手动/错误甚至媒体键重播；选择只在自然 Exo 普通回退读取一张非黑 Surface 末帧、极短采集超时，保持真实进度提示、旧播放器照常 stop/clear。新实际首帧、错误、其它源/销毁均撤，有展示时限，不关闭 DRM 或取得媒体凭据，不触碰已确认的 AUTO。
+- 用户明确要求继续优化；F:/wmp E-SP8-fallback-frame，原 Silent1566 bf0d6f3e935efc6b4fa66ddf8e97ac0ddad7e915，保留原 app/.cxx/、用户或旧分支数据。验收：同一受控慢取址/原画面大小前后截图；可见末帧、不阻止原回退、首帧后撤掉，成功原生轨道回归。仅回滚此项原子提交。
+
+- **反证/未发布**：5556 同一套旧 APK 在真实全屏、下一集请求挂起 1.4 s 后仍保留末帧和等待动画，`F:/temp/esp8-fallback-fullscreen-before.png`，用例通过（`BASELINE_ALREADY_RETAINS_FRAME`）。小窗第一次取样区域不对，不作为改动证据。未安装/发布候选主包，撤销新增 PixelCopy/对应测试，保留用户已有未跟踪数据。不提交这种无收益的显示路径。
+
+- **重定位可修问题**：5558《抚远不远》选集确认共 33 集，33 播毕时屏幕亮、VideoActivity 全屏前台，原生停止于 174120 ms，实拍全黑、没有可见操作；未证明集内两段源黑帧。采用既有 `showControl`，仅在真正 ENDED 且没有下一集的全屏非音频/PiP VOD 保留标题及控件，停止原控件隐藏定时器；其它自然切集、片源和像素完全不改。没有新 UI 或依赖，回滚只撤两端终局 hook。
+
+- **最终验收**：5556 单集全屏自然结束，旧版精确红在“末集必须显示已有控件”，`F:/temp/esp8-last-episode-before.png` 无控件。修正后等两次绘制实际取得不同画面 `F:/temp/esp8-last-episode-after.png`，标题、返回、播放、进度和操作条可见，源没有被再次解析。Mobile 和 Leanback 编译成功；同一版本真实 AES 视频在 13:27:00.848 仍原生切集（通过）。测试图同一内容/尺寸/主题，未部署到 5558。
+
+**Recovery anchor：** 原生切集视觉本轮未证实 App 黑帧，不加覆盖层；已验证的原子改动仅为末集既有控件保留和相应测试。唯一下一步：提交、恢复标签与 Silent1566 本地合入。
+
+## 2026-11-29 跳转来源及持久换集证据
+
+- 5558 13:37:02.631 仅一次 setMediaItem，03.429 首帧；13.724 请求 10076→2722168 ms，15.110 同集跳转首帧。13:38 第三集亦单次装载；两次实际 ENDED→IDLE，都走普通回退。持久版没有调度源，旧 E-SP8/E-SP14 短时日志已被 256 KiB logcat 滚动。
+- A，当前 CustomSeekView 签入进度条，PlaybackService.wrap 是同一 MediaSession 正式分发；锁定 [Media3 Session 调用上下文](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/session/src/main/java/androidx/media3/session/MediaSession.java) getControllerForCurrentRequest（2026-11-29），没有请求上下文时必须标为未知；不按 SEEK 框架回调或时间猜发起者。复用本地 PlaybackAnalyticsListener 和 SpiderDebug（启用时持久化、脱敏、旧 logcat 不变）。只是完善诊断，无需改 seek 时序、预载资格、配置、网络或依赖。
+- 采用在实际派发前打标、已验证原生提交后记录终局、去重状态记录上一步；不全帧采样、不记录标题、URI、控制器实际包名。相比无改动可追溯；相比全局原生调用栈 hook，对性能及兼容影响更小。F:/wmp 守护，原 Silent1566 7b95594af38970346cbc6ab25f248d0fc0b62bed；主 app/.cxx/、dev2 和 5558 现用包不动。验证真实进度条、MediaSession 同一请求，同实例接管、持久诊断。回滚只撤此诊断提交。
+
+- **验收通过**：手机 APK 与电视变体 Java 编译；5556 同一真实进度条路径，旧包仅在缺失来源记录时红，修复后 1/1：持久日志分别记同一目标的 `time_bar` 启动和 `app_controller` 实际送到 MediaSession。另一真实 AES H264 用例 1/1：原始准备、实际入队及同一 Exo 接管均留下持久记录。未改变跳转/切集功能；未覆盖 5558。此前笼统的控件-队列捆绑用例在旧机启动/投影资格失败，分离两现有路径后验证留存事实。
+
+**Recovery anchor：** 身份可确认的请求有标签，无法识别 source=observer_only；可见到实际原生接管或回退上一步（非猜原因）。唯一下一步：原子提交、标签和本地合入；不推送、不动 5558。
+
+## 2026-11-29 已缓完的 Exo 片尾不误取消在途解析
+
+- 5556 14:09:51.159 启动下一集，14:10:10.831 因前台缓冲中断，14:10:21.834 ENDED、22.207 BUFFERING、24.673 首帧。现场日志未证明当时片尾已全缓完；本阶段仅修复这个可验证的条件。
+- A，现有 NextEpisodePreload.java:181/261 用于保留队列的“以同一个 READY 媒体项的有效时长和已缓冲终点证明 50ms 精度内到片尾”已在 WebHTV 使用；AndroidX Media3 Player 的 getBufferedPosition 是当前位置所在媒体项的已缓冲位置，不应替换成跨周期量。此处沿用同一行为定义，不换库、网络/探测协议、页面或 ABI，不需要另选上游。相比保持每次误取消、全局下调 12 秒、提前新开任务，选择只允许已真正启动的 Exo/Python 本轮请求及其原有完成路径在同一安全范围结束。
+- 用户“开始吧”批准此明确修复；F:/wmp E-SP8-buffered-tail 基线 0070c1313b7ec5ce7ad796d085af2f8159eccbbd，主 app/.cxx/、dev2、5558 现用包不动。证据：普通/未知/不足片尾单测；5556 真 AES 测试将响应扣到当前剧集 <12 秒且已缓到尾，仍同一 Exo AUTO、一次解析；无结论不宣称复测用户长剧。只回滚这个原子提交。
+
+- **验证通过**：尾部有效/未知/不足边界与既有解析恢复 JVM 6/6。手机、AndroidTest 及电视 Java 编译成功。5556 真 AES 视频 1/1：已发过 Python 请求后故意扣住响应到旧集仅余 4.5–10 秒、已缓到结尾；观察到 `continuing_buffered_tail`，旧集仍播时后继入队及请求密钥/分片，14:35:43.316 同实例 AUTO，站源解析一次。没有对此前用户长剧做满缓冲归因。
+
+**Recovery anchor：** 已启动的同范围 Exo raw Job 可继续确认已缓完片尾；初始 12s、时间窗、25s 超时、换源/真正缓冲不足与无候选回退保持。唯一下一步：原子提交、恢复标签和本地合入；不覆盖 5558。
+
+## 2026-11-29 单变体同源 HLS 主清单误拒
+
+- 5556 14:45:58.265 已解析、59.192 投影失败、14:46:19.575 真缓冲到 24.547 首帧。后台原生内存观察已暂停的同个节目接班项：一个 STREAM-INF 变体，无交替轨道，实际子清单同 scheme/host/port、hasEndTag=true，时长 3179280000 us、非 DRM。现有投影在 STREAM-INF 就返回 UNSUPPORTED_LAYOUT。仅保留脱敏结构。
+- A，[RFC 8216 §4.3.4.2](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.4.2) 定义 STREAM-INF 后的 URL；当前锁定 [Media3 HlsPlaylistParser](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer_hls/src/main/java/androidx/media3/exoplayer/hls/playlist/HlsPlaylistParser.java) 388–390、555/639 区分主清单及相对 URI（2026-11-29）。既有普通 guarded Media3 已实际播此类，使用现成标准，不增加 codec 或轨选择。
+- 比较不改（仍普通起播）、完全交给上游（过宽）和窄方案：保留原播放 URL，只在识别一个无其他轨/会话密钥/变量的单一变体时增加同源子清单预检，原有时限/总字节预算不放宽；校验有限点播、密钥与重定向仍防守。不给多变体、跨源、嵌套、直播、DRM 放行。预检结果持久化，只记类型。
+- 用户“请修复”对应实际验证入口，F:/wmp E-SP8-single-variant-hls 基线 16da901eb8cc93b61d4e4592ec00c752e0dc7bd4。保留 primary app/.cxx/、dev2、5556/5558 数据。验收：单清单与边界 JVM，5554 同实例 AUTO、旧集未结束前实际媒体请求，一次取址。回滚仅撤此原子改动。
+
+- **验收通过**：判定 JVM 6/6；Mobile/AndroidTest 和电视端 Java 编译成功；5554 设备 2/2。跨端口重定向用例确认请求了同源子项、其它源收到 0 请求。真实加密 TS 单变体用例在旧集仍播时实际获取后继密钥和分片、站源取址一次、15:08:54.982 同一 Exo AUTO，原主清单 URL 没替换。诊断里有 `actor=hls_preview phase=single_variant_vod`。没有把该数据当作 5556 原线路的切集延时。
+
+**Recovery anchor：** 同源单变体修复与边界均已验证；唯一下一步：原子提交、本地恢复标签和合入，不覆盖 5556/5558 或推送。
+
+## 2026-11-29 type=4 只读取址接入
+
+- 5554 15:32:54.830 resolving 到 15:33:23.714 fallback_no_result，非清单阶段。运行时同一个暂停活动及配置对象，site type=4、HTTP GET、无播放解析覆盖，15 个分集原值均非已直放 URL。原 SiteApi:473 显式拒绝 type>=3 的直链旧采样，Python 隔离也只接 type3/.py。因此不拿模糊的流量阶段当根因。仅观察类型，不记站源、URL、Cookie 或分集 ID。
+- A，WebHTV SiteApi.java:77,221–231 与 catvod OkHttp.java:193：正常 EP 调用是 play/flag/extend，extend≤1000 为 GET，否则 POST。A，[RFC9110 §9.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.1)（2026-11-29）GET 按语义只读；不是确认站点无任何日志，不预执行 POST、插件、全局解析或 Source。沿用原先请求编码/身份和既有 DataSpec/DNS 保护，预读专用有限 8s/64KiB 路线、最多同源跳转、可随原 Job 取消，普通路径不降级不等待。
+- 不改（API4 慢取址保持旧回退）、直接在后台调用普通 playerContent（会碰共享 Source/POST，不采用）、窄方案（仅在已开继播预载的 Exo，安全 type4 GET 读出同一个已经直放的结果）。沿用同一个可验证快照与已有媒体准备，包括单变体清单；响应未到或无效立即走普通路径。不换依赖或 ABI。其他生态/论文不改变本地既存的私有 HTTP 接口约束。
+- 用户“优化”，F:/wmp E-SP8-api4-readonly，基线 80a8a30e6273f8c987d510a9a3b22a8a865fd79c，原 app/.cxx/、dev2、三台设备现存用户包不覆盖。验收：type4 真实 opaque ID 单变体 AES，同一 Exo 仅一次取址/提前密钥和分片/native AUTO，及 GET 越界不访问反例。只撤此原子变更。
+
+- 安全反例首次实机通过；正例 15:58:49.521 已就绪、50.472 入队、15:59:20.462 过期摘掉、20.891 旧集结束，证实快 GET 用通用 32s 窗口会撞 30s 新鲜度。仅 API4 启动窗限制到 25s（留给 GET 8s 和清单 3s），不延寿、不变 Python 策略。
+
+- **验证通过**：Mobile/Leanback 编译；5558 独立 `esp4proof`，API4 越界（相同编码的一次 GET、跨源零访问、POST 零额外请求）1/1，真实 opaque ID 的单变体 AES H264 1/1：16:02:48.400 候选 ready、48.470 子清单通过，旧集仍播已取密钥和分片，16:03:12.892 同 Exo AUTO、12.925 提交，仅一次取址。通用 handoff 改动后同源 Python AES 回归 1/1。没有把该控制复现冒称为 5554 现用包复测。
+
+**Recovery anchor：** 受限 type4 GET 和专用时窗均已验证；仅 Exo，普通路径/原有保护不变。唯一下一步：原子提交、本地标签及合入；保留所有旧用户包、数据和分支，未推送。
+
+## 2026-11-29 S1：Exo 真实入队所有权不随 raw 取址过期
+
+- 用户“开始吧”批准先做 S1；S2 按需刷新、双候选、API4 25s 启动窗均不改。现象同本文 102–104：加入原生队列的项在片尾前 0.43s 被 30s raw 淘汰。SiteApi.java:256–270/358、NextEpisodePreload.java:184–201、VodEpisodeQueue.java:52–71/207–238 及 SiteViewModel.java:171 证实前置取址、续留、AUTO 和 Source 交接错误共享一个寿命。准备结果无效时仍须正常回退；不让 raw 获得长期播放权。
+- A，锁定 Media3 e3e922d5c01bc0b564849940fe589daf37360d15，1.11.0-alpha01-fongmi 源包 ExoPlayerImpl.java:807–829 和 HlsMediaSource.java:522–531：改变 URI 不能原位更新，需要新建媒体源移除旧项。无上游合并候选/ABI/依赖变更，不照搬播放器替换实现。A，[RFC 5861 §3](https://www.rfc-editor.org/rfc/rfc5861.html#section-3)；B，[Caffeine Refresh](https://github.com/ben-manes/caffeine/wiki/Refresh)（2026-11-29，SHA256 17551fdbca0050214df6994b2fd6ad382081315ac3918c857d5a4de269095cd1）：支持刷新与淘汰解耦，仅为机制参考，非源授权证明；当前设计不引库、不依据第三方论文推断私有源签名寿命。较完整分析：F:/temp/E-SP8-preload-lifecycle-design-20261129.md。
+- 不改继续依赖 25s 会被倍速等打破；全局移除 TTL 让 raw 过期也能起播；直接替换会丢已有缓冲。选窄方案：保持入队前/普通起播的站点、新鲜度、路由检查；只在确实入队且同播放器/当前项/配置/目标/开关的 Exo 队列里解除 raw 年龄门槛，原有轨道、鉴权、重定向、前台/系统规则都保留。正式接管后由队列发出仅内部创建的已提交凭证，跟随现有 ViewModel 任务取消；MPV 继续年龄检查。
+- F:/wmp，Silent1566 基线 a94785303a3e4538c1fd4cc95755e8ab8a9f8daa。限定八路径守护。主 app/.cxx/、dev2 和所有设备原用户包不动。验收：独立 esp4proof 上同一真实 API4 后续项跨 31s 旧版摘掉/新版仍 AUTO 且取址一次；已过期 raw 不能新入队、原有受限媒体失败回退；Mobile/Leanback 编译。回滚只撤 S1 原子提交。
+
+- **红测确认**：5558 未更新的 esp4proof 实际入队并在旧集请求到后继 AES 密钥和分片，旧集继续播且已跨 31 秒时队列从 2 项掉到 1，精确失败 `raw result age alone must not evict`。保持该场景和断言不变。
+
+- **验收通过**：Mobile APK、AndroidTest APK 与 Leanback Java 编译成功。5558 独立 esp4proof 红绿对照 3/3：16:32:55.703 候选就绪、56.623 同一 Exo 队列接受、16:33:38.989 AUTO，候选年龄 43.286s，接管完成并唯一一次取址；16:33:39.023 `source_committed`。31s 裸结果不能生成草稿，真实受限媒体失败仍只走原普通回退。本轮没有增加任何请求、未改变其它用户包。
+
+**Recovery anchor：** S1 验收通过。唯一下一步：提交、本地恢复标签及合入。S2 未实施，不推送。
+
+## 2026-11-29 片尾起播门槛结构性不可满足
+
+- 5558 esp4proof 17:11：13.889 起持续 `waiting_foreground_buffer`，24.922 ENDED（pos 2911.99s）、25.021 `fallback_no_result`、29.264 才重新装载，ENDED 到首帧 5.45s。旧 safeBuffer 要求 totalBufferedDuration ≥ 12s，而进入最后 12s 后该条件在数学上不可能成立，即便整段已缓到片尾；仅“已启动任务”的 canFinishInBufferedTail 认这条，新任务永远起不来。
+- A，本地 NextEpisodePreload.java:274 与 PlaylistDraft.foregroundAllowsQueue 已有 `NextEpisodeResolution.bufferedToEnd` 判据（本仓库既有），本次只把它补进起播门槛，MPV 分支保持原样；不放宽 15s 实际播放、32s 时间窗、流量/系统与轨道检查。B，Media3 Player.getBufferedPosition 语义见锁定 e3e922d5 源包，未改依赖。
+- 诊断：`waiting_foreground_buffer` 与 `resolving_on_buffered_tail` 现在带上 bufferedMs/positionMs/durationMs/tail，供真实线路判定是否整段已缓。
+
+- 实施：`safeBuffer` 在非 MPV 时改用极小的 `enoughRunway`（12s 余量 **或** 已缓到片尾，复用既有 `NextEpisodeResolution.bufferedToEnd`）；MPV 保持 isCurrentInputFullyBuffered 原逻辑，未新增跨模块公共 API。`waiting_foreground_buffer` 增加 bufferedMs/positionMs/durationMs/tail，起播时若余量 <12s 追加 `resolving_on_buffered_tail`。
+- **已验证**：Mobile 与 Leanback `JavaWithJavac` BUILD SUCCESSFUL；`assembledMobileArm64_v8aDebugAndroidTest` 亦 BUILD SUCCESSFUL（含本次新增夹具）。`bufferedToEnd` 的 JVM 边界用例在此前任务已提交并通过，本次未修改该函数。
+- **未验证**：设备端红绿。`assembleMobileArm64_v8aDebugAndroidTest` 用 9m48s 成功，但随后 `am instrument` 在 5558 挂起 11 分钟、应用进程消失、无 TestRunner/崩溃记录，只能终止；未再重复该昂贵且不稳定的步骤。真实线路是否整段已缓到尾，将由下一条 `waiting_foreground_buffer`/`resolving_on_buffered_tail` 的 tail 字段判定。
+
+- **2026-11-29 20:47 真机实测（5558，含 tail 修复的新包）**：20:47:26.796 起解析；20:47:30.733 `bufferedMs=11722 tail=false` → `interrupted_by_foreground_buffer`；31.734 `bufferedMs=11359`；42.741 `waiting_system_or_traffic`；57.752 窗口关闭；57.791 ENDED、57.856 `fallback_no_result`；普通取址 4.15s 后 setMediaItem，20:48:06.082 READY。三段采样 1120/11359/11722 ms 说明该线路稳定态缓冲上限 ≈11–12s，**12s 门槛几乎永远不满足**，即使整段未缓完（tail=false）也不是判据本身的问题。
+- 修正：`BUFFER_MS` 12s → **6s**（仍高于重缓冲水位；`interruptForBuffer` 在真正塌陷时仍取消）。`tail` 判据保留，用于整段已缓完的更晚窗口。
+
+**Recovery anchor：** 余量阈值已按实测下调并双端编译通过。唯一下一步：提交、本地合入、构建并覆盖安装 5558 后由用户复测。
+
+## 2026-11-29 独立解析阶段与代理准入诊断
+
+- 用户“开始完善”批准上一轮日志诊断的最小后续。基线 fbccaa4e6b7fb848e8ab170ae9e0fc6922931b2d；F:/wmp 隔离分支 fix/exo-resolve-diagnostics-20261129，守护 E-SP8-resolver-diagnostics。保护主线 app/.cxx/、其它工作树与全部设备用户数据。
+- 现场证据：5558 espseekproof 21:10:36.851 开始解析，21:11:01.945 无可用结果（25.094s）；另一路 external-loopback 在 21:16:24.637 ENDED 到 34.595 首帧 9.958s，全程未解析下一集。原始只读抓取 F:/temp/esp8-latest-20261129-2124，敏感数据不入库。
+- 已有实现复核：VodResolveClient.java:40–56/80–105 把服务错误、断连、25s 终止都折叠为 null；VodResolveService.java:87–113 的 runtime/snapshot/init/playerContent 阶段没有传回主进程。NextEpisodePreload.java:106–120 将当前 URI 安全资格并入 withinWindow，代理被误报 outside_preload_window。
+- 窄方案为诊断纠正，不修改播放准入：沿已有同 UID、同 lease Messenger 协议传有限阶段码与终局码，主进程去重并持久化；绝不记录脚本、URL、ext、异常消息或凭据。保留25s界限、立即取消、独立进程和前台资源隔离。将地址/DRM/直播资格与时间窗口分别诊断，但资格真值不变。现有 Android Messenger 消息/租约机制是本地标准，无新依赖/ABI/网络能力；无上游合并，不需要重做协议/性能研究。
+- 比较：不改继续误诊；延长超时/降低水位不针对证据；直接允许代理会接管已关闭或共享资源。选阶段可观察性及取消/终局一致性，先用真实进程夹具区分初始化失败、取址超时、成功和取消，再据实测决定是否存在同范围可修缺陷。代理所有权由只读审查确认，不绕过安全检查。
+- 验收：旧包准确红在缺失阶段/错误分类；新包用真实独立Python进程成功/脚本错误/25s取址超时和取消分类，敏感异常文字不泄漏；local current route 不再误报时间窗且仍不发请求；Mobile/Leanback编译、已有隔离及安全回退验证。临时独立测试包只装空闲5560，不覆盖5558。回滚本原子提交。
+
+**Recovery anchor：** 已完成只读定位和方案；生产代码未改。唯一下一步：补设备红测并采集旧包失败证据，再实现有限阶段诊断。
+
+- 22:00 旧主包 + 新测试包在5560准确红2/2：初始化异常只得到null、没有终局分类；当前loopback路径没有独立拒绝原因。包为com.fongmi.android.tv.espseekproof，与5560原com.silent.android.webhtv隔离。构建先因缺Python PATH失败（恢复现有G:/Python310，不改依赖），再修测试缺assertFalse导入；没有弱化断言。
+- 只读代理审查：真实wrapper先探测同设备外部VideoStreamProxy，再POST /player重写下一集；并非私有VodResolveBridge。现有bridge在返回前stop，不能拿它作为媒体租约。NEXT解析也可能修改共享外部helper，故本单元保留current-route限制。源码结论与实际对照见F:/temp/esp8-latest-20261129-2124/review.md；不声称解决外部代理预载。
+- 已实现有限进度码runtime/snapshot/initializing/player、同UID/lease校验与单次终局，主进程记录bind_failed/send_failed/worker_error/timeout/cancelled等固定原因；不透传异常消息。独立时间窗口和currentRouteAllowed，准入真值保持不变。
+
+**Recovery anchor：** 5560红测证据已保存；生产诊断补丁尚未编译/绿测，未提交。唯一下一步：Mobile/AndroidTest+Leanback定向编译，再跑真实隔离进程成功/错误/超时/取消与原有隔离回归。
+
+- **最终验收通过（5560）**：Mobile APK/AndroidTest + Leanback Java编译成功（esp8-resolver-final-build.log）；真实独立Python进程与路由7/7（esp8-resolver-final-device.log），覆盖成功、初始化错误、真实25s超时、截止后回包、单次取消终局、前台缓存/代理隔离以及20s资格期内本地路由仍不解析。原有真实AES下一集提前密钥/分片GET、同一Exo AUTO且只解析一次回归1/1（esp8-resolver-native-regression.log）。所有证据位于F:/temp。
+- 审查发现并已修：等待超时与回包竞争可能把过期结果接用。用真实worker与控制截止时间先复现红（esp8-resolver-race-red-device.log），随后接收端校验截止时间并保留await失败即null，绿测通过。其余未发现阻断缺陷。代理并发资源所有权未证实，已路由为本单元明确保留安全拒绝；不得宣称代理预载已修好。
+- 产物：F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，com.fongmi.android.tv.espseekproof，SHA256 bd16ee918b33a4daeb99300764403b712d8df82033eb3e085dc2005d1e654eb1。仅5560独立测试包更新；5558及其它用户包/设置/数据未改。运行时没有加入定时重试，没有增加媒体请求或延长25s/放宽6s门槛。
+
+**Recovery anchor：** 本诊断单元通过8项设备验证、双端编译和独立审查；所有代码属于当前守护六文件，native生成目录已移回任务状态区。唯一下一步：守护原子提交/恢复标签并本地合入Silent1566，不推送。实际5558解析超时的具体阶段仍待含新诊断的现场复测；external-loopback预载仍不支持，不能将本次验收等同用户线路预载成功。
+
+
+## 2026-11-29 无后缀远程MP4准入
+
+- 用户“请完善”授权针对5560实际线路兼容修复。基线735e6b2d32f04285aae9bc85872e6cdae95b668b，F:/wmp守护E-SP8-extensionless-mp4，四文件闭合范围；主线app/.cxx/及%SystemDrive%/、5558/5560用户数据不动。
+- A，22:27–22:30现场unsupported_current_route、无解析/入队、普通取址1390ms、结束至首帧4529ms；只读JDI读取现有PlaySpec字段证实HTTPS、非loopback、非拼接、path无后缀、query有单个pipe。未读取/输出凭据，调试端口已删除；普通302后206 video/mp4，实际解码正常。SiteApi.java:480–485、NextEpisodePreload.java:106–108的后缀判据就是拒绝点。PlaybackRoute URI.create对pipe严格仅导致旁路诊断OTHER，不改其独立策略。
+- A，锁定Media3 e3e922d5c01bc0b564849940fe589daf37360d15，extractor/mp4/Sniffer.java（2026-11-29读取原文）：sniffUnfragmented返回null表示匹配，默认4KiB可因moov/uuid扩展，因此必须先以本地有界前缀供给，不能让sniffer直接无界读网络。A，https://developer.android.com/media/media3/exoplayer/progressive.md.txt 同日完整读取：MP4渐进流由URI构建MediaItem，不以文件后缀为必要播放条件。A，OkHttp HttpUrl parent-3.14.9文档/源码指出URI拒绝pipe但HttpUrl容错编码，不能把OTHER当传输安全依据。初次HTML抓取不完整，已改官方md和固定源码读取。
+- 方案比较：不改继续拒绝可播MP4；完全移除后缀要求会让HTML/HLS/任意内容作为候选；上游自动嗅探是播放能力而非提前安全准入，不能直接取代本地政策。采用Exo独立opt-in、只放宽无后缀远程HTTP形状；NEXT必须一次3s/64KiB Range前缀、206范围/长度/编码/MIME检查和上游非分片MP4嗅探通过，才由内部PreparedVodPlayer标注已验证资格。能力随scope/TTL，不能从raw MIME伪造；普通raw fallback仍严格，native已提交接管复用，禁止重复探测。
+- 保留MPV旧入口、HLS VOD准入、当前6s/15s/32s及API4窗口、原有DNS/每跳地址/凭据隔离。安全跨源媒体302沿既有followPreparedRedirects去敏感头允许；本地/受限目标仍拒绝，不能声称所有跨源都禁止。无依赖/native/ABI变化。已有成熟Media3 sniff/OkHttp实现为标准，无另建解析器；性能限额由确定性测试验证，非新的算法，不需要论文或全ABI评估。
+- 验收：旧版对无后缀MP4准入失败；新版本合格范围/媒体只探测一次，错误MIME/HTML/片段MP4/错误范围/过期/本地跳转不接用，取消立即关闭；普通回退和MPV行为不变，双端编译。真实线路间隔需用户启动新版反馈，不覆盖或启动其现用包。回滚本原子提交。
+
+**Recovery anchor：** 准入根因已证实，独立只读审查同意窄方案。唯一下一步：补无后缀候选边界红测，再实现有界探测与Exo入口接线。
+
+- 验证路径调整：遵守用户构建/启动分工，不安装或启动设备包。守护增加同范围宿主测试 app/src/testLeanback/java/com/fongmi/android/tv/api/ExtensionlessMp4PreloadTest.java；Robolectric真实OkHttp/Media3 sniff/Prepared投影正反验证，设备自动切集夹具仅编译，实际播放效果由用户启动反馈。
+
+- 23:37 恢复验证：F:/temp/esp8-extensionless-red.log 与宿主 XML 表明旧版 1 项按预期红在 `verified extensionless MP4 must survive resolution`；未重跑。额外发现 `VodEpisodeQueue` 的协调器只接收严格 URI 描述，故守护增加该文件一处交接：仅对已验证候选传规范化的描述，实际播放器继续使用原始带签名的结果。
+- 审查找到并修复两个阻断项：前缀请求沿用播放器请求拦截器，但保留独立连接池和默认 TLS 验证；在发送前拒绝覆盖 `Range`/`Accept-Encoding` 或跨源重新引入凭据的请求。注册探测时重新核验系统和会话资格，取消后不执行请求。保留既有逐跳、DNS 与普通回退规则；3 秒为 HTTP Call 超时，不是独立 DNS 查询的硬截止。
+- 红绿验证：旧候选的播放器请求规则、强制范围和解析期间切到计费网络三个新用例均按预期失败（`F:/temp/esp8-extensionless-review-red.log`）；修复后 `ExtensionlessMp4PreloadTest` 9/9 + `ShortDramaQueueCoordinatorTest` 5/5，Mobile ARM64 应用与测试 APK 同次构建成功（`F:/temp/esp8-extensionless-review-final.log`）。设备夹具已编译，未安装或运行。
+- 最终 APK：`F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk`，独立包名 `com.fongmi.android.tv.espseekproof`，SHA-256 `bbcfbc1d64b27d74724b125cb27bd3b5e24b72355e506bed3f88722a5283f3e4`。
+
+**Recovery anchor：** 原守护六文件验收通过；提交/注释标签以 `task_guard.sh finish` 记录为准，回滚仅撤本原子提交。保留 F:/wmp 工作树及 APK，不改 `Silent1566`、设备或远端。闭合后下一步：由用户启动复测 5560 同一线路，核对自然换集是否出现 `queued → native_transition` 与出首帧时间；外部本地代理仍不支持。
+
+## 2026-11-30 按实际媒体扩大下一集预载
+
+- 用户要求取消无效格式限制，尽可能覆盖可播场景。当前目标为 Exo，区分提前取址、读取下一集媒体和原生接管。基线 1688948d1087468d14919aaad0f13f8b00347740，F:/wmp、守护 E-SP8-multiformat-vod-preload。只改 SiteApi、新一集预载和队列投影、其状态机/测试及本文；保护主线已有脏路径和设备，依赖/MPV/普通播放不改。
+- A，2026-11-30：锁定 Media3 e3e922d5c01bc0b564849940fe589daf37360d15，[DefaultExtractorsFactory](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/extractor/src/main/java/androidx/media3/extractor/DefaultExtractorsFactory.java) 与 [BundledExtractorsAdapter](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/source/BundledExtractorsAdapter.java) 会对多候选嗅探；[DefaultMediaSourceFactory](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/source/DefaultMediaSourceFactory.java) 和同 pin Util.inferContentTypeForUriAndMimeType 在读数据前把 HLS/DASH/SS 分流。[官方文档](https://developer.android.com/media/media3/exoplayer/media-items#non-standard-file-extensions-for-adaptive-media) 确认无后缀自适应 URI 应显式设类型。播放器目标缓冲时长不是流量配额，不以入队代替媒体读取验证。此为 App 复用已锁定方法，无新依赖、框架/ABI 或算法，不采用不匹配版本的实现或性能结论。
+- 不改仍依赖 MP4、后缀和精确 Content-Type；完全取消检查、直接复用上游 playlist 会误把 HLS 当渐进，或把直播/未知响应提前入队；选保留常规成功直通、对其他直连用可取消限量预览，复用 Media3 extractors 确认渐进容器。HTTP 200 可在预算内预览，206 校验零起点/范围；错误响应头不能代替实际内容，也不是唯一拒绝理由。识别到 HLS 时显式设类型，并用现有有限点播/实际传输检查，不能判定时不原生入队。结果仍绑定同站源、会话、地址、请求头和 TTL；失败正常回退，保留前台优先与逐跳保护。
+- 先验收直连：普通和切换签名参数的 MP4、分片 MP4、MPEG-TS 等渐进容器、无/误后缀 HLS、服务器忽略 Range 正反、live/HTML/错误范围、取消/计费网络与原队列回归。宿主夹具验证实际探测器与 HTTP 路径；设备夹具要能区分前缀读、真实下一集媒体提前读、原生接管，设备由用户启动复测。回滚独立提交，不影响上轮恢复点。DASH/SS 多资源、外部共享代理、DRM、需额外解析和交替轨道须按资源所有权和缓存接用另验收，不以拒绝或仅解析声称已预载。
+
+- 独立审查确认：常规后缀也可能与媒体内容冲突；206 未知总长合法，而 chunked 响应实际长度仍须吻合。4 项审查用例红转绿（F:/temp/esp8-multiformat-review-red.log）。新增 HLS 会扩大分片/密钥独立请求的凭据与 DNS 保护缺口，已撤回新增 HLS 入队，只留原有 HLS VOD 准入；无/误后缀 HLS 的接入应跟完成逐请求隔离的传输一起交付。已确认图片、无受支持视频轨道、直播及不适配轨道不会走原生接管（VodEpisodeQueue.advance/hasSupportedSuccessorVideo）。
+- 最终验收：最初三项误拒红测（F:/temp/esp8-multiformat-red.log），最终 Leanback 宿主 33/33（准入 16、HLS 6、解析会话 6、队列 5），Mobile ARM64 应用与测试 APK 同次成功（F:/temp/esp8-multiformat-review-final.log）。真实 H.264 TS 用例覆盖误后缀及前集结束前的实际媒体请求，已编译、未装包/运行。合法无 Range 200、未知总长 206、误后缀渐进媒体按内容识别；无后缀 HLS 与 .mp4 伪后缀 HLS 未进入新传输，原 .m3u8 正常 VOD 保留。
+- APK：F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，独立测试包 com.fongmi.android.tv.espseekproof，SHA-256 c9ff4ecb503cc60756f30db4d7b1370782a2e7588035618973f28f32c340dbd6。上一版 APK 保存在守护忽略产物区。
+
+**Recovery anchor：** 本原子阶段仅扩大安全直连渐进媒体，八文件验收通过，提交和注释标签以 task_guard.sh finish 记录为准。现有 HLS/MPV、主线、设备及远端不动。闭合后唯一下一步：在独立原子阶段收紧已准备 HLS 的实际子请求凭据和 DNS 边界，再接入无/误后缀 HLS；后续扩多变体、其他自适应和有状态源。设备真实切集由用户启动实测。
+
+
+## 2026-11-30 HLS 下一集复用普通播放解析与传输
+
+- 用户要求在当前集可播放的前提下尽量减少预载特有限制。现场 F:/temp/esp8-5560-20261130-0055/events.txt：00:49 HLS 被 URL 形状门槛拒；00:52 正常清单预览 3 秒失败，随后有界前缀很快读到 HLS；只复用取址。另一次无可用解析结果，不能归因 HLS。本阶段修前两条；从 29d9c591630c15d52302f845a9604c53622d7438 开守护 E-SP8-hls-preload-parity，主线脏路径与 5560 现用包不动。
+- A，2026-11-30：[锁定 DefaultHlsPlaylistParserFactory](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer_hls/src/main/java/androidx/media3/exoplayer/hls/playlist/DefaultHlsPlaylistParserFactory.java) 与 [DefaultHlsPlaylistTracker](https://github.com/fish2018/webhtv/blob/e3e922d5c01bc0b564849940fe589daf37360d15/libraries/exoplayer_hls/src/main/java/androidx/media3/exoplayer/hls/playlist/DefaultHlsPlaylistTracker.java#L410-L448) 用同一解析器区分多变体和媒体清单，实际从主播放组开始而非遍历所有码率；[RFC 8216 §4.3.3.4](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.3.4) 以 ENDLIST 表示不再添加分片，并不要求 URL 后缀。现有 NextEpisodeCache 已用同 pin 解析器及 2 MiB 预算；不另建格式清单/协议或变更依赖、ABI。协议判据和行为由一手代码/标准与现有夹具足够核对，不依赖二手基准或他家未锁版本。
+- 比较：不改保留两条确定误拒；完全交给原生入队会在未区分直播、后台目标/凭据前开始准备，且未来项错误可能使当前集 onRefresh；选复用 Media3 解析与普通 HLS 媒体源，完整首读用于资格判断，不重复独立 3 秒确认；必要时读清单，主清单只核验首个声明的媒体流，实际多码率选择由 Media3。解析后仍区分有限点播、DRM 及资源目标；当前优先、取消与一次回退保留。传输中源站剧集凭据不转交其他源，但准许公共 CDN 和目标自身的已配置请求规则；DNS 和直接 IP 同样拒绝环回/未指定/链路本地。仅影响 prepared，普通播放、MPV 和共享代理会话策略不改变。
+- 验收：过去被当成普通播放回退的无/误后缀和正常后缀 HLS 使用同一个首次完整清单达成候选；主清单多码率只探初始流并隔离跨源凭据；直播、不合格资源、取消及原渐进/MPV 路径回归。设备夹具须证明当前集结束前真正 GET 密钥和分片，真实 5560 由用户启动复测。回滚此阶段原子提交。
+
+- 红绿证据：旧版无/误后缀及多码率 2 项准确失败（F:/temp/esp8-hls-parity-red.log）；审查普通 Media3 的清单头后，另补宽松空白+AES-128 正常播放同等准入红测（F:/temp/esp8-hls-parity-whitespace-red.log）。新版宿主 32/32：通用/HLS 与保护 21、解析会话 6、队列 5；应用及 AndroidTest ARM64 APK 成功（F:/temp/esp8-hls-parity-final.log）。设备用例包含无后缀有签名的双变体清单、旧集结束前实际读取分片/密钥、同一 Exo 原生切集；只编译，未操作 5560。
+- 候选 APK：F:/wmp/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk，包名 com.fongmi.android.tv.espseekproof，SHA-256 34f43df1947e6df6e01f94eb8092520ddd79fbb53b67b5e6b88c4063e23ca44b。上一版 APK 已归档到原守护忽略区。
+
+- 独立审查的两项阻断均通过红绿验证：候选请求的 auth 按 scheme/host/port 复制为私有状态，不写前台；站源头只保留源内，跨源仅带通用媒体头，目的端显式配置通过单独拦截器快照处理；预载源自身的 401/403 绑定 mediaId 并触发一次普通回退。未入队的预解析复用不再标记预载传输。另拒绝只有 preload hint 的空表。现有 MPV 拦截器入口仍使用原重定向语义。
+- 新守护 E-SP8-hls-preload-isolated 领用本任务原七文件草稿，加两处 catvod 拦截器。五项审查红测 F:/temp/esp8-hls-isolation-red-direct.log；用 --no-build-cache 避开共享 Gradle 缓存竞争后，绿测 36/36 和 Mobile ARM64 应用/设备夹具构建成功（F:/temp/esp8-hls-isolation-final.log）。最终候选 APK SHA-256 f148ce8b50c8c9b26d4c0540b0c7b737a268c1659e27f4de59716dbbe2743ecb。
+- 用户设置本轮无人值守实播目标，已通过只读历史确认 5560 的隔离包 com.fongmi.android.tv.espseekproof 最近两条为《藏海传》《沉靡》。只允许同包保留数据更新；旧包 c9ff4ecb… 在前一守护忽略产物区，主线和正式包不动。
+
+- **5560 两条实际线路验收通过。** 只对隔离包使用保留数据的升级，设备 APK 摘要核实为最终候选。通过原最近观看线路、定位在片尾前、让当前集自然播完，未手点下一集。《藏海传》热播[采] 线路2(lz) 第 4→5 集：HLS 首读和单变体通过，01:53:29.172 入队、01:53:50.301 原生接管；《沉靡》木偶[盘] E03→E04：渐进前缀通过，02:01:01.093 入队、02:02:22.165 原生接管。媒体会话和历史记录分别确认目标集，退出回到最近观看。脱敏证据 F:/temp/esp8-5560-night-replay/review.md。读字节事件不能可靠按未来集归因，不据此报预读字节或全线路覆盖。正式包未动。
+
+**Recovery anchor：** 用户指定两条实际验收已通过，源的局部回滚以本原子提交/本地恢复标签为准。守护闭合以 task_guard.sh finish 结果为准。正式包、主线和远端未改。

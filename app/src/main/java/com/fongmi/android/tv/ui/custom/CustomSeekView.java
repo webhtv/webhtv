@@ -225,6 +225,8 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
 
     private void seekToTimeBarPosition(long positionMs) {
         beginPendingSeek(positionMs);
+        SpiderDebug.log("playback-seek", "phase=command_dispatch source=time_bar fromMs=%d targetMs=%d",
+                pendingSeekOrigin, positionMs);
         player.seekTo(positionMs);
         updateProgress();
         player.play();
