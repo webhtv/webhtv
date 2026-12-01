@@ -24,18 +24,26 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.fail;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28, application = App.class, shadows = {
         PlayerOsdRebufferDurationTest.PlayerShadow.class,
-        PlayerOsdNetworkStrategyTest.ControllerShadow.class,
+        PlayerOsdRebufferDurationTest.SnapshotObserver.class,
+        PlayerOsdRebufferDurationTest.EmptySnapshotObserver.class,
         PlayerOsdNetworkStrategyTest.GpuShadow.class,
         PlayerOsdNetworkStrategyTest.ResourceShadow.class})
 @ConscryptMode(ConscryptMode.Mode.OFF)
@@ -52,6 +60,7 @@ public class PlayerOsdRebufferDurationTest {
         originalSnapshot = PlaybackAnalyticsListener.getSnapshot();
         PlayerSetting.putOsdDiagnostics(true);
         Locale.setDefault(Locale.US);
+        EmptySnapshotObserver.calls = 0;
     }
 
     @After
@@ -59,6 +68,7 @@ public class PlayerOsdRebufferDurationTest {
         PlayerSetting.putOsdDiagnostics(originalDiagnostics);
         Locale.setDefault(originalLocale);
         ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", originalSnapshot);
+        EmptySnapshotObserver.calls = 0;
     }
 
     @Test
@@ -168,6 +178,152 @@ public class PlayerOsdRebufferDurationTest {
         assertEquals(1, fixture.source.totalReads);
     }
 
+    @Test
+    public void emptyFactoryObserverStillConstructsRealIndependentEmptyRecords() {
+        EmptySnapshotObserver.calls = 0;
+        PlaybackAnalyticsListener.Snapshot first = PlaybackAnalyticsListener.Snapshot.empty();
+        PlaybackAnalyticsListener.Snapshot second = PlaybackAnalyticsListener.Snapshot.empty();
+        assertEmptySnapshot(first);
+        assertEmptySnapshot(second);
+        assertNotSame(first, second);
+        assertEquals(2, EmptySnapshotObserver.calls);
+    }
+
+    @Test
+    public void fiveNonExoRefreshesReuseEmptySnapshotWithoutCallingFactoryAgain() {
+        for (int type : new int[]{PlayerSetting.IJK, PlayerSetting.MPV, PlayerSetting.SYSTEM}) {
+            Fixture fixture = new Fixture();
+            fixture.source.type = type;
+            EmptySnapshotObserver.calls = 0;
+            for (int i = 0; i < 5; i++) fixture.bind(fixture.player);
+            fixture.assertRebuffer("0 次");
+            assertEquals(5, fixture.source.countReads);
+            assertEquals(0, fixture.source.totalReads);
+            assertEquals(5, fixture.observer.snapshots.size());
+            for (PlaybackAnalyticsListener.Snapshot captured : fixture.observer.snapshots) assertEmptySnapshot(captured);
+            System.out.println("c61-empty-snapshot type=" + type + " binds=5 factoryCalls=" + EmptySnapshotObserver.calls);
+            assertEquals("an immutable empty diagnostics sentinel needs no per-refresh allocation", 0, EmptySnapshotObserver.calls);
+            for (PlaybackAnalyticsListener.Snapshot captured : fixture.observer.snapshots) {
+                assertSame(fixture.observer.snapshots.get(0), captured);
+            }
+        }
+    }
+
+    @Test
+    public void separateControllersShareOnlyTheImmutableEmptySentinel() {
+        Fixture first = new Fixture();
+        Fixture second = new Fixture();
+        first.source.type = PlayerSetting.MPV;
+        second.source.type = PlayerSetting.IJK;
+        first.source.count = 1;
+        first.source.totalMs = 3_500;
+        second.source.count = 2;
+        second.source.totalMs = 8_000;
+        EmptySnapshotObserver.calls = 0;
+        first.bind(first.player);
+        second.bind(second.player);
+        first.assertRebuffer("1 次 / 3.5 s");
+        second.assertRebuffer("2 次 / 8.0 s");
+        assertEmptySnapshot(first.observer.snapshots.get(0));
+        assertEmptySnapshot(second.observer.snapshots.get(0));
+        assertEquals(0, EmptySnapshotObserver.calls);
+        assertSame(first.observer.snapshots.get(0), second.observer.snapshots.get(0));
+    }
+
+    @Test
+    public void switchingKernelsKeepsLiveExoAndNativeDataSeparate() {
+        Fixture fixture = new Fixture();
+        PlaybackAnalyticsListener.Snapshot error = new PlaybackAnalyticsListener.Snapshot("", "", null, "", null,
+                0, 0, 0, 0, 0, 0, 2, 4_500, 0, false,
+                "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", "", null, "", "", false, "");
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", error);
+        fixture.source.type = PlayerSetting.EXO;
+        EmptySnapshotObserver.calls = 0;
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("2 次 / 4.5 s");
+        assertSame(error, fixture.observer.snapshots.get(0));
+        assertEquals("播放器报错，先看错误行", fixture.row("结论"));
+        fixture.source.type = PlayerSetting.MPV;
+        fixture.source.count = 3;
+        fixture.source.totalMs = 8_000;
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("3 次 / 8.0 s");
+        assertEmptySnapshot(fixture.observer.snapshots.get(1));
+        assertFalse(fixture.main.getText().toString().contains("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"));
+        assertEquals("正常", fixture.row("结论"));
+        fixture.source.type = PlayerSetting.EXO;
+        setSnapshot(4, 6_000);
+        PlaybackAnalyticsListener.Snapshot changed = PlaybackAnalyticsListener.getSnapshot();
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("4 次 / 6.0 s");
+        assertSame(changed, fixture.observer.snapshots.get(2));
+        fixture.source.type = PlayerSetting.IJK;
+        fixture.source.count = 5;
+        fixture.source.totalMs = 9_500;
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("5 次 / 9.5 s");
+        assertEmptySnapshot(fixture.observer.snapshots.get(3));
+        assertEquals(2, fixture.source.countReads);
+        assertEquals(2, fixture.source.totalReads);
+        assertEquals(0, EmptySnapshotObserver.calls);
+        assertSame(fixture.observer.snapshots.get(1), fixture.observer.snapshots.get(3));
+    }
+
+    @Test
+    public void hiddenPanelDoesNotUseSnapshotUntilRestoredWithFreshNativeData() {
+        Fixture fixture = new Fixture();
+        EmptySnapshotObserver.calls = 0;
+        fixture.bind(null);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(true);
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", true);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", false);
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        assertEquals(0, EmptySnapshotObserver.calls);
+        assertEquals(0, fixture.observer.snapshots.size());
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", true);
+        fixture.source.count = 1;
+        fixture.source.totalMs = 3_500;
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("1 次 / 3.5 s");
+        assertEquals(View.VISIBLE, fixture.panel.getVisibility());
+        assertEquals(1, fixture.observer.snapshots.size());
+        assertEmptySnapshot(fixture.observer.snapshots.get(0));
+        assertEquals(0, EmptySnapshotObserver.calls);
+    }
+
+    private static void assertEmptySnapshot(PlaybackAnalyticsListener.Snapshot snapshot) {
+        assertEquals("", snapshot.state());
+        assertEquals("", snapshot.videoDecoderName());
+        assertNull(snapshot.videoFormat());
+        assertEquals("", snapshot.audioDecoderName());
+        assertNull(snapshot.audioFormat());
+        assertEquals(0, snapshot.droppedFrames());
+        assertEquals(0, snapshot.positionMs());
+        assertEquals(0, snapshot.bufferedMs());
+        assertEquals(0, snapshot.bandwidthEstimate());
+        assertEquals(0, snapshot.lastLoadTimeMs());
+        assertEquals(0, snapshot.lastLoadBytes());
+        assertEquals(0, snapshot.rebufferCount());
+        assertEquals(0, snapshot.rebufferTotalMs());
+        assertEquals(0, snapshot.rebufferStartMs());
+        assertFalse(snapshot.everReady());
+        assertEquals("", snapshot.errorCode());
+        assertEquals("", snapshot.errorMessage());
+        assertNull(snapshot.errorFormat());
+        assertEquals("", snapshot.errorDecoderName());
+        assertEquals("", snapshot.errorDiagnosticInfo());
+        assertFalse(snapshot.errorSecureDecoderRequired());
+        assertEquals("", snapshot.errorCause());
+    }
+
     private static void setSnapshot(int count, long totalMs) {
         var snapshot = new PlaybackAnalyticsListener.Snapshot("", "", null, "", null,
                 0, 0, 0, 0, 0, 0, count, totalMs, 0, false, "", "", null, "", "", false, "");
@@ -178,6 +334,7 @@ public class PlayerOsdRebufferDurationTest {
         final PlayerManager player = new PlayerManager(null);
         final PlayerShadow source = Shadow.extract(player);
         final PlayerOsdController controller;
+        final SnapshotObserver observer;
         final TextView main;
         final View panel;
 
@@ -195,6 +352,7 @@ public class PlayerOsdRebufferDurationTest {
                         @Override
                         public String getTitle() { return ""; }
                     }, 14f);
+            observer = Shadow.extract(controller);
             ReflectionHelpers.setField(controller, "diagnosticsVisible", true);
             root.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY));
@@ -206,6 +364,15 @@ public class PlayerOsdRebufferDurationTest {
                     ReflectionHelpers.ClassParameter.from(PlayerManager.class, player));
         }
 
+        String row(String label) {
+            String prefix = label + "  ";
+            for (String line : main.getText().toString().split("\n")) {
+                if (line.startsWith(prefix)) return line.substring(prefix.length());
+            }
+            fail("missing diagnostic row: " + label);
+            return "";
+        }
+
         void assertRebuffer(String expected) {
             for (String line : main.getText().toString().split("\n")) {
                 if (!line.startsWith("播放  ")) continue;
@@ -215,6 +382,31 @@ public class PlayerOsdRebufferDurationTest {
                 return;
             }
             fail("missing playback diagnostics row");
+        }
+    }
+
+    @Implements(value = PlaybackAnalyticsListener.Snapshot.class, isInAndroidSdk = false)
+    public static class EmptySnapshotObserver {
+        static int calls;
+
+        @Implementation
+        protected static PlaybackAnalyticsListener.Snapshot empty() {
+            calls++;
+            return Shadow.directlyOn(PlaybackAnalyticsListener.Snapshot.class, "empty");
+        }
+    }
+
+    @Implements(PlayerOsdController.class)
+    public static class SnapshotObserver extends PlayerOsdNetworkStrategyTest.ControllerShadow {
+        @RealObject PlayerOsdController real;
+        final List<PlaybackAnalyticsListener.Snapshot> snapshots = new ArrayList<>();
+
+        @Implementation
+        protected String getErrorText(PlayerManager player, PlaybackAnalyticsListener.Snapshot snapshot) {
+            snapshots.add(snapshot);
+            return Shadow.directlyOn(real, PlayerOsdController.class, "getErrorText",
+                    ReflectionHelpers.ClassParameter.from(PlayerManager.class, player),
+                    ReflectionHelpers.ClassParameter.from(PlaybackAnalyticsListener.Snapshot.class, snapshot));
         }
     }
 

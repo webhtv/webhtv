@@ -77,6 +77,8 @@ public class PlayerOsdController {
         }
     }
 
+    private static final PlaybackAnalyticsListener.Snapshot EMPTY_DIAGNOSTICS_SNAPSHOT =
+            PlaybackAnalyticsListener.Snapshot.empty();
     private static volatile String cachedDeviceText;
     private static volatile String cachedSystemText;
     private static volatile String cachedWebViewText;
@@ -1009,7 +1011,7 @@ public class PlayerOsdController {
     private DiagnosticsText getDiagnostics(PlayerManager player) {
         GpuLoadMonitor.process().requestSample();
         resourceMonitor.requestSample();
-        PlaybackAnalyticsListener.Snapshot snapshot = player.isExo() ? PlaybackAnalyticsListener.getSnapshot() : PlaybackAnalyticsListener.Snapshot.empty();
+        PlaybackAnalyticsListener.Snapshot snapshot = player.isExo() ? PlaybackAnalyticsListener.getSnapshot() : EMPTY_DIAGNOSTICS_SNAPSHOT;
         Format video = snapshot.videoFormat() != null ? snapshot.videoFormat() : snapshot.errorFormat() != null ? snapshot.errorFormat() : player.getVideoFormat();
         Format audio = snapshot.audioFormat();
         int playbackState = player.getPlaybackState();
