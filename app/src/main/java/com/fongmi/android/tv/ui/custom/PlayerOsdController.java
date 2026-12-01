@@ -1024,6 +1024,7 @@ public class PlayerOsdController {
         long stableThroughput = 0;
         long consumption = 0;
         String strategy = "";
+        String currentNetworkSpeed = "";
         if (player.isExo() && !localSource) {
             stableThroughput = player.getNetworkProtectionStableThroughput();
             consumption = player.getNetworkProtectionConsumption();
@@ -1032,9 +1033,9 @@ public class PlayerOsdController {
                     TextUtils.isEmpty(networkProtection) ? "" : networkProtection,
                     "可支撑 " + formatNetworkProtectionRatio(player.getNetworkProtectionSupportedSpeed()),
                     "当前 " + formatNetworkProtectionRatio(player.getEffectiveSpeed()));
+            currentNetworkSpeed = !TextUtils.isEmpty(lastSpeedText)
+                    ? lastSpeedText : getBandwidthEstimateText(snapshot);
         }
-        String currentNetworkSpeed = !TextUtils.isEmpty(lastSpeedText)
-                ? lastSpeedText : getBandwidthEstimateText(snapshot);
         String network = localSource ? "本地文件 / 不检测网速" : player.isExo() ? join(" / ",
                 !TextUtils.isEmpty(currentNetworkSpeed) ? "当前 " + currentNetworkSpeed : "",
                 consumption > 0 ? "消费需求 " + formatBitrate(consumption) : "",
