@@ -20,8 +20,10 @@ import com.fongmi.android.tv.bean.Backup;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.bean.SyncOptions;
 import com.fongmi.android.tv.databinding.DialogOneKeySyncBinding;
+import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.server.LanClient;
+import com.fongmi.android.tv.server.LegacyLanPush;
 import com.fongmi.android.tv.server.LanSyncProtocol;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.fongmi.android.tv.server.Server;
@@ -91,6 +93,10 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
     private long prepareStart;
     private long prepareUpdate;
     private volatile boolean syncing;
+    private LegacyPushConfirmDialog.Pending legacyConsent;
+    private volatile boolean legacySending;
+    private volatile long legacyGeneration;
+    private final LegacyOperationSlot legacyOperation = new LegacyOperationSlot();
     private boolean toRemote = true;
     private boolean scanning;
     private boolean focusFirstOnNextDevice;
@@ -138,7 +144,9 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
         binding.selectAll.setOnClickListener(v -> toggleSelection());
         binding.spider.setOnCheckedChangeListener((buttonView, isChecked) -> updateSyncPathsVisible());
         binding.syncPaths.setOnClickListener(v -> SyncPathDialog.show(this, this::updateSyncPathSummary));
+        binding.legacyConfig.setOnClickListener(v -> sendLegacyConfig());
         binding.start.setOnClickListener(v -> {
+            if (legacySending) { cancelLegacy(); return; }
             if (syncing) cancelSync();
             else startSync();
         });
@@ -153,6 +161,7 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
     }
 
     private void refresh() {
+        cancelLegacy();
         restartScan();
         selected = null;
         binding.options.setVisibility(View.GONE);
@@ -163,6 +172,7 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
     }
 
     private void changeDevice() {
+        cancelLegacy();
         restartScan();
         selected = null;
         binding.options.setVisibility(View.GONE);
@@ -189,8 +199,10 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
 
     private void setToRemote(boolean value) {
         if (toRemote == value) return;
+        cancelLegacy();
         toRemote = value;
         updateDirection();
+        updateLegacyConfigButton();
     }
 
     private void updateDirectionGroup() {
@@ -263,6 +275,7 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
     }
 
     private void setSelected(Device device) {
+        cancelLegacy();
         stopScan();
         selected = device;
         binding.options.setVisibility(View.VISIBLE);
@@ -273,6 +286,7 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
         updateDirection();
         updateSelectButton();
         updateVisible();
+        updateLegacyConfigButton();
         binding.start.requestFocus();
     }
 
@@ -359,7 +373,106 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
         setSelected(item);
     }
 
+    private void sendLegacyConfig() {
+        if (selected == null || !toRemote || syncing || legacySending || binding == null || !binding.legacyConfig.isEnabled()) return;
+        Device snapshot = LegacyPushConfirmDialog.snapshot(selected);
+        LegacyLanPush.Target target;
+        try { target = LegacyLanPush.target(snapshot); }
+        catch (IOException e) { Notify.show(getString(R.string.legacy_push_failed, Objects.toString(e.getMessage(), ""))); return; }
+        long generation = ++legacyGeneration;
+        legacyConsent = LegacyPushConfirmDialog.confirmConfig(requireActivity(), snapshot, () -> legacyCurrent(generation, snapshot), () -> {
+            if (!legacyCurrent(generation, snapshot)) return;
+            legacySending = true;
+            updateLegacyConfigButton();
+            binding.start.setText(R.string.sync_cancel);
+            binding.start.setEnabled(true);
+            binding.changeDevice.setEnabled(true);
+            binding.directionPush.setEnabled(false);
+            binding.directionPull.setEnabled(false);
+            Task.execute(() -> {
+                try {
+                    if (generation != legacyGeneration || !legacySending) return;
+                    LegacyLanPush.Operation operation = LegacyLanPush.config(target,
+                            LegacyLanPush.configRows(AppDatabase.get().getConfigDao().findAll()));
+                    App.post(() -> {
+                        if (!legacyCurrent(generation, snapshot) || !legacySending) { operation.cancel(); return; }
+                        if (!legacyOperation.publish(generation, legacyGeneration, operation)) return;
+                        Task.execute(() -> {
+                            String failure = null;
+                            try {
+                                if (generation != legacyGeneration || !legacySending) { operation.cancel(); return; }
+                                operation.execute();
+                            } catch (Exception e) { failure = Objects.toString(e.getMessage(), ""); }
+                            String message = failure;
+                            App.post(() -> finishLegacy(generation, message == null ? 0 : 1, message));
+                        });
+                    });
+                } catch (Exception e) {
+                    String message = Objects.toString(e.getMessage(), "");
+                    App.post(() -> finishLegacy(generation, 1, message));
+                }
+            });
+        }, () -> { if (generation == legacyGeneration) cancelLegacy(); });
+    }
+
+    private boolean legacyCurrent(long generation, Device target) {
+        return binding != null && isAdded() && !isRemoving() && generation == legacyGeneration
+                && selected != null && selected.getUuid().equals(target.getUuid())
+                && selected.getIp().equals(target.getIp()) && toRemote && !syncing;
+    }
+
+    private void finishLegacy(long generation, int status, String message) {
+        if (binding == null || generation != legacyGeneration) return;
+        legacySending = false;
+        legacyOperation.clear();
+        updateLegacyConfigButton();
+        binding.start.setText(R.string.sync_start);
+        binding.start.setEnabled(true);
+        binding.changeDevice.setEnabled(!syncing);
+        binding.directionPush.setEnabled(!syncing);
+        binding.directionPull.setEnabled(!syncing);
+        if (status == 0) Notify.show(R.string.legacy_push_received_config);
+        else Notify.show(getString(R.string.legacy_push_failed, message));
+    }
+
+    private void cancelLegacy() {
+        ++legacyGeneration;
+        if (legacyConsent != null) legacyConsent.close();
+        legacyOperation.cancel();
+        boolean wasSending = legacySending;
+        legacySending = false;
+        updateLegacyConfigButton();
+        if (binding != null && wasSending) {
+            binding.start.setText(R.string.sync_start);
+            binding.start.setEnabled(true);
+            binding.changeDevice.setEnabled(!syncing);
+            binding.directionPush.setEnabled(!syncing);
+            binding.directionPull.setEnabled(!syncing);
+        }
+    }
+
+    static final class LegacyOperationSlot {
+        private LegacyLanPush.Operation operation;
+        synchronized boolean publish(long expected, long current, LegacyLanPush.Operation pending) {
+            if (expected != current) { pending.cancel(); return false; }
+            operation = pending;
+            return true;
+        }
+        synchronized void cancel() {
+            if (operation != null) operation.cancel();
+            operation = null;
+        }
+        synchronized void clear() { operation = null; }
+    }
+
+    private void updateLegacyConfigButton() {
+        if (binding == null) return;
+        binding.legacyConfig.setEnabled(selected != null && toRemote && !syncing && !legacySending);
+    }
+
     private void startSync() {
+        if (legacySending) return;
+        cancelLegacy();
         if (selected == null) {
             Notify.show(R.string.sync_select_device_first);
             return;
@@ -369,6 +482,7 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
         boolean direction = toRemote;
         long generation = ++syncGeneration;
         binding.start.setEnabled(false);
+        binding.legacyConfig.setEnabled(false);
         binding.changeDevice.setEnabled(false);
         binding.directionPush.setEnabled(false);
         binding.directionPull.setEnabled(false);
@@ -566,6 +680,7 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
 
     private void setSyncing(boolean syncing) {
         this.syncing = syncing;
+        updateLegacyConfigButton();
         binding.progressWrap.setVisibility(syncing ? View.VISIBLE : View.GONE);
         binding.progressBox.setVisibility(syncing ? View.VISIBLE : View.GONE);
         binding.start.setText(syncing ? R.string.sync_cancel : R.string.sync_start);
@@ -650,6 +765,7 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
         // 关掉对话框同样作废代际：在途回调随后会走到 App.post 里，而那时 binding 已经销毁，
         // 继续 setSyncing(...) 会碰已解绑的视图。代际不等即丢弃，归档仍照常清理。
         ++syncGeneration;
+        cancelLegacy();
         if (syncCall != null) syncCall.cancel();
         syncing = false;
         super.onDestroyView();

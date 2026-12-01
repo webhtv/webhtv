@@ -19,6 +19,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.databinding.DialogDeviceBinding;
 import com.fongmi.android.tv.server.LanClient;
+import com.fongmi.android.tv.server.LegacyLanPush;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.ui.adapter.SyncDeviceAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
@@ -67,6 +68,11 @@ public class ApkPushDialog extends BaseBottomSheetDialog implements SyncDeviceAd
     private SyncDeviceAdapter adapter;
     private ScanTask scanTask = new ScanTask(this);
     private Call uploadCall;
+    private LegacyLanPush.Target legacyTarget;
+    private volatile LegacyLanPush.Operation legacyOperation;
+    private volatile long legacyGeneration;
+    private boolean legacyTransfer;
+    private LegacyPushConfirmDialog.Pending legacyConsent;
     private File apk;
     private Future<?> preparation;
     private volatile boolean pushing;
@@ -116,11 +122,17 @@ public class ApkPushDialog extends BaseBottomSheetDialog implements SyncDeviceAd
             binding.title.setText(R.string.apk_push_preparing);
             binding.refresh.setVisibility(View.GONE);
             DialogDeviceBinding current = binding;
-            Device device = LanRemotePairDialog.snapshot(target);
+            Device device = LegacyPushConfirmDialog.snapshot(target);
+            long generation = ++legacyGeneration;
+            String fileName = getDisplayName(requireContext());
             App.post(() -> {
-                if (binding != current || !isAdded()) return;
-                LanRemotePairDialog.withPairing(requireActivity(), device, () -> binding == current,
-                        () -> prepare(device, current), () -> { if (binding == current) dismissAllowingStateLoss(); });
+                if (!active(current, generation)) return;
+                legacyConsent = LegacyPushConfirmDialog.chooseApk(requireActivity(), device, fileName, () -> active(current, generation),
+                        () -> LanRemotePairDialog.withPairing(requireActivity(), device, () -> active(current, generation),
+                                () -> { if (active(current, generation)) prepare(device, current, generation); },
+                                () -> { if (active(current, generation)) dismissAllowingStateLoss(); }),
+                        () -> prepareLegacy(device, current, generation),
+                        () -> { if (active(current, generation)) { ++legacyGeneration; dismissAllowingStateLoss(); } });
             });
         }
     }
@@ -130,42 +142,53 @@ public class ApkPushDialog extends BaseBottomSheetDialog implements SyncDeviceAd
         binding.refresh.setOnClickListener(view -> refresh());
     }
 
-    private void prepare(Device device, DialogDeviceBinding current) {
+    private void prepareLegacy(Device device, DialogDeviceBinding current, long generation) {
+        try {
+            if (!active(current, generation)) return;
+            legacyTarget = LegacyLanPush.target(device);
+            legacyTransfer = true;
+            if (active(current, generation)) prepare(device, current, generation);
+        } catch (IOException e) {
+            if (active(current, generation)) fail(current, device, getString(R.string.legacy_push_failed, e.getMessage()));
+        }
+    }
+
+    private void prepare(Device device, DialogDeviceBinding current, long generation) {
         Context context = requireContext().getApplicationContext();
         preparation = Task.submit(() -> {
             File temp = null;
             try {
                 String name = getDisplayName(context);
                 if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".apk")) {
-                    App.post(() -> fail(current, device, R.string.apk_push_invalid));
+                    App.post(() -> { if (active(current, generation)) fail(current, device, R.string.apk_push_invalid); });
                     return;
                 }
                 name = sanitize(name);
                 temp = Path.cache("apk-push-" + System.currentTimeMillis() + ".apk");
                 copyUri(context, temp);
                 if (context.getPackageManager().getPackageArchiveInfo(temp.getAbsolutePath(), 0) == null) {
-                    App.post(() -> fail(current, device, R.string.apk_push_invalid));
+                    App.post(() -> { if (active(current, generation)) fail(current, device, R.string.apk_push_invalid); });
                     return;
                 }
                 String digest = sha256(temp);
-                if (Thread.currentThread().isInterrupted()) return;
+                if (Thread.currentThread().isInterrupted() || !active(current, generation)) return;
                 File file = temp;
                 String fileName = name;
                 App.post(() -> {
-                    if (binding != current) {
+                    if (!active(current, generation)) {
                         Path.clear(file);
                         return;
                     }
                     apk = file;
                     binding.title.setText(getString(R.string.apk_push_ready, fileName, FileUtil.byteCountToDisplaySize(file.length())));
                     pushing = true;
-                    upload(current, device, file, fileName, digest, 0);
+                    upload(current, device, file, fileName, digest, 0, generation);
                 });
                 temp = null;
             } catch (ApkPreparationException e) {
-                App.post(() -> fail(current, device, e.message));
+                App.post(() -> { if (active(current, generation)) fail(current, device, e.message); });
             } catch (Exception e) {
-                if (!Thread.currentThread().isInterrupted()) App.post(() -> fail(current, device, R.string.apk_push_read_failed));
+                if (!Thread.currentThread().isInterrupted()) App.post(() -> { if (active(current, generation)) fail(current, device, R.string.apk_push_read_failed); });
             } finally {
                 if (temp != null) Path.clear(temp);
             }
@@ -196,6 +219,7 @@ public class ApkPushDialog extends BaseBottomSheetDialog implements SyncDeviceAd
                 while ((count = input.read(buffer)) != -1) {
                     if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                     written += count;
+                    if (written > 512L * 1024 * 1024) throw new ApkPreparationException(R.string.apk_push_invalid);
                     if (available > 0 && written + 16L * 1024 * 1024 > available) throw new ApkPreparationException(R.string.apk_push_no_space);
                     output.write(buffer, 0, count);
                 }
@@ -249,7 +273,8 @@ public class ApkPushDialog extends BaseBottomSheetDialog implements SyncDeviceAd
         if (callback != null) callback.onSelected(device);
     }
 
-    private void upload(DialogDeviceBinding current, Device device, File file, String fileName, String sha256, int retry) {
+    private void upload(DialogDeviceBinding current, Device device, File file, String fileName, String sha256, int retry, long generation) {
+        if (legacyTransfer) { uploadLegacy(current, device, file, fileName, generation); return; }
         Task.execute(() -> {
             RequestBody fileBody = new ProgressRequestBody(file, APK, (written, total) -> onProgress(current, written, total));
             MultipartBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)
@@ -301,7 +326,7 @@ public class ApkPushDialog extends BaseBottomSheetDialog implements SyncDeviceAd
                                 dismissAllowingStateLoss();
                             } else if (!LanRemotePairDialog.repairable(message) && retry < MAX_RETRY) {
                                 App.post(() -> {
-                                    if (binding == current && pushing) upload(current, device, file, fileName, sha256, retry + 1);
+                                    if (binding == current && pushing) upload(current, device, file, fileName, sha256, retry + 1, generation);
                                 }, 600);
                             } else fail(current, device, message);
                         });
@@ -309,6 +334,42 @@ public class ApkPushDialog extends BaseBottomSheetDialog implements SyncDeviceAd
                 });
             });
         });
+    }
+
+    private boolean active(DialogDeviceBinding current, long generation) {
+        return binding == current && isAdded() && !isRemoving() && generation == legacyGeneration;
+    }
+
+    private void uploadLegacy(DialogDeviceBinding current, Device device, File file, String fileName, long generation) {
+        try {
+            LegacyLanPush.Operation operation = LegacyLanPush.apk(legacyTarget, file, fileName, (written, total) -> {
+                if (active(current, generation)) onProgress(current, written, total);
+            });
+            legacyOperation = operation;
+            Task.execute(() -> {
+                String failure = null;
+                try {
+                    if (!active(current, generation)) { operation.cancel(); return; }
+                    operation.execute();
+                } catch (IOException e) { failure = e.getMessage(); }
+                String error = failure;
+                App.post(() -> {
+                    if (!active(current, generation) || !pushing) return;
+                    if (error == null) {
+                        pushing = false;
+                        Notify.show(R.string.legacy_push_received_apk);
+                        dismissAllowingStateLoss();
+                    } else fail(current, device, getString(R.string.legacy_push_failed, error));
+                });
+            });
+        } catch (IOException e) { fail(current, device, getString(R.string.legacy_push_failed, e.getMessage())); }
+    }
+
+    private void fail(DialogDeviceBinding current, Device device, String message) {
+        if (binding != current || !isAdded()) return;
+        pushing = false;
+        Notify.show(message);
+        dismissAllowingStateLoss();
     }
 
     private void onProgress(DialogDeviceBinding current, long written, long total) {
@@ -363,6 +424,9 @@ public class ApkPushDialog extends BaseBottomSheetDialog implements SyncDeviceAd
 
     @Override
     public void onDestroyView() {
+        ++legacyGeneration;
+        if (legacyConsent != null) legacyConsent.close();
+        if (legacyOperation != null) legacyOperation.cancel();
         pushing = false;
         if (preparation != null) preparation.cancel(true);
         if (uploadCall != null) uploadCall.cancel();
