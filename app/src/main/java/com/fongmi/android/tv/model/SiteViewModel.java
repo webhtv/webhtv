@@ -11,6 +11,9 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.exception.ExtractException;
+import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.playback.vod.VodPlayRequest;
+import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.player.karaoke.KaraokeResult;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.setting.SiteBlockSetting;
@@ -51,6 +54,7 @@ public class SiteViewModel extends ViewModel {
     private final List<Future<?>> searchFuture;
     private final ListeningExecutorService playerExecutor;
     private final ListeningExecutorService isolatedPlayerExecutor;
+    private final VodPlaybackController playback = new VodPlaybackController();
     private final AtomicInteger searchEpoch;
     private final Object searchLock;
     private final Object isolatedPlayerLock;
@@ -130,8 +134,9 @@ public class SiteViewModel extends ViewModel {
     public SiteViewModel init() {
         search.setValue(null);
         searchProgress.setValue(null);
+        cancelDetailContent();
         result.setValue(null);
-        player.setValue(null);
+        cancelPlayerContent();
         action.setValue(null);
         return this;
     }
@@ -153,27 +158,83 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void detailContent(String key, String id, boolean refresh) {
-        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id, refresh));
+        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id, refresh), null, null, true);
+    }
+
+    public void cancelDetailContent() {
+        Objects.requireNonNull(taskIds.get(TaskType.RESULT)).incrementAndGet();
+        ListenableFuture<?> future = futures.remove(TaskType.RESULT);
+        if (future != null) future.cancel(true);
     }
 
     public void playerContent(String key, String flag, String id) {
-        execute(TaskType.PLAYER, player, () -> SiteApi.playerContent(key, flag, id));
+        playerContent(key, flag, id, null);
+    }
+
+    public void playerContent(String key, String flag, String id, SiteApi.PreparedVodPlayer prepared) {
+        playerContent(key, flag, id, com.fongmi.android.tv.setting.PlayerSetting.getActivePlayer(), prepared);
+    }
+
+    public void playerContent(String key, String flag, String id, int playerType, SiteApi.PreparedVodPlayer prepared) {
+        if (cleared) return;
+        VodPlayRequest request = VodPlayRequest.create(key, flag, id);
+        playback.requestPlayer(request);
+        cancelPlayerFuture();
+        player.setValue(null);
+        FluentFuture<Result> future;
+        try {
+            future = FluentFuture.from(playerExecutor.submit(
+                        () -> SiteApi.playerContent(request.getKey(), request.getFlag(), request.getId(),
+                                playerType, prepared)))
+                .withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+        } catch (RejectedExecutionException clearedExecutor) {
+            return;
+        }
+        futures.put(TaskType.PLAYER, future);
+        future.addCallback(Task.callback(
+                result -> publishPlayer(new PlaybackResult<>(request, result)),
+                error -> {
+                    if (error instanceof CancellationException) return;
+                    Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
+                    App.post(() -> {
+                        if (playback.applyPlayback(new PlaybackResult<>(request, failure), player::setValue)) {
+                            error.printStackTrace();
+                        }
+                    });
+                }
+        ), MoreExecutors.directExecutor());
+    }
+
+    public void adoptVodPlaylistResult(Result result, com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff handoff) {
+        if (handoff == null || cleared) return;
+        playback.invalidate();
+        cancelPlayerFuture();
+        try {
+            futures.put(TaskType.PLAYER, playerExecutor.submit(() -> SiteApi.commitExoPlaylistSource(handoff)));
+        } catch (RejectedExecutionException clearedExecutor) {
+            return;
+        }
+        player.setValue(result);
+    }
+
+    public void cancelPlayerContent() {
+        playback.invalidate();
+        cancelPlayerFuture();
+        player.setValue(null);
+    }
+
+    private void cancelPlayerFuture() {
+        ListenableFuture<?> future = futures.remove(TaskType.PLAYER);
+        if (future != null) future.cancel(true);
+    }
+
+    private void publishPlayer(PlaybackResult<VodPlayRequest> result) {
+        App.post(() -> playback.applyPlayback(result, player::setValue));
     }
 
     /** 按指定内核取播放地址：取址要按内核区分线路，所以内核必须显式传入而不是读全局默认。 */
     public void playerContent(String key, String flag, String id, int playerType) {
-        execute(TaskType.PLAYER, player, () -> SiteApi.playerContent(key, flag, id, playerType));
-    }
-
-    /**
-     * 换条目时使旧取流请求失效；LiveData 消费方只接受下一次请求或空值。
-     */
-    public void cancelPlayerContent() {
-        taskIds.get(TaskType.PLAYER).incrementAndGet();
-        ListenableFuture<?> future = futures.get(TaskType.PLAYER);
-        if (future != null) future.cancel(true);
-        player.setValue(null);
-        futures.remove(TaskType.PLAYER);
+        playerContent(key, flag, id, playerType, null);
     }
 
     /**
@@ -319,6 +380,11 @@ public class SiteViewModel extends ViewModel {
     }
 
     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable, Consumer<Result> onSuccess, Consumer<Throwable> onError) {
+        execute(type, liveData, callable, onSuccess, onError, false);
+    }
+
+    private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
+                         Consumer<Result> onSuccess, Consumer<Throwable> onError, boolean guardDelivery) {
         if (cleared) return;
         AtomicInteger taskId = Objects.requireNonNull(taskIds.get(type));
         int currentId = taskId.incrementAndGet();
@@ -336,32 +402,29 @@ public class SiteViewModel extends ViewModel {
         future.addCallback(Task.callback(
                 result -> {
                     if (taskId.get() != currentId) return;
-                    if (type == TaskType.PLAYER) App.post(() -> {
-                        if (taskId.get() != currentId) return;
-                        if (onSuccess != null) onSuccess.accept(result);
-                        liveData.setValue(result);
-                    });
-                    else {
-                        if (onSuccess != null) onSuccess.accept(result);
-                        liveData.postValue(result);
-                    }
+                    if (onSuccess != null) onSuccess.accept(result);
+                    publishResult(liveData, result, taskId, currentId, guardDelivery);
                 },
                 error -> {
                     if (taskId.get() != currentId) return;
                     if (error instanceof CancellationException) return;
+                    if (onError != null) onError.accept(error);
                     Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
-                    if (type == TaskType.PLAYER) App.post(() -> {
-                        if (taskId.get() != currentId) return;
-                        if (onError != null) onError.accept(error);
-                        liveData.setValue(failure);
-                    });
-                    else {
-                        if (onError != null) onError.accept(error);
-                        liveData.postValue(failure);
-                    }
+                    publishResult(liveData, failure, taskId, currentId, guardDelivery);
                     error.printStackTrace();
                 }
         ), MoreExecutors.directExecutor());
+    }
+
+    private void publishResult(MutableLiveData<Result> liveData, Result result, AtomicInteger taskId,
+                               int currentId, boolean guardDelivery) {
+        if (!guardDelivery) {
+            liveData.postValue(result);
+            return;
+        }
+        App.post(() -> {
+            if (taskId.get() == currentId) liveData.setValue(result);
+        });
     }
 
     public int stopSearch() {
@@ -387,6 +450,8 @@ public class SiteViewModel extends ViewModel {
         // 必须先置位再关池：反过来会留下「池已终止但 cleared=false」的窗口。
         cleared = true;
         stopSearch();
+        cancelDetailContent();
+        playback.invalidate();
         futures.values().forEach(future -> future.cancel(true));
         cancelPlayerContentIsolated();
         playerExecutor.shutdownNow();

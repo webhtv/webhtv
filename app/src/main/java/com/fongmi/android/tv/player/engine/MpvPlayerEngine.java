@@ -62,6 +62,9 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     private MpvPlayer player;
     private PlaySpec spec;
+    private record ProtectedVod(PlaySpec spec, String id, String uri, AutoCloseable lease) {}
+    private ProtectedVod pendingProtectedVod;
+    private ProtectedVod activeProtectedVod;
     private boolean playWhenReady;
     private boolean retriedFormat;
     private boolean surfaceDirect;
@@ -99,6 +102,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public void release() {
         player.release();
+        clearProtectedVodLeases();
     }
 
     public void prepareTerminalRelease() {
@@ -108,6 +112,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public Player rebuild(Player.Listener listener) {
         player.release();
+        cancelProtectedVod();
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "rebuild mpv decode=%d", decode);
         return player = buildPlayer(listener);
     }
@@ -179,17 +184,89 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, long position, boolean playWhenReady) {
+        cancelProtectedVod();
+        if (com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(spec.getParseResult()) && !hasProtectedVodLease(spec)) {
+            player.refuseUnleasedPreparedVod();
+            return;
+        }
+        if (activeProtectedVod != null && activeProtectedVod.spec() != spec) {
+            closeProtectedVod(activeProtectedVod);
+            activeProtectedVod = null;
+        }
         this.spec = spec;
         this.playWhenReady = playWhenReady;
         this.retriedFormat = false;
         player.setPlaybackTraceId(spec.getPlaybackTraceId());
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "start mpv decode=%d position=%d play=%s urlLen=%d headers=%d", decode, position, playWhenReady, spec.getUrl() == null ? 0 : spec.getUrl().length(), spec.getHeaders() == null ? 0 : spec.getHeaders().size());
-        MediaItem item = ExoUtil.getMediaItem(spec, decode);
+        MediaItem item = mediaItemForPlayback(spec);
         if (position > 0) player.setMediaItem(item, position);
         else player.setMediaItem(item);
         player.prepare();
         if (playWhenReady) player.play();
         else player.pause();
+    }
+
+    public boolean hasProtectedVodLease(PlaySpec target) {
+        return activeProtectedVod != null && activeProtectedVod.spec() == target;
+    }
+
+    public boolean appendProtectedVod(PlaySpec next, String mediaId, String proxyUri, AutoCloseable lease,
+                                      MpvPlayer.VodQueueListener listener) {
+        if (next == null || mediaId == null || lease == null || pendingProtectedVod != null || player == null
+                || next.getDrm() != null || next.isParseSource()) return false;
+        MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
+        if (!(lease instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)
+                || !transport.playbackUrl().equals(proxyUri)
+                || !player.appendProtectedVod(item, transport, listener)) return false;
+        pendingProtectedVod = new ProtectedVod(next, mediaId, proxyUri, lease);
+        return true;
+    }
+
+    public boolean commitProtectedVod(PlaySpec next, String mediaId) {
+        if (pendingProtectedVod == null || pendingProtectedVod.spec() != next
+                || !pendingProtectedVod.id().equals(mediaId) || !player.isProtectedVodCurrent(mediaId)
+                || !(pendingProtectedVod.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)) return false;
+        closeProtectedVod(activeProtectedVod);
+        activeProtectedVod = pendingProtectedVod;
+        pendingProtectedVod = null;
+        spec = next;
+        playWhenReady = player.getPlayWhenReady();
+        retriedFormat = false;
+        player.setPlaybackTraceId(next.getPlaybackTraceId());
+        player.completeProtectedVod(mediaId, transport);
+        return true;
+    }
+
+    public void cancelProtectedVod() {
+        if (player != null) player.cancelProtectedVod();
+        ProtectedVod old = pendingProtectedVod;
+        pendingProtectedVod = null;
+        closeProtectedVod(old);
+    }
+
+    private void clearProtectedVodLeases() {
+        cancelProtectedVod();
+        ProtectedVod old = activeProtectedVod;
+        activeProtectedVod = null;
+        closeProtectedVod(old);
+    }
+
+    private static void closeProtectedVod(ProtectedVod value) {
+        if (value == null) return;
+        com.fongmi.android.tv.utils.Task.execute(() -> {
+            try { value.lease().close(); } catch (Exception ignored) { }
+        });
+    }
+
+    private MediaItem mediaItemForPlayback(PlaySpec target) {
+        MediaItem item = ExoUtil.getMediaItem(target, decode);
+        var transport = activeProtectedVod != null && activeProtectedVod.spec() == target
+                && activeProtectedVod.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport lease ? lease : null;
+        player.bindCommittedVodAdTimeline(transport);
+        if (transport == null) return item;
+        var local = android.net.Uri.parse(transport.playbackUrl());
+        return item.buildUpon().setUri(local).setRequestMetadata(new MediaItem.RequestMetadata.Builder()
+                .setMediaUri(local).build()).build();
     }
 
     @Override
@@ -201,6 +278,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public void stop() {
         player.stop();
+        clearProtectedVodLeases();
     }
 
     @Override
@@ -918,7 +996,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     }
 
     private boolean shouldRetryFormat(PlaybackException e) {
-        if (retriedFormat || spec == null || spec.getFormat() != null) return false;
+        if (retriedFormat || spec == null || spec.getFormat() != null || isPreparedLeaseMissing(spec)) return false;
         String message = e.getMessage();
         if (isTerminalMpvError(message)) return false;
         return e.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
@@ -928,13 +1006,18 @@ public class MpvPlayerEngine implements PlayerEngine {
                 || e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED;
     }
 
+    private boolean isPreparedLeaseMissing(PlaySpec target) {
+        return com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(target.getParseResult()) && !hasProtectedVodLease(target);
+    }
+
     private ErrorAction retryFormat() {
+        if (spec == null || isPreparedLeaseMissing(spec)) return ErrorAction.FATAL;
         retriedFormat = true;
         spec.setFormat(MimeTypes.APPLICATION_M3U8);
         long position = Math.max(0, player.getCurrentPosition());
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "retryFormat mpv newFormat=%s position=%d", spec.getFormat(), position);
         player.stop();
-        MediaItem item = ExoUtil.getMediaItem(spec, decode);
+        MediaItem item = mediaItemForPlayback(spec);
         if (position > 0) player.setMediaItem(item, position);
         else player.setMediaItem(item);
         player.prepare();

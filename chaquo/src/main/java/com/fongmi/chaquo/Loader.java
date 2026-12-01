@@ -18,6 +18,7 @@ import okhttp3.Response;
 public class Loader {
 
     private final PyObject app;
+    private final java.util.Map<Spider, String> versions = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     public Loader() {
         startPythonOnce();
@@ -55,11 +56,67 @@ public class Loader {
     }
 
     public Spider spider(String api) {
+        return spider(api, false);
+    }
+
+    public Spider spider(String api, boolean trackVersion) {
         String name = scriptName(api);
         String source = source(api, name);
-        try (PyObject opened = app.callAttr("spider", Path.py().getAbsolutePath(), source, name)) {
-            List<PyObject> entry = opened.asList();
-            return new Spider(app, entry.get(0), api, entry.get(1));
+        if (!trackVersion) {
+            try (PyObject opened = app.callAttr("spider", Path.py().getAbsolutePath(), source, name)) {
+                List<PyObject> entry = opened.asList();
+                return new Spider(app, entry.get(0), api, entry.get(1));
+            }
+        }
+        var loaded = app.callAttr("spider_with_version", Path.py().getAbsolutePath(), source, name).asList();
+        PyObject obj = loaded.get(0);
+        PyObject owner = app.callAttr("spider_entry_owner", obj);
+        Spider spider = new Spider(app, obj, api, owner);
+        versions.put(spider, loaded.get(1).toString());
+        return spider;
+    }
+
+    public byte[] verifiedPreloadScript(Spider active, String api) {
+        int limit = 128 * 1024;
+        String expected = versions.get(active);
+        File snapshot = Path.py(scriptName(api));
+        if (expected == null || !snapshot.isFile() || snapshot.length() == 0 || snapshot.length() > limit) return null;
+        try (var input = new java.io.FileInputStream(snapshot);
+             var output = new java.io.ByteArrayOutputStream((int) snapshot.length())) {
+            byte[] buffer = new byte[8192];
+            for (int count; (count = input.read(buffer)) != -1; ) {
+                if (count > limit - output.size()) return null;
+                output.write(buffer, 0, count);
+            }
+            byte[] bytes = output.toByteArray();
+            return expected.equals(digest(bytes)) ? bytes : null;
+        } catch (java.io.IOException unreadable) {
+            return null;
+        }
+    }
+
+    public Spider initSnapshot(byte[] script, String site, String extend, java.util.function.Consumer<Spider> beforeInit) {
+        String name = "worker_" + java.util.UUID.randomUUID().toString().replace("-", "") + ".py";
+        var obj = app.callAttr("spider_from_snapshot", Path.py().getAbsolutePath(), script, name);
+        var owner = app.callAttr("spider_entry_owner", obj);
+        var dependency = app.callAttr("getDependence", obj);
+        if (dependency != null && !dependency.asList().isEmpty()) throw new IllegalStateException("unverified worker dependency");
+        var spider = new Spider(app, obj, name, owner);
+        spider.siteKey = site;
+        obj.put("siteKey", site);
+        beforeInit.accept(spider);
+        app.callAttr("init", obj, extend);
+        return spider;
+    }
+
+    private static String digest(byte[] bytes) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) hex.append(Character.forDigit((b >>> 4) & 15, 16)).append(Character.forDigit(b & 15, 16));
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
         }
     }
 

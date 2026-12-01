@@ -160,6 +160,14 @@ public class BaseLoader {
         }
     }
 
+    public boolean supportsPythonPreload(Site site) {
+        return site.getType() == 3 && isPy(site.getApi());
+    }
+
+    public byte[] verifiedPreloadScript(Site site) {
+        return supportsPythonPreload(site) ? pyLoader.verifiedPreloadScript(site.getKey(), site.getApi()) : null;
+    }
+
     public Spider getSpider(String key, String api, String ext, String jar) {
         return getSpider("", key, api, ext, jar);
     }

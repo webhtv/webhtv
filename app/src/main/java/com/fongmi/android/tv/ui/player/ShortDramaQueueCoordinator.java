@@ -126,7 +126,7 @@ public final class ShortDramaQueueCoordinator {
 
     public enum MediaKind {
         HLS,
-        PROGRESSIVE_MP4
+        PROGRESSIVE_HTTP
     }
 
     public static final class Session {

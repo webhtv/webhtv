@@ -227,7 +227,7 @@ public class PlaybackAnalyticsListener implements AnalyticsListener, VideoFrameM
         lastSeekVideoPtsUs = 0;
         seekVideoFrameCount = 0;
         seekTrace(
-                "phase=request seq=%d origin=%d target=%d delta=%d state=%s bufferedPosition=%d totalBuffered=%d loading=%s playing=%s",
+                "phase=request source=player_manager seq=%d origin=%d target=%d delta=%d state=%s bufferedPosition=%d totalBuffered=%d loading=%s playing=%s",
                 sequence,
                 Math.max(0, originPositionMs),
                 seekTargetPositionMs,
@@ -669,7 +669,7 @@ public class PlaybackAnalyticsListener implements AnalyticsListener, VideoFrameM
                 lastSeekVideoPtsUs = 0;
                 seekVideoFrameCount = 0;
                 seekTrace(
-                        "phase=request-observed seq=%d origin=%d target=%d state=%s buffered=%d loading=%s",
+                        "phase=request-observed source=observer_only seq=%d origin=%d target=%d state=%s buffered=%d loading=%s",
                         sequence,
                         Math.max(0, oldPosition.positionMs),
                         seekTargetPositionMs,
