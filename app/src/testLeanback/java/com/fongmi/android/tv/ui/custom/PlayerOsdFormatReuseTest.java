@@ -136,7 +136,7 @@ public class PlayerOsdFormatReuseTest {
     }
 
     @Test
-    public void equalButDistinctFormatsRemainOnTheOriginalCopyPath() {
+    public void equalButDistinctCompleteFormatsDoNotNeedACopy() {
         Fixture fixture = new Fixture();
         Format primary = completeVideo(1920, 1080);
         Format fallback = completeVideo(1920, 1080);
@@ -145,8 +145,8 @@ public class PlayerOsdFormatReuseTest {
         BuildObserver.calls = 0;
         Format merged = fixture.merge(primary, fallback);
         assertEquals(primary, merged);
-        assertNotSame(primary, merged);
-        assertEquals(1, BuildObserver.calls);
+        assertEquals(0, BuildObserver.calls);
+        assertSame(primary, merged);
     }
 
     @Test
@@ -178,6 +178,135 @@ public class PlayerOsdFormatReuseTest {
         fixture.assertVideoContains("分辨率 1280x720");
         assertEquals(6, fixture.source.formatReads);
         assertEquals(0, BuildObserver.calls);
+    }
+
+    @Test
+    public void completePrimaryIgnoresConflictingFallbackWithoutFiveCopies() {
+        Fixture fixture = new Fixture();
+        Format primary = completeVideo(1920, 1080).buildUpon().setId("primary").build();
+        Format fallback = completeVideo(1280, 720).buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265)
+                .setCodecs("hvc1.1.6.L93.B0").setFrameRate(60f).setAverageBitrate(4_000_000).build();
+        BuildObserver.calls = 0;
+        Format result = null;
+        for (int i = 0; i < 5; i++) result = fixture.merge(primary, fallback);
+        assertEquals(primary, result);
+        assertEquals("primary", result.id);
+        assertEquals(1280, fallback.width);
+        System.out.println("c56-complete merges=5 builds=" + BuildObserver.calls);
+        assertEquals("a complete primary has nothing to fill from a distinct fallback", 0, BuildObserver.calls);
+        assertSame(primary, result);
+    }
+
+    @Test
+    public void eachMissingFieldStillUsesTheOriginalFallbackRule() {
+        Fixture fixture = new Fixture();
+        Format full = completeVideo(1920, 1080);
+        Format fallback = completeVideo(1280, 720).buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265)
+                .setCodecs("hvc1.1.6.L93.B0").setFrameRate(60f).setAverageBitrate(4_000_000).build();
+        Format[] primaries = {
+                full.buildUpon().setSampleMimeType(null).build(),
+                full.buildUpon().setCodecs(null).build(),
+                full.buildUpon().setWidth(Format.NO_VALUE).build(),
+                full.buildUpon().setHeight(Format.NO_VALUE).build(),
+                full.buildUpon().setFrameRate(Format.NO_VALUE).build(),
+                full.buildUpon().setAverageBitrate(Format.NO_VALUE).setPeakBitrate(Format.NO_VALUE).build(),
+                full.buildUpon().setColorInfo(null).build()
+        };
+        for (int i = 0; i < primaries.length; i++) {
+            BuildObserver.calls = 0;
+            Format merged = fixture.merge(primaries[i], fallback);
+            assertEquals(i == 0 ? MimeTypes.VIDEO_H265 : MimeTypes.VIDEO_H264, merged.sampleMimeType);
+            assertEquals(i == 1 ? "hvc1.1.6.L93.B0" : "avc1.640028", merged.codecs);
+            assertEquals(i == 2 ? 1280 : 1920, merged.width);
+            assertEquals(i == 3 ? 720 : 1080, merged.height);
+            assertEquals(i == 4 ? 60f : 24f, merged.frameRate, 0f);
+            assertEquals(i == 5 ? 4_000_000 : 2_000_000, merged.averageBitrate);
+            assertEquals(ColorInfo.SDR_BT709_LIMITED, merged.colorInfo);
+            assertNotSame(primaries[i], merged);
+            assertEquals("missing field index " + i, 1, BuildObserver.calls);
+        }
+        assertNull(primaries[0].sampleMimeType);
+        assertNull(primaries[1].codecs);
+        assertEquals(Format.NO_VALUE, primaries[2].width);
+        assertEquals(Format.NO_VALUE, primaries[3].height);
+        assertEquals(Format.NO_VALUE, primaries[4].frameRate, 0f);
+        assertEquals(Format.NO_VALUE, primaries[5].averageBitrate);
+        assertNull(primaries[6].colorInfo);
+    }
+
+    @Test
+    public void emptyTextAndZeroDimensionsOrBitrateStillNeedFallback() {
+        Fixture fixture = new Fixture();
+        Format primary = completeVideo(1920, 1080).buildUpon().setSampleMimeType("").setCodecs("")
+                .setWidth(0).setHeight(0).setAverageBitrate(0).setPeakBitrate(0).build();
+        Format fallback = completeVideo(1280, 720);
+        BuildObserver.calls = 0;
+        Format merged = fixture.merge(primary, fallback);
+        assertEquals(MimeTypes.VIDEO_H264, merged.sampleMimeType);
+        assertEquals("avc1.640028", merged.codecs);
+        assertEquals(1280, merged.width);
+        assertEquals(720, merged.height);
+        assertEquals(2_000_000, merged.averageBitrate);
+        assertEquals(0, merged.peakBitrate);
+        assertEquals(24f, merged.frameRate, 0f);
+        assertEquals(1, BuildObserver.calls);
+    }
+
+    @Test
+    public void averageOrPeakOnlyBitrateStillMakesPrimaryComplete() {
+        Fixture fixture = new Fixture();
+        Format averageOnly = completeVideo(1920, 1080);
+        Format peakOnly = averageOnly.buildUpon().setAverageBitrate(Format.NO_VALUE).setPeakBitrate(3_000_000).build();
+        Format fallback = completeVideo(1280, 720);
+        BuildObserver.calls = 0;
+        Format first = fixture.merge(averageOnly, fallback);
+        Format second = fixture.merge(peakOnly, fallback);
+        assertEquals(2_000_000, first.averageBitrate);
+        assertEquals(Format.NO_VALUE, first.peakBitrate);
+        assertEquals(Format.NO_VALUE, second.averageBitrate);
+        assertEquals(3_000_000, second.peakBitrate);
+        assertEquals(0, BuildObserver.calls);
+        assertSame(averageOnly, first);
+        assertSame(peakOnly, second);
+    }
+
+    @Test
+    public void incompletePrimaryWithoutUsefulFallbackKeepsMissingValues() {
+        Fixture fixture = new Fixture();
+        Format primary = completeVideo(1920, 1080).buildUpon().setColorInfo(null).build();
+        Format fallback = new Format.Builder().build();
+        BuildObserver.calls = 0;
+        Format merged = fixture.merge(primary, fallback);
+        assertEquals(primary, merged);
+        assertNull(merged.colorInfo);
+        assertEquals(1, BuildObserver.calls);
+    }
+
+    @Test
+    public void actualDiagnosticsWithDistinctFormatsAvoidCopiesAndUseNewFields() {
+        Fixture fixture = new Fixture();
+        fixture.source.setVideo(completeVideo(1280, 720));
+        fixture.source.video = completeVideo(1920, 1080);
+        BuildObserver.calls = 0;
+        for (int i = 0; i < 5; i++) fixture.bind();
+        fixture.assertVideoContains("分辨率 1920x1080");
+        fixture.assertVideoContains("帧率 24fps");
+        fixture.assertVideoContains("码率 2.0Mbps");
+        assertEquals(5, fixture.source.formatReads);
+        System.out.println("c56-diagnostics binds=5 builds=" + BuildObserver.calls);
+        assertEquals(0, BuildObserver.calls);
+        fixture.source.video = completeVideo(640, 360);
+        BuildObserver.calls = 0;
+        fixture.bind();
+        fixture.assertVideoContains("分辨率 640x360");
+        assertEquals(6, fixture.source.formatReads);
+        assertEquals(0, BuildObserver.calls);
+        fixture.source.video = completeVideo(640, 360).buildUpon().setWidth(Format.NO_VALUE).build();
+        BuildObserver.calls = 0;
+        fixture.bind();
+        fixture.assertVideoContains("分辨率 1280x360");
+        assertEquals(7, fixture.source.formatReads);
+        assertEquals(1, BuildObserver.calls);
     }
 
     private static Format completeVideo(int width, int height) {

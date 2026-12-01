@@ -1345,6 +1345,9 @@ public class PlayerOsdController {
     private Format mergeFormat(Format primary, Format fallback) {
         if (primary == null) return fallback;
         if (fallback == null || primary == fallback) return primary;
+        if (!TextUtils.isEmpty(primary.sampleMimeType) && !TextUtils.isEmpty(primary.codecs)
+                && primary.width > 0 && primary.height > 0 && primary.frameRate > 0
+                && formatBitrateValue(primary) > 0 && primary.colorInfo != null) return primary;
         Format.Builder builder = primary.buildUpon();
         if (TextUtils.isEmpty(primary.sampleMimeType) && !TextUtils.isEmpty(fallback.sampleMimeType)) builder.setSampleMimeType(fallback.sampleMimeType);
         if (TextUtils.isEmpty(primary.codecs) && !TextUtils.isEmpty(fallback.codecs)) builder.setCodecs(fallback.codecs);
