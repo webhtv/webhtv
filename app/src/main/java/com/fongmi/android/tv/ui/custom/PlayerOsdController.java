@@ -1463,8 +1463,9 @@ public class PlayerOsdController {
 
     private String getSize(Format format, PlayerManager player) {
         int width = format == null || format.width <= 0 ? player.getVideoWidth() : format.width;
+        if (width <= 0) return "";
         int height = format == null || format.height <= 0 ? player.getVideoHeight() : format.height;
-        return width <= 0 || height <= 0 ? "" : width + "x" + height;
+        return height <= 0 ? "" : width + "x" + height;
     }
 
     private String getFrameRate(Format format) {
