@@ -41,6 +41,7 @@ import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityHomeBinding;
+import com.fongmi.android.tv.diagnostics.StartupTrace;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.setting.ConfigSyncPolicy;
 import com.fongmi.android.tv.event.CastEvent;
@@ -170,7 +171,15 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
 
     @Override
     protected ViewBinding getBinding() {
-        return mBinding = ActivityHomeBinding.inflate(getLayoutInflater());
+        long startupStart = StartupTrace.begin();
+        boolean startupOk = false;
+        try {
+            ActivityHomeBinding binding = mBinding = ActivityHomeBinding.inflate(getLayoutInflater());
+            startupOk = true;
+            return binding;
+        } finally {
+            StartupTrace.end("home.inflate", startupStart, startupOk);
+        }
     }
 
     @Override
@@ -181,28 +190,43 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        setTheme(R.style.Theme_App);
-        App.resumeBackgroundServices();
-        super.onCreate(savedInstanceState);
+        long startupStart = StartupTrace.begin();
+        boolean startupOk = false;
+        try {
+            setTheme(R.style.Theme_App);
+            App.resumeBackgroundServices();
+            super.onCreate(savedInstanceState);
+            startupOk = true;
+        } finally {
+            StartupTrace.end("home.on_create", startupStart, startupOk);
+        }
     }
 
     @Override
     protected void initView(Bundle savedInstanceState) {
-        SpiderDebug.log("startup", "home initView start cost=%sms", System.currentTimeMillis() - App.time());
-        mResult = Result.empty();
-        mHomeResult = Result.empty();
-        mClock = Clock.create(mBinding.clock);
-        setLogo();
-        syncHomeSiteLock();
-        mBinding.progressLayout.showProgress();
-        setRecyclerView();
-        setViewModel();
-        setAdapter();
-        runAfterFirstFrame(this::initAfterFirstFrame);
-        SpiderDebug.log("startup", "home initView end cost=%sms", System.currentTimeMillis() - App.time());
+        long startupStart = StartupTrace.begin();
+        boolean startupOk = false;
+        try {
+            SpiderDebug.log("startup", "home initView start cost=%sms", System.currentTimeMillis() - App.time());
+            mResult = Result.empty();
+            mHomeResult = Result.empty();
+            mClock = Clock.create(mBinding.clock);
+            setLogo();
+            syncHomeSiteLock();
+            mBinding.progressLayout.showProgress();
+            setRecyclerView();
+            setViewModel();
+            setAdapter();
+            runAfterFirstFrame(this::initAfterFirstFrame);
+            SpiderDebug.log("startup", "home initView end cost=%sms", System.currentTimeMillis() - App.time());
+            startupOk = true;
+        } finally {
+            StartupTrace.end("home.init_view", startupStart, startupOk);
+        }
     }
 
     private void initAfterFirstFrame() {
+        StartupTrace.marker("home.after_predraw");
         SpiderDebug.log("startup", "home first frame cost=%sms", System.currentTimeMillis() - App.time());
         App.post(mDelayedInitConfig, 80);
         App.post(mDelayedPermissionRequest, 1800);
