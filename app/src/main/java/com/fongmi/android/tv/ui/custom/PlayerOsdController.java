@@ -1046,7 +1046,7 @@ public class PlayerOsdController {
                 consumption > 0 ? "消费需求 " + formatBitrate(consumption) : "",
                 stableThroughput > 0 ? "稳定吞吐 " + formatBitrate(stableThroughput) : "",
                 stableThroughput > 0 && consumption > 0 ? "网络余量 " + formatSignedBitrate(stableThroughput - consumption) : "")
-                : join(" / ", "当前 " + emptyDash(lastSpeedText));
+                : "当前 " + emptyDash(lastSpeedText);
         if (TextUtils.isEmpty(network)) network = "待采样";
         String renderDiagnostics = player.isMpv() ? player.getRenderDiagnostics() : "";
         String runtimeDiagnostics = player.isMpv() ? player.getRuntimeDiagnostics() : "";

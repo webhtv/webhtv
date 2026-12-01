@@ -183,6 +183,107 @@ public class PlayerOsdBandwidthFallbackTest {
         assertEquals(1, fixture.observer.calls);
     }
 
+    @Test
+    public void singleNetworkJoinObserverCallsRealJoinWithoutChangingItsResult() {
+        Fixture fixture = new Fixture();
+        String single = ReflectionHelpers.callInstanceMethod(fixture.controller, "join",
+                ReflectionHelpers.ClassParameter.from(String.class, " / "),
+                ReflectionHelpers.ClassParameter.from(String[].class, new String[]{"当前 -"}));
+        assertEquals("当前 -", single);
+        assertEquals("当前 -", fixture.observer.lastNetworkJoinResult);
+        assertEquals(1, fixture.observer.singleNetworkJoinCalls);
+        String multiple = ReflectionHelpers.callInstanceMethod(fixture.controller, "join",
+                ReflectionHelpers.ClassParameter.from(String.class, " / "),
+                ReflectionHelpers.ClassParameter.from(String[].class, new String[]{"", "A", null, "B"}));
+        assertEquals("A / B", multiple);
+        assertEquals(1, fixture.observer.singleNetworkJoinCalls);
+    }
+
+    @Test
+    public void fiveNonExoRemoteRefreshesDoNotJoinOneNetworkValue() {
+        for (int type : new int[]{PlayerSetting.IJK, PlayerSetting.MPV, PlayerSetting.SYSTEM}) {
+            Fixture fixture = new Fixture();
+            fixture.source.type = type;
+            fixture.setSpeed("42 KB/s", 42);
+            for (int i = 0; i < 5; i++) fixture.bind(fixture.player);
+            fixture.assertNetwork("当前 42 KB/s");
+            assertEquals(0, fixture.observer.calls);
+            System.out.println("c58-network type=" + type + " binds=5 singleJoins=" + fixture.observer.singleNetworkJoinCalls);
+            assertEquals("a single nonempty network value needs no generic join", 0, fixture.observer.singleNetworkJoinCalls);
+        }
+    }
+
+    @Test
+    public void nonExoNetworkKeepsNullEmptyWhitespaceAndLatestSpeedText() {
+        Fixture fixture = new Fixture();
+        fixture.source.type = PlayerSetting.MPV;
+        String[] speeds = {null, "", " ", "42 KB/s", "84 KB/s"};
+        String[] expected = {"当前 -", "当前 -", "当前  ", "当前 42 KB/s", "当前 84 KB/s"};
+        for (int i = 0; i < speeds.length; i++) {
+            fixture.setSpeed(speeds[i], 100);
+            fixture.bind(fixture.player);
+            fixture.assertNetwork(expected[i]);
+        }
+        assertEquals(0, fixture.observer.calls);
+        assertEquals(0, fixture.observer.singleNetworkJoinCalls);
+    }
+
+    @Test
+    public void kernelAndSourceSwitchesRetainAllNetworkBranchesWithoutSingleJoin() {
+        Fixture fixture = new Fixture();
+        fixture.setSpeed("", 0);
+        setBandwidth(500_000);
+        fixture.bind(fixture.player);
+        fixture.assertNetwork("当前 500Kbps");
+        fixture.source.type = PlayerSetting.MPV;
+        fixture.setSpeed("42 KB/s", 42);
+        fixture.bind(fixture.player);
+        fixture.assertNetwork("当前 42 KB/s");
+        fixture.source.url = "file:///storage/movie.mkv";
+        fixture.bind(fixture.player);
+        fixture.assertNetwork("本地文件 / 不检测网速");
+        fixture.source.url = "https://example.invalid/movie.mkv";
+        fixture.source.type = PlayerSetting.EXO;
+        fixture.setSpeed("", 0);
+        setBandwidth(900_000);
+        fixture.bind(fixture.player);
+        fixture.assertNetwork("当前 900Kbps");
+        fixture.source.type = PlayerSetting.IJK;
+        fixture.setSpeed(null, 0);
+        fixture.bind(fixture.player);
+        fixture.assertNetwork("当前 -");
+        assertEquals(2, fixture.observer.calls);
+        assertEquals(0, fixture.observer.singleNetworkJoinCalls);
+    }
+
+    @Test
+    public void hiddenNonExoPanelDefersNetworkTextAndRestoresLatestSpeed() {
+        Fixture fixture = new Fixture();
+        fixture.source.type = PlayerSetting.MPV;
+        fixture.setSpeed("42 KB/s", 42);
+        fixture.bind(null);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(true);
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", true);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", false);
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        assertEquals(0, fixture.observer.singleNetworkJoinCalls);
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", true);
+        fixture.setSpeed("84 KB/s", 84);
+        fixture.bind(fixture.player);
+        fixture.assertNetwork("当前 84 KB/s");
+        assertEquals(View.VISIBLE, fixture.panel.getVisibility());
+        assertEquals(0, fixture.observer.calls);
+        assertEquals(0, fixture.observer.singleNetworkJoinCalls);
+    }
+
     private static PlaybackAnalyticsListener.Snapshot snapshot(long bandwidth) {
         return new PlaybackAnalyticsListener.Snapshot("", "", null, "", null,
                 0, 0, 0, bandwidth, 0, 0, 0, 0, 0, false, "", "", null, "", "", false, "");
@@ -246,6 +347,19 @@ public class PlayerOsdBandwidthFallbackTest {
         @RealObject PlayerOsdController real;
         int calls;
         String lastResult;
+        int singleNetworkJoinCalls;
+        String lastNetworkJoinResult;
+
+        @Implementation
+        protected String join(String separator, String... values) {
+            boolean singleNetwork = values.length == 1 && values[0] != null && values[0].startsWith("当前 ");
+            if (singleNetwork) singleNetworkJoinCalls++;
+            String result = Shadow.directlyOn(real, PlayerOsdController.class, "join",
+                    ReflectionHelpers.ClassParameter.from(String.class, separator),
+                    ReflectionHelpers.ClassParameter.from(String[].class, values));
+            if (singleNetwork) lastNetworkJoinResult = result;
+            return result;
+        }
 
         @Implementation
         protected String getBandwidthEstimateText(PlaybackAnalyticsListener.Snapshot snapshot) {
