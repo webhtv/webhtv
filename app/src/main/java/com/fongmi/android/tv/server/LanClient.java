@@ -88,6 +88,10 @@ public final class LanClient {
 
     public static Call newCall(OkHttpClient timeoutProfile, String legacyActionUrl, String targetUuid, RequestBody body) throws IOException {
         HttpUrl target = controlUrl(legacyActionUrl, LanTlsPolicy.ACTION_PATH, LanTlsPolicy.ACTION_PATH);
+        return pairedCall(timeoutProfile, target, targetUuid, body);
+    }
+
+    private static Call pairedCall(OkHttpClient timeoutProfile, HttpUrl target, String targetUuid, RequestBody body) throws IOException {
         String device = Device.identityUuid();
         if (!validId(device) || !validId(targetUuid)) throw new IOException("LAN device identity unavailable");
         LanSenderCredentials store = LanSenderCredentialStore.get();
@@ -106,6 +110,69 @@ public final class LanClient {
         Map<String, String> headers = LanClientHeaders.of(device, credential);
         Request.Builder request = new Request.Builder().url(target).headers(Headers.of(headers));
         return client.newCall((body == null ? request.get() : request.post(body)).build());
+    }
+
+    public static Call newCapabilitiesCall(OkHttpClient timeoutProfile, String targetHttpBase, String targetUuid) throws IOException {
+        HttpUrl target = controlUrl(targetHttpBase, null, LanSyncProtocol.CAPABILITIES_PATH);
+        return pairedCall(timeoutProfile, target, targetUuid, null);
+    }
+
+    public static LanSyncProtocol.Peer negotiate(OkHttpClient profile, String base, String targetUuid) throws IOException {
+        return readCapabilities(newCapabilitiesCall(profile, base, targetUuid), targetUuid);
+    }
+
+    public static com.google.gson.JsonArray readLegacyMapping(OkHttpClient profile, String base, String targetUuid, java.util.function.BooleanSupplier active) throws IOException {
+        if (!active.getAsBoolean()) throw new IOException("Sync canceled");
+        if (!paired(targetUuid)) throw new IOException("Reciprocal pairing required for legacy source mapping");
+        LanSyncProtocol.MappingCapture capture = new LanSyncProtocol.MappingCapture(targetUuid,active);
+        LanTlsServer listener = null;
+        try {
+            LanTlsIdentity identity=LanTlsIdentity.load();
+            for (int port=LanTlsPolicy.FIRST_HTTP_PORT+LanTlsPolicy.PORT_OFFSET;port<=LanTlsPolicy.LAST_HTTP_PORT+LanTlsPolicy.PORT_OFFSET;port++) {
+                LanTlsServer candidate=new LanTlsServer(port,identity,capture);
+                try { candidate.start(LanTlsPolicy.HEADER_TIMEOUT_MS); listener=candidate; break; }
+                catch (IOException e) { candidate.stop(); }
+            }
+            if (listener==null) throw new IOException("No free paired TLS mapping port; close other LAN operations and retry");
+            if (!active.getAsBoolean()) throw new IOException("Sync canceled");
+            Device local=Device.get();
+            HttpUrl localBase=HttpUrl.parse(local.getIp());
+            if (localBase==null || !"http".equals(localBase.scheme())) throw new IOException("Local LAN address unavailable");
+            local.setIp(localBase.newBuilder().port(listener.getListeningPort()-LanTlsPolicy.PORT_OFFSET).encodedPath("/").query(null).build().toString().replaceAll("/+$",""));
+            OkHttpClient bounded=(profile==null ? new OkHttpClient() : profile).newBuilder()
+                    .connectTimeout(LanTlsPolicy.HEADER_TIMEOUT_MS,TimeUnit.MILLISECONDS)
+                    .readTimeout(LanTlsPolicy.READ_TIMEOUT_MS,TimeUnit.MILLISECONDS)
+                    .writeTimeout(LanTlsPolicy.READ_TIMEOUT_MS,TimeUnit.MILLISECONDS)
+                    .callTimeout(LanTlsPolicy.READ_TIMEOUT_MS,TimeUnit.MILLISECONDS).build();
+            RequestBody body=new okhttp3.FormBody.Builder().add("device",new com.google.gson.Gson().toJson(local)).build();
+            try (Response response=newCall(bounded,base.replaceAll("/+$","")+"/action?do=sync&mode=2&type=keep&force=false",targetUuid,body).execute()) {
+                if (!response.isSuccessful()) throw new IOException("Legacy mapping failed; pair both directions and enable local write permission");
+            }
+            if (!active.getAsBoolean()) throw new IOException("Sync canceled");
+            return capture.result();
+        } catch (GeneralSecurityException e) { throw new IOException("Secure mapping listener unavailable",e); }
+        finally { if (listener!=null) listener.stop(); }
+    }
+
+    private static LanSyncProtocol.Peer readCapabilities(Call call, String targetUuid) throws IOException {
+        try (Response response = call.execute()) {
+            String text = null;
+            if (response.code() == 200) {
+                ResponseBody body = response.body();
+                if (body == null || body.contentLength() > LanSyncProtocol.MAX_CAPABILITIES_BYTES) throw new IOException("Invalid sync capabilities size");
+                byte[] bytes = new byte[LanSyncProtocol.MAX_CAPABILITIES_BYTES + 1];
+                int length = 0;
+                InputStream stream = body.byteStream();
+                while (length < bytes.length) {
+                    int count = stream.read(bytes, length, bytes.length - length);
+                    if (count < 0) break;
+                    length += count;
+                }
+                if (length == bytes.length) throw new IOException("Invalid sync capabilities size");
+                text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes, 0, length)).toString();
+            }
+            return LanSyncProtocol.capabilities(response.code(), text, targetUuid);
+        }
     }
 
     static OkHttpClient pinnedClient(String host, String pin, int connect, int read, int write, int call) throws IOException {
