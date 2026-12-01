@@ -208,3 +208,39 @@
 - **5560 两条实际线路验收通过。** 只对隔离包使用保留数据的升级，设备 APK 摘要核实为最终候选。通过原最近观看线路、定位在片尾前、让当前集自然播完，未手点下一集。《藏海传》热播[采] 线路2(lz) 第 4→5 集：HLS 首读和单变体通过，01:53:29.172 入队、01:53:50.301 原生接管；《沉靡》木偶[盘] E03→E04：渐进前缀通过，02:01:01.093 入队、02:02:22.165 原生接管。媒体会话和历史记录分别确认目标集，退出回到最近观看。脱敏证据 F:/temp/esp8-5560-night-replay/review.md。读字节事件不能可靠按未来集归因，不据此报预读字节或全线路覆盖。正式包未动。
 
 **Recovery anchor：** 用户指定两条实际验收已通过，源的局部回滚以本原子提交/本地恢复标签为准。守护闭合以 task_guard.sh finish 结果为准。正式包、主线和远端未改。
+
+## 2026-12-01 字幕媒体预载能力对齐
+
+- 授权：用户确认开始完善，并要求先从远端拉取；2026-12-01 15:56 `git pull --ff-only origin Silent1566` 返回 Already up to date，基线 `d22a709547f78ba3d8fdf5dfdd0cb7cbf3e29239`。独立 F:/wes / fix/exo-subtitle-preload-20261201；主工作树原 `%SystemDrive%/`、`app/.cxx/` 不动。
+- 完成目标：EXO 不再仅因当前集存在字幕轨而拒绝下一集入队；当前字幕显示/关闭不改变准入，下一集真实提前媒体读取、同实例原生交接，字幕及字体不跨集污染。保留既有候选身份、受保护传输、取消与资源预算。不变更 MPV、上游库、ABI、解码策略或其它媒体准入条件。
+- 证据 A（访问 2026-12-01）：`ExoPlayerEngine.java:198-248` 在 addMediaSource 前按 containsType(TEXT) 拒绝，与是否选中无关；引入提交 `9bcdac656a16da7c6857183ce4d7d25f3a073e8c`。官方 https://developer.android.com/media/media3/exoplayer/playlists 完整读取，支持异构媒体顺序队列与动态添加，并不要求无字幕。锁定 Media3 `e3e922d5c01bc0b564849940fe589daf37360d15` 与本地 `third_party/patches/media3-exo-ass-observer.patch` 提供 Stream.mediaPeriodId 与读取/显示分离语义，不升级依赖。
+- 本地接点：`ExoUtil.createQueuedVodSource` 传 null ASS session，正常 `MediaSourceFactory.createMediaSource` 调 beginMediaFonts 会关闭当前字体并清空当前字幕；因此不能简单改为传当前会话。预备媒体需要非激活的 source-local 字体集合及真实切集时的绑定，取消关闭自己的集合，不触碰前驱。副字幕现有 commit reset 保留。
+- 方案比较：维持现状违背用户要求；只删字幕判断能消除当前拒绝但未解决 ASS 字体归属；采用最小 App 适配，解除字幕存在门槛并补队列字体生命周期，复用原 Media3 播放/字幕路径。安全、网络、字幕解析能力不扩权，字体预算沿用现有上限；包/依赖不变。成熟实现沿用本专题已登记的队列机制，不以其保守白名单为产品契约。该本地缺陷不引入上游提交/回滚；算法论文/性能量化不适用，不宣称性能收益数字。
+- 验证计划：真实 Exo 引擎当前/后继均带文本字幕，开启/关闭两态旧版必须拒绝，新版须读取后继媒体、AUTO 切换、原生首帧及下一集 cue；取消不影响当前字幕。ASS 字体隔离、采用、取消、关闭单独定向回归。Mobile ARM64 应用/AndroidTest、Leanback Java 编译；仅用独立验证包操作 5560，不覆盖用户正式包或清除数据。
+- 回滚：撤销本原子提交；守护仅覆盖 EXO 队列/媒体源/ASS 接点、两处设备测试与本文。
+
+**Recovery anchor：** 远端与隔离基线已确认；守护 E-SP8-subtitle-preload 启动。Lead-Core 实现，exo-subtitle-audit 只读审查 run1；尚无生产改动。下一步：编译并运行真实带字幕队列红测。
+
+- 16:52 真实红测完成：独立包 com.fongmi.android.tv.espsubproof（非正式应用），5560 的安装提交阻塞，经用户明确选择重启后恢复。`subtitle-red-device.log` 3项全部按预期失败：字幕开启/关闭两个真实 Exo append 均拒绝；ASS reading B/displaying A 时 diagnostics.stream 期待1实际2。首次红测构建13m56s，设备安装环境阻塞约18分钟，目标收尾顺延。Lead 已移除 text-presence 条件并传入既有 ASS 会话；source-local 分配/显示隔离由 exo-subtitle-audit 专属三文件实现 run1/3。
+
+**Recovery anchor（17:00）：** F:/wes，基线 d22a709547；远端已拉取最新。隔离包两组真实字幕队列及 ASS read-ahead 3/3红测已确认（.codex/task-state/subtitle-red-device.log）；红测包 SHA256 E4DD99B90F7F22D4F69D0417E14EC63FCD3239511370E308F75D549E4A22AA93。Lead 已修改 ExoPlayerEngine 准入/传会话、ExoUtil 重载，新增开启/关闭/内嵌ASS接管用例；尚未跑绿测。ASS作者独占 ExoAssSession/MediaSourceFactory/AssAttachmentTest，实现run1/3；主代理不得并改。5560按用户授权重启后独立包安装完成，正式数据未覆盖；已撤销两次本任务卡住的安装session。工作树新生成 app/.cxx 属本任务，收尾前移入 ignored 任务状态区，不碰主工作树。唯一下一步：作者报告 stable 后跑联合 ARM64 构建与三组真实队列/ASS 生命周期绿测。
+
+- 验收审查定位生命周期阻断：取消尚未准备的队列项会将空字体owner留在会话，作者已将登记推迟到 source.prepare；同一source stop/prepare重用时已关闭字体集合不能重新收集。作者run1干净hand_back请求 AssFontSet.java，属原授权字幕交接接点，追加该路径到同一guard（初始干净）并继续run2，要求明确清空旧snapshot/failure后重新开放，只对已释放后重新prepare调用，新增复用回归。不会把已知阻断仅记录后交付。
+
+- run2进一步确认 ProgressiveMediaPeriod 的 loader release 异步，不能仅重开同一字体集合；追加同一字幕模块 AssFontMatroskaExtractor.java（初始干净），让提取器持有创建时的字体写入代际，旧提取器读/添加/拒绝在新代际均失效。仍为原子字幕生命周期修复，不动 Media3/native；验收增加旧 writer 在 source 重准备后不可写新集合。
+
+- 新发现并已明确路由：外挂 SRT 最后 cue 到30s而视频10.6s，锁定 TextRenderer.renderFromSubtitles 的 EOS 分支等待 getNextEventTime==MAX 才换解码器，下一集字幕延迟。用户先选择合并修复，随后明确撤回“算了，先记录吧，还是回到预载的处理上”；最终决策为本轮延期、不改字幕换流契约。未为此修改生产代码。证据 subtitle-cues-repro.log/subtitle-cues-trace.txt；预载验收夹具调整至实际媒体边界10.5s/4.5s（视频10.6s/4.6s），保留旧反例，不宣称超时字幕已修。
+
+- 最终复审 P2 已按 Red-Green 修正：基线真实设备红测 testRuntimeFailureSurvivesResetUntilExplicitRecovery 对现有 ExoAssSession.injectFailure(render-budget) -> 同流 onReset 明确失败，diagnostics.failure 由 injected-render-budget 丢为空。现为每个 displayed stream 单独持久化 runtimeFailure；同流 reset/source/font 同步保留原生运行时回退，明确关闭/重开会话可恢复，切到新流自然使用新状态。外挂/字体输入 failure 仍由 slot.failure 独立管理。
+
+### 2026-12-01 本轮验收与交付
+
+- 结论：字幕轨存在性准入已移除，是否选中/显示不再阻止 EXO 下一集队列；受保护媒体传输、单后继/身份/取消、原 DRM/DV/直播等其它门槛本轮未调整，不能将本次结论写成任何来源无条件100%预载。
+- 最终真实设备：5560，独立包 `com.fongmi.android.tv.espsubproof`，`.codex/task-state/subtitle-accepted-device.log`：`OK (24 tests)`、40.171s、0失败。四组真实 Exo 引擎同实例路径：字幕开启/字幕关闭/内嵌ASS+字体附件/取消后重入队，均验证当前集尚在位时后继媒体读取或原生样本缓冲、AUTO transition、精确mediaId提交、后继首帧及字幕；内嵌60s媒体预载只要求提前样本与正数字节，不冒充整文件下载。首帧按 Analytics EventTime 的 mediaItem 归属，避免早于AUTO通知时误判。另覆盖12项附件/字体/回退/代际生命周期、5项真实TextRenderer观察、3项双字幕回归。
+- 红测：最初3/3按预期失败（字幕开启/关闭拒绝、ASS读ahead覆盖显示）；复审回退测试在修正前明确失败 injected-render-budget→空，修正后最终24项通过。前次23项中3项为first-frame错误归属，已更正到事件身份并复验，不能把旧失败涂成绿。
+- 构建：最终验收构建54s成功，Mobile ARM64应用/AndroidTest、Leanback ARM64 Java；`ShortDramaQueueCoordinatorTest` 5测试0失败/错误/跳过。标准包名Mobile ARM64调试包另一次45s成功（仅包名/资源配置恢复，无生产代码变化）。原生50个.so逐项SHA-256与基线相同，无依赖、Media3产物或ABI变更。
+- 交付：`F:/wes/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk`；包名 `com.fongmi.android.tv`，Android Debug签名验证通过；SHA-256 `CDBAB754F0B3C3DC2B7861D6CCABC62F23C92C2C7A1CC68E10694863B14A2832`。标准包未安装，真实站源本轮未复测；设备只安装独立夹具包，无清数据/覆盖正式应用。
+- 审查：作者run1/run2干净hand_back后按已授权字幕模块接点扩域，run3最终候选；独立 `exo-subtitle-final-review` 找到同流重置误清原生回退P2，Lead按R8单点接手Red-Green修正并由同审查复核resolved，最终接受由Lead负责。未记录Session路由白名单，未声称逐任务路由已获授权。
+- 已发现风险去向：字幕门槛/提前覆盖/取消owner残留/重准备旧加载器污染/回退丢失均已修且回归；超时外挂字幕由用户最新决定明确延期，日志及源码依据保留在本节前文；API28旧测试readAllBytes已改兼容copy。无未路由的已知阻断项。
+
+**Recovery anchor（已验收）：** 目标/范围如本节；24设备+5宿主通过，双端编译及正式调试包通过。独立 F:/wes / fix/exo-subtitle-preload-20261201，基线d22a709547，主工作树保护目录未改；任务生成 app/.cxx 将移入ignored任务状态区保留。回滚为撤销守护生成的本原子提交及其注释恢复标签。超时字幕按用户要求只记录延期。唯一下一步：task_guard finish 原子中文提交/恢复标签；不推送、不合并主线、不安装正式包。

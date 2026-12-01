@@ -320,21 +320,24 @@ public class MediaSourceFactory implements MediaSource.Factory {
         Map<String, String> headers = ExoUtil.extractHeaders(mediaItem);
         applyHeaders(getHttpDataSourceFactory(), headers);
         String url = mediaItem.requestMetadata.mediaUri != null ? mediaItem.requestMetadata.mediaUri.toString() : "";
-        AssFontSet fonts = assSession == null ? null : assSession.beginMediaFonts();
+        AssFontSet fonts = assSession == null ? null : assSession.createMediaFonts();
         boolean prepared = mediaItem.requestMetadata.extras != null
                 && mediaItem.requestMetadata.extras.getBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT);
-        if (!prepared && isConcatenatingUrl(url)) return createConcatenatingMediaSource(mediaItem, url);
-        if (prepared || NextEpisodePreload.canReadStartupCache(mediaItem)) {
-            return createPlaybackSourceWithStartupCache(mediaItem, headers, fonts, prepared);
-        }
-        if (fonts != null || mediaItem.localConfiguration != null && mediaItem.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context) {
-            // Bind the collection to this source's extractors. Old loaders cannot populate a new video.
-            // Container ASS needs its attachments even when no external subtitle was configured.
-            return new DefaultMediaSourceFactory(getDataSourceFactory(), Media3DiagnosticBridge.extractors(buildExtractorsFactory(fonts), mediaItem))
+        MediaSource source;
+        if (!prepared && isConcatenatingUrl(url)) {
+            source = createConcatenatingMediaSource(mediaItem, url);
+        } else if (prepared || NextEpisodePreload.canReadStartupCache(mediaItem)) {
+            source = createPlaybackSourceWithStartupCache(mediaItem, headers, fonts, prepared);
+        } else if (fonts != null || mediaItem.localConfiguration != null
+                && mediaItem.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context) {
+            source = new DefaultMediaSourceFactory(getDataSourceFactory(),
+                    Media3DiagnosticBridge.extractors(buildExtractorsFactory(fonts), mediaItem))
                     .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled())
                     .createMediaSource(mediaItem);
+        } else {
+            source = defaultMediaSourceFactory.createMediaSource(mediaItem);
         }
-        else return defaultMediaSourceFactory.createMediaSource(mediaItem);
+        return assSession == null ? source : assSession.bindMediaSource(source, fonts);
     }
 
     private MediaSource createPlaybackSourceWithStartupCache(MediaItem item, Map<String, String> headers,
