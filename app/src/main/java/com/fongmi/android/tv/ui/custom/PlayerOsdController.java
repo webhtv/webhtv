@@ -1496,8 +1496,8 @@ public class PlayerOsdController {
     }
 
     private String summarizeFrameTiming() {
-        com.fongmi.android.tv.player.exo.ExoFrameTimingMetrics.Snapshot timing = PlaybackAnalyticsListener.getFrameTimingSnapshot();
         com.fongmi.android.tv.player.exo.ExoFrameSchedulingExperimentMetrics.Snapshot experiment = PlaybackAnalyticsListener.getFrameSchedulingExperimentSnapshot();
+        com.fongmi.android.tv.player.exo.ExoFrameTimingMetrics.Snapshot timing = experiment.timing();
         String unit = experiment.experimentApplied()
                 ? "帧调度A/B " + experiment.earlySchedulingThresholdUs() / 1000
                 + "ms / 耗时推进"
