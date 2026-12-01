@@ -1019,12 +1019,15 @@ public class PlayerOsdController {
         String rebuffer = rebufferCount <= 0 ? "0 次" : rebufferCount + " 次 / " + formatDuration(rebufferTotalMs);
         long stableThroughput = player.getNetworkProtectionStableThroughput();
         long consumption = player.getNetworkProtectionConsumption();
-        String networkProtection = player.getNetworkProtectionText();
-        String strategy = join(" / ",
-                TextUtils.isEmpty(networkProtection) ? "" : networkProtection,
-                "可支撑 " + formatNetworkProtectionRatio(player.getNetworkProtectionSupportedSpeed()),
-                "当前 " + formatNetworkProtectionRatio(player.getEffectiveSpeed()));
         boolean localSource = PlaybackDiagnosticsSourcePolicy.isLocal(player.getUrl());
+        String strategy = "";
+        if (player.isExo() && !localSource) {
+            String networkProtection = player.getNetworkProtectionText();
+            strategy = join(" / ",
+                    TextUtils.isEmpty(networkProtection) ? "" : networkProtection,
+                    "可支撑 " + formatNetworkProtectionRatio(player.getNetworkProtectionSupportedSpeed()),
+                    "当前 " + formatNetworkProtectionRatio(player.getEffectiveSpeed()));
+        }
         String currentNetworkSpeed = !TextUtils.isEmpty(lastSpeedText)
                 ? lastSpeedText : getBandwidthEstimateText(snapshot);
         String network = localSource ? "本地文件 / 不检测网速" : player.isExo() ? join(" / ",
