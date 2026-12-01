@@ -1049,11 +1049,12 @@ public class PlayerOsdController {
         String frameTiming = player.isExo() ? summarizeFrameTiming() : "";
         PlayerEngine.VideoPlaybackDetails videoDetails =
                 player.getVideoPlaybackDetails();
-        VideoTrackState videoTrack = getVideoTrackState(player);
+        Tracks tracks = player.getCurrentTracks();
+        VideoTrackState videoTrack = getVideoTrackState(tracks);
         String videoText = summarizeVideo(video, player,
                 snapshot.videoDecoderName(), videoTrack,
                 videoDetails);
-        AudioTrackState audioTrack = getAudioTrackState(player);
+        AudioTrackState audioTrack = getAudioTrackState(tracks);
         AudioPlaybackDiagnostics.Snapshot audioDetails = player.getAudioPlaybackDiagnostics();
         String runtimeAudio = AudioPlaybackDiagnostics.format(audioDetails);
         String audioText = TextUtils.isEmpty(runtimeAudio)
@@ -1379,9 +1380,7 @@ public class PlayerOsdController {
         return join(" ", getAudioMime(format), channels, sampleRate, TextUtils.isEmpty(format.language) ? "" : format.language);
     }
 
-    private AudioTrackState getAudioTrackState(PlayerManager player) {
-        if (player == null) return AudioTrackState.empty();
-        Tracks tracks = player.getCurrentTracks();
+    private AudioTrackState getAudioTrackState(Tracks tracks) {
         if (tracks == null) return AudioTrackState.empty();
         AudioTrackCandidate selected = null;
         AudioTrackCandidate handled = null;
@@ -1407,9 +1406,7 @@ public class PlayerOsdController {
         return candidate == null ? new AudioTrackState(null, C.FORMAT_UNSUPPORTED_TYPE, false, total, supported) : new AudioTrackState(candidate.format(), candidate.support(), candidate.selected(), total, supported);
     }
 
-    private VideoTrackState getVideoTrackState(PlayerManager player) {
-        if (player == null) return VideoTrackState.empty();
-        Tracks tracks = player.getCurrentTracks();
+    private VideoTrackState getVideoTrackState(Tracks tracks) {
         if (tracks == null) return VideoTrackState.empty();
         VideoTrackCandidate selected = null;
         VideoTrackCandidate handled = null;
