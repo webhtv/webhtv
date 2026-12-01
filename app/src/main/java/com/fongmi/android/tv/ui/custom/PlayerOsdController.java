@@ -1017,7 +1017,8 @@ public class PlayerOsdController {
         // 只有 Exo 有 analytics 快照；IJK/MPV 走的是 PlayerManager 的引擎无关缓冲追踪器。
         // 原先只对 MPV 分支，IJK 因此落到 Exo 分支读到 Snapshot.empty()，重缓冲计数恒为 0。
         int rebufferCount = player.isExo() ? snapshot.rebufferCount() : player.getRebufferCount();
-        long rebufferTotalMs = player.isExo() ? snapshot.rebufferTotalMs() : player.getRebufferTotalMs();
+        long rebufferTotalMs = rebufferCount <= 0 ? 0
+                : player.isExo() ? snapshot.rebufferTotalMs() : player.getRebufferTotalMs();
         String rebuffer = rebufferCount <= 0 ? "0 次" : rebufferCount + " 次 / " + formatDuration(rebufferTotalMs);
         boolean localSource = PlaybackDiagnosticsSourcePolicy.isLocal(player.getUrl());
         long stableThroughput = 0;

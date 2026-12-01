@@ -1,0 +1,266 @@
+package com.fongmi.android.tv.ui.custom;
+
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.TextView;
+
+import androidx.appcompat.view.ContextThemeWrapper;
+
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.player.AudioPlaybackDiagnostics;
+import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.engine.PlayerEngine;
+import com.fongmi.android.tv.player.exo.PlaybackAnalyticsListener;
+import com.fongmi.android.tv.setting.PlayerSetting;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.ConscryptMode;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.util.ReflectionHelpers;
+
+import java.util.Locale;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.fail;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28, application = App.class, shadows = {
+        PlayerOsdRebufferDurationTest.PlayerShadow.class,
+        PlayerOsdNetworkStrategyTest.ControllerShadow.class,
+        PlayerOsdNetworkStrategyTest.GpuShadow.class,
+        PlayerOsdNetworkStrategyTest.ResourceShadow.class})
+@ConscryptMode(ConscryptMode.Mode.OFF)
+public class PlayerOsdRebufferDurationTest {
+
+    private boolean originalDiagnostics;
+    private Locale originalLocale;
+    private PlaybackAnalyticsListener.Snapshot originalSnapshot;
+
+    @Before
+    public void enableDiagnostics() {
+        originalDiagnostics = PlayerSetting.isOsdDiagnostics();
+        originalLocale = Locale.getDefault();
+        originalSnapshot = PlaybackAnalyticsListener.getSnapshot();
+        PlayerSetting.putOsdDiagnostics(true);
+        Locale.setDefault(Locale.US);
+    }
+
+    @After
+    public void restoreState() {
+        PlayerSetting.putOsdDiagnostics(originalDiagnostics);
+        Locale.setDefault(originalLocale);
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", originalSnapshot);
+    }
+
+    @Test
+    public void zeroRebuffersSkipDurationForEveryNonExoKernel() {
+        for (int type : new int[]{PlayerSetting.IJK, PlayerSetting.MPV, PlayerSetting.SYSTEM}) {
+            Fixture fixture = new Fixture();
+            fixture.source.type = type;
+            for (int i = 0; i < 5; i++) fixture.bind(fixture.player);
+            fixture.assertRebuffer("0 次");
+            assertEquals(5, fixture.source.countReads);
+            System.out.println("c45-rebuffer type=" + type + " binds=5 countReads="
+                    + fixture.source.countReads + " totalReads=" + fixture.source.totalReads);
+            assertEquals("zero-count text does not consume the duration", 0, fixture.source.totalReads);
+        }
+    }
+
+    @Test
+    public void positiveCountsKeepReadingTheLatestDurationAndFormatting() {
+        for (int type : new int[]{PlayerSetting.IJK, PlayerSetting.MPV, PlayerSetting.SYSTEM}) {
+            Fixture fixture = new Fixture();
+            fixture.source.type = type;
+            fixture.source.count = 2;
+            long[] totals = {1_000, 2_500, 12_000};
+            String[] displays = {"2 次 / 1.0 s", "2 次 / 2.5 s", "2 次 / 12.0 s"};
+            for (int i = 0; i < totals.length; i++) {
+                fixture.source.totalMs = totals[i];
+                fixture.bind(fixture.player);
+                fixture.assertRebuffer(displays[i]);
+            }
+            assertEquals(3, fixture.source.countReads);
+            assertEquals(3, fixture.source.totalReads);
+        }
+    }
+
+    @Test
+    public void countTransitionsDoNotCacheOrReadUnusedDurations() {
+        Fixture fixture = new Fixture();
+        int[] counts = {0, 1, 2, 0, -1, Integer.MIN_VALUE, 3};
+        String[] displays = {"0 次", "1 次 / 2.0 s", "2 次 / 3.0 s", "0 次", "0 次", "0 次", "3 次 / 7.0 s"};
+        for (int i = 0; i < counts.length; i++) {
+            fixture.source.count = counts[i];
+            fixture.source.totalMs = (i + 1) * 1_000L;
+            fixture.bind(fixture.player);
+            fixture.assertRebuffer(displays[i]);
+        }
+        assertEquals(counts.length, fixture.source.countReads);
+        assertEquals(3, fixture.source.totalReads);
+    }
+
+    @Test
+    public void nonpositiveDurationsKeepTheirExistingPositiveCountDisplay() {
+        Fixture fixture = new Fixture();
+        fixture.source.count = 1;
+        for (long total : new long[]{0, -1, Long.MIN_VALUE}) {
+            fixture.source.totalMs = total;
+            fixture.bind(fixture.player);
+            fixture.assertRebuffer("1 次 / ");
+        }
+        assertEquals(3, fixture.source.countReads);
+        assertEquals(3, fixture.source.totalReads);
+    }
+
+    @Test
+    public void exoStillUsesItsAnalyticsSnapshotInsteadOfNativeCounters() {
+        Fixture fixture = new Fixture();
+        fixture.source.type = PlayerSetting.EXO;
+        fixture.source.count = 99;
+        fixture.source.totalMs = 123_000;
+        setSnapshot(0, 900);
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("0 次");
+        setSnapshot(2, 4_500);
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("2 次 / 4.5 s");
+        setSnapshot(3, 8_000);
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("3 次 / 8.0 s");
+        assertEquals(0, fixture.source.countReads);
+        assertEquals(0, fixture.source.totalReads);
+    }
+
+    @Test
+    public void hiddenOrMissingPlayerReadsNothingAndRestoresFreshPositiveDuration() {
+        Fixture fixture = new Fixture();
+        fixture.bind(null);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(true);
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", true);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", false);
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        assertEquals(0, fixture.source.countReads);
+        assertEquals(0, fixture.source.totalReads);
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", true);
+        fixture.source.count = 1;
+        fixture.source.totalMs = 3_500;
+        fixture.bind(fixture.player);
+        fixture.assertRebuffer("1 次 / 3.5 s");
+        assertEquals(View.VISIBLE, fixture.panel.getVisibility());
+        assertEquals(1, fixture.source.countReads);
+        assertEquals(1, fixture.source.totalReads);
+    }
+
+    private static void setSnapshot(int count, long totalMs) {
+        var snapshot = new PlaybackAnalyticsListener.Snapshot("", "", null, "", null,
+                0, 0, 0, 0, 0, 0, count, totalMs, 0, false, "", "", null, "", "", false, "");
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", snapshot);
+    }
+
+    private static final class Fixture {
+        final PlayerManager player = new PlayerManager(null);
+        final PlayerShadow source = Shadow.extract(player);
+        final PlayerOsdController controller;
+        final TextView main;
+        final View panel;
+
+        Fixture() {
+            var context = new ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_App);
+            View root = LayoutInflater.from(context).inflate(R.layout.view_player_osd, null, false);
+            main = root.findViewById(R.id.osdDiagnostics);
+            panel = root.findViewById(R.id.osdDiagnosticsPanel);
+            controller = new PlayerOsdController(root, root.findViewById(R.id.osdTopLeft), root.findViewById(R.id.osdTopRight),
+                    root.findViewById(R.id.osdBottomLeft), root.findViewById(R.id.osdBottomRight), main,
+                    root.findViewById(R.id.osdMiniProgress), new PlayerOsdController.Source() {
+                        @Override
+                        public PlayerManager getPlayer() { return player; }
+
+                        @Override
+                        public String getTitle() { return ""; }
+                    }, 14f);
+            ReflectionHelpers.setField(controller, "diagnosticsVisible", true);
+            root.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, 1280, 720);
+        }
+
+        void bind(PlayerManager player) {
+            ReflectionHelpers.callInstanceMethod(controller, "setDiagnosticsPanel",
+                    ReflectionHelpers.ClassParameter.from(PlayerManager.class, player));
+        }
+
+        void assertRebuffer(String expected) {
+            for (String line : main.getText().toString().split("\n")) {
+                if (!line.startsWith("播放  ")) continue;
+                int start = line.indexOf("重缓冲 ");
+                int end = line.indexOf(" / 掉帧 ", start);
+                assertEquals("重缓冲 " + expected, line.substring(start, end));
+                return;
+            }
+            fail("missing playback diagnostics row");
+        }
+    }
+
+    @Implements(value = PlayerManager.class, callThroughByDefault = false)
+    public static class PlayerShadow {
+        int type = PlayerSetting.MPV;
+        int count;
+        long totalMs = 12_000;
+        int countReads;
+        int totalReads;
+
+        @Implementation
+        protected void __constructor__(PlayerManager.Callback callback) { }
+
+        @Implementation
+        protected boolean isExo() { return type == PlayerSetting.EXO; }
+
+        @Implementation
+        protected boolean isIjk() { return type == PlayerSetting.IJK; }
+
+        @Implementation
+        protected boolean isMpv() { return type == PlayerSetting.MPV; }
+
+        @Implementation
+        protected int getPlayerType() { return type; }
+
+        @Implementation
+        protected String getUrl() { return "file:///storage/movie.mkv"; }
+
+        @Implementation
+        protected int getPlaybackState() { return androidx.media3.common.Player.STATE_READY; }
+
+        @Implementation
+        protected int getRebufferCount() { countReads++; return count; }
+
+        @Implementation
+        protected long getRebufferTotalMs() { totalReads++; return totalMs; }
+
+        @Implementation
+        protected AudioPlaybackDiagnostics.Snapshot getAudioPlaybackDiagnostics() {
+            return AudioPlaybackDiagnostics.Snapshot.empty();
+        }
+
+        @Implementation
+        protected PlayerEngine.VideoPlaybackDetails getVideoPlaybackDetails() {
+            return PlayerEngine.VideoPlaybackDetails.empty();
+        }
+    }
+}
