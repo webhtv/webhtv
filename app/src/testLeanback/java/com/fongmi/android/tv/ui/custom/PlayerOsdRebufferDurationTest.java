@@ -299,6 +299,129 @@ public class PlayerOsdRebufferDurationTest {
         assertEquals(0, EmptySnapshotObserver.calls);
     }
 
+    @Test
+    public void fiveErrorFreeRefreshesSkipErrorJoinsForEveryKernel() {
+        setSnapshot(0, 0);
+        for (int type : new int[]{PlayerSetting.EXO, PlayerSetting.IJK, PlayerSetting.MPV, PlayerSetting.SYSTEM}) {
+            Fixture fixture = new Fixture();
+            fixture.source.type = type;
+            for (int i = 0; i < 5; i++) fixture.bind(fixture.player);
+            assertEquals("", fixture.observer.lastErrorText);
+            assertFalse(fixture.main.getText().toString().contains("错误  "));
+            assertEquals("正常", fixture.row("结论"));
+            assertEquals(5, fixture.observer.snapshots.size());
+            System.out.println("c63-empty-error type=" + type + " binds=5 joins=" + fixture.observer.errorJoins);
+            assertEquals("empty error text does not need either generic join", 0, fixture.observer.errorJoins);
+        }
+    }
+
+    @Test
+    public void nullAndEmptyErrorFieldsBothSkipAssembly() {
+        Fixture fixture = new Fixture();
+        assertEquals("", fixture.errorText(errorSnapshot(null, null, null, null, false, null)));
+        assertEquals("", fixture.errorText(errorSnapshot("", "", "", "", false, "")));
+        assertEquals(2, fixture.observer.snapshots.size());
+        assertEquals(0, fixture.observer.errorJoins);
+    }
+
+    @Test
+    public void anySingleErrorFieldOrWhitespaceStillProducesItsOriginalText() {
+        Fixture fixture = new Fixture();
+        fixture.source.type = PlayerSetting.EXO;
+        PlaybackAnalyticsListener.Snapshot[] snapshots = {
+                errorSnapshot("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", "", "", "", false, ""),
+                errorSnapshot("", "message", "", "", false, ""),
+                errorSnapshot("", "", "vendor.decoder", "", false, ""),
+                errorSnapshot("", "", "", "diag.123", false, ""),
+                errorSnapshot("", "", "", "", true, ""),
+                errorSnapshot("", "", "", "", false, "root cause"),
+                errorSnapshot("", " ", "", "", false, ""),
+                errorSnapshot(" ", "", "", "", false, "")
+        };
+        String[] expected = {"ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", "message", "decoder vendor.decoder",
+                "diagnostic diag.123", "secure required", "cause root cause", " ", " "};
+        for (int i = 0; i < snapshots.length; i++) {
+            ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", snapshots[i]);
+            fixture.bind(fixture.player);
+            assertEquals(expected[i], fixture.row("错误"));
+            assertEquals(expected[i], fixture.observer.lastErrorText);
+            assertEquals("the observer delegates both real error joins", 2 * (i + 1), fixture.observer.errorJoins);
+        }
+    }
+
+    @Test
+    public void decodingErrorsAndMessageTruncationKeepExistingFormatting() {
+        Fixture fixture = new Fixture();
+        fixture.source.type = PlayerSetting.EXO;
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot",
+                errorSnapshot("ERROR_CODE_DECODER_INIT_FAILED", "boom", "vendor.decoder", "diag.123", true, "root cause"));
+        String prefix = "ERROR_CODE_DECODER_INIT_FAILED boom / decoder vendor.decoder / diagnostic diag.123 / secure required / cause root cause / ";
+        fixture.source.hardDecode = true;
+        fixture.bind(fixture.player);
+        assertEquals(prefix + "中文说明：硬解失败，设备硬件解码器可能不支持当前视频规格", fixture.row("错误"));
+        assertEquals("硬件解码失败：设备可能不支持该视频编码、分辨率、帧率或规格", fixture.row("结论"));
+        fixture.source.hardDecode = false;
+        fixture.bind(fixture.player);
+        assertEquals(prefix + "中文说明：软解/解码流程失败，请尝试切回硬解或更换资源", fixture.row("错误"));
+        assertEquals("播放器报错，先看错误行", fixture.row("结论"));
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot",
+                errorSnapshot("", "m".repeat(72), "", "", false, "c".repeat(72)));
+        fixture.bind(fixture.player);
+        assertEquals("m".repeat(72) + " / cause " + "c".repeat(72), fixture.row("错误"));
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot",
+                errorSnapshot("", "m".repeat(73), "", "", false, "c".repeat(73)));
+        fixture.bind(fixture.player);
+        assertEquals("m".repeat(71) + "... / cause " + "c".repeat(71) + "...", fixture.row("错误"));
+        assertEquals(8, fixture.observer.errorJoins);
+    }
+
+    @Test
+    public void clearingErrorAndRestoringHiddenPanelUsesLatestTextWithoutEmptyJoins() {
+        Fixture fixture = new Fixture();
+        fixture.source.type = PlayerSetting.EXO;
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot",
+                errorSnapshot("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", "", "", "", false, ""));
+        fixture.bind(fixture.player);
+        assertEquals("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", fixture.row("错误"));
+        assertEquals(2, fixture.observer.errorJoins);
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", errorSnapshot("", "", "", "", false, ""));
+        fixture.bind(fixture.player);
+        assertFalse(fixture.main.getText().toString().contains("错误  "));
+        assertEquals("正常", fixture.row("结论"));
+        int readsBeforeHiding = fixture.observer.snapshots.size();
+        fixture.bind(null);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(true);
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", true);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", false);
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        assertEquals(readsBeforeHiding, fixture.observer.snapshots.size());
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot",
+                errorSnapshot("", "new message", "", "", false, ""));
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", true);
+        fixture.bind(fixture.player);
+        assertEquals(View.VISIBLE, fixture.panel.getVisibility());
+        assertEquals("new message", fixture.row("错误"));
+        ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", errorSnapshot(null, null, null, null, false, null));
+        fixture.bind(fixture.player);
+        assertFalse(fixture.main.getText().toString().contains("错误  "));
+        assertEquals("", fixture.observer.lastErrorText);
+        assertEquals(4, fixture.observer.errorJoins);
+    }
+
+    private static PlaybackAnalyticsListener.Snapshot errorSnapshot(String code, String message,
+            String decoder, String diagnostic, boolean secure, String cause) {
+        return new PlaybackAnalyticsListener.Snapshot("", "", null, "", null,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, false, code, message, null, decoder, diagnostic, secure, cause);
+    }
+
     private static void assertEmptySnapshot(PlaybackAnalyticsListener.Snapshot snapshot) {
         assertEquals("", snapshot.state());
         assertEquals("", snapshot.videoDecoderName());
@@ -364,6 +487,12 @@ public class PlayerOsdRebufferDurationTest {
                     ReflectionHelpers.ClassParameter.from(PlayerManager.class, player));
         }
 
+        String errorText(PlaybackAnalyticsListener.Snapshot snapshot) {
+            return ReflectionHelpers.callInstanceMethod(controller, "getErrorText",
+                    ReflectionHelpers.ClassParameter.from(PlayerManager.class, player),
+                    ReflectionHelpers.ClassParameter.from(PlaybackAnalyticsListener.Snapshot.class, snapshot));
+        }
+
         String row(String label) {
             String prefix = label + "  ";
             for (String line : main.getText().toString().split("\n")) {
@@ -400,19 +529,38 @@ public class PlayerOsdRebufferDurationTest {
     public static class SnapshotObserver extends PlayerOsdNetworkStrategyTest.ControllerShadow {
         @RealObject PlayerOsdController real;
         final List<PlaybackAnalyticsListener.Snapshot> snapshots = new ArrayList<>();
+        boolean insideErrorText;
+        int errorJoins;
+        String lastErrorText;
 
         @Implementation
         protected String getErrorText(PlayerManager player, PlaybackAnalyticsListener.Snapshot snapshot) {
             snapshots.add(snapshot);
-            return Shadow.directlyOn(real, PlayerOsdController.class, "getErrorText",
-                    ReflectionHelpers.ClassParameter.from(PlayerManager.class, player),
-                    ReflectionHelpers.ClassParameter.from(PlaybackAnalyticsListener.Snapshot.class, snapshot));
+            boolean previous = insideErrorText;
+            insideErrorText = true;
+            try {
+                lastErrorText = Shadow.directlyOn(real, PlayerOsdController.class, "getErrorText",
+                        ReflectionHelpers.ClassParameter.from(PlayerManager.class, player),
+                        ReflectionHelpers.ClassParameter.from(PlaybackAnalyticsListener.Snapshot.class, snapshot));
+                return lastErrorText;
+            } finally {
+                insideErrorText = previous;
+            }
+        }
+
+        @Implementation
+        protected String join(String separator, String... values) {
+            if (insideErrorText) errorJoins++;
+            return Shadow.directlyOn(real, PlayerOsdController.class, "join",
+                    ReflectionHelpers.ClassParameter.from(String.class, separator),
+                    ReflectionHelpers.ClassParameter.from(String[].class, values));
         }
     }
 
     @Implements(value = PlayerManager.class, callThroughByDefault = false)
     public static class PlayerShadow {
         int type = PlayerSetting.MPV;
+        boolean hardDecode;
         int count;
         long totalMs = 12_000;
         int countReads;
@@ -429,6 +577,9 @@ public class PlayerOsdRebufferDurationTest {
 
         @Implementation
         protected boolean isMpv() { return type == PlayerSetting.MPV; }
+
+        @Implementation
+        protected boolean isHardDecode() { return hardDecode; }
 
         @Implementation
         protected int getPlayerType() { return type; }

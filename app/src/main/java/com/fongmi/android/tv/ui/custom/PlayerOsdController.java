@@ -1274,6 +1274,9 @@ public class PlayerOsdController {
     }
 
     private String getErrorText(PlayerManager player, PlaybackAnalyticsListener.Snapshot snapshot) {
+        if (TextUtils.isEmpty(snapshot.errorCode()) && TextUtils.isEmpty(snapshot.errorMessage())
+                && TextUtils.isEmpty(snapshot.errorDecoderName()) && TextUtils.isEmpty(snapshot.errorDiagnosticInfo())
+                && !snapshot.errorSecureDecoderRequired() && TextUtils.isEmpty(snapshot.errorCause())) return "";
         String raw = join(" ", snapshot.errorCode(), shortText(snapshot.errorMessage(), 72));
         String decoder = TextUtils.isEmpty(snapshot.errorDecoderName()) ? "" : "decoder " + snapshot.errorDecoderName();
         String diagnostic = TextUtils.isEmpty(snapshot.errorDiagnosticInfo()) ? "" : "diagnostic " + snapshot.errorDiagnosticInfo();
