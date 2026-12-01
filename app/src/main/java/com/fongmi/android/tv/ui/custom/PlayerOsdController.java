@@ -1542,8 +1542,14 @@ public class PlayerOsdController {
 
     private long getMediaBitrate(Format video, Format audio) {
         long bitrate = 0;
-        if (video != null && formatBitrateValue(video) > 0) bitrate += formatBitrateValue(video);
-        if (audio != null && formatBitrateValue(audio) > 0) bitrate += formatBitrateValue(audio);
+        if (video != null) {
+            int videoBitrate = formatBitrateValue(video);
+            if (videoBitrate > 0) bitrate += videoBitrate;
+        }
+        if (audio != null) {
+            int audioBitrate = formatBitrateValue(audio);
+            if (audioBitrate > 0) bitrate += audioBitrate;
+        }
         return bitrate;
     }
 
