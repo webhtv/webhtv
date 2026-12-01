@@ -1722,8 +1722,9 @@ public class PlayerOsdController {
 
     private String getSystemProxyText() {
         String host = System.getProperty("http.proxyHost");
+        if (TextUtils.isEmpty(host)) return "system proxy 关";
         String port = System.getProperty("http.proxyPort");
-        return TextUtils.isEmpty(host) ? "system proxy 关" : "system proxy " + host + (TextUtils.isEmpty(port) ? "" : ":" + port);
+        return "system proxy " + host + (TextUtils.isEmpty(port) ? "" : ":" + port);
     }
 
     private String getAppProxyText() {
