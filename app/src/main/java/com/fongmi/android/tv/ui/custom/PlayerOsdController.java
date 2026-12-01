@@ -1617,9 +1617,11 @@ public class PlayerOsdController {
         return bitrateFormat.format(ms / 1000f) + " s";
     }
 
-    private String getDisplayRefreshText() {
-        if (root.getDisplay() == null || root.getDisplay().getRefreshRate() <= 0) return "";
-        return refreshFormat.format(root.getDisplay().getRefreshRate()) + " Hz";
+    private String getDisplayRefreshText(Display display) {
+        if (display == null) return "";
+        float refreshRate = display.getRefreshRate();
+        if (refreshRate <= 0) return "";
+        return refreshFormat.format(refreshRate) + " Hz";
     }
 
     private String getDeviceText() {
@@ -1665,7 +1667,7 @@ public class PlayerOsdController {
         Display display = root.getDisplay();
         DisplayMetrics metrics = App.get().getResources().getDisplayMetrics();
         String appSize = metrics.widthPixels > 0 && metrics.heightPixels > 0 ? "app " + metrics.widthPixels + "x" + metrics.heightPixels : "";
-        String refresh = getDisplayRefreshText();
+        String refresh = getDisplayRefreshText(display);
         if (display == null) return join(" / ", appSize, TextUtils.isEmpty(refresh) ? "" : refresh);
         Display.Mode mode = display.getMode();
         String modeText = mode == null ? "" : Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()) + "x" + Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) + "@" + refreshFormat.format(mode.getRefreshRate()) + "Hz";
