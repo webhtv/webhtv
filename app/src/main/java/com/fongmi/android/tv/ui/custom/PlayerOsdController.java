@@ -1075,7 +1075,8 @@ public class PlayerOsdController {
         String softTune = getSoftDecodeTuneText(player);
         String playerText = join(" / ", player.getPlayerText(), player.getDecodeText(), render, "隧道" + tunnel, "性能" + performance, frameRateMatch, preload, softTune, player.isExo() ? "兜底开" : "");
         long droppedFrames = player.getDroppedFrames();
-        String playback = join(" / ", state, buffer, "重缓冲 " + rebuffer, droppedFrameText(player, droppedFrames));
+        double droppedRate = player.isExo() ? PlaybackAnalyticsListener.droppedFramesPerSecond() : 0;
+        String playback = join(" / ", state, buffer, "重缓冲 " + rebuffer, droppedFrameText(player, droppedFrames, droppedRate));
         String startup = getStartupText(player);
         String error = getErrorText(player, snapshot);
         String main = join("\n",
@@ -1093,7 +1094,7 @@ public class PlayerOsdController {
                 row("播放", playback),
                 row("配置", playerText),
                 TextUtils.isEmpty(startup) ? "" : row("起播", startup),
-                row("结论", getDiagnosis(player, snapshot, video, videoTrack, audioTrack, audioDetails, localSource, droppedFrames, loading, playbackState)));
+                row("结论", getDiagnosis(player, snapshot, video, videoTrack, audioTrack, audioDetails, localSource, droppedFrames, loading, playbackState, droppedRate)));
         String extra = join("\n",
                 row("设备", getDeviceText()),
                 row("系统", getSystemText()),
@@ -1121,10 +1122,9 @@ public class PlayerOsdController {
      * whatever tail accumulated while playing and a bare total looks like pause damage.
      * MPV and the other engines keep reporting their own raw counter unchanged.
      */
-    private String droppedFrameText(PlayerManager player, long dropped) {
+    private String droppedFrameText(PlayerManager player, long dropped, double droppedRate) {
         if (!player.isExo()) return "掉帧 " + dropped;
-        double rate = PlaybackAnalyticsListener.droppedFramesPerSecond();
-        return "掉帧 " + dropped + "（" + frameDropRateFormat.format(rate) + "/秒）";
+        return "掉帧 " + dropped + "（" + frameDropRateFormat.format(droppedRate) + "/秒）";
     }
 
     /**
@@ -1132,16 +1132,16 @@ public class PlayerOsdController {
      * budget while there is no measured play time to divide by; after that the rate decides,
      * so a pause that settles the accumulator no longer reads as decoder pressure.
      */
-    private boolean excessiveDroppedFrames(PlayerManager player, long droppedFrames) {
+    private boolean excessiveDroppedFrames(PlayerManager player, long droppedFrames, double droppedRate) {
         if (!player.isExo()) return droppedFrames >= DROPPED_FRAMES_RAW_COUNT_DIAGNOSIS;
         long playTimeMs = PlaybackAnalyticsListener.playTimeMs();
         if (playTimeMs < DROPPED_FRAMES_RATE_MIN_PLAY_TIME_MS) {
             return droppedFrames >= DROPPED_FRAMES_RAW_COUNT_DIAGNOSIS;
         }
-        return PlaybackAnalyticsListener.droppedFramesPerSecond() >= DROPPED_FRAMES_PER_SECOND_DIAGNOSIS;
+        return droppedRate >= DROPPED_FRAMES_PER_SECOND_DIAGNOSIS;
     }
 
-    private String getDiagnosis(PlayerManager player, PlaybackAnalyticsListener.Snapshot snapshot, Format video, VideoTrackState videoTrack, AudioTrackState audioTrack, AudioPlaybackDiagnostics.Snapshot audioDetails, boolean localSource, long droppedFrames, boolean loading, int playbackState) {
+    private String getDiagnosis(PlayerManager player, PlaybackAnalyticsListener.Snapshot snapshot, Format video, VideoTrackState videoTrack, AudioTrackState audioTrack, AudioPlaybackDiagnostics.Snapshot audioDetails, boolean localSource, long droppedFrames, boolean loading, int playbackState, double droppedRate) {
         if (audioDetails.runtimeState() == AudioPlaybackDiagnostics.RuntimeState.FAILED) return "音频链路失败，先看音频和错误行";
         if (isDecodeError(snapshot) && player.isHardDecode()) return "硬件解码失败：设备可能不支持该视频编码、分辨率、帧率或规格";
         if (!TextUtils.isEmpty(snapshot.errorCode())) return "播放器报错，先看错误行";
@@ -1162,7 +1162,7 @@ public class PlayerOsdController {
             // disk ranges, which reads high enough that this hint could never fire.
             if (loading && player.getNativeBufferedDuration() < 3000) return "缓冲偏少，可能是网络或源响应慢";
         }
-        if (excessiveDroppedFrames(player, droppedFrames)) return "掉帧较多，可能是解码或渲染压力";
+        if (excessiveDroppedFrames(player, droppedFrames, droppedRate)) return "掉帧较多，可能是解码或渲染压力";
         if (!localSource && formatBitrateValue(video) >= 30_000_000) return "资源码率较高，对网络和解码要求高";
         // Use the same observed output as the audio row. A missing decoder name
         // is not a failure signal, and encoded output does not need an app decoder.
