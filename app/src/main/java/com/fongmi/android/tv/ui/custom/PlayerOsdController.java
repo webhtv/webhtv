@@ -1319,7 +1319,7 @@ public class PlayerOsdController {
                 ? "codec -" : "codec " + codecValue;
         String color = getColor(format).replace("color ", "色彩 ");
         String support = videoTrack.hasTracks() && !videoTrack.isHandled() ? supportText(videoTrack.support()) : "";
-        String decode = "decoder " + emptyDash(decoderText(player, decoder));
+        String decode = "decoder " + emptyDash(decoderText(player, decoder, details));
         return join(" / ",
                 "格式 " + emptyDash(formatName),
                 "分辨率 " + emptyDash(size),
@@ -1355,11 +1355,11 @@ public class PlayerOsdController {
         return join(" / ", join(" ", summarizeAudioFormat(format), getBitrate(format)), TextUtils.isEmpty(audioDecoderText(decoder)) ? "" : "dec " + audioDecoderText(decoder), support);
     }
 
-    private String decoderText(PlayerManager player, String decoder) {
+    private String decoderText(PlayerManager player, String decoder, PlayerEngine.VideoPlaybackDetails details) {
         if (!TextUtils.isEmpty(decoder)) return decoder;
         if (player == null) return "";
         if (player.isMpv()) {
-            String hwdec = player.getVideoPlaybackDetails().hwdecCurrent();
+            String hwdec = details.hwdecCurrent();
             if (!TextUtils.isEmpty(hwdec)) return "MPV " + hwdec;
             return player.isHardDecode() ? "MPV mediacodec" : "MPV ffmpeg";
         }
