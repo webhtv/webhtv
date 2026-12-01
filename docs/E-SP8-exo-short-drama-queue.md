@@ -279,3 +279,21 @@
 - 已知风险路由：业务第二道字幕拒绝与逻辑进度越界已修；超时外挂字幕由用户前次明确延期，继续记录不修改；音频timestamp/模拟器HEVC软解等物理时钟/解码耗时原因未由本日志唯一证明，本轮不扩展底层处理，不宣称消除卡顿。真实站源新包仍需复测，受控页面通过不等于该站源性能验收。
 
 **Recovery anchor（业务页面已验收）：** 完成本轮业务接管/逻辑进度目标；F:/wes基线6fa1b117，guard E-SP8-page-handoff-clock。28设备+5单测、双端编译和正式ARM64调试包通过；用户设置/历史恢复并核对；生产仅VodEpisodeQueue/PlayerManager/CustomSeekView，测试两处与本专题。所有已知问题已修或明确路由延期。回滚撤本guard原子提交及恢复标签；不推送、不合并。唯一下一步：守护原子中文提交与注释恢复标签，交付APK。
+
+
+## 2026-12-01 异常恢复后预载调度遗漏
+
+- 用户在最新站源日志诊断后授权“完善吧”。先pull --ff-only origin Silent1566，远端仍d22a709547f78ba3d8fdf5dfdd0cb7cbf3e29239；F:/wes基线86ccac92aa981c02518dba42c69fd81d1be56c26，初始干净；guard E-SP8-recovery-preload，quick-fix，范围为双端VideoActivity、NextEpisodeMediaSourceDeviceTest与本文。主工作区两原有目录保护不动。
+- 现场：5560 proof包指纹与上一轮验收一致；磁盘进程seq1..2970无缺号。19:45:19解码失败自动软解，19:45:44停止，19:45:52同项prepare/play，19:45:56恢复READY，但下一集无resolving/queued，19:48:18 fallback_no_result后普通解析。证据在主工作区.codex/task-state/preload-latest-5560-20261201-195505/diagnosis.json。
+- 待证假设：onError清mClock callback，同项恢复时PlayerManager.initTrack仍true，轨道去重使页面onTracksChanged不再恢复定时器；本次先经真实VideoActivity错误入口→同项播放恢复→自动history/tick/下一集预载回归证实，不手调onTimeChanged或tick。
+- 窄方案比较：不改会继续漏调度；重置通用initTrack会改变轨道恢复次数，扩散全播放器副作用；优先在页面实际READY恢复既有Clock回调，保留原错误清理和前后台/选集/预载保护。按现有生命周期模式局部修复，不改Media3/native、播放格式门槛、缓冲阈值。超时字幕与原始片尾等待继续按先前决策不扩域。回滚撤本原子提交。
+- 验收：旧生产版本真实页面红测；修正后同项错误恢复、正常字幕接管、取消/前后台相关定向场景通过；同Player、提前后继样本/字节、业务source_committed/native_transition、后继首帧/字幕/历史正确。Mobile ARM64应用/测试、Leanback Java与标准包；只用5560独立proof包，测试前用户数据库/设置已备份。
+
+- Green：red-build.log基线测试编译成功；真实页面红测 realExoPageResumesPreloadAfterErrorRecovery 26.117s按预期失败于“recovered playback must resume scheduled history/preload ticks without a new track callback”。绿测 green-device.log 实际输出 OK (4 tests)，100.721s、0失败：异常同项恢复/自动预载原生接管、正常内嵌字幕业务接管、后台不预载、取消后字幕队列重入。恢复场景自动观察历史位置达到30s（不手工调用时钟/tick），然后断言解析次数1、提前后继字节/原生buffer、source_committed、AUTO、后继首帧+cue及历史；测试完成后恢复开关。
+- 构建：green-build.log Mobile ARM64 app/AndroidTest与Leanback ARM64 Java编译全成功（1m37s）；delivery-build.log标准包另26s成功。最终 proof APK F:/wes/.codex/task-state/recovery-preload/verified-proof.apk SHA-256 B19A04D6D6AE3B3C0AD70B85BE05DE4A8EE054C83012595E4722F0258BD79047，设备已安装独立 .espsubproof 验证包并签名有效。正式包未安装；标准包 app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk SHA-256 401818247446146D27F9EE4970973CB1141637079E79E3268683BBD63865C6E9，Android Debug signer验证成功。
+- 用户状态：验证包测试前备份，测试结束后 databases/tv、WAL/SHM与SharedPreferences逐项恢复，SHA 4/4相同；仅操作独立包，正式包未触碰。测试生成的app/.cxx已移入被忽略的 .codex/task-state/recovery-preload/generated-cxx；主工作区 %SystemDrive%/ 与 app/.cxx/ 仍保护不动。
+- 本轮边界内无剩余已发现未处理缺陷。真实站源本轮未由agent重播；受控真实VideoActivity全链路已覆盖，实际站源仍待用户以核验APK确认。
+
+**Recovery anchor（已验收）：** 目标：同媒体错误/停止后重播能恢复周期预载，开关/轨道状态安全。F:/wes fix/exo-subtitle-preload-20261201，基线 86ccac92aa981c02518dba42c69fd81d1be56c26；本轮四文件改动、red/green、双端构建、proof/标准包及用户状态恢复均验证。未改缓冲/解码/媒体准入/上游/native；超时外挂字幕与原始物理片尾时钟继续按先前决定延期。回滚：撤销本原子提交及同名恢复标签。唯一下一步：守护原子commit与注释恢复标签；不推送/不合并。
+
+- 20:23有效红测：realExoPageResumesPreloadAfterErrorRecovery在旧生产代码上26.117s明确失败“recovered playback must resume scheduled history/preload ticks without a new track callback”。已验证初次轨道初始化、真实onError停止、同项onPlay恢复及当前字幕，未手调定时回调；证据recovery-preload/red-device.log。现双端仅在STATE_READY补mClock.setCallback(this)，不重置PlayerManager.initTrack，不动底层。

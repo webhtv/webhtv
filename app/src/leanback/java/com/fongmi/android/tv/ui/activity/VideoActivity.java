@@ -5772,6 +5772,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                 showProgress();
                 break;
             case Player.STATE_READY:
+                mClock.setCallback(this);
                 mKaraokeResultShown = false;
                 recordPlayHealth(true, "");
                 hideProgress();

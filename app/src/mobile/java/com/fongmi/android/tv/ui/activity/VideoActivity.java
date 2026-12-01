@@ -6072,6 +6072,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
                 showProgress();
                 break;
             case Player.STATE_READY:
+                mClock.setCallback(this);
                 if (mPendingKaraokeResult == null) mKaraokeResultShown = false;
                 recordPlayHealth(true, "");
                 hideProgress();
