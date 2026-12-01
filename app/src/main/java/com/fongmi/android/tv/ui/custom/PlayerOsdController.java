@@ -1073,8 +1073,9 @@ public class PlayerOsdController {
                 : runtimeAudio;
         String render = PlayerSetting.getRender() == PlayerSetting.RENDER_SURFACE ? "Surface" : "Texture";
         String tunnel = switchText(PlayerSetting.isTunnelingEnabled());
-        String performance = PlaybackPerformanceSetting.getProfileName(player.getPlayerType());
-        String preload = "预载" + switchText(PreloadSetting.isPreload(player.getPlayerType()));
+        int playerType = player.getPlayerType();
+        String performance = PlaybackPerformanceSetting.getProfileName(playerType);
+        String preload = "预载" + switchText(PreloadSetting.isPreload(playerType));
         String frameRateMatch = player.isExo() ? "帧率匹配 开" : "";
         String softTune = getSoftDecodeTuneText(player);
         String playerText = join(" / ", player.getPlayerText(), player.getDecodeText(), render, "隧道" + tunnel, "性能" + performance, frameRateMatch, preload, softTune, player.isExo() ? "兜底开" : "");

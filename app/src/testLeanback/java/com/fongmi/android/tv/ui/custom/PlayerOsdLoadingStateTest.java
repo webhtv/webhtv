@@ -13,6 +13,8 @@ import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.exo.PlaybackAnalyticsListener;
 import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
+import com.fongmi.android.tv.setting.PreloadSetting;
 
 import org.junit.After;
 import org.junit.Before;
@@ -28,6 +30,8 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -37,6 +41,8 @@ import static org.junit.Assert.fail;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28, application = App.class, shadows = {
         PlayerOsdLoadingStateTest.PlayerShadow.class,
+        PlayerOsdLoadingStateTest.ProfileObserver.class,
+        PlayerOsdLoadingStateTest.PreloadObserver.class,
         PlayerOsdNetworkStrategyTest.ControllerShadow.class,
         PlayerOsdNetworkStrategyTest.GpuShadow.class,
         PlayerOsdNetworkStrategyTest.ResourceShadow.class})
@@ -55,6 +61,7 @@ public class PlayerOsdLoadingStateTest {
         PlayerSetting.putOsdDiagnostics(true);
         Locale.setDefault(Locale.US);
         ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", PlaybackAnalyticsListener.Snapshot.empty());
+        KernelReadLog.reset();
     }
 
     @After
@@ -62,6 +69,7 @@ public class PlayerOsdLoadingStateTest {
         PlayerSetting.putOsdDiagnostics(originalDiagnostics);
         Locale.setDefault(originalLocale);
         ReflectionHelpers.setStaticField(PlaybackAnalyticsListener.class, "snapshot", originalSnapshot);
+        KernelReadLog.reset();
     }
 
     @Test
@@ -176,6 +184,71 @@ public class PlayerOsdLoadingStateTest {
         assertEquals(1, fixture.source.nativeReads);
     }
 
+    @Test
+    public void fiveBindingsShareOneCurrentKernelForProfileAndPreload() {
+        for (int type : new int[]{PlayerSetting.EXO, PlayerSetting.IJK, PlayerSetting.MPV, PlayerSetting.SYSTEM}) {
+            Fixture fixture = new Fixture();
+            fixture.source.type = type;
+            KernelReadLog.reset();
+            for (int i = 0; i < 5; i++) fixture.bind(fixture.player);
+            assertEquals(List.of(type, type, type, type, type), KernelReadLog.profileKernels);
+            assertEquals(List.of(type, type, type, type, type), KernelReadLog.preloadKernels);
+            assertEquals(View.VISIBLE, fixture.panel.getVisibility());
+            System.out.println("c62-kernel type=" + type + " binds=5 reads=" + fixture.source.typeReads);
+            assertEquals("both configuration consumers share one kernel read per refresh", 5, fixture.source.typeReads);
+        }
+    }
+
+    @Test
+    public void eachRefreshPassesChangedKernelToBothRealSettingsReaders() {
+        Fixture fixture = new Fixture();
+        int[] types = {PlayerSetting.EXO, PlayerSetting.MPV, PlayerSetting.IJK, PlayerSetting.SYSTEM, PlayerSetting.EXO};
+        for (int type : types) {
+            fixture.source.type = type;
+            fixture.bind(fixture.player);
+        }
+        List<Integer> expected = List.of(PlayerSetting.EXO, PlayerSetting.MPV, PlayerSetting.IJK,
+                PlayerSetting.SYSTEM, PlayerSetting.EXO);
+        assertEquals(expected, KernelReadLog.profileKernels);
+        assertEquals(expected, KernelReadLog.preloadKernels);
+        assertEquals(5, fixture.source.typeReads);
+    }
+
+    @Test
+    public void kernelLookupStaysBeforeProfileAndPreloadDoesNotReadItAgain() {
+        Fixture fixture = new Fixture();
+        fixture.bind(fixture.player);
+        assertEquals(List.of("kernel", "profile:3", "preload:3"), KernelReadLog.order);
+    }
+
+    @Test
+    public void hiddenOrMissingPlayerDefersKernelAndRestoresLatestType() {
+        Fixture fixture = new Fixture();
+        fixture.bind(null);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        PlayerSetting.putOsdDiagnostics(true);
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", true);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        ReflectionHelpers.setField(fixture.controller, "controlsVisible", false);
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", false);
+        fixture.bind(fixture.player);
+        assertEquals(View.GONE, fixture.panel.getVisibility());
+        assertEquals(0, fixture.source.typeReads);
+        assertEquals(List.of(), KernelReadLog.profileKernels);
+        assertEquals(List.of(), KernelReadLog.preloadKernels);
+        fixture.source.type = PlayerSetting.IJK;
+        ReflectionHelpers.setField(fixture.controller, "diagnosticsVisible", true);
+        fixture.bind(fixture.player);
+        assertEquals(View.VISIBLE, fixture.panel.getVisibility());
+        assertEquals(List.of(PlayerSetting.IJK), KernelReadLog.profileKernels);
+        assertEquals(List.of(PlayerSetting.IJK), KernelReadLog.preloadKernels);
+        assertEquals(1, fixture.source.typeReads);
+    }
+
     private static final class Fixture {
         final PlayerManager player = new PlayerManager(null);
         final PlayerShadow source = Shadow.extract(player);
@@ -225,9 +298,44 @@ public class PlayerOsdLoadingStateTest {
         }
     }
 
+    private static final class KernelReadLog {
+        static final List<Integer> profileKernels = new ArrayList<>();
+        static final List<Integer> preloadKernels = new ArrayList<>();
+        static final List<String> order = new ArrayList<>();
+
+        static void reset() {
+            profileKernels.clear();
+            preloadKernels.clear();
+            order.clear();
+        }
+    }
+
+    @Implements(PlaybackPerformanceSetting.class)
+    public static class ProfileObserver {
+        @Implementation
+        protected static String getProfileName(int kernel) {
+            KernelReadLog.profileKernels.add(kernel);
+            KernelReadLog.order.add("profile:" + kernel);
+            return Shadow.directlyOn(PlaybackPerformanceSetting.class, "getProfileName",
+                    ReflectionHelpers.ClassParameter.from(int.class, kernel));
+        }
+    }
+
+    @Implements(PreloadSetting.class)
+    public static class PreloadObserver {
+        @Implementation
+        protected static boolean isPreload(int kernel) {
+            KernelReadLog.preloadKernels.add(kernel);
+            KernelReadLog.order.add("preload:" + kernel);
+            return Shadow.directlyOn(PreloadSetting.class, "isPreload",
+                    ReflectionHelpers.ClassParameter.from(int.class, kernel));
+        }
+    }
+
     @Implements(value = PlayerManager.class, callThroughByDefault = false)
     public static class PlayerShadow {
         int type = PlayerSetting.MPV;
+        int typeReads;
         String url = "https://example.invalid/movie.mkv";
         boolean loading;
         long nativeBufferMs = 2_999;
@@ -250,7 +358,11 @@ public class PlayerOsdLoadingStateTest {
         protected boolean isMpv() { return type == PlayerSetting.MPV; }
 
         @Implementation
-        protected int getPlayerType() { return type; }
+        protected int getPlayerType() {
+            typeReads++;
+            KernelReadLog.order.add("kernel");
+            return type;
+        }
 
         @Implementation
         protected String getUrl() { return url; }
