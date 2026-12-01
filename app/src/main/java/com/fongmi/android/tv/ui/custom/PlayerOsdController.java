@@ -81,6 +81,7 @@ public class PlayerOsdController {
             PlaybackAnalyticsListener.Snapshot.empty();
     private static volatile String cachedDeviceText;
     private static volatile String cachedSystemText;
+    private static volatile String cachedChipText;
     private static volatile String cachedWebViewText;
     private static volatile String cachedHevcDecoderText;
     /**
@@ -1667,7 +1668,9 @@ public class PlayerOsdController {
     }
 
     private String getChipText() {
-        return join(" / ",
+        String value = cachedChipText;
+        if (value != null) return value;
+        return cachedChipText = join(" / ",
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? "soc " + emptyDash(Build.SOC_MANUFACTURER) + " " + emptyDash(Build.SOC_MODEL) : "",
                 "hardware " + emptyDash(Build.HARDWARE),
                 "board " + emptyDash(Build.BOARD));
