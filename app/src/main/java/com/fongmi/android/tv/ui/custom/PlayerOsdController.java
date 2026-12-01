@@ -125,7 +125,7 @@ public class PlayerOsdController {
     private boolean controlsVisible;
     private boolean diagnosticsVisible;
     private boolean persistentSuppressed;
-    private String mediaBadgeSignature = "";
+    private List<MediaBadgeResolver.MediaBadge> mediaBadgeContent = List.of();
     private View observedControlBar;
     private View.OnLayoutChangeListener observedControlBarListener;
     private boolean started;
@@ -340,7 +340,7 @@ public class PlayerOsdController {
             if (miniProgress != null) miniProgress.setVisibility(View.GONE);
             if (mediaBadges != null) {
                 mediaBadges.setVisibility(View.GONE);
-                mediaBadgeSignature = "";
+                mediaBadgeContent = List.of();
             }
             root.setVisibility(View.GONE);
             return false;
@@ -505,7 +505,7 @@ public class PlayerOsdController {
         if (player == null || !source.isFullscreen() || !PlayerSetting.isDisplayMediaBadges()
                 || (!controlsVisible && !PlayerSetting.isDisplayMediaBadgesPersistent())) {
             mediaBadges.setVisibility(View.GONE);
-            mediaBadgeSignature = "";
+            mediaBadgeContent = List.of();
             return;
         }
         Format video = player.getVideoFormat();
@@ -514,15 +514,12 @@ public class PlayerOsdController {
         List<MediaBadgeResolver.MediaBadge> badges = MediaBadgeResolver.resolve(video, details, audio == null ? null : audio.activeTrack(), player.getUrl(), source.getTitle());
         if (badges.isEmpty()) {
             mediaBadges.setVisibility(View.GONE);
-            mediaBadgeSignature = "";
+            mediaBadgeContent = List.of();
             return;
         }
         applyMediaBadgePosition();
-        StringBuilder signature = new StringBuilder();
-        for (MediaBadgeResolver.MediaBadge badge : badges) signature.append(badge.group()).append(':').append(badge.plate()).append(':').append(badge.text()).append('|');
-        String next = signature.toString();
-        if (!next.equals(mediaBadgeSignature)) {
-            mediaBadgeSignature = next;
+        if (!badges.equals(mediaBadgeContent)) {
+            mediaBadgeContent = badges;
             mediaBadges.removeAllViews();
             for (MediaBadgeResolver.MediaBadge badge : badges) mediaBadges.addView(createMediaBadge(badge));
         }
