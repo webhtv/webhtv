@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.custom;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -94,6 +95,7 @@ public class PlayerOsdController {
     private static final long SPEED_SAMPLE_THROTTLE_MS = 500L;
 
     private final SimpleDateFormat timeFormat;
+    private Date timeDate;
     private final TextView topLeft;
     private final TextView topRight;
     private final TextView bottomLeft;
@@ -114,6 +116,8 @@ public class PlayerOsdController {
     private final DecimalFormat refreshFormat;
     private final DecimalFormat bitrateFormat;
     private final DecimalFormat frameDropRateFormat;
+    private DecimalFormat networkProtectionRatioFormat;
+    private Locale networkProtectionRatioLocale;
     private final PlaybackSpeedMeter speedMeter = new PlaybackSpeedMeter();
     private long lastSpeedKBps;
     private String lastSpeedText;
@@ -121,7 +125,7 @@ public class PlayerOsdController {
     private boolean controlsVisible;
     private boolean diagnosticsVisible;
     private boolean persistentSuppressed;
-    private String mediaBadgeSignature = "";
+    private List<MediaBadgeResolver.MediaBadge> mediaBadgeContent = List.of();
     private View observedControlBar;
     private View.OnLayoutChangeListener observedControlBarListener;
     private boolean started;
@@ -336,7 +340,7 @@ public class PlayerOsdController {
             if (miniProgress != null) miniProgress.setVisibility(View.GONE);
             if (mediaBadges != null) {
                 mediaBadges.setVisibility(View.GONE);
-                mediaBadgeSignature = "";
+                mediaBadgeContent = List.of();
             }
             root.setVisibility(View.GONE);
             return false;
@@ -362,7 +366,8 @@ public class PlayerOsdController {
         }
         String title = showTitle ? source.getTitle() : "";
         String size = showResolution && player != null ? player.getSizeText() : "";
-        topLeft.setText(join("\n", title, size));
+        String text = join("\n", title, size);
+        if (!TextUtils.equals(topLeft.getText(), text)) topLeft.setText(text);
         topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
     }
 
@@ -370,18 +375,25 @@ public class PlayerOsdController {
         // 控制栏显示时，强制显示标题和分辨率
         String title = source.getTitle();
         String size = player != null ? player.getSizeText() : "";
-        topLeft.setText(join("\n", title, size));
+        String text = join("\n", title, size);
+        if (!TextUtils.equals(topLeft.getText(), text)) topLeft.setText(text);
         topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
+    }
+
+    private String formatTime(long now) {
+        if (timeDate == null) timeDate = new Date(now);
+        else timeDate.setTime(now);
+        return timeFormat.format(timeDate);
     }
 
     private void setTopRight() {
         topRight.setVisibility(PlayerSetting.isOsdTime() ? View.VISIBLE : View.GONE);
-        if (PlayerSetting.isOsdTime()) topRight.setText(timeFormat.format(new Date()));
+        if (PlayerSetting.isOsdTime()) topRight.setText(formatTime(System.currentTimeMillis()));
     }
 
     private void setTopRightForControls() {
         // 控制栏显示时，强制显示时间，无论用户设置
-        topRight.setText(timeFormat.format(new Date()));
+        topRight.setText(formatTime(System.currentTimeMillis()));
         topRight.setVisibility(View.VISIBLE);
     }
 
@@ -396,14 +408,16 @@ public class PlayerOsdController {
             bottomLeft.setVisibility(View.GONE);
             return;
         }
-        bottomLeft.setText(Util.timeMs(position) + " / " + Util.timeMs(duration));
+        String text = Util.timeMs(position) + " / " + Util.timeMs(duration);
+        if (!TextUtils.equals(bottomLeft.getText(), text)) bottomLeft.setText(text);
         bottomLeft.setVisibility(View.VISIBLE);
     }
 
     private void setBottomRight() {
         bottomRight.setVisibility(PlayerSetting.isOsdTraffic() ? View.VISIBLE : View.GONE);
         if (!PlayerSetting.isOsdTraffic()) return;
-        bottomRight.setText(lastSpeedText);
+        String text = lastSpeedText == null ? "" : lastSpeedText;
+        if (!TextUtils.equals(bottomRight.getText(), text)) bottomRight.setText(text);
         bottomRight.setVisibility(TextUtils.isEmpty(lastSpeedText) ? View.GONE : View.VISIBLE);
     }
 
@@ -419,8 +433,9 @@ public class PlayerOsdController {
         updateDiagnosticsWidth();
         diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
         diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
-        diagnostics.setText(land ? text.main() : text.all());
-        diagnosticsExtra.setText(text.extra());
+        String main = land ? text.main() : text.all();
+        if (!TextUtils.equals(diagnostics.getText(), main)) diagnostics.setText(main);
+        if (!TextUtils.equals(diagnosticsExtra.getText(), text.extra())) diagnosticsExtra.setText(text.extra());
         diagnosticsExtra.setVisibility(land && !TextUtils.isEmpty(text.extra()) ? View.VISIBLE : View.GONE);
         diagnosticsPanel.setVisibility(TextUtils.isEmpty(text.all()) ? View.GONE : View.VISIBLE);
     }
@@ -438,12 +453,12 @@ public class PlayerOsdController {
             diagnosticsPanel.setLayoutParams(params);
         }
         diagnosticsPanel.setPadding(dp(land ? 8 : 5), dp(land ? 7 : 5), dp(land ? 8 : 7), dp(land ? 7 : 5));
-        diagnostics.setMaxWidth(width);
-        diagnosticsExtra.setMaxWidth(width);
+        if (diagnostics.getMaxWidth() != width) diagnostics.setMaxWidth(width);
+        if (diagnosticsExtra.getMaxWidth() != width) diagnosticsExtra.setMaxWidth(width);
         if (rootHeight > 0) {
             int maxHeight = Math.round(rootHeight * (land ? 0.84f : 1.0f));
-            diagnostics.setMaxHeight(maxHeight);
-            diagnosticsExtra.setMaxHeight(maxHeight);
+            if (diagnostics.getMaxHeight() != maxHeight) diagnostics.setMaxHeight(maxHeight);
+            if (diagnosticsExtra.getMaxHeight() != maxHeight) diagnosticsExtra.setMaxHeight(maxHeight);
         }
         diagnostics.setTextScaleX(land ? 0.96f : 0.92f);
         diagnosticsExtra.setTextScaleX(land ? 0.96f : 0.92f);
@@ -490,7 +505,7 @@ public class PlayerOsdController {
         if (player == null || !source.isFullscreen() || !PlayerSetting.isDisplayMediaBadges()
                 || (!controlsVisible && !PlayerSetting.isDisplayMediaBadgesPersistent())) {
             mediaBadges.setVisibility(View.GONE);
-            mediaBadgeSignature = "";
+            mediaBadgeContent = List.of();
             return;
         }
         Format video = player.getVideoFormat();
@@ -499,15 +514,12 @@ public class PlayerOsdController {
         List<MediaBadgeResolver.MediaBadge> badges = MediaBadgeResolver.resolve(video, details, audio == null ? null : audio.activeTrack(), player.getUrl(), source.getTitle());
         if (badges.isEmpty()) {
             mediaBadges.setVisibility(View.GONE);
-            mediaBadgeSignature = "";
+            mediaBadgeContent = List.of();
             return;
         }
         applyMediaBadgePosition();
-        StringBuilder signature = new StringBuilder();
-        for (MediaBadgeResolver.MediaBadge badge : badges) signature.append(badge.group()).append(':').append(badge.plate()).append(':').append(badge.text()).append('|');
-        String next = signature.toString();
-        if (!next.equals(mediaBadgeSignature)) {
-            mediaBadgeSignature = next;
+        if (!badges.equals(mediaBadgeContent)) {
+            mediaBadgeContent = badges;
             mediaBadges.removeAllViews();
             for (MediaBadgeResolver.MediaBadge badge : badges) mediaBadges.addView(createMediaBadge(badge));
         }
@@ -941,17 +953,22 @@ public class PlayerOsdController {
 
     private void setTextSize(float sp) {
         topLeft.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        topLeft.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(topLeft)) topLeft.setTextColor(0xFFFFFFFF);
         topRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        topRight.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(topRight)) topRight.setTextColor(0xFFFFFFFF);
         bottomLeft.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        bottomLeft.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(bottomLeft)) bottomLeft.setTextColor(0xFFFFFFFF);
         bottomRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        bottomRight.setTextColor(0xFFFFFFFF);
-        diagnostics.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(bottomRight)) bottomRight.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(diagnostics)) diagnostics.setTextColor(0xFFFFFFFF);
         diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
-        diagnosticsExtra.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(diagnosticsExtra)) diagnosticsExtra.setTextColor(0xFFFFFFFF);
         diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
+    }
+
+    private boolean needsWhiteTextColor(TextView textView) {
+        ColorStateList colors = textView.getTextColors();
+        return colors.isStateful() || colors.getDefaultColor() != 0xFFFFFFFF;
     }
 
     private void hidePersistent() {
@@ -974,6 +991,15 @@ public class PlayerOsdController {
         lastSpeedText = speedMeter.getText();
     }
 
+    private String formatNetworkProtectionRatio(double speed) {
+        Locale locale = Locale.getDefault();
+        if (networkProtectionRatioFormat == null || !locale.equals(networkProtectionRatioLocale)) {
+            networkProtectionRatioFormat = new DecimalFormat("0.00x");
+            networkProtectionRatioLocale = locale;
+        }
+        return networkProtectionRatioFormat.format(speed);
+    }
+
     private DiagnosticsText getDiagnostics(PlayerManager player) {
         GpuLoadMonitor.process().requestSample();
         resourceMonitor.requestSample();
@@ -992,8 +1018,8 @@ public class PlayerOsdController {
         String networkProtection = player.getNetworkProtectionText();
         String strategy = join(" / ",
                 TextUtils.isEmpty(networkProtection) ? "" : networkProtection,
-                "可支撑 " + new DecimalFormat("0.00x").format(player.getNetworkProtectionSupportedSpeed()),
-                "当前 " + new DecimalFormat("0.00x").format(player.getEffectiveSpeed()));
+                "可支撑 " + formatNetworkProtectionRatio(player.getNetworkProtectionSupportedSpeed()),
+                "当前 " + formatNetworkProtectionRatio(player.getEffectiveSpeed()));
         boolean localSource = PlaybackDiagnosticsSourcePolicy.isLocal(player.getUrl());
         String currentNetworkSpeed = !TextUtils.isEmpty(lastSpeedText)
                 ? lastSpeedText : getBandwidthEstimateText(snapshot);

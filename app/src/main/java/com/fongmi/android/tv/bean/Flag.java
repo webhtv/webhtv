@@ -20,14 +20,17 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 
 public class Flag implements Parcelable, Diffable<Flag> {
+    private static final int EPISODE_INDEX_MIN = 128;
 
     @Attribute(name = "flag", required = false)
     @SerializedName("flag")
@@ -100,11 +103,14 @@ public class Flag implements Parcelable, Diffable<Flag> {
 
     public void setEpisodes(String url) {
         String[] urls = splitEpisodes(url);
+        List<Episode> items = getEpisodes();
+        Set<Episode> seen = urls.length >= EPISODE_INDEX_MIN ? new HashSet<>(items) : null;
         for (int i = 0; i < urls.length; i++) {
             String[] split = urls[i].split("\\$", 2);
-            String number = String.format(Locale.getDefault(), "%02d", i + 1);
-            Episode episode = split.length > 1 ? Episode.create(split[0].isEmpty() ? number : split[0].trim(), split[1]) : Episode.create(number, urls[i]);
-            if (!getEpisodes().contains(episode)) getEpisodes().add(episode);
+            String name = split.length > 1 && !split[0].isEmpty()
+                    ? split[0].trim() : String.format(Locale.getDefault(), "%02d", i + 1);
+            Episode episode = Episode.create(name, split.length > 1 ? split[1] : urls[i]);
+            if (seen == null ? !items.contains(episode) : seen.add(episode)) items.add(episode);
         }
     }
 

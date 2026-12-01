@@ -5,6 +5,7 @@ import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.diagnostics.StartupTrace;
 import com.fongmi.android.tv.remote.RemoteModels.ClaimResponse;
 import com.fongmi.android.tv.remote.RemoteModels.RemoteBindGrant;
 import com.fongmi.android.tv.remote.RemoteModels.RemoteDevice;
@@ -44,21 +45,28 @@ public final class RemoteStore {
     }
 
     public static synchronized void reloadFromFile() {
-        loaded = true;
-        RemoteStoreFile store = null;
-        if (Setting.hasFileAccess()) {
-            File file = file();
-            if (file.exists() && file.length() > 0) {
-                if (file.length() <= MAX_STORE_FILE_SIZE) {
-                    store = parse(Path.read(file));
-                    if (store != null) Prefers.put(KEY_STORE, App.gson().toJson(ensure(store)));
-                } else {
-                    log("skip oversized profile file size=%d", file.length());
+        long startupStart = StartupTrace.begin();
+        boolean startupOk = false;
+        try {
+            loaded = true;
+            RemoteStoreFile store = null;
+            if (Setting.hasFileAccess()) {
+                File file = file();
+                if (file.exists() && file.length() > 0) {
+                    if (file.length() <= MAX_STORE_FILE_SIZE) {
+                        store = parse(Path.read(file));
+                        if (store != null) Prefers.put(KEY_STORE, App.gson().toJson(ensure(store)));
+                    } else {
+                        log("skip oversized profile file size=%d", file.length());
+                    }
                 }
             }
+            if (store == null) store = parse(Prefers.getString(KEY_STORE));
+            cache = ensure(store);
+            startupOk = true;
+        } finally {
+            StartupTrace.end("remote.reload_body", startupStart, startupOk);
         }
-        if (store == null) store = parse(Prefers.getString(KEY_STORE));
-        cache = ensure(store);
     }
 
     public static synchronized void save(RemoteStoreFile store) {
