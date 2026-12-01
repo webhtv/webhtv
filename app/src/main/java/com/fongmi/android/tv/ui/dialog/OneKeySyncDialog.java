@@ -22,6 +22,8 @@ import com.fongmi.android.tv.bean.SyncOptions;
 import com.fongmi.android.tv.databinding.DialogOneKeySyncBinding;
 import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.server.LanClient;
+import com.fongmi.android.tv.server.LanSyncProtocol;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.theme.ThemeController;
@@ -47,6 +49,7 @@ import com.google.android.material.checkbox.MaterialCheckBox;
 import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
+import java.util.Objects;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -374,9 +377,49 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
                 () -> { if (current(generation)) setSyncing(false); });
     }
 
-    private void startSync(Device target, SyncOptions options, boolean toRemote, long generation) {
-        String url = String.format(Locale.ROOT, "%s/action?do=sync&mode=%s&type=backup", target.getIp(), toRemote ? "1" : "2");
+    private void startSync(Device target, SyncOptions requested, boolean toRemote, long generation) {
         setSyncing(true);
+        updateProgress(0, R.string.sync_compat_checking);
+        Task.execute(() -> {
+            try {
+                if (!transferring(generation)) return;
+                LanSyncProtocol.Peer peer = LanClient.negotiate(client, target.getIp(), target.getUuid());
+                if (!transferring(generation)) return;
+                var selected = peer.select(requested.syncJson());
+                if (peer.legacy) LanSyncProtocol.requireLegacyConfig(selected);
+                var excluded = LanSyncProtocol.excluded(requested.syncJson(), selected);
+                App.post(() -> {
+                    if (!current(generation) || !transferring(generation)) return;
+                    SyncOptions options = SyncOptions.fromSync(selected).basicSync(peer.legacy);
+                    if (peer.legacy || !excluded.isEmpty()) {
+                        new MaterialAlertDialogBuilder(requireActivity())
+                                .setTitle(R.string.sync_compat_title)
+                                .setMessage(excluded.isEmpty() ? getString(R.string.sync_compat_basic)
+                                        : getString(R.string.sync_compat_scope, String.join(", ", excluded)))
+                                .setPositiveButton(R.string.sync_compat_continue, (dialog, which) -> {
+                                    if (transferring(generation)) prepareSync(target, options, toRemote, generation, peer.marker());
+                                })
+                                .setNegativeButton(android.R.string.cancel, (dialog, which) -> { if (current(generation)) setSyncing(false); })
+                                .setOnCancelListener(dialog -> { if (current(generation)) setSyncing(false); }).show();
+                    } else prepareSync(target, options, toRemote, generation, peer.marker());
+                });
+            } catch (Exception e) {
+                App.post(() -> compatibilityFailure(generation, e.getMessage()));
+            }
+        });
+    }
+
+    private void compatibilityFailure(long generation, String message) {
+        if (!current(generation) || !transferring(generation)) return;
+        setSyncing(false);
+        new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.sync_compat_title)
+                .setMessage(getString(R.string.sync_compat_failed) + "\n" + Objects.toString(message, ""))
+                .setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    private void prepareSync(Device target, SyncOptions options, boolean toRemote, long generation, String marker) {
+        if (!transferring(generation)) return;
+        String url = String.format(Locale.ROOT, "%s/action?do=sync&mode=%s&type=backup", target.getIp(), toRemote ? "1" : "2") + marker;
         updateProgress(0, toRemote ? R.string.sync_prepare_files : R.string.sync_wait_remote);
         prepareStart = System.currentTimeMillis();
         prepareUpdate = 0;
@@ -386,32 +429,37 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
             LoginStateSync.Archive loginArchive = null;
             try {
                 if (!transferring(generation)) return;
-                if (toRemote && SyncFiles.hasPaths(options)) archive = SyncFiles.createArchive(SyncFiles.getPaths(options),
+                com.google.gson.JsonArray mapping = toRemote && options.isBasicSync()
+                        ? LanClient.readLegacyMapping(client,target.getIp(),target.getUuid(),() -> transferring(generation)) : null;
+                if (!transferring(generation)) return;
+                String backupJson = toRemote ? (mapping == null ? Backup.createSync(options).toString() : Backup.createSync(options).legacyJson(mapping)) : null;
+                if (!transferring(generation)) return;
+                if (toRemote && options.hasSyncFiles()) archive = SyncFiles.createArchive(SyncFiles.getPaths(options),
                         () -> transferring(generation), (count, size) -> onPrepareProgress(generation, count, size));
                 if (!transferring(generation)) return;
                 if (toRemote && options.isMpvConfig()) mpvArchive = MpvConfigSync.createArchive();
                 if (!transferring(generation)) return;
                 if (toRemote && options.isLoginState()) loginArchive = LoginStateSync.createArchive();
                 if (!transferring(generation)) return;
-                RequestBody body = buildBody(options, toRemote, archive, mpvArchive, loginArchive, generation);
+                RequestBody body = buildBody(options, toRemote, archive, mpvArchive, loginArchive, generation, backupJson);
                 request(new Transfer(target, url, body, archive, mpvArchive, loginArchive, generation, !toRemote), 0);
                 archive = null;
                 mpvArchive = null;
                 loginArchive = null;
             } catch (Exception e) {
-                App.post(() -> finish(generation, target, R.string.sync_failed));
+                App.post(() -> compatibilityFailure(generation,e.getMessage()));
             } finally {
                 deleteArchives(archive, mpvArchive, loginArchive);
             }
         });
     }
 
-    private RequestBody buildBody(SyncOptions options, boolean toRemote, SyncFiles.Archive archive, MpvConfigSync.Archive mpvArchive, LoginStateSync.Archive loginArchive, long generation) {
+    private RequestBody buildBody(SyncOptions options, boolean toRemote, SyncFiles.Archive archive, MpvConfigSync.Archive mpvArchive, LoginStateSync.Archive loginArchive, long generation, String backupJson) {
         if (archive == null && mpvArchive == null && loginArchive == null) {
             FormBody.Builder body = new FormBody.Builder();
             body.add("options", options.toString());
             body.add("force", "false");
-            if (toRemote) body.add("backup", Backup.create(options).toString());
+            if (toRemote) body.add("backup", backupJson);
             else body.add("device", Device.get().toString());
             addRemoteRelay(body, options, toRemote);
             return body.build();
@@ -420,7 +468,7 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
         MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM);
         body.addFormDataPart("options", options.toString());
         body.addFormDataPart("force", "false");
-        body.addFormDataPart("backup", Backup.create(options).toString());
+        body.addFormDataPart("backup", backupJson);
         if (options.isRemoteRelay()) body.addFormDataPart("remoteRelay", RemoteStore.exportRelayConfig());
         if (archive != null) body.addFormDataPart(SyncFiles.PART_NAME, archive.getFile().getName(), new ProgressRequestBody(archive.getFile(), ZIP, (written, total) -> App.post(() -> updateUpload(generation, archive, written, total))));
         if (mpvArchive != null) body.addFormDataPart(MpvConfigSync.PART_NAME, mpvArchive.getFile().getName(), new ProgressRequestBody(mpvArchive.getFile(), ZIP, null));
@@ -466,7 +514,8 @@ public class OneKeySyncDialog extends BaseBottomSheetDialog implements SyncDevic
                         else if (LanRemotePairDialog.denied(res.code())) complete(transfer,
                                 transfer.reverse && LanRemotePairDialog.reciprocalPairingRequired(res)
                                         ? R.string.lan_pairing_reverse_sync : R.string.lan_pairing_denied);
-                        else if (transfer.reverse) complete(transfer, R.string.lan_pairing_reverse_sync);
+                        else if (res.code() == 400 || res.code() == 409) complete(transfer, R.string.sync_compat_failed);
+                         else if (transfer.reverse) complete(transfer, R.string.lan_pairing_reverse_sync);
                         else retry(transfer, retry, R.string.sync_failed);
                     }
                 }

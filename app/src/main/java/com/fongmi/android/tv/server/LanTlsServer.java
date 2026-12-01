@@ -29,9 +29,15 @@ final class LanTlsServer extends NanoHTTPD {
         return thread;
     });
     final String fingerprint;
+    private final LanSyncProtocol.MappingCapture capture;
 
     LanTlsServer(int port, LanTlsIdentity identity) {
+        this(port,identity,null);
+    }
+
+    LanTlsServer(int port, LanTlsIdentity identity, LanSyncProtocol.MappingCapture capture) {
         super(port);
+        this.capture=capture;
         fingerprint = identity.fingerprint;
         makeSecure(identity.sockets, new String[]{LanTlsIdentity.PROTOCOL});
         // Nano opens the stream on its acceptor; Conscrypt may handshake during that call.
@@ -61,8 +67,8 @@ final class LanTlsServer extends NanoHTTPD {
                                 + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
                         return;
                     }
-                    socket.setSoTimeout(LanTlsPolicy.READ_TIMEOUT_MS);
-                    ScheduledFuture<?> transfer = deadlines.schedule(this::close, LanTlsPolicy.TRANSFER_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                    socket.setSoTimeout(capture == null ? LanTlsPolicy.READ_TIMEOUT_MS : LanTlsPolicy.HEADER_TIMEOUT_MS);
+                    ScheduledFuture<?> transfer = deadlines.schedule(this::close, capture == null ? LanTlsPolicy.TRANSFER_TIMEOUT_MS : LanTlsPolicy.READ_TIMEOUT_MS, TimeUnit.MILLISECONDS);
                     try {
                         InputStream replay = new SequenceInputStream(new ByteArrayInputStream(head.bytes), incoming);
                         LanTlsServer.super.createClientHandler(socket, replay).run();
@@ -81,8 +87,10 @@ final class LanTlsServer extends NanoHTTPD {
         Response response;
         try {
             String path = session.getUri();
-            if (LanTlsPolicy.PAIR_PATH.equals(path)) response = pairing.handle(session);
+            if (capture != null) response = capture(session);
+            else if (LanTlsPolicy.PAIR_PATH.equals(path)) response = pairing.handle(session);
             else if (LanTlsPolicy.ACTION_PATH.equals(path)) response = handleAction(session);
+            else if (LanSyncProtocol.CAPABILITIES_PATH.equals(path)) response = capabilities(session);
             else if (LanTlsPolicy.INFO_PATH.equals(path)) response = info(session);
             else response = error(Response.Status.NOT_FOUND, "Not found");
         } catch (IOException | ResponseException ignored) {
@@ -93,6 +101,40 @@ final class LanTlsServer extends NanoHTTPD {
         response.addHeader("Cache-Control", "no-store");
         response.closeConnection(true);
         return response;
+    }
+
+    private Response capture(IHTTPSession session) throws IOException, ResponseException {
+        if (!capture.active()) return error(Response.Status.CONFLICT,"Mapping capture canceled");
+        String sender=LanActionGate.header(session.getHeaders(),LanActionGate.HEADER_DEVICE);
+        if (!capture.sender.equals(sender) || !action.authorize(session,"sync").allowed()) return error(Response.Status.FORBIDDEN,"LAN mapping callback denied");
+        if (!LanTlsPolicy.ACTION_PATH.equals(session.getUri()) || session.getMethod()!=Method.POST) return error(Response.Status.BAD_REQUEST,"Mapping callback POST required");
+        Map<String,String> fields=session.getParms();
+        if (!"sync".equals(fields.get("do")) || !"1".equals(fields.get("mode")) || !"keep".equals(fields.get("type"))
+                || (fields.containsKey("force") && !"false".equals(fields.get("force")))) return error(Response.Status.BAD_REQUEST,"Invalid mapping callback");
+        String contentType=session.getHeaders().getOrDefault("content-type","").toLowerCase(Locale.ROOT);
+        if (!contentType.equals("application/x-www-form-urlencoded") && !contentType.startsWith("application/x-www-form-urlencoded;")) return error(Response.Status.UNSUPPORTED_MEDIA_TYPE,"Mapping callback form required");
+        String length=session.getHeaders().get("content-length");
+        if (length==null || Long.parseLong(length)<0 || Long.parseLong(length)>LanTlsPolicy.FORM_LIMIT) return error(Response.Status.PAYLOAD_TOO_LARGE,"Mapping callback too large");
+        Map<String,String> files=new HashMap<>(); session.parseBody(files);
+        if (!files.isEmpty()) return error(Response.Status.BAD_REQUEST,"No mapping files accepted");
+        for (Map.Entry<String,java.util.List<String>> field:session.getParameters().entrySet()) {
+            if (!java.util.List.of("do","mode","type","force","targets","configs").contains(field.getKey()) || field.getValue().size()!=1) return error(Response.Status.BAD_REQUEST,"Invalid mapping field");
+        }
+        fields=session.getParms();
+        if (!"sync".equals(fields.get("do")) || !"1".equals(fields.get("mode")) || !"keep".equals(fields.get("type"))
+                || (fields.containsKey("force") && !"false".equals(fields.get("force")))) return error(Response.Status.BAD_REQUEST,"Invalid mapping selector");
+        if (!capture.active()) return error(Response.Status.CONFLICT,"Mapping capture canceled");
+        if (!capture.sender.equals(LanActionGate.header(session.getHeaders(),LanActionGate.HEADER_DEVICE))
+                || !action.authorize(session,"sync").allowed()) return error(Response.Status.FORBIDDEN,"LAN mapping callback denied");
+        try { capture.accept(fields.get("configs"),fields.get("targets")); return Nano.ok(); }
+        catch (LanSyncProtocol.ProtocolException e) { return error(Response.Status.BAD_REQUEST,e.getMessage()); }
+    }
+
+    private Response capabilities(IHTTPSession session) {
+        if (!action.authorize(session, "sync").allowed()) return error(Response.Status.FORBIDDEN, "LAN action denied");
+        if (session.getMethod() != Method.GET) return error(Response.Status.METHOD_NOT_ALLOWED, "GET required");
+        if (!session.getParameters().isEmpty() || !hasNoBody(session)) return error(Response.Status.BAD_REQUEST, "Invalid request");
+        return newFixedLengthResponse(Response.Status.OK, "application/json", LanSyncProtocol.capabilities(Device.identityUuid()).toString());
     }
 
     private Response info(IHTTPSession session) {
@@ -132,6 +174,12 @@ final class LanTlsServer extends NanoHTTPD {
             }
         } else if (!hasNoBody(session)) {
             return error(Response.Status.BAD_REQUEST, "GET body not allowed");
+        }
+        boolean scopedHistory = !session.getParms().containsKey("syncProtocol") && "history".equals(session.getParms().get("type"))
+                && !session.getParms().getOrDefault("configKey", "").trim().isEmpty();
+        if ("sync".equals(selected) && !scopedHistory) for (String field : java.util.List.of("syncProtocol", "mode", "type", "force", "options", "backup", "targets", "config", "configs", "device", "remoteRelay")) {
+            var values = session.getParameters().get(field);
+            if (values != null && values.size() != 1) return error(Response.Status.BAD_REQUEST, "Duplicate sync parameter");
         }
         if (files.containsKey("do") || !LanTlsPolicy.sameAction(selected, session.getParameters().get("do"))) {
             return error(Response.Status.BAD_REQUEST, "Invalid LAN action selector");
