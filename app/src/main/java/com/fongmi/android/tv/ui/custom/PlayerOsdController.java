@@ -388,12 +388,16 @@ public class PlayerOsdController {
 
     private void setTopRight() {
         topRight.setVisibility(PlayerSetting.isOsdTime() ? View.VISIBLE : View.GONE);
-        if (PlayerSetting.isOsdTime()) topRight.setText(formatTime(System.currentTimeMillis()));
+        if (PlayerSetting.isOsdTime()) {
+            String text = formatTime(System.currentTimeMillis());
+            if (!TextUtils.equals(topRight.getText(), text)) topRight.setText(text);
+        }
     }
 
     private void setTopRightForControls() {
         // 控制栏显示时，强制显示时间，无论用户设置
-        topRight.setText(formatTime(System.currentTimeMillis()));
+        String text = formatTime(System.currentTimeMillis());
+        if (!TextUtils.equals(topRight.getText(), text)) topRight.setText(text);
         topRight.setVisibility(View.VISIBLE);
     }
 
