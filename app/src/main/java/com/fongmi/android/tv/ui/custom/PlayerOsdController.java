@@ -441,7 +441,7 @@ public class PlayerOsdController {
         if (!TextUtils.equals(diagnostics.getText(), main)) diagnostics.setText(main);
         if (!TextUtils.equals(diagnosticsExtra.getText(), text.extra())) diagnosticsExtra.setText(text.extra());
         diagnosticsExtra.setVisibility(land && !TextUtils.isEmpty(text.extra()) ? View.VISIBLE : View.GONE);
-        diagnosticsPanel.setVisibility(TextUtils.isEmpty(text.all()) ? View.GONE : View.VISIBLE);
+        diagnosticsPanel.setVisibility(TextUtils.isEmpty(text.main()) && TextUtils.isEmpty(text.extra()) ? View.GONE : View.VISIBLE);
     }
 
     private void updateDiagnosticsWidth() {
