@@ -435,8 +435,9 @@ public class PlayerOsdController {
         DiagnosticsText text = getDiagnostics(player);
         boolean land = isLandscape();
         updateDiagnosticsWidth();
-        diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
-        diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
+        float diagnosticsSp = getDiagnosticsSp();
+        diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, diagnosticsSp);
+        diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, diagnosticsSp);
         String main = land ? text.main() : text.all();
         if (!TextUtils.equals(diagnostics.getText(), main)) diagnostics.setText(main);
         if (!TextUtils.equals(diagnosticsExtra.getText(), text.extra())) diagnosticsExtra.setText(text.extra());
@@ -965,9 +966,10 @@ public class PlayerOsdController {
         bottomRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         if (needsWhiteTextColor(bottomRight)) bottomRight.setTextColor(0xFFFFFFFF);
         if (needsWhiteTextColor(diagnostics)) diagnostics.setTextColor(0xFFFFFFFF);
-        diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
+        float diagnosticsSp = getDiagnosticsSp();
+        diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, diagnosticsSp);
         if (needsWhiteTextColor(diagnosticsExtra)) diagnosticsExtra.setTextColor(0xFFFFFFFF);
-        diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
+        diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, diagnosticsSp);
     }
 
     private boolean needsWhiteTextColor(TextView textView) {
