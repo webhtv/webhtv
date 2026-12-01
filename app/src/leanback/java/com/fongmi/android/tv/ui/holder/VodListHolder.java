@@ -31,6 +31,6 @@ public class VodListHolder extends BaseVodHolder {
     @Override
     public void unbind() {
         clearClickItem();
-        Glide.with(binding.image).clear(binding.image);
+        Glide.with(binding.image.getContext().getApplicationContext()).clear(binding.image);
     }
 }
