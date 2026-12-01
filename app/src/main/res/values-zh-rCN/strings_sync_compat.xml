@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_compat_title">兼容同步</string>
+    <string name="sync_compat_checking">正在检查安全同步能力…</string>
+    <string name="sync_compat_scope">对端不支持这些已选项目：%1$s。是否仅同步点播接口、观影历史、点播收藏？直播/壁纸配置和直播收藏不包含，保留原端数据。文件、登录状态、删除及新版专属字段不传递。</string>
+    <string name="sync_compat_continue">仅同步共同项目</string>
+    <string name="sync_compat_failed">同步已停止。旧端请仅选择点播接口、观影历史、点播收藏，确保接口完整地址匹配并关闭强制替换。直播/壁纸配置和直播收藏不包含，保留原端数据。请检查双向配对与本机写入权限，或升级对端。</string>
+    <string name="sync_compat_basic">旧端兼容同步仅包含匹配的点播接口、观影历史、点播收藏。直播/壁纸配置和直播收藏不包含，保留原端数据。文件、登录状态、删除及新版专属字段不传递。是否继续？</string>
+    <string name="sync_compat_skipped_files">基础同步完成。旧版附带的文件已跳过，未恢复任何文件。</string>
+</resources>
