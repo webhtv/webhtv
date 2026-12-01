@@ -47,7 +47,7 @@ import static org.junit.Assert.fail;
 @Config(sdk = 28, application = App.class, instrumentedPackages = "androidx.media3.common.Format",
         shadows = {PlayerOsdFormatReuseTest.BuildObserver.class,
                 PlayerOsdFormatReuseTest.PlayerShadow.class,
-                PlayerOsdNetworkStrategyTest.ControllerShadow.class,
+                PlayerOsdFormatReuseTest.BitrateValueObserver.class,
                 PlayerOsdNetworkStrategyTest.GpuShadow.class,
                 PlayerOsdNetworkStrategyTest.ResourceShadow.class})
 @ConscryptMode(ConscryptMode.Mode.OFF)
@@ -309,6 +309,92 @@ public class PlayerOsdFormatReuseTest {
         assertEquals(1, BuildObserver.calls);
     }
 
+    @Test
+    public void positiveFallbackBitrateIsParsedOnceAcrossFiveMerges() {
+        Fixture fixture = new Fixture();
+        Format primary = completeVideo(1920, 1080).buildUpon()
+                .setAverageBitrate(Format.NO_VALUE).build();
+        Format fallback = completeVideo(1280, 720).buildUpon().setAverageBitrate(3_000_000).build();
+        BuildObserver.calls = 0;
+        Format result = null;
+        for (int i = 0; i < 5; i++) result = fixture.merge(primary, fallback);
+        assertEquals(3_000_000, result.averageBitrate);
+        assertEquals(1920, result.width);
+        assertEquals(1080, result.height);
+        assertEquals(Format.NO_VALUE, primary.averageBitrate);
+        assertEquals(5, BuildObserver.calls);
+        System.out.println("c60-fallback merges=5 fallbackParses=" + fixture.bitrateObserver.parses);
+        assertEquals("parse the fallback once per merge", 5, fixture.bitrateObserver.parses);
+    }
+
+    @Test
+    public void nullZeroAndUnknownFallbackBitrateDoesNotFillMissingAverage() {
+        Fixture fixture = new Fixture();
+        Format primary = new Format.Builder().build();
+        Format[] fallbacks = {null, formatWithRates(0, 0), formatWithRates(Format.NO_VALUE, Format.NO_VALUE)};
+        int[] builds = {0, 1, 1};
+        for (int i = 0; i < fallbacks.length; i++) {
+            BuildObserver.calls = 0;
+            Format result = fixture.merge(primary, fallbacks[i]);
+            assertEquals(Format.NO_VALUE, result.averageBitrate);
+            assertEquals(builds[i], BuildObserver.calls);
+        }
+        assertEquals(2, fixture.bitrateObserver.parses);
+    }
+
+    @Test
+    public void fallbackKeepsAveragePeakSelectionAndPrimaryBitratePriority() {
+        Fixture fixture = new Fixture();
+        Format primary = new Format.Builder().build();
+        Format[] fallbacks = {formatWithRates(2_000_000, Format.NO_VALUE),
+                formatWithRates(Format.NO_VALUE, 3_000_000), formatWithRates(2_000_000, 3_000_000)};
+        int[] expected = {2_000_000, 3_000_000, 3_000_000};
+        for (int i = 0; i < fallbacks.length; i++) {
+            BuildObserver.calls = 0;
+            Format result = fixture.merge(primary, fallbacks[i]);
+            assertEquals(expected[i], result.averageBitrate);
+            assertEquals(Format.NO_VALUE, result.peakBitrate);
+            assertEquals(Format.NO_VALUE, primary.averageBitrate);
+            assertEquals(1, BuildObserver.calls);
+        }
+        assertEquals(3, fixture.bitrateObserver.parses);
+        Format validPrimary = completeVideo(1920, 1080).buildUpon().setPeakBitrate(9_000_000)
+                .setColorInfo(null).build();
+        fixture.bitrateObserver.parses = 0;
+        BuildObserver.calls = 0;
+        Format result = fixture.merge(validPrimary, fallbacks[0]);
+        assertEquals(2_000_000, result.averageBitrate);
+        assertEquals(9_000_000, result.peakBitrate);
+        assertEquals(0, fixture.bitrateObserver.parses);
+        assertEquals(1, BuildObserver.calls);
+    }
+
+    @Test
+    public void actualDiagnosticsParsesFallbackOnceAndUpdatesNextFormat() {
+        Fixture fixture = new Fixture();
+        Format track = completeVideo(1920, 1080);
+        Format missingPrimary = track.buildUpon().setAverageBitrate(Format.NO_VALUE).build();
+        fixture.source.setVideo(track);
+        fixture.source.video = missingPrimary;
+        BuildObserver.calls = 0;
+        for (int i = 0; i < 5; i++) fixture.bind();
+        fixture.assertVideoContains("码率 2.0Mbps");
+        assertEquals(5, BuildObserver.calls);
+        System.out.println("c60-diagnostics binds=5 fallbackParses=" + fixture.bitrateObserver.parses);
+        assertEquals(5, fixture.bitrateObserver.parses);
+        fixture.source.video = missingPrimary.buildUpon().setAverageBitrate(3_000_000).build();
+        fixture.bitrateObserver.parses = 0;
+        BuildObserver.calls = 0;
+        fixture.bind();
+        fixture.assertVideoContains("码率 3.0Mbps");
+        assertEquals(0, fixture.bitrateObserver.parses);
+        assertEquals(0, BuildObserver.calls);
+    }
+
+    private static Format formatWithRates(int average, int peak) {
+        return new Format.Builder().setAverageBitrate(average).setPeakBitrate(peak).build();
+    }
+
     private static Format completeVideo(int width, int height) {
         return new Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setCodecs("avc1.640028")
                 .setWidth(width).setHeight(height).setFrameRate(24f).setAverageBitrate(2_000_000)
@@ -320,6 +406,7 @@ public class PlayerOsdFormatReuseTest {
         final PlayerShadow source = Shadow.extract(player);
         final PlayerOsdController controller;
         final TextView main;
+        final BitrateValueObserver bitrateObserver;
 
         Fixture() {
             var context = new ContextThemeWrapper(RuntimeEnvironment.getApplication(), R.style.Theme_App);
@@ -334,6 +421,7 @@ public class PlayerOsdFormatReuseTest {
                         @Override
                         public String getTitle() { return ""; }
                     }, 14f);
+            bitrateObserver = Shadow.extract(controller);
             ReflectionHelpers.setField(controller, "diagnosticsVisible", true);
             root.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY));
@@ -358,6 +446,37 @@ public class PlayerOsdFormatReuseTest {
                 return;
             }
             fail("missing video diagnostics row");
+        }
+    }
+
+    @Implements(PlayerOsdController.class)
+    public static class BitrateValueObserver extends PlayerOsdNetworkStrategyTest.ControllerShadow {
+        @RealObject PlayerOsdController real;
+        Format activeFallback;
+        boolean insideMerge;
+        int parses;
+
+        @Implementation
+        protected Format mergeFormat(Format primary, Format fallback) {
+            Format previousFallback = activeFallback;
+            boolean previousInside = insideMerge;
+            activeFallback = fallback;
+            insideMerge = true;
+            try {
+                return Shadow.directlyOn(real, PlayerOsdController.class, "mergeFormat",
+                        ReflectionHelpers.ClassParameter.from(Format.class, primary),
+                        ReflectionHelpers.ClassParameter.from(Format.class, fallback));
+            } finally {
+                activeFallback = previousFallback;
+                insideMerge = previousInside;
+            }
+        }
+
+        @Implementation
+        protected int formatBitrateValue(Format format) {
+            if (insideMerge && format == activeFallback) parses++;
+            return Shadow.directlyOn(real, PlayerOsdController.class, "formatBitrateValue",
+                    ReflectionHelpers.ClassParameter.from(Format.class, format));
         }
     }
 

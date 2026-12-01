@@ -1354,7 +1354,10 @@ public class PlayerOsdController {
         if (primary.width <= 0 && fallback.width > 0) builder.setWidth(fallback.width);
         if (primary.height <= 0 && fallback.height > 0) builder.setHeight(fallback.height);
         if (primary.frameRate <= 0 && fallback.frameRate > 0) builder.setFrameRate(fallback.frameRate);
-        if (formatBitrateValue(primary) <= 0 && formatBitrateValue(fallback) > 0) builder.setAverageBitrate(formatBitrateValue(fallback));
+        if (formatBitrateValue(primary) <= 0) {
+            int fallbackBitrate = formatBitrateValue(fallback);
+            if (fallbackBitrate > 0) builder.setAverageBitrate(fallbackBitrate);
+        }
         if (primary.colorInfo == null && fallback.colorInfo != null) builder.setColorInfo(fallback.colorInfo);
         return builder.build();
     }
