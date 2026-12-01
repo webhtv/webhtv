@@ -188,7 +188,7 @@ public final class VodEpisodeQueue implements Player.Listener {
     }
 
     private void samplePredecessor(Player player) {
-        predecessorPosition = player.getCurrentPosition();
+        predecessorPosition = PlayerManager.getProgressPosition(player);
         predecessorDuration = player.getDuration();
     }
 
@@ -243,7 +243,8 @@ public final class VodEpisodeQueue implements Player.Listener {
         Pending entry = pending;
         if (entry == null || !Objects.equals(oldPosition.mediaItem, entry.previous())) return;
         if (newPosition.mediaItem != null && entry.mediaId().equals(newPosition.mediaItem.mediaId)) {
-            predecessorPosition = oldPosition.positionMs;
+            predecessorPosition = predecessorDuration >= 0
+                    ? Math.max(0, Math.min(oldPosition.positionMs, predecessorDuration)) : Math.max(0, oldPosition.positionMs);
         } else if (reason == Player.DISCONTINUITY_REASON_SEEK
                 || !entry.draft().mpv() && reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
             trace(entry.target(), "detached_by_seek");
@@ -269,8 +270,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         Cutover cutover = cutover(entry);
         if (transition == null || !entry.draft().isQueuedScopeCurrent() || !PlayerSetting.isAutoPlay() || !stillSelected.test(entry.target())
                 || !mpv && (entry.player().isCurrentMediaItemLive()
-                        || !hasSupportedSuccessorVideo(entry.player().getCurrentTracks())
-                        || entry.player().getCurrentTracks().containsType(androidx.media3.common.C.TRACK_TYPE_TEXT))) {
+                        || !hasSupportedSuccessorVideo(entry.player().getCurrentTracks()))) {
             entry.owner().cancelPreparedVod(entry.player());
             refused = entry.target();
             onFallback.accept(cutover, true);

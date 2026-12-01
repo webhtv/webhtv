@@ -126,6 +126,8 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
         if (!attached || progress == null) return;
         long reportedPosition = Math.max(0, progress.getCurrentPosition());
         long position = stableSeekPosition(reportedPosition);
+        if (progress.getDuration() >= 0 && !progress.isCurrentMediaItemLive() && !progress.isPlayingAd())
+            position = Math.min(position, progress.getDuration());
         long buffered = effectiveBufferedPosition(progress);
         long duration = progress.getDuration();
         if (duration < 0) duration = 0;

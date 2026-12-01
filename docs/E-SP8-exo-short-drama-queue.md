@@ -244,3 +244,38 @@
 - 已发现风险去向：字幕门槛/提前覆盖/取消owner残留/重准备旧加载器污染/回退丢失均已修且回归；超时外挂字幕由用户最新决定明确延期，日志及源码依据保留在本节前文；API28旧测试readAllBytes已改兼容copy。无未路由的已知阻断项。
 
 **Recovery anchor（已验收）：** 目标/范围如本节；24设备+5宿主通过，双端编译及正式调试包通过。独立 F:/wes / fix/exo-subtitle-preload-20261201，基线d22a709547，主工作树保护目录未改；任务生成 app/.cxx 将移入ignored任务状态区保留。回滚为撤销守护生成的本原子提交及其注释恢复标签。超时字幕按用户要求只记录延期。唯一下一步：task_guard finish 原子中文提交/恢复标签；不推送、不合并主线、不安装正式包。
+
+## 2026-12-01 真实页面字幕接管遗漏与片尾时钟修复
+
+- 用户授权“请完善”；先从远端快进拉取，Silent1566仍d22a709547。独立F:/wes基线6fa1b117107b1bbcc4aa72b1c6099f8c6c0c89ee，工作树干净；guard E-SP8-page-handoff-clock。主工作树原%SystemDrive%/与app/.cxx/保护。
+- 现场证据：5560最终proof指纹与上轮验证APK一致，18:08:15.722原生AUTO进入tx3g后继，随后业务层放弃并IDLE/重建单项，18:08:18.344普通首帧。VodEpisodeQueue.advance:270-276仍有containsType(TEXT)否决；上轮只引擎测试绕过这层，因此24项不足以覆盖真实站源链。详见主工作树ignored .codex/task-state/preload-latest-5560/diagnosis.md。
+- 片尾截图47:08/47:05；日志raw mediaPos2833.53s高于最终前驱边界2824545ms，伴音频system-clock mismatch和FFmpeg EAGAIN，不将相关性当已证根因。先核对锁定播放器时钟→公共API→UI/历史消费者，不只截断显示、不重建native。
+- 完成标准：真实Mobile VideoActivity→VodEpisodeQueue→引擎接管带内嵌字幕下一集，提前媒体读、同Player续播、业务source_committed/native_transition/页面历史选集一致，不走普通回退；明确已知VOD时长时进度读值不越界，live/未知/seek/取消与后继时间轴不受损。超时外挂字幕仍按用户决定延期，不借此扩展依赖。
+- Hybrid：exo-page-handoff-fix独占VodEpisodeQueue与现有NextEpisodeMediaSourceDeviceTest，run1/3；exo-tail-clock-audit只读锁定时钟，run1/1；Lead负责clock seam、文档、构建/设备及R6。允许clock改PlayerManager/ExoPlayerEngine/CustomSeekView、对应PlaybackProgressDeviceTest，若事实需要更改边界先说明。只用5560独立包，测试前已备份其settings/database，不覆盖正式包。
+- 方案：维持现状不满足产品；只删入队判断已证明不足；移除业务层字幕单独门槛并以完整页面验收，保留scope/身份/DRM/DV/地址/凭据/预算保护。时钟先用现有Media3公开语义定位，不把音频警告直接判根因。回滚撤本原子提交。
+
+**Recovery anchor：** 两并行子任务已发出，guard已启动，暂无生产改动。下一步：页面子任务交回红测夹具后执行旧版业务接管红测，按clock只读证据选择最小修复。
+
+- 锁定源码事实（A）：Media3 sources SHA256 4d158d63ab0a99688880d6acfdc73ed340f09fa9ac9dd1934fbaa0babfcad086，ExoPlayerImpl.getCurrentPosition:1259/2296-2310普通路径直接读取playbackInfo.positionUs，仅sleepingForOffload估算，无duration约束；Internal.updatePlaybackPositions:1413-1428将mediaClock转换的periodPosition直接更新，shouldAdvancePlayingPeriod:3417-3431等待后继renderer-ready才推进period。现有现场不能证明offload或音频警告是具体根因，不改native/Media3；应用逻辑进度不能假设raw有限界。
+- 选择同一只读逻辑进度helper在已知有限时长非live非ad点播限制0..duration，PlayerManager.getPosition/history和CustomSeekView统一使用，保留raw Player及遥测/诊断，不触发seek/stop/模拟EOF，不声称修复解码耗时。Live/未知/广告保持原时间语义，切集后按新item当前duration取值，不保存前集上界。
+
+- 18:46进度真实消费者红测2/2按预期失败：manager/history读值期望2824545实际2833530，真实CustomSeekView期望47:05实际47:14。Lead已实现统一逻辑读值（有限非live非ad）；UI pending seek稳定值也按当前duration限定，未改raw诊断或native。红测 runner首次被模拟器CoreService remove task杀死，定向force-stop独立包后重跑有效，未清数据。
+
+- 执行拓扑收敛：页面子任务run1以failed交回，所有patch因锚点歧义失败、0文件改动，未实际执行红测。该业务判断与完整页面夹具现在是紧耦合单点复现，Lead按Lead-Core接回这条顺序链，不再拆分重复上下文；现已写realExoPageAdoptsEmbeddedSubtitlesWithoutOrdinaryRestart并启动联合编译。
+- 独立clock审查发现seek稳定器不能使用已cap的raw，否则近片尾反向seek会误确认；Lead保持raw输入stableSeekPosition，仅显示输出限制；新增pending seek精确回归。保持原seek指令与未确认hold契约。
+
+**Recovery anchor（19:00）：** guard E-SP8-page-handoff-clock基线6fa1b117；Lead-Core接回业务单点测试。clock2项有效红测完成，已修逻辑进度与raw seek确认契约，独立审查ready；业务生产VodEpisodeQueue未改。真实页面内嵌ASS红测新增，page-red-build后台编译中（时长大于预估，无错误）；proof包5560操作前settings/database已备份pretest-user-state.tar。未验收部分为业务红测/修复与最终green。唯一下一步：page-red-build结束后安装并跑realExoPageAdoptsEmbeddedSubtitlesWithoutOrdinaryRestart及PlaybackProgressDeviceTest。
+
+- 19:10真实完整页面红测有效：已进入VideoActivity，旧集带内嵌字幕，后继媒体提前缓冲、队列创建后自然AUTO；旧生产业务逻辑触发普通重新解析，nextResolutions期望1实际2（page-red-device-launch.log）。不同于最初Activity.startActivitySync因45s idle等待失败，后者不算有效red。Lead现在移除业务advance字幕门槛，保留其它准入；前驱历史快照按统一逻辑进度与已知前驱duration限制，避免old PositionInfo越界回写历史。
+
+### 真实页面业务修复最终验收（2026-12-01）
+
+- 结果：业务层删除唯一的TEXT存在性否决；保留原scope/身份/autoplay/live/支持视频/DRM/DV/传输安全等条件。进度值区分raw播放器时钟与应用逻辑进度，已知时长点播0..duration；UI先raw seek确认再显示cap；前驱快照与onPositionDiscontinuity保存前驱已知duration上限，不用后继duration。无播放器包装或强制seek/结束，不假称音频/软解等待已修。
+- Red：完整真实页面在旧业务判断下，内嵌ASS后继已经提前缓冲/队列，但普通重新解析次数2代替1（page-red-device-launch.log）；进度实际UI/history旧版2/2红，期望47:05实际47:14/2824545实际2833530。
+- Green：`page-clock/final-device.log` 5560独立包，90.873s，`OK (28 tests)`。真实VideoActivity→VodEpisodeQueue→ExoPlayerEngine完整链验证提前媒体缓冲、同Player/AUTO、业务native_transition、source_committed、无fallback_scope_or_disabled、后继首帧+内嵌字幕、Episode2历史选集/URL、受保护transport marker；其余覆盖3项clock（实际view/history/live/ad/unknown/next item/raw pending seek）及上一轮24项字幕/字体/回退/取消回归。没有用引擎直调替代本次业务链验收。
+- 构建：Mobile ARM64应用+AndroidTest/Leanback ARM64 Java/协调器5项单测均通过（3m6s联合）；正式包名调试包另32s通过。交付`F:/wes/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk`，包名com.fongmi.android.tv，签名有效，SHA256 `088C088E41DE89C946FE213539692D0AB1D23C097417FDD2D4CCDBEC5436703A`。50个.so与设备验收proof包逐项SHA一致；无Media3/native/ABI/依赖改动。正式包未安装。
+- 用户状态：恢复pretest-user-state.tar中的tv数据库/其WAL和SHM/SharedPreferences，四文件逐项SHA校验一致；不回滚exo cache索引以免与测试后disk cache不一致。设备仅独立proof包，未清数据/覆盖正式包；主工作树%SystemDrive%/和app/.cxx/不变。本工作树新生成.cxx在收尾时保留移入ignored任务状态。
+- 审查：exo-tail-clock-audit核对锁定源码与最终5文件diff，无阻断；其指出的raw seek误确认风险已修并用精确测试验证，unused import已移除。页面实现子任务无产出failed后Lead-Core接回，不把其报告作为成功。最终接受由Lead依据diff+设备/构建证据负责。
+- 已知风险路由：业务第二道字幕拒绝与逻辑进度越界已修；超时外挂字幕由用户前次明确延期，继续记录不修改；音频timestamp/模拟器HEVC软解等物理时钟/解码耗时原因未由本日志唯一证明，本轮不扩展底层处理，不宣称消除卡顿。真实站源新包仍需复测，受控页面通过不等于该站源性能验收。
+
+**Recovery anchor（业务页面已验收）：** 完成本轮业务接管/逻辑进度目标；F:/wes基线6fa1b117，guard E-SP8-page-handoff-clock。28设备+5单测、双端编译和正式ARM64调试包通过；用户设置/历史恢复并核对；生产仅VodEpisodeQueue/PlayerManager/CustomSeekView，测试两处与本专题。所有已知问题已修或明确路由延期。回滚撤本guard原子提交及恢复标签；不推送、不合并。唯一下一步：守护原子中文提交与注释恢复标签，交付APK。

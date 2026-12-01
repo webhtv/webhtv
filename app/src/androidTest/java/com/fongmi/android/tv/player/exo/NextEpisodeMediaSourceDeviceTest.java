@@ -742,7 +742,11 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS, OPAQUE_MULTI_HLS, MPV_TYPE_FOUR }
+    @Test public void realExoPageAdoptsEmbeddedSubtitlesWithoutOrdinaryRestart() throws Exception {
+        checkRealVodPage(true, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.SUBTITLE_HANDOFF);
+    }
+
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS, OPAQUE_MULTI_HLS, MPV_TYPE_FOUR, SUBTITLE_HANDOFF }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -791,6 +795,15 @@ public class NextEpisodeMediaSourceDeviceTest {
         try (var server = new Fixture(host, makeMp4(context()))) {
             server.currentMp4 = makeMp4(context(), terminal ? 7
                     : diagnostic == DiagnosticCase.TAIL ? 17 : diagnostic == DiagnosticCase.TAIL_START ? 9 : 24);
+            if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF) {
+                try (var input = context().getAssets().open("exo-ass/sample-embedded.mkv")) {
+                    var bytes = new java.io.ByteArrayOutputStream();
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+                    server.mp4 = server.currentMp4 = bytes.toByteArray();
+                }
+            }
             if (diagnostic == DiagnosticCase.TAIL) server.tailResolveGate = new java.util.concurrent.CountDownLatch(1);
             server.etag = "\"page-fixture\"";
             server.start();
@@ -847,7 +860,14 @@ public class NextEpisodeMediaSourceDeviceTest {
             var intent = new android.content.Intent(context(), com.fongmi.android.tv.ui.activity.VideoActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("key", siteKey)
                     .putExtra("id", id).putExtra("name", "Controlled next episode").putExtra("mark", "Episode 1");
-            page.set((com.fongmi.android.tv.ui.activity.VideoActivity) instrumentation.startActivitySync(intent));
+            if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF) {
+                var monitor = instrumentation.addMonitor(com.fongmi.android.tv.ui.activity.VideoActivity.class.getName(), null, false);
+                try {
+                    main(() -> context().startActivity(intent));
+                    page.set((com.fongmi.android.tv.ui.activity.VideoActivity) monitor.waitForActivityWithTimeout(12_000));
+                    assertNotNull("actual VideoActivity must be created without waiting for continuous playback to become idle", page.get());
+                } finally { instrumentation.removeMonitor(monitor); }
+            } else page.set((com.fongmi.android.tv.ui.activity.VideoActivity) instrumentation.startActivitySync(intent));
             try {
                 if (python && !background) {
                     awaitPage(() -> {
@@ -975,6 +995,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             var queuePlayer = new java.util.concurrent.atomic.AtomicReference<androidx.media3.common.Player>();
             var nativeTransition = new java.util.concurrent.atomic.AtomicBoolean();
             var queueSeen = new java.util.concurrent.atomic.AtomicBoolean();
+            var nextPageFrame = new java.util.concurrent.atomic.AtomicBoolean();
             var seekInProgress = new java.util.concurrent.atomic.AtomicBoolean();
             var sameItemSeek = new java.util.concurrent.atomic.AtomicBoolean();
             var queueDetached = new java.util.concurrent.atomic.AtomicBoolean();
@@ -983,6 +1004,16 @@ public class NextEpisodeMediaSourceDeviceTest {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
                     var nativePlayer = view.getPlayer();
                     queuePlayer.set(nativePlayer);
+                    if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF) {
+                        ((ExoPlayer) nativePlayer).addAnalyticsListener(new AnalyticsListener() {
+                            @Override public void onRenderedFirstFrame(EventTime time, Object output, long renderTimeMs) {
+                                if (time.timeline.isEmpty() || time.windowIndex >= time.timeline.getWindowCount()) return;
+                                var item = time.timeline.getWindow(time.windowIndex, new androidx.media3.common.Timeline.Window()).mediaItem;
+                                if (item.requestMetadata.mediaUri != null
+                                        && server.nextPlaybackUrl().equals(item.requestMetadata.mediaUri.toString())) nextPageFrame.set(true);
+                            }
+                        });
+                    }
                     nativePlayer.addListener(new androidx.media3.common.Player.Listener() {
                         @Override public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
                             if (timeline.getWindowCount() == 2) queueSeen.set(true);
@@ -1007,6 +1038,14 @@ public class NextEpisodeMediaSourceDeviceTest {
                         long duration = queuePlayer.get().getDuration();
                         assertTrue("fixture must leave under 12s of runway at the 15s preload mark, duration=" + duration,
                                 duration >= 18_000 && duration <= 26_500);
+                    });
+                }
+                if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF) {
+                    awaitPage(() -> !queuePlayer.get().getCurrentCues().cues.isEmpty(), 6_000,
+                            "actual page predecessor must show embedded subtitles");
+                    main(() -> {
+                        assertTrue(queuePlayer.get().getCurrentTracks().containsType(C.TRACK_TYPE_TEXT));
+                        queuePlayer.get().seekTo(Math.max(0, queuePlayer.get().getDuration() - 27_000));
                     });
                 }
                 try {
@@ -1045,6 +1084,12 @@ public class NextEpisodeMediaSourceDeviceTest {
                             "libmpv must append and fetch a protected successor before the predecessor ends");
                 } else if (!rejected) awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2,
                         10_000, "a real native successor must be appended while current playback continues");
+                if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF) {
+                    awaitPage(() -> server.nextMediaBytes.get() > 0 && isPlayingPageUri(page.get(), server.currentPlaybackUrl())
+                                    && queuePlayer.get().getTotalBufferedDuration() > queuePlayer.get().getDuration()
+                                    - queuePlayer.get().getCurrentPosition() + 250,
+                            9_000, "actual page must buffer successor media samples before predecessor ends");
+                }
                 if (sniffedProgressive) awaitPage(() -> server.extensionlessMediaStarts.get() > 0
                                 && isPlayingPageUri(page.get(), server.currentPlaybackUrl()), 6_000,
                         "native Exo must request media beyond the verification probe before the predecessor ends");
@@ -1099,7 +1144,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.nextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
                 if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour
-                        || diagnostic == DiagnosticCase.TAIL_START) {
+                        || diagnostic == DiagnosticCase.TAIL_START || diagnostic == DiagnosticCase.SUBTITLE_HANDOFF) {
                     String since = debugAfter(commandMarker);
                     if (diagnostic == DiagnosticCase.TAIL_START) assertTrue(
                             "the shorter-than-12s runway must be admitted by a fully buffered tail",
@@ -1121,6 +1166,23 @@ public class NextEpisodeMediaSourceDeviceTest {
                     assertTrue("actual candidate must survive logcat rotation", since.contains("actor=prepare phase=queue_draft_ready")
                             && since.contains("actor=queue phase=queued"));
                     assertTrue("actual native commit must survive logcat rotation", since.contains("actor=queue phase=native_transition"));
+                }
+                if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF) {
+                    awaitPage(() -> nextPageFrame.get() && !queuePlayer.get().getCurrentCues().cues.isEmpty(), 6_000,
+                            "actual page successor must render a frame and embedded subtitle");
+                    String since = debugAfter(commandMarker);
+                    assertTrue("business handoff must commit without ordinary source replacement",
+                            since.contains("actor=handoff phase=source_committed"));
+                    assertFalse(since.contains("phase=fallback_scope_or_disabled"));
+                    main(() -> {
+                        try {
+                            var field = page.get().getClass().getDeclaredField("mHistory");
+                            field.setAccessible(true);
+                            var history = (com.fongmi.android.tv.bean.History) field.get(page.get());
+                            assertEquals("Episode 2", history.getVodRemarks());
+                            assertEquals(server.nextPlaybackUrl(), history.getEpisodeUrl());
+                        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+                    });
                 }
                 if (!mpv) assertTrue("positive and rejected cases must both exercise the native queue", queueSeen.get());
                 main(() -> {
