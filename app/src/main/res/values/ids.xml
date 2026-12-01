@@ -5,4 +5,8 @@
     <item name="loadHost" type="id" />
     <!-- 详情字段原始文本（含 [a=cr:] 标记）：渲染成可点击 span 后标记会被吃掉，判“这一行有没有源站超链接”只能看它 -->
     <item name="tag_click_link" type="id" />
+    <!-- 演员/导演行展开前的行数上限：折叠时恢复这个值，展开时改为不限行 -->
+    <item name="tag_collapsed_max_lines" type="id" />
+    <!-- 演员/导演行的完整文本（含超链接 span）：折叠显示时按宽度裁剪，弹窗展开时用回原文 -->
+    <item name="tag_full_detail_line" type="id" />
 </resources>

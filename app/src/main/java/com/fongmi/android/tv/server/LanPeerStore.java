@@ -11,6 +11,9 @@ import android.util.AtomicFile;
 import android.util.Base64;
 
 import com.fongmi.android.tv.App;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import java.io.File;
 import java.io.FileDescriptor;
@@ -43,6 +46,7 @@ public final class LanPeerStore {
 
     private static final String PREF = "lan_peer_registry";
     private static final String KEY = "registry";
+    private static final String KEY_NAMES = "names";
     private static final String KEY_ENABLED = "control_enabled";
     private static final String KEY_LOCAL_WRITE = "lan_local_write";
     private static final String ALIAS = "webhtv_lan_peer";
@@ -66,7 +70,73 @@ public final class LanPeerStore {
     }
 
     public static void clear() {
-        commit(prefs().edit().remove(KEY));
+        commit(prefs().edit().remove(KEY).remove(KEY_NAMES));
+    }
+
+    /**
+     * 已配对设备的显示名。
+     *
+     * <p>原来「管理已配对设备」只能拿 uuid 和本地发现缓存拼名字，设备不在线时就只剩一串
+     * 64 位十六进制，用户根本分不清是哪一台。名字由发送端在配对和每次授权请求时上报，
+     * 存在这里；名字不是授权凭据，只影响显示，读失败就当没有名字。
+     */
+    public static String name(String id) {
+        if (invalidId(id)) return "";
+        JsonObject names = names();
+        JsonElement value = names.get(id);
+        return value == null || !value.isJsonPrimitive() ? "" : value.getAsString();
+    }
+
+    /** 名字随请求刷新：改名、换机型后列表会跟着变；值没变化就不写盘。 */
+    public static void putName(String id, String name) {
+        String value = cleanName(name);
+        if (invalidId(id) || value.isEmpty()) return;
+        JsonObject names = names();
+        if (value.equals(name(id))) return;
+        names.addProperty(id, value);
+        commit(prefs().edit().putString(KEY_NAMES, names.toString()));
+    }
+
+    public static void removeName(String id) {
+        if (invalidId(id)) return;
+        JsonObject names = names();
+        if (!names.has(id)) return;
+        names.remove(id);
+        commit(names.size() == 0 ? prefs().edit().remove(KEY_NAMES)
+                : prefs().edit().putString(KEY_NAMES, names.toString()));
+    }
+
+    /** 撤销全部配对时把名字一起清掉，免得下次配对前列表还留着上一批设备的名字。 */
+    public static void clearNames() {
+        commit(prefs().edit().remove(KEY_NAMES));
+    }
+
+    private static JsonObject names() {
+        try {
+            JsonElement parsed = JsonParser.parseString(prefs().getString(KEY_NAMES, ""));
+            if (parsed != null && parsed.isJsonObject()) return parsed.getAsJsonObject();
+        } catch (RuntimeException ignored) {
+            // 坏值按“没有名字”处理，不因为显示数据把授权流程挡住。
+        }
+        return new JsonObject();
+    }
+
+    private static boolean invalidId(String id) {
+        if (id == null) return true;
+        String value = id.trim();
+        return value.isEmpty() || value.length() > 128;
+    }
+
+    /** 名字只用于显示：压掉控制字符、限制长度，避免把超长串写进偏好。 */
+    static String cleanName(String name) {
+        if (name == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < name.length() && out.length() < 48; i++) {
+            char c = name.charAt(i);
+            if (c < 0x20 || c == 0x7f) continue;
+            out.append(c);
+        }
+        return out.toString().trim();
     }
 
     /** Raw stored value, for diagnostics and tests; never contains device identifiers. */

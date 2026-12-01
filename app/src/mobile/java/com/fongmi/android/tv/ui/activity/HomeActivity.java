@@ -52,6 +52,7 @@ import com.fongmi.android.tv.ui.fragment.SettingPersonalFragment;
 import com.fongmi.android.tv.ui.fragment.SettingPlayerFragment;
 import com.fongmi.android.tv.ui.fragment.SettingSubtitleFragment;
 import com.fongmi.android.tv.ui.fragment.VodFragment;
+import com.fongmi.android.tv.utils.AppExitGuard;
 import com.fongmi.android.tv.utils.CrashRestartMode;
 import com.fongmi.android.tv.utils.PreviousProcessCrashRecovery;
 import com.fongmi.android.tv.utils.FileChooser;
@@ -102,6 +103,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     protected void onCreate(Bundle savedInstanceState) {
         setTheme(R.style.Theme_App);
         super.onCreate(savedInstanceState);
+        // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
+        AppExitGuard.clear();
+        // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次（幂等）。
+        Server.get().start();
+        Server.startAnchor();
     }
 
     @Override
@@ -558,13 +564,19 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         } else if (mManager.isVisible(1)) {
             change(0);
         } else if (mManager.canBack(0)) {
-            // 根页面返回 = 真正退出（与 fish 一致）：先销毁界面给出即时反馈，然后结束进程。
+            // 根页面返回 = 真正退出（与 fish 一致）：先停子进程组件，再停本进程服务，最后结束进程。
+            // 顺序不能反——先杀自己，就没人去通知 :node / :origin / :origin_node 停了。
             // 退出不再清理缓存、不再备份：两者都改为冷启动后空闲时段各跑一次（进程常被直接杀掉）。
+            // 先立"用户退出"标记：常驻服务都是 START_STICKY，进程一死系统会拉起来；
+            // 服务 onStartCommand 看到这个标记就 stopSelf，否则会"退出了又复活、还没界面"。
+            AppExitGuard.mark();
+            Server.stopChildren(this);
+            Server.get().shutdown();
             finish();
-            Task.execute(() -> {
+            App.post(() -> {
                 Process.killProcess(Process.myPid());
                 System.exit(0);
-            });
+            }, 300);
         }
     }
 

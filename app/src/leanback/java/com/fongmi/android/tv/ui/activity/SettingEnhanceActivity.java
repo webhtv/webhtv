@@ -126,6 +126,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         ViewGroup parent = (ViewGroup) mBinding.customCsp.getParent();
         View[] order = {
                 mBinding.lab,
+                mBinding.lanPairing,
                 mBinding.customCsp,
                 mBinding.webHomeExtension,
                 mBinding.gitCloud,
@@ -154,6 +155,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         focusGrid = new int[][]{
                 {mBinding.githubRepo.getId()},
                 {mBinding.lab.getId()},
+                {mBinding.lanPairing.getId()},
                 {mBinding.customCsp.getId()},
                 {mBinding.webHomeExtension.getId()},
                 {mBinding.gitCloud.getId()},

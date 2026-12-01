@@ -19,6 +19,7 @@ import android.os.Looper;
 import android.os.Parcelable;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.Layout;
 import android.text.TextUtils;
 import android.text.style.ClickableSpan;
 import android.util.TypedValue;
@@ -133,6 +134,7 @@ import com.fongmi.android.tv.setting.PlaybackExperimentSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.FlagSwitchPlaybackPolicy;
+import com.fongmi.android.tv.ui.helper.DetailLineFolder;
 import com.fongmi.android.tv.ui.dialog.PlayerKernelDialog;
 import com.fongmi.android.tv.ui.dialog.PlaybackSettingDialog;
 import com.fongmi.android.tv.ui.dialog.PlaybackSpeedDialog;
@@ -3241,6 +3243,22 @@ private void setupSeekPreview() {
         // 而不是白色——源站提供的演员/导演超链接要能一眼看出可点。
         view.setLinkTextColor(isRuntimeFusionMode() && isFusionLightTheme() ? 0xFF1D8F5A : com.github.bassaer.library.MDColor.YELLOW_500);
         CustomMovement.bind(view);
+        bindExpandableDetailLine(view);
+    }
+
+    /**
+     * 演员/导演行：名字多到一行放不下时，尾部超链接会被省略号截掉、点不到。
+     * 折叠成单行、末尾留一个可点的省略号，点它弹窗看完整名单（不撑开详情页布局）；
+     * 名字本身的源站超链接原样保留，点名字仍然跳转。
+     */
+    private void bindExpandableDetailLine(TextView view) {
+        if (view != mBinding.actor && view != mBinding.director) return;
+        DetailLineFolder.remember(view);
+        Object tag = view.getTag(R.id.tag_collapsed_max_lines);
+        int collapsed = tag instanceof Integer ? (Integer) tag : Math.max(1, view.getMaxLines());
+        view.setTag(R.id.tag_collapsed_max_lines, collapsed);
+        // 宽度要等布局完成，post 一次；换片刷新时再用最新文本重建
+        view.post(() -> DetailLineFolder.collapse(view, collapsed, view == mBinding.director));
     }
 
     private void setContentVisible() {
@@ -3258,7 +3276,7 @@ private void setupSeekPreview() {
             @Override
             public void onClick(@NonNull View view) {
                 FolderActivity.start(getActivity(), getKey(), result);
-                ((TextView) view).setMaxLines(Integer.MAX_VALUE);
+                // 不再借跳转把这一行撑成多行：详情页布局会整体下移，完整名单走省略号弹窗
                 setRedirect(true);
             }
         };
@@ -7228,6 +7246,12 @@ private void setupSeekPreview() {
     /** Keep the mobile download action next to the TMDB match button instead of giving it a row. */
     private void installTmdbDownloadAction(View tmdbRoot) {
         if (mTmdbDownloadAction != null || tmdbRoot == null) return;
+        // 电视端全屏控制栏已有投屏按钮，这个详情行按钮只在手机端打开，布局默认 gone
+        MaterialButton cast = tmdbRoot.findViewById(R.id.tmdbCastAction);
+        if (cast != null) {
+            cast.setVisibility(View.VISIBLE);
+            cast.setOnClickListener(guarded(this::onCast));
+        }
         MaterialButton download = tmdbRoot.findViewById(R.id.tmdbDownload);
         if (download == null) return;
         download.setVisibility(View.VISIBLE);

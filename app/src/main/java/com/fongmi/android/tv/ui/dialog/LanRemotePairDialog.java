@@ -21,6 +21,7 @@ import com.fongmi.android.tv.server.LanClient;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.github.catvod.crawler.SpiderDebug;
 import com.fongmi.android.tv.utils.Task;
 import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.textfield.TextInputEditText;
@@ -123,17 +124,21 @@ public final class LanRemotePairDialog {
             status.setText(R.string.lan_pairing_probing);
             action.setEnabled(false);
             Task.execute(() -> {
-                String provisional;
+                // [0] 指纹，[1] 失败原因：失败时把真实原因显示出来，别只留一个“重试”按钮
+                String[] observed = new String[2];
                 try {
-                    provisional = LanClient.discoverFingerprint(target.getIp());
+                    observed[0] = LanClient.discoverFingerprint(target.getIp());
                 } catch (IOException | RuntimeException e) {
-                    provisional = null;
+                    observed[1] = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+                    SpiderDebug.log("lan", "探测接收端 %s 失败：%s", target.getIp(), observed[1]);
                 }
-                String candidate = provisional;
+                String candidate = observed[0];
+                String fault = observed[1];
                 App.post(() -> {
                     if (!dialog.isShowing() || !visible(activity)) return;
                     if (candidate == null || candidate.isEmpty()) {
-                        status.setText(R.string.lan_pairing_probe_failed);
+                        status.setText(fault == null ? context.getString(R.string.lan_pairing_probe_failed)
+                                : context.getString(R.string.lan_pairing_probe_failed_reason, target.getIp(), fault));
                         action.setText(R.string.lan_pairing_retry);
                         action.setEnabled(true);
                         return;

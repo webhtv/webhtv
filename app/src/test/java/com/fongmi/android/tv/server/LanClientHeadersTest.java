@@ -38,4 +38,18 @@ public class LanClientHeadersTest {
         assertEquals("phone-a", headers.get(LanActionGate.HEADER_DEVICE));
         assertEquals("credential-a", headers.get(LanActionGate.HEADER_CREDENTIAL));
     }
+
+    @Test
+    public void deviceNameStaysAsciiAndDecodesBackOnTheReceiver() {
+        String encoded = LanClientHeaders.encodeName("小米电视 4A");
+        assertFalse(encoded.isEmpty());
+        for (char c : encoded.toCharArray()) assertTrue("header values must stay ASCII: " + c, c < 0x80);
+        assertEquals("小米电视 4A", LanActionGate.deviceName(Map.of(LanActionGate.HEADER_DEVICE_NAME, encoded)));
+    }
+
+    @Test
+    public void aMissingOrBrokenNameReadsAsEmptyInsteadOfBreakingAuthorization() {
+        assertEquals("", LanActionGate.deviceName(Map.of()));
+        assertEquals("", LanActionGate.deviceName(Map.of(LanActionGate.HEADER_DEVICE_NAME, "%zz")));
+    }
 }

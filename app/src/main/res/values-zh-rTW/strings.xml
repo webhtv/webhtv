@@ -23,6 +23,8 @@
     <string name="detail_type">類型：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_director">導演：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_actor">演員：<xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_actor_all">演員（全部）</string>
+    <string name="detail_director_all">導演（全部）</string>
     <string name="detail_content">簡介：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_desc">簡介</string>
     <string name="detail_episode">選集</string>
@@ -1705,6 +1707,7 @@
 
     <!-- Error -->
     <string name="error_config_get">配置取得失敗</string>
+    <string name="error_config_restored">%1$s（已保留原介面）</string>
     <!-- 內容源載入失敗時的錯誤態：設計文件 §9.9 要求「錯誤色 + 原因 + 重試動作」。 -->
     <string name="error_config_load">內容源載入失敗</string>
     <!-- 首頁空態（確實沒有內容，與「載入失敗」是兩件事）：設計文件 §9.9 的三件套。 -->
@@ -3307,4 +3310,5 @@
     <string name="intro_skip_kind_advertisement">片內廣告</string>
     <string name="intro_skip_kind_intermission">中場休息</string>
     <string name="intro_skip_kind_post_credits">片尾彩蛋</string>
+    <string name="lan_pairing_not_ready_reason">接收端憑證未就緒：%1$s</string>
 </resources>

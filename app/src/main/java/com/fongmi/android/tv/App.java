@@ -18,6 +18,7 @@ import androidx.core.os.HandlerCompat;
 
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.server.HelperProcessGuard;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.server.proxy.MultiThreadProxy;
 import com.fongmi.android.tv.cache.CacheScheduler;
@@ -90,6 +91,13 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     public static App get() {
         return instance;
+    }
+
+    /** 提交短哈希：日志里的版本指纹，避免"这是哪个包"的来回确认。 */
+    public static String rev() {
+        String revision = BuildConfig.GIT_REVISION;
+        if (revision == null || revision.length() < 8) return revision == null ? "unavailable" : revision;
+        return revision.substring(0, 8);
     }
 
     public static Gson gson() {
@@ -264,8 +272,18 @@ public class App extends Application implements Application.ActivityLifecycleCal
         super.onCreate();
         // 与 fish 完全一致的第一行：先起本地代理服务。./ 与 clan:// 链接经 UrlUtil.convert
         // 转成 http://127.0.0.1:<port>/...，端口无效时 PQ 源 jar/ext 会拿到坏地址加载失败。
-        // 连恢复进程也起服务（fish 如此），且 getAddress 侧另有端口无效自愈兜底。
+        // 只有默认进程真正起服务并把端口同步写出来，其余进程同步读这个端口复用；
+        // 崩溃页与恢复页（lightweightProcess）不装存活守卫，它们本就是主进程死后的现场。
+        // 主进程先把日志开关恢复：端口选择与绑定失败都发生在 Server.start() 里面，
+        // 而 restoreEnabled() 原本排在它后面，导致启动期这批日志被整段丢弃——排查时看不到。
+        if (Server.isPublicProcess()) {
+            DebugLogStore.restoreEnabled();
+            // 版本指纹写在服务启动之前：任何一份日志开头都自带 tag 与提交短哈希，
+            // 排查时不必再靠"版本号对不对"来回确认装的是哪个包。
+            SpiderDebug.log("build", "version=%s(%s) tag=%s rev=%s state=%s mode=%s", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.BUILD_TAG, rev(), BuildConfig.GIT_STATE, BuildConfig.FLAVOR_mode);
+        }
         Server.get().start();
+        if (!Server.isPublicProcess() && !lightweightProcess) HelperProcessGuard.attach(this);
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.isWorker()) return;
         if (lightweightProcess) return;
         PlaybackMemoryMonitor.process().initialize(this);

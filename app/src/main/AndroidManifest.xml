@@ -166,6 +166,11 @@
         </receiver>
 
         <service
+            android:name=".service.MainProcessService"
+            android:exported="false"
+            android:stopWithTask="false" />
+
+        <service
             android:name=".service.PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">

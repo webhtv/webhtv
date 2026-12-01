@@ -78,6 +78,9 @@ public class Action implements Process {
         SpiderDebug.log("action", "%s do=%s params=%s",
                 verdict.allowed() ? "allowed" : "denied:" + verdict.message(), action, session.getParms());
         if (!verdict.allowed()) return Nano.error(Response.Status.FORBIDDEN, "LAN action denied");
+        // 名字跟着真实请求一起刷新（改名、换机型后这里会覆盖旧值）；未授权的请求走不到这一步。
+        LanPeerStore.putName(LanActionGate.header(session.getHeaders(), LanActionGate.HEADER_DEVICE),
+                LanActionGate.deviceName(session.getHeaders()));
         return doJob(action, session.getParms(), files);
     }
 

@@ -4,6 +4,7 @@ import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.process.Action;
 import com.fongmi.android.tv.server.process.LanPairingApi;
 import com.fongmi.android.tv.server.proxy.BoundedAsyncRunner;
+import com.github.catvod.crawler.SpiderDebug;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -48,6 +49,10 @@ final class LanTlsServer extends NanoHTTPD {
     @Override protected ClientHandler createClientHandler(Socket socket, InputStream incoming) {
         return new ClientHandler(incoming, socket) {
             @Override public void run() {
+                // 记录来源：能区分"手机根本没连上"和"连上了但握手/证书失败"——这是排查配对失败的唯一分界点。
+                String remote = socket.getInetAddress() == null ? "?" : socket.getInetAddress().getHostAddress()
+                        + ":" + socket.getPort();
+                SpiderDebug.log("lan", "TLS 会话进入 %s", remote);
                 try {
                     ScheduledFuture<?> header = deadlines.schedule(this::close, LanTlsPolicy.HEADER_TIMEOUT_MS, TimeUnit.MILLISECONDS);
                     LanTlsPolicy.Head head;
@@ -69,7 +74,9 @@ final class LanTlsServer extends NanoHTTPD {
                     } finally {
                         transfer.cancel(false);
                     }
-                } catch (IOException | RuntimeException ignored) {
+                } catch (IOException | RuntimeException e) {
+                    SpiderDebug.log("lan", "TLS 会话失败 %s：%s", remote, e.getClass().getSimpleName()
+                            + (e.getMessage() == null ? "" : ": " + e.getMessage()));
                 } finally {
                     close();
                 }

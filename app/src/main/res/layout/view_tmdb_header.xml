@@ -345,6 +345,23 @@
                 app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/tmdbCastAction"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="10dp"
+                android:minWidth="60dp"
+                android:visibility="gone"
+                android:text="@string/play_cast"
+                android:textAllCaps="false"
+                android:textColor="@color/tmdb_action_button_text"
+                android:textSize="13sp"
+                app:backgroundTint="@color/tmdb_action_button_bg"
+                app:cornerRadius="20dp"
+                app:strokeColor="@color/tmdb_action_button_stroke"
+                app:strokeWidth="1dp" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/tmdbDownload"
                 style="?attr/materialButtonOutlinedStyle"
                 android:layout_width="wrap_content"

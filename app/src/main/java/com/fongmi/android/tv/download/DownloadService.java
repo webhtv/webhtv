@@ -60,6 +60,10 @@ public class DownloadService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (com.fongmi.android.tv.utils.AppExitGuard.pending()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent == null) return START_NOT_STICKY;
 
         String name = intent.getStringExtra("name");

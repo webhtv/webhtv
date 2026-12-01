@@ -61,6 +61,10 @@ public class RemoteAgentService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (com.fongmi.android.tv.utils.AppExitGuard.pending()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;

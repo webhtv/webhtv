@@ -13,6 +13,8 @@ public final class LanActionGate {
 
     public static final String HEADER_DEVICE = "x-webhtv-device";
     public static final String HEADER_CREDENTIAL = "x-webhtv-credential";
+    /** Optional display name, percent-encoded because HTTP field values must stay ASCII. */
+    public static final String HEADER_DEVICE_NAME = "x-webhtv-device-name";
     private static final int ALLOWED = 200;
 
     private LanActionGate() {
@@ -49,6 +51,22 @@ public final class LanActionGate {
     /** A request without an action is a no-op probe, not an unknown action. */
     public static boolean hasAction(String action) {
         return action != null && !action.trim().isEmpty();
+    }
+
+    /**
+     * 发送端上报的设备名，用来把「管理已配对设备」里的指纹换成能认出的名字。
+     *
+     * <p>HTTP 头只能是 ASCII，所以发送端先做百分号编码；这里解码失败就当成没带名字，
+     * 绝不让一个装饰性字段把授权流程带崩。
+     */
+    public static String deviceName(Map<String, String> headers) {
+        String raw = header(headers, HEADER_DEVICE_NAME);
+        if (raw.isEmpty()) return "";
+        try {
+            return java.net.URLDecoder.decode(raw, "UTF-8").trim();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     public static final class Verdict {

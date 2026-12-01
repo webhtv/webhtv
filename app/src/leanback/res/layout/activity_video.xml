@@ -675,6 +675,7 @@
         android:layout_marginTop="6dp"
         android:layout_marginEnd="24dp"
         android:nextFocusDown="@id/actor"
+        android:ellipsize="end"
         android:singleLine="true"
         android:textColor="?attr/webhtvColorOnWallpaper"
         android:textSize="16sp"

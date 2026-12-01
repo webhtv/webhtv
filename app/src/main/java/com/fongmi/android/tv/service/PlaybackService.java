@@ -250,6 +250,10 @@ private AudioHistory.Record audioHistoryRecord;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (com.fongmi.android.tv.utils.AppExitGuard.pending()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service startCommand action=%s flags=%d startId=%d %s", intent == null ? null : intent.getAction(), flags, startId, serviceState());
         if (intent != null) handleAction(intent.getAction());
         return super.onStartCommand(intent, flags, startId);

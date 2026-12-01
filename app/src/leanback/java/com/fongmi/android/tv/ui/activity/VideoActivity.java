@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.Layout;
 import android.text.TextUtils;
 import android.text.style.ClickableSpan;
 import android.view.KeyEvent;
@@ -140,6 +141,7 @@ import com.fongmi.android.tv.ui.custom.CustomMovement;
 import com.fongmi.android.tv.ui.custom.CustomSeekView;
 import com.fongmi.android.tv.ui.custom.PlayerOsdController;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+import com.fongmi.android.tv.ui.helper.DetailLineFolder;
 import com.fongmi.android.tv.ui.dialog.CodecCapabilityDialog;
 import com.fongmi.android.tv.ui.dialog.PlaybackSpeedDialog;
 import com.fongmi.android.tv.ui.dialog.ContentDialog;
@@ -3635,6 +3637,25 @@ private boolean runtimeSourceOnly;
         view.setText(Sniffer.buildClickable(value, this::clickableSpan), TextView.BufferType.SPANNABLE);
         view.setLinkTextColor(MDColor.YELLOW_500);
         CustomMovement.bind(view);
+        bindExpandableDetailLine(view);
+    }
+
+    /**
+     * 演员/导演行：名字多到一行放不下时，尾部超链接会被省略号截掉、点不到。
+     * 折叠后末尾是可点的省略号：遥控器方向键能停到它上面，按确认键弹窗看完整名单；
+     * 名字本身的源站超链接原样保留，选中名字按确认仍然跳转。
+     */
+    private void bindExpandableDetailLine(TextView view) {
+        if (view != mBinding.actor && view != mBinding.director) return;
+        DetailLineFolder.remember(view);
+        Object tag = view.getTag(R.id.tag_collapsed_max_lines);
+        int collapsed = tag instanceof Integer ? (Integer) tag : Math.max(1, view.getMaxLines());
+        view.setTag(R.id.tag_collapsed_max_lines, collapsed);
+        // 遥控器要先能把焦点停到这一行，再用方向键选中末尾的省略号，按确认键弹窗
+        view.setFocusable(true);
+        view.setFocusableInTouchMode(false);
+        // 宽度要等布局完成，post 一次；换片刷新时再用最新文本重建
+        view.post(() -> DetailLineFolder.collapse(view, collapsed, view == mBinding.director));
     }
 
     private ClickableSpan clickableSpan(Result result) {

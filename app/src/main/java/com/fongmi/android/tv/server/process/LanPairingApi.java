@@ -2,6 +2,7 @@ package com.fongmi.android.tv.server.process;
 
 import com.fongmi.android.tv.server.LanActionGate;
 import com.fongmi.android.tv.server.LanPairingEndpoint;
+import com.fongmi.android.tv.server.LanPeerStore;
 import com.fongmi.android.tv.server.LanPeers;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.VoiceDeviceTokens;
@@ -41,6 +42,8 @@ public final class LanPairingApi {
         // 配对成功时经这条 TLS 通道一次性下发语音令牌：之后手机端发 /voice 直接带上它，
         // 不必再在电视上弹一次语音授权（整机只有“局域网控制授权”这一套授权）。
         if (result.allowed()) {
+            // 配对成功就把发送端名字记下来：设备之后不在线时，「管理已配对设备」也能显示名字。
+            LanPeerStore.putName(device, LanActionGate.deviceName(session.getHeaders()));
             String voice = VoiceDeviceTokens.issue(device);
             if (!voice.isEmpty()) response.addHeader(VoiceDeviceTokens.HEADER, voice);
         }

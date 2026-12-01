@@ -61,7 +61,15 @@ public class VodApi implements Process {
     private final VodSiteCatalog.Source catalogs;
 
     public VodApi() {
-        this(VodConfig.get(), VodSiteCatalog.database());
+        // 构造期不碰 VodConfig：Nano 注册 process 发生在服务绑定之前，那一刻本机端口还是 -1，
+        // 触发 VodConfig 类初始化会经 UrlUtil.convert 回头要地址，造成"服务没起完先加载源"的死结。
+        // 源配置改为等到真正处理 /vod/api 请求时再取。
+        this(null, VodSiteCatalog.database());
+    }
+
+    /** 请求期取源配置：构造期只登记，不初始化源。 */
+    private VodConfig sources() {
+        return sources != null ? sources : VodConfig.get();
     }
 
     VodApi(VodConfig sources) {
@@ -115,7 +123,7 @@ public class VodApi implements Process {
      */
     private JsonObject configJson(String origin, String configKey) throws Exception {
         VodSiteCatalog.Catalog catalog = catalogOf(configKey);
-        if (catalog == null) return configJson(sources.getSites(), origin + PATH, sources.getDoh(), sources.getRules());
+        if (catalog == null) return configJson(sources().getSites(), origin + PATH, sources().getDoh(), sources().getRules());
         return configJson(catalog.getSites(), origin + PATH, catalog.getDoh(), catalog.getRules(), configKey);
     }
 
@@ -126,11 +134,11 @@ public class VodApi implements Process {
     }
 
     private Site findSite(VodSiteCatalog.Catalog catalog, String key) {
-        return catalog != null ? catalog.find(key) : sources.getSite(key);
+        return catalog != null ? catalog.find(key) : sources().getSite(key);
     }
 
     private List<String> flagsOf(VodSiteCatalog.Catalog catalog) {
-        return catalog != null ? catalog.getFlags() : sources.getFlags();
+        return catalog != null ? catalog.getFlags() : sources().getFlags();
     }
 
     private JsonObject handle(JsonObject input, String key, String origin, VodSiteCatalog.Catalog catalog) throws Exception {

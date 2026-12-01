@@ -98,6 +98,12 @@ public class Device implements Diffable<Device>, Comparable<Device> {
         return identityUuid == null ? "" : identityUuid;
     }
 
+    /** 稳定设备身份里的显示名：手机上报给电视用来在「已配对设备」里显示，不发网络探测。 */
+    public static String identityName() {
+        ensureIdentity();
+        return identityName == null ? "" : identityName;
+    }
+
     public static Device get() {
         ensureIdentity();
         Device device = new Device();

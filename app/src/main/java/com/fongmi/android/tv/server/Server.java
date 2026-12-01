@@ -1,19 +1,41 @@
 package com.fongmi.android.tv.server;
 
+import android.content.Context;
+import android.content.Intent;
+
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.service.MainProcessService;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.player.PlaybackRouteRegistry;
+import com.fongmi.android.tv.utils.AppExitGuard;
+import com.fongmi.android.tv.utils.CrashReport;
 import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.Proxy;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Util;
 
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.util.Collections;
+
 public class Server {
+
+    private static final int UNKNOWN = 0;
+    private static final int PUBLIC = 1;
+    private static final int HELPER = 2;
+    private static volatile int role = UNKNOWN;
 
     private volatile PlaybackService service;
     private volatile Nano nano;
     private volatile LanTlsServer lan;
+    /** 上一次启动 TLS 接收失败的原因；用于在「局域网控制授权」里显示具体原因，不再静默失败。 */
+    private volatile String lanError = "";
     private long lanGeneration;
     private boolean lanStarting;
+    /** 端口绑定进行中：同线程重入（synchronized 可重入）会再跑一遍循环，必须挡住。 */
+    private boolean starting;
     private volatile boolean manage;
     private PlaybackRouteRegistry.Registration routeRegistration;
 
@@ -51,6 +73,10 @@ public class Server {
         return ready == null ? "" : ready.fingerprint;
     }
 
+    public String getLanError() {
+        return lanError;
+    }
+
     public String getAddress() {
         return getAddress(false);
     }
@@ -63,12 +89,72 @@ public class Server {
         return getAddress(true) + path;
     }
 
+    /** 本机所有可用的 IPv4 监听地址：电视常有线/无线并存，手机只有连到其中之一才通。 */
+    public String getAddresses() {
+        if (Proxy.getPort() <= 0) start();
+        StringBuilder builder = new StringBuilder();
+        try {
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                for (InetAddress address : Collections.list(nif.getInetAddresses())) {
+                    if (!(address instanceof Inet4Address) || address.isLoopbackAddress() || address.isLinkLocalAddress()) continue;
+                    if (builder.length() > 0) builder.append(" / ");
+                    builder.append("http://").append(address.getHostAddress()).append(':').append(Proxy.getPort());
+                }
+            }
+        } catch (SocketException ignored) {
+            // 枚举失败就退回单地址，不让授权页因此打不开
+        }
+        return builder.length() == 0 ? getAddress() : builder.toString();
+    }
+
     public String getAddress(boolean local) {
         // 自愈：./ 与 clan:// 链接经 UrlUtil.convert 走到这里拼端口。端口无效说明服务
         // 没起来（如启动早期 start 失败被吞），此时现场补启动一次，避免拼出
         // http://127.0.0.1:-1/... 坏地址（PQ 源 jar/ext 由此加载失败）。start 幂等。
         if (Proxy.getPort() <= 0) start();
-        return "http://" + (local ? "127.0.0.1" : Util.getIp()) + ":" + Proxy.getPort();
+        return "http://" + (local ? "127.0.0.1" : hostAddress()) + ":" + Proxy.getPort();
+    }
+
+    /** 本机对局域网上报的地址。 */
+    public String getHost() {
+        return hostAddress();
+    }
+
+    /**
+     * 上报给其它设备的本机 IPv4。
+     * <p>不能直接用 catvod 的 Util.getIp()：它按接口名取第一个 IPv4，既不过滤链路本地地址，
+     * 也不管接口是否真的连通。电视上有线/无线并存或存在虚拟接口时，会把 169.254.x.x 或
+     * 手机访问不到的地址上报出去——对端因此连不上接收端，表现就是“只有重试”而接收端
+     * 一条请求都收不到。这里优先取私有网段、排除回环与链路本地，wlan 优先。
+     */
+    private static String hostAddress() {
+        String wlan = null;
+        String other = null;
+        try {
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                for (InetAddress address : Collections.list(nif.getInetAddresses())) {
+                    if (!(address instanceof Inet4Address) || address.isLoopbackAddress() || address.isLinkLocalAddress()) continue;
+                    String ip = address.getHostAddress();
+                    if (ip == null || ip.startsWith("169.254.")) continue;
+                    boolean privateNet = ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.");
+                    String name = nif.getName() == null ? "" : nif.getName();
+                    if (privateNet && name.startsWith("wlan")) {
+                        if (wlan == null) wlan = ip;
+                    } else if (privateNet) {
+                        if (other == null) other = ip;
+                    } else if (other == null) {
+                        other = ip;
+                    }
+                }
+            }
+        } catch (SocketException ignored) {
+            // 枚举失败退回旧实现，不阻塞投屏
+        }
+        if (wlan != null) return wlan;
+        if (other != null) return other;
+        return Util.getIp();
     }
 
     public synchronized void startManage() {
@@ -82,27 +168,178 @@ public class Server {
     }
 
     public synchronized void start() {
-        if (nano != null) {
-            if (lan == null && !lanStarting) startLan(nano, nano.getListeningPort() + LanTlsPolicy.PORT_OFFSET);
+        // 用户按返回键退出过：任何后台组件（JobService/WorkManager/广播）把进程拉起来时，
+        // 都不许再开 HTTP 服务，否则就成了"退出了又复活、还没有界面"。
+        // 界面真正打开时 HomeActivity 会先清标记，再走正常启动。
+        if (AppExitGuard.pending()) {
+            SpiderDebug.log("server", "skip start: user exited");
             return;
         }
-        for (int i = LanTlsPolicy.FIRST_HTTP_PORT; i <= LanTlsPolicy.LAST_HTTP_PORT; i++) {
+        if (nano != null) {
+            if (isPublicProcess() && lan == null && !lanStarting) startLan(nano, nano.getListeningPort() + LanTlsPolicy.PORT_OFFSET);
+            return;
+        }
+        // 已经在绑定过程中又被调进来：同线程重入时 synchronized 不拦，会再跑一遍循环，
+        // 第二个循环绑不上自己刚占的 9978（EADDRINUSE），于是又绑 9979——一个进程两个端口。
+        if (starting) {
+            SpiderDebug.log("server", "start reentered, ignored pid=%d rev=%s caller=%s", android.os.Process.myPid(), App.rev(), caller());
+            return;
+        }
+        // 先把"正在启动"立起来：重入可能就发生在下面这条日志里（日志初始化会回调进本类）。
+        starting = true;
+        try {
+            // 真正要起服务时才留痕（含 pid），否则事后无法判断"第二个端口"是哪个进程开的。
+            SpiderDebug.log("server", "start begin role=%s pid=%d rev=%s", isPublicProcess() ? "public" : "helper", android.os.Process.myPid(), App.rev());
+            if (!isPublicProcess()) {
+                startHelper();
+                return;
+            }
+            for (int i = LanTlsPolicy.FIRST_HTTP_PORT; i <= LanTlsPolicy.LAST_HTTP_PORT; i++) {
+            Nano candidate = null;
             try {
-                nano = new Nano(i);
-                nano.start(500);
-                Proxy.set(i);
+                candidate = new Nano(i);
+                candidate.start(500);
+            } catch (Throwable e) {
+                // 只有"没绑上"才换下一个端口：多半是被别的程序占了。
+                if (candidate != null) {
+                    try {
+                        candidate.stop();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                SpiderDebug.log("server", "port bind failed port=%d pid=%d rev=%s error=%s", i, android.os.Process.myPid(), App.rev(), e.toString());
+                continue;
+            }
+            // 绑上之后才公布给本进程：用局部变量接住，避免重入时把字段覆盖成另一个实例。
+            nano = candidate;
+            // 绑上就算定下来了。后面的登记、写盘、锚点任一步抛异常都不能再试下一个端口——
+            // 旧写法在这里只把 nano 置空、不关已经绑上的 socket，循环会接着绑 9979，
+            // 于是同一个进程同时监听 9978 和 9979：Proxy 记的是 9979（页面显示 9979），
+            // 而 9978 的 socket 还在应答 /device，发起端按 9978+1000 握手自然读不到指纹；
+            // 退出时两个 socket 又同属一个进程一起释放，看起来就像"两个端口绑在一起"。
+            Proxy.set(i);
+            try {
                 if (routeRegistration != null) routeRegistration.close();
                 routeRegistration = PlaybackRouteRegistry.registerAppService(i, PlaybackRouteRegistry.AppOwner.MAIN_SERVER);
-                startLan(nano, i + LanTlsPolicy.PORT_OFFSET);
-                SpiderDebug.log("server", "started port=%d", i);
-                break;
             } catch (Throwable e) {
-                nano = null;
-                // 静默吞异常曾让端口一直是 -1 且无从排查；至少把失败原因写进调试日志。
-                SpiderDebug.log("server", "start failed port=%d error=%s", i, e.toString());
+                SpiderDebug.log("server", "route register failed port=%d error=%s", i, e.toString());
             }
+            try {
+                startLan(nano, i + LanTlsPolicy.PORT_OFFSET);
+            } catch (Throwable e) {
+                SpiderDebug.log("server", "lan start failed port=%d error=%s", i, e.toString());
+            }
+            try {
+                // 端口绑成功就公布给辅助进程；写盘是同步的，子进程随后启动一定读得到。
+                ServerPortStore.write(App.get(), i);
+            } catch (Throwable e) {
+                SpiderDebug.log("server", "port publish failed port=%d error=%s", i, e.toString());
+            }
+            SpiderDebug.log("server", "started port=%d pid=%d rev=%s", i, android.os.Process.myPid(), App.rev());
+            break;
         }
-        if (nano == null) SpiderDebug.log("server", "start failed all ports 9978-9998");
+        if (nano == null) SpiderDebug.log("server", "start failed all ports 9978-9998 rev=%s", App.rev());
+        } finally {
+            starting = false;
+        }
+    }
+
+    /** 重入定位用：只要最近几层调用就够，完整栈对排查没有增量价值。 */
+    private static String caller() {
+        StringBuilder builder = new StringBuilder();
+        try {
+            StackTraceElement[] stack = new Throwable().getStackTrace();
+            for (int i = 2; i < stack.length && i < 8; i++) {
+                if (builder.length() > 0) builder.append(" <- ");
+                builder.append(stack[i].getClassName()).append('#').append(stack[i].getMethodName());
+            }
+        } catch (Throwable ignored) {
+        }
+        return builder.toString();
+    }
+
+    /**
+     * 只有默认进程对外提供服务，也只有它能占 9978..9998 段并开 TLS 接收。
+     * <p>
+     * 其余进程（:origin、:node、:origin_node、:playback_recovery、:error_activity）同样会在
+     * Application.onCreate 里走到这里，以前它们也按 9978 起顺序试端口：谁先起谁拿 9978，
+     * 默认进程只能 9979。手机扫描按端口逐个试，命中 9978 后就把 9978 当设备地址，
+     * 再按 9978 + 1000 去握手，而真正开着接收端的是 9979 那个实例——于是永远「只有重试」，
+     * 接收端一条日志都收不到。辅助进程改为复用主进程端口，不再自己开服务。
+     */
+    public static boolean isPublicProcess() {
+        return processRole() == PUBLIC;
+    }
+
+    private static int processRole() {
+        int cached = role;
+        if (cached != UNKNOWN) return cached;
+        int resolved;
+        try {
+            App app = App.get();
+            resolved = app == null || CrashReport.isMainProcess(app) ? PUBLIC : HELPER;
+        } catch (Throwable ignored) {
+            // 判定失败时按旧行为处理：宁可多占一个公共端口，也不要让主进程失去对外服务。
+            resolved = PUBLIC;
+        }
+        role = resolved;
+        return resolved;
+    }
+
+    /**
+     * 主进程的存活锚点：辅助进程绑定它判死，主进程结束后所有子进程跟着结束。
+     * <p>
+     * 只允许在有界面（Activity 前台）时调用。
+     * <p>
+     * 进程被系统从后台拉起时（无界面）调 startService 会被
+     * BackgroundServiceStartNotAllowedException 直接拒绝，日志里那两条
+     * "anchor start failed" 就是这么来的：主进程没界面，锚点也起不来。
+     * 子进程判死靠的是 bindService（绑定会按需创建服务实例，不受 start 限制），
+     * 所以后台阶段不需要、也不该去 start 它。
+     */
+    public static void startAnchor() {
+        try {
+            App app = App.get();
+            if (app == null) return;
+            app.startService(new Intent(app, MainProcessService.class));
+        } catch (Throwable e) {
+            SpiderDebug.log("server", "anchor start failed error=%s", e.toString());
+        }
+    }
+
+    /**
+     * 辅助进程只取主进程已经公布的真实端口，同步读、不做轮询，也不再自己绑 9978..9998 段。
+     * 主进程不在时端口读不到，进程会被 {@link HelperProcessGuard} 结束，所以这里不需要兜底服务。
+     */
+    private void startHelper() {
+        int port = ServerPortStore.read(App.get());
+        if (port <= 0) {
+            SpiderDebug.log("server", "helper has no main port yet pid=%d", android.os.Process.myPid());
+            return;
+        }
+        Proxy.set(port);
+        SpiderDebug.log("server", "helper reuses main port=%d pid=%d", port, android.os.Process.myPid());
+    }
+
+    /** 主进程退出时通知子进程的所有组件停下，返回键退出用它做“绝对结束”的前半段。 */
+    public static void stopChildren(android.content.Context context) {
+        if (context == null) return;
+        stop(context, com.fongmi.android.tv.node.NodeService.class);
+        stop(context, com.fongmi.android.tv.playback.origin.OriginSessionService.class);
+        stop(context, com.fongmi.android.tv.node.OriginNodeService.class);
+        stop(context, com.fongmi.android.tv.service.PlaybackService.class);
+        stop(context, com.fongmi.android.tv.service.ManageService.class);
+        stop(context, com.fongmi.android.tv.remote.RemoteAgentService.class);
+        stop(context, com.fongmi.android.tv.share.SmbShareService.class);
+        stop(context, com.fongmi.android.tv.lab.LabRuntimeService.class);
+        stop(context, com.fongmi.android.tv.download.DownloadService.class);
+    }
+
+    private static void stop(android.content.Context context, Class<?> service) {
+        try {
+            context.stopService(new Intent(context, service));
+        } catch (Throwable ignored) {
+        }
     }
 
     private void startLan(Nano expected, int port) {
@@ -110,15 +347,22 @@ public class Server {
         lanStarting = true;
         Task.execute(() -> {
             LanTlsServer candidate = null;
+            LanTlsIdentity identity = null;
             try {
-                candidate = new LanTlsServer(port, LanTlsIdentity.load());
+                identity = LanTlsIdentity.load();
+                candidate = new LanTlsServer(port, identity);
                 synchronized (this) {
                     if (nano != expected || lanGeneration != generation) return;
                     candidate.start(LanTlsPolicy.HEADER_TIMEOUT_MS);
                     lan = candidate;
+                    lanError = "";
+                    // 成功也要留痕：不然日志里只有失败，成功时无从判断端口和指纹是否就绪
+                    SpiderDebug.log("lan", "TLS 接收已启动 port=%d pin=%s", port, identity == null ? "" : identity.fingerprint);
                     candidate = null;
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                lanError = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+                SpiderDebug.log("lan", "TLS 接收未启动：%s", lanError);
             } finally {
                 try {
                     if (candidate != null) candidate.stop();
@@ -145,6 +389,8 @@ public class Server {
         manage = false;
         service = null;
         stopNow();
+        // 只有主进程公布端口；它退出后旧端口必须作废，否则下一次子进程会拿过期端口去连。
+        if (isPublicProcess()) ServerPortStore.clear(App.get());
     }
 
     private void stopNow() {

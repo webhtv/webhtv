@@ -26,6 +26,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Product;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.config.CastConfigMatch;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
@@ -67,6 +68,7 @@ import com.fongmi.android.tv.ui.presenter.FuncPresenter;
 import com.fongmi.android.tv.ui.presenter.HeaderPresenter;
 import com.fongmi.android.tv.ui.presenter.ProgressPresenter;
 import com.fongmi.android.tv.ui.presenter.VodPresenter;
+import com.fongmi.android.tv.utils.AppExitGuard;
 import com.fongmi.android.tv.utils.Clock;
 import com.fongmi.android.tv.utils.CrashRestartMode;
 import com.fongmi.android.tv.utils.PreviousProcessCrashRecovery;
@@ -157,6 +159,11 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     protected void onCreate(Bundle savedInstanceState) {
         setTheme(R.style.Theme_App);
         super.onCreate(savedInstanceState);
+        // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
+        AppExitGuard.clear();
+        // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次（幂等）。
+        Server.get().start();
+        Server.startAnchor();
         if (Prefers.getBoolean("skip_startup", false)) {
             Prefers.remove("skip_startup");
             mStartupActionDone = true;
@@ -746,10 +753,13 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     private void dispatchCast(CastEvent event) {
         History history = event.history();
+        if (history == null) return;
         // 本地 SMB / 纯推送这类自带地址的投屏不需要任何站源：直接播，绝不切换接收端接口。
-        // 之前一律 VodConfig.load(发送端接口)，接口在电视上拉不到就报“配置取得失败”，
-        // 首页站源随之全空、无法选站和刷新。
-        if ((history != null && history.isSelfContainedCast()) || VodConfig.get().getConfig().equals(event.config())) {
+        // 同一份接口（按 url / 地址别名判等）同样直接播：旧逻辑按数据库 id 判等，两端 id 必然
+        // 不同，结果每次投屏都重载配置——重载先 clear 清空站点，失败就把首页变成空页面。
+        // 跨接口则跟着投屏端切换，切不动（发送端的接口本机取不到）由 VodConfig 回滚原接口后
+        // 回调 success，这里仍然继续播。
+        if (!CastConfigMatch.needsSwitch(history, event.config())) {
             VideoActivity.cast(this, history);
         } else {
             VodConfig.load(event.config(), getCallback(event));
@@ -1156,11 +1166,18 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
      * 想进后台请用 Home 键，返回键即真正退出。
      */
     private void confirmExitHome() {
+        // 返回键即真正退出，要求“结束它一切工作”：先停子进程组件，再停本进程服务，最后结束进程。
+        // 顺序不能反——先把自己杀掉，就没人去通知 :node / :origin / :origin_node 停了。
+        // 先立"用户退出"标记：常驻服务都是 START_STICKY，进程一死系统会拉起来；
+        // 服务 onStartCommand 看到这个标记就 stopSelf，否则会"退出了又复活、还没界面"。
+        AppExitGuard.mark();
+        Server.stopChildren(this);
+        Server.get().shutdown();
         finish();
-        Task.execute(() -> {
+        App.post(() -> {
             Process.killProcess(Process.myPid());
             System.exit(0);
-        });
+        }, 300);
     }
 
     @Override

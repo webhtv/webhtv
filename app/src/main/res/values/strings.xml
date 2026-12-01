@@ -24,6 +24,8 @@
     <string name="detail_type">Type: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_director">Director: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_actor">Actor: <xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_actor_all">All actors</string>
+    <string name="detail_director_all">All directors</string>
     <string name="detail_content">Summary: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_desc">Summary</string>
     <string name="detail_episode">Episode</string>
@@ -1804,6 +1806,7 @@
 
     <!-- Error -->
     <string name="error_config_get">Configuration get failed</string>
+    <string name="error_config_restored">%1$s (previous configuration kept)</string>
     <!-- 内容源加载失败时的错误态：设计文档 §9.9 要求「错误色 + 原因 + 重试动作」。 -->
     <string name="error_config_load">Could not load content source</string>
     <!-- 首页空态（确实没有内容，与"加载失败"是两件事）：设计文档 §9.9 的三件套。 -->
@@ -3416,4 +3419,5 @@
     <string name="intro_skip_kind_advertisement">In-video ad</string>
     <string name="intro_skip_kind_intermission">Intermission</string>
     <string name="intro_skip_kind_post_credits">Post-credits</string>
+    <string name="lan_pairing_not_ready_reason">Receiver certificate not ready: %1$s</string>
 </resources>

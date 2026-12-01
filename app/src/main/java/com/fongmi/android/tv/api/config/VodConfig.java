@@ -75,6 +75,11 @@ public class VodConfig extends BaseConfig {
     private List<Parse> parses;
     private volatile FailoverRound failoverRound;
     private volatile AlertDialog failoverDialog;
+    /** 上一次真正加载成功的接口，失败时用它把站点装回来。 */
+    private volatile Config lastGood;
+    /** 本进程内加载失败过的接口地址：投屏不再反复尝试切过去，避免每次投屏都闪一下再回滚。 */
+    private static final Set<String> failedSources = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile boolean restoring;
 
     public static VodConfig get() {
         return Loader.INSTANCE;
@@ -115,6 +120,8 @@ public class VodConfig extends BaseConfig {
 
     private void startNewLoad(Config config, Callback callback, String reason) {
         abandonFailover();
+        // 新的加载请求会取消上一次还在跑的回滚，闸门跟着复位，否则一次被取消的回滚会永久禁用回滚。
+        restoring = false;
         clear(reason).config(config);
         super.load(callback);
     }
@@ -292,8 +299,49 @@ public class VodConfig extends BaseConfig {
     @Override
     protected void onLoadSuccess() {
         if (isOriginPrivateLoad()) return;
+        Config loaded = getConfig();
+        if (loaded != null && !TextUtils.isEmpty(loaded.getUrl())) {
+            lastGood = loaded;
+            failedSources.remove(normalizeConfigUrl(loaded.getUrl()));
+        }
         CspWarmup.schedule("vod-config-loaded");
         InterfaceAdRuleLearningService.schedule(getConfig().getDesc(), getConfig().getUrl(), getAds(), getRules());
+    }
+
+    /**
+     * 新接口加载失败时把上一份已成功的接口装回来。
+     *
+     * <p>{@link #startNewLoad} 是「先 clear 再加载」：clear 立刻把 sites、BaseLoader 清空，
+     * 只有新接口加载成功才会重新填充。所以任何一次加载失败都会把界面留在空站点状态
+     * （实测：投屏触发重载、21ms 内失败、首页变成"这里什么也没有"，重启才恢复）。
+     * 失败后回滚到上一份可用接口，失败提示照常给用户，但本机不再被清空。
+     */
+    private boolean restoreLastGood(Config failed, Runnable onRestored, Runnable onFailed) {
+        Config good = lastGood;
+        // restoring 本身就是防重入的闸门：回滚这一次如果也失败，不能再触发下一次回滚，否则会自激。
+        if (restoring) return false;
+        if (good == null || TextUtils.isEmpty(good.getUrl())) return false;
+        restoring = true;
+        Config target = good;
+        SpiderDebug.log("config", "接口加载失败，回滚上一份可用的接口 url=%s failed=%s",
+                target.getUrl(), failed == null ? "" : failed.getUrl());
+        App.post(() -> {
+            clear("vod-config-restore").config(target);
+            load(new Callback() {
+                @Override
+                public void success() {
+                    restoring = false;
+                    if (onRestored != null) onRestored.run();
+                }
+
+                @Override
+                public void error(String msg) {
+                    restoring = false;
+                    if (onFailed != null) onFailed.run();
+                }
+            });
+        });
+        return true;
     }
 
     private void checkJson(Config config, JsonObject object, String globalSpider) throws Throwable {
@@ -328,7 +376,16 @@ public class VodConfig extends BaseConfig {
         config.setDanmaku(Json.safeString(object, "danmaku"));
     }
 
+    /** 这条地址在本进程内加载失败过（成功加载过就会清掉）。 */
+    public static boolean failedBefore(String url) {
+        return !TextUtils.isEmpty(url) && failedSources.contains(normalizeConfigUrl(url));
+    }
+
     void onConfigFailure(Config config, Callback callback, Throwable error) {
+        if (config != null) {
+            String key = normalizeConfigUrl(config.getUrl());
+            if (!key.isEmpty()) failedSources.add(key);
+        }
         FailoverRound current = failoverRound;
         String message = Notify.getError(R.string.error_config_get, error);
         // 原源私有加载绝不接管当前配置的失败切换：加载失败就是 CONFIG_LOAD_FAILED。
@@ -344,7 +401,7 @@ public class VodConfig extends BaseConfig {
 
         int mode = Setting.getInterfaceFailoverMode();
         if (!InterfaceFailoverPolicy.shouldFailover(mode)) {
-            App.post(() -> callback.error(message));
+            deliverFailure(config, callback, message);
             return;
         }
 
@@ -357,7 +414,7 @@ public class VodConfig extends BaseConfig {
             remaining.add(copyWithUrl(config, address));
         }
         if (remaining.isEmpty()) {
-            App.post(() -> callback.error(message));
+            deliverFailure(config, callback, message);
             return;
         }
 
@@ -523,7 +580,30 @@ public class VodConfig extends BaseConfig {
         failoverRound = null;
         super.postEvent();
         ConfigEvent.vod();
-        round.callback.error(errorMessage(message));
+        String text = errorMessage(message);
+        round.callback.error(restoreLastGood(round.origin, null, null) ? restored(text) : text);
+    }
+
+    /**
+     * 失败提示统一出口：能回滚就先装回上一份接口，回滚成功则回调 success。
+     *
+     * <p>回滚成功意味着本机配置已经回到可用状态，对调用方就是“可以继续用当前接口干活”，
+     * 所以给 success 而不是 error——投屏正是靠这一点在切换失败后退回原接口继续播放。
+     * 回滚也失败时没有可用接口，才把错误交给调用方。
+     */
+    private void deliverFailure(Config config, Callback callback, String message) {
+        String text = restored(message);
+        boolean rolled = restoreLastGood(config,
+                () -> App.post(() -> {
+                    Notify.show(text);
+                    callback.success();
+                }),
+                () -> App.post(() -> callback.error(message)));
+        if (!rolled) App.post(() -> callback.error(message));
+    }
+
+    private static String restored(String message) {
+        return ResUtil.getString(R.string.error_config_restored, message);
     }
 
     private String errorMessage(String message) {

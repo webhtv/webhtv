@@ -194,7 +194,13 @@ public class Config {
 
     public static Config find(Config config, int type) {
         Config item = AppDatabase.get().getConfigDao().find(config.getUrl(), type);
-        return item == null ? create(type, config.getUrl(), config.getName()) : item.type(type).name(config.getName());
+        if (item == null) return create(type, config.getUrl(), config.getName());
+        item.type(type);
+        // 发送端的 name 可能是空串（它对这份接口没有本地命名）。已存在的本机接口必须保留自己的
+        // 名字：load 成功后会 update() → save()，用空名字覆盖会把库里那行的接口名抹掉，
+        // 首页标题和接口列表都会变成地址。只有本机没名字时才接受发送端的名字。
+        if (TextUtils.isEmpty(item.getName()) && !TextUtils.isEmpty(config.getName())) item.name(config.getName());
+        return item;
     }
 
     public static Config find(Depot depot, int type) {

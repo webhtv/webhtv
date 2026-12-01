@@ -23,6 +23,8 @@
     <string name="detail_type">类型：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_director">导演：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_actor">演员：<xliff:g name="name">%s</xliff:g></string>
+    <string name="detail_actor_all">演员（全部）</string>
+    <string name="detail_director_all">导演（全部）</string>
     <string name="detail_content">简介：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_desc">简介</string>
     <string name="detail_episode">选集</string>
@@ -1755,6 +1757,7 @@
 
     <!-- Error -->
     <string name="error_config_get">配置取得失败</string>
+    <string name="error_config_restored">%1$s（已保留原接口）</string>
     <!-- 内容源加载失败时的错误态：设计文档 §9.9 要求「错误色 + 原因 + 重试动作」。 -->
     <string name="error_config_load">内容源加载失败</string>
     <!-- 首页空态（确实没有内容，与"加载失败"是两件事）：设计文档 §9.9 的三件套。 -->
@@ -3405,4 +3408,5 @@
     <string name="intro_skip_kind_advertisement">片内广告</string>
     <string name="intro_skip_kind_intermission">中场休息</string>
     <string name="intro_skip_kind_post_credits">片尾彩蛋</string>
+    <string name="lan_pairing_not_ready_reason">接收端证书未就绪：%1$s</string>
 </resources>
