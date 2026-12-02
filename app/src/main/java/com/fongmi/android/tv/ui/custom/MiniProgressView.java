@@ -36,8 +36,11 @@ public class MiniProgressView extends View {
     }
 
     public void setProgress(long position, long duration) {
-        this.duration = Math.max(0, duration);
-        this.position = Math.max(0, Math.min(position, this.duration));
+        duration = Math.max(0, duration);
+        position = Math.max(0, Math.min(position, duration));
+        if (this.position == position && this.duration == duration) return;
+        this.duration = duration;
+        this.position = position;
         invalidate();
     }
 

@@ -25,6 +25,26 @@
 
 ### 当前任务队列
 
+- `C-TV-PERF-05`（common/电视播放基线）：5556/Leanback ARMv7、生成的离线 AVC+PCM、真实 Exo 首帧、前后跳转和释放。独立包 3/3 会话通过，原 APK 和主偏好本轮前后不变；仅设备测试及基线：[唯一任务文档](C-TV-PERF-05-playback-baseline.md)。
+- `C-TV-PERF-06`（common/电视持续播放基线）：5556/Leanback ARMv7，隔离播放 344.8 秒，7/7 样本和清理门禁通过；记录 PSS、解码掉帧与缓冲欠载，不改生产行为：[唯一任务文档](C-TV-PERF-06-playback-soak.md)。
+- `C-TV-PERF-07`（common/电视卡片绑定）：在三种电视卡片重绑时复用点击/长按回调，保持分派与图片清理；ARMv7 定向 2/2：[唯一任务文档](C-TV-PERF-07-card-binding.md)。
+- `C-TV-PERF-08`（common/遥控逐帧拆分）：同场景分解 UI、渲染及位图赋值；隔离 ARMv7 三轮、60 次移动和 1206 帧，通过设备清理门禁：[唯一任务文档](C-TV-PERF-08-catalog-frame-profile.md)。
+- `C-TV-PERF-09`（common/缺海报占位）：点播回退构造从 2 次降为 1 次，保持显示样式与图片请求；ARMv7 定向 2/2：[唯一任务文档](C-TV-PERF-09-poster-fallback.md)。
+- `C-TV-PERF-10`（common/电视 Exo 首访对照）：隔离 ARMv7 五组 10 次出帧与解绑；新/热会话各列中位约 2309/445 ms，主要差距在构造和选轨通知前，未改正式播放：[唯一任务文档](C-TV-PERF-10-cold-first-frame.md)。
+- `C-TV-PERF-11`（common/电视 Exo 首播细分）：ARMv7 五对通过；加载通知至选轨通知成对中位差 +482 ms，Exo 构建 +277 ms；临时探针已复原，仅封存证据：[唯一任务文档](C-TV-PERF-11-exo-start-split.md)。
+- `C-TV-PERF-12`（common/电视 Exo 加载到选轨）：隔离 ARMv7 五对通过，最大成对中位差为 selector 返回到主线程通知 +195 ms；仅文档留证：[唯一任务文档](C-TV-PERF-12-exo-track-gap.md)。
+- `C-TV-PERF-13`（common/电视 Exo 选轨后投递）：隔离 ARMv7 五对通过；主要差在 post→主线程开始执行（+176 ms），仅文档留证：[唯一任务文档](C-TV-PERF-13-exo-dispatch.md)。
+- `C-TV-PERF-14`（common/电视 Exo 轮询反证）：同 APK 十对/20 次通过；去轮询后投递差仍达预设阈值（4/5），仅文档留证：[唯一任务文档](C-TV-PERF-14-exo-wait-ab.md)。
+- `C-TV-PERF-15`（common/电视普通详情可操作基线）：5556 ARMv7 固定双线路三轮、第二集聚焦/OK/正确媒体端点通过，默认跳过；未改生产：[唯一任务文档](C-TV-PERF-15-detail-ready.md)。
+
+- `C-TV-PERF-04`（common/电视浏览基线）：5556/Leanback ARMv7，固定本地目录、真实焦点移动和帧统计，5556 已三轮通过（60 次焦点移动、1248 帧、0 回调丢弃）并恢复原包；只新增测试，未改 UI 或宣称提速。[唯一任务文档](C-TV-PERF-04-browse-baseline.md)。
+
+- `C-TV-PERF-03`（common/电视应用，5556 实测热点）：NSD 冷初始化移出主线程，保留注册/退出契约及 Mobile 路径；5556 TV32 三次注册成功、原包恢复，主线程中位 211.372→0.929 ms，真实提交另 0.273 ms，后台总中位 292.627→85.527 ms，21 项测试通过；不宣称端到端启动收益。[唯一任务文档](C-TV-PERF-03-nsd-startup.md)。
+
+- `C-TV-PERF-02`（common/App诊断，非上游移植）：启动计时/解析定向验收通过，电视诊断 APK 已构建；5554 采样已结束，未取得合格基线，第3轮因设备调试开关状态变化未写入设备。用户授权续验 5556 电视 ARMv7：定向测试 14/14，诊断 APK 构建、三次完整启动/42 条有效记录及原包与偏好回退通过；不改初始化行为。局域网发现注册为首页回调后主线程最稳定热点（中位 211.372 ms），独立后续阶段验效；不外推真机收益。唯一记录：[C-TV-PERF-02-startup-measurement.md](C-TV-PERF-02-startup-measurement.md)。
+
+- `C-TV-PERF-01`（common/App，非上游移植）：低配电视首轮性能优化；2026-11-29测速已提交8be04d6ae6b2dee12083e5b792fbd779bf591183（双端各23项），自动同步去重经Lead独验16/16且真实并发2→1，由Task-Guard C-TV-PERF-01-sync收尾；启动I/O定位保持no-change，低配真机收益未测，mobile旧源码断言经用户选择不扩范围；实施与验证记录：[C-TV-PERF-01-low-end-tv.md](C-TV-PERF-01-low-end-tv.md)。不改依赖/native/画质/默认参数，独立单元分别提交与恢复标签。
+
 | 顺序 | 任务 ID | 类别 | 功能/能力 | 状态 | 唯一文档 |
 | ---: | --- | --- | --- | --- | --- |
 | 既有App修复续修 | `SPEED-01` | Exo/App，非上游移植 | 压缩直出长按倍速转PCM时保留视频和片源，处理PCM就绪与快速松手竞态 | 2026-11-28局部音频切換已实施并经Lead独立验收：Gradle15/15、真实renderer等harness23/23、Mobile64 Java编译通过；以Task-Guard SPEED-01-BLACKOUT及恢复tag闭环，不推送；目标手机实测待复核，不改依赖/native | [SPEED-01-exo-direct-playback-speed.md](SPEED-01-exo-direct-playback-speed.md) |
@@ -5155,3 +5175,8 @@ C3 的触发来源主要是 media `990abc2368fd74779f525ee345734470659f3d53`（`
 ## 检查点 69 · 2026-12-02 C130 同步 Silent1566 的 Exo 字幕接管和片尾修复
 
 - 任务记录 [C130-upstream-sync-silent1566-exo-subtitle-tail.md](C130-upstream-sync-silent1566-exo-subtitle-tail.md)。dev2 基线 8301dcf1ac3a29f0fd557ed2045eea0e19928184，共同祖先 842beb951a4b4d0aeee1d24833eb34dff8971e7a，目标 3de1258fcbe55e7a5531884cfa77d6e80a022d62，完整 8 提交台账及验收和回滚见任务记录。 最终4冲突解决、93宿主+14设备定向通过、Media3重包/锁/sidecar匹配；恢复用例仅适配本地真实retry合同，生产保护不回退。Lead验收完毕，交付由Task-Guard C130-upstream-sync-silent1566-20261202的本地merge及recovery tag定位。
+
+## 检查点 70：2026-12-02 C131 dev2合并最新beta并准备中文PR
+
+- 任务：[C131-beta-merge-dev2-20261202.md](C131-beta-merge-dev2-20261202.md)。目标beta 3a4949852da22e736d32b5c212c6d2bacf431eac，基线dev2 d13758bbe5ce8e0c8e47c5fbfb90ffbbc2d33f5c，共同祖先c2acd4c9867d712f47cf6b83cd5dd343e267eeff；77提交/164路径，保留C129/C130。授权push dev2和recovery标签、中文PR到beta，不直接mergePR。
+- Recovery anchor 已更新。两路审查和双端编译通过，481 项 Android 定向测试、19 项 Python 测试及 UI 令牌检查通过。合并提交与恢复标签由任务守卫 C131-beta-merge-dev2-20261202 创建，可用 `git revert -m 1 <本次合并提交>` 回滚。

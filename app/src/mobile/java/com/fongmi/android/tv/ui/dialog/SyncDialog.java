@@ -25,6 +25,8 @@ import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.databinding.DialogDeviceBinding;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.server.LanClient;
+import com.fongmi.android.tv.server.LanSyncProtocol;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.activity.ScanActivity;
@@ -69,16 +71,10 @@ public class SyncDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     }
 
     public SyncDialog history() {
-        body.add("device", Device.get().toString());
-        body.add("config", Config.vod().toString());
-        body.add("targets", App.gson().toJson(History.get()));
         return type("history");
     }
 
     public SyncDialog keep() {
-        body.add("device", Device.get().toString());
-        body.add("targets", App.gson().toJson(Keep.getVod()));
-        body.add("configs", App.gson().toJson(Config.findUrls()));
         return type("keep");
     }
 
@@ -183,21 +179,44 @@ public class SyncDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
         String url = String.format(Locale.ROOT, "%s/action?do=sync&mode=%s&type=%s%s",
                 target.getIp(), mode, type, force ? "&force=true" : "");
         DialogDeviceBinding current = binding;
-        FormBody payload = body.build();
         sending = true;
         LanRemotePairDialog.withPairing(requireActivity(), target, () -> binding == current,
-                () -> send(target, url, payload, current, !mode.equals("1")),
+                () -> send(target, url, current, !mode.equals("1"), force),
                 () -> { if (binding == current) sending = false; });
     }
 
-    private void send(Device target, String url, FormBody payload, DialogDeviceBinding current, boolean reverse) {
+    private void send(Device target, String url, DialogDeviceBinding current, boolean reverse, boolean force) {
         Task.execute(() -> {
             Call pending;
             try {
+                if (binding != current || !sending) return;
+                LanSyncProtocol.Peer peer = LanClient.negotiate(client, target.getIp(), target.getUuid());
+                if (binding != current || !sending) return;
+                var selected = LanSyncProtocol.options("{\"" + type + "\":true}", false);
+                peer.select(selected);
+                if (force && (peer.legacy || !peer.features.containsAll(LanSyncProtocol.FEATURES))) throw LanSyncProtocol.incompatible("Legacy sync is merge-only; use a normal tap, not forced sync");
+                com.google.gson.JsonArray mapping=peer.legacy ? LanClient.readLegacyMapping(client,target.getIp(),target.getUuid(),() -> binding==current && sending) : null;
+                if (binding!=current || !sending) return;
+                com.google.gson.JsonObject data=new com.google.gson.JsonObject();
+                if ("history".equals(type)) {
+                    com.google.gson.JsonArray configs=new com.google.gson.JsonArray(); configs.add(LanSyncProtocol.config(Config.vod().toString()));
+                    data.add("config",configs); data.add("history",App.gson().toJsonTree(History.get()));
+                } else { data.add("config",App.gson().toJsonTree(Config.findUrls())); data.add("keep",App.gson().toJsonTree(Keep.getVod())); }
+                if (mapping!=null) data=LanSyncProtocol.projectLegacy(data,mapping);
+                FormBody.Builder payload = new FormBody.Builder().add("device", Device.get().toString());
+                if ("history".equals(type)) payload.add("config", data.getAsJsonArray("config").get(0).toString()).add("targets", data.get("history").toString());
+                else payload.add("targets", data.get("keep").toString()).add("configs", data.get("config").toString());
+                if (binding != current || !sending) return;
                 if (reverse) Server.get().start();
-                pending = LanClient.newCall(client, url, target.getUuid(), payload);
-            } catch (IOException e) {
-                App.post(() -> finish(current, target, R.string.lan_pairing_required));
+                pending = LanClient.newCall(client, url + peer.marker(), target.getUuid(), payload.build());
+            } catch (Exception e) {
+                App.post(() -> {
+                    if (binding != current) return;
+                    sending = false;
+                    new MaterialAlertDialogBuilder(requireActivity()).setTitle(R.string.sync_compat_title)
+                            .setMessage(getString(R.string.sync_compat_failed) + "\n" + e.getMessage())
+                            .setPositiveButton(android.R.string.ok, null).show();
+                });
                 return;
             }
             App.post(() -> {
@@ -214,6 +233,7 @@ public class SyncDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
                             if (res.isSuccessful()) message = 0;
                             else if (reverse && LanRemotePairDialog.reciprocalPairingRequired(res)) message = R.string.lan_pairing_reverse_sync;
                             else if (LanRemotePairDialog.denied(res.code())) message = R.string.lan_pairing_denied;
+                            else if (res.code() == 400 || res.code() == 409) message = R.string.sync_compat_failed;
                             else message = reverse ? R.string.lan_pairing_reverse_sync : R.string.sync_failed;
                             if (!call.isCanceled()) App.post(() -> finish(current, target, message));
                         }
