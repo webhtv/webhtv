@@ -1117,7 +1117,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void setDecode() {
-        mBinding.control.action.decode.setText(player().getDecodeText());
+        var button = mBinding.control.action.decode;
+        String label = player().getDecodeText();
+        if (!TextUtils.equals(button.getText(), label)) button.setText(label);
+    }
+
+    private void refreshMpvDecodeText() {
+        var button = mBinding.control.action.decode;
+        if (service() != null && player().isMpv() && button.isShown() && button.isEnabled()) setDecode();
     }
 
     private void setPlayerKernel() {
@@ -3746,6 +3753,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         showTopInfo();
         setPlayParamsState();
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
+        refreshMpvDecodeText();
         updateCustomButtonVisibility();
         if (mOsd != null) mOsd.setControlsVisible(true);
         view.requestFocus();
@@ -5825,6 +5833,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     public void onTimeChanged(long time) {
         updateNextEpisodePreload();
         if (!isOwner()) return;
+        refreshMpvDecodeText();
         long position, duration;
         mHistory.setCreateTime(time);
         if (hasDiscNavigationTimeline()) {

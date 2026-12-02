@@ -1293,7 +1293,14 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void setDecode() {
-        mBinding.control.action.decode.setText(player().getDecodeText());
+        var button = mBinding.control.action.decode;
+        String label = player().getDecodeText();
+        if (!TextUtils.equals(button.getText(), label)) button.setText(label);
+    }
+
+    private void refreshMpvDecodeText() {
+        var button = mBinding.control.action.decode;
+        if (service() != null && player().isMpv() && button.isShown() && button.isEnabled()) setDecode();
     }
 
     private void setDecodeSwitchPending(boolean pending) {
@@ -4525,6 +4532,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mBinding.control.back.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.top.setVisibility(isLock() ? View.GONE : View.VISIBLE);
         mBinding.control.getRoot().setVisibility(View.VISIBLE);
+        refreshMpvDecodeText();
         updateDiscMenuTools();
         updateCustomButtonVisibility();
         if (mOsd != null) mOsd.setControlsVisible(true);
@@ -6269,6 +6277,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     public void onTimeChanged(long time) {
         updateNextEpisodePreload();
         if (!isOwner()) return;
+        refreshMpvDecodeText();
         long position, duration;
         mHistory.setCreateTime(time);
         if (hasDiscNavigationTimeline()) {

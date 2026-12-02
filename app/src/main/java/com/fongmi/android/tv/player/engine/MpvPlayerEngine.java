@@ -164,9 +164,18 @@ public class MpvPlayerEngine implements PlayerEngine {
         return decode == HARD ? null : "yes";
     }
 
+    static int decodeModeForDisplay(int requested, String hwdec, boolean observed) {
+        return switch (decoderKind(hwdec, observed)) {
+            case SOFTWARE -> SOFT;
+            case HARDWARE -> HARD;
+            default -> requested;
+        };
+    }
+
     @Override
     public String getDecodeText() {
-        return ResUtil.getStringArray(R.array.select_decode)[decode];
+        int mode = decodeModeForDisplay(decode, player.getObservedHwdecCurrent(), player.hasObservedHwdecCurrent());
+        return ResUtil.getStringArray(R.array.select_decode)[mode];
     }
 
     @Override
@@ -1007,7 +1016,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         return message != null && message.startsWith(prefix);
     }
 
-    private DecoderKind decoderKind(String hwdec, boolean observed) {
+    private static DecoderKind decoderKind(String hwdec, boolean observed) {
         if (!observed) return DecoderKind.UNKNOWN;
         if (hwdec == null || hwdec.isBlank()) return DecoderKind.SOFTWARE;
         String value = hwdec.trim().toLowerCase(java.util.Locale.US);
