@@ -3,6 +3,7 @@ package com.fongmi.android.tv.ui.base;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -29,7 +30,16 @@ import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import com.fongmi.android.tv.ui.activity.HomeActivity;
+import com.fongmi.android.tv.ui.activity.PlaybackActivity;
+import com.fongmi.android.tv.ui.audio.AudioMiniPlayer;
+
+import java.lang.ref.WeakReference;
+
 public abstract class BaseActivity extends AppCompatActivity {
+
+    private static WeakReference<BaseActivity> lastBrowser = new WeakReference<>(null);
+    private AudioMiniPlayer audioMiniPlayer;
 
     protected abstract ViewBinding getBinding();
 
@@ -141,11 +151,30 @@ public abstract class BaseActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!(this instanceof PlaybackActivity)) {
+            lastBrowser = new WeakReference<>(this);
+            if (audioMiniPlayer == null) audioMiniPlayer = new AudioMiniPlayer(this);
+            audioMiniPlayer.onResume();
+        }
         Updater.create().resume(this);
+    }
+
+    protected void showLastBrowser() {
+        BaseActivity browser = lastBrowser.get();
+        Class<?> target = browser != null && browser.getTaskId() == getTaskId() && !browser.isDestroyed() && !browser.isFinishing()
+                ? browser.getClass() : HomeActivity.class;
+        startActivity(new Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+    }
+
+    @Override
+    protected void onPause() {
+        if (audioMiniPlayer != null) audioMiniPlayer.onPause();
+        super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        if (audioMiniPlayer != null) audioMiniPlayer.onPause();
         EventBus.getDefault().unregister(this);
         super.onDestroy();
     }

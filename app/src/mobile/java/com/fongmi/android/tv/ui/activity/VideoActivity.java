@@ -69,6 +69,7 @@ import androidx.viewbinding.ViewBinding;
 
 import com.bumptech.glide.request.transition.Transition;
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.ui.audio.AudioMiniSession;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.DanmakuApi;
@@ -185,7 +186,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class VideoActivity extends PlaybackActivity implements Clock.Callback, CustomKeyDown.Listener, TrackDialog.Listener, ControlDialog.Listener, DanmakuDialog.Host, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, EpisodeGroupAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener {
+public class VideoActivity extends PlaybackActivity implements AudioMiniSession.Owner, Clock.Callback, CustomKeyDown.Listener, TrackDialog.Listener, ControlDialog.Listener, DanmakuDialog.Host, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, EpisodeGroupAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener {
 
     private static final String SIZE_TAG = "MPV_SIZE";
     private static final long LYRICS_OFFSET_MIN_MS = -5000L;
@@ -234,6 +235,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private LyricsController mLyrics;
     private KaraokeController mKaraoke;
     private boolean mAudioStageVisible;
+    private boolean mAudioMiniMode;
+    private boolean mAudioMiniExpanding;
     private boolean mAudioLightEffectAnimated;
     private boolean mKaraokeResultShown;
     private int mKaraokeResultAction;
@@ -670,6 +673,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         setLut();
         applyDeferredFullscreenOrientation();
         checkLand();
+        if (mAudioMiniMode) AudioMiniSession.INSTANCE.show(this);
         if (consumePendingPlaybackResult()) return;
         checkId();
     }
@@ -695,6 +699,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onNewIntent(Intent intent) {
+        mAudioMiniExpanding = mAudioMiniMode;
         String oldId = getId();
         super.onNewIntent(intent);
         String id = Objects.toString(intent.getStringExtra("id"), "");
@@ -711,6 +716,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     protected void initView(Bundle savedInstanceState) {
         super.initView(savedInstanceState);
         mRestoringConfigurationPlayback = savedInstanceState != null;
+        mAudioMiniMode = savedInstanceState != null && savedInstanceState.getBoolean("audioMiniMode");
         ViewCompat.setOnApplyWindowInsetsListener(mBinding.getRoot(), (v, insets) -> setStatusBar(insets));
         mKeyDown = CustomKeyDown.create(this, mBinding.exo);
         mFrameParams = mBinding.video.getLayoutParams();
@@ -763,6 +769,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     @Override
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
+        outState.putBoolean("audioMiniMode", mAudioMiniMode);
         if (mPendingKaraokeResult == null) return;
         outState.putSerializable(STATE_KARAOKE_RESULT, mPendingKaraokeResult);
         outState.putInt(STATE_KARAOKE_RESULT_ACTION, mKaraokeResultAction);
@@ -2723,6 +2730,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     private void onAudioMore() {
         ArrayList<String> items = new ArrayList<>();
         ArrayList<Runnable> actions = new ArrayList<>();
+        if (canMinimizeAudio()) addAudioMoreItem(items, actions, getString(R.string.audio_mini_minimize), this::minimizeAudioPlayer);
         addAudioMoreItem(items, actions, getString(R.string.keep), this::onKeep);
         addAudioMoreItem(items, actions, getString(R.string.nav_setting), this::onSetting);
         addAudioMoreItem(items, actions, getString(R.string.player_audio_background), this::showAudioBackgroundPanel);
@@ -2735,6 +2743,80 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         root.addView(createKaraokeActionGrid(dialog, true, items.toArray(new String[0]), actions.toArray(new Runnable[0]), 3), karaokeActionGridParams(10));
         dialog.setContentView(root);
         showCompactPlaybackSheet(dialog);
+    }
+
+    private boolean canMinimizeAudio() {
+        return mAudioStageVisible && !isFinishing() && !isPlaybackExiting() && service() != null
+                && !player().isReleased() && !player().isEmpty() && isOwner();
+    }
+
+    private void minimizeAudioPlayer() {
+        if (!canMinimizeAudio()) return;
+        mAudioMiniMode = true;
+        setAudioOnly(true);
+        stopAudioCoverRotation();
+        saveHistory();
+        AudioMiniSession.INSTANCE.show(this);
+        showLastBrowser();
+    }
+
+    @Override
+    public AudioMiniSession.Track miniTrack() {
+        if (!mAudioMiniMode || !canMinimizeAudio() || mEpisodeAdapter == null) return null;
+        String title = getAudioStageTitle();
+        String artwork = TextUtils.isEmpty(mArtworkRequestUrl) ? getPic() : mArtworkRequestUrl;
+        return new AudioMiniSession.Track(title, getAudioStageArtist(title), artwork,
+                player().isPlaying(), hasAdjacentEpisode(-1), hasAdjacentEpisode(1));
+    }
+
+    @Override
+    public void miniToggle() {
+        if (controller() != null) checkPlay();
+    }
+
+    @Override
+    public void miniPrevious() {
+        service().dispatchPrev();
+    }
+
+    @Override
+    public void miniNext() {
+        service().dispatchNext();
+    }
+
+    @Override
+    public void miniClose() {
+        AudioMiniSession.INSTANCE.clear(this);
+        mAudioMiniMode = false;
+        mViewModel.stopSearch();
+        saveHistory(true);
+        finishPlayback();
+    }
+
+    @Override
+    public void miniExpand(Activity host) {
+        if (miniTrack() == null) return;
+        mAudioMiniExpanding = true;
+        Intent intent = new Intent(host, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        Bundle extras = getIntent().getExtras();
+        if (extras != null) intent.putExtras(extras);
+        host.startActivity(intent);
+    }
+
+    @Override
+    protected boolean closeOnNewPlaybackBinding() {
+        if (!mAudioMiniMode) return super.closeOnNewPlaybackBinding();
+        saveHistory(true);
+        mViewModel.stopSearch();
+        invalidateVodRequests();
+        markPlaybackExiting();
+        AudioMiniSession.INSTANCE.clear(this);
+        mAudioMiniMode = false;
+        return true;
+    }
+
+    private void updateAudioMiniPlayer() {
+        AudioMiniSession.INSTANCE.changed(this);
     }
 
     private void addAudioMoreItem(List<String> items, List<Runnable> actions, String label, Runnable action) {
@@ -4518,6 +4600,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         String requestOwner = Objects.toString(owner, "");
         mArtworkRequestUrl = requestUrl;
         mArtworkRequestOwner = requestOwner;
+        updateAudioMiniPlayer();
         if (TextUtils.isEmpty(requestUrl)) {
             mBinding.exo.setDefaultArtwork(null);
             mBinding.audioCover.setImageResource(R.drawable.artwork);
@@ -4888,7 +4971,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void updateAudioOnlyState() {
         if (service() == null) return;
-        setAudioOnly(LyricsController.isAudioOnly(player()));
+        setAudioOnly(mAudioMiniMode || LyricsController.isAudioOnly(player()));
         syncDesktopLyricsAudioContent();
         setAudioStageVisible(shouldUseImmersiveAudio());
         setKaraokeActionState();
@@ -4983,6 +5066,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         String subtitle = getAudioStageArtist(title);
         mBinding.audioTitle.setText(TextUtils.isEmpty(title) ? getString(R.string.player_audio_badge_audio) : title);
         mBinding.audioSubtitle.setText(subtitle);
+        updateAudioMiniPlayer();
         mBinding.audioSubtitle.setVisibility(TextUtils.isEmpty(subtitle) ? View.GONE : View.VISIBLE);
         mBinding.audioBadgeLyrics.setText(PlayerSetting.isKaraokeMode() ? getString(R.string.player_karaoke_mode) : getString(R.string.player_audio_badge_lyrics));
     }
@@ -5003,6 +5087,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         mBinding.audioKeepAction.setSelected(Keep.find(getHistoryKey()) != null);
         checkAudioPlayImg(service() != null && player().isPlaying());
         syncAudioCoverRotation();
+        updateAudioMiniPlayer();
     }
 
     private void applyAudioBackground() {
@@ -5073,7 +5158,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     private void syncAudioCoverRotation() {
-        if (!mAudioStageVisible || service() == null || !player().isPlaying()) {
+        if (!mAudioStageVisible || mAudioMiniMode || service() == null || !player().isPlaying()) {
             stopAudioCoverRotation();
             return;
         }
@@ -6016,6 +6101,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onTitlesChanged() {
+        updateAudioMiniPlayer();
         setTitleVisible();
     }
 
@@ -6095,6 +6181,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onPlayingChanged(boolean isPlaying) {
+        updateAudioMiniPlayer();
         debugPlaybackControl("playingChanged=" + isPlaying);
         debugLyricsLoop("playingChanged=" + isPlaying, true);
         syncLyricsPlaybackState(isPlaying);
@@ -6759,7 +6846,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onResume() {
+        if (mAudioMiniMode && !mAudioMiniExpanding) {
+            super.onResume();
+            showLastBrowser();
+            return;
+        }
+        boolean wasMini = mAudioMiniMode;
+        mAudioMiniExpanding = false;
+        mAudioMiniMode = false;
+        AudioMiniSession.INSTANCE.clear(this);
         super.onResume();
+        if (wasMini) updateAudioOnlyState();
         restoreContextWall();
         if (mAudioStageVisible) restorePlaybackArtwork();
         if (mAudioStageVisible) applyAudioBackground();
@@ -6821,7 +6918,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         super.onStart();
         mClock.stop().start();
         if (mOsd != null) mOsd.start();
-        setAudioOnly(false);
+        setAudioOnly(mAudioMiniMode);
         setStop(false);
         if (service() != null) refreshLyrics();
         syncLyricsPlaybackState();
@@ -6832,6 +6929,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     protected void onStop() {
         mNextEpisodePreloadForeground = false;
         resetNextEpisodePreload();
+        if (mAudioMiniMode) setAudioOnly(true);
         super.onStop();
         if (mOsd != null) mOsd.stop();
         if (mKaraoke != null) mKaraoke.clear();
@@ -6864,6 +6962,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     @Override
     protected void onDestroy() {
+        AudioMiniSession.INSTANCE.clear(this);
         resetNextEpisodePreload();
         mDanmakuRetired = true;
         invalidateAutoDanmaku();
