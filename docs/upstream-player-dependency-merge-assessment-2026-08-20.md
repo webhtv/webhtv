@@ -2,6 +2,8 @@
 
 审计日期：2026-08-20（Asia/Shanghai）
 
+- 2026-12-02 来源移动端音频小窗记录：[手机音频小窗](MOBILE-AUDIO-MINI-player.md)；当前分支整合/验证见 C132，来源设备结论不代表本地验收。
+
 文档状态：进行中。本文按检查点持续落盘；未标记“已完成逐提交审阅”的仓库，不应据此直接升级依赖。
 
 当前恢复入口：以“稳定任务 ID 与唯一文档索引”及各任务文档顶部状态为准。完整逐提交审计已完成至检查点 43；`E1`、`E2-2`、`E-SP1`、`E2-1`、`E3-1a`、`E7-1`、`E7-2 + C3`、`E-SP3`、`E9-3`、`P1`、`P2-1`、`P2-5`、`P2-2`、`P3`、`P4-1` 和 `C0-M` 已完成验证，`E-SP2` 候选已接入但仍待实机性能/seek 验收。C0-M 已在 `9b7cf9cfbbeac00b0e5a342d4c6071c2c2d7a223` 把 MPV FFmpeg 从 `04482c8d13ac27b2a9fe93f5d388929eef8af5f4` 切换到 Exo 已验证的 `177f090e0503b7e013922ca903bde14b1c375f18`；`C2` 默认暂缓。
@@ -64,6 +66,7 @@
 
 | 上游同步 | `C123` | common / 上游同步 | 完整合并 `webhtv/webhtv:Silent1566@fbe5fe91db9ba41fd380929ebc039a699dba463b` 至 `dev1`，保留本地播放/字幕/爬虫保护 | 已实现、验证与两轴复审闭合：15提交、29上游路径、7文件36冲突；双端Java/mobile测试Java通过，18类186测试0失败/错误/跳过；服务实例与无Call重试回归红绿闭合。原子合并提交由 `Task-Guard: C123` 定位、恢复标签为 `recovery/C123/`；仅本地，不推送。SDK27测试路径不代表SDK28或真机渲染，旧清理模块诊断缺陷经用户选择不扩范围 | [C123-upstream-sync-silent1566.md](C123-upstream-sync-silent1566.md) |
 | 上游同步 | `C129` | common / VOD + Exo + MPV + Python | 将 Silent1566 的 VOD 请求归属、剧集队列及 Exo/MPV 下一集预载增量同步到 dev2（52 commits、78 paths） | 已完成合并/两轮修正复审与Lead验收：52提交、19冲突清零；197项Java定向+59项Python通过，双端ARM64 Java编译通过；本地四文件已hash归档。待guard原子提交/tag，不推送 | [C129-upstream-sync-silent1566-vod-queue.md](C129-upstream-sync-silent1566-vod-queue.md) |
+| 上游同步 | `C132` | common / Mobile 音频小窗 | 合并 Silent1566 两提交至 dev2，保留既有 AudioActivity 小窗 | Lead验收完成：18audio全过、双端Java编译；39邻接中3旧源码断言基线同失败，0新增；两项所有权/通知RED/GREEN闭合，待C132 guard本地merge/tag，不推送 | [C132-upstream-sync-silent1566-audio-mini.md](C132-upstream-sync-silent1566-audio-mini.md) |
 
 新增产品需求（不改变既有上游提交的实施顺序）：
 
@@ -5180,3 +5183,10 @@ C3 的触发来源主要是 media `990abc2368fd74779f525ee345734470659f3d53`（`
 
 - 任务：[C131-beta-merge-dev2-20261202.md](C131-beta-merge-dev2-20261202.md)。目标beta 3a4949852da22e736d32b5c212c6d2bacf431eac，基线dev2 d13758bbe5ce8e0c8e47c5fbfb90ffbbc2d33f5c，共同祖先c2acd4c9867d712f47cf6b83cd5dd343e267eeff；77提交/164路径，保留C129/C130。授权push dev2和recovery标签、中文PR到beta，不直接mergePR。
 - Recovery anchor 已更新。两路审查和双端编译通过，481 项 Android 定向测试、19 项 Python 测试及 UI 令牌检查通过。合并提交与恢复标签由任务守卫 C131-beta-merge-dev2-20261202 创建，可用 `git revert -m 1 <本次合并提交>` 回滚。
+
+
+## 检查点 71：2026-12-02 C132 Silent1566手机音频小窗同步
+
+- 唯一任务[C132-upstream-sync-silent1566-audio-mini.md](C132-upstream-sync-silent1566-audio-mini.md)：dev2基线4c96fbe4ce25e8197be6f772e0e1295318e7de2d，共同祖先3de1258fcbe55e7a5531884cfa77d6e80a022d62，目标f50734b37cfc749c61344d695d1b97c7726d7412；完整2条commit 7374a42fc8f0257743d9a3b2778a36ef89efb592 / f50734b37cfc749c61344d695d1b97c7726d7412全纳入。4冲突解决，新类/资源命名隔离，旧main音频四文件保持。
+- 两项所有权/通知旧id修复真实RED/GREEN闭合，18音频测试全过、双端Java编译成功，39邻接36过/3条旧源码断言基线同失败；严格UI扫描5旧未改路径告警、38对比度无失败；新增native View两方向After已Lead目视，无可靠Before且旧UI未变。
+- 当前本地验收完成，commit/tag由Task-Guard C132-upstream-sync-silent1566-audio-mini-20261202定位；不推送、不宣称系统通知/完整异步/真机连续播放/性能验证；回滚git revert -m 1。

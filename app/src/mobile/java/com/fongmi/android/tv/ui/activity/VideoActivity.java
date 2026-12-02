@@ -61,6 +61,7 @@ import androidx.transition.TransitionManager;
 import androidx.viewbinding.ViewBinding;
 import com.bumptech.glide.request.transition.Transition;
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.ui.audio.AudioMiniSession;
 import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.DanmakuApi;
@@ -271,7 +272,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class VideoActivity extends PlaybackActivity implements Clock.Callback, CustomKeyDown.Listener, TrackDialog.Listener, ControlDialog.Listener, DanmakuDialog.Host, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, EpisodeGroupAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener, SubtitlePlaybackSession.Host, com.fongmi.android.tv.ui.novel.NovelReaderHost, com.fongmi.android.tv.plugin.PluginSurface.ImmersiveAware {
+public class VideoActivity extends PlaybackActivity implements AudioMiniSession.Owner, Clock.Callback, CustomKeyDown.Listener, TrackDialog.Listener, ControlDialog.Listener, DanmakuDialog.Host, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, EpisodeGroupAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener, SubtitlePlaybackSession.Host, com.fongmi.android.tv.ui.novel.NovelReaderHost, com.fongmi.android.tv.plugin.PluginSurface.ImmersiveAware {
     /**
      * 用户拖拽 seek 时加载圈的最小可见时长。
      *
@@ -312,6 +313,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 private LyricsController mLyrics;
 private KaraokeController mKaraoke;
 private boolean mAudioStageVisible;
+    private boolean mAudioMiniMode;
+    private boolean mAudioMiniExpanding;
 private boolean mAudioLightEffectAnimated;
 private boolean mKaraokeResultShown;
 private int mKaraokeResultAction;
@@ -562,7 +565,9 @@ private int mAudioBackgroundRandomNonce;
                                MediaMetadata metadata, long startPositionMs) {
         invalidateAutoDanmaku();
         mPendingPlayerResult = null;
+        String previousTrace = player() == null ? null : player().getPlaybackTraceId();
         super.startPlayer(key, result, useParse, timeout, metadata, startPositionMs);
+        if (player() != null && !TextUtils.equals(previousTrace, player().getPlaybackTraceId())) updateAudioMiniPlayer();
     }
     private History mHistory;
     private OriginHistoryPlayback mOrigin;
@@ -1697,6 +1702,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setLut();
         applyDeferredFullscreenOrientation();
         checkLand();
+        if (mAudioMiniMode) AudioMiniSession.INSTANCE.show(this);
         if (consumePendingPlaybackResult()) return;
         if (consumeImmersiveAudioLaunch()) return;
         checkId();
@@ -1718,6 +1724,12 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     @Override
     protected void onNewIntent(Intent intent) {
+        if (mAudioMiniMode && (intent.getFlags() & Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0 && miniTrack() != null) {
+            mAudioMiniExpanding = true;
+            super.onNewIntent(intent);
+            return;
+        }
+        mAudioMiniExpanding = mAudioMiniMode;
         invalidateShortDramaQueue("new-intent");
         String oldKey = getKey();
         String oldId = getId();
@@ -1782,6 +1794,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         inPip = isInPictureInPictureMode();
         applyPlaybackOverlay();
         mRestoringConfigurationPlayback = savedInstanceState != null;
+        mAudioMiniMode = savedInstanceState != null && savedInstanceState.getBoolean("audioMiniMode");
         ViewCompat.setOnApplyWindowInsetsListener(mBinding.getRoot(), (v, insets) -> setStatusBar(insets));
         mKeyDown = CustomKeyDown.create(this, mBinding.exo);
         mFrameParams = mBinding.video.getLayoutParams();
@@ -6292,6 +6305,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         String requestOwner = Objects.toString(owner, "");
         mArtworkRequestUrl = requestUrl;
         mArtworkRequestOwner = requestOwner;
+        updateAudioMiniPlayer();
         if (TextUtils.isEmpty(requestUrl)) {
             mBinding.exo.setDefaultArtwork(null);
             mBinding.audioCover.setImageResource(R.drawable.artwork);
@@ -7251,7 +7265,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private void updateAudioOnlyState() {
         if (service() == null) return;
-        setAudioOnly(LyricsController.isAudioOnly(player()));
+        setAudioOnly(mAudioMiniMode || LyricsController.isAudioOnly(player()));
         syncDesktopLyricsAudioContent();
         setAudioStageVisible(shouldUseImmersiveAudio());
         setKaraokeActionState();
@@ -7348,6 +7362,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         String subtitle = getAudioStageArtist(title);
         mBinding.audioTitle.setText(TextUtils.isEmpty(title) ? getString(R.string.player_audio_badge_audio) : title);
         mBinding.audioSubtitle.setText(subtitle);
+        updateAudioMiniPlayer();
         mBinding.audioSubtitle.setVisibility(TextUtils.isEmpty(subtitle) ? View.GONE : View.VISIBLE);
         mBinding.audioBadgeLyrics.setText(PlayerSetting.isKaraokeMode() ? getString(R.string.player_karaoke_mode) : getString(R.string.player_audio_badge_lyrics));
     }
@@ -7368,6 +7383,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mBinding.audioKeepAction.setSelected(Keep.find(getHistoryKey()) != null);
         checkAudioPlayImg(service() != null && player().isPlaying());
         syncAudioCoverRotation();
+        updateAudioMiniPlayer();
     }
 
     private void applyAudioBackground() {
@@ -7438,7 +7454,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void syncAudioCoverRotation() {
-        if (!mAudioStageVisible || service() == null || !player().isPlaying()) {
+        if (!mAudioStageVisible || mAudioMiniMode || service() == null || !player().isPlaying()) {
             stopAudioCoverRotation();
             return;
         }
@@ -8381,6 +8397,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     @Override
     protected void onTitlesChanged() {
+        updateAudioMiniPlayer();
         setTitleVisible();
         refreshControlDialog();
     }
@@ -8495,6 +8512,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     @Override
     protected void onPlayingChanged(boolean isPlaying) {
+        updateAudioMiniPlayer();
         syncLyricsPlaybackState(isPlaying);
         syncKaraokePosition();
         boolean audioMode = syncPiPForPlaybackMode();
@@ -10535,8 +10553,18 @@ private void checkOrientation() {
 
     @Override
     protected void onResume() {
+        if (mAudioMiniMode && !mAudioMiniExpanding) {
+            super.onResume();
+            showLastBrowser();
+            return;
+        }
+        boolean wasMini = mAudioMiniMode;
+        mAudioMiniExpanding = false;
+        mAudioMiniMode = false;
+        AudioMiniSession.INSTANCE.clear(this);
         super.onResume();
         republishPluginEpisodeContext();
+        if (wasMini) updateAudioOnlyState();
         restoreContextWall();
         if (mAudioStageVisible) restorePlaybackArtwork();
         if (mAudioStageVisible) applyAudioBackground();
@@ -10611,7 +10639,7 @@ private void checkOrientation() {
         android.util.Log.d("VideoActivity", "onStart: calling mClock.stop().start()");
         mClock.stop().start();
         mPlayerUi.onStart();
-        setAudioOnly(false);
+        setAudioOnly(mAudioMiniMode);
         setStop(false);
         if (service() != null) refreshLyrics();
         syncLyricsPlaybackState();
@@ -10623,6 +10651,7 @@ private void checkOrientation() {
     protected void onStop() {
         mNextEpisodePreloadForeground = false;
         resetNextEpisodePreload();
+        if (mAudioMiniMode) setAudioOnly(true);
         super.onStop();
         mPlayerUi.onStop();
         if (mKaraoke != null) mKaraoke.clear();
@@ -10672,6 +10701,7 @@ private void checkOrientation() {
 
     @Override
     protected void onDestroy() {
+        AudioMiniSession.INSTANCE.clear(this);
         resetNextEpisodePreload();
         mDanmakuRetired = true;
         invalidateAutoDanmaku();
@@ -10976,6 +11006,7 @@ private String audioQueueEpisodeKey(Episode episode) {
 @Override
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
+        outState.putBoolean("audioMiniMode", mAudioMiniMode);
         if (mPendingKaraokeResult == null) return;
         outState.putSerializable(STATE_KARAOKE_RESULT, mPendingKaraokeResult);
         outState.putInt(STATE_KARAOKE_RESULT_ACTION, mKaraokeResultAction);
@@ -11861,6 +11892,7 @@ private void setAudioQueueStatus(String text) {
 private void onAudioMore() {
         ArrayList<String> items = new ArrayList<>();
         ArrayList<Runnable> actions = new ArrayList<>();
+        if (canMinimizeAudio()) addAudioMoreItem(items, actions, getString(R.string.audio_mini_minimize), this::minimizeAudioPlayer);
         addAudioMoreItem(items, actions, getString(R.string.keep), this::onKeep);
         addAudioMoreItem(items, actions, getString(R.string.nav_setting), this::onSetting);
         addAudioMoreItem(items, actions, getString(R.string.player_audio_background), this::showAudioBackgroundPanel);
@@ -11873,6 +11905,83 @@ private void onAudioMore() {
         root.addView(createKaraokeActionGrid(dialog, true, items.toArray(new String[0]), actions.toArray(new Runnable[0]), 3), karaokeActionGridParams(10));
         dialog.setContentView(root);
         showCompactPlaybackSheet(dialog);
+    }
+
+    private boolean canMinimizeAudio() {
+        return mAudioStageVisible && !isFinishing() && !isPlaybackExiting() && service() != null
+                && !player().isReleased() && !player().isEmpty() && isOwner();
+    }
+
+    private void minimizeAudioPlayer() {
+        if (!canMinimizeAudio()) return;
+        mAudioMiniMode = true;
+        setAudioOnly(true);
+        stopAudioCoverRotation();
+        saveHistory();
+        AudioMiniSession.INSTANCE.show(this);
+        showLastBrowser();
+    }
+
+    @Override
+    public AudioMiniSession.Track miniTrack() {
+        if (!mAudioMiniMode || !canMinimizeAudio() || mEpisodeAdapter == null) return null;
+        String title = getAudioStageTitle();
+        String artwork = TextUtils.isEmpty(mArtworkRequestUrl) ? getPic() : mArtworkRequestUrl;
+        return new AudioMiniSession.Track(title, getAudioStageArtist(title), artwork,
+                player().isPlaying(), hasAdjacentEpisode(-1), hasAdjacentEpisode(1));
+    }
+
+    @Override
+    public void miniToggle() {
+        if (controller() != null) checkPlay();
+    }
+
+    @Override
+    public void miniPrevious() {
+        service().dispatchPrev();
+    }
+
+    @Override
+    public void miniNext() {
+        service().dispatchNext();
+    }
+
+    @Override
+    public void miniClose() {
+        AudioMiniSession.INSTANCE.clear(this);
+        mAudioMiniMode = false;
+        mViewModel.stopSearch();
+        saveHistory(true);
+        finishPlayback();
+    }
+
+    @Override
+    public void miniExpand(Activity host) {
+        if (miniTrack() == null) return;
+        mAudioMiniExpanding = true;
+        Intent intent = new Intent(host, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        Bundle extras = getIntent().getExtras();
+        if (extras != null) intent.putExtras(extras);
+        host.startActivity(intent);
+    }
+
+    @Override
+    protected boolean closeOnNewPlaybackBinding() {
+        if (!mAudioMiniMode) return super.closeOnNewPlaybackBinding();
+        saveHistory(true);
+        mViewModel.stopSearch();
+        invalidateVodRequests();
+        markPlaybackExiting();
+        AudioMiniSession.INSTANCE.clear(this);
+        mAudioMiniMode = false;
+        return true;
+    }
+
+    private void updateAudioMiniPlayer() {
+        if (service() != null && isOwner() && com.fongmi.android.tv.ui.audio.AudioMiniPlayer.isActive()) {
+            com.fongmi.android.tv.ui.audio.AudioMiniPlayer.deactivateForFull(service());
+        }
+        AudioMiniSession.INSTANCE.changed(this);
     }
 
 private void addAudioMoreItem(List<String> items, List<Runnable> actions, String label, Runnable action) {
