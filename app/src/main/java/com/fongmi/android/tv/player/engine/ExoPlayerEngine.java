@@ -254,13 +254,12 @@ public class ExoPlayerEngine implements PlayerEngine {
                 || player.getCurrentMediaItem() == null || mediaId.equals(player.getCurrentMediaItem().mediaId)
                 || player.isCurrentMediaItemLive() || player.isPlayingAd() || player.getShuffleModeEnabled()
                 || player.getRepeatMode() != Player.REPEAT_MODE_OFF || player.getVideoFormat() == null
-                || MimeTypes.VIDEO_DOLBY_VISION.equals(player.getVideoFormat().sampleMimeType)
-                || player.getCurrentTracks().containsType(C.TRACK_TYPE_TEXT)) return false;
+                || MimeTypes.VIDEO_DOLBY_VISION.equals(player.getVideoFormat().sampleMimeType)) return false;
         var hdr = dolbyVisionPlaybackState.snapshot();
         if (hdr.hdr10FallbackActive() || hdr.p81ConversionActive()) return false;
         try {
             MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
-            var source = ExoUtil.createQueuedVodSource(item);
+            var source = ExoUtil.createQueuedVodSource(item, assSession);
             queuedVod = next;
             queuedVodId = mediaId;
             previousVodPreload = player.getPreloadConfiguration();

@@ -5151,3 +5151,7 @@ C3 的触发来源主要是 media `990abc2368fd74779f525ee345734470659f3d53`（`
 > E-SP8：[短剧 Exo 队列无重启过渡](E-SP8-exo-short-drama-queue.md)，基于 bdec36b38fc05f9ae4c6189979790eab4a4d2ce3 的独立 App 接入；保守复用参考下游 2b22c5240d52a8c2054299326f44fee6743ab26f / 2bc1244a09ca5d0bd9992a4c5e617346827fe8a9，不升级依赖，验收未完成。
 >
 > P12：[MPV 下一集有界队列](P12-mpv-episode-queue.md)，基于现有 MPV pin cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 的 Lua 与已防守传输，不升级依赖；5558 Android 同实例、先行实际媒体请求及真实 LOADED 一次通过。
+
+## 检查点 69 · 2026-12-02 C130 同步 Silent1566 的 Exo 字幕接管和片尾修复
+
+- 任务记录 [C130-upstream-sync-silent1566-exo-subtitle-tail.md](C130-upstream-sync-silent1566-exo-subtitle-tail.md)。dev2 基线 8301dcf1ac3a29f0fd557ed2045eea0e19928184，共同祖先 842beb951a4b4d0aeee1d24833eb34dff8971e7a，目标 3de1258fcbe55e7a5531884cfa77d6e80a022d62，完整 8 提交台账及验收和回滚见任务记录。 最终4冲突解决、93宿主+14设备定向通过、Media3重包/锁/sidecar匹配；恢复用例仅适配本地真实retry合同，生产保护不回退。Lead验收完毕，交付由Task-Guard C130-upstream-sync-silent1566-20261202的本地merge及recovery tag定位。

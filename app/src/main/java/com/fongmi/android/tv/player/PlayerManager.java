@@ -839,7 +839,14 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getPosition() {
-        return player.getCurrentPosition();
+        return getProgressPosition(player);
+    }
+
+    public static long getProgressPosition(Player player) {
+        long position = Math.max(0, player.getCurrentPosition());
+        long duration = player.getDuration();
+        return duration >= 0 && !player.isCurrentMediaItemLive() && !player.isPlayingAd()
+                ? Math.min(position, duration) : position;
     }
 
     public PlaybackMediaSignalHub mediaSignals() {

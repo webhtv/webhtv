@@ -334,20 +334,21 @@ public class MediaSourceFactory implements MediaSource.Factory {
         Map<String, String> headers = ExoUtil.extractHeaders(mediaItem);
         DefaultMediaSourceFactory itemFactory = createItemMediaSourceFactory(headers);
         String url = mediaItem.requestMetadata.mediaUri != null ? mediaItem.requestMetadata.mediaUri.toString() : "";
-        AssFontSet fonts = assSession == null ? null : assSession.beginMediaFonts();
+        AssFontSet fonts = assSession == null ? null : assSession.createMediaFonts();
         boolean prepared = mediaItem.requestMetadata.extras != null
                 && mediaItem.requestMetadata.extras.getBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT);
-        if (!prepared && isConcatenatingUrl(url)) return createConcatenatingMediaSource(mediaItem, url,
-                createItemMediaSourceFactory(headers, fonts, mediaItem));
-        if (prepared || NextEpisodePreload.canReadStartupCache(mediaItem)) {
-            return createPlaybackSourceWithStartupCache(mediaItem, headers, fonts, prepared);
-        }
-        if (fonts != null || mediaItem.localConfiguration != null
+        MediaSource source;
+        if (!prepared && isConcatenatingUrl(url)) {
+            source = createConcatenatingMediaSource(mediaItem, url, createItemMediaSourceFactory(headers, fonts, mediaItem));
+        } else if (prepared || NextEpisodePreload.canReadStartupCache(mediaItem)) {
+            source = createPlaybackSourceWithStartupCache(mediaItem, headers, fonts, prepared);
+        } else if (fonts != null || mediaItem.localConfiguration != null
                 && mediaItem.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context) {
-            itemFactory = createItemMediaSourceFactory(headers, fonts, mediaItem);
+            source = createItemMediaSourceFactory(headers, fonts, mediaItem).createMediaSource(mediaItem);
+        } else {
+            source = itemFactory.createMediaSource(mediaItem);
         }
-        if (isConcatenatingUrl(url)) return createConcatenatingMediaSource(mediaItem, url, itemFactory);
-        return itemFactory.createMediaSource(mediaItem);
+        return assSession == null ? source : assSession.bindMediaSource(source, fonts);
     }
 
     private MediaSource createPlaybackSourceWithStartupCache(MediaItem item, Map<String, String> headers,

@@ -366,7 +366,11 @@ public class ExoUtil {
     }
 
     public static MediaSource createQueuedVodSource(MediaItem item) {
-        return buildMediaSourceFactory(new ExoDolbyVisionPlaybackState(), null).createMediaSource(item);
+        return createQueuedVodSource(item, null);
+    }
+
+    public static MediaSource createQueuedVodSource(MediaItem item, @Nullable ExoAssSession assSession) {
+        return buildMediaSourceFactory(new ExoDolbyVisionPlaybackState(), assSession).createMediaSource(item);
     }
 
     public static String getMimeType(int errorCode) {

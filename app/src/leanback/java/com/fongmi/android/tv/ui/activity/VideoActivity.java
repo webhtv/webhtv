@@ -7223,6 +7223,7 @@ private boolean runtimeSourceOnly;
                 if (mPlaybackRequestActive && !mPlaybackPlayerStarted) break;
                 mPlaybackRequestActive = false;
                 mPlaybackPlayerStarted = false;
+                mClock.setCallback(this);
                 mKaraokeResultShown = false;
                 // seek 窗口未关时不能因为一次 READY 读数就收圈：引擎在 seek 真正生效前
                 // 仍可能宣称 READY，那正是「拖拽后先卡画面」的那一帧。圈已由 onSeekStarted
