@@ -759,8 +759,12 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         return mService != null && !isOwner();
     }
 
-    private void closePiP() {
-        if (!isInPictureInPictureMode()) return;
+    protected boolean closeOnNewPlaybackBinding() {
+        return isInPictureInPictureMode();
+    }
+
+    private void onPlaybackBindingReplaced() {
+        if (!closeOnNewPlaybackBinding()) return;
         detach();
         finish();
     }
@@ -1338,7 +1342,7 @@ public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
         mService = connectedService;
         buildControllerAsync(mService.getSessionToken());
         if (shouldRejectPlaybackConnection()) return;
-        mService.replaceBinding(this::closePiP);
+        mService.replaceBinding(this::onPlaybackBindingReplaced);
         mService.setSessionActivity(buildSessionIntent());
         mService.setPlaybackForeground(true);
         mService.setNavigationCallback(getNavigationCallback(), activePlaybackKey());
