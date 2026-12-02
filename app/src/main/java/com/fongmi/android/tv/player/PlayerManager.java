@@ -64,7 +64,7 @@ import com.fongmi.android.tv.player.exo.ExoNetworkGuardController;
 import com.fongmi.android.tv.player.exo.ExoNetworkGuardEligibility;
 import com.fongmi.android.tv.player.exo.ExoRtspLiveLagController;
 import com.fongmi.android.tv.player.exo.ExoRtspLiveLagPolicy;
-import com.fongmi.android.tv.player.cenc.CencSession;
+import com.fongmi.android.tv.player.cenc.CencRegistry;
 import com.fongmi.android.tv.player.exo.ExoUtil;
 import com.fongmi.android.tv.player.exo.ForwardBufferTrend;
 import com.fongmi.android.tv.player.exo.PlaybackAnalyticsListener;
@@ -6582,7 +6582,7 @@ public void resetTrack(int type) {
         if (spec == null || spec.getUrl() == null) return;
         if (!ensurePlayerAvailableForPlayback()) return;
         int seq = ++prepareSeq;
-        if (needsLocalCenc()) {
+        if (needsLocalCenc() || needsCencRebuild()) {
             awaitCencAndSetMediaItem(seq, timeout);
             return;
         }
@@ -6619,7 +6619,7 @@ public void resetTrack(int type) {
 
     /**
      * 源把"直链 + 内联 ClearKey"交过来时，播放层没有任何 CENC 能力（media3 只对分片 MP4 解析加密），
-     * 这里先在本机把样本索引建好、换成 127.0.0.1 的解密地址，播放层拿到的就是明文 MP4。
+     * 这里先在本机把样本索引建好登记，取流时由数据源按样本还原明文，播放地址保持直链不变。
      * 解析失败就保持原样，让后面的错误处理照旧走（不改变原有失败路径）。
      */
     private boolean needsLocalCenc() {
@@ -6632,6 +6632,12 @@ public void resetTrack(int type) {
         return false;
     }
 
+    /** 索引被逐出或重启当前条目时，靠 spec 里保留的密钥重建，避免退回密文。 */
+    private boolean needsCencRebuild() {
+        return spec != null && spec.isCencLocal() && spec.getDrm() != null && spec.getUrl() != null
+                && CencRegistry.find(spec.getUrl()) == null;
+    }
+
     private void awaitCencAndSetMediaItem(int seq, long timeout) {
         PlaySpec target = spec;
         String url = target.getUrl();
@@ -6639,21 +6645,18 @@ public void resetTrack(int type) {
         String key = target.getDrm().getKey();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare start seq=%d spec=%s", seq, debugSpec());
         Task.execute(() -> {
-            String local = CencSession.prepare(url, headers, key);
+            boolean ready = CencRegistry.prepare(url, headers, key);
             App.post(() -> {
                 if (seq != prepareSeq || spec != target || engine == null) {
-                    if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare skip seq=%d current=%d local=%s", seq, prepareSeq, local != null);
+                    if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare skip seq=%d current=%d ready=%s", seq, prepareSeq, ready);
                     return;
                 }
-                if (local == null) {
+                if (!ready) {
                     if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare failed, keep original spec=%s", debugSpec());
                     setMediaItemNow(timeout, true);
                     return;
                 }
-                if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepared from=%s to=%s", url, local);
-                target.setUrl(local);
-                target.setHeaders(new java.util.HashMap<>());
-                target.setDrm(null);
+                if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepared url=%s", url);
                 target.setCencLocal(true);
                 setMediaItemNow(timeout, true);
             });
@@ -6952,7 +6955,7 @@ public void resetTrack(int type) {
     }
 
     private boolean rejectMpvDrmMedia() {
-        if (!isMpv() || spec == null || spec.getDrm() == null) return false;
+        if (!isMpv() || spec == null || spec.getDrm() == null || spec.isCencLocal()) return false;
         App.removeCallbacks(runnable);
         clearPendingSwitchRestore();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "reject drm for mpv spec=%s drm=%s", debugSpec(), spec.getDrm().getType());

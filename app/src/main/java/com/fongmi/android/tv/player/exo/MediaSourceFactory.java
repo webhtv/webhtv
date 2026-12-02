@@ -36,6 +36,7 @@ import com.fongmi.android.tv.cache.CacheCenter;
 import com.fongmi.android.tv.cache.CacheModuleId;
 import com.fongmi.android.tv.cache.CachePolicyStore;
 import com.fongmi.android.tv.cache.PlaybackCacheBudget;
+import com.fongmi.android.tv.player.cenc.CencDataSource;
 import com.fongmi.android.tv.player.exo.ass.AssFontSet;
 import com.fongmi.android.tv.player.exo.ass.ExoAssSession;
 import com.fongmi.android.tv.player.cache.DiskCacheCapacityPolicy;
@@ -390,7 +391,7 @@ public class MediaSourceFactory implements MediaSource.Factory {
                     Map.of());
             DataSource.Factory adblockDataSource = new ExoHlsAdblockDataSource.Factory(cacheDataSource);
             DataSource.Factory trackedDataSource = new PlaybackBytePositionDataSource.Factory(adblockDataSource);
-            dataSourceFactory = new PriorityTaskDataSource.Factory(trackedDataSource, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK, false);
+            dataSourceFactory = new CencDataSource.Factory(new PriorityTaskDataSource.Factory(trackedDataSource, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK, false));
         }
         return dataSourceFactory;
     }
@@ -401,8 +402,8 @@ public class MediaSourceFactory implements MediaSource.Factory {
         DataSource.Factory cacheDataSource = getCacheDataSource(upstreamFactory, headers);
         DataSource.Factory adblockDataSource = new ExoHlsAdblockDataSource.Factory(cacheDataSource);
         DataSource.Factory trackedDataSource = new PlaybackBytePositionDataSource.Factory(adblockDataSource);
-        return new PriorityTaskDataSource.Factory(
-                trackedDataSource, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK, false);
+        return new CencDataSource.Factory(new PriorityTaskDataSource.Factory(
+                trackedDataSource, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK, false));
     }
 
     private DefaultMediaSourceFactory createItemMediaSourceFactory(Map<String, String> headers) {

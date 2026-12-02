@@ -354,7 +354,8 @@ public class ExoUtil {
     public static MediaItem getMediaItem(PlaySpec spec, int decode, String mediaId) {
         MediaItem.Builder builder = new MediaItem.Builder().setUri(spec.getUri());
         builder.setSubtitleConfigurations(buildSubtitleConfigs(spec.getSubs()));
-        builder.setDrmConfiguration(buildDrmConfig(spec.getDrm()));
+        // 本机解密路径：明文由数据源层还原，播放层不再挂任何 DRM 会话
+        if (!spec.isCencLocal()) builder.setDrmConfiguration(buildDrmConfig(spec.getDrm()));
         builder.setRequestMetadata(buildRequestMetadata(spec));
         builder.setMediaMetadata(spec.getMetadata());
         builder.setAdblock(Setting.isAdblock() && HlsRuleConfig.isLegacyFallbackEnabled());
