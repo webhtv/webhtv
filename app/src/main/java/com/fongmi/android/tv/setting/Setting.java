@@ -894,7 +894,16 @@ public class Setting {
         return Prefers.getBoolean("adblock", true);
     }
 
-    public static void putAdblock(boolean adblock) {
+    public record AdblockPolicy(boolean enabled, long generation) { }
+
+    private static long adblockGeneration;
+
+    public static synchronized AdblockPolicy adblockPolicy() {
+        return new AdblockPolicy(isAdblock(), adblockGeneration);
+    }
+
+    public static synchronized void putAdblock(boolean adblock) {
+        if (isAdblock() != adblock) adblockGeneration++;
         Prefers.put("adblock", adblock);
     }
 

@@ -1458,6 +1458,7 @@
     <string name="player_back_buffer">已播放資料保留</string>
     <string name="player_cache">HLS 磁碟快取上限</string>
     <string name="player_preload">磁碟預載</string>
+    <string name="player_next_episode_preload">下一集預載</string>
     <string name="player_preload_threads">預載並行數</string>
     <string name="player_preload_threads_value">%1$d 條</string>
     <string name="player_preload_size">磁碟預載配額</string>

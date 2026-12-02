@@ -1508,6 +1508,7 @@
     <string name="player_back_buffer">Played-data retention</string>
     <string name="player_cache">HLS disk cache limit</string>
     <string name="player_preload">Disk preload</string>
+    <string name="player_next_episode_preload">Preload next episode</string>
     <string name="player_preload_threads">Preload concurrency</string>
     <string name="player_preload_threads_value">%1$d threads</string>
     <string name="player_preload_size">Disk preload quota</string>

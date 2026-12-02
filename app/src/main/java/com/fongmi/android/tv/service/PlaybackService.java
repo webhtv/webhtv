@@ -621,8 +621,29 @@ private AudioHistory.Record audioHistoryRecord;
         interceptItem(items.get(idx), startPositionMs > 0 ? startPositionMs : 0);
     }
 
+    private void traceSessionSeek(long positionMs, int mediaItemIndex) {
+        if (!com.github.catvod.crawler.DebugLogStore.acceptsTag("playback-seek")) return;
+        var controller = session == null ? null : session.getControllerForCurrentRequest();
+        String source = controller == null ? "unattributed_controller"
+                : getPackageName().equals(controller.getPackageName()) ? "app_controller" : "external_controller";
+        com.github.catvod.crawler.SpiderDebug.log("playback-seek", "phase=command_dispatch source=%s targetMs=%d mediaIndex=%d",
+                source, positionMs, mediaItemIndex);
+    }
+
     private ForwardingPlayer wrap(Player base) {
         return new ForwardingPlayer(base) {
+            @Override
+            public void seekTo(long positionMs) {
+                traceSessionSeek(positionMs, androidx.media3.common.C.INDEX_UNSET);
+                super.seekTo(positionMs);
+            }
+
+            @Override
+            public void seekTo(int mediaItemIndex, long positionMs) {
+                traceSessionSeek(positionMs, mediaItemIndex);
+                super.seekTo(mediaItemIndex, positionMs);
+            }
+
             @Override
             public void setMediaItem(@NonNull MediaItem item) {
                 interceptItem(item, 0);
