@@ -30,6 +30,19 @@ public class MpvSurfaceLifecycleSourceTest {
     }
 
     @Test
+    public void gpuSurfaceLossRestartsRendererBeforeRebinding() throws Exception {
+        String source = readMpvPlayer();
+        int surfaceDestroyedStart = source.indexOf("public void surfaceDestroyed(SurfaceHolder holder)");
+        int surfaceDestroyedEnd = source.indexOf("    };", surfaceDestroyedStart);
+
+        assertTrue("Missing video surfaceDestroyed callback", surfaceDestroyedStart >= 0);
+        assertTrue("Missing end of video surfaceDestroyed callback", surfaceDestroyedEnd > surfaceDestroyedStart);
+        String callback = source.substring(surfaceDestroyedStart, surfaceDestroyedEnd);
+        assertTrue("Lost GPU surfaces must reset the renderer before a new surface is bound",
+                callback.contains("detachMpvSurface(surfaceTeardownPolicy.shouldResetVideoOutputOnSurfaceLoss(activeVideoOutputVo()))"));
+    }
+
+    @Test
     public void contextShutdownTimeoutKeepsOldContextMarkedAsDestroying() throws Exception {
         String source = readMpvLib();
         String playerSource = readMpvPlayer();

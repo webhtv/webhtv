@@ -4231,7 +4231,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             // Android normally destroys the OSD Surface first. Detach video
             // before OSD and keep the selected VO for transient window loss,
             // otherwise MPV may reopen MediaCodec on the released Surface.
-            detachMpvSurface(false);
+            detachMpvSurface(surfaceTeardownPolicy.shouldResetVideoOutputOnSurfaceLoss(activeVideoOutputVo()));
             resumePendingSurfaceLoad();
         }
     };
