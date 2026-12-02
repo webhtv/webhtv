@@ -122,5 +122,24 @@ Alternatives：nochange/先升级旧端不满足；全局关鉴权/自动明文f
 - **leanbackArm64_v8a**：/home/maple/Workspace/webhtv/dev1/webhtv/app/build/outputs/apk/leanbackArm64_v8a/debug/app-leanback-arm64_v8a-debug.apk；205060021 bytes；SHA256 9a23cdb1ff975b15b08c25a2c567ed0dae85cc2b0d0bfbffc661fa82e249dfd4。
 - **源码一致**：两生产Java与strings_lan哈希在最终构建前后已核对，未发生额外修改；既有未跟踪工作保持。验收内容仅为已证实的输入发现性和错误诊断，不承诺用户无法连接的电视实机接收成功。
 
+## 15. 2026-12-02 授权模拟器双包实测
+
+- **授权与边界**：用户指定模拟器并允许不同包名安装；原输入192.165.50.3:5555探测超时后，经工具明确选择已连接192.168.50.3:5555（LIO-AN00/API28/x86_64，多ABI含arm64）。基线82b31af3c334999e7166444c67a5356565801a64；新guard LAN-DUAL-VERIFY-20261202仅本文件，373初始dirty保护。生产代码和既有测试源码只读。
+- **隔离执行**：仅新建com.silent.android.webhtv.lanverifyphone、com.silent.android.webhtv.lanverifytv及各.test四包（安装前确认均不存在）；不覆盖/清数据/停用现有正常包或其他旧测试包。临时init脚本、附加instrumentation、APK与证据均放/tmp/lan-dual-verify-20261202，忽略构建输出可变。子任务dual-device-verify run1/3独占设备和Gradle，Lead仅文档。
+- **验收标准**：两个真实独立进程经证书探测与真实输入/勾选完成8位码配对，实际pinned TLS上传有效完整APK，收到APK received并核对receiver文件size/hash/PM；采集未确认/确认/成功截图与日志；验证新receiver拒绝旧明文HTTP。只有fixture/构建通过不能算产品实测通过，不承诺用户TCL实机复现。
+
+- **实测阶段更新（23:31 CST）**：临时隔离构建先修init调用，再绕开无关leanback旧androidTests的R.id引用，仅setSrcDirs本任务fixture；生产源码未变。最终build3 57s通过，四包aapt身份与target已核、安装Success，独立APK保存在/tmp/lan-dual-verify-20261202。首轮两个角色各1test/1failure，电视生成码成功，但Android9单UiAutomationService被电视截图占用，手机截图在配对前失败；未传输、不作通过结论。子任务只修临时截图资源释放并重跑。Lead读取失败截图发现58–64byte ASCII cat错误，而非PNG，要求runner仅保存成功二进制输出并清旧result/done，防陈旧产物误验收。
+
+## 16. 双包实机集成验收通过（2026-12-03 00:07 CST）
+
+- **结果与执行链**：子任务三轮因UiAutomation截图占用和错误安装旧temp快照均未验收，Lead按R8仅接手这一任务。生产/既有测试源码未改。先把最新app/build测试APK复制到owned temp并安装，设备pm path/base.apk的SHA256与构建源逐包相等，证据 /tmp/lan-dual-verify-20261202/lead-installed-test-hashes.json。手机test SHA256 353628a1c03258822aeaf36288c3a8f491b5ddcd1dd5b3e556582105b8483be9；TVtest SHA256 451fba4547955029d1a37cb7e753fee47eb5a145c2514b5ecc0949208e450de1。
+- **新增阻断已闭环**：正确测试包实际走到配对UI，但首次启动文件权限弹窗遮挡数字输入。Lead读截图与dumpsys focus、HomeActivity/PermissionUtil调用确认后，仅对两个owned包授READ/WRITE_EXTERNAL_STORAGE，逐条确认granted=true，并在host输入前强制断言前台为phone包。只改temp runner，保留真实控件勾选/8位输入/提交回调，不直调pair绕开UI、不弱化断言。
+- **真实运行通过**：命令 python3 /tmp/lan-dual-verify-20261202/lead-permission-run.py；job bash-dab7f07a60704609、DEVICE_SCENARIO_EXIT=0。sender: 24.803s / OK (1 test)；receiver: 37.384s / OK (1 test)。Lead独立解析两个新结果JSON、检查日志OK而非只看adb退出码；生成脱敏acceptance清单 /tmp/lan-dual-verify-20261202/lead-permission-run/lead-acceptance.json。
+- **跨进程与配对**：手机 com.silent.android.webhtv.lanverifyphone PID 10301、TLS 10979；电视 com.silent.android.webhtv.lanverifytv PID 9843、TLS 10978。真实TV弹窗生成码、phone完整指纹探测后未勾选输入可见禁用且无凭据；勾选启用、Android输入事件输入8位码、点击提交成功callback并重载持久凭据。两进程在同模拟器、AndroidId相同但app私有数据/Keystore/凭据隔离，不伪称两实体设备。
+- **完整APK验收**：生产ProgressRequestBody+LanClient向真实TV TLS/action上传phone完整sourceDir：206249669 bytes；发送进度等于总长，HTTP200/精确APK received。receiver保留实际pushed缓存文件，PackageManager解析为com.silent.android.webhtv.lanverifyphone；发送/接收SHA256均 a7cf1f4b892255b43f34470c2cb7de5c225357224267008b26625ca757be00a1，Lead独立assert大小/哈希/包名全等。旧明文/action?do=apk明确HTTP403 / Secure LAN transport required；不放宽成功校验、不回退HTTP。
+- **真实视觉证据**：/tmp/lan-dual-verify-20261202/lead-permission-run 下phone-unchecked.png、phone-checked.png、phone-code-entered.png、phone-paired.png、tv-code.png、tv-received-installer.png均有效PNG；Lead已读未勾选/勾选/配对后及安装确认四图。电视收到后显示约196MB系统安装确认页，未点安装、不覆盖phone或正式包。没有可靠同场景Before，After-only限制保持。
+- **设备与产物交付**：四个owned phone/tv及.test包保留已安装，只force-stop owned app；已有正式/旧测试包未清数据、未覆盖、未停用。本次app/build APK路径已是隔离applicationId，不能再当第14节正式包使用；保存的隔离包为/tmp/lan-dual-verify-20261202/{phone,tv,phone-test,tv-test}.apk。
+- **覆盖边界**：实际配对UI与生产传输facade/真实receiver通过，未走完整ApkPushDialog选文件与方法选择链；同机回环不覆盖实体手机-TV路由、防火墙或原192.168.1.11 TCL运行版本。此次测试不作该实机已修复/已安装结论。无新增未路由产品缺陷；所有已发现阻断为上述测试执行/启动权限配置，已纠正并取得真实证据。
+
 ## Recovery anchor
-本轮LAN-PUSH-INPUT-20261202从dev1/3ad7586f240b4c2b999ac79e81768dbbaf8f218d开始，6个guard路径、373初始dirty保护。最小修复、18传输/配置GREEN、Lead独立9行为+1渲染、3张After-only审图及限定审查均验收；双arm64正常Debug构建exit0，包名/哈希已记第14节。用户TV仍不可达、实际回包/运行版本未核实，不宣称实机推送恢复。下一步唯一：立即guard finish原子提交并创建annotated recovery标签，不push，不再做可选检查。
+LAN-DUAL-VERIFY-20261202以dev1/82b31af3c334999e7166444c67a5356565801a64为基线，单文档scope、373初始dirty保护。双owned应用各1设备测试通过，真实UI配对、206249669byte完整APK size/hash/PM/ACK及明文403通过；6张有效After、Lead审图与独立断言完成，安全摘要/tmp/lan-dual-verify-20261202/lead-permission-run/lead-acceptance.json。子任务3轮后Lead只修temp安装来源/权限/前台输入。无repo生产变更，原TCL未测；app/build现为隔离包。下一步唯一：立即guard finish提交本次验收记录和恢复标签，不push，不重复成功检查。
