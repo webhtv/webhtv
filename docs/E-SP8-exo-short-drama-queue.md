@@ -374,4 +374,8 @@
 - 行为契约保持：不增加预载准入限制，不截断视频片尾、强制 EOS、seek/reprepare 或修改时钟；保留原 60 秒 watchdog，仅用有效队列的真实视频样本推进时间修正误判，无推进仍超时。回调使用可撤销 volatile 凭证，不等待或查询播放线程 renderer。
 - 最终验收门：APK/补丁哈希、签名、lock、sidecars、构建日志、设备日志、数据恢复及 git diff --check 均通过。
 
-**Recovery anchor（最终验收通过）：** F:/wes / fix/exo-subtitle-preload-20261201，基线 327045d3b920a1d3d672020933e52eecdd008f49，guard E-SP8-predecessor-eos 仍 active。最终复审 ready；验收证据见上。正式包、主工作树预存改动与 native 未改；本轮生成的 app/.cxx 已移至忽略的 task-state。回滚为撤销本任务原子提交。唯一下一步：task_guard finish 原子提交并创建注释恢复标签；不 push。
+**Recovery anchor（已提交并推送）**
+
+修复提交 `1081a80a5478c6a14b84b00cf1a5d0a2716aa942` 已推送至 `origin/fix/exo-subtitle-preload-20261201`。当下一集已就绪、当前集片尾仍在读取视频样本时，Exo 依据最近一次有效读取判断播放是否停滞。读取停止满 60 秒后仍会触发超时。
+
+本地和远端的恢复标签均为 `recovery/E-SP8-predecessor-eos/20261202012226-1081a80a5478`。需要回滚这项修复时，可在该分支执行 `git revert 1081a80a5478`。
