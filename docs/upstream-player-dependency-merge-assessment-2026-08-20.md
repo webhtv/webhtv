@@ -2,6 +2,8 @@
 
 ## Recovery anchor
 
+- 2026-12-02 `P13` [MPV Vulkan 能力分层与 OpenGL 回退](P13-mpv-vulkan-capabilities.md)：已批准当前依赖＋真实能力检测；普通1.2限显式选择，旧系统回退OpenGL，现有DV严格1.3门槛保持。guard `P13-mpv-vulkan-capabilities`，实施中；不改既有MPV/FFmpeg/libplacebo资产。
+
 - 2026-12-02 移动端音频交互适配。[手机音频小窗](MOBILE-AUDIO-MINI-player.md)
 
 - 2026-09-18 `AV-DIAG-01` [14.18 单视频轨无效重选与重复能力日志优化](AV-DIAG-01-playback-diagnostics.md#1418-单视频轨无效重选与重复能力日志优化2026-09-18)：两项优化已实现，32项定向用例通过；日志35的18次实际查询回放将候选事件从222条减至56条。TV32快速Release在3分12秒内打包成功，APK/ZIP/签名证据及SHA-256见唯一文档；未安装、实际电视掉帧收益待在线日志对照。guard `AV-DIAG-01-EXO-RESELECT`，基线 `4818057cd64c2c62c94e7208d9121719b4d11fe0`，保护104个 `app/.cxx/` 文件；仅App Java和定向测试，native保持；本单元原子提交/tag收尾。

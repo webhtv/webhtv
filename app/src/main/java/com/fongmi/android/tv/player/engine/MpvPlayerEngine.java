@@ -48,6 +48,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 
 import is.xyz.mpv.MPVLib;
+import is.xyz.mpv.VulkanCapabilities;
 
 @UnstableApi
 public class MpvPlayerEngine implements PlayerEngine {
@@ -1046,9 +1047,13 @@ public class MpvPlayerEngine implements PlayerEngine {
                 ? vulkanRenderOverride
                 : PlayerSetting.getMpvRender() == PlayerSetting.MPV_RENDER_VULKAN;
         boolean nativeVulkan = MPVLib.isBundledVulkanEnabled(App.get());
-        boolean deviceVulkan = MPVLib.isDeviceVulkan13Capable(App.get());
+        boolean deviceVulkan13 = MPVLib.isDeviceVulkan13Capable(App.get());
+        VulkanCapabilities ordinaryCapabilities = !surfaceDirect && requestVulkan
+                && !deviceVulkan13 ? MPVLib.getOrdinaryVulkanCapabilities() : null;
+        boolean deviceVulkan = deviceVulkan13 || ordinaryCapabilities != null
+                && ordinaryCapabilities.supports(decode == HARD);
         boolean useVulkan = !surfaceDirect && requestVulkan && nativeVulkan && deviceVulkan;
-        boolean felVulkan = nativeVulkan && deviceVulkan && (requestVulkan
+        boolean felVulkan = nativeVulkan && deviceVulkan13 && (requestVulkan
                 || vulkanRenderOverride == null && decode == HARD
                 && PlaybackPerformanceSetting.isAuto(
                         PlayerSetting.MPV, PlaybackPerformanceCatalog.MPV_RENDER));
@@ -1066,7 +1071,7 @@ public class MpvPlayerEngine implements PlayerEngine {
                 ? automaticOverride
                 : configuredBackend.isEmpty() ? MpvVulkanBackendPolicy.AUTO : configuredBackend;
         boolean useGpuNext = !surfaceDirect && (useVulkan || decode != HARD);
-        if (requestVulkan && !surfaceDirect && !useVulkan) SpiderDebug.log("player-engine", "mpv render requested=vulkan but unavailable native=%s device=%s; fallback=opengl", nativeVulkan, deviceVulkan);
+        if (requestVulkan && !surfaceDirect && !useVulkan) SpiderDebug.log("player-engine", "mpv render requested=vulkan but unavailable native=%s capabilities=%s; fallback=opengl", nativeVulkan, ordinaryCapabilities == null ? "not-probed" : ordinaryCapabilities.diagnostic());
         SpiderDebug.log("player-engine", "mpv output mode=%s direct=%s render requested=%s nativeVulkan=%s deviceVulkan=%s decode=%s actual=%s/%s fel=%s", MpvPerformanceSetting.getOutputModeText(), surfaceDirect, requestVulkan ? "vulkan" : "opengl", nativeVulkan, deviceVulkan, decode == HARD ? "hard" : "soft", surfaceDirect ? "surface" : useVulkan ? "vulkan" : "opengl", surfaceDirect ? "mediacodec_embed" : useGpuNext ? "gpu-next" : "gpu", dv7FelOutput);
         MpvPlayerConfig.Builder builder = MpvPlayerConfig.builder(App.get())
                 .configDir(MpvConfigStore.configDir())

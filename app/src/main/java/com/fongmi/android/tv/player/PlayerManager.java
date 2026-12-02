@@ -96,6 +96,7 @@ import com.fongmi.android.tv.player.mpv.MpvPreloadController;
 import com.fongmi.android.tv.player.mpv.MpvPreloadPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressureController;
 import com.fongmi.android.tv.player.mpv.MpvVulkanBackendPolicy;
+import com.fongmi.android.tv.player.mpv.MpvVulkanFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressurePolicy;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.ExoPerformanceSetting;
@@ -253,6 +254,7 @@ public class PlayerManager implements ParseCallback {
     private boolean mpvAutoGpuPinnedForSession;
     private boolean mpvAutoVulkanPinnedForItem;
     private boolean mpvAutoVulkanDisabledForItem;
+    private boolean mpvVulkanOpenGlFallbackForItem;
     private boolean mpvSurfaceFallbackTried;
     private boolean mpvVulkanFallbackTried;
     private boolean mpvHlsManagedReload;
@@ -425,7 +427,7 @@ public class PlayerManager implements ParseCallback {
         if (retryLutWarmupByRefresh("timeout")) return;
         if (retryMpvDv7P81FirstFrameTimeout()) return;
         if (retryMpvVulkanBackendTimeout()) return;
-        if (retryMpvAutoVulkanToOpenGl("auto-vulkan-first-frame-timeout")) return;
+        if (retryMpvVulkanToOpenGl("vulkan-first-frame-timeout", false, true)) return;
         if (retryExoDv7FirstFrameTimeout()) return;
         callback.onError(ResUtil.getString(R.string.error_play_timeout));
     }
@@ -4727,6 +4729,7 @@ public class PlayerManager implements ParseCallback {
         if (!isMpv() || spec == null || TextUtils.isEmpty(spec.getUrl()) || !(engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv)) return;
         resetMpvOutputEvaluationState();
         mpvSurfaceFallbackTried = false; // An explicit settings change permits a fresh attempt.
+        mpvVulkanOpenGlFallbackForItem = false;
         mpvAutoVulkanPinnedForItem = false;
         mpvAutoVulkanDisabledForItem = false;
         mpv.setSurfaceDirectOverride(null);
@@ -4810,8 +4813,9 @@ public class PlayerManager implements ParseCallback {
         mpv.prepareSubtitleForNewItem(persistedSubtitle);
         boolean dv7HandlingChanged = mpv.resetDv7HandlingForNewItem();
         boolean dv8HandlingChanged = mpv.resetDv8HandlingForNewItem();
-        boolean clearAutoVulkanRenderer = mpvAutoVulkanPinnedForItem
-                && !mpv.isDv7FelOutputEnabled();
+        boolean clearAutoVulkanRenderer = (mpvAutoVulkanPinnedForItem
+                || mpvVulkanOpenGlFallbackForItem) && !mpv.isDv7FelOutputEnabled();
+        mpvVulkanOpenGlFallbackForItem = false;
         mpvAutoVulkanPinnedForItem = false;
         mpvAutoVulkanDisabledForItem = false;
         mpv.setVulkanRenderOverride(null);
@@ -4845,6 +4849,7 @@ public class PlayerManager implements ParseCallback {
         mpvAutoGpuPinnedForSession = false;
         mpvAutoVulkanPinnedForItem = false;
         mpvAutoVulkanDisabledForItem = false;
+        mpvVulkanOpenGlFallbackForItem = false;
         lastMpvFrameTimingLogMs = 0;
         if (engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
             mpv.setSurfaceDirectOverride(null);
@@ -5183,29 +5188,31 @@ public class PlayerManager implements ParseCallback {
         return rebuildAndRestartMpv(false, reason);
     }
 
-    private boolean retryMpvAutoVulkanFailure(PlaybackException error) {
-        if (error == null || !mpvAutoVulkanPinnedForItem
-                || !(engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv)
-                || !mpv.isVulkanRenderer()) return false;
+    private boolean retryMpvVulkanOutputFailure(PlaybackException error) {
+        if (error == null) return false;
         String message = error.getMessage();
         boolean outputFailure = error.errorCode
                 == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
                 || message != null
                 && message.startsWith(MpvPlayer.ERROR_VIDEO_OUTPUT_FAILED);
         return outputFailure
-                && retryMpvAutoVulkanToOpenGl("auto-vulkan-output-failure");
+                && retryMpvVulkanToOpenGl("vulkan-output-failure", true, false);
     }
 
-    private boolean retryMpvAutoVulkanToOpenGl(String reason) {
-        if (!mpvAutoVulkanPinnedForItem
-                || !(engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv)
-                || !mpv.isVulkanRenderer()) return false;
+    private boolean retryMpvVulkanToOpenGl(String reason, boolean outputFailure,
+                                          boolean firstFrameTimeout) {
+        if (!(engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv)
+                || !MpvVulkanFallbackPolicy.shouldFallback(mpv.isVulkanRenderer(),
+                        mpvVulkanOpenGlFallbackForItem, outputFailure, firstFrameTimeout,
+                        playbackTrace.hasStage(PlaybackTrace.Stage.FIRST_FRAME),
+                        mpv.isDv7FelOutputEnabled() && !mpvAutoVulkanPinnedForItem)) return false;
+        mpvVulkanOpenGlFallbackForItem = true;
         mpvAutoVulkanPinnedForItem = false;
         mpvAutoVulkanDisabledForItem = true;
         mpv.setVulkanRenderOverride(false);
         mpv.setVulkanBackendOverride(null);
         PlaybackTrace.log("mpv-vulkan", playbackTrace.current(),
-                "automatic DV GPU Vulkan failed; fallback OpenGL once reason=%s",
+                "Vulkan video output failed; fallback OpenGL once reason=%s",
                 reason);
         return rebuildAndRestartMpv(false, reason);
     }
@@ -7755,7 +7762,7 @@ public class PlayerManager implements ParseCallback {
             if (retryMpvDv7P81Failure(e)) return;
             if (retryMpvSurfaceDirectFailure(e)) return;
             if (retryMpvVulkanBackendFailure(e)) return;
-            if (retryMpvAutoVulkanFailure(e)) return;
+            if (retryMpvVulkanOutputFailure(e)) return;
             if (engine.claimVodQueueRefusal(e)) {
                 callback.onReload(RELOAD_VOD_QUEUE_REFUSED);
                 return;
