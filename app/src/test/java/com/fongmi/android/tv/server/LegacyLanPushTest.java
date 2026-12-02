@@ -105,6 +105,47 @@ public class LegacyLanPushTest {
             assertThrows(IOException.class,operation(old)::execute);assertEquals(atProbe?1:2,old.getRequestCount());assertEquals(0,other.getRequestCount());
         }
     }
+    @Test public void historicalOkAfterCompleteUploadExplainsMissingApkReceiptWithoutRetry() throws Exception {
+        for (String response : new String[]{"OK", " \r\nOK\t"}) try (MockWebServer old = new MockWebServer()) {
+            old.start(); old.enqueue(device()); old.enqueue(new MockResponse().setBody(response));
+            File file = apk(); long[] progress = {0, 0};
+            var op = LegacyLanPush.apk(target(old), file, "sample.apk", (written, total) -> {
+                progress[0] = written; progress[1] = total;
+            });
+            IOException rejected = assertThrows(IOException.class, op::execute);
+            assertEquals(file.length(), progress[0]); assertEquals(file.length(), progress[1]);
+            var probe = old.takeRequest(1, TimeUnit.SECONDS); var post = old.takeRequest(1, TimeUnit.SECONDS);
+            assertNotNull(probe); assertNotNull(post);
+            assertEquals("/device", probe.getPath()); assertEquals("/action?do=apk", post.getPath());
+            assertTrue(post.getBody().clone().readString(java.nio.charset.StandardCharsets.ISO_8859_1)
+                    .contains(new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.ISO_8859_1)));
+            clean(probe); clean(post);
+            assertEquals("Legacy operation already used", assertThrows(IOException.class, op::execute).getMessage());
+            assertEquals(2, old.getRequestCount());
+            assertEquals("接收端未确认 APK，可能不支持 APK 接收；100% 仅表示上传完成，请确认电视端正在运行支持此功能的版本", rejected.getMessage());
+        }
+    }
+    @Test public void unsupportedApkReceiptsNeverExposeResponseBodiesOrHeaders() throws Exception {
+        for (String response : new String[]{"", "<html>secret-response</html>", "{\"success\":true,\"token\":\"secret-response\"}", "arbitrary OK"})
+            try (MockWebServer old = new MockWebServer()) {
+                old.start(); old.enqueue(device());
+                old.enqueue(new MockResponse().setBody(response).addHeader("Content-Type", "secret-header"));
+                var op = operation(old);
+                IOException rejected = assertThrows(IOException.class, op::execute);
+                assertThrows(IOException.class, op::execute); assertEquals(2, old.getRequestCount());
+                assertEquals("接收端未确认 APK 接收；上传完成不代表接收成功", rejected.getMessage());
+            }
+    }
+    @Test public void configReceiptMismatchUsesSeparateConfigDiagnosis() throws Exception {
+        try (MockWebServer old = new MockWebServer()) {
+            old.start(); old.enqueue(device()); old.enqueue(new MockResponse().setBody("APK received"));
+            var rows = LegacyLanPush.configRows(List.of(LegacyConfigPushTest.row(0, "https://example.test/config")));
+            var op = LegacyLanPush.config(target(old), rows);
+            IOException rejected = assertThrows(IOException.class, op::execute);
+            assertThrows(IOException.class, op::execute); assertEquals(2, old.getRequestCount());
+            assertEquals("接收端未确认配置接收；发送完成不代表接收成功", rejected.getMessage());
+        }
+    }
     @Test public void errorsAndHtmlNeverRetryOrReportSuccess() throws Exception {
         for(int code:new int[]{400,403,500,200})try(MockWebServer old=new MockWebServer()) {
             old.start();old.enqueue(device());old.enqueue(new MockResponse().setResponseCode(code).setBody("<html>OK</html>"));

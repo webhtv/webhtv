@@ -106,7 +106,8 @@ public final class LanRemotePairDialog {
         code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
         code.setSaveEnabled(false);
         input.addView(code);
-        input.setVisibility(View.GONE);
+        input.setEnabled(false);
+        code.setEnabled(false);
         content.addView(input);
 
         String label = target.getName().isEmpty() ? target.getUuid() : target.getName();
@@ -144,7 +145,8 @@ public final class LanRemotePairDialog {
                     confirm.setVisibility(View.VISIBLE);
                     action.setText(R.string.lan_pairing_submit);
                     confirm.setOnCheckedChangeListener((button, checked) -> {
-                        input.setVisibility(checked ? View.VISIBLE : View.GONE);
+                        input.setEnabled(checked);
+                        code.setEnabled(checked);
                         if (!checked) code.setText(null);
                         action.setEnabled(checked);
                     });
@@ -159,6 +161,7 @@ public final class LanRemotePairDialog {
                         input.setError(null);
                         code.setText(null);
                         confirm.setEnabled(false);
+                        input.setEnabled(false);
                         code.setEnabled(false);
                         action.setEnabled(false);
                         status.setText(R.string.lan_pairing_submitting);
@@ -179,6 +182,7 @@ public final class LanRemotePairDialog {
                                 } else {
                                     status.setText(R.string.lan_pairing_remote_failed);
                                     confirm.setEnabled(true);
+                                    input.setEnabled(true);
                                     code.setEnabled(true);
                                     action.setEnabled(true);
                                 }
