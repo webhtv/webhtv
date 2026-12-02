@@ -265,7 +265,19 @@ public class SiteApi {
 
     public record PreparedVodPlayer(Site site, int siteType, String key, String api, String ext, String flag, String id,
                                        int cid, Map<String, String> headers, List<String> vipFlags, long created,
-                                       String raw, @Nullable VerifiedVodMedia verifiedMedia) {
+                                       String raw, @Nullable VerifiedVodMedia verifiedMedia, @Nullable String sourceRevision) {
+        public PreparedVodPlayer {
+            headers = Map.copyOf(headers);
+            vipFlags = List.copyOf(vipFlags);
+        }
+
+        public PreparedVodPlayer(Site site, int siteType, String key, String api, String ext, String flag, String id,
+                                 int cid, Map<String, String> headers, List<String> vipFlags, long created, String raw,
+                                 @Nullable VerifiedVodMedia verifiedMedia) {
+            this(site, siteType, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verifiedMedia,
+                    BaseLoader.currentPreloadRevision(site));
+        }
+
         public PreparedVodPlayer(Site site, int siteType, String key, String api, String ext, String flag, String id,
                                  int cid, Map<String, String> headers, List<String> vipFlags, long created, String raw) {
             this(site, siteType, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, null);
@@ -280,6 +292,7 @@ public class SiteApi {
 
         private boolean matchesScope(Site live, String key, String flag, String id, int playerType) {
             return playerType == PlayerSetting.EXO && site == live && siteType == live.getType() && cid == VodConfig.getCid() && this.key.equals(key) && this.flag.equals(flag) && this.id.equals(id)
+                    && sourceRevision != null && sourceRevision.equals(BaseLoader.currentPreloadRevision(live))
                     && api.equals(live.getApi()) && ext.equals(live.getExt()) && headers.equals(live.getHeader())
                     && vipFlags.equals(VodConfig.get().getFlags()) && live.getPlayUrl().isEmpty();
         }
@@ -566,14 +579,16 @@ public class SiteApi {
         byte[] script = BaseLoader.get().verifiedPreloadScript(site);
         if (script == null) return null;
         String extend = "[]".equals(ext.trim()) ? "{}" : ext;
+        String revision = BaseLoader.scriptRevision(script);
+        if (revision == null) return null;
         String raw = client.resolve(new VodResolveClient.Request(script, key, extend, flag, id, vipFlags));
         if (raw == null || raw.length() > 64 * 1024) { queueProbe("worker_result_unavailable"); return null; }
-        Result result = Result.fromJson(raw);
         long created = SystemClock.elapsedRealtime();
+        Result result = Result.fromJson(raw);
         boolean direct = mpv ? isMpvPreparedCandidate(result, flag) : isDirectPreparedResult(result, flag);
         VerifiedVodMedia verified = mpv ? null : verifyVodMedia(result, flag, headers, ownMediaProbe);
         if (!direct && verified == null) { queueProbe("direct_result_declined"); return null; }
-        var prepared = new PreparedVodPlayer(site, 3, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified);
+        var prepared = new PreparedVodPlayer(site, 3, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified, revision);
         return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
     }
 
@@ -613,6 +628,8 @@ public class SiteApi {
         String api = site.getApi();
         String ext = site.getExt();
         if (ext.length() > 1000) return null;
+        String revision = BaseLoader.currentPreloadRevision(site);
+        if (revision == null) return null;
         int cid = VodConfig.getCid();
         Map<String, String> headers = Map.copyOf(site.getHeader());
         List<String> vipFlags = List.copyOf(VodConfig.get().getFlags());
@@ -642,13 +659,13 @@ public class SiteApi {
                 if (body.contentLength() > 65_536) return null;
                 raw = body.string();
             }
-            Result result = Result.fromJson(raw);
             long created = SystemClock.elapsedRealtime();
+            Result result = Result.fromJson(raw);
             boolean direct = mpv ? isMpvPreparedCandidate(result, flag) : isDirectPreparedResult(result, flag);
             VerifiedVodMedia verified = mpv ? null : verifyVodMedia(result, flag, headers, ownMediaProbe);
             if (!direct && verified == null) return null;
             if (result.hasPosition()) return null;
-            var prepared = new PreparedVodPlayer(site, 4, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified);
+            var prepared = new PreparedVodPlayer(site, 4, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified, revision);
             return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
         } catch (IOException | RuntimeException refused) {
             return null;

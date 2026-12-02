@@ -5,18 +5,27 @@ import android.net.Uri;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
+import androidx.media3.mpvplayer.MpvPlayer;
+import androidx.media3.mpvplayer.VodMpvQueueTransport;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.player.PlaybackAutoContext;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.engine.PlaySpec;
+import com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult;
 import com.fongmi.android.tv.player.exo.NextEpisodePreload;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.player.ShortDramaQueueCoordinator;
+import com.fongmi.android.tv.utils.Task;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -53,6 +62,9 @@ public final class VodEpisodeQueue implements Player.Listener {
     private final Consumer<Cutover> onCommit;
     private final BiConsumer<Cutover, Boolean> onFallback;
     private Pending pending;
+    private ShortDramaQueueCoordinator.ExplicitClaim explicitClaim;
+    private boolean explicitStarting;
+    private ExplicitProjection explicitProjection;
     private Result applying;
     private NextEpisodePreload.Target refused;
     private long predecessorPosition;
@@ -70,6 +82,11 @@ public final class VodEpisodeQueue implements Player.Listener {
 
     public void offer(PlayerManager owner, NextEpisodePreload.Target target, NextEpisodePreload.PlaylistDraft draft,
                       MediaMetadata metadata) {
+        if (explicitProjection != null) return;
+        if (explicitClaim != null) {
+            if (!explicitStarting && pending != null && !pending.draft().isQueuedScopeCurrent()) failQueuedItem(false);
+            return;
+        }
         if (isRefused(target)) { trace(target, "fallback_previously_refused"); return; }
         if (pending != null) {
             boolean nativeHandoff = pending.player() instanceof androidx.media3.mpvplayer.MpvPlayer mpv
@@ -85,7 +102,8 @@ public final class VodEpisodeQueue implements Player.Listener {
             boolean same = sameTarget && pending.draft().isQueuedScopeCurrent();
             if (!same || !nativeHandoff && pending.player().getCurrentMediaItem() != pending.previous()) {
                 trace(pending.target(), "detached_scope_changed");
-                cancel();
+                if (sameTarget && nativeHandoff) failQueuedItem(true);
+                else cancel();
             } else if (!nativeHandoff && pending.player() instanceof androidx.media3.mpvplayer.MpvPlayer mpv) {
                 var block = pending.draft().mpvForegroundQueueBlock(mpv);
                 if (block == null) {
@@ -103,7 +121,7 @@ public final class VodEpisodeQueue implements Player.Listener {
             return;
         }
         if (owner == null || target == null || !stillSelected.test(target)) return;
-        if (draft == null || !draft.isCurrent()) {
+        if (draft == null || !draft.isCurrent() || !matchesDraft(target, draft)) {
             trace(target, "waiting_valid_draft");
             return;
         }
@@ -138,7 +156,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         var transport = draft.mpv() ? draft.takeTransport() : null;
         var mpvListener = draft.mpv() ? new androidx.media3.mpvplayer.MpvPlayer.VodQueueListener() {
             @Override public boolean canTransition(String mediaId) {
-                return pending != null && pending.mediaId().equals(mediaId) && pending.draft().isMpvAdPolicyCurrent();
+                return pending != null && pending.mediaId().equals(mediaId) && pending.draft().isQueuedScopeCurrent();
             }
             @Override public void onTransition(String mediaId, long position, long duration) {
                 if (pending == null || !pending.mediaId().equals(mediaId)) return;
@@ -172,6 +190,237 @@ public final class VodEpisodeQueue implements Player.Listener {
         trace(target, "queued");
     }
 
+    public boolean hasExplicitRequest() {
+        return explicitClaim != null || explicitProjection != null;
+    }
+
+    public boolean projectExplicitMpv(PlayerManager owner, NextEpisodePreload.Target target,
+            SiteApi.PreparedVodPlayer raw, MediaMetadata metadata, Runnable fallback) {
+        if (pending != null || hasExplicitRequest() || owner == null || target == null || raw == null
+                || !stillSelected.test(target) || !(owner.getPlayer() instanceof MpvPlayer mpv)
+                || mpv.getCurrentMediaItem() == null) return false;
+        explicitProjection = new ExplicitProjection(owner, mpv, target, raw, metadata, fallback);
+        explicitProjection.submit();
+        trace(target, "explicit_next_projecting");
+        return true;
+    }
+
+    private final class ExplicitProjection {
+        private final PlayerManager owner;
+        private final MpvPlayer player;
+        private final MediaItem previous;
+        private final PlaybackAutoContext.SessionToken session;
+        private final NextEpisodePreload.Target target;
+        private final SiteApi.PreparedVodPlayer raw;
+        private final MediaMetadata metadata;
+        private final Runnable fallback;
+        private final long selectedHlsBitrate;
+        private final Runnable timeout = this::timedOut;
+        private Future<?> worker;
+        private VodMpvQueueTransport lease;
+        private boolean cancelled;
+
+        private ExplicitProjection(PlayerManager owner, MpvPlayer player, NextEpisodePreload.Target target,
+                SiteApi.PreparedVodPlayer raw, MediaMetadata metadata, Runnable fallback) {
+            this.owner = owner;
+            this.player = player;
+            this.previous = player.getCurrentMediaItem();
+            this.session = owner.getPlaybackAutoContext().session();
+            this.target = target;
+            this.raw = raw;
+            this.metadata = metadata;
+            this.fallback = fallback;
+            this.selectedHlsBitrate = player.selectedHlsBitrateForPreload();
+        }
+
+        void submit() {
+            worker = Task.submit(this::run);
+            long remaining = NextEpisodeResolution.startBy(raw.created()) - android.os.SystemClock.elapsedRealtime();
+            App.post(timeout, Math.max(0, Math.min(remaining, 5_000)));
+        }
+
+        private void timedOut() {
+            if (explicitProjection != this) return;
+            explicitProjection = null;
+            cancel();
+            if (stillCurrent()) {
+                trace(target, "explicit_next_projection_timeout");
+                fallback.run();
+            }
+        }
+
+        private boolean stillCurrent() {
+            return owner.getPlayer() == player && player.getCurrentMediaItem() == previous
+                    && session.equals(owner.getPlaybackAutoContext().session()) && stillSelected.test(target);
+        }
+
+        private void run() {
+            NextEpisodePreload.PlaylistDraft draft = null;
+            try { draft = NextEpisodePreload.projectExplicitMpv(raw, session, selectedHlsBitrate, this::own); }
+            catch (IOException | RuntimeException failure) {
+                com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                        "actor=queue phase=explicit_projection_refused type=%s", failure.getClass().getSimpleName());
+            }
+            var completion = draft;
+            App.post(() -> finish(completion));
+        }
+
+        private synchronized void own(VodMpvQueueTransport transport) {
+            if (cancelled) transport.close();
+            else lease = transport;
+        }
+
+        void cancel() {
+            App.removeCallbacks(timeout);
+            VodMpvQueueTransport transport;
+            synchronized (this) {
+                cancelled = true;
+                transport = lease;
+                lease = null;
+            }
+            worker.cancel(true);
+            if (transport != null) Task.execute(transport::close);
+        }
+
+        private void finish(NextEpisodePreload.PlaylistDraft draft) {
+            try {
+                if (explicitProjection != this) return;
+                explicitProjection = null;
+                App.removeCallbacks(timeout);
+                synchronized (this) { lease = null; }
+                if (!stillCurrent()) return;
+                if (draft == null || !advanceExplicit(owner, target, draft, metadata)) {
+                    trace(target, "explicit_next_projection_fallback");
+                    fallback.run();
+                }
+            } finally {
+                if (draft != null) draft.closeUnused();
+            }
+        }
+    }
+
+    public boolean advanceExplicit(PlayerManager owner, NextEpisodePreload.Target target,
+            NextEpisodePreload.PlaylistDraft draft, MediaMetadata metadata) {
+        if (explicitClaim != null) return pending != null && pending.owner() == owner && pending.target().equals(target);
+        if (owner == null || target == null || !stillSelected.test(target)) return false;
+        Player nativePlayer = owner.getPlayer();
+        if (nativePlayer == null || nativePlayer.getCurrentMediaItem() == null) return false;
+        Pending entry = pending;
+        VodMpvQueueTransport transport = null;
+        if (entry != null) {
+            if (entry.owner() != owner || entry.player() != nativePlayer || !entry.target().equals(target)
+                    || entry.previous() != nativePlayer.getCurrentMediaItem() || !entry.draft().isCurrent()) return false;
+        } else {
+            if (draft == null || !draft.isCurrent() || !matchesDraft(target, draft)
+                    || target.current().equals(target.next())) return false;
+            Result result = draft.result();
+            boolean hls = androidx.media3.common.MimeTypes.APPLICATION_M3U8.equals(result.getFormat());
+            var current = new ShortDramaQueueCoordinator.Episode(target.current(), "", 0);
+            var next = new ShortDramaQueueCoordinator.Episode(target.next(), "", 1);
+            long generation = state.begin(new ShortDramaQueueCoordinator.Session(target.content(), target.site(),
+                    target.line(), target.flag(), List.of(current, next), 0, false)).generation();
+            var kind = hls ? ShortDramaQueueCoordinator.MediaKind.HLS : ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_HTTP;
+            var slot = state.acceptResolved(generation, next, new ShortDramaQueueCoordinator.ResolvedItem(
+                    result.getRealUrl(), result.getHeader(), result.getFormat(), kind));
+            PlaySpec spec = slot == null ? null : owner.createPreparedVodSpec(result, metadata);
+            if (spec == null) { state.invalidate(); return false; }
+            transport = draft.mpv() ? draft.takeTransport() : null;
+            entry = new Pending(owner, nativePlayer, nativePlayer.getCurrentMediaItem(), target, draft,
+                    slot.mediaId(), spec, () -> {});
+            pending = entry;
+            nativePlayer.addListener(this);
+        }
+        samplePredecessor(nativePlayer);
+        explicitClaim = state.claimExplicitNext(state.snapshot().generation(), entry.mediaId());
+        if (explicitClaim == null) {
+            if (transport != null) com.fongmi.android.tv.utils.Task.execute(transport::close);
+            cancel();
+            return false;
+        }
+        VodAdvanceResult outcome;
+        explicitStarting = true;
+        try {
+            outcome = owner.advancePreparedVod(entry.spec(), entry.mediaId(), transport);
+        } catch (RuntimeException failure) {
+            trace(target, "explicit_next_start_failed");
+            if (transport != null) Task.execute(transport::close);
+            if (pending != entry || explicitClaim == null) return true;
+            if (nativePlayer.getCurrentMediaItem() != entry.previous()) {
+                failQueuedItem(true);
+                return true;
+            }
+            cancel();
+            return false;
+        } finally { explicitStarting = false; }
+        if (outcome == VodAdvanceResult.REJECTED) {
+            if (transport != null) com.fongmi.android.tv.utils.Task.execute(transport::close);
+            cancel();
+            return false;
+        }
+        if (outcome == VodAdvanceResult.STARTED) {
+            entry.draft().markActive();
+            finishExplicit(entry, false);
+        } else {
+            maybeFinishExplicitTransition();
+        }
+        trace(target, "explicit_next_accepted");
+        return true;
+    }
+
+    private static boolean matchesDraft(NextEpisodePreload.Target target, NextEpisodePreload.PlaylistDraft draft) {
+        var raw = draft.prepared();
+        return raw.key().equals(target.site()) && raw.flag().equals(target.flag()) && raw.id().equals(target.next());
+    }
+
+    private void maybeFinishExplicitTransition() {
+        Pending entry = pending;
+        if (entry == null || explicitClaim == null || explicitStarting || entry.draft().mpv()) return;
+        Player player = entry.player();
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || !entry.mediaId().equals(item.mediaId) || player.getPlaybackState() != Player.STATE_READY) return;
+        if (player.isCurrentMediaItemLive() || !hasSupportedSuccessorVideo(player.getCurrentTracks())) {
+            failQueuedItem(true);
+            return;
+        }
+        finishExplicit(entry, true);
+    }
+
+    @Override
+    public void onPlaybackStateChanged(int state) {
+        if (state == Player.STATE_READY) maybeFinishExplicitTransition();
+    }
+
+    @Override
+    public void onTracksChanged(Tracks tracks) {
+        maybeFinishExplicitTransition();
+    }
+
+    private void finishExplicit(Pending entry, boolean commitEngine) {
+        if (entry != pending || explicitClaim == null) return;
+        if (entry.owner().getPlayer() != entry.player() || !stillSelected.test(entry.target())
+                || !entry.draft().isQueuedScopeCurrent()) {
+            failQueuedItem(true);
+            return;
+        }
+        var transition = state.commitExplicitNext(explicitClaim);
+        explicitClaim = null;
+        if (transition == null) { failQueuedItem(true); return; }
+        take();
+        state.invalidate();
+        if (commitEngine && !entry.owner().commitPreparedVod(entry.spec(), entry.mediaId())) {
+            entry.owner().cancelPreparedVod(entry.player());
+            refused = entry.target();
+            onFallback.accept(cutover(entry), true);
+            return;
+        }
+        entry.draft().markActive();
+        Cutover cutover = cutover(entry);
+        beforeCommit.accept(cutover);
+        applying = entry.draft().result();
+        try { onCommit.accept(cutover.committed()); }
+        finally { applying = null; }
+    }
+
     private void detachWaitingForeground(Pending entry) {
         trace(entry.target(), "detached_waiting_foreground");
         var yielded = entry.draft();
@@ -202,6 +451,10 @@ public final class VodEpisodeQueue implements Player.Listener {
     public boolean isApplying(Result result) { return result != null && result == applying; }
 
     public void cancel() {
+        ExplicitProjection projection = explicitProjection;
+        explicitProjection = null;
+        if (projection != null) projection.cancel();
+        explicitClaim = null;
         Pending entry = take();
         state.invalidate();
         if (entry != null) entry.owner().cancelPreparedVod(entry.player());
@@ -212,6 +465,8 @@ public final class VodEpisodeQueue implements Player.Listener {
     }
 
     private boolean failQueuedItem(boolean predecessorEnded) {
+        boolean explicit = explicitClaim != null;
+        explicitClaim = null;
         Pending entry = take();
         state.invalidate();
         if (entry == null) return false;
@@ -222,8 +477,8 @@ public final class VodEpisodeQueue implements Player.Listener {
         boolean atEnd = predecessorDuration > 0 && entry.player().getCurrentPosition() >= predecessorDuration - 250;
         entry.owner().cancelPreparedVod(entry.player());
         refused = entry.target();
-        if (!entry.draft().mpv() || predecessorEnded || moved || ended || atEnd || !entry.player().isPlaying()) {
-            onFallback.accept(cutover(entry), predecessorEnded || moved || ended || atEnd);
+        if (explicit || !entry.draft().mpv() || predecessorEnded || moved || ended || atEnd || !entry.player().isPlaying()) {
+            onFallback.accept(cutover(entry), explicit || predecessorEnded || moved || ended || atEnd);
         }
         return true;
     }
@@ -261,6 +516,10 @@ public final class VodEpisodeQueue implements Player.Listener {
     private void advance(MediaItem item, int reason, boolean mpv) {
         Pending entry = pending;
         if (entry == null || item == null || !entry.mediaId().equals(item.mediaId)) return;
+        if (explicitClaim != null) {
+            maybeFinishExplicitTransition();
+            return;
+        }
         take();
         var transition = state.onMediaItemTransition(state.snapshot().generation(), item.mediaId,
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ? ShortDramaQueueCoordinator.TransitionReason.AUTO
@@ -276,7 +535,6 @@ public final class VodEpisodeQueue implements Player.Listener {
             onFallback.accept(cutover, true);
             return;
         }
-        beforeCommit.accept(cutover);
         if (!entry.owner().commitPreparedVod(entry.spec(), entry.mediaId())) {
             entry.owner().cancelPreparedVod(entry.player());
             refused = entry.target();
@@ -284,6 +542,8 @@ public final class VodEpisodeQueue implements Player.Listener {
             onFallback.accept(cutover, true);
             return;
         }
+        entry.draft().markActive();
+        beforeCommit.accept(cutover);
         applying = entry.draft().result();
         try {
             onCommit.accept(cutover.committed());

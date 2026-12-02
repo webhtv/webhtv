@@ -482,16 +482,37 @@ public class PlayerManager implements ParseCallback {
     public PlaySpec appendPreparedVod(Result result, String mediaId, MediaMetadata metadata,
                                       @Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport,
                                       @Nullable androidx.media3.mpvplayer.MpvPlayer.VodQueueListener mpvListener) {
-        if (spec == null || engine == null || result == null || mediaId == null) return null;
-        PlaySpec next = PlaySpec.from(result, spec.getKey(), metadata);
-        next.setHeaders(new java.util.HashMap<>(next.getHeaders()));
-        next.checkUa();
-        next.setPlaybackTraceId(playbackTrace.current());
+        if (engine == null || mediaId == null) return null;
+        PlaySpec next = createPreparedVodSpec(result, metadata);
+        if (next == null) return null;
         if (engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
             return transport != null && mpvListener != null
                     && mpv.appendProtectedVod(next, mediaId, transport.playbackUrl(), transport, mpvListener) ? next : null;
         }
         return transport == null && engine.appendVodPlaylistItem(next, mediaId) ? next : null;
+    }
+
+    public PlaySpec createPreparedVodSpec(Result result, MediaMetadata metadata) {
+        if (spec == null || result == null) return null;
+        PlaySpec next = PlaySpec.from(result, spec.getKey(), metadata);
+        next.setHeaders(new java.util.HashMap<>(next.getHeaders()));
+        next.checkUa();
+        next.setPlaybackTraceId(playbackTrace.current());
+        return next;
+    }
+
+    public com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult advancePreparedVod(
+            PlaySpec next, String mediaId, @Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
+        if (engine == null || next == null || mediaId == null)
+            return com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.REJECTED;
+        var result = engine.advancePreparedVod(next, mediaId, transport);
+        if (result == com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.STARTED) {
+            spec = next;
+            bindPlaybackTrace();
+            initTrack = false;
+            applySubtitleStyle();
+        }
+        return result;
     }
 
     public boolean commitPreparedVod(PlaySpec next, String mediaId) {
@@ -1312,7 +1333,21 @@ public class PlayerManager implements ParseCallback {
         engine.setRepeatOne(repeat);
     }
 
+    private boolean nextEpisodeSeekPending;
+
+    public boolean takeNextEpisodeSeekPending() {
+        boolean pending = nextEpisodeSeekPending;
+        nextEpisodeSeekPending = false;
+        return pending;
+    }
+
+    public boolean hasRenderedVodFrame() {
+        if (engine instanceof ExoPlayerEngine exo) return exo.hasRenderedVodFrame();
+        return engine instanceof MpvPlayerEngine mpv && mpv.hasSubmittedVideoFrame();
+    }
+
     public void seekTo(long time) {
+        nextEpisodeSeekPending = true;
         long now = SystemClock.elapsedRealtime();
         invalidatePlaybackProfileAssessments(
                 PlaybackProfileAbCoordinator.InvalidationReason.USER_SEEK);
@@ -7654,6 +7689,8 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onPositionDiscontinuity(@NonNull Player.PositionInfo oldPosition, @NonNull Player.PositionInfo newPosition, int reason) {
+            if (oldPosition.mediaItem == newPosition.mediaItem && reason == Player.DISCONTINUITY_REASON_SEEK)
+                nextEpisodeSeekPending = true;
             rtspLiveLagController.onPositionDiscontinuity(playbackAutoSession);
             ijkRealtimeRecoveryController.onPositionDiscontinuity(
                     playbackAutoSession);

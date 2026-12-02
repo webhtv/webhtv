@@ -42,6 +42,41 @@ public class ShortDramaQueueCoordinatorTest {
     }
 
     @Test
+    public void explicitAdjacentClaimCommitsOnceWithoutAllowingArbitraryManualEvents() {
+        var coordinator = new ShortDramaQueueCoordinator();
+        coordinator.begin(session(false, 0));
+        var request = coordinator.nextRequest();
+        var queued = coordinator.acceptResolved(request.generation(), request.episode(), item("https://cdn.test/e2.mp4"));
+        assertNull(coordinator.onMediaItemTransition(request.generation(), queued.mediaId(), ShortDramaQueueCoordinator.TransitionReason.MANUAL));
+        var claim = coordinator.claimExplicitNext(request.generation(), queued.mediaId());
+        assertNotNull(claim);
+        assertNull(coordinator.claimExplicitNext(request.generation(), queued.mediaId()));
+        assertNull(coordinator.onMediaItemTransition(request.generation(), queued.mediaId(), ShortDramaQueueCoordinator.TransitionReason.AUTO));
+        var transition = coordinator.commitExplicitNext(claim);
+        assertNotNull(transition);
+        assertEquals("e1", transition.previous().id());
+        assertEquals("e2", transition.current().id());
+        assertNull(coordinator.commitExplicitNext(claim));
+    }
+
+    @Test
+    public void staleOrWrongExplicitClaimCannotStealAnotherSuccessor() {
+        var coordinator = new ShortDramaQueueCoordinator();
+        coordinator.begin(session(false, 0));
+        var request = coordinator.nextRequest();
+        var queued = coordinator.acceptResolved(request.generation(), request.episode(), item("https://cdn.test/e2.mp4"));
+        assertNull(coordinator.claimExplicitNext(request.generation(), "different-item"));
+        var old = coordinator.claimExplicitNext(request.generation(), queued.mediaId());
+        coordinator.invalidate();
+        coordinator.begin(session(false, 0));
+        var fresh = coordinator.nextRequest();
+        var freshItem = coordinator.acceptResolved(fresh.generation(), fresh.episode(), item("https://cdn.test/e2.mp4"));
+        assertNull(coordinator.commitExplicitNext(old));
+        var next = coordinator.claimExplicitNext(fresh.generation(), freshItem.mediaId());
+        assertNotNull(coordinator.commitExplicitNext(next));
+    }
+
+    @Test
     public void staleGenerationAndWrongEpisodeCannotRepopulateQueue() {
         ShortDramaQueueCoordinator coordinator = new ShortDramaQueueCoordinator();
         coordinator.begin(session(false, 0));

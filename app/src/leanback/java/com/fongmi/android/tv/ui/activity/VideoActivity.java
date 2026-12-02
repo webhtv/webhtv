@@ -1179,15 +1179,21 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
                     this::saveVodQueuePredecessor, this::applyVodEpisodeQueue, this::fallbackVodEpisodeQueue);
     private boolean mNextEpisodePreloadForeground;
 
+    private String nextEpisodePreloadBlockReason() {
+        if (!com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()) return "disabled";
+        if (!mNextEpisodePreloadForeground) return "background";
+        if (isInPictureInPictureMode()) return "picture_in_picture";
+        if (!isOwner() || isFinishing() || isDestroyed() || mHistory == null || service() == null || player() == null)
+            return "page_not_ready";
+        if (!player().isExo() && !player().isMpv()) return "unsupported_engine";
+        if (mHistory.getOpening() > 0) return "opening_skip";
+        if (player().isRepeatOne() || isAudioOnly() || isMusicLike() || hasDiscNavigationTimeline())
+            return "ineligible_current_media";
+        return null;
+    }
+
     private NextEpisodePreload.Target nextEpisodePreloadTarget() {
-        if (!mNextEpisodePreloadForeground || isInPictureInPictureMode()
-                || !com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
-                || !isOwner() || isFinishing() || isDestroyed() || mHistory == null || service() == null
-                || player() == null || !player().isExo() && !player().isMpv() || player().isRepeatOne() || isAudioOnly() || isMusicLike()
-                || mHistory.getOpening() > 0 || hasDiscNavigationTimeline()) {
-            return null;
-        }
-        return logicalVodQueueTarget();
+        return nextEpisodePreloadBlockReason() == null ? logicalVodQueueTarget() : null;
     }
 
     private NextEpisodePreload.Target logicalVodQueueTarget() {
@@ -1203,15 +1209,22 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private void updateNextEpisodePreload() {
         var target = nextEpisodePreloadTarget();
         if (target == null) {
-            resetNextEpisodePreload();
+            mVodEpisodeQueue.cancel();
+            String reason = nextEpisodePreloadBlockReason();
+            mNextEpisodePreload.reportBlocked(reason == null ? "no_adjacent" : reason);
             return;
         }
         var owner = player();
         var nativePlayer = owner.getPlayer();
         long now = android.os.SystemClock.elapsedRealtime();
         if (mVodEpisodeQueue.isRefused(target)) { resetNextEpisodePreload(); return; }
+        if (mVodEpisodeQueue.hasExplicitRequest()) {
+            mVodEpisodeQueue.offer(owner, target, null, null);
+            return;
+        }
         boolean queueAllowed = mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay();
-        mNextEpisodePreload.tick(nativePlayer, target, now, queueAllowed, owner.isMpv());
+        mNextEpisodePreload.tick(nativePlayer, target, now, queueAllowed, owner.isMpv(),
+                owner.hasRenderedVodFrame(), owner.takeNextEpisodeSeekPending());
         var draft = canCommitVodEpisodeQueue(target) ? mNextEpisodePreload.peekPlaylistResult(nativePlayer, target, now) : null;
         mVodEpisodeQueue.offer(owner, mHistory.getEnding() > 0 ? null : target, draft,
                 draft == null ? null : buildMetadata().buildUpon().setSubtitle(getAdjacentEpisode(true).getName()).build());
@@ -3308,7 +3321,27 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void checkNext() {
-        checkNext(true);
+        if (!advancePreparedNext()) checkNext(true);
+    }
+
+    private boolean advancePreparedNext() {
+        if (mVodEpisodeQueue.hasExplicitRequest()) return true;
+        var target = nextEpisodePreloadTarget();
+        if (target == null || !canCommitVodEpisodeQueue(target)) return false;
+        var owner = player();
+        Episode next = getAdjacentEpisode(true);
+        if (next == null) return false;
+        var metadata = buildMetadata().buildUpon().setSubtitle(next.getName()).build();
+        if (mVodEpisodeQueue.advanceExplicit(owner, target, null, metadata)) return true;
+        long now = android.os.SystemClock.elapsedRealtime();
+        var draft = mNextEpisodePreload.takePlaylistResult(owner.getPlayer(), target, now);
+        if (draft != null) {
+            try { return mVodEpisodeQueue.advanceExplicit(owner, target, draft, metadata); }
+            finally { draft.closeUnused(); }
+        }
+        if (!owner.isMpv()) return false;
+        var raw = mNextEpisodePreload.takeRawPrepared(owner.getPlayer(), target, now);
+        return mVodEpisodeQueue.projectExplicitMpv(owner, target, raw, metadata, () -> checkNext(true));
     }
 
     private void checkNext(boolean notify) {
@@ -5900,6 +5933,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void checkEnded(boolean notify) {
+        if (mVodEpisodeQueue.hasExplicitRequest()) return;
         if (showKaraokeResultIfNeeded(() -> checkNext(notify))) return;
         checkNext(notify);
     }

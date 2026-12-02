@@ -206,7 +206,7 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 3. **HTTP 媒体缓存：** 继续使用 NextEpisodeRequest/Cache 的 Date/Age/max-age 最早 deadline、请求头命名空间、Vary/认证拒收、强 ETag/Range/206 等规则，不被 raw 或 lease 续期。HTTP 期限已过则不能为提高命中而交付旧字节。HLS 完整片段、MP4 强版本续读按原规则。
 4. **已成为当前集：** RESERVED 尚未开始必须符合 startBy；正式播放接受事务后转 ACTIVE，raw TTL 不再截断当前集。后续网络/版本验证按既有正式播放契约；遇到401/403/版本不符按原有错误/一次冷回退，不把 ACTIVE 重新当后台续命。
 5. **有界刷新：** 每个前驱/相邻目标最多2次后台解析发起，包含超时、取消恢复在内：一次尽早准备；一次进入自然切集预备区且第一份已过期或即将不足时刷新。新的 source/选集是新身份；同集 seek/暂停/倍速变化不重置额度。相同已知不支持原因不重复探测；无周期性30s轮询。一直安全且现有结果能覆盖切集时，不刷新。
-6. **晚期刷新时刻：** 在首次早解析中分别记录本候选的实际解析墙钟耗时及投影/priming耗时（只存本会话，不做跨站持久学习）。已有成功样本时，`lead=clamp(解析耗时+min(准备耗时,5s)+3s余量,8s,解析timeout+5s+3s)`；首次未完成/无可靠样本时取27s（30s raw上限扣3s余量），超过这个时间仍无法完成就明确冷回退。仅当剩余实际时间首次进入lead且旧结果无法覆盖切集时，消费唯一晚期刷新额度。**不固定提前33s，也不设32s最低值**：快速1s解析约8s前刷新，使新raw自然落在切集前；约13s解析+1s准备约17s前刷新。执行耗时变动可导致MISS，完成时仍重新核验预计切集早于startBy，不因预测绕过TTL。按remainingMedia/speed比较；长集早期过期至晚期刷新之间手动next允许MISS，这是有限后台请求与未知URL寿命的边界，不承诺永久热备。
+6. **晚期刷新时刻：** 在首次早解析中分别记录本候选的实际解析墙钟耗时及投影/priming耗时（只存本会话，不做跨站持久学习）。已有成功样本时，`lead=clamp(解析耗时+max(3s,解析耗时/4)抖动余量+min(准备耗时,5s)+3s起播余量,8s,解析timeout+5s+3s)`；首次未完成/无可靠样本时取27s（30s raw上限扣3s余量），超过这个时间仍无法完成就明确冷回退。仅当剩余实际时间首次进入lead且旧结果无法覆盖切集时，消费唯一晚期刷新额度。**不固定提前33s，也不设32s最低值**：快速1s解析约8s前刷新，使新raw自然落在切集前；约13s解析+1s准备约20.25s前刷新。此有界抖动余量来自实施设备的实际解析波动，仍不增加后台请求数。执行耗时变动可导致MISS，完成时仍重新核验预计切集早于startBy，不因预测绕过TTL。按remainingMedia/speed比较；长集早期过期至晚期刷新之间手动next允许MISS，这是有限后台请求与未知URL寿命的边界，不承诺永久热备。
 7. **刷新不是并行第二候选：** invalidate旧 generation，停止并确认其 I/O/lease 退出，再为同一逻辑 next 发新 request。已 RESERVED/ACTIVE 的候选不得被晚期刷新夺走。
 
 ### 7. 自然与手动共用交付，保留 engine 差异
@@ -257,18 +257,18 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 
 性能发布门：受控慢解析夹具至少包含“约13秒解析的105秒集，播放30秒手动next”及自然EOF，解析次数明确且命中后不再解析；前驱在可控网络下新增重缓冲必须为0。实际5561同站源、同剧集、同网络按开/关各至少3次采样，报告中位数/范围而非宣称统计显著；若前驱可重复受损或新路径不优于旧路径，停止早priming或回滚，不以更大buffer/更多请求掩盖。设备安装/覆盖须另行按实施范围执行，本轮没有操作。
 
-### 10. 实施任务书、顺序与交付门（未执行）
+### 10. 实施任务书、顺序与交付门
 
 拓扑：核心触发/身份/租约高度耦合，采用 **Lead-Core先冻结interface，再Hybrid分开engine adapter与测试**；不把同一Activity/队列文件交给并行写者。阶段独立可回滚，但整个目标只在Exo与MPV自然＋手动验收完成后才称完成。
 
 | 阶段 | 写入范围/责任 | 依赖与验证 | 状态 |
 | --- | --- | --- | --- |
-| D0 策略与快照 | 新增playback/vod/NextEpisodePolicy.java及单测；修改VodPreloader、NextEpisodeResolution、NextEpisodePreload | 固定本文阈值/枚举/时钟输入；先以旧门槛红测覆盖5/12/105s与倍速，再绿测；不在Activity散落策略 | 未实施 |
-| D1 新鲜度与有界候选 | SiteApi、NextEpisodePreload、NextEpisodeResolution及相关loader源revision快照 | 依赖D0；30s、source指纹、attempt计数、queued startBy、回调/取消测试；保持媒体缓存验证不变 | 未实施 |
-| D2 显式handoff核心 | VodEpisodeQueue、ShortDramaQueueCoordinator、PlayerManager、PlayerEngine；双端VideoActivity | 依赖D1；冻结ClaimLease/intent/StartAcceptance，手动入口在旧cancel前reserve，history与fallback恰一次；共享文件由同一写者负责 | 未实施 |
-| D3 Exo adapter/实测 | ExoPlayerEngine与必要NextEpisodeCache/Request/StartupDataSource定向接线；已有ExtensionlessMp4PreloadTest、NextEpisodeMediaSourceDeviceTest | 依赖D2；真实MP4/HLS、自然/手动、版本错配/首帧/字幕诊断；先验收Exo、不触native | 未实施 |
-| D4 MPV Java adapter/实测 | MpvPlayerEngine、androidx/media3/mpvplayer/MpvPlayer、VodMpvQueueTransport及对应Java测试 | 依赖D2/D3已冻结seam；保留full-tail、受保护URI和普通正式起播；验证lease转移/关闭恰一次；若需Lua/native变更即hand_back，不以Exo结果代MPV | 未实施 |
-| D5 总验收/收尾 | 同一任务文档/索引与已归属代码 | 只跑风险相关JVM/Python（若改loader）、双端Java编译和选定设备场景；无native重建/全ABI矩阵；记录A/B与失败分类后原子commit+recovery tag，不推送 | 未实施 |
+| D0 策略与快照 | 新增playback/vod/NextEpisodePolicy.java及单测；修改VodPreloader、NextEpisodeResolution、NextEpisodePreload | 固定本文阈值/枚举/时钟输入；先以旧门槛红测覆盖5/12/105s与倍速，再绿测；不在Activity散落策略 | 代码/JVM已验收 |
+| D1 新鲜度与有界候选 | SiteApi、NextEpisodePreload、NextEpisodeResolution及相关loader源revision快照 | 依赖D0；30s、source指纹、attempt计数、queued startBy、回调/取消测试；保持媒体缓存验证不变 | 代码/JVM及5561期限已验收 |
+| D2 显式handoff核心 | VodEpisodeQueue、ShortDramaQueueCoordinator、PlayerManager、PlayerEngine；双端VideoActivity | 依赖D1；冻结ClaimLease/intent/StartAcceptance，手动入口在旧cancel前reserve，history与fallback恰一次；共享文件由同一写者负责 | 代码/JVM及Exo显式入口已验收 |
+| D3 Exo adapter/实测 | ExoPlayerEngine与必要NextEpisodeCache/Request/StartupDataSource定向接线；已有ExtensionlessMp4PreloadTest、NextEpisodeMediaSourceDeviceTest | 依赖D2；真实MP4/HLS、自然/手动、版本错配/首帧/字幕诊断；先验收Exo、不触native | 5561自然/手动/TTL/字幕与慢解析A/B通过 |
+| D4 MPV Java adapter/实测 | MpvPlayerEngine、androidx/media3/mpvplayer/MpvPlayer、VodMpvQueueTransport及对应Java测试 | 依赖D2/D3已冻结seam；保留full-tail、受保护URI和普通正式起播；验证lease转移/关闭恰一次；若需Lua/native变更即hand_back，不以Exo结果代MPV | Java20项及5561原生自然/受保护手动起播通过 |
+| D5 总验收/收尾 | 同一任务文档/索引与已归属代码 | 只跑风险相关JVM/Python（若改loader）、双端Java编译和选定设备场景；无native重建/全ABI矩阵；记录A/B与失败分类后原子commit+recovery tag，不推送 | 设备与构建验收通过；本次guard原子闭合 |
 
 既有回归锚点：app/src/test/java/com/fongmi/android/tv/playback/vod/{VodPreloaderTest,NextEpisodeResolutionTest}.java；app/src/test/java/com/fongmi/android/tv/ui/player/ShortDramaQueueCoordinatorTest.java；app/src/testLeanback/java/com/fongmi/android/tv/api/ExtensionlessMp4PreloadTest.java；app/src/androidTest/java/com/fongmi/android/tv/player/exo/NextEpisodeMediaSourceDeviceTest.java。新增测试穿过上述内部seam；不能用纯policy绿测声称MPV事务已安全。
 
@@ -276,4 +276,29 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 
 **本轮审阅结论：** 三项只读证据核验完成；lead独立复核实际源码、锁定JAR及官方原始资料。手动MPV不能复用、queued无墙钟期限、脚本身份缺口、分层预算等问题已明确纳入D1/D2/D4，不称已修复。未执行生产测试、构建、安装或性能对照；仅完成设计及文档验证。
 
-**Recovery anchor（自适应设计，替代上方历史下一步）：** 目标为短剧自然＋手动提前切集，当前仅设计；基线f50734b37cfc749c61344d695d1b97c7726d7412，初始dirty为0。允许文档仅本文件及总索引，代码/锁/产物不变；证据与D0–D5见本节，运行时收益未验。唯一下一步：取得本方案对应实施授权后，从D0精确红测开始；本轮不实施。
+## 2026-12-02 自适应实施记录
+
+- 已授权：用户“开始实施”，对应本节D0–D5；基线5ccfea154013a8af5db490c0b965694a84a93cfc，Silent1566隔离worktree，初始dirty=0。guard E-SP14-adaptive-preload，仅已声明App Java/双端入口/定向测试/本文件及索引；native/依赖/锁/Lua不动。
+- 基线：JDK21；纯JVM VodPreloaderTest/NextEpisodeResolutionTest/ShortDramaQueueCoordinatorTest，14项通过（0.038s）；Gradle warm cache、5561可连接。
+- 执行裁决：保留既有tick/PlaylistDraft公开签名，调度/鲜度任务独立执行；Lead拥有共享手动claim/队列/PlayerEngine接缝与双端入口，接口冻结后才并行engine adapter。D0–D4作为一个获批逻辑单元，一次guard原子commit/tag；不让子任务单独提交。
+- 任务次数：调度与鲜度3/3（首轮资源接缝干净交回、第二轮实现与红绿、第三轮处理Lead定位的worker线程取Player问题）；Exo adapter1/3；MPV adapter1/3；Lead core1/1。不以基线或child报告代替独立验收。
+
+- 19:25 UTC+8进度：Exo 17项实际adapter测试Lead独立复跑通过；调度17项纯策略与41项Robolectric已报绿，但Lead锁定源验证发现Job.run在worker调用Player getter会触发线程约束，已交回原child第三轮修复。MPV仍在完成真实Java adapter测试。Lead显式claim协调器7项绿，双端入口/受保护MPV前台投影（最多5s，失配/取消不join）已接线，待集成测试。首次Gradle双端生产Java通过，unit编译被正在改写的MPV测试旧Builder调用阻断，非生产回归，等待child定版后重跑必要目标。
+- 测试包使用/tmp/webhtv-adaptive-proof-skwD6b/proof.gradle仅在构建时applicationId=com.fongmi.android.tv.adaptiveproof，避免覆盖5561已有espsubproof。dry-run已取得精确CMake task名；真实打包须排除CMake编译并确认库hash保持。不修改Gradle源码或设备当前用户包。
+
+- 20:20 UTC+8设备与性能：5561 Exo短集按钮<15s、type-four HLS自然队列、过期撤销后晚刷新各取得单项通过；embedded subtitle自然接管单项通过。105s/13s解析/30s手动next，开关各3次均前驱重缓冲0、丢帧0。关闭首帧中位13,442ms（13,414–13,511）；开启313ms（213–437），提前媒体每次65,536B；进程CPU中位关闭2640ms/开启2874ms，样本小且跨整个测试过程，不能称CPU显著改善。自然EOF首次失败是早17.6s、晚19.5s的解析抖动，原测量+3s使queue仅在EOF前约0.13s插入并冷回退，3次包含2后台+1前台，不是后台越预算。新红测后增加max(3s,测得resolve/4)抖动余量，仍min8s/max(timeout+8s)、3s自然起播margin；快1s不提前到固定33s，等待设备复验。
+- MPV单项durable stream确认实际显式STARTED、source提交、native file-loaded/playback-restart及正播放进度；失败暴露MpvPlayerEngine.protectedMediaItem丢掉PREPARED_TRANSPORT元数据标记。已交原child第3/3轮，要求仅保留内部boolean标记、不把来源Authorization/Cookie/User-Agent交给loopback。此前一次前驱提前推进证据不完整，未归因adapter；本次前驱正常，可复验。自然夹具仍持旧18s窗口，已按fresh raw能覆盖native起播deadline改为45s，不放宽任何生产安全门。
+- 19:58 UTC+8独立验收：串行Gradle双端生产Java、Leanback AndroidTest及定向JVM共121项通过（0失败/0错误；compile-tests-2.log）。MPV实际Java adapter/所有权20项包含同步错误及stop重入；Exo17项；scheduler worker零跨线程getter及过期取样测试通过。Lead新增真实VodEpisodeQueue事务测试先4红后9绿，修复启动异常残留claim、转场后异常冷回退恰一次、非相邻raw误接用、已接受ACTIVE跨旧TTL误取消。page前置disabled/background/no_adjacent等原因补限流报告，新增测试先红后绿；无新增日志系统。
+- 第一轮5561设备4项未过，不当作成功：长集旧夹具要求early resolve后10s内queue，与新startBy必须覆盖自然起播不相容；TTL夹具要求19s媒体余量而忽略0.4倍速墙钟余量。两项已改为真实期限/墙钟断言。单独MPV捕获明确证明旧夹具在已播放首帧后再次seekTo(0)，触发auto_front-buffer-low的10s保守恢复等待，随后Python隔离启动约4.9s使按钮超过15s；短集及性能夹具删除这次不必要的测试seek，不放宽生产AutoPreloadPolicy。新APK/复验进行中；前驱native MPV播放可用，但下一集移交尚未验收。
+- 独立包首次打包成功，无CMake配置/编译；native libexo_dovi_renderer.so SHA256保持ebf44244b58a43e279a5095dd9c9ed0826e8038faa50e4dde7d749c14a282102。仅安装adaptiveproof及其test；5561原espsubproof包/数据未覆盖。性能夹具新增105s前驱、13s解析、30s手动next开关各3次及自然EOF，记录实际首帧、重缓冲、丢帧、进程CPU及媒体读取，不把宿主单测当性能收益。
+
+### 最终验收与交付
+
+- **宿主：** 使用JDK21/离线Gradle，Mobile及Leanback arm64-v8a Java、Leanback AndroidTest Java编译及独立debug包装通过；分批124个定向JVM用例通过，最终受影响的策略/MPV 27项与Leanback 45项均0失败。覆盖短长集、倍速/seek、实际墙钟、来源快照、预算/鲜度、早晚调度、取消/并发、受保护传输、错误集和重复切换；设备结果单列，不以JVM替代。日志为`/tmp/webhtv-adaptive-gradle-final/{compile-tests-2,final-diagnostics}.log`、`/tmp/webhtv-adaptive-proof-skwD6b/final-acceptance-build.log`、`/tmp/esp14-late-jitter/{red,green}.log`、`/tmp/esp14-mpv-adapter/metadata-{red,green}.log`。
+
+- **5561 Exo：** 实际短集“下一集”使用已完成draft，解析1次；type-four HLS自然切换、减速后过期后继移除并刷新、嵌入字幕接管均通过（`device-core-2.log`过期项、`device-core-3.log` Exo两项、`device-performance.log`字幕项）。慢解析105s夹具自然EOF复验首帧150ms、解析2次、前驱重缓冲0、丢帧0，排队比EOF早约6.36s（`acceptance-device.log`对应项及设备流）；不是第三次前台冷解析。
+- **5561 MPV：** type-four、当前集磁盘预载开启时，原生自然队列接管通过，保持同一libmpv与真实LOADED身份。手动夹具改用同一安全type-four路径和可实证完整尾段的22.5s前驱；初始seek到0后不再重复seek。长夹具失败时日志显示46.5s片段到约28s才满足原生完整尾段，不放宽该门；另一次短夹具失败日志显示起播用到28.6s高于片长的初始位置并立即END_FILE，测试显式归零后通过。最终样本在累计实际播放3028ms、距EOF约19.2s时发起一次解析；真实按钮在15s媒体位置前从raw独占预约，另起前台投影，受保护URI、空来源header的内部标记、episode ID、同一player、视频帧提交与正进度均验证。记录`mpv-zero-device.log`：OK (1 test)，`mpv-zero-stream.log`见`manual_raw_result_reserved`→`explicit_next_projecting`→`source_committed`→`explicit_next_accepted`→native `file-loaded/playback-restart`。端到端手动慢解析收益来自Exo A/B，不外推MPV首帧耗时或全部站源。
+- **边界：** 保持现有开关且默认关闭，失配/过期/抢带宽时回退普通前台；仅支持现有合格站源/协议。Python指纹覆盖验证过的根脚本，不声称覆盖导入脚本和未变化URL后的远端实现；30s不保证来源凭据真实寿命。2MiB是既有Exo媒体分支上限，非Python/MPV总网络上限。留存的性能结果为同一受控5561夹具3+3次，不是所有网络下的保证。
+- **收尾：** 默认off和回滚至设计基线为止损方式；只安装`com.fongmi.android.tv.adaptiveproof`与测试包，原`com.fongmi.android.tv.espsubproof`及数据保持。未修改native/Lua/Media3/MPV依赖/锁/构建源码，未运行CMake编译，已核对缓存native SHA256不变。由`task_guard finish`同一动作生成实施提交和本地注释恢复标签`recovery/E-SP14-adaptive-preload/*`，不推送。
+
+**Recovery anchor（实施）：** D0–D5上述宿主和5561受控设备验收齐备；基线5ccfea1540、初始dirty=0。仅任务声明App Java/双端入口/测试及文档；日志在`/tmp/webhtv-adaptive-proof-skwD6b`、`/tmp/webhtv-adaptive-gradle-final`。执行`task_guard finish`完成原子提交与注释tag；需撤回时使用该tag/基线，不改原设备包。

@@ -223,6 +223,45 @@ public class ExoPlayerEngine implements PlayerEngine {
         }
     }
 
+    public boolean hasRenderedVodFrame() {
+        return firstFrameRendered;
+    }
+
+    @Override
+    public VodAdvanceResult advancePreparedVod(PlaySpec next, String mediaId,
+            @androidx.annotation.Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
+        if (transport != null || player == null || next == null || spec == null
+                || mediaId == null || mediaId.isBlank() || spec.getDrm() != null || next.getDrm() != null
+                || spec.isParseSource() || next.isParseSource() || next.getUrl() == null || next.getUrl().isBlank()
+                || !com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                || player.getCurrentMediaItem() == null || mediaId.equals(player.getCurrentMediaItem().mediaId)
+                || player.isCurrentMediaItemLive() || player.isPlayingAd() || player.getShuffleModeEnabled()
+                || player.getRepeatMode() != Player.REPEAT_MODE_OFF || player.getVideoFormat() == null
+                || MimeTypes.VIDEO_DOLBY_VISION.equals(player.getVideoFormat().sampleMimeType)) {
+            return VodAdvanceResult.REJECTED;
+        }
+        var hdr = dolbyVisionPlaybackState.snapshot();
+        if (hdr.hdr10FallbackActive() || hdr.p81ConversionActive()) return VodAdvanceResult.REJECTED;
+        if (queuedVod != null || queuedVodId != null) {
+            if (queuedVod != next || !Objects.equals(queuedVodId, mediaId)
+                    || player.getMediaItemCount() != 2 || player.getCurrentMediaItemIndex() != 0
+                    || !mediaId.equals(player.getMediaItemAt(1).mediaId)) return VodAdvanceResult.REJECTED;
+            try {
+                player.seekToDefaultPosition(1);
+                return VodAdvanceResult.PENDING_TRANSITION;
+            } catch (RuntimeException refused) {
+                MediaItem current = player.getCurrentMediaItem();
+                return current != null && mediaId.equals(current.mediaId)
+                        ? VodAdvanceResult.PENDING_TRANSITION : VodAdvanceResult.REJECTED;
+            }
+        }
+        if (player.getMediaItemCount() != 1 || player.getCurrentMediaItemIndex() != 0) {
+            return VodAdvanceResult.REJECTED;
+        }
+        start(next, 0, true);
+        return VodAdvanceResult.STARTED;
+    }
+
     @Override
     public boolean commitVodPlaylistItem(PlaySpec next, String mediaId) {
         if (player == null || queuedVod != next || !Objects.equals(queuedVodId, mediaId)

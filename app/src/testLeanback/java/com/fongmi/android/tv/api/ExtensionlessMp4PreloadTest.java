@@ -63,6 +63,37 @@ public class ExtensionlessMp4PreloadTest {
     private volatile Runnable onResolve = () -> {};
     private boolean enabled;
 
+    @Test public void pageBlockDiagnosticsCancelAndRetainTheirLastReason() throws Exception {
+        var preload = new NextEpisodePreload();
+        ReflectionHelpers.setField(preload, "candidate", new NextEpisodePreload.Target("work", "site", "line", "e1", "vod", "e2"));
+        var blocked = NextEpisodePreload.class.getMethod("reportBlocked", String.class);
+        blocked.invoke(preload, "disabled");
+        assertNull(ReflectionHelpers.getField(preload, "candidate"));
+        assertEquals("disabled", ReflectionHelpers.getField(preload, "lastPhase"));
+        blocked.invoke(preload, "disabled");
+        assertEquals("disabled", ReflectionHelpers.getField(preload, "lastPhase"));
+        blocked.invoke(preload, "background");
+        assertEquals("background", ReflectionHelpers.getField(preload, "lastPhase"));
+    }
+
+    @Test public void decisionDiagnosticsIncludeWallTimeAndAttemptEvidenceWithoutUrls() {
+        boolean logging = com.github.catvod.crawler.DebugLogStore.isEnabled();
+        try {
+            com.github.catvod.crawler.DebugLogStore.setEnabled(true);
+            new NextEpisodePreload().reportBlocked("test-diagnostic-disabled");
+            String log = com.github.catvod.crawler.DebugLogStore.text();
+            int marker = log.lastIndexOf("actor=prepare phase=test-diagnostic-disabled");
+            assertTrue(marker >= 0);
+            String record = log.substring(marker).split("\n", 2)[0];
+            assertTrue(record.contains("actualPlayMs=0"));
+            assertTrue(record.contains("runwayWallMs="));
+            assertTrue(record.contains("remainingWallMs="));
+            assertTrue(record.contains("rawAgeMs="));
+            assertTrue(record.contains("attempts=0"));
+            assertFalse(record.contains("http"));
+        } finally { com.github.catvod.crawler.DebugLogStore.setEnabled(logging); }
+    }
+
     @Before public void setup() throws Exception {
         var address = Collections.list(NetworkInterface.getNetworkInterfaces()).stream()
                 .flatMap(n -> Collections.list(n.getInetAddresses()).stream())
@@ -357,6 +388,9 @@ public class ExtensionlessMp4PreloadTest {
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getCurrentMediaItem" -> item;
                     case "getDuration" -> 120_000L;
+                    case "getPlaybackParameters" -> androidx.media3.common.PlaybackParameters.DEFAULT;
+                    case "getCurrentTracks" -> androidx.media3.common.Tracks.EMPTY;
+                    case "isLoading", "isCurrentMediaItemLive" -> false;
                     case "getCurrentPosition", "getBufferedPosition", "getTotalBufferedDuration" -> 3_000L;
                     case "getPlaybackState" -> androidx.media3.common.Player.STATE_READY;
                     case "isPlaying", "isPlayingAd" -> false;
@@ -421,7 +455,147 @@ public class ExtensionlessMp4PreloadTest {
         }
     }
 
-    @Test public void mpvQueuedLeaseOutlivesResolverTtlButRejectsScopeAndPolicyChanges() throws Exception {
+    @Test public void capturedPlaybackWindowSubtractsElapsedAndFailsClosedWhenStale() throws Exception {
+        var type = Class.forName(NextEpisodePreload.class.getName() + "$PlaybackWindow");
+        var constructor = type.getDeclaredConstructor(long.class, double.class); constructor.setAccessible(true);
+        var remaining = type.getDeclaredMethod("remainingAt", long.class); remaining.setAccessible(true);
+        var window = constructor.newInstance(1_000L, 6_000d);
+        assertEquals(5_500d, (Double) remaining.invoke(window, 1_500L), 0d);
+        assertEquals(4_500d, (Double) remaining.invoke(window, 2_500L), 0d);
+        assertTrue(Double.isNaN((Double) remaining.invoke(window, 2_501L)));
+        assertTrue(Double.isNaN((Double) remaining.invoke(window, 999L)));
+    }
+
+    @Test public void backgroundProjectionNeverReadsApplicationThreadPlayerGetters() throws Exception {
+        var raw = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(raw);
+        var owner = new NextEpisodePreload();
+        ReflectionHelpers.setField(owner, "foregroundAdmitted", true);
+        ReflectionHelpers.setField(owner, "sampledAt", android.os.SystemClock.elapsedRealtime());
+        var connectivity = App.get().getSystemService(ConnectivityManager.class);
+        var caps = ShadowNetworkCapabilities.newInstance();
+        var capShadow = Shadow.<ShadowNetworkCapabilities>extract(caps);
+        capShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        capShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        Shadow.<ShadowConnectivityManager>extract(connectivity).setNetworkCapabilities(connectivity.getActiveNetwork(), caps);
+        Thread applicationThread = Thread.currentThread();
+        var wrongThreadCalls = new AtomicInteger();
+        var item = new androidx.media3.common.MediaItem.Builder().setUri("https://media.example/current.mp4").build();
+        Player player = (Player) java.lang.reflect.Proxy.newProxyInstance(Player.class.getClassLoader(),
+                new Class<?>[]{Player.class}, (proxy, method, args) -> {
+                    if (Thread.currentThread() != applicationThread) {
+                        wrongThreadCalls.incrementAndGet();
+                        throw new IllegalStateException("locked SimpleBasePlayer application-thread contract");
+                    }
+                    return switch(method.getName()) {
+                        case "getCurrentMediaItem" -> item;
+                        case "getDuration" -> 12_000L;
+                        case "getCurrentPosition" -> 6_000L;
+                        case "getPlaybackParameters" -> androidx.media3.common.PlaybackParameters.DEFAULT;
+                        default -> null;
+                    };
+                });
+        var target = new NextEpisodePreload.Target("show", site.getKey(), "line", "current", "line", "next");
+        var constructor = Class.forName(NextEpisodePreload.class.getName() + "$Job").getDeclaredConstructors()[0];
+        constructor.setAccessible(true);
+        Runnable job = (Runnable) constructor.newInstance(owner, player, target,
+                PlaybackAutoContextStore.process().snapshot().session(), null, false, true, true, true, raw);
+        assertTrue("regression must enter real projection", ReflectionHelpers.<Boolean>callInstanceMethod(job, "available"));
+        var worker = new Thread(job, "preload-regression-worker");
+        worker.start(); worker.join(5_000);
+        assertFalse("bounded worker completed", worker.isAlive());
+        assertEquals("worker must use captured app-thread playback evidence", 0, wrongThreadCalls.get());
+    }
+
+    @Test public void manualRawAndDraftClaimsAreAtomicAndTargetBound() throws Exception {
+        var raw = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(raw);
+        var session = PlaybackAutoContextStore.process().snapshot().session();
+        var target = new NextEpisodePreload.Target("show", site.getKey(), "line", "current", "line", "next");
+        var item = new androidx.media3.common.MediaItem.Builder().setUri("https://media.example/current.mp4").build();
+        Player player = (Player) java.lang.reflect.Proxy.newProxyInstance(Player.class.getClassLoader(),
+                new Class<?>[]{Player.class}, (proxy, method, args) -> method.getName().equals("getCurrentMediaItem") ? item : null);
+        var owner = new NextEpisodePreload();
+        ReflectionHelpers.setField(owner, "player", player); ReflectionHelpers.setField(owner, "current", item);
+        ReflectionHelpers.setField(owner, "candidate", target); ReflectionHelpers.setField(owner, "currentSession", session);
+        var resolved = (com.fongmi.android.tv.playback.vod.NextEpisodeResolution<Object>) ReflectionHelpers.getField(owner, "resolved");
+        var recordType = Class.forName(NextEpisodePreload.class.getName() + "$Resolved");
+        var constructor = recordType.getDeclaredConstructors()[0]; constructor.setAccessible(true);
+        var key = new com.fongmi.android.tv.playback.vod.NextEpisodeResolution.Key("show", site.getKey(), "line", "line", "next");
+        resolved.publish(key, constructor.newInstance(session, item, raw, null), raw.created());
+        long now = android.os.SystemClock.elapsedRealtime();
+        assertNull(owner.takePlaylistResult(player, target, now));
+        assertNull(owner.takeRawPrepared(player, new NextEpisodePreload.Target("show", site.getKey(), "line", "different", "line", "next"), now));
+        assertSame(raw, owner.takeRawPrepared(player, target, now));
+        assertNull(owner.takeRawPrepared(player, target, now));
+        var dc = NextEpisodePreload.PlaylistDraft.class.getDeclaredConstructors()[0]; dc.setAccessible(true);
+        var draft = (NextEpisodePreload.PlaylistDraft) dc.newInstance(SiteApi.prepareMpvPlaylistResult(raw), raw, session, true, null);
+        ReflectionHelpers.setField(owner, "lastDraft", draft);
+        resolved.publish(key, constructor.newInstance(session, item, raw, draft), raw.created());
+        assertNull("raw claim cannot discard a protected draft", owner.takeRawPrepared(player, target, now));
+        assertSame(draft, owner.takePlaylistResult(player, target, now));
+        assertNull(ReflectionHelpers.getField(owner, "lastDraft"));
+        assertNull(owner.takePlaylistResult(player, target, now));
+    }
+
+    @Test public void fullTailDerivedPolicyBufferKeepsSystemMemoryAndRebufferDenials() throws Exception {
+        Class<?> policyClass = Class.forName("com.fongmi.android.tv.player.exo.AutoPreloadPolicy");
+        Class<?> inputsClass = Class.forName(policyClass.getName() + "$Inputs");
+        var pc = policyClass.getDeclaredConstructor(); pc.setAccessible(true);
+        var ic = inputsClass.getDeclaredConstructors()[0]; ic.setAccessible(true);
+        var evaluate = policyClass.getDeclaredMethod("evaluate", inputsClass); evaluate.setAccessible(true);
+        java.util.function.BiFunction<Long, Integer, Object> sample = (now, rebuffer) -> {
+            try { return ic.newInstance(PlaybackAutoContextStore.process().snapshot().session(), true,
+                    com.fongmi.android.tv.player.PlaybackRoute.DIRECT_REMOTE_HTTP, Long.MAX_VALUE, 0L,
+                    rebuffer, false, null, null, null, false, false, now); }
+            catch (Exception failure) { throw new AssertionError(failure); }
+        };
+        var policy = pc.newInstance();
+        java.util.function.Function<Object, Boolean> enabled = decision -> ReflectionHelpers.callInstanceMethod(decision, "enabled");
+        assertTrue("5s/12s@2x complete tail has no buffer starvation gate", enabled.apply(evaluate.invoke(policy, sample.apply(0L,0))));
+        assertFalse("full tail must not bypass observed rebuffer", enabled.apply(evaluate.invoke(policy, sample.apply(1_000L,1))));
+        assertFalse("15s rebuffer timer still holds", enabled.apply(evaluate.invoke(policy, sample.apply(15_999L,1))));
+        assertTrue(enabled.apply(evaluate.invoke(policy, sample.apply(16_000L,1))));
+        var denied = ic.newInstance(PlaybackAutoContextStore.process().snapshot().session(), true,
+                com.fongmi.android.tv.player.PlaybackRoute.DIRECT_REMOTE_HTTP, Long.MAX_VALUE, 0L,
+                1, false, null, null, null, true, false, 20_000L);
+        assertFalse("known memory denial defeats full-tail exception", enabled.apply(evaluate.invoke(policy, denied)));
+        var mismatch = ic.newInstance(PlaybackAutoContextStore.process().snapshot().session(), false,
+                com.fongmi.android.tv.player.PlaybackRoute.DIRECT_REMOTE_HTTP, Long.MAX_VALUE, 0L,
+                1, false, null, null, null, false, false, 40_000L);
+        assertFalse("foreign session is never normalized into admission", enabled.apply(evaluate.invoke(policy, mismatch)));
+        Class<?> systemClass = Class.forName(policyClass.getName() + "$SystemEvidence");
+        var sc = systemClass.getDeclaredConstructors()[0]; sc.setAccessible(true);
+        Object system = sc.newInstance(false,null,null,null,null,null,null,false,null,true,
+                com.fongmi.android.tv.player.PlaybackAutoContext.PowerState.POWER_SAVE,false,null);
+        var powerDenied = ic.newInstance(PlaybackAutoContextStore.process().snapshot().session(), true,
+                com.fongmi.android.tv.player.PlaybackRoute.DIRECT_REMOTE_HTTP, Long.MAX_VALUE, 0L,
+                1, false, null, null, system, false, false, 60_000L);
+        assertFalse("known power system denial defeats full tail", enabled.apply(evaluate.invoke(policy, powerDenied)));
+    }
+
+    @Test public void explicitProjectionRejectsNullAndExpiredRawWithoutIo() throws Exception {
+        var session = PlaybackAutoContextStore.process().snapshot().session();
+        assertNull(NextEpisodePreload.projectExplicitMpv(null, session, 0, lease -> fail("invalid raw must not open transport")));
+        var raw = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(raw);
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31));
+        assertNull(NextEpisodePreload.projectExplicitMpv(raw, session, 0, lease -> fail("expired raw must not open transport")));
+    }
+
+    @Test public void preparedSnapshotOwnsHeadersFlagsAndSourceRevision() {
+        var headers = new HashMap<String, String>(); headers.put("User-Agent", "first");
+        var flags = new ArrayList<String>(); flags.add("line");
+        var prepared = new SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                "line", "next", VodConfig.getCid(), headers, flags, android.os.SystemClock.elapsedRealtime(), "{}");
+        headers.put("User-Agent", "changed"); flags.add("other");
+        assertEquals("first", prepared.headers().get("User-Agent"));
+        assertEquals(List.of("line"), prepared.vipFlags());
+        assertNotNull(prepared.sourceRevision());
+        assertEquals(64, prepared.sourceRevision().length());
+    }
+
+    @Test public void pendingMpvLeaseExpiresButAcceptedPlaybackKeepsScope() throws Exception {
         boolean adblock = com.fongmi.android.tv.setting.Setting.isAdblock();
         com.fongmi.android.tv.setting.Setting.putAdblock(false);
         try {
@@ -449,7 +623,9 @@ public class ExtensionlessMp4PreloadTest {
                 org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31));
                 assertFalse("expired resolution must not admit a new candidate", draft.isCurrent());
                 assertNull("expired resolution must not create another protected projection", SiteApi.prepareMpvPlaylistResult(prepared));
-                assertTrue("native queue ownership must outlive the resolver cache TTL", draft.isQueuedScopeCurrent());
+                assertFalse("pending successor expires at raw deadline", draft.isQueuedScopeCurrent());
+                draft.markActive();
+                assertTrue("accepted current playback is not stopped by raw TTL", draft.isQueuedScopeCurrent());
                 String api = site.getApi();
                 site.setApi(base + "/different-api");
                 assertFalse("site changes must still invalidate the queue", draft.isQueuedScopeCurrent());
@@ -540,7 +716,7 @@ public class ExtensionlessMp4PreloadTest {
         java.util.function.Function<androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample, String> reason =
                 sample -> ReflectionHelpers.callStaticMethod(NextEpisodePreload.class, "mpvBufferBlockReason",
                         ReflectionHelpers.ClassParameter.from(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample.class, sample));
-        assertEquals("tail_not_confirmed", reason.apply(gap));
+        assertEquals("seek_pending", reason.apply(gap));
         assertNull(reason.apply(nearEnd));
         assertEquals("player_not_ready", reason.apply(buffering));
     }
@@ -752,7 +928,10 @@ public class ExtensionlessMp4PreloadTest {
         var constructor = Class.forName(NextEpisodePreload.class.getName() + "$Job").getDeclaredConstructors()[0];
         constructor.setAccessible(true);
         var target = new NextEpisodePreload.Target("show", site.getKey(), "line", "episode-1", "line", "episode-2");
-        Runnable job = (Runnable) constructor.newInstance(new NextEpisodePreload(), null, target,
+        var owner = new NextEpisodePreload();
+        ReflectionHelpers.setField(owner, "foregroundAdmitted", true);
+        ReflectionHelpers.setField(owner, "sampledAt", android.os.SystemClock.elapsedRealtime());
+        Runnable job = (Runnable) constructor.newInstance(owner, null, target,
                 PlaybackAutoContextStore.process().snapshot().session(), null, false, true, true, false, null);
         job.run();
         assertEquals("the episode address was requested, but not the media", 1, server.getRequestCount());

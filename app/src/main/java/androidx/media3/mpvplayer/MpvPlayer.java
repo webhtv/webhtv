@@ -1907,6 +1907,25 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         return true;
     }
 
+    public boolean canStartPreparedVod() {
+        return !released && Looper.myLooper() == mainHandler.getLooper();
+    }
+
+    public void failPreparedVodStart(RuntimeException error, Runnable releaseLeases) {
+        // Deliver only after the caller has committed the accepted ownership transaction.
+        long generation = mediaReplacementCoordinator.generation();
+        mainHandler.post(() -> {
+            try {
+                if (!released && mediaReplacementCoordinator.isCurrent(generation)) {
+                    stopInternal(true);
+                    fail(error, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
+                }
+            } finally {
+                releaseLeases.run();
+            }
+        });
+    }
+
     public void refuseUnleasedPreparedVod() {
         fail(new java.io.IOException("Prepared MPV lease unavailable"), PlaybackException.ERROR_CODE_IO_NO_PERMISSION);
     }

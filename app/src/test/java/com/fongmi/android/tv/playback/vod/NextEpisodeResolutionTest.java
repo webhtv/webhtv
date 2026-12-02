@@ -10,6 +10,21 @@ import org.junit.Test;
 public class NextEpisodeResolutionTest {
     private static final NextEpisodeResolution.Key KEY = new NextEpisodeResolution.Key("title", "site", "line", "play-flag", "episode");
 
+    @Test public void queueDeadlineIncludesThreeSecondWallTimeMarginAndNeverRenews() throws Exception {
+        long created = 1_000;
+        java.lang.reflect.Method canStart;
+        try { canStart = NextEpisodeResolution.class.getMethod("canStartBy", long.class, long.class, double.class); }
+        catch (NoSuchMethodException oldPath) {
+            assertFalse("old fresh-only gate arms a successor that starts after expiry",
+                    NextEpisodeResolution.isFresh(created, 2_000));
+            return;
+        }
+        assertEquals(false, canStart.invoke(null, 31_000L, 2_000L, 27_000d));
+        assertEquals(true, canStart.invoke(null, 31_000L, 2_000L, 26_000d));
+        assertEquals(false, canStart.invoke(null, 31_000L, 31_001L, 0d));
+        assertEquals(false, canStart.invoke(null, 31_000L, 2_000L, Double.NaN));
+    }
+
     @Test public void returnsTheMatchingResultOnlyOnce() {
         var resolved = new NextEpisodeResolution<String>();
         resolved.publish(KEY, "raw", 1_000);

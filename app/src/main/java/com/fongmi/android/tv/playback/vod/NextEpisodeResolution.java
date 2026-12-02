@@ -44,6 +44,13 @@ public final class NextEpisodeResolution<T> {
         return previous.value();
     }
 
+    public static long startBy(long readyAt) { return readyAt > Long.MAX_VALUE - MAX_AGE_MS ? Long.MAX_VALUE : readyAt + MAX_AGE_MS; }
+
+    public static boolean canStartBy(long startBy, long now, double remainingWallMs) {
+        return now >= 0 && startBy > now && Double.isFinite(remainingWallMs) && remainingWallMs >= 0
+                && remainingWallMs + 3_000 <= startBy - now;
+    }
+
     public static boolean isFresh(long readyAt, long now) { return now >= readyAt && now - readyAt <= MAX_AGE_MS; }
 
     public void clear() { entry = null; }

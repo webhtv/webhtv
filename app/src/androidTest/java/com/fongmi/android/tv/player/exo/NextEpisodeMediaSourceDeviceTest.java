@@ -655,8 +655,30 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
     }
 
-    @Test public void realExoOwnedSuccessorSurvivesThirtySecondResolveAge() throws Exception {
+    @Test public void realExoExpiredSuccessorIsDetachedBeforeNaturalRefresh() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, false, true, false, DiagnosticCase.QUEUE_LIFETIME);
+    }
+
+    @Test public void realExoShortEpisodeButtonReusesPreparedNextBeforeFifteenSeconds() throws Exception {
+        checkRealVodPage(false, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.EXPLICIT_NEXT);
+    }
+
+    @Test public void realMpvShortEpisodeButtonStartsItsProtectedPreparedSuccessor() throws Exception {
+        checkRealVodPage(false, false, true, false, PlayerSetting.MPV, false, false, false, DiagnosticCase.MPV_EXPLICIT_NEXT);
+    }
+
+    @Test public void adaptiveSlowResolveManualNextEnabledThreeSamples() throws Exception {
+        for (int sample = 0; sample < 3; sample++)
+            checkRealVodPage(false, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.PERF_MANUAL_ENABLED);
+    }
+
+    @Test public void adaptiveSlowResolveManualNextDisabledThreeSamples() throws Exception {
+        for (int sample = 0; sample < 3; sample++)
+            checkRealVodPage(false, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.PERF_MANUAL_DISABLED);
+    }
+
+    @Test public void adaptiveSlowResolveNaturalEofRefreshesAtMostOnce() throws Exception {
+        checkRealVodPage(true, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.PERF_NATURAL);
     }
 
     @Test public void expiredRawResolutionCannotBeAdmitted() throws Exception {
@@ -750,7 +772,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(true, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.RECOVERY_HANDOFF);
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS, OPAQUE_MULTI_HLS, MPV_TYPE_FOUR, SUBTITLE_HANDOFF, RECOVERY_HANDOFF }
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS, OPAQUE_MULTI_HLS, MPV_TYPE_FOUR, SUBTITLE_HANDOFF, RECOVERY_HANDOFF, EXPLICIT_NEXT, MPV_EXPLICIT_NEXT, PERF_MANUAL_ENABLED, PERF_MANUAL_DISABLED, PERF_NATURAL }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -780,6 +802,9 @@ public class NextEpisodeMediaSourceDeviceTest {
         boolean previousLogging = com.github.catvod.crawler.DebugLogStore.isEnabled();
         String commandMarker = "vod-actor-fixture-" + UUID.randomUUID();
         boolean mpv = kernel == com.fongmi.android.tv.setting.PlayerSetting.MPV;
+        boolean performance = diagnostic == DiagnosticCase.PERF_MANUAL_ENABLED
+                || diagnostic == DiagnosticCase.PERF_MANUAL_DISABLED || diagnostic == DiagnosticCase.PERF_NATURAL;
+        boolean explicitNext = diagnostic == DiagnosticCase.EXPLICIT_NEXT || diagnostic == DiagnosticCase.MPV_EXPLICIT_NEXT;
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var network = context().getSystemService(android.net.ConnectivityManager.class);
         var active = network.getActiveNetwork();
@@ -798,8 +823,10 @@ public class NextEpisodeMediaSourceDeviceTest {
         boolean previousAutoPlay = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
         boolean previousAutoChange = PlayerSetting.isAutoChange();
         try (var server = new Fixture(host, makeMp4(context()))) {
-            server.currentMp4 = makeMp4(context(), terminal ? 7
-                    : diagnostic == DiagnosticCase.TAIL ? 17 : diagnostic == DiagnosticCase.TAIL_START ? 9 : 24);
+            server.currentMp4 = makeMp4(context(), performance ? 53 : terminal ? 7
+                    : diagnostic == DiagnosticCase.TAIL ? 17 : diagnostic == DiagnosticCase.TAIL_START ? 9
+                    : explicitNext || diagnostic == DiagnosticCase.QUEUE_LIFETIME ? 12 : 24);
+            if (performance) server.resolveDelayMs = 13_000;
             if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF || diagnostic == DiagnosticCase.RECOVERY_HANDOFF) {
                 try (var input = context().getAssets().open("exo-ass/sample-embedded.mkv")) {
                     var bytes = new java.io.ByteArrayOutputStream();
@@ -821,7 +848,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             boolean opaqueHls = diagnostic == DiagnosticCase.OPAQUE_MULTI_HLS;
             boolean sniffedProgressive = diagnostic == DiagnosticCase.EXTENSIONLESS || transportStream;
             boolean typeFour = diagnostic == DiagnosticCase.TYPE_FOUR || diagnostic == DiagnosticCase.MPV_TYPE_FOUR
-                    || diagnostic == DiagnosticCase.QUEUE_LIFETIME
+                    || diagnostic == DiagnosticCase.QUEUE_LIFETIME || diagnostic == DiagnosticCase.MPV_EXPLICIT_NEXT
                     || sniffedProgressive || opaqueHls;
             server.extensionless = sniffedProgressive;
             if (sniffedProgressive) server.publicNext = server.url((transportStream ? "download-next.mpd" : "download-next") + "?sign=a|b");
@@ -860,7 +887,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 if (python && !background) com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(false);
                 com.fongmi.android.tv.setting.PlayerSetting.putBackground(1);
                 com.fongmi.android.tv.setting.KernelPerformanceSetting.putPreload(kernel, mpv);
-                com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+                com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(diagnostic != DiagnosticCase.PERF_MANUAL_DISABLED);
             });
             var intent = new android.content.Intent(context(), com.fongmi.android.tv.ui.activity.VideoActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("key", siteKey)
@@ -888,7 +915,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                             is.xyz.mpv.MPVLib.setPropertyString("options/cache-secs", "60");
                             is.xyz.mpv.MPVLib.setPropertyString("options/demuxer-readahead-secs", "60");
                         }
-                        fixture.setPlaybackSpeed(1f);
+                        fixture.setPlaybackSpeed(diagnostic == DiagnosticCase.MPV_EXPLICIT_NEXT ? 0.5f : 1f);
                         fixture.seekTo(0);
                         com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(true);
                         fixture.play();
@@ -917,8 +944,10 @@ public class NextEpisodeMediaSourceDeviceTest {
                     System.out.println("P12_QTEST initialPos=" + fixturePlayer.getCurrentPosition()
                             + " dur=" + fixturePlayer.getDuration() + " rate=" + fixturePlayer.getPlaybackParameters().speed
                             + " buffer=" + fixturePlayer.getTotalBufferedDuration());
-                    fixturePlayer.setPlaybackSpeed(1f);
-                    fixturePlayer.seekTo(0);
+                    if (!explicitNext && !performance) {
+                        fixturePlayer.setPlaybackSpeed(1f);
+                        fixturePlayer.seekTo(0);
+                    }
                 });
                 awaitPage(() -> {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
@@ -940,6 +969,10 @@ public class NextEpisodeMediaSourceDeviceTest {
             String content = siteKey + com.fongmi.android.tv.db.AppDatabase.SYMBOL + id
                     + com.fongmi.android.tv.db.AppDatabase.SYMBOL + com.fongmi.android.tv.api.config.VodConfig.getCid();
             String identity = NextEpisodeCache.identity(content, server.url("episode.mp4"), "");
+            if (performance) {
+                checkAdaptivePerformance(page.get(), server, diagnostic != DiagnosticCase.PERF_MANUAL_DISABLED, automatic);
+                return;
+            }
             if (terminal) {
                 main(() -> {
                     try {
@@ -1121,13 +1154,17 @@ public class NextEpisodeMediaSourceDeviceTest {
                         }, 16_000, "release the already started resolver only after the old Exo buffer is a confirmed sub-12s tail");
                     } finally { server.tailResolveGate.countDown(); }
                 }
-                if (mpv) {
+                if (mpv && !explicitNext) {
                     awaitPage(() -> queuePlayer.get() instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv
                             && nativeMpv.hasPrefetchedProtectedVod()
-                            && isPlayingPageUri(page.get(), server.currentPlaybackUrl()), 18_000,
-                            "libmpv must append and fetch a protected successor before the predecessor ends");
-                } else if (!rejected) awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2,
-                        10_000, "a real native successor must be appended while current playback continues");
+                            && isPlayingPageUri(page.get(), server.currentPlaybackUrl()), 45_000,
+                            "libmpv must fetch a protected successor once fresh raw covers the native start deadline");
+                } else if (!mpv && !rejected) {
+                    if (explicitNext) awaitPage(() -> preparedPageDraftReady(page.get()), 10_000,
+                            "explicit next requires a completed protected draft, not a natural-start queue slot");
+                    else awaitPage(() -> queuePlayer.get().getMediaItemCount() == 2, 45_000,
+                            "native successor must be appended once its fresh address covers natural start");
+                }
                 if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF || diagnostic == DiagnosticCase.RECOVERY_HANDOFF) {
                     awaitPage(() -> server.nextMediaBytes.get() > 0 && isPlayingPageUri(page.get(), server.currentPlaybackUrl())
                                     && queuePlayer.get().getTotalBufferedDuration() > queuePlayer.get().getDuration()
@@ -1143,15 +1180,16 @@ public class NextEpisodeMediaSourceDeviceTest {
                 if (diagnostic == DiagnosticCase.QUEUE_LIFETIME) {
                     main(() -> {
                         var nativePlayer = queuePlayer.get();
-                        assertTrue("leave enough media time to cross the clock boundary", nativePlayer.getDuration() - nativePlayer.getCurrentPosition() > 19_000);
-                        nativePlayer.setPlaybackSpeed(0.55f);
+                        assertTrue("slow playback must leave over 34 wall seconds to cross the clock boundary",
+                                (nativePlayer.getDuration() - nativePlayer.getCurrentPosition()) / 0.4 > 34_000);
+                        nativePlayer.setPlaybackSpeed(0.4f);
                     });
                     long admittedBy = android.os.SystemClock.elapsedRealtime();
                     awaitPage(() -> android.os.SystemClock.elapsedRealtime() - admittedBy >= 31_000,
-                            36_000, "real queued successor must age beyond the raw address limit");
+                            36_000, "unstarted successor must age beyond the raw address limit");
                     main(() -> {
                         assertTrue("predecessor must still be playing", isPlayingPageUri(page.get(), server.currentPlaybackUrl()));
-                        assertEquals("raw result age alone must not evict the already native successor", 2, queuePlayer.get().getMediaItemCount());
+                        assertEquals("expired unstarted successor must be detached", 1, queuePlayer.get().getMediaItemCount());
                     });
                 }
                 if (seekAfterReady) {
@@ -1169,7 +1207,20 @@ public class NextEpisodeMediaSourceDeviceTest {
             }
             int starts = server.startRequests.get();
             if (!python) assertTrue(starts > 0);
-            if (!automatic) {
+            if (explicitNext) {
+                if (mpv) awaitPage(() -> debugAfter(commandMarker).contains("actor=prepare phase=prepared_result_ready"),
+                        6_000, "early MPV raw must complete before the explicit foreground projection");
+                if (mpv) main(() -> assertFalse("manual fixture exercises raw-only foreground projection", preparedPageDraftReady(page.get())));
+                var next = com.fongmi.android.tv.ui.activity.VideoActivity.class.getDeclaredMethod("checkNext");
+                next.setAccessible(true);
+                main(() -> {
+                    assertTrue("explicit next must use a ready candidate in the first 15 media seconds",
+                            queuePlayer.get().getCurrentPosition() < 15_000);
+                    assertTrue(isPlayingPageUri(page.get(), server.currentPlaybackUrl()));
+                    try { next.invoke(page.get()); }
+                    catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+                });
+            } else if (!automatic) {
                 var activityClass = com.fongmi.android.tv.ui.activity.VideoActivity.class;
                 var getFlag = activityClass.getDeclaredMethod("getFlag");
                 getFlag.setAccessible(true);
@@ -1182,10 +1233,25 @@ public class NextEpisodeMediaSourceDeviceTest {
                     }
                 });
             }
+            if (mpv && explicitNext) {
+                awaitPage(() -> preparedMpvPageIsPlaying(page.get(), "opaque-next", queuePlayer.get()), 20_000,
+                        "manual next must render through the adopted protected MPV lease");
+                assertEquals("manual MPV reuses the completed raw rather than resolving again", 1, server.nextResolutions.get());
+                String since = debugAfter(commandMarker);
+                assertTrue(since.contains("phase=manual_raw_result_reserved"));
+                assertTrue(since.contains("phase=explicit_next_projecting"));
+                assertTrue(since.contains("phase=explicit_next_accepted"));
+                assertTrue(since.contains("actor=handoff phase=source_committed"));
+                return;
+            }
             awaitPage(() -> isPlayingPageUri(page.get(), server.nextPlaybackUrl()), automatic ? 55_000 : 20_000,
                     "real episode 2 playing");
             if (python) {
-                assertEquals("a refusal triggers one ordinary resolve; a safe result is reused", rejected ? 2 : 1, server.nextResolutions.get());
+                if (rejected || diagnostic == DiagnosticCase.QUEUE_LIFETIME)
+                    assertEquals("a refusal or expired draft requires one fresh resolve", 2, server.nextResolutions.get());
+                else if (automatic) assertTrue("natural start permits only the early resolve and one measured late refresh",
+                        server.nextResolutions.get() >= 1 && server.nextResolutions.get() <= 2);
+                else assertEquals("manual next consumes the completed candidate once", 1, server.nextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
                 if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour
                         || diagnostic == DiagnosticCase.TAIL_START || (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF || diagnostic == DiagnosticCase.RECOVERY_HANDOFF)) {
@@ -1231,7 +1297,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
                     });
                 }
-                if (!mpv) assertTrue("positive and rejected cases must both exercise the native queue", queueSeen.get());
+                if (!mpv && !explicitNext) assertTrue("natural and rejected cases must exercise the native queue", queueSeen.get());
                 main(() -> {
                     var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
                     if (mpv) {
@@ -1241,7 +1307,8 @@ public class NextEpisodeMediaSourceDeviceTest {
                                 nativeMpv.getLastProtectedVodMediaId());
                     } else if (!rejected) {
                         org.junit.Assert.assertSame("switch must keep the same native player", queuePlayer.get(), view.getPlayer());
-                        assertTrue("Player reported AUTO without a fresh setMediaItem", nativeTransition.get());
+                        if (diagnostic != DiagnosticCase.EXPLICIT_NEXT)
+                            assertTrue("Player reported AUTO without a fresh setMediaItem", nativeTransition.get());
                         assertEquals("one predecessor was removed at commit", 1, view.getPlayer().getMediaItemCount());
                     }
                     var extras = view.getPlayer().getCurrentMediaItem().requestMetadata.extras;
@@ -1294,6 +1361,97 @@ public class NextEpisodeMediaSourceDeviceTest {
         int where = log.indexOf(marker);
         assertTrue("diagnostic snapshot must retain test boundary", where >= 0);
         return log.substring(where);
+    }
+
+    private static boolean preparedPageDraftReady(com.fongmi.android.tv.ui.activity.VideoActivity page) {
+        try {
+            var field = page.getClass().getDeclaredField("mNextEpisodePreload"); field.setAccessible(true);
+            var target = page.getClass().getDeclaredMethod("nextEpisodePreloadTarget"); target.setAccessible(true);
+            var player = ((androidx.media3.ui.PlayerView) page.findViewById(com.fongmi.android.tv.R.id.exo)).getPlayer();
+            return ((NextEpisodePreload) field.get(page)).peekPlaylistResult(player, (NextEpisodePreload.Target) target.invoke(page),
+                    android.os.SystemClock.elapsedRealtime()) != null;
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static boolean preparedMpvPageIsPlaying(com.fongmi.android.tv.ui.activity.VideoActivity page, String episodeId, Player expected) {
+        try {
+            var view = (androidx.media3.ui.PlayerView) page.findViewById(com.fongmi.android.tv.R.id.exo);
+            var player = view.getPlayer();
+            var item = player == null ? null : player.getCurrentMediaItem();
+            var historyField = page.getClass().getDeclaredField("mHistory"); historyField.setAccessible(true);
+            var history = (com.fongmi.android.tv.bean.History) historyField.get(page);
+            var ownerMethod = com.fongmi.android.tv.ui.activity.PlaybackActivity.class.getDeclaredMethod("player");
+            ownerMethod.setAccessible(true);
+            var owner = (com.fongmi.android.tv.player.PlayerManager) ownerMethod.invoke(page);
+            return player == expected && player instanceof androidx.media3.mpvplayer.MpvPlayer && player.isPlaying()
+                    && player.getCurrentPosition() > 0 && owner.hasRenderedVodFrame() && item != null
+                    && item.localConfiguration != null && "127.0.0.1".equals(item.localConfiguration.uri.getHost())
+                    && item.requestMetadata.extras != null && item.requestMetadata.extras.getBoolean(SiteApi.PREPARED_TRANSPORT)
+                    && history != null && "Episode 2".equals(history.getVodRemarks()) && episodeId.equals(history.getEpisodeUrl());
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static void checkAdaptivePerformance(com.fongmi.android.tv.ui.activity.VideoActivity page, Fixture server,
+            boolean enabled, boolean automatic) throws Exception {
+        var player = new AtomicReference<ExoPlayer>();
+        var frame = new java.util.concurrent.atomic.AtomicLong();
+        var requestAt = new java.util.concurrent.atomic.AtomicLong();
+        var rebuffer = new AtomicInteger();
+        var dropped = new AtomicInteger();
+        long cpuStart = android.os.Process.getElapsedCpuTime();
+        main(() -> {
+            var nativePlayer = (ExoPlayer) ((androidx.media3.ui.PlayerView) page.findViewById(com.fongmi.android.tv.R.id.exo)).getPlayer();
+            player.set(nativePlayer);
+            assertTrue("controlled short-drama fixture must be about 105 seconds", nativePlayer.getDuration() >= 104_000
+                    && nativePlayer.getDuration() <= 106_500);
+            nativePlayer.addListener(new Player.Listener() {
+                @Override public void onPlaybackStateChanged(int state) {
+                    if (state == Player.STATE_BUFFERING && requestAt.get() == 0 && isPlayingPredecessor()) rebuffer.incrementAndGet();
+                }
+                private boolean isPlayingPredecessor() {
+                    var item = nativePlayer.getCurrentMediaItem();
+                    return item != null && item.localConfiguration != null
+                            && server.currentPlaybackUrl().equals(item.localConfiguration.uri.toString());
+                }
+                @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                    if (automatic && item != null && item.requestMetadata.mediaUri != null
+                            && server.nextPlaybackUrl().equals(item.requestMetadata.mediaUri.toString()))
+                        requestAt.compareAndSet(0, android.os.SystemClock.elapsedRealtime());
+                }
+            });
+            nativePlayer.addAnalyticsListener(new AnalyticsListener() {
+                @Override public void onRenderedFirstFrame(EventTime time, Object output, long renderTimeMs) {
+                    if (time.timeline.isEmpty()) return;
+                    var item = time.timeline.getWindow(time.windowIndex, new androidx.media3.common.Timeline.Window()).mediaItem;
+                    if (item.requestMetadata.mediaUri != null && server.nextPlaybackUrl().equals(item.requestMetadata.mediaUri.toString()))
+                        frame.compareAndSet(0, android.os.SystemClock.elapsedRealtime());
+                }
+                @Override public void onDroppedVideoFrames(EventTime time, int count, long elapsedMs) {
+                    if (requestAt.get() == 0) dropped.addAndGet(count);
+                }
+            });
+        });
+        long earlyBytes;
+        if (!automatic) {
+            awaitPage(() -> isPlayingPageUri(page, server.currentPlaybackUrl()) && player.get().getCurrentPosition() >= 30_000,
+                    36_000, "manual next must be issued at actual playback 30 seconds");
+            assertEquals("early raw should complete despite the 13-second resolver", enabled ? 1 : 0, server.nextResolutions.get());
+            earlyBytes = server.nextMediaBytes.get();
+            assertTrue("early Exo media remains inside the 2 MiB branch budget", earlyBytes <= 2L * 1024 * 1024);
+            var next = page.getClass().getDeclaredMethod("checkNext"); next.setAccessible(true);
+            main(() -> {
+                requestAt.set(android.os.SystemClock.elapsedRealtime());
+                try { next.invoke(page); } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+            });
+        } else earlyBytes = 0;
+        awaitPage(() -> frame.get() > 0 && isPlayingPageUri(page, server.nextPlaybackUrl()), automatic ? 120_000 : 23_000,
+                "the accepted successor must actually render its first frame");
+        assertEquals("no foreground rebuffer is allowed", 0, rebuffer.get());
+        assertEquals("manual uses one resolve; natural uses at most one late refresh", automatic ? 2 : 1, server.nextResolutions.get());
+        System.out.println("E_SP14_PERF enabled=" + enabled + " automatic=" + automatic
+                + " latencyMs=" + (frame.get() - requestAt.get()) + " rebuffer=" + rebuffer.get()
+                + " dropped=" + dropped.get() + " processCpuMs=" + (android.os.Process.getElapsedCpuTime() - cpuStart)
+                + " resolves=" + server.nextResolutions.get() + " earlyBytes=" + earlyBytes);
     }
 
     private static boolean isPlayingPageUri(android.app.Activity activity, String uri) {
@@ -1819,6 +1977,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         final AtomicInteger refusedProxyRequests = new AtomicInteger();
         final AtomicInteger nextResolutions = new AtomicInteger();
         volatile java.util.concurrent.CountDownLatch tailResolveGate;
+        volatile long resolveDelayMs = 1_250;
         static final byte[] AES_KEY = "queue-test-key!!".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         final AtomicInteger masterGets = new AtomicInteger();
         final AtomicInteger aesKeyGets = new AtomicInteger();
@@ -1904,7 +2063,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             }
             if (pythonFixture && uri.equals("/resolve-python")) {
                 int count = nextResolutions.incrementAndGet();
-                if (tailResolveGate == null) android.os.SystemClock.sleep(1_250);
+                if (tailResolveGate == null) android.os.SystemClock.sleep(resolveDelayMs);
                 else {
                     try { tailResolveGate.await(20, java.util.concurrent.TimeUnit.SECONDS); }
                     catch (InterruptedException e) { Thread.currentThread().interrupt(); }

@@ -289,6 +289,25 @@ public final class VodMpvQueueTransport implements Closeable {
         }
     }
 
+    /** Matches the immutable foreground projection, never merely another loopback lease. */
+    public boolean matchesPreparedSource(String url, Map<String, String> sourceHeaders) {
+        try {
+            Headers.Builder fixed = new Headers.Builder();
+            if (sourceHeaders != null) {
+                for (var header : sourceHeaders.entrySet()) {
+                    if (!TRANSPORT_HEADERS.contains(header.getKey().toLowerCase(Locale.ROOT)))
+                        fixed.set(header.getKey(), header.getValue());
+                }
+            }
+            synchronized (active) {
+                return !closed && playbackUrl != null && upstream.equals(HttpUrl.get(url))
+                        && headers.toMultimap().equals(fixed.build().toMultimap());
+            }
+        } catch (RuntimeException refused) {
+            return false;
+        }
+    }
+
     public String playbackUrl() {
         return playbackUrl;
     }
