@@ -127,7 +127,9 @@ public class PreCache implements Player.Listener {
         stop("replace-media");
         this.playbackTraceId = PlaybackTrace.normalize(playbackTraceId);
         PriorityTaskDataSource.resetDiagnostics();
-        boolean enabled = PreloadSetting.isPreload(PlayerSetting.EXO);
+        boolean guardedSource = mediaItem.requestMetadata.extras != null
+                && mediaItem.requestMetadata.extras.getBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT);
+        boolean enabled = !guardedSource && PreloadSetting.isPreload(PlayerSetting.EXO);
         PreCacheEligibility eligibility = eligibility(mediaItem);
         if (BuildConfig.DEBUG) {
             Log.i(TAG, "start enabled=" + enabled
@@ -536,6 +538,7 @@ public class PreCache implements Player.Listener {
             clearSeek();
             return true;
         }
+        if (NextEpisodePreload.yieldToCurrentEpisode()) return true;
         long bitrate = getSelectedBitrate();
         long estimatedBytes = ExoPlaybackDiagnostics.estimateBytes(bitrate, lengthMs);
         ObservedMediaBitrateEstimator.Estimate media = PlaybackAnalyticsListener.getMediaBitrateEstimate();

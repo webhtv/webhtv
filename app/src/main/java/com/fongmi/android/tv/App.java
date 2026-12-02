@@ -2,6 +2,8 @@ package com.fongmi.android.tv;
 
 import android.app.Activity;
 import android.app.Application;
+
+import com.fongmi.android.tv.playback.vod.isolation.VodResolveService;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -135,7 +137,8 @@ public class App extends Application implements Application.ActivityLifecycleCal
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.identify(base)) return;
         boolean errorProcess = CrashReport.isErrorProcess(base);
         crashPageProcess = errorProcess;
-        lightweightProcess = errorProcess || PlaybackRecoveryMonitor.isRecoveryProcess(base);
+        lightweightProcess = errorProcess || PlaybackRecoveryMonitor.isRecoveryProcess(base)
+                || VodResolveService.isWorkerProcess(base);
         if (lightweightProcess) {
             if (errorProcess) Init.set(base);
             return;

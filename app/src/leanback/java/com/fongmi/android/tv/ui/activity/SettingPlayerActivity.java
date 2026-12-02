@@ -132,6 +132,10 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.backBuffer.setOnClickListener(this::setBackBuffer);
         mBinding.playCache.setOnClickListener(this::setPlayCache);
         mBinding.preload.setOnClickListener(this::setPreload);
+        mBinding.nextEpisodePreload.setOnClickListener(view -> {
+            PreloadSetting.putNextEpisodePreload(!PreloadSetting.isNextEpisodePreload());
+            setNextEpisodePreloadText();
+        });
         mBinding.preloadThread.setOnClickListener(this::setPreloadThread);
         mBinding.preloadSize.setOnClickListener(this::setPreloadSize);
         mBinding.preloadTime.setOnClickListener(this::setPreloadTime);
@@ -358,7 +362,14 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         setPerformanceText();
     }
 
+    private void setNextEpisodePreloadText() {
+        int kernel = PlayerSetting.getPlayer();
+        mBinding.nextEpisodePreload.setVisibility(kernel == PlayerSetting.EXO || kernel == PlayerSetting.MPV ? View.VISIBLE : View.GONE);
+        mBinding.nextEpisodePreloadText.setText(getSwitch(PreloadSetting.isNextEpisodePreload()));
+    }
+
     private void setPreloadText() {
+        setNextEpisodePreloadText();
         boolean preload = PreloadSetting.isPreload();
         mBinding.preloadText.setText(getSwitch(preload));
         mBinding.preloadThread.setVisibility(preload ? View.VISIBLE : View.GONE);
@@ -457,6 +468,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.backBuffer.setVisibility(View.GONE);
         mBinding.playCache.setVisibility(View.GONE);
         mBinding.preload.setVisibility(View.GONE);
+        setNextEpisodePreloadText();
         mBinding.preloadThread.setVisibility(View.GONE);
         mBinding.preloadSize.setVisibility(View.GONE);
         mBinding.preloadTime.setVisibility(View.GONE);

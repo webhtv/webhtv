@@ -171,6 +171,11 @@
         </receiver>
 
         <service
+            android:name=".playback.vod.isolation.VodResolveService"
+            android:exported="false"
+            android:process=":vod_preload" />
+
+        <service
             android:name=".service.PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">

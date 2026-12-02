@@ -17,6 +17,7 @@ import com.bumptech.glide.RequestBuilder;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.TmdbEpisode;
+import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.databinding.AdapterEpisodeBinding;
 import com.fongmi.android.tv.databinding.AdapterEpisodeCardBinding;
 import com.fongmi.android.tv.setting.Setting;
@@ -120,8 +121,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     }
 
     public int getPosition() {
-        for (int i = 0; i < mItems.size(); i++) if (mItems.get(i).isSelected()) return i;
-        return 0;
+        return VodPlaybackController.selectedEpisodePosition(mItems);
     }
 
     public List<Episode> getItems() {
@@ -146,17 +146,8 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         return mItems.isEmpty() ? new Episode() : mItems.get(getPosition());
     }
 
-    public Episode getNext() {
-        int current = getPosition();
-        int max = getItemCount() - 1;
-        current = ++current > max ? max : current;
-        return mItems.get(current);
-    }
-
-    public Episode getPrev() {
-        int current = getPosition();
-        current = --current < 0 ? 0 : current;
-        return mItems.get(current);
+    public Episode getRelative(int offset) {
+        return VodPlaybackController.relativeEpisode(mItems, offset);
     }
 
     public void setNextFocusDown(int nextFocusDown) {
