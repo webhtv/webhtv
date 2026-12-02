@@ -17,10 +17,10 @@ public final class CencRegistry {
     private static final String TAG = "cenc";
     private static final int MAX_ENTRIES = 8;
 
-    private static final Map<String, Entry> ENTRIES = new LinkedHashMap<>(8, 0.75f, true) {
+    private static final Map<String, Item> ENTRIES = new LinkedHashMap<>(8, 0.75f, true) {
 
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Entry> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<String, Item> eldest) {
             return size() > MAX_ENTRIES;
         }
     };
@@ -28,12 +28,12 @@ public final class CencRegistry {
     private CencRegistry() {
     }
 
-    public static final class Entry {
+    public static final class Item {
 
         final CencIndex index;
         final byte[] key;
 
-        Entry(CencIndex index, byte[] key) {
+        Item(CencIndex index, byte[] key) {
             this.index = index;
             this.key = key;
         }
@@ -66,7 +66,7 @@ public final class CencRegistry {
                 return false;
             }
             synchronized (ENTRIES) {
-                ENTRIES.put(url, new Entry(index, key));
+                ENTRIES.put(url, new Item(index, key));
             }
             SpiderDebug.log(TAG, "prepare ok samples=%d total=%d cost=%dms", index.sampleCount(), index.totalSize(), System.currentTimeMillis() - start);
             return true;
@@ -76,7 +76,7 @@ public final class CencRegistry {
         }
     }
 
-    public static Entry find(String url) {
+    public static Item find(String url) {
         if (url == null) return null;
         synchronized (ENTRIES) {
             return ENTRIES.get(url);

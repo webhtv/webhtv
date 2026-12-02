@@ -24,7 +24,7 @@ public final class CencDataSource implements DataSource {
     private static final String TAG = "cenc";
 
     private final DataSource upstream;
-    private CencRegistry.Entry entry;
+    private CencRegistry.Item entry;
     private CencCipher cipher;
     private long position;
     private long total;
