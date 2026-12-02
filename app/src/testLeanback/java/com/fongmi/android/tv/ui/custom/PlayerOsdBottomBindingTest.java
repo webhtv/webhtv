@@ -7,6 +7,7 @@ import android.view.View;
 import android.widget.TextView;
 
 import androidx.appcompat.view.ContextThemeWrapper;
+import androidx.media3.common.C;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
@@ -92,6 +93,28 @@ public class PlayerOsdBottomBindingTest {
         PlayerSetting.putOsdProgress(true);
         fixture.bindProgress(fixture.source.player);
         fixture.assertProgress("00:01 / 01:00", View.VISIBLE);
+    }
+
+    @Test
+    public void unknownDurationDefersPositionReadsUntilProgressIsVisible() {
+        Fixture fixture = new Fixture();
+        ProgressPlayerShadow player = fixture.source.shadow;
+        String previousText = fixture.progress.getText().toString();
+        for (long duration : new long[]{0, C.TIME_UNSET, -1, 0, C.TIME_UNSET}) {
+            player.duration = duration;
+            fixture.bindProgress(fixture.source.player);
+            fixture.assertProgress(previousText, View.GONE);
+        }
+        int hiddenPositionReads = player.positionReads;
+        assertEquals(5, player.durationReads);
+
+        player.duration = 120_000;
+        player.position = 17_000;
+        fixture.bindProgress(fixture.source.player);
+        fixture.assertProgress("00:17 / 02:00", View.VISIBLE);
+        assertEquals(6, player.durationReads);
+        assertEquals(1, player.positionReads - hiddenPositionReads);
+        assertEquals(0, hiddenPositionReads);
     }
 
     @Test

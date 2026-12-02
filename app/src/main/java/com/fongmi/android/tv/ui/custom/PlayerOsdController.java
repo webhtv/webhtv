@@ -409,12 +409,12 @@ public class PlayerOsdController {
             bottomLeft.setVisibility(View.GONE);
             return;
         }
-        long position = Math.max(0, player.getPosition());
         long duration = Math.max(0, player.getDuration());
         if (duration <= 0) {
             bottomLeft.setVisibility(View.GONE);
             return;
         }
+        long position = Math.max(0, player.getPosition());
         String text = Util.timeMs(position) + " / " + Util.timeMs(duration);
         if (!TextUtils.equals(bottomLeft.getText(), text)) bottomLeft.setText(text);
         bottomLeft.setVisibility(View.VISIBLE);
