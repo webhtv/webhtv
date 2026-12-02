@@ -250,6 +250,8 @@ apply_media_patches() {
     "$patch_dir/media3-exo-av3a-dash-channel-config.patch"
     "$patch_dir/media3-exo-alac-wave.patch"
     "$patch_dir/media3-exo-ass-observer.patch"
+    "$patch_dir/media3-exo-period-clock-boundary.patch"
+    "$patch_dir/media3-exo-predecessor-eos-progress.patch"
     "$patch_dir/media3-playback-diagnostics.patch"
     "$patch_dir/media3-exo-avs3.patch"
   )
