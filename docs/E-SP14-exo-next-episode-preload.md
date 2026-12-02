@@ -107,3 +107,173 @@
 - 正式收尾：最终 Mobile APK/AndroidTest APK，Leanback 编译，3 项 JVM、4 项 Python、5558 Mobile 6/6、5556 实际命中。复审三轮发现的 Binder、路由、重解析、依赖、磁盘和 UI 旁路均逐一修正，最终设备用例覆盖守护失败一次冷回退。回滚专题或本地 merge，原 E-SP14 媒体预载独立保留；不推送。
 
 **Recovery anchor（接入）：** F:/wf 完成最终验收；正式产物已经在 5556 的 com.fongmi.android.tv.esp14proof。唯一下一步：原子提交专题并加 recovery 标签，在原 Silent1566 上保留真实两父合并；不碰原工作树 app/.cxx/ 和旧专题。
+
+## 2026-12-02 自适应下一集预载设计（仅方案，未实施）
+
+### 1. 决策、范围与基线
+
+- **已定目标：** 用户要求完善短剧预载设计，并选择同时覆盖“自然连播＋手动提前切集”。覆盖是尽早准备且命中时复用，不是承诺任意时刻、任意站源都瞬切；解析未完成、资源不足、结果失效仍立即走正常前台路径。
+- **不可变约束：** 当前集优先、默认关闭、仅一个逻辑相邻候选、既有可支持的站源与协议不扩张；保留前台 Source 生命周期、字幕/字体、诊断归属、DV、历史和播放偏好。只设计 App Java 接缝；不升级 Media3、MPV、FFmpeg、JNI、锁或制品，不修改 Lua/native 队列协议。
+- **设计假设：** 不新增用户可调阈值或“短剧”手动开关；按已知单集时长自动分类。短集分界 180 秒、以下时间/预算均为待测试的初始策略，不是 AndroidX 标准、最优值或已实测收益。若实际短剧大量超过此时长，只调整同一策略输入，不扩大站源权限。
+- **现状基线：** Silent1566 / `f50734b37cfc749c61344d695d1b97c7726d7412`，设计开始工作树干净。媒体锁为 `e3e922d5c01bc0b564849940fe589daf37360d15` / `1.11.0-alpha01-fongmi`（third_party/media-lock.json:2–6，gradle/libs.versions.toml:44）。本节不是历史设备记录的再次验收，也不是代码实施授权。
+
+### 2. 当前实现及不能只改常量的原因
+
+下列路径相对 app/src/main/java/com/fongmi/android/tv/；双端 Activity 单独列出。
+
+| 已核实事实 | 当前源码锚点 | 设计影响 |
+| --- | --- | --- |
+| 累计 15 秒**实际 playing 墙钟**，不是 seek 后 position；暂停不累计，单采样间隔须 ≤1500ms | playback/vod/VodPreloader.java:5–6,23–35 | 极短集、快进和高倍速可完全错过门槛；不能把 seek 到尾部算观看了 15 秒 |
+| Python 剩余实际时间 ≤32 秒；type-four 再限制 ≤25 秒 | player/exo/NextEpisodePreload.java:48,135–138；playback/vod/NextEpisodeResolution.java:7,55–57 | 105 秒短集要约 73/80 秒才允许解析，不能覆盖几秒后主动 next |
+| Exo READY/playing/非广告、已知时长，媒体缓冲 ≥6 秒或完整尾段；MPV 则要求完整剩余尾段等原生证据 | NextEpisodePreload.java:399–428 | 使用 buffered/speed 的真实可播余量；MPV 不套用 Exo 的 6 秒策略；现注释“12 秒”与常量不一致，实施时随该函数修正 |
+| validated/unmetered、省电/热压/内存和 owner/前台等门仍在 | NextEpisodePreload.java:435–453；leanback/.../VideoActivity.java:1182–1217；mobile/.../VideoActivity.java:1357–1396 | 提前不等于放开计费网络、后台或危险站源；opening/ending、音乐、PiP 等排除不得静默删除 |
+| raw 在收到解析结果后记录 created；结果与 SiteApi 各自检查 30 秒；投影/排队不刷新 created | SiteApi.java:266–295,572–577,646–652；NextEpisodePreload.java:723–724 | 不能重新 publish 或改时间戳续命；有效期和触发是不同问题 |
+| 已 queued 用 scope-only 验证，未设独立墙钟启动期限 | NextEpisodePreload.java:270–304；playback/vod/VodEpisodeQueue.java:74–102,261–285 | 长时间暂停/等候会超出 raw 复用期限；新设计须明确“尚未启动的候选”和“已成为当前集”的寿命差异 |
+| 手动 refresh 先 cancel queue 再 takePrepared；MPV/queueOnly 在 takePrepared 被明确拒绝；队列仅提交 AUTO | leanback/.../VideoActivity.java:3510–3528；mobile/.../VideoActivity.java:4175+；NextEpisodePreload.java:343–349；ui/player/ShortDramaQueueCoordinator.java:73–85 | 提前解析不自动带来手动收益；必须新增显式相邻意图及租约接管事务，不能把所有 MANUAL transition 放行 |
+| MPV commit 要求 native 已 transitioned，timeline 并未暴露可直接 seek 的下一项 | player/engine/MpvPlayerEngine.java:222–234；androidx/media3/mpvplayer/MpvPlayer.java:557,760–761,1961–1963 | 不伪造 AUTO、EOF 或直接 commit；手动通过 Java 受保护正式起播接管，不改 Lua 协议 |
+| Prepared record/scope 没有持久脚本指纹字段及消费时重验 | SiteApi.java:266–284,566–577 | 增加不可变 source revision/脚本摘要身份，不能把“生成时验证脚本”说成“消费时也已验证” |
+| 进程单 worker/active；流量 coordinator 是登记计数，不是互斥锁；PreCache 会抢占下一集 | NextEpisodePreload.java:49–50,552–565,675–691；ExoPreloadTrafficCoordinator.java:39–72；PreCache.java:491 | 保留实际 I/O 关闭后才释放登记的顺序；显式实现 foreground-first，不能由计数推断互斥 |
+
+5561 只读采样的 position≈8.6s/duration≈105.3s、开关 true、无专用预载 trace，只证明当时可观测状态，**不证明唯一故障原因，也不证明短剧分类或该 APK 与源码完全相同**。原始日志为临时本地采集，不将含地址/凭据的原文写入文档。
+
+### 3. 一手依据、备选与裁决
+
+访问日期均为 2026-12-02。A=规范/实际源码或测试；B=维护者说明/成熟项目先例。历史性能记录没有本轮重跑。
+
+| 来源 / revision / 等级 | 支持的事实、适用性与限制 | 决策影响 |
+| --- | --- | --- |
+| [FongMi/TV 原预载](https://github.com/FongMi/TV/commit/2112cb48cf6570818ac578df011925a0a3494369)，2112cb48cf6570818ac578df011925a0a3494369，VodPreloader/ExoPlayerSession，A | 单相邻候选、解析与正式请求分离、身份消费；10 秒/64MiB 是缓冲目标，不是实际网络硬上限；该提交无配套测试变更 | 采纳单候选及交付分离，不替换本地生产媒体源创建链 |
+| [FongMi seek 后续](https://github.com/FongMi/TV/commit/c2e3ca0e89ccdc2b2c288c5f89aa16ba804c6678)，c2e3ca0e89ccdc2b2c288c5f89aa16ba804c6678，A | 15 秒实际播放、同集 seek 保留身份；15 秒是项目策略而非平台要求 | 保留实际播放计时，短集采用较小自适应门槛 |
+| [AndroidX 官方概念](https://developer.android.com/media/media3/exoplayer/preloading-media/preloadmanager/concepts)，live docs，A | 应用决定预载量；过量预载浪费电和带宽；同 Builder 创建 player 并接用返回的 MediaSource。live 文档不保证锁定版全部 interface | 保留可取消、有限预取；不把官方示例当固定秒数依据 |
+| 锁定 sources JAR，DefaultPreloadManager:401–410、DefaultLoadControl:832–839、PreloadMediaSource:307–320,454–470，A；SHA256 f1d44a0ee7e38dbb7351a9beae3bf6ef796875e9b1b9c8f07ddd73fb0bd03def | Builder 覆盖本地 factory/renderers/selector/looper 等；前台 loading 时停止继续 preload，release 异步。它不能替第三方解析/HTTP 的取消兜底 | 保留本地 ASS/DV/诊断归属；单独管理取消与关闭凭据 |
+| [RFC9111](https://www.rfc-editor.org/rfc/rfc9111.html) §3.3–3.4,4.1–4.3 与 [RFC9110](https://www.rfc-editor.org/rfc/rfc9110.html) §13.1.5,15.3.7，固定 RFC，A | 新鲜度、Vary、完整范围、强验证器和 If-Range/206 语义；URL 签名寿命不等同媒体版本 | 不延长未知 URL 寿命、不改变缓存版本校验；签名/元数据/字节分别验 |
+| [AndroidX #3445](https://github.com/androidx/media/issues/3445)、[修复及测试](https://github.com/androidx/media/commit/10a6a1dfa2252bd30af9bc3a692bef2e87f8913c)，10a6a1dfa2252bd30af9bc3a692bef2e87f8913c，A/B | 重复 preload 会重复 onPrepared 而仅一次 onReleased；修复增加一次性保护及测试。锁定 JAR 仍有该模式；未证明当前窄缓存路径触发此缺陷 | 作为“换回 manager”备选的维护风险，**不授权修依赖、不把它列为当前生产故障** |
+| [Shaka 预载生命周期修复](https://github.com/shaka-project/shaka-player/commit/b256e998d94e89e6a91f43c61ba8bbe02ba96019)，b256e998d94e89e6a91f43c61ba8bbe02ba96019，docs/tutorials/preload.md 与 test/player_unit.js，A/B | 有限 manifest/首段准备，归属创建它的 player；销毁清理并有复用测试 | 借鉴显式归属，不将浏览器 MSE 结论外推为 Android 性能证明 |
+
+论文/基准类别：未找到能决定本项目阈值或证明短剧前台无损的可比证据；不扩大文献搜索。既有单站源 13.281 秒解析、约 1.016 秒切集首帧仅为历史现场，不是 A/B 性能基准。原抓取桥有一次模型摘要缺失，lead 已改用原始官方 HTML、RFC 文本及修复 patch 独立核验关键论断，无依赖升级。
+
+| 备选 | 优点 | 代价/结论 |
+| --- | --- | --- |
+| 不改 | 最少风险、不增加后台请求 | 短剧早切空窗保留，不能满足已定目标 |
+| 只扩大 25/32 秒或拉长 TTL | 改动少 | 不解决 15 秒、手动队列和资源争用；增加过期/无效请求风险，否决 |
+| 原样 FongMi / 换 DefaultPreloadManager | 有同源复用先例 | 本地 ASS/DV/诊断/工厂归属改造、流量硬界及锁定版生命周期风险较大，暂不采用 |
+| **推荐：自适应调度＋分层结果/载荷＋事务式交付** | 小 interface 集中触发、鲜度和取消，两个 engine adapter 保留现有实现 | 需补 Java 手动租约接缝及定向测试；收益取决于站源/时机，不能保证必中 |
+
+### 4. 架构与状态：一个候选，分层准备
+
+加深现有预载模块，不建立第二套播放控制器。页面只报告播放快照及切集意图；调度策略只返回带 reason 的决定；解析、缓存和 engine adapter 执行决定。所有状态变更与 claim 在应用线程串行，网络/脚本/指纹读取不放在 UI 线程。
+
+拟新增的内部 seam（设计签名，不是已存在的方法）：
+
+- **调度：** `NextEpisodePolicy.evaluate(PlaybackSample, CandidateView) -> Decision`。Decision 包含阶段动作、原因、解析/预取预算和下一次有意义的检查时刻；不在 Activity 重复阈值。
+- **消费：** `claimNext(TargetKey, AdvanceIntent, SessionToken) -> ClaimOutcome`；结果为 MISS、解析结果保留凭据或受保护媒体租约。AdvanceIntent 只允许 NATURAL 与经过验证的 EXPLICIT_ADJACENT_NEXT，任意手动选集不是 next。
+- **engine 适配：** `startClaimedNext(ClaimLease, Metadata) -> StartAcceptance`；一个本次 owner 专属、一次性的所有权事务。不得将新 interface 暴露为任意 URL/任意 index 跳转入口。
+
+PlaybackSample 显式区分 position、duration、speed、累计实际 playing 墙钟、首帧、可播缓冲及样本时间、seek-pending、前台需求、系统/网络/资源决策。CandidateKey 包含 owner/generation/session、标题、站点对象与类型、配置版本、api/ext/header/VIP/playUrl、脚本摘要/源 revision、当前集与相邻集、线路/flag、质量及起点身份；最后两项仅采用播放器已有可稳定取得的身份，无法证明等价时 MISS。
+
+状态不是“一个 ready 布尔”：
+
+```text
+WAIT_CURRENT -> RESOLVING -> RAW_READY -> VERIFYING -> STARTUP_READY -> QUEUED
+                       |             |                    |            |
+                       +---------- EXPIRED / YIELDED / INVALID --------+
+RAW_READY / STARTUP_READY / QUEUED --claim--> RESERVED --accept--> ACTIVE -> RELEASED
+任意未 ACTIVE 状态 --owner/target/config 改变或退出--> INVALID -> RELEASED
+```
+
+RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手动请求仍需正式路径要求的格式/路由/证书/身份验证。RAW_READY/验证/预取是同一个逻辑候选的不同阶段，不得并行占两个候选槽。cancelled 的实际 I/O 未退出前不启动第二个后台任务。
+
+### 5. 自适应触发与前台优先（初始策略）
+
+| 项目 | 决定 |
+| --- | --- |
+| 短集 | 已知 duration ≤180s；实际播放门槛 `clamp(duration/10, 0.5s, 3s)`。105s→3s，12s→1.2s，5s→0.5s。必须已有首帧；不能用媒体 position/seek 冒充实际播放 |
+| 长集 | 实际播放累计 15s 后允许早期解析；不再要求进入片尾窗口，以覆盖前段手动 next。未知 duration 暂保留原排除，不猜测直播/短剧 |
+| Exo 可播余量 | `runway = bufferedMediaMs / speed`，speed 必须有限正值。进入≥6s，退出<3s；入门连续健康 2s。已确认完整尾段可豁免余量，但仍需首帧且稳定 `clamp(duration/10,0.25s,1s)`，避免新 2s 稳定门再次挡住极短集 |
+| MPV | 不降低原有完整尾段/原生缓存证据；显式拒绝 seek-pending、非 READY/playing、广告。满足完整尾段但 source/transport 仍不支持时不强行启用 |
+| 快照陈旧 | 不超过现有 1500ms 采样间隔；长空洞不累计，也不把陈旧的“缓冲充足”当许可 |
+| 当前集优先 | 当前集起播/重缓冲、seek、foreground PreCache 请求、缓冲恶化、AutoPreloadPolicy 暂停、系统阻断，任一可撤销所有下一集后台 I/O；单纯低优先级标记不等于让路 |
+| 恢复迟滞 | 至少5s冷却、恢复后连续健康2s，并尊重现有 AutoPreloadPolicy 的10s/重缓冲后15s恢复限制，采用更保守者。恢复仍消耗本候选尝试额度，不重置计数 |
+| 暂停/后台/PiP | 暂停停 I/O，已完成身份可保留但鲜度继续流逝；后台/PiP/owner失效撤销候选与未接管队列。seek 保留同集身份和真实累计，但停 I/O、重新采样；不把 seek 变成一次新预算 |
+| 用户点 next | 立刻变成前台需求，不再受后台门槛；先撤销后台竞争。能安全 claim 的已完成部分立即使用，尚未完成/过期则普通前台解析，**不 join、不等待后台任务** |
+
+短集不要求已播放固定百分比，也不一开始下载下一整集。以首次满足安全条件时尽早解析、健康余量许可时预取有限起播数据为准。长集可早解析但不提前长期 arm 原生后继；后面按鲜度管理自然切集。
+
+### 6. 三种有效期与有限刷新
+
+1. **解析 payload：** 保留从真实结果收到时起算的 30s 上限；可信来源明确的更早到期时间可进一步收紧，但不猜 URL 查询参数、不因 ETag 存在而延长签名有效期。跨进程时间统一用客户端接收时的单调时钟；新 request 才能产生新 created。生产者未知期限时，30s 只是应用上限，失败仍冷回退，不宣称保证有效。
+2. **尚未启动的 queue/transport 租约：** `startBy=min(rawDeadline,可信凭据期限,transport可验证期限)`。创建 queue 前要求预计自然切集在 startBy 前并留3s余量；否则保留短时结果/载荷，不提前 arm 一个会长期过期的后继。期限耗尽只撤 successor，不能停止仍在播放的前驱。queue 阶段不再仅靠 scope 无限存活。
+3. **HTTP 媒体缓存：** 继续使用 NextEpisodeRequest/Cache 的 Date/Age/max-age 最早 deadline、请求头命名空间、Vary/认证拒收、强 ETag/Range/206 等规则，不被 raw 或 lease 续期。HTTP 期限已过则不能为提高命中而交付旧字节。HLS 完整片段、MP4 强版本续读按原规则。
+4. **已成为当前集：** RESERVED 尚未开始必须符合 startBy；正式播放接受事务后转 ACTIVE，raw TTL 不再截断当前集。后续网络/版本验证按既有正式播放契约；遇到401/403/版本不符按原有错误/一次冷回退，不把 ACTIVE 重新当后台续命。
+5. **有界刷新：** 每个前驱/相邻目标最多2次后台解析发起，包含超时、取消恢复在内：一次尽早准备；一次进入自然切集预备区且第一份已过期或即将不足时刷新。新的 source/选集是新身份；同集 seek/暂停/倍速变化不重置额度。相同已知不支持原因不重复探测；无周期性30s轮询。一直安全且现有结果能覆盖切集时，不刷新。
+6. **晚期刷新时刻：** 在首次早解析中分别记录本候选的实际解析墙钟耗时及投影/priming耗时（只存本会话，不做跨站持久学习）。已有成功样本时，`lead=clamp(解析耗时+min(准备耗时,5s)+3s余量,8s,解析timeout+5s+3s)`；首次未完成/无可靠样本时取27s（30s raw上限扣3s余量），超过这个时间仍无法完成就明确冷回退。仅当剩余实际时间首次进入lead且旧结果无法覆盖切集时，消费唯一晚期刷新额度。**不固定提前33s，也不设32s最低值**：快速1s解析约8s前刷新，使新raw自然落在切集前；约13s解析+1s准备约17s前刷新。执行耗时变动可导致MISS，完成时仍重新核验预计切集早于startBy，不因预测绕过TTL。按remainingMedia/speed比较；长集早期过期至晚期刷新之间手动next允许MISS，这是有限后台请求与未知URL寿命的边界，不承诺永久热备。
+7. **刷新不是并行第二候选：** invalidate旧 generation，停止并确认其 I/O/lease 退出，再为同一逻辑 next 发新 request。已 RESERVED/ACTIVE 的候选不得被晚期刷新夺走。
+
+### 7. 自然与手动共用交付，保留 engine 差异
+
+**公共顺序：** 记录旧集 history 的快照 → 在更改选集/普通 refresh/cancel 前按当前 owner/key 进行原子 reserve → 确认仍为逻辑相邻集且未过期 → engine adapter 接受并转移租约 → 使用一次正式生命周期提交新集历史、元数据、字幕与诊断；任一步失配则撤销 reserve，旧路径刷新一次。reserve 是所有权保留，不是已消费；没有 engine 接受就不能记作命中。UI 不执行磁盘/网络/脚本校验，需使用已准备的不可变 revision 快照。
+
+- **Exo：** 新鲜且可普通接用的 raw 继续正式 SiteApi/Source 生命周期；queueOnly 或已持有 prepared transport 的候选不能走旧 takePrepared 的豁免。已排队可由专属 adapter 请求明确的下一项位置，但用 EXPLICIT_ADJACENT_NEXT 验证并绑定 generation/mediaId/request nonce，不能接受任意 MANUAL 回调。未具备安全排队能力时使用原正式创建链，不挪用其他媒体会话创建的 MediaSource。
+- **MPV：** 不调用 commitProtectedVod 假装 native 已切换，不伪造 EOF/AUTO，不用忽略 index 的 seek。增加 Java-only 的“保留受保护 transport、退出旧 queue arm、将 pending lease 移至正式 active slot、按普通受保护 URI 起播”事务；start/stop/cancel 中必须识别本事务保留的租约，不能先关闭再复用。重新绑定字幕/诊断/轨道和广告时间线；旧集停止可保留专属租约，其他资源照常清理。
+- **MPV RAW_READY 无受保护 transport：** 允许进入正式验证/构建 transport 阶段，但这已经是用户触发的前台准备，不等待后台。只能省解析，不能宣称媒体已热备；验证失败正常冷路径一次。禁止直接把 raw URL 旁路交给 native。
+- **竞态：** 自动 ENDED 与用户点击、双击 next、迟到 LOADED/resolve、取消/回调都按 generation+intent nonce 在同一线程裁决。最多一个 reserve、一次接管、一次 history 提交和一次释放。成功路径不再执行会关闭已移交租约的旧 refresh；失败路径恢复普通 refresh，不能一边启动正式播放一边保留后台重试。
+- **保留边界：** 非相邻、上一集、跨线路/清晰度、opening/ending skip 等不证明等价时仍走旧路径；首版不顺便开放这些禁入场景。自然 autoplay=false不自动推进；明确用户 next仍按现有用户操作语义。MPV需要的接缝若被实际实现证明必须改变native/Lua协议，则该阶段阻塞并重新定界，不能偷改协议。
+
+### 8. 请求、字节与资源预算
+
+“5秒”是媒体缓冲目标，不是任务总期限；“2MiB”不是所有解析和队列的总流量。不得以单个 targetBufferBytes 推断 HTTP 总量。
+
+| 资源 | 已有事实 / 本方案规则 |
+| --- | --- |
+| 逻辑候选/后台并发 | 1个next、1个后台解析/预取任务；第二次刷新须等旧请求实际退出。前台正常请求不受这个后台计数限制，但必须先取消与它争抢的候选 |
+| 解析 | Python现有客户端25s超时、type-four单call8s；响应raw≤64KiB。每个前驱最多2次后台发起。Python隔离过程可能自行联网，**不宣称其网络字节能被Java2MiB计数覆盖**；取消须关Binder租约/进程任务，在退出证据前不重开 |
+| Exo直连早期媒体 | 保留5s目标、最多2MiB应用层实际媒体读取，先到者停止；控制/manifest单独记账，不能并行偷偷再读2MiB。无法在预算内构成安全可复用范围时降为解析就绪，切集仍正常 |
+| MPV早期阶段 | 先早解析；**不把原有10MiB native格式probe和长活warm连接直接提前到开头**。媒体priming首阶段仅在可用受保护transport支持早期预算/取消时进行，累计媒体读取2MiB内；不足以完成probe时不降低识别门，停早期priming并保留raw。用户next时转前台正式probe，或片尾使用原受保护路径 |
+| MPV既有片尾路径 | 当前warm prefix256KiB、manifest单体512KiB、native probe10MiB、请求数上限8（VodMpvQueueTransport.java:60–75）；这些不是累计总量证明。首阶段保留已有片尾兼容路径及其上限，不缩成2MiB而导致原站源退化。早期/片尾必须分项记账，不能宣传整集next总上限2MiB |
+| warm/transport寿命 | 持有底层连接也计入候选租约/实际I/O；raw或startBy到期、用户退出、前台需要带宽立即close，不能因clearTimeout而无限保留 |
+| 系统与网络 | validated+unmetered、省电/热压/lowMemory/已有policy暂停仍阻断后台；前台用户请求走原正式策略，不借预载放宽内部地址、代理、证书、重定向和DRM限制 |
+
+不新增下载线程池、跨站全局预测器、多集缓存或通用事件总线。第一阶段不试图给不受控第三方Python流量作虚假硬预算保证；若实际性能证明隔离取消不够，则关闭该适配路径的早触发，不降低当前集质量。
+
+### 9. 可观测性与验收矩阵
+
+复用已有SpiderDebug/播放诊断，不另建日志系统。按状态变化或拒绝原因变化输出一次，周期汇总限流；日志仅含trace/generation、脱敏target摘要、intent、phase/reason、actualPlayMs、runwayWallMs、remainingWallMs、rawAge/deadline余量、尝试序号、分项读取/取消关闭状态。禁止raw、完整URL、header值、脚本和凭据。即使在tick前被Activity挡住，也给出可诊断的disabled/no_adjacent/opening_skip/background等reason；不能靠“没日志”判断根因。
+
+测试通过 seam 驱动真实策略/租约，不只测试常量。时钟为注入的单调假时钟；生命周期和实际网络以集成/设备测试补证。
+
+| 验收组 | 必须观察到的结果 |
+| --- | --- |
+| 5/12/105秒短集、普通45分钟集 | 安全满足后按0.5/1.2/3/15s累计门槛发起；105s不再硬等73/80s。条件不足有明确reason；解析慢于整集时正常回退，不能承诺零等待 |
+| 未知时长、无首帧、广告、非READY、0/负/非有限倍速 | 不误判短剧、不产生后台许可；位置跳变不冒充实际播放 |
+| 0.5/1/2倍速、seek到片尾、暂停、采样空洞 | wall runway/remaining换算正确，actualPlay不按position增长；同集身份和额度不重置；恢复迟滞不抖动 |
+| 当前集争用 | 注入foreground PreCache/BUFFERING/3s退出门/AutoPreloadPolicy暂停；先取消下一集，再确认Call/Binder/transport真实关闭，登记只释放一次；无新后台启动穿越旧I/O退出 |
+| 30s新鲜度/queued期限/倒退时钟 | TTL边界遵循现有age≤30s，startBy要求留足3s；不重置created。过期successor撤销但前驱继续，ACTIVE不因旧raw TTL中断 |
+| 早解析及晚刷新 | 总后台解析≤2，seek/暂停不能续预算；raw过期空窗MISS；1s快解析与13s慢解析分别按本候选耗时安排晚期刷新，快结果不因过早发起在EOF前过期；变慢导致MISS仍冷回退；新request取新created且不混旧generation，无每30s轮询 |
+| 手动/自然Exo、MPV | 原子claim；手动相邻命中新鲜raw/租约不再普通解析；MPV不能通过取消关闭的transport起播；无安全部分时立即普通解析一次，不等待worker |
+| 竞态及身份负例 | 双击、AUTO与手动同帧、迟到LOADED/resolve、改源/配置/脚本/header/质量、非相邻选集仅一次提交/释放；旧回调不能换集或污染history |
+| 协议/内容负例 | HLS非VOD/片段不全/manifest不匹配、MP4 ETag/206/range/总长错、重定向/私有地址/认证/DRM拒绝均不越过既有检查；不拼接媒体版本 |
+| 退出与兼容 | 后台/PiP/页面退出/opening/ending/autoplay/repeat等按原契约；字幕、字体、DV、音乐/音频、小窗、历史和诊断归属不回归 |
+| 预算与性能 | 实际断言早期媒体≤2MiB、raw≤64KiB、现有MPV片尾分项上限及释放；同场景开关A/B同时看切集首帧、前驱重缓冲、丢帧/CPU和无效预载字节，不以“没崩溃”代替收益 |
+
+性能发布门：受控慢解析夹具至少包含“约13秒解析的105秒集，播放30秒手动next”及自然EOF，解析次数明确且命中后不再解析；前驱在可控网络下新增重缓冲必须为0。实际5561同站源、同剧集、同网络按开/关各至少3次采样，报告中位数/范围而非宣称统计显著；若前驱可重复受损或新路径不优于旧路径，停止早priming或回滚，不以更大buffer/更多请求掩盖。设备安装/覆盖须另行按实施范围执行，本轮没有操作。
+
+### 10. 实施任务书、顺序与交付门（未执行）
+
+拓扑：核心触发/身份/租约高度耦合，采用 **Lead-Core先冻结interface，再Hybrid分开engine adapter与测试**；不把同一Activity/队列文件交给并行写者。阶段独立可回滚，但整个目标只在Exo与MPV自然＋手动验收完成后才称完成。
+
+| 阶段 | 写入范围/责任 | 依赖与验证 | 状态 |
+| --- | --- | --- | --- |
+| D0 策略与快照 | 新增playback/vod/NextEpisodePolicy.java及单测；修改VodPreloader、NextEpisodeResolution、NextEpisodePreload | 固定本文阈值/枚举/时钟输入；先以旧门槛红测覆盖5/12/105s与倍速，再绿测；不在Activity散落策略 | 未实施 |
+| D1 新鲜度与有界候选 | SiteApi、NextEpisodePreload、NextEpisodeResolution及相关loader源revision快照 | 依赖D0；30s、source指纹、attempt计数、queued startBy、回调/取消测试；保持媒体缓存验证不变 | 未实施 |
+| D2 显式handoff核心 | VodEpisodeQueue、ShortDramaQueueCoordinator、PlayerManager、PlayerEngine；双端VideoActivity | 依赖D1；冻结ClaimLease/intent/StartAcceptance，手动入口在旧cancel前reserve，history与fallback恰一次；共享文件由同一写者负责 | 未实施 |
+| D3 Exo adapter/实测 | ExoPlayerEngine与必要NextEpisodeCache/Request/StartupDataSource定向接线；已有ExtensionlessMp4PreloadTest、NextEpisodeMediaSourceDeviceTest | 依赖D2；真实MP4/HLS、自然/手动、版本错配/首帧/字幕诊断；先验收Exo、不触native | 未实施 |
+| D4 MPV Java adapter/实测 | MpvPlayerEngine、androidx/media3/mpvplayer/MpvPlayer、VodMpvQueueTransport及对应Java测试 | 依赖D2/D3已冻结seam；保留full-tail、受保护URI和普通正式起播；验证lease转移/关闭恰一次；若需Lua/native变更即hand_back，不以Exo结果代MPV | 未实施 |
+| D5 总验收/收尾 | 同一任务文档/索引与已归属代码 | 只跑风险相关JVM/Python（若改loader）、双端Java编译和选定设备场景；无native重建/全ABI矩阵；记录A/B与失败分类后原子commit+recovery tag，不推送 | 未实施 |
+
+既有回归锚点：app/src/test/java/com/fongmi/android/tv/playback/vod/{VodPreloaderTest,NextEpisodeResolutionTest}.java；app/src/test/java/com/fongmi/android/tv/ui/player/ShortDramaQueueCoordinatorTest.java；app/src/testLeanback/java/com/fongmi/android/tv/api/ExtensionlessMp4PreloadTest.java；app/src/androidTest/java/com/fongmi/android/tv/player/exo/NextEpisodeMediaSourceDeviceTest.java。新增测试穿过上述内部seam；不能用纯policy绿测声称MPV事务已安全。
+
+**回滚：** 文档阶段无运行时变化。实施时默认off作第一层止损；各阶段单逻辑commit和annotated recovery tag；失败撤回该阶段，不回退已验收字幕/缓存/原生依赖，不删除用户数据，不移动已发布标签。未知URL有效期、早切miss、第三方解析无法完整计量是已知限制；分别以30s保守校验/一次普通前台回退/隔离取消及前驱性能发布门路由，禁止靠放宽安全或无界重试掩盖。
+
+**本轮审阅结论：** 三项只读证据核验完成；lead独立复核实际源码、锁定JAR及官方原始资料。手动MPV不能复用、queued无墙钟期限、脚本身份缺口、分层预算等问题已明确纳入D1/D2/D4，不称已修复。未执行生产测试、构建、安装或性能对照；仅完成设计及文档验证。
+
+**Recovery anchor（自适应设计，替代上方历史下一步）：** 目标为短剧自然＋手动提前切集，当前仅设计；基线f50734b37cfc749c61344d695d1b97c7726d7412，初始dirty为0。允许文档仅本文件及总索引，代码/锁/产物不变；证据与D0–D5见本节，运行时收益未验。唯一下一步：取得本方案对应实施授权后，从D0精确红测开始；本轮不实施。
