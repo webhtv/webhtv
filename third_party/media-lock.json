@@ -84,14 +84,18 @@
       {
         "path": "third_party/patches/media3-exo-period-clock-boundary.patch",
         "sha256": "0cf34f02493864385586deed17fd8f1510c358007cf93cd9e24a74cac1f4f065"
+      },
+      {
+        "path": "third_party/patches/media3-exo-predecessor-eos-progress.patch",
+        "sha256": "614c6f4a85b2e057c311faa0bf4a062a2f26d6b501d32dd34dd44fb1d785f3f3"
       }
     ],
     "artifact_overrides": [
       {
         "coordinate": "androidx.media3:media3-common:1.11.0-alpha01-fongmi",
-        "aar_sha256": "4826fe94891fb584951c813a8e67a63aafe0816d6adf836317ed895c7eee9cfd",
-        "sources_sha256": "dc9aefdcf38b0b8a2a55a467476c67ac51094fe6a32995bd5e61bce079140bcc",
-        "reason": "C-AVS3 MIME/MP4/TS/Matroska support; all other committed class bytes preserved, including ASS and diagnostics"
+        "aar_sha256": "80d76dcab605220b7a89b3fd47181cc480922cb3724c21df41e8e8c4d46936e2",
+        "sources_sha256": "627dd21fb2328eae8e12f29567ec9f931cfd9abf6af22fbe9a9b37caba1555b1",
+        "reason": "C-AVS3 MIME/MP4/TS/Matroska support; all other committed class bytes preserved, including ASS and diagnostics; E-SP8 video tail advancement preserves 60s watchdog and waits for real sample progress"
       },
       {
         "coordinate": "androidx.media3:media3-container:1.11.0-alpha01-fongmi",
@@ -107,9 +111,9 @@
       },
       {
         "coordinate": "androidx.media3:media3-exoplayer:1.11.0-alpha01-fongmi",
-        "aar_sha256": "e10d7b59e6797d4dcc22cea97cedda089d38d076405c1803aecb013f00327b7c",
-        "sources_sha256": "d93063f4f8c4b67d206bbfe7c5c670a3be034b8ac4108f4a6d7c8425a44bca42",
-        "reason": "Committed local baseline including ASS and AV-DIAG-01; E-SP8 finite cross-window VOD native-transition fallback-clock resync; all unrelated classes preserved"
+        "aar_sha256": "e1ff563c9d14269aad2b1131bba18f701159a78fb6131a4558fc02fd560be080",
+        "sources_sha256": "f1d44a0ee7e38dbb7351a9beae3bf6ef796875e9b1b9c8f07ddd73fb0bd03def",
+        "reason": "Committed local baseline including ASS and AV-DIAG-01; E-SP8 finite cross-window VOD native-transition fallback-clock resync; all unrelated classes preserved; E-SP8 video tail advancement preserves 60s watchdog and waits for real sample progress"
       },
       {
         "coordinate": "androidx.media3:media3-exoplayer-dash:1.11.0-alpha01-fongmi",

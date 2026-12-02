@@ -335,3 +335,43 @@
 - 已恢复隔离包测试前数据库/WAL/SHM和全部三份 SharedPreferences，SHA-256 6/6 一致；正式包未动。此任务生成的 app/.cxx 已移到忽略的状态区保护；主工作区原目录未改。
 
 **Recovery anchor（23:43，已验收）：** F:/wes / fix/exo-subtitle-preload-20261201，守护 E-SP8-cutover-clock，基线 `f62b04aade34129633f38d647778ca5df4621177`。时钟、设备回归、构建/签名、重打包及恢复均验收，证据位于 .codex/task-state/cutover-clock；只提交上述Java补丁、打包产物、设备测试和本文。回滚：撤销本任务原子提交，隔离分支原基线可恢复。唯一下一步：task_guard finish 原子提交并创建注释恢复标签；不推送、不合并。
+
+### 2026-12-02：前驱片尾未结束（E-SP8-predecessor-eos）
+
+- 用户于此轮授权开始完善。隔离 F:/wes / fix/exo-subtitle-preload-20261201，初始干净，基线 327045d3b920a1d3d672020933e52eecdd008f49。主工作树 d22a709547f78ba3d8fdf5dfdd0cb7cbf3e29239 及原有 %SystemDrive%/、app/.cxx/ 保护。设备限定 5560 的 com.fongmi.android.tv.espsubproof，运行前 APK 指纹核实、独立数据数据库与三份设置备份已校验 6/6；正式包不动。
+- 实播证据（UTC+8，F:/temp/webhtv-playback-20261201-2353/webhtv-debug-log.txt.1）：短暂两次让前台/撤队后，23:50:34.367 再入队（3132）；前驱 media-14（trace p-8wlph-3）已确认 MP4 4K HEVC FFmpeg、E-AC3、TX3G 选中。前驱加载完成有140136246字节（3211），末段视频提交继续增长；23:51:48.419 原始播放已到2840799ms/总时长2824545ms、buffered53729ms。23:51:52.653（3626）为 StuckPlayingNotEndingDetector 60s，仍是 media-14，无本次 source_committed/native_transition；不是上轮切集后的10s停表。
+- Lead-Core。锁定 sources 的 ExoPlayerImplInternal:3037,3066,3204,3437–3463 要求 reading 与 renderer correct-state 才允许 playing period 自然推进；stuck 检测自身不解释是哪个 renderer，最后时长/读取到 EOF 也不同于完成渲染。判别顺序：逐轨 sample EOS→reading 是否推进、旧轨 final/ended→renderer 换流完成、后继是否仍在队列且已准备。现有本地测试通过不替代真实来源/同一失败路径。对照保留已交付切集后的时钟修复，不弱化 watchdog，不使用盲 seek/伪报结束，不给媒体加预载限制。
+- 最窄起步为只增夹具观察，不先修改生产。已有同源早入队回放作对照；复现实际晚入队和让前台撤队后重入，记录逐轨读取/结束、前后继是否就绪，红测必须观察实际失败或相同真路径阻断。只有一处机制被证实才扩入对应模块原子修复。验收同 Player 自然接管、有后继预载样本且时钟/视频持续，保留正常字幕、取消/seek、异常恢复与未选队列。回滚撤本 task_guard 提交。
+
+- 对照实测：早入队 125.073s 通过，AUTO 0→13969ms；晚入队在基线自然跨尾后失败，后继此前真实缓冲 52095ms，已 prepared；renderer wall clock 跨过2824545ms但 reading=前驱，音频 readEnd=true，视频 readEnd=false 且读取位置仍逐步递增，最后差片尾1585ms。仅打开 Media3 per-stream 时 AUDIO 先读下一集，后继 AUTO 读数10240ms，本轮验收亦失败。日志均在 .codex/task-state/predecessor-eos；区分早晚入队但不宣称撤队单独是根因。
+- 选择：不改被证明会 60s 假阳性；使用逐轨模式会提前推进后继音轨并造成跳头；强制 EOS/截时钟会丢当前样本或阻塞合法尾帧。不改变调度、时钟或解码器，只在有限非直播非广告不同 window、后继已 prepared、前驱视频仍连续读真实样本时，把读取进度时间提供给 not-ending 检测。保留原60s窗口及其余 watchdog；原期限到而同一播放期最近仍推进时，按最后推进时间重新核时，没有新样本则仍按期失败。Seek/切集/撤队不得沿用陈旧证据。
+- 依据：fongmi Media3 pin e3e922d5c01bc0b564849940fe589daf37360d15（本地 common sources SHA256 dc9aefdcf38b0b8a2a55a467476c67ac51094fe6a32995bd5e61bce079140bcc），StuckPlayerDetector:274–344 只按公开进度/标记时长，RendererHolder:360–388 和 Internal:3437–3463 则必须等真正 sample stream EOS/换流。在晚入队现象中两条契约不一致。Media3 官方版本说明（2026-12-02）确认该保护是“past declared duration without reaching end”；锁定源码注释对应 google/ExoPlayer#1874，保留合法不等长流的处理，不把此历史讨论当作本例实现。以锁定代码和实测为依据；不引入外部依赖、ABI或数据策略，论文/跑分不适用，不声称提升软解速度。扩界只纳入同一逻辑的测试、common/exoplayer 的 Java patch、重打包产物与 lock，回滚为本提交。
+
+**Recovery anchor：** 基线实播已真实复现，逐轨方案实际失败。guard E-SP8-predecessor-eos 已包含测试/文档和 common/exoplayer AAR/source/module/sidecars、媒体锁、构建脚本、Java patch；预载周期收尾继续。watchdog 两项基线红测正是“已有视频读取进度仍触发”；无读取进度继续超时的对照未报错误。唯一下一步：运行可复现的共同打包脚本，接入正式 patch 链并走候选全路径。
+
+- 首轮补丁代码只在未安装的工作树中；尚未通过构建或测试。先加两个确定性检测器回归：实际video read进度使NotEnding期限按原60s重启；无进度时仍于60s失败，并与同源候选低片尾真实设备red测组合验收。
+
+- 只读复审结果为 failed、未修改工作树。重要项已逐项路由：每次 doSomeWork 都重新验证前后 window 有限非直播、非 dynamic、不同且当前 period 是实际末 period、following 与 timeline repeat/shuffle 的下一 period 匹配；application callback 又基于其最新 timeline 重做同样检查，期间变成直播/单窗/未知时立即丢弃已记录证据。缓存用 MediaPeriodHolder 当前/后继对象身份；来源同版本的 MediaSourceList.java:147–175、426–433、501–519 证明移除原 Holder 后新 Holder.uid=new Object()，PlaylistTimeline 将该 UID 编入 period UID，所以同媒体取消重入也是新队列代际。补 deterministic cancelled-progress regression；新的 timeout/stale-cache gate 必须搭配实际来源 lateQueue=true 重跑。独立复核未发现第三项适用的发布边界错误；原报告指出最初 candidate-initial 没有 late marker 是有效阻断，不以早入队绿测冒充。
+- MediaSourceList.java:501–519 是来源级身份依据；MPV/其他播放器要求两轨 EOF 只作产品语义对照，不据此要求 Media3 全局 EOF 改动；调度、renderer 时钟、样本及正式 60s 超时保持原样。
+
+
+- 最终加固候选（UID/window复核）在设备安装前仍未变更已恢复的用户数据。AndroidTest最终验证包 hash 6fe1bd6278f46d80611d99b7d94b7da6d952259913500efb89b674d3edfdac5f；真实晚入队与撤队数据在 final-green 设备安装未开始前已保存。安装 large APK 长时间无读写；停止独立 adb installer PID 1512 以及超时的 logcat/dumpsys 探针，不动 adb server。现 5560 报 device offline，pretest tar、6项SHA manifest和逐项恢复副本仍在 .codex/task-state/predecessor-eos。正式包未安装、未清数据。
+- 唯一下一步：恢复 5560 模拟器连接（不清数据）、确认隔离包和数据库实际状态，再用 no-streaming 安装哈希匹配的 final-proof/test APK，跑 replay_late_queue=true late-queue、检测器正负例和5项字幕/恢复/seek/取消回归。若无法安全重连，停在复核标出的不可发布状态，不提交/打tag。
+
+
+- Final bounded candidate built successfully in 3m22s. Proof SHA256: `69FC0ED46F0A29F56D3990D5C365E7924A41A8F41F7B4EEA2411F0C7968B1588`; test SHA256: `6FE1BD6278F46D80611D99B7D94B7DA6D952259913500EFB89B674D3EDFDAC5F`. Final 167 MB proof install hung on emulator-5560 PackageManager; stopping only that installer left device offline. The test did not start, and no data was cleared or replaced. The original six-file archive and verified staging copies remain intact. Read-only `pm path` confirmed emulator-5556 runs Android 9 and has no installed proof package.
+- 04:27 最终加固前候选在 emulator-5556 真实 lateQueue=true 通过4项（包含3检测器正负例）：后继预先缓存52095ms，AUTO 0→16881ms，READY无error，后继video局部PTS 0.04..15.56s，12s观察内输出46 buffers；随后五项字幕/恢复/seek/取消/慢尾回归133.008s通过。六份用户状态已由应用UID复制恢复，SHA256 6/6。标准包57s编译与调试签名通过，实际ARM64 APK与基线均含27个so，27/27字节一致；旧记录的50不是本APK实际条目数。
+- 最终只读复核仍为 failed：application callback仅重验timeline/UID，未直接撤销queue/renderer变更前陈旧证据；不把上述绿测或mock取消用例视为竞争验收。Lead-Core为此增加可撤销资格凭证及锁，queue变更前撤销、renderer替流操作与查询串行；当前patch SHA256 8c70c708d142e46d7eeb66a07af4c087b9ce38479735093f9c1de75452bbede9，已经重打包common/exoplayer并编译proof+AndroidTest及Leanback Java。新增真实callback回归尚待验证；只读复核需要续审，不提交/不打tag。
+- 同时发现installer重复追加lock原因句，已红测证实count=3，修成幂等，重打包清为一条；不改runtime/native。本轮新候选proof SHA256 278393e0e07259e803fd4d75d043d95b503e851e95180a2c38fe8dd857cf2ce2，test SHA256 23db110ccfe9d9b65e8ccdee46ee484719bd8677b5ca430973419cb2ed1da357。
+
+**Recovery anchor（历史快照；已被下方最终验收覆盖）：** F:/wes / fix/exo-subtitle-preload-20261201，HEAD baseline `327045d3b920a1d3d672020933e52eecdd008f49`，guard `E-SP8-predecessor-eos`仍打开。callback竞争红绿在真实来源proof上通过；最终无锁补丁已重打包，并由最新候选设备验收；旧候选日志 OK (9 tests)，不作为本轮最终验收；proof SHA256 `A68B939D0DB3FE338A4E2C388C186B4699CC64626CC8ED9AD5331F8E518B496A`，AndroidTest `BBBAC652C2730D917713CB707DC58A86BDBD44FBC5F363C069865ABF67BB34CD`，标准Mobile ARM64包 `BEFDC02E29C9707F5D524B7440DF1C3754188899977FE1BD7BF5625C1196F2B7`；三者均为最终补丁。设备5556仅隔离proof、用户6文件恢复6/6；5560 offline未清数据；主工作树、正式包、native不变。最终独立复核P1发现正常源码补丁有4处把invalidate语句插到@MediaPeriodQueue.UpdatePeriodQueueResult与int局部变量声明之间；专用repacker先strip注解掩盖错误，而build_media_deps.sh实际apply源码。因此旧hash/构建不封口。RED先确认打包sources中4/4非法。已将四处失效语句移至注解声明之前；patch sha256 614c6f4a85b2e057c311faa0bf4a062a2f26d6b501d32dd34dd44fb1d785f3f3。重放patch到baseline JAR后4/4注解均紧邻int声明（invalid=0）；repacker在strip前加入同一结构校验。Media3最终重打包编译通过，但最新改动尚未重建proof/test/standard APK。该锚点记录的是复核前状态；待办已于2026-12-02完成，详见下方最终验收记录。
+
+### 2026-12-02 最终验收（E-SP8-predecessor-eos）
+
+- P1 修正：四处  invalidateVideoTailProgress() 均移至 @MediaPeriodQueue.UpdatePeriodQueueResult 之前，当前补丁 SHA-256 614c6f4a85b2e057c311faa0bf4a062a2f26d6b501d32dd34dd44fb1d785f3f3，与 media-lock 一致。repacker 在剥除 source-only 注解前检查四处注解紧邻 int 声明；正常依赖脚本按 period-clock-boundary → predecessor-eos 顺序直接 apply。独立只读复审 exo-predecessor-eos-final-audit（本 brief run 2/3）：ready，无新增 P1/P2；基线源码回放与最终打包 sources 精确一致。审查核对源码和制品，不替代下述由 Lead 运行的构建/设备验收。
+- 最终隔离构建（proof、AndroidTest、Leanback ARM64 Java）与标准 Mobile ARM64 构建均成功；APK 均通过 apksigner。proof SHA-256 205B5802DF32A2A4F28153334DB2363387476BAB80F8A61D47B903B0DC2807C1；test 2E3991853D961EC8BFBBB3458FCB09EAC2CF86A98D9775967DA21D16C8D00C69；standard ACA3C49DF2753F80EC8E22943EBC2C9980EB9AC6732303D180D7F663BFD5E7CB。common/exoplayer AAR、sources 与 module 的 MD5/SHA1/SHA256/SHA512 sidecars 全匹配；与前候选比较 native .so 27/27 字节不变。
+- emulator-5556 只运行隔离 proof/test：常规回归日志 OK (9 tests)：8 项成功，1 项 opt-in 实源回放按前提跳过；该实源用例随后带完整参数单独执行，无跳过。木偶站真实晚入队 replay（vod=8147，lateQueue=true）OK (1)，后继预缓冲 52095 ms、AUTO 起点 0 ms，末观测位置 17091 ms、buffered 67168 ms、局部视频 PTS 0.040–15.880 s、surface 输出增量 48；真实回调竞争/renderer disable 失效测试 OK (1)，回调 0 ms，禁用后 TIME_UNSET。每次测试后六份 db/wal/shm/preferences 按 manifest SHA-256 6/6 恢复；正式包未安装或覆盖，5560 offline 未触碰。日志：.codex/task-state/predecessor-eos/final-fixed-{device,late-queue-device,late-queue-logcat,callback-device,callback-logcat}.
+- 行为契约保持：不增加预载准入限制，不截断视频片尾、强制 EOS、seek/reprepare 或修改时钟；保留原 60 秒 watchdog，仅用有效队列的真实视频样本推进时间修正误判，无推进仍超时。回调使用可撤销 volatile 凭证，不等待或查询播放线程 renderer。
+- 最终验收门：APK/补丁哈希、签名、lock、sidecars、构建日志、设备日志、数据恢复及 git diff --check 均通过。
+
+**Recovery anchor（最终验收通过）：** F:/wes / fix/exo-subtitle-preload-20261201，基线 327045d3b920a1d3d672020933e52eecdd008f49，guard E-SP8-predecessor-eos 仍 active。最终复审 ready；验收证据见上。正式包、主工作树预存改动与 native 未改；本轮生成的 app/.cxx 已移至忽略的 task-state。回滚为撤销本任务原子提交。唯一下一步：task_guard finish 原子提交并创建注释恢复标签；不 push。
