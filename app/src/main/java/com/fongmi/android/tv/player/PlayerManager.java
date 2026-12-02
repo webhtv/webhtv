@@ -6582,6 +6582,12 @@ public void resetTrack(int type) {
         if (spec == null || spec.getUrl() == null) return;
         if (!ensurePlayerAvailableForPlayback()) return;
         int seq = ++prepareSeq;
+        if (needsLocalCenc() && isMpv() && engine != null) {
+            // 本机解密只存在于 Exo 的取流数据源，MPV 拿不到明文流，必须先换内核再起播
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc requires exo, switch from mpv spec=%s", debugSpec());
+            switchEngine(PlayerSetting.EXO, false, false, true, engine.getDecode(), "cenc-requires-exo");
+            return;
+        }
         if (needsLocalCenc() || needsCencRebuild()) {
             awaitCencAndSetMediaItem(seq, timeout);
             return;
