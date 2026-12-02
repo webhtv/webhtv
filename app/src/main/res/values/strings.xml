@@ -3177,4 +3177,23 @@
     <string name="following_calendar_hint">Pick a date to see its schedule</string>
     <string name="following_calendar_notice_filtered">“%1$s” is hidden by the current filter (%2$s); the filter was kept.</string>
     <string name="following_calendar_day_desc">%1$s, %2$d episodes</string>
+    <string name="tmdb_episode_match_play">Play</string>
+    <string name="tmdb_episode_match_details">Episode details</string>
+    <string name="tmdb_episode_match_manual">Manual episode match</string>
+    <string name="tmdb_episode_match_restore">Restore automatic matching</string>
+    <string name="tmdb_episode_match_clear">Clear line matches (%1$d anchors · %2$d episodes)</string>
+    <string name="tmdb_episode_match_duplicate">Duplicate target</string>
+    <string name="tmdb_episode_match_current">Current</string>
+    <string name="tmdb_episode_match_season">Season %1$d</string>
+    <string name="tmdb_episode_match_target">Season %1$d · Episode %2$d</string>
+    <string name="tmdb_episode_match_issue">Season %1$d · Issue %2$d</string>
+    <string name="tmdb_episode_match_spread">Match this and following episodes (default)</string>
+    <string name="tmdb_episode_match_only">Only this episode</string>
+    <string name="tmdb_episode_match_apply">Apply match</string>
+    <string name="tmdb_episode_match_loading">Loading real episode metadata…</string>
+    <string name="tmdb_episode_match_error">Episode metadata could not be loaded. Retry or cancel.</string>
+    <string name="tmdb_episode_match_empty">No episode rows are available for this season. Retry or choose another season.</string>
+    <string name="tmdb_episode_match_retry">Retry</string>
+    <string name="tmdb_episode_match_unavailable">Episode matching needs a source line and matched TMDB TV metadata.</string>
+    <string name="tmdb_episode_match_lost">%1$d saved episode anchors no longer exist and were removed.</string>
 </resources>

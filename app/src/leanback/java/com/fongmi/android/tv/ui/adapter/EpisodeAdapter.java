@@ -197,6 +197,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     }
 
     public static String getTitle(Episode item) {
+        if(item!=null && item.isManualTmdbEpisode())return item.getDisplayName();
         if (item.getTmdbEpisode() != null && Setting.getTmdbEpisodeShowScrapedName()) {
             String title = EpisodeTitleFormatter.formatTmdbTitle(item.getTmdbEpisode().getNumber(), item.getTmdbEpisode().getTitle());
             if (!title.isEmpty()) return EpisodeTitleFormatter.withSourceFileSize(item.getRawDisplayName(), title, Setting.isTmdbEpisodeFileSize());
@@ -517,6 +518,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     public static String getCardTitle(Episode item, TmdbEpisode tmdbEpisode) {
         if (item == null) return "";
         if (tmdbEpisode == null) return getTitle(item);
+        if(item.isManualTmdbEpisode())return item.getDisplayName();
         if (!Setting.getTmdbEpisodeShowScrapedName()) return item.getDisplayName();
         String title = EpisodeTitleFormatter.formatTmdbTitle(tmdbEpisode.getNumber(), tmdbEpisode.getTitle());
         if (title.isEmpty()) title = tmdbEpisode.getDisplayTitle();

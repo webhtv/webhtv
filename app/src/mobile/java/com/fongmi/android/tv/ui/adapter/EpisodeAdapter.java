@@ -35,6 +35,12 @@ public class EpisodeAdapter extends RecyclerView.Adapter<BaseEpisodeHolder> {
 
     private final OnClickListener listener;
     private final List<Episode> mItems;
+    private java.util.function.Predicate<Episode> episodeLongClickListener;
+    private java.util.function.BooleanSupplier episodeLongClickEnabled;
+    public void setOnEpisodeLongClickListener(java.util.function.Predicate<Episode> listener, java.util.function.BooleanSupplier enabled) {
+        episodeLongClickListener=listener;
+        episodeLongClickEnabled=enabled;
+    }
     private OnTitleReadyListener titleReadyListener;
     private List<Episode> pendingTitleItems;
     private List<String> pendingTitleRawNames;
@@ -298,6 +304,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<BaseEpisodeHolder> {
     public static String getCardTitle(Episode item, TmdbEpisode tmdbEpisode) {
         if (item == null) return "";
         if (tmdbEpisode == null) return getNativeTitle(item);
+        if(item.isManualTmdbEpisode())return item.getDisplayName();
         int number = tmdbEpisode.getNumber();
         String label = number > 0 ? String.valueOf(number) : item.getName();
         String title = EpisodeTitleFormatter.formatTmdbTitle(label, item.getName(), tmdbEpisode.getTitle(), Setting.getTmdbEpisodeShowScrapedName());
@@ -398,6 +405,13 @@ public class EpisodeAdapter extends RecyclerView.Adapter<BaseEpisodeHolder> {
         holder.setFallbackStillUrl(fallbackStillUrl);
         holder.setNativeGridExpanded(nativeGridExpanded);
         holder.initView(mItems.get(position));
+        if(episodeLongClickListener!=null && episodeLongClickEnabled.getAsBoolean()) installEpisodeLongClick(holder.itemView,mItems.get(position));
+    }
+
+    private void installEpisodeLongClick(View view,Episode item) {
+        view.setOnTouchListener(null);
+        view.setOnLongClickListener(anchor->episodeLongClickListener.test(item) || showTitlePopup(anchor,item,useTmdbCard));
+        if(view instanceof ViewGroup group) for(int i=0;i<group.getChildCount();i++) installEpisodeLongClick(group.getChildAt(i),item);
     }
 
     @NonNull
