@@ -4228,10 +4228,10 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             clearSurfaceFrameRate();
             resetSurfaceFrameRateRequest();
             surface = null;
-            // Android normally destroys the OSD Surface first. Detach video
-            // before OSD and keep the selected VO for transient window loss,
-            // otherwise MPV may reopen MediaCodec on the released Surface.
-            detachMpvSurface(false);
+            // Android normally destroys the OSD Surface first. Direct MediaCodec
+            // output detaches video first without resetting VO to avoid reopening
+            // the decoder on a released Surface; gpu-next resets VO before rebind.
+            detachMpvSurface(surfaceTeardownPolicy.shouldResetVideoOutputOnSurfaceLoss(activeVideoOutputVo()));
             resumePendingSurfaceLoad();
         }
     };

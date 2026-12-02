@@ -67,6 +67,7 @@
 | 上游同步 | `C123` | common / 上游同步 | 完整合并 `webhtv/webhtv:Silent1566@fbe5fe91db9ba41fd380929ebc039a699dba463b` 至 `dev1`，保留本地播放/字幕/爬虫保护 | 已实现、验证与两轴复审闭合：15提交、29上游路径、7文件36冲突；双端Java/mobile测试Java通过，18类186测试0失败/错误/跳过；服务实例与无Call重试回归红绿闭合。原子合并提交由 `Task-Guard: C123` 定位、恢复标签为 `recovery/C123/`；仅本地，不推送。SDK27测试路径不代表SDK28或真机渲染，旧清理模块诊断缺陷经用户选择不扩范围 | [C123-upstream-sync-silent1566.md](C123-upstream-sync-silent1566.md) |
 | 上游同步 | `C129` | common / VOD + Exo + MPV + Python | 将 Silent1566 的 VOD 请求归属、剧集队列及 Exo/MPV 下一集预载增量同步到 dev2（52 commits、78 paths） | 已完成合并/两轮修正复审与Lead验收：52提交、19冲突清零；197项Java定向+59项Python通过，双端ARM64 Java编译通过；本地四文件已hash归档。待guard原子提交/tag，不推送 | [C129-upstream-sync-silent1566-vod-queue.md](C129-upstream-sync-silent1566-vod-queue.md) |
 | 上游同步 | `C132` | common / Mobile 音频小窗 | 合并 Silent1566 两提交至 dev2，保留既有 AudioActivity 小窗 | Lead验收完成：18audio全过、双端Java编译；39邻接中3旧源码断言基线同失败，0新增；两项所有权/通知RED/GREEN闭合，待C132 guard本地merge/tag，不推送 | [C132-upstream-sync-silent1566-audio-mini.md](C132-upstream-sync-silent1566-audio-mini.md) |
+| beta 同步 | `C133` | MPV/App 与分支集成 | dev2 合入 beta 的 gpu-next Surface 恢复修复，完整保留 C132 手机音频小窗 | 零冲突、两路复审完成；双端Java与104项定向全过；仅更正MPV旧注释，待guard原子提交/tag、推送和中文PR | [C133-beta-merge-dev2-20261202.md](C133-beta-merge-dev2-20261202.md) |
 
 新增产品需求（不改变既有上游提交的实施顺序）：
 
@@ -5190,3 +5191,10 @@ C3 的触发来源主要是 media `990abc2368fd74779f525ee345734470659f3d53`（`
 - 唯一任务[C132-upstream-sync-silent1566-audio-mini.md](C132-upstream-sync-silent1566-audio-mini.md)：dev2基线4c96fbe4ce25e8197be6f772e0e1295318e7de2d，共同祖先3de1258fcbe55e7a5531884cfa77d6e80a022d62，目标f50734b37cfc749c61344d695d1b97c7726d7412；完整2条commit 7374a42fc8f0257743d9a3b2778a36ef89efb592 / f50734b37cfc749c61344d695d1b97c7726d7412全纳入。4冲突解决，新类/资源命名隔离，旧main音频四文件保持。
 - 两项所有权/通知旧id修复真实RED/GREEN闭合，18音频测试全过、双端Java编译成功，39邻接36过/3条旧源码断言基线同失败；严格UI扫描5旧未改路径告警、38对比度无失败；新增native View两方向After已Lead目视，无可靠Before且旧UI未变。
 - 当前本地验收完成，commit/tag由Task-Guard C132-upstream-sync-silent1566-audio-mini-20261202定位；不推送、不宣称系统通知/完整异步/真机连续播放/性能验证；回滚git revert -m 1。
+
+
+## 检查点72：2026-12-02 C133 dev2同步beta并交付中文PR
+
+- 唯一记录[C133-beta-merge-dev2-20261202.md](C133-beta-merge-dev2-20261202.md)：基线f3cf360b16c49b7457ffabe965fe6de33bd2d03d，beta目标3651d89b639cfefdf25bd54a9b381f55a4761521，共同祖先4c96fbe4ce25e8197be6f772e0e1295318e7de2d。完整3提交74d7903117725f42114d6817212be13e4e976bd6、3ad7586f240b4c2b999ac79e81768dbbaf8f218d、3651d89b639cfefdf25bd54a9b381f55a4761521纳入；4路径原有执行逻辑保持，C132十四非索引路径完整保留，零冲突。
+- 两轴run1/3均无实质缺陷；一项旧注释已限定更正。15类104项定向测试全过（MPV86+音频18），双端ARM64 Debug Java编译通过；仅宿主验收，不声称Android13+ Vulkan息屏实机已验证。
+- 用户授权push dev2及recovery tag、创建Silent1566/webhtv中文PR到beta，不直接merge PR；合并提交/tag由Task-Guard C133-beta-merge-dev2-20261202定位；回滚git revert -m 1。
