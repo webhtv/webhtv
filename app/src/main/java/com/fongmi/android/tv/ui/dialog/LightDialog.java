@@ -143,6 +143,14 @@ public final class LightDialog {
         return createInternal(context, title, content, positive, onPositive, negative, onNegative, neutral, onNeutral, 0.52f, 0.9f, 560, WindowManager.LayoutParams.WRAP_CONTENT);
     }
 
+    /**
+     * 带按钮栏且窗口高度固定的变体。窗口高度固定后，内容区按 weight 占满剩余空间自行滚动，
+     * 按钮栏不再被内容高度推到屏幕外。heightPx 传 0 等同 WRAP_CONTENT。
+     */
+    public static Dialog create(Context context, CharSequence title, View content, String positive, View.OnClickListener onPositive, String negative, View.OnClickListener onNegative, String neutral, View.OnClickListener onNeutral, int heightPx) {
+        return createInternal(context, title, content, positive, onPositive, negative, onNegative, neutral, onNeutral, 0.52f, 0.9f, 560, heightPx);
+    }
+
     private static Dialog createInternal(Context context, CharSequence title, View content, String positive, View.OnClickListener onPositive, String negative, View.OnClickListener onNegative, String neutral, View.OnClickListener onNeutral, float landFactor, float portFactor, int maxDp, int heightPx) {
         Dialog dialog = new Dialog(context);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);

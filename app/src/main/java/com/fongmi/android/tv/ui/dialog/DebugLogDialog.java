@@ -75,7 +75,18 @@ public final class DebugLogDialog {
         android.widget.Button stop = new android.widget.Button(activity); stop.setText("停止深度统计"); stop.setFocusable(true); panel.addView(stop);
         stop.setOnClickListener(v -> { com.github.catvod.crawler.diagnostics.DiagnosticCapture.stop("user-stopped"); Notify.show("深度统计已停止"); });
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity); scroll.addView(panel);
-        android.app.Dialog dialog = LightDialog.create(activity, activity.getString(R.string.setting_debug_log), scroll, activity.getString(R.string.debug_log_open_browser), v -> open(activity, localUrl), activity.getString(R.string.dialog_negative), null, activity.getString(R.string.debug_log_copy_url), v -> copy(activity, lanUrl));
+        // 面板内容随“显示大小/字体大小”放大后，窗口若按内容撑高就会超出屏幕：底部按钮栏被裁到屏幕外，
+        // 同时 ScrollView 恰好等于内容高度，也就滚不动。这里给对话框一个不超过屏幕的高度，
+        // 面板拿到剩余空间后自行滚动，按钮栏始终停在窗口底部可见位置。
+        int screenHeight = ResUtil.getScreenHeight(activity);
+        // 与 LightDialog 的窗口宽度算法保持一致（竖屏 0.9、横屏 0.52、上限 560dp），
+        // 减掉三按钮栏那 18dp 横向内边距，测量结果才是真实换行后的高度。
+        float widthFactor = ResUtil.isLand(activity) ? 0.52f : 0.9f;
+        int contentWidth = Math.max(0, Math.min(Math.round(ResUtil.getScreenWidth(activity) * widthFactor), ResUtil.dp2px(560)) - ResUtil.dp2px(18) * 2);
+        panel.measure(android.view.View.MeasureSpec.makeMeasureSpec(contentWidth, android.view.View.MeasureSpec.AT_MOST), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED));
+        // 标题、内边距与按钮栏大致占 160dp（已含大字号下的膨胀余量）；内容本身比这更矮时收窄窗口，避免小屏也撑满。
+        int dialogHeight = Math.min(panel.getMeasuredHeight() + ResUtil.dp2px(160), Math.round(screenHeight * 0.82f));
+        android.app.Dialog dialog = LightDialog.create(activity, activity.getString(R.string.setting_debug_log), scroll, activity.getString(R.string.debug_log_open_browser), v -> open(activity, localUrl), activity.getString(R.string.dialog_negative), null, activity.getString(R.string.debug_log_copy_url), v -> copy(activity, lanUrl), dialogHeight);
         dialog.show();
     }
 

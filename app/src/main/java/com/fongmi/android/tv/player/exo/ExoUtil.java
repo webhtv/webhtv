@@ -1124,7 +1124,11 @@ public class ExoUtil {
     }
 
     private static MediaItem.DrmConfiguration buildDrmConfig(Drm drm) {
-        return drm == null ? null : new MediaItem.DrmConfiguration.Builder(drm.getUUID()).setMultiSession(!C.CLEARKEY_UUID.equals(drm.getUUID())).setForceDefaultLicenseUri(drm.isForceKey()).setLicenseRequestHeaders(drm.getHeader()).setLicenseUri(drm.getKey()).build();
+        if (drm == null) return null;
+        // 这里把源给出的 DRM 声明原样记下来：出问题时才能区分是源没给密钥、密钥形态不对，
+        // 还是设备/播放层这一侧的问题。密钥本体不落日志，只记长度。
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "drm config type=%s scheme=%s forceKey=%s keyLen=%d header=%s", drm.getType(), drm.getUUID(), drm.isForceKey(), drm.getKey() == null ? 0 : drm.getKey().length(), drm.getHeader() == null ? "-" : drm.getHeader().keySet());
+        return new MediaItem.DrmConfiguration.Builder(drm.getUUID()).setMultiSession(!C.CLEARKEY_UUID.equals(drm.getUUID())).setForceDefaultLicenseUri(drm.isForceKey()).setLicenseRequestHeaders(drm.getHeader()).setLicenseUri(drm.getKey()).build();
     }
 
     private static class FfmpegRenderersFactory extends DefaultRenderersFactory {

@@ -37,6 +37,7 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.bean.Danmaku;
+import com.fongmi.android.tv.bean.Drm;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Track;
@@ -63,6 +64,7 @@ import com.fongmi.android.tv.player.exo.ExoNetworkGuardController;
 import com.fongmi.android.tv.player.exo.ExoNetworkGuardEligibility;
 import com.fongmi.android.tv.player.exo.ExoRtspLiveLagController;
 import com.fongmi.android.tv.player.exo.ExoRtspLiveLagPolicy;
+import com.fongmi.android.tv.player.cenc.CencSession;
 import com.fongmi.android.tv.player.exo.ExoUtil;
 import com.fongmi.android.tv.player.exo.ForwardBufferTrend;
 import com.fongmi.android.tv.player.exo.PlaybackAnalyticsListener;
@@ -6432,6 +6434,10 @@ public void resetTrack(int type) {
         clearPendingSwitchRestore();
         clearDanmaku("start");
         this.spec = spec;
+        if (SpiderDebug.isEnabled()) {
+            com.fongmi.android.tv.bean.Drm drm = spec.getDrm();
+            SpiderDebug.log("player", "start drm=%s scheme=%s forceKey=%s keyLen=%d", drm == null ? "none" : drm.getType(), drm == null ? "-" : drm.getUUID(), drm != null && drm.isForceKey(), drm == null || drm.getKey() == null ? 0 : drm.getKey().length());
+        }
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         mediaStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         prepareMpvOutputForNewItem();
@@ -6576,6 +6582,10 @@ public void resetTrack(int type) {
         if (spec == null || spec.getUrl() == null) return;
         if (!ensurePlayerAvailableForPlayback()) return;
         int seq = ++prepareSeq;
+        if (needsLocalCenc()) {
+            awaitCencAndSetMediaItem(seq, timeout);
+            return;
+        }
         if (rejectMpvDrmMedia()) return;
         if (LocalProxyDebug.shouldAwaitReady(spec.getUrl())) {
             awaitLocalProxyAndSetMediaItem(seq, timeout);
@@ -6605,6 +6615,49 @@ public void resetTrack(int type) {
         waitingLutBeforePlay = false;
         restartWithProxy(spec, position, playWhenReady);
         App.post(runnable, Constant.TIMEOUT_PLAY);
+    }
+
+    /**
+     * 源把"直链 + 内联 ClearKey"交过来时，播放层没有任何 CENC 能力（media3 只对分片 MP4 解析加密），
+     * 这里先在本机把样本索引建好、换成 127.0.0.1 的解密地址，播放层拿到的就是明文 MP4。
+     * 解析失败就保持原样，让后面的错误处理照旧走（不改变原有失败路径）。
+     */
+    private boolean needsLocalCenc() {
+        if (spec == null || spec.getDrm() == null || spec.isCencLocal()) return false;
+        com.fongmi.android.tv.bean.Drm drm = spec.getDrm();
+        if (drm.getType().toLowerCase(java.util.Locale.ROOT).contains("clear")
+                && !drm.getKey().isEmpty()
+                && spec.getUrl() != null
+                && (spec.getUrl().startsWith("http://") || spec.getUrl().startsWith("https://"))) return true;
+        return false;
+    }
+
+    private void awaitCencAndSetMediaItem(int seq, long timeout) {
+        PlaySpec target = spec;
+        String url = target.getUrl();
+        java.util.Map<String, String> headers = target.getHeaders();
+        String key = target.getDrm().getKey();
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare start seq=%d spec=%s", seq, debugSpec());
+        Task.execute(() -> {
+            String local = CencSession.prepare(url, headers, key);
+            App.post(() -> {
+                if (seq != prepareSeq || spec != target || engine == null) {
+                    if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare skip seq=%d current=%d local=%s", seq, prepareSeq, local != null);
+                    return;
+                }
+                if (local == null) {
+                    if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare failed, keep original spec=%s", debugSpec());
+                    setMediaItemNow(timeout, true);
+                    return;
+                }
+                if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepared from=%s to=%s", url, local);
+                target.setUrl(local);
+                target.setHeaders(new java.util.HashMap<>());
+                target.setDrm(null);
+                target.setCencLocal(true);
+                setMediaItemNow(timeout, true);
+            });
+        });
     }
 
     private void awaitLocalProxyAndSetMediaItem(int seq, long timeout) {
@@ -9171,6 +9224,10 @@ public void resetTrack(int type) {
             String errorMessage = engine.getErrorMessage(e);
             PlaybackTrace.log("playback-error", playbackTrace.current(), "%s action=%s player=%d decode=%d", failure.logSummary(), action, playerType, engine.getDecode());
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "error code=%d http=%d errorType=%s message=%s action=%s retry=%d spec=%s causeTypes=%s", e.errorCode, statusCode, e.getClass().getSimpleName(), e.getMessage(), action, retry, debugSpec(), causeChain(e));
+            if (SpiderDebug.isEnabled() && spec != null && spec.getDrm() != null) {
+                com.fongmi.android.tv.bean.Drm drm = spec.getDrm();
+                SpiderDebug.log("player", "error drm type=%s scheme=%s forceKey=%s keyLen=%d code=%d message=%s", drm.getType(), drm.getUUID(), drm.isForceKey(), drm.getKey() == null ? 0 : drm.getKey().length(), e.errorCode, e.getMessage());
+            }
             LocalProxyDebug.dumpIfLocalFailure(spec == null ? null : spec.getUrl(), e);
             if (statusCode > 0 && callback.onSourceHttpError(statusCode, errorMessage)) return;
             if (retryLutFailure(e)) return;

@@ -34,6 +34,7 @@ public class PlaySpec {
     private String playbackTraceId = PlaybackTrace.NONE;
     private String url;
     private Drm drm;
+    private boolean cencLocal;
     private boolean parseSource;
     private boolean parseUseParse;
 
@@ -133,6 +134,19 @@ public class PlaySpec {
 
     public Drm getDrm() {
         return drm;
+    }
+
+    public void setDrm(Drm drm) {
+        this.drm = drm;
+    }
+
+    /** 是否已把"直链 + 内联 ClearKey"换成本机解密地址。 */
+    public boolean isCencLocal() {
+        return cencLocal;
+    }
+
+    public void setCencLocal(boolean cencLocal) {
+        this.cencLocal = cencLocal;
     }
 
     public List<Sub> getSubs() {

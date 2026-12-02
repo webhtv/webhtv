@@ -2,6 +2,8 @@ package com.fongmi.quickjs.crawler;
 
 import android.content.Context;
 
+import androidx.annotation.Nullable;
+
 import com.fongmi.quickjs.method.Console;
 import com.fongmi.quickjs.method.Global;
 import com.fongmi.quickjs.method.IdjHost;
@@ -10,6 +12,8 @@ import com.fongmi.quickjs.utils.Async;
 import com.fongmi.quickjs.utils.JSUtil;
 import com.fongmi.quickjs.utils.Module;
 import com.fongmi.quickjs.utils.ProxyResponse;
+import com.github.catvod.Proxy;
+import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Asset;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Path;
@@ -212,6 +216,26 @@ public class Spider extends com.github.catvod.crawler.Spider {
             clz.getDeclaredConstructor(QuickJSContext.class).newInstance(ctx);
         } catch (Throwable ignored) {
         }
+        declareHostProxy();
+    }
+
+    /**
+     * 部分源脚本用 __localhost/__sourceKey 判断宿主有没有本地代理，据此决定给直链还是自己拼代理地址。
+     * 本机确实有本地代理，且现在能自己解 CENC（/cenc 端点），所以如实声明；
+     * 不伪造 netStreamBody 这类需要宿主直接写响应体的通道。
+     */
+    private void declareHostProxy() {
+        try {
+            String key = siteKey == null || siteKey.isEmpty() ? "webhtv" : siteKey;
+            String url = Proxy.getUrl(true);
+            if (url == null || url.isEmpty()) url = "http://127.0.0.1:" + Proxy.getPort();
+            ctx.evaluate("globalThis.__localhost=" + jsString(url) + ";globalThis.__sourceKey=" + jsString(key) + ";");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String jsString(@Nullable String value) {
+        return "\"" + (value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"")) + "\"";
     }
 
     private void createObj() {
