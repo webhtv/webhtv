@@ -97,6 +97,7 @@ import com.fongmi.android.tv.player.mpv.MpvPreloadPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressureController;
 import com.fongmi.android.tv.player.mpv.MpvVulkanBackendPolicy;
 import com.fongmi.android.tv.player.mpv.MpvVulkanFallbackPolicy;
+import com.fongmi.android.tv.player.mpv.MpvSoftwareFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressurePolicy;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.ExoPerformanceSetting;
@@ -246,6 +247,7 @@ public class PlayerManager implements ParseCallback {
     private boolean lutWarmupReloadPreviewPending;
     private boolean hardDecodeSwitchRetryArmed;
     private boolean softDecodeFallbackAttempted;
+    private final MpvSoftwareFallbackPolicy mpvSoftwareFallback = new MpvSoftwareFallbackPolicy();
     private boolean lutAllowed = true;
     private boolean mpvAutoOutputEvaluated;
     private boolean mpvAutoOutputFrameReady;
@@ -1398,6 +1400,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void toggleDecode() {
+        mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
         boolean resetVideoSurface = playerType == PlayerSetting.EXO && next == PlayerEngine.HARD;
@@ -1466,6 +1469,7 @@ public class PlayerManager implements ParseCallback {
 
     public void switchDecode(PlaySpec freshSpec, long position, float speed, boolean repeat) {
         if (engine == null || player == null || freshSpec == null) return;
+        mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-fresh");
         int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
@@ -1491,6 +1495,7 @@ public class PlayerManager implements ParseCallback {
 
     public void switchDecode(Result result, String key, MediaMetadata metadata, boolean useParse, long position, float speed, boolean repeat) {
         if (engine == null || player == null || result == null || result.hasMsg() || result.getRealUrl().isEmpty()) return;
+        mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-result");
         int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
@@ -4772,7 +4777,9 @@ public class PlayerManager implements ParseCallback {
             callback.onReload(RELOAD_PREPARED_REFUSED);
             return true;
         }
-        long position = Math.max(0, player.getCurrentPosition());
+        long position = MpvSoftwareFallbackPolicy.resumePositionMs(
+                player.getCurrentPosition(), pendingInitialStartPositionMs);
+        pendingInitialStartPositionMs = C.TIME_UNSET;
         float speed = getSpeed();
         boolean repeat = isRepeatOne();
         boolean wasPlayWhenReady = player.getPlayWhenReady();
@@ -4804,6 +4811,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void prepareMpvOutputForNewItem() {
+        boolean restoreHardware = mpvSoftwareFallback.restoreHardwareForNewItem()
+                && engine instanceof MpvPlayerEngine;
+        if (restoreHardware) engine.setDecode(PlayerEngine.HARD);
+        mpvSoftwareFallback.beginItem();
         resetMpvOutputEvaluationState();
         mpvSurfaceFallbackTried = false;
         List<Track> persistedTracks = Track.find(getKey());
@@ -4837,7 +4848,8 @@ public class PlayerManager implements ParseCallback {
         boolean shouldStartDirect = MpvPerformanceSetting.shouldUseSurfaceDirect(
                 autoDirectEligible, Util.isLeanback(), engine.isHard());
         if (mpv.isConfiguredSurfaceDirect() == shouldStartDirect
-                && !clearAutoVulkanRenderer && !dv7HandlingChanged && !dv8HandlingChanged) return;
+                && !clearAutoVulkanRenderer && !dv7HandlingChanged && !dv8HandlingChanged
+                && !restoreHardware) return;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv-output", "prepare new item rebuild currentDirect=%s desiredDirect=%s clearAutoVulkan=%s mode=%s", mpv.isSurfaceDirect(), shouldStartDirect, clearAutoVulkanRenderer, MpvPerformanceSetting.getOutputModeText());
         mpv.setSurfaceDirectOverride(shouldStartDirect);
         rebuildPlayer();
@@ -5186,6 +5198,25 @@ public class PlayerManager implements ParseCallback {
         PlaybackTrace.log("mpv-vulkan", playbackTrace.current(),
                 "backend direct failed; fallback stable once reason=%s", reason);
         return rebuildAndRestartMpv(false, reason);
+    }
+
+    private boolean retryMpvSoftwareDecode(PlaybackException error) {
+        if (!(engine instanceof MpvPlayerEngine mpv) || !engine.isHard()
+                || spec == null || player == null || mpv.isDv7FelRequested()
+                || mpv.isDv7FelOutputEnabled() || error == null) return false;
+        String message = error.getMessage();
+        if (message == null || !(message.startsWith(MpvPlayer.ERROR_VIDEO_DECODE_RECOVERY)
+                || error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED
+                && message.startsWith(MpvPlayer.ERROR_DECODE_FAILED)
+                && ((MpvPlayer) player).hasVideoDecoderFailure())) return false;
+        if (!((MpvPlayer) player).canRecoverVideoDecode() || !mpvSoftwareFallback.claim()) return false;
+        hardDecodeSwitchRetryArmed = false;
+        PlaybackTrace.log("mpv-video-recovery", playbackTrace.current(),
+                "action=software-once reason=%s position=%d", message,
+                MpvSoftwareFallbackPolicy.resumePositionMs(
+                        player.getCurrentPosition(), pendingInitialStartPositionMs));
+        engine.setDecode(PlayerEngine.SOFT);
+        return rebuildAndRestartMpv(false, "video-decode-software-once");
     }
 
     private boolean retryMpvVulkanOutputFailure(PlaybackException error) {
@@ -7760,6 +7791,7 @@ public class PlayerManager implements ParseCallback {
                     PlaybackAutoContext.PlaybackPhase.ERROR, false);
             if (recoverMpvHlsVariantError()) return;
             if (retryMpvDv7P81Failure(e)) return;
+            if (retryMpvSoftwareDecode(e)) return;
             if (retryMpvSurfaceDirectFailure(e)) return;
             if (retryMpvVulkanBackendFailure(e)) return;
             if (retryMpvVulkanOutputFailure(e)) return;

@@ -4,6 +4,9 @@ import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.setting.PlaybackPerformanceCatalog;
+import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
+import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
@@ -39,6 +42,8 @@ public final class MpvConfigStore {
     private static final String KEY_SELECTED = "mpv_config_selected";
     private static final String KEY_MIGRATED = "mpv_config_profiles_migrated";
     public static final String TARGET_MPV_CONF = "mpv.conf";
+    public static final String BUILTIN_OPENGL_ID = "default";
+    public static final String BUILTIN_VULKAN_ID = "builtin-vulkan";
     public static final String TARGET_INPUT_CONF = "input.conf";
     public static final String TARGET_SCRIPTS = "scripts";
     private static final String TYPE_DEFAULT = "default";
@@ -201,13 +206,20 @@ public final class MpvConfigStore {
         migrateManagedScripts();
         File file = configFile();
         if (!file.isFile() || file.length() == 0) {
-            writeText(defaultConfig());
-            putDefault(TARGET_MPV_CONF);
+            String id = selectedId(TARGET_MPV_CONF);
+            if (BUILTIN_VULKAN_ID.equals(id)
+                    && TYPE_DEFAULT.equals(Prefers.getString(key(KEY_TYPE, TARGET_MPV_CONF), TYPE_DEFAULT))) {
+                writeText(builtinConfig(id));
+            } else {
+                writeText(defaultConfig());
+                putDefault(TARGET_MPV_CONF);
+            }
             return;
         }
         if (TYPE_DEFAULT.equals(Prefers.getString(key(KEY_TYPE, TARGET_MPV_CONF), TYPE_DEFAULT))) {
             try {
-                String expected = defaultConfig();
+                String id = selectedId(TARGET_MPV_CONF);
+                String expected = builtinConfig(isBuiltinProfile(id) ? id : BUILTIN_OPENGL_ID);
                 if (!TextUtils.equals(readText(file), expected)) writeText(expected);
             } catch (IOException ignored) {
             }
@@ -247,7 +259,10 @@ public final class MpvConfigStore {
         String type = Prefers.getString(key(KEY_TYPE, target), TYPE_DEFAULT);
         String name = getName(target);
         String source = getSource(target);
-        if (TextUtils.isEmpty(type) || TYPE_DEFAULT.equals(type)) return ResUtil.getString(R.string.mpv_config_default);
+        if (TextUtils.isEmpty(type) || TYPE_DEFAULT.equals(type)) {
+            return TARGET_MPV_CONF.equals(target)
+                    ? builtinName(selectedId(target)) : ResUtil.getString(R.string.mpv_config_default);
+        }
         if (!TextUtils.isEmpty(name)) return name;
         if (TYPE_FILE.equals(type)) return TextUtils.isEmpty(source) ? ResUtil.getString(R.string.mpv_config_local) : fileName(source);
         if (TYPE_URL.equals(type)) return TextUtils.isEmpty(source) ? ResUtil.getString(R.string.mpv_config_url) : source;
@@ -271,7 +286,12 @@ public final class MpvConfigStore {
             writeText(defaultConfig());
         }
         putDefault(target);
-        Prefers.put(selectedKey(target), "default");
+        Prefers.put(selectedKey(target), BUILTIN_OPENGL_ID);
+        if (TARGET_MPV_CONF.equals(target)) {
+            PlaybackPerformanceSetting.ensureInitialized();
+            PlayerSetting.putMpvRender(PlayerSetting.MPV_RENDER_OPENGL);
+            PlaybackPerformanceSetting.markOverride(PlaybackPerformanceCatalog.MPV_RENDER);
+        }
     }
 
     public static void applyFile(String path, String name) throws IOException {
@@ -325,11 +345,8 @@ public final class MpvConfigStore {
         ensureProfiles(target);
         List<ConfigProfile> result = new ArrayList<>();
         if (TARGET_MPV_CONF.equals(target)) {
-            ConfigProfile defaultProfile = new ConfigProfile();
-            defaultProfile.id = "default";
-            defaultProfile.name = ResUtil.getString(R.string.mpv_config_default);
-            defaultProfile.type = TYPE_DEFAULT;
-            result.add(defaultProfile);
+            result.add(builtinProfile(BUILTIN_OPENGL_ID));
+            result.add(builtinProfile(BUILTIN_VULKAN_ID));
         }
         List<ConfigProfile> saved = readProfiles(target);
         Collections.sort(saved, (a, b) -> Long.compare(b.time, a.time));
@@ -352,7 +369,8 @@ public final class MpvConfigStore {
             return readText(file);
         }
         ensureProfiles(target);
-        if ("default".equals(id)) return defaultContent(target);
+        if (TARGET_MPV_CONF.equals(target) && isBuiltinProfile(id)) return builtinConfig(id);
+        if (BUILTIN_OPENGL_ID.equals(id)) return defaultContent(target);
         List<ConfigProfile> profiles = readProfiles(target);
         ConfigProfile profile = findProfile(profiles, id);
         if (profile == null) throw missingProfile();
@@ -377,7 +395,7 @@ public final class MpvConfigStore {
         if (TARGET_SCRIPTS.equals(target)) return saveScript(id, displayName, content);
         ensureProfiles(target);
         List<ConfigProfile> profiles = readProfiles(target);
-        ConfigProfile profile = "default".equals(id) ? null : findProfile(profiles, id);
+        ConfigProfile profile = isBuiltinProfile(id) ? null : findProfile(profiles, id);
         if (profile == null) {
             profile = new ConfigProfile();
             profile.id = UUID.randomUUID().toString();
@@ -422,10 +440,19 @@ public final class MpvConfigStore {
     public static synchronized void selectProfile(String target, String id) throws IOException {
         if (TARGET_SCRIPTS.equals(target)) return;
         ensureProfiles(target);
-        if ("default".equals(id)) {
+        if (TARGET_MPV_CONF.equals(target) && isBuiltinProfile(id)) {
+            writeTargetChecked(target, builtinConfig(id));
+            putDefault(target);
+            Prefers.put(selectedKey(target), id);
+            PlaybackPerformanceSetting.ensureInitialized();
+            PlayerSetting.putMpvRender(builtinRender(id));
+            PlaybackPerformanceSetting.markOverride(PlaybackPerformanceCatalog.MPV_RENDER);
+            return;
+        }
+        if (BUILTIN_OPENGL_ID.equals(id)) {
             writeTargetChecked(target, defaultContent(target));
             putDefault(target);
-            Prefers.put(selectedKey(target), "default");
+            Prefers.put(selectedKey(target), BUILTIN_OPENGL_ID);
             return;
         }
         ConfigProfile profile = findProfile(readProfiles(target), id);
@@ -445,7 +472,7 @@ public final class MpvConfigStore {
             removeScriptButton(id);
             return true;
         }
-        if (TextUtils.isEmpty(id) || "default".equals(id)) return false;
+        if (TextUtils.isEmpty(id) || isBuiltinProfile(id)) return false;
         ensureProfiles(target);
         List<ConfigProfile> profiles = readProfiles(target);
         ConfigProfile profile = findProfile(profiles, id);
@@ -477,7 +504,7 @@ public final class MpvConfigStore {
             renameScriptButton(id, output.getName(), displayName);
             return output.getName();
         }
-        if (TextUtils.isEmpty(id) || "default".equals(id)) throw missingProfile();
+        if (TextUtils.isEmpty(id) || isBuiltinProfile(id)) throw missingProfile();
         ensureProfiles(target);
         List<ConfigProfile> profiles = readProfiles(target);
         ConfigProfile profile = findProfile(profiles, id);
@@ -540,7 +567,8 @@ public final class MpvConfigStore {
             Prefers.put(selectedKey(target), selected);
             Prefers.put(migratedKey(target), true);
         }
-        if (TextUtils.isEmpty(selectedId(target)) || (!"default".equals(selectedId(target)) && findProfile(profiles, selectedId(target)) == null)) {
+        boolean selectedBuiltin = TARGET_MPV_CONF.equals(target) && isBuiltinProfile(selectedId(target));
+        if (TextUtils.isEmpty(selectedId(target)) || (!selectedBuiltin && !BUILTIN_OPENGL_ID.equals(selectedId(target)) && findProfile(profiles, selectedId(target)) == null)) {
             Prefers.put(selectedKey(target), "default");
         }
         if (changed || TextUtils.isEmpty(Prefers.getString(profilesKey(target)))) saveProfiles(target, profiles);
@@ -551,7 +579,7 @@ public final class MpvConfigStore {
         Set<String> ids = new HashSet<>();
         for (Iterator<ConfigProfile> iterator = profiles.iterator(); iterator.hasNext(); ) {
             ConfigProfile profile = iterator.next();
-            if (profile == null || !isSafeProfileId(profile.id) || "default".equals(profile.id) || !ids.add(profile.id)) {
+            if (profile == null || !isSafeProfileId(profile.id) || isBuiltinProfile(profile.id) || !ids.add(profile.id)) {
                 iterator.remove();
                 changed = true;
                 continue;
@@ -1377,8 +1405,36 @@ public final class MpvConfigStore {
         if (!dir.exists()) dir.mkdirs();
     }
 
+    public static boolean isBuiltinProfile(String id) {
+        return BUILTIN_OPENGL_ID.equals(id) || BUILTIN_VULKAN_ID.equals(id);
+    }
+
+    public static int builtinRender(String id) {
+        if (BUILTIN_OPENGL_ID.equals(id)) return PlayerSetting.MPV_RENDER_OPENGL;
+        return BUILTIN_VULKAN_ID.equals(id) ? PlayerSetting.MPV_RENDER_VULKAN : -1;
+    }
+
+    private static String builtinName(String id) {
+        return ResUtil.getString(BUILTIN_VULKAN_ID.equals(id)
+                ? R.string.mpv_config_builtin_vulkan : R.string.mpv_config_builtin_opengl);
+    }
+
+    private static ConfigProfile builtinProfile(String id) {
+        ConfigProfile profile = new ConfigProfile();
+        profile.id = id;
+        profile.name = builtinName(id);
+        profile.type = TYPE_DEFAULT;
+        return profile;
+    }
+
     static String defaultConfig() {
-        return "# WebHTV MPV default config\n"
+        return builtinConfig(BUILTIN_OPENGL_ID);
+    }
+
+    static String builtinConfig(String id) {
+        if (!isBuiltinProfile(id)) throw new IllegalArgumentException("Unknown builtin profile");
+        String backend = BUILTIN_VULKAN_ID.equals(id) ? "Vulkan" : "OpenGL";
+        return "# WebHTV MPV " + backend + " built-in config\n"
                 + "# Loaded by libmpv from files/mpv/mpv.conf. Keep Android-only output options in app code.\n"
                 + "\n"
                 + "profile=fast\n"
@@ -1410,7 +1466,17 @@ public final class MpvConfigStore {
         public boolean scriptEnabled = true;
 
         public boolean isDefault() {
-            return TYPE_DEFAULT.equals(type);
+            return isBuiltin() || TYPE_DEFAULT.equals(type);
+        }
+
+        public boolean isBuiltin() {
+            return isBuiltinProfile(id);
+        }
+
+        public String builtinDescription() {
+            if (!isBuiltin()) return "";
+            return ResUtil.getString(BUILTIN_VULKAN_ID.equals(id)
+                    ? R.string.mpv_config_builtin_vulkan_desc : R.string.mpv_config_builtin_opengl_desc);
         }
 
         public boolean isCustomButton() {

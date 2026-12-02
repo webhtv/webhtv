@@ -60,7 +60,6 @@ public class MpvPlayerEngine implements PlayerEngine {
     static final String DV8_PRESERVE = "preserve";
     static final String DV8_HDR10 = "hdr10";
     static final String HWDEC_SOFTWARE_FALLBACK_OPTION = "hwdec-software-fallback";
-    static final String HWDEC_SOFTWARE_FALLBACK_DISABLED = "no";
 
     private MpvPlayer player;
     private PlaySpec spec;
@@ -160,9 +159,9 @@ public class MpvPlayerEngine implements PlayerEngine {
     }
 
     static String hardwareDecodeSoftwareFallbackOption(int decode) {
-        // mpv also consults this option when hwdec=no. Explicit software mode
-        // must be allowed to open its decoder; hardware mode keeps its policy.
-        return decode == HARD ? HWDEC_SOFTWARE_FALLBACK_DISABLED : "yes";
+        // Omit the hard-mode override: mpv's finite native retry threshold applies.
+        // Explicit software must remain allowed to open its decoder.
+        return decode == HARD ? null : "yes";
     }
 
     @Override
@@ -1076,8 +1075,6 @@ public class MpvPlayerEngine implements PlayerEngine {
         MpvPlayerConfig.Builder builder = MpvPlayerConfig.builder(App.get())
                 .configDir(MpvConfigStore.configDir())
                 .hwdec(surfaceDirect ? "mediacodec" : decode == HARD ? MpvPerformanceSetting.getHwdecOption() : "no")
-                .option(HWDEC_SOFTWARE_FALLBACK_OPTION,
-                        hardwareDecodeSoftwareFallbackOption(decode))
                 .audioSpdif(resolveAudioSpdifCodecs())
                 .multichannelPcm(MpvPerformanceSetting.isMultichannelPcm())
                 .logLevel("all=warn") // Diagnostic verbosity follows DebugLogStore; mpv.conf remains a separate user baseline.
@@ -1114,6 +1111,8 @@ public class MpvPlayerEngine implements PlayerEngine {
         }
         // Native enforces faithful decoding only on the selected FEL chain.
         // Keep the ordinary content preferences intact in a reused player.
+        String softwareFallback = hardwareDecodeSoftwareFallbackOption(decode);
+        if (softwareFallback != null) builder.option(HWDEC_SOFTWARE_FALLBACK_OPTION, softwareFallback);
         applySoftDecodeOptions(builder);
         if (surfaceDirect) {
             builder.vo("mediacodec_embed")

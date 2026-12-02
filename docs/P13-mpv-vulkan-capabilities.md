@@ -4,7 +4,7 @@
 - 目标：在当前原生依赖不变的同一 APK 中，按真实能力提供普通 Vulkan 候选；旧系统/能力不足回退 OpenGL，DV5/DV7-FEL 保持原严格1.3门槛。
 - 授权：用户已在上一轮方案后明确“开始吧”；不请求重复审批。基线 Silent1566 @ f50734b37cfc749c61344d695d1b97c7726d7412。
 - 范围：task_guard P13-mpv-vulkan-capabilities；保护既有39个脏文件（%SystemDrive%/、app/.cxx/），不修改锁、libplayer、MPV/FFmpeg/libplacebo、Exo。
-- 状态：实现与5556基础验证已提交；本轮完成OpenGL配置对照和MPV软解回退原因分析，未修改运行逻辑。默认fast仍为推荐；均衡画质档未证明有稳定收益。模拟器偏好/mpv.conf已逐字节恢复。下一步（未实施）：为MPV解码错误/持续无新视频帧设计一次性按条目软解恢复，并独立验证，不能用画面像素不变作为唯一判断。
+- 状态：guard P13-builtin-recovery进行中（baseline 89fbfe44d4bb811ee8029cc6161cbfa544b67539）。Store/UI及恢复实现已接线，纯政策测试GREEN；旧包5556已捕获配置界面Before并再现5对连续相同占位图。Lead已路由native vid=no误判、跨条目soft ownership与无效轨JNI查询修正；唯一下一步：按已记录验证执行guard finish，原子提交并创建本地恢复标签。
 
 ## 决策与验收
 使用当前库 + 独立动态Vulkan探测，不引入兼容旧依赖。API24–28平台cap1.0、API29–32 cap1.1；当前libplacebo floor1.2，所以这些系统继续OpenGL。API33+普通手动Vulkan要求loader、同一物理GPU、core features与WSI候选条件；硬解另查AHB/YCbCr/foreign queue。新1.2仅在用户已显式选择Vulkan时进入，不扩张自动DV规则；真实Surface/buffer初始化仍由mpv验证，失败按 direct→stable→OpenGL有界恢复。版本报告不是强制协商：当前mpv不暴露max_api_version，loader/device/platform不一致不得假称已cap。1.3仍保留既有DV判断。
@@ -89,3 +89,63 @@
 ### 恢复和验收
 - 偏好和mpv.conf逐字节恢复，SHA-256分别为 `353d8c36abc273b6c2b8952785848d05f1fd2897209c7d42fa02a6b07507cc47` 和 `941af30205752147c8ef4f1931a8d5dc15478fe3fcf5c8e3bd8fa788031b9282`；临时Lua/telemetry/control文件已移除，目标应用停止，其他测试包未操作。
 - 原始证据：`probe.py`（一次性harness）、`accepted-summary.json`、`restored.json`及各轮 `result.json`/`telemetry.txt`/`frame-*.png`/`player.logcat`。未新增产品配置，未重建App/native。API33+、真实电视性能、原始站源硬解停画和自动软解修复仍未验证。
+
+## Checkpoint 4：2026-12-02 22:05 UTC+08:00 — 双内置配置与软解恢复实施计划
+
+> 用户已直接要求实施；澄清工具答案确定“OpenGL / Vulkan 各一套”。无需重复计划审批。
+### Goal / Architecture / Spec
+- Goal：普通MPV硬解失败可进入软件解码；视频轨存在但缺少有效视频输出时有界恢复；设置页分别展示可选OpenGL/Vulkan内置配置，保留自定义。
+- Architecture：Hybrid。Lead冻结/实现MpvConfigStore的双内置配置合同及迁移；子任务A拥有MpvPlayer/MpvPlayerEngine/PlayerManager与恢复测试；子任务B拥有配置UI/文案，调用已冻结Store接口。禁止改native/锁、Exo、既有脏文件；所有变更一个guard原子提交。
+- Spec：本节为唯一实施记录。OpenGL保持profile=fast和现有字幕，Vulkan独立但同样不承诺画质/性能提升；输出/Android条件交给App，不在mpv.conf硬编码vo/gpu-api/hwdec，防止覆盖DV/自动回退。
+### Source evidence / tradeoffs
+- 复用前节固定MPV/libplacebo审计与5556图片对照（访问2026-12-02）：no-change保留可证实禁软解故障；仅删mpv.conf无效因App重新注入no；选移除App硬禁+原生默认容错+App有界无视频输出恢复。未升级任何上游commit。
+- Android Media3事件轨道和MPV语义：首帧只是提交，不将像素相同判定为卡死。图片/albumart/纯音频/显式vid=no、暂停、seek、缓冲、EOF、FEL均应豁免；缺实际持续帧产出信号时不伪称覆盖所有驱动纹理冻结。
+- 先做现有本地风格UI而非新设计体系；PRODUCT.md/DESIGN.md不存在，context launcher失败后读取现有dialog/adapter/xml。保留触摸与电视焦点，内置不可删改（可复制），同一列表可见用途和选中状态。
+### Frozen module interfaces
+- Store keeps legacy OpenGL ID "default" for migration, adds public BUILTIN_VULKAN_ID="builtin-vulkan". ConfigProfile.isBuiltin(), builtinDescription(); existing isDefault() returns true for builtin so UI copy/immutable semantics hold. Public MpvConfigStore.isBuiltinProfile(String id), builtinRender(String id) -> PlayerSetting.MPV_RENDER_* or -1; renderer chosen on selectProfile; custom profiles unchanged; defaultContent/profileContent generate separate backend-commented presets with no render/hwdec hardcoding.
+- Selecting builtin updates PlayerSetting render and marks explicit MPV_RENDER override. Builtin Vulkan on unavailable hardware remains selectable with summary actual-fallback explanation; never crash or force unsupported native API. Existing performance render control stays source-of-truth for actual rendering; switching there does not silently replace custom config. Old default migrates to OpenGL unchanged, custom migration/snapshot protected.
+- Recovery child owns runtime contract. Remove ordinary hard-mode hwdec-software-fallback=no injection entirely (do not replace global hard mode by no). Retain explicit soft yes only if pinned mpv needs it and native FEL protection. App recovery one per playback item, genuine decoding/no-video failure only; preserve media position/playWhenReady/speed/repeat/lease; no global player preference mutation. Must report public seam to Lead/UI if new.
+### Tasks and acceptance
+- [x] Core RED→GREEN: two builtins enumerated/selected, content independent, legacy default/custom snapshots unchanged, builtin edit copies and cannot delete.
+- [x] Recovery child run2/3: RED no-video/error scenario and pause/buffer/seek/EOF/audio/static exclusions; integrate lifecycle/generation ownership and bounded retry; unit compile/tests.
+- [x] UI child run1/3 after seam: names/details/selected, copy-not-delete actions, Vulkan unavailable note and main settings summary, translations; no duplicate independent render setting.
+- [x] Lead acceptance: read final diff, focused tests including existing DV/option priority; Mobile ARM64 debug and Leanback compile; UI before/after same emulator viewport/theme; 5556 fault case before/after actual moving frames and no-loop.
+- [ ] Preserve every protected dirty path, restore target app prefs/config; write exact result and artifact hashes; guard finish commit/tag; no push.
+### Rollback / verification limits
+- Rollback baseline 89fbfe44d4bb811ee8029cc6161cbfa544b67539. Revert this task commit; no native lock/artifact reversal. Preserve custom documents and their selected IDs. No API33+ hardware here: Vulkan configuration selection/candidate refusal tested, not actual Vulkan playback/driver performance.
+- Expected target ~23:10; do not expand optional research/build matrices. If reliable native frame-PTS unavailable, scope automatic fix to demonstrable no-video-init/failed decoding rather than risky pixel freeze; document remaining surface-only freeze explicitly.
+
+### Checkpoint 4 acceptance progress — 2026-12-02 23:58 UTC+08:00
+- Store Robolectric5/5已通过，首次初始化先初始化性能设置再写renderer；缺文件Vulkan重建保留选中。原脚本测试第107行是已存在的旧期望（生产生成器与HEAD逐字相同），只更新断言为原有toggle-state反馈形式，相关重验通过。
+- 最终定向回归 `build/p13-builtin/gradle-tests-final.log` exit0；双APK打包 `apks-verified.log` exit0。Native/CMake排除未改锁或JNI资产。此前一次Node环境缺Python3.10；使用注册的G:/Python310修复执行环境，无依赖配置编辑。
+- Mobile同1920x1080/主题/5556旧包before-config-dialog与新after-config-dialog，Vulkan选择mpv_render=1且selected=builtin-vulkan，内置menu只查看/编辑副本；Performance页API28显示实际回退OpenGL。Leanback新APK实际打开相同列表，遥控Left→Right→Enter进入副本菜单，After图tv-config-visible；没有同版本可靠TV Before，未以旧年代APK冒充。
+- 本次旧包hwdec=no且未给fallback行，再现连续5对固定图；新包同场景实际fallback=3、hwdec-current=no、24fps且6/6对不同画面。
+- Lua一次性抑制首视频的故障注入：在不写任何hwdec覆盖的after-app-software-real中，NO_VIDEO_OUTPUT→action=software-once恰好1次；position=24982、play=true、speed=0.75、repeat=false重建，后原生hwdec-current=no/vid=1/提交yes，6/6对连续运动。不是任意驱动纹理冻结证明。
+- persistent抑制在硬解→软解仅1次重建，但旧检测器在configured SOFT且native current=nil仍报第二次合成错误；Lead拒绝验收并回派run2/3，增加config.hwdec=no/none软解豁免；只改原3文件、禁止child Gradle/adb。未提交。
+
+### Checkpoint 5 — 2026-12-03 00:31 UTC+08:00：Lead acceptance ready
+
+#### Final implementation / review verdict
+- Accept：OpenGL legacy id=default和独立builtin-vulkan；切换同步renderer且不写vo/gpu-api/hwdec，二者保留fast/字幕基线。自定义snapshot、编辑副本、不可改名删除均测试；输入/脚本管理未改变。
+- 普通HARD不再注入hwdec-software-fallback=no；5556原生默认实际为3，非无限禁用。SOFT仍显式yes；native/DV-FEL忠实路径保护不变。App按条目最多一次SOFT重建，保留spec/transport lease、位置、playWhenReady、speed、repeat；下条目只恢复App自有HARD状态，不覆盖手动解码选择。
+- Initial no-video看门狗只对普通实际video track生效；active8秒或明确vd终止初始化失败1秒，排除封面/图片/纯音频、vid=no、明确拒绝fallback、pause/cache/seek/EOF/no-surface/DV-FEL/disc，stale generation不生效。首次提交后永久停用，不能证明或检测持续提交相同纹理的Surface/GPU停画。
+- Lead发现并完成路由：native vid=no是解码失败结果而非用户意图→只用配置/App显式禁视频；SOFT跨item常驻→自动所有权恢复；音频轨额外JNI→仅video读两flag；Vulkan文件缺失重置→选中Vulkan重建；首次性能初始化覆盖renderer→先初始化后写；SOFT current=nil再发合成错误→run2/3加入config.hwdec=no共同豁免。所有发现已处理，无遗留已知回归。
+
+#### Verification / exact evidence
+- `build/p13-builtin/gradle-tests-final.log`：7类39条、38通过/1条既有Ignore/0失败；其中Store5、硬解2、软件once3、FEL2、DV7设置3和Store旧脚本14条通过。`run2-final-apks.log`虽客户端超时取消后段，但新增no-output政策12条的XML确认12/12（取代此前9条），child RED12中2失败→GREEN12/12。全数合并相当41通过/1既有Ignore；旧optionpriority7、Vulkan5来自上一份已独立读取的child final XML通过。
+- 最终双APK打包：`build/p13-builtin/final-apks-accepted.log`，exit0、BUILD SUCCESSFUL in2m42s。未运行CMake、没有native/lock/dependency tracked变更。Mobile ARM64和Leanback ARMv7都包含本轮最后source；JDK21/Python3.10，之前环境缺Python与一次250s采集超时均已明确纠正，未放宽验证。
+- Mobile API28 UI同viewport/theme Before/After已审阅；OpenGL/Vulkan名称、适用条件和选中badge无截断，Vulkan在5556选择selected=builtin-vulkan/render=1，Performance明确实际回退OpenGL。Builtin菜单仅查看/编辑副本，无rename/delete；TV After与Left→Right→Enter副本菜单通过，TV没有可靠Before（使用After+说明），不声称旧包视觉对照。
+- 5556最终positive `final-positive-software-recovery`：on_preloaded一次故障抑制（不是用户vid=no配置），NO_VIDEO_OUTPUT→action=software-once恰好1次；position=24926/play=true/speed=0.75/repeat=false。native随后hwdec=no/current=no/fallback=yes/vid=1/submitted=yes/24fps，视频ROI6/6对明显变化，证明恢复后实际画面而非只看clock。
+- `final-smoke-persistent/result.json`：修复后的同条目26.88秒actions=1、no_output_decisions=1，后半已配置hwdec=no且current=nil，不再二次合成错误/重建；首次错误之外没有loop。第一版file-loaded注入有先提交首帧竞态，已按证据改到on_preloaded再测，不将该不合格运行当成功。
+- explicit vid=no与hwdec-software-fallback=no两个独立26秒窗口actions=0/decisions=0；paused最终样本pause=yes、26.44秒0/0。缓冲/seek/EOF/封面/纯音频/DV豁免为政策/源码定向证据，并非全部媒体实播矩阵。之前vd=doesnotexist仍可用native默认匹配、vo=null仍提交帧，未当作decoder-failure成功证据；归因1秒路径为政策测试，真实设备验证的是8秒初始无帧路径。
+- 恢复：5556偏好SHA256 `353d8c36abc273b6c2b8952785848d05f1fd2897209c7d42fa02a6b07507cc47`、mpv.conf `941af30205752147c8ef4f1931a8d5dc15478fe3fcf5c8e3bd8fa788031b9282`逐字节恢复，临时Lua/control/telemetry/sentinel移除，目标App停止，其他测试包未操作；保留最终Mobile APK。
+
+| Final debug artifact | bytes | SHA-256 |
+|---|---:|---|
+| app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk | 167191026 | 74b53159d8467faa836e250c209e5ead5729366997f4b112a15d8b40c440eee9 |
+| app/build/outputs/apk/leanbackArmeabi_v7a/debug/app-leanback-armeabi_v7a-debug.apk | 136650286 | 524138e6dca35a9aa084426b73a03a8a6e7e540fdf382c058be05c871e6aa73a |
+
+#### Limits / rollback / closure
+- API33+真实Vulkan、DV样片、电视物理设备驱动、原始站源固定纹理未实测；不宣传画质/性能提高或修好所有固定图片。适用的是可证实原禁软解造成的无视频与无首帧恢复。
+- Baseline `89fbfe44d4bb811ee8029cc6161cbfa544b67539`；revert本次单提交，用户自定义快照不删除。不push。build下日志/截图/临时harness忽略不入库。
+- 预计23:10目标延期：初始化顺序缺陷、真实设备验收发现SOFT二次合成错误并run2纠正、Python环境/构建超时；没有以时限跳过验收。最终只完成原批准范围。恢复child run2/3、UI run1/3；未记录Session allowlist，子任务继承路由，不声称分任务模型授权。
