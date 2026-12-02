@@ -4,7 +4,7 @@
 - 目标：在当前原生依赖不变的同一 APK 中，按真实能力提供普通 Vulkan 候选；旧系统/能力不足回退 OpenGL，DV5/DV7-FEL 保持原严格1.3门槛。
 - 授权：用户已在上一轮方案后明确“开始吧”；不请求重复审批。基线 Silent1566 @ f50734b37cfc749c61344d695d1b97c7726d7412。
 - 范围：task_guard P13-mpv-vulkan-capabilities；保护既有39个脏文件（%SystemDrive%/、app/.cxx/），不修改锁、libplayer、MPV/FFmpeg/libplacebo、Exo。
-- 状态：实现已提交；emulator-5556（API 28）硬解和软解的 Vulkan 请求均回落 OpenGL 并出帧，应用内刷新、暂停、跳转和继续已验证。唯一下一步（如有设备）：用 API 33+ 的设备验证实际 Vulkan Surface、MediaCodec/AHB 及初始化失败恢复。
+- 状态：实现与5556基础验证已提交；本轮完成OpenGL配置对照和MPV软解回退原因分析，未修改运行逻辑。默认fast仍为推荐；均衡画质档未证明有稳定收益。模拟器偏好/mpv.conf已逐字节恢复。下一步（未实施）：为MPV解码错误/持续无新视频帧设计一次性按条目软解恢复，并独立验证，不能用画面像素不变作为唯一判断。
 
 ## 决策与验收
 使用当前库 + 独立动态Vulkan探测，不引入兼容旧依赖。API24–28平台cap1.0、API29–32 cap1.1；当前libplacebo floor1.2，所以这些系统继续OpenGL。API33+普通手动Vulkan要求loader、同一物理GPU、core features与WSI候选条件；硬解另查AHB/YCbCr/foreign queue。新1.2仅在用户已显式选择Vulkan时进入，不扩张自动DV规则；真实Surface/buffer初始化仍由mpv验证，失败按 direct→stable→OpenGL有界恢复。版本报告不是强制协商：当前mpv不暴露max_api_version，loader/device/platform不一致不得假称已cap。1.3仍保留既有DV判断。
@@ -59,3 +59,33 @@
 - 单独观察：片尾发送 Android 媒体播放键后，在 8 秒观察窗口内仍是 buffering（未通过片尾重播该场景）；应用内「刷新」和播放中暂停/继续正常。此次未对照旧包，不能归因为 P13。
 - 未验证：API 33+ 实际 Vulkan 1.2/1.3、Vulkan 初始化失败后的运行时 OpenGL 重试、Vulkan MediaCodec/AHB、DV5/DV7-FEL。API 28 验证的是初始化前能力不足的 OpenGL 路径。
 - 验证后原应用偏好按 SHA-256 确认逐字节恢复；5556 保留本次验证的 APK，未清空应用数据、未更换其他测试包。原始日志和控制状态保存在本机忽略目录 `build/p13-5556/`（不入库）。
+
+## Checkpoint 3：2026-12-02 — 5556 OpenGL 配置与固定占位图诊断
+
+### 授权与边界
+- 用户要求：在5556对比OpenGL配置并分析固定图片且不自动软解的原因。本轮为实测/分析，未授权也未修改产品默认配置、回退逻辑或原生资产。基线 `d0c0efc33fa3b3c8f92370f9208a380c1ce43c33`；仅本任务文档纳入提交，临时脚本、截图和原生日志位于忽略目录 `build/p13-motion-5556/`。
+- 原样保留其他测试包。早期 `dumpsys media_session` 以包名前缀匹配，误匹配 `com.fongmi.android.tv.espsubproof`；相关样本作废。之后用 `run-as com.fongmi.android.tv am start --user 0` 直接进入本地播放、目标进程Lua原生属性和视频ROI截图，避免用外推进度或首帧日志代替画面证据。
+### 方法与有效结果
+- 同一本地 H.264 样片 `sintel-trailer.mp4`，OpenGL ES、速度1、无补帧；比较fast、此前建议的spline36/mitchell/ordered/correct-downscaling均衡档，以及仅mitchell降采样+ordered抖动的轻量档。输出原生的实际hwdec/vo/gpu-api/缩放/抖动/时间/暂停/EOF/丢帧选项。
+- 每轮采7张屏幕图，对视频内部ROI（避开控制栏和时钟）计算相邻图像平均绝对差；这是运动抽样，不是帧率或呈现延迟测量。连续不同画面可以否定“整个采样区间固定图片”，不能证明每一帧都正常。
+| 有效对照 | 实际路径/采样区间 | 抽样变化 | 输出掉帧变化 | 结论 |
+|---|---|---|---|---|
+| hard-fast-final | mediacodec + OpenGL/gpu；6.29–13.29秒 | 6对中5对明显变化 | 0→0 | 当前样片硬解能持续更新，未复现原报告的硬解永久固定图片。 |
+| fixed-fast-repeat | 显式允许软解 + OpenGL/gpu；15.88–23.88秒 | 6对中5对明显变化 | 0→5 | 可作为同renderer的软件基线。 |
+| fixed-light-repeat | 显式允许软解 + OpenGL/gpu；15.71–23.67秒 | 6对中5对明显变化 | 0→3 | 轻量档可运行；单次少2帧不足证明更快。 |
+| final-fast | 显式允许软解 + 应用软解使用的OpenGL/gpu-next；15.54–24.58秒 | 6对全部变化 | 0→6 | fast在该路径有效。 |
+- 辅助CPU按同一进程 `/proc/<pid>/stat` 增量估算（假设CLK_TCK=100，允许多核>100%，含截图/日志测量干扰）：fixed-fast-repeat约123.45%、fixed-light-repeat约124.68%；不能解释成设备GPU负载、能耗或显著性能差。之前均衡档样本负载/掉帧偏高，但不同场景段/异步历史位置恢复会影响数值。
+- `fixed-fast`、`fixed-balanced` 初轮发生异步seek回5秒；`final-balanced`未进入规定取样窗口；`final-light`中途被历史位置恢复到44秒并播到EOF。这些均排除定量优劣比较。均衡档40个输出丢帧的日志也不作为公平性能排名。没有证据支持将上一轮均衡配置升级为默认。
+### 固定占位图可证伪对照与回退原因
+- 在应用仍按HARD创建播放器时，只有自定义配置强制 `hwdec=no`：`software-fast`里视频ROI除初始界面变化外连续5对完全相同，屏幕为纸飞机占位图；原生时间6.79→13.77秒、pause=no、EOF=no，但没有实际hwdec/视频帧率/掉帧属性。原生日志明确 `Software decoding fallback is disabled.`、`Decoder init failed for h264` 和 `Failed to initialize a decoder for codec h264`。这不是把“成功软解”误判成固定画面，而是复现了硬解策略与配置冲突导致视频解码器根本未打开。
+- 只补 `hwdec-software-fallback=yes`，维持OpenGL/gpu和同片源，`software-allowed-fast`即出现 `hwdec-current=no`、24fps输入属性和连续不同视频截图。这个差分证实该禁用项确实阻止了软件解码器，而不是fast画质设置导致。注意：这是可控配置冲突，不等同于用户原始站源的硬件解码器驱动故障；原始故障未稳定复现。
+- 应用硬解明确禁用原生软解：`MpvPlayerEngine.java:62–63,162–165,1078–1080`的HARD返回 `hwdec-software-fallback=no`；手动SOFT才返回yes。`MpvPerformanceSetting.java:99–104`的 `mediacodec,mediacodec-copy`两项都还是硬解。
+- App软解自动入口 `PlayerManager.java:1424–1431` 限制 `isExo()`，普通MPV不进入。Vulkan→stable/OpenGL和Surface直出→GPU只是换输出，不能解决已在OpenGL的解码失败；`onPlaybackTimeout():424–432`也没有普通MPV软解恢复。
+- `MpvPlayer.java:1443–1453`首帧信号仅是VO接受过队列帧，不是屏幕持续呈现；`PlayerManager.java:7604–7606`收到任何非IDLE状态（包括BUFFERING）就取消启动计时器；`MpvPlayer.java:3207–3222`主要在终止错误/加载失败才向上报告。连续画面停更但没有终止错误没有现成MPV恢复触发。
+- 锁定MPV `cca559b41ceb0bb7731cf6ef2e1f33276cd30c42` 的 `video/decode/vd_lavc.c`：no映射INT_MAX，yes映射1；连续解码错误可计数，EAGAIN/成功帧/普通EOF语义不同。FFmpeg锁 `177f090e0503b7e013922ca903bde14b1c375f18` 的本地port-starvation补丁只检测输入无空位且输出EAGAIN持续≥750ms，不检测“成功返帧但纹理/画面不更新”。源码审计child run1/3，Lead已独立复读Java关键门槛。
+### 推荐和后续边界
+- 5556默认继续 `profile=fast`；不将spline36、correct-downscaling或重型shader加入全局默认。轻量自定义可选：在fast之后加 `dscale=mitchell`、`dither=ordered`、`dither-depth=auto`、`deband=no`；本机可运行但未证明视觉或性能普遍更好，故不自动替换。
+- 固定图片先区分：视频解码器未打开、硬解输出不再更新、Surface保留旧帧、正常静帧、暂停/缓冲/EOF。不要仅靠相同像素、帧率元数据或外推时间自动软解。后续应给MPV增加按条目一次、保留位置/播放状态的错误或视频产出看门狗，并排除暂停/seek/缓存不足/EOF；这是未实施的产品修复，不以此次分析冒充已修复。
+### 恢复和验收
+- 偏好和mpv.conf逐字节恢复，SHA-256分别为 `353d8c36abc273b6c2b8952785848d05f1fd2897209c7d42fa02a6b07507cc47` 和 `941af30205752147c8ef4f1931a8d5dc15478fe3fcf5c8e3bd8fa788031b9282`；临时Lua/telemetry/control文件已移除，目标应用停止，其他测试包未操作。
+- 原始证据：`probe.py`（一次性harness）、`accepted-summary.json`、`restored.json`及各轮 `result.json`/`telemetry.txt`/`frame-*.png`/`player.logcat`。未新增产品配置，未重建App/native。API33+、真实电视性能、原始站源硬解停画和自动软解修复仍未验证。
