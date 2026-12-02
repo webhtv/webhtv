@@ -144,8 +144,13 @@ public final class LegacyLanPush {
             try (Response response = execute(transfer, request)) {
                 if (response.code() != 200) throw new IOException("Legacy receiver rejected the transfer (HTTP " + response.code() + ")");
                 String result = response.body() == null ? "" : bounded(response.body().source());
-                if (apk != null ? !"APK received".equals(result.trim()) : !"OK".equals(result.trim()))
-                    throw new IOException("Legacy receiver returned an unsupported success response");
+                if (apk != null) {
+                    if (!"APK received".equals(result.trim())) throw new IOException("OK".equals(result.trim())
+                            ? "接收端未确认 APK，可能不支持 APK 接收；100% 仅表示上传完成，请确认电视端正在运行支持此功能的版本"
+                            : "接收端未确认 APK 接收；上传完成不代表接收成功");
+                } else if (!"OK".equals(result.trim())) {
+                    throw new IOException("接收端未确认配置接收；发送完成不代表接收成功");
+                }
             }
             checkCancelled();
             } finally {

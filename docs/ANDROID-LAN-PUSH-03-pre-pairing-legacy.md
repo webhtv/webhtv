@@ -98,5 +98,29 @@ Alternatives：nochange/先升级旧端不满足；全局关鉴权/自动明文f
 - **风险与缺陷已路由**：新客户端systemSOCKS proxy选择、APK销毁取消、按钮裁切、异步旧projection覆盖新operation、完整APK响应短timeout全部已针对性修复与行为验证，无未解决已知阻断。只有用户明确接受的旧HTTP固有无保密/防篡改能力，产品逐操作提示，不等同TLS。
 - **闭环**：本任务12个代码/布局/资源/测试文件+唯一任务文档，共13guard scopes；276初始未跟踪路径保持。立即task_guard finish原子commit并创建唯一annotated recovery/ANDROID-LAN-PUSH-03/<timestamp>，不push、不发布、不替换设备用户包。手机/TVAPK是Debug而非签名Release发布。
 
+## 12. 2026-12-02 用户反馈：配对入口与上传后接收确认
+
+- **本轮范围**：guard `LAN-PUSH-INPUT-20261202`，quick-fix；基线 dev1 / 3ad7586f240b4c2b999ac79e81768dbbaf8f218d。仅配对弹窗、已有提示、旧发送失败诊断及直接回归测试；不改协议、接收鉴权、成功凭据或自动回退行为。
+- **初始保护**：.scratch-goal/、ProxyChunkedResponsePolicy.java 和对应测试为先存未跟踪工作，guard 共登记373个初始dirty路径，均排除本轮提交。
+- **已核实入口**：LanRemotePairDialog.java 原实现输入框初始GONE，仅证书探测成功且勾选完整指纹确认才显示；失败时一直隐藏。计划始终显示但禁用，只有成功探测且确认指纹才启用，并明确提示。电视现有入口为设置「局域网控制授权」生成8位码；HTTP9978对应安全TLS10978。发现HTTP设备不证明安全服务可达。
+- **已核实回包**：LegacyLanPush.java 仅在HTTP200且APK正文不是精确APK received时产生截图错误。8586301eadae9ddb29f4f8d321c6864edb94ce7a的Action.java:64–99没有apk分支，完整读取POST后未知动作默认200/OK，足以产生100%却未收APK；支持始于57a10940052f38685fac34e93ea158f1c627d985。既定prepair版本5c750e5d8fa7c4821a33053acf8b729ef58e3cb5成功仍为APK received。当前新版明文/action应403，因此不能把截图目标身份或实际运行包认定为当前源码。
+- **决策与验收**：不接受裸OK/HTML/空/任意JSON为APK成功。用MockWebServer复现完整写出后200/OK仍明确拒绝，不重试；补中文诊断且不泄露任意响应正文。配对UI以真实控件状态回归覆盖探测/失败/未确认/确认/撤销确认，保持8位码与指纹校验；视觉变更需After并注明Before限制。两子任务诊断run1、实施run2（各上限3）；Lead独立审diff、定向验证后原子提交与恢复标签，不push、不覆盖设备用户包。
+- **证据边界**：用户192.168.1.11:9978不在可用ADB设备中，尚无其实际POST响应/运行包证据；本轮只能修复已证实的入口可用性与失败诊断，不能宣称真实电视已经接收成功。回滚为撤销本轮单一提交，不回退先存工作。
+
+## 13. 本轮验收与已路由风险（2026-12-02，CST）
+
+- **回归闭环**：旧发送新增3方法先RED3/3（/tmp/legacy-response-run2-red.log），修正后完整LegacyLanPushTest15+LegacyConfigPushTest3均GREEN，44s、exit0、18tests/0failure/error/skipped（/tmp/legacy-response-run2-green-retry.log）。配对5个真实控件回调用例先RED4/5（/tmp/lan-pair-input-red.log和.xml）；Lead独立定向批10方法中9通过，只有native renderer测试配置失败（/tmp/lan-push-input-lead-final.log）。只复验受影响截图方法，最终20s、exit0、1test/0failure/error/skipped（/tmp/lan-push-input-native-attached-compatible.log），不重复成功用例。18传输/配置方法与Lead4个传输方法有重叠，不相加称22独立；6个UI方法分别已验证。
+- **视觉验收**：360px/mdpi、SDK28、日间Material实际对话框native Bitmap绘制；Lead读取并检查 /tmp/lan-pair-input-after-unconfirmed.png、after-confirmed.png、after-probe-failed.png。输入始终可发现，探测失败/未确认禁用，确认后启用，无裁切。无可靠Before，采用After-only并明确限制；不是用户电视截图或实机网络成功证据。
+- **审查**：Lead独立核对最终diff和安全状态；只读lan-fix-review审查针对3ad7586f240b4c2b999ac79e81768dbbaf8f218d，未发现具体medium+缺陷。成功仍只接受APK received，配置仍只接受OK；指纹确认/8位码/固定安全消息/不自动HTTP回退保持。没有Session allowlist记录，显式模型路由不称authorized。
+- **开发缺陷已路由**：共享Gradle结果目录竞争串行恢复；renderer参数顺序修正后还有未挂载ScrollView mAttachInfo空指针，配对子任务已到run3且未验收，因此Lead按R8任务级回退，仅修测试主循环挂载；Shadows重载访问已移除FingerprintManager的stub编译问题改用已javap确认的ShadowLooper.idleMainLooper，像素渲染最终通过。不关闭失败gate、不删除渲染测试、不改产品逻辑。
+- **实机限制**：192.168.1.11:9978只读/device与10978/lan/info均2s连接超时；当前正常新版明文/action应403，而用户截图是200+非APK确认，目标运行包/接收服务尚未核实。历史未知apk动作默认200/OK只是已证实反例，不能当作用户实际回包。此次不宣称用户实机接收已恢复。
+
+## 14. 正常构建与交付（2026-12-02，CST）
+
+- **构建通过**：job bash-fdfb85486c824158，BUILD_EXIT=0，2m28s、169tasks；命令 bash ./gradlew :app:assembleMobileArm64_v8aDebug :app:assembleLeanbackArm64_v8aDebug --console=plain。日志 /tmp/lan-push-input-final-apks.log。aapt2对真实APK及output-metadata均确认正常包名com.silent.android.webhtv，不是旧wakeproof隔离缓存。arm64 Debug产物，未安装/发布/推送到用户设备。
+- **mobileArm64_v8a**：/home/maple/Workspace/webhtv/dev1/webhtv/app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk；204972886 bytes；SHA256 42d8aa86c1e42b195e8bb4e4b9028f9c4b283129bdb7c700e0f29c8fd943f3ab。
+- **leanbackArm64_v8a**：/home/maple/Workspace/webhtv/dev1/webhtv/app/build/outputs/apk/leanbackArm64_v8a/debug/app-leanback-arm64_v8a-debug.apk；205060021 bytes；SHA256 9a23cdb1ff975b15b08c25a2c567ed0dae85cc2b0d0bfbffc661fa82e249dfd4。
+- **源码一致**：两生产Java与strings_lan哈希在最终构建前后已核对，未发生额外修改；既有未跟踪工作保持。验收内容仅为已证实的输入发现性和错误诊断，不承诺用户无法连接的电视实机接收成功。
+
 ## Recovery anchor
-本任务实现与Lead独立验收均ACCEPT（Irun2/3），真实无对接码旧HTTP可收配置和完整206146145-byte APK/hash/PM，正常Mobile/TVarm64Debug双APKbuildexit0/sourcehash未变；最终产物与清单在F:/temp/android-legacy-push03。13guard scopes/276初始dirty保护，dev3base3afab8522383326628a1e5e9db19020ff3bcc059。所有已知具体阻断修复，HTTP固有风险及仅主动APK/地址列表范围明示；无全局fallback/新版接收保护变更。下一步唯一：立即guardfinish原子commit+annotatedrecoverytag后交付commit/tag和两APK路径，不再运行测试/构建/搜索，不push。
+本轮LAN-PUSH-INPUT-20261202从dev1/3ad7586f240b4c2b999ac79e81768dbbaf8f218d开始，6个guard路径、373初始dirty保护。最小修复、18传输/配置GREEN、Lead独立9行为+1渲染、3张After-only审图及限定审查均验收；双arm64正常Debug构建exit0，包名/哈希已记第14节。用户TV仍不可达、实际回包/运行版本未核实，不宣称实机推送恢复。下一步唯一：立即guard finish原子提交并创建annotated recovery标签，不push，不再做可选检查。

@@ -22,7 +22,7 @@
     <string name="lan_pairing_remote_title">配对接收设备 · %1$s</string>
     <string name="lan_pairing_probing">正在获取接收端证书指纹…</string>
     <string name="lan_pairing_probe_failed">无法获取接收端证书。请在接收端开启局域网控制并等待安全接收就绪。</string>
-    <string name="lan_pairing_verify_prompt">请打开接收端「局域网控制授权」，生成配对码，并核对两端完整指纹。指纹不一致时请取消。</string>
+    <string name="lan_pairing_verify_prompt">请打开接收端「局域网控制授权」，生成配对码，并核对两端完整指纹。一致后勾选下方确认框，才能输入配对码；不一致时请取消。</string>
     <string name="lan_pairing_verify">已核对：与接收端屏幕上的完整指纹一致</string>
     <string name="lan_pairing_input">接收端显示的 8 位配对码</string>
     <string name="lan_pairing_submit">确认配对</string>
