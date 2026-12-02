@@ -1436,6 +1436,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void setPlayer(Result result) {
         if (result == null) return;
+        boolean prepared = mVodEpisodeQueue.isApplying(result);
+        if (prepared && (service() == null || !player().isCurrentVodResult(result))) return;
         invalidateAutoDanmaku();
         cancelKeySeek();
         if (isFinishing() || isDestroyed()) return;
@@ -1460,9 +1462,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mBinding.control.parse.setVisibility(isUseParse() ? View.VISIBLE : View.GONE);
         PlayerManager danmakuManager = player();
         String beforeTrace = danmakuManager.getPlaybackTraceId();
-        if (mVodEpisodeQueue.isApplying(result)) {
-            player().setMetadata(buildMetadata());
-            player().setDanmaku(Danmaku.empty());
+        if (prepared) {
+            danmakuManager.setMetadata(buildMetadata());
+            danmakuManager.applyPreparedVodDanmaku(result);
             searchAutoDanmaku(result, danmakuManager, com.fongmi.android.tv.player.PlaybackTrace.NONE);
             return;
         }

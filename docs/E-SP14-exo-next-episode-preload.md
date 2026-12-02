@@ -302,3 +302,39 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - **收尾：** 默认off和回滚至设计基线为止损方式；只安装`com.fongmi.android.tv.adaptiveproof`与测试包，原`com.fongmi.android.tv.espsubproof`及数据保持。未修改native/Lua/Media3/MPV依赖/锁/构建源码，未运行CMake编译，已核对缓存native SHA256不变。由`task_guard finish`同一动作生成实施提交和本地注释恢复标签`recovery/E-SP14-adaptive-preload/*`，不推送。
 
 **Recovery anchor（实施）：** D0–D5上述宿主和5561受控设备验收齐备；基线5ccfea1540、初始dirty=0。仅任务声明App Java/双端入口/测试及文档；日志在`/tmp/webhtv-adaptive-proof-skwD6b`、`/tmp/webhtv-adaptive-gradle-final`。执行`task_guard finish`完成原子提交与注释tag；需撤回时使用该tag/基线，不改原设备包。
+
+## 内容兼容修正（2026-12-02 23:19 UTC+8，用户直接授权实施）
+
+- 现场依据：5561正式包23:09:02/19两次后台解析耗时约16.6s/15.0s，均在SiteApi直连候选结果校验被拒绝；当前集结束到下一集首帧5,907ms。前台结果包含1项弹幕；不能把这一事实当成后台唯一拒因。代码SiteApi.java:687–692把字幕、弹幕非空作为硬拒绝，与PlaySpec.from→ExoUtil字幕配置、普通PlayerManager.setDanmakus和MPV sub-add已有能力矛盾。
+- 决策：完整保留Result及其侧挂内容，删除字幕/弹幕非空的排斥项，不丢弃原有内容以伪造命中。复用已存在Result/PlaySpec与切集身份接缝，分别验证正式raw消费、Exo投影、MPV投影及实际播放页；只有引擎已接受且当前Result身份匹配时交付弹幕，候选阶段不切换前驱弹幕。媒体字节校验、身份/版本/TTL、取消和当前集优先保持。解析/DRM/多质量等需要正式播放处理的场景不伪装成已准备的可排队MediaSource；剩余不兼容项须给具体原因并据责任边界修复，不能无声丢功能。
+- 方案对照：不改保留已证实缺口；仅删两个判断会让队列路径清空弹幕、自然MPV外字幕交付遗漏等问题暴露；采用正常播放元数据能力并补齐接管，可在不改native/依赖的前提下修复。依据为本仓库PlaySpec.from/ExoUtil.buildSubtitleConfigs、MpvPlayer.loadExternalSubtitles和正常setMediaItemNow路径，均为当前锁定代码，非新框架或上游升级。此次是已授权App兼容缺陷修复，不重做依赖设计调研。
+- 拓扑与任务书：Hybrid，既有Result/PlaySpec为冻结接口。API子任务仅SiteApi+Extensionless测试；Lead负责PlayerManager/双端Activity/必要MPV Java接管与设备测试；独立只读审查其余内容硬限制。子任务不得commit/guard/native；各brief最多3次，Lead按最终diff与实际验证接受，不以child绿测代替设备效果。
+- 验收：带外字幕/弹幕/两者同时的结果均可进入兼容预载路径，raw消费无重复解析，Exo/MPV/自然/显式支持侧挂内容；前驱保持原弹幕，交接后不串集，失败侧挂不能重启媒体；不把切集后台额度或地址/网络错误的安全约束删除；双端编译+风险定向测试、5561设备完成实际frame/字幕或弹幕交付证据。无新UI，不需外观截图。
+- 基线d885292fb767405270722e1b323cf2c48ab83f07，初始dirty=0；guard E-SP14-preload-content-compat。声明仅App Java/双端入口/相关测试及本文件/索引，native/锁/Gradle源码不变。预算：API1/3、独立检查1/3、Lead core1/1；预计实现20min、宿主/设备20–35min、闭合5min，目标00:05–00:25 UTC+8。回滚此独立commit/tag，不动已验收主实现及用户数据。
+
+- 独立限制审查（preload-limit-audit，run 1/3）：原生排队资格与正式前台能否复用结果是两层。目前严格的直连结果在已有正式消费路径可直接接用；仅媒体投影不适用，不应被理解为解析失败。非独立代理、DRM 请求、解析器行为、质量/起播位置各有普通播放处理契约，不以删除安全检查模拟预载支持。本轮先验证完整侧挂结果，不从历史 `direct_result_declined` 反推唯一拒因。
+- Lead 当前结果身份测试：基线因缺少交付入口失败；同 URL 两个身份的旧/新弹幕拒绝与接管、关闭弹幕设置回归后 `VodEpisodeQueueExplicitTest` 10 项通过（`/tmp/esp14-content-lead/{red,green}.log`）。两端播放页使用同一已接管 Result，外字幕交给既有 PlaySpec→MediaItem→渲染器；MPV 原生队列已在 `FILE_LOADED` 调用字幕配置，无需改内核或复制加载逻辑。
+
+- 00:18 UTC+8进度与收敛：API run1已由Lead核对最终46项0失败（`/tmp/esp14-content-api/full-test.log`，旧`green-test.log`是失败历史，不能作为成功证据），侧挂红测针对基线确实失败。Lead补充raw-only夹具先红后绿，`VodEpisodeQueueExplicitTest`11项通过（`/tmp/esp14-content-raw/{red,green}.log`）；不适用MPV投影的结果不再被预约后丢失，普通切集允许单次接用raw，不把`queueOnly`或MPV引擎身份作为必须重新解析的理由。
+- 审查发现并处理的剩余内容耦合：`preloadPythonPlayer/preloadTypeFourPlayer`与`playerContent`原来共用直连排队条件，解析/DRM/playUrl/多质量/起播位置或探测未识别会连整份raw一起丢弃。API run2/3在相同两文件边界内，保留error-free、flag匹配且全部可选媒体目标满足既有安全HTTP/直连约束的raw；正式切集仍执行原有`Source.fetch`及播放器解析/DRM/质量流程，绝不赋予不合格结果受保护媒体排队能力。地址/凭据/代理/取消、来源身份、30s鲜度、预算和当前集优先不变。若结果依赖已退出worker的本地桥接，仍不得把失效URI交给前台。
+- 验证路径冻结：串行双端arm64-v8a Java、Leanback AndroidTest、受影响API与弹幕所有权JVM；独立adaptiveproof包只运行Exo/MPV各自然与手动的共同侧挂场景，实际下一集字幕文字与弹幕URL、候选不污染前驱、解析计数及真实起播断言。原定00:05–00:25目标因真实API夹具和进一步耦合修复顺延，取消可选排查，剩余API/宿主约10–15min、打包/设备约10–15min、闭合5min，目标00:45–00:55 UTC+8；未通过前不称完成。
+
+- Lead独立复核只读审查发现的旧prepared回调副作用：两端原来在身份拒绝前执行`invalidateAutoDanmaku`（电视端还执行`cancelKeySeek`），会取消当前集工作。已把prepared身份/service校验移至null检查之后、所有取消及UI变更之前。真实Mobile Activity回归先因当前弹幕Call被取消而红、修正后`VodEpisodeQueueExplicitTest`12项绿（`/tmp/esp14-content-stale/{red,green}.log`）；该测试与raw接棒及弹幕归属一同位于既有guard允许的test路径。Leanback版本待串行集成验证，不能以Mobile替代。
+
+- 01:10 UTC+8宿主/实机结果：API run2最终49项通过，Lead独立核对raw eligibility/marker/正常Source.fetch与取消处理。一次串行离线Gradle完成双端arm64-v8a生产Java、Leanback AndroidTest与独立debug包，定向JVM总98项（Mobile12、Leanback86）均0失败/0错误/0跳过；`/tmp/esp14-content-compat-final-gradle.log`及test XML。确认仅adaptiveproof+test安装成功，缓存native SHA256仍ebf44244b58a43e279a5095dd9c9ed0826e8038faa50e4dde7d749c14a282102。
+- 5561 Exo自然/显式共同侧挂各单项通过，`/tmp/esp14-content-device-realExo{Natural,Explicit}NextKeepsExternalSubtitleAndDanmaku.log`；MPV未通过，不称完成。首次自然切集已进入下一集且精确MediaItem字幕URI/提供弹幕归属通过，App TEXT轨道缺失；补请求计数后原生事实为successor SRT请求1、predecessor SRT请求1、nativeTracks3、sid=no、subText=null、App tracks2。sid=no是现有surface-direct默认值，只能解释未选中而不能解释可用轨道缺失。只读审查确认已有generation保留/重放逻辑，无静态证据可盲改。
+- 未过的风险路由：不重复sub-add、不强制字幕自动打开、不删App轨道断言、不降低generation或network/媒体门。新增exact native external-filename及App手动选中后文字断言；首次新夹具还未进入该检查，外部媒体起播失败；去除外网波动改为受控媒体后，在受保护后继预取门未通过，尚未归因生产缺陷或夹具。MPV显式路径补了early-return前的sidecar验证（此前会漏验），当前未执行。日志`/tmp/esp14-content-device-mpv-native-select.log`、`/tmp/esp14-content-device-controlled-realMpvNaturalNextKeepsExternalSubtitleAndDanmaku.log`与对应logcat。
+- 用户01:12明确选择继续补齐MPV Java接缝。复核发现受控后继媒体实验用站点LAN URL，`VodMpvQueueTransport.requirePublicAddresses`明确拒绝site-local地址；因此后继预取未过是夹具违反安全契约，不是生产失败。恢复原已验收的公开MP4测试媒体。MpvPlayer仅加DEBUG count/generation node→apply→refresh阶段观测，不记录URL/native id/header；等待自然/显式侧挂复验决定有无实际缺陷。仍不触native/Lua/依赖，不安装正式包。
+
+- 02:15 UTC+8决定性对照与修复：MPV后继字幕的精确native external-filename、App选中前TEXT轨道、sid=1、visibility=true、OSD attached=true均可确认，但自然预载接管后sub-text为空；相同媒体stop/prepare/play正常起播后立即渲染同一字幕（`/tmp/esp14-content-device-mpv-same-media-control.log`）。因此不是断言不适用，也不是快照缺失。最小Java时序调整仅对自然队列：LOADED转交时记录deferred字幕，跳过该模拟FILE_LOADED内的sub-add，在该后继第一次PLAYBACK_RESTART后加载一次；START_FILE重置，普通正式FILE_LOADED和手动路径保持原行为，不修改Lua/native。设备同一夹具从对照红变绿，sub-text=successor subtitle，native time6.375、sub-start6.0/sub-end7.9（`/tmp/esp14-content-device-mpv-deferred-subtitle.log`，OK1）。移除所有临时生产诊断；只保留正式时序修复及single-use回归。
+
+### 内容兼容最终验收（2026-12-03 02:37 UTC+8）
+
+- **实现：** 删除字幕/弹幕非空的预载排斥，完整Result侧挂保留；正常raw消费与受保护媒体排队资格分开。parse/DRM/playUrl/多质量/起播位置、未探测opaque地址可保留安全raw，普通切集仍调用原Source.fetch与既有播放器流程一次，不伪造可排队状态。失败/取消的媒体探测不给protected能力；全部可选目标仍执行安全地址、配置直连、身份/脚本revision/headers/flags/30s校验。不适用MPV投影的raw不会被预先claim丢失，Exo/MPV正常回退都可单次消费。
+- **归属：** 双端仅在当前spec持有同一Result时应用已接管弹幕；旧prepared回调在取消当前自动弹幕/电视快进任务前拒绝。候选阶段不改变前驱弹幕。MPV自然队列只在已接受后继第一次PLAYBACK_RESTART加载外字幕，START_FILE重置且消费一次；普通起播与显式next保持原加载契约，无强制sid自动开启、无额外seek/reload/重复sub-add。
+- **宿主最终：** 双端arm64-v8a生产Java及Leanback AndroidTest编译、隔离debug包构建通过。最终定向JVM116项（Mobile14、Leanback102）均0失败/0错误/0跳过，含API49项、真实Activity/弹幕所有权、raw单次接棒、MPV adapter/lease及延后字幕单次消费；`/tmp/esp14-content-compat-final-verified-build-2.log`与test XML。新增timing测试首次未配置Robolectric导致Android stub初始化错误，修正runner后通过，非生产失败；未降低断言。最终打包`/tmp/esp14-content-compat-final-apks.log`通过，明确排除CMake；native SHA256保持ebf44244b58a43e279a5095dd9c9ed0826e8038faa50e4dde7d749c14a282102。
+- **5561最终四项：** 同一最终app/test、`192.168.50.3:5561`分别Exo自然27.330s、Exo显式8.025s、MPV自然35.063s、MPV显式19.515s，均`OK (1 test)`；这些是用例总耗时，不是切集首帧指标。日志`/tmp/esp14-content-device-closure-<method>.log`，method为`real{Exo,Mpv}{Natural,Explicit}NextKeepsExternalSubtitleAndDanmaku`。断言实际后继播放、前驱弹幕未被预载污染、后继提供弹幕URL与外字幕配置；Exo实际cue，MPV精确native external-filename、App选择前可用TEXT、App/native轨道ID一致、选中后观察到后继字幕文字。自然解析计数仍1–2，显式一次producer与受保护lease/历史归属均保留。MPV使用公开MP4，不能把站点LAN媒体强塞进原public-only transport；本轮不是现场第三方源全覆盖证明。
+- **审阅风险闭环：** 任意侧挂拒绝→移除并API/设备通过；raw与排队混同→分层并真实producer/Source计数通过；旧回调副作用→入口拒绝且红绿；MPV自然字幕加载过早→同媒体ordinary对照红、PLAYBACK_RESTART延后一发绿及最终自然/手动通过；LAN受控媒体实验失败→确认违背原安全契约后恢复公开媒体；临时生产诊断与普通重启控制均撤回，无新native依赖或渲染器改动。未发现其他未路由阻塞；后续同站源若拒绝按新脱敏原因处理，不宣称所有能前台播放的源都可无条件提前下载。
+- **交付/回滚：** 仅安装`com.fongmi.android.tv.adaptiveproof`及`.test`，未覆盖正式包`com.fongmi.android.tv`、未动`espsubproof`代理或用户数据。现有开关默认off、当前集优先、取消/TTL和媒体完整性门不变；本轮由guard E-SP14-preload-content-compat形成一个App兼容逻辑commit与annotated recovery tag，不推送。基线d885292fb767405270722e1b323cf2c48ab83f07；需要撤回时仅撤本次commit，不回退已验收主实现。
+
+**Recovery anchor（内容兼容）：** 最终116 JVM/双端编译及5561四项侧挂验收通过；HEAD基线d885292fb767405270722e1b323cf2c48ab83f07、初始dirty0，scope经用户授权增加MpvPlayer.java；仅App Java/定向测试/本文件与索引。当前设备仅隔离包更新，正式/代理包与native/Lua/依赖不动。Lead最终差异审阅完成；MPV时序只读审阅run3/3无具体阻塞，确认仅queued后继延后、一次消费、START_FILE重置和普通路径不变。唯一下一步：执行同一guard finish原子commit及annotated recovery tag，不追加测试、不推送。

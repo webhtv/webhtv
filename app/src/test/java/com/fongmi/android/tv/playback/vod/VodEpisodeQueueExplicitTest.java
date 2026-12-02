@@ -15,6 +15,7 @@ import androidx.media3.mpvplayer.VodMpvQueueTransport;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.player.PlaybackAutoContextStore;
@@ -22,6 +23,7 @@ import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult;
 import com.fongmi.android.tv.player.exo.NextEpisodePreload;
+import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.github.catvod.Init;
 import org.junit.*;
@@ -62,6 +64,7 @@ public class VodEpisodeQueueExplicitTest {
         var field = unsafe.getDeclaredField("theUnsafe"); field.setAccessible(true);
         owner = (FakeOwner) unsafe.getMethod("allocateInstance", Class.class).invoke(field.get(null), FakeOwner.class);
         owner.playback = playback; owner.outcome = VodAdvanceResult.STARTED;
+        owner.danmaku = new java.util.ArrayList<>();
         selected = true;
         queue = new VodEpisodeQueue(t -> selected && target.equals(t), c -> histories++, c -> {
             assertNotNull(c.handoff()); assertSame(c.draft().prepared(), c.handoff().prepared()); commits++;
@@ -72,6 +75,48 @@ public class VodEpisodeQueueExplicitTest {
         queue.cancel();
         PreloadSetting.putNextEpisodePreload(oldEnabled);
         ReflectionHelpers.setField(VodConfig.get(), "sites", oldSites);
+    }
+
+    @Test public void rejectedPreparedCallbackCannotCancelTheCurrentDanmakuRequest() throws Exception {
+        Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+        var field = unsafe.getDeclaredField("theUnsafe"); field.setAccessible(true);
+        var page = (StalePreparedPage) unsafe.getMethod("allocateInstance", Class.class)
+                .invoke(field.get(null), StalePreparedPage.class);
+        page.manager = owner;
+        var stale = Result.fromJson("{\"parse\":0,\"url\":\"https://fixture.test/stale.mp4\"}");
+        ReflectionHelpers.setField(queue, "applying", stale);
+        ReflectionHelpers.setField(page, "mVodEpisodeQueue", queue);
+        var client = new okhttp3.OkHttpClient();
+        var active = client.newCall(new okhttp3.Request.Builder().url("https://fixture.test/current-danmaku.xml").build());
+        ReflectionHelpers.setField(page, "mAutoDanmakuCall", active);
+        ReflectionHelpers.callInstanceMethod(page, "setPlayer", ReflectionHelpers.ClassParameter.from(Result.class, stale));
+        assertFalse("a rejected old result must not cancel current episode work", active.isCanceled());
+        assertSame(active, ReflectionHelpers.getField(page, "mAutoDanmakuCall"));
+    }
+
+    @Test public void rawOnlyResultSurvivesAnInapplicableMpvProjectionClaim() throws Exception {
+        var raw = new SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                target.flag(), target.next(), VodConfig.getCid(), site.getHeader(), VodConfig.get().getFlags(),
+                SystemClock.elapsedRealtime(), "{\"parse\":1,\"url\":\"https://media.example/next.mp4\"}");
+        var current = new MediaItem.Builder().setUri("https://media.example/current.mp4").build();
+        Player player = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
+                (proxy, method, args) -> method.getName().equals("getCurrentMediaItem") ? current : null);
+        var preload = new NextEpisodePreload();
+        var session = PlaybackAutoContextStore.process().snapshot().session();
+        ReflectionHelpers.setField(preload, "player", player);
+        ReflectionHelpers.setField(preload, "current", current);
+        ReflectionHelpers.setField(preload, "candidate", target);
+        ReflectionHelpers.setField(preload, "currentSession", session);
+        var resolved = (NextEpisodeResolution<Object>) ReflectionHelpers.getField(preload, "resolved");
+        var record = Class.forName(NextEpisodePreload.class.getName() + "$Resolved").getDeclaredConstructors()[0];
+        record.setAccessible(true);
+        resolved.publish(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(), target.flag(), target.next()),
+                record.newInstance(session, current, raw, null), raw.created());
+        assertNull("a raw-only result must remain available for ordinary foreground handling",
+                preload.takeRawPrepared(player, target, SystemClock.elapsedRealtime()));
+        assertSame(raw, preload.takePrepared(player, target.content(), target.site(), target.line(), target.flag(), target.next()));
+        assertNull("ordinary foreground reuse is single-use",
+                preload.takePrepared(player, target.content(), target.site(), target.line(), target.flag(), target.next()));
     }
 
     @Test public void freshAcceptedStartCommitsHistoryAndSourceExactlyOnce() throws Exception {
@@ -145,6 +190,26 @@ public class VodEpisodeQueueExplicitTest {
         assertFalse(queue.hasExplicitRequest()); assertTrue(playback.listeners.isEmpty());
     }
 
+    @Test public void onlyCurrentPreparedResultCanApplyItsDanmaku() throws Exception {
+        boolean load = DanmakuSetting.isLoad();
+        DanmakuSetting.putLoad(true);
+        try {
+            var old = Result.fromJson("{\"url\":\"https://fixture.test/same.mp4\",\"danmaku\":[{\"url\":\"https://fixture.test/e1.xml\"}]}");
+            var next = Result.fromJson("{\"url\":\"https://fixture.test/same.mp4\",\"danmaku\":[{\"url\":\"https://fixture.test/e2.xml\"}]}");
+            ReflectionHelpers.setField(owner, "spec", PlaySpec.from(old, "work", MediaMetadata.EMPTY));
+            owner.applyPreparedVodDanmaku(next);
+            assertTrue("unaccepted successor must not change predecessor", owner.danmaku.isEmpty());
+            ReflectionHelpers.setField(owner, "spec", PlaySpec.from(next, "work", MediaMetadata.EMPTY));
+            owner.applyPreparedVodDanmaku(old);
+            assertTrue("late predecessor result must not change successor", owner.danmaku.isEmpty());
+            owner.applyPreparedVodDanmaku(next);
+            assertEquals(List.of("https://fixture.test/e2.xml"), owner.danmaku);
+            DanmakuSetting.putLoad(false);
+            owner.applyPreparedVodDanmaku(next);
+            assertEquals(List.of("https://fixture.test/e2.xml", ""), owner.danmaku);
+        } finally { DanmakuSetting.putLoad(load); }
+    }
+
     private NextEpisodePreload.PlaylistDraft draft(String id, long created) throws Exception {
         String raw = "{\"parse\":0,\"url\":\"https://fixture.test/" + id + ".mp4\",\"flag\":\"vod\"}";
         var prepared = new SiteApi.PreparedVodPlayer(site, site.getType(), site.getKey(), site.getApi(), site.getExt(),
@@ -155,13 +220,22 @@ public class VodEpisodeQueueExplicitTest {
         return ctor.newInstance(Result.fromJson(raw), prepared, PlaybackAutoContextStore.process().snapshot().session(), false, null);
     }
 
+    public static class StalePreparedPage extends com.fongmi.android.tv.ui.activity.VideoActivity {
+        PlayerManager manager;
+        @Override protected PlayerManager player() { return manager; }
+        @Override public boolean isFinishing() { return false; }
+        @Override public boolean isDestroyed() { return false; }
+    }
+
     public static class FakeOwner extends PlayerManager {
         Playback playback;
         VodAdvanceResult outcome;
         int starts, cancels, engineCommits;
         boolean throwBefore, throwAfter;
         Runnable onStart;
+        List<String> danmaku;
         private FakeOwner() { super(null); }
+        @Override public void setDanmaku(Danmaku item) { danmaku.add(item.getUrl()); }
         @Override public Player getPlayer() { return playback.player; }
         @Override public PlaySpec createPreparedVodSpec(Result result, MediaMetadata metadata) { return PlaySpec.from(result, "work", metadata); }
         @Override public VodAdvanceResult advancePreparedVod(PlaySpec next, String id, VodMpvQueueTransport transport) {

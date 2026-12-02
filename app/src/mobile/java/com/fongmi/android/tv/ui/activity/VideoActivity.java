@@ -1619,6 +1619,8 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     private void setPlayer(Result result) {
         if (result == null) return;
+        boolean prepared = mVodEpisodeQueue.isApplying(result);
+        if (prepared && (service() == null || !player().isCurrentVodResult(result))) return;
         invalidateAutoDanmaku();
         if (isFinishing() || isDestroyed()) return;
         if (service() == null) {
@@ -1642,9 +1644,9 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mBinding.control.parse.setVisibility(isUseParse() ? View.VISIBLE : View.GONE);
         PlayerManager danmakuManager = player();
         String beforeTrace = danmakuManager.getPlaybackTraceId();
-        if (mVodEpisodeQueue.isApplying(result)) {
-            player().setMetadata(buildMetadata());
-            player().setDanmaku(Danmaku.empty());
+        if (prepared) {
+            danmakuManager.setMetadata(buildMetadata());
+            danmakuManager.applyPreparedVodDanmaku(result);
             searchAutoDanmaku(result, danmakuManager, com.fongmi.android.tv.player.PlaybackTrace.NONE);
             return;
         }

@@ -55,6 +55,9 @@ public class ExtensionlessMp4PreloadTest {
     private Site site;
     private String base;
     private final AtomicInteger probes = new AtomicInteger();
+    private final AtomicInteger resolverCalls = new AtomicInteger();
+    private volatile String sidecarFields = "";
+    private volatile String urlJson;
     private volatile String mode = "valid";
     private volatile String mediaPath = "/download?sign=a|b";
     private final AtomicInteger playlistReads = new AtomicInteger();
@@ -114,9 +117,11 @@ public class ExtensionlessMp4PreloadTest {
         server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
             @Override public MockResponse dispatch(RecordedRequest request) {
                 if (request.getPath().startsWith("/api")) {
+                    resolverCalls.incrementAndGet();
                     onResolve.run();
+                    String encodedUrl = urlJson == null ? "\"" + base + mediaPath + "\"" : urlJson;
                     return new MockResponse().setHeader("Content-Type", "application/json")
-                            .setBody("{\"parse\":0,\"url\":\"" + base + mediaPath + "\",\"header\":{\"User-Agent\":\"RangeFixture\",\"Authorization\":\"fixture-only\",\"Cookie\":\"test=value\"}}");
+                            .setBody("{\"url\":" + encodedUrl + ",\"header\":{\"User-Agent\":\"RangeFixture\",\"Authorization\":\"fixture-only\",\"Cookie\":\"test=value\"}" + sidecarFields + "}");
                 }
                 if (request.getPath().startsWith("/seed")) return new MockResponse().setResponseCode(204);
                 if (request.getPath().equals("/denied")) return new MockResponse().setResponseCode(403);
@@ -207,6 +212,182 @@ public class ExtensionlessMp4PreloadTest {
         assertNull("MPV must not consume the Exo capability", SiteApi.prepareExoPlaylistResult(prepared, call -> fail(), false));
         assertTrue(SiteApi.usesPreparedTransport(queued));
         assertEquals(1, probes.get());
+    }
+
+    private void assertPreparedSidecars(Result result, boolean subtitles, boolean danmaku) {
+        assertEquals(subtitles ? 1 : 0, result.getSubs().size());
+        if (subtitles) {
+            var sub = result.getSubs().get(0);
+            assertEquals("External EN", sub.getName());
+            assertEquals("https://subs.example.invalid/episode.vtt", sub.getUrl());
+            assertEquals("en", sub.getLang());
+            assertEquals("text/vtt", sub.getFormat());
+        }
+        assertEquals(danmaku ? 1 : 0, result.getDanmaku().size());
+        if (danmaku) {
+            var item = result.getDanmaku().get(0);
+            assertEquals("External comments", item.getName());
+            assertEquals("https://danmaku.example.invalid/episode.xml", item.getUrl());
+            assertEquals("Fixture", item.getSourceName());
+        }
+        assertEquals(base + mediaPath, result.getRealUrl());
+        assertEquals("RangeFixture", result.getHeader().get("User-Agent"));
+        assertEquals("fixture-only", result.getHeader().get("Authorization"));
+        assertEquals("test=value", result.getHeader().get("Cookie"));
+    }
+
+    @Test public void externalSidecarsSurviveExoMpvAndForegroundPreparedPaths() throws Exception {
+        boolean wasDanmakuEnabled = com.fongmi.android.tv.setting.DanmakuSetting.isLoad();
+        String previousMediaPath = mediaPath;
+        com.fongmi.android.tv.setting.DanmakuSetting.putLoad(true);
+        mediaPath = "/download.mp4?sign=a|b";
+        try {
+            String subs = "\"subs\":[{\"name\":\"External EN\",\"url\":\"https://subs.example.invalid/episode.vtt\",\"lang\":\"en\",\"format\":\"text/vtt\"}]";
+            String danmaku = "\"danmaku\":[{\"name\":\"External comments\",\"url\":\"https://danmaku.example.invalid/episode.xml\",\"source\":\"Fixture\"}]";
+            for (int fixture = 0; fixture < 3; fixture++) {
+                boolean hasSubs = fixture != 1;
+                boolean hasDanmaku = fixture != 0;
+                sidecarFields = "," + (hasSubs ? subs : "") + (hasSubs && hasDanmaku ? "," : "") + (hasDanmaku ? danmaku : "");
+                String label = fixture == 0 ? "subtitles only" : fixture == 1 ? "danmaku only" : "combined sidecars";
+
+                var exoPrepared = resolve(call -> {});
+                assertNotNull(label + ": Exo candidate", exoPrepared);
+                var exo = SiteApi.prepareExoPlaylistResult(exoPrepared, call -> fail("verified media must not be probed twice"), true);
+                assertNotNull(label + ": Exo protected projection", exo);
+                assertTrue(label + ": protected transport", SiteApi.usesPreparedTransport(exo));
+                assertPreparedSidecars(exo, hasSubs, hasDanmaku);
+
+                var mpvPrepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+                assertNotNull(label + ": MPV candidate", mpvPrepared);
+                var mpv = SiteApi.prepareMpvPlaylistResult(mpvPrepared);
+                assertNotNull(label + ": MPV raw projection", mpv);
+                assertTrue(label + ": protected transport", SiteApi.usesPreparedTransport(mpv));
+                assertPreparedSidecars(mpv, hasSubs, hasDanmaku);
+
+                var foregroundPrepared = resolve(call -> {});
+                assertNotNull(label + ": foreground candidate", foregroundPrepared);
+                assertTrue(label + ": candidate still matches scope", SiteApi.canReuseExoPlaylistResult(foregroundPrepared));
+                var fieldCheck = SiteApi.class.getDeclaredMethod("hasDirectPreparedFields", Result.class, String.class);
+                fieldCheck.setAccessible(true);
+                assertTrue(label + ": direct result fields", (Boolean) fieldCheck.invoke(null,
+                        Result.fromJson(foregroundPrepared.raw()), "line"));
+                int producersBeforeConsume = resolverCalls.get();
+                var foreground = SiteApi.playerContent(site.getKey(), "line", "next",
+                        com.fongmi.android.tv.setting.PlayerSetting.EXO, foregroundPrepared);
+                assertEquals(label + ": consume prepared result without another producer call",
+                        producersBeforeConsume, resolverCalls.get());
+                assertFalse(label + ": ordinary foreground transport", SiteApi.usesPreparedTransport(foreground));
+                assertPreparedSidecars(foreground, hasSubs, hasDanmaku);
+            }
+        } finally {
+            sidecarFields = "";
+            mediaPath = previousMediaPath;
+            com.fongmi.android.tv.setting.DanmakuSetting.putLoad(wasDanmakuEnabled);
+        }
+    }
+
+    @Test public void safeRawResultsKeepMixedFieldsForExactlyOnceExoAndMpvForeground() throws Exception {
+        String previousFields = sidecarFields;
+        String previousUrlJson = urlJson;
+        String previousMediaPath = mediaPath;
+        boolean wasDanmakuEnabled = com.fongmi.android.tv.setting.DanmakuSetting.isLoad();
+        com.fongmi.android.tv.setting.DanmakuSetting.putLoad(true);
+        mediaPath = "/download?sign=a|b";
+        String sidecars = ",\"subs\":[{\"name\":\"External EN\",\"url\":\"https://subs.example.invalid/episode.vtt\",\"lang\":\"en\",\"format\":\"text/vtt\"}],\"danmaku\":[{\"name\":\"External comments\",\"url\":\"https://danmaku.example.invalid/episode.xml\",\"source\":\"Fixture\"}]";
+        var source = com.fongmi.android.tv.player.Source.get();
+        Object originalExtractors = ReflectionHelpers.getField(source, "extractors");
+        var fetches = new AtomicInteger();
+        var extractor = new com.fongmi.android.tv.player.Source.Extractor() {
+            @Override public String fetch(String url) { fetches.incrementAndGet(); return url; }
+            @Override public boolean match(android.net.Uri uri) { return true; }
+            @Override public void stop() {}
+            @Override public void exit() {}
+        };
+        ReflectionHelpers.setField(source, "extractors", List.of(extractor));
+        try {
+            for (String fixture : List.of("parse", "drm", "playUrl", "multi", "position", "opaque")) {
+                String extra;
+                if (fixture.equals("parse")) extra = ",\"parse\":1";
+                else if (fixture.equals("drm")) extra = ",\"drm\":{\"type\":\"widevine\"}";
+                else if (fixture.equals("playUrl")) extra = ",\"playUrl\":\"" + base + "\"";
+                else if (fixture.equals("position")) extra = ",\"position\":1234";
+                else extra = "";
+                sidecarFields = sidecars + extra;
+                urlJson = fixture.equals("playUrl") ? "\"/download?sign=a|b\"" : null;
+                if (fixture.equals("multi")) urlJson = "{\"values\":[{\"n\":\"main\",\"v\":\"" + base + mediaPath + "\"},{\"n\":\"alt\",\"v\":\"" + base + "/alternate.mp4\"}]}";
+
+                for (int playerType : new int[]{com.fongmi.android.tv.setting.PlayerSetting.EXO,
+                        com.fongmi.android.tv.setting.PlayerSetting.MPV}) {
+                    var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {});
+                    assertNotNull(fixture + ": safely addressable raw candidate", prepared);
+                    var raw = Result.fromJson(prepared.raw());
+                    assertPreparedSidecars(raw, true, true);
+                    if (fixture.equals("parse")) assertEquals(Integer.valueOf(1), raw.getParse());
+                    if (fixture.equals("drm")) assertNotNull(raw.getDrm());
+                    if (fixture.equals("playUrl")) assertEquals(base, raw.getPlayUrl());
+                    if (fixture.equals("multi")) assertEquals(2, raw.getUrl().getValues().size());
+                    if (fixture.equals("position")) assertEquals(Long.valueOf(1234), raw.getPosition());
+                    assertNull(fixture + ": Exo queue remains strict",
+                            SiteApi.prepareExoPlaylistResult(prepared, call -> fail("raw-only candidate must not probe"), true));
+                    assertNull(fixture + ": MPV queue remains strict", SiteApi.prepareMpvPlaylistResult(prepared));
+
+                    int producersBefore = resolverCalls.get();
+                    int fetchesBefore = fetches.get();
+                    var consumed = SiteApi.playerContent(site.getKey(), "line", "next", playerType, prepared);
+                    assertEquals(fixture + ": no second producer call", producersBefore, resolverCalls.get());
+                    assertEquals(fixture + ": exactly one Source.fetch", fetchesBefore + 1, fetches.get());
+                    assertFalse(fixture + ": ordinary playback does not receive protected transport",
+                            SiteApi.usesPreparedTransport(consumed));
+                    assertPreparedSidecars(consumed, true, true);
+                    if (fixture.equals("parse")) assertEquals("ordinary Source.fetch extractor normalization", Integer.valueOf(0), consumed.getParse());
+                    if (fixture.equals("drm")) assertNotNull(consumed.getDrm());
+                    if (fixture.equals("playUrl")) assertEquals(base, consumed.getPlayUrl());
+                    if (fixture.equals("multi")) assertEquals(2, consumed.getUrl().getValues().size());
+                    if (fixture.equals("position")) assertEquals(Long.valueOf(1234), consumed.getPosition());
+                }
+            }
+            assertEquals("opaque extensionless raw is retained without a probe", 0, probes.get());
+        } finally {
+            ReflectionHelpers.setField(source, "extractors", originalExtractors);
+            com.fongmi.android.tv.setting.DanmakuSetting.putLoad(wasDanmakuEnabled);
+            sidecarFields = previousFields;
+            urlJson = previousUrlJson;
+            mediaPath = previousMediaPath;
+        }
+    }
+
+    @Test public void rawCandidateRejectsUnsafeSelectableUrlsAndErrors() {
+        String previousFields = sidecarFields;
+        String previousUrlJson = urlJson;
+        try {
+            sidecarFields = "";
+            String host = HttpUrl.get(base).host();
+            String port = Integer.toString(HttpUrl.get(base).port());
+            for (String rejected : List.of("\"\"", "\"file:///fixture/stream\"",
+                    "\"http://127.0.0.1/episode.mp4\"",
+                    "\"http://user:pass@" + host + ":" + port + "/episode.mp4\"",
+                    "\"" + base + "/proxy/episode.mp4\"",
+                    "{\"values\":[{\"n\":\"safe\",\"v\":\"" + base + "/episode.mp4\"},{\"n\":\"unsafe\",\"v\":\"http://127.0.0.1/evil.mp4\"}]}")) {
+                urlJson = rejected;
+                assertNull("unsafe selectable URL must not be retained: " + rejected,
+                        SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}));
+            }
+            urlJson = "\"" + base + "/episode.mp4\"";
+            sidecarFields = ",\"msg\":\"fixture error\"";
+            assertNull(SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}));
+            assertEquals("raw URL validation must not issue media probes", 0, probes.get());
+        } finally {
+            sidecarFields = previousFields;
+            urlJson = previousUrlJson;
+        }
+    }
+
+    @Test public void safeOpaqueRawFromStrictEntryCannotGainExoProjectionWithoutProbe() {
+        mediaPath = "/download?sign=a|b";
+        var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {});
+        assertNotNull("safe extensionless raw remains available", prepared);
+        assertNull("no probe means no Exo protected projection", prepared.verifiedMedia());
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail("unprobed raw must not issue media I/O"), true));
     }
 
     @Test public void otherProgressiveContainerIsDetectedWithoutUsingItsSuffix() {
@@ -780,18 +961,29 @@ public class ExtensionlessMp4PreloadTest {
 
     @Test public void rejectsChunkedRangeWithExtraBodyBytes() {
         mode = "chunked-extra";
-        assertNull("the actual body must match the declared range", resolve(call -> {}));
+        var prepared = resolve(call -> {});
+        assertNotNull("safe raw survives a media probe refusal", prepared);
+        assertNull("the actual body must match the declared range", prepared.verifiedMedia());
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail("failed prefix must not re-probe"), true));
+        assertNull(SiteApi.prepareMpvPlaylistResult(prepared));
     }
 
     @Test public void rejectionMatrixNeverIssuesPreparedTransport() throws Exception {
         for (String invalid : List.of("html", "range", "encoding", "local")) {
             mode = invalid;
-            assertNull(invalid, resolve(call -> {}));
+            var prepared = resolve(call -> {});
+            assertNotNull(invalid + ": safe raw remains available", prepared);
+            assertNull(invalid + ": failed probe must not grant capability", prepared.verifiedMedia());
+            assertNull(invalid, SiteApi.prepareExoPlaylistResult(prepared, call -> fail("probe rejection stays ineligible"), true));
+            assertNull(invalid, SiteApi.prepareMpvPlaylistResult(prepared));
         }
     }
 
     @Test public void strictEntryAndForgedMimeCannotAcquireVerifiedCapability() throws Exception {
-        assertNull(SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}));
+        var raw = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {});
+        assertNotNull("strict entry retains safe raw", raw);
+        assertNull("strict entry without a probe grants no Exo capability",
+                SiteApi.prepareExoPlaylistResult(raw, call -> fail("unprobed raw must not read media"), true));
         assertEquals(0, probes.get());
         var forged = new SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(), "line", "next",
                 VodConfig.getCid(), site.getHeader(), VodConfig.get().getFlags(), android.os.SystemClock.elapsedRealtime(),
@@ -908,7 +1100,11 @@ public class ExtensionlessMp4PreloadTest {
 
     @Test public void configuredHeadersCannotOverrideTheBoundedRange() {
         usePlayerPolicy("{\"Range\":\"bytes=0-\"}");
-        assertNull(resolve(call -> {}));
+        var prepared = resolve(call -> {});
+        assertNotNull("header conflict does not discard safe raw", prepared);
+        assertNull(prepared.verifiedMedia());
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail("conflicting headers stay ineligible"), true));
+        assertNull(SiteApi.prepareMpvPlaylistResult(prepared));
         assertEquals("no media request was sent", 0, probes.get());
     }
 

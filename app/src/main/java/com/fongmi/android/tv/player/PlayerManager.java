@@ -533,6 +533,10 @@ public class PlayerManager implements ParseCallback {
         else engine.cancelVodPlaylistItem();
     }
 
+    public void applyPreparedVodDanmaku(Result result) {
+        if (isCurrentVodResult(result)) setDanmakus(result.getDanmaku());
+    }
+
     public boolean isCurrentVodResult(Result result) {
         return result != null && spec != null && spec.getParseResult() == result;
     }

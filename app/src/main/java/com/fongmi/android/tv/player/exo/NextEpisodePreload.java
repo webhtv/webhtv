@@ -395,7 +395,8 @@ public final class NextEpisodePreload {
     /** Raw is validated identity, not a protected MPV transport or permission to skip foreground validation. */
     public SiteApi.PreparedVodPlayer takeRawPrepared(Player activePlayer, Target target, long now) {
         Resolved entry = matchingResult(activePlayer, target, now);
-        if (entry == null || entry.playlistResult() != null) return null;
+        if (entry == null || entry.playlistResult() != null
+                || SiteApi.prepareMpvPlaylistResult(entry.payload()) == null) return null;
         cancelOwned();
         resolved.clear();
         clearDraft();
@@ -430,11 +431,7 @@ public final class NextEpisodePreload {
             trace("fallback_no_result");
             return null;
         }
-        if (activePlayer instanceof androidx.media3.mpvplayer.MpvPlayer) {
-            trace("fallback_mpv_requires_ordinary_resolution");
-            return null;
-        }
-        if (!SiteApi.canReuseExoPlaylistResult(prepared.payload()) || prepared.payload().queueOnly()) {
+        if (!SiteApi.canReuseExoPlaylistResult(prepared.payload())) {
             trace("fallback_requires_ordinary_resolution");
             return null;
         }

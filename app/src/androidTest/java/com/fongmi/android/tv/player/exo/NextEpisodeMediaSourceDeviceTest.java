@@ -43,6 +43,7 @@ import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.engine.ExoPlayerEngine;
 import com.fongmi.android.tv.player.engine.PlaySpec;
+import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
 
@@ -663,6 +664,22 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(false, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.EXPLICIT_NEXT);
     }
 
+    @Test public void realExoNaturalNextKeepsExternalSubtitleAndDanmaku() throws Exception {
+        checkRealVodPage(true, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.SIDECARS);
+    }
+
+    @Test public void realExoExplicitNextKeepsExternalSubtitleAndDanmaku() throws Exception {
+        checkRealVodPage(false, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.EXPLICIT_SIDECARS);
+    }
+
+    @Test public void realMpvNaturalNextKeepsExternalSubtitleAndDanmaku() throws Exception {
+        checkRealVodPage(true, false, true, false, PlayerSetting.MPV, false, false, false, DiagnosticCase.MPV_SIDECARS);
+    }
+
+    @Test public void realMpvExplicitNextKeepsExternalSubtitleAndDanmaku() throws Exception {
+        checkRealVodPage(false, false, true, false, PlayerSetting.MPV, false, false, false, DiagnosticCase.MPV_EXPLICIT_SIDECARS);
+    }
+
     @Test public void realMpvShortEpisodeButtonStartsItsProtectedPreparedSuccessor() throws Exception {
         checkRealVodPage(false, false, true, false, PlayerSetting.MPV, false, false, false, DiagnosticCase.MPV_EXPLICIT_NEXT);
     }
@@ -772,7 +789,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(true, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.RECOVERY_HANDOFF);
     }
 
-    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS, OPAQUE_MULTI_HLS, MPV_TYPE_FOUR, SUBTITLE_HANDOFF, RECOVERY_HANDOFF, EXPLICIT_NEXT, MPV_EXPLICIT_NEXT, PERF_MANUAL_ENABLED, PERF_MANUAL_DISABLED, PERF_NATURAL }
+    private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS, OPAQUE_MULTI_HLS, MPV_TYPE_FOUR, SUBTITLE_HANDOFF, RECOVERY_HANDOFF, EXPLICIT_NEXT, MPV_EXPLICIT_NEXT, SIDECARS, EXPLICIT_SIDECARS, MPV_SIDECARS, MPV_EXPLICIT_SIDECARS, PERF_MANUAL_ENABLED, PERF_MANUAL_DISABLED, PERF_NATURAL }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {
         checkRealVodPage(true, false, true, false, com.fongmi.android.tv.setting.PlayerSetting.EXO, true);
@@ -804,7 +821,10 @@ public class NextEpisodeMediaSourceDeviceTest {
         boolean mpv = kernel == com.fongmi.android.tv.setting.PlayerSetting.MPV;
         boolean performance = diagnostic == DiagnosticCase.PERF_MANUAL_ENABLED
                 || diagnostic == DiagnosticCase.PERF_MANUAL_DISABLED || diagnostic == DiagnosticCase.PERF_NATURAL;
-        boolean explicitNext = diagnostic == DiagnosticCase.EXPLICIT_NEXT || diagnostic == DiagnosticCase.MPV_EXPLICIT_NEXT;
+        boolean sidecars = diagnostic == DiagnosticCase.SIDECARS || diagnostic == DiagnosticCase.EXPLICIT_SIDECARS
+                || diagnostic == DiagnosticCase.MPV_SIDECARS || diagnostic == DiagnosticCase.MPV_EXPLICIT_SIDECARS;
+        boolean explicitNext = diagnostic == DiagnosticCase.EXPLICIT_NEXT || diagnostic == DiagnosticCase.MPV_EXPLICIT_NEXT
+                || diagnostic == DiagnosticCase.EXPLICIT_SIDECARS || diagnostic == DiagnosticCase.MPV_EXPLICIT_SIDECARS;
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         var network = context().getSystemService(android.net.ConnectivityManager.class);
         var active = network.getActiveNetwork();
@@ -822,10 +842,12 @@ public class NextEpisodeMediaSourceDeviceTest {
         int previousBackground = com.fongmi.android.tv.setting.PlayerSetting.getBackground();
         boolean previousAutoPlay = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
         boolean previousAutoChange = PlayerSetting.isAutoChange();
+        boolean previousDanmakuLoad = DanmakuSetting.isLoad();
+        boolean previousDanmakuAuto = DanmakuSetting.isAuto();
         try (var server = new Fixture(host, makeMp4(context()))) {
             server.currentMp4 = makeMp4(context(), performance ? 53 : terminal ? 7
                     : diagnostic == DiagnosticCase.TAIL ? 17 : diagnostic == DiagnosticCase.TAIL_START ? 9
-                    : explicitNext || diagnostic == DiagnosticCase.QUEUE_LIFETIME ? 12 : 24);
+                    : explicitNext || sidecars || diagnostic == DiagnosticCase.QUEUE_LIFETIME ? 12 : 24);
             if (performance) server.resolveDelayMs = 13_000;
             if (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF || diagnostic == DiagnosticCase.RECOVERY_HANDOFF) {
                 try (var input = context().getAssets().open("exo-ass/sample-embedded.mkv")) {
@@ -849,7 +871,8 @@ public class NextEpisodeMediaSourceDeviceTest {
             boolean sniffedProgressive = diagnostic == DiagnosticCase.EXTENSIONLESS || transportStream;
             boolean typeFour = diagnostic == DiagnosticCase.TYPE_FOUR || diagnostic == DiagnosticCase.MPV_TYPE_FOUR
                     || diagnostic == DiagnosticCase.QUEUE_LIFETIME || diagnostic == DiagnosticCase.MPV_EXPLICIT_NEXT
-                    || sniffedProgressive || opaqueHls;
+                    || sidecars || sniffedProgressive || opaqueHls;
+            server.sidecars = sidecars;
             server.extensionless = sniffedProgressive;
             if (sniffedProgressive) server.publicNext = server.url((transportStream ? "download-next.mpd" : "download-next") + "?sign=a|b");
             if (transportStream) {
@@ -864,6 +887,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             if (python && !typeFour) server.pythonFixture = true;
             server.rejectFirstPythonResult = rejected;
             if (mpv) server.publicNext = "https://storage.googleapis.com/exoplayer-test-media-0/BigBuckBunny_320x180.mp4";
+            else if (sidecars) server.publicNext = server.url("episode.mp4");
             if (encryptedHls) {
                 try (var source = instrumentation.getContext().getAssets().open("vod-queue/sample_h264.ts")) {
                     var cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");
@@ -888,6 +912,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 com.fongmi.android.tv.setting.PlayerSetting.putBackground(1);
                 com.fongmi.android.tv.setting.KernelPerformanceSetting.putPreload(kernel, mpv);
                 com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(diagnostic != DiagnosticCase.PERF_MANUAL_DISABLED);
+                if (sidecars) { DanmakuSetting.putLoad(true); DanmakuSetting.putAuto(false); }
             });
             var intent = new android.content.Intent(context(), com.fongmi.android.tv.ui.activity.VideoActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("key", siteKey)
@@ -915,7 +940,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                             is.xyz.mpv.MPVLib.setPropertyString("options/cache-secs", "60");
                             is.xyz.mpv.MPVLib.setPropertyString("options/demuxer-readahead-secs", "60");
                         }
-                        fixture.setPlaybackSpeed(diagnostic == DiagnosticCase.MPV_EXPLICIT_NEXT ? 0.5f : 1f);
+                        fixture.setPlaybackSpeed(mpv && explicitNext ? 0.5f : 1f);
                         fixture.seekTo(0);
                         com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(true);
                         fixture.play();
@@ -944,7 +969,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                     System.out.println("P12_QTEST initialPos=" + fixturePlayer.getCurrentPosition()
                             + " dur=" + fixturePlayer.getDuration() + " rate=" + fixturePlayer.getPlaybackParameters().speed
                             + " buffer=" + fixturePlayer.getTotalBufferedDuration());
-                    if (!explicitNext && !performance) {
+                    if (!explicitNext && !performance && !sidecars) {
                         fixturePlayer.setPlaybackSpeed(1f);
                         fixturePlayer.seekTo(0);
                     }
@@ -1141,6 +1166,8 @@ public class NextEpisodeMediaSourceDeviceTest {
                     throw failure;
                 }
                 main(() -> assertTrue("the current episode is still playing", isPlayingPageUri(page.get(), server.currentPlaybackUrl())));
+                if (sidecars) main(() -> assertEquals("preload must not take over the predecessor danmaku",
+                        server.sidecarDanmaku(false), currentPageDanmaku(page.get())));
                 if (diagnostic == DiagnosticCase.TAIL) {
                     try {
                         awaitPage(() -> {
@@ -1234,18 +1261,41 @@ public class NextEpisodeMediaSourceDeviceTest {
                 });
             }
             if (mpv && explicitNext) {
-                awaitPage(() -> preparedMpvPageIsPlaying(page.get(), "opaque-next", queuePlayer.get()), 20_000,
-                        "manual next must render through the adopted protected MPV lease");
+                try {
+                    awaitPage(() -> preparedMpvPageIsPlaying(page.get(), "opaque-next", queuePlayer.get()), 20_000,
+                            "manual next must render through the adopted protected MPV lease");
+                } catch (AssertionError failure) {
+                    main(() -> {
+                        var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                        var item = view.getPlayer().getCurrentMediaItem();
+                        var status = new android.os.Bundle();
+                        status.putString("stream", "ESP14_MPV_EXPLICIT playing=" + view.getPlayer().isPlaying()
+                                + " pos=" + view.getPlayer().getCurrentPosition() + " id=" + (item == null ? "null" : item.mediaId)
+                                + " uri=" + (item == null || item.localConfiguration == null ? "null" : item.localConfiguration.uri.getHost())
+                                + " protected=" + (item != null && item.requestMetadata.extras != null
+                                && item.requestMetadata.extras.getBoolean(SiteApi.PREPARED_TRANSPORT))
+                                + " nextResolutions=" + server.nextResolutions.get() + "\n");
+                        instrumentation.sendStatus(2, status);
+                    });
+                    var traceStatus = new android.os.Bundle();
+                    traceStatus.putString("stream", "ESP14_MPV_PHASES\n" + debugAfter(commandMarker).lines()
+                            .filter(line -> line.contains("actor=prepare") || line.contains("actor=queue") || line.contains("actor=handoff"))
+                            .limit(40).collect(java.util.stream.Collectors.joining("\n")) + "\n");
+                    instrumentation.sendStatus(2, traceStatus);
+                    throw failure;
+                }
                 assertEquals("manual MPV reuses the completed raw rather than resolving again", 1, server.nextResolutions.get());
                 String since = debugAfter(commandMarker);
                 assertTrue(since.contains("phase=manual_raw_result_reserved"));
                 assertTrue(since.contains("phase=explicit_next_projecting"));
                 assertTrue(since.contains("phase=explicit_next_accepted"));
                 assertTrue(since.contains("actor=handoff phase=source_committed"));
+                if (sidecars) checkSidecarHandoff(page.get(), queuePlayer.get(), server, true);
                 return;
             }
             awaitPage(() -> isPlayingPageUri(page.get(), server.nextPlaybackUrl()), automatic ? 55_000 : 20_000,
                     "real episode 2 playing");
+            if (sidecars) checkSidecarHandoff(page.get(), queuePlayer.get(), server, mpv);
             if (python) {
                 if (rejected || diagnostic == DiagnosticCase.QUEUE_LIFETIME)
                     assertEquals("a refusal or expired draft requires one fresh resolve", 2, server.nextResolutions.get());
@@ -1253,8 +1303,8 @@ public class NextEpisodeMediaSourceDeviceTest {
                         server.nextResolutions.get() >= 1 && server.nextResolutions.get() <= 2);
                 else assertEquals("manual next consumes the completed candidate once", 1, server.nextResolutions.get());
                 assertEquals("blocked proxy must not be opened", 0, server.refusedProxyRequests.get());
-                if (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour
-                        || diagnostic == DiagnosticCase.TAIL_START || (diagnostic == DiagnosticCase.SUBTITLE_HANDOFF || diagnostic == DiagnosticCase.RECOVERY_HANDOFF)) {
+                if (!explicitNext && (diagnostic == DiagnosticCase.QUEUE || diagnostic == DiagnosticCase.TAIL || diagnostic == DiagnosticCase.SINGLE_VARIANT || typeFour
+                        || diagnostic == DiagnosticCase.TAIL_START || diagnostic == DiagnosticCase.SUBTITLE_HANDOFF || diagnostic == DiagnosticCase.RECOVERY_HANDOFF)) {
                     String since = debugAfter(commandMarker);
                     if (diagnostic == DiagnosticCase.TAIL_START) assertTrue(
                             "the shorter-than-12s runway must be admitted by a fully buffered tail",
@@ -1307,7 +1357,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                                 nativeMpv.getLastProtectedVodMediaId());
                     } else if (!rejected) {
                         org.junit.Assert.assertSame("switch must keep the same native player", queuePlayer.get(), view.getPlayer());
-                        if (diagnostic != DiagnosticCase.EXPLICIT_NEXT)
+                        if (!explicitNext)
                             assertTrue("Player reported AUTO without a fresh setMediaItem", nativeTransition.get());
                         assertEquals("one predecessor was removed at commit", 1, view.getPlayer().getMediaItemCount());
                     }
@@ -1349,6 +1399,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 com.fongmi.android.tv.setting.PlayerSetting.putBackground(previousBackground);
                 com.fongmi.android.tv.setting.KernelPerformanceSetting.putPreload(kernel, disk);
                 com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(previous);
+                if (sidecars) { DanmakuSetting.putLoad(previousDanmakuLoad); DanmakuSetting.putAuto(previousDanmakuAuto); }
                 if (diagnostic != DiagnosticCase.NONE && !previousLogging) com.github.catvod.crawler.DebugLogStore.setEnabled(false);
             });
             NextEpisodeCache.discardReady();
@@ -1361,6 +1412,98 @@ public class NextEpisodeMediaSourceDeviceTest {
         int where = log.indexOf(marker);
         assertTrue("diagnostic snapshot must retain test boundary", where >= 0);
         return log.substring(where);
+    }
+
+    private static Object mpvField(Player player, String name) {
+        try {
+            var field = androidx.media3.mpvplayer.MpvPlayer.class.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(player);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static String currentPageDanmaku(com.fongmi.android.tv.ui.activity.VideoActivity page) {
+        try {
+            var owner = com.fongmi.android.tv.ui.activity.PlaybackActivity.class.getDeclaredMethod("player");
+            owner.setAccessible(true);
+            var selected = com.fongmi.android.tv.player.PlayerManager.class.getDeclaredField("currentDanmakuUrl");
+            selected.setAccessible(true);
+            return (String) selected.get(owner.invoke(page));
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static void checkSidecarHandoff(com.fongmi.android.tv.ui.activity.VideoActivity page, Player player,
+                                           Fixture server, boolean mpv) {
+        awaitPage(() -> server.sidecarDanmaku(true).equals(currentPageDanmaku(page)), 6_000,
+                "the accepted episode must select its own provided danmaku");
+        main(() -> assertEquals(server.url("successor.srt"),
+                player.getCurrentMediaItem().localConfiguration.subtitleConfigurations.get(0).uri.toString()));
+        if (mpv) {
+            var subtitleId = new AtomicReference<String>();
+            awaitPage(() -> {
+                Integer count = is.xyz.mpv.MPVLib.getPropertyInt("track-list/count");
+                if (count == null) return false;
+                for (int index = 0; index < count; index++) {
+                    String prefix = "track-list/" + index + "/";
+                    if ("sub".equals(is.xyz.mpv.MPVLib.getPropertyString(prefix + "type"))
+                            && server.url("successor.srt").equals(is.xyz.mpv.MPVLib.getPropertyString(prefix + "external-filename"))) {
+                        subtitleId.set(is.xyz.mpv.MPVLib.getPropertyString(prefix + "id"));
+                        return subtitleId.get() != null;
+                    }
+                }
+                return false;
+            }, 6_000, "native MPV must fetch and register the exact external successor subtitle");
+            awaitPage(() -> player.getCurrentTracks().getGroups().stream().anyMatch(group -> group.getType() == C.TRACK_TYPE_TEXT),
+                    6_000, "successor subtitle must appear in the App track list before selection");
+            main(() -> {
+                String appId = player.getCurrentTracks().getGroups().stream()
+                        .filter(group -> group.getType() == C.TRACK_TYPE_TEXT).findFirst().orElseThrow()
+                        .getTrackFormat(0).id;
+                assertNotNull(appId);
+                String selectedId = appId.substring(appId.lastIndexOf(':') + 1);
+                assertEquals("App selection must address the loaded successor subtitle", subtitleId.get(), selectedId);
+                ((androidx.media3.mpvplayer.MpvPlayer) player).setTrackSelection(C.TRACK_TYPE_TEXT, selectedId);
+            });
+            var nativeState = new AtomicReference<String>();
+            try {
+                awaitPage(() -> {
+                nativeState.set("sid=" + is.xyz.mpv.MPVLib.getPropertyString("sid")
+                        + " text=" + is.xyz.mpv.MPVLib.getPropertyString("sub-text")
+                        + " time=" + is.xyz.mpv.MPVLib.getPropertyDouble("time-pos")
+                        + " subDelay=" + is.xyz.mpv.MPVLib.getPropertyDouble("sub-delay")
+                        + " visibility=" + is.xyz.mpv.MPVLib.getPropertyBoolean("sub-visibility")
+                        + " subStart=" + is.xyz.mpv.MPVLib.getPropertyDouble("sub-start")
+                        + " subEnd=" + is.xyz.mpv.MPVLib.getPropertyDouble("sub-end")
+                        + " videoPts=" + is.xyz.mpv.MPVLib.getPropertyDouble("video-pts")
+                        + " playbackTime=" + is.xyz.mpv.MPVLib.getPropertyDouble("playback-time")
+                        + " osdRequested=" + mpvField(player, "osdSurfaceRequested")
+                        + " osdAttached=" + mpvField(player, "osdSurfaceAttached")
+                        + " osdPending=" + mpvField(player, "pendingOsdSurfaceRequestId"));
+                String text = is.xyz.mpv.MPVLib.getPropertyString("sub-text");
+                return text != null && text.contains("successor subtitle");
+                }, 6_000, "selecting the loaded successor subtitle must render its text");
+            } catch (AssertionError failure) {
+                throw new AssertionError("successor subtitle selection failed: " + nativeState.get(), failure);
+            }
+            main(() -> {
+                var status = new android.os.Bundle();
+                status.putString("stream", "ESP14_NATIVE_SUB " + nativeState.get() + "\n");
+                InstrumentationRegistry.getInstrumentation().sendStatus(2, status);
+            });
+            awaitPage(() -> player.getCurrentTracks().getGroups().stream().anyMatch(group -> group.getType() == C.TRACK_TYPE_TEXT),
+                    6_000, "the loaded native subtitle must be selectable in the App track snapshot");
+            main(() -> System.out.println("ESP14_SIDECAR nativeSubRequests=" + server.successorSubRequests.get()
+                    + " predecessorSubRequests=" + server.predecessorSubRequests.get()
+                    + " nativeTracks=" + is.xyz.mpv.MPVLib.getPropertyInt("track-list/count")
+                    + " nativeSid=" + is.xyz.mpv.MPVLib.getPropertyString("sid")
+                    + " nativeSubText=" + is.xyz.mpv.MPVLib.getPropertyString("sub-text")
+                    + " tracks=" + player.getCurrentTracks().getGroups().size()));
+        } else {
+            awaitPage(() -> player.getCurrentCues().cues.stream().anyMatch(cue -> "successor subtitle".contentEquals(cue.text)),
+                    6_000, "Exo must render the external successor subtitle");
+        }
+        main(() -> assertEquals(server.url("successor.srt"),
+                player.getCurrentMediaItem().localConfiguration.subtitleConfigurations.get(0).uri.toString()));
     }
 
     private static boolean preparedPageDraftReady(com.fongmi.android.tv.ui.activity.VideoActivity page) {
@@ -1970,6 +2113,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         volatile String catalog;
         volatile boolean pythonFixture;
         volatile boolean typeFourFixture;
+        volatile boolean sidecars;
         volatile boolean extensionless;
         final AtomicInteger extensionlessProbes = new AtomicInteger();
         final AtomicInteger extensionlessMediaStarts = new AtomicInteger();
@@ -1994,7 +2138,10 @@ public class NextEpisodeMediaSourceDeviceTest {
         String currentPlaybackUrl() { return url(extensionless ? "download-current?sign=c|d" : "current.mp4"); }
 
         String nextPlaybackUrl() { return publicNext != null ? publicNext : url("episode.mp4"); }
+        String sidecarDanmaku(boolean next) { return url(next ? "next-danmaku.xml" : "current-danmaku.xml"); }
         final AtomicInteger currentRequests = new AtomicInteger();
+        final AtomicInteger predecessorSubRequests = new AtomicInteger();
+        final AtomicInteger successorSubRequests = new AtomicInteger();
         final java.util.concurrent.atomic.AtomicLong nextMediaBytes = new java.util.concurrent.atomic.AtomicLong();
         boolean large;
         boolean truncateFirst;
@@ -2012,15 +2159,28 @@ public class NextEpisodeMediaSourceDeviceTest {
                 String play = request.getParms().get("play");
                 if (play == null) return newFixedLengthResponse(Response.Status.OK, "application/json", catalog);
                 if ("opaque-next".equals(play)) nextResolutions.incrementAndGet();
-                String media = "opaque-next".equals(play) ? publicNext : currentPlaybackUrl();
+                boolean next = "opaque-next".equals(play);
+                String media = next ? publicNext : currentPlaybackUrl();
+                String sidecar = !sidecars ? "" : ",\"subs\":[{\"name\":\"English\",\"lang\":\"en\",\"format\":\"application/x-subrip\",\"url\":"
+                        + org.json.JSONObject.quote(url(next ? "successor.srt" : "predecessor.srt")) + "}],\"danmaku\":[{\"url\":"
+                        + org.json.JSONObject.quote(sidecarDanmaku(next)) + "}]";
                 return newFixedLengthResponse(Response.Status.OK, "application/json",
-                        "{\"parse\":0,\"url\":" + org.json.JSONObject.quote(media) + "}");
+                        "{\"parse\":0,\"url\":" + org.json.JSONObject.quote(media) + sidecar + "}");
             }
             if (uri.equals("/predecessor.srt") || uri.equals("/successor.srt")) {
-                return newFixedLengthResponse(Response.Status.OK, "application/x-subrip",
-                        "1\n00:00:00,000 --> " + (uri.equals("/predecessor.srt") ? "00:00:10,500" : "00:00:04,500")
-                                + "\n" + (uri.equals("/predecessor.srt") ? "predecessor" : "successor") + " subtitle\n\n");
+                (uri.equals("/predecessor.srt") ? predecessorSubRequests : successorSubRequests).incrementAndGet();
+                String text = uri.equals("/predecessor.srt") ? "predecessor" : "successor";
+                StringBuilder subtitles = new StringBuilder();
+                for (int cue = 0; cue < 10; cue++) {
+                    int start = cue * 2;
+                    subtitles.append(cue + 1).append("\n").append(String.format(java.util.Locale.US,
+                            "00:00:%02d,000 --> 00:00:%02d,900\n", start, start + 1))
+                            .append(text).append(" subtitle\n\n");
+                }
+                return newFixedLengthResponse(Response.Status.OK, "application/x-subrip", subtitles.toString());
             }
+            if (uri.equals("/current-danmaku.xml") || uri.equals("/next-danmaku.xml"))
+                return newFixedLengthResponse(Response.Status.OK, "text/xml", "<i><d p=\"0.2,1,25,16777215,0,0,fixture,1\">episode test</d></i>");
             boolean isCurrent = uri.equals("/current.mp4") || uri.equals("/download-current");
             if (isCurrent) currentRequests.incrementAndGet();
             if (encryptedSegment != null && uri.equals("/download-list")) {
