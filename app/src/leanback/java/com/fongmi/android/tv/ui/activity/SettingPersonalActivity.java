@@ -9,6 +9,7 @@ import android.view.View;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.bean.HomeButton;
 import com.fongmi.android.tv.databinding.ActivitySettingPersonalBinding;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
@@ -23,6 +24,7 @@ import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.GroupRuleDialog;
 import com.fongmi.android.tv.ui.dialog.HomeMenuKeyDialog;
+import com.fongmi.android.tv.ui.dialog.HomeButtonDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
 import com.fongmi.android.tv.ui.dialog.SliderNumberDialog;
 import com.fongmi.android.tv.ui.helper.TouchOptimizationHelper;
@@ -42,6 +44,8 @@ public class SettingPersonalActivity extends BaseActivity {
             R.id.fullscreenMenuKey,
             R.id.homeMenuKey,
             R.id.homeLayout,
+            R.id.homeButtons,
+            R.id.homeHistory,
             R.id.playBackToDetail,
             R.id.playbackOverlay,
             R.id.episodeHistory,
@@ -93,6 +97,8 @@ public class SettingPersonalActivity extends BaseActivity {
         mBinding.fullscreenMenuKey.setOnClickListener(this::setFullscreenMenuKey);
         mBinding.homeMenuKey.setOnClickListener(this::setHomeMenuKey);
         mBinding.homeLayout.setOnClickListener(this::setHomeLayout);
+        mBinding.homeButtons.setOnClickListener(this::setHomeButtons);
+        mBinding.homeHistory.setOnClickListener(this::setHomeHistory);
         mBinding.playBackToDetail.setOnClickListener(this::setPlayBackToDetail);
         mBinding.playbackOverlay.setOnClickListener(this::setPlaybackOverlay);
         mBinding.episodeHistory.setOnClickListener(this::setEpisodeHistory);
@@ -148,7 +154,15 @@ public class SettingPersonalActivity extends BaseActivity {
         mBinding.smbEntryText.setText(getSwitch(Setting.isSmbEntryEnabled()));
         mBinding.fullscreenMenuKeyText.setText((fullscreenMenuKey = getResources().getStringArray(R.array.select_fullscreen_menu_key))[Setting.getFullscreenMenuKey()]);
         mBinding.homeMenuKeyText.setText((homeMenuKey = getResources().getStringArray(R.array.select_home_menu_key))[Setting.getHomeMenuKey()]);
-        mBinding.homeLayoutText.setText(getString(Setting.isHomeClassicLayout() ? R.string.home_layout_custom : R.string.home_layout_native));
+        boolean classic = Setting.isHomeClassicLayout();
+        mBinding.homeLayoutText.setText(getString(classic ? R.string.home_layout_custom : R.string.home_layout_native));
+        // 「首页按钮」两套布局共用同一份配置：原生布局的按钮行同样由 HomeButton 生成，
+        // 所以这一项在两种布局下都显示；「首页最近观看」只控制原生布局，
+        // 定制布局里历史是一个可增删的按钮，不需要这个开关。
+        mBinding.homeButtons.setVisibility(View.VISIBLE);
+        mBinding.homeHistory.setVisibility(classic ? View.GONE : View.VISIBLE);
+        mBinding.homeButtonsText.setText(getString(R.string.home_buttons_selected, HomeButton.getVisibleButtons().size(), HomeButton.all().size()));
+        mBinding.homeHistoryText.setText(getSwitch(Setting.isHomeHistory()));
         mBinding.playBackToDetailText.setText(getSwitch(Setting.isPlayBackToDetail()));
         mBinding.playbackOverlayText.setText(getSwitch(Setting.isPlaybackOverlayEnabled()));
         mBinding.episodeHistoryText.setText(getSwitch(Setting.isEpisodeHistory()));
@@ -218,18 +232,38 @@ public class SettingPersonalActivity extends BaseActivity {
         setText();
     }
 
+    /** 首页按钮的显示与排序：改完立即让首页重排按钮行/菜单。 */
+    private void setHomeButtons(View view) {
+        HomeButtonDialog.show(this, () -> {
+            ConfigEvent.common();
+            RefreshEvent.home();
+            setText();
+        });
+    }
+
+    /** 原生布局首页「最近观看」行的显示开关；定制布局里历史是可增删的按钮，不走这里。 */
+    private void setHomeHistory(View view) {
+        Setting.putHomeHistory(!Setting.isHomeHistory());
+        RefreshEvent.home();
+        setText();
+    }
+
     private void setFullscreenMenuKey(View view) {
         Setting.putFullscreenMenuKey((Setting.getFullscreenMenuKey() + 1) % fullscreenMenuKey.length);
         setText();
     }
 
     /**
-     * 首页布局切换：两套布局共用同一份「首页按钮」配置与启动直达设置，切换后回首页即生效。
+     * 首页布局切换：两套布局共用同一份「首页按钮」配置与启动直达设置。
+     *
+     * <p>首页是另一个 Activity，只改设置要等它下一次 onCreate 才会换布局，用户看到的是
+     * “切了没反应”。所以切完直接清掉当前任务、按新设置重建首页，让切换当场生效。</p>
      */
     private void setHomeLayout(View view) {
         Setting.putHomeClassicLayout(!Setting.isHomeClassicLayout());
-        setText();
         Notify.show(R.string.home_layout_switch_hint);
+        startActivity(HomeEntryActivity.intent(this)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
     }
 
     private void setHomeMenuKey(View view) {

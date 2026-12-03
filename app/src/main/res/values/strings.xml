@@ -3352,7 +3352,7 @@
 <string name="live_epg_today">Today</string>
 <string name="setting_smb_entry">Local SMB playback entry</string>
 <string name="home_smb">SMB</string>
-<string name="home_smb_order">Local SMB</string>
+<string name="home_smb_order">SMB</string>
 <string name="smb_browser_title">LAN SMB playback</string>
 <string name="smb_scan">Scan local network</string>
 <string name="smb_scanning">Scanning for SMB devices…</string>

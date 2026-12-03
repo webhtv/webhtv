@@ -90,7 +90,7 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
 
    /** 空态主按钮：回点播首页去挑一部。与收藏页/播放页的回首页写法一致。 */
    private void goHome() {
-       startActivity(new Intent(this, HomeActivity.class).addFlags(
+       startActivity(HomeEntryActivity.intent(this).addFlags(
                Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
    }
 

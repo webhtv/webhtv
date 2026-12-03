@@ -3243,7 +3243,7 @@
 <string name="live_epg_today">今天</string>
 <string name="setting_smb_entry">本機SMB播放入口</string>
 <string name="home_smb">SMB</string>
-<string name="home_smb_order">本機SMB</string>
+<string name="home_smb_order">SMB</string>
 <string name="smb_browser_title">區域網路 SMB 播放</string>
 <string name="smb_scan">掃描區域網路</string>
 <string name="smb_scanning">正在掃描區域網路 SMB 裝置…</string>

@@ -35,6 +35,6 @@
     <string name="lan_pairing_send_again">配对成功，请重新发起发送。</string>
     <string name="lan_pairing_send_failed">发送未完成。请检查接收设备的连接和授权状态。</string>
     <string name="lan_pairing_reverse_sync">同步未完成。拉取或双向同步前，请双向配对，并在两台设备上允许接收和同步。</string>
-<string name="lan_pairing_unnamed">未命名设备 · %1$s</string>
-<string name="lan_pairing_probe_failed_reason">无法获取接收端证书（%1$s）：%2$s</string>
+    <string name="lan_pairing_unnamed">未命名设备 · %1$s</string>
+    <string name="lan_pairing_probe_failed_reason">无法获取接收端证书（%1$s）：%2$s</string>
 </resources>

@@ -328,6 +328,17 @@ public class App extends Application implements Application.ActivityLifecycleCal
     }
 
     /**
+     * 冷启动后空闲时段的一次自动备份。
+     *
+     * <p>退出流程不再备份：设备上多数时候是直接杀进程，退出钩子跑不完；冷启动时数据库和配置
+     * 都已可用，放在后台线程做一次即可。开关与存储权限仍由 {@link AutoBackupPolicy} 判定。</p>
+     */
+    private void autoBackupOnStartup() {
+        if (!AutoBackupPolicy.isEffective(Setting.isAutoBackup(), Setting.hasFileAccess())) return;
+        Task.execute(AppDatabase::autoBackup);
+    }
+
+    /**
      * 字幕提供方注册表的首次初始化会同步启动 CPython 并导入 webhtv_logging / app 模块
      * （设备实测约 0.9s，debuggerd 抓栈显示主线程停在 libpython3.10.so）。
      * 它过去发生在播放页 Activity 的构造期

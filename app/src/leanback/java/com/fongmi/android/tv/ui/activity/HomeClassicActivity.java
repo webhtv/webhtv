@@ -956,19 +956,42 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
     }
 
     private void focusFirstFunc() {
-        mBinding.funcRecycler.post(() -> {
-            RecyclerView.ViewHolder holder = mBinding.funcRecycler.findViewHolderForAdapterPosition(0);
-            if (holder != null) holder.itemView.requestFocus();
-        });
+        focusFuncAt(0);
     }
 
     private void focusLastFunc() {
+        focusFuncAt(mFuncAdapter.size() - 1);
+    }
+
+    /**
+     * 把焦点放到按钮行的第 position 项。按钮行宽度有限，条目多时最后几个不会预先布局，
+     * 直接 findViewHolderForAdapterPosition 会拿到 null、看起来像"环形跳转失灵"。
+     * 所以先让网格把目标项选中并滚动到位，等它真的挂上再请求焦点；一次没挂上就退一格再试。
+     */
+    private void focusFuncAt(int position) {
         int count = mFuncAdapter.size();
         if (count <= 0) return;
-        mBinding.funcRecycler.post(() -> {
-            RecyclerView.ViewHolder holder = mBinding.funcRecycler.findViewHolderForAdapterPosition(count - 1);
-            if (holder != null) holder.itemView.requestFocus();
+        int target = Math.max(0, Math.min(position, count - 1));
+        HorizontalGridView recycler = mBinding.funcRecycler;
+        recycler.post(() -> {
+            recycler.setSelectedPosition(target);
+            recycler.post(() -> requestFuncFocus(recycler, target, 0));
         });
+    }
+
+    private void requestFuncFocus(HorizontalGridView recycler, int target, int attempt) {
+        if (isFinishing() || isDestroyed()) return;
+        RecyclerView.ViewHolder holder = recycler.findViewHolderForAdapterPosition(target);
+        if (holder != null && holder.itemView.requestFocus()) return;
+        if (attempt >= 2) {
+            // 目标项仍没布局出来（例如整行宽度不够）：退到已布局的相邻项，至少不把焦点丢在原地。
+            int neighbor = target - 1;
+            RecyclerView.ViewHolder near = neighbor >= 0 ? recycler.findViewHolderForAdapterPosition(neighbor) : null;
+            if (near != null) near.itemView.requestFocus();
+            return;
+        }
+        recycler.scrollToPosition(target);
+        recycler.postDelayed(() -> requestFuncFocus(recycler, target, attempt + 1), 80);
     }
 
     @Override

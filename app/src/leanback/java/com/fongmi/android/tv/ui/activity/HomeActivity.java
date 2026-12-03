@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.SearchManager;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Process;
 import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
@@ -57,9 +58,7 @@ import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.service.DLNARendererService;
-import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.ui.activity.SmbBrowserActivity;
-import com.fongmi.android.tv.setting.AutoBackupPolicy;
 import com.fongmi.android.tv.setting.AppBranding;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.setting.Setting;
@@ -74,7 +73,6 @@ import com.fongmi.android.tv.ui.custom.CustomTitleView;
 import com.fongmi.android.tv.ui.dialog.CustomCspDialog;
 import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.MultiRepoDialog;
-import com.fongmi.android.tv.ui.dialog.ExitConfirmDialog;
 import com.fongmi.android.tv.ui.dialog.HomeMenuDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.fragment.FolderFragment;
@@ -114,7 +112,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
-public class HomeActivity extends BaseActivity implements ExitConfirmDialog.Listener, CustomTitleView.Listener, VodPresenter.OnClickListener, FuncPresenter.OnClickListener, HistoryPresenter.OnClickListener, TypeAdapter.OnClickListener, HomeWebController.Listener, ConfigListener, HomeMenuDialog.Listener, FolderFragment.FilterHost, FolderFragment.ScrollHeaderHost, FolderFragment.CategoryEdgeHost {
+public class HomeActivity extends BaseActivity implements CustomTitleView.Listener, VodPresenter.OnClickListener, FuncPresenter.OnClickListener, HistoryPresenter.OnClickListener, TypeAdapter.OnClickListener, HomeWebController.Listener, ConfigListener, HomeMenuDialog.Listener, FolderFragment.FilterHost, FolderFragment.ScrollHeaderHost, FolderFragment.CategoryEdgeHost {
 
     private static final String TV_NORMAL = "tv-normal";
     private static final String TV_TOOLBAR_HIDDEN = "tv-toolbar-hidden";
@@ -204,23 +202,25 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // 首页布局：定制（本文件这套原生分类页）或经典（工具栏按钮行 + 自有列表）。
-        // 选择在设置里切换，两条入口都先进这里再分流，外部 Intent 一律指向 HomeActivity。
-        if (Setting.isHomeClassicLayout()) {
-            // 原样带上启动 Intent（搜索、历史/收藏返回首页等外部入口都在 Intent 里），只换目标类。
-            Intent intent = new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(intent);
-            finish();
-            overridePendingTransition(0, 0);
-            return;
-        }
+        // 首页布局：本文件是原生（上游那套分类页），定制布局在 HomeClassicActivity。
+        // 启动器别名直接指向本类；切到定制布局时在这里转交 HomeClassicActivity（外部 Intent 也走这条路）。
         long startupStart = StartupTrace.begin();
         boolean startupOk = false;
         try {
             setTheme(R.style.Theme_App);
             App.resumeBackgroundServices();
+            // super.onCreate 必须第一个走：它负责 setContentView 与界面初始化。
+            // 早期版本把“切定制布局”放在它前面就 finish，系统判为未调用父类，
+            // 直接抛 SuperNotCalledException 崩在启动期（电视端表现为无法启动）。
             super.onCreate(savedInstanceState);
+            if (Setting.isHomeClassicLayout()) {
+                // 外部入口（搜索、打开视频、历史快捷方式等）仍可能直接落到本类，这里按设置转交。
+                Intent intent = new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
+                startActivity(intent);
+                finish();
+                overridePendingTransition(0, 0);
+                return;
+            }
             // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
             AppExitGuard.clear();
             // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次（幂等）。
@@ -246,7 +246,6 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
             mHomeResult = Result.empty();
             mClock = Clock.create(mBinding.clock);
             setLogo();
-            syncHomeSiteLock();
             mBinding.progressLayout.showProgress();
             setRecyclerView();
             setViewModel();
@@ -818,10 +817,6 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
         mBinding.title.setText(AppBranding.getDisplayName(this, getHome().getDisplayName(), getConfig().getName()));
     }
 
-    private void syncHomeSiteLock() {
-        mBinding.title.setSiteLocked(Setting.isHomeSiteLock());
-    }
-
     private void initConfig() {
         PreviousProcessCrashRecovery.checkBeforeConfig(this, this::loadConfig);
     }
@@ -1054,12 +1049,18 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
     }
 
     private void updateTypeRecyclerVisibility() {
-        updateTypeRecyclerVisibility(isCategoryVisible() || isTopRow(mBinding.recycler.getSelectedPosition()));
+        updateTypeRecyclerVisibility(true);
     }
 
+    /**
+     * 分类标题行常驻：只要当前站点有分类（且开了首页自动加载），这一行就一直在顶部，
+     * 不再随首页列表滚动到哪一行而整行消失（旧行为只在推荐/首页行被选中时才露出来，
+     * 用户看到的就是"原生布局没有分类标题这一行，只能从菜单进"）。
+     * 参数 headerVisible 仍由调用方给出，但只影响工具条的显隐。
+     */
     private void updateTypeRecyclerVisibility(boolean headerVisible) {
         boolean enabled = mTypeAdapter.getItemCount() > 0 && Setting.isHomeVodAutoLoad();
-        mBinding.typeRecycler.setVisibility(enabled && headerVisible ? View.VISIBLE : View.GONE);
+        mBinding.typeRecycler.setVisibility(enabled ? View.VISIBLE : View.GONE);
         if (!enabled) showHomeContent();
     }
 
@@ -1493,9 +1494,9 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
 
     /**
      * 执行 select_home_menu_key 中某一项对应的动作，下标 1..11（0 是「选项弹窗」自身，不会走到这里）。
+     * 这是本仓首页菜单自己的分发方法，不是任何接口的回调。
      */
-    @Override
-    public void onHomeMenuItem(int index) {
+    private void onHomeMenuItem(int index) {
         switch (index) {
             case 1 -> SiteDialog.create().action().show(this);
             case 2 -> HistoryDialog.create().vod().show(this);
@@ -1655,7 +1656,6 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
     protected void onResume() {
         super.onResume();
         mClock.start();
-        syncHomeSiteLock();
         if (mWeb != null) mWeb.onResume();
         FollowingScheduler.ensurePeriodic(this);
         FollowingScheduler.enqueueDueNow(this);
@@ -1689,6 +1689,25 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
         if (mWeb != null) mWeb.onPause();
         super.onPause();
         mClock.stop();
+    }
+
+    @Override
+    public void onTitleLeft() {
+        focusContentFromTitle();
+    }
+
+    @Override
+    public void onTitleRight() {
+        focusContentFromTitle();
+    }
+
+    /**
+     * 原生布局没有独立的功能按钮栏（点播/直播/设置是列表的第一行），
+     * 标题左右键因此不再环跳到按钮栏，而是把焦点交给内容列表。
+     */
+    private void focusContentFromTitle() {
+        mBinding.title.setFocusable(true);
+        mBinding.recycler.post(() -> mBinding.recycler.requestFocus());
     }
 
     @Override
@@ -1733,16 +1752,27 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
     }
 
     private void exitHome() {
-        ExitConfirmDialog.create(PlaybackService.canContinueInBackground()).show(this);
+        confirmExitHome();
     }
 
-    private void continueInBackground() {
-        moveTaskToBack(true);
-    }
-
-    private void exitCompletely() {
-        cancelPendingStartupTasks();
-        AppExitCoordinator.exit(this);
+    /**
+     * 返回键直接退出，不弹确认框：先销毁界面给出即时反馈，然后彻底结束进程。
+     * 退出不再清理缓存、不再备份：两者都改为冷启动后空闲时段各跑一次（进程常被直接杀掉）。
+     * 想进后台请用 Home 键，返回键即真正退出。
+     */
+    private void confirmExitHome() {
+        // 返回键即真正退出，要求“结束它一切工作”：先停子进程组件，再停本进程服务，最后结束进程。
+        // 顺序不能反——先把自己杀掉，就没人去通知 :node / :origin / :origin_node 停了。
+        // 先立“用户退出”标记：常驻服务都是 START_STICKY，进程一死系统会拉起来；
+        // 服务 onStartCommand 看到这个标记就 stopSelf，否则会“退出了又复活、还没界面”。
+        AppExitGuard.mark();
+        Server.stopChildren(this);
+        Server.get().shutdown();
+        finish();
+        App.post(() -> {
+            Process.killProcess(Process.myPid());
+            System.exit(0);
+        }, 300);
     }
 
     private void cancelPendingStartupTasks() {
@@ -1760,27 +1790,10 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
         DLNARendererService.stop(this);
         LiveConfig.get().clear();
         VodConfig.get().clear("leanback-home-destroy");
-        if (AutoBackupPolicy.shouldRun(
-                Setting.isAutoBackup(),
-                Setting.hasFileAccess(),
-                isFinishing(),
-                isChangingConfigurations())) {
-            AppDatabase.autoBackup();
-        }
         OkHttp.get().clear();
         Source.get().exit();
         Server.get().stop();
         super.onDestroy();
-    }
-
-    @Override
-    public void onBackgroundPlayback() {
-        continueInBackground();
-    }
-
-    @Override
-    public void onFullExit() {
-        exitCompletely();
     }
 
     @Override

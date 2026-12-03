@@ -161,9 +161,10 @@ public class HomeButton implements Diffable<HomeButton> {
         ids.add("8");
         ids.add("4");
         if (!Setting.isHomeHistory()) ids.add("6");
-        ids.add("7");
         if (Setting.isSmbEntryEnabled()) ids.add(String.valueOf(ID_SMB));
         ids.add(String.valueOf(ID_MULTI_REPO));
+        // 设置固定排在功能按钮最后：按钮行默认顺序里它是收尾项，不再夹在中间。
+        ids.add("7");
         // 站点注入（id 9）默认不开启：仍保留在 all()/sortedAll() 目录中，由用户在“个性设置 → 首页按钮”内手动启用。
         return TextUtils.join(",", ids);
     }
