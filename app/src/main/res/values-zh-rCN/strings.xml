@@ -3162,6 +3162,15 @@
     <string name="following_calendar_watched">已看到 E%1$d</string>
     <string name="following_calendar_unwatched">未看</string>
     <string name="following_calendar_source_network">TMDB</string>
+    <string name="following_calendar_provider_following">我的追更</string>
+    <string name="following_calendar_provider_bangumi">Bangumi</string>
+    <string name="following_calendar_provider_trakt">Trakt</string>
+    <string name="following_calendar_provider_all">全部源</string>
+    <string name="following_calendar_provider_weekly">每周放送</string>
+    <string name="following_calendar_source_dialog_title">日历数据源</string>
+    <string name="following_calendar_trakt_client_id_title">Trakt Client ID</string>
+    <string name="following_calendar_trakt_client_id_hint">请输入 Trakt API Client ID</string>
+    <string name="following_calendar_trakt_client_id_required">请先配置 Trakt Client ID 再加载 Trakt 排期</string>
     <string name="following_calendar_source_cache">缓存</string>
     <string name="following_calendar_source_stale">缓存较旧</string>
     <string name="following_calendar_source_none">无排期来源</string>

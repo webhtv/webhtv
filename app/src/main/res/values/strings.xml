@@ -3170,6 +3170,15 @@
     <string name="following_calendar_watched">Watched to E%1$d</string>
     <string name="following_calendar_unwatched">Not watched</string>
     <string name="following_calendar_source_network">TMDB</string>
+    <string name="following_calendar_provider_following">Following</string>
+    <string name="following_calendar_provider_bangumi">Bangumi</string>
+    <string name="following_calendar_provider_trakt">Trakt</string>
+    <string name="following_calendar_provider_all">All sources</string>
+    <string name="following_calendar_provider_weekly">Weekly schedule</string>
+    <string name="following_calendar_source_dialog_title">Calendar source</string>
+    <string name="following_calendar_trakt_client_id_title">Trakt Client ID</string>
+    <string name="following_calendar_trakt_client_id_hint">Paste your Trakt API Client ID</string>
+    <string name="following_calendar_trakt_client_id_required">Configure a Trakt Client ID to load Trakt schedules</string>
     <string name="following_calendar_source_cache">Cached</string>
     <string name="following_calendar_source_stale">Stale cache</string>
     <string name="following_calendar_source_none">No schedule source</string>

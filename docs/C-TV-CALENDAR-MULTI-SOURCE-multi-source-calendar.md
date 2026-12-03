@@ -1,0 +1,31 @@
+# C-TV-CALENDAR-MULTI-SOURCE：追更日历多源扩展（TMDB 追剧 + Bangumi 每日放送 + Trakt 排期）
+
+## Recovery anchor
+
+- **目标**：在完整保留 WebHTV 既有 `FollowingCalendarPolicy` / `FollowingCalendarRepository` / `FollowingCalendarViewModel` / `FollowingCalendarActivity` 对本地追更（TMDB 季集排期）的只读投影与全部既有单测契约的前提下，扩展支持 **Bangumi 每日放送（`api.kazumi.fyi` 镜像 + `next.bgm.tv` / `api.bgm.tv` 官方回退）** 与 **Trakt 公共剧集排期（`api.trakt.tv/calendars/all/shows`，可选用户配置 Client ID）**，并在 `FollowingCalendarActivity` 顶栏提供数据源切换与筛选（全部 / 追更 / Bangumi / Trakt）及点击跳转站源搜索。
+- **分支 / 基线**：`dev1` @ `aa8516b6c0564918bfc771337ab99d8f8e207e9f`
+- **参考来源**：`wobuhui666/TV` @ `e780dc9507b38fd58929d4cbe40cf28d5ad2252b`（`calendar/BangumiCalendarApi.kt`、`BangumiNetwork.kt`、`TraktCalendarApi.kt`、`CalendarQuery.kt`）
+- **当前状态**：已完成编码、定向单测（32 例全绿）与 Leanback 编译验证，准备原子提交与本地 recovery tag。
+- **回滚锚点**：`aa8516b6c0564918bfc771337ab99d8f8e207e9f`
+- **验证结果**：
+  - `bash gradlew :app:testMobileArm64_v8aDebugUnitTest --tests 'com.fongmi.android.tv.following.BangumiCalendarClientTest' --tests 'com.fongmi.android.tv.following.TraktCalendarClientTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarPolicyTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarRepositoryTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarActivityTest' :app:compileLeanbackArm64_v8aDebugJavaWithJavac`：BUILD SUCCESSFUL；32 tests passed (0 failed, 0 skipped)。
+- **下一步**：执行 `task_guard.sh finish` 完成原子提交与 recovery tag，并清理 `/tmp/tv-cal-xu08Fb` 临时目录。
+
+---
+
+## 1. 现状与窄适配设计
+
+1. **WebHTV 现状**：
+   - `FollowingCalendarRepository` 仅读取本地 `FollowingStore.list()` 中有 `tmdbId` 的剧集，通过 `TmdbService::seasonForCalendar` 拉取排期并投影到周/月网格。
+   - 缺点：仅覆盖本地已添加追更的 TMDB 剧集，无法发现当前季度新番放送表（Bangumi）或欧美剧集公共排期（Trakt）；且没有配置 TMDB 或未加追更时日历为空。
+2. **窄适配设计（不改 Room Schema、不引入 Compose/Kotlin）**：
+   - **数据结构兼容**：
+     - 在 `FollowingCalendarPolicy` 新增 `CalendarSource` 枚举（`ALL`, `FOLLOWING`, `BANGUMI`, `TRAKT`）及 `Provider` 枚举（`TMDB`, `BANGUMI`, `TRAKT`）。
+     - `Entry` 保留既有 5 参/内部构造与全部字段，新增 `provider`、`weekly`（Bangumi 为周更放送索引，不伪造集号）与 `searchKeyword` / `remoteUrl` 元数据（供无 `identityKey` 的发现条目点击搜索或查看）。
+     - `CalendarProjection` 保持 `days` / `undated` / `localRecords` / `warnings` 不变，外部公共排期条目按 `date` 并入 `days`（当同一剧集同时存在于本地追更与外部源且同日有排期时，优先保留本地追更的精确季集进度，不重复刷屏）。
+   - **两个纯 Java 网络/解析客户端**：
+     - `BangumiCalendarClient`：复用 `wobuhui666/TV` 的多路由策略（`https://api.kazumi.fyi/p1/calendar` -> `https://next.bgm.tv/p1/calendar` -> `https://api.bgm.tv/calendar`），使用 `ZoneId.of("Asia/Shanghai")` 判定当前自然周，过滤 `type == 2` 且非 `nsfw` 作品，严格校验证书与封面域名（`lain.bgm.tv` / `lain.bangumi.tv` 自动升级 HTTPS）。
+     - `TraktCalendarClient`：查询 `https://api.trakt.tv/calendars/all/shows/{date-1}/2?extended=full`，将带显式时区偏移的 `first_aired` 换算到 `Asia/Shanghai` 自然日，按作品聚合当日剧集；使用用户在 `Setting` 中配置的 Trakt Client ID（未配置时不发请求并在 `Trakt` 源下给出清晰提示，不在仓库硬编码任何私钥）。
+   - **交互与点击行为**：
+     - `FollowingCalendarActivity`（mobile / mobile-land / leanback 三套布局同步）顶栏增加数据源切换按钮（`追更` / `Bangumi` / `Trakt` / `全部`），记住上次选择；选择 `Trakt` 且未配置 Client ID 时提供“设置 Client ID”弹窗入口。
+     - 点击本地追更条目仍走原有 `onEntryIdentity`（续播或打开 `TmdbDetailActivity`）；点击 Bangumi / Trakt 公共发现条目直接跳转应用内聚合搜索（`SearchActivity` / `CollectActivity` 现有入口，安全兜底）找片播放。

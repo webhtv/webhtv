@@ -66,6 +66,22 @@
         </com.google.android.material.button.MaterialButtonToggleGroup>
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/sourceButton"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginEnd="6dp"
+            android:ellipsize="end"
+            android:insetTop="2dp"
+            android:insetBottom="2dp"
+            android:maxLines="1"
+            android:minWidth="48dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="@string/following_calendar_provider_following"
+            android:textSize="12sp" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/today"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
