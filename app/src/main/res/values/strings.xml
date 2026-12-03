@@ -3196,4 +3196,12 @@
     <string name="tmdb_episode_match_retry">Retry</string>
     <string name="tmdb_episode_match_unavailable">Episode matching needs a source line and matched TMDB TV metadata.</string>
     <string name="tmdb_episode_match_lost">%1$d saved episode anchors no longer exist and were removed.</string>
+    <string name="tmdb_episode_picker_title">Select episode</string>
+    <string name="tmdb_episode_picker_search">Search episodes</string>
+    <string name="tmdb_episode_picker_hint">Episode number or title</string>
+    <string name="tmdb_episode_picker_clear">Clear</string>
+    <string name="tmdb_episode_picker_current">Current episode</string>
+    <string name="tmdb_episode_picker_count">%1$d episodes</string>
+    <string name="tmdb_episode_picker_results">%1$d of %2$d episodes</string>
+    <string name="tmdb_episode_picker_no_results">No matching episodes. Clear search to return.</string>
 </resources>

@@ -3188,4 +3188,12 @@
     <string name="tmdb_episode_match_retry">重试</string>
     <string name="tmdb_episode_match_unavailable">集匹配需要源线路及已匹配的 TMDB 电视剧集信息。</string>
     <string name="tmdb_episode_match_lost">%1$d 个已保存锚点的源集已失效，已移除。</string>
+    <string name="tmdb_episode_picker_title">选择剧集</string>
+    <string name="tmdb_episode_picker_search">搜索剧集</string>
+    <string name="tmdb_episode_picker_hint">集号或标题</string>
+    <string name="tmdb_episode_picker_clear">清除</string>
+    <string name="tmdb_episode_picker_current">回到当前集</string>
+    <string name="tmdb_episode_picker_count">%1$d集</string>
+    <string name="tmdb_episode_picker_results">显示%1$d / %2$d集</string>
+    <string name="tmdb_episode_picker_no_results">没有匹配的剧集，清除搜索后返回。</string>
 </resources>

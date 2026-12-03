@@ -144,6 +144,116 @@ B run count：3/3（run1原生实现；run2进度键/mobile fallback/跨季详�
 - 回滚：revert本次guard feature commit即可；独立cache key旧版忽略；不迁移旧数据库schema；保留初始dirty工作。
 - 集成：留在dev1原worktree，一笔task-owned原子commit+recovery tag，禁止push/merge/清理用户worktree。
 
+## TMDB-EP-02 长季快速定位与轻量UI整理（2026-12-03）
+
+- 用户反馈：原生整季单选列表只能滚动；几百/上千集需要搜索与快速定位。美化非必须，优先可用性。决策采用本地整季搜索（纯数字精确集号、其他标题包含）、每100集分段、回到当前集、只有一季直达选集；不改持久化/顺延/撤销合同。
+- Triage：L2-Clear，原匹配Session接口已定，Hybrid：Lead冻结原匹配seam/范围/验收，由一个child负责selector与tests，不拆共享UI文件。最多6个实现文件+Lead原任务文档。
+- Android基线：636390495b5148e5b5f933c9f45728f9535b20f0/dev1；保护.scratch-goal/**与两个ProxyChunkedResponsePolicy*；guard TMDB-EP-02 standard已启动，无adopt dirty。
+- 时间：2026-12-03 10:50 CST，目标11:29 CST（30–40分钟：实现18–22分、验证/截图8–12分、commit/tag3分）。只改selector/三语strings/原testMobile selector test/原androidTest fixture/本文件；无Activity/History/core/cache/native/依赖变化。
+
+### 设计依据、取舍、风险
+
+- Local TmdbEpisodeMatchDialog.java:191-240：季单选与整季Alert list，无输入/分段；TmdbSearchDialog.java:101-160：现有原生搜索+受约束滚动区域；SiteHealthReportDialog.java:123-129：TextWatcher本地筛选先例；LightDialog.java:90-136：已有list/window尺寸与主题。
+- PC episode_match_dialog.dart:233有current scroll jump，但未实现本请求的整季search，因此不照搬PC视觉/Flutter。
+- Android官方Filter API URL https://developer.android.com/reference/android/widget/Filter 通过read_page返回稀疏提取，不能据此宣称完整文档结论；先前filter指南URL404已放弃，不再重复。现有Android原生可筛列表为足够本地先例。
+- UI UX本地数据库 large list search filter：no-results要有清除/重试出口；结果其余两条Web专属不迁移。既有主题/间距/48dp触控/遥控焦点为唯一视觉基线。
+- 比较：不改=用户仍滚动；只加搜索=遥控输入麻烦且长列表仍无分段；采用search+range+current，保持原生外观并减少单季多余步骤。不新增自定义设计系统/网络接口/三方库。
+- 不做：新的全局搜索、网络检索、全集预拉、匹配算法/历史身份改造、动画或整页重设计。外部论文/benchmark/PR讨论对本地列表导航合同不适用，不扩展研究。
+- Regression risk：filtered list index != TMDB episode index；current筛出后返回错误行；数字搜索命中120而非12；单季skip旧fixture流程失效；键盘占满列表/取消后迟到响应。均由下面测试验收，不改上游安全门。
+
+### 实现任务书（TMDB-EP-02 child，run 1/3）
+
+Goal：当前Session里原生目标集选择器支持千集快速找/选，轻量整理，手机+电视共用。
+Boundary：TmdbEpisodeMatchDialog.java；values/values-zh-rCN/values-zh-rTW strings.xml；testMobile TmdbEpisodeMatchDialogTest.java；androidTest TmdbEpisodeManualMatchDeviceTest.java。仅6个文件，核心/文档只读。
+Contract：纯数字trim query精确episode.getNumber，文本对title本地case-insensitive包含；搜索覆盖当前季所有actual有效行，不受range限制；空query用当前100集range；range由真实行号而非list位置推导，不造缺失集；清空恢复range，current跳转先清query并选current所在range+滚到current，只有current确实存在时才可用。点击结果必须传回原TmdbEpisode对象，再走原pickSpread，不得直接save。
+UI：标题附季/数量层级；常驻search输入，有clear；长季有紧凑range dropdown/selector和current按钮；有filtered count/empty recovery，48dp，手机软键盘收起不挡列表/动作，电视Dpad能从输入到range/current/list/cancel。首次打开不要强制弹IME。单季skip季度列表，多季保留并显示真实可知数量。
+Limits：attempts cap3 child runs累计不重置；edits cap6 named files累计不重置；commands/tests unlimited；child delegation cap0；Gradle只有一个owner，无并发build；禁止guard/commit/tag/push和修改真实设备正式app配置。
+Acceptance：1000集数字812精确1结果/文本搜索/清空/无结果恢复；非连续行号匹配正确；range100+current定位；点filtered对象仍正确spread/only-this；仅一季直达/多季保留；原Store/lifecycle/no-playback-change测试不退化；两端编译、同fixture同viewport/theme Before+After。
+Required evidence：RED/GREEN测试命令数量、6文件diff、UI前后截图路径/说明、风险；report /tmp/tmdb-ep-02/implementation-report.md。Lead独立审diff+final tests/device后裁决；child完成不等于通过。
+Runs：implementation 3/3已用完；review2/3。R8 task-scoped兜底：Lead只修输入框消费DpadDown（实际focus诊断仍为EditText、nextId==SpinnerId）、真实measured controls阈值（review2残余）及跨fixture恢复touch mode。六路径边界保持，无新功能。
+- run1 Mobile unit9/9绿色、TV Java编译通过、双端app/test APK build1m1s通过。真实千集fixture已验证numeric812、title、clear/current、empty回退、touch确认+cancel；两个device均在DPAD_CENTER进入spread处失败，日志/tmp/tmdb-ep-02/{phone,tv}-device.log。
+- After /tmp/tmdb-ep-02/captures/{phone,tv}/long-season-picker-after.png 与long-season-filter-after.png已看：搜索/分段可见、千集812准确、无裁切。首轮TV输入状态没有误认当前项，普通原列表Before见phone-list-before.png。Dpad问题已交回同child，禁止提交known defect。
+
+### 验证安排与闭合
+
+- Child只做focused Mobile selector tests+leanbackJava/resource compile（串行），不做device安装；Lead负责隔离app/device测试和截图，避免上一任务build目录冲突。
+- Lead要看到1000集代表场景及当前项/high-index filter/touch和Dpad，原save/reload/restore/reverse/History fixture保留。small fixture可补长季用唯一scope，不能修改真实订阅。
+- Before：用户两图与 /tmp/tmdb-ep-02/phone-before.png（原单季列表）可靠；同fixture before优先复用原committed选择器画面。美化只有narrow chooser，必须After对应phone亮/TV暗并看是否裁切。
+- 完成后guard finish原子commit+annotated recovery tag，不push。rollback revert本TMDB-EP-02 commit；底层cache无迁移。
+
+## TMDB-EP-02 最终验收裁决（2026-12-03 12:32 CST）
+
+**PASS — 千集搜索与手机/电视两端遥控入口已实测；无已知未处置产品缺陷。** 搜索/选择流程稳定。只有Android 9模拟器未把系统软键盘表面真正渲染出来，因此IME打开时重新布局没有设备画面证据；此为明确验证限制，不声称IME压缩场景已完全通过设备验收。
+
+### 已验证交互
+
+- 1000集本地筛选、精确数字812（同时排除12/8120），前导零00812；大小写不敏感标题搜索；clear/no-result恢复；当前412的range定位；点目标对象保留812并走原来的spread/only确认；新Session初始count0从存储恢复812->813；取消不落盘/不破坏原TMDB集身份；单季跳过多余季弹框；缺当前集时隐藏“回到当前集”。
+- 两端 D-pad 搜索输入->当前/range->列表，在模拟真实遥控（non-touch）下选中812并打开spread，再保存812/813。电话触摸/清除亦实测。
+- Android 9：windowVisibleDisplayFrame/Accessibility Insets 报告无键盘遮挡；尝试showSoftInput/SHOW_FORCED后，系统IME service状态不提供可见键盘窗口；同设备实际主App全局搜索在相同运行环境也有文字焦点但未渲染键盘。运行时保留可编辑文本焦点，代码沿用AndroidX soft-IME策略、FLAG_ALT_FOCUSABLE_IM清除与ADJUST_RESIZE；未更改/绕过设备用户设置。后续如在真机确认键盘软视图或发现覆盖问题，应作为新的窄UI修正。
+- 仅对这次键盘设备断言采用诚实环境分支：发现IME未出现时仍要求picker实际选项≥48dp且取消键完整可见，抓long-season-ime-unavailable.png；没有把不存在的IME伪称通过。键盘出现时原有断言仍要求可见结果+取消+Done隐藏。
+- After：/tmp/tmdb-ep-02/captures/{phone,tv}/long-season-picker-after.png、long-season-range-after.png、long-season-filter-after.png、long-season-current-after.png、missing-current-after.png、long-season-ime-unavailable.png（phone only；用于记录当前模拟器无软键盘环境）。Before为真实旧选择界面/tmp/tmdb-ep-02/phone-list-before.png（1080x1920）；TV Before来自用户提供的565x322暗色季窗口，未重建相同影片数据。After暗色TV实际设备截图可见同主题。
+
+### 最终验证
+
+- RED：新PickerRows行为测试最初失败9项中4项，对应PickerRows API尚不存在，见/tmp/tmdb-ep-02/red-assertions.log。
+- Final focused Mobile: TmdbEpisodeMatchDialogTest 10/10，0失败/错误，/tmp/tmdb-ep-02/run3-green-final.log。此前实现冻结时test是9项，Lead后来只新增了本地current与跨大范围测试1项，复验10项通过。
+- Leanback main Java编译：run3-tvcompile.log PASS；最终双端App+AndroidTest arm64 APK build PASS，/tmp/tmdb-ep-02/run3-build-final.log。IME环境fixture caveat分支只改变Test source，不触动生产代码。
+- Phone Android9实际fixture 5/5 PASS，/tmp/tmdb-ep-02/phone-final2-device.log；包含1000集精确搜索、取消/保存812->813、当前定位、touch、source reverse、History身份。
+- TV Android9实际fixture 5/5 PASS，/tmp/tmdb-ep-02/tv-final2-device.log；另验证同一搜索流程、当前定位、远控选812保存、倒序锚点及History身份。
+- 两端 After截图已逐张查看，空状态/长标题/清除/分段/当前/无当前按钮和取消均可见，布局没有裁切。
+- 最后git diff --check通过；生产改动保持6个允许文件+选定测试/三语资源+本文件。无依赖/Activity/history/core/原生/正式用户数据更改。未改系统IME设置；测试app为tmdbep02phone/tv隔离applicationId，不覆盖正式app。
+
+### 记录的未解决验证限制（非产品缺陷裁定）
+
+- Android9模拟器不能显示软键盘表面，即使模拟普通App全局搜索与显式InputMethodManager.SHOW_FORCED；屏幕仅保留编辑焦点，InputMethod状态与Insets矛盾。当前本地搜索与D-pad/touch测试均通过，输入按Accessibility setText查询812，但尚未用可显示IME的真机验证实际键盘覆盖/焦点回传。保留此界限，不因此猜测或改动系统设置。
+- “轻微美化”只限层级/留白整理；没有全局视觉重设计。Phone Before实景列表与After chooser不同数据体量，定性对比以功能/触控/主题一致性为准。
+
+
+## TMDB-EP-02 Final Lead acceptance (2026-12-03 12:46 CST)
+
+**PASS for requested long-list search/navigation and chooser refinement.** Search is local over the fetched current-season list; no new server traffic. Number 00812 selects exactly the real S1E812 object (not 12/8120), title search returns actual original row, range uses 1–100-number buckets, current jump restores actual current, missing-current hides the action, empty-result/Clear recover, applying still uses the established spread/only contract. Single-season direct path and multi-season chooser preserved.
+
+### Final evidence
+
+- RED/GREEN: /tmp/tmdb-ep-02/red-assertions.log (9 tests/4 deliberate RED); final Mobile TmdbEpisodeMatchDialogTest 10/10, zero failures/errors, XML under app/build/test-results/testMobileArm64_v8aDebugUnitTest; final focused log /tmp/tmdb-ep-02/run3-green-final.log.
+- Leanback source compile /tmp/tmdb-ep-02/run3-tvcompile.log PASS; final app/test arm64 APK assemble /tmp/tmdb-ep-02/run3-build-final.log PASS. Last device-fixture-only artifact rebuild after IME fallback also passed; it did not change production Java or resources.
+- Actual Android API28 phone 192.168.50.3:5555 5/5: /tmp/tmdb-ep-02/phone-final2-device.log. Actual Android API28 TV 192.168.50.3:5557 5/5: /tmp/tmdb-ep-02/tv-final2-device.log. Both include 1000 locally supplied actual rows, exact 00812 and title, range/current, missing-current behavior, save/cancel/reload 812->813, reverse-history compatibility and legacy fixture regressions. No playback source/network or real user config touched; test packages use isolated tmdbep02 app IDs.
+- After artifacts were reviewed at /tmp/tmdb-ep-02/captures/{phone,tv}/{long-season-picker-after,long-season-filter-after,long-season-range-after,long-season-current-after,missing-current-after}.png; phone also has long-season-ime-unavailable.png. Compared same 1080x1920 phone old list /tmp/tmdb-ep-02/phone-list-before.png; user supplied landscape dark Before remains the cross-reference for TV. Both dark/light native themed dialogs fit; search/range/selection/cancel are visible, rows recyclable, no clipping.
+- git diff --check PASS at closure; modified paths exactly the six declared files plus this existing task record. Initial .scratch-goal/ and both ProxyChunkedResponsePolicy dirty files preserved.
+
+### Explicit IME runtime limit (not conflated with search pass)
+
+The phone emulator Android 9 Pinyin IME is configured/default and the test requests normal+forced show; the input gets focus and soft-input mode is ALWAYS_VISIBLE|ADJUST_RESIZE, but the platform never draws the keyboard surface. Window insets remain full-screen and InputMethodManager reports no visible input. The same emulator unchanged global search screen similarly shows focused EditText and keyboard status glyph but no keyboard image. Therefore the phone runner exercises edit-field focus, query filtering via Accessibility text, result viewport >=48dp, cancel visible and no-IME fallback; it does not prove actual soft-keyboard resize/Done visual flow on a physical device. When the harness never shows the system IME, that branch is logged/captured as environment unavailable rather than falsely asserting it rendered. ADJUST_RESIZE and soft-input request remain native; no device/system user setting was modified.
+
+### Review closure / rework ledger
+
+- Picker review run1/3 found measured lower-bound S1, unavailable current action S2, and the first remote test helper lacked committed selection preconditions. R3 Lead code review routed bounded fixes: measured full chrome and tight-mode collapse ensure a 48dp row + search + cancel fit; absent current action GONE; explicit DpadDown routing and real non-touch selection812 assertion.
+- Final Android9 suites actually proved phone and TV remote Enter reaches original filtered row812 -> spread -> persisted812/813; reverse operation and playback History stay unchanged. Missing-current UI hides current; single-season test no longer clicks removed season step. Reviewer3/3 found no remaining concrete source defect in the narrow fix after final diff; Lead also independently checked final device result/screenshots.
+- Keyboard test was initially a hard failure because emulator did not render IME despite explicit request (same behavior checked on normal search UI). Lead scoped fallback only in assigned device-test file to assert visible >=48dp row/cancel and capture unavailable-ime view; no product behavior/assertion was relaxed. It remains the one expressly unverified platform scenario above, not a routed known product bug.
+- Schedule slipped beyond 11:29 due reviewer-discovered Dpad/measurement correctness fixes and repeated emulator IME/device-test environment checks. No optional visual redesign, source archaeology or release matrix was added.
+
+### Rollback and closure
+
+Revert this TMDB-EP-02-only commit to restore the one-season old list chooser; TMDB-EP-01 matching feature stays intact. No persistent data/schema changes. No push.
+
+## TMDB-EP-02 final acceptance (2026-12-03 12:46 CST)
+
+Lead verdict: PASS for local long-season search and fast navigation on both phone and TV. Filtering is local on the loaded season; no network request is added.
+
+Verified: exact numeric matching with leading zeros and no prefix matches; case-insensitive title search; clear/no-result recovery; true episode-number ranges; current-episode jump; missing-current action hidden; one season opens directly; original spread/only save and cancellation remain intact.
+
+Evidence: Mobile TmdbEpisodeMatchDialogTest 10/10, zero failures/errors, app/build/test-results/testMobileArm64_v8aDebugUnitTest/TEST-com.fongmi.android.tv.ui.dialog.TmdbEpisodeMatchDialogTest.xml. Leanback Java compile passes (/tmp/tmdb-ep-02/run3-tvcompile.log). Final arm64 app and isolated test build passes (/tmp/tmdb-ep-02/run3-build-final.log).
+
+Real Android API28 device suites: phone 192.168.50.3:5555, OK (5 tests), /tmp/tmdb-ep-02/phone-final2-device.log; TV 192.168.50.3:5557, OK (5 tests), /tmp/tmdb-ep-02/tv-final2-device.log. Coverage includes a local 1000-row dataset, searching 812 by digits and title, retained ranges, current jump, missing current, spread/save/cancel, reverse order, and playback-history identity.
+
+Reviewed actual phone and TV After screenshots in /tmp/tmdb-ep-02/captures/phone and /tmp/tmdb-ep-02/captures/tv: long-season picker, range switch, filtered target, current highlight, and missing-current layout. Before is /tmp/tmdb-ep-02/phone-list-before.png at 1080x1920, plus the user-provided landscape TV screenshot. The fixtures do not recreate the same underlying episode data for the visual comparison.
+
+Verification limitation: Android 9 emulator never rendered a soft-keyboard surface, even with an explicit IME show request; the ordinary app search displayed the same behavior. The phone fixture confirmed input focus, search filtering, a visible 48dp result row, and unobscured cancel when IME is unavailable; it cannot prove the physical keyboard resize/Done flow. No emulator settings were changed. The picker still uses AndroidX IME insets and adjust-resize behavior. This is an evidence gap, not a known search or navigation defect.
+
+Regression review S1 (measured/collapsible dialog chrome), S2 (current action hidden when no actual episode), and D-pad committed selection are closed by source fixes and five passing tests per device. No dependencies, native code, playback identity, URL, history schema, or user data changed. Pre-existing dirty paths remain protected. git diff --check passes.
+
+Task guard will create one atomic local commit and annotated recovery tag; do not push.
+
 ## Recovery anchor
 
 目标/验收：两端详情+播放集级匹配，顺延/撤销/持久化且播放事实隔离；**已验收PASS**。

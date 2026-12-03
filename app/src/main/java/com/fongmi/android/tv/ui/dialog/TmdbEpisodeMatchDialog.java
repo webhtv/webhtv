@@ -1,6 +1,25 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Activity;
+import android.content.Context;
+import android.graphics.Rect;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.CheckedTextView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import androidx.appcompat.widget.AppCompatButton;
+import androidx.appcompat.widget.AppCompatEditText;
 import androidx.appcompat.app.AlertDialog;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
@@ -19,6 +38,7 @@ import com.fongmi.android.tv.utils.ResUtil;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -41,6 +61,45 @@ public final class TmdbEpisodeMatchDialog {
         for(TmdbEpisode row:rows)if(validRow(row,season))numbers.add(row.getNumber());
         for(int i=1;i<=numbers.size();i++)if(!numbers.contains(i))return 0;
         return numbers.size();
+    }
+    static int pickerContentHeight(int visible,int chrome,int preferred) { return Math.max(0,Math.min(preferred,visible-chrome)); }
+    static final class PickerRows {
+        private final List<TmdbEpisode> actual=new ArrayList<>();
+        private final List<Integer> ranges=new ArrayList<>();
+        private TmdbEpisode current;
+        private int range;
+        PickerRows(List<TmdbEpisode> rows,int season,int currentNumber) {
+            java.util.Set<Integer> buckets=new java.util.TreeSet<>();
+            for(TmdbEpisode row:rows)if(validRow(row,season)) {
+                actual.add(row); buckets.add((row.getNumber()-1)/100);
+                if(row.getNumber()==currentNumber && current==null)current=row;
+            }
+            actual.sort(java.util.Comparator.comparingInt(TmdbEpisode::getNumber));
+            if(actual.size()>100)ranges.addAll(buckets);
+            range=ranges.isEmpty()?0:ranges.get(0); jumpCurrent();
+        }
+        List<Integer> ranges() { return List.copyOf(ranges); }
+        int range() { return range; }
+        void setRange(int range) { if(ranges.contains(range))this.range=range; }
+        TmdbEpisode current() { return current; }
+        void jumpCurrent() { if(current!=null && !ranges.isEmpty())range=(current.getNumber()-1)/100; }
+        List<TmdbEpisode> visible(String query) {
+            String text=query==null?"":query.trim();
+            boolean numeric=!text.isEmpty() && text.matches("[0-9]+");
+            int number=0;
+            if(numeric) {
+                try { number=Integer.parseInt(text.replaceFirst("^0+(?!$)","")); }
+                catch(NumberFormatException ignored) { return List.of(); }
+                if(number<=0)return List.of();
+            }
+            String title=text.toLowerCase(Locale.ROOT);
+            List<TmdbEpisode> result=new ArrayList<>();
+            for(TmdbEpisode row:actual) {
+                if(text.isEmpty() ? ranges.isEmpty() || (row.getNumber()-1)/100==range
+                    : numeric ? row.getNumber()==number : row.getTitle()!=null && row.getTitle().toLowerCase(Locale.ROOT).contains(title))result.add(row);
+            }
+            return result;
+        }
     }
     public static final class Session {
         private final Activity activity;
@@ -191,8 +250,13 @@ public final class TmdbEpisodeMatchDialog {
         private void pickSeason(int index) {
             if(counts.isEmpty()) { Notify.show(R.string.tmdb_episode_match_unavailable); return; }
             List<Integer> seasons=new ArrayList<>(counts.keySet());
+            if(seasons.size()==1) { loadPicker(index,seasons.get(0)); return; }
             String[] labels=new String[seasons.size()];
-            for(int i=0;i<labels.length;i++) labels[i]=activity.getString(R.string.tmdb_episode_match_season,seasons.get(i));
+            for(int i=0;i<labels.length;i++) {
+                int season=seasons.get(i), count=counts.getOrDefault(season,0);
+                labels[i]=activity.getString(R.string.tmdb_episode_match_season,season)
+                    +(count>0?" · "+activity.getString(R.string.tmdb_episode_picker_count,count):"");
+            }
             show(new WebHtvAlertDialogBuilder(activity,R.style.Theme_WebHTV_Dialog).setTitle(R.string.tmdb_episode_match_manual)
                 .setItems(labels,(d,which)->loadPicker(index,seasons.get(which)))
                 .setNegativeButton(R.string.dialog_cancel,null).create());
@@ -225,19 +289,162 @@ public final class TmdbEpisodeMatchDialog {
             });
         }
         private void pickRow(int index,int season,List<TmdbEpisode> actual) {
-            String[] labels=new String[actual.size()]; Target currentTarget=targets.get(index); int selected=-1;
+            Target target=targets.get(index);
             TmdbEpisode automatic=source.get(index).getAutomaticTmdbEpisode();
-            if(currentTarget==null && automatic!=null) currentTarget=new Target(automatic.getSeasonNumber(),automatic.getNumber());
-            for(int i=0;i<labels.length;i++) {
-                TmdbEpisode row=actual.get(i);
-                labels[i]=activity.getString(variety?R.string.tmdb_episode_match_issue:R.string.tmdb_episode_match_target,season,row.getNumber())+" · "+row.getTitle();
-                if(currentTarget!=null && currentTarget.seasonNumber()==season && currentTarget.episodeNumber()==row.getNumber()) {
-                    selected=i; labels[i]+=" · "+activity.getString(R.string.tmdb_episode_match_current);
+            if(target==null && automatic!=null)target=new Target(automatic.getSeasonNumber(),automatic.getNumber());
+            PickerRows model=new PickerRows(actual,season,target!=null && target.seasonNumber()==season?target.episodeNumber():0);
+            int token=++pickerRevision;
+            WebHtvAlertDialogBuilder builder=new WebHtvAlertDialogBuilder(activity,R.style.Theme_WebHTV_Dialog);
+            Context context=builder.getContext();
+            LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(ResUtil.dp2px(24),0,ResUtil.dp2px(24),0);
+            TextView status=new TextView(context);
+            status.setText(activity.getString(R.string.tmdb_episode_match_season,season)+" · "+activity.getString(R.string.tmdb_episode_picker_count,actual.size()));
+            content.addView(status);
+            TextView label=new TextView(context);label.setText(R.string.tmdb_episode_picker_search);
+            content.addView(label);
+            LinearLayout searchBar=new LinearLayout(context);
+            AppCompatEditText search=new AppCompatEditText(context);search.setId(View.generateViewId());
+            label.setLabelFor(search.getId());search.setSingleLine(true);search.setMinHeight(ResUtil.dp2px(48));
+            search.setContentDescription(activity.getString(R.string.tmdb_episode_picker_search));
+            search.setHint(R.string.tmdb_episode_picker_hint);search.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+            searchBar.addView(search,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+            AppCompatButton clear=new AppCompatButton(context);clear.setId(View.generateViewId());
+            clear.setText(R.string.tmdb_episode_picker_clear);clear.setMinHeight(ResUtil.dp2px(48));
+            searchBar.addView(clear);content.addView(searchBar);
+            LinearLayout navigation=new LinearLayout(context);
+            Spinner range=new Spinner(context);range.setId(View.generateViewId());range.setMinimumHeight(ResUtil.dp2px(48));
+            List<String> ranges=new ArrayList<>();
+            for(int bucket:model.ranges())ranges.add(((long)bucket*100+1)+"–"+((long)bucket*100+100));
+            ArrayAdapter<String> rangeAdapter=new ArrayAdapter<>(context,android.R.layout.simple_spinner_item,ranges);
+            rangeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);range.setAdapter(rangeAdapter);
+            range.setVisibility(ranges.isEmpty()?View.GONE:View.VISIBLE);
+            navigation.addView(range,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+            AppCompatButton currentButton=new AppCompatButton(context);currentButton.setId(View.generateViewId());
+            currentButton.setText(R.string.tmdb_episode_picker_current);currentButton.setMinHeight(ResUtil.dp2px(48));
+            currentButton.setEnabled(model.current()!=null);currentButton.setVisibility(model.current()==null?View.GONE:View.VISIBLE);navigation.addView(currentButton);content.addView(navigation);
+            TextView resultCount=new TextView(context);content.addView(resultCount);
+            ListView list=new ListView(context);list.setId(View.generateViewId());list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+            list.setFocusable(true);list.setItemsCanFocus(false);
+            content.addView(list,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1));
+            ArrayAdapter<TmdbEpisode> adapter=new ArrayAdapter<TmdbEpisode>(context,android.R.layout.simple_list_item_single_choice) {
+                @Override public View getView(int position,View recycled,ViewGroup parent) {
+                    CheckedTextView view=(CheckedTextView)super.getView(position,recycled,parent);
+                    TmdbEpisode row=getItem(position);
+                    view.setText(activity.getString(variety?R.string.tmdb_episode_match_issue:R.string.tmdb_episode_match_target,season,row.getNumber())
+                        +" · "+row.getTitle()+(row==model.current()?" · "+activity.getString(R.string.tmdb_episode_match_current):""));
+                    view.setMinHeight(ResUtil.dp2px(48));view.setMaxLines(2);view.setEllipsize(TextUtils.TruncateAt.END);
+                    return view;
                 }
-            }
-            show(new WebHtvAlertDialogBuilder(activity,R.style.Theme_WebHTV_Dialog).setTitle(R.string.tmdb_episode_match_manual)
-                .setSingleChoiceItems(labels,selected,(d,which)->{d.dismiss(); pickSpread(index,actual.get(which));})
-                .setNegativeButton(R.string.dialog_cancel,null).create());
+            };
+            adapter.setNotifyOnChange(false);list.setAdapter(adapter);
+            Runnable update=()->{
+                List<TmdbEpisode> visible=model.visible(search.getText().toString());
+                adapter.clear();adapter.addAll(visible);adapter.notifyDataSetChanged();list.clearChoices();
+                int selected=visible.indexOf(model.current());if(selected>=0)list.setItemChecked(selected,true);
+                resultCount.setText(visible.isEmpty()?activity.getString(R.string.tmdb_episode_picker_no_results)
+                    :activity.getString(R.string.tmdb_episode_picker_results,visible.size(),actual.size()));
+                boolean browsing=search.getText().toString().trim().isEmpty();
+                range.setEnabled(browsing);
+                int next=browsing && !ranges.isEmpty()?range.getId():model.current()!=null?currentButton.getId():list.getId();
+                search.setNextFocusDownId(next);clear.setNextFocusDownId(next);
+                if(browsing)list.setSelection(selected>=0?selected:0);
+            };
+            AlertDialog dialog=builder.setTitle(R.string.tmdb_episode_picker_title).setView(content)
+                .setNegativeButton(R.string.dialog_cancel,null).create();
+            picker=dialog;
+            dialog.setOnDismissListener(d->{if(token==pickerRevision)pickerRevision++;});
+            list.setOnItemClickListener((parent,view,position,id)->{
+                if(!alive() || token!=pickerRevision || !dialog.isShowing())return;
+                TmdbEpisode row=adapter.getItem(position);dialog.dismiss();pickSpread(index,row);
+            });
+            search.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) { }
+                @Override public void onTextChanged(CharSequence s,int start,int before,int count) { update.run(); }
+                @Override public void afterTextChanged(Editable s) { }
+            });
+            clear.setOnClickListener(v->search.setText(""));
+            search.setOnClickListener(v->{
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                search.requestFocus();
+                com.fongmi.android.tv.utils.Util.showKeyboard(search);
+            });
+            search.setOnKeyListener((view,keyCode,event)->{
+                if(keyCode!=android.view.KeyEvent.KEYCODE_DPAD_DOWN)return false;
+                if(event.getAction()==android.view.KeyEvent.ACTION_DOWN) {
+                    View next=view.getRootView().findViewById(search.getNextFocusDownId());
+                    if(next!=null && next.isShown() && next.isEnabled())next.requestFocus();
+                }
+                return true;
+            });
+            range.setSelection(model.ranges().indexOf(model.range()));
+            range.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id) {
+                    int bucket=model.ranges().get(position);
+                    if(bucket!=model.range()) { model.setRange(bucket);update.run(); }
+                }
+                @Override public void onNothingSelected(AdapterView<?> parent) { }
+            });
+            Runnable locate=()->{
+                model.jumpCurrent();search.setText("");
+                if(!model.ranges().isEmpty())range.setSelection(model.ranges().indexOf(model.range()));
+                update.run();int selected=adapter.getPosition(model.current());
+                if(selected>=0)list.setSelection(selected);
+            };
+            currentButton.setOnClickListener(v->{locate.run();list.requestFocus();});
+            search.setOnEditorActionListener((view,action,event)->{
+                if(action!=EditorInfo.IME_ACTION_DONE)return false;
+                ((InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(search.getWindowToken(),0);
+                list.requestFocus();return true;
+            });
+            show(dialog);
+            if(!dialog.isShowing())return;
+            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            int preferred=Math.min(ResUtil.dp2px(420),Math.round(ResUtil.getScreenHeight(context)*0.62f));
+            content.getLayoutParams().height=preferred;
+            content.requestLayout();
+            View decor=dialog.getWindow().getDecorView();
+            final int[] fullChrome={0};
+            final int[] fullControls={0};
+            decor.getViewTreeObserver().addOnGlobalLayoutListener(()->{
+                Rect visible=new Rect();decor.getWindowVisibleDisplayFrame(visible);
+                View titlePanel=decor.findViewById(androidx.appcompat.R.id.topPanel);
+                int chrome=Math.max(0,decor.getHeight()-content.getHeight());
+                fullChrome[0]=Math.max(fullChrome[0],chrome);
+                int height=pickerContentHeight(visible.height(),chrome,preferred);
+                int line=ResUtil.dp2px(48);
+                if(status.getVisibility()==View.VISIBLE && label.getVisibility()==View.VISIBLE) {
+                    int measured=content.getPaddingTop()+content.getPaddingBottom()+status.getMeasuredHeight()
+                        +label.getMeasuredHeight()+searchBar.getMeasuredHeight()+resultCount.getMeasuredHeight()
+                        +(navigation.getVisibility()==View.VISIBLE?navigation.getMeasuredHeight():0);
+                    fullControls[0]=Math.max(fullControls[0],measured);
+                }
+                boolean tight=pickerContentHeight(visible.height(),fullChrome[0],preferred)<fullControls[0]+line;
+                status.setVisibility(tight?View.GONE:View.VISIBLE);label.setVisibility(tight?View.GONE:View.VISIBLE);
+                resultCount.setVisibility(tight?View.GONE:View.VISIBLE);
+                navigation.setVisibility(tight || ranges.isEmpty() && model.current()==null?View.GONE:View.VISIBLE);
+                if(titlePanel!=null)titlePanel.setVisibility(tight?View.GONE:View.VISIBLE);
+                int next=tight?list.getId():range.isEnabled() && !ranges.isEmpty()?range.getId():model.current()!=null?currentButton.getId():list.getId();
+                search.setNextFocusDownId(next);clear.setNextFocusDownId(next);
+                list.setNextFocusUpId(tight?search.getId():model.current()!=null?currentButton.getId():!ranges.isEmpty()?range.getId():search.getId());
+                if(height<searchBar.getMeasuredHeight()+line && search.hasFocus())
+                    ((InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(search.getWindowToken(),0);
+                if(content.getLayoutParams().height!=height) { content.getLayoutParams().height=height;content.requestLayout(); }
+            });
+            search.setNextFocusDownId(!ranges.isEmpty()?range.getId():model.current()!=null?currentButton.getId():list.getId());
+            clear.setNextFocusDownId(search.getNextFocusDownId());
+            range.setNextFocusDownId(model.current()!=null?currentButton.getId():list.getId());
+            range.setNextFocusUpId(search.getId());
+            currentButton.setNextFocusUpId(!ranges.isEmpty()?range.getId():search.getId());
+            currentButton.setNextFocusDownId(list.getId());
+            list.setNextFocusUpId(model.current()!=null?currentButton.getId():!ranges.isEmpty()?range.getId():search.getId());
+            list.setNextFocusDownId(dialog.getButton(AlertDialog.BUTTON_NEGATIVE).getId());
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setNextFocusUpId(list.getId());
+            update.run();list.post(()->{if(dialog.isShowing() && token==pickerRevision) {
+                int selected=adapter.getPosition(model.current());if(selected>=0)list.setSelection(selected);list.requestFocus();
+            }});
         }
         private void pickSpread(int index,TmdbEpisode row) {
             final boolean[] spread={true};
