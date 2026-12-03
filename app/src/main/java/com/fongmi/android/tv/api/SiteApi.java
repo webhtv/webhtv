@@ -641,9 +641,18 @@ public class SiteApi {
         }
         if (verified == null && (!direct || !mpv && ownMediaProbe != null)) {
             RAW_ONLY_PREPARED.put(prepared, true);
-            queueProbe(PreparedResultRejection.RAW_ONLY_QUEUE_INELIGIBLE);
+            logRawQueueDisposition(localProxyOrigin != null);
         }
         return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
+    }
+
+    private static void logRawQueueDisposition(boolean proxySourceRetained) {
+        if (proxySourceRetained) {
+            SpiderDebug.log("exo-next-episode",
+                    "actor=prepare phase=proxy_source_result_retained purpose=proxy_registration");
+        } else {
+            queueProbe(PreparedResultRejection.RAW_ONLY_QUEUE_INELIGIBLE);
+        }
     }
 
     public static boolean supportsTypeFourPreload(String key) {

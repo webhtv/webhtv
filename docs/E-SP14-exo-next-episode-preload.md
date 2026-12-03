@@ -470,3 +470,17 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - **最终正式包部署（19:24:46）：**日志误报修正APK包名com.fongmi.android.tv、唯一ABI arm64-v8a；签名SHA256仍32d245c5deda22a35c7a0b7cbecfc5d0c9eee62d5b56b53a7473467c4cd8df2e。adb install -r -t返回Success，UID10148、firstInstallTime=2026-12-02 21:11:09未变，无卸载／清数据；设备base.apk与最终本地APK SHA256均db506f9e4f8879c3e79b3de945c55f2e1e0a212b0905349f045bb94aab3d91d0，HomeActivity启动Status ok（6198ms）。证据在/tmp/esp14-proxy-accepted-log/{install.log,package-before.txt,package-after.txt,installed.sha256,local.sha256,launch.log}。这次仅纠正诊断短路次序，不重新宣称跑过同源矩阵；同源播放证据来自18:42／18:47已验收版本。
 
 **Recovery anchor（最终验收）**：guard E-SP14-proxy-serial-preload，基线88d7b8ffa0e76bdbbb275c3fa41b66f34202e95b，initial dirty0。实际源自然／手动串行预载、119 JVM、17 Python、最终API50项及双端APK构建均已验收；误导日志红绿修复，无端侧功能阻塞。正式包19:24原位更新、数据不变，设备／APK哈希一致并成功启动。终审proxy-final-review结论status: ready/no blockers。唯一后续动作：task_guard finish提交本阶段并创建本地annotated recovery标签；不推送、不清数据。
+
+## 代理源结果诊断措辞补正（2026-12-03 19:54 UTC+8）
+
+- 用户报告仍显示预载失败后，只读读取5561正式包在19:35–19:36的滚动日志。该轮序列为：19:35:55 `RAW_ONLY_QUEUE_INELIGIBLE` → 随后`proxy_media_warmed bytes=65536` → 结果就绪；19:36:18晚期刷新再预热65536 bytes；19:36:31 `fallback_reuse_result`；19:36:32后继首帧（接用至首帧约1.17秒）。因此在这次已采样日志里，`RAW_ONLY_QUEUE_INELIGIBLE`是中间的远端源结果不适合直接入受保护队列，并不表示它未被保留：这个代理兼容流程本来就需要把该结果传给独立代理任务注册。
+- 根因已由 `SiteApi.preloadPythonPlayer()`分支确认：对Python来源的排队资格检查无论`localProxyOrigin`是否存在都记录相同“拒绝”reason；本地代理源结果随后实际会进入helper注册，注册后的raw候选仍仅供普通前台消费。该reason在语义上真实表达“不能直接queue”，但作为整个候选的状态容易误导为“预载失败”。
+- 修正：本地代理路径改记`actor=prepare phase=proxy_source_result_retained purpose=proxy_registration`，明确处于代理注册中间态；非代理RAW_ONLY候选仍保留原`result_rejected reason=RAW_ONLY_QUEUE_INELIGIBLE`拒绝诊断。没有改变地址校验、队列资格、结果身份／TTL、缓存字节、网络请求、所有权、取消或正常前台回退行为。
+- 红绿证据：新增`proxySourceResultIsRetainedForRegistrationNotRejectedAsPlaybackCandidate`，分别断言本地代理分支发保留状态且不发拒绝，普通来源保留拒绝原因。无实现时在缺少分流函数处RED：`/tmp/esp14-proxy-raw-diagnostic/red.log` `run=1, failures=1`；实现后 GREEN：`green.log` `run=1, failures=0`，编译无warning/error。最终APK构建与原位部署待本次完整收尾。
+- 边界：本次修复针对误导日志，不声称将下一个文件完整下载到磁盘。实际缓存仍是上一已验收方案的64KiB启动前缀，并在切集后由普通媒体请求继续读取；19:36记录的后继首帧来自真实同源日志。更大范围预读会改变网络／缓存消耗，不属于本次措辞修正，也没有在本轮实证开启。
+
+- **本次最终验证：**`/tmp/esp14-proxy-raw-diagnostic/green.log`为新增分流测试`run=1, failures=0`；`final-build.log`中Mobile/Leanback Java及Leanback AndroidTest编译、API回归`51 tests, 0 failures/errors/skips`、正式APK构建均通过（Gradle `BUILD SUCCESSFUL in 1m 3s`）。`red.log`先以缺少分流helper按预期失败。非代理Raw-only原有`RAW_ONLY_QUEUE_INELIGIBLE`保持不变。
+- **本次正式部署：**5561 `com.fongmi.android.tv`同签名原位更新，`adb install -r -t` Success；UID10148、firstInstallTime 2026-12-02 21:11:09保持不变，未卸载／清数据；lastUpdateTime 2026-12-03 20:00:55。设备与本地APK SHA256相同：`ccd620bb6d0b8302f95f7da0e55dbb76eeab7226e4d4de2e659fe860b3fb7f4a`；HomeActivity Status ok。证据：`/tmp/esp14-proxy-raw-diagnostic/{final-build.log,local.sha256,installed.sha256,package-before.txt,package-after.txt,install.log,launch.log}`。此次只改诊断，未重新播放同源短剧；前一次同源实际切集和首帧证据见本E-SP14记录及设备日志目录`/tmp/esp14-proxy-user-failure-XTTmw8/`。
+- **范围边界：**日志现区分“源结果保留供代理注册”和真正“队列候选不合格”。这不改变64KiB预热策略；不是整集离线缓存保证，前次日志显示候选接用后约1.17秒出现下一集首帧。网络、缓存占用和起播体验未因本次诊断改动。
+
+**Recovery anchor（诊断补正已验收待提交）**：guard `E-SP14-proxy-raw-diagnostic` active，基线`ba92369d5ce3ce43a460ce522b0ee60a51380bfa`，初始工作区干净。SiteApi代理注册前状态改为`proxy_source_result_retained purpose=proxy_registration`；测试证明代理与普通Raw-only两路日志分清。API51项、双端Java/AndroidTest编译、正式APK构建通过，5561同签名原位更新、数据保留、SHA256一致且启动正常。唯一下一步：task_guard finish提交本修正并创建本地恢复标签；随后仅按闭合要求记录实际commit/tag。

@@ -441,6 +441,37 @@ public class ExtensionlessMp4PreloadTest {
         }
     }
 
+    @Test public void proxySourceResultIsRetainedForRegistrationNotRejectedAsPlaybackCandidate() throws Exception {
+        boolean logging = com.github.catvod.crawler.DebugLogStore.isEnabled();
+        try {
+            com.github.catvod.crawler.DebugLogStore.setEnabled(true);
+            var disposition = SiteApi.class.getDeclaredMethod("logRawQueueDisposition", boolean.class);
+            disposition.setAccessible(true);
+            String proxyMarker = "proxy-source-disposition";
+            com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", proxyMarker);
+            disposition.invoke(null, true);
+            String log = com.github.catvod.crawler.DebugLogStore.text();
+            int proxyStart = log.lastIndexOf(proxyMarker);
+            assertTrue(proxyStart >= 0);
+            String proxyEvidence = log.substring(proxyStart);
+            assertTrue("proxy result is retained only for independent helper registration",
+                    proxyEvidence.contains("phase=proxy_source_result_retained purpose=proxy_registration"));
+            assertFalse("retained proxy source must not be logged as a rejected result",
+                    proxyEvidence.contains("phase=result_rejected"));
+
+            String regularMarker = "ordinary-raw-disposition";
+            com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", regularMarker);
+            disposition.invoke(null, false);
+            log = com.github.catvod.crawler.DebugLogStore.text();
+            int regularStart = log.lastIndexOf(regularMarker);
+            assertTrue(regularStart >= 0);
+            assertTrue("ordinary non-queueable results keep the actionable rejection reason",
+                    log.substring(regularStart).contains("phase=result_rejected reason=RAW_ONLY_QUEUE_INELIGIBLE"));
+        } finally {
+            com.github.catvod.crawler.DebugLogStore.setEnabled(logging);
+        }
+    }
+
     @Test public void safeOpaqueRawFromStrictEntryCannotGainExoProjectionWithoutProbe() {
         mediaPath = "/download?sign=a|b";
         var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {});
