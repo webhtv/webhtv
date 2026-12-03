@@ -789,6 +789,319 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(true, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.RECOVERY_HANDOFF);
     }
 
+    @Test public void optInSameSourceProxyRegistrationProbe() throws Exception {
+        org.junit.Assume.assumeTrue("live source probe requires explicit opt-in",
+                "true".equals(InstrumentationRegistry.getArguments().getString("esp14LocalProxyLive")));
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.startActivitySync(new android.content.Intent(context(),
+                com.fongmi.android.tv.ui.activity.HomeActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        awaitPage(() -> !VodConfig.get().getSites().isEmpty(), 20_000, "saved source configuration must load");
+        var histories = com.fongmi.android.tv.bean.History.get();
+        assertFalse(histories.isEmpty());
+        var history = histories.get(0);
+        assertTrue(SiteApi.supportsPythonPreload(history.getSiteKey()));
+        String stage = "foreground_result";
+        String shape = "unobserved";
+        LocalProxyPreloadTask task = null;
+        try {
+            var current = SiteApi.playerContent(history.getSiteKey(), history.getVodFlag(), history.getEpisodeUrl(), PlayerSetting.EXO);
+            String currentUri = current.getRealUrl();
+            assertNotNull("the same configured helper must be active", LocalProxyPreloadPolicy.proxyOrigin(currentUri));
+            stage = "verify_helper";
+            task = LocalProxyPreloadTask.open(currentUri, com.github.catvod.net.OkHttp.player(), call -> {}, () -> true);
+            stage = "isolated_source";
+            SiteApi.PreparedVodPlayer prepared;
+            try (var client = new com.fongmi.android.tv.playback.vod.isolation.VodResolveClient(context())) {
+                prepared = SiteApi.preloadPythonPlayer(history.getSiteKey(), history.getVodFlag(), history.getEpisodeUrl(),
+                        client, null, false, currentUri);
+            }
+            assertNotNull("isolated resolution must preserve a usable result", prepared);
+            var source = com.fongmi.android.tv.bean.Result.fromJson(prepared.raw());
+            shape = "parse=" + source.getParse() + " jx=" + source.getJx()
+                    + " drm=" + (source.getDrm() != null) + " multi=" + source.getUrl().isMulti()
+                    + " playUrl=" + !source.getPlayUrl().isEmpty()
+                    + " cencMarker=" + source.getUrl().v().contains("#hg-cenc=")
+                    + " sourceLoopback=" + (LocalProxyPreloadPolicy.proxyOrigin(source.getRealUrl()) != null);
+            stage = "register_task";
+            var rewritten = task.register(source, prepared.headers());
+            assertNotNull(rewritten);
+            assertFalse("probe must use an independent owned task", LocalProxyPreloadTask.taskIdFor(currentUri)
+                    .equals(LocalProxyPreloadTask.taskIdFor(rewritten.getRealUrl())));
+            stage = "warm_media";
+            long warmed = task.warm(MediaSourceFactory.getCache());
+            assertTrue("same-source media must actually enter disk cache", warmed > 0 && warmed <= 2 * 1024 * 1024);
+            var tasks = localProxyStatus(currentUri);
+            assertTrue("the existing current task must survive real media warming",
+                    tasks.has(LocalProxyPreloadTask.taskIdFor(currentUri)));
+            assertTrue("the owned next task must survive warm completion",
+                    tasks.has(LocalProxyPreloadTask.taskIdFor(rewritten.getRealUrl())));
+            shape += " warmedBytes=" + warmed;
+            stage = "warmed";
+        } catch (Exception failure) {
+            throw new AssertionError("proxy registration probe stage=" + stage + " reason="
+                    + LocalProxyPreloadTask.refusalReason(failure) + " shape=" + shape);
+        } finally {
+            if (task != null) task.close();
+            var status = new android.os.Bundle();
+            status.putString("stream", "ESP14_PROXY_REGISTRATION stage=" + stage + " shape=" + shape + "\n");
+            instrumentation.sendStatus(2, status);
+        }
+    }
+
+    @Test public void optInSameSourceLocalProxySerialPreload() throws Exception {
+        org.junit.Assume.assumeTrue("live source replay requires explicit opt-in",
+                "true".equals(InstrumentationRegistry.getArguments().getString("esp14LocalProxyLive")));
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var home = instrumentation.startActivitySync(new android.content.Intent(context(),
+                com.fongmi.android.tv.ui.activity.HomeActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        awaitPage(() -> !VodConfig.get().getSites().isEmpty(), 20_000, "saved source configuration must load");
+        var bootstrap = new java.util.concurrent.CountDownLatch(1);
+        com.fongmi.android.tv.utils.Task.execute(() -> {
+            try {
+                var currentHistory = com.fongmi.android.tv.bean.History.get();
+                assertFalse("same-source bootstrap needs the saved playback history", currentHistory.isEmpty());
+                var loaded = com.fongmi.android.tv.api.loader.BaseLoader.get().getSpider(currentHistory.get(0).getSiteKey());
+                loaded.homeContent(false);
+            } catch (Exception failure) {
+                throw new AssertionError("same-source helper initialization failed", failure);
+            } finally { bootstrap.countDown(); }
+        });
+        assertTrue("configured helper bootstrap must finish", bootstrap.await(15, TimeUnit.SECONDS));
+        var histories = com.fongmi.android.tv.bean.History.get();
+        assertFalse("live replay uses the existing user history", histories.isEmpty());
+        var history = histories.get(0);
+        assertTrue("current source must support isolated Python resolution", SiteApi.supportsPythonPreload(history.getSiteKey()));
+        assertTrue("existing user setting must permit next preload", PreloadSetting.isNextEpisodePreload());
+        String marker = "esp14-local-proxy-live-" + UUID.randomUUID();
+        var journal = new ProxyLiveJournal();
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", marker);
+        var page = new AtomicReference<com.fongmi.android.tv.ui.activity.VideoActivity>();
+        var monitor = new android.app.Instrumentation.ActivityMonitor(
+                com.fongmi.android.tv.ui.activity.VideoActivity.class.getName(), null, false);
+        instrumentation.addMonitor(monitor);
+        try {
+            main(() -> com.fongmi.android.tv.ui.activity.VideoActivity.start(home, history.getSiteKey(),
+                    history.getVodId(), history.getVodName(), history.getVodPic(),
+                    InstrumentationRegistry.getArguments().getString("esp14Episode", history.getVodRemarks())));
+            page.set((com.fongmi.android.tv.ui.activity.VideoActivity) monitor.waitForActivityWithTimeout(15_000));
+        } finally { instrumentation.removeMonitor(monitor); }
+        assertNotNull(page.get());
+        var player = new AtomicReference<Player>();
+        var lastState = new AtomicReference<String>();
+        var currentProxy = new AtomicReference<String>();
+        var predecessorRebuffers = new AtomicInteger();
+        var advancing = new java.util.concurrent.atomic.AtomicBoolean();
+        var requestedPlay = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            awaitPage(() -> {
+                var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
+                var playing = view.getPlayer();
+                var nativeOwner = localProxyOwnerPlayer(page.get());
+                lastState.set("startup viewState=" + (playing == null ? -1 : playing.getPlaybackState())
+                        + " viewItem=" + (playing != null && playing.getCurrentMediaItem() != null)
+                        + " ownerState=" + (nativeOwner == null ? -1 : nativeOwner.getPlaybackState())
+                        + " ownerItem=" + (nativeOwner != null && nativeOwner.getCurrentMediaItem() != null)
+                        + " samePlayer=" + (playing == nativeOwner));
+                if (nativeOwner == null || nativeOwner.getCurrentMediaItem() == null) return false;
+                player.set(nativeOwner);
+                if (requestedPlay.compareAndSet(false, true)) nativeOwner.play();
+                return nativeOwner.getPlaybackState() == Player.STATE_READY;
+            }, 30_000, "same source must reach READY");
+            main(() -> {
+                assertTrue(player.get() instanceof ExoPlayer);
+                currentProxy.set(player.get().getCurrentMediaItem().localConfiguration.uri.toString());
+                assertNotNull(LocalProxyPreloadPolicy.proxyOrigin(currentProxy.get()));
+                player.get().seekTo(0);
+                player.get().play();
+            });
+            awaitPage(() -> player.get().isPlaying() && player.get().getCurrentPosition() < 4_000,
+                    8_000, "controlled same-source replay must start at the episode beginning");
+            main(() -> player.get().addListener(new Player.Listener() {
+                @Override public void onPlaybackStateChanged(int state) {
+                    var item = player.get().getCurrentMediaItem();
+                    if (!advancing.get() && state == Player.STATE_BUFFERING && item != null && item.localConfiguration != null
+                            && currentProxy.get().equals(item.localConfiguration.uri.toString())) predecessorRebuffers.incrementAndGet();
+                }
+            }));
+            awaitPage(() -> {
+                journal.capture();
+                lastState.set(localProxyLiveState(page.get(), player.get()));
+                boolean ready = localProxyPrepared(page.get()) != null;
+                if (!ready && "true".equals(InstrumentationRegistry.getArguments().getString("esp14StopOnProxyRefusal"))) {
+                    String refusal = java.util.Arrays.stream(journal.text().split("\n"))
+                            .filter(line -> line.contains("phase=proxy_preparation_declined"))
+                            .findFirst().orElse(null);
+                    if (refusal != null) throw new AssertionError("first actual proxy refusal: " + refusal);
+                }
+                return ready;
+            }, 140_000, "current media must become independently playable and retain the next proxy result");
+            var candidate = new AtomicReference<SiteApi.PreparedVodPlayer>();
+            main(() -> candidate.set(localProxyPrepared(page.get())));
+            var prepared = candidate.get();
+            assertNotNull(prepared);
+            assertTrue("actual next-episode bytes must be cached, not just a registered URL",
+                    SiteApi.localProxyWarmedBytes(prepared) > 0
+                            && SiteApi.localProxyWarmedBytes(prepared) <= 2 * 1024 * 1024);
+            String currentTask = LocalProxyPreloadTask.taskIdFor(currentProxy.get());
+            String nextTask = LocalProxyPreloadTask.taskIdFor(resultUrl(prepared));
+            assertNotNull(currentTask);
+            assertNotNull(nextTask);
+            assertFalse("preloading must allocate an independent task", currentTask.equals(nextTask));
+            var tasks = localProxyStatus(currentProxy.get());
+            assertTrue("registration must retain the current task for seek/recovery", tasks.has(currentTask));
+            assertTrue("the separately owned successor task must exist", tasks.has(nextTask));
+            assertEquals("serial warming must not rebuffer the predecessor", 0, predecessorRebuffers.get());
+            main(() -> {
+                assertTrue("only the current helper may own this raw candidate", SiteApi.isPreparedLocalProxyOrigin(prepared,
+                        player.get().getCurrentMediaItem().localConfiguration.uri.toString()));
+                assertTrue("candidate preparation must not pause the predecessor", player.get().isPlaying());
+            });
+            boolean natural = "true".equals(InstrumentationRegistry.getArguments().getString("esp14NaturalNext"));
+            if (!natural) {
+                var advance = page.get().getClass().getDeclaredMethod("checkNext");
+                advance.setAccessible(true);
+                main(() -> {
+                    advancing.set(true);
+                    try { advance.invoke(page.get()); }
+                    catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+                });
+            }
+            awaitPage(() -> {
+                journal.capture();
+                var item = player.get().getCurrentMediaItem();
+                return player.get().isPlaying() && player.get().getCurrentPosition() > 0 && item != null
+                        && item.localConfiguration != null
+                        && (natural ? prepared.id().equals(localProxyHistoryEpisode(page.get()))
+                        && !currentProxy.get().equals(item.localConfiguration.uri.toString())
+                        : item.localConfiguration.uri.toString().equals(resultUrl(prepared)));
+            }, natural ? 120_000 : 25_000, "ordinary next must play through its retained proxy result");
+            journal.capture();
+            assertFalse("incremental evidence must not lose events before one-use checks", journal.incomplete);
+            String events = journal.text();
+            assertTrue(events.contains("phase=proxy_serial_resolving"));
+            assertTrue(events.contains("phase=fallback_reuse_result"));
+            long resolves = java.util.Arrays.stream(events.split("\n")).filter(line -> line.contains("actor=resolver")
+                    && line.contains("phase=finished") && line.contains("outcome=resolved")).count();
+            if (natural) assertTrue("natural next permits at most the early resolve and one fresh late result", resolves >= 1 && resolves <= 2);
+            else assertEquals("manual next must not resolve another candidate", 1, resolves);
+            assertEquals("neither early warming nor refresh may rebuffer the predecessor", 0, predecessorRebuffers.get());
+        } catch (AssertionError failure) {
+            throw new AssertionError("live proxy state: " + lastState.get(), failure);
+        } finally {
+            var status = new android.os.Bundle();
+            journal.capture();
+            String[] decisions = java.util.Arrays.stream(journal.text().split("\n"))
+                    .filter(line -> line.contains("actor=prepare") || line.contains("actor=resolver"))
+                    .toArray(String[]::new);
+            status.putString("stream", "ESP14_PROXY_LIVE " + lastState.get() + "\n"
+                    + String.join("\n", java.util.Arrays.copyOfRange(decisions, Math.max(0, decisions.length - 32), decisions.length))
+                    + "\n");
+            instrumentation.sendStatus(2, status);
+            main(() -> { if (player.get() != null) player.get().pause(); });
+        }
+    }
+
+    private static final class ProxyLiveJournal {
+        private final java.util.Set<String> events = new java.util.LinkedHashSet<>();
+        private final String run;
+        private final long generation;
+        private long sequence;
+        private boolean incomplete;
+
+        private ProxyLiveJournal() {
+            var snapshot = com.github.catvod.crawler.DebugLogStore.incremental(-1, "", -1);
+            assertNotNull("live replay requires the enabled diagnostic journal", snapshot);
+            run = snapshot.runId();
+            generation = snapshot.generation();
+            sequence = snapshot.newestSeq();
+        }
+
+        private void capture() {
+            var snapshot = com.github.catvod.crawler.DebugLogStore.incremental(sequence, run, generation);
+            if (snapshot == null) { incomplete = true; return; }
+            incomplete |= snapshot.reset() || snapshot.gap();
+            sequence = snapshot.newestSeq();
+            for (String line : snapshot.lines()) {
+                if (!line.contains("exo-next-episode:") || !line.contains("actor=")) continue;
+                if (events.size() >= 128 || line.length() > 1024) { incomplete = true; continue; }
+                events.add(line);
+            }
+        }
+
+        private String text() { return String.join("\n", events); }
+    }
+
+    private static String localProxyHistoryEpisode(com.fongmi.android.tv.ui.activity.VideoActivity page) {
+        try {
+            var field = page.getClass().getDeclaredField("mHistory");
+            field.setAccessible(true);
+            var history = (com.fongmi.android.tv.bean.History) field.get(page);
+            return history == null ? "" : history.getEpisodeUrl();
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static Player localProxyOwnerPlayer(com.fongmi.android.tv.ui.activity.VideoActivity page) {
+        try {
+            var service = com.fongmi.android.tv.ui.activity.PlaybackActivity.class.getDeclaredMethod("service");
+            service.setAccessible(true);
+            if (service.invoke(page) == null) return null;
+            var method = com.fongmi.android.tv.ui.activity.PlaybackActivity.class.getDeclaredMethod("player");
+            method.setAccessible(true);
+            var owner = (com.fongmi.android.tv.player.PlayerManager) method.invoke(page);
+            return owner == null ? null : owner.getPlayer();
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static org.json.JSONObject localProxyStatus(String currentProxyUri) throws Exception {
+        var source = okhttp3.HttpUrl.get(currentProxyUri);
+        var client = new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+                .followRedirects(false).callTimeout(3, TimeUnit.SECONDS).build();
+        var request = new okhttp3.Request.Builder().url(source.newBuilder().encodedPath("/status").query(null).build()).build();
+        try (var response = client.newCall(request).execute()) {
+            assertEquals(200, response.code());
+            var body = response.peekBody(65_537);
+            assertTrue("proxy status is bounded", body.contentLength() <= 65_536);
+            return new org.json.JSONObject(body.string());
+        }
+    }
+
+    private static String resultUrl(SiteApi.PreparedVodPlayer prepared) {
+        return com.fongmi.android.tv.bean.Result.fromJson(prepared.raw()).getRealUrl();
+    }
+
+    private static SiteApi.PreparedVodPlayer localProxyPrepared(com.fongmi.android.tv.ui.activity.VideoActivity page) {
+        try {
+            var field = page.getClass().getDeclaredField("mNextEpisodePreload"); field.setAccessible(true);
+            var preload = (NextEpisodePreload) field.get(page);
+            var targetMethod = page.getClass().getDeclaredMethod("nextEpisodePreloadTarget"); targetMethod.setAccessible(true);
+            var target = (NextEpisodePreload.Target) targetMethod.invoke(page);
+            if (target == null) return null;
+            var resolvedField = NextEpisodePreload.class.getDeclaredField("resolved"); resolvedField.setAccessible(true);
+            var resolved = (com.fongmi.android.tv.playback.vod.NextEpisodeResolution<?>) resolvedField.get(preload);
+            var entry = resolved.peek(new com.fongmi.android.tv.playback.vod.NextEpisodeResolution.Key(target.content(),
+                    target.site(), target.line(), target.flag(), target.next()), android.os.SystemClock.elapsedRealtime());
+            if (entry == null) return null;
+            var payload = entry.getClass().getDeclaredMethod("payload"); payload.setAccessible(true);
+            return (SiteApi.PreparedVodPlayer) payload.invoke(entry);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
+    private static String localProxyLiveState(com.fongmi.android.tv.ui.activity.VideoActivity page, Player player) {
+        var bytes = PlaybackBytePositionDataSource.snapshot();
+        var item = player.getCurrentMediaItem();
+        var uri = item == null || item.localConfiguration == null ? null : item.localConfiguration.uri.toString();
+        var key = item == null || item.localConfiguration == null ? "" : item.localConfiguration.customCacheKey == null
+                ? uri : item.localConfiguration.customCacheKey;
+        var cache = MediaSourceFactory.getCache();
+        long total = key == null ? -1 : androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key));
+        long remaining = key == null || total <= 0 ? -1
+                : cache.getCachedLength(key, Math.max(0, bytes.positionBytes()), Math.max(0, total - Math.max(0, bytes.positionBytes())));
+        return "positionMs=" + player.getCurrentPosition() + " durationMs=" + player.getDuration()
+                + " bufferedMs=" + player.getBufferedPosition() + " playing=" + player.isPlaying()
+                + " bytePrefix=" + bytes.positionBytes() + " totalBytes=" + total
+                + " suffixCachedLength=" + remaining + " byteContinuous=" + bytes.byteSlopeEligible();
+    }
+
     private enum DiagnosticCase { NONE, SEEK, QUEUE, TAIL, SINGLE_VARIANT, TYPE_FOUR, QUEUE_LIFETIME, TAIL_START, EXTENSIONLESS, PROGRESSIVE_TS, OPAQUE_MULTI_HLS, MPV_TYPE_FOUR, SUBTITLE_HANDOFF, RECOVERY_HANDOFF, EXPLICIT_NEXT, MPV_EXPLICIT_NEXT, SIDECARS, EXPLICIT_SIDECARS, MPV_SIDECARS, MPV_EXPLICIT_SIDECARS, PERF_MANUAL_ENABLED, PERF_MANUAL_DISABLED, PERF_NATURAL }
 
     @Test public void realPythonPageRequeuesAfterSameEpisodeSeekWithoutResolvingAgain() throws Exception {

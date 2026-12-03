@@ -93,5 +93,133 @@ class Spider:
             sys.modules.pop('legacy_state', None)
 
 
+class ClientProxyWrapper:
+    def __init__(self):
+        self._localProxyConfig = {"enabled": True}
+        self.requests = []
+        self.posts = []
+        self.failure = None
+        self.payload = {
+            "parse": 0, "url": "https://media.invalid/video", "header": {"Referer": "fixture"},
+            "multiUrls": [{"name": "原画", "url": "https://media.invalid/original"}],
+            "danmaku": "fixture-danmaku", "subtitles": [{"url": "fixture-subtitle"}],
+            "extension": {"nested": [1, False, None]},
+        }
+
+    def init(self, extend):
+        if self.failure == "init":
+            raise RuntimeError("fixture init failed")
+        self._localProxyConfig = json.loads(extend)["local_proxy_config"]
+
+    def _play(self, play_id):
+        proxy_type = "client-proxy" if self._localProxyConfig else ""
+        self.requests.append({"id": str(play_id or ""), "type": proxy_type})
+        return self.payload
+
+    def post(self, path, payload):
+        self.posts.append((path, payload))
+        return dict(payload, url="http://127.0.0.1/rewritten")
+
+    def _apply_local_proxy(self, result, play_id):
+        return self.post("/player", result)
+
+    def playerContent(self, flag, episode, vip):
+        if self.failure == "init":
+            self.init("{}")
+        if self.failure == "player":
+            raise RuntimeError("fixture player failed")
+        self.arguments = (flag, episode, vip)
+        return self._apply_local_proxy(self._play(episode), episode)
+
+
+class WorkerPlayerContentTest(unittest.TestCase):
+    def test_helper_is_available(self):
+        self.assertTrue(callable(getattr(load_app(), "playerContentForPreload", None)))
+
+    def test_false_keeps_existing_rewrite_and_supports_unconfigured_spiders(self):
+        app = load_app()
+        wrapper = ClientProxyWrapper()
+        result = app.playerContentForPreload(wrapper, "line", "1@episode", "[]", False)
+        self.assertEqual(app.playerContent(ClientProxyWrapper(), "line", "1@episode", "[]"), result)
+        self.assertEqual(1, len(wrapper.posts))
+        plain = types.SimpleNamespace(playerContent=lambda flag, episode, vip: {"vip": vip})
+        self.assertEqual('{"vip": ["x"]}', app.playerContentForPreload(plain, "f", "id", '["x"]', False))
+
+    def test_true_preserves_client_proxy_config_requests_and_all_payload_sidecars(self):
+        app = load_app()
+        wrapper = ClientProxyWrapper()
+        app.init(wrapper, '{"local_proxy_config": {"enabled": true, "slots": ["fixture"]}}')
+        config = wrapper._localProxyConfig
+        config_before = json.dumps(config, sort_keys=True)
+        payload_before = json.dumps(wrapper.payload, ensure_ascii=False)
+        result = app.playerContentForPreload(wrapper, "line", "1@episode", '["vip"]', True)
+        self.assertEqual(payload_before, result)
+        self.assertEqual(wrapper.payload, json.loads(result))
+        self.assertEqual([{"id": "1@episode", "type": "client-proxy"}], wrapper.requests)
+        self.assertEqual(("line", "1@episode", ["vip"]), wrapper.arguments)
+        self.assertIs(config, wrapper._localProxyConfig)
+        self.assertEqual(config_before, json.dumps(config, sort_keys=True))
+        self.assertEqual([], wrapper.posts)
+        self.assertNotIn("_apply_local_proxy", vars(wrapper))
+        self.assertIs(ClientProxyWrapper._apply_local_proxy, wrapper._apply_local_proxy.__func__)
+
+    def test_true_restores_exact_prior_instance_override(self):
+        app = load_app()
+        wrapper = ClientProxyWrapper()
+        calls = []
+        previous = lambda result, play_id: calls.append(play_id) or result
+        wrapper._apply_local_proxy = previous
+        self.assertEqual(wrapper.payload, json.loads(app.playerContentForPreload(wrapper, "f", "id", "[]", True)))
+        self.assertIs(previous, vars(wrapper)["_apply_local_proxy"])
+        self.assertEqual([], calls)
+
+    def test_true_restores_method_on_player_init_and_serialization_failures(self):
+        app = load_app()
+        for failure in ("player", "init", "serialization"):
+            for instance_override in (False, True):
+                with self.subTest(failure=failure, instance_override=instance_override):
+                    wrapper = ClientProxyWrapper()
+                    wrapper.failure = failure
+                    if failure == "serialization":
+                        wrapper.payload = {"unsupported": object()}
+                    previous = lambda result, play_id: result
+                    if instance_override:
+                        wrapper._apply_local_proxy = previous
+                    config = wrapper._localProxyConfig
+                    with self.assertRaises((RuntimeError, TypeError)):
+                        app.playerContentForPreload(wrapper, "f", "id", "[]", True)
+                    self.assertIs(config, wrapper._localProxyConfig)
+                    self.assertEqual([], wrapper.posts)
+                    if instance_override:
+                        self.assertIs(previous, vars(wrapper)["_apply_local_proxy"])
+                    else:
+                        self.assertNotIn("_apply_local_proxy", vars(wrapper))
+                        self.assertIs(ClientProxyWrapper._apply_local_proxy, wrapper._apply_local_proxy.__func__)
+
+    def test_true_rejects_unsupported_wrappers_before_player_execution(self):
+        app = load_app()
+        for config in (None, {}, [], "configured"):
+            with self.subTest(config_type=type(config).__name__):
+                wrapper = ClientProxyWrapper()
+                wrapper._localProxyConfig = config
+                with self.assertRaises(RuntimeError):
+                    app.playerContentForPreload(wrapper, "f", "id", "[]", True)
+                self.assertEqual([], wrapper.requests)
+                self.assertEqual([], wrapper.posts)
+                self.assertNotIn("_apply_local_proxy", vars(wrapper))
+        for hook in (None, "not callable"):
+            with self.subTest(hook_type=type(hook).__name__):
+                wrapper = ClientProxyWrapper()
+                wrapper._apply_local_proxy = hook
+                with self.assertRaises(RuntimeError):
+                    app.playerContentForPreload(wrapper, "f", "id", "[]", True)
+                self.assertIs(hook, vars(wrapper)["_apply_local_proxy"])
+                self.assertEqual([], wrapper.requests)
+                self.assertEqual([], wrapper.posts)
+        unsupported = types.SimpleNamespace(playerContent=lambda *args: self.fail("must not execute"))
+        with self.assertRaises(RuntimeError):
+            app.playerContentForPreload(unsupported, "f", "id", "[]", True)
+
+
 if __name__ == '__main__':
     unittest.main()

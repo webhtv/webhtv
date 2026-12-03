@@ -382,6 +382,65 @@ public class ExtensionlessMp4PreloadTest {
         }
     }
 
+    @Test public void localProxyRawResultIsSameOriginForegroundOnlyAndSingleUse() throws Exception {
+        String proxyOrigin = "http://127.0.0.1:5003";
+        String currentProxy = proxyOrigin + "/p/task-current/index.m3u8";
+        String nextProxy = proxyOrigin + "/p/task-next/index.m3u8";
+        var origin = com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy.proxyOrigin(currentProxy);
+        assertNotNull(origin);
+        long created = android.os.SystemClock.elapsedRealtime();
+        String json = "{\"parse\":0,\"flag\":\"line\",\"url\":\"" + nextProxy + "\"}";
+        var prepared = new SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                "line", "next", VodConfig.getCid(), site.getHeader(), VodConfig.get().getFlags(), created, json);
+        var markers = SiteApi.class.getDeclaredField("LOCAL_PROXY_RAW");
+        markers.setAccessible(true);
+        @SuppressWarnings("unchecked") var byCandidate = (java.util.Map<SiteApi.PreparedVodPlayer, com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy.Origin>) markers.get(null);
+        byCandidate.put(prepared, origin);
+        var rawOnly = SiteApi.class.getDeclaredField("RAW_ONLY_PREPARED");
+        rawOnly.setAccessible(true);
+        @SuppressWarnings("unchecked") var rawOnlyCandidates = (java.util.Map<SiteApi.PreparedVodPlayer, Boolean>) rawOnly.get(null);
+        rawOnlyCandidates.put(prepared, true);
+        int producersBeforeConsume = resolverCalls.get();
+        boolean logging = com.github.catvod.crawler.DebugLogStore.isEnabled();
+        try {
+            var candidateResult = Result.fromJson(prepared.raw());
+            assertTrue("direct raw and supplied origin agree: " + candidateResult.getRealUrl(),
+                    com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy.sameProxyOrigin(origin, candidateResult.getRealUrl()));
+            var safeRaw = SiteApi.class.getDeclaredMethod("isSafeRawPreparedResult", Result.class, String.class, String.class);
+            safeRaw.setAccessible(true);
+            assertTrue("same-origin candidate has safe foreground raw",
+                    (Boolean) safeRaw.invoke(null, candidateResult, "line", currentProxy));
+            assertEquals(byCandidate.get(prepared),
+                    com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy.proxyOrigin(currentProxy));
+            assertTrue("selectable local URL matches captured origin", com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy.sameProxyOrigin(origin, candidateResult.getPlayUrl() + candidateResult.getUrl().getValues().get(0).getV()));
+            assertTrue("candidate is tied to the current proxy origin",
+                    SiteApi.isPreparedLocalProxyOrigin(prepared, currentProxy));
+            assertFalse("candidate cannot migrate to another helper port", SiteApi.isPreparedLocalProxyOrigin(prepared, "http://127.0.0.1:5004/p/task-current/index.m3u8"));
+            assertNull("proxy raw must not become protected Exo queue media",
+                    SiteApi.prepareExoPlaylistResult(prepared, call -> fail("proxy raw must not probe media"), true));
+            assertNull("proxy raw must not become MPV queue media", SiteApi.prepareMpvPlaylistResult(prepared));
+            assertTrue("candidate remains eligible for normal same-scope reuse", SiteApi.canReuseExoPlaylistResult(prepared));
+            assertEquals(0, probes.get());
+            com.github.catvod.crawler.DebugLogStore.setEnabled(true);
+            String marker = "local-proxy-foreground-log-check";
+            com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", marker);
+            var foreground = SiteApi.playerContent(site.getKey(), "line", "next",
+                    com.fongmi.android.tv.setting.PlayerSetting.EXO, prepared);
+            assertEquals("raw proxy result is consumed without a second producer call", producersBeforeConsume, resolverCalls.get());
+            assertEquals(nextProxy, foreground.getRealUrl());
+            assertFalse(SiteApi.usesPreparedTransport(foreground));
+            String log = com.github.catvod.crawler.DebugLogStore.text();
+            int start = log.lastIndexOf(marker);
+            assertTrue("foreground evidence marker must be retained", start >= 0);
+            assertFalse("accepted local proxy raw must not report a rejected result",
+                    log.substring(start).contains("phase=result_rejected"));
+        } finally {
+            com.github.catvod.crawler.DebugLogStore.setEnabled(logging);
+            byCandidate.remove(prepared);
+            rawOnlyCandidates.remove(prepared);
+        }
+    }
+
     @Test public void safeOpaqueRawFromStrictEntryCannotGainExoProjectionWithoutProbe() {
         mediaPath = "/download?sign=a|b";
         var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {});

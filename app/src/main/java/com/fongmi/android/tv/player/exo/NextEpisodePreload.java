@@ -53,6 +53,8 @@ public final class NextEpisodePreload {
     private NextEpisodePolicy policy = new NextEpisodePolicy();
     private AutoPreloadPolicy autoPolicy = new AutoPreloadPolicy();
     private volatile boolean foregroundAdmitted;
+    private volatile LocalProxyPreloadPolicy.Coverage localProxyCoverage;
+    private volatile String localProxyOrigin;
     private volatile long sampledAt;
     private NextEpisodePolicy.Sample diagnosticSample;
     private long diagnosticCreated = -1;
@@ -61,6 +63,7 @@ public final class NextEpisodePreload {
     private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedVodPlayer payload, PlaylistDraft playlistResult) {}
 
     private final NextEpisodeResolution<Resolved> resolved = new NextEpisodeResolution<>();
+    private SiteApi.PreparedVodPlayer heldRaw;
     private Target candidate;
     private Player player;
     private MediaItem current;
@@ -112,9 +115,26 @@ public final class NextEpisodePreload {
                 : duration > 0 && !seekPending && mpvBufferBlockReason(nativeSample) == null;
         var local = item.localConfiguration;
         String uri = local == null ? "" : local.uri.toString();
-        boolean routeAllowed = !(python || typeFour) || local != null && local.drmConfiguration == null
+        var proxyOrigin = python && local != null && local.drmConfiguration == null
+                && !exo.isCurrentMediaItemLive() ? LocalProxyPreloadPolicy.proxyOrigin(uri) : null;
+        var resource = PlaybackBytePositionDataSource.latestResourceClassification();
+        boolean progressive = resource != null
+                && resource.protocol() == PlaybackAutoContext.Protocol.PROGRESSIVE_HTTP;
+        String cacheKey = local == null ? "" : local.customCacheKey == null ? uri : local.customCacheKey;
+        var coverage = proxyOrigin == null || mpv ? null : LocalProxyPreloadPolicy.proveRemainder(
+                MediaSourceFactory.getCache(), cacheKey, position, duration, exo.getBufferedPosition(),
+                PlaybackBytePositionDataSource.snapshot(), progressive,
+                exo.isCurrentMediaItemLive(), exo.isPlayingAd(), seekPending);
+        boolean proxyCacheComplete = coverage != null;
+        localProxyOrigin = proxyOrigin == null ? null : uri;
+        localProxyCoverage = coverage;
+        tail |= proxyCacheComplete;
+        boolean directRouteAllowed = !(python || typeFour) || local != null && local.drmConfiguration == null
                 && !exo.isCurrentMediaItemLive() && (queueAllowed ? SiteApi.isRemotePreparedHttpShape(uri)
                 : SiteApi.isRemoteDirectUrlShape(uri));
+        boolean routeAllowed = LocalProxyPreloadPolicy.allowCurrentRoute(
+                directRouteAllowed, uri, python, proxyCacheComplete);
+        boolean protectedQueueAllowed = queueAllowed && proxyOrigin == null;
         Job owned = active != null && active.owner == this ? active : null;
         var memory = ExoMemoryPressureCoordinator.process().currentDecision(session);
         var analytics = PlaybackAnalyticsListener.getSnapshot();
@@ -122,6 +142,10 @@ public final class NextEpisodePreload {
         // A proved complete tail has no time-to-starvation buffer requirement; measured samples stay unchanged.
         long policyBuffer = tail && !seekPending ? Long.MAX_VALUE
                 : Double.isFinite(bufferedWall) ? (long) bufferedWall : 0;
+        String denial = systemBlock(session);
+        boolean proxySerialResolveAllowed = LocalProxyPreloadPolicy.mayResolveSerial(uri, python,
+                proxyCacheComplete, duration > 0 && !exo.isCurrentMediaItemLive(), playing, ready, firstFrame,
+                speed, exo.isPlayingAd(), seekPending, denial == null, memory == null || !memory.preloadPaused());
         var inputs = AutoPreloadPolicy.Inputs.capture(now, session,
                 com.fongmi.android.tv.player.PlaybackRoute.classify(uri), policyBuffer, selectedBitrate(exo),
                 analytics.rebufferCount(), exo.isLoading(), PlaybackAnalyticsListener.getBufferTrend(),
@@ -134,19 +158,26 @@ public final class NextEpisodePreload {
                     inputs.memoryPreloadPaused(), inputs.preloadActive(), inputs.nowElapsedMs());
         }
         if (firstFrame && ready && duration > 0 && Float.isFinite(speed) && speed > 0) autoObservedPlayable = true;
-        var auto = autoObservedPlayable ? autoPolicy.evaluate(inputs)
+        var auto = autoObservedPlayable
+                ? proxySerialResolveAllowed ? new AutoPreloadPolicy.Decision(PreloadSetting.MIN_THREADS,
+                        Math.max(1, PreloadSetting.getPreloadDurationMs(PlayerSetting.EXO)),
+                        "SERIAL_PROXY", "current_disk_cache_complete") : autoPolicy.evaluate(inputs)
                 : new AutoPreloadPolicy.Decision(0, 0, "paused", "first-frame-pending");
-        String denial = systemBlock(session);
         var traffic = ExoPreloadTrafficCoordinator.process();
         boolean admitted = routeAllowed && denial == null && auto.enabled()
                 && (mpv || owned != null || !traffic.isActive(session));
         var saved = resolved.peek(key(target), now);
         boolean usable = saved != null && SiteApi.canReuseExoPlaylistResult(saved.payload());
+        if (heldRaw != null && !SiteApi.canReuseExoPlaylistResult(heldRaw)) {
+            clearResolved();
+            saved = null;
+            usable = false;
+        }
         if (!usable && lastDraft != null && !lastDraft.isQueuedScopeCurrent()) {
-            clearDraft(); resolved.clear();
+            clearDraft(); clearResolved();
         }
         var draft = usable ? saved.playlistResult() : null;
-        if (draft != null && !draft.isCurrent()) { clearDraft(); resolved.clear(); draft = null; usable = false; }
+        if (draft != null && !draft.isCurrent()) { clearDraft(); clearResolved(); draft = null; usable = false; }
         long deadline = usable ? NextEpisodeResolution.startBy(saved.payload().created()) : -1;
         var sample = new NextEpisodePolicy.Sample(now, duration, position, speed, buffered, tail,
                 playing, ready, firstFrame, seekPending, admitted);
@@ -164,19 +195,21 @@ public final class NextEpisodePreload {
         }
         if (active != null) return; // A cancelled worker retains its slot/traffic registration until I/O exits.
         if (decision.action() == NextEpisodePolicy.Action.WAIT) {
-            trace(!routeAllowed ? "unsupported_current_route" : denial != null ? denial
+            trace(proxyOrigin != null && !proxyCacheComplete ? "proxy_waiting_current_disk_cache"
+                    : !routeAllowed ? "unsupported_current_route" : denial != null ? denial
                     : !auto.enabled() ? "auto_" + auto.reason() : decision.reason());
             return;
         }
         boolean projection = decision.action() == NextEpisodePolicy.Action.PROJECT;
         if (projection && !(python || typeFour)) return;
-        if (decision.action() == NextEpisodePolicy.Action.REFRESH) { clearDraft(); resolved.clear(); }
+        if (decision.action() == NextEpisodePolicy.Action.REFRESH) { clearDraft(); clearResolved(); }
         var registration = mpv ? null : traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
         if (!mpv && !registration.active()) { trace("waiting_system_or_traffic"); return; }
-        boolean projectNow = queueAllowed && (!mpv || NextEpisodeResolution.canStartBy(
+        boolean projectNow = protectedQueueAllowed && (!mpv || NextEpisodeResolution.canStartBy(
                 projection ? deadline : NextEpisodeResolution.startBy(now), now,
                 NextEpisodePolicy.wallTime(duration - position, speed)));
-        trace(decision.reason());
+        trace(proxySerialResolveAllowed && decision.action() == NextEpisodePolicy.Action.RESOLVE
+                ? "proxy_serial_resolving" : decision.reason());
         Job job = new Job(this, exo, target, session, registration, python, typeFour, projectNow, mpv,
                 projection && usable ? saved.payload() : null);
         job.late = decision.action() == NextEpisodePolicy.Action.REFRESH;
@@ -373,7 +406,7 @@ public final class NextEpisodePreload {
         if (draft != null && !draft.isMpvAdPolicyCurrent()) {
             draft.closeUnused();
             if (lastDraft == draft) lastDraft = null;
-            resolved.clear();
+            clearResolved();
             trace("mpv_hls_ad_policy_changed");
             return null;
         }
@@ -386,7 +419,7 @@ public final class NextEpisodePreload {
         PlaylistDraft draft = entry == null ? null : entry.playlistResult();
         if (draft == null || !draft.isCurrent() || draft.mpvForegroundYielded) return null;
         cancelOwned();
-        resolved.clear();
+        clearResolved();
         if (lastDraft == draft) lastDraft = null;
         trace("manual_projected_result_reserved");
         return draft;
@@ -398,7 +431,7 @@ public final class NextEpisodePreload {
         if (entry == null || entry.playlistResult() != null
                 || SiteApi.prepareMpvPlaylistResult(entry.payload()) == null) return null;
         cancelOwned();
-        resolved.clear();
+        clearResolved();
         clearDraft();
         trace("manual_raw_result_reserved");
         return entry.payload();
@@ -419,24 +452,37 @@ public final class NextEpisodePreload {
         if (activePlayer != player || !PreloadSetting.isNextEpisodePreload()) {
             trace("fallback_scope_or_disabled");
             clearDraft();
-            resolved.clear();
+            clearResolved();
             return null;
         }
         var prepared = resolved.take(new NextEpisodeResolution.Key(content, site, line, flag, id),
                 android.os.SystemClock.elapsedRealtime());
+        if (heldRaw != null && (prepared == null || heldRaw != prepared.payload()))
+            SiteApi.releaseLocalProxyPrepared(heldRaw);
+        heldRaw = null;
         cancelOwned();
         clearDraft();
         if (prepared == null || prepared.current() != activePlayer.getCurrentMediaItem()
                 || !prepared.session().equals(PlaybackAutoContextStore.process().snapshot().session())) {
+            if (prepared != null) SiteApi.releaseLocalProxyPrepared(prepared.payload());
             trace("fallback_no_result");
             return null;
         }
-        if (!SiteApi.canReuseExoPlaylistResult(prepared.payload())) {
+        if (!SiteApi.canReuseExoPlaylistResult(prepared.payload())
+                || SiteApi.isLocalProxyPreparedResult(prepared.payload())
+                && !SiteApi.isPreparedLocalProxyOrigin(prepared.payload(), localProxyOrigin)) {
+            SiteApi.releaseLocalProxyPrepared(prepared.payload());
             trace("fallback_requires_ordinary_resolution");
             return null;
         }
         trace("fallback_reuse_result");
         return prepared.payload();
+    }
+
+    private void clearResolved() {
+        resolved.clear();
+        SiteApi.releaseLocalProxyPrepared(heldRaw);
+        heldRaw = null;
     }
 
     private void clearDraft() {
@@ -447,10 +493,12 @@ public final class NextEpisodePreload {
     public void reset() {
         cancelOwned();
         clearDraft();
-        resolved.clear();
+        clearResolved();
         policy = new NextEpisodePolicy();
         autoPolicy = new AutoPreloadPolicy();
         foregroundAdmitted = false;
+        localProxyOrigin = null;
+        localProxyCoverage = null;
         autoObservedPlayable = false;
         diagnosticSample = null;
         diagnosticCreated = -1;
@@ -556,12 +604,16 @@ public final class NextEpisodePreload {
         private final boolean python;
         private final boolean typeFour;
         private final boolean mpv;
+        private final String localProxyOrigin;
         private final VodResolveClient resolver;
         private final SiteApi.PreparedVodPlayer reuse;
         private final ExoPreloadTrafficCoordinator.Registration registration;
         private final int configuration = VodConfig.getCid();
         private final NextEpisodeRequest.TransferCancellation transfer = new NextEpisodeRequest.TransferCancellation();
         private volatile NextEpisodeCache task;
+        private volatile LocalProxyPreloadTask localProxyTask;
+        private String localProxyStage = "not_started";
+        private volatile long localProxyRawCreated = -1;
         private volatile boolean mediaBusy;
         private volatile boolean cancelled;
         private volatile boolean rawResolveStarted;
@@ -592,6 +644,7 @@ public final class NextEpisodePreload {
             this.python = python;
             this.typeFour = typeFour;
             this.mpv = mpv;
+            this.localProxyOrigin = owner.localProxyOrigin;
             this.playlistAllowed = playlistAllowed;
             this.reuse = reuse;
             long now = android.os.SystemClock.elapsedRealtime();
@@ -673,6 +726,8 @@ public final class NextEpisodePreload {
             NextEpisodeCache current = task;
             if (current != null) current.cancel();
             transfer.cancel();
+            var proxy = localProxyTask;
+            if (proxy != null) proxy.close();
             if (resolver != null) resolver.close();
             if (!detached) {
                 detached = true;
@@ -693,6 +748,13 @@ public final class NextEpisodePreload {
                 }
                 if (python || typeFour) {
                     if (reuse == null) {
+                        if (localProxyOrigin != null) {
+                            localProxyStage = "verify_helper";
+                            localProxyTask = LocalProxyPreloadTask.open(localProxyOrigin, OkHttp.player(),
+                                    call -> { typeFourProbe = call; if (cancelled) call.cancel(); }, this::available);
+                            if (!available()) return;
+                        }
+                        localProxyStage = "resolve_source";
                         rawResolveStarted = true;
                         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_start");
                         java.util.function.Consumer<okhttp3.Call> ownMediaProbe = !mpv && playlistAllowed ? this::ownPlaylistProbe : null;
@@ -700,11 +762,43 @@ public final class NextEpisodePreload {
                             typeFourProbe = call;
                             if (cancelled) call.cancel();
                         }, ownMediaProbe, mpv)
-                                : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver, ownMediaProbe, mpv);
+                                : SiteApi.preloadPythonPlayer(target.site(), target.flag(), target.next(), resolver, ownMediaProbe, mpv, localProxyOrigin);
                     } else {
                         preparedResult = reuse;
                     }
                     if (mpv && com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", "resolved=" + (preparedResult != null) + " queueAllowed=" + playlistAllowed + " cancelled=" + cancelled);
+                    if (preparedResult != null && localProxyTask != null) {
+                        var sourcePrepared = preparedResult;
+                        localProxyRawCreated = sourcePrepared.created();
+                        preparedResult = null;
+                        var proxy = localProxyTask;
+                        Result source = Result.fromJson(sourcePrepared.raw());
+                        var sourceUrl = HttpUrl.parse(source.getUrl().v());
+                        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                                "actor=prepare phase=proxy_source_shape parse=%d jx=%d drm=%s multi=%s playUrl=%s message=%s fragment=%s cencMarker=%s subs=%d danmaku=%d",
+                                source.getParse(), source.getJx(), source.getDrm() != null, source.getUrl().isMulti(),
+                                !source.getPlayUrl().isEmpty(), source.hasMsg(), sourceUrl != null && sourceUrl.fragment() != null,
+                                source.getUrl().v().contains("#hg-cenc="), source.getSubs().size(), source.getDanmaku().size());
+                        localProxyStage = "register_task";
+                        var rewritten = proxy.register(source, sourcePrepared.headers());
+                        if (!beginMedia()) return;
+                        MediaSourceFactory.acquireCacheSession();
+                        try {
+                            if (!MediaSourceFactory.getCacheWriteDecision().writeAllowed() || !available()) return;
+                            localProxyStage = "warm_media";
+                            if (proxy.warm(MediaSourceFactory.getCache(), 64 * 1024) <= 0 || !available()) return;
+                        } finally {
+                            MediaSourceFactory.releaseCacheSession();
+                            mediaBusy = false;
+                        }
+                        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                                "actor=prepare phase=proxy_media_warmed bytes=%d", proxy.warmedBytes());
+                        localProxyStage = "bind_result";
+                        var local = SiteApi.bindLocalProxyPrepared(sourcePrepared, rewritten, proxy, localProxyOrigin);
+                        if (local == null) { preparedResult = null; return; }
+                        preparedResult = local;
+                        localProxyTask = null;
+                    }
                     if (preparedResult != null) {
                         var raw = preparedResult;
                         if (reuse == null) resolveMs = Math.max(0, raw.created() - startedAt);
@@ -794,6 +888,9 @@ public final class NextEpisodePreload {
                     mediaBusy = false;
                 }
             } catch (Exception blocked) {
+                if (localProxyOrigin != null && !cancelled) com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                        "actor=prepare phase=proxy_preparation_declined stage=%s reason=%s",
+                        localProxyStage, LocalProxyPreloadTask.refusalReason(blocked));
                 if (mpv && !cancelled && com.fongmi.android.tv.BuildConfig.DEBUG)
                     android.util.Log.d("P12-MPV-QUEUE", "queue_preparation_declined " + blocked.getClass().getSimpleName());
             } finally {
@@ -805,13 +902,15 @@ public final class NextEpisodePreload {
                 PlaylistDraft nextPlaylistResult = playlistResult;
                 App.post(() -> {
                     if (prepared != null) timingPolicy.observedTiming(resolveMs, prepareMs, typeFour ? 8_000 : 25_000);
-                    if (prepared != null && nextPlaylistResult == null && playlistAllowed && !cancelled)
+                    if (prepared != null && nextPlaylistResult == null
+                            && (playlistAllowed || localProxyOrigin != null) && !cancelled)
                         timingPolicy.projectionUnsupported();
                     if (prepared != null && nextPlaylistResult != null) {
                         if (playlistAllowed) publishPrepared(prepared, nextPlaylistResult);
                         else nextPlaylistResult.closeUnused();
                     } else if ((python || typeFour) && active == this && sameScope() && !interrupted) {
-                        owner.trace(prepared == null ? "resolver_no_usable_result" : "queue_projection_unavailable");
+                        owner.trace(prepared == null ? "resolver_no_usable_result"
+                                : localProxyOrigin != null ? "proxy_media_ready" : "queue_projection_unavailable");
                     }
                     if (result != null && active == this && available()
                             && player.getCurrentMediaItem() == owner.current && safeBuffer(player)) {
@@ -838,6 +937,7 @@ public final class NextEpisodePreload {
                                 + " bufferMs=" + player.getTotalBufferedDuration() + " cancelled=" + cancelled
                                 + " sameItem=" + (player.getCurrentMediaItem() == owner.current));
                 if (next != null) next.closeUnused();
+                SiteApi.releaseLocalProxyPrepared(prepared);
                 return;
             }
             if (next != null && !next.isMpvAdPolicyCurrent()) {
@@ -850,6 +950,8 @@ public final class NextEpisodePreload {
                 if (owner.lastDraft != null) owner.lastDraft.closeUnused();
                 owner.lastDraft = next;
             }
+            if (owner.heldRaw != prepared) SiteApi.releaseLocalProxyPrepared(owner.heldRaw);
+            owner.heldRaw = prepared;
             owner.resolved.publish(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(),
                     target.flag(), target.next()), new Resolved(session, owner.current, prepared, next), prepared.created());
             if (next == null && com.fongmi.android.tv.BuildConfig.DEBUG)
@@ -857,6 +959,10 @@ public final class NextEpisodePreload {
         }
 
         private boolean runtimeRunway(Player player) {
+            if (localProxyOrigin != null) {
+                var coverage = owner.localProxyCoverage;
+                return coverage != null && coverage.isCurrent();
+            }
             if (player instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv)
                 return mpvBufferBlockReason(nativeMpv.vodForegroundSample()) == null;
             return Float.isFinite(player.getPlaybackParameters().speed) && player.getPlaybackParameters().speed > 0
@@ -874,6 +980,9 @@ public final class NextEpisodePreload {
         private boolean available() {
             long now = android.os.SystemClock.elapsedRealtime();
             return !cancelled && owner.foregroundAdmitted && now >= owner.sampledAt && now - owner.sampledAt <= 1_500
+                    && (localProxyOrigin == null || owner.localProxyCoverage != null
+                    && owner.localProxyCoverage.isCurrent()
+                    && (localProxyRawCreated < 0 || NextEpisodeResolution.isFresh(localProxyRawCreated, now)))
                     && configuration == VodConfig.getCid() && PreloadSetting.isNextEpisodePreload() && systemAllows(session)
                     && session.equals(PlaybackAutoContextStore.process().snapshot().session());
         }
