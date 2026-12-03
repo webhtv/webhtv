@@ -38,6 +38,31 @@ public class ExoPreparedVodAdvanceTest {
         next = spec("next", false, true);
     }
 
+    @Test public void matchingOwnedLocalSuccessorSeeksTheSamePlaylistWithoutColdStart() throws Exception {
+        PlaySpec local = spec("next", false, false);
+        set(local, "url", "http://127.0.0.1:5003/proxy/owned");
+        var task = allocate(LocalProxyPreloadTask.class);
+        var constructor = LocalProxyPreloadTask.QueueLease.class.getDeclaredConstructor(
+                LocalProxyPreloadTask.class, String.class, String.class, java.util.function.BooleanSupplier.class);
+        constructor.setAccessible(true);
+        var lease = constructor.newInstance(task, local.getUrl(), "next", (java.util.function.BooleanSupplier) () -> true);
+        queue(local, "next"); set(engine, "queuedProxyLease", lease);
+        assertFalse(SiteApi.usesPreparedTransport(local.getParseResult()));
+        assertEquals(VodAdvanceResult.PENDING_TRANSITION, engine.advancePreparedVod(local, "next", null));
+        assertEquals(1, playlist.seekIndex); assertEquals(0, engine.starts);
+    }
+
+    @Test public void localLeaseWithoutTheExactQueuedSpecCannotTriggerColdStart() throws Exception {
+        PlaySpec local = spec("next", false, false);
+        set(local, "url", "http://127.0.0.1:5003/proxy/owned");
+        var task = allocate(LocalProxyPreloadTask.class);
+        var constructor = LocalProxyPreloadTask.QueueLease.class.getDeclaredConstructor(
+                LocalProxyPreloadTask.class, String.class, String.class, java.util.function.BooleanSupplier.class);
+        constructor.setAccessible(true);
+        set(engine, "queuedProxyLease", constructor.newInstance(task, local.getUrl(), "next", (java.util.function.BooleanSupplier) () -> true));
+        reject(local, "next", null);
+    }
+
     @Test
     public void matchingQueuedSuccessorUsesDefaultPositionWithoutStartingAnotherSource() throws Exception {
         queue(next, "next");

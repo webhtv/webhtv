@@ -55,6 +55,7 @@ public class SiteApi {
     private static final Map<PreparedVodPlayer, Boolean> RAW_ONLY_PREPARED = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final Map<PreparedVodPlayer, LocalProxyPreloadPolicy.Origin> LOCAL_PROXY_RAW = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final Map<PreparedVodPlayer, LocalProxyPreloadTask> LOCAL_PROXY_TASKS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final Map<Result, PreparedVodPlayer> LOCAL_QUEUE_SOURCES = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     public static boolean usesPreparedTransport(@Nullable Result result) {
         return PREPARED_MEDIA.containsKey(result);
@@ -813,6 +814,49 @@ public class SiteApi {
         LOCAL_PROXY_RAW.put(prepared, origin);
         LOCAL_PROXY_TASKS.put(prepared, task);
         return prepared;
+    }
+
+    @Nullable
+    public static Result prepareLocalProxyQueueResult(PreparedVodPlayer prepared) {
+        var task = prepared == null ? null : LOCAL_PROXY_TASKS.get(prepared);
+        if (task == null || task.warmedBytes() <= 0 || !canReuseExoPlaylistResult(prepared)
+                || !isPreparedLocalProxyOrigin(prepared, task.playbackUrl())) return null;
+        Result result = Result.fromJson(prepared.raw());
+        if (!hasDirectPreparedFields(result, prepared.flag()) || result.hasPosition()
+                || !java.util.Objects.equals(task.playbackUrl(), result.getRealUrl())
+                || !androidx.media3.common.MimeTypes.VIDEO_MP4.equals(result.getFormat())) return null;
+        result.setKey(prepared.key());
+        result.setHeader(prepared.headers());
+        LOCAL_QUEUE_SOURCES.put(result, prepared);
+        return result;
+    }
+
+    public static boolean isLocalProxyQueueResult(@Nullable Result result) {
+        var source = result == null ? null : LOCAL_QUEUE_SOURCES.get(result);
+        return source != null && result.getRealUrl().equals(Result.fromJson(source.raw()).getRealUrl());
+    }
+
+    public static Result refreshLocalProxyQueueResult(Result result, int playerType) throws Exception {
+        var source = isLocalProxyQueueResult(result) ? LOCAL_QUEUE_SOURCES.get(result) : null;
+        if (source == null) throw new PreparedTransportRefused();
+        return playerContent(source.key(), source.flag(), source.id(), playerType);
+    }
+
+    @Nullable
+    public static LocalProxyPreloadTask.QueueLease leaseLocalProxyQueue(PreparedVodPlayer prepared,
+            String mediaId, java.util.function.BooleanSupplier permission) throws IOException {
+        return leaseLocalProxyQueue(prepared, mediaId, permission, () -> true);
+    }
+
+    @Nullable
+    public static LocalProxyPreloadTask.QueueLease leaseLocalProxyQueue(PreparedVodPlayer prepared,
+            String mediaId, java.util.function.BooleanSupplier permission, java.util.function.BooleanSupplier handoffPermission) throws IOException {
+        if (prepareLocalProxyQueueResult(prepared) == null) return null;
+        var task = LOCAL_PROXY_TASKS.get(prepared);
+        var session = com.fongmi.android.tv.player.PlaybackAutoContextStore.process().snapshot().session();
+        return task == null ? null : task.queueLease(mediaId, permission,
+                () -> canReuseExoPlaylistResult(prepared) && handoffPermission.getAsBoolean()
+                        && session.equals(com.fongmi.android.tv.player.PlaybackAutoContextStore.process().snapshot().session()));
     }
 
     public static long localProxyWarmedBytes(@Nullable PreparedVodPlayer prepared) {

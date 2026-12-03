@@ -78,10 +78,14 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
     private final HttpUrl root;
     private final OkHttpClient client;
     private final OkHttpClient mediaClient;
+    private final OkHttpClient queueClient;
     private final Consumer<Call> ownCall;
     private final BooleanSupplier allowed;
     private final String taskId = UUID.randomUUID().toString();
     private final Set<Call> activeCalls = new HashSet<>();
+    private final Set<QueueLease> queueLeases = new HashSet<>();
+    private QueueLease activeQueueLease;
+    private QueueLease transitioningQueueLease;
     private JsonObject config;
     private Map<String, String> originHeaders = Map.of();
     private String taskUrl;
@@ -109,6 +113,7 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
         client = builder.build();
         mediaClient = client.newBuilder().callTimeout(25, TimeUnit.SECONDS)
                 .readTimeout(25, TimeUnit.SECONDS).build();
+        queueClient = mediaClient.newBuilder().callTimeout(0, TimeUnit.SECONDS).build();
         this.ownCall = ownCall;
         this.allowed = allowed;
     }
@@ -325,15 +330,185 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
         }
     }
 
+    public synchronized QueueLease queueLease(String mediaId, BooleanSupplier queuedPermission) throws IOException {
+        return queueLease(mediaId, queuedPermission, queuedPermission);
+    }
+
+    public synchronized QueueLease queueLease(String mediaId, BooleanSupplier queuedPermission, BooleanSupplier transitionPermission) throws IOException {
+        if (closed || adopted || taskUrl == null || warmed <= 0 || mediaId == null || mediaId.isBlank()
+                || queuedPermission == null || transitionPermission == null || !queuedPermission.getAsBoolean()
+                || activeQueueLease != null || transitioningQueueLease != null) throw refused(Reason.PERMISSION_LOST);
+        var lease = new QueueLease(this, taskUrl, mediaId, queuedPermission, transitionPermission);
+        queueLeases.add(lease);
+        return lease;
+    }
+
+    public static final class QueueLease implements AutoCloseable {
+        private final LocalProxyPreloadTask task;
+        private final String url;
+        private final String mediaId;
+        private final BooleanSupplier queuedPermission;
+        private final BooleanSupplier transitionPermission;
+        private final Set<Call> calls = new HashSet<>();
+        private boolean closed;
+        private boolean transitioning;
+        private boolean active;
+        private enum QueueRefusal {
+            PERMISSION_REVOKED, URL_MISMATCH, NON_GET_METHOD, HELPER_REQUEST_CANCELLED, SOURCE_OPEN_FAILED, SOURCE_READ_FAILED
+        }
+        private volatile QueueRefusal lastQueueRefusal;
+
+        public String queueRefusalReason() { return lastQueueRefusal == null ? "NONE" : lastQueueRefusal.name(); }
+        private void refuse(QueueRefusal reason) {
+            if (lastQueueRefusal == reason) return;
+            lastQueueRefusal = reason;
+            com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                    "actor=queue phase=proxy_queue_read_refused reason=%s", reason.name());
+        }
+
+        private QueueLease(LocalProxyPreloadTask task, String url, String mediaId, BooleanSupplier queuedPermission) {
+            this(task, url, mediaId, queuedPermission, queuedPermission);
+        }
+
+        private QueueLease(LocalProxyPreloadTask task, String url, String mediaId, BooleanSupplier queuedPermission, BooleanSupplier transitionPermission) {
+            this.task = task;
+            this.url = url;
+            this.mediaId = mediaId;
+            this.queuedPermission = queuedPermission;
+            this.transitionPermission = transitionPermission;
+        }
+
+        public String playbackUrl() { return url; }
+
+        public boolean matches(String candidate, String id) {
+            return url.equals(candidate) && mediaId.equals(id) && isCurrent();
+        }
+
+        public boolean isCurrent() {
+            synchronized (task) {
+                boolean permitted = !closed && !task.closed && !task.adopted
+                        && (active || (transitioning ? transitionPermission.getAsBoolean() : queuedPermission.getAsBoolean()));
+                if (!permitted) {
+                    refuse(QueueRefusal.PERMISSION_REVOKED);
+                    for (Call call : calls) call.cancel();
+                }
+                return permitted;
+            }
+        }
+
+        public boolean beginTransition(String id) {
+            synchronized (task) {
+                if (!mediaId.equals(id) || !isCurrent() || !transitionPermission.getAsBoolean()
+                        || task.transitioningQueueLease != null && task.transitioningQueueLease != this
+                        || task.activeQueueLease != null && task.activeQueueLease != this) return false;
+                if (!active) { transitioning = true; task.transitioningQueueLease = this; }
+                return true;
+            }
+        }
+
+        public boolean activate(String id) {
+            synchronized (task) {
+                if (!mediaId.equals(id) || !isCurrent()
+                        || task.activeQueueLease != null && task.activeQueueLease != this) return false;
+                active = true;
+                transitioning = false;
+                task.transitioningQueueLease = null;
+                task.activeQueueLease = this;
+                return true;
+            }
+        }
+
+        public Call.Factory sidecarCalls(Call.Factory upstream) {
+            return request -> {
+                synchronized (task) {
+                    Call call = upstream.newCall(request);
+                    calls.add(call);
+                    if (!isCurrent()) call.cancel();
+                    return call;
+                }
+            };
+        }
+
+        public DataSource.Factory dataSourceFactory(Cache cache) {
+            return () -> new QueueSource(cache);
+        }
+
+        @Override public void close() {
+            synchronized (task) {
+                if (closed) return;
+                closed = true;
+                for (Call call : calls) call.cancel();
+                task.queueLeases.remove(this);
+                if (task.activeQueueLease == this || task.transitioningQueueLease == this) {
+                    if (task.activeQueueLease == this) task.activeQueueLease = null;
+                    if (task.transitioningQueueLease == this) task.transitioningQueueLease = null;
+                    task.close();
+                }
+            }
+        }
+
+        private void check() throws IOException {
+            if (!isCurrent() || Thread.currentThread().isInterrupted()) throw refused(Reason.PERMISSION_LOST);
+        }
+
+        private final class QueueSource implements DataSource {
+            private final Set<Call> owned = new HashSet<>();
+            private final CacheDataSource source;
+
+            private QueueSource(Cache cache) {
+                var http = new OkHttpDataSource.Factory(request -> {
+                    synchronized (task) {
+                        Call call = task.queueClient.newCall(request);
+                        calls.add(call);
+                        owned.add(call);
+                        if (!url.equals(request.url().toString())) { refuse(QueueRefusal.URL_MISMATCH); call.cancel(); }
+                        else if (!"GET".equals(request.method())) { refuse(QueueRefusal.NON_GET_METHOD); call.cancel(); }
+                        else if (!isCurrent()) call.cancel();
+                        return call;
+                    }
+                }).setContentTypePredicate(type -> type == null || !type.toLowerCase(Locale.ROOT).contains("mpegurl")
+                        && !type.toLowerCase(Locale.ROOT).contains("dash")
+                        && !type.toLowerCase(Locale.ROOT).startsWith("text/")
+                        && !type.toLowerCase(Locale.ROOT).contains("json")
+                        && !type.toLowerCase(Locale.ROOT).contains("xml"));
+                source = new CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(http)
+                        .setCacheWriteDataSinkFactory(null).createDataSource();
+            }
+
+            @Override public long open(DataSpec spec) throws IOException {
+                check();
+                if (!url.equals(spec.uri.toString())) { refuse(QueueRefusal.URL_MISMATCH); throw refused(Reason.INVALID_TASK_URI); }
+                if (spec.position < 0 || spec.httpMethod != DataSpec.HTTP_METHOD_GET) {
+                    refuse(QueueRefusal.NON_GET_METHOD); throw refused(Reason.INVALID_TASK_URI);
+                }
+                try { return source.open(spec.buildUpon().setKey(url).setHttpRequestHeaders(Map.of()).build()); }
+                catch (IOException failure) { refuse(QueueRefusal.SOURCE_OPEN_FAILED); throw failure; }
+            }
+            @Override public int read(byte[] buffer, int offset, int length) throws IOException {
+                check();
+                try { int count = source.read(buffer, offset, length); check(); return count; }
+                catch (IOException failure) { refuse(QueueRefusal.SOURCE_READ_FAILED); throw failure; }
+            }
+            @Override public Uri getUri() { return source.getUri(); }
+            @Override public Map<String, List<String>> getResponseHeaders() { return source.getResponseHeaders(); }
+            @Override public void addTransferListener(TransferListener listener) { source.addTransferListener(listener); }
+            @Override public void close() throws IOException {
+                try { source.close(); }
+                finally { synchronized (task) { calls.removeAll(owned); owned.clear(); } }
+            }
+        }
+    }
+
     public synchronized String playbackUrl() { return taskUrl; }
     public synchronized long warmedBytes() { return warmed; }
 
     public void adopt() {
         boolean interrupted = false;
         synchronized (this) {
-            if (closed) return;
+            if (closed || activeQueueLease != null || transitioningQueueLease != null) return;
             adopted = true;
             cancelIo();
+            for (var lease : new HashSet<>(queueLeases)) lease.close();
             while (warmingThread != null && warmingThread != Thread.currentThread()) {
                 try { wait(); } catch (InterruptedException stop) { interrupted = true; }
             }
@@ -342,9 +517,10 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
     }
 
     @Override public synchronized void close() {
-        if (closed) return;
+        if (closed || activeQueueLease != null || transitioningQueueLease != null) return;
         closed = true;
         cancelIo();
+        for (var lease : new HashSet<>(queueLeases)) lease.close();
         deleteOwnedTask();
     }
 

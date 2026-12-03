@@ -77,6 +77,20 @@ public class VodEpisodeQueueExplicitTest {
         ReflectionHelpers.setField(VodConfig.get(), "sites", oldSites);
     }
 
+    @Test public void failedExplicitCommitDetachesTransferredLocalDraft() throws Exception {
+        var draft = draft("e2", SystemClock.elapsedRealtime());
+        ReflectionHelpers.setField(draft, "localProxyOwner", new NextEpisodePreload());
+        ReflectionHelpers.setField(draft, "localRawTransferred", true);
+        owner.outcome = VodAdvanceResult.PENDING_TRANSITION;
+        owner.rejectCommit = true;
+        assertTrue(queue.advanceExplicit(owner, target, draft, MediaMetadata.EMPTY));
+        assertEquals(1, fallbacks); assertEquals(0, commits);
+        assertFalse("failed commit must not leave its claimed local raw attached to a vanished queue",
+                ReflectionHelpers.<Boolean>getField(draft, "localQueueAttached"));
+        assertFalse("failed commit must release the raw ownership transferred out of the resolver",
+                ReflectionHelpers.<Boolean>getField(draft, "localRawTransferred"));
+    }
+
     @Test public void rejectedPreparedCallbackCannotCancelTheCurrentDanmakuRequest() throws Exception {
         Class<?> unsafe = Class.forName("sun.misc.Unsafe");
         var field = unsafe.getDeclaredField("theUnsafe"); field.setAccessible(true);
@@ -231,7 +245,7 @@ public class VodEpisodeQueueExplicitTest {
         Playback playback;
         VodAdvanceResult outcome;
         int starts, cancels, engineCommits;
-        boolean throwBefore, throwAfter;
+        boolean throwBefore, throwAfter, rejectCommit;
         Runnable onStart;
         List<String> danmaku;
         private FakeOwner() { super(null); }
@@ -246,7 +260,9 @@ public class VodEpisodeQueueExplicitTest {
             if (throwAfter) throw new IllegalStateException("target start failed");
             return outcome;
         }
-        @Override public boolean commitPreparedVod(PlaySpec next, String id) { engineCommits++; return true; }
+        @Override public PlaySpec appendLocalProxyPreparedVod(Result result, String id, MediaMetadata metadata,
+                com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease lease) { return createPreparedVodSpec(result, metadata); }
+        @Override public boolean commitPreparedVod(PlaySpec next, String id) { engineCommits++; return !rejectCommit; }
         @Override public void cancelPreparedVod(Player expected) { assertSame(playback.player, expected); cancels++; }
     }
 

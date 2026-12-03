@@ -176,14 +176,19 @@ public final class VodEpisodeQueue implements Player.Listener {
                 failQueuedItem(predecessorEnded);
             }
         } : null;
-        PlaySpec spec = owner.appendPreparedVod(result, slot.mediaId(), metadata, transport, mpvListener);
+        var localLease = draft.usesLocalProxyQueue() ? draft.leaseLocalProxyQueue(slot.mediaId()) : null;
+        PlaySpec spec = draft.usesLocalProxyQueue()
+                ? owner.appendLocalProxyPreparedVod(result, slot.mediaId(), metadata, localLease)
+                : owner.appendPreparedVod(result, slot.mediaId(), metadata, transport, mpvListener);
         if (spec == null) {
             trace(target, "engine_declined_queue");
+            if (localLease != null) localLease.close();
             if (transport != null) com.fongmi.android.tv.utils.Task.execute(transport::close);
             releaseTraffic.run();
             state.invalidate();
             return;
         }
+        if (draft.usesLocalProxyQueue()) draft.markLocalQueueAttached();
         pending = new Pending(owner, nativePlayer, previous, target, draft, slot.mediaId(), spec, releaseTraffic);
         samplePredecessor(nativePlayer);
         nativePlayer.addListener(this);
@@ -322,8 +327,12 @@ public final class VodEpisodeQueue implements Player.Listener {
             var kind = hls ? ShortDramaQueueCoordinator.MediaKind.HLS : ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_HTTP;
             var slot = state.acceptResolved(generation, next, new ShortDramaQueueCoordinator.ResolvedItem(
                     result.getRealUrl(), result.getHeader(), result.getFormat(), kind));
-            PlaySpec spec = slot == null ? null : owner.createPreparedVodSpec(result, metadata);
-            if (spec == null) { state.invalidate(); return false; }
+            var localLease = slot != null && draft.usesLocalProxyQueue() ? draft.leaseLocalProxyQueue(slot.mediaId()) : null;
+            PlaySpec spec = slot == null ? null : draft.usesLocalProxyQueue()
+                    ? owner.appendLocalProxyPreparedVod(result, slot.mediaId(), metadata, localLease)
+                    : owner.createPreparedVodSpec(result, metadata);
+            if (spec == null) { if (localLease != null) localLease.close(); state.invalidate(); return false; }
+            if (draft.usesLocalProxyQueue()) draft.markLocalQueueAttached();
             transport = draft.mpv() ? draft.takeTransport() : null;
             entry = new Pending(owner, nativePlayer, nativePlayer.getCurrentMediaItem(), target, draft,
                     slot.mediaId(), spec, () -> {});
@@ -408,7 +417,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         take();
         state.invalidate();
         if (commitEngine && !entry.owner().commitPreparedVod(entry.spec(), entry.mediaId())) {
-            entry.owner().cancelPreparedVod(entry.player());
+            cancelEntry(entry);
             refused = entry.target();
             onFallback.accept(cutover(entry), true);
             return;
@@ -457,7 +466,9 @@ public final class VodEpisodeQueue implements Player.Listener {
         explicitClaim = null;
         Pending entry = take();
         state.invalidate();
-        if (entry != null) entry.owner().cancelPreparedVod(entry.player());
+        if (entry != null) {
+            cancelEntry(entry);
+        }
     }
 
     public boolean failQueuedItem() {
@@ -470,17 +481,22 @@ public final class VodEpisodeQueue implements Player.Listener {
         Pending entry = take();
         state.invalidate();
         if (entry == null) return false;
-        if (entry.owner().getPlayer() != entry.player()) return true;
+        if (entry.owner().getPlayer() != entry.player()) { cancelEntry(entry); return true; }
         MediaItem active = entry.player().getCurrentMediaItem();
         boolean moved = active != null && entry.mediaId().equals(active.mediaId);
         boolean ended = entry.player().getPlaybackState() == Player.STATE_ENDED;
         boolean atEnd = predecessorDuration > 0 && entry.player().getCurrentPosition() >= predecessorDuration - 250;
-        entry.owner().cancelPreparedVod(entry.player());
+        cancelEntry(entry);
         refused = entry.target();
         if (explicit || !entry.draft().mpv() || predecessorEnded || moved || ended || atEnd || !entry.player().isPlaying()) {
             onFallback.accept(cutover(entry), explicit || predecessorEnded || moved || ended || atEnd);
         }
         return true;
+    }
+
+    private void cancelEntry(Pending entry) {
+        entry.owner().cancelPreparedVod(entry.player());
+        if (entry.draft().usesLocalProxyQueue()) entry.draft().detachLocalQueue();
     }
 
     private Pending take() {
@@ -525,18 +541,18 @@ public final class VodEpisodeQueue implements Player.Listener {
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ? ShortDramaQueueCoordinator.TransitionReason.AUTO
                         : ShortDramaQueueCoordinator.TransitionReason.MANUAL);
         state.invalidate();
-        if (entry.owner().getPlayer() != entry.player()) return;
+        if (entry.owner().getPlayer() != entry.player()) { cancelEntry(entry); return; }
         Cutover cutover = cutover(entry);
         if (transition == null || !entry.draft().isQueuedScopeCurrent() || !PlayerSetting.isAutoPlay() || !stillSelected.test(entry.target())
                 || !mpv && (entry.player().isCurrentMediaItemLive()
                         || !hasSupportedSuccessorVideo(entry.player().getCurrentTracks()))) {
-            entry.owner().cancelPreparedVod(entry.player());
+            cancelEntry(entry);
             refused = entry.target();
             onFallback.accept(cutover, true);
             return;
         }
         if (!entry.owner().commitPreparedVod(entry.spec(), entry.mediaId())) {
-            entry.owner().cancelPreparedVod(entry.player());
+            cancelEntry(entry);
             refused = entry.target();
             trace(entry.target(), "fallback_commit_rejected");
             onFallback.accept(cutover, true);

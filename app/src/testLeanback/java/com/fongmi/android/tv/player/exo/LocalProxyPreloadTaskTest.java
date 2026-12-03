@@ -79,6 +79,7 @@ public class LocalProxyPreloadTaskTest {
             @Override public MockResponse dispatch(RecordedRequest request) {
                 requests.add(request);
                 String path = request.getPath();
+                if (path.startsWith("/source-refresh")) return json("{\"parse\":0,\"url\":\"https://remotefixture.example/fresh.mp4\",\"format\":\"video/mp4\"}");
                 if ("/version".equals(path)) return json(versionOverride != null ? versionOverride : "{\"server\":\"VideoStreamProxy\",\"signature\":\"" + signature
                         + "\",\"version\":1,\"port\":" + server.getPort() + "}");
                 if ("/status".equals(path)) return json(statusOverride != null ? statusOverride :
@@ -148,6 +149,389 @@ public class LocalProxyPreloadTaskTest {
     private LocalProxyPreloadTask openCenc() throws IOException {
         var task = LocalProxyPreloadTask.open(origin + "/cenc/" + token("current") + "/video.mp4", client, calls::add, allowed::get);
         adapters.add(task); return task;
+    }
+
+    private Object queueLease(LocalProxyPreloadTask task, String mediaId, java.util.function.BooleanSupplier permission) throws Exception {
+        return LocalProxyPreloadTask.class.getMethod("queueLease", String.class, java.util.function.BooleanSupplier.class)
+                .invoke(task, mediaId, permission);
+    }
+
+    private androidx.media3.datasource.DataSource queuedSource(Object lease) throws Exception {
+        var factory = (androidx.media3.datasource.DataSource.Factory) lease.getClass()
+                .getMethod("dataSourceFactory", androidx.media3.datasource.cache.Cache.class).invoke(lease, cache);
+        return factory.createDataSource();
+    }
+
+    @Test public void queuedMediaReadsOnlyTheExactOwnedHelperUriWithoutOriginCredentials() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var permission = new AtomicBoolean(true);
+        Object lease = queueLease(task, "queue:e2", permission::get);
+        var data = queuedSource(lease);
+        try {
+            expectRefused(() -> data.open(new androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(origin + "/proxy/current").setLength(1024).build()));
+            data.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl())
+                    .setPosition(64 * 1024).setLength(4096).build());
+            byte[] buffer = new byte[4096]; assertEquals(4096, data.read(buffer, 0, buffer.length));
+            var request = requests.get(requests.size() - 1);
+            assertEquals(task.playbackUrl(), origin + request.getPath());
+            assertNull(request.getHeader("Authorization")); assertNull(request.getHeader("Cookie"));
+        } finally { data.close(); ((AutoCloseable) lease).close(); }
+        assertEquals("queue cancellation must preserve raw fallback's task", 2, tasks.size());
+    }
+
+    @Test public void queuedCancellationStopsReadsButKeepsTheOrdinaryFallbackTask() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        Object lease = queueLease(task, "queue:e2", () -> true); slow = true;
+        var data = queuedSource(lease); var executor = Executors.newSingleThreadExecutor();
+        var reading = new CountDownLatch(1);
+        Future<?> future = executor.submit(() -> {
+            try {
+                data.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl())
+                        .setPosition(64 * 1024).setLength(4096).build());
+                reading.countDown(); byte[] b = new byte[4096]; while (data.read(b, 0, b.length) != -1) { }
+            } catch (IOException expected) { } finally { try { data.close(); } catch (IOException ignored) { } }
+        });
+        try {
+            assertTrue(reading.await(3, TimeUnit.SECONDS)); ((AutoCloseable) lease).close();
+            future.get(2, TimeUnit.SECONDS);
+            assertEquals(2, tasks.size()); assertEquals(0, requests.stream().filter(r -> "DELETE".equals(r.getMethod())).count());
+        } finally { ((AutoCloseable) lease).close(); executor.shutdownNow(); }
+    }
+
+    @Test public void activatedQueueOwnsTaskBeyondPredecessorPermissionUntilPlaybackRelease() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var permission = new AtomicBoolean(true); Object lease = queueLease(task, "queue:e2", permission::get);
+        var activate = lease.getClass().getMethod("activate", String.class);
+        assertFalse((Boolean) activate.invoke(lease, "wrong:e3"));
+        assertTrue((Boolean) activate.invoke(lease, "queue:e2"));
+        permission.set(false); allowed.set(false); task.close();
+        var data = queuedSource(lease);
+        try {
+            data.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl())
+                    .setPosition(64 * 1024).setLength(4096).build());
+            byte[] b = new byte[4096]; assertEquals(4096, data.read(b, 0, b.length));
+        } finally { data.close(); ((AutoCloseable) lease).close(); }
+        assertTrue(deleted.await(3, TimeUnit.SECONDS)); assertEquals(Set.of("current"), tasks);
+    }
+
+    @Test public void revokedQueuedPermissionRefusesEvenAnAlreadyCachedPrefix() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var permission = new AtomicBoolean(true); Object lease = queueLease(task, "queue:e2", permission::get);
+        var data = queuedSource(lease); permission.set(false);
+        try {
+            expectRefused(() -> data.open(new androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(task.playbackUrl()).setLength(4096).build()));
+        } finally { data.close(); ((AutoCloseable) lease).close(); }
+        assertEquals(2, tasks.size());
+    }
+
+    @Test public void overlappingLocalPlayerRefreshPreservesTheOriginalPlaybackRestore() throws Exception {
+        var site = new com.fongmi.android.tv.bean.Site(); site.setKey("local-overlap-fixture"); site.setType(4); site.setApi(origin + "/source-refresh");
+        var config = com.fongmi.android.tv.api.config.VodConfig.get();
+        Object oldSites = org.robolectric.util.ReflectionHelpers.getField(config, "sites");
+        boolean enabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
+        com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+        org.robolectric.util.ReflectionHelpers.setField(config, "sites", List.of(site));
+        Class<?> unsafeType = Class.forName("sun.misc.Unsafe");
+        var unsafeField = unsafeType.getDeclaredField("theUnsafe"); unsafeField.setAccessible(true);
+        var manager = (com.fongmi.android.tv.player.PlayerManager) unsafeType.getMethod("allocateInstance", Class.class)
+                .invoke(unsafeField.get(null), com.fongmi.android.tv.player.PlayerManager.class);
+        com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer prepared = null;
+        try {
+            var task = open(); var original = source(); var rewritten = task.register(original, Map.of()); task.warm(cache, 64 * 1024);
+            var raw = new com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                    "line", "original-episode", com.fongmi.android.tv.api.config.VodConfig.getCid(), site.getHeader(), config.getFlags(),
+                    android.os.SystemClock.elapsedRealtime(), App.gson().toJson(original));
+            prepared = com.fongmi.android.tv.api.SiteApi.bindLocalProxyPrepared(raw, rewritten, task, origin + "/proxy/current");
+            Result queued = com.fongmi.android.tv.api.SiteApi.prepareLocalProxyQueueResult(prepared); assertNotNull(queued);
+            org.robolectric.util.ReflectionHelpers.setField(manager, "spec",
+                    com.fongmi.android.tv.player.engine.PlaySpec.from(queued, "work", androidx.media3.common.MediaMetadata.EMPTY));
+            org.robolectric.util.ReflectionHelpers.setField(manager, "playerType", com.fongmi.android.tv.setting.PlayerSetting.MPV);
+            var refresh = com.fongmi.android.tv.player.PlayerManager.class.getDeclaredMethod("refreshLocalProxyForPlayerSwitch", long.class, float.class, boolean.class);
+            refresh.setAccessible(true);
+            refresh.invoke(manager, 120_000L, 1.5f, true);
+            assertEquals(120_000L, org.robolectric.util.ReflectionHelpers.<Long>getField(manager, "pendingSwitchPositionMs").longValue());
+            org.robolectric.util.ReflectionHelpers.setField(manager, "prepareSeq", 1);
+            refresh.invoke(manager, 0L, 1f, false);
+            assertEquals("empty replacement player must not overwrite the original continuation position", 120_000L,
+                    org.robolectric.util.ReflectionHelpers.<Long>getField(manager, "pendingSwitchPositionMs").longValue());
+            assertEquals(1.5f, org.robolectric.util.ReflectionHelpers.<Float>getField(manager, "pendingSwitchSpeed"), 0f);
+            assertTrue("original repeat mode must survive overlapping asynchronous switches",
+                    org.robolectric.util.ReflectionHelpers.<Boolean>getField(manager, "pendingSwitchRepeat"));
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setField(manager, "spec", null);
+            org.robolectric.util.ReflectionHelpers.setField(manager, "prepareSeq", 2);
+            com.fongmi.android.tv.api.SiteApi.releaseLocalProxyPrepared(prepared);
+            org.robolectric.util.ReflectionHelpers.setField(config, "sites", oldSites);
+            com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(enabled);
+        }
+    }
+
+    @Test public void switchedPlayerResolvesTheOriginalEpisodeNotTheDeletedProxyUri() throws Exception {
+        var site = new com.fongmi.android.tv.bean.Site(); site.setKey("local-switch-fixture"); site.setType(4); site.setApi(origin + "/source-refresh");
+        var config = com.fongmi.android.tv.api.config.VodConfig.get();
+        Object oldSites = org.robolectric.util.ReflectionHelpers.getField(config, "sites");
+        var network = com.github.catvod.net.OkHttp.get();
+        Object oldPlayer = org.robolectric.util.ReflectionHelpers.getField(network, "player");
+        Object oldClient = org.robolectric.util.ReflectionHelpers.getField(network, "client");
+        boolean enabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
+        var freshClient = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build();
+        com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+        org.robolectric.util.ReflectionHelpers.setField(config, "sites", List.of(site));
+        org.robolectric.util.ReflectionHelpers.setField(network, "player", freshClient);
+        org.robolectric.util.ReflectionHelpers.setField(network, "client", freshClient);
+        com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer prepared = null;
+        try {
+            var task = open(); var original = source(); var rewritten = task.register(original, Map.of()); task.warm(cache, 64 * 1024);
+            var raw = new com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                    "line", "original-episode", com.fongmi.android.tv.api.config.VodConfig.getCid(), site.getHeader(), config.getFlags(),
+                    android.os.SystemClock.elapsedRealtime(), App.gson().toJson(original));
+            prepared = com.fongmi.android.tv.api.SiteApi.bindLocalProxyPrepared(raw, rewritten, task, origin + "/proxy/current");
+            Result queued = com.fongmi.android.tv.api.SiteApi.prepareLocalProxyQueueResult(prepared); assertNotNull(queued);
+            var lease = com.fongmi.android.tv.api.SiteApi.leaseLocalProxyQueue(prepared, "queue:next", () -> true);
+            assertTrue(lease.activate("queue:next")); lease.close();
+            assertTrue(deleted.await(3, TimeUnit.SECONDS)); assertEquals(Set.of("current"), tasks);
+            com.fongmi.android.tv.api.SiteApi.releaseLocalProxyPrepared(prepared);
+            var refresh = com.fongmi.android.tv.api.SiteApi.class.getMethod("refreshLocalProxyQueueResult", Result.class, int.class);
+            Result fresh = (Result) refresh.invoke(null, queued, com.fongmi.android.tv.setting.PlayerSetting.MPV);
+            assertEquals("https://remotefixture.example/fresh.mp4", fresh.getRealUrl());
+            assertFalse(com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(fresh));
+            var request = requests.stream().filter(r -> r.getPath().startsWith("/source-refresh")).findFirst().orElseThrow();
+            assertEquals("original-episode", request.getRequestUrl().queryParameter("play"));
+            assertEquals("line", request.getRequestUrl().queryParameter("flag"));
+            assertNotEquals(task.playbackUrl(), request.getRequestUrl().queryParameter("play"));
+        } finally {
+            com.fongmi.android.tv.api.SiteApi.releaseLocalProxyPrepared(prepared);
+            org.robolectric.util.ReflectionHelpers.setField(config, "sites", oldSites);
+            org.robolectric.util.ReflectionHelpers.setField(network, "player", oldPlayer);
+            org.robolectric.util.ReflectionHelpers.setField(network, "client", oldClient);
+            com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(enabled);
+            freshClient.connectionPool().evictAll(); freshClient.dispatcher().executorService().shutdownNow();
+        }
+    }
+
+    @Test public void sameMediaHardDecoderRetryRebuildsWithoutReleasingTheHelperOwner() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var lease = task.queueLease("queue:e2", () -> true); assertTrue(lease.activate("queue:e2"));
+        Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
+        var unsafeField = unsafeClass.getDeclaredField("theUnsafe"); unsafeField.setAccessible(true);
+        Object unsafe = unsafeField.get(null);
+        var allocate = unsafeClass.getMethod("allocateInstance", Class.class);
+        var engine = (HardRetryRecordingEngine) allocate.invoke(unsafe, HardRetryRecordingEngine.class);
+        engine.lease = lease;
+        var manager = (com.fongmi.android.tv.player.PlayerManager) allocate.invoke(unsafe, com.fongmi.android.tv.player.PlayerManager.class);
+        org.robolectric.util.ReflectionHelpers.setField(manager, "engine", engine);
+        var retry = com.fongmi.android.tv.player.PlayerManager.class.getDeclaredMethod("rebuildHardDecodeRetryEngine");
+        retry.setAccessible(true);
+        try {
+            retry.invoke(manager);
+            assertSame("same-media hard retry must retain the existing Exo engine owner", engine,
+                    org.robolectric.util.ReflectionHelpers.getField(manager, "engine"));
+            assertEquals(1, engine.rebuilds); assertEquals(0, engine.releases);
+            assertEquals("renderer retry must not delete the playback URI", 2, tasks.size());
+            assertTrue(lease.isCurrent());
+        } finally { engine.release(); }
+        assertTrue(deleted.await(3, TimeUnit.SECONDS)); assertEquals(Set.of("current"), tasks);
+    }
+
+    private static class HardRetryRecordingEngine extends com.fongmi.android.tv.player.engine.ExoPlayerEngine {
+        LocalProxyPreloadTask.QueueLease lease;
+        int rebuilds, releases;
+        private HardRetryRecordingEngine() { super(0, null); }
+        @Override public androidx.media3.common.Player rebuild(androidx.media3.common.Player.Listener listener) { rebuilds++; return null; }
+        @Override public void release() { releases++; if (lease != null) lease.close(); }
+    }
+
+    @Test public void queuedMediaHasAStallTimeoutWithoutAWholePlaybackDeadline() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        Object lease = queueLease(task, "queue:e2", () -> true); var data = queuedSource(lease);
+        try {
+            data.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl()).setPosition(64 * 1024).setLength(4096).build());
+            Set<Call> active = org.robolectric.util.ReflectionHelpers.getField(lease, "calls");
+            assertFalse(active.isEmpty());
+            for (Call call : active) assertEquals("normal playback must not be cut off by the speculative warm call deadline", 0, call.timeout().timeoutNanos());
+        } finally { data.close(); ((AutoCloseable) lease).close(); }
+    }
+
+    @Test public void acceptedTransitionCanFinishBufferingButCannotOutliveItsFreshHandoffPermission() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var queued = new AtomicBoolean(true); var fresh = new AtomicBoolean(true);
+        var factory = LocalProxyPreloadTask.class.getMethod("queueLease", String.class,
+                java.util.function.BooleanSupplier.class, java.util.function.BooleanSupplier.class);
+        var lease = factory.invoke(task, "queue:e2", (java.util.function.BooleanSupplier) queued::get,
+                (java.util.function.BooleanSupplier) fresh::get);
+        assertTrue((Boolean) lease.getClass().getMethod("beginTransition", String.class).invoke(lease, "queue:e2"));
+        queued.set(false);
+        assertTrue("an accepted switch must be able to buffer the successor while predecessor is no longer playing",
+                (Boolean) lease.getClass().getMethod("isCurrent").invoke(lease));
+        task.close();
+        assertFalse("raw-owner release during pending switch must defer to the fresh handoff owner",
+                org.robolectric.util.ReflectionHelpers.<Boolean>getField(task, "closed"));
+        var data = queuedSource(lease);
+        try {
+            data.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl())
+                    .setPosition(64 * 1024).setLength(4096).build());
+            byte[] b = new byte[4096]; assertEquals(4096, data.read(b, 0, b.length));
+        } finally { data.close(); }
+        fresh.set(false);
+        assertFalse((Boolean) lease.getClass().getMethod("isCurrent").invoke(lease));
+        assertFalse("expired pending handoff must not become active", (Boolean) lease.getClass()
+                .getMethod("activate", String.class).invoke(lease, "queue:e2"));
+        ((AutoCloseable) lease).close();
+        assertTrue(deleted.await(3, TimeUnit.SECONDS)); assertEquals(Set.of("current"), tasks);
+    }
+
+    @Test public void activeHelperSurvivesSourceRecreationUntilActualPlaybackRelease() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var lease = queueLease(task, "queue:e2", () -> true);
+        assertTrue((Boolean) lease.getClass().getMethod("activate", String.class).invoke(lease, "queue:e2"));
+        var oldSource = queuedSource(lease);
+        oldSource.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl()).setLength(4096).build());
+        oldSource.close();
+        assertEquals("a source release is not release of the active helper owner", 2, tasks.size());
+        var recreated = queuedSource(lease);
+        try {
+            recreated.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl()).setPosition(64 * 1024).setLength(4096).build());
+            byte[] buffer = new byte[4096]; assertEquals(4096, recreated.read(buffer, 0, buffer.length));
+        } finally { recreated.close(); ((AutoCloseable) lease).close(); }
+        assertTrue(deleted.await(3, TimeUnit.SECONDS)); assertEquals(Set.of("current"), tasks);
+    }
+
+    @Test public void reservingLocalDraftTransfersRawTaskInsteadOfDeletingIt() throws Exception {
+        var site = new com.fongmi.android.tv.bean.Site(); site.setKey("local-reserve-fixture"); site.setType(4); site.setApi("https://example.com/api");
+        var config = com.fongmi.android.tv.api.config.VodConfig.get();
+        Object oldSites = org.robolectric.util.ReflectionHelpers.getField(config, "sites");
+        boolean enabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
+        com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+        org.robolectric.util.ReflectionHelpers.setField(config, "sites", List.of(site));
+        var task = open(); var sourceResult = source(); var rewritten = task.register(sourceResult, Map.of());
+        task.warm(cache, 64 * 1024);
+        var raw = new com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                "line", "next", com.fongmi.android.tv.api.config.VodConfig.getCid(), site.getHeader(), config.getFlags(),
+                android.os.SystemClock.elapsedRealtime(), App.gson().toJson(sourceResult));
+        var prepared = com.fongmi.android.tv.api.SiteApi.bindLocalProxyPrepared(raw, rewritten, task, origin + "/proxy/current");
+        var owner = new NextEpisodePreload();
+        var target = new NextEpisodePreload.Target("work", site.getKey(), "line", "current", "line", "next");
+        var session = com.fongmi.android.tv.player.PlaybackAutoContextStore.process().snapshot().session();
+        var item = new androidx.media3.common.MediaItem.Builder().setUri(origin + "/proxy/current").build();
+        var player = (androidx.media3.common.Player) java.lang.reflect.Proxy.newProxyInstance(
+                androidx.media3.common.Player.class.getClassLoader(), new Class<?>[]{androidx.media3.common.Player.class},
+                (proxy, method, args) -> method.getName().equals("getCurrentMediaItem") ? item : null);
+        var ctor = NextEpisodePreload.PlaylistDraft.class.getDeclaredConstructor(Result.class,
+                com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer.class,
+                com.fongmi.android.tv.player.PlaybackAutoContext.SessionToken.class, boolean.class, androidx.media3.mpvplayer.VodMpvQueueTransport.class);
+        ctor.setAccessible(true);
+        var draft = ctor.newInstance(com.fongmi.android.tv.api.SiteApi.prepareLocalProxyQueueResult(prepared), prepared, session, false, null);
+        org.robolectric.util.ReflectionHelpers.setField(draft, "localProxyOwner", owner);
+        org.robolectric.util.ReflectionHelpers.setField(owner, "player", player);
+        org.robolectric.util.ReflectionHelpers.setField(owner, "current", item);
+        org.robolectric.util.ReflectionHelpers.setField(owner, "candidate", target);
+        org.robolectric.util.ReflectionHelpers.setField(owner, "currentSession", session);
+        org.robolectric.util.ReflectionHelpers.setField(owner, "heldRaw", prepared);
+        org.robolectric.util.ReflectionHelpers.setField(owner, "lastDraft", draft);
+        var resolved = (com.fongmi.android.tv.playback.vod.NextEpisodeResolution<Object>) org.robolectric.util.ReflectionHelpers.getField(owner, "resolved");
+        var record = Class.forName(NextEpisodePreload.class.getName() + "$Resolved").getDeclaredConstructors()[0]; record.setAccessible(true);
+        resolved.publish(new com.fongmi.android.tv.playback.vod.NextEpisodeResolution.Key("work", site.getKey(), "line", "line", "next"),
+                record.newInstance(session, item, prepared, draft), prepared.created());
+        try {
+            assertSame(draft, owner.takePlaylistResult(player, target, android.os.SystemClock.elapsedRealtime()));
+            assertFalse("claiming a local projection transfers, not closes, its raw helper task",
+                    org.robolectric.util.ReflectionHelpers.<Boolean>getField(task, "closed"));
+            assertNotNull(com.fongmi.android.tv.api.SiteApi.prepareLocalProxyQueueResult(prepared));
+            draft.closeUnused();
+            assertTrue("unused reserved local draft must eventually clean up its own task", deleted.await(3, TimeUnit.SECONDS));
+            assertEquals(Set.of("current"), tasks);
+        } finally {
+            owner.reset(); com.fongmi.android.tv.api.SiteApi.releaseLocalProxyPrepared(prepared);
+            org.robolectric.util.ReflectionHelpers.setField(config, "sites", oldSites);
+            com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(enabled);
+        }
+    }
+
+    @Test public void invalidatedQueuedLeaseCannotActivateOrReenableItsCancelledIo() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var permission = new AtomicBoolean(true); Object lease = queueLease(task, "queue:e2", permission::get);
+        permission.set(false);
+        assertFalse((Boolean) lease.getClass().getMethod("isCurrent").invoke(lease));
+        assertFalse("invalidated precommit permission must not become an active lease",
+                (Boolean) lease.getClass().getMethod("activate", String.class).invoke(lease, "queue:e2"));
+        assertFalse((Boolean) lease.getClass().getMethod("isCurrent").invoke(lease));
+        assertNull(org.robolectric.util.ReflectionHelpers.getField(task, "activeQueueLease"));
+        ((AutoCloseable) lease).close();
+        assertEquals("ordinary foreground fallback still owns the task", 2, tasks.size());
+    }
+
+    @Test public void cancelledQueueAlsoCancelsItsDeclaredSubtitleIo() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        Object lease = queueLease(task, "queue:e2", () -> true);
+        var sidecars = (okhttp3.Call.Factory) lease.getClass().getMethod("sidecarCalls", okhttp3.Call.Factory.class)
+                .invoke(lease, new OkHttpClient());
+        slow = true;
+        Call call = sidecars.newCall(new Request.Builder().url(task.playbackUrl()).header("Range", "bytes=65536-69631").build());
+        var reading = new CountDownLatch(1); var executor = Executors.newSingleThreadExecutor();
+        Future<?> future = executor.submit(() -> {
+            try (Response response = call.execute()) {
+                reading.countDown(); response.body().bytes();
+            } catch (IOException expected) { }
+        });
+        try {
+            assertTrue(reading.await(3, TimeUnit.SECONDS));
+            ((AutoCloseable) lease).close();
+            future.get(2, TimeUnit.SECONDS);
+            assertTrue("lease cancellation must interrupt a blocked sidecar read", call.isCanceled());
+            assertEquals("ordinary fallback's helper must remain registered", 2, tasks.size());
+        } finally { ((AutoCloseable) lease).close(); executor.shutdownNow(); }
+    }
+
+    @Test public void ownedLocalCandidateProjectsThroughTypedLeaseButNeverRemotePreparedTransport() throws Exception {
+        var site = new com.fongmi.android.tv.bean.Site(); site.setKey("local-queue-fixture"); site.setType(4); site.setApi("https://example.com/api");
+        var config = com.fongmi.android.tv.api.config.VodConfig.get();
+        Object previousSites = org.robolectric.util.ReflectionHelpers.getField(config, "sites");
+        boolean enabled = com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload();
+        com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(true);
+        org.robolectric.util.ReflectionHelpers.setField(config, "sites", List.of(site));
+        com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer prepared = null;
+        Object lease = null;
+        try {
+            var task = open(); var sourceResult = source(); var rewritten = task.register(sourceResult, Map.of());
+            task.warm(cache, 64 * 1024);
+            var raw = new com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(),
+                    "line", "next", com.fongmi.android.tv.api.config.VodConfig.getCid(), site.getHeader(), config.getFlags(),
+                    android.os.SystemClock.elapsedRealtime(), App.gson().toJson(sourceResult));
+            prepared = com.fongmi.android.tv.api.SiteApi.bindLocalProxyPrepared(raw, rewritten, task, origin + "/proxy/current");
+            assertNotNull(prepared);
+            var queued = com.fongmi.android.tv.api.SiteApi.prepareLocalProxyQueueResult(prepared);
+            assertNotNull("verified own helper candidate can enter the typed Exo queue path", queued);
+            assertFalse(com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(queued));
+            assertNull(com.fongmi.android.tv.api.SiteApi.prepareExoPlaylistResult(prepared, call -> fail("must not probe"), true));
+            assertNull(com.fongmi.android.tv.api.SiteApi.prepareMpvPlaylistResult(prepared));
+            lease = com.fongmi.android.tv.api.SiteApi.leaseLocalProxyQueue(prepared, "queue:next", () -> true);
+            assertNotNull(lease);
+            ((AutoCloseable) lease).close(); lease = null;
+            assertTrue("raw candidate remains available after cancelled Exo queue", com.fongmi.android.tv.api.SiteApi.canReuseExoPlaylistResult(prepared));
+            assertEquals(2, tasks.size());
+        } finally {
+            if (lease != null) ((AutoCloseable) lease).close();
+            com.fongmi.android.tv.api.SiteApi.releaseLocalProxyPrepared(prepared);
+            org.robolectric.util.ReflectionHelpers.setField(config, "sites", previousSites);
+            com.fongmi.android.tv.setting.PreloadSetting.putNextEpisodePreload(enabled);
+        }
+    }
+
+    @Test public void queuedLeaseRejectsRedirectsAndIgnoresAnUnrelatedCacheKey() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        Object lease = queueLease(task, "queue:e2", () -> true);
+        var data = queuedSource(lease);
+        try {
+            data.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl()).setKey("unrelated-cache")
+                    .setPosition(64 * 1024).setLength(4096).build());
+            byte[] b = new byte[4096]; assertEquals(4096, data.read(b, 0, b.length)); data.close();
+            redirect = true;
+            expectRefused(() -> data.open(new androidx.media3.datasource.DataSpec.Builder().setUri(task.playbackUrl())
+                    .setPosition(128 * 1024).setLength(4096).build()));
+            assertTrue("redirect must never contact a foreign origin", requests.stream().allMatch(r -> r.getRequestUrl().host().equals("127.0.0.1")));
+        } finally { data.close(); ((AutoCloseable) lease).close(); }
     }
 
     @Test public void cencCurrentTaskAndSuccessorKeyUseOnlyHelperDecryptRoute() throws Exception {

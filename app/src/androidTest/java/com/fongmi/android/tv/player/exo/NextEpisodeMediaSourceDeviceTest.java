@@ -67,6 +67,144 @@ import fi.iki.elonen.NanoHTTPD;
 public class NextEpisodeMediaSourceDeviceTest {
     private static final int MAX_BYTES = 2 * 1024 * 1024;
 
+    @Test public void ownedProxyLeasePreloadsNativePeriodAndAdvancesSamePlayer() throws Exception {
+        var engine = new AtomicReference<ExoPlayerEngine>();
+        var next = new AtomicReference<PlaySpec>();
+        var committed = new CountDownLatch(1);
+        var failure = new AtomicReference<Throwable>();
+        boolean enabled = PreloadSetting.isNextEpisodePreload();
+        boolean autoplay = PlayerSetting.isAutoPlay();
+        PreloadSetting.putNextEpisodePreload(true); PlayerSetting.putAutoPlay(true);
+        try (var bytes = new Fixture(makeMp4(context())); var helper = new QueueHelperFixture(bytes)) {
+            bytes.currentMp4 = bytes.mp4;
+            helper.start();
+            var task = LocalProxyPreloadTask.open(helper.url("proxy/current"), new okhttp3.OkHttpClient(), call -> {}, () -> true);
+            var source = com.fongmi.android.tv.bean.Result.fromJson("{\"parse\":0,\"format\":\"video/mp4\",\"url\":\"https://fixture.invalid/next.mp4\"}");
+            var rewritten = task.register(source, Map.of()); task.warm(MediaSourceFactory.getCache(), 64 * 1024);
+            var lease = task.queueLease("owned-next", () -> true, () -> true);
+            try {
+                main(() -> {
+                    engine.set(new ExoPlayerEngine(com.fongmi.android.tv.player.engine.PlayerEngine.HARD, new Player.Listener() {
+                        @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                            if (item != null && "owned-next".equals(item.mediaId) && next.get() != null) {
+                                if (engine.get().commitVodPlaylistItem(next.get(), item.mediaId)) committed.countDown();
+                            }
+                        }
+                        @Override public void onPlayerError(PlaybackException error) { failure.set(error); }
+                    }));
+                    engine.get().start(PlaySpec.from("owned-current", helper.url("current.mp4"), Map.of(), MediaMetadata.EMPTY), 0, true);
+                });
+                awaitPage(() -> engine.get().getPlayer().getPlaybackState() == Player.STATE_READY, 10_000, "fixture current must be ready");
+                main(() -> {
+                    next.set(PlaySpec.from(rewritten, "work", MediaMetadata.EMPTY));
+                    assertFalse(SiteApi.usesPreparedTransport(rewritten));
+                    assertTrue("typed owned lease must append without remote capability", engine.get().appendVodPlaylistItem(next.get(), "owned-next", lease));
+                });
+                var bufferedUs = new java.util.concurrent.atomic.AtomicLong(C.TIME_UNSET);
+                var pending = new java.util.concurrent.atomic.AtomicBoolean();
+                awaitPage(() -> {
+                    if (failure.get() != null) throw new AssertionError("fixture queued source failed: " + lease.queueRefusalReason(), failure.get());
+                    sampleNativeSuccessorPreload((ExoPlayer) engine.get().getPlayer(), bufferedUs, pending);
+                    return bufferedUs.get() == C.TIME_END_OF_SOURCE || bufferedUs.get() >= 2_000_000;
+                }, 6_000, "native proxy fixture must preload actual successor samples");
+                main(() -> assertEquals(com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.PENDING_TRANSITION,
+                        engine.get().advancePreparedVod(next.get(), "owned-next", null)));
+                assertTrue("accepted transition must commit the same native player", committed.await(5, TimeUnit.SECONDS));
+                main(() -> {
+                    assertEquals("owned-next", engine.get().getPlayer().getCurrentMediaItem().mediaId);
+                    assertEquals(1, engine.get().getPlayer().getMediaItemCount());
+                });
+                assertNull(failure.get());
+                System.out.println("ESP14_PROXY_NATIVE_FIXTURE preloadUs=" + bufferedUs.get() + " helperRequests=" + helper.nextRequests.get());
+            } catch (AssertionError error) {
+                throw new AssertionError("compact proxy native queue: refusal=" + lease.queueRefusalReason()
+                        + " nextRequests=" + helper.nextRequests.get() + " error=" + failure.get(), error);
+            } finally {
+                main(() -> { if (engine.get() != null) engine.get().release(); });
+                lease.close(); task.close();
+            }
+        } finally { PreloadSetting.putNextEpisodePreload(enabled); PlayerSetting.putAutoPlay(autoplay); }
+    }
+
+    private static final class QueueHelperFixture extends NanoHTTPD implements AutoCloseable {
+        private final Fixture media;
+        private String taskId;
+        final AtomicInteger nextRequests = new AtomicInteger();
+        QueueHelperFixture(Fixture media) { super("127.0.0.1", 5009); this.media = media; }
+        String url(String path) { return "http://127.0.0.1:" + getListeningPort() + "/" + path; }
+        @Override public Response serve(IHTTPSession request) {
+            String path = request.getUri();
+            if ("/version".equals(path)) return newFixedLengthResponse(Response.Status.OK, "application/json",
+                    "{\"server\":\"VideoStreamProxy\",\"signature\":\"catvod-video-stream-proxy\",\"version\":1,\"port\":" + getListeningPort() + "}");
+            if ("/status".equals(path)) return newFixedLengthResponse(Response.Status.OK, "application/json",
+                    "{\"current\":{\"concurrency\":1,\"chunkSize\":1048576,\"prefetchSegments\":1,\"segmentRetryCount\":1,\"passthrough\":false,\"cloudDriveType\":\"fixture\"}}");
+            if ("/task/additional".equals(path)) {
+                try {
+                    var body = new java.util.HashMap<String, String>(); request.parseBody(body);
+                    taskId = new org.json.JSONObject(body.get("postData")).getString("taskId");
+                    return newFixedLengthResponse(Response.Status.OK, "application/json", "{\"taskId\":\"" + taskId + "\",\"url\":\"/proxy/" + taskId + "\"}");
+                } catch (Exception error) { return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain", "invalid fixture task"); }
+            }
+            if (request.getMethod() == Method.DELETE) return newFixedLengthResponse(Response.Status.OK, "application/json", "{}");
+            if (path.equals("/proxy/" + taskId)) nextRequests.incrementAndGet();
+            return media.serve(request);
+        }
+        @Override public void close() { stop(); }
+    }
+
+    @Test public void optInSameSourceNativeQueueProbe() throws Exception {
+        org.junit.Assume.assumeTrue("same-source network probe requires opt-in",
+                "true".equals(InstrumentationRegistry.getArguments().getString("esp14LocalProxyLive")));
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.startActivitySync(new android.content.Intent(context(), com.fongmi.android.tv.ui.activity.HomeActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        awaitPage(() -> !VodConfig.get().getSites().isEmpty(), 20_000, "saved source configuration");
+        var history = com.fongmi.android.tv.bean.History.get().get(0);
+        com.fongmi.android.tv.api.loader.BaseLoader.get().getSpider(history.getSiteKey()).homeContent(false);
+        var result = SiteApi.playerContent(history.getSiteKey(), history.getVodFlag(), history.getEpisodeUrl(), PlayerSetting.EXO);
+        var task = LocalProxyPreloadTask.open(result.getRealUrl(), com.github.catvod.net.OkHttp.player(), call -> {}, () -> true);
+        var engine = new AtomicReference<ExoPlayerEngine>();
+        var failure = new AtomicReference<Throwable>();
+        var lease = new AtomicReference<LocalProxyPreloadTask.QueueLease>();
+        var diagnostic = new AtomicReference<>("not-sampled");
+        boolean enabled = PreloadSetting.isNextEpisodePreload(), autoplay = PlayerSetting.isAutoPlay();
+        PreloadSetting.putNextEpisodePreload(true); PlayerSetting.putAutoPlay(true);
+        try (var bytes = new Fixture(makeMp4(context(), 53))) {
+            bytes.currentMp4 = bytes.mp4; bytes.start();
+            SiteApi.PreparedVodPlayer raw;
+            try (var resolver = new com.fongmi.android.tv.playback.vod.isolation.VodResolveClient(context())) {
+                raw = SiteApi.preloadPythonPlayer(history.getSiteKey(), history.getVodFlag(), history.getEpisodeUrl(), resolver, null, false, result.getRealUrl());
+            }
+            assertNotNull(raw);
+            var rewritten = task.register(com.fongmi.android.tv.bean.Result.fromJson(raw.raw()), raw.headers());
+            task.warm(MediaSourceFactory.getCache(), 64 * 1024); lease.set(task.queueLease("source-probe-next", () -> true, () -> true));
+            main(() -> {
+                engine.set(new ExoPlayerEngine(com.fongmi.android.tv.player.engine.PlayerEngine.HARD, new Player.Listener() {
+                    @Override public void onPlayerError(PlaybackException error) { failure.set(error); }
+                }));
+                engine.get().start(PlaySpec.from("probe-current", bytes.url("current.mp4"), Map.of(), MediaMetadata.EMPTY), 0, true);
+            });
+            awaitPage(() -> engine.get().getPlayer().getPlaybackState() == Player.STATE_READY, 10_000, "controlled current reaches READY");
+            main(() -> assertTrue(engine.get().appendVodPlaylistItem(PlaySpec.from(rewritten, "work", MediaMetadata.EMPTY), "source-probe-next", lease.get())));
+            var bufferUs = new java.util.concurrent.atomic.AtomicLong(C.TIME_UNSET);
+            var pending = new java.util.concurrent.atomic.AtomicBoolean();
+            awaitPage(() -> {
+                if (failure.get() != null) throw new AssertionError("same-source native queue error", failure.get());
+                sampleNativeSuccessorPreload((ExoPlayer) engine.get().getPlayer(), bufferUs, pending, diagnostic);
+                return bufferUs.get() == C.TIME_END_OF_SOURCE || bufferUs.get() >= 2_000_000;
+            }, 20_000, "same-source native successor must preload two seconds of samples");
+        } catch (AssertionError error) {
+            throw new AssertionError("same-source native snapshot=" + diagnostic.get() + " refusal="
+                    + (lease.get() == null ? "no-lease" : lease.get().queueRefusalReason()), error);
+        } finally {
+            main(() -> { if (engine.get() != null) engine.get().release(); });
+            if (lease.get() != null) lease.get().close(); task.close();
+            PreloadSetting.putNextEpisodePreload(enabled); PlayerSetting.putAutoPlay(autoplay);
+            var status = new android.os.Bundle(); status.putString("stream", "ESP14_SAME_SOURCE_NATIVE " + diagnostic.get() + "\n");
+            instrumentation.sendStatus(2, status);
+        }
+    }
+
     @Test public void sharedBuilderHandsOffSeekableMp4WithoutOpeningItsStartupAgain() throws Exception {
         handoff(false);
     }
@@ -872,6 +1010,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         var history = histories.get(0);
         assertTrue("current source must support isolated Python resolution", SiteApi.supportsPythonPreload(history.getSiteKey()));
         assertTrue("existing user setting must permit next preload", PreloadSetting.isNextEpisodePreload());
+        boolean expectQueue = "true".equals(InstrumentationRegistry.getArguments().getString("esp14ProxyQueue"));
         String marker = "esp14-local-proxy-live-" + UUID.randomUUID();
         var journal = new ProxyLiveJournal();
         com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", marker);
@@ -906,7 +1045,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 player.set(nativeOwner);
                 if (requestedPlay.compareAndSet(false, true)) nativeOwner.play();
                 return nativeOwner.getPlaybackState() == Player.STATE_READY;
-            }, 30_000, "same source must reach READY");
+            }, 60_000, "same source must finish foreground resolution and reach READY");
             main(() -> {
                 assertTrue(player.get() instanceof ExoPlayer);
                 currentProxy.set(player.get().getCurrentMediaItem().localConfiguration.uri.toString());
@@ -926,7 +1065,8 @@ public class NextEpisodeMediaSourceDeviceTest {
             awaitPage(() -> {
                 journal.capture();
                 lastState.set(localProxyLiveState(page.get(), player.get()));
-                boolean ready = localProxyPrepared(page.get()) != null;
+                boolean ready = localProxyPrepared(page.get()) != null
+                        && (!expectQueue || player.get().getMediaItemCount() == 2);
                 if (!ready && "true".equals(InstrumentationRegistry.getArguments().getString("esp14StopOnProxyRefusal"))) {
                     String refusal = java.util.Arrays.stream(journal.text().split("\n"))
                             .filter(line -> line.contains("phase=proxy_preparation_declined"))
@@ -939,6 +1079,10 @@ public class NextEpisodeMediaSourceDeviceTest {
             main(() -> candidate.set(localProxyPrepared(page.get())));
             var prepared = candidate.get();
             assertNotNull(prepared);
+            if (expectQueue) main(() -> {
+                assertEquals("same player must prepare its successor before cutover", 2, player.get().getMediaItemCount());
+                assertEquals(0, player.get().getCurrentMediaItemIndex());
+            });
             assertTrue("actual next-episode bytes must be cached, not just a registered URL",
                     SiteApi.localProxyWarmedBytes(prepared) > 0
                             && SiteApi.localProxyWarmedBytes(prepared) <= 2 * 1024 * 1024);
@@ -958,18 +1102,50 @@ public class NextEpisodeMediaSourceDeviceTest {
             });
             boolean natural = "true".equals(InstrumentationRegistry.getArguments().getString("esp14NaturalNext"));
             if (!natural) {
+                if (expectQueue) {
+                    var preloadBufferUs = new java.util.concurrent.atomic.AtomicLong(C.TIME_UNSET);
+                    var nativeState = new java.util.concurrent.atomic.AtomicReference<>("not-sampled");
+                    var samplePending = new java.util.concurrent.atomic.AtomicBoolean();
+                    var observationBudget = new java.util.concurrent.atomic.AtomicLong();
+                    main(() -> observationBudget.set(Math.min(20_000, Math.max(1_000, player.get().getDuration()
+                            - player.get().getCurrentPosition() - 1_000))));
+                    long observeMs = observationBudget.get();
+                    try {
+                        awaitPage(() -> {
+                            journal.capture();
+                            if (player.get().getCurrentMediaItemIndex() != 0)
+                                throw new AssertionError("manual preload must be ready before automatic cutover");
+                            sampleNativeSuccessorPreload((ExoPlayer) player.get(), preloadBufferUs, samplePending, nativeState);
+                            return preloadBufferUs.get() == C.TIME_END_OF_SOURCE || preloadBufferUs.get() >= 2_000_000;
+                        }, observeMs, "successor native preload period must actually contain two seconds of samples");
+                    } catch (AssertionError failure) {
+                        throw new AssertionError("native successor " + nativeState.get(), failure);
+                    }
+                    com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                            "actor=queue phase=successor_prebuffer_verified bufferedUs=%d", preloadBufferUs.get());
+                }
+                awaitTransitionRecorder(instrumentation, journal);
                 var advance = page.get().getClass().getDeclaredMethod("checkNext");
                 advance.setAccessible(true);
                 main(() -> {
                     advancing.set(true);
+                    com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=queue phase=manual_transition_requested");
                     try { advance.invoke(page.get()); }
                     catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
                 });
             }
+            if (natural && InstrumentationRegistry.getArguments().getString("esp14RecordingAck") != null) {
+                awaitPage(() -> {
+                    journal.capture();
+                    return player.get().getCurrentMediaItemIndex() == 0
+                            && player.get().getDuration() - player.get().getCurrentPosition() <= 12_000;
+                }, 120_000, "natural transition recording must begin in the actual final runway");
+                awaitTransitionRecorder(instrumentation, journal);
+            }
             awaitPage(() -> {
                 journal.capture();
                 var item = player.get().getCurrentMediaItem();
-                return player.get().isPlaying() && player.get().getCurrentPosition() > 0 && item != null
+                return player.get().isPlaying() && player.get().getCurrentPosition() >= (expectQueue ? 3_000 : 1) && item != null
                         && item.localConfiguration != null
                         && (natural ? prepared.id().equals(localProxyHistoryEpisode(page.get()))
                         && !currentProxy.get().equals(item.localConfiguration.uri.toString())
@@ -979,7 +1155,13 @@ public class NextEpisodeMediaSourceDeviceTest {
             assertFalse("incremental evidence must not lose events before one-use checks", journal.incomplete);
             String events = journal.text();
             assertTrue(events.contains("phase=proxy_serial_resolving"));
-            assertTrue(events.contains("phase=fallback_reuse_result"));
+            if (expectQueue) {
+                assertTrue("successor must enter the native playlist before EOF", events.contains("actor=queue phase=queued"));
+                assertTrue("native or explicit queue transition must replace ordinary startup",
+                        events.contains("actor=queue phase=native_transition") || events.contains("actor=queue phase=explicit_next_accepted"));
+                assertFalse("accepted queue must not use the cold raw-result path", events.contains("phase=fallback_reuse_result"));
+                main(() -> org.junit.Assert.assertSame("queue handoff must retain the same underlying player", player.get(), localProxyOwnerPlayer(page.get())));
+            } else assertTrue(events.contains("phase=fallback_reuse_result"));
             long resolves = java.util.Arrays.stream(events.split("\n")).filter(line -> line.contains("actor=resolver")
                     && line.contains("phase=finished") && line.contains("outcome=resolved")).count();
             if (natural) assertTrue("natural next permits at most the early resolve and one fresh late result", resolves >= 1 && resolves <= 2);
@@ -991,7 +1173,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             var status = new android.os.Bundle();
             journal.capture();
             String[] decisions = java.util.Arrays.stream(journal.text().split("\n"))
-                    .filter(line -> line.contains("actor=prepare") || line.contains("actor=resolver"))
+                    .filter(line -> line.contains("actor=prepare") || line.contains("actor=resolver") || line.contains("actor=queue"))
                     .toArray(String[]::new);
             status.putString("stream", "ESP14_PROXY_LIVE " + lastState.get() + "\n"
                     + String.join("\n", java.util.Arrays.copyOfRange(decisions, Math.max(0, decisions.length - 32), decisions.length))
@@ -999,6 +1181,18 @@ public class NextEpisodeMediaSourceDeviceTest {
             instrumentation.sendStatus(2, status);
             main(() -> { if (player.get() != null) player.get().pause(); });
         }
+    }
+
+    private static void awaitTransitionRecorder(android.app.Instrumentation instrumentation, ProxyLiveJournal journal) {
+        String ackPath = InstrumentationRegistry.getArguments().getString("esp14RecordingAck");
+        if (ackPath == null) return;
+        assertTrue("recording synchronization path must be test-owned",
+                ackPath.matches("/sdcard/esp14-queue-record-[a-z0-9-]+\\.ack"));
+        var ready = new android.os.Bundle();
+        ready.putString("stream", "ESP14_QUEUE_RECORD_READY\n");
+        instrumentation.sendStatus(2, ready);
+        awaitPage(() -> { journal.capture(); return new File(ackPath).isFile(); }, 5_000,
+                "host must start the transition recording before advancing");
     }
 
     private static final class ProxyLiveJournal {
@@ -1029,6 +1223,77 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
 
         private String text() { return String.join("\n", events); }
+    }
+
+    private static void sampleNativeSuccessorPreload(ExoPlayer player,
+            java.util.concurrent.atomic.AtomicLong bufferedUs, java.util.concurrent.atomic.AtomicBoolean pending) {
+        sampleNativeSuccessorPreload(player, bufferedUs, pending, null);
+    }
+
+    private static void sampleNativeSuccessorPreload(ExoPlayer player,
+            java.util.concurrent.atomic.AtomicLong bufferedUs, java.util.concurrent.atomic.AtomicBoolean pending,
+            java.util.concurrent.atomic.AtomicReference<String> diagnostic) {
+        if (player.getMediaItemCount() != 2 || player.getCurrentMediaItemIndex() != 0
+                || !pending.compareAndSet(false, true)) return;
+        var timeline = player.getCurrentTimeline();
+        var window = timeline.getWindow(1, new androidx.media3.common.Timeline.Window());
+        Object expectedUid = timeline.getUidOfPeriod(window.firstPeriodIndex);
+        try {
+            Object internal = diagnosticField(player, "internalPlayer");
+            player.createMessage((type, payload) -> {
+                try {
+                    Object queue = diagnosticField(internal, "queue");
+                    var holders = new java.util.ArrayList<Object>((java.util.List<?>) diagnosticField(queue, "preloadPriorityList"));
+                    var loading = queue.getClass().getDeclaredMethod("getLoadingPeriod");
+                    loading.setAccessible(true);
+                    Object connected = loading.invoke(queue);
+                    if (connected != null) holders.add(connected);
+                    for (Object holder : holders) {
+                        if (!Boolean.TRUE.equals(diagnosticField(holder, "prepared"))) continue;
+                        var id = (MediaSource.MediaPeriodId) diagnosticField(diagnosticField(holder, "info"), "id");
+                        if (!expectedUid.equals(id.periodUid)) continue;
+                        var period = (androidx.media3.exoplayer.source.MediaPeriod) diagnosticField(holder, "mediaPeriod");
+                        bufferedUs.set(period.getBufferedPositionUs());
+                        if (diagnostic != null) {
+                            var tracks = new java.util.ArrayList<String>();
+                            String loaderState = "unknown";
+                            Object concrete = period;
+                            while (!concrete.getClass().getSimpleName().equals("ProgressiveMediaPeriod")) {
+                                try { concrete = diagnosticField(concrete, "mediaPeriod"); }
+                                catch (NoSuchFieldException absent) { break; }
+                            }
+                            if (concrete.getClass().getSimpleName().equals("ProgressiveMediaPeriod")) {
+                                var condition = (androidx.media3.common.util.ConditionVariable) diagnosticField(concrete, "loadCondition");
+                                var loader = (androidx.media3.exoplayer.upstream.Loader) diagnosticField(concrete, "loader");
+                                loaderState = "conditionOpen=" + condition.isOpen() + " loaderLoading=" + loader.isLoading()
+                                        + " fatal=" + loader.hasFatalError() + " finished=" + diagnosticField(concrete, "loadingFinished");
+                                var samples = (androidx.media3.exoplayer.source.SampleQueue[]) diagnosticField(concrete, "sampleQueues");
+                                for (var sample : samples) {
+                                    var format = sample.getUpstreamFormat();
+                                    tracks.add((format == null ? "unknown" : format.sampleMimeType) + ":"
+                                            + sample.getLargestQueuedTimestampUs() + ":" + sample.getWriteIndex());
+                                }
+                            }
+                            diagnostic.set("bufferedUs=" + bufferedUs.get() + " nextLoadUs=" + period.getNextLoadPositionUs()
+                                    + " loading=" + period.isLoading() + " " + loaderState + " tracks=" + tracks);
+                        }
+                        break;
+                    }
+                } catch (ReflectiveOperationException failure) { throw new AssertionError("pinned native preload snapshot unavailable", failure); }
+                finally { pending.set(false); }
+            }).send();
+        } catch (ReflectiveOperationException failure) {
+            pending.set(false); throw new AssertionError("pinned player preload snapshot unavailable", failure);
+        }
+    }
+
+    private static Object diagnosticField(Object owner, String name) throws ReflectiveOperationException {
+        for (Class<?> type = owner.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                var field = type.getDeclaredField(name); field.setAccessible(true); return field.get(owner);
+            } catch (NoSuchFieldException absent) { }
+        }
+        throw new NoSuchFieldException(name);
     }
 
     private static String localProxyHistoryEpisode(com.fongmi.android.tv.ui.activity.VideoActivity page) {

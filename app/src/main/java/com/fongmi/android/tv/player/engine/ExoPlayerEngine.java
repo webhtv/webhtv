@@ -69,6 +69,8 @@ public class ExoPlayerEngine implements PlayerEngine {
     private PlaySpec spec;
     private PlaySpec queuedVod;
     private String queuedVodId;
+    private com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease queuedProxyLease;
+    private com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease activeProxyLease;
     private ExoPlayer.PreloadConfiguration previousVodPreload;
     private String activeFormat;
     private ExoPlayer player;
@@ -137,6 +139,8 @@ public class ExoPlayerEngine implements PlayerEngine {
 
         @Override
         public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+            if (queuedProxyLease != null && newPosition.mediaItem != null
+                    && Objects.equals(queuedVodId, newPosition.mediaItem.mediaId)) queuedProxyLease.beginTransition(queuedVodId);
             if (player.isPlaying() && firstFrameRendered) armTunnelingProgressWatchdog();
         }
 
@@ -196,11 +200,17 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public boolean appendVodPlaylistItem(PlaySpec next, String mediaId) {
+        return appendVodPlaylistItem(next, mediaId, null);
+    }
+
+    public boolean appendVodPlaylistItem(PlaySpec next, String mediaId,
+            com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease localLease) {
         if (player == null || next == null || queuedVod != null || spec == null || spec.getDrm() != null
                 || !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
                 || spec.isParseSource() || next.getDrm() != null || next.isParseSource()
                 || !com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
-                || !com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                || (localLease == null ? !com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                        : !localLease.matches(next.getUrl(), mediaId))
                 || player.getMediaItemCount() != 1 || player.getCurrentMediaItemIndex() != 0
                 || player.getCurrentMediaItem() == null || mediaId.equals(player.getCurrentMediaItem().mediaId)
                 || player.isCurrentMediaItemLive() || player.isPlayingAd() || player.getShuffleModeEnabled()
@@ -210,7 +220,9 @@ public class ExoPlayerEngine implements PlayerEngine {
         if (hdr.hdr10FallbackActive() || hdr.p81ConversionActive()) return false;
         try {
             MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
-            var source = ExoUtil.createQueuedVodSource(item, assSession);
+            var source = localLease == null ? ExoUtil.createQueuedVodSource(item, assSession)
+                    : ExoUtil.createQueuedVodSource(item, assSession, localLease);
+            queuedProxyLease = localLease;
             queuedVod = next;
             queuedVodId = mediaId;
             previousVodPreload = player.getPreloadConfiguration();
@@ -233,7 +245,8 @@ public class ExoPlayerEngine implements PlayerEngine {
         if (transport != null || player == null || next == null || spec == null
                 || mediaId == null || mediaId.isBlank() || spec.getDrm() != null || next.getDrm() != null
                 || spec.isParseSource() || next.isParseSource() || next.getUrl() == null || next.getUrl().isBlank()
-                || !com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                || (!com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                        && (queuedProxyLease == null || queuedVod != next || !queuedProxyLease.matches(next.getUrl(), mediaId)))
                 || player.getCurrentMediaItem() == null || mediaId.equals(player.getCurrentMediaItem().mediaId)
                 || player.isCurrentMediaItemLive() || player.isPlayingAd() || player.getShuffleModeEnabled()
                 || player.getRepeatMode() != Player.REPEAT_MODE_OFF || player.getVideoFormat() == null
@@ -246,6 +259,7 @@ public class ExoPlayerEngine implements PlayerEngine {
             if (queuedVod != next || !Objects.equals(queuedVodId, mediaId)
                     || player.getMediaItemCount() != 2 || player.getCurrentMediaItemIndex() != 0
                     || !mediaId.equals(player.getMediaItemAt(1).mediaId)) return VodAdvanceResult.REJECTED;
+            if (queuedProxyLease != null && !queuedProxyLease.beginTransition(mediaId)) return VodAdvanceResult.REJECTED;
             try {
                 player.seekToDefaultPosition(1);
                 return VodAdvanceResult.PENDING_TRANSITION;
@@ -267,6 +281,10 @@ public class ExoPlayerEngine implements PlayerEngine {
         if (player == null || queuedVod != next || !Objects.equals(queuedVodId, mediaId)
                 || player.getMediaItemCount() != 2 || player.getCurrentMediaItemIndex() != 1
                 || player.getCurrentMediaItem() == null || !mediaId.equals(player.getCurrentMediaItem().mediaId)) return false;
+        if (queuedProxyLease != null && !queuedProxyLease.activate(mediaId)) return false;
+        closeActiveProxyLease();
+        activeProxyLease = queuedProxyLease;
+        queuedProxyLease = null;
         restoreVodPreloadConfiguration();
         queuedVod = null;
         queuedVodId = null;
@@ -290,7 +308,14 @@ public class ExoPlayerEngine implements PlayerEngine {
     public boolean claimVodQueueRefusal(Throwable error) {
         return queuedVod != null && queuedVodId != null
                 && com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(error, queuedVodId)
-                && com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(queuedVod.getParseResult(), error);
+                && (queuedProxyLease != null
+                        || com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(queuedVod.getParseResult(), error));
+    }
+
+    public boolean claimLocalProxyPlaybackRefusal(Throwable error, String mediaId) {
+        if (activeProxyLease == null || !com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(error, mediaId)) return false;
+        closeActiveProxyLease();
+        return true;
     }
 
     @Override
@@ -306,6 +331,13 @@ public class ExoPlayerEngine implements PlayerEngine {
         }
         queuedVod = null;
         queuedVodId = null;
+        if (queuedProxyLease != null) queuedProxyLease.close();
+        queuedProxyLease = null;
+    }
+
+    private void closeActiveProxyLease() {
+        if (activeProxyLease != null) activeProxyLease.close();
+        activeProxyLease = null;
     }
 
     private void restoreVodPreloadConfiguration() {
@@ -329,6 +361,7 @@ public class ExoPlayerEngine implements PlayerEngine {
     @Override
     public void release() {
         cancelVodPlaylistItem();
+        closeActiveProxyLease();
         compressedAudioDirectPolicy.resetOutputProgress();
         Runnable cacheRelease = null;
         if (cacheSessionActive) {
@@ -612,6 +645,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, boolean playWhenReady) {
+        if (this.spec != spec) closeActiveProxyLease();
         prepareDolbyVisionForStart(spec);
         finishDecoderRuntimeAttempt();
         lockCompatibleFrameSchedulingDecision();
@@ -629,6 +663,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, long position, boolean playWhenReady) {
+        if (this.spec != spec) closeActiveProxyLease();
         prepareDolbyVisionForStart(spec);
         finishDecoderRuntimeAttempt();
         lockCompatibleFrameSchedulingDecision();
