@@ -2070,8 +2070,8 @@ public class VideoActivityLayoutTest {
         Path playbackPath = findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "PlaybackActivity.java"));
         String playback = new String(Files.readAllBytes(playbackPath), StandardCharsets.UTF_8);
         int hook = playback.indexOf("protected void onSeekStarted()");
-        int seekTo = playback.indexOf("protected void seekTo(long time)");
-        int seekHook = playback.indexOf("onSeekStarted();", seekTo);
+        int seekTo = playback.indexOf("protected boolean seekTo(long deltaMs)");
+        int seekHook = playback.indexOf("onSeekStarted(finalTarget);", seekTo);
         int controllerSeek = playback.indexOf("mController.seekTo", seekHook);
         int releaseController = playback.indexOf("private void releaseController()");
         int clearSeekPlayer = playback.indexOf("getSeekView().setPlayer(null);", releaseController);
@@ -2085,18 +2085,18 @@ public class VideoActivityLayoutTest {
         int seekMethod = seek.indexOf("private void seekToTimeBarPosition");
         int commandPlayer = seek.indexOf("Player commandPlayer = player;", seekMethod);
         int nullGuard = seek.indexOf("if (commandPlayer == null)", commandPlayer);
-        int notify = seek.indexOf("seekListener.onSeekStarted();", nullGuard);
+        int notify = seek.indexOf("seekListener.onSeekStarted(positionMs);", nullGuard);
         int playerSeek = seek.indexOf("commandPlayer.seekTo(positionMs);", notify);
         int playerPlay = seek.indexOf("commandPlayer.play();", playerSeek);
 
         Path mobilePath = findMobileJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java"));
         String mobile = new String(Files.readAllBytes(mobilePath), StandardCharsets.UTF_8);
-        int mobileOverride = mobile.indexOf("protected void onSeekStarted()");
+        int mobileOverride = mobile.indexOf("protected void onSeekStarted(long targetMs)");
         int mobileShow = mobile.indexOf("showProgress();", mobileOverride);
 
         Path leanbackPath = findLeanbackJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java"));
         String leanback = new String(Files.readAllBytes(leanbackPath), StandardCharsets.UTF_8);
-        int leanbackOverride = leanback.indexOf("protected void onSeekStarted()");
+        int leanbackOverride = leanback.indexOf("protected void onSeekStarted(long targetMs)");
         int leanbackShow = leanback.indexOf("showProgress();", leanbackOverride);
 
         assertTrue(playbackPath + " is missing onSeekStarted", hook >= 0);
@@ -3584,14 +3584,14 @@ public class VideoActivityLayoutTest {
     private static void assertSeekProgressFallback(Path sourcePath, String source) {
         int field = source.indexOf("private Runnable mSeekProgressFallback;");
         int init = source.indexOf("mSeekProgressFallback = this::hideSeekProgressIfReady;");
-        int started = source.indexOf("protected void onSeekStarted()");
+        int started = source.indexOf("protected void onSeekStarted(long targetMs)");
         int pending = source.indexOf("mSeekProgressPending = true;", started);
         int show = source.indexOf("showProgress();", pending);
-        int arm = source.indexOf("App.post(mSeekProgressFallback, SEEK_PROGRESS_MIN_VISIBLE_MS);", show);
+        int arm = source.indexOf("App.post(mSeekProgressFallback, SEEK_PROGRESS_RECHECK_MS);", show);
         int helper = source.indexOf("private void hideSeekProgressIfReady()");
-        int gate = source.indexOf("if (!canHideSeekProgress()) return;", helper);
-        int close = source.indexOf("mSeekProgressPending = false;", gate);
-        int reveal = source.indexOf("showPlaybackContent();", close);
+        int gate = source.indexOf("if (canHideSeekProgress()) {", helper);
+        int close = source.indexOf("closeSeekProgress(\"reached\");", gate);
+        int reveal = source.indexOf("App.post(mSeekProgressFallback, SEEK_PROGRESS_RECHECK_MS);", close);
         int stale = source.indexOf("private void hidePlaybackProgressIfStale()");
         int staleGate = source.indexOf("if (!canHideSeekProgress()) return;", stale);
         int destroy = source.indexOf("protected void onDestroy()");
@@ -3601,8 +3601,9 @@ public class VideoActivityLayoutTest {
         assertTrue("seek fallback runnable must be initialized", init > field);
         // 窗口必须先于 showProgress() 打开：它内部立刻投递的网速 ticker 是本次症状的直接执行者。
         assertTrue("seek must open the pending window before showing loading", started > 0 && pending > started && show > pending);
-        assertTrue("seek must arm the minimum-visible timer after showing loading", arm > show);
-        assertTrue("seek fallback must only clear loading through the seek gate", gate > helper && close > gate && reveal > close);
+        assertTrue("seek must arm the sub-ticker recheck after showing loading", arm > show);
+        assertTrue("seek fallback must only clear loading through the seek gate", gate > helper && close > gate);
+        assertTrue("seek fallback must recheck itself without waiting for the traffic ticker", reveal > close);
         assertTrue("the traffic-ticker fallback must respect the same seek gate", staleGate > stale);
         assertTrue("seek fallback callback must be removed on destroy", destroyRemove > destroy);
     }

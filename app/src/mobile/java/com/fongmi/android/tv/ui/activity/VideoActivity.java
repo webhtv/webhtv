@@ -283,7 +283,22 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
      * 相邻两次采样的字节差算出的：窗口短于一跳就永远只能拿到没有间隔的首跳（空白）。
      * 取 1.2s 留出余量，避免收圈与首跳采样同帧竞争。
      */
-    private static final long SEEK_PROGRESS_MIN_VISIBLE_MS = 1200L;
+    /**
+     * seek 生效判定的位置容差。与 {@code CustomSeekView} 的落地判定同量级（1.5s），
+     * 覆盖「seek 落到关键帧」时目标与真实位置的小偏差。
+     */
+    private static final long SEEK_PROGRESS_REACH_TOLERANCE_MS = 1500L;
+    /** seek 窗口重判间隔：位置一落到目标就收，不再等一秒一跳的网速 ticker。 */
+    private static final long SEEK_PROGRESS_RECHECK_MS = 150L;
+    /** seek 窗口的绝对上限：信号缺失（引擎不推进位置）时兜底收圈，防止永久转圈。 */
+    private static final long SEEK_PROGRESS_CEILING_MS = 3000L;
+    /**
+     * 已缓冲范围内跳转时抑制 BUFFERING 闪圈的时长。
+     *
+     * <p>这类跳转引擎只在百毫秒级完成，期间的 BUFFERING 是过场：此时把圈亮出来，
+     * 就会出现「画面已经在放、圈还挂着」的自相矛盾。抑制窗只需盖过这一次过场。
+     */
+    private static final long SEEK_PROGRESS_SUPPRESS_MS = 600L;
     private static final long LYRICS_OFFSET_MIN_MS = -5000L;
     private static final long LYRICS_OFFSET_MAX_MS = 5000L;
     private static final long LYRICS_OFFSET_STEP_MS = 500L;
@@ -622,8 +637,12 @@ private int mAudioBackgroundRandomNonce;
     private Runnable mR3;
     private Runnable mR4;
     private Runnable mSeekProgressFallback;
+    private Runnable mSeekProgressCeiling;
     private boolean mSeekProgressPending;
     private long mSeekProgressStartedAtMs;
+    private long mSeekProgressTargetMs = C.TIME_UNSET;
+    private boolean mSeekProgressForward = true;
+    private long mSeekProgressSuppressedUntilMs;
     private Runnable mTmdbDetailTimeout;
     private Clock mClock;
     private MpvPlayer mDiscMenuPlayer;
@@ -1950,6 +1969,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mR3 = this::setOrient;
         mR4 = this::showEmpty;
         mSeekProgressFallback = this::hideSeekProgressIfReady;
+        mSeekProgressCeiling = this::onSeekProgressCeiling;
         setRecyclerView();
         setVideoView();
         setViewModel();
@@ -2108,7 +2128,7 @@ private void setupSeekPreview() {
                         player() == null ? -1 : player().getPosition(), canPreviewSeek());
                 if (!canPreviewSeek()) return;
                 boolean wasPlaying = player() != null && player().isPlaying();
-                onSeekStarted();
+                onSeekStarted(positionMs);
                 markPreviewSeek(positionMs);
                 pinSeekDisplay(positionMs);
                 // 先停掉正在跑的补帧会话，把 SMB 连接让给这次跳转；否则抽帧和 seek 抢同一条连接，
@@ -8754,8 +8774,10 @@ private void setupSeekPreview() {
             case Player.STATE_BUFFERING:
                 // 缓冲/卡顿时挂起后台抽帧，别和播放抢带宽
                 TrickplayStore.setPlayerBusy(true);
-                // 播放器缓冲时始终显示加载动画（转圈+流量），不管 TMDB 内容是否加载完成
-                showProgress();
+                // 播放器缓冲时始终显示加载动画（转圈+流量），不管 TMDB 内容是否加载完成。
+                // 例外：已缓冲范围内的跳转本身就在百毫秒级完成，这次 BUFFERING 只是过场，
+                // 亮圈会变成「画面在放、圈还在转」，所以抑制窗内不显示。
+                if (!isSeekProgressSuppressed()) showProgress();
                 break;
             case Player.STATE_READY:
                 hideError();
@@ -8840,7 +8862,9 @@ private void setupSeekPreview() {
      */
     private boolean canHideSeekProgress() {
         if (!mSeekProgressPending) return true;
-        if (SystemClock.elapsedRealtime() - mSeekProgressStartedAtMs < SEEK_PROGRESS_MIN_VISIBLE_MS) return false;
+        // 不认「READY」这个读数：引擎会在 seek 尚未生效时就报 READY（假 READY）。
+        // 唯一可信的生效证据是播放位置真的落到了目标上。
+        if (!isSeekTargetReached()) return false;
         return service() != null
                 && player() != null
                 && !player().isReleased()
@@ -8849,13 +8873,55 @@ private void setupSeekPreview() {
                 && (!player().isLoading() || player().isPlaying());
     }
 
+    /** 播放位置是否已经落到（或越过）本次跳转目标，而不是停在旧位置。 */
+    private boolean isSeekTargetReached() {
+        if (mSeekProgressTargetMs == C.TIME_UNSET) return true;
+        if (player() == null || player().isReleased()) return true;
+        long position = player().getPosition();
+        return mSeekProgressForward
+                ? position >= mSeekProgressTargetMs - SEEK_PROGRESS_REACH_TOLERANCE_MS
+                : position <= mSeekProgressTargetMs + SEEK_PROGRESS_REACH_TOLERANCE_MS;
+    }
+
+    /** 目标是否落在当前已缓冲（含磁盘缓存）范围内：这类跳转不需要等网络。 */
+    private boolean isBufferedSeekTarget(long targetMs) {
+        if (player() == null || player().isReleased() || player().isEmpty()) return false;
+        long position = player().getPosition();
+        return targetMs >= position && targetMs <= position + player().getBufferedDuration();
+    }
+
+    private boolean isSeekProgressSuppressed() {
+        return mSeekProgressPending || SystemClock.elapsedRealtime() < mSeekProgressSuppressedUntilMs;
+    }
+
+    private void onSeekProgressCeiling() {
+        if (!mSeekProgressPending) return;
+        SpiderDebug.log("playback", "seek-progress ceiling target=%d position=%d state=%d loading=%b",
+                mSeekProgressTargetMs,
+                player() == null ? -1 : player().getPosition(),
+                player() == null ? -1 : player().getPlaybackState(),
+                player() != null && player().isLoading());
+        closeSeekProgress("ceiling");
+    }
+
+    private void closeSeekProgress(String reason) {
+        App.removeCallbacks(mSeekProgressFallback, mSeekProgressCeiling);
+        mSeekProgressPending = false;
+        mSeekProgressStartedAtMs = 0;
+        SpiderDebug.log("playback", "seek-progress close reason=%s target=%d", reason, mSeekProgressTargetMs);
+        showPlaybackContent();
+    }
+
     private void hideSeekProgressIfReady() {
         if (!mSeekProgressPending) return;
         if (service() == null || player() == null || player().isReleased() || player().isEmpty()) return;
         if (!isOwner()) return;
-        if (!canHideSeekProgress()) return;
-        mSeekProgressPending = false;
-        showPlaybackContent();
+        if (canHideSeekProgress()) {
+            closeSeekProgress("reached");
+            return;
+        }
+        // 不挂在一秒一跳的网速 ticker 上：位置一落到目标就要能收，否则最快也要多等一跳。
+        App.post(mSeekProgressFallback, SEEK_PROGRESS_RECHECK_MS);
     }
 
     /**
@@ -8878,18 +8944,34 @@ private void setupSeekPreview() {
     }
 
     @Override
-    protected void onSeekStarted() {
-        App.removeCallbacks(mSeekProgressFallback);
+    protected void onSeekStarted(long targetMs) {
+        App.removeCallbacks(mSeekProgressFallback, mSeekProgressCeiling);
         // 用户自己拖/点了跳转，就取消启动时的「续播位置」：以前这条在 READY 后仍会再跳一次，
         // 把刚跳好的位置拉回原处（屏显到了、画面却还在原位）。
         tmdbHistoryResumePending = false;
         previewCommitTarget = C.TIME_UNSET;
+        mSeekProgressPending = false;
+        mSeekProgressStartedAtMs = 0;
+        mSeekProgressTargetMs = targetMs;
+        if (targetMs != C.TIME_UNSET && isBufferedSeekTarget(targetMs)) {
+            // 目标已在缓冲范围内：引擎只需要解码，实测百毫秒级。不开窗、也不让随后的
+            // BUFFERING 把圈闪出来——画面在放的时候不该有圈。
+            mSeekProgressForward = true;
+            mSeekProgressSuppressedUntilMs = SystemClock.elapsedRealtime() + SEEK_PROGRESS_SUPPRESS_MS;
+            SpiderDebug.log("playback", "seek-progress skip target=%d position=%d buffered=%d",
+                    targetMs, player() == null ? -1 : player().getPosition(),
+                    player() == null ? -1 : player().getBufferedDuration());
+            return;
+        }
+        mSeekProgressSuppressedUntilMs = 0;
+        mSeekProgressForward = targetMs == C.TIME_UNSET || player() == null || targetMs >= player().getPosition();
         // 窗口必须在 showProgress() 之前打开：它内部会立刻投递网速 ticker，
         // 那个 ticker 的兜底收口会读到尚未开始 seek 的 READY。
         mSeekProgressPending = true;
         mSeekProgressStartedAtMs = SystemClock.elapsedRealtime();
         showProgress();
-        App.post(mSeekProgressFallback, SEEK_PROGRESS_MIN_VISIBLE_MS);
+        App.post(mSeekProgressFallback, SEEK_PROGRESS_RECHECK_MS);
+        App.post(mSeekProgressCeiling, SEEK_PROGRESS_CEILING_MS);
     }
 
     @Override
@@ -10997,7 +11079,7 @@ private void checkOrientation() {
         Timer.get().reset();
         DanmakuApi.cancel(mDanmakuOwnerTag);
         RefreshEvent.keep();
-        App.removeCallbacks(mR1, mR2, mR3, mR4, mSeekProgressFallback, mTmdbDetailTimeout);
+        App.removeCallbacks(mR1, mR2, mR3, mR4, mSeekProgressFallback, mSeekProgressCeiling, mTmdbDetailTimeout);
         mViewModel.getResult().removeObserver(mObserveDetail);
         mViewModel.getPlayer().removeObserver(mObservePlayer);
         mViewModel.getSearch().removeObserver(mObserveSearch);

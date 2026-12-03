@@ -30,7 +30,8 @@ import java.util.function.LongSupplier;
 public class CustomSeekView extends FrameLayout implements Player.Listener, TimeBar.OnScrubListener {
 
     public interface SeekListener {
-        void onSeekStarted();
+        /** @param targetMs 本次跳转的目标位置，供宿主用「位置是否真到目标」判定生效。 */
+        void onSeekStarted(long targetMs);
     }
 
     private static final String TAG = "CustomSeekView";
@@ -279,7 +280,7 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
             updateProgress();
             return;
         }
-        if (seekListener != null) seekListener.onSeekStarted();
+        if (seekListener != null) seekListener.onSeekStarted(positionMs);
         beginPendingSeek(positionMs);
         commandPlayer.seekTo(positionMs);
         updateProgress();

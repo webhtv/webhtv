@@ -784,6 +784,17 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private long previewSeekTargetMs = -1L;
 
     protected void onSeekStarted() {
+        onSeekStarted(C.TIME_UNSET);
+    }
+
+    /**
+     * 跳转入口带上真实目标位置。
+     *
+     * <p>子类据此用「播放位置是否真的落到目标」判断 seek 是否生效，而不是用「READY 读数」
+     * 或「最小可见时长」去猜：引擎会在 seek 尚未生效时先报 READY，那是假信号。
+     * {@link C#TIME_UNSET} 表示调用方拿不到目标（只按状态收口）。
+     */
+    protected void onSeekStarted(long targetMs) {
     }
 
     /** 预览条自己提交了一次跳转：记下目标与时刻，供同页其他跳转入口让路。 */
@@ -1009,7 +1020,6 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected boolean seekTo(long deltaMs) {
-        onSeekStarted();
         long targetMs = Math.max(0, player().getPosition() + deltaMs);
         long durationMs = player().getDuration();
         boolean seekToEnd = durationMs > 0 && targetMs >= durationMs;
@@ -1018,6 +1028,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             SpiderDebug.log("playback", "seek-stray drop target=%d keeper=%d delta=%d", finalTarget, previewSeekTargetMs, deltaMs);
             return false;
         }
+        onSeekStarted(finalTarget);
         pinSeekDisplay(finalTarget);
         mController.seekTo(finalTarget);
         if (!seekToEnd) mController.play();
