@@ -2,7 +2,7 @@
 
 ## Recovery anchor
 - Objective: merge the frozen five-commit Silent1566 wave into dev2, preserve local safeguards, and record source/native/App acceptance with reversible local closure.
-- Status: **Lead acceptance complete; C134 merge staged and task guard active; no push**. Both independent review axes found no outstanding defect. Code commit and local recovery tag are the next closure action.
+- Status: **Lead acceptance complete; local C134 merge commit and recovery tag created; documentation-only closeout active; no push**. Both independent review axes found no outstanding defect.
 - Frozen first-parent baseline **5743a6d95047adb8323177f4c577c55a2ba3cd1e**; second-parent target **b0d836de0fca05f4cc9edc56e6f73a627f9027c8**; merge-base **f50734b37cfc749c61344d695d1b97c7726d7412**; exact 5 source commits, 32 upstream paths and 8 integrated content conflicts.
 - Accepted narrow three-way merge adaptation; probe source/assets unchanged, no MPV dependency/lock upgrade. This is not Vulkan playback or performance certification.
 - Verified: native host test 49/49 and JVM capability test 14/14; merged App tests 111 pass/1 existing skip; Mobile ARM64 + Leanback ARM64 Java compilation; Mobile ARM64 + Leanback ARMv7 APK builds; both packaged probe hashes match exact NDK stripping and both APKs pass 16 KB alignment; locked native-asset gate passes. API33+ Vulkan/Surface/AHB/DV/FEL playback is not verified.
@@ -207,5 +207,5 @@ Stop/re-scope forchangedtarget/localguardloss/unexpecteddependency/API/provenanc
 
 - The P13 changes do not alter MPV/FFmpeg/libplacebo/libplayer binaries, lock files, CMake graph, or dependency pins. Existing MPV native asset checks pass. No Android API-33+ Vulkan, Surface/AHB/MediaCodec/vendor-driver, DV/FEL, or measurable playback-performance verification was performed; no generic stuck-texture fix is claimed.
 - Roll back the single source/App/assets/index/doc merge using git revert -m 1 <C134-merge-commit>, returning to first parent 5743a6d95047adb8323177f4c577c55a2ba3cd1e. Do not reset shared history, move the recovery tag or push.
-- The C134 code merge and unique recovery tag are created by the current Task-Guard finish immediately after this verification record. Their exact IDs are then recorded here and in the cross-task index via only the allowed documentation-only closure unit, without rebuilding or rerunning successful checks.
-- Exactly one next action: finish the staged C134 task through task_guard.sh finish with the focused test totals, two APK identities/alignment, native checks and reviewer results as evidence. Local only; no push.
+- **C134 merge commit:** 69ec1d23a010b5413d271482172f817ea61e54bd, first parent 5743a6d95047adb8323177f4c577c55a2ba3cd1e and second parent b0d836de0fca05f4cc9edc56e6f73a627f9027c8. Its local annotated recovery tag is recovery/C134-upstream-sync-silent1566-mpv-recovery-20261203/20261203115634-69ec1d23a010. Task-Guard finish reported both commit and tag created successfully; no push.
+- Exactly one next action: finish the documentation-only Task-Guard closeout that records these exact IDs in this unique task record and the master index. Do not rebuild or rerun already conclusive checks.
