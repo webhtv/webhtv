@@ -47,6 +47,7 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 import is.xyz.mpv.MPVLib;
+import is.xyz.mpv.VulkanCapabilities;
 
 @UnstableApi
 public class MpvPlayerEngine implements PlayerEngine {
@@ -58,7 +59,6 @@ public class MpvPlayerEngine implements PlayerEngine {
     static final String DV8_PRESERVE = "preserve";
     static final String DV8_HDR10 = "hdr10";
     static final String HWDEC_SOFTWARE_FALLBACK_OPTION = "hwdec-software-fallback";
-    static final String HWDEC_SOFTWARE_FALLBACK_DISABLED = "no";
 
     private MpvPlayer player;
     private PlaySpec spec;
@@ -162,9 +162,17 @@ public class MpvPlayerEngine implements PlayerEngine {
     }
 
     static String hardwareDecodeSoftwareFallbackOption(int decode) {
-        // mpv also consults this option when hwdec=no. Explicit software mode
-        // must be allowed to open its decoder; hardware mode keeps its policy.
-        return decode == HARD ? HWDEC_SOFTWARE_FALLBACK_DISABLED : "yes";
+        // Omit the hard-mode override: mpv's finite native retry threshold applies.
+        // Explicit software must remain allowed to open its decoder.
+        return decode == HARD ? null : "yes";
+    }
+
+    static int decodeModeForDisplay(int requested, String hwdec, boolean observed) {
+        return switch (decoderKind(hwdec, observed)) {
+            case SOFTWARE -> SOFT;
+            case HARDWARE -> HARD;
+            default -> requested;
+        };
     }
 
     @Override
@@ -983,7 +991,8 @@ public class MpvPlayerEngine implements PlayerEngine {
         if (startsWith(message, MpvPlayer.ERROR_UNEXPECTED_IMAGE)) return ResUtil.getString(R.string.error_play_mpv_unexpected_image);
         if (startsWith(message, MpvPlayer.ERROR_NO_AV_DATA)) return ResUtil.getString(R.string.error_play_mpv_no_av);
         if (startsWith(message, MpvPlayer.ERROR_INVALID_MEDIA_DATA)) return ResUtil.getString(R.string.error_play_mpv_invalid_data);
-        if (startsWith(message, MpvPlayer.ERROR_DECODE_FAILED)) return ResUtil.getString(R.string.error_play_mpv_decode_failed);
+        if (startsWith(message, MpvPlayer.ERROR_DECODE_FAILED)
+                || startsWith(message, MpvPlayer.ERROR_VIDEO_DECODE_RECOVERY)) return ResUtil.getString(R.string.error_play_mpv_decode_failed);
         if (startsWith(message, MpvPlayer.ERROR_VIDEO_OUTPUT_FAILED)) return ResUtil.getString(R.string.error_play_mpv_video_output);
         return e.getMessage();
     }
@@ -1034,6 +1043,7 @@ public class MpvPlayerEngine implements PlayerEngine {
                 || startsWith(message, MpvPlayer.ERROR_NO_AV_DATA)
                 || startsWith(message, MpvPlayer.ERROR_INVALID_MEDIA_DATA)
                 || startsWith(message, MpvPlayer.ERROR_DECODE_FAILED)
+                || startsWith(message, MpvPlayer.ERROR_VIDEO_DECODE_RECOVERY)
                 || startsWith(message, MpvPlayer.ERROR_VIDEO_OUTPUT_FAILED);
     }
 
@@ -1041,7 +1051,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         return message != null && message.startsWith(prefix);
     }
 
-    private DecoderKind decoderKind(String hwdec, boolean observed) {
+    private static DecoderKind decoderKind(String hwdec, boolean observed) {
         if (!observed) return DecoderKind.UNKNOWN;
         if (hwdec == null || hwdec.isBlank()) return DecoderKind.SOFTWARE;
         String value = hwdec.trim().toLowerCase(java.util.Locale.US);
@@ -1081,9 +1091,13 @@ public class MpvPlayerEngine implements PlayerEngine {
                 ? vulkanRenderOverride
                 : PlayerSetting.getMpvRender() == PlayerSetting.MPV_RENDER_VULKAN;
         boolean nativeVulkan = MPVLib.isBundledVulkanEnabled(App.get());
-        boolean deviceVulkan = MPVLib.isDeviceVulkan13Capable(App.get());
+        boolean deviceVulkan13 = MPVLib.isDeviceVulkan13Capable(App.get());
+        VulkanCapabilities ordinaryCapabilities = !surfaceDirect && requestVulkan
+                && !deviceVulkan13 ? MPVLib.getOrdinaryVulkanCapabilities() : null;
+        boolean deviceVulkan = deviceVulkan13 || ordinaryCapabilities != null
+                && ordinaryCapabilities.supports(decode == HARD);
         boolean useVulkan = !surfaceDirect && requestVulkan && nativeVulkan && deviceVulkan;
-        boolean felVulkan = nativeVulkan && deviceVulkan && (requestVulkan
+        boolean felVulkan = nativeVulkan && deviceVulkan13 && (requestVulkan
                 || vulkanRenderOverride == null && decode == HARD
                 && PlaybackPerformanceSetting.isAuto(
                         PlayerSetting.MPV, PlaybackPerformanceCatalog.MPV_RENDER));
@@ -1101,15 +1115,13 @@ public class MpvPlayerEngine implements PlayerEngine {
                 ? automaticOverride
                 : configuredBackend.isEmpty() ? MpvVulkanBackendPolicy.AUTO : configuredBackend;
         boolean useGpuNext = !surfaceDirect && (useVulkan || decode != HARD);
-        if (requestVulkan && !surfaceDirect && !useVulkan) SpiderDebug.log("player-engine", "mpv render requested=vulkan but unavailable native=%s device=%s; fallback=opengl", nativeVulkan, deviceVulkan);
+        if (requestVulkan && !surfaceDirect && !useVulkan) SpiderDebug.log("player-engine", "mpv render requested=vulkan but unavailable native=%s capabilities=%s; fallback=opengl", nativeVulkan, ordinaryCapabilities == null ? "not-probed" : ordinaryCapabilities.diagnostic());
         String hwdec = surfaceDirect ? "mediacodec" : resolveGpuHwdec(zeroCopyBlocked);
         configuredHwdec = hwdec;
         SpiderDebug.log("player-engine", "mpv output mode=%s direct=%s zeroCopyBlocked=%s hwdec=%s render requested=%s nativeVulkan=%s deviceVulkan=%s decode=%s actual=%s/%s fel=%s", MpvPerformanceSetting.getOutputModeText(), surfaceDirect, zeroCopyBlocked, hwdec, requestVulkan ? "vulkan" : "opengl", nativeVulkan, deviceVulkan, decode == HARD ? "hard" : "soft", surfaceDirect ? "surface" : useVulkan ? "vulkan" : "opengl", surfaceDirect ? "mediacodec_embed" : useGpuNext ? "gpu-next" : "gpu", dv7FelOutput);
         MpvPlayerConfig.Builder builder = MpvPlayerConfig.builder(App.get())
                 .configDir(MpvConfigStore.configDir())
                 .hwdec(hwdec)
-                .option(HWDEC_SOFTWARE_FALLBACK_OPTION,
-                        hardwareDecodeSoftwareFallbackOption(decode))
                 .audioSpdif(resolveAudioSpdifCodecs())
                 .multichannelPcm(MpvPerformanceSetting.isMultichannelPcm())
                 .logLevel("all=warn") // Diagnostic verbosity follows DebugLogStore; mpv.conf remains a separate user baseline.
@@ -1146,6 +1158,8 @@ public class MpvPlayerEngine implements PlayerEngine {
         }
         // Native enforces faithful decoding only on the selected FEL chain.
         // Keep the ordinary content preferences intact in a reused player.
+        String softwareFallback = hardwareDecodeSoftwareFallbackOption(decode);
+        if (softwareFallback != null) builder.option(HWDEC_SOFTWARE_FALLBACK_OPTION, softwareFallback);
         applySoftDecodeOptions(builder);
         if (surfaceDirect) {
             builder.vo("mediacodec_embed")
