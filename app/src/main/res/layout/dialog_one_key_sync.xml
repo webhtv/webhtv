@@ -344,23 +344,6 @@
 
                 </androidx.appcompat.widget.LinearLayoutCompat>
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/legacyConfig"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:minHeight="48dp"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp"
-                    android:singleLine="false"
-                    android:nextFocusUp="@id/start"
-                    android:layout_marginTop="4dp"
-                    android:enabled="false"
-                    android:focusable="true"
-                    android:text="@string/legacy_push_config_button"
-                    android:textColor="?attr/colorOnSurface"
-                    app:strokeColor="?attr/colorOutline" />
-
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/syncPaths"
                     android:layout_width="match_parent"

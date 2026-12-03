@@ -1,5 +1,7 @@
 # ANDROID-LAN-SYNC-02 — 手机 / 电视异版本安全同步
 
+> **已撤回（2026-12-03）**：用户要求相关改动全部回退。安全配对、TLS 控制通道、设备/敏感操作授权，以及依赖该模式的混合版本同步和旧版发送分流均已撤回；以下保留为历史记录，不再代表当前行为。当前恢复旧 HTTP 控制方式，详见 [回退记录](LAN-ROLLBACK-20261203-restore-legacy.md)。
+
 **Goal:** 手机与电视只升级任意一端后，只要双方已有固定证书TLS/配对安全基线，就能按共同协议同步基础数据；不要求应用版本相同，不给明文旧端补隐式降级。
 **Architecture:** 共用main同步层新增独立能力协议；保持发现/device与/lan/info原文UUID契约。更旧安全端无能力路由时使用保守legacySecure档，新端先预检再写。所有修改复用现有TLS、配对、本机敏感权限和双向配对；不改PC。
 **Tech stack:** Java21 / Android Mobile+Leanback / Gson / existing OkHttp+Nano / JUnit+existing Android instrumentation。
