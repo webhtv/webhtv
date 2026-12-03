@@ -88,7 +88,7 @@ public class ShortDramaQueueCoordinatorTest {
         assertTrue(item("https://cdn.test/e.m3u8").isEligible());
         assertTrue(item("http://cdn.test/e.mp4").isEligible());
         assertFalse(new ShortDramaQueueCoordinator.ResolvedItem(
-                "rtsp://cdn.test/e", Collections.emptyMap(), "", ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_MP4).isEligible());
+                "rtsp://cdn.test/e", Collections.emptyMap(), "", ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_HTTP).isEligible());
         assertFalse(new ShortDramaQueueCoordinator.ResolvedItem(
                 "https://cdn.test/e.m3u8", Collections.emptyMap(), "", ShortDramaQueueCoordinator.MediaKind.HLS,
                 true, false, false, false, false, false).isEligible());
@@ -130,6 +130,6 @@ public class ShortDramaQueueCoordinatorTest {
         return new ShortDramaQueueCoordinator.ResolvedItem(
                 uri, Map.of("Referer", "https://site.test/"), "", uri.contains("m3u8")
                         ? ShortDramaQueueCoordinator.MediaKind.HLS
-                        : ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_MP4);
+                        : ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_HTTP);
     }
 }

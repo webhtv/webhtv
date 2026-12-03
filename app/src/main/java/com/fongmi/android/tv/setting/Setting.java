@@ -1053,7 +1053,16 @@ public class Setting {
         return Prefers.getBoolean("adblock", true);
     }
 
-    public static void putAdblock(boolean adblock) {
+    public record AdblockPolicy(boolean enabled, long generation) { }
+
+    private static long adblockGeneration;
+
+    public static synchronized AdblockPolicy adblockPolicy() {
+        return new AdblockPolicy(isAdblock(), adblockGeneration);
+    }
+
+    public static synchronized void putAdblock(boolean adblock) {
+        if (isAdblock() != adblock) adblockGeneration++;
         Prefers.put("adblock", adblock);
     }
 
@@ -1571,6 +1580,18 @@ public class Setting {
 
     public static boolean isHistoryAggregationEffective() {
         return isHistoryAggregationByTmdb();
+    }
+
+    /**
+     * 首页布局：false = 原生（分类页 + 历史/推荐行），true = 定制（工具栏按钮行 + 自有列表）。
+     * 两套布局共用同一份「首页按钮」配置（显示项与排序）和同一套启动默认直达设置。
+     */
+    public static boolean isHomeClassicLayout() {
+        return Prefers.getBoolean("home_layout_classic", true);
+    }
+
+    public static void putHomeClassicLayout(boolean classic) {
+        Prefers.put("home_layout_classic", classic);
     }
 
     public static boolean isHomeVodAutoLoad() {

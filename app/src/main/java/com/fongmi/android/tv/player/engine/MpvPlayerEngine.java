@@ -47,6 +47,7 @@ import java.util.List;
 import java.util.function.BiConsumer;
 
 import is.xyz.mpv.MPVLib;
+import is.xyz.mpv.VulkanCapabilities;
 
 @UnstableApi
 public class MpvPlayerEngine implements PlayerEngine {
@@ -58,10 +59,12 @@ public class MpvPlayerEngine implements PlayerEngine {
     static final String DV8_PRESERVE = "preserve";
     static final String DV8_HDR10 = "hdr10";
     static final String HWDEC_SOFTWARE_FALLBACK_OPTION = "hwdec-software-fallback";
-    static final String HWDEC_SOFTWARE_FALLBACK_DISABLED = "no";
 
     private MpvPlayer player;
     private PlaySpec spec;
+    private record ProtectedVod(PlaySpec spec, String id, String uri, AutoCloseable lease) {}
+    private ProtectedVod pendingProtectedVod;
+    private ProtectedVod activeProtectedVod;
     private boolean playWhenReady;
     private boolean retriedFormat;
     private boolean surfaceDirect;
@@ -99,6 +102,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public void release() {
         player.release();
+        clearProtectedVodLeases();
     }
 
     public void prepareTerminalRelease() {
@@ -108,6 +112,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public Player rebuild(Player.Listener listener) {
         player.release();
+        cancelProtectedVod();
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "rebuild mpv decode=%d", decode);
         return player = buildPlayer(listener);
     }
@@ -157,9 +162,17 @@ public class MpvPlayerEngine implements PlayerEngine {
     }
 
     static String hardwareDecodeSoftwareFallbackOption(int decode) {
-        // mpv also consults this option when hwdec=no. Explicit software mode
-        // must be allowed to open its decoder; hardware mode keeps its policy.
-        return decode == HARD ? HWDEC_SOFTWARE_FALLBACK_DISABLED : "yes";
+        // Omit the hard-mode override: mpv's finite native retry threshold applies.
+        // Explicit software must remain allowed to open its decoder.
+        return decode == HARD ? null : "yes";
+    }
+
+    static int decodeModeForDisplay(int requested, String hwdec, boolean observed) {
+        return switch (decoderKind(hwdec, observed)) {
+            case SOFTWARE -> SOFT;
+            case HARDWARE -> HARD;
+            default -> requested;
+        };
     }
 
     @Override
@@ -179,17 +192,89 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, long position, boolean playWhenReady) {
+        cancelProtectedVod();
+        if (com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(spec.getParseResult()) && !hasProtectedVodLease(spec)) {
+            player.refuseUnleasedPreparedVod();
+            return;
+        }
+        if (activeProtectedVod != null && activeProtectedVod.spec() != spec) {
+            closeProtectedVod(activeProtectedVod);
+            activeProtectedVod = null;
+        }
         this.spec = spec;
         this.playWhenReady = playWhenReady;
         this.retriedFormat = false;
         player.setPlaybackTraceId(spec.getPlaybackTraceId());
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "start mpv decode=%d position=%d play=%s urlLen=%d headers=%d", decode, position, playWhenReady, spec.getUrl() == null ? 0 : spec.getUrl().length(), spec.getHeaders() == null ? 0 : spec.getHeaders().size());
-        MediaItem item = ExoUtil.getMediaItem(spec, decode);
+        MediaItem item = mediaItemForPlayback(spec);
         if (position > 0) player.setMediaItem(item, position);
         else player.setMediaItem(item);
         player.prepare();
         if (playWhenReady) player.play();
         else player.pause();
+    }
+
+    public boolean hasProtectedVodLease(PlaySpec target) {
+        return activeProtectedVod != null && activeProtectedVod.spec() == target;
+    }
+
+    public boolean appendProtectedVod(PlaySpec next, String mediaId, String proxyUri, AutoCloseable lease,
+                                      MpvPlayer.VodQueueListener listener) {
+        if (next == null || mediaId == null || lease == null || pendingProtectedVod != null || player == null
+                || next.getDrm() != null || next.isParseSource()) return false;
+        MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
+        if (!(lease instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)
+                || !transport.playbackUrl().equals(proxyUri)
+                || !player.appendProtectedVod(item, transport, listener)) return false;
+        pendingProtectedVod = new ProtectedVod(next, mediaId, proxyUri, lease);
+        return true;
+    }
+
+    public boolean commitProtectedVod(PlaySpec next, String mediaId) {
+        if (pendingProtectedVod == null || pendingProtectedVod.spec() != next
+                || !pendingProtectedVod.id().equals(mediaId) || !player.isProtectedVodCurrent(mediaId)
+                || !(pendingProtectedVod.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)) return false;
+        closeProtectedVod(activeProtectedVod);
+        activeProtectedVod = pendingProtectedVod;
+        pendingProtectedVod = null;
+        spec = next;
+        playWhenReady = player.getPlayWhenReady();
+        retriedFormat = false;
+        player.setPlaybackTraceId(next.getPlaybackTraceId());
+        player.completeProtectedVod(mediaId, transport);
+        return true;
+    }
+
+    public void cancelProtectedVod() {
+        if (player != null) player.cancelProtectedVod();
+        ProtectedVod old = pendingProtectedVod;
+        pendingProtectedVod = null;
+        closeProtectedVod(old);
+    }
+
+    private void clearProtectedVodLeases() {
+        cancelProtectedVod();
+        ProtectedVod old = activeProtectedVod;
+        activeProtectedVod = null;
+        closeProtectedVod(old);
+    }
+
+    private static void closeProtectedVod(ProtectedVod value) {
+        if (value == null) return;
+        com.fongmi.android.tv.utils.Task.execute(() -> {
+            try { value.lease().close(); } catch (Exception ignored) { }
+        });
+    }
+
+    private MediaItem mediaItemForPlayback(PlaySpec target) {
+        MediaItem item = ExoUtil.getMediaItem(target, decode);
+        var transport = activeProtectedVod != null && activeProtectedVod.spec() == target
+                && activeProtectedVod.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport lease ? lease : null;
+        player.bindCommittedVodAdTimeline(transport);
+        if (transport == null) return item;
+        var local = android.net.Uri.parse(transport.playbackUrl());
+        return item.buildUpon().setUri(local).setRequestMetadata(new MediaItem.RequestMetadata.Builder()
+                .setMediaUri(local).build()).build();
     }
 
     @Override
@@ -201,6 +286,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public void stop() {
         player.stop();
+        clearProtectedVodLeases();
     }
 
     @Override
@@ -905,7 +991,8 @@ public class MpvPlayerEngine implements PlayerEngine {
         if (startsWith(message, MpvPlayer.ERROR_UNEXPECTED_IMAGE)) return ResUtil.getString(R.string.error_play_mpv_unexpected_image);
         if (startsWith(message, MpvPlayer.ERROR_NO_AV_DATA)) return ResUtil.getString(R.string.error_play_mpv_no_av);
         if (startsWith(message, MpvPlayer.ERROR_INVALID_MEDIA_DATA)) return ResUtil.getString(R.string.error_play_mpv_invalid_data);
-        if (startsWith(message, MpvPlayer.ERROR_DECODE_FAILED)) return ResUtil.getString(R.string.error_play_mpv_decode_failed);
+        if (startsWith(message, MpvPlayer.ERROR_DECODE_FAILED)
+                || startsWith(message, MpvPlayer.ERROR_VIDEO_DECODE_RECOVERY)) return ResUtil.getString(R.string.error_play_mpv_decode_failed);
         if (startsWith(message, MpvPlayer.ERROR_VIDEO_OUTPUT_FAILED)) return ResUtil.getString(R.string.error_play_mpv_video_output);
         return e.getMessage();
     }
@@ -918,7 +1005,7 @@ public class MpvPlayerEngine implements PlayerEngine {
     }
 
     private boolean shouldRetryFormat(PlaybackException e) {
-        if (retriedFormat || spec == null || spec.getFormat() != null) return false;
+        if (retriedFormat || spec == null || spec.getFormat() != null || isPreparedLeaseMissing(spec)) return false;
         String message = e.getMessage();
         if (isTerminalMpvError(message)) return false;
         return e.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
@@ -928,13 +1015,18 @@ public class MpvPlayerEngine implements PlayerEngine {
                 || e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED;
     }
 
+    private boolean isPreparedLeaseMissing(PlaySpec target) {
+        return com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(target.getParseResult()) && !hasProtectedVodLease(target);
+    }
+
     private ErrorAction retryFormat() {
+        if (spec == null || isPreparedLeaseMissing(spec)) return ErrorAction.FATAL;
         retriedFormat = true;
         spec.setFormat(MimeTypes.APPLICATION_M3U8);
         long position = Math.max(0, player.getCurrentPosition());
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "retryFormat mpv newFormat=%s position=%d", spec.getFormat(), position);
         player.stop();
-        MediaItem item = ExoUtil.getMediaItem(spec, decode);
+        MediaItem item = mediaItemForPlayback(spec);
         if (position > 0) player.setMediaItem(item, position);
         else player.setMediaItem(item);
         player.prepare();
@@ -951,6 +1043,7 @@ public class MpvPlayerEngine implements PlayerEngine {
                 || startsWith(message, MpvPlayer.ERROR_NO_AV_DATA)
                 || startsWith(message, MpvPlayer.ERROR_INVALID_MEDIA_DATA)
                 || startsWith(message, MpvPlayer.ERROR_DECODE_FAILED)
+                || startsWith(message, MpvPlayer.ERROR_VIDEO_DECODE_RECOVERY)
                 || startsWith(message, MpvPlayer.ERROR_VIDEO_OUTPUT_FAILED);
     }
 
@@ -958,7 +1051,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         return message != null && message.startsWith(prefix);
     }
 
-    private DecoderKind decoderKind(String hwdec, boolean observed) {
+    private static DecoderKind decoderKind(String hwdec, boolean observed) {
         if (!observed) return DecoderKind.UNKNOWN;
         if (hwdec == null || hwdec.isBlank()) return DecoderKind.SOFTWARE;
         String value = hwdec.trim().toLowerCase(java.util.Locale.US);
@@ -998,9 +1091,13 @@ public class MpvPlayerEngine implements PlayerEngine {
                 ? vulkanRenderOverride
                 : PlayerSetting.getMpvRender() == PlayerSetting.MPV_RENDER_VULKAN;
         boolean nativeVulkan = MPVLib.isBundledVulkanEnabled(App.get());
-        boolean deviceVulkan = MPVLib.isDeviceVulkan13Capable(App.get());
+        boolean deviceVulkan13 = MPVLib.isDeviceVulkan13Capable(App.get());
+        VulkanCapabilities ordinaryCapabilities = !surfaceDirect && requestVulkan
+                && !deviceVulkan13 ? MPVLib.getOrdinaryVulkanCapabilities() : null;
+        boolean deviceVulkan = deviceVulkan13 || ordinaryCapabilities != null
+                && ordinaryCapabilities.supports(decode == HARD);
         boolean useVulkan = !surfaceDirect && requestVulkan && nativeVulkan && deviceVulkan;
-        boolean felVulkan = nativeVulkan && deviceVulkan && (requestVulkan
+        boolean felVulkan = nativeVulkan && deviceVulkan13 && (requestVulkan
                 || vulkanRenderOverride == null && decode == HARD
                 && PlaybackPerformanceSetting.isAuto(
                         PlayerSetting.MPV, PlaybackPerformanceCatalog.MPV_RENDER));
@@ -1018,15 +1115,13 @@ public class MpvPlayerEngine implements PlayerEngine {
                 ? automaticOverride
                 : configuredBackend.isEmpty() ? MpvVulkanBackendPolicy.AUTO : configuredBackend;
         boolean useGpuNext = !surfaceDirect && (useVulkan || decode != HARD);
-        if (requestVulkan && !surfaceDirect && !useVulkan) SpiderDebug.log("player-engine", "mpv render requested=vulkan but unavailable native=%s device=%s; fallback=opengl", nativeVulkan, deviceVulkan);
+        if (requestVulkan && !surfaceDirect && !useVulkan) SpiderDebug.log("player-engine", "mpv render requested=vulkan but unavailable native=%s capabilities=%s; fallback=opengl", nativeVulkan, ordinaryCapabilities == null ? "not-probed" : ordinaryCapabilities.diagnostic());
         String hwdec = surfaceDirect ? "mediacodec" : resolveGpuHwdec(zeroCopyBlocked);
         configuredHwdec = hwdec;
         SpiderDebug.log("player-engine", "mpv output mode=%s direct=%s zeroCopyBlocked=%s hwdec=%s render requested=%s nativeVulkan=%s deviceVulkan=%s decode=%s actual=%s/%s fel=%s", MpvPerformanceSetting.getOutputModeText(), surfaceDirect, zeroCopyBlocked, hwdec, requestVulkan ? "vulkan" : "opengl", nativeVulkan, deviceVulkan, decode == HARD ? "hard" : "soft", surfaceDirect ? "surface" : useVulkan ? "vulkan" : "opengl", surfaceDirect ? "mediacodec_embed" : useGpuNext ? "gpu-next" : "gpu", dv7FelOutput);
         MpvPlayerConfig.Builder builder = MpvPlayerConfig.builder(App.get())
                 .configDir(MpvConfigStore.configDir())
                 .hwdec(hwdec)
-                .option(HWDEC_SOFTWARE_FALLBACK_OPTION,
-                        hardwareDecodeSoftwareFallbackOption(decode))
                 .audioSpdif(resolveAudioSpdifCodecs())
                 .multichannelPcm(MpvPerformanceSetting.isMultichannelPcm())
                 .logLevel("all=warn") // Diagnostic verbosity follows DebugLogStore; mpv.conf remains a separate user baseline.
@@ -1063,6 +1158,8 @@ public class MpvPlayerEngine implements PlayerEngine {
         }
         // Native enforces faithful decoding only on the selected FEL chain.
         // Keep the ordinary content preferences intact in a reused player.
+        String softwareFallback = hardwareDecodeSoftwareFallbackOption(decode);
+        if (softwareFallback != null) builder.option(HWDEC_SOFTWARE_FALLBACK_OPTION, softwareFallback);
         applySoftDecodeOptions(builder);
         if (surfaceDirect) {
             builder.vo("mediacodec_embed")

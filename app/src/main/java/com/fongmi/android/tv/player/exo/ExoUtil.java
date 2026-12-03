@@ -366,6 +366,14 @@ public class ExoUtil {
         return builder.build();
     }
 
+    public static MediaSource createQueuedVodSource(MediaItem item) {
+        return createQueuedVodSource(item, null);
+    }
+
+    public static MediaSource createQueuedVodSource(MediaItem item, @Nullable ExoAssSession assSession) {
+        return buildMediaSourceFactory(new ExoDolbyVisionPlaybackState(), assSession).createMediaSource(item);
+    }
+
     public static String getMimeType(int errorCode) {
         if (errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED || errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED || errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED) return MimeTypes.APPLICATION_M3U8;
         if (errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED || errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED) return MimeTypes.APPLICATION_OCTET_STREAM;
@@ -375,7 +383,8 @@ public class ExoUtil {
     public static Map<String, String> extractHeaders(MediaItem item) {
         Bundle extras = item.requestMetadata.extras;
         if (extras == null) return new HashMap<>();
-        return extras.keySet().stream().filter(key -> extras.getString(key) != null).collect(Collectors.toMap(key -> key, extras::getString));
+        return extras.keySet().stream().filter(key -> !NextEpisodePreload.STARTUP_CACHE_EXTRA.equals(key)
+                && !com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT.equals(key) && extras.getString(key) != null).collect(Collectors.toMap(key -> key, extras::getString));
     }
 
     /**
@@ -1090,7 +1099,12 @@ public class ExoUtil {
     }
 
     private static MediaItem.RequestMetadata buildRequestMetadata(PlaySpec spec) {
-        return new MediaItem.RequestMetadata.Builder().setMediaUri(spec.getUri()).setExtras(PlayerHelper.toBundle(spec.getHeaders())).build();
+        Bundle extras = PlayerHelper.toBundle(spec.getHeaders());
+        if (com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(spec.getParseResult())) {
+            if (extras == null) extras = new Bundle();
+            extras.putBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT, true);
+        }
+        return new MediaItem.RequestMetadata.Builder().setMediaUri(spec.getUri()).setExtras(extras).build();
     }
 
     private static List<MediaItem.SubtitleConfiguration> buildSubtitleConfigs(List<Sub> subs) {

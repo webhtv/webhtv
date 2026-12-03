@@ -17,6 +17,7 @@ import com.bumptech.glide.RequestBuilder;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.TmdbEpisode;
+import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.databinding.AdapterEpisodeBinding;
 import com.fongmi.android.tv.databinding.AdapterEpisodeCardBinding;
 import com.fongmi.android.tv.setting.Setting;
@@ -120,8 +121,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     }
 
     public int getPosition() {
-        for (int i = 0; i < mItems.size(); i++) if (mItems.get(i).isSelected()) return i;
-        return 0;
+        return VodPlaybackController.selectedEpisodePosition(mItems);
     }
 
     public List<Episode> getItems() {
@@ -146,17 +146,8 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         return mItems.isEmpty() ? new Episode() : mItems.get(getPosition());
     }
 
-    public Episode getNext() {
-        int current = getPosition();
-        int max = getItemCount() - 1;
-        current = ++current > max ? max : current;
-        return mItems.get(current);
-    }
-
-    public Episode getPrev() {
-        int current = getPosition();
-        current = --current < 0 ? 0 : current;
-        return mItems.get(current);
+    public Episode getRelative(int offset) {
+        return VodPlaybackController.relativeEpisode(mItems, offset);
     }
 
     public void setNextFocusDown(int nextFocusDown) {
@@ -206,6 +197,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     }
 
     public static String getTitle(Episode item) {
+        if(item!=null && item.isManualTmdbEpisode())return item.getDisplayName();
         if (item.getTmdbEpisode() != null && Setting.getTmdbEpisodeShowScrapedName()) {
             String title = EpisodeTitleFormatter.formatTmdbTitle(item.getTmdbEpisode().getNumber(), item.getTmdbEpisode().getTitle());
             if (!title.isEmpty()) return EpisodeTitleFormatter.withSourceFileSize(item.getRawDisplayName(), title, Setting.isTmdbEpisodeFileSize());
@@ -526,6 +518,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
     public static String getCardTitle(Episode item, TmdbEpisode tmdbEpisode) {
         if (item == null) return "";
         if (tmdbEpisode == null) return getTitle(item);
+        if(item.isManualTmdbEpisode())return item.getDisplayName();
         if (!Setting.getTmdbEpisodeShowScrapedName()) return item.getDisplayName();
         String title = EpisodeTitleFormatter.formatTmdbTitle(tmdbEpisode.getNumber(), tmdbEpisode.getTitle());
         if (title.isEmpty()) title = tmdbEpisode.getDisplayTitle();

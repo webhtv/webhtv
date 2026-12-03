@@ -1,4 +1,4 @@
-<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+<resources xmlns:xliff="http://schemas.android.com/apk/res-auto">
 
     <!-- App -->
     <string name="app_name">默影視</string>
@@ -23,8 +23,6 @@
     <string name="detail_type">類型：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_director">導演：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_actor">演員：<xliff:g name="name">%s</xliff:g></string>
-    <string name="detail_actor_all">演員（全部）</string>
-    <string name="detail_director_all">導演（全部）</string>
     <string name="detail_content">簡介：<xliff:g name="name">%s</xliff:g></string>
     <string name="detail_desc">簡介</string>
     <string name="detail_episode">選集</string>
@@ -53,26 +51,26 @@
     <string name="history_empty_title">還沒有觀看記錄</string>
     <string name="history_empty_description">播放過的內容會自動出現在這裡，方便繼續觀看。</string>
     <string name="history_empty_action">去點播</string>
+    <string name="exit_confirm_title">退出應用</string>
+    <string name="exit_confirm_message">應用將關閉，播放和後台服務也會停止。</string>
+    <string name="exit_confirm_playing_message">目前正在播放；後台播放會繼續播放，完全退出會停止播放和後台服務。</string>
+    <string name="exit_confirm_background">後台播放</string>
+    <string name="exit_confirm_positive">完全退出</string>
 
     <!-- Play -->
     <string name="play">播放</string>
     <string name="pause">暫停</string>
     <string name="play_op">片頭</string>
     <string name="play_ed">片尾</string>
-    <string name="play_sub_head">字幕頭</string>
-    <string name="play_sub_tail">字幕尾</string>
     <string name="play_exo">EXO</string>
     <string name="play_next">下集</string>
     <string name="play_prev">上集</string>
-    <string name="play_vod">點播</string>
-    <string name="play_live">直播</string>
     <string name="play_stop">停止</string>
     <string name="play_repeat">循環</string>
     <string name="play_forward">→</string>
     <string name="play_backward">←</string>
     <string name="play_speed">1.00</string>
     <string name="play_reset">刷新</string>
-    <string name="play_setting">設置</string>
     <string name="play_decode">硬解</string>
     <string name="play_params">播放參數</string>
     <string name="codec_capability_short">硬解能力</string>
@@ -86,29 +84,9 @@
     <string name="play_timer">定時</string>
     <string name="play_title">章節</string>
     <string name="play_scale">原始</string>
-    <string name="play_rotate">旋轉</string>
     <string name="play_lut">LUT</string>
     <string name="play_config">配置</string>
     <string name="play_cast">投屏</string>
-    <string name="play_download">下載</string>
-    <string name="download_notify_channel">下載通知</string>
-    <string name="download_notify_title">正在下載</string>
-    <string name="download_done_notify_title">下載完成</string>
-    <string name="download_failed_notify_title">下載失敗</string>
-    <string name="download_need_file_permission">下載需要檔案存取權限</string>
-    <string name="download_started">已開始下載</string>
-    <string name="download_manager_title">下載管理</string>
-    <string name="download_manager_empty">暫無下載任務</string>
-    <string name="download_manager_path">儲存路徑</string>
-    <string name="download_manager_cancel">取消</string>
-    <string name="download_manager_delete">刪除</string>
-    <string name="download_manager_path_changed">下載路徑已更新</string>
-    <string name="download_manager_pending">等待中</string>
-    <string name="download_manager_cancelled">已取消</string>
-    <string name="download_action_pause">暫停</string>
-    <string name="download_action_resume">繼續</string>
-    <string name="download_action_retry">重試</string>
-    <string name="download_status_paused">已暫停</string>
     <string name="play_change">換源</string>
     <string name="play_short_display">短顯</string>
     <string name="play_search">搜尋</string>
@@ -281,12 +259,18 @@
     <string name="intro_skip_confirm_recap">跳過前情提要</string>
     <string name="intro_skip_confirm_outro">跳過片尾</string>
     <string name="intro_skip_confirm_preview">跳過下集預告</string>
+    <string name="intro_skip_confirm_post_credits">跳過片尾彩蛋</string>
+    <string name="intro_skip_confirm_advertisement">跳過片內廣告</string>
+    <string name="intro_skip_confirm_intermission">跳過中場休息</string>
     <!-- 控制列上顯示的自動偵測值（非使用者手動設定），%1$s 為時間 -->
     <string name="intro_skip_detected_value">~%1$s</string>
     <string name="intro_skip_kind_recap">前情回顧</string>
     <string name="intro_skip_kind_intro">片頭</string>
     <string name="intro_skip_kind_outro">片尾</string>
     <string name="intro_skip_kind_preview">下集預告</string>
+    <string name="intro_skip_kind_post_credits">片尾彩蛋</string>
+    <string name="intro_skip_kind_advertisement">片內廣告</string>
+    <string name="intro_skip_kind_intermission">中場休息</string>
     <string name="setting_intro_skip_kinds">跳過的片段類型</string>
     <string name="intro_skip_kinds_none">未選擇</string>
     <string name="intro_skip_kinds_all">全部</string>
@@ -296,9 +280,9 @@
     <string name="personal_recommendation_confirm_title">啟用個性推薦</string>
     <string name="personal_recommendation_confirm_message">個性推薦會讀取本機觀看歷史中的影片名稱，並可能將當前影片名和歷史影片名作為搜尋關鍵詞發送到 TMDB 或豆瓣，用於生成相關作品列表。\n\n不會發送播放地址、帳號資訊、站源配置或播放進度。你可以隨時關閉此功能。</string>
     <string name="setting_search_ui">搜尋佈局</string>
-    <string name="setting_search_column">搜尋結果模式</string>
-    <string name="setting_search_result_sort">搜尋結果排序</string>
+    <string name="setting_search_column">搜尋結果列數</string>
     <string name="setting_site_column">站點展示模式</string>
+    <string name="setting_search_result_sort">搜尋結果模式</string>
     <string name="repo_github">GitHub 倉庫</string>
     <string name="repo_cnb">CNB 倉庫</string>
     <string name="setting_debug_log">調試日誌</string>
@@ -512,16 +496,6 @@
     <string name="remote_trust_send_server_done">已保存到對方設備</string>
     <string name="remote_trust_send_server_failed">保存到對方設備失敗：%1$s</string>
     <string name="setting_login_state">登入狀態學習</string>
-    <string name="setting_file_sites">來源屏蔽</string>
-    <string name="setting_source_block_dialog_title">選擇要屏蔽的站源來源</string>
-    <string name="setting_source_block_count">已屏蔽 %1$d / %2$d</string>
-    <string name="source_vod_url">點播接口</string>
-    <string name="source_live_url">直播接口</string>
-    <string name="source_sites_json">資料夾：/tvbox/sites-json/</string>
-    <string name="source_sites_js">資料夾：/tvbox/sites-js/</string>
-    <string name="source_sites_py">資料夾：/tvbox/sites-py/</string>
-    <string name="source_sites_raw">資料夾：/tvbox/sites/ </string>
-    <string name="source_lives_file">資料夾：/tvbox/lives/ </string>
     <string name="setting_site_health_sort">站點健康排序</string>
     <string name="setting_site_health_enable">啟用站點健康排序</string>
     <string name="setting_site_health_dialog_sort">站點彈窗排序</string>
@@ -997,18 +971,12 @@
     <string name="theme_import_no_warnings">只會匯入支援的顏色角色。</string>
     <string name="theme_import_warnings">匯入提示：\n%1$s</string>
     <string name="setting_appearance">外觀與語言</string>
-    <string name="setting_appearance_summary">6 項</string>
+    <string name="setting_appearance_summary">5 項</string>
     <string name="setting_auto">自動</string>
     <string name="setting_custom">自訂</string>
     <string name="setting_language">語言</string>
-    <string name="setting_default_launch">默認啟動</string>
     <string name="setting_size">圖片尺寸</string>
     <string name="setting_ui_scale">介面大小</string>
-    <string name="setting_title_lines">標題換行</string>
-    <string name="setting_site_delete_title">刪除文件站點</string>
-    <string name="setting_site_delete_message">確定刪除 %1$s 及其源文件？此操作不可恢復。</string>
-    <string name="setting_site_delete_done">已刪除 %1$s</string>
-    <string name="setting_site_delete_failed">刪除失敗，檔案可能被佔用</string>
     <string name="dialog_close">關閉</string>
     <string name="setting_doh">DoH</string>
     <string name="setting_proxy">Proxy</string>
@@ -1050,7 +1018,7 @@
     <string name="cache_management_total_unlimited">總上限 不限（全部模組合計 · 退出播放後收斂）</string>
     <string name="cache_management_total_blocked">仍超限 %1$s（受保護內容）</string>
     <string name="cache_cleanup_confirm_title">確認清理暫存？</string>
-    <string name="cache_cleanup_confirm_light">清理暫存檔與遺留暫存？</string>
+    <string name="cache_cleanup_confirm_light">清理過期節目表、暫存檔與遺留暫存？</string>
     <string name="cache_cleanup_confirm_standard">清理圖片、歌詞、K 歌與 WebHome 等可重建暫存？\n\n收藏、歷史與設定不會受到影響。</string>
     <string name="cache_cleanup_confirm_deep">清理播放暫存及其他深度暫存？\n\n正在播放的內容會受保護；之後播放可能需要重新下載與緩衝。</string>
     <string name="cache_cleanup_confirm_deep_final">深度清理無法復原，確定現在開始？</string>
@@ -1075,14 +1043,6 @@
     <string name="cache_module_webhome_raw">WebHome HTTP 暫存</string>
     <string name="cache_module_epg">EPG 節目表</string>
     <string name="cache_module_glide">圖片與封面</string>
-    <string name="cache_lock_glide">圖片</string>
-    <string name="cache_lock_exo">Exo</string>
-    <string name="cache_lock_epg">EPG</string>
-    <string name="cache_lock_logs">日誌</string>
-    <string name="cache_lock_label_closed">🔒 %1$s · 已鎖</string>
-    <string name="cache_lock_label_open">🔓 %1$s · 可清</string>
-    <string name="cache_module_auto_locked">%1$s：已鎖，不參與自動清理</string>
-    <string name="cache_module_auto_open">%1$s：已打開，可被自動清理</string>
     <string name="cache_module_plugin_scripts">JS/Python/Jar 資源</string>
     <string name="cache_module_plugin_audit">外掛審計日誌</string>
     <string name="cache_module_plugin_http_cache">外掛網路快取</string>
@@ -1112,12 +1072,6 @@
     <string name="about_disclaimer">WebHomeTV 是基於開源生態二次開發的技術學習與研究項目，軟體本體完全免費，不提供任何付費服務、影視內容、直播源、接口源、資源儲存或內容分發能力。\n\n本軟體僅供技術學習、研究和個人測試使用，請在下載、安裝或試用後 24 小時內自行解除安裝。繼續使用本軟體所產生的一切行為及後果，由使用者自行承擔。\n\n本軟體不內置、不售賣、不傳播任何影視資源，不對使用者自行添加的接口、站源、插件、腳本、連結、網盤資源或第三方服務內容負責。使用者應遵守所在地法律法規，尊重版權方和內容提供方的合法權益，不得將本軟體用於任何侵權、盜版、傳播非法內容或其他違法違規用途。\n\n嚴禁任何個人或組織以本軟體名義進行售賣、引流、收費維護、會員服務、廣告變現、盒子預裝、電視盒子捆綁銷售或其他任何形式的獲益行為。對於將本軟體內置於電視盒子、機頂盒、付費套餐或商業服務中進行銷售、推廣的行為，項目方明確反對並予以譴責。\n\n如你不同意以上聲明，請立即停止使用並解除安裝本軟體。</string>
     <string name="about_check_update">檢查更新</string>
     <string name="about_acknowledge">我已知悉</string>
-    <string name="about_usage_help">使用說明</string>
-    <string name="usage_help_title">使用說明</string>
-    <string name="usage_help_hint">點擊模組標題可展開或收起，預設全部收起。</string>
-    <string name="usage_help_close">關閉</string>
-    <string name="usage_help_search">搜尋說明</string>
-    <string name="usage_help_no_result">沒有符合的模組</string>
     <string name="setting_github_proxy">GitHub 加速源</string>
     <string name="setting_github_proxy_short">加速源</string>
     <string name="setting_github_proxy_hint">輸入加速源 URL</string>
@@ -1172,8 +1126,8 @@
     <string name="sync_item_remote_relay">中轉服務配置</string>
     <string name="sync_paths_title">同步目錄</string>
     <string name="sync_paths_edit">編輯</string>
-    <string name="sync_paths_desc">每行一個外置儲存相對路徑，不預設同步任何目錄，需自行勾選。目錄內容會隨 Jar/腳本保存資料一起同步。</string>
-    <string name="sync_paths_hint"></string>
+    <string name="sync_paths_desc">每行一個外置儲存相對路徑，預設同步 TV、TVBox、TVData。可加入本地包目錄；目錄內容會隨 Jar/腳本保存資料一起同步。</string>
+    <string name="sync_paths_hint">TV&#10;TVBox&#10;TVData</string>
     <string name="sync_paths_up">收起</string>
     <string name="sync_paths_refresh">刷新</string>
     <string name="sync_paths_enter">打開目錄</string>
@@ -1270,8 +1224,6 @@
     <string name="player_pad_live">平板直播</string>
     <string name="player_button_up">上移</string>
     <string name="player_button_down">下移</string>
-    <string name="player_button_top">置頂</string>
-    <string name="site_sort_title">站點排序</string>
     <string name="play_episodes">選集</string>
     <string name="player_exo_4k_compat">播放效能</string>
     <string name="player_immersive_audio_mode">沉浸音訊模式</string>
@@ -1439,6 +1391,16 @@
     <string name="mpv_config_write_failed">無法寫入 MPV 設定檔</string>
     <string name="mpv_config_script_exists">同名腳本已存在</string>
     <string name="mpv_config_default_copy">預設設定副本</string>
+    <string name="mpv_config_builtin_opengl">OpenGL · 相容預設</string>
+    <string name="mpv_config_builtin_vulkan">Vulkan · 能力適配</string>
+    <string name="mpv_config_builtin_opengl_desc">低負載相容設定，適合舊裝置。</string>
+    <string name="mpv_config_builtin_vulkan_desc">需 API 33+ 及驅動程式/後端支援，否則退回 OpenGL。</string>
+    <string name="mpv_config_builtin_copy">%1$s 副本</string>
+    <string name="mpv_config_builtin_edit">檢視 / 編輯副本</string>
+    <string name="mpv_config_switch_failed">MPV 設定切換失敗，請重試。</string>
+    <string name="mpv_render_vulkan_fallback">Vulkan（實際退回 OpenGL）</string>
+    <string name="mpv_render_vulkan_software_only">Vulkan（僅軟解可用；硬解退回 OpenGL）</string>
+    <string name="mpv_render_opengl_unavailable">OpenGL（Vulkan 無法使用）</string>
     <string name="mpv_config_current">目前使用：%1$s</string>
     <string name="mpv_config_apply_selected">套用所選</string>
     <string name="mpv_config_close">關閉</string>
@@ -1500,13 +1462,13 @@
     <string name="player_music_notification">音樂背景通知</string>
     <string name="player_audio_book_notification">有聲書背景通知</string>
     <string name="player_adblock">去廣告</string>
-    <string name="player_auto_fullscreen">播放自動全屏</string>
     <string name="player_tunnel">隧道模式</string>
     <string name="player_buffer">前向緩衝目標</string>
     <string name="player_buffer_bytes">記憶體緩衝上限</string>
     <string name="player_back_buffer">已播放資料保留</string>
     <string name="player_cache">HLS 磁碟快取上限</string>
     <string name="player_preload">磁碟預載</string>
+    <string name="player_next_episode_preload">下一集預載</string>
     <string name="player_preload_threads">預載並行數</string>
     <string name="player_preload_threads_value">%1$d 條</string>
     <string name="player_preload_size">磁碟預載配額</string>
@@ -1564,9 +1526,6 @@
     <string name="subtitle_realtime_model_deleting">刪除中...</string>
     <string name="subtitle_realtime_model_download_success">即時字幕模型下載完成</string>
     <string name="subtitle_realtime_model_download_failed">模型下載失敗：%1$s</string>
-    <string name="subtitle_realtime_native_download_failed">語音辨識引擎下載失敗：%1$s</string>
-    <string name="subtitle_realtime_native_checksum_error">語音辨識引擎校驗失敗：%1$s</string>
-    <string name="subtitle_realtime_native_load_error">無法載入語音辨識引擎：%1$s</string>
     <string name="subtitle_realtime_model_delete_title">刪除即時字幕模型</string>
     <string name="subtitle_realtime_model_delete_message">刪除已下載的模型並關閉即時 AI 字幕？</string>
     <string name="subtitle_realtime_model_delete_success">即時字幕模型已刪除</string>
@@ -1707,7 +1666,6 @@
 
     <!-- Error -->
     <string name="error_config_get">配置取得失敗</string>
-    <string name="error_config_restored">%1$s（已保留原介面）</string>
     <!-- 內容源載入失敗時的錯誤態：設計文件 §9.9 要求「錯誤色 + 原因 + 重試動作」。 -->
     <string name="error_config_load">內容源載入失敗</string>
     <!-- 首頁空態（確實沒有內容，與「載入失敗」是兩件事）：設計文件 §9.9 的三件套。 -->
@@ -1836,7 +1794,7 @@
     <string name="update_download_source_unavailable">此版本沒有可用的更新來源。</string>
 
     <!-- Crash -->
-    <string name="crash_info">發生意外錯誤\n抱歉給您帶來不便</string>
+    <string name="crash_info">發生意外錯誤\n即將自動重新啟動，本次不重新載入介面</string>
     <string name="crash_restart">重新啟動</string>
     <string name="crash_silent_restart">靜默重新啟動</string>
     <string name="crash_details">錯誤訊息</string>
@@ -1855,7 +1813,7 @@
 
     <!-- Hint -->
     <string name="copied">已複製</string>
-    <string name="debug_log_dialog_message">調試日誌服務已啟動。\n\n局域網地址：\n%1$s\n\n本機地址：\n%2$s\n\nXBPQ地址：\n%3$s\n\n電視端沒有瀏覽器也沒關係，請在同一局域網的電腦或手機瀏覽器中打開局域網地址。</string>
+    <string name="debug_log_dialog_message">調試日誌服務已啟動。\n\n局域網地址：\n%1$s\n\n本機地址：\n%2$s\n\n電視端沒有瀏覽器也沒關係，請在同一局域網的電腦或手機瀏覽器中打開局域網地址。</string>
     <string name="debug_log_open_browser">打開瀏覽器</string>
     <string name="debug_log_copy_url">複製地址</string>
     <string name="debug_log_no_browser">未找到可打開網頁的應用，請使用局域網地址訪問</string>
@@ -1956,13 +1914,6 @@
         <item>特大</item>
     </string-array>
 
-    <string-array name="select_title_lines">
-        <item>關閉</item>
-        <item>最多2行</item>
-        <item>最多3行</item>
-        <item>不限行數</item>
-    </string-array>
-
     <string-array name="select_language">
         <item>跟隨系統</item>
         <item>簡體中文</item>
@@ -1974,12 +1925,6 @@
     <string name="aspect_ratio_height">高</string>
     <string name="aspect_ratio_hint">可輸入 2560:1080 或 64:27</string>
     <string name="aspect_ratio_invalid">請輸入有效的畫面比例</string>
-    <string-array name="select_default_launch">
-        <item>首頁</item>
-        <item>直播</item>
-        <item>最近</item>
-    </string-array>
-
     <string-array name="select_scale">
         <item>原始</item>
         <item>16:9</item>
@@ -2326,9 +2271,9 @@
     </string-array>
 
     <string-array name="select_search_column">
-        <item>海報</item>
-        <item>列表</item>
-        <item>文字</item>
+        <item>自適應</item>
+        <item>1個</item>
+        <item>2個</item>
     </string-array>
 
     <string-array name="select_tmdb_match_mode">
@@ -2761,7 +2706,6 @@
     <string name="interface_failover_switch">切換介面</string>
     <string name="interface_failover_cancelled">已取消介面切換</string>
     <string name="history_other_config">其他配置</string>
-    <string name="history_source_webhome">WebHome</string>
     <string name="history_source_unavailable">介面已失效</string>
     <string name="history_source_searching">正在配對可續播播放源…</string>
     <string name="history_source_not_found">未找到可可靠續播的播放源</string>
@@ -2957,7 +2901,6 @@
     </string-array>
     <string-array name="select_home_menu_key">
         <item>選項彈窗</item>
-        <item>多倉</item>
         <item>切換站源</item>
         <item>切換線路</item>
         <item>直播頁面</item>
@@ -3089,226 +3032,315 @@
     <string name="plugin_panel_title">外掛面板</string>
     <string name="crash_action_failed">操作失敗，請重試。</string>
 
-    <string name="setting">設定</string>
-    <string name="confirm">確定</string>
-    <string name="search_sites">搜尋站點…</string>
-    <string name="select_all">全選</string>
-    <string name="select_none">全清</string>
-    <string name="select_invert">反選</string>
-    <string name="search_source_all">全部來源</string>
-    <string name="search_source_home">首頁來源</string>
-    <string name="search_source_tag">標籤來源</string>
-    <string name="search_source_white">白名單</string>
-    <string name="search_source_black">黑名單</string>
-    <string name="search_site_count">%d 個站點</string>
-    <string name="search_site_count_of">已選 %d / %d</string>
-
-    <!-- History & Keep -->
-    <string name="history_title">歷史記錄</string>
-    <string name="keep_title">收藏列表</string>
-    <string name="menu_clear">清空</string>
-    <string name="menu_delete">刪除</string>
-    <string name="dialog_clear_history">清空播放歷史</string>
-    <string name="dialog_clear_history_message">是否清空播放歷史，刪除後無法恢復！</string>
-    <string name="dialog_clear_keep">清空收藏影片</string>
-    <string name="dialog_clear_keep_message">是否清空收藏影片，刪除後無法恢復！</string>
-
-    <!-- 多倉 -->
-    <string name="multi_repo">多倉</string>
-    <string name="multi_repo_empty">暫無倉庫，請先新增</string>
-    <string name="multi_repo_manage_title">接口倉庫維護</string>
-    <string name="multi_repo_add">新增倉庫</string>
-    <string name="multi_repo_add_title">增加接口倉庫</string>
-    <string name="copied_repo_url">已複製倉庫連結到剪貼簿：%s</string>
-    <string name="empty_url_tip">倉庫連結為空</string>
-    <string name="multi_repo_name">倉庫名稱</string>
-    <string name="multi_repo_url">倉庫連結</string>
-    <string name="multi_repo_name_hint">輸入倉庫名稱…</string>
-    <string name="multi_repo_url_hint">輸入倉庫連結…</string>
-    <string name="multi_repo_name_empty">請輸入倉庫名稱</string>
-    <string name="multi_repo_url_empty">請輸入倉庫連結</string>
-    <string name="multi_repo_push_info">⇦掃碼輸入</string>
-    <string name="multi_repo_fetch_fail">倉庫載入失敗</string>
-    <string name="multi_repo_config_list">接口列表</string>
-    <string name="multi_repo_site_list">站點列表</string>
-    <string name="multi_repo_site_empty">該接口暫無站點</string>
-    <string name="multi_repo_first_open">未配置任何接口倉庫，是否現在新增？</string>
-    <string name="multi_repo_settings">多倉設置</string>
-    <string name="live_epg_select">選擇EPG源</string>
-    <string name="live_epg_default">隨直播源</string>
-    <string name="live_epg_follow">隨源</string>
-    <string name="live_epg_apply">加入</string>
-    <string name="live_epg_save">儲存</string>
-    <string name="live_epg_edit">編輯</string>
-    <string name="live_epg_delete">刪除</string>
-    <string name="live_epg_hint">輸入 XML/GZ 或 {name}/{date} 模板地址</string>
-    <string name="live_epg_empty">請輸入EPG地址，或直接選擇下方來源</string>
-    <string name="push_info">使用手機掃描 QR Code，或於瀏覽器輸入網址\n<xliff:g name="name">%s</xliff:g></string>
-    <string name="live_program">節目單</string>
-    <string name="live_program_current">直播中</string>
-    <string name="live_epg_yesterday">昨天</string>
-    <string name="live_epg_tomorrow">明天</string>
-    <string name="live_epg_today">今天</string>
-
-    <!-- 本機 SMB 播放 -->
-    <string name="setting_smb_entry">本機SMB播放入口</string>
-    <string name="home_smb">SMB</string>
-    <string name="home_smb_order">本機SMB</string>
-    <string name="smb_browser_title">區域網路 SMB 播放</string>
-    <string name="smb_scan">掃描區域網路</string>
-    <string name="smb_scanning">正在掃描區域網路 SMB 裝置…</string>
-    <string name="smb_no_servers">未發現 SMB 裝置，請確認裝置在同一區域網路</string>
-    <string name="smb_auth_title">SMB 登入</string>
-    <string name="smb_username">使用者名稱</string>
-    <string name="smb_password">密碼</string>
-    <string name="smb_domain">網域（可留空）</string>
-    <string name="smb_login">連線</string>
-    <string name="smb_auth_failed">登入失敗，請檢查帳號密碼或共享權限</string>
-    <string name="smb_connect_failed">連線 SMB 裝置失敗</string>
-    <string name="smb_no_shares">沒有發現可存取的共享目錄</string>
-    <string name="smb_no_files">此目錄為空</string>
-    <string name="smb_play_video_only">暫不支援播放此檔案類型</string>
-    <string name="smb_parent">返回上層</string>
-    <string name="smb_server_count">發現 %1$d 台 SMB 裝置</string>
-    <string name="smb_manual_share">未列出共享？手動輸入共享名稱</string>
-    <string name="smb_share_name">共享名稱</string>
-    <string name="smb_open_share">開啟共享</string>
-    <string name="smb_local_network_permission">SMB播放需要區域網路存取權限，請允許後重試</string>
-    <string name="smb_save_login">儲存登入資訊（下次自動填寫）</string>
-    <string name="smb_clear_login">清除已儲存的登入資訊</string>
-    <string name="smb_credentials_saved">登入資訊已儲存</string>
-    <string name="smb_credentials_cleared">已清除儲存的登入資訊</string>
-    <string name="smb_credentials_save_failed">目前裝置無法儲存登入資訊</string>
-    <string name="voice_pair_title">允許語音控制？</string>
-    <string name="voice_pair_message">同 Wi-Fi 下的一台手機請求控制本機（搜尋、換台、暫停、上一集／下一集）。如果你沒有發起配對，請選取消。</string>
-    <string name="voice_overlay_label">語音控制</string>
-    <string name="voice_overlay_title">語音控制</string>
-    <string name="voice_overlay_hint">例如：看CCTV5直播 / 搜尋流浪地球 / 下一集</string>
-    <string name="voice_overlay_speak">說話</string>
-    <string name="voice_overlay_device">裝置</string>
-    <string name="voice_overlay_send">傳送</string>
-    <string name="voice_overlay_open_app">請先回到 App 再操作</string>
-    <string name="voice_overlay_sending">傳送中…</string>
-    <string name="voice_overlay_done">已完成：%1$s</string>
-    <string name="voice_overlay_failed">失敗：%1$s</string>
-    <string name="voice_overlay_scanning">正在掃描區域網路裝置（%1$d）…</string>
-    <string name="voice_overlay_no_device">區域網路內沒找到 WebHTV 裝置</string>
-    <string name="voice_overlay_selected">已選擇：%1$s</string>
-    <string name="voice_overlay_ready">已選擇裝置，將重新配對</string>
-    <string name="voice_overlay_pairing">等待電視端確認…</string>
-    <string name="voice_overlay_paired">配對成功</string>
-    <string name="voice_pair_required">還沒做區域網路控制配對。請到對端「增強功能 → 區域網路控制授權」把本機配對進去。</string>
-    <string name="voice_overlay_pair_failed">配對失敗：%1$s</string>
-    <string name="voice_overlay_empty">請先說一句或輸入指令</string>
-    <string name="voice_overlay_unrecognized">沒聽清，請再說一次</string>
-    <string name="voice_overlay_no_channel">目前直播源裡沒有「%1$s」</string>
-    <string name="voice_overlay_use_current">保持目前裝置</string>
-    <string name="voice_overlay_mic_permission">需要麥克風權限</string>
-    <string name="voice_overlay_no_asr">本機沒有可用的語音辨識服務</string>
-    <string name="voice_overlay_listening">請說話…</string>
-    <string name="voice_overlay_asr_net">網路異常，請檢查網路</string>
-    <string name="voice_overlay_asr_audio">錄音出錯，請重試</string>
-    <string name="voice_overlay_asr_silence">沒聽到聲音，請再說一次</string>
-    <string name="voice_overlay_asr_server">辨識服務忙，請重試</string>
-    <string name="voice_overlay_asr_client">辨識失敗，請重試</string>
-    <string name="voice_overlay_asr_nomatch">沒有符合結果，請換個說法</string>
-    <string name="voice_overlay_asr_busy">辨識忙，請稍後再試</string>
-    <string name="voice_overlay_asr_permission">麥克風權限被拒絕</string>
-    <string name="voice_play_not_found">沒有搜到「%1$s」</string>
-    <string name="voice_overlay_local">本機（此手機）</string>
-    <string name="voice_site_not_found">沒有叫「%1$s」的站點</string>
-    <string name="voice_play_detail_failed">「%1$s」詳情取得失敗，已開啟詳情頁，請手動選擇線路</string>
-    <string name="voice_remote_title">語音遙控器</string>
-    <string name="voice_remote_prev_ep">上一集</string>
-    <string name="voice_remote_vol_down">音量−</string>
-    <string name="voice_remote_vol_up">音量+</string>
-    <string name="voice_remote_next_ep">下一集</string>
-    <string name="voice_remote_menu">選單</string>
-    <string name="voice_remote_up">上</string>
-    <string name="voice_remote_down">下</string>
-    <string name="voice_remote_left">左</string>
-    <string name="voice_remote_right">右</string>
-    <string name="voice_remote_ok">OK</string>
-    <string name="voice_key_failed">按鍵未送達：%1$s</string>
-    <string name="voice_remote_back">返回</string>
-    <string name="voice_remote_home">首頁</string>
-    <string name="voice_nav_done">已送出按鍵：%1$s</string>
-    <string name="voice_nav_hold">（長按）</string>
-    <string name="voice_device_paired">（已綁定）</string>
-    <string name="setting_voice_search">語音遙控入口</string>
-    <string name="setting_voice_search_default">點按搜尋 / 長按語音</string>
-    <string name="setting_voice_search_swapped">點按語音 / 長按搜尋</string>
-    <string name="voice_mode_touchpad">觸控板</string>
-    <string name="voice_mode_keys">方向鍵</string>
-    <string name="voice_pad_hint">畫面約每秒更新 3 次，直接點畫面操作</string>
-    <string name="voice_mode_cmd">指令</string>
-    <string name="voice_mode_input">輸入</string>
-    <string name="voice_input_done">已填入遠端輸入框</string>
-    <string name="voice_overlay_connected">已連線：%1$s</string>
-    <string name="voice_device_connected">（已連線）</string>
-    <string name="voice_device_online">線上</string>
-    <string name="voice_device_offline">離線</string>
-<string name="following_calendar_entry">追劇日曆</string>
-<string name="following_calendar_mode_week">週</string>
-<string name="following_calendar_mode_month">月</string>
-<string name="following_calendar_prev">上一期</string>
-<string name="following_calendar_next">下一期</string>
-<string name="following_calendar_today">今天</string>
-<string name="following_calendar_refresh">刷新</string>
-<string name="following_calendar_retry">重試</string>
-<string name="following_calendar_month_label">%1$d年%2$d月</string>
-<string name="following_calendar_week_label">%1$d/%2$d – %3$d/%4$d</string>
-<string name="following_calendar_day_label">%1$d月%2$d日</string>
-<string name="following_calendar_day_label_year">%1$d年%2$d月%3$d日</string>
-<string name="following_calendar_day_label_near">%1$d/%2$d</string>
-<string name="following_calendar_section_day">%1$s %2$s · %3$d 集</string>
-<string name="following_calendar_section_undated">日期待定 · %1$d 集</string>
-<string name="following_calendar_section_local">本機記錄 · %1$d 部</string>
-<string name="following_calendar_status_loading">排期載入中 %1$d/%2$d 季</string>
-<string name="following_calendar_status_idle">%1$d 季 · 已載入 %2$d · 失敗 %3$d</string>
-<string name="following_calendar_status_rate">請求受限，%1$d 秒後可重試</string>
-<string name="following_calendar_empty">還沒有可顯示排期的追更。先在劇集詳情頁加入追更。</string>
-<string name="following_calendar_empty_day">當天暫無排期</string>
-<string name="following_calendar_temporal_past">已到排期日</string>
-<string name="following_calendar_temporal_today">今日排期</string>
-<string name="following_calendar_temporal_future">待播</string>
-<string name="following_calendar_temporal_unknown">日期待定</string>
-<string name="following_calendar_episode">S%1$d · E%2$d</string>
-<string name="following_calendar_watched">已看到 E%1$d</string>
-<string name="following_calendar_unwatched">未看</string>
-<string name="following_calendar_source_network">TMDB</string>
-<string name="following_calendar_source_cache">快取</string>
-<string name="following_calendar_source_stale">快取較舊</string>
-<string name="following_calendar_source_none">無排期來源</string>
-<string name="following_calendar_cached_at">快取 %1$s</string>
-<string name="following_calendar_reason_no_identity">缺少 TMDB 身分</string>
-<string name="following_calendar_reason_unsupported">不是可查排期的劇集季</string>
-<string name="following_calendar_reason_no_config">未設定 TMDB</string>
-<string name="following_calendar_reason_loading">載入中</string>
-<string name="following_calendar_reason_failed">載入失敗</string>
-<string name="following_calendar_reason_empty">官方暫無排期</string>
-<string name="following_calendar_reason_invalid">排期資料異常</string>
-<string name="following_calendar_reason_rate">請求受限</string>
-<string name="following_calendar_local_summary">S%1$d · 已看到 E%2$d · 本季 %3$d/%4$d 集</string>
-<string name="following_calendar_attribution">資料來源 TMDB</string>
-<string name="following_calendar_hint">點選日期查看當天排期</string>
-<string name="following_calendar_notice_filtered">「%1$s」不在目前篩選（%2$s）下，篩選已保留。</string>
-<string name="following_calendar_day_desc">%1$s，%2$d 集</string>
-<string name="following_calendar_week_range">%1$d月%2$d日 – %3$d月%4$d日</string>
-<string name="following_calendar_empty_month">本月暫無排期</string>
-<string name="following_calendar_empty_week">本週暫無排期</string>
-<string name="following_calendar_month_scroll">滑動查看整月</string>
-    <!-- 上游同步新增：退出确认与新增片段类型 -->
-    <string name="exit_confirm_background">後台播放</string>
-    <string name="exit_confirm_message">應用將關閉，播放和後台服務也會停止。</string>
-    <string name="exit_confirm_playing_message">目前正在播放；後台播放會繼續播放，完全退出會停止播放和後台服務。</string>
-    <string name="exit_confirm_positive">完全退出</string>
-    <string name="exit_confirm_title">退出應用</string>
-    <string name="intro_skip_confirm_advertisement">跳過片內廣告</string>
-    <string name="intro_skip_confirm_intermission">跳過中場休息</string>
-    <string name="intro_skip_confirm_post_credits">跳過片尾彩蛋</string>
-    <string name="intro_skip_kind_advertisement">片內廣告</string>
-    <string name="intro_skip_kind_intermission">中場休息</string>
-    <string name="intro_skip_kind_post_credits">片尾彩蛋</string>
-    <string name="lan_pairing_not_ready_reason">接收端憑證未就緒：%1$s</string>
+    <string name="following_calendar_entry">追劇日曆</string>
+    <string name="following_calendar_mode_week">週</string>
+    <string name="following_calendar_mode_month">月</string>
+    <string name="following_calendar_prev">上一期</string>
+    <string name="following_calendar_next">下一期</string>
+    <string name="following_calendar_today">今天</string>
+    <string name="following_calendar_refresh">刷新</string>
+    <string name="following_calendar_retry">重試</string>
+    <string name="following_calendar_month_label">%1$d年%2$d月</string>
+    <string name="following_calendar_week_label">%1$d/%2$d – %3$d/%4$d</string>
+    <string name="following_calendar_week_range">%1$d月%2$d日 – %3$d月%4$d日</string>
+    <string name="following_calendar_empty_month">本月暫無排期</string>
+    <string name="following_calendar_empty_week">本週暫無排期</string>
+    <string name="following_calendar_month_scroll">滑動查看整月</string>
+    <string name="following_calendar_day_label">%1$d月%2$d日</string>
+    <string name="following_calendar_day_label_year">%1$d年%2$d月%3$d日</string>
+    <string name="following_calendar_day_label_near">%1$d/%2$d</string>
+    <string name="following_calendar_section_day">%1$s %2$s · %3$d 集</string>
+    <string name="following_calendar_section_undated">日期待定 · %1$d 集</string>
+    <string name="following_calendar_section_local">本機記錄 · %1$d 部</string>
+    <string name="following_calendar_status_loading">排期載入中 %1$d/%2$d 季</string>
+    <string name="following_calendar_status_idle">%1$d 季 · 已載入 %2$d · 失敗 %3$d</string>
+    <string name="following_calendar_status_rate">請求受限，%1$d 秒後可重試</string>
+    <string name="following_calendar_empty">還沒有可顯示排期的追更。先在劇集詳情頁加入追更。</string>
+    <string name="following_calendar_empty_day">當天暫無排期</string>
+    <string name="following_calendar_temporal_past">已到排期日</string>
+    <string name="following_calendar_temporal_today">今日排期</string>
+    <string name="following_calendar_temporal_future">待播</string>
+    <string name="following_calendar_temporal_unknown">日期待定</string>
+    <string name="following_calendar_episode">S%1$d · E%2$d</string>
+    <string name="following_calendar_watched">已看到 E%1$d</string>
+    <string name="following_calendar_unwatched">未看</string>
+    <string name="following_calendar_source_network">TMDB</string>
+    <string name="following_calendar_source_cache">快取</string>
+    <string name="following_calendar_source_stale">快取較舊</string>
+    <string name="following_calendar_source_none">無排期來源</string>
+    <string name="following_calendar_cached_at">快取 %1$s</string>
+    <string name="following_calendar_reason_no_identity">缺少 TMDB 身分</string>
+    <string name="following_calendar_reason_unsupported">不是可查排期的劇集季</string>
+    <string name="following_calendar_reason_no_config">未設定 TMDB</string>
+    <string name="following_calendar_reason_loading">載入中</string>
+    <string name="following_calendar_reason_failed">載入失敗</string>
+    <string name="following_calendar_reason_empty">官方暫無排期</string>
+    <string name="following_calendar_reason_invalid">排期資料異常</string>
+    <string name="following_calendar_reason_rate">請求受限</string>
+    <string name="following_calendar_local_summary">S%1$d · 已看到 E%2$d · 本季 %3$d/%4$d 集</string>
+    <string name="following_calendar_attribution">資料來源 TMDB</string>
+    <string name="following_calendar_hint">點選日期查看當天排期</string>
+    <string name="following_calendar_notice_filtered">「%1$s」不在目前篩選（%2$s）下，篩選已保留。</string>
+    <string name="following_calendar_day_desc">%1$s，%2$d 集</string>
+    <string name="tmdb_episode_match_play">播放</string>
+    <string name="tmdb_episode_match_details">集詳情</string>
+    <string name="tmdb_episode_match_manual">手動匹配此集</string>
+    <string name="tmdb_episode_match_restore">恢復自動匹配</string>
+    <string name="tmdb_episode_match_clear">清除此線路匹配（%1$d 個錨點 · %2$d 集）</string>
+    <string name="tmdb_episode_match_duplicate">重複目標</string>
+    <string name="tmdb_episode_match_current">目前</string>
+    <string name="tmdb_episode_match_season">第 %1$d 季</string>
+    <string name="tmdb_episode_match_target">第 %1$d 季 · 第 %2$d 集</string>
+    <string name="tmdb_episode_match_issue">第 %1$d 季 · 第 %2$d 期</string>
+    <string name="tmdb_episode_match_spread">匹配此集並順延（預設）</string>
+    <string name="tmdb_episode_match_only">僅此集</string>
+    <string name="tmdb_episode_match_apply">套用匹配</string>
+    <string name="tmdb_episode_match_loading">正在載入實際集資訊…</string>
+    <string name="tmdb_episode_match_error">無法載入集資訊，請重試或取消。</string>
+    <string name="tmdb_episode_match_empty">此季暫無集資訊，請重試或選擇其他季。</string>
+    <string name="tmdb_episode_match_retry">重試</string>
+    <string name="tmdb_episode_match_unavailable">集匹配需要來源線路及已匹配的 TMDB 電視劇集資訊。</string>
+    <string name="tmdb_episode_match_lost">%1$d 個已儲存錨點的來源集已失效，已移除。</string>
+    <string name="tmdb_episode_picker_title">選擇劇集</string>
+    <string name="tmdb_episode_picker_search">搜尋劇集</string>
+    <string name="tmdb_episode_picker_hint">集數或標題</string>
+    <string name="tmdb_episode_picker_clear">清除</string>
+    <string name="tmdb_episode_picker_current">回到目前集</string>
+    <string name="tmdb_episode_picker_count">%1$d集</string>
+    <string name="tmdb_episode_picker_results">顯示%1$d / %2$d集</string>
+    <string name="tmdb_episode_picker_no_results">沒有符合的劇集，清除搜尋後返回。</string>
+<string name="detail_actor_all">演員（全部）</string>
+<string name="detail_director_all">導演（全部）</string>
+<string name="play_sub_head">字幕頭</string>
+<string name="play_sub_tail">字幕尾</string>
+<string name="play_vod">點播</string>
+<string name="play_live">直播</string>
+<string name="play_setting">設置</string>
+<string name="play_rotate">旋轉</string>
+<string name="play_download">下載</string>
+<string name="download_notify_channel">下載通知</string>
+<string name="download_notify_title">正在下載</string>
+<string name="download_done_notify_title">下載完成</string>
+<string name="download_failed_notify_title">下載失敗</string>
+<string name="download_need_file_permission">下載需要檔案存取權限</string>
+<string name="download_started">已開始下載</string>
+<string name="download_manager_title">下載管理</string>
+<string name="download_manager_empty">暫無下載任務</string>
+<string name="download_manager_path">儲存路徑</string>
+<string name="download_manager_cancel">取消</string>
+<string name="download_manager_delete">刪除</string>
+<string name="download_manager_path_changed">下載路徑已更新</string>
+<string name="download_manager_pending">等待中</string>
+<string name="download_manager_cancelled">已取消</string>
+<string name="download_action_pause">暫停</string>
+<string name="download_action_resume">繼續</string>
+<string name="download_action_retry">重試</string>
+<string name="download_status_paused">已暫停</string>
+<string name="setting_file_sites">來源屏蔽</string>
+<string name="setting_source_block_dialog_title">選擇要屏蔽的站源來源</string>
+<string name="setting_source_block_count">已屏蔽 %1$d / %2$d</string>
+<string name="source_vod_url">點播接口</string>
+<string name="source_live_url">直播接口</string>
+<string name="source_sites_json">資料夾：/tvbox/sites-json/</string>
+<string name="source_sites_js">資料夾：/tvbox/sites-js/</string>
+<string name="source_sites_py">資料夾：/tvbox/sites-py/</string>
+<string name="source_sites_raw">資料夾：/tvbox/sites/ </string>
+<string name="source_lives_file">資料夾：/tvbox/lives/ </string>
+<string name="setting_default_launch">默認啟動</string>
+<string name="setting_title_lines">標題換行</string>
+<string name="setting_site_delete_title">刪除文件站點</string>
+<string name="setting_site_delete_message">確定刪除 %1$s 及其源文件？此操作不可恢復。</string>
+<string name="setting_site_delete_done">已刪除 %1$s</string>
+<string name="setting_site_delete_failed">刪除失敗，檔案可能被佔用</string>
+<string name="cache_lock_glide">圖片</string>
+<string name="cache_lock_exo">Exo</string>
+<string name="cache_lock_epg">EPG</string>
+<string name="cache_lock_logs">日誌</string>
+<string name="cache_lock_label_closed">🔒 %1$s · 已鎖</string>
+<string name="cache_lock_label_open">🔓 %1$s · 可清</string>
+<string name="cache_module_auto_locked">%1$s：已鎖，不參與自動清理</string>
+<string name="cache_module_auto_open">%1$s：已打開，可被自動清理</string>
+<string name="about_usage_help">使用說明</string>
+<string name="usage_help_title">使用說明</string>
+<string name="usage_help_hint">點擊模組標題可展開或收起，預設全部收起。</string>
+<string name="usage_help_close">關閉</string>
+<string name="usage_help_search">搜尋說明</string>
+<string name="usage_help_no_result">沒有符合的模組</string>
+<string name="player_button_top">置頂</string>
+<string name="site_sort_title">站點排序</string>
+<string name="player_auto_fullscreen">播放自動全屏</string>
+<string name="subtitle_realtime_native_download_failed">語音辨識引擎下載失敗：%1$s</string>
+<string name="subtitle_realtime_native_checksum_error">語音辨識引擎校驗失敗：%1$s</string>
+<string name="subtitle_realtime_native_load_error">無法載入語音辨識引擎：%1$s</string>
+<string name="error_config_restored">%1$s（已保留原介面）</string>
+<string-array name="select_title_lines">
+        <item>關閉</item>
+        <item>最多2行</item>
+        <item>最多3行</item>
+        <item>不限行數</item>
+    </string-array>
+<string-array name="select_default_launch">
+        <item>首頁</item>
+        <item>直播</item>
+        <item>最近</item>
+    </string-array>
+<string name="history_source_webhome">WebHome</string>
+<string name="setting">設定</string>
+<string name="confirm">確定</string>
+<string name="search_sites">搜尋站點…</string>
+<string name="select_all">全選</string>
+<string name="select_none">全清</string>
+<string name="select_invert">反選</string>
+<string name="search_source_all">全部來源</string>
+<string name="search_source_home">首頁來源</string>
+<string name="search_source_tag">標籤來源</string>
+<string name="search_source_white">白名單</string>
+<string name="search_source_black">黑名單</string>
+<string name="search_site_count">%d 個站點</string>
+<string name="search_site_count_of">已選 %d / %d</string>
+<string name="history_title">歷史記錄</string>
+<string name="keep_title">收藏列表</string>
+<string name="menu_clear">清空</string>
+<string name="menu_delete">刪除</string>
+<string name="dialog_clear_history">清空播放歷史</string>
+<string name="dialog_clear_history_message">是否清空播放歷史，刪除後無法恢復！</string>
+<string name="dialog_clear_keep">清空收藏影片</string>
+<string name="dialog_clear_keep_message">是否清空收藏影片，刪除後無法恢復！</string>
+<string name="multi_repo">多倉</string>
+<string name="multi_repo_empty">暫無倉庫，請先新增</string>
+<string name="multi_repo_manage_title">接口倉庫維護</string>
+<string name="multi_repo_add">新增倉庫</string>
+<string name="multi_repo_add_title">增加接口倉庫</string>
+<string name="copied_repo_url">已複製倉庫連結到剪貼簿：%s</string>
+<string name="empty_url_tip">倉庫連結為空</string>
+<string name="multi_repo_name">倉庫名稱</string>
+<string name="multi_repo_url">倉庫連結</string>
+<string name="multi_repo_name_hint">輸入倉庫名稱…</string>
+<string name="multi_repo_url_hint">輸入倉庫連結…</string>
+<string name="multi_repo_name_empty">請輸入倉庫名稱</string>
+<string name="multi_repo_url_empty">請輸入倉庫連結</string>
+<string name="multi_repo_push_info">⇦掃碼輸入</string>
+<string name="multi_repo_fetch_fail">倉庫載入失敗</string>
+<string name="multi_repo_config_list">接口列表</string>
+<string name="multi_repo_site_list">站點列表</string>
+<string name="multi_repo_site_empty">該接口暫無站點</string>
+<string name="multi_repo_first_open">未配置任何接口倉庫，是否現在新增？</string>
+<string name="multi_repo_settings">多倉設置</string>
+<string name="live_epg_select">選擇EPG源</string>
+<string name="live_epg_default">隨直播源</string>
+<string name="live_epg_follow">隨源</string>
+<string name="live_epg_apply">加入</string>
+<string name="live_epg_save">儲存</string>
+<string name="live_epg_edit">編輯</string>
+<string name="live_epg_delete">刪除</string>
+<string name="live_epg_hint">輸入 XML/GZ 或 {name}/{date} 模板地址</string>
+<string name="live_epg_empty">請輸入EPG地址，或直接選擇下方來源</string>
+<string name="push_info">使用手機掃描 QR Code，或於瀏覽器輸入網址\n<xliff:g name="name">%s</xliff:g></string>
+<string name="live_program">節目單</string>
+<string name="live_program_current">直播中</string>
+<string name="live_epg_yesterday">昨天</string>
+<string name="live_epg_tomorrow">明天</string>
+<string name="live_epg_today">今天</string>
+<string name="setting_smb_entry">本機SMB播放入口</string>
+<string name="home_smb">SMB</string>
+<string name="home_smb_order">本機SMB</string>
+<string name="smb_browser_title">區域網路 SMB 播放</string>
+<string name="smb_scan">掃描區域網路</string>
+<string name="smb_scanning">正在掃描區域網路 SMB 裝置…</string>
+<string name="smb_no_servers">未發現 SMB 裝置，請確認裝置在同一區域網路</string>
+<string name="smb_auth_title">SMB 登入</string>
+<string name="smb_username">使用者名稱</string>
+<string name="smb_password">密碼</string>
+<string name="smb_domain">網域（可留空）</string>
+<string name="smb_login">連線</string>
+<string name="smb_auth_failed">登入失敗，請檢查帳號密碼或共享權限</string>
+<string name="smb_connect_failed">連線 SMB 裝置失敗</string>
+<string name="smb_no_shares">沒有發現可存取的共享目錄</string>
+<string name="smb_no_files">此目錄為空</string>
+<string name="smb_play_video_only">暫不支援播放此檔案類型</string>
+<string name="smb_parent">返回上層</string>
+<string name="smb_server_count">發現 %1$d 台 SMB 裝置</string>
+<string name="smb_manual_share">未列出共享？手動輸入共享名稱</string>
+<string name="smb_share_name">共享名稱</string>
+<string name="smb_open_share">開啟共享</string>
+<string name="smb_local_network_permission">SMB播放需要區域網路存取權限，請允許後重試</string>
+<string name="smb_save_login">儲存登入資訊（下次自動填寫）</string>
+<string name="smb_clear_login">清除已儲存的登入資訊</string>
+<string name="smb_credentials_saved">登入資訊已儲存</string>
+<string name="smb_credentials_cleared">已清除儲存的登入資訊</string>
+<string name="smb_credentials_save_failed">目前裝置無法儲存登入資訊</string>
+<string name="voice_pair_title">允許語音控制？</string>
+<string name="voice_pair_message">同 Wi-Fi 下的一台手機請求控制本機（搜尋、換台、暫停、上一集／下一集）。如果你沒有發起配對，請選取消。</string>
+<string name="voice_overlay_label">語音控制</string>
+<string name="voice_overlay_title">語音控制</string>
+<string name="voice_overlay_hint">例如：看CCTV5直播 / 搜尋流浪地球 / 下一集</string>
+<string name="voice_overlay_speak">說話</string>
+<string name="voice_overlay_device">裝置</string>
+<string name="voice_overlay_send">傳送</string>
+<string name="voice_overlay_open_app">請先回到 App 再操作</string>
+<string name="voice_overlay_sending">傳送中…</string>
+<string name="voice_overlay_done">已完成：%1$s</string>
+<string name="voice_overlay_failed">失敗：%1$s</string>
+<string name="voice_overlay_scanning">正在掃描區域網路裝置（%1$d）…</string>
+<string name="voice_overlay_no_device">區域網路內沒找到 WebHTV 裝置</string>
+<string name="voice_overlay_selected">已選擇：%1$s</string>
+<string name="voice_overlay_ready">已選擇裝置，將重新配對</string>
+<string name="voice_overlay_pairing">等待電視端確認…</string>
+<string name="voice_overlay_paired">配對成功</string>
+<string name="voice_pair_required">還沒做區域網路控制配對。請到對端「增強功能 → 區域網路控制授權」把本機配對進去。</string>
+<string name="voice_overlay_pair_failed">配對失敗：%1$s</string>
+<string name="voice_overlay_empty">請先說一句或輸入指令</string>
+<string name="voice_overlay_unrecognized">沒聽清，請再說一次</string>
+<string name="voice_overlay_no_channel">目前直播源裡沒有「%1$s」</string>
+<string name="voice_overlay_use_current">保持目前裝置</string>
+<string name="voice_overlay_mic_permission">需要麥克風權限</string>
+<string name="voice_overlay_no_asr">本機沒有可用的語音辨識服務</string>
+<string name="voice_overlay_listening">請說話…</string>
+<string name="voice_overlay_asr_net">網路異常，請檢查網路</string>
+<string name="voice_overlay_asr_audio">錄音出錯，請重試</string>
+<string name="voice_overlay_asr_silence">沒聽到聲音，請再說一次</string>
+<string name="voice_overlay_asr_server">辨識服務忙，請重試</string>
+<string name="voice_overlay_asr_client">辨識失敗，請重試</string>
+<string name="voice_overlay_asr_nomatch">沒有符合結果，請換個說法</string>
+<string name="voice_overlay_asr_busy">辨識忙，請稍後再試</string>
+<string name="voice_overlay_asr_permission">麥克風權限被拒絕</string>
+<string name="voice_play_not_found">沒有搜到「%1$s」</string>
+<string name="voice_overlay_local">本機（此手機）</string>
+<string name="voice_site_not_found">沒有叫「%1$s」的站點</string>
+<string name="voice_play_detail_failed">「%1$s」詳情取得失敗，已開啟詳情頁，請手動選擇線路</string>
+<string name="voice_remote_title">語音遙控器</string>
+<string name="voice_remote_prev_ep">上一集</string>
+<string name="voice_remote_vol_down">音量−</string>
+<string name="voice_remote_vol_up">音量+</string>
+<string name="voice_remote_next_ep">下一集</string>
+<string name="voice_remote_menu">選單</string>
+<string name="voice_remote_up">上</string>
+<string name="voice_remote_down">下</string>
+<string name="voice_remote_left">左</string>
+<string name="voice_remote_right">右</string>
+<string name="voice_remote_ok">OK</string>
+<string name="voice_key_failed">按鍵未送達：%1$s</string>
+<string name="voice_remote_back">返回</string>
+<string name="voice_remote_home">首頁</string>
+<string name="voice_nav_done">已送出按鍵：%1$s</string>
+<string name="voice_nav_hold">（長按）</string>
+<string name="voice_device_paired">（已綁定）</string>
+<string name="setting_voice_search">語音遙控入口</string>
+<string name="setting_voice_search_default">點按搜尋 / 長按語音</string>
+<string name="setting_voice_search_swapped">點按語音 / 長按搜尋</string>
+<string name="voice_mode_touchpad">觸控板</string>
+<string name="voice_mode_keys">方向鍵</string>
+<string name="voice_pad_hint">畫面約每秒更新 3 次，直接點畫面操作</string>
+<string name="voice_mode_cmd">指令</string>
+<string name="voice_mode_input">輸入</string>
+<string name="voice_input_done">已填入遠端輸入框</string>
+<string name="voice_overlay_connected">已連線：%1$s</string>
+<string name="voice_device_connected">（已連線）</string>
+<string name="voice_device_online">線上</string>
+<string name="voice_device_offline">離線</string>
+<string name="lan_pairing_not_ready_reason">接收端憑證未就緒：%1$s</string>
+    <string name="setting_home_layout">首頁佈局</string>
+    <string name="home_layout_native">原生</string>
+    <string name="home_layout_custom">自訂</string>
+    <string name="home_layout_switch_hint">回到首頁後生效</string>
 </resources>

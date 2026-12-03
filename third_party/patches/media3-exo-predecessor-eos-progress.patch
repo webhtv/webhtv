@@ -1,0 +1,442 @@
+--- a/libraries/common/src/main/java/androidx/media3/common/util/StuckPlayerDetector.java
++++ b/libraries/common/src/main/java/androidx/media3/common/util/StuckPlayerDetector.java
+@@ -42,6 +42,11 @@
+      * @param exception The {@link StuckPlayerException}.
+      */
+     void onStuckPlayerDetected(StuckPlayerException exception);
++
++    /** Returns the last real tail advance for the period on the detector clock, or TIME_UNSET. */
++    default long getLastVideoTailAdvanceMs(@Nullable Object periodUid) {
++      return C.TIME_UNSET;
++    }
+   }
+ 
+   private static final int MSG_STUCK_BUFFERING_TIMEOUT = 1;
+@@ -327,9 +332,19 @@
+           && adIndexInAdGroup == this.adIndexInAdGroup) {
+         // Still the same state, keep current timeout.
+         if (nowRealtimeMs - startRealtimeMs >= stuckPlayingNotEndingTimeoutMs) {
+-          callback.onStuckPlayerDetected(
+-              new StuckPlayerException(
+-                  StuckPlayerException.STUCK_PLAYING_NOT_ENDING, stuckPlayingNotEndingTimeoutMs));
++          long lastAdvanceMs =
++              adGroupIndex == C.INDEX_UNSET ? callback.getLastVideoTailAdvanceMs(periodUid) : C.TIME_UNSET;
++          long elapsedSinceProgressMs = nowRealtimeMs - Math.max(startRealtimeMs, lastAdvanceMs);
++          if (elapsedSinceProgressMs >= stuckPlayingNotEndingTimeoutMs) {
++            callback.onStuckPlayerDetected(
++                new StuckPlayerException(
++                    StuckPlayerException.STUCK_PLAYING_NOT_ENDING, stuckPlayingNotEndingTimeoutMs));
++          } else {
++            handler.removeMessages(MSG_STUCK_PLAYING_NOT_ENDING_TIMEOUT);
++            handler.sendEmptyMessageDelayed(
++                MSG_STUCK_PLAYING_NOT_ENDING_TIMEOUT,
++                (int) Math.min(Integer.MAX_VALUE, stuckPlayingNotEndingTimeoutMs - elapsedSinceProgressMs));
++          }
+         }
+       } else {
+         // Restart the timeout from the current time.
+--- a/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayerImplInternal.java
++++ b/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayerImplInternal.java
+@@ -269,6 +269,7 @@
+   private int enabledRendererCount;
+   @Nullable private SeekPosition pendingInitialSeekPosition;
+   private long rendererPositionUs;
++  @Nullable private volatile VideoTailProgress videoTailProgress;
+   private long rendererPositionElapsedRealtimeUs;
+   private int nextPendingMessageIndexHint;
+   private boolean deliverPendingMessageAtStartPositionRequired;
+@@ -929,6 +930,7 @@
+             periodToRemoveAfter = periodToRemoveAfter.getNext();
+           }
+         }
++        invalidateVideoTailProgress();
+         queue.removeAfter(periodToRemoveAfter);
+         if (playbackInfo.playbackState != Player.STATE_ENDED) {
+           maybeContinueLoading();
+@@ -953,6 +955,7 @@
+             period = queue.getEarliestReadingPeriod();
+           }
+           while (!Objects.equals(queue.getPlayingPeriod(), period)) {
++            invalidateVideoTailProgress();
+             queue.advancePlayingPeriod();
+           }
+           MediaPeriodHolder newPlayingPeriodHolder = checkNotNull(queue.getPlayingPeriod());
+@@ -1301,6 +1304,7 @@
+       throws ExoPlaybackException {
+     this.repeatMode = repeatMode;
++    invalidateVideoTailProgress();
+     @MediaPeriodQueue.UpdatePeriodQueueResult
+     int result = queue.updateRepeatMode(playbackInfo.timeline, repeatMode);
+     if ((result & UPDATE_PERIOD_QUEUE_ALTERED_READING_PERIOD) != 0) {
+       seekToCurrentPosition(/* sendDiscontinuity= */ true);
+@@ -1314,6 +1318,7 @@
+       throws ExoPlaybackException {
+     this.shuffleModeEnabled = shuffleModeEnabled;
++    invalidateVideoTailProgress();
+     @MediaPeriodQueue.UpdatePeriodQueueResult
+     int result = queue.updateShuffleModeEnabled(playbackInfo.timeline, shuffleModeEnabled);
+     if ((result & UPDATE_PERIOD_QUEUE_ALTERED_READING_PERIOD) != 0) {
+       seekToCurrentPosition(/* sendDiscontinuity= */ true);
+@@ -1365,6 +1370,7 @@
+   }
+ 
+   private void stopRenderers() throws ExoPlaybackException {
++    invalidateVideoTailProgress();
+     mediaClock.stop();
+     for (RendererHolder rendererHolder : renderers) {
+       rendererHolder.stop();
+@@ -1390,6 +1396,7 @@
+       if (!playingPeriodHolder.isFullyBuffered()) {
+         // The discontinuity caused the period to not be fully buffered. Continue loading from this
+         // period again and discard all other periods we already started loading.
++        invalidateVideoTailProgress();
+         queue.removeAfter(playingPeriodHolder);
+         // Since subsequent periods are discarded, prewarming must also be reset.
+         disableAndResetPrewarmingRenderers();
+@@ -1529,6 +1536,7 @@
+           maybeThrowRendererStreamError(/* rendererIndex= */ i);
+         }
+       }
++      updateVideoTailProgress(playingPeriodHolder);
+       if (seekIsPendingWhileScrubbing
+           && !hasActiveVideoOrImageRenderer
+           && !handler.hasMessages(MSG_SEEK_COMPLETED_IN_SCRUBBING_MODE)) {
+@@ -1888,8 +1896,10 @@
+       if (newPlayingPeriodHolder != null) {
+         // Update the queue and reenable renderers if the requested media period already exists.
+         while (queue.getPlayingPeriod() != newPlayingPeriodHolder) {
++          invalidateVideoTailProgress();
+           queue.advancePlayingPeriod();
+         }
++        invalidateVideoTailProgress();
+         queue.removeAfter(newPlayingPeriodHolder);
+         newPlayingPeriodHolder.setRendererOffset(
+             MediaPeriodQueue.INITIAL_RENDERER_POSITION_OFFSET_US);
+@@ -1914,6 +1924,7 @@
+ 
+     // Do the actual seeking.
+     if (newPlayingPeriodHolder != null) {
++      invalidateVideoTailProgress();
+       queue.removeAfter(newPlayingPeriodHolder);
+       boolean hasResetToKeyFrame = true;
+       if (!newPlayingPeriodHolder.prepared) {
+@@ -1936,6 +1947,7 @@
+       maybeContinueLoading();
+     } else {
+       // New period has not been prepared.
++      invalidateVideoTailProgress();
+       queue.clear();
+       resetRendererPosition(periodPositionUs, /* sampleStreamIsResetToKeyFrame= */ true);
+     }
+@@ -1971,6 +1983,7 @@
+ 
+   private void resetRendererPosition(long periodPositionUs, boolean sampleStreamIsResetToKeyFrame)
+       throws ExoPlaybackException {
++    invalidateVideoTailProgress();
+     MediaPeriodHolder playingMediaPeriod = queue.getPlayingPeriod();
+     rendererPositionUs =
+         playingMediaPeriod == null
+@@ -2110,6 +2123,7 @@
+     pendingRecoverableRendererError = null;
+     updateRebufferingState(/* isRebuffering= */ false, /* resetLastRebufferRealtimeMs= */ true);
+     mediaClock.stop();
++    invalidateVideoTailProgress();
+     rendererPositionUs = MediaPeriodQueue.INITIAL_RENDERER_POSITION_OFFSET_US;
+     try {
+       disableRenderers();
+@@ -2147,6 +2161,8 @@
+         resetTrackInfo = true;
+       }
+     }
++
++    invalidateVideoTailProgress();
+ 
+     queue.clear();
+     shouldContinueLoading = false;
+@@ -2383,6 +2399,7 @@
+   }
+ 
+   private void disableRenderers() throws ExoPlaybackException {
++    invalidateVideoTailProgress();
+     for (int i = 0; i < renderers.length; i++) {
+       disableRenderer(/* rendererIndex= */ i);
+     }
+@@ -2391,6 +2408,7 @@
+ 
+   private void disableRenderer(int rendererIndex) throws ExoPlaybackException {
+     int enabledRendererCountBeforeDisabling = renderers[rendererIndex].getEnabledRendererCount();
++    invalidateVideoTailProgress();
+     renderers[rendererIndex].disable(mediaClock);
+     maybeTriggerOnRendererReadyChanged(rendererIndex, /* allowsPlayback= */ false);
+     enabledRendererCount -= enabledRendererCountBeforeDisabling;
+@@ -2457,6 +2475,7 @@
+       // Update streams and rebuffer for the new selection, recreating all streams if reading ahead.
+       MediaPeriodHolder playingPeriodHolder = queue.getPlayingPeriod();
++      invalidateVideoTailProgress();
+       @MediaPeriodQueue.UpdatePeriodQueueResult
+       int removeAfterResult = queue.removeAfter(playingPeriodHolder);
+       boolean recreateStreams =
+           (removeAfterResult & UPDATE_PERIOD_QUEUE_ALTERED_READING_PERIOD) != 0;
+@@ -2506,6 +2525,7 @@
+       setAllRenderersToCorrectState(playingPeriodHolder);
+     } else {
+       // Release and re-prepare/buffer periods after the one whose selection changed.
++      invalidateVideoTailProgress();
+       queue.removeAfter(periodHolder);
+       if (periodHolder.prepared) {
+         long loadingPeriodPositionUs =
+@@ -2656,6 +2676,7 @@
+               getRendererReadingPositionUs(queue.getPrewarmingPeriod(i), /* rendererIndex= */ i);
+         }
++        invalidateVideoTailProgress();
+         @MediaPeriodQueue.UpdatePeriodQueueResult
+         int updateQueuedPeriodsResult =
+             queue.updateQueuedPeriods(
+                 timeline,
+@@ -2911,6 +2932,7 @@
+       if (!prewarmingPeriod.isFullyBuffered()) {
+         // The discontinuity caused the period to not be fully buffered. Continue loading from
+         // this period again and discard all other periods we already started loading.
++        invalidateVideoTailProgress();
+         queue.removeAfter(prewarmingPeriod);
+         handleLoadingMediaPeriodChanged(/* loadingTrackSelectionChanged= */ false);
+         maybeContinueLoading();
+@@ -3014,6 +3036,7 @@
+         Objects.equals(readingPeriodHolder, queue.getLatestReadingPeriod());
+     MediaPeriodHolder oldReadingPeriodHolder = readingPeriodHolder;
+     TrackSelectorResult oldTrackSelectorResult = readingPeriodHolder.getTrackSelectorResult();
++    invalidateVideoTailProgress();
+     readingPeriodHolder = queue.advanceReadingPeriod(index);
+     TrackSelectorResult newTrackSelectorResult = readingPeriodHolder.getTrackSelectorResult();
+ 
+@@ -3087,6 +3110,7 @@
+ 
+     MediaPeriodHolder oldReadingPeriodHolder = readingPeriodHolder;
+     TrackSelectorResult oldTrackSelectorResult = readingPeriodHolder.getTrackSelectorResult();
++    invalidateVideoTailProgress();
+     readingPeriodHolder = queue.advanceReadingPeriod();
+     TrackSelectorResult newTrackSelectorResult = readingPeriodHolder.getTrackSelectorResult();
+ 
+@@ -3130,6 +3154,7 @@
+         if (!readingPeriodHolder.isFullyBuffered()) {
+           // The discontinuity caused the period to not be fully buffered. Continue loading from
+           // this period again and discard all other periods we already started loading.
++          invalidateVideoTailProgress();
+           queue.removeAfter(readingPeriodHolder);
+           handleLoadingMediaPeriodChanged(/* loadingTrackSelectionChanged= */ false);
+           maybeContinueLoading();
+@@ -3205,8 +3230,10 @@
+     MediaPeriodHolder readingMediaPeriod = queue.getEarliestReadingPeriod();
+     TrackSelectorResult newTrackSelectorResult = readingMediaPeriod.getTrackSelectorResult();
+     boolean allUpdated = true;
+-    for (RendererHolder renderer : renderers) {
++    for (int index = 0; index < renderers.length; index++) {
++      RendererHolder renderer = renderers[index];
+       int enabledRendererCountPreTransition = renderer.getEnabledRendererCount();
++      invalidateVideoTailProgressForRendererTransition(renderer, readingMediaPeriod, newTrackSelectorResult.isRendererEnabled(index));
+       int result =
+           renderer.replaceStreamsOrDisableRendererForTransition(
+               readingMediaPeriod, newTrackSelectorResult, mediaClock);
+@@ -3257,6 +3284,7 @@
+     }
+ 
+     int enabledRendererCountPreTransition = renderer.getEnabledRendererCount();
++    invalidateVideoTailProgressForRendererTransition(renderer, readingMediaPeriod, newTrackSelectorResult.isRendererEnabled(index));
+     int result =
+         renderer.replaceStreamsOrDisableRendererForTransition(
+             readingMediaPeriod, newTrackSelectorResult, mediaClock);
+@@ -3331,6 +3359,7 @@
+       }
+       isPrewarmingDisabledUntilNextTransition = false;
+       MediaPeriodHolder previousPlayingPeriodHolder = checkNotNull(queue.getPlayingPeriod());
++      invalidateVideoTailProgress();
+       MediaPeriodHolder newPlayingPeriodHolder = checkNotNull(queue.advancePlayingPeriod());
+       if (!previousPlayingPeriodHolder.info.id.isAd()
+           && !newPlayingPeriodHolder.info.id.isAd()
+@@ -3432,6 +3461,102 @@
+     @Nullable MediaPeriodHolder playingPeriod = queue.getPlayingPeriod();
+     pendingPauseAtEndOfPeriod =
+         playingPeriod != null && playingPeriod.info.isLastInTimelineWindow && pauseAtEndOfWindow;
++  }
++
++  private void invalidateVideoTailProgressForRendererTransition(
++      RendererHolder renderer, MediaPeriodHolder reading, boolean rendererShouldBeEnabled) {
++    @Nullable VideoTailProgress progress = videoTailProgress;
++    if (progress != null
++        && renderer.getTrackType() == C.TRACK_TYPE_VIDEO
++        && (reading != progress.playing
++            || !rendererShouldBeEnabled
++            || !renderer.isReadingFromPeriod(progress.playing))) {
++      invalidateVideoTailProgress();
++    }
++  }
++
++  private void invalidateVideoTailProgress() {
++    @Nullable VideoTailProgress progress = videoTailProgress;
++    if (progress != null) {
++      progress.invalidate();
++    }
++    videoTailProgress = null;
++  }
++
++  private void updateVideoTailProgress(MediaPeriodHolder playing) {
++    @Nullable MediaPeriodHolder next = playing.getNext();
++    Timeline timeline = playbackInfo.timeline;
++    int playingIndex = timeline.getIndexOfPeriod(playing.uid);
++    int nextIndex = next == null ? C.INDEX_UNSET : timeline.getIndexOfPeriod(next.uid);
++    if (next == null
++        || nextIndex == C.INDEX_UNSET
++        || !next.prepared
++        || !shouldPlayWhenReady()
++        || playbackInfo.playbackState != Player.STATE_READY
++        || !playing.info.isLastInTimelineWindow
++        || playing.info.id.isAd()
++        || next.info.id.isAd()
++        || playing.info.durationUs <= 0
++        || rendererPositionUs < playing.toRendererTime(playing.info.durationUs)
++        || playingIndex == C.INDEX_UNSET) {
++      invalidateVideoTailProgress();
++      return;
++    }
++
++    int playingWindowIndex = timeline.getPeriod(playingIndex, period).windowIndex;
++    timeline.getWindow(playingWindowIndex, window);
++    boolean finitePlayingWindow = isFiniteVideoTailWindow(window) && window.lastPeriodIndex == playingIndex;
++    int expectedNextIndex = timeline.getNextPeriodIndex(
++        playingIndex, period, window, repeatMode, shuffleModeEnabled);
++    if (!finitePlayingWindow || expectedNextIndex != nextIndex) {
++      invalidateVideoTailProgress();
++      return;
++    }
++
++    int nextWindowIndex = timeline.getPeriod(nextIndex, period).windowIndex;
++    timeline.getWindow(nextWindowIndex, window);
++    if (nextWindowIndex == playingWindowIndex || !isFiniteVideoTailWindow(window)) {
++      invalidateVideoTailProgress();
++      return;
++    }
++
++    @Nullable VideoTailProgress previous = videoTailProgress;
++    if (previous != null && !previous.matches(playing, next)) {
++      previous.invalidate();
++      previous = null;
++    }
++    for (RendererHolder renderer : renderers) {
++      if (renderer.getTrackType() != C.TRACK_TYPE_VIDEO || !renderer.isReadingFromPeriod(playing)) {
++        continue;
++      }
++      long readUs = renderer.getReadingPositionUs(playing);
++      if (readUs == C.TIME_END_OF_SOURCE
++          || readUs == C.TIME_UNSET
++          || readUs > playing.toRendererTime(playing.info.durationUs)) {
++        invalidateVideoTailProgress();
++        return;
++      }
++      if (previous == null) {
++        videoTailProgress = new VideoTailProgress(playing, next, readUs, C.TIME_UNSET);
++      } else if (readUs > previous.readUs) {
++        videoTailProgress = new VideoTailProgress(playing, next, readUs, clock.elapsedRealtime());
++      } else {
++        videoTailProgress = previous;
++      }
++      return;
++    }
++    invalidateVideoTailProgress();
++  }
++
++  private boolean isFiniteVideoTailWindow(Timeline.Window candidate) {
++    return !candidate.isLive() && !candidate.isDynamic && candidate.durationUs > 0;
++  }
++
++  public long getLastVideoTailAdvanceMs(Object periodUid, Object nextPeriodUid) {
++    @Nullable VideoTailProgress progress = videoTailProgress;
++    return progress != null && progress.matches(periodUid, nextPeriodUid)
++        ? progress.advanceMs
++        : C.TIME_UNSET;
+   }
+ 
+   private boolean shouldAdvancePlayingPeriod() {
+@@ -3765,6 +3890,7 @@
+     boolean joining = !wasRendererEnabled && playing;
+     // Enable the renderer.
+     enabledRendererCount++;
++    invalidateVideoTailProgress();
+     renderer.enable(
+         rendererConfiguration,
+         newSelection,
+@@ -4579,6 +4705,37 @@
+     }
+   }
+ 
++  private static final class VideoTailProgress {
++    private final MediaPeriodHolder playing;
++    private final MediaPeriodHolder next;
++    private final Object periodUid;
++    private final Object nextPeriodUid;
++    private final long readUs;
++    private final long advanceMs;
++    private volatile boolean valid = true;
++
++    private VideoTailProgress(MediaPeriodHolder playing, MediaPeriodHolder next, long readUs, long advanceMs) {
++      this.playing = playing;
++      this.next = next;
++      this.periodUid = playing.uid;
++      this.nextPeriodUid = next.uid;
++      this.readUs = readUs;
++      this.advanceMs = advanceMs;
++    }
++
++    private void invalidate() {
++      valid = false;
++    }
++
++    private boolean matches(MediaPeriodHolder playing, MediaPeriodHolder next) {
++      return valid && this.playing == playing && this.next == next;
++    }
++
++    private boolean matches(Object periodUid, Object nextPeriodUid) {
++      return valid && this.periodUid.equals(periodUid) && this.nextPeriodUid.equals(nextPeriodUid);
++    }
++  }
++
+   private static final class PendingMessageInfo implements Comparable<PendingMessageInfo> {
+ 
+     public final PlayerMessage message;
+--- a/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayerImpl.java
++++ b/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayerImpl.java
+@@ -3960,6 +3960,35 @@
+     // StuckPlayerDetector.Callback implementation.
+ 
+     @Override
++    public long getLastVideoTailAdvanceMs(@Nullable Object periodUid) {
++      Timeline timeline = playbackInfo.timeline;
++      int periodIndex = periodUid == null ? C.INDEX_UNSET : timeline.getIndexOfPeriod(periodUid);
++      if (periodIndex == C.INDEX_UNSET) {
++        return C.TIME_UNSET;
++      }
++      int currentWindowIndex = timeline.getPeriod(periodIndex, period).windowIndex;
++      Timeline.Window currentWindow = timeline.getWindow(currentWindowIndex, new Timeline.Window());
++      if (!isFiniteTailWindow(currentWindow) || currentWindow.lastPeriodIndex != periodIndex) {
++        return C.TIME_UNSET;
++      }
++      int nextPeriodIndex =
++          timeline.getNextPeriodIndex(periodIndex, period, currentWindow, repeatMode, shuffleModeEnabled);
++      if (nextPeriodIndex == C.INDEX_UNSET) {
++        return C.TIME_UNSET;
++      }
++      int nextWindowIndex = timeline.getPeriod(nextPeriodIndex, period).windowIndex;
++      Timeline.Window nextWindow = timeline.getWindow(nextWindowIndex, new Timeline.Window());
++      if (nextWindowIndex == currentWindowIndex || !isFiniteTailWindow(nextWindow)) {
++        return C.TIME_UNSET;
++      }
++      return internalPlayer.getLastVideoTailAdvanceMs(periodUid, timeline.getUidOfPeriod(nextPeriodIndex));
++    }
++
++    private boolean isFiniteTailWindow(Timeline.Window candidate) {
++      return !candidate.isLive() && !candidate.isDynamic && candidate.durationUs > 0;
++    }
++
++    @Override
+     public void onStuckPlayerDetected(StuckPlayerException exception) {
+       stopInternal(
+           ExoPlaybackException.createForUnexpected(

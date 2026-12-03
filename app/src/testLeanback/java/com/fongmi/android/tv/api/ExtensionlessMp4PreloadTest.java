@@ -1,0 +1,768 @@
+package com.fongmi.android.tv.api;
+
+import static org.junit.Assert.*;
+
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+
+import androidx.media3.common.Player;
+
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.player.PlaybackAutoContextStore;
+import com.fongmi.android.tv.player.exo.NextEpisodePreload;
+import com.fongmi.android.tv.setting.PreloadSetting;
+import com.github.catvod.Init;
+import com.github.catvod.bean.Header;
+import com.github.catvod.net.OkHttp;
+import com.github.catvod.net.interceptor.RequestInterceptor;
+import com.github.catvod.net.interceptor.ResponseInterceptor;
+import com.google.gson.JsonParser;
+
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.ConscryptMode;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowConnectivityManager;
+import org.robolectric.shadows.ShadowNetworkCapabilities;
+import org.robolectric.util.ReflectionHelpers;
+
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.nio.ByteBuffer;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+import okhttp3.*;
+import okhttp3.mockwebserver.*;
+import okio.Buffer;
+
+@RunWith(RobolectricTestRunner.class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(sdk = 28, application = ExtensionlessMp4PreloadTest.TestApp.class)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class ExtensionlessMp4PreloadTest {
+    public static class TestApp extends App { @Override public void onCreate() { Init.set(this); } }
+    private MockWebServer server;
+    private OkHttpClient client;
+    private OkHttpClient oldClient;
+    private OkHttpClient oldPlayer;
+    private Object oldSites;
+    private Site site;
+    private String base;
+    private final AtomicInteger probes = new AtomicInteger();
+    private volatile String mode = "valid";
+    private volatile String mediaPath = "/download?sign=a|b";
+    private final AtomicInteger playlistReads = new AtomicInteger();
+    private volatile String redirectedUrl;
+    private volatile String variantUrl;
+    private volatile Runnable onResolve = () -> {};
+    private boolean enabled;
+
+    @Before public void setup() throws Exception {
+        var address = Collections.list(NetworkInterface.getNetworkInterfaces()).stream()
+                .flatMap(n -> Collections.list(n.getInetAddresses()).stream())
+                .filter(a -> a instanceof java.net.Inet4Address && !a.isLoopbackAddress()).findFirst().orElseThrow();
+        server = new MockWebServer();
+        server.start(address, 0);
+        base = "http://" + address.getHostAddress() + ":" + server.getPort();
+        client = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).build();
+        oldClient = ReflectionHelpers.getField(OkHttp.get(), "client");
+        oldPlayer = ReflectionHelpers.getField(OkHttp.get(), "player");
+        ReflectionHelpers.setField(OkHttp.get(), "client", client);
+        ReflectionHelpers.setField(OkHttp.get(), "player", client);
+        site = new Site(); site.setKey("extensionless-fixture"); site.setType(4); site.setApi(base + "/api");
+        oldSites = ReflectionHelpers.getField(VodConfig.get(), "sites");
+        ReflectionHelpers.setField(VodConfig.get(), "sites", List.of(site));
+        enabled = PreloadSetting.isNextEpisodePreload();
+        PreloadSetting.putNextEpisodePreload(true);
+        server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                if (request.getPath().startsWith("/api")) {
+                    onResolve.run();
+                    return new MockResponse().setHeader("Content-Type", "application/json")
+                            .setBody("{\"parse\":0,\"url\":\"" + base + mediaPath + "\",\"header\":{\"User-Agent\":\"RangeFixture\",\"Authorization\":\"fixture-only\",\"Cookie\":\"test=value\"}}");
+                }
+                if (request.getPath().startsWith("/seed")) return new MockResponse().setResponseCode(204);
+                if (request.getPath().equals("/denied")) return new MockResponse().setResponseCode(403);
+                if (redirectedUrl != null) return new MockResponse().setResponseCode(302).setHeader("Location", redirectedUrl);
+                if (request.getHeader("Range") == null) {
+                    playlistReads.incrementAndGet();
+                    var body = mode.startsWith("playlist") ? new Buffer().writeUtf8(playlist()) : new Buffer().write(prefix(false));
+                    return new MockResponse().setHeader("Content-Type", "text/plain").setBody(body);
+                }
+                probes.incrementAndGet();
+                assertEquals("bytes=0-65535", request.getHeader("Range"));
+                byte[] prefix = prefix(mode.equals("fragmented"));
+                if (mode.equals("ts")) {
+                    prefix = new byte[188 * 32];
+                    for (int i = 0; i < prefix.length; i += 188) {
+                        prefix[i] = 0x47;
+                        prefix[i + 1] = 0x1f;
+                        prefix[i + 2] = (byte) 0xff;
+                        prefix[i + 3] = 0x10;
+                    }
+                }
+                if (mode.startsWith("playlist")) prefix = playlist().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                boolean wrongPolicy = mode.equals("player-policy") && (!"fixture-auth".equals(request.getRequestUrl().queryParameter("auth"))
+                        || !"configured".equals(request.getHeader("X-Media-Route")));
+                if (mode.equals("html") || wrongPolicy) prefix = "<html>not a video</html>".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                var response = new MockResponse().setResponseCode(mode.equals("ignored") ? 200 : 206)
+                        .setHeader("Content-Type", mode.equals("mime") ? "text/html" : "video/mp4")
+                        .setHeader("Content-Range", mode.equals("range") ? "bytes 10-41/100000" : "bytes 0-" + (prefix.length - 1) + "/100000")
+                        .setBody(new Buffer().write(prefix));
+                if (mode.startsWith("playlist") || mode.equals("ignored")) {
+                    response.setResponseCode(200).removeHeader("Content-Range");
+                }
+                if (mode.equals("unknown-total")) response.setHeader("Content-Range", "bytes 0-" + (prefix.length - 1) + "/*");
+                if (mode.equals("chunked-extra")) response.setChunkedBody(new Buffer().write(prefix).writeByte(0), 8);
+                if (mode.equals("ts") || mode.startsWith("playlist")) response.setHeader("Content-Type", "application/octet-stream");
+                if (mode.equals("encoding")) response.setHeader("Content-Encoding", "gzip");
+                if (mode.equals("local")) response.setResponseCode(302).setHeader("Location", "http://127.0.0.1:" + server.getPort() + "/blocked");
+                return response;
+            }
+        });
+    }
+
+    @After public void teardown() throws Exception {
+        ReflectionHelpers.setField(VodConfig.get(), "sites", oldSites);
+        PreloadSetting.putNextEpisodePreload(enabled);
+        ReflectionHelpers.setField(OkHttp.get(), "client", oldClient);
+        ReflectionHelpers.setField(OkHttp.get(), "player", oldPlayer);
+        server.shutdown();
+        client.connectionPool().evictAll();
+        client.dispatcher().executorService().shutdownNow();
+    }
+
+    private String playlist() {
+        if (mode.equals("playlist-master")) {
+            return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=180000\n" + variantUrl
+                    + "\n#EXT-X-STREAM-INF:BANDWIDTH=640000\nother.m3u8\n";
+        }
+        if (mode.equals("playlist-hint")) return "#EXTM3U\n#EXT-X-VERSION:9\n#EXT-X-TARGETDURATION:5\n"
+                + "#EXT-X-PART-INF:PART-TARGET=1\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"clip.ts\"\n#EXT-X-ENDLIST\n";
+        String clip = mode.equals("playlist-unsafe") ? "file:///fixture/clip.ts" : "clip.ts";
+        String leading = mode.equals("playlist-aes") ? " \n" : "";
+        String key = mode.equals("playlist-aes") ? "#EXT-X-KEY:METHOD=AES-128,URI=\"fixture.key\"\n" : "";
+        return leading + "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n" + key + "#EXTINF:5,\n" + clip + "\n"
+                + (mode.equals("playlist-live") ? "" : "#EXT-X-ENDLIST\n");
+    }
+
+    private static byte[] prefix(boolean fragmented) {
+        var b = ByteBuffer.allocate(fragmented ? 32 : 40);
+        b.putInt(24).putInt(0x66747970).putInt(0x69736f6d).putInt(0).putInt(0x69736f6d).putInt(0x6d703432);
+        if (fragmented) b.putInt(8).putInt(0x6d6f6f66);
+        else b.putInt(100_000).putInt(0x6d646174).putLong(0);
+        return b.array();
+    }
+
+    private SiteApi.PreparedVodPlayer resolve(Consumer<Call> own) {
+        return SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, own);
+    }
+
+    @Test public void extensionlessMp4IsVerifiedOnceAndOnlyThenBecomesQueueTransport() throws Exception {
+        var prepared = resolve(call -> {});
+        assertNotNull("verified extensionless MP4 must survive resolution", prepared);
+        var queued = SiteApi.prepareExoPlaylistResult(prepared, call -> fail("do not re-probe a verified candidate"), true);
+        assertNotNull(queued);
+        assertEquals(androidx.media3.common.C.CONTENT_TYPE_OTHER, androidx.media3.common.util.Util
+                .inferContentTypeForUriAndMimeType(android.net.Uri.parse(queued.getRealUrl()), queued.getFormat()));
+        assertEquals(base + "/download?sign=a|b", queued.getRealUrl());
+        assertEquals("RangeFixture", queued.getHeader().get("User-Agent"));
+        assertNull("MPV must not consume the Exo capability", SiteApi.prepareExoPlaylistResult(prepared, call -> fail(), false));
+        assertTrue(SiteApi.usesPreparedTransport(queued));
+        assertEquals(1, probes.get());
+    }
+
+    @Test public void otherProgressiveContainerIsDetectedWithoutUsingItsSuffix() {
+        mode = "ts";
+        for (String path : List.of("/download?sign=a|b", "/download.mpd?sign=a|b")) {
+            mediaPath = path;
+            var prepared = resolve(call -> {});
+            assertNotNull("MPEG-TS must be recognized from its content: " + path, prepared);
+            var queued = SiteApi.prepareExoPlaylistResult(prepared, call -> fail("progressive preview must not be repeated"), true);
+            assertNotNull(queued);
+            assertEquals(base + path, queued.getRealUrl());
+            assertEquals(androidx.media3.common.C.CONTENT_TYPE_OTHER, androidx.media3.common.util.Util
+                    .inferContentTypeForUriAndMimeType(android.net.Uri.parse(queued.getRealUrl()), queued.getFormat()));
+        }
+        assertEquals(2, probes.get());
+    }
+
+    @Test public void validProgressiveResponsesAreNotRestrictedToMp4MimeOr206() {
+        for (String valid : List.of("mime", "ignored", "fragmented")) {
+            mode = valid;
+            var prepared = resolve(call -> {});
+            assertNotNull(valid, prepared);
+            assertNotNull(valid, SiteApi.prepareExoPlaylistResult(prepared, call -> fail(), true));
+        }
+    }
+
+    @Test public void fullHlsPrefixIsReusedRegardlessOfSuffix() {
+        mode = "playlist-vod";
+        for (String path : List.of("/download?sign=a|b", "/download.mp4?sign=a|b", "/download.m3u8?sign=a|b")) {
+            mediaPath = path;
+            var prepared = resolve(call -> {});
+            assertNotNull(path, prepared);
+            var queued = SiteApi.prepareExoPlaylistResult(prepared, call -> fail("do not request a complete playlist twice"), true);
+            assertNotNull("eligible HLS: " + path, queued);
+            assertEquals("application/x-mpegURL", queued.getFormat());
+            assertEquals(base + path, queued.getRealUrl());
+        }
+        assertEquals(0, playlistReads.get());
+    }
+
+    @Test public void multipleVariantsCanQueueWithoutForwardingTheEpisodeCredentials() throws Exception {
+        try (var cdn = new MockWebServer()) {
+            var address = InetAddress.getByName(HttpUrl.get(base).host());
+            cdn.start(address, 0);
+            variantUrl = "http://" + address.getHostAddress() + ":" + cdn.getPort() + "/variant.m3u8";
+            cdn.enqueue(new MockResponse().setHeader("Content-Type", "application/x-mpegURL").setBody(
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nclip.ts\n#EXT-X-ENDLIST\n"));
+            mode = "playlist-master";
+            var prepared = resolve(call -> {});
+            assertNotNull(SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
+            var request = cdn.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(request);
+            assertNull(request.getHeader("Authorization"));
+            assertNull(request.getHeader("Cookie"));
+            assertEquals("RangeFixture", request.getHeader("User-Agent"));
+            assertEquals(1, cdn.getRequestCount());
+            assertEquals(0, playlistReads.get());
+        }
+    }
+
+    @Test public void opaqueAesPlaylistUsesOrdinaryWhitespaceTolerantParsing() {
+        mode = "playlist-aes";
+        var prepared = resolve(call -> {});
+        assertNotNull("ordinary HLS accepts leading whitespace and AES-128", prepared);
+        assertNotNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail("complete manifest needs no more requests"), true));
+        assertEquals(0, playlistReads.get());
+        assertEquals(2, server.getRequestCount());
+    }
+
+    @Test public void confirmedLiveHlsDoesNotEnterTheVodQueue() {
+        mode = "playlist-live";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
+    }
+
+    @Test public void playlistWithNonMediaTransportDoesNotQueue() {
+        mode = "playlist-unsafe";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail("validate the complete playlist in memory"), true));
+    }
+
+    @Test public void preparedMediaClientScopesCredentialsForIndependentRequests() throws Exception {
+        try (var cdn = new MockWebServer()) {
+            cdn.start(InetAddress.getByName(HttpUrl.get(base).host()), 0);
+            cdn.enqueue(new MockResponse().setBody("segment"));
+            var guarded = SiteApi.preparedMediaClient(client, HttpUrl.get(base), "fixture");
+            var initial = new Request.Builder().url(base + "/seed").header("Authorization", "episode-auth")
+                    .header("Cookie", "episode=value").header("X-Episode-Token", "episode-only")
+                    .header("User-Agent", "RangeFixture");
+            try (Response response = guarded.newCall(initial.build()).execute()) { assertEquals(204, response.code()); }
+            var origin = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(origin);
+            assertEquals("episode-auth", origin.getHeader("Authorization"));
+            assertNotNull(origin.getHeader("Cookie"));
+            var media = initial.url(cdn.url("/clip.ts")).build();
+            try (Response response = guarded.newCall(media).execute()) { assertEquals(200, response.code()); }
+            var foreign = cdn.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(foreign);
+            assertNull(foreign.getHeader("Authorization"));
+            assertNull(foreign.getHeader("Cookie"));
+            assertEquals("RangeFixture", foreign.getHeader("User-Agent"));
+            assertNull(foreign.getHeader("X-Episode-Token"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://169.254.0.1/media"));
+        }
+    }
+
+    @Test public void preparedRequestDoesNotReplaceForegroundAuthentication() throws Exception {
+        var ordinary = client.newBuilder().addInterceptor(new RequestInterceptor()).build();
+        var seed = new Request.Builder().url(base + "/seed?auth=foreground").build();
+        try (var response = ordinary.newCall(seed).execute()) { assertEquals(204, response.code()); }
+        assertNotNull(server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS));
+        var prepared = SiteApi.preparedMediaClient(ordinary, HttpUrl.get(base + "/stream?auth=successor"), "fixture");
+        var candidate = new Request.Builder().url(base + "/seed?auth=successor").build();
+        try (var response = prepared.newCall(candidate).execute()) { assertEquals(204, response.code()); }
+        assertNotNull(server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS));
+        var later = new Request.Builder().url(base + "/seed").build();
+        try (var response = ordinary.newCall(later).execute()) { assertEquals(204, response.code()); }
+        assertEquals("foreground", server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS).getRequestUrl().queryParameter("auth"));
+    }
+
+    @Test public void failedNativeAdmissionStillReusesTheResultWithOrdinaryTransport() throws Exception {
+        mode = "playlist-live";
+        mediaPath = "/download.m3u8";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
+        int before = server.getRequestCount();
+        var result = SiteApi.playerContent(site.getKey(), "line", "next", com.fongmi.android.tv.setting.PlayerSetting.EXO, prepared);
+        assertEquals("no second resolution", before, server.getRequestCount());
+        assertEquals(base + mediaPath, result.getRealUrl());
+        assertFalse("ordinary fallback must not inherit the prepared transport", SiteApi.usesPreparedTransport(result));
+    }
+
+    @Test public void forbiddenPreparedResponseKeepsTheCandidateIdentity() throws Exception {
+        var prepared = SiteApi.preparedMediaClient(client, HttpUrl.get(base), "next-fixture");
+        var request = new Request.Builder().url(base + "/denied").build();
+        try (var response = prepared.newCall(request).execute()) {
+            fail("a guarded authorization refusal needs typed fallback, not a generic HTTP error");
+        } catch (java.io.IOException failure) {
+            assertTrue(SiteApi.isPreparedTransportRefusalFor(failure, "next-fixture"));
+            assertFalse(SiteApi.isPreparedTransportRefusalFor(failure, "current-fixture"));
+        }
+    }
+
+    @Test public void aPreloadHintAloneIsNotPlayableVod() {
+        mode = "playlist-hint";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull(SiteApi.prepareExoPlaylistResult(prepared, call -> fail(), true));
+    }
+
+    @Test public void progressiveContentBehindM3u8StillUsesItsExtractor() {
+        mediaPath = "/download.m3u8";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        var queued = SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true);
+        assertNotNull("a misleading m3u8 suffix must not block progressive media", queued);
+        assertEquals(androidx.media3.common.C.CONTENT_TYPE_OTHER, androidx.media3.common.util.Util
+                .inferContentTypeForUriAndMimeType(android.net.Uri.parse(queued.getRealUrl()), queued.getFormat()));
+    }
+
+    @Test public void hlsBehindMp4CannotEnterAsProgressive() {
+        mediaPath = "/download.mp4";
+        mode = "playlist-live";
+        var prepared = resolve(call -> {});
+        assertNotNull(prepared);
+        assertNull("an MP4 suffix is not proof of a progressive stream", SiteApi.prepareExoPlaylistResult(prepared, call -> {}, true));
+    }
+
+    @Test public void mpvKeepsTypeFourScopeForALaterBufferedTail() {
+        var preload = new com.fongmi.android.tv.player.exo.NextEpisodePreload();
+        var target = new com.fongmi.android.tv.player.exo.NextEpisodePreload.Target(
+                "history", site.getKey(), "line", "current", "line", "next");
+        var item = new androidx.media3.common.MediaItem.Builder().setUri("https://media.example/download").build();
+        var player = (androidx.media3.common.Player) java.lang.reflect.Proxy.newProxyInstance(
+                androidx.media3.common.Player.class.getClassLoader(), new Class<?>[]{androidx.media3.common.Player.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getCurrentMediaItem" -> item;
+                    case "getDuration" -> 120_000L;
+                    case "getCurrentPosition", "getBufferedPosition", "getTotalBufferedDuration" -> 3_000L;
+                    case "getPlaybackState" -> androidx.media3.common.Player.STATE_READY;
+                    case "isPlaying", "isPlayingAd" -> false;
+                    default -> null;
+                });
+        preload.tick(player, target, android.os.SystemClock.elapsedRealtime(), true, true);
+        assertEquals("supported Type4 must not fail the MPV resolver gate", target,
+                ReflectionHelpers.getField(preload, "candidate"));
+        assertEquals(0, server.getRequestCount());
+    }
+
+    @Test public void mpvTypeFourPassesOpaqueResultToTheProtectedLeaseWithoutExoProbing() throws Exception {
+        var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(prepared);
+        var result = SiteApi.prepareMpvPlaylistResult(prepared);
+        assertNotNull(result);
+        assertEquals(base + "/download?sign=a|b", result.getRealUrl());
+        assertEquals("RangeFixture", result.getHeader().get("User-Agent"));
+        assertTrue(SiteApi.usesPreparedTransport(result));
+        var request = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+        assertNotNull(request);
+        assertEquals("GET", request.getMethod());
+        assertEquals("next", request.getRequestUrl().queryParameter("play"));
+        assertEquals("line", request.getRequestUrl().queryParameter("flag"));
+        assertEquals(1, server.getRequestCount());
+        assertEquals(0, probes.get());
+    }
+
+    @Test public void adblockRoundTripNeverReusesTheOldMpvHlsDraftOrQueuedScope() throws Exception {
+        boolean saved = com.fongmi.android.tv.setting.Setting.isAdblock();
+        com.fongmi.android.tv.setting.Setting.putAdblock(false);
+        try {
+            mediaPath = "/single.m3u8";
+            var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+            assertNotNull(prepared);
+            var result = SiteApi.prepareMpvPlaylistResult(prepared);
+            assertNotNull(result);
+            var transportType = androidx.media3.mpvplayer.VodMpvQueueTransport.class;
+            var openLease = transportType.getDeclaredMethod("open", String.class, Map.class, Interceptor.class);
+            openLease.setAccessible(true);
+            Interceptor exchange = chain -> new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(ResponseBody.create(MediaType.parse("application/vnd.apple.mpegurl"),
+                            "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n")).build();
+            try (var lease = (androidx.media3.mpvplayer.VodMpvQueueTransport) openLease.invoke(null,
+                    "https://media.example/next.m3u8", Map.of(), exchange)) {
+                var session = PlaybackAutoContextStore.process().snapshot().session();
+                var ctor = com.fongmi.android.tv.player.exo.NextEpisodePreload.PlaylistDraft.class.getDeclaredConstructor(
+                        Result.class, SiteApi.PreparedVodPlayer.class, session.getClass(), boolean.class, transportType);
+                ctor.setAccessible(true);
+                var draft = ctor.newInstance(result, prepared, session, true, lease);
+                assertTrue(draft.isCurrent());
+                assertSame(lease, draft.takeTransport());
+                assertTrue(draft.isQueuedScopeCurrent());
+                com.fongmi.android.tv.setting.Setting.putAdblock(true);
+                assertFalse(draft.isQueuedScopeCurrent());
+                com.fongmi.android.tv.setting.Setting.putAdblock(false);
+                assertFalse("past HLS policy must not revive for admission", draft.isCurrent());
+                assertFalse("a queued lease may not be promoted under a prior policy", draft.isQueuedScopeCurrent());
+            }
+        } finally {
+            com.fongmi.android.tv.setting.Setting.putAdblock(saved);
+        }
+    }
+
+    @Test public void mpvQueuedLeaseOutlivesResolverTtlButRejectsScopeAndPolicyChanges() throws Exception {
+        boolean adblock = com.fongmi.android.tv.setting.Setting.isAdblock();
+        com.fongmi.android.tv.setting.Setting.putAdblock(false);
+        try {
+            mediaPath = "/single.m3u8";
+            var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+            assertNotNull(prepared);
+            var result = SiteApi.prepareMpvPlaylistResult(prepared);
+            assertNotNull(result);
+            var transportType = androidx.media3.mpvplayer.VodMpvQueueTransport.class;
+            var open = transportType.getDeclaredMethod("open", String.class, Map.class, Interceptor.class);
+            open.setAccessible(true);
+            Interceptor exchange = chain -> new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(ResponseBody.create(MediaType.parse("application/vnd.apple.mpegurl"),
+                            "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST\n")).build();
+            try (var lease = (androidx.media3.mpvplayer.VodMpvQueueTransport) open.invoke(null,
+                    "https://media.example/next.m3u8", Map.of(), exchange)) {
+                var session = PlaybackAutoContextStore.process().snapshot().session();
+                var ctor = NextEpisodePreload.PlaylistDraft.class.getDeclaredConstructor(Result.class,
+                        SiteApi.PreparedVodPlayer.class, session.getClass(), boolean.class, transportType);
+                ctor.setAccessible(true);
+                var draft = ctor.newInstance(result, prepared, session, true, lease);
+                assertTrue(draft.isCurrent());
+                assertSame(lease, draft.takeTransport());
+                assertTrue(draft.isQueuedScopeCurrent());
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31));
+                assertFalse("expired resolution must not admit a new candidate", draft.isCurrent());
+                assertNull("expired resolution must not create another protected projection", SiteApi.prepareMpvPlaylistResult(prepared));
+                assertTrue("native queue ownership must outlive the resolver cache TTL", draft.isQueuedScopeCurrent());
+                String api = site.getApi();
+                site.setApi(base + "/different-api");
+                assertFalse("site changes must still invalidate the queue", draft.isQueuedScopeCurrent());
+                site.setApi(api);
+                assertTrue(draft.isQueuedScopeCurrent());
+                PreloadSetting.putNextEpisodePreload(false);
+                assertFalse("turning preload off must still invalidate the queue", draft.isQueuedScopeCurrent());
+                PreloadSetting.putNextEpisodePreload(true);
+                assertTrue(draft.isQueuedScopeCurrent());
+                com.fongmi.android.tv.setting.Setting.putAdblock(true);
+                com.fongmi.android.tv.setting.Setting.putAdblock(false);
+                assertFalse("changing ad policy and back must not revive old HLS", draft.isQueuedScopeCurrent());
+            }
+        } finally {
+            com.fongmi.android.tv.setting.Setting.putAdblock(adblock);
+        }
+    }
+
+    @Test public void committedMpvSourceIgnoresResolverAgeButStillRequiresLiveScope() throws Exception {
+        var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(prepared);
+        var ctor = com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff.class
+                .getDeclaredConstructor(SiteApi.PreparedVodPlayer.class, boolean.class);
+        ctor.setAccessible(true);
+        var handoff = ctor.newInstance(prepared, true);
+        var source = com.fongmi.android.tv.player.Source.get();
+        Object originalExtractors = ReflectionHelpers.getField(source, "extractors");
+        var stopped = new AtomicInteger();
+        var extractorType = com.fongmi.android.tv.player.Source.Extractor.class;
+        var extractor = java.lang.reflect.Proxy.newProxyInstance(extractorType.getClassLoader(),
+                new Class<?>[]{extractorType}, (proxy, method, args) -> {
+                    if (method.getName().equals("stop")) stopped.incrementAndGet();
+                    return method.getReturnType() == boolean.class ? false : null;
+                });
+        ReflectionHelpers.setField(source, "extractors", List.of(extractor));
+        try {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(31));
+            assertFalse(SiteApi.canReuseExoPlaylistResult(prepared));
+            SiteApi.commitExoPlaylistSource(handoff);
+            assertEquals("verified native handoff must retire the old Source after 30s", 1, stopped.get());
+            String api = site.getApi();
+            site.setApi(base + "/different-api");
+            SiteApi.commitExoPlaylistSource(handoff);
+            assertEquals("foreign site must not retire the current Source", 1, stopped.get());
+            site.setApi(api);
+            PreloadSetting.putNextEpisodePreload(false);
+            SiteApi.commitExoPlaylistSource(handoff);
+            assertEquals("disabled preload must not apply the handoff", 1, stopped.get());
+        } finally {
+            ReflectionHelpers.setField(source, "extractors", originalExtractors);
+        }
+    }
+
+    @Test public void cancelledMpvDraftCanRebuildOnlyOnceAfterForegroundIsSafeAgain() throws Exception {
+        var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+        assertNotNull(prepared);
+        var result = SiteApi.prepareMpvPlaylistResult(prepared);
+        assertNotNull(result);
+        var session = PlaybackAutoContextStore.process().snapshot().session();
+        var ctor = NextEpisodePreload.PlaylistDraft.class.getDeclaredConstructor(Result.class,
+                SiteApi.PreparedVodPlayer.class, session.getClass(), boolean.class,
+                androidx.media3.mpvplayer.VodMpvQueueTransport.class);
+        ctor.setAccessible(true);
+        var mpv = ctor.newInstance(result, prepared, session, true, null);
+        var exo = ctor.newInstance(result, prepared, session, false, null);
+        var preload = new NextEpisodePreload();
+        ReflectionHelpers.setField(preload, "attempted", true);
+        java.util.function.BiFunction<NextEpisodePreload.PlaylistDraft, Boolean, Boolean> claim = (draft, ready) ->
+                ReflectionHelpers.callInstanceMethod(preload, "claimMpvForegroundRetry",
+                        ReflectionHelpers.ClassParameter.from(NextEpisodePreload.PlaylistDraft.class, draft),
+                        ReflectionHelpers.ClassParameter.from(boolean.class, ready));
+        assertFalse(claim.apply(mpv, true));
+        exo.markForegroundYielded();
+        assertFalse(claim.apply(exo, true));
+        mpv.markForegroundYielded();
+        assertFalse(claim.apply(mpv, false));
+        assertTrue(claim.apply(mpv, true));
+        assertFalse(claim.apply(mpv, true));
+    }
+
+    @Test public void mpvForegroundDiagnosticPreservesThePrepareAndQueuedTailRules() {
+        var gap = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 744155, 766933, 22720, 766875, false, false, true);
+        var nearEnd = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 747172, 766933, 19750, 766922, false, false, false);
+        var buffering = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_BUFFERING,
+                false, false, 747172, 766933, 19761, 766933, true, true, false);
+        java.util.function.Function<androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample, String> reason =
+                sample -> ReflectionHelpers.callStaticMethod(NextEpisodePreload.class, "mpvBufferBlockReason",
+                        ReflectionHelpers.ClassParameter.from(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample.class, sample));
+        assertEquals("tail_not_confirmed", reason.apply(gap));
+        assertNull(reason.apply(nearEnd));
+        assertEquals("player_not_ready", reason.apply(buffering));
+    }
+
+    @Test public void mpvPrepareUsesExistingFiftyMillisecondTailToleranceWithoutBypassingPlaybackState() {
+        java.util.function.Function<androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample, String> reason =
+                sample -> ReflectionHelpers.callStaticMethod(NextEpisodePreload.class, "mpvBufferBlockReason",
+                        ReflectionHelpers.ClassParameter.from(androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample.class, sample));
+        var captured = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 741643, 765419, 23755, 765397, false, false, false);
+        assertNull("22ms tail gap from the real prepare cancellation", reason.apply(captured));
+        for (long gap : new long[]{0, 1, 22, 49, 50, 51, 58, 219}) {
+            var sample = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                    true, false, 741643, 765419, 23776 - gap, 765419 - gap, false, false, false);
+            assertEquals("tail gap " + gap, gap <= 50 ? null : "tail_not_confirmed", reason.apply(sample));
+        }
+        assertEquals("not_playing", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, false, false, 741643, 765419, 23755, 765397, false, false, false)));
+        assertEquals("player_not_ready", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_BUFFERING, true, false, 741643, 765419, 23755, 765397, false, false, false)));
+        assertEquals("playing_ad", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, true, true, 741643, 765419, 23755, 765397, false, false, false)));
+        assertEquals("duration_unavailable", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, true, false, 741643, 0, 23755, 765397, false, false, false)));
+        assertEquals("tail_not_confirmed", reason.apply(new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, true, false, 741643, 765419, 23755, -1, false, false, false)));
+    }
+
+    @Test public void queuedMpvSuccessorSurvivesOnlyAValidTransientTailGap() {
+        var gap = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 820778, 836181, 15280, 835962, false, false, false);
+        var pause = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                false, false, 820778, 836181, 15280, 835962, false, false, false);
+        var seek = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 820778, 836181, 15280, 835962, false, false, true);
+        var retain = new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", gap);
+        assertTrue(retain.retainQueuedSuccessor());
+        var eofPending = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 836181, 836181, 0, 835962, false, false, false);
+        assertTrue(new NextEpisodePreload.MpvForegroundBlock("at_end_without_full_tail", eofPending).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", pause).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", seek).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("not_playing", gap).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("player_not_ready", new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_BUFFERING, false, false, 820778, 836181, 15280, 835962, false, false, false)).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("playing_ad", new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(
+                Player.STATE_READY, true, true, 820778, 836181, 15280, 835962, false, false, false)).retainQueuedSuccessor());
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("memory_policy_paused", gap).retainQueuedSuccessor());
+        var unknownBuffer = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 820778, 836181, 15280, -1, false, false, false);
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", unknownBuffer).retainQueuedSuccessor());
+        var full = new androidx.media3.mpvplayer.MpvPlayer.VodForegroundSample(Player.STATE_READY,
+                true, false, 820778, 836181, 15403, 836181, true, false, false);
+        assertFalse(new NextEpisodePreload.MpvForegroundBlock("tail_not_confirmed", full).retainQueuedSuccessor());
+    }
+
+    @Test public void acceptsUnknownRangeTotalWithMatchingPrefix() {
+        mode = "unknown-total";
+        assertNotNull(resolve(call -> {}));
+    }
+
+    @Test public void rejectsChunkedRangeWithExtraBodyBytes() {
+        mode = "chunked-extra";
+        assertNull("the actual body must match the declared range", resolve(call -> {}));
+    }
+
+    @Test public void rejectionMatrixNeverIssuesPreparedTransport() throws Exception {
+        for (String invalid : List.of("html", "range", "encoding", "local")) {
+            mode = invalid;
+            assertNull(invalid, resolve(call -> {}));
+        }
+    }
+
+    @Test public void strictEntryAndForgedMimeCannotAcquireVerifiedCapability() throws Exception {
+        assertNull(SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}));
+        assertEquals(0, probes.get());
+        var forged = new SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(), "line", "next",
+                VodConfig.getCid(), site.getHeader(), VodConfig.get().getFlags(), android.os.SystemClock.elapsedRealtime(),
+                "{\"parse\":0,\"format\":\"video/mp4\",\"url\":\"" + base + "/download\"}");
+        assertNull(SiteApi.prepareExoPlaylistResult(forged, call -> fail("unverified raw must not read media"), true));
+    }
+
+    @Test public void safeMediaRedirectKeepsRangeButStripsOriginCredentials() throws Exception {
+        try (var cdn = new MockWebServer()) {
+            var address = InetAddress.getByName(HttpUrl.get(base).host());
+            cdn.start(address, 0);
+            redirectedUrl = "http://" + address.getHostAddress() + ":" + cdn.getPort() + "/cdn";
+            var prefix = prefix(false);
+            cdn.enqueue(new MockResponse().setResponseCode(206).setHeader("Content-Type", "video/mp4")
+                    .setHeader("Content-Range", "bytes 0-" + (prefix.length - 1) + "/100000")
+                    .setBody(new Buffer().write(prefix)));
+            assertNotNull(resolve(call -> {}));
+            var received = cdn.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(received);
+            assertEquals("bytes=0-65535", received.getHeader("Range"));
+            assertEquals("RangeFixture", received.getHeader("User-Agent"));
+            assertNull(received.getHeader("Authorization"));
+            assertNull(received.getHeader("Cookie"));
+        }
+    }
+
+    @Test public void committedMpvAdTimelineReadsTheActiveLeaseAfterManifestSelection() throws Exception {
+        var type = androidx.media3.mpvplayer.VodMpvQueueTransport.class;
+        var open = type.getDeclaredMethod("open", String.class, Map.class, Interceptor.class);
+        open.setAccessible(true);
+        String original = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXTINF:6,\nc.ts\n#EXT-X-ENDLIST\n";
+        Interceptor exchange = chain -> new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(ResponseBody.create(MediaType.parse("application/vnd.apple.mpegurl"), original)).build();
+        try (var lease = (androidx.media3.mpvplayer.VodMpvQueueTransport) open.invoke(null,
+                "https://media.example/next.m3u8", Map.of(), exchange)) {
+            var player = new androidx.media3.mpvplayer.MpvPlayer(App.get(),
+                    androidx.media3.mpvplayer.MpvPlayerConfig.builder(App.get()).build());
+            boolean adblock = com.fongmi.android.tv.setting.Setting.isAdblock();
+            try {
+                com.fongmi.android.tv.setting.Setting.putAdblock(true);
+                player.bindCommittedVodAdTimeline(lease);
+                ReflectionHelpers.setField(player, "currentPlayableUri", lease.playbackUrl());
+                Object before = ReflectionHelpers.callInstanceMethod(player, "currentHlsAdTimeline");
+                Class<?> timelineType = Class.forName("androidx.media3.mpvplayer.HlsAdTimeline");
+                var from = timelineType.getDeclaredMethod("from", String.class, String.class);
+                from.setAccessible(true);
+                Object selected = from.invoke(null, original, original.replace("#EXTINF:6,\nb.ts\n", ""));
+                assertNotSame(before, selected);
+                ReflectionHelpers.setField(lease, "directAdTimeline", selected);
+                assertSame("the selected variant can finish preparing after commit", selected,
+                        ReflectionHelpers.callInstanceMethod(player, "currentHlsAdTimeline"));
+                ReflectionHelpers.setField(player, "currentPlayableUri", "https://media.example/different.m3u8");
+                assertNotSame("never apply candidate cuts to another source", selected,
+                        ReflectionHelpers.callInstanceMethod(player, "currentHlsAdTimeline"));
+            } finally {
+                player.bindCommittedVodAdTimeline(null);
+                com.fongmi.android.tv.setting.Setting.putAdblock(adblock);
+                player.release();
+            }
+        }
+    }
+
+    @Test public void mpvProjectionPreservesTheFormatUsedByOrdinaryPlayback() {
+        for (String format : List.of("video/x-matroska", "video/webm", "video/mp2t", "application/octet-stream")) {
+            var prepared = new SiteApi.PreparedVodPlayer(site, 4, site.getKey(), site.getApi(), site.getExt(), "line", "next",
+                    VodConfig.getCid(), site.getHeader(), VodConfig.get().getFlags(), android.os.SystemClock.elapsedRealtime(),
+                    "{\"parse\":0,\"format\":\"" + format + "\",\"url\":\"" + base + "/download.mp4\"}");
+            var projected = SiteApi.prepareMpvPlaylistResult(prepared);
+            assertNotNull("ordinary playback MIME must not be refused: " + format, projected);
+            assertEquals(format, projected.getFormat());
+        }
+    }
+
+    @Test public void mpvResolutionDoesNotMaintainASeparateContainerSuffixWhitelist() {
+        for (String suffix : List.of("mkv", "webm", "ts", "flv", "avi", "custom")) {
+            mediaPath = "/download." + suffix + "?sign=a|b";
+            var prepared = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {},
+                    call -> fail("MPV must use its own media parser, not EXO format probing"), true);
+            assertNotNull("MPV candidate must not be rejected by suffix: " + suffix, prepared);
+            assertEquals(base + mediaPath, SiteApi.prepareMpvPlaylistResult(prepared).getRealUrl());
+        }
+        assertEquals(0, probes.get());
+        assertFalse(SiteApi.isMpvPreparedHttpUrl("http://127.0.0.1/episode.mkv"));
+        assertFalse(SiteApi.isMpvPreparedHttpUrl("https://media.example/proxy/episode.mkv"));
+    }
+
+    @Test public void exoHttpRouteIgnoresSuffixButStillExcludesLocalResources() {
+        assertTrue(SiteApi.isRemotePreparedHttpShape("https://example.invalid/media/stream?sign=a|b"));
+        assertFalse(SiteApi.isRemoteDirectUrlShape("https://example.invalid/media/stream?sign=a|b"));
+        assertTrue(SiteApi.isRemotePreparedHttpShape("https://example.invalid/media/stream.mkv"));
+        assertFalse(SiteApi.isRemotePreparedHttpShape("http://127.0.0.1/media/stream"));
+        assertFalse(SiteApi.isRemotePreparedHttpShape("https://example.invalid/proxy/stream"));
+    }
+
+    private void usePlayerPolicy(String headers) {
+        var overrides = new ResponseInterceptor();
+        overrides.addAll(Header.arrayFrom(JsonParser.parseString("[{\"host\":\"" + HttpUrl.get(base).host()
+                + "\",\"header\":" + headers + "}]")));
+        var player = client.newBuilder().addInterceptor(new RequestInterceptor()).addNetworkInterceptor(overrides).build();
+        ReflectionHelpers.setField(OkHttp.get(), "player", player);
+    }
+
+    @Test public void prefixProbeUsesThePlayerRequestRules() throws Exception {
+        mode = "player-policy";
+        usePlayerPolicy("{\"X-Media-Route\":\"configured\"}");
+        try (Response response = OkHttp.player().newCall(new Request.Builder().url(base + "/seed?auth=fixture-auth").build()).execute()) {
+            assertEquals(204, response.code());
+        }
+        var prepared = resolve(call -> {});
+        assertNotNull("the probe must see the same MP4 as the configured playback request", prepared);
+        assertEquals(1, probes.get());
+        assertEquals(base + "/download?sign=a|b", SiteApi.prepareExoPlaylistResult(prepared, call -> fail(), true).getRealUrl());
+    }
+
+    @Test public void configuredHeadersCannotOverrideTheBoundedRange() {
+        usePlayerPolicy("{\"Range\":\"bytes=0-\"}");
+        assertNull(resolve(call -> {}));
+        assertEquals("no media request was sent", 0, probes.get());
+    }
+
+    @Test public void meteredNetworkAfterResolutionStopsTheMediaProbe() throws Exception {
+        var connectivity = App.get().getSystemService(ConnectivityManager.class);
+        var network = connectivity.getActiveNetwork();
+        assertNotNull(network);
+        var unmetered = ShadowNetworkCapabilities.newInstance();
+        ShadowNetworkCapabilities unmeteredState = Shadow.extract(unmetered);
+        unmeteredState.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        unmeteredState.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        ShadowConnectivityManager connectivityState = Shadow.extract(connectivity);
+        connectivityState.setNetworkCapabilities(network, unmetered);
+        var metered = ShadowNetworkCapabilities.newInstance();
+        Shadow.<ShadowNetworkCapabilities>extract(metered).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        onResolve = () -> connectivityState.setNetworkCapabilities(network, metered);
+        var constructor = Class.forName(NextEpisodePreload.class.getName() + "$Job").getDeclaredConstructors()[0];
+        constructor.setAccessible(true);
+        var target = new NextEpisodePreload.Target("show", site.getKey(), "line", "episode-1", "line", "episode-2");
+        Runnable job = (Runnable) constructor.newInstance(new NextEpisodePreload(), null, target,
+                PlaybackAutoContextStore.process().snapshot().session(), null, false, true, true, false, null);
+        job.run();
+        assertEquals("the episode address was requested, but not the media", 1, server.getRequestCount());
+        assertEquals(0, probes.get());
+    }
+
+    @Test public void cancelledProbeCannotPublishCandidate() throws Exception {
+        assertNull(resolve(Call::cancel));
+        assertEquals(0, probes.get());
+    }
+}

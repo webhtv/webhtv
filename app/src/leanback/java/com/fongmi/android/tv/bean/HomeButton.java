@@ -21,7 +21,13 @@ public class HomeButton implements Diffable<HomeButton> {
 
     private static final String KEY_BUTTON = "home_button";
     private static final String KEY_SORTED = "home_button_sorted";
-    private static final String ALL = "0,1,2,3,8,4,5,6,7,9";
+    private static final String KEY_MIGRATED = "home_button_lan_entries";
+    /** 目录顺序（首页按钮管理里从上到下）；最后两个是并入统一入口的本地 SMB 与多仓。 */
+    private static final String ALL = "0,1,2,3,8,4,5,6,7,9,10,11";
+    /** 本地 SMB */
+    private static final int ID_SMB = 10;
+    /** 多仓 */
+    private static final int ID_MULTI_REPO = 11;
     private static List<HomeButton> buttons;
 
     private final int id;
@@ -40,11 +46,37 @@ public class HomeButton implements Diffable<HomeButton> {
         buttons.add(new HomeButton(6, R.string.home_history_button));
         buttons.add(new HomeButton(7, R.string.home_setting));
         buttons.add(new HomeButton(9, R.string.home_custom_csp));
+        buttons.add(new HomeButton(ID_SMB, R.string.home_smb_order));
+        buttons.add(new HomeButton(ID_MULTI_REPO, R.string.multi_repo));
         return buttons;
     }
 
+    @Nullable
+    private static HomeButton find(int id) {
+        for (HomeButton button : all()) if (button.getId() == id) return button;
+        return null;
+    }
+
     public static List<HomeButton> getButtons() {
-        return parse(Prefers.getString(KEY_BUTTON, getDefaultButtons()));
+        return migrate(parse(Prefers.getString(KEY_BUTTON, getDefaultButtons())));
+    }
+
+    /**
+     * 老配置只存过 0..9：把并入统一入口的本地 SMB、多仓补进已保存列表一次。
+     *
+     * <p>只补一次并落标记，之后用户在按钮管理里把它们去掉就是真的去掉，不会被每次读取再塞回来。
+     */
+    private static List<HomeButton> migrate(List<HomeButton> items) {
+        if (Prefers.getBoolean(KEY_MIGRATED, false)) return items;
+        Map<Integer, HomeButton> map = getMap(items);
+        for (int id : new int[]{ID_SMB, ID_MULTI_REPO}) {
+            if (map.containsKey(id)) continue;
+            HomeButton button = find(id);
+            if (button != null) items.add(button);
+        }
+        save(KEY_BUTTON, getMap(items));
+        Prefers.put(KEY_MIGRATED, true);
+        return items;
     }
 
     public static List<HomeButton> getVisibleButtons() {
@@ -52,9 +84,24 @@ public class HomeButton implements Diffable<HomeButton> {
         for (HomeButton button : getButtons()) {
             if (button.getResId() == R.string.home_live && !LiveConfig.hasUrl()) continue;
             if (button.getResId() == R.string.home_following && !FollowingSettings.isEnabled()) continue;
+            if (button.getId() == ID_SMB && !Setting.isSmbEntryEnabled()) continue;
             items.add(button);
         }
         return items;
+    }
+
+    /** 首页菜单（下拉 / 菜单键弹窗）里与首页按钮同源的那组标签，顺序即用户配置顺序。 */
+    public static String[] labels() {
+        List<HomeButton> buttons = getVisibleButtons();
+        String[] out = new String[buttons.size()];
+        for (int i = 0; i < out.length; i++) out[i] = ResUtil.getString(buttons.get(i).getResId());
+        return out;
+    }
+
+    /** 该按钮 id 对应的可点动作项；菜单按位置反查时用。 */
+    public static HomeButton at(int index) {
+        List<HomeButton> buttons = getVisibleButtons();
+        return index >= 0 && index < buttons.size() ? buttons.get(index) : null;
     }
 
     public static List<HomeButton> sortedAll() {
@@ -115,6 +162,8 @@ public class HomeButton implements Diffable<HomeButton> {
         ids.add("4");
         if (!Setting.isHomeHistory()) ids.add("6");
         ids.add("7");
+        if (Setting.isSmbEntryEnabled()) ids.add(String.valueOf(ID_SMB));
+        ids.add(String.valueOf(ID_MULTI_REPO));
         // 站点注入（id 9）默认不开启：仍保留在 all()/sortedAll() 目录中，由用户在“个性设置 → 首页按钮”内手动启用。
         return TextUtils.join(",", ids);
     }

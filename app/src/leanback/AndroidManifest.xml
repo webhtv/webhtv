@@ -95,6 +95,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.activity.HomeClassicActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Splash" />
+
         <activity-alias
             android:name=".ui.activity.HomeActivityCurrent"
             android:banner="@mipmap/ic_banner"

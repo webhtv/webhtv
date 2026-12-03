@@ -1,4 +1,4 @@
-<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+<resources xmlns:xliff="http://schemas.android.com/apk/res-auto">
 
     <!-- App -->
    <string name="app_name">默影视</string>
@@ -24,8 +24,6 @@
     <string name="detail_type">Type: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_director">Director: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_actor">Actor: <xliff:g name="name">%s</xliff:g></string>
-    <string name="detail_actor_all">All actors</string>
-    <string name="detail_director_all">All directors</string>
     <string name="detail_content">Summary: <xliff:g name="name">%s</xliff:g></string>
     <string name="detail_desc">Summary</string>
     <string name="detail_episode">Episode</string>
@@ -55,26 +53,26 @@
     <string name="history_empty_title">No watch history yet</string>
     <string name="history_empty_description">Titles you play show up here so you can pick up where you left off.</string>
     <string name="history_empty_action">Browse Vod</string>
+    <string name="exit_confirm_title">Exit app</string>
+    <string name="exit_confirm_message">The app, playback, and background services will stop.</string>
+    <string name="exit_confirm_playing_message">Playback is active. Background playback keeps it playing; Exit completely stops playback and background services.</string>
+    <string name="exit_confirm_background">Background playback</string>
+    <string name="exit_confirm_positive">Exit completely</string>
 
     <!-- Play -->
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="play_op">OP</string>
     <string name="play_ed">ED</string>
-    <string name="play_sub_head">SubIn</string>
-    <string name="play_sub_tail">SubOut</string>
     <string name="play_exo">EXO</string>
     <string name="play_next">Next</string>
     <string name="play_prev">Prev</string>
-    <string name="play_vod">VOD</string>
-    <string name="play_live">Live</string>
     <string name="play_stop">Stop</string>
     <string name="play_repeat">Repeat</string>
     <string name="play_forward">→</string>
     <string name="play_backward">←</string>
     <string name="play_speed">1.00</string>
     <string name="play_reset">Reset</string>
-    <string name="play_setting">Setting</string>
     <string name="play_decode">Hard</string>
     <string name="play_params">Playback params</string>
     <string name="codec_capability_short">Codec caps</string>
@@ -88,29 +86,9 @@
     <string name="play_timer">Timer</string>
     <string name="play_title">Chapter</string>
     <string name="play_scale">Default</string>
-    <string name="play_rotate">Rotate</string>
     <string name="play_lut">LUT</string>
     <string name="play_config">Config</string>
     <string name="play_cast">Cast</string>
-    <string name="play_download">Download</string>
-    <string name="download_notify_channel">Download</string>
-    <string name="download_notify_title">Downloading</string>
-    <string name="download_done_notify_title">Download complete</string>
-    <string name="download_failed_notify_title">Download failed</string>
-    <string name="download_need_file_permission">File access permission is required to download</string>
-    <string name="download_started">Download started</string>
-    <string name="download_manager_title">Downloads</string>
-    <string name="download_manager_empty">No download tasks</string>
-    <string name="download_manager_path">Storage path</string>
-    <string name="download_manager_cancel">Cancel</string>
-    <string name="download_manager_delete">Delete</string>
-    <string name="download_manager_path_changed">Download path updated</string>
-    <string name="download_manager_pending">Pending</string>
-    <string name="download_manager_cancelled">Cancelled</string>
-    <string name="download_action_pause">Pause</string>
-    <string name="download_action_resume">Resume</string>
-    <string name="download_action_retry">Retry</string>
-    <string name="download_status_paused">Paused</string>
     <string name="play_change">Change</string>
     <string name="play_short_display">Short</string>
     <string name="play_search">Search</string>
@@ -289,7 +267,6 @@
     <string name="setting_history_aggregation_hint">Unify history across sources based on TMDB match</string>
     <string name="setting_global_history">Global history resume</string>
     <string name="history_other_config">Other config</string>
-    <string name="history_source_webhome">WebHome</string>
     <string name="history_source_unavailable">Source unavailable</string>
     <string name="history_source_searching">Matching a playable source…</string>
     <string name="history_source_not_found">No reliable playback source found</string>
@@ -302,7 +279,7 @@
     <string name="config_delete_title">Delete source?</string>
     <string name="config_delete_message">Delete “%1$s”? Related playback history may also be lost. This cannot be undone.</string>
     <string name="config_current_delete_message">This interface is currently in use. Switch to another interface before deleting it.</string>
-    <string name="setting_home_history">Home history</string>
+    <string name="setting_home_history">Home recent history</string>
     <string name="setting_personal_recommendation">Personal recommendations</string>
     <string name="setting_recommendation_feedback">Not interested management</string>
     <string name="setting_recommendation_feedback_count">%1$d items · auto-restore after 90 days</string>
@@ -314,12 +291,18 @@
     <string name="intro_skip_confirm_recap">Skip recap</string>
     <string name="intro_skip_confirm_outro">Skip outro</string>
     <string name="intro_skip_confirm_preview">Skip next-episode preview</string>
+    <string name="intro_skip_confirm_post_credits">Skip post-credits scene</string>
+    <string name="intro_skip_confirm_advertisement">Skip in-video ad</string>
+    <string name="intro_skip_confirm_intermission">Skip intermission</string>
     <!-- Detected (not user-set) intro/outro time shown on the control bar; %1$s is the timestamp -->
     <string name="intro_skip_detected_value">~%1$s</string>
     <string name="intro_skip_kind_recap">Recap</string>
     <string name="intro_skip_kind_intro">Intro</string>
     <string name="intro_skip_kind_outro">Outro</string>
     <string name="intro_skip_kind_preview">Preview</string>
+    <string name="intro_skip_kind_post_credits">Post-credits</string>
+    <string name="intro_skip_kind_advertisement">In-video ad</string>
+    <string name="intro_skip_kind_intermission">Intermission</string>
     <string name="setting_intro_skip_kinds">Segments to skip</string>
     <string name="intro_skip_kinds_none">None</string>
     <string name="intro_skip_kinds_all">All</string>
@@ -330,9 +313,9 @@
     <string name="personal_recommendation_confirm_message">Personal recommendations read movie and show titles from local viewing history, and may send the current title and history titles to TMDB or Douban as search keywords to build related lists.\n\nPlayback URLs, account information, source configuration, and playback progress are not sent. You can turn this off at any time.</string>
     <string name="setting_search_thread">Search threads</string>
     <string name="setting_search_ui">Search layout</string>
-    <string name="setting_search_column">Search results mode</string>
-    <string name="setting_search_result_sort">Sort search result</string>
+    <string name="setting_search_column">Search results per row</string>
     <string name="setting_site_column">Site display mode</string>
+    <string name="setting_search_result_sort">Search result mode</string>
     <string name="repo_github">GitHub repository</string>
     <string name="repo_cnb">CNB repository</string>
     <string name="setting_debug_log">Debug log</string>
@@ -546,19 +529,6 @@
     <string name="remote_trust_send_server_failed">Failed to save on the other device: %1$s</string>
     <string name="remote_trust_config_select">Select</string>
     <string name="setting_login_state">Login state learning</string>
-    <string name="setting_file_sites">Source blocking</string>
-    <string name="setting_source_block_dialog_title">Select sources to block (checked = block)</string>
-    <string name="setting_source_block_count">Blocked %1$d / %2$d</string>
-    <string name="source_vod_url">Vod URL</string>
-    <string name="source_live_url">Live URL</string>
-    <string name="source_sites_json">Folder: /tvbox/sites-json/</string>
-    <string name="source_sites_js">Folder: /tvbox/sites-js/</string>
-    <string name="source_sites_py">Folder: /tvbox/sites-py/</string>
-    <string name="source_sites_raw">Folder: /tvbox/sites/ </string>
-    <string name="source_lives_file">Folder: /tvbox/lives/ </string>
-    <string name="source_idj_sites">iDuanJu plugin sites</string>
-    <string name="source_idj_adult">iDuanJu adult plugins</string>
-    <string name="setting_idj_sites_state">iDuanJu plugins: %1$s · adult: %2$s</string>
     <string name="setting_site_health_sort">Site health ranking</string>
     <string name="setting_site_health_enable">Enable site health ranking</string>
     <string name="setting_site_health_dialog_sort">Sort site dialog</string>
@@ -1051,22 +1021,15 @@
     <string name="theme_import_no_warnings">Only supported color roles will be imported.</string>
     <string name="theme_import_warnings">Import warnings:\n%1$s</string>
     <string name="setting_appearance">Appearance &amp; language</string>
-    <string name="setting_appearance_summary">6 options</string>
+    <string name="setting_appearance_summary">5 options</string>
     <string name="setting_auto">Auto</string>
     <string name="setting_custom">Custom</string>
     <string name="setting_language">Language</string>
-    <string name="setting_default_launch">Default launch</string>
     <string name="setting_size">Image size</string>
     <string name="setting_ui_scale">Interface size</string>
-    <string name="setting_title_lines">Title wrapping</string>
-    <string name="setting_site_delete_title">Delete file site</string>
-    <string name="setting_site_delete_message">Delete %1$s and its source file? This cannot be undone.</string>
-    <string name="setting_site_delete_done">Deleted %1$s</string>
-    <string name="setting_site_delete_failed">Delete failed, the file may is in use</string>
     <string name="dialog_close">Close</string>
     <string name="setting_doh">DoH</string>
     <string name="setting_proxy">Proxy</string>
-    <string name="setting_autoClearCache">Auto‑clear on exit</string>
     <string name="setting_cache">Cache</string>
     <string name="cache_management_title">Cache management</string>
     <string name="cache_management_scanning">Calculating…</string>
@@ -1105,7 +1068,7 @@
     <string name="cache_management_total_unlimited">Total limit unlimited (all modules · converges after playback)</string>
     <string name="cache_management_total_blocked">still %1$s over (protected content)</string>
     <string name="cache_cleanup_confirm_title">Clean cache?</string>
-    <string name="cache_cleanup_confirm_light">Remove temporary and legacy cache data?</string>
+    <string name="cache_cleanup_confirm_light">Remove expired EPG, temporary, and legacy cache data?</string>
     <string name="cache_cleanup_confirm_standard">Clean rebuildable modules such as images, lyrics, karaoke, and WebHome cache?\n\nFavorites, history, and settings are not affected.</string>
     <string name="cache_cleanup_confirm_deep">Clean playback and other deep cache data?\n\nActive playback is protected. Future playback may need to download and buffer again.</string>
     <string name="cache_cleanup_confirm_deep_final">Deep cleanup cannot be undone. Continue now?</string>
@@ -1130,14 +1093,6 @@
     <string name="cache_module_webhome_raw">WebHome HTTP cache</string>
     <string name="cache_module_epg">EPG programs</string>
     <string name="cache_module_glide">Images and covers</string>
-    <string name="cache_lock_glide">Images</string>
-    <string name="cache_lock_exo">Exo</string>
-    <string name="cache_lock_epg">EPG</string>
-    <string name="cache_lock_logs">Logs</string>
-    <string name="cache_lock_label_closed">🔒 %1$s · locked</string>
-    <string name="cache_lock_label_open">🔓 %1$s · auto</string>
-    <string name="cache_module_auto_locked">%1$s: locked, excluded from automatic cleanup</string>
-    <string name="cache_module_auto_open">%1$s: unlocked, automatic cleanup allowed</string>
     <string name="cache_module_plugin_scripts">JS/Python/Jar resources</string>
     <string name="cache_module_plugin_audit">Plugin audit log</string>
     <string name="cache_module_plugin_http_cache">Plugin network cache</string>
@@ -1167,12 +1122,6 @@
     <string name="about_disclaimer">WebHomeTV is a technical learning and research project based on open source ecosystems. The software itself is completely free and does not provide paid services, video content, live sources, API sources, resource storage, or content distribution.\n\nThis software is only for technical learning, research, and personal testing. Please uninstall it within 24 hours after downloading, installing, or trying it. All behavior and consequences arising from continued use are borne by the user.\n\nThis software does not embed, sell, or distribute any video resources, and is not responsible for interfaces, sources, plugins, scripts, links, cloud-drive resources, or third-party service content added by users. Users must comply with local laws and regulations, respect the rights of copyright owners and content providers, and must not use this software for infringement, piracy, illegal content distribution, or other illegal purposes.\n\nAny individual or organization is strictly prohibited from selling, traffic diversion, paid maintenance, membership services, advertising monetization, box preinstallation, TV box bundle sales, or any other form of profit-making in the name of this software. The project clearly opposes and condemns selling or promoting this software as part of TV boxes, set-top boxes, paid packages, or commercial services.\n\nIf you do not agree with this statement, please stop using and uninstall this software immediately.</string>
     <string name="about_check_update">Check updates</string>
     <string name="about_acknowledge">I understand</string>
-    <string name="about_usage_help">Usage help</string>
-    <string name="usage_help_title">Usage help</string>
-    <string name="usage_help_hint">Tap a module to expand or collapse it. All modules start collapsed.</string>
-    <string name="usage_help_close">Close</string>
-    <string name="usage_help_search">Search help</string>
-    <string name="usage_help_no_result">No matching modules</string>
     <string name="setting_github_proxy">GitHub acceleration sources</string>
     <string name="setting_github_proxy_short">Accelerate</string>
     <string name="setting_github_proxy_hint">Enter a source URL</string>
@@ -1243,8 +1192,8 @@
     <string name="sync_receive_success">Sync data received</string>
     <string name="sync_paths_title">Sync folders</string>
     <string name="sync_paths_edit">Edit</string>
-    <string name="sync_paths_desc">One external-storage relative path per line. Select folders in the directory tree below; folder contents are synced with Jar/script saved data.</string>
-    <string name="sync_paths_hint"></string>
+    <string name="sync_paths_desc">One external-storage relative path per line. TV, TVBox and TVData are synced by default. You can add local package folders; folder contents are synced with Jar/script saved data.</string>
+    <string name="sync_paths_hint">TV&#10;TVBox&#10;TVData</string>
     <string name="sync_paths_up">Collapse</string>
     <string name="sync_paths_refresh">Refresh</string>
     <string name="sync_paths_enter">Open folder</string>
@@ -1325,8 +1274,6 @@
     <string name="player_pad_live">Tablet live</string>
     <string name="player_button_up">Up</string>
     <string name="player_button_down">Down</string>
-    <string name="player_button_top">Top</string>
-    <string name="site_sort_title">Site Sort</string>
     <string name="play_episodes">Episodes</string>
     <string name="player_exo_4k_compat">Playback performance</string>
     <string name="player_immersive_audio_mode">Immersive audio mode</string>
@@ -1542,6 +1489,16 @@
     <string name="mpv_config_write_failed">Unable to write the MPV config file</string>
     <string name="mpv_config_script_exists">A script with this name already exists</string>
     <string name="mpv_config_default_copy">Default config copy</string>
+    <string name="mpv_config_builtin_opengl">OpenGL · Compatibility default</string>
+    <string name="mpv_config_builtin_vulkan">Vulkan · Capability-adaptive</string>
+    <string name="mpv_config_builtin_opengl_desc">Low-load baseline for older devices.</string>
+    <string name="mpv_config_builtin_vulkan_desc">API 33+ and driver/backend support; otherwise OpenGL.</string>
+    <string name="mpv_config_builtin_copy">Copy of %1$s</string>
+    <string name="mpv_config_builtin_edit">View / edit copy</string>
+    <string name="mpv_config_switch_failed">Could not switch the MPV profile. Try again.</string>
+    <string name="mpv_render_vulkan_fallback">Vulkan (using OpenGL fallback)</string>
+    <string name="mpv_render_vulkan_software_only">Vulkan (software only; hardware decode falls back to OpenGL)</string>
+    <string name="mpv_render_opengl_unavailable">OpenGL (Vulkan unavailable)</string>
     <string name="mpv_config_current">Currently using: %1$s</string>
     <string name="mpv_config_apply_selected">Apply selected</string>
     <string name="mpv_config_close">Close</string>
@@ -1555,13 +1512,13 @@
     <string name="player_music_notification">Music background notification</string>
     <string name="player_audio_book_notification">Audiobook background notification</string>
     <string name="player_adblock">Remove ads</string>
-    <string name="player_auto_fullscreen">Auto fullscreen</string>
     <string name="player_tunnel">Tunnel mode</string>
     <string name="player_buffer">Forward buffer target</string>
     <string name="player_buffer_bytes">Memory buffer limit</string>
     <string name="player_back_buffer">Played-data retention</string>
     <string name="player_cache">HLS disk cache limit</string>
     <string name="player_preload">Disk preload</string>
+    <string name="player_next_episode_preload">Preload next episode</string>
     <string name="player_preload_threads">Preload concurrency</string>
     <string name="player_preload_threads_value">%1$d threads</string>
     <string name="player_preload_size">Disk preload quota</string>
@@ -1622,9 +1579,6 @@
     <string name="subtitle_realtime_model_deleting">Deleting...</string>
     <string name="subtitle_realtime_model_download_success">Real-time subtitle model downloaded</string>
     <string name="subtitle_realtime_model_download_failed">Model download failed: %1$s</string>
-    <string name="subtitle_realtime_native_download_failed">Speech engine download failed: %1$s</string>
-    <string name="subtitle_realtime_native_checksum_error">Speech engine checksum failed: %1$s</string>
-    <string name="subtitle_realtime_native_load_error">Cannot load speech engine: %1$s</string>
     <string name="subtitle_realtime_model_delete_title">Delete real-time subtitle model</string>
     <string name="subtitle_realtime_model_delete_message">Delete the downloaded model and disable real-time AI subtitles?</string>
     <string name="subtitle_realtime_model_delete_success">Real-time subtitle model deleted</string>
@@ -1806,7 +1760,6 @@
 
     <!-- Error -->
     <string name="error_config_get">Configuration get failed</string>
-    <string name="error_config_restored">%1$s (previous configuration kept)</string>
     <!-- 内容源加载失败时的错误态：设计文档 §9.9 要求「错误色 + 原因 + 重试动作」。 -->
     <string name="error_config_load">Could not load content source</string>
     <!-- 首页空态（确实没有内容，与"加载失败"是两件事）：设计文档 §9.9 的三件套。 -->
@@ -1937,7 +1890,7 @@
     <string name="update_download_source_unavailable">The selected update source is not available for this release.</string>
 
     <!-- Crash -->
-    <string name="crash_info">An unexpected error occurred.\nSorry for the inconvenience.</string>
+    <string name="crash_info">An unexpected error occurred.\nRestarting automatically without reloading the interface.</string>
     <string name="crash_restart">Restart app</string>
     <string name="crash_silent_restart">Silent restart</string>
     <string name="crash_details">Error details</string>
@@ -1956,7 +1909,7 @@
 
     <!-- Hint -->
     <string name="copied">Copied</string>
-    <string name="debug_log_dialog_message">Debug log service is running.\n\nLAN URL:\n%1$s\n\nLocal URL:\n%2$s\n\nXBPQ URL:\n%3$s\n\nIf this TV has no browser, open the LAN URL from a computer or phone on the same network.</string>
+    <string name="debug_log_dialog_message">Debug log service is running.\n\nLAN URL:\n%1$s\n\nLocal URL:\n%2$s\n\nIf this TV has no browser, open the LAN URL from a computer or phone on the same network.</string>
     <string name="debug_log_open_browser">Open browser</string>
     <string name="debug_log_copy_url">Copy URL</string>
     <string name="debug_log_no_browser">No browser app found. Use the LAN URL from another device.</string>
@@ -2076,7 +2029,6 @@
 
     <string-array name="select_home_menu_key">
         <item>Select dialog</item>
-        <item>Multi repo</item>
         <item>Change site</item>
         <item>Change config</item>
         <item>Live page</item>
@@ -2096,9 +2048,9 @@
     </string-array>
 
     <string-array name="select_search_column">
-        <item>Grid</item>
-        <item>List</item>
-        <item>Text</item>
+        <item>Auto</item>
+        <item>1 item</item>
+        <item>2 items</item>
     </string-array>
 
     <string-array name="select_tmdb_match_mode">
@@ -2155,13 +2107,6 @@
         <item>Largest</item>
     </string-array>
 
-    <string-array name="select_title_lines">
-        <item>Off</item>
-        <item>Up to 2 lines</item>
-        <item>Up to 3 lines</item>
-        <item>Unlimited</item>
-    </string-array>
-
     <string-array name="select_language">
         <item>Follow system</item>
         <item>Simplified Chinese</item>
@@ -2173,12 +2118,6 @@
     <string name="aspect_ratio_height">Height</string>
     <string name="aspect_ratio_hint">Enter a ratio such as 2560:1080 or 64:27</string>
     <string name="aspect_ratio_invalid">Enter a valid ratio</string>
-    <string-array name="select_default_launch">
-        <item>Home</item>
-        <item>Live</item>
-        <item>Recent</item>
-    </string-array>
-
     <string-array name="select_scale">
         <item>Default</item>
         <item>16:9</item>
@@ -3198,226 +3137,319 @@
     <string name="plugin_panel_title">Plugin panel</string>
     <string name="crash_action_failed">Action failed. Please try again.</string>
 
-    <string name="setting">Config</string>
-    <string name="confirm">OK</string>
-    <string name="search_sites">Search sites…</string>
-    <string name="select_all">Select all</string>
-    <string name="select_none">Select none</string>
-    <string name="select_invert">Invert</string>
-    <string name="search_source_all">All sources</string>
-    <string name="search_source_home">Home source</string>
-    <string name="search_source_tag">Tag source</string>
-    <string name="search_source_white">Whitelist</string>
-    <string name="search_source_black">Blacklist</string>
-    <string name="search_site_count">%d site(s)</string>
-    <string name="search_site_count_of">Selected %d / %d</string>
-
-    <!-- History & Keep -->
-    <string name="history_title">History</string>
-    <string name="keep_title">Favorites</string>
-    <string name="menu_clear">Clear</string>
-    <string name="menu_delete">Delete</string>
-    <string name="dialog_clear_history">Clear history</string>
-    <string name="dialog_clear_history_message">Clear all watch history? This cannot be undone.</string>
-    <string name="dialog_clear_keep">Clear favorites</string>
-    <string name="dialog_clear_keep_message">Clear all favorites? This cannot be undone.</string>
-
-    <!-- Multi-repo -->
-    <string name="multi_repo">Multi Repo</string>
-    <string name="multi_repo_empty">No repos yet, please add one</string>
-    <string name="multi_repo_manage_title">Repo Management</string>
-    <string name="multi_repo_add">Add Repo</string>
-    <string name="multi_repo_add_title">Add Repo Source</string>
-    <string name="copied_repo_url">Repo link copied to clipboard: %s</string>
-    <string name="empty_url_tip">Repo link is empty</string>
-    <string name="multi_repo_name">Repo Name</string>
-    <string name="multi_repo_url">Repo URL</string>
-    <string name="multi_repo_name_hint">Enter repo name…</string>
-    <string name="multi_repo_url_hint">Enter repo URL…</string>
-    <string name="multi_repo_name_empty">Please enter repo name</string>
-    <string name="multi_repo_url_empty">Please enter repo URL</string>
-    <string name="multi_repo_push_info">⇦ Scan QR code to input</string>
-    <string name="multi_repo_fetch_fail">Failed to load repo</string>
-    <string name="multi_repo_config_list">Config list</string>
-    <string name="multi_repo_site_list">Site list</string>
-    <string name="multi_repo_site_empty">No sites in this interface</string>
-    <string name="multi_repo_first_open">No repo configured. Add one now?</string>
-    <string name="multi_repo_settings">Multi Repo Settings</string>
-    <string name="live_epg_select">Select EPG source</string>
-    <string name="live_epg_default">Follow live source</string>
-    <string name="live_epg_follow">Source</string>
-    <string name="live_epg_apply">Add</string>
-    <string name="live_epg_save">Save</string>
-    <string name="live_epg_edit">Edit</string>
-    <string name="live_epg_delete">Delete</string>
-    <string name="live_epg_hint">XML/GZ or {name}/{date} template URL</string>
-    <string name="live_epg_empty">Enter an EPG URL or select a source below</string>
-    <string name="push_info">Scan QR Code or enter the URL in browser\n<xliff:g name="name">%s</xliff:g></string>
-    <string name="live_program">Program</string>
-    <string name="live_program_current">Live</string>
-    <string name="live_epg_yesterday">Yesterday</string>
-    <string name="live_epg_tomorrow">Tomorrow</string>
-    <string name="live_epg_today">Today</string>
-
-    <!-- Local SMB playback -->
-    <string name="setting_smb_entry">Local SMB playback entry</string>
-    <string name="home_smb">SMB</string>
-    <string name="home_smb_order">Local SMB</string>
-    <string name="smb_browser_title">LAN SMB playback</string>
-    <string name="smb_scan">Scan local network</string>
-    <string name="smb_scanning">Scanning for SMB devices…</string>
-    <string name="smb_no_servers">No SMB devices found. Check that devices are on the same LAN.</string>
-    <string name="smb_auth_title">SMB sign in</string>
-    <string name="smb_username">Username</string>
-    <string name="smb_password">Password</string>
-    <string name="smb_domain">Domain (optional)</string>
-    <string name="smb_login">Connect</string>
-    <string name="smb_auth_failed">Sign-in failed. Check credentials or share permissions.</string>
-    <string name="smb_connect_failed">Could not connect to SMB device</string>
-    <string name="smb_no_shares">No accessible shares found</string>
-    <string name="smb_no_files">This folder is empty</string>
-    <string name="smb_play_video_only">This file type cannot be played</string>
-    <string name="smb_parent">Parent folder</string>
-    <string name="smb_server_count">Found %1$d SMB device(s)</string>
-    <string name="smb_manual_share">Share not listed? Enter its name</string>
-    <string name="smb_share_name">Share name</string>
-    <string name="smb_open_share">Open share</string>
-    <string name="smb_local_network_permission">SMB playback needs local network access. Allow the permission and try again.</string>
-    <string name="smb_save_login">Save sign-in info (fill in next time)</string>
-    <string name="smb_clear_login">Clear saved sign-in info</string>
-    <string name="smb_credentials_saved">Sign-in info saved</string>
-    <string name="smb_credentials_cleared">Saved sign-in info cleared</string>
-    <string name="smb_credentials_save_failed">Could not save sign-in info on this device</string>
-    <string name="voice_pair_title">Allow voice control?</string>
-    <string name="voice_pair_message">A phone on the same Wi-Fi wants to control this TV (search, switch channels, pause, next/previous episode). Allow only if you started pairing.</string>
-    <string name="voice_overlay_label">Voice control</string>
-    <string name="voice_overlay_title">Voice control</string>
-    <string name="voice_overlay_hint">e.g. 看CCTV5 live / 搜索流浪地球 / 暂停</string>
-    <string name="voice_overlay_speak">Speak</string>
-    <string name="voice_overlay_device">Device</string>
-    <string name="voice_overlay_send">Send</string>
-    <string name="voice_overlay_open_app">Open the app first, then try again</string>
-    <string name="voice_overlay_sending">Sending...</string>
-    <string name="voice_overlay_done">Done: %1$s</string>
-    <string name="voice_overlay_failed">Failed: %1$s</string>
-    <string name="voice_overlay_scanning">Scanning devices on the LAN (%1$d)...</string>
-    <string name="voice_overlay_no_device">No WebHTV device found on the LAN</string>
-    <string name="voice_overlay_selected">Selected: %1$s</string>
-    <string name="voice_overlay_ready">Device selected, pairing again</string>
-    <string name="voice_overlay_pairing">Waiting for confirmation on the TV...</string>
-    <string name="voice_overlay_paired">Paired</string>
-    <string name="voice_pair_required">Not paired for LAN control yet. Open “Enhance → LAN control access” on the receiver and pair this phone there.</string>
-    <string name="voice_overlay_pair_failed">Pairing failed: %1$s</string>
-    <string name="voice_overlay_empty">Say or type a command first</string>
-    <string name="voice_overlay_unrecognized">Not recognized, please try again</string>
-    <string name="voice_overlay_no_channel">No channel "%1$s" in the current live source</string>
-    <string name="voice_overlay_use_current">Keep current device</string>
-    <string name="voice_overlay_mic_permission">Microphone permission is required</string>
-    <string name="voice_overlay_no_asr">No speech recognition service on this phone</string>
-    <string name="voice_overlay_listening">Listening...</string>
-    <string name="voice_overlay_asr_net">Network error, check your connection</string>
-    <string name="voice_overlay_asr_audio">Audio error, try again</string>
-    <string name="voice_overlay_asr_silence">Didn\'t catch that, please speak again</string>
-    <string name="voice_overlay_asr_server">Recognition service busy, try again</string>
-    <string name="voice_overlay_asr_client">Recognition failed, try again</string>
-    <string name="voice_overlay_asr_nomatch">No match, please rephrase</string>
-    <string name="voice_overlay_asr_busy">Recognition busy, try again later</string>
-    <string name="voice_overlay_asr_permission">Microphone permission denied</string>
-    <string name="voice_play_not_found">No result found for "%1$s"</string>
-    <string name="voice_overlay_local">This phone (local)</string>
-    <string name="voice_site_not_found">No site named "%1$s"</string>
-    <string name="voice_play_detail_failed">Could not load the detail page for "%1$s"; opened the detail page instead</string>
-    <string name="voice_remote_title">Voice Remote</string>
-    <string name="voice_remote_prev_ep">Prev ep</string>
-    <string name="voice_remote_vol_down">Vol−</string>
-    <string name="voice_remote_vol_up">Vol+</string>
-    <string name="voice_remote_next_ep">Next ep</string>
-    <string name="voice_remote_menu">Menu</string>
-    <string name="voice_remote_up">Up</string>
-    <string name="voice_remote_down">Down</string>
-    <string name="voice_remote_left">Left</string>
-    <string name="voice_remote_right">Right</string>
-    <string name="voice_remote_ok">OK</string>
-    <string name="voice_key_failed">Key not delivered: %1$s</string>
-    <string name="voice_remote_back">Back</string>
-    <string name="voice_remote_home">Home</string>
-    <string name="voice_nav_done">Key sent: %1$s</string>
-    <string name="voice_nav_hold"> (long press)</string>
-    <string name="voice_device_paired"> (paired)</string>
-    <string name="setting_voice_search">Voice remote entry</string>
-    <string name="setting_voice_search_default">Click: search / Long press: voice</string>
-    <string name="setting_voice_search_swapped">Click: voice / Long press: search</string>
-    <string name="voice_mode_touchpad">Touchpad</string>
-    <string name="voice_mode_keys">D-pad</string>
-    <string name="voice_pad_hint">Refreshes ~3 fps · touch the screen directly</string>
-    <string name="voice_mode_cmd">Command</string>
-    <string name="voice_mode_input">Input</string>
-    <string name="voice_input_done">Typed into the remote input box</string>
-    <string name="voice_overlay_connected">Connected: %1$s</string>
-    <string name="voice_device_connected"> (connected)</string>
-    <string name="voice_device_online">online</string>
-    <string name="voice_device_offline">offline</string>
-<string name="following_calendar_entry">Episode calendar</string>
-<string name="following_calendar_mode_week">Week</string>
-<string name="following_calendar_mode_month">Month</string>
-<string name="following_calendar_prev">Previous</string>
-<string name="following_calendar_next">Next</string>
-<string name="following_calendar_today">Today</string>
-<string name="following_calendar_refresh">Refresh</string>
-<string name="following_calendar_retry">Retry</string>
-<string name="following_calendar_month_label">%1$d-%2$02d</string>
-<string name="following_calendar_week_label">%1$d/%2$02d – %3$d/%4$02d</string>
-<string name="following_calendar_day_label">%1$d-%2$02d</string>
-<string name="following_calendar_day_label_year">%1$d-%2$02d-%3$02d</string>
-<string name="following_calendar_day_label_near">%1$d/%2$d</string>
-<string name="following_calendar_section_day">%1$s %2$s · %3$d episodes</string>
-<string name="following_calendar_section_undated">Date not announced · %1$d episodes</string>
-<string name="following_calendar_section_local">Local records · %1$d shows</string>
-<string name="following_calendar_status_loading">Loading schedule %1$d/%2$d seasons</string>
-<string name="following_calendar_status_idle">%1$d seasons · %2$d loaded · %3$d failed</string>
-<string name="following_calendar_status_rate">Rate limited, retry in %1$d s</string>
-<string name="following_calendar_empty">Nothing to schedule yet. Add a series to following first.</string>
-<string name="following_calendar_empty_day">No episodes scheduled on this day</string>
-<string name="following_calendar_temporal_past">Aired on schedule</string>
-<string name="following_calendar_temporal_today">Today</string>
-<string name="following_calendar_temporal_future">Upcoming</string>
-<string name="following_calendar_temporal_unknown">Date not announced</string>
-<string name="following_calendar_episode">S%1$d · E%2$d</string>
-<string name="following_calendar_watched">Watched to E%1$d</string>
-<string name="following_calendar_unwatched">Not watched</string>
-<string name="following_calendar_source_network">TMDB</string>
-<string name="following_calendar_source_cache">Cached</string>
-<string name="following_calendar_source_stale">Stale cache</string>
-<string name="following_calendar_source_none">No schedule source</string>
-<string name="following_calendar_cached_at">cached %1$s</string>
-<string name="following_calendar_reason_no_identity">Missing TMDB identity</string>
-<string name="following_calendar_reason_unsupported">Not a series with a tracked season</string>
-<string name="following_calendar_reason_no_config">TMDB not configured</string>
-<string name="following_calendar_reason_loading">Loading</string>
-<string name="following_calendar_reason_failed">Load failed</string>
-<string name="following_calendar_reason_empty">No official episodes</string>
-<string name="following_calendar_reason_invalid">Schedule data invalid</string>
-<string name="following_calendar_reason_rate">Rate limited</string>
-<string name="following_calendar_local_summary">S%1$d · watched to E%2$d · this season %3$d/%4$d</string>
-<string name="following_calendar_attribution">Schedule data by TMDB</string>
-<string name="following_calendar_hint">Pick a date to see its schedule</string>
-<string name="following_calendar_notice_filtered">“%1$s” is hidden by the current filter (%2$s); the filter was kept.</string>
-<string name="following_calendar_day_desc">%1$s, %2$d episodes</string>
-<string name="following_calendar_week_range">%1$d/%2$d – %3$d/%4$d</string>
-<string name="following_calendar_empty_week">No episodes scheduled this week</string>
-<string name="following_calendar_empty_month">No episodes scheduled this month</string>
-<string name="following_calendar_month_scroll">Swipe to see the whole month</string>
-    <!-- 上游同步新增：退出确认与新增片段类型 -->
-    <string name="exit_confirm_background">Background playback</string>
-    <string name="exit_confirm_message">The app, playback, and background services will stop.</string>
-    <string name="exit_confirm_playing_message">Playback is active. Background playback keeps it playing; Exit completely stops playback and background services.</string>
-    <string name="exit_confirm_positive">Exit completely</string>
-    <string name="exit_confirm_title">Exit app</string>
-    <string name="intro_skip_confirm_advertisement">Skip in-video ad</string>
-    <string name="intro_skip_confirm_intermission">Skip intermission</string>
-    <string name="intro_skip_confirm_post_credits">Skip post-credits scene</string>
-    <string name="intro_skip_kind_advertisement">In-video ad</string>
-    <string name="intro_skip_kind_intermission">Intermission</string>
-    <string name="intro_skip_kind_post_credits">Post-credits</string>
-    <string name="lan_pairing_not_ready_reason">Receiver certificate not ready: %1$s</string>
+    <string name="following_calendar_entry">Episode calendar</string>
+    <string name="following_calendar_mode_week">Week</string>
+    <string name="following_calendar_mode_month">Month</string>
+    <string name="following_calendar_prev">Previous</string>
+    <string name="following_calendar_next">Next</string>
+    <string name="following_calendar_today">Today</string>
+    <string name="following_calendar_refresh">Refresh</string>
+    <string name="following_calendar_retry">Retry</string>
+    <string name="following_calendar_month_label">%1$d-%2$02d</string>
+    <string name="following_calendar_week_label">%1$d/%2$02d – %3$d/%4$02d</string>
+    <string name="following_calendar_week_range">%1$d/%2$d – %3$d/%4$d</string>
+    <string name="following_calendar_empty_week">No episodes scheduled this week</string>
+    <string name="following_calendar_month_scroll">Swipe to see the whole month</string>
+    <string name="following_calendar_empty_month">No episodes scheduled this month</string>
+    <string name="following_calendar_day_label">%1$d-%2$02d</string>
+    <string name="following_calendar_day_label_year">%1$d-%2$02d-%3$02d</string>
+    <string name="following_calendar_day_label_near">%1$d/%2$d</string>
+    <string name="following_calendar_section_day">%1$s %2$s · %3$d episodes</string>
+    <string name="following_calendar_section_undated">Date not announced · %1$d episodes</string>
+    <string name="following_calendar_section_local">Local records · %1$d shows</string>
+    <string name="following_calendar_status_loading">Loading schedule %1$d/%2$d seasons</string>
+    <string name="following_calendar_status_idle">%1$d seasons · %2$d loaded · %3$d failed</string>
+    <string name="following_calendar_status_rate">Rate limited, retry in %1$d s</string>
+    <string name="following_calendar_empty">Nothing to schedule yet. Add a series to following first.</string>
+    <string name="following_calendar_empty_day">No episodes scheduled on this day</string>
+    <string name="following_calendar_temporal_past">Aired on schedule</string>
+    <string name="following_calendar_temporal_today">Today</string>
+    <string name="following_calendar_temporal_future">Upcoming</string>
+    <string name="following_calendar_temporal_unknown">Date not announced</string>
+    <string name="following_calendar_episode">S%1$d · E%2$d</string>
+    <string name="following_calendar_watched">Watched to E%1$d</string>
+    <string name="following_calendar_unwatched">Not watched</string>
+    <string name="following_calendar_source_network">TMDB</string>
+    <string name="following_calendar_source_cache">Cached</string>
+    <string name="following_calendar_source_stale">Stale cache</string>
+    <string name="following_calendar_source_none">No schedule source</string>
+    <string name="following_calendar_cached_at">cached %1$s</string>
+    <string name="following_calendar_reason_no_identity">Missing TMDB identity</string>
+    <string name="following_calendar_reason_unsupported">Not a series with a tracked season</string>
+    <string name="following_calendar_reason_no_config">TMDB not configured</string>
+    <string name="following_calendar_reason_loading">Loading</string>
+    <string name="following_calendar_reason_failed">Load failed</string>
+    <string name="following_calendar_reason_empty">No official episodes</string>
+    <string name="following_calendar_reason_invalid">Schedule data invalid</string>
+    <string name="following_calendar_reason_rate">Rate limited</string>
+    <string name="following_calendar_local_summary">S%1$d · watched to E%2$d · this season %3$d/%4$d</string>
+    <string name="following_calendar_attribution">Schedule data by TMDB</string>
+    <string name="following_calendar_hint">Pick a date to see its schedule</string>
+    <string name="following_calendar_notice_filtered">“%1$s” is hidden by the current filter (%2$s); the filter was kept.</string>
+    <string name="following_calendar_day_desc">%1$s, %2$d episodes</string>
+    <string name="tmdb_episode_match_play">Play</string>
+    <string name="tmdb_episode_match_details">Episode details</string>
+    <string name="tmdb_episode_match_manual">Manual episode match</string>
+    <string name="tmdb_episode_match_restore">Restore automatic matching</string>
+    <string name="tmdb_episode_match_clear">Clear line matches (%1$d anchors · %2$d episodes)</string>
+    <string name="tmdb_episode_match_duplicate">Duplicate target</string>
+    <string name="tmdb_episode_match_current">Current</string>
+    <string name="tmdb_episode_match_season">Season %1$d</string>
+    <string name="tmdb_episode_match_target">Season %1$d · Episode %2$d</string>
+    <string name="tmdb_episode_match_issue">Season %1$d · Issue %2$d</string>
+    <string name="tmdb_episode_match_spread">Match this and following episodes (default)</string>
+    <string name="tmdb_episode_match_only">Only this episode</string>
+    <string name="tmdb_episode_match_apply">Apply match</string>
+    <string name="tmdb_episode_match_loading">Loading real episode metadata…</string>
+    <string name="tmdb_episode_match_error">Episode metadata could not be loaded. Retry or cancel.</string>
+    <string name="tmdb_episode_match_empty">No episode rows are available for this season. Retry or choose another season.</string>
+    <string name="tmdb_episode_match_retry">Retry</string>
+    <string name="tmdb_episode_match_unavailable">Episode matching needs a source line and matched TMDB TV metadata.</string>
+    <string name="tmdb_episode_match_lost">%1$d saved episode anchors no longer exist and were removed.</string>
+    <string name="tmdb_episode_picker_title">Select episode</string>
+    <string name="tmdb_episode_picker_search">Search episodes</string>
+    <string name="tmdb_episode_picker_hint">Episode number or title</string>
+    <string name="tmdb_episode_picker_clear">Clear</string>
+    <string name="tmdb_episode_picker_current">Current episode</string>
+    <string name="tmdb_episode_picker_count">%1$d episodes</string>
+    <string name="tmdb_episode_picker_results">%1$d of %2$d episodes</string>
+    <string name="tmdb_episode_picker_no_results">No matching episodes. Clear search to return.</string>
+<string name="detail_actor_all">All actors</string>
+<string name="detail_director_all">All directors</string>
+<string name="play_sub_head">SubIn</string>
+<string name="play_sub_tail">SubOut</string>
+<string name="play_vod">VOD</string>
+<string name="play_live">Live</string>
+<string name="play_setting">Setting</string>
+<string name="play_rotate">Rotate</string>
+<string name="play_download">Download</string>
+<string name="download_notify_channel">Download</string>
+<string name="download_notify_title">Downloading</string>
+<string name="download_done_notify_title">Download complete</string>
+<string name="download_failed_notify_title">Download failed</string>
+<string name="download_need_file_permission">File access permission is required to download</string>
+<string name="download_started">Download started</string>
+<string name="download_manager_title">Downloads</string>
+<string name="download_manager_empty">No download tasks</string>
+<string name="download_manager_path">Storage path</string>
+<string name="download_manager_cancel">Cancel</string>
+<string name="download_manager_delete">Delete</string>
+<string name="download_manager_path_changed">Download path updated</string>
+<string name="download_manager_pending">Pending</string>
+<string name="download_manager_cancelled">Cancelled</string>
+<string name="download_action_pause">Pause</string>
+<string name="download_action_resume">Resume</string>
+<string name="download_action_retry">Retry</string>
+<string name="download_status_paused">Paused</string>
+<string name="history_source_webhome">WebHome</string>
+<string name="setting_file_sites">Source blocking</string>
+<string name="setting_source_block_dialog_title">Select sources to block (checked = block)</string>
+<string name="setting_source_block_count">Blocked %1$d / %2$d</string>
+<string name="source_vod_url">Vod URL</string>
+<string name="source_live_url">Live URL</string>
+<string name="source_sites_json">Folder: /tvbox/sites-json/</string>
+<string name="source_sites_js">Folder: /tvbox/sites-js/</string>
+<string name="source_sites_py">Folder: /tvbox/sites-py/</string>
+<string name="source_sites_raw">Folder: /tvbox/sites/ </string>
+<string name="source_lives_file">Folder: /tvbox/lives/ </string>
+<string name="source_idj_sites">iDuanJu plugin sites</string>
+<string name="source_idj_adult">iDuanJu adult plugins</string>
+<string name="setting_idj_sites_state">iDuanJu plugins: %1$s · adult: %2$s</string>
+<string name="setting_default_launch">Default launch</string>
+<string name="setting_title_lines">Title wrapping</string>
+<string name="setting_site_delete_title">Delete file site</string>
+<string name="setting_site_delete_message">Delete %1$s and its source file? This cannot be undone.</string>
+<string name="setting_site_delete_done">Deleted %1$s</string>
+<string name="setting_site_delete_failed">Delete failed, the file may is in use</string>
+<string name="setting_autoClearCache">Auto‑clear on exit</string>
+<string name="cache_lock_glide">Images</string>
+<string name="cache_lock_exo">Exo</string>
+<string name="cache_lock_epg">EPG</string>
+<string name="cache_lock_logs">Logs</string>
+<string name="cache_lock_label_closed">🔒 %1$s · locked</string>
+<string name="cache_lock_label_open">🔓 %1$s · auto</string>
+<string name="cache_module_auto_locked">%1$s: locked, excluded from automatic cleanup</string>
+<string name="cache_module_auto_open">%1$s: unlocked, automatic cleanup allowed</string>
+<string name="about_usage_help">Usage help</string>
+<string name="usage_help_title">Usage help</string>
+<string name="usage_help_hint">Tap a module to expand or collapse it. All modules start collapsed.</string>
+<string name="usage_help_close">Close</string>
+<string name="usage_help_search">Search help</string>
+<string name="usage_help_no_result">No matching modules</string>
+<string name="player_button_top">Top</string>
+<string name="site_sort_title">Site Sort</string>
+<string name="player_auto_fullscreen">Auto fullscreen</string>
+<string name="subtitle_realtime_native_download_failed">Speech engine download failed: %1$s</string>
+<string name="subtitle_realtime_native_checksum_error">Speech engine checksum failed: %1$s</string>
+<string name="subtitle_realtime_native_load_error">Cannot load speech engine: %1$s</string>
+<string name="error_config_restored">%1$s (previous configuration kept)</string>
+<string-array name="select_title_lines">
+        <item>Off</item>
+        <item>Up to 2 lines</item>
+        <item>Up to 3 lines</item>
+        <item>Unlimited</item>
+    </string-array>
+<string-array name="select_default_launch">
+        <item>Home</item>
+        <item>Live</item>
+        <item>Recent</item>
+    </string-array>
+<string name="setting">Config</string>
+<string name="confirm">OK</string>
+<string name="search_sites">Search sites…</string>
+<string name="select_all">Select all</string>
+<string name="select_none">Select none</string>
+<string name="select_invert">Invert</string>
+<string name="search_source_all">All sources</string>
+<string name="search_source_home">Home source</string>
+<string name="search_source_tag">Tag source</string>
+<string name="search_source_white">Whitelist</string>
+<string name="search_source_black">Blacklist</string>
+<string name="search_site_count">%d site(s)</string>
+<string name="search_site_count_of">Selected %d / %d</string>
+<string name="history_title">History</string>
+<string name="keep_title">Favorites</string>
+<string name="menu_clear">Clear</string>
+<string name="menu_delete">Delete</string>
+<string name="dialog_clear_history">Clear history</string>
+<string name="dialog_clear_history_message">Clear all watch history? This cannot be undone.</string>
+<string name="dialog_clear_keep">Clear favorites</string>
+<string name="dialog_clear_keep_message">Clear all favorites? This cannot be undone.</string>
+<string name="multi_repo">Multi Repo</string>
+<string name="multi_repo_empty">No repos yet, please add one</string>
+<string name="multi_repo_manage_title">Repo Management</string>
+<string name="multi_repo_add">Add Repo</string>
+<string name="multi_repo_add_title">Add Repo Source</string>
+<string name="copied_repo_url">Repo link copied to clipboard: %s</string>
+<string name="empty_url_tip">Repo link is empty</string>
+<string name="multi_repo_name">Repo Name</string>
+<string name="multi_repo_url">Repo URL</string>
+<string name="multi_repo_name_hint">Enter repo name…</string>
+<string name="multi_repo_url_hint">Enter repo URL…</string>
+<string name="multi_repo_name_empty">Please enter repo name</string>
+<string name="multi_repo_url_empty">Please enter repo URL</string>
+<string name="multi_repo_push_info">⇦ Scan QR code to input</string>
+<string name="multi_repo_fetch_fail">Failed to load repo</string>
+<string name="multi_repo_config_list">Config list</string>
+<string name="multi_repo_site_list">Site list</string>
+<string name="multi_repo_site_empty">No sites in this interface</string>
+<string name="multi_repo_first_open">No repo configured. Add one now?</string>
+<string name="multi_repo_settings">Multi Repo Settings</string>
+<string name="live_epg_select">Select EPG source</string>
+<string name="live_epg_default">Follow live source</string>
+<string name="live_epg_follow">Source</string>
+<string name="live_epg_apply">Add</string>
+<string name="live_epg_save">Save</string>
+<string name="live_epg_edit">Edit</string>
+<string name="live_epg_delete">Delete</string>
+<string name="live_epg_hint">XML/GZ or {name}/{date} template URL</string>
+<string name="live_epg_empty">Enter an EPG URL or select a source below</string>
+<string name="push_info">Scan QR Code or enter the URL in browser\n<xliff:g name="name">%s</xliff:g></string>
+<string name="live_program">Program</string>
+<string name="live_program_current">Live</string>
+<string name="live_epg_yesterday">Yesterday</string>
+<string name="live_epg_tomorrow">Tomorrow</string>
+<string name="live_epg_today">Today</string>
+<string name="setting_smb_entry">Local SMB playback entry</string>
+<string name="home_smb">SMB</string>
+<string name="home_smb_order">Local SMB</string>
+<string name="smb_browser_title">LAN SMB playback</string>
+<string name="smb_scan">Scan local network</string>
+<string name="smb_scanning">Scanning for SMB devices…</string>
+<string name="smb_no_servers">No SMB devices found. Check that devices are on the same LAN.</string>
+<string name="smb_auth_title">SMB sign in</string>
+<string name="smb_username">Username</string>
+<string name="smb_password">Password</string>
+<string name="smb_domain">Domain (optional)</string>
+<string name="smb_login">Connect</string>
+<string name="smb_auth_failed">Sign-in failed. Check credentials or share permissions.</string>
+<string name="smb_connect_failed">Could not connect to SMB device</string>
+<string name="smb_no_shares">No accessible shares found</string>
+<string name="smb_no_files">This folder is empty</string>
+<string name="smb_play_video_only">This file type cannot be played</string>
+<string name="smb_parent">Parent folder</string>
+<string name="smb_server_count">Found %1$d SMB device(s)</string>
+<string name="smb_manual_share">Share not listed? Enter its name</string>
+<string name="smb_share_name">Share name</string>
+<string name="smb_open_share">Open share</string>
+<string name="smb_local_network_permission">SMB playback needs local network access. Allow the permission and try again.</string>
+<string name="smb_save_login">Save sign-in info (fill in next time)</string>
+<string name="smb_clear_login">Clear saved sign-in info</string>
+<string name="smb_credentials_saved">Sign-in info saved</string>
+<string name="smb_credentials_cleared">Saved sign-in info cleared</string>
+<string name="smb_credentials_save_failed">Could not save sign-in info on this device</string>
+<string name="voice_pair_title">Allow voice control?</string>
+<string name="voice_pair_message">A phone on the same Wi-Fi wants to control this TV (search, switch channels, pause, next/previous episode). Allow only if you started pairing.</string>
+<string name="voice_overlay_label">Voice control</string>
+<string name="voice_overlay_title">Voice control</string>
+<string name="voice_overlay_hint">e.g. 看CCTV5 live / 搜索流浪地球 / 暂停</string>
+<string name="voice_overlay_speak">Speak</string>
+<string name="voice_overlay_device">Device</string>
+<string name="voice_overlay_send">Send</string>
+<string name="voice_overlay_open_app">Open the app first, then try again</string>
+<string name="voice_overlay_sending">Sending...</string>
+<string name="voice_overlay_done">Done: %1$s</string>
+<string name="voice_overlay_failed">Failed: %1$s</string>
+<string name="voice_overlay_scanning">Scanning devices on the LAN (%1$d)...</string>
+<string name="voice_overlay_no_device">No WebHTV device found on the LAN</string>
+<string name="voice_overlay_selected">Selected: %1$s</string>
+<string name="voice_overlay_ready">Device selected, pairing again</string>
+<string name="voice_overlay_pairing">Waiting for confirmation on the TV...</string>
+<string name="voice_overlay_paired">Paired</string>
+<string name="voice_pair_required">Not paired for LAN control yet. Open “Enhance → LAN control access” on the receiver and pair this phone there.</string>
+<string name="voice_overlay_pair_failed">Pairing failed: %1$s</string>
+<string name="voice_overlay_empty">Say or type a command first</string>
+<string name="voice_overlay_unrecognized">Not recognized, please try again</string>
+<string name="voice_overlay_no_channel">No channel "%1$s" in the current live source</string>
+<string name="voice_overlay_use_current">Keep current device</string>
+<string name="voice_overlay_mic_permission">Microphone permission is required</string>
+<string name="voice_overlay_no_asr">No speech recognition service on this phone</string>
+<string name="voice_overlay_listening">Listening...</string>
+<string name="voice_overlay_asr_net">Network error, check your connection</string>
+<string name="voice_overlay_asr_audio">Audio error, try again</string>
+<string name="voice_overlay_asr_silence">Didn\'t catch that, please speak again</string>
+<string name="voice_overlay_asr_server">Recognition service busy, try again</string>
+<string name="voice_overlay_asr_client">Recognition failed, try again</string>
+<string name="voice_overlay_asr_nomatch">No match, please rephrase</string>
+<string name="voice_overlay_asr_busy">Recognition busy, try again later</string>
+<string name="voice_overlay_asr_permission">Microphone permission denied</string>
+<string name="voice_play_not_found">No result found for "%1$s"</string>
+<string name="voice_overlay_local">This phone (local)</string>
+<string name="voice_site_not_found">No site named "%1$s"</string>
+<string name="voice_play_detail_failed">Could not load the detail page for "%1$s"; opened the detail page instead</string>
+<string name="voice_remote_title">Voice Remote</string>
+<string name="voice_remote_prev_ep">Prev ep</string>
+<string name="voice_remote_vol_down">Vol−</string>
+<string name="voice_remote_vol_up">Vol+</string>
+<string name="voice_remote_next_ep">Next ep</string>
+<string name="voice_remote_menu">Menu</string>
+<string name="voice_remote_up">Up</string>
+<string name="voice_remote_down">Down</string>
+<string name="voice_remote_left">Left</string>
+<string name="voice_remote_right">Right</string>
+<string name="voice_remote_ok">OK</string>
+<string name="voice_key_failed">Key not delivered: %1$s</string>
+<string name="voice_remote_back">Back</string>
+<string name="voice_remote_home">Home</string>
+<string name="voice_nav_done">Key sent: %1$s</string>
+<string name="voice_nav_hold"> (long press)</string>
+<string name="voice_device_paired"> (paired)</string>
+<string name="setting_voice_search">Voice remote entry</string>
+<string name="setting_voice_search_default">Click: search / Long press: voice</string>
+<string name="setting_voice_search_swapped">Click: voice / Long press: search</string>
+<string name="voice_mode_touchpad">Touchpad</string>
+<string name="voice_mode_keys">D-pad</string>
+<string name="voice_pad_hint">Refreshes ~3 fps · touch the screen directly</string>
+<string name="voice_mode_cmd">Command</string>
+<string name="voice_mode_input">Input</string>
+<string name="voice_input_done">Typed into the remote input box</string>
+<string name="voice_overlay_connected">Connected: %1$s</string>
+<string name="voice_device_connected"> (connected)</string>
+<string name="voice_device_online">online</string>
+<string name="voice_device_offline">offline</string>
+<string name="lan_pairing_not_ready_reason">Receiver certificate not ready: %1$s</string>
+    <string name="setting_home_layout">Home layout</string>
+    <string name="home_layout_native">Native</string>
+    <string name="home_layout_custom">Custom</string>
+    <string name="home_layout_switch_hint">Takes effect after returning to the home screen</string>
 </resources>

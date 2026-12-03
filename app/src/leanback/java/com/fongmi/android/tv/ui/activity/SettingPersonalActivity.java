@@ -41,6 +41,7 @@ public class SettingPersonalActivity extends BaseActivity {
             R.id.smbEntry,
             R.id.fullscreenMenuKey,
             R.id.homeMenuKey,
+            R.id.homeLayout,
             R.id.playBackToDetail,
             R.id.playbackOverlay,
             R.id.episodeHistory,
@@ -91,6 +92,7 @@ public class SettingPersonalActivity extends BaseActivity {
         mBinding.smbEntry.setOnClickListener(this::setSmbEntry);
         mBinding.fullscreenMenuKey.setOnClickListener(this::setFullscreenMenuKey);
         mBinding.homeMenuKey.setOnClickListener(this::setHomeMenuKey);
+        mBinding.homeLayout.setOnClickListener(this::setHomeLayout);
         mBinding.playBackToDetail.setOnClickListener(this::setPlayBackToDetail);
         mBinding.playbackOverlay.setOnClickListener(this::setPlaybackOverlay);
         mBinding.episodeHistory.setOnClickListener(this::setEpisodeHistory);
@@ -146,6 +148,7 @@ public class SettingPersonalActivity extends BaseActivity {
         mBinding.smbEntryText.setText(getSwitch(Setting.isSmbEntryEnabled()));
         mBinding.fullscreenMenuKeyText.setText((fullscreenMenuKey = getResources().getStringArray(R.array.select_fullscreen_menu_key))[Setting.getFullscreenMenuKey()]);
         mBinding.homeMenuKeyText.setText((homeMenuKey = getResources().getStringArray(R.array.select_home_menu_key))[Setting.getHomeMenuKey()]);
+        mBinding.homeLayoutText.setText(getString(Setting.isHomeClassicLayout() ? R.string.home_layout_custom : R.string.home_layout_native));
         mBinding.playBackToDetailText.setText(getSwitch(Setting.isPlayBackToDetail()));
         mBinding.playbackOverlayText.setText(getSwitch(Setting.isPlaybackOverlayEnabled()));
         mBinding.episodeHistoryText.setText(getSwitch(Setting.isEpisodeHistory()));
@@ -218,6 +221,15 @@ public class SettingPersonalActivity extends BaseActivity {
     private void setFullscreenMenuKey(View view) {
         Setting.putFullscreenMenuKey((Setting.getFullscreenMenuKey() + 1) % fullscreenMenuKey.length);
         setText();
+    }
+
+    /**
+     * 首页布局切换：两套布局共用同一份「首页按钮」配置与启动直达设置，切换后回首页即生效。
+     */
+    private void setHomeLayout(View view) {
+        Setting.putHomeClassicLayout(!Setting.isHomeClassicLayout());
+        setText();
+        Notify.show(R.string.home_layout_switch_hint);
     }
 
     private void setHomeMenuKey(View view) {

@@ -12,10 +12,11 @@ public final class TmdbEpisodeMatcher {
      * 严格按源集号匹配；只有已经经过安全跨季映射的 Episode 才允许源集号与 TMDB 本季集号不同。
      */
     public static boolean shouldApply(Episode episode, TmdbEpisode tmdbEpisode) {
+        if (isManualTarget(episode, tmdbEpisode)) return true;
         if (episode == null || tmdbEpisode == null || episode.getNumber() <= 0 || tmdbEpisode.getNumber() <= 0) return false;
         if (episode.getNumber() == tmdbEpisode.getNumber()) return true;
         return episode.isTmdbEpisodeMapped()
-                && episode.getTmdbEpisode() == tmdbEpisode
+                && episode.getAutomaticTmdbEpisode() == tmdbEpisode
                 && tmdbEpisode.getSeasonNumber() >= 0;
     }
 
@@ -23,10 +24,11 @@ public final class TmdbEpisodeMatcher {
      * 保留旧调用的严格语义；mappedNumber 不能绕过源集号校验。
      */
     public static boolean shouldApply(Episode episode, TmdbEpisode tmdbEpisode, int mappedNumber) {
+        if (isManualTarget(episode, tmdbEpisode)) return true;
         if (episode == null || tmdbEpisode == null || episode.getNumber() <= 0 || mappedNumber <= 0) return false;
         if (episode.getNumber() == tmdbEpisode.getNumber()) return tmdbEpisode.getNumber() == mappedNumber;
         return episode.isTmdbEpisodeMapped()
-                && episode.getTmdbEpisode() == tmdbEpisode
+                && episode.getAutomaticTmdbEpisode() == tmdbEpisode
                 && tmdbEpisode.getNumber() == mappedNumber
                 && tmdbEpisode.getSeasonNumber() >= 0;
     }
@@ -44,6 +46,35 @@ public final class TmdbEpisodeMatcher {
                 && tmdbEpisode.getSeasonNumber() == mappedSeason
                 && tmdbEpisode.getNumber() == mappedNumber
                 && tmdbEpisode.getSeasonNumber() >= 0;
+    }
+
+    public static void clearManualMetadata(java.util.List<Episode> episodes) {
+        if(episodes!=null) for(Episode episode:episodes) if(episode!=null)episode.setManualTmdbEpisode(null,false);
+    }
+
+    public static boolean isVariety(com.google.gson.JsonObject detail) {
+        if(detail==null || !detail.has("genres") || !detail.get("genres").isJsonArray())return false;
+        java.util.List<String> names=new java.util.ArrayList<>();
+        for(var value:detail.getAsJsonArray("genres")) if(value.isJsonObject()) {
+            var genre=value.getAsJsonObject();
+            if(genre.has("id") && !genre.get("id").isJsonNull()) {
+                int id=genre.get("id").getAsInt(); if(id==10764 || id==10767)return true;
+            }
+            if(genre.has("name") && !genre.get("name").isJsonNull())names.add(genre.get("name").getAsString());
+        }
+        return TmdbEpisodeManualMatch.isVariety(names);
+    }
+
+    public static boolean shouldApplyAutomatic(Episode episode, TmdbEpisode target, int number) {
+        if (episode == null || target == null || episode.getNumber() <= 0 || number <= 0) return false;
+        if (episode.getNumber() == target.getNumber()) return target.getNumber() == number;
+        return episode.isTmdbEpisodeMapped() && episode.getAutomaticTmdbEpisode() == target
+                && target.getNumber() == number && target.getSeasonNumber() >= 0;
+    }
+
+    private static boolean isManualTarget(Episode episode, TmdbEpisode target) {
+        return episode != null && episode.isManualTmdbEpisode() && episode.getTmdbEpisode() == target
+                && target != null && target.getNumber() > 0 && target.getSeasonNumber() >= 0;
     }
 
     public static boolean shouldApply(Episode episode, int number, String tmdbTitle) {
