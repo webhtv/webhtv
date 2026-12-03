@@ -254,6 +254,14 @@ Regression review S1 (measured/collapsible dialog chrome), S2 (current action hi
 
 Task guard will create one atomic local commit and annotated recovery tag; do not push.
 
+## Beta同步、推送与PR交付（2026-12-03）
+
+- 用户授权：同步beta最新提交、推送当前dev1分支、创建base=beta的中文PR；不直接合并PR、不push beta、不触碰其它分支。
+- 拉取origin beta：5743a6d95047adb8323177f4c577c55a2ba3cd1e（Merge PR #621）；dev1基线origin/dev1: 2b0c26231c258332f333c016b551873f0b48eef2；当前TMDB功能HEAD: 56b0fac5fdc98a6b173a4334dffef73a8653ad36。现有保护：.scratch-goal/与两份ProxyChunkedResponsePolicy*测试/源码。
+- git merge-tree --write-tree HEAD origin/beta无冲突；merge tree与当前dev1的文件tree同为cb5b35043e7b38333b7a2328c6f357f04fb0f0a8。原因：PR #621已把dev1基线2b0合入beta；两功能提交在其后，最新beta同步只新增ancestry，不应重复改写已验收代码。本次创建非快进merge ancestry commit，另在本记录添加同步/交付证据。
+- gh pr list --base beta --head dev1 --state open无现存开放PR；PR提交后以中文标题及摘要描述EP-01/02、测试范围、IME设备限制。
+- 分支同步Task Guard TMDB-EP-02-BETA/standard专门保护本文件作为原子merge-commit承载文档，已保护全部373个初始dirty路径；合入树预计没有新增源码差异。
+- 不升级依赖，不推送其它分支或tag（本guard新生恢复tag除外），不直接合并beta；目标为创建待review PR。
 ## Recovery anchor
 
 目标/验收：两端详情+播放集级匹配，顺延/撤销/持久化且播放事实隔离；**已验收PASS**。
