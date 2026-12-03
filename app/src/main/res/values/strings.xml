@@ -1489,6 +1489,16 @@
     <string name="mpv_config_write_failed">Unable to write the MPV config file</string>
     <string name="mpv_config_script_exists">A script with this name already exists</string>
     <string name="mpv_config_default_copy">Default config copy</string>
+    <string name="mpv_config_builtin_opengl">OpenGL · Compatibility default</string>
+    <string name="mpv_config_builtin_vulkan">Vulkan · Capability-adaptive</string>
+    <string name="mpv_config_builtin_opengl_desc">Low-load baseline for older devices.</string>
+    <string name="mpv_config_builtin_vulkan_desc">API 33+ and driver/backend support; otherwise OpenGL.</string>
+    <string name="mpv_config_builtin_copy">Copy of %1$s</string>
+    <string name="mpv_config_builtin_edit">View / edit copy</string>
+    <string name="mpv_config_switch_failed">Could not switch the MPV profile. Try again.</string>
+    <string name="mpv_render_vulkan_fallback">Vulkan (using OpenGL fallback)</string>
+    <string name="mpv_render_vulkan_software_only">Vulkan (software only; hardware decode falls back to OpenGL)</string>
+    <string name="mpv_render_opengl_unavailable">OpenGL (Vulkan unavailable)</string>
     <string name="mpv_config_current">Currently using: %1$s</string>
     <string name="mpv_config_apply_selected">Apply selected</string>
     <string name="mpv_config_close">Close</string>

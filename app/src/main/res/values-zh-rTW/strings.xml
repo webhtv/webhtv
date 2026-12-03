@@ -1391,6 +1391,16 @@
     <string name="mpv_config_write_failed">無法寫入 MPV 設定檔</string>
     <string name="mpv_config_script_exists">同名腳本已存在</string>
     <string name="mpv_config_default_copy">預設設定副本</string>
+    <string name="mpv_config_builtin_opengl">OpenGL · 相容預設</string>
+    <string name="mpv_config_builtin_vulkan">Vulkan · 能力適配</string>
+    <string name="mpv_config_builtin_opengl_desc">低負載相容設定，適合舊裝置。</string>
+    <string name="mpv_config_builtin_vulkan_desc">需 API 33+ 及驅動程式/後端支援，否則退回 OpenGL。</string>
+    <string name="mpv_config_builtin_copy">%1$s 副本</string>
+    <string name="mpv_config_builtin_edit">檢視 / 編輯副本</string>
+    <string name="mpv_config_switch_failed">MPV 設定切換失敗，請重試。</string>
+    <string name="mpv_render_vulkan_fallback">Vulkan（實際退回 OpenGL）</string>
+    <string name="mpv_render_vulkan_software_only">Vulkan（僅軟解可用；硬解退回 OpenGL）</string>
+    <string name="mpv_render_opengl_unavailable">OpenGL（Vulkan 無法使用）</string>
     <string name="mpv_config_current">目前使用：%1$s</string>
     <string name="mpv_config_apply_selected">套用所選</string>
     <string name="mpv_config_close">關閉</string>

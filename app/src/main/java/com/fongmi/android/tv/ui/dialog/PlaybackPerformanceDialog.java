@@ -30,6 +30,7 @@ import com.fongmi.android.tv.theme.ThemeController;
 import com.fongmi.android.tv.theme.ThemeTokens;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.event.ConfigEvent;
+import com.fongmi.android.tv.player.mpv.MpvConfigStore;
 import com.fongmi.android.tv.setting.PlaybackPerformanceCatalog;
 import com.fongmi.android.tv.setting.PlaybackPerformanceOption;
 import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
@@ -42,10 +43,13 @@ import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.tabs.TabLayout;
 import com.google.android.material.textview.MaterialTextView;
+
+import java.io.IOException;
 
 import is.xyz.mpv.MPVLib;
 
@@ -679,11 +683,7 @@ public final class PlaybackPerformanceDialog extends DialogFragment {
                 MpvPerformanceSetting.putOutputMode((MpvPerformanceSetting.getOutputMode() + 1) % 3);
                 refresh();
             };
-            case PlaybackPerformanceCatalog.MPV_RENDER -> !isMpvVulkanAvailable() && PlayerSetting.getMpvRender() == PlayerSetting.MPV_RENDER_OPENGL ? null : () -> {
-                PlayerSetting.putMpvRender(PlayerSetting.getMpvRender() == PlayerSetting.MPV_RENDER_OPENGL ? PlayerSetting.MPV_RENDER_VULKAN : PlayerSetting.MPV_RENDER_OPENGL);
-                PlaybackPerformanceSetting.markOverride(PlaybackPerformanceCatalog.MPV_RENDER);
-                refresh();
-            };
+            case PlaybackPerformanceCatalog.MPV_RENDER -> this::toggleMpvRender;
             case PlaybackPerformanceCatalog.MPV_VULKAN_BACKEND -> () -> {
                 MpvPerformanceSetting.putVulkanBackend(
                         MpvPerformanceSetting.nextVulkanBackend());
@@ -956,15 +956,39 @@ public final class PlaybackPerformanceDialog extends DialogFragment {
         return PlayerSetting.getRender() == PlayerSetting.RENDER_SURFACE ? "SurfaceView" : "TextureView";
     }
 
+    private void toggleMpvRender() {
+        int render = PlayerSetting.getMpvRender() == PlayerSetting.MPV_RENDER_OPENGL
+                ? PlayerSetting.MPV_RENDER_VULKAN : PlayerSetting.MPV_RENDER_OPENGL;
+        String selected = MpvConfigStore.selectedProfileId(MpvConfigStore.TARGET_MPV_CONF);
+        if (MpvConfigStore.isBuiltinProfile(selected)) {
+            String id = render == PlayerSetting.MPV_RENDER_VULKAN
+                    ? MpvConfigStore.BUILTIN_VULKAN_ID : MpvConfigStore.BUILTIN_OPENGL_ID;
+            try {
+                MpvConfigStore.selectProfile(MpvConfigStore.TARGET_MPV_CONF, id);
+            } catch (IOException error) {
+                Notify.show(R.string.mpv_config_switch_failed);
+                return;
+            }
+        } else {
+            PlayerSetting.putMpvRender(render);
+            PlaybackPerformanceSetting.markOverride(PlaybackPerformanceCatalog.MPV_RENDER);
+        }
+        refresh();
+    }
+
     private String mpvRenderText() {
         boolean automatic = PlaybackPerformanceSetting.isAuto(
                 PlayerSetting.MPV, PlaybackPerformanceCatalog.MPV_RENDER);
         if (PlayerSetting.getMpvRender() == PlayerSetting.MPV_RENDER_VULKAN) {
-            return isMpvVulkanAvailable()
-                    ? "Vulkan" : "Vulkan（实际回退 OpenGL）";
+            if (!isMpvVulkanAvailable()) return getString(R.string.mpv_render_vulkan_fallback);
+            if (!MPVLib.isDeviceVulkan13Capable(App.get())
+                    && !MPVLib.getOrdinaryVulkanCapabilities().supports(true)) {
+                return getString(R.string.mpv_render_vulkan_software_only);
+            }
+            return "Vulkan";
         }
         String value = isMpvVulkanAvailable()
-                ? "OpenGL" : "OpenGL（Vulkan 不可用）";
+                ? "OpenGL" : getString(R.string.mpv_render_opengl_unavailable);
         return automatic ? "自动 · " + value : value;
     }
 

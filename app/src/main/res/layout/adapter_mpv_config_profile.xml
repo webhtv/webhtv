@@ -48,7 +48,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:maxLines="1"
+            android:maxLines="2"
             android:textColor="@color/fixed_light_text_muted"
             android:textSize="12sp"
             tools:text="2026-07-15 14:30 · 文本配置" />
@@ -72,8 +72,8 @@
 
     <androidx.appcompat.widget.AppCompatImageButton
         android:id="@+id/more"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:layout_marginStart="4dp"
         android:background="@drawable/selector_mpv_icon_button"
         android:contentDescription="@string/mpv_config_more"
