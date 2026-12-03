@@ -25,14 +25,12 @@ import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.databinding.DialogDeviceBinding;
 import com.fongmi.android.tv.dlna.DLNACast;
 import com.fongmi.android.tv.dlna.DLNACastManager;
-import com.fongmi.android.tv.server.LanClient;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.ui.activity.ScanActivity;
 import com.fongmi.android.tv.ui.adapter.DeviceAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ScanTask;
-import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Util;
@@ -45,7 +43,7 @@ import okhttp3.FormBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Response;
 
-public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.OnClickListener, ScanTask.Listener, DLNACastManager.DeviceListener {
+public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.OnClickListener, ScanTask.Listener, DLNACastManager.DeviceListener, Callback {
 
     private final FormBody.Builder body;
     private final OkHttpClient client;
@@ -56,8 +54,6 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     private CastVideo video;
     private boolean historyReady;
     private boolean fm;
-    private boolean sending;
-    private Call castCall;
 
     public CastDialog() {
         scanTask = new ScanTask(this);
@@ -125,7 +121,6 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     }
 
     private void setRecyclerVisible() {
-        if (binding == null) return;
         binding.recycler.setVisibility(adapter.getItemCount() > 0 ? View.VISIBLE : View.GONE);
     }
 
@@ -151,14 +146,12 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     }
 
     private void onCasted() {
-        if (binding == null || !isAdded()) return;
         ((CastDialog.Listener) requireActivity()).onCasted();
         dismiss();
     }
 
     @Override
     public void onDeviceAdded(Device device) {
-        if (binding == null) return;
         binding.recycler.setVisibility(View.VISIBLE);
         adapter.sort(device);
     }
@@ -170,14 +163,25 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     @Override
     public void onFind(Device device) {
-        if (binding == null) return;
         binding.recycler.setVisibility(View.VISIBLE);
         adapter.sort(device);
     }
 
     @Override
+    public void onFailure(@NonNull Call call, @NonNull IOException e) {
+        App.post(() -> Notify.show(e.getMessage()));
+    }
+
+    @Override
+    public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
+        try (Response res = response) {
+            if (res.body().string().equals("OK")) App.post(this::onCasted);
+            else App.post(() -> Notify.show(R.string.device_offline));
+        }
+    }
+
+    @Override
     public void onItemClick(Device item) {
-        if (sending || binding == null) return;
         if (item.isDLNA()) {
             if (video == null || TextUtils.isEmpty(video.url())) {
                 Notify.show(R.string.cast_not_ready);
@@ -189,60 +193,8 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
                 Notify.show(R.string.cast_not_ready);
                 return;
             }
-            Device target = LanRemotePairDialog.snapshot(item);
-            DialogDeviceBinding current = binding;
-            FormBody payload = body.build();
-            sending = true;
-            LanRemotePairDialog.withPairing(requireActivity(), target, () -> binding == current,
-                    () -> send(target, payload, current), () -> { if (binding == current) sending = false; });
+            OkHttp.newCall(client, item.getIp().concat("/action?do=cast"), body.build()).enqueue(this);
         }
-    }
-
-    private void send(Device target, FormBody payload, DialogDeviceBinding current) {
-        Task.execute(() -> {
-            Call pending;
-            try {
-                pending = LanClient.newCall(client, target.getIp().concat("/action?do=cast"), target.getUuid(), payload);
-            } catch (IOException e) {
-                App.post(() -> finishCast(current, target, R.string.lan_pairing_required));
-                return;
-            }
-            App.post(() -> {
-                if (binding != current) {
-                    pending.cancel();
-                    return;
-                }
-                castCall = pending;
-                pending.enqueue(new Callback() {
-                    @Override
-                    public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                        if (!call.isCanceled()) App.post(() -> finishCast(current, target, LanRemotePairDialog.connectionError(e)));
-                    }
-
-                    @Override
-                    public void onResponse(@NonNull Call call, @NonNull Response response) {
-                        int message;
-                        try (Response res = response) {
-                            if (LanRemotePairDialog.denied(res.code())) message = R.string.lan_pairing_denied;
-                            else message = res.isSuccessful() && res.body() != null && "OK".equals(res.body().string())
-                                    ? 0 : R.string.lan_pairing_send_failed;
-                        } catch (IOException e) {
-                            message = R.string.lan_pairing_send_failed;
-                        }
-                        int result = message;
-                        if (!call.isCanceled()) App.post(() -> finishCast(current, target, result));
-                    }
-                });
-            });
-        });
-    }
-
-    private void finishCast(DialogDeviceBinding current, Device target, int message) {
-        if (binding != current) return;
-        sending = false;
-        if (message == 0) onCasted();
-        else if (LanRemotePairDialog.repairable(message)) LanRemotePairDialog.offerRepair(getActivity(), target, message);
-        else Notify.show(message);
     }
 
     @Override
@@ -252,13 +204,10 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     @Override
     public void onDestroyView() {
-        if (castCall != null) castCall.cancel();
-        sending = false;
         super.onDestroyView();
         DLNACastManager.get().setDeviceListener(null);
         DLNACastManager.get().release(requireActivity());
         scanTask.stop();
-        binding = null;
     }
 
     private final ActivityResultLauncher<Intent> launcher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
