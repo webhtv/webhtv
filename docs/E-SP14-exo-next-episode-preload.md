@@ -337,4 +337,15 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - **审阅风险闭环：** 任意侧挂拒绝→移除并API/设备通过；raw与排队混同→分层并真实producer/Source计数通过；旧回调副作用→入口拒绝且红绿；MPV自然字幕加载过早→同媒体ordinary对照红、PLAYBACK_RESTART延后一发绿及最终自然/手动通过；LAN受控媒体实验失败→确认违背原安全契约后恢复公开媒体；临时生产诊断与普通重启控制均撤回，无新native依赖或渲染器改动。未发现其他未路由阻塞；后续同站源若拒绝按新脱敏原因处理，不宣称所有能前台播放的源都可无条件提前下载。
 - **交付/回滚：** 仅安装`com.fongmi.android.tv.adaptiveproof`及`.test`，未覆盖正式包`com.fongmi.android.tv`、未动`espsubproof`代理或用户数据。现有开关默认off、当前集优先、取消/TTL和媒体完整性门不变；本轮由guard E-SP14-preload-content-compat形成一个App兼容逻辑commit与annotated recovery tag，不推送。基线d885292fb767405270722e1b323cf2c48ab83f07；需要撤回时仅撤本次commit，不回退已验收主实现。
 
-**Recovery anchor（内容兼容）：** 最终116 JVM/双端编译及5561四项侧挂验收通过；HEAD基线d885292fb767405270722e1b323cf2c48ab83f07、初始dirty0，scope经用户授权增加MpvPlayer.java；仅App Java/定向测试/本文件与索引。当前设备仅隔离包更新，正式/代理包与native/Lua/依赖不动。Lead最终差异审阅完成；MPV时序只读审阅run3/3无具体阻塞，确认仅queued后继延后、一次消费、START_FILE重置和普通路径不变。唯一下一步：执行同一guard finish原子commit及annotated recovery tag，不追加测试、不推送。
+**Recovery anchor（内容兼容代码闭合）：** 已提交b9220e1a5a3d556962f09626bdd47a99044dd911，恢复标签`recovery/E-SP14-preload-content-compat/20261203024006-b9220e1a5a3d`。最终116 JVM/双端编译及5561四项侧挂验收通过；MPV时序只读审阅run3/3无具体阻塞。该阶段仅隔离包装机，后续正式包部署见下节。
+
+## 正式包原位更新（2026-12-03 10:39 UTC+8）
+
+- 用户报告继续失败后，只读检查确认前台是旧正式包`com.fongmi.android.tv`（最后更新12月2日21:11），不是已修复的隔离包。正式日志09:46:51发起下一集解析、09:47:01完成10,877ms后记为`resolver_no_usable_result`；09:47:22转`auto_throughput-deficit`（估算0.96Mbps低于媒体1.33Mbps），09:48:35普通回退。旧日志不能证明唯一Result字段拒因，因此不把本轮安装直接称为同站源修复验收。
+- 用户选择“1”明确授权原位更新。以代码提交b9220e1a5a3d556962f09626bdd47a99044dd911、干净worktree构建正常Leanback arm64-v8a Debug APK，无proof applicationId覆盖、离线Gradle26s通过，排除CMake配置/编译；不重复已完成的播放测试。
+- 安装前aapt核对包名`com.fongmi.android.tv`、唯一ABI `arm64-v8a`，签名SHA256与既有正式包一致：32d245c5deda22a35c7a0b7cbecfc5d0c9eee62d5b56b53a7473467c4cd8df2e。执行`adb -s 192.168.50.3:5561 install -r -t`返回Success，无卸载/清数据；设备安装后base.apk与本地SHA256均为b8308298404e892c0d96a258f006b20ceac05d762548a28c062e27fbadd26b8b。
+- 数据与启动：UID10148与firstInstallTime=2026-12-02 21:11:09不变，lastUpdateTime=2026-12-03 10:39:36；原tv/exoplayer数据库和shared_prefs保留，`exo_next_episode_preload=true`、`debug_log=true`。HomeActivity启动Status ok（3286ms），新PID6957、捕获启动日志无FATAL EXCEPTION。native缓存指纹与安装前一致，代理/隔离包未操作。
+- 验证边界：本次证明正式修复包已正确原位部署、原数据/开关保留及启动成功；当前停在首页，没有新同站源播放/预载样本，不宣称真实站源已预载成功。需重新打开刚才剧集后按新版具体拒因/成功接棒日志判断。
+- 证据：`/tmp/webhtv-5561-formal-compat-install-Kp3mDr/`内source-head、formal-build.log、formal-badging/signing、install/launch日志、package-before/after、APK/native SHA256、startup logcat；设置原文仅本地存放，不复制入文档。APK `webhtv-b9220e1a5a3d-leanback-arm64-v8a-debug.apk`在该目录；旧包只读检查`/tmp/webhtv-5561-preload-latest-Ainika/`。本轮仅文档记录变更，不改生产代码，不推送。
+
+**Recovery anchor（正式部署）：** b9220e1a5a3d修复代码已在5561正式包原位更新，10:39:36成功、数据保留、预载开关开启；当前首页、同站源未重新采样。代码恢复标签不变，本次文档部署记录由E-SP14-content-formal-install独立闭合；唯一后续动作：用户重新播放原剧集后读取新版预载结果，不把旧安装日志当新构建验收。
