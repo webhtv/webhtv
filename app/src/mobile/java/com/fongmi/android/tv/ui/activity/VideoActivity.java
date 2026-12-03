@@ -933,7 +933,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             }
             selected.setEpisodeUrl(episode.getUrl());
             selected.setVodRemarks(episode.getName());
-            selected.setTmdbEpisodePosition(episode);
+            selected.setTmdbEpisodePosition(episode.playbackIdentity());
         }
         return originHistoryIntent(context, selected);
     }
@@ -1282,6 +1282,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
     private Episode withSourceSeasonEpisodeIdentity(Episode episode) {
         if (episode == null) return null;
+        episode=episode.playbackIdentity();
         int season = currentSourceSeasonNumber();
         if (season < 0) return episode;
         TmdbEpisode current = episode.getTmdbEpisode();
@@ -1590,7 +1591,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setHistoryFlag(flag);
         mHistory.setVodRemarks(getHistoryEpisodeName(episode));
         mHistory.setEpisodeUrl(episode.getUrl());
-        if (identity.getTmdbEpisode() != null) mHistory.setTmdbEpisodePosition(identity);
+        if (identity.getTmdbEpisode() != null) mHistory.setTmdbEpisodePosition(identity.playbackIdentity());
     }
 
     /**
@@ -2124,6 +2125,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mBinding.episode.setLayoutManager(new GridLayoutManager(this, mEpisodeSpanCount));
         mBinding.episode.addItemDecoration(mEpisodeDecoration = new SpaceItemDecoration(mEpisodeSpanCount, 8));
         mBinding.episode.setAdapter(mEpisodeAdapter = new EpisodeAdapter(this, ViewType.GRID));
+        mEpisodeAdapter.setOnEpisodeLongClickListener(this::onEpisodeLongClick,this::isTmdbSourceEnabled);
         mEpisodeAdapter.setOnTitleReadyListener(this::onEpisodeTitlesReady);
         installEpisodeLongPressFallback();
         mBinding.episode.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -2162,6 +2164,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             }
 
             private void handle(MotionEvent event) {
+                if(isTmdbSourceEnabled()) return;
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getX();
@@ -2934,6 +2937,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
         // TMDB 增强：全局开关启用或 Intent 传入 TmdbItem 时触发
         if (shouldLoadTmdbDetail()) {
+            mTmdbUIAdapter.setManualEpisodeSourceReversed(mHistory!=null && mHistory.isRevSort());
             mTmdbUIAdapter.setActiveFlag(getFlag());
             if (sourceState == TmdbSourceState.RENDERABLE && sourceBundle != null) {
                 SpiderDebug.log("tmdb-mobile", "source-first load vodTitle=%s tmdbId=%d media=%s sourceOnly=%s", item.getName(), sourceBundle.item().getTmdbId(), sourceBundle.item().getMediaType(), runtimeSourceOnly);
@@ -3429,7 +3433,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setHistoryFlag(getFlag());
         mHistory.setVodRemarks(getHistoryEpisodeName(item));
         mHistory.setEpisodeUrl(item.getUrl());
-        if (historyEpisode.getTmdbEpisode() != null) mHistory.setTmdbEpisodePosition(historyEpisode);
+        if (historyEpisode.getTmdbEpisode() != null) mHistory.setTmdbEpisodePosition(historyEpisode.playbackIdentity());
         PlaybackEventCollector.get().updateHistory(mHistory);
     }
 
@@ -3708,7 +3712,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         Flag previous = getFlag();
         SpiderDebug.log("playback-action", "flag switch ui=mobile site=%s from=%s to=%s fullscreen=%s", getKey(), previous == null ? "" : previous.getFlag(), resolved.getFlag(), isFullscreen());
         mFlagAdapter.setSelected(resolved);
-        if (mTmdbUIAdapter != null) mTmdbUIAdapter.setActiveFlag(resolved);
+        if (mTmdbUIAdapter != null) {mTmdbUIAdapter.setManualEpisodeSourceReversed(mHistory!=null && mHistory.isRevSort());mTmdbUIAdapter.setActiveFlag(resolved);}
         rememberFlagSelection(resolved);
         scrollToPosition(mBinding.flag, mFlagAdapter.getPosition());
         boolean deferFlagSwitch = FlagSwitchPlaybackPolicy.shouldDeferPlayback(PlayerSetting.isDeferFlagSwitchPlayback(), mProgrammaticFlagSwitch);
@@ -3721,6 +3725,15 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         else if (deferFlagSwitch && !episodeChanged) onRefresh();
         loadTmdbRelatedVideosForCurrentEpisode();
         mDeferFlagSwitchPlayback = false;
+    }
+
+    private boolean onEpisodeLongClick(Episode item) {
+        if(mTmdbUIAdapter!=null)mTmdbUIAdapter.setManualEpisodeSourceReversed(mHistory!=null && mHistory.isRevSort());
+        if(!isTmdbSourceEnabled())return false;
+        if(mTmdbUIAdapter != null && mTmdbUIAdapter.showEpisodeMatchMenu(item,()->onItemClick(item),
+                ()->com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this,item,getSite(),null,null)))return true;
+        com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this,item,getSite(),null,null);
+        return true;
     }
 
     @Override
@@ -4124,6 +4137,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private void reverseEpisode(boolean scroll) {
         mFlagAdapter.reverse();
+        if(mTmdbUIAdapter!=null) {mTmdbUIAdapter.setManualEpisodeSourceReversed(mHistory!=null && mHistory.isRevSort());mTmdbUIAdapter.refreshManualEpisodeMatches();}
         setEpisodeAdapter(getFlag().getEpisodes());
         if (scroll) scrollEpisodeToSelected();
     }
@@ -4253,6 +4267,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             android.util.Log.d("VideoActivity", "First episode tmdbEpisode=" + (items.isEmpty() ? "empty" : (items.get(0).getTmdbEpisode() != null ? "not null" : "null")));
             int viewType = !mEpisodeGridMode ? ViewType.HORI : ViewType.GRID;
             mEpisodeAdapter = new EpisodeAdapter(this, viewType, items);
+            mEpisodeAdapter.setOnEpisodeLongClickListener(this::onEpisodeLongClick,this::isTmdbSourceEnabled);
             mEpisodeAdapter.setOnTitleReadyListener(this::onEpisodeTitlesReady);
             mEpisodeAdapter.setUseTmdbCard(useTmdbCard);
             mEpisodeAdapter.setNativeGridExpanded(mEpisodeGridMode && !useTmdbCard && isOriginalEnhancedEpisodeFallback());
@@ -6648,7 +6663,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (episode == null) return;
         mHistory.setVodRemarks(getHistoryEpisodeName(historyEpisode));
         mHistory.setEpisodeUrl(episode.getUrl());
-        if (historyEpisode.getTmdbEpisode() != null || !sameEpisode) mHistory.setTmdbEpisodePosition(historyEpisode);
+        if (historyEpisode.getTmdbEpisode() != null || !sameEpisode) mHistory.setTmdbEpisodePosition(historyEpisode.playbackIdentity());
     }
 
     private Episode findFolderPlaybackEpisode(Vod item) {
@@ -6771,7 +6786,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setHistoryFlag(getFlag());
         mHistory.setVodRemarks(getHistoryEpisodeName(item));
         mHistory.setEpisodeUrl(item.getUrl());
-        if (historyEpisode.getTmdbEpisode() != null || !sameEpisode) mHistory.setTmdbEpisodePosition(historyEpisode);
+        if (historyEpisode.getTmdbEpisode() != null || !sameEpisode) mHistory.setTmdbEpisodePosition(historyEpisode.playbackIdentity());
         PlaybackEventCollector.get().updateHistory(mHistory);
     }
 
@@ -7057,6 +7072,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private String getHistoryEpisodeName(Episode episode) {
+        if(episode!=null)episode=episode.playbackIdentity();
         return EpisodeHistoryTitleResolver.resolve(
                 episode,
                 getEpisodeTitles(),
@@ -7094,7 +7110,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private String episodePositionCacheName(Episode episode, int preferredSeason) {
         if (episode == null) return "";
         int season = preferredSeason;
-        TmdbEpisode tmdbEpisode = episode.getTmdbEpisode();
+        TmdbEpisode tmdbEpisode = episode.getAutomaticTmdbEpisode();
         if (season < 0 && tmdbEpisode != null && tmdbEpisode.getNumber() > 0 && tmdbEpisode.getSeasonNumber() >= 0) {
             season = tmdbEpisode.getSeasonNumber();
         }
@@ -7107,9 +7123,10 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (flag == null) return false;
         Episode episode = flag.find(mHistory.getEpisode(), true);
         if (episode == null) return false;
+        if(episode.isManualTmdbEpisode())return false;
         String title = getHistoryEpisodeName(episode);
         Episode historyEpisode = withSourceSeasonEpisodeIdentity(episode);
-        boolean changed = historyEpisode.getTmdbEpisode() != null && mHistory.setTmdbEpisodePosition(historyEpisode);
+        boolean changed = historyEpisode.getTmdbEpisode() != null && mHistory.setTmdbEpisodePosition(historyEpisode.playbackIdentity());
         if (!TextUtils.isEmpty(title) && !TextUtils.equals(title, mHistory.getVodRemarks())) {
             mHistory.setVodRemarks(title);
             changed = true;
@@ -10572,6 +10589,7 @@ private void checkOrientation() {
         mAudioMiniMode = false;
         AudioMiniSession.INSTANCE.clear(this);
         super.onResume();
+        if(isTmdbSourceEnabled() && mTmdbUIAdapter!=null)mTmdbUIAdapter.refreshManualEpisodeMatches();
         republishPluginEpisodeContext();
         if (wasMini) updateAudioOnlyState();
         restoreContextWall();

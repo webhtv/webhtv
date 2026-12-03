@@ -50,6 +50,12 @@ public class TmdbEpisodeAdapter extends RecyclerView.Adapter<TmdbEpisodeAdapter.
 
     private final Listener listener;
     private final List<Episode> items = new ArrayList<>();
+    private List<String> manualSnapshot = List.of();
+    private static List<String> manualSnapshot(List<Episode> episodes) {
+        List<String> values=new ArrayList<>();
+        for(Episode episode:episodes)values.add(episode.isManualTmdbEpisode()?episode.getDisplayName():"");
+        return values;
+    }
     private final Map<Integer, TmdbEpisode> tmdbItems = new HashMap<>();
     private final Map<Episode, Integer> episodeNumbers = new HashMap<>();
     private Episode selected;
@@ -87,6 +93,7 @@ public class TmdbEpisodeAdapter extends RecyclerView.Adapter<TmdbEpisodeAdapter.
         }
         items.clear();
         items.addAll(episodes);
+        manualSnapshot=manualSnapshot(episodes);
         tmdbItems.clear();
         tmdbItems.putAll(tmdbEpisodes);
         episodeNumbers.clear();
@@ -207,8 +214,8 @@ public class TmdbEpisodeAdapter extends RecyclerView.Adapter<TmdbEpisodeAdapter.
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Episode episode = items.get(position);
-        int episodeNumber = episodeNumber(episode, position);
-        TmdbEpisode tmdbEpisode = tmdbItems.get(episodeNumber);
+        int episodeNumber = episode.isManualTmdbEpisode() ? episode.getTmdbEpisode().getNumber() : episodeNumber(episode, position);
+        TmdbEpisode tmdbEpisode = episode.isManualTmdbEpisode() ? episode.getTmdbEpisode() : tmdbItems.get(episodeNumber);
         if (!TmdbEpisodeMatcher.shouldApply(episode, tmdbEpisode, episodeNumber)) {
             tmdbEpisode = null;
         }
@@ -430,6 +437,7 @@ public class TmdbEpisodeAdapter extends RecyclerView.Adapter<TmdbEpisodeAdapter.
         for (int position = 0; position < items.size(); position++) {
             Episode episode = items.get(position);
             if (episode == null) continue;
+            if (episode.isManualTmdbEpisode()) return true;
             int number = episodeNumber(episode, position);
             TmdbEpisode tmdbEpisode = tmdbItems.get(number);
             if (TmdbEpisodeMatcher.shouldApply(episode, tmdbEpisode, number)) return true;
@@ -452,7 +460,7 @@ public class TmdbEpisodeAdapter extends RecyclerView.Adapter<TmdbEpisodeAdapter.
     }
 
     private boolean sameItems(List<Episode> episodes, Map<Integer, TmdbEpisode> tmdbEpisodes, Map<Episode, Integer> numbers) {
-        return sameEpisodes(episodes) && sameTmdbEpisodes(tmdbEpisodes) && sameEpisodeNumbers(numbers);
+        return manualSnapshot.equals(manualSnapshot(episodes)) && sameEpisodes(episodes) && sameTmdbEpisodes(tmdbEpisodes) && sameEpisodeNumbers(numbers);
     }
 
     private boolean updateDisplaySettings() {
@@ -598,6 +606,7 @@ public class TmdbEpisodeAdapter extends RecyclerView.Adapter<TmdbEpisodeAdapter.
     }
 
     public static String getCleanTitle(Episode episode, int number, String tmdbTitle) {
+        if(episode.isManualTmdbEpisode())return episode.getDisplayName();
         String label = number > 0 ? String.valueOf(number) : episode.getName();
         return formatCleanTitle(label, episode.getName(), tmdbTitle);
     }
