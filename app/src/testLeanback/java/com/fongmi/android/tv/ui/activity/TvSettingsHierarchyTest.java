@@ -61,7 +61,7 @@ public class TvSettingsHierarchyTest {
     };
 
     /** 每一组的首行 id；标题必须声明在该行之前。 */
-    private static final String[] FIRST_ROW_OF_GROUP = {"vod", "enhance", "tmdb", "incognito"};
+    private static final String[] FIRST_ROW_OF_GROUP = {"vod", "enhance", "detail", "incognito"};
 
     /** 设置项的取值控件；这些是唯一允许使用次级角色的元素。 */
     private static final String[] VALUE_IDS = {

@@ -351,6 +351,7 @@ private String mPlaybackEpisodeKey;
 private String mPlaybackFlagKey = "";
 private int runtimeDetailMode = Setting.getDetailOpenMode();
 private boolean runtimeSourceOnly;
+private boolean runtimeHasSourceBundle;
 private String mArtworkRequestUrl;
 private String mArtworkRequestOwner;
 private Vod mPendingDetailVod;
@@ -767,7 +768,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private static boolean canOpenLegacyTmdbDetail(String key, String id) {
         if (TextUtils.isEmpty(key)) return false;
         if (SiteApi.PUSH.equals(key)) return TmdbSitePolicy.isEnabled(key, id);
-        return !AudioUtil.isAudioSiteEnabled(key) && !isShortDramaSiteEnabled(key) && TmdbSitePolicy.isEnabled(key, id);
+        return !AudioUtil.isAudioSiteEnabled(key) && !isShortDramaSiteEnabled(key);
     }
 
     private static boolean isShortDramaSiteEnabled(String key) {
@@ -1467,6 +1468,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private void initializeRuntimeDetailMode() {
         runtimeDetailMode = getIntent().getIntExtra(EXTRA_DETAIL_RUNTIME_MODE, Setting.getDetailOpenMode());
         runtimeSourceOnly = false;
+        runtimeHasSourceBundle = false;
     }
 
     private void applyRuntimeDetailMode(int mode) {
@@ -1506,8 +1508,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private boolean isTmdbSourceEnabled() {
         if (isTmdbMode()) return true;
-        if (!Setting.isTmdbMode(runtimeDetailMode())) return false;
-        return TmdbSitePolicy.isEnabled(getKey(), getId());
+        return Setting.isTmdbMode(runtimeDetailMode());
     }
 
     private boolean shouldUseTmdbEpisodeCards(List<Episode> items) {
@@ -1515,12 +1516,11 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private boolean hasTmdbDetailAdapter() {
-        return isTmdbSourceEnabled() && mTmdbHeaderView != null && mTmdbUIAdapter != null
-                && (mTmdbUIAdapter.isReady() || runtimeSourceOnly);
+        return isTmdbSourceEnabled() && mTmdbHeaderView != null && shouldLoadTmdbDetail();
     }
 
     private boolean shouldLoadTmdbDetail() {
-        return mTmdbUIAdapter != null && (mTmdbUIAdapter.isReady() || runtimeSourceOnly);
+        return mTmdbUIAdapter != null && (runtimeHasSourceBundle || !runtimeSourceOnly && mTmdbUIAdapter.isReady());
     }
 
     private boolean shouldUseTmdbDetailLayout() {
@@ -2679,7 +2679,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void prefetchDirectTmdbDetail() {
-        if (mTmdbUIAdapter == null || !mTmdbUIAdapter.isReady()) return;
+        if (isRuntimeDirectMode() || mTmdbUIAdapter == null || !mTmdbUIAdapter.isReady()) return;
         mTmdbUIAdapter.beginDetailRequest();
         com.fongmi.android.tv.bean.TmdbItem item = getTmdbItem();
         if (item != null) mTmdbUIAdapter.prefetch(item);
@@ -2884,6 +2884,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         ));
         applyRuntimeDetailMode(decision.runtimeMode());
         runtimeSourceOnly = decision.sourceOnly();
+        runtimeHasSourceBundle = sourceState == TmdbSourceState.RENDERABLE && sourceBundle != null;
         applySourceOnlyActionVisibility();
         boolean tmdbMode = shouldLoadTmdbDetail();
         mTmdbFallbackToNative = false;
@@ -2942,7 +2943,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             if (sourceState == TmdbSourceState.RENDERABLE && sourceBundle != null) {
                 SpiderDebug.log("tmdb-mobile", "source-first load vodTitle=%s tmdbId=%d media=%s sourceOnly=%s", item.getName(), sourceBundle.item().getTmdbId(), sourceBundle.item().getMediaType(), runtimeSourceOnly);
                 mTmdbUIAdapter.loadSource(sourceBundle, item, sourcePayload);
-            } else {
+            } else if (decision.networkAllowed()) {
                 com.fongmi.android.tv.bean.TmdbItem tmdbItem = getTmdbItem();
                 if (tmdbItem != null) {
                 // 直接使用传入的 TmdbItem
@@ -3731,9 +3732,15 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if(mTmdbUIAdapter!=null)mTmdbUIAdapter.setManualEpisodeSourceReversed(mHistory!=null && mHistory.isRevSort());
         if(!isTmdbSourceEnabled())return false;
         if(mTmdbUIAdapter != null && mTmdbUIAdapter.showEpisodeMatchMenu(item,()->onItemClick(item),
-                ()->com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this,item,getSite(),null,null)))return true;
-        com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this,item,getSite(),null,null);
+                ()->showEpisodeDetailDialog(item)))return true;
+        showEpisodeDetailDialog(item);
         return true;
+    }
+
+    private void showEpisodeDetailDialog(Episode item) {
+        List<String> photos = runtimeSourceOnly ? java.util.Collections.emptyList() : null;
+        List<com.fongmi.android.tv.bean.TmdbPerson> guests = runtimeSourceOnly ? java.util.Collections.emptyList() : null;
+        com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this, item, getSite(), photos, guests);
     }
 
     @Override
@@ -9594,7 +9601,7 @@ private void checkOrientation() {
         if (isPlaybackExiting() || isFinishing() || isDestroyed()) return;
         mPersonalRecommendationTasks.cancelAll();
         int generation = ++mPersonalRecommendationGeneration;
-        if (!Setting.isPersonalRecommendation()) {
+        if (runtimeSourceOnly || !Setting.isPersonalRecommendation()) {
             clearNativePersonalRecommendations();
             return;
         }
@@ -9765,6 +9772,7 @@ private void checkOrientation() {
     }
 
     private boolean shouldShowAutoTmdbMatchDialog(Vod item) {
+        if (runtimeSourceOnly) return false;
         if (item == null || mTmdbAutoDialogShown) return false;
         if (!Setting.isTmdbMatchDialog() || getTmdbItem() != null) return false;
         if (mTmdbUIAdapter == null || !mTmdbUIAdapter.isReady()) return false;

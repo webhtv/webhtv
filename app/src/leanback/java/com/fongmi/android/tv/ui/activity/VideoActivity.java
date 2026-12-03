@@ -359,6 +359,7 @@ private Runnable mHideAudioFocusRunnable;
 private long mInitialPlaybackPosition = C.TIME_UNSET;
 private int runtimeDetailMode = Setting.getDetailOpenMode();
 private boolean runtimeSourceOnly;
+private boolean runtimeHasSourceBundle;
 
     private static final int SHORT_DRAMA_SCALE = 0; // 0=原始(适合TV), 4=裁剪(适合手机)
     private static final int TMDB_DETAIL_LOAD_TIMEOUT = 15000;
@@ -774,7 +775,7 @@ private boolean runtimeSourceOnly;
     private static boolean canOpenLegacyTmdbDetail(String key, String id, boolean cast) {
         if (cast || TextUtils.isEmpty(key)) return false;
         if (SiteApi.PUSH.equals(key)) return TmdbSitePolicy.isEnabled(key, id);
-        return !AudioUtil.isAudioSiteEnabled(key) && !isShortDramaSiteEnabled(key) && TmdbSitePolicy.isEnabled(key, id);
+        return !AudioUtil.isAudioSiteEnabled(key) && !isShortDramaSiteEnabled(key);
     }
 
     private static boolean isShortDramaSiteEnabled(String key) {
@@ -1514,6 +1515,7 @@ private boolean runtimeSourceOnly;
     private void initializeRuntimeDetailMode() {
         runtimeDetailMode = getIntent().getIntExtra(EXTRA_DETAIL_RUNTIME_MODE, Setting.getDetailOpenMode());
         runtimeSourceOnly = false;
+        runtimeHasSourceBundle = false;
     }
 
     private void applyRuntimeDetailMode(int mode) {
@@ -1547,8 +1549,7 @@ private boolean runtimeSourceOnly;
 
     private boolean isTmdbSourceEnabled() {
         if (isTmdbMode()) return true;
-        if (!Setting.isTmdbMode(runtimeDetailMode())) return false;
-        return TmdbSitePolicy.isEnabled(getKey(), getId());
+        return Setting.isTmdbMode(runtimeDetailMode());
     }
 
     private com.fongmi.android.tv.bean.TmdbItem getTmdbItem() {
@@ -3034,7 +3035,7 @@ private boolean runtimeSourceOnly;
     }
 
     private void prefetchDirectTmdbDetail() {
-        if (mTmdbUIAdapter == null || !mTmdbUIAdapter.isReady()) return;
+        if (isRuntimeDirectMode() || mTmdbUIAdapter == null || !mTmdbUIAdapter.isReady()) return;
         mTmdbUIAdapter.beginDetailRequest();
         com.fongmi.android.tv.bean.TmdbItem item = getTmdbItem();
         if (item != null) mTmdbUIAdapter.prefetch(item);
@@ -3244,6 +3245,7 @@ private boolean runtimeSourceOnly;
         ));
         applyRuntimeDetailMode(decision.runtimeMode());
         runtimeSourceOnly = decision.sourceOnly();
+        runtimeHasSourceBundle = sourceState == TmdbSourceState.RENDERABLE && sourceBundle != null;
         boolean loadTmdbDetail = shouldLoadTmdbDetail();
         setOriginalEnhancedActionVisibility(loadTmdbDetail && (isRuntimeOriginalEnhancedMode() || isIntentTmdbPlayback()));
         if (isIntentTmdbPlayback()) com.fongmi.android.tv.utils.TmdbEpisodeSorter.sort(item);
@@ -3268,13 +3270,13 @@ private boolean runtimeSourceOnly;
         else if (loadTmdbDetail) revealShellWhileTmdbLoads();
 
         // TMDB 增强：自动匹配并增强 Vod
-        if (mTmdbUIAdapter != null && (mTmdbUIAdapter.isReady() || runtimeSourceOnly)) {
+        if (shouldLoadTmdbDetail()) {
             mTmdbUIAdapter.setManualEpisodeSourceReversed(mHistory!=null && mHistory.isRevSort());
             mTmdbUIAdapter.setActiveFlag(getFlag());
             if (sourceState == TmdbSourceState.RENDERABLE && sourceBundle != null) {
                 SpiderDebug.log("tmdb-tv", "source-first load vodTitle=%s tmdbId=%d media=%s sourceOnly=%s", item.getName(), sourceBundle.item().getTmdbId(), sourceBundle.item().getMediaType(), runtimeSourceOnly);
                 mTmdbUIAdapter.loadSource(sourceBundle, item, sourcePayload);
-            } else {
+            } else if (decision.networkAllowed()) {
                 com.fongmi.android.tv.bean.TmdbItem tmdbItem = getTmdbItem();
                 if (tmdbItem != null) {
                     SpiderDebug.log("tmdb-tv", "direct load vodTitle=%s tmdbTitle=%s tmdbId=%d media=%s cache=%s", item.getName(), tmdbItem.getTitle(), tmdbItem.getTmdbId(), tmdbItem.getMediaType(), mFastTmdbDetailCache != null);
@@ -3287,7 +3289,7 @@ private boolean runtimeSourceOnly;
     }
 
     private boolean shouldLoadTmdbDetail() {
-        return mTmdbUIAdapter != null && (mTmdbUIAdapter.isReady() || runtimeSourceOnly);
+        return mTmdbUIAdapter != null && (runtimeHasSourceBundle || !runtimeSourceOnly && mTmdbUIAdapter.isReady());
     }
 
     private boolean shouldShowTmdbLoadingOverlay() {
@@ -3372,7 +3374,7 @@ private boolean runtimeSourceOnly;
     }
 
     private void applyTmdbDetailFields() {
-        setTmdbRematchVisible(true);
+        setTmdbRematchVisible(!runtimeSourceOnly);
         // 炫彩详情已经在播放页显示前带入完整文本，异步 TMDB 完成时不要再切换右侧布局。
         if (isIntentTmdbPlayback()) {
             mBinding.video.setNextFocusRightId(R.id.content);
@@ -3448,8 +3450,9 @@ private boolean runtimeSourceOnly;
         // 影视原生没有 TMDB 那条「按钮由富集结果决定」的回显路径，简介按钮是看全文的唯一入口，
         // 不能因为文字恰好没被截断就把它藏掉，否则简介区一旦放得下全文就再也点不开。
         boolean directMode = !isTmdbSourceEnabled();
-        mBinding.content.setVisibility(truncated || directMode ? View.VISIBLE : View.GONE);
-        mBinding.video.setNextFocusRightId(truncated || directMode ? R.id.content : R.id.keep);
+        boolean showOverviewButton = truncated || directMode || !shouldLoadTmdbDetail();
+        mBinding.content.setVisibility(showOverviewButton ? View.VISIBLE : View.GONE);
+        mBinding.video.setNextFocusRightId(showOverviewButton ? R.id.content : R.id.keep);
     }
 
     private int getTmdbOverviewMaxLines(TextView view, android.text.Layout layout) {
@@ -3509,6 +3512,7 @@ private boolean runtimeSourceOnly;
         // TMDB 模式下简介区由 applyTmdbDetailFields() 按富集结果接管，此处只喂影视原生，
         // 否则站源简介会先上屏、TMDB 到达后再换一次，产生用户可见的文本闪动。
         if (!isTmdbSourceEnabled()) updateOverviewPreview();
+        else if (!shouldLoadTmdbDetail()) updateOverviewPreview();
         updateAudioStageText();
     }
 
@@ -4417,8 +4421,14 @@ private boolean runtimeSourceOnly;
     private void onEpisodeLongClick(Episode item) {
         if(mTmdbUIAdapter!=null)mTmdbUIAdapter.setManualEpisodeSourceReversed(mHistory!=null && mHistory.isRevSort());
         if(isTmdbSourceEnabled() && mTmdbUIAdapter!=null && mTmdbUIAdapter.showEpisodeMatchMenu(item,
-                ()->onItemClick(item),()->com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this,item,getSite())))return;
-        com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this, item, getSite());
+                ()->onItemClick(item),()->showEpisodeDetailDialog(item)))return;
+        showEpisodeDetailDialog(item);
+    }
+
+    private void showEpisodeDetailDialog(Episode item) {
+        List<String> photos = runtimeSourceOnly ? java.util.Collections.emptyList() : null;
+        List<com.fongmi.android.tv.bean.TmdbPerson> guests = runtimeSourceOnly ? java.util.Collections.emptyList() : null;
+        com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this, item, getSite(), photos, guests, null);
     }
 
     private void selectEpisode(Episode item, boolean scrollToEpisode) {
@@ -6932,7 +6942,7 @@ private boolean runtimeSourceOnly;
     }
 
     private boolean shouldUseTmdbLayout() {
-        return mTmdbUIAdapter != null && mTmdbUIAdapter.isReady();
+        return shouldLoadTmdbDetail();
     }
 
     private String tmdbEpisodeCompactText() {
@@ -7480,7 +7490,7 @@ private boolean runtimeSourceOnly;
         if (isPlaybackExiting() || isFinishing() || isDestroyed()) return;
         mPersonalRecommendationTasks.cancelAll();
         int generation = ++mPersonalRecommendationGeneration;
-        if (!Setting.isPersonalRecommendation()) {
+        if (runtimeSourceOnly || !Setting.isPersonalRecommendation()) {
             clearNativePersonalRecommendations();
             return;
         }
@@ -8205,6 +8215,7 @@ private boolean runtimeSourceOnly;
     }
 
     private boolean shouldShowAutoTmdbMatchDialog(Vod item) {
+        if (runtimeSourceOnly) return false;
         if (item == null || mTmdbAutoDialogShown) return false;
         if (!Setting.isTmdbMatchDialog() || getTmdbItem() != null) return false;
         if (mTmdbUIAdapter == null || !mTmdbUIAdapter.isReady()) return false;

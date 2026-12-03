@@ -24,6 +24,7 @@ import com.fongmi.android.tv.service.AiRecommendationService;
 import com.fongmi.android.tv.service.PersonalRecommendationService;
 import com.fongmi.android.tv.service.TmdbService;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.TmdbSitePolicy;
 import com.fongmi.android.tv.title.MediaTitleLearningExample;
 import com.fongmi.android.tv.title.MediaTitleLearningStore;
 import com.fongmi.android.tv.title.MediaTitleParser;
@@ -170,7 +171,18 @@ public class TmdbUIAdapter {
     }
 
     public boolean isReady() {
-        return TmdbConfig.effectiveCurrent().isReady();
+        TmdbConfig config = TmdbConfig.effectiveCurrent();
+        return config.isReady() && TmdbSitePolicy.isEnabled(config, currentSiteKey(), currentVodId());
+    }
+
+    private String currentSiteKey() {
+        String intentKey = activity == null || activity.getIntent() == null ? "" : activity.getIntent().getStringExtra("key");
+        return !TextUtils.isEmpty(intentKey) ? intentKey : cacheSiteKey(vod);
+    }
+
+    private String currentVodId() {
+        String intentId = activity == null || activity.getIntent() == null ? "" : activity.getIntent().getStringExtra("id");
+        return !TextUtils.isEmpty(intentId) ? intentId : cacheVodId(vod);
     }
 
     public boolean isLoaded() {
@@ -668,6 +680,7 @@ public class TmdbUIAdapter {
         String sourceTitle = sourceCacheTitle;
         int generation = resetLoadState();
         sourceOnly = !tmdbConfig.isReady();
+        sourceOnly |= !TmdbSitePolicy.isEnabled(tmdbConfig, cacheSiteKey(sourceVod), cacheVodId(sourceVod));
         captureSourceSeason(sourceVod, sourceTitle);
         if (requestSeasonNumber < 0 && payload != null && payload.getSeasonNumber() >= 0) requestSeasonNumber = payload.getSeasonNumber();
         cancelActivePrefetch();

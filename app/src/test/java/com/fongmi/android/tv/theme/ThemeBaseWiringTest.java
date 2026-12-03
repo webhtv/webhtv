@@ -105,7 +105,7 @@ public class ThemeBaseWiringTest {
             "fragment_setting.xml", "fragment_setting_ad.xml", "fragment_setting_ai.xml",
             "fragment_setting_danmaku.xml", "fragment_setting_enhance.xml",
             "fragment_setting_personal.xml", "fragment_setting_player.xml",
-            "fragment_setting_subtitle.xml", "fragment_setting_tmdb.xml",
+            "fragment_setting_detail.xml", "fragment_setting_subtitle.xml", "fragment_setting_tmdb.xml",
     };
 
     /**

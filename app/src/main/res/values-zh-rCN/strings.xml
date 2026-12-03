@@ -2180,6 +2180,9 @@
     <string name="setting_detail_theme_native">原生暗色</string>
     <string name="setting_detail_theme_profile">清透流彩</string>
     <string name="setting_detail_theme_cinema">光影剧幕</string>
+    <string name="setting_detail_page">详情页</string>
+    <string name="setting_detail_backdrop_slide">背景轮播</string>
+    <string name="setting_detail_episode_file_size">剧集保留文件大小</string>
     <string name="setting_configured">已配置</string>
     <string name="setting_unconfigured">未配置</string>
     <string name="detail_tmdb_need_key">请先配置 TMDB 数据</string>

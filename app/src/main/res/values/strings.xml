@@ -2232,6 +2232,9 @@
     <string name="setting_detail_theme_native">Native dark</string>
     <string name="setting_detail_theme_profile">Luminous color</string>
     <string name="setting_detail_theme_cinema">Cinema stage</string>
+    <string name="setting_detail_page">Detail page</string>
+    <string name="setting_detail_backdrop_slide">Backdrop slideshow</string>
+    <string name="setting_detail_episode_file_size">Keep file size in episodes</string>
     <string name="setting_configured">Configured</string>
     <string name="setting_unconfigured">Unconfigured</string>
     <string name="detail_tmdb_need_key">Configure TMDB data first</string>

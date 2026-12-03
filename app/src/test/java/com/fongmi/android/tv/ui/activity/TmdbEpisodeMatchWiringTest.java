@@ -23,7 +23,8 @@ public class TmdbEpisodeMatchWiringTest {
   String s=source("mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java");
   int start=s.indexOf("private boolean onEpisodeLongClick(Episode item)");assertTrue(start>=0);
   int end=s.indexOf("@Override",start);String method=s.substring(start,end);
-  assertTrue(method.contains("EpisodeDetailDialog.show(this,item,getSite(),null,null)"));
+  assertTrue(method.contains("showEpisodeDetailDialog(item)"));
+  assertTrue(method.contains("EpisodeDetailDialog.show(this, item, getSite(), photos, guests)"));
   assertFalse(method.contains("Notify.show(R.string.tmdb_episode_match_unavailable); return true"));
  }
  @Test public void manualCrossSeasonDetailsRequireCurrentTargetAndFlag() throws Exception {

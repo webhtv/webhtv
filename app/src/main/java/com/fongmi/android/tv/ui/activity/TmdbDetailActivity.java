@@ -2601,6 +2601,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private void loadContent(@Nullable TmdbBundle reusableBundle) {
         if (isOriginSession()) { loadOriginContent(); return; }
         int generation = ++loadGeneration;
+        tmdbConfig = TmdbConfig.effectiveCurrent();
         tmdbCredentialScope = SubscriptionTmdbCredentialStore.currentScope();
         detailTasks.cancelAll();
         detailPrefetch.cancel();
@@ -3175,8 +3176,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
      * 预取只在 TMDB 可用且站点允许时启动；已复用 bundle 或自动匹配（identity 未知）不预取。
      */
     private void startTmdbDetailPrefetch(@Nullable TmdbItem item, @Nullable TmdbBundle reusableBundle) {
-        if (item == null || reusableBundle != null) return;
-        TmdbConfig config = tmdbConfig;
+        if (item == null || reusableBundle != null || !Setting.isTmdbMode(getDetailMode())) return;
+        TmdbConfig config = TmdbConfig.effectiveCurrent();
         if (config == null || !config.isReady()) return;
         if (!isTmdbAllowedForCurrentSite()) return;
         detailPrefetch.start(item, () -> {
@@ -4682,6 +4683,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         addMetaChip(firstGenre());
         addMetaChip(firstCountry());
         addMetaChip(certificationLabel());
+        if (TextUtils.isEmpty(castNames())) addMetaChip(vod == null ? "" : vod.getActor());
     }
 
     private int currentSeasonContextNumber() {
@@ -6842,11 +6844,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void bindTmdbSection() {
-        if (!isTmdbAllowedForCurrentSite()) {
-            binding.tmdbSection.setVisibility(View.GONE);
-            showAiRecommendationReason(null, false);
-            return;
-        }
         boolean hasCast = !castItems.isEmpty();
         boolean hasCreators = !creatorItems.isEmpty();
         boolean hasPhotos = !tmdbEpisodePhotos.isEmpty();
@@ -7157,11 +7154,13 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             return;
         }
         if (matchedTmdbItem == null || !"tv".equalsIgnoreCase(matchedTmdbItem.getMediaType()) || detailSeasonNumber < 0 || detailEpisodeNumber <= 0 || !canMatchTmdb()) {
-            com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this, episode, boundTmdbEpisode, getSite(), null, null, dismissListener);
+            com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this, episode, boundTmdbEpisode, getSite(), Collections.emptyList(), Collections.emptyList(), dismissListener);
             return;
         }
         if (hasCompleteSourceEpisode(detailSeasonNumber, detailEpisodeNumber)) {
-            com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this, episode, boundTmdbEpisode, getSite(), null, null, dismissListener);
+            List<String> offlinePhotos = isTmdbNetworkAllowed() ? null : Collections.emptyList();
+            List<TmdbPerson> offlineGuests = isTmdbNetworkAllowed() ? null : Collections.emptyList();
+            com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog.show(this, episode, boundTmdbEpisode, getSite(), offlinePhotos, offlineGuests, dismissListener);
             return;
         }
         binding.loading.setVisibility(View.VISIBLE);
@@ -14105,21 +14104,27 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private String firstGenre() {
         JsonArray genres = array(matchedTmdbDetail, "genres");
         for (JsonElement element : genres) {
-            if (element.isJsonObject()) return string(element.getAsJsonObject(), "name");
+            if (element.isJsonObject()) {
+                String name = string(element.getAsJsonObject(), "name");
+                if (!TextUtils.isEmpty(name)) return name;
+            }
         }
-        return "";
+        return vod == null ? "" : vod.getTypeName();
     }
 
     private String firstCountry() {
         JsonArray countries = array(matchedTmdbDetail, "production_countries");
         for (JsonElement element : countries) {
-            if (element.isJsonObject()) return string(element.getAsJsonObject(), "name");
+            if (element.isJsonObject()) {
+                String name = string(element.getAsJsonObject(), "name");
+                if (!TextUtils.isEmpty(name)) return name;
+            }
         }
         JsonArray origins = array(matchedTmdbDetail, "origin_country");
         for (JsonElement element : origins) {
-            if (element.isJsonPrimitive()) return element.getAsString();
+            if (element.isJsonPrimitive() && !TextUtils.isEmpty(element.getAsString())) return element.getAsString();
         }
-        return "";
+        return vod == null ? "" : vod.getArea();
     }
 
     private String firstCrew(String job) {
