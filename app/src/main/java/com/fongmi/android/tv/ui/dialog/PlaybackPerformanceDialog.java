@@ -980,8 +980,12 @@ public final class PlaybackPerformanceDialog extends DialogFragment {
         boolean automatic = PlaybackPerformanceSetting.isAuto(
                 PlayerSetting.MPV, PlaybackPerformanceCatalog.MPV_RENDER);
         if (PlayerSetting.getMpvRender() == PlayerSetting.MPV_RENDER_VULKAN) {
-            return isMpvVulkanAvailable()
-                    ? "Vulkan" : getString(R.string.mpv_render_vulkan_fallback);
+            if (!isMpvVulkanAvailable()) return getString(R.string.mpv_render_vulkan_fallback);
+            if (!MPVLib.isDeviceVulkan13Capable(App.get())
+                    && !MPVLib.getOrdinaryVulkanCapabilities().supports(true)) {
+                return getString(R.string.mpv_render_vulkan_software_only);
+            }
+            return "Vulkan";
         }
         String value = isMpvVulkanAvailable()
                 ? "OpenGL" : getString(R.string.mpv_render_opengl_unavailable);

@@ -1497,6 +1497,7 @@
     <string name="mpv_config_builtin_edit">View / edit copy</string>
     <string name="mpv_config_switch_failed">Could not switch the MPV profile. Try again.</string>
     <string name="mpv_render_vulkan_fallback">Vulkan (using OpenGL fallback)</string>
+    <string name="mpv_render_vulkan_software_only">Vulkan (software only; hardware decode falls back to OpenGL)</string>
     <string name="mpv_render_opengl_unavailable">OpenGL (Vulkan unavailable)</string>
     <string name="mpv_config_current">Currently using: %1$s</string>
     <string name="mpv_config_apply_selected">Apply selected</string>

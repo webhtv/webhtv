@@ -1444,6 +1444,7 @@
     <string name="mpv_config_builtin_edit">查看 / 编辑副本</string>
     <string name="mpv_config_switch_failed">MPV 配置切换失败，请重试。</string>
     <string name="mpv_render_vulkan_fallback">Vulkan（实际回退 OpenGL）</string>
+    <string name="mpv_render_vulkan_software_only">Vulkan（仅软解可用；硬解回退 OpenGL）</string>
     <string name="mpv_render_opengl_unavailable">OpenGL（Vulkan 不可用）</string>
     <string name="mpv_config_current">当前使用：%1$s</string>
     <string name="mpv_config_apply_selected">应用所选</string>
