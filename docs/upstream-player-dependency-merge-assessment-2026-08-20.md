@@ -5210,4 +5210,4 @@ C3 的触发来源主要是 media `990abc2368fd74779f525ee345734470659f3d53`（`
 ## C135：2026-12-03 dev2 同步 beta 并提交中文 PR
 
 - 唯一记录：[C135-beta-merge-dev2-20261203.md](C135-beta-merge-dev2-20261203.md)。origin/beta 5743a6d95047adb8323177f4c577c55a2ba3cd1e 已是 HEAD 祖先，incoming 0 commit，无需新merge。用户授权push dev2/本次新tag和中文PR到beta，不merge PR。
-- 两轴run1发现摘要P2：只有软件Vulkan候选而无MediaCodec导入时，设置摘要错误省略硬解OpenGL回退；真实RED/GREEN反例修正后23项定向/相邻测试和Mobile/Leanback ARM64 Java编译通过；实际播放选择不变。Standards与Spec run2均通过，Spec P2关闭且无新发现；Lead接受，当前guard收口并push dev2与新tag，随后创建中文PR，不直接merge。
+- 两轴run1发现摘要P2：只有软件Vulkan候选而无MediaCodec导入时，设置摘要错误省略硬解OpenGL回退；真实RED/GREEN反例修正后23项定向/相邻测试和Mobile/Leanback ARM64 Java编译通过；实际播放选择不变。Standards与Spec run2均通过，Spec P2关闭且无新发现；Lead接受。commit `b4ae376831bc9fc3ebdb12d069f8aaee1ef61985` 及tag `recovery/C135-beta-merge-dev2-20261203/20261203132902-b4ae376831bc` 已普通push dev2。中文PR [#622](https://github.com/Silent1566/webhtv/pull/622)（“MPV：加入 Vulkan 能力检测与有界软解恢复”），dev2→beta，GitHub返回OPEN/CLEAN，未直接merge；当前仅文档交付坐标收口。
