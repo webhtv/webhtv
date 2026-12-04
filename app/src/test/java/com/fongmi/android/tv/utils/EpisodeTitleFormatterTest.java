@@ -56,6 +56,37 @@ public class EpisodeTitleFormatterTest {
     }
 
     @Test
+    public void missingTmdbTitleKeepsSourceFilenameInsteadOfEpisodeNumber() {
+        String sourceName = "[5.37G] 第1期下 旅行综艺.1080p.mkv";
+        for (String title : new String[]{null, "", "   "}) {
+            assertEquals(sourceName, EpisodeTitleFormatter.formatTmdbTitle("1", sourceName, title));
+            assertEquals(sourceName, EpisodeTitleFormatter.formatTmdbTitle("1", sourceName, title, true));
+            assertEquals(sourceName, EpisodeTitleFormatter.formatTmdbTitle("1", sourceName, title, false));
+        }
+    }
+
+    @Test
+    public void absentFilenameDoesNotInventOneFromEpisodeNumber() {
+        assertEquals("", EpisodeTitleFormatter.formatTmdbTitle("1", null, ""));
+        assertEquals("", EpisodeTitleFormatter.formatTmdbTitle("1", "", "", true));
+        assertEquals("", EpisodeTitleFormatter.formatTmdbTitle("1", "", "", false));
+    }
+
+    @Test
+    public void sourceFilenameFallbackDoesNotDuplicateFileSize() {
+        String sourceName = "[5.37G] 第1期下 旅行综艺.1080p.mkv";
+        String title = EpisodeTitleFormatter.formatTmdbTitle("1", sourceName, "", true);
+        assertEquals(sourceName, EpisodeTitleFormatter.withSourceFileSize(sourceName, title, true));
+    }
+
+    @Test
+    public void matchedTitleStillRespectsScrapedNameSwitch() {
+        String sourceName = "[5.37G] 第1期下 旅行综艺.1080p.mkv";
+        assertEquals("2. 第1期下：启程", EpisodeTitleFormatter.formatTmdbTitle("2", sourceName, "第1期下：启程", true));
+        assertEquals(sourceName, EpisodeTitleFormatter.formatTmdbTitle("2", sourceName, "第1期下：启程", false));
+    }
+
+    @Test
     public void buildPlaybackTitleAppendsCurrentEpisode() {
         assertEquals("三体 第2集", EpisodeTitleFormatter.buildPlaybackTitle("三体", "第2集"));
         assertEquals("第2集", EpisodeTitleFormatter.buildPlaybackTitle("", "第2集"));

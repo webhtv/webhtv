@@ -17,6 +17,7 @@ public final class EpisodeTitleFormatter {
     }
 
     public static String formatTmdbTitle(String label, String sourceName, String tmdbTitle) {
+        if (tmdbTitle == null || tmdbTitle.trim().isEmpty()) return safe(sourceName);
         String title = isEmpty(label) ? "" : label;
         if (!isEmpty(tmdbTitle) && !equals(label, tmdbTitle) && !equals(sourceName, tmdbTitle)) {
             title = isEmpty(title) ? tmdbTitle : title + ". " + tmdbTitle;
@@ -25,7 +26,7 @@ public final class EpisodeTitleFormatter {
     }
 
     public static String formatTmdbTitle(String label, String sourceName, String tmdbTitle, boolean showScraped) {
-        if (showScraped) return formatTmdbTitle(label, sourceName, tmdbTitle);
+        if (showScraped || tmdbTitle == null || tmdbTitle.trim().isEmpty()) return formatTmdbTitle(label, sourceName, tmdbTitle);
         // 原文件名模式：优先展示源文件名，缺失时回退到 label
         return isEmpty(sourceName) ? (isEmpty(label) ? "" : label) : sourceName;
     }

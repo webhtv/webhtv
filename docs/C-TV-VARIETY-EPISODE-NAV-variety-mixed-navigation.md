@@ -6,12 +6,12 @@
 - **分支 / 基线**：`dev1` @ `0cd70ff0506ed53932bfe110c73941620f5dc982`
 - **参考来源**：`wobuhui666/TV` @ `e780dc9507b38fd58929d4cbe40cf28d5ad2252b`（`source/EpisodeLabel.java`、`EpisodeLabelParser.java`、`EpisodeNavigator.java`）
 - **允许范围**：`docs/wobuhui666-tv-analysis-2026-12-03.md`、本任务文档、`Episode.java`、`Flag.java`、`playback/vod/{EpisodeLabel,EpisodeLabelParser,EpisodeNavigator,VodPlaybackController}.java` 及对应单元测试。
-- **当前状态**：导航实现已交付。2026-12-04 补充自动刮削语义保护（C-TV-VARIETY-METADATA-GUARD）：151 例回归通过，Leanback 编译、Mobile 打包与原截图模拟器复测通过，详见 §2。
+- **当前状态**：导航与自动刮削已分别闭环。C-TV-VARIETY-SEMANTIC-MATCH 完成同季唯一语义候选选择、实际绑定对象展示与未匹配原名回退；275 例定向回归通过，Leanback 编译、Mobile 安装与原节目两种标题模式验证通过，详见 §3。
 - **回滚锚点**：`0cd70ff0506ed53932bfe110c73941620f5dc982`（独立原子提交 + 本地 recovery tag）。
 - **验证结果**：
   - `bash gradlew :app:testMobileArm64_v8aDebugUnitTest --tests 'com.fongmi.android.tv.playback.vod.*' --tests 'com.fongmi.android.tv.bean.EpisodeVersionIdentityTest' --tests 'com.fongmi.android.tv.bean.FlagEpisodeTitleTest' --tests 'com.fongmi.android.tv.bean.FlagMergeEpisodesTest' --tests 'com.fongmi.android.tv.bean.FlagEpisodeIndexTest'`：128 passed (EpisodeLabelParserTest 30, EpisodeNavigatorTest 26, VarietyEpisodeNavigatorTest 22, VodPlaybackControllerTest 8, C129VodIntegrationContractTest 7, NextEpisodeResolutionTest 6, VodPreloaderTest 3, EpisodeVersionIdentityTest 17, Flag* 9)。
   - `bash gradlew :app:compileLeanbackArm64_v8aDebugJavaWithJavac`：BUILD SUCCESSFUL。
-- **下一步**：本轮仅交付错误匹配拦截；若需要跨 TMDB 集序号自动找到上下期，应另行评估候选唯一性与歧义回退，不按位置或“下期=下一集”猜测。
+- **下一步**：本轮已通过验收并交付；无歧义候选才自动关联，未命中继续展示原文件名，可沿用手动匹配，不新增网络请求。
 
 ---
 
@@ -39,3 +39,31 @@
 - 验证：截图原文新增回归先出现 3 处断言失败；修复后 TmdbEpisodeMatcherTest 17、TmdbEpisodeMatchIntegrationTest 10、TmdbEpisodeInfoTest 7、TmdbEpisodeAdapterTest 15、playback.vod.* 102，共 151 tests / 0 failures / 0 errors / 0 skipped。Leanback arm64 Java 编译及 Mobile arm64 Debug 打包通过。
 - 设备：覆盖安装成功，重开同一节目/线路验证：上期仍正常刮削，下期长按菜单保留原名；进入“集详情”显示“暂无 TMDB 数据”与源名，错误上期标题/简介不再出现。截图和 XML 留在 /tmp/webhtv-variety-metadata-evidence/（before.png、fixed-cards.png、after.png、after-details.png / .xml），测试日志 /tmp/webhtv-variety-metadata-{red,green}.log。
 - 边界：这是保守防错而非完整综艺重映射；不宣称可自动把源第1期下定位到 TMDB 第2集。无法确定时可沿用原有“手动匹配此集”。回滚使用本次独立提交的 revert，不影响已交付连播导航。
+
+## 3. 2026-12-04：C-TV-VARIETY-SEMANTIC-MATCH（已验收）
+
+### 需求与边界
+- 用户明确要求提高综艺自动刮削成功率，并在刮削失败时显示原文件名而非单一数字。不更改用户的已匹配标题开关；不追加网络请求、不改Episode源名/源集号/URL，不以列表位置猜匹配，手动映射优先。
+- 基线 dev1 098f0df7d0fce91ca79dbd2e834874124f5ae5a2；原有 .scratch-goal/ 与 ProxyChunkedResponsePolicy* 未跟踪文件保护。Lead负责Matcher、TmdbDetailActivity、TmdbUIAdapter和对应测试；子任务仅负责TmdbEpisodeAdapter、EpisodeTitleFormatter及各自测试。共10个受控路径（含本文）。
+- 完成标准：实际缓存中的第1期下能够唯一映射到本季TMDB E2；相同日期的正片/加更/纯享不串；候选冲突不选；不跨季；普通剧集和手动覆盖不回归；失败卡片显示原名。定向测试+TV编译+Mobile安装原场景验证后提交恢复标签。
+
+### 证据与设计取舍
+- A：TMDB官方 season-details OpenAPI，https://developer.themoviedb.org/reference/tv-season-details.md ，读取日期2026-12-04。当前文档含 episodes[].episode_number/season_number/id/name/air_date；这些是TMDB分集坐标，不是中文综艺期号。允许复用整季数组，不需要逐集请求。
+- A：模拟器cache/tmdb/season_0213543512a42a40d7acd0de07ff9c82.json的第4季：E1=2026-10-10 第1期上；E2=2026-10-11 第1期下；E3=2026-10-17 第2期上；E4=2026-10-18 第2期下。按源期号查map的单候选方法必然漏掉上下期后半。
+- A：本仓TmdbDetailActivity.bindTmdbEpisodes、TmdbUIAdapter.applyEpisodeMetadata、TmdbEpisodeAdapter.onBindViewHolder原本再次按源集号查map；单改Matcher拒绝条件不能增加命中。Episode.setMappedTmdbEpisode已有独立的自动绑定对象而不修改原始源集号，复用这一契约。
+- A：EpisodeTitleFormatter.formatTmdbTitle(label,sourceName,tmdbTitle)在空TMDB标题时直接返回label，导致多个第1期条目只显示“1”。原始文件名仍存在于Episode.getName()。
+- 参考：既有EpisodeLabelParser及VarietyEpisodeNavigatorTest覆盖日期/期号/上下期/加更分类，可在元数据匹配中复用；不原样移植外部SmartSourceSelector，避免把换源与历史坐标责任搬入。
+- 其他证据类适用性：这次是现有App映射与展示修正，不涉及平台/native/ABI或外部服务写入；性能论文、原生基准不适用；没有需要依赖上游未合入PR才能解释的接口行为，不为流程重复抓取讨论。不宣称完成全行业最佳实践研究。
+- 比较：不改（仅拦错）无法提升成功率；按期号/日期/列表下标盲猜会错配版本；推荐同季唯一候选：期号+分段+版本一致优先，可用明确播出日期交叉验证/辅助缺期号场景；日期/分段/版本冲突拒绝，多候选不凭数组顺序选。
+- 性能/回滚：扫描已缓存同季候选，无新增网络或依赖；限定只在综艺/分段证据存在时启用。失败回原名，已匹配保持设置行为。独立提交可revert，源播放身份和手动映射数据无需迁移。
+
+### 实现与验收记录
+- Matcher新增同季候选选择：只有真实综艺/分段证据启用；比较期号、上下期、加更/纯享/预告等内容轨道，日期可补充无期号证据或消歧；明确冲突与并列最高候选返回null，不按数组顺序/数字相同强配。保持源名、源集号和URL不变。
+- 原生详情和共享富集都绑定唯一候选，源期号与TMDB集号不同时沿用setMappedTmdbEpisode。卡片、标题、剧照、长按以及页面刷新检测消费实际有效绑定，不重复按源期号选回错误条目；手动覆盖仍优先。
+- 刮削未命中、标题为空/空白时显示源名，不使用压缩displayName或单个数字；已匹配项目仍遵循既有刮削名/原文件名开关。原名自带大小不另重复加同样badge。没有改布局、数据库、网络请求路径或全局开关。
+- 执行：Lead-Core负责Matcher/双入口/集成测试；显示子任务实施run 1、歧义fallback纠偏run 2、只读最终审查run 3，总计3 runs。其四文件由Lead独立读diff、运行统一测试验收。该Session未记录子模型allowlist。
+- 审查发现并处理：普通剧集继续O(1)数字索引；非数字普通标签不能借mapped标记绕过旧校验；语义候选被拒后禁止卡片数字fallback复活；“期号”和“TMDB集号”在日期匹配后不再互相误判；空候选刷新清除旧自动绑定/旧显示但保留手动覆盖；撤回不必要的episodeNumbers替换，保留既有分页标签。
+- 测试：新语义候选回归先红（23 tests，5 failed）；Formatter先红（返回1/带大小的1），纯JVM 12 tests后绿。最终统一Gradle涵盖TmdbEpisodeMatcherTest、TmdbEpisodeMatchIntegrationTest、TmdbEpisodeInfoTest、TmdbUIAdapterTest、TmdbEpisodeWiringTest、TmdbEpisodeAdapterTest、EpisodeTitleFormatterTest、EpisodeVersionIdentityTest、playback.vod.*，合计275 tests / 0 failures / 0 errors / 0 skipped。Leanback arm64 Java编译与Mobile arm64 Debug打包成功。日志 /tmp/webhtv-variety-semantic/accepted-build.log。
+- 模拟器192.168.50.3:5555：覆盖安装Success，无卸载；重新打开木偶[盘]/baidu/《现在就出发》第4季。刮削模式上期显示“1. 第1期上：看见蔚蓝生机”，下期显示“2. 第1期下：神秘的热带雨林”，加更/还有加更显示原名。下期集详情核对TMDB E2、2026-10-11 / 111m、对应简介与剧照；原文件名模式所有条目保留完整原名，测试后恢复之前原名模式。
+- 截图/XML证据保留 /tmp/webhtv-variety-semantic/：before.png、final-scraped.png、final-lower-details.png、final-original-names.png及对应XML。UI仅改变数据绑定与标题回退，未重新设计样式。
+- 未覆盖边界：没有TMDB候选或多个冲突候选的加更/纯享不虚构详情；未宣称任意站点100%命中。只验证当前Mobile模拟器，TV完成编译而非遥控器实测。可用本次原子提交revert恢复旧关联策略，无数据迁移。

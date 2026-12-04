@@ -15,7 +15,8 @@ public final class TmdbEpisodeMatcher {
      */
     public static boolean shouldApply(Episode episode, TmdbEpisode tmdbEpisode) {
         if (isManualTarget(episode, tmdbEpisode)) return true;
-        if (episode == null || tmdbEpisode == null || episode.getNumber() <= 0 || tmdbEpisode.getNumber() <= 0) return false;
+        if (episode == null || tmdbEpisode == null || tmdbEpisode.getNumber() <= 0
+                || episode.getNumber() <= 0 && !confirmedMapping(episode, tmdbEpisode)) return false;
         if (!compatibleLabel(episode, tmdbEpisode.getTitle())) return false;
         if (episode.getNumber() == tmdbEpisode.getNumber()) return true;
         return episode.isTmdbEpisodeMapped()
@@ -28,7 +29,8 @@ public final class TmdbEpisodeMatcher {
      */
     public static boolean shouldApply(Episode episode, TmdbEpisode tmdbEpisode, int mappedNumber) {
         if (isManualTarget(episode, tmdbEpisode)) return true;
-        if (episode == null || tmdbEpisode == null || episode.getNumber() <= 0 || mappedNumber <= 0) return false;
+        if (episode == null || tmdbEpisode == null || mappedNumber <= 0
+                || episode.getNumber() <= 0 && !confirmedMapping(episode, tmdbEpisode)) return false;
         if (!compatibleLabel(episode, tmdbEpisode.getTitle())) return false;
         if (episode.getNumber() == tmdbEpisode.getNumber()) return tmdbEpisode.getNumber() == mappedNumber;
         return episode.isTmdbEpisodeMapped()
@@ -71,11 +73,70 @@ public final class TmdbEpisodeMatcher {
     }
 
     public static boolean shouldApplyAutomatic(Episode episode, TmdbEpisode target, int number) {
-        if (episode == null || target == null || episode.getNumber() <= 0 || number <= 0) return false;
+        if (episode == null || target == null || number <= 0
+                || episode.getNumber() <= 0 && !confirmedMapping(episode, target)) return false;
         if (!compatibleLabel(episode, target.getTitle())) return false;
         if (episode.getNumber() == target.getNumber()) return target.getNumber() == number;
         return episode.isTmdbEpisodeMapped() && episode.getAutomaticTmdbEpisode() == target
                 && target.getNumber() == number && target.getSeasonNumber() >= 0;
+    }
+
+    public static boolean usesSemanticMatching(Episode episode) {
+        if (episode == null || episode.isGeneratedLabel()) return false;
+        EpisodeLabel label = metadataLabel(episode.getName());
+        return label.isVariety() || label.isSingleEpisode() && !label.part().isEmpty();
+    }
+
+    public static TmdbEpisode resolveAutomatic(Episode episode, java.util.Collection<TmdbEpisode> candidates,
+                                               int season, int fallbackNumber) {
+        if (episode == null || candidates == null || season < 0) return null;
+        EpisodeLabel source = metadataLabel(episode.getName());
+        boolean semantic = usesSemanticMatching(episode);
+        if (semantic && (source.isAmbiguous() || source.season() != null && source.season() != season)) return null;
+        TmdbEpisode best = null;
+        int bestScore = 0;
+        boolean tied = false;
+        for (TmdbEpisode candidate : candidates) {
+            if (candidate == null || candidate.getSeasonNumber() != season || candidate.getNumber() <= 0) continue;
+            if (!semantic) {
+                if (candidate.getNumber() == fallbackNumber && shouldApplyAutomatic(episode, candidate, fallbackNumber)) return candidate;
+                continue;
+            }
+            EpisodeLabel target = metadataLabel(candidate.getTitle());
+            if (target.isAmbiguous() || target.season() != null && target.season() != season
+                    || !sameContentTrack(source, target)) continue;
+            boolean sameIssue = source.isIssue() && target.isIssue() && source.number() != null
+                    && source.number().equals(target.number());
+            if (source.isIssue() && target.isIssue() && !sameIssue) continue;
+            String targetDate = validDate(candidate.getDate());
+            if (targetDate.isEmpty()) targetDate = target.airDate();
+            if (source.hasAirDate() && !targetDate.isEmpty() && !source.airDate().equals(targetDate)) continue;
+            boolean sameDate = source.hasAirDate() && source.airDate().equals(targetDate);
+            if (!sameIssue && !sameDate) continue;
+            int score = (sameIssue ? 4 : 0) + (sameDate ? 2 : 0);
+            if (score > bestScore) {
+                best = candidate;
+                bestScore = score;
+                tied = false;
+            } else if (score == bestScore && candidate != best) {
+                tied = true;
+            }
+        }
+        return tied ? null : best;
+    }
+
+    private static String validDate(String date) {
+        if (date == null || !date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) return "";
+        try {
+            return java.time.LocalDate.parse(date).toString();
+        } catch (java.time.DateTimeException ignored) {
+            return "";
+        }
+    }
+
+    private static boolean confirmedMapping(Episode episode, TmdbEpisode target) {
+        return usesSemanticMatching(episode) && episode.isTmdbEpisodeMapped()
+                && episode.getAutomaticTmdbEpisode() == target && target.getSeasonNumber() >= 0;
     }
 
     private static boolean isManualTarget(Episode episode, TmdbEpisode target) {
@@ -94,8 +155,12 @@ public final class TmdbEpisodeMatcher {
                 || !source.part().isEmpty() && !target.part().isEmpty();
         if (!hasVarietyCue) return true;
         if (source.isAmbiguous() || target.isAmbiguous()) return false;
-        if ((source.isIssue() || target.isIssue()) && source.number() != null && target.number() != null
+        if (source.isIssue() && target.isIssue() && source.number() != null && target.number() != null
                 && !source.number().equals(target.number())) return false;
+        return sameContentTrack(source, target);
+    }
+
+    private static boolean sameContentTrack(EpisodeLabel source, EpisodeLabel target) {
         return source.part().equals(target.part())
                 && source.variant().equals(target.variant())
                 && source.isPreview() == target.isPreview()
