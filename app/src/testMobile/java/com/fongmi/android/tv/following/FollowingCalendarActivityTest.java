@@ -149,6 +149,37 @@ public class FollowingCalendarActivityTest {
         assertEquals(Section.Kind.UNDATED, sections.get(1).kind);
     }
 
+    @Test
+    public void pendingAndOutOfRangeSchedulesNeverFlashAsCalendarCards() {
+        LocalDate today = LocalDate.of(2026, 12, 4);
+        LocalDate first = LocalDate.of(2026, 11, 30);
+        LocalDate last = LocalDate.of(2026, 12, 6);
+        Following item = following("tmdb:tv:900001:s1", "Alpha", 900001, 1, 0);
+        Map<String, SeasonSchedule> schedules = new LinkedHashMap<>();
+        FollowingCalendarPolicy.CalendarProjection pending = FollowingCalendarPolicy.project(List.of(item), schedules, today);
+        assertTrue(FollowingCalendarViewModel.sections(pending, first, last).isEmpty());
+
+        schedules.put(item.identityKey, new SeasonSchedule(1, List.of(), Source.NONE, 0, "", 0,
+                FollowingCalendarPolicy.LocalReason.LOADING));
+        pending = FollowingCalendarPolicy.project(List.of(item), schedules, today);
+        assertTrue(FollowingCalendarViewModel.sections(pending, first, last).isEmpty());
+
+        schedules.put(item.identityKey, schedule(1, Source.FRESH_CACHE,
+                new Episode(1, 1, "Past episode", "2026-11-20")));
+        FollowingCalendarPolicy.CalendarProjection past = FollowingCalendarPolicy.project(List.of(item), schedules, today);
+        assertTrue(FollowingCalendarViewModel.sections(past, first, last).isEmpty());
+        assertEquals(LocalDate.of(2026, 11, 20), FollowingCalendarViewModel.nearestScheduledDay(past, today));
+
+        schedules.put(item.identityKey, schedule(1, Source.NETWORK,
+                new Episode(1, 1, "Current episode", "2026-12-04")));
+        List<Section> ready = FollowingCalendarViewModel.sections(
+                FollowingCalendarPolicy.project(List.of(item), schedules, today), first, last);
+        assertEquals(1, ready.size());
+        assertEquals(Section.Kind.DAY, ready.get(0).kind);
+        assertEquals(today, ready.get(0).day);
+        assertEquals("Alpha", ready.get(0).entries.get(0).title);
+    }
+
     /** 未来/今天/过去只是排期日关系，不得被当成可播或已播断言。 */
     @Test
     public void rangeBoundsAreInclusiveAndFollowRecomputedToday() {
@@ -228,6 +259,20 @@ public class FollowingCalendarActivityTest {
 
         assertEquals(2, loader.loads);
         assertFalse(loader.refreshed);
+    }
+
+    /** 当前周/月无排期但历史/未来有排期时，定位到最近的排期日期。 */
+    @Test
+    public void nearestScheduledDayFindsClosestAiringDate() {
+        LocalDate today = LocalDate.of(2026, 12, 4);
+        Following alpha = following("tmdb:tv:900001:s1", "Alpha", 900001, 1, 0);
+        Map<String, SeasonSchedule> schedules = new LinkedHashMap<>();
+        schedules.put(alpha.identityKey, schedule(1, Source.NETWORK,
+                new Episode(1, 1, "Ep1", "2026-11-20", "Intro")));
+        FollowingCalendarPolicy.CalendarProjection projection = FollowingCalendarPolicy.project(
+                List.of(alpha), schedules, today);
+        assertEquals(LocalDate.of(2026, 11, 20), FollowingCalendarViewModel.nearestScheduledDay(projection, today));
+        assertEquals("Intro", projection.days.get(LocalDate.of(2026, 11, 20)).get(0).overview);
     }
 
     /** 显式刷新才允许 refresh=true。 */

@@ -4,6 +4,50 @@ import com.fongmi.android.tv.bean.TmdbEpisode;
 import org.junit.Test;
 import static org.junit.Assert.*;
 public class TmdbEpisodeMatchIntegrationTest {
+ @Test public void sharedSeasonBindingUsesUniquePartAndKeepsSourceIdentity() {
+  Episode upper=Episode.create("20261010 第1期上：源站标题","upper-url");
+  Episode lower=Episode.create("[10.98G] 20261011 第1期下：源站标题","lower-url");
+  Episode extra=Episode.create("20261012 第1期加更：源站标题","extra-url");
+  TmdbEpisode first=new TmdbEpisode(1,"第1期上：看见蔚蓝生机","2026-10-10","上期简介","upper.jpg",0,0,101,4);
+  TmdbEpisode second=new TmdbEpisode(2,"第1期下：神秘的热带雨林","2026-10-11","下期简介","lower.jpg",0,0,102,4);
+  assertTrue(TmdbUIAdapter.applyEpisodeMetadata(java.util.List.of(upper,lower,extra),java.util.Map.of(1,first,2,second),4));
+  assertSame(first,upper.getAutomaticTmdbEpisode());assertSame(second,lower.getAutomaticTmdbEpisode());
+  assertTrue(lower.isTmdbEpisodeMapped());assertEquals(1,lower.getNumber());assertEquals("lower-url",lower.getUrl());
+  assertTrue(lower.getDisplayName().contains("第1期下"));assertNull(extra.getAutomaticTmdbEpisode());
+  assertEquals(extra.getName(),extra.getDisplayName());
+ }
+ @Test public void ambiguousRefreshClearsAutomaticBindingButPreservesUserOverride() {
+  Episode lower=Episode.create("第1期下","lower-url");
+  TmdbEpisode target=new TmdbEpisode(2,"第1期下：A","","","a.jpg",0,0,102,4);
+  TmdbEpisode other=new TmdbEpisode(3,"第1期下：B","","","b.jpg",0,0,103,4);
+  TmdbEpisode manual=new TmdbEpisode(9,"手动指定","","","manual.jpg",0,0,109,4);
+  lower.setMappedTmdbEpisode(target);lower.setDisplayName("2. 第1期下：A");lower.setManualTmdbEpisode(manual,false);
+  assertTrue(TmdbUIAdapter.applyEpisodeMetadata(java.util.List.of(lower),java.util.Map.of(2,target,3,other),4));
+  assertNull(lower.getAutomaticTmdbEpisode());assertSame(manual,lower.getTmdbEpisode());
+  lower.setManualTmdbEpisode(null,false);assertEquals("第1期下",lower.getDisplayName());assertEquals("lower-url",lower.getUrl());
+ }
+ @Test public void emptySeasonResultClearsOldAutomaticMetadataAndKeepsManualOverride() {
+  Episode lower=Episode.create("第1期下","source");
+  TmdbEpisode old=new TmdbEpisode(2,"第1期下：旧绑定","","","old.jpg",0,0,102,4);
+  TmdbEpisode manual=new TmdbEpisode(9,"手动选择","","","manual.jpg",0,0,109,4);
+  lower.setMappedTmdbEpisode(old);lower.setDisplayName("2. 第1期下：旧绑定");lower.setManualTmdbEpisode(manual,false);
+  assertTrue(TmdbUIAdapter.applyEpisodeMetadata(java.util.List.of(lower),java.util.Map.of(),4));
+  assertNull(lower.getAutomaticTmdbEpisode());assertSame(manual,lower.getTmdbEpisode());
+  lower.setManualTmdbEpisode(null,false);assertEquals("第1期下",lower.getDisplayName());
+ }
+ @Test public void noCandidateClearsStaleDisplayAndRequestsUiRefresh() {
+  Episode extra=Episode.create("第1期加更：源文件名","source-url");extra.setDisplayName("1. 错误的旧标题");
+  TmdbEpisode target=new TmdbEpisode(1,"第1期上：正片","","","upper.jpg",0,0,101,4);
+  assertTrue(TmdbUIAdapter.applyEpisodeMetadata(java.util.List.of(extra),java.util.Map.of(1,target),4));
+  assertEquals(extra.getName(),extra.getDisplayName());assertNull(extra.getAutomaticTmdbEpisode());
+ }
+ @Test public void sharedOrdinaryBindingRetainsExactNumericMatch() {
+  Episode episode=Episode.create("第3集","source-url");
+  TmdbEpisode target=new TmdbEpisode(3,"青丘脚下","","","still.jpg",0,0,103,1);
+  assertTrue(TmdbUIAdapter.applyEpisodeMetadata(java.util.List.of(episode),java.util.Map.of(3,target),1));
+  assertSame(target,episode.getAutomaticTmdbEpisode());assertFalse(episode.isTmdbEpisodeMapped());
+ }
+
  @Test public void manualMetadataAcceptsNonNumericSourceAndRetainsAutomatic() {
   Episode e = Episode.create("Finale", "source-url");
   TmdbEpisode automatic = new TmdbEpisode(1,"Auto","","","",0,0,0,1);

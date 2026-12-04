@@ -25,9 +25,8 @@ public final class VodPlaybackController {
     }
 
     public static Episode relativeEpisode(List<Episode> episodes, int offset) {
-        if (episodes.isEmpty()) return null;
-        int position = selectedEpisodePosition(episodes) + offset;
-        return episodes.get(Math.max(0, Math.min(position, episodes.size() - 1)));
+        if (episodes == null || episodes.isEmpty()) return null;
+        return EpisodeNavigator.relative(episodes, selectedEpisodePosition(episodes), offset);
     }
 
     public void requestPlayer(VodPlayRequest request) {

@@ -6435,9 +6435,12 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             if (index < 0) index = sourceEpisodes.indexOf(episode);
             EpisodePosition position = episodePosition(episode, sourceEpisodes, index);
             if (position.season() == tmdbSeason) {
-                TmdbEpisode tmdbEpisode = tmdbEpisodes.get(position.number());
-                boolean mapped = tmdbEpisode != null && episode.getNumber() > 0 && episode.getNumber() != position.number();
-                boolean valid = mapped
+                boolean semantic = TmdbEpisodeMatcher.usesSemanticMatching(episode);
+                TmdbEpisode tmdbEpisode = semantic
+                        ? TmdbEpisodeMatcher.resolveAutomatic(episode, tmdbEpisodes.values(), tmdbSeason, position.number())
+                        : tmdbEpisodes.get(position.number());
+                boolean mapped = tmdbEpisode != null && episode.getNumber() != tmdbEpisode.getNumber();
+                boolean valid = semantic ? tmdbEpisode != null : mapped
                         ? TmdbEpisodeMatcher.shouldApplyMapped(episode, tmdbEpisode, position.season(), position.number())
                         : TmdbEpisodeMatcher.shouldApplyAutomatic(episode, tmdbEpisode, position.number());
                 if (valid && mapped) episode.setMappedTmdbEpisode(tmdbEpisode);
@@ -10303,9 +10306,16 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
 
     private String inlineEpisodeTitle(Episode episode, List<Episode> episodes) {
         if(episode != null && episode.isManualTmdbEpisode())return EpisodeAdapter.getTitle(episode);
+        TmdbEpisode bound = episode == null ? null : episode.getAutomaticTmdbEpisode();
+        if (bound != null && tmdbEpisodes.get(bound.getNumber()) == bound && TmdbEpisodeMatcher.shouldApply(episode, bound)) {
+            return TmdbEpisodeAdapter.getTitle(episode, bound.getNumber(), bound.getTitle());
+        }
+        if (episode != null && TmdbEpisodeMatcher.usesSemanticMatching(episode)) {
+            return TmdbEpisodeAdapter.getTitle(episode, episode.getNumber(), "");
+        }
         EpisodePosition position = episodePosition(episode, episodes);
         String title = tmdbEpisodeTitle(position.season(), position.number());
-        if (TextUtils.isEmpty(title) || !TmdbEpisodeMatcher.shouldApply(episode, position.number(), title)) return EpisodeAdapter.getTitle(episode);
+        if (TextUtils.isEmpty(title) || !TmdbEpisodeMatcher.shouldApply(episode, position.number(), title)) return TmdbEpisodeAdapter.getTitle(episode, episode.getNumber(), "");
         return TmdbEpisodeAdapter.getTitle(episode, position.number(), title);
     }
 

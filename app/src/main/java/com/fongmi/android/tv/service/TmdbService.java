@@ -334,6 +334,27 @@ public class TmdbService {
         return requestJson(url.toString(), config, "episode", episodeCacheKey(item, seasonNumber, episodeNumber, config), seasonCacheTtl(detail), "TMDB 单集返回为空", "TMDB 单集失败: HTTP ");
     }
 
+    public CalendarSeasonResult discoverAiringDay(@NonNull String date, int page, @NonNull TmdbConfig config) throws Exception {
+        ensureReady(config);
+        HttpUrl url = apiBuilder(config.getApiBase() + "/discover/tv", config)
+                .addQueryParameter("language", requestLanguage(config))
+                .addQueryParameter("sort_by", "popularity.desc")
+                .addQueryParameter("include_adult", "false")
+                .addQueryParameter("air_date.gte", date)
+                .addQueryParameter("air_date.lte", date)
+                .addQueryParameter("page", String.valueOf(Math.max(1, page)))
+                .build();
+        try (Response response = execute(url.toString(), config, true)) {
+            if (response.code() == 429) throw new RateLimitException(calendarRetryAt(response.header("Retry-After")));
+            if (!response.isSuccessful()) throw httpFailure(config, response.code(), "TMDB discover failed: HTTP " + response.code());
+            if (response.body() == null) throw new IOException("TMDB discover response empty");
+            String body = response.body().string();
+            JsonElement parsed = JsonParser.parseString(body);
+            if (!parsed.isJsonObject()) throw new IOException("TMDB discover response invalid");
+            return new CalendarSeasonResult(parsed.getAsJsonObject(), CalendarOrigin.NETWORK, calendarClock.millis(), "", 0);
+        }
+    }
+
     public JsonObject episode(int tmdbId, int seasonNumber, int episodeNumber, @NonNull TmdbConfig config) throws Exception {
         ensureReady(config);
         HttpUrl url = apiBuilder(config.getApiBase() + "/tv/" + tmdbId + "/season/" + seasonNumber + "/episode/" + episodeNumber, config)

@@ -43,6 +43,10 @@ public class FollowingCalendarViewModel extends ViewModel {
     public interface Loader {
         void load(List<Following> items, boolean refresh, Sink sink);
 
+        default void load(List<Following> items, FollowingCalendarPolicy.CalendarSource source, LocalDate anchor, boolean refresh, Sink sink) {
+            load(items, refresh, sink);
+        }
+
         void cancel();
 
         void close();
@@ -91,9 +95,13 @@ public class FollowingCalendarViewModel extends ViewModel {
     }
 
     public void load(List<Following> items, boolean refresh) {
+        load(items, FollowingCalendarPolicy.CalendarSource.FOLLOWING, today(), refresh);
+    }
+
+    public void load(List<Following> items, FollowingCalendarPolicy.CalendarSource source, LocalDate anchor, boolean refresh) {
         if (closed) return;
         long issued = ++epoch;
-        loader.load(items, refresh, snapshot -> dispatcher.post(() -> deliver(issued, snapshot)));
+        loader.load(items, source, anchor, refresh, snapshot -> dispatcher.post(() -> deliver(issued, snapshot)));
     }
 
     /**
@@ -102,6 +110,10 @@ public class FollowingCalendarViewModel extends ViewModel {
      */
     public void resume(List<Following> items) {
         load(items, false);
+    }
+
+    public void resume(List<Following> items, FollowingCalendarPolicy.CalendarSource source, LocalDate anchor) {
+        load(items, source, anchor, false);
     }
 
     public void pause() {
@@ -188,6 +200,18 @@ public class FollowingCalendarViewModel extends ViewModel {
         return userSelected && sectionPosition >= 0;
     }
 
+    public static LocalDate nearestScheduledDay(CalendarProjection projection, LocalDate reference) {
+        if (projection == null || projection.days.isEmpty()) return null;
+        if (reference == null) return projection.days.firstKey();
+        LocalDate floor = projection.days.floorKey(reference);
+        LocalDate ceiling = projection.days.ceilingKey(reference);
+        if (floor == null) return ceiling;
+        if (ceiling == null) return floor;
+        long floorDist = Math.abs(java.time.temporal.ChronoUnit.DAYS.between(floor, reference));
+        long ceilDist = Math.abs(java.time.temporal.ChronoUnit.DAYS.between(reference, ceiling));
+        return ceilDist <= floorDist ? ceiling : floor;
+    }
+
     public static boolean hasDaySection(List<Section> sections, LocalDate day) {
         for (Section section : sections) {
             if (section.kind == Section.Kind.DAY && day != null && day.equals(section.day)) return true;
@@ -205,6 +229,11 @@ public class FollowingCalendarViewModel extends ViewModel {
         @Override
         public void load(List<Following> items, boolean refresh, Sink sink) {
             repository.load(items, refresh, sink::onSnapshot);
+        }
+
+        @Override
+        public void load(List<Following> items, FollowingCalendarPolicy.CalendarSource source, LocalDate anchor, boolean refresh, Sink sink) {
+            repository.load(items, source, anchor, refresh, sink::onSnapshot);
         }
 
         @Override

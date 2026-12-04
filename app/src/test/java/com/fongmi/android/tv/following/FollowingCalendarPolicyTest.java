@@ -71,6 +71,35 @@ public class FollowingCalendarPolicyTest {
         assertEquals(1, result.warnings.size());
     }
 
+    @Test public void pendingSchedulesNeverAppearAsLocalRecordCards() {
+        Following pending = item("pending", 1);
+        for (Map<String, SeasonSchedule> schedules : Arrays.asList(
+                Collections.<String, SeasonSchedule>emptyMap(),
+                Collections.singletonMap("pending", new SeasonSchedule(1, Collections.emptyList(),
+                        Source.NONE, 0, "", 0, LocalReason.LOADING)))) {
+            CalendarProjection projection = project(Collections.singletonList(pending), schedules, TODAY);
+            assertTrue(projection.days.isEmpty());
+            assertTrue(projection.undated.isEmpty());
+            assertTrue(projection.localRecords.isEmpty());
+        }
+    }
+
+    @Test public void resolvedEntriesAndRealLocalRecordsRemainWhileAnotherSeasonLoads() {
+        Following ready = item("ready", 1), pending = item("pending", 1), local = item("local", 1);
+        local.tmdbId = 0;
+        Map<String, SeasonSchedule> schedules = new HashMap<>();
+        schedules.put("ready", schedule(1, ep(1, 1, "2026-11-26"), ep(1, 2, null)));
+        schedules.put("pending", new SeasonSchedule(1, Collections.emptyList(),
+                Source.NONE, 0, "", 0, LocalReason.LOADING));
+        CalendarProjection projection = project(Arrays.asList(ready, pending, local), schedules, TODAY);
+        assertEquals(1, projection.days.get(TODAY).size());
+        assertEquals("ready", projection.days.get(TODAY).get(0).identityKey);
+        assertEquals(1, projection.undated.size());
+        assertEquals(1, projection.localRecords.size());
+        assertEquals("local", projection.localRecords.get(0).identityKey);
+        assertEquals(LocalReason.NO_IDENTITY, projection.localRecords.get(0).reason);
+    }
+
     @Test public void absentIdentityKeepsSeparateLocalRecordsWithoutInventedIdentity() {
         Following a=item("",0), b=item("",0); a.vodName="A"; b.vodName="B";
         CalendarProjection result=project(Arrays.asList(a,b),Collections.emptyMap(),TODAY);
