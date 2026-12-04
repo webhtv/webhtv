@@ -907,6 +907,14 @@ public class Setting {
         Prefers.put("adblock", adblock);
     }
 
+    public static boolean isAdBlockNotice() {
+        return Prefers.getBoolean("ad_block_notice", true);
+    }
+
+    public static void putAdBlockNotice(boolean enabled) {
+        Prefers.put("ad_block_notice", enabled);
+    }
+
     public static boolean isZhuyin() {
         return Prefers.getBoolean("zhuyin");
     }

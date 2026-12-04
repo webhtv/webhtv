@@ -28,6 +28,17 @@
 
 ### 当前任务队列
 
+#### PR #583 选定功能本地集成（2026-12-04）
+
+- 来源：Silent1566/webhtv PR #583，source base 3f469e2fe51716c2068a13b9d48f61de34a89e0d，最终审查 head 56201b65372369c7b62e7d5e9817f7087877a83b；本地集成基线 dev1 c66c14d3c5fdbe90f4d5cd88406d10cc72728da3。
+- 只保留三项经过独立审查的最终树适配，三个功能提交为独立父提交：二维码 aabc9dd05913e5923ea0d7097f3135ff40aa7a17（来源 948e38fa43e934b069b1b70dc1470a11f7427e79）；广告提示 cef16f4e86a7687c8c3a573eaf6aea69416f5f30（来源 091a5a494507ecd44f77577396621e520c399bdc）；历史首焦 d1ac784bb8ff164e7577d393c9fd32b19e76dc19（来源 4ec15e42339d32a6fdf378376da45f3b13f8a8f3）。不合 PR 其余 18 个提交或整个 head。
+- 组合差异：18 个单功能路径与各自已验证的提交 blob 完全一致；共同的三语言资源与本索引以 no-ff 集成。无冲突标记。
+- 合并后定向验证：Leanback ARM64 Debug 42/42，Mobile ARM64 Debug 32/32，共 74 项；failures/errors/skipped 均为 0。测试结果只覆盖列明的 QR、广告提示、净化与 Leanback 首焦类，不表示全量套件或设备相机/D-pad 实测。
+- 设备边界：本环境连接的 5557（SM-N9700）和 5561（HD1910）为手机，没有 TV-capable 设备；QR 摄像头实扫与电视遥控首焦未测。仅本地 dev1，不推送。
+- task guard merge commit 与唯一恢复 tag：提交创建后补录于本节并同步三份任务记录。
+
+- `AD-NOTICE-01`（既有提示模块续修 / common）：PR #583 `091a5a494507ecd44f77577396621e520c399bdc` 仅提取广告拦截成功提示开关，默认开启、关闭不影响统计/去广/既有文案；独立实现 cef16f4e86a7687c8c3a573eaf6aea69416f5f30，双端编译及各27项定向测试通过（合计54）；已随 C-PR583-DEV1-INTEGRATION 本地合入，未推送；详见[唯一任务记录](AD-NOTICE-01-ad-notice-total-duration.md)。
+
 - `C-TV-PERF-05`（common/电视播放基线）：5556/Leanback ARMv7、生成的离线 AVC+PCM、真实 Exo 首帧、前后跳转和释放。独立包 3/3 会话通过，原 APK 和主偏好本轮前后不变；仅设备测试及基线：[唯一任务文档](C-TV-PERF-05-playback-baseline.md)。
 - `C-TV-PERF-06`（common/电视持续播放基线）：5556/Leanback ARMv7，隔离播放 344.8 秒，7/7 样本和清理门禁通过；记录 PSS、解码掉帧与缓冲欠载，不改生产行为：[唯一任务文档](C-TV-PERF-06-playback-soak.md)。
 - `C-TV-PERF-07`（common/电视卡片绑定）：在三种电视卡片重绑时复用点击/长按回调，保持分派与图片清理；ARMv7 定向 2/2：[唯一任务文档](C-TV-PERF-07-card-binding.md)。
@@ -63,6 +74,8 @@
 | 插入需求 | `AV-DIAG-01` | 通用/App，Exo → MPV → IJK | 无 ADB 音视频分层诊断、脱敏和可判读的日志导出 | D0–D5实现/产物补齐，覆盖与验证见14.13–14.14；设备/性能待用户实测 | [AV-DIAG-01-playback-diagnostics.md](AV-DIAG-01-playback-diagnostics.md) |
 | 22 | `E9-3` | Exo/App | 普通 HEVC 硬解 + Vulkan/libplacebo 的 DV5 色彩映射默认准入 | 2026-09-12默认准入已实现，三个定向测试类及 Mobile/Leanback arm64 Java 编译通过；保留原生杜比和设备能力门控，待新版包原场景复测 | [E9-3-exo-dv5-vulkan-renderer.md](E9-3-exo-dv5-vulkan-renderer.md) |
 | P2 子阶段 | `P2-4` | MPV/native/App | Android BL 硬解 + EL 软解 + GPU FEL 重建，新增手动选择项 | 日志33否决9.20的整体性能收益；9.22完成跨项目/二进制复核，推荐先修正重复建链，再做绑定类型/外部图像对照；新方案未实施，电视实时性能未验收 | [P2-4-mpv-android-fel.md](P2-4-mpv-android-fel.md) |
+| `C-TV-MANAGE-PAGE-QR` | common / TV + mobile UI | 标准二维码渲染和共享管理页 LAN QR | 上游 `948e38fa43e934b069b1b70dc1470a11f7427e79` 窄适配为 `aabc9dd05913e5923ea0d7097f3135ff40aa7a17`；二维码渲染/布局定向 10 项在 dev1 两端通过；无设备相机实扫 | [C-TV-MANAGE-PAGE-QR.md](C-TV-MANAGE-PAGE-QR.md) |
+| `C-TV-HISTORY-INITIAL-FOCUS` | common / TV UI | TV 历史页首条记录首次显示时可用遥控器立即操作 | 窄适配 PR #583 `4ec15e42339d32a6fdf378376da45f3b13f8a8f3` 为 `d1ac784bb8ff164e7577d393c9fd32b19e76dc19`；TvStateSurfaceContractTest 10/10、Leanback ARM64 Debug Java 编译通过；本环境无 TV-capable 目标设备，未声称遥控实机验收；已随 C-PR583-DEV1-INTEGRATION 本地合入，详见唯一任务文档 | [C-TV-HISTORY-INITIAL-FOCUS.md](C-TV-HISTORY-INITIAL-FOCUS.md) |
 | 38 | `P9-MPV-BLURAY-MENU` | MPV/native/App | HDMV Blu-ray 菜单画面、按钮高亮、方向/确认/返回/Popup、菜单跳转与 still frame；BD-J 无提示回退现状 | 2026-09-11父菜单未命中修复已实现，定向验证及构建通过，用户测试确认并要求tag | [P9-MPV-BLURAY-MENU.md](P9-MPV-BLURAY-MENU.md) |
 
 | 上游同步 | `C123` | common / 上游同步 | 完整合并 `webhtv/webhtv:Silent1566@fbe5fe91db9ba41fd380929ebc039a699dba463b` 至 `dev1`，保留本地播放/字幕/爬虫保护 | 已实现、验证与两轴复审闭合：15提交、29上游路径、7文件36冲突；双端Java/mobile测试Java通过，18类186测试0失败/错误/跳过；服务实例与无Call重试回归红绿闭合。原子合并提交由 `Task-Guard: C123` 定位、恢复标签为 `recovery/C123/`；仅本地，不推送。SDK27测试路径不代表SDK28或真机渲染，旧清理模块诊断缺陷经用户选择不扩范围 | [C123-upstream-sync-silent1566.md](C123-upstream-sync-silent1566.md) |

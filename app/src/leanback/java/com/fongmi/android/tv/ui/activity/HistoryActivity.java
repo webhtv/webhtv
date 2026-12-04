@@ -31,6 +31,7 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
     private ActivityHistoryBinding mBinding;
     private HistoryAdapter mAdapter;
     private final FocusRestorer mFocusRestorer = new FocusRestorer();
+    private boolean initialHistoryFocusHandled;
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, HistoryActivity.class));
@@ -106,7 +107,13 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
         History focused = position < 0 || position >= mAdapter.getItemCount() ? null : mAdapter.getItem(position);
         mAdapter.setItems(History.getForDisplay(), () -> {
             if (mAdapter.getItemCount() == 0) mAdapter.setDelete(false);
-            else if (focused != null) restoreFocus(reposition(focused, position));
+            else if (focused != null) {
+                initialHistoryFocusHandled = true;
+                restoreFocus(reposition(focused, position));
+            } else if (!initialHistoryFocusHandled) {
+                initialHistoryFocusHandled = true;
+                restoreFocus(0);
+            }
         });
     }
 
