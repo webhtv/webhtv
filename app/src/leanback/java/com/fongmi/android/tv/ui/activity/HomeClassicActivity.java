@@ -157,8 +157,9 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         super.onCreate(savedInstanceState);
         // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
         AppExitGuard.clear();
-        // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次（幂等）。
-        Server.get().start();
+        // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次；
+        // 这里同步等到端口真正就绪再继续，后面所有配置加载都依赖真实端口（曾因 -1 坏地址导致 PQ 全灭）。
+        if (!Server.get().awaitReady(2000)) SpiderDebug.log("startup", "home classic server not ready");
         Server.startAnchor();
         if (Prefers.getBoolean("skip_startup", false)) {
             Prefers.remove("skip_startup");
@@ -1201,11 +1202,9 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         PreviousProcessCrashRecovery.release(this);
         if (mWeb != null) mWeb.destroy();
         DLNARendererService.stop(this);
-        LiveConfig.get().clear();
-        VodConfig.get().clear();
-        OkHttp.get().clear();
-        Source.get().exit();
-        Server.get().stop();
+        // 公共单例不归首页生命周期：切布局时新首页先起来、本实例后销毁，在这里清 VodConfig/BaseLoader
+        // 会把新首页刚装配好的 XBPQ jar 装载与 27 条 PQ 站点一起清空。退出走 confirmExitHome 的显式全停。
+        SpiderDebug.log("startup", "home destroy classic keep shared");
         super.onDestroy();
     }
 

@@ -2,6 +2,7 @@ package com.fongmi.android.tv.server;
 
 import android.content.Context;
 import android.content.Intent;
+import android.os.SystemClock;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.service.MainProcessService;
@@ -109,11 +110,42 @@ public class Server {
     }
 
     public String getAddress(boolean local) {
-        // 自愈：./ 与 clan:// 链接经 UrlUtil.convert 走到这里拼端口。端口无效说明服务
-        // 没起来（如启动早期 start 失败被吞），此时现场补启动一次，避免拼出
-        // http://127.0.0.1:-1/... 坏地址（PQ 源 jar/ext 由此加载失败）。start 幂等。
-        if (Proxy.getPort() <= 0) start();
+        // 端口无效说明服务还没绑上（启动早期被退出闸门跳过，或绑定正在进行）：
+        // 这里同步等到端口就绪，绝不能把 http://127.0.0.1:-1/... 这种坏地址传出去。
+        if (Proxy.getPort() <= 0 && !awaitReady(1000)) {
+            SpiderDebug.log("server", "address invalid port=-1 guard=%s", String.valueOf(AppExitGuard.pending()));
+        }
         return "http://" + (local ? "127.0.0.1" : hostAddress()) + ":" + Proxy.getPort();
+    }
+
+    /**
+     * 同步把本地服务端口等到就绪。start() 本身是同步绑定，正常情况下第一次调用就返回；
+     * 只有"绑定已被别的线程在做"或"刚被退出闸门跳过"时才需要等。
+     * 端口没定下来之前，任何 UrlUtil.convert 都只能拼出 : -1 的坏地址，所以调用方宁可等。
+     */
+    public boolean awaitReady(long timeoutMs) {
+        if (Proxy.getPort() > 0) return true;
+        if (AppExitGuard.pending()) {
+            // 用户按返回键退出过：此时起来的进程是后台复活，不允许起服务，直接返回不等待。
+            SpiderDebug.log("server", "await ready skipped: user exited");
+            return false;
+        }
+        start();
+        long deadline = SystemClock.elapsedRealtime() + Math.max(0, timeoutMs);
+        while (Proxy.getPort() <= 0) {
+            if (AppExitGuard.pending()) break; // 用户已退出：这是后台复活，不允许起服务
+            if (SystemClock.elapsedRealtime() >= deadline) break;
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            start();
+        }
+        boolean ready = Proxy.getPort() > 0;
+        if (!ready) SpiderDebug.log("server", "await ready failed port=-1 timeout=%s guard=%s", String.valueOf(timeoutMs), String.valueOf(AppExitGuard.pending()));
+        return ready;
     }
 
     /** 本机对局域网上报的地址。 */

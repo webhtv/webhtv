@@ -9,6 +9,7 @@ import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.utils.AppExitGuard;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.UrlUtil;
@@ -71,7 +72,12 @@ abstract class BaseConfig {
                 if (isLoaded()) return;
                 beforeLoad();
                 if (config == null) config = defaultConfig();
-                if (!originPrivateLoad) Server.get().start();
+                // 配置必须在本地服务端口定下来之后再加载：端口还是 -1 时，convert 出来的
+                // http://127.0.0.1:-1/... 会让 PQ 的 jar/ext 整批加载失败。这里同步等到就绪。
+                if (!originPrivateLoad && !Server.get().awaitReady(2000) && AppExitGuard.pending()) {
+                    SpiderDebug.log("server", "config load deferred: server not ready guard=true");
+                    return;
+                }
                 load(config);
                 onLoadSuccess();
             }
@@ -124,7 +130,11 @@ abstract class BaseConfig {
     protected void loadConfig(int id, Config config, Callback callback) {
         try {
             BaseLoader.get().awaitClear();
-            if (!originPrivateLoad) Server.get().start();
+            if (!originPrivateLoad && !Server.get().awaitReady(2000) && AppExitGuard.pending()) {
+                // 用户已退出后由服务拉起的进程：不起服务、不加载配置，界面起来时会重新触发。
+                SpiderDebug.log("server", "config load deferred: server not ready guard=true");
+                return;
+            }
             OkHttp.cancel(getTag());
             load(config);
             if (taskId.get() != id) return;

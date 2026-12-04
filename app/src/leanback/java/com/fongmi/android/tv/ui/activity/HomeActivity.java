@@ -166,6 +166,34 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private final Runnable mTypeSwitch = this::switchType;
     private final Runnable mWebConfirmLongPress = this::triggerWebFocusedLongPress;
     private final Runnable mDelayedInitConfig = this::initConfig;
+
+    /** 定制布局下本实例只是跳板：不建界面、不排任务、销毁时也不拆公共装载层。 */
+    private boolean mBridgeOnly;
+    /** 兜底：转交彻底失败时用本标记让本类放弃跳板、直接渲染原生首页，界面一定出得来。 */
+    public static final String EXTRA_FORCE_NATIVE = "home_force_native";
+    /** 转交目标页后最多等这么久再退出，兜住"目标页没起来/onStop 没回调"的极端情况。 */
+    private static final long BRIDGE_FINISH_FALLBACK_MS = 5000;
+    /** 单次转交后等目标页起来的观察窗口。 */
+    private static final long BRIDGE_SETTLE_MS = 1200;
+    private boolean mBridgeHandedOff;
+    private boolean mBridgeCovered;
+    private int mBridgeAttempt;
+    private final Runnable mBridgeFinish = () -> {
+        if (!isFinishing() && !isDestroyed()) finish();
+    };
+    private final Runnable mBridgeCheck = () -> {
+        if (isFinishing() || isDestroyed() || mBridgeCovered) return;
+        SpiderDebug.log("startup", "home bridge attempt=%d not-covered", mBridgeAttempt);
+        if (mBridgeAttempt >= 2) {
+            // 转交两种方式都没把定制首页拉起来：本实例改渲染原生首页，保证界面可用。
+            SpiderDebug.log("startup", "home bridge all attempts failed, render native");
+            mBridgeOnly = false;
+            getIntent().putExtra(EXTRA_FORCE_NATIVE, true);
+            recreate();
+            return;
+        }
+        bridgeAttempt();
+    };
     private final Runnable mDelayedPermissionRequest = () -> {
         if (!isFinishing() && !isDestroyed()) PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this));
     };
@@ -213,18 +241,19 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             // 早期版本把“切定制布局”放在它前面就 finish，系统判为未调用父类，
             // 直接抛 SuperNotCalledException 崩在启动期（电视端表现为无法启动）。
             super.onCreate(savedInstanceState);
-            if (Setting.isHomeClassicLayout()) {
-                // 外部入口（搜索、打开视频、历史快捷方式等）仍可能直接落到本类，这里按设置转交。
-                Intent intent = new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
-                startActivity(intent);
-                finish();
-                overridePendingTransition(0, 0);
+            if (Setting.isHomeClassicLayout() && !isForceNative()) {
+                // 外部入口（搜索、打开视频、历史快捷方式、桌面缓存的旧组件）仍可能直接落到本类，这里按设置转交。
+                // 转交不在 onCreate 里做（此刻本页还不可见，Android 10+ 会按后台启动拦掉，目标页连日志都没有），
+                // 交给 onPostResume；目标页入栈后再退出，任务栈不会出现空窗口。
+                mBridgeOnly = true;
+                SpiderDebug.log("startup", "home bridge pending layout=classic fallback=%sms", String.valueOf(BRIDGE_FINISH_FALLBACK_MS));
                 return;
             }
             // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
             AppExitGuard.clear();
-            // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次（幂等）。
-            Server.get().start();
+            // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次；
+            // 同步等到端口就绪再继续，避免后续配置加载拿到 http://127.0.0.1:-1 坏地址。
+            if (!Server.get().awaitReady(2000)) SpiderDebug.log("startup", "home server not ready");
             Server.startAnchor();
             if (Prefers.getBoolean("skip_startup", false)) {
                 Prefers.remove("skip_startup");
@@ -241,6 +270,14 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         long startupStart = StartupTrace.begin();
         boolean startupOk = false;
         try {
+            mBridgeOnly = Setting.isHomeClassicLayout() && !isForceNative();
+            if (mBridgeOnly) {
+                // 定制布局由 HomeClassicActivity 承载：这里只做转交，不再建分类页/推荐位，
+                // 也不注册首帧回调，避免两套首页同时装载配置与 jar。
+                SpiderDebug.log("startup", "home bridge-only skip initView layout=classic");
+                startupOk = true;
+                return;
+            }
             SpiderDebug.log("startup", "home initView start cost=%sms", System.currentTimeMillis() - App.time());
             mResult = Result.empty();
             mHomeResult = Result.empty();
@@ -259,6 +296,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void initAfterFirstFrame() {
+        if (mBridgeOnly) return;
         StartupTrace.marker("home.after_predraw");
         SpiderDebug.log("startup", "home first frame cost=%sms", System.currentTimeMillis() - App.time());
         App.post(mDelayedInitConfig, 80);
@@ -697,7 +735,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private boolean isTopRow(int position) {
-        int history = mAdapter.indexOf(R.string.home_history);
+        int history = mAdapter.indexOf(R.string.home_recent);
         return history == -1 || position < history;
     }
 
@@ -809,7 +847,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private void setAdapter() {
         mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HistoryPresenter(this));
         mAdapter.add(new ListRow(mFuncAdapter = new ArrayObjectAdapter(new FuncPresenter(this))));
-        if (Setting.isHomeHistory()) mAdapter.add(R.string.home_history);
+        if (Setting.isHomeHistory()) mAdapter.add(R.string.home_recent);
         mAdapter.add(R.string.home_recommend);
     }
 
@@ -1126,8 +1164,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             removeHistoryRows();
             return;
         }
-        int headerIndex = mAdapter.indexOf(R.string.home_history);
-        if (headerIndex == -1) mAdapter.add(getRecommendHeaderIndex(), R.string.home_history);
+        int headerIndex = mAdapter.indexOf(R.string.home_recent);
+        if (headerIndex == -1) mAdapter.add(getRecommendHeaderIndex(), R.string.home_recent);
         List<History> items = History.getForDisplay();
         int historyIndex = getHistoryIndex();
         int recommendIndex = getRecommendIndex();
@@ -1139,7 +1177,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void removeHistoryRows() {
-        int headerIndex = mAdapter.indexOf(R.string.home_history);
+        int headerIndex = mAdapter.indexOf(R.string.home_recent);
         if (headerIndex == -1) return;
         int recommendIndex = mAdapter.indexOf(R.string.home_recommend);
         mAdapter.removeItems(headerIndex, recommendIndex - headerIndex);
@@ -1177,7 +1215,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private int getHistoryIndex() {
-        return mAdapter.indexOf(R.string.home_history) + 1;
+        return mAdapter.indexOf(R.string.home_recent) + 1;
     }
 
     private int getRecommendIndex() {
@@ -1215,6 +1253,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         switch (event.getType()) {
             case HOME:
                 setTitle();
+                getHistory();
                 dismissStateIfConfigured();
                 SpiderDebug.log("site-dialog", "home refresh start key=%s homePage=%s", getHome().getKey(), getHome().hasHomePage());
                 if (mWeb != null && mWeb.isVisible()) {
@@ -1775,12 +1814,64 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         }, 300);
     }
 
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // 跳板实例：目标首页已经把本页盖住（说明它真的进来了），这时候才退出，任务栈里始终有目标页。
+        if (mBridgeOnly) {
+            mBridgeCovered = true;
+            if (!isFinishing()) {
+                SpiderDebug.log("startup", "home bridge covered attempt=%d, finish bridge", mBridgeAttempt);
+                finish();
+            }
+        }
+    }
+
+    @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        if (!mBridgeOnly || mBridgeHandedOff) return;
+        mBridgeHandedOff = true;
+        App.post(mBridgeFinish, BRIDGE_FINISH_FALLBACK_MS);
+        bridgeAttempt();
+    }
+
+    private boolean isForceNative() {
+        Intent intent = getIntent();
+        return intent != null && intent.getBooleanExtra(EXTRA_FORCE_NATIVE, false);
+    }
+
+    /** 与入口页同样的逐级尝试：干净 Intent / 原样拷贝启动器 Intent；都不行则由调用方改渲染原生。 */
+    private void bridgeAttempt() {
+        mBridgeAttempt++;
+        String kind = mBridgeAttempt == 1 ? "clean" : "copy-launcher";
+        Intent intent = mBridgeAttempt == 1 ? new Intent(this, HomeClassicActivity.class) : new Intent(getIntent()).setClass(this, HomeClassicActivity.class);
+        SpiderDebug.log("startup", "home bridge attempt=%d kind=%s", mBridgeAttempt, kind);
+        try {
+            startActivity(intent);
+            overridePendingTransition(0, 0);
+        } catch (Throwable e) {
+            SpiderDebug.log("startup", "home bridge attempt=%d kind=%s failed type=%s msg=%s", mBridgeAttempt, kind, e.getClass().getSimpleName(), String.valueOf(e.getMessage()));
+        }
+        App.post(mBridgeCheck, BRIDGE_SETTLE_MS);
+    }
+
     private void cancelPendingStartupTasks() {
         App.removeCallbacks(mDelayedInitConfig, mDelayedPermissionRequest, mDelayedDlnaStart);
     }
 
     @Override
     protected void onDestroy() {
+        if (mBridgeOnly) {
+            // 跳板实例不持有任何首页资源：只放掉启动闸门，别动 VodConfig/BaseLoader/Server，
+            // 否则会把真正在跑的 HomeClassicActivity 正在使用的 jar 装载一起清掉（XBPQ PQ 站点即因此全灭）。
+            App.post(mBridgeFinish, -1);
+            App.post(mBridgeCheck, -1);
+            PreviousProcessCrashRecovery.release(this);
+            cancelPendingStartupTasks();
+            super.onDestroy();
+            return;
+        }
         PreviousProcessCrashRecovery.release(this);
         invalidatePendingFocusRequests();
         if (mFolder != null) mFolder.clearContentFocusRequest();
@@ -1788,11 +1879,10 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         cancelPendingStartupTasks();
         if (mWeb != null) mWeb.destroy();
         DLNARendererService.stop(this);
-        LiveConfig.get().clear();
-        VodConfig.get().clear("leanback-home-destroy");
-        OkHttp.get().clear();
-        Source.get().exit();
-        Server.get().stop();
+        // 公共单例（LiveConfig/VodConfig/BaseLoader/OkHttp/Source/Server）归进程与显式路径所有，不归首页生命周期：
+        // 退出走 confirmExitHome 的 Server.shutdown + killProcess，换配置走 reloadConfig 的 clear(reason)。
+        // 在这里随手清会误伤刚刚接手首页的新实例（切布局时 XBPQ jar 装载与 PQ 站点因此全灭）。
+        SpiderDebug.log("startup", "home destroy native keep shared");
         super.onDestroy();
     }
 

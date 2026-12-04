@@ -289,6 +289,11 @@ public class App extends Application implements Application.ActivityLifecycleCal
             SpiderDebug.log("build", "version=%s(%s) tag=%s rev=%s state=%s mode=%s", BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.BUILD_TAG, rev(), BuildConfig.GIT_STATE, BuildConfig.FLAVOR_mode);
         }
         Server.get().start();
+        // 端口有没有真的绑上是后面所有 clan:// 转 http 地址的前提；这一步被退出闸门挡掉时
+        // 端口会停在 -1，日志里必须一眼能看到，否则又只能靠现象倒推。
+        if (com.fongmi.android.tv.server.Server.isPublicProcess()) {
+            com.github.catvod.crawler.SpiderDebug.log("server", "port after app start=%s guard=%s", String.valueOf(com.github.catvod.Proxy.getPort()), String.valueOf(com.fongmi.android.tv.utils.AppExitGuard.pending()));
+        }
         if (!Server.isPublicProcess() && !lightweightProcess) HelperProcessGuard.attach(this);
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.isWorker()) return;
         if (lightweightProcess) return;

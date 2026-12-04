@@ -21,6 +21,7 @@
     <string name="control_compact_episode_title">Compact title</string>
     <string name="control_track">Track</string>
     <string name="home_history">History</string>
+    <string name="home_recent">Recent</string>
     <string name="home_history_button">History</string>
     <string name="home_recommend">Recommend</string>
     <string name="setting_home_buttons">Home buttons</string>

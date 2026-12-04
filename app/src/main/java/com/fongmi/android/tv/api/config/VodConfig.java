@@ -24,6 +24,7 @@ import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.setting.InterfaceFailoverPolicy;
 import com.fongmi.android.tv.setting.InterfaceFailoverState;
@@ -691,15 +692,24 @@ public class VodConfig extends BaseConfig {
     }
 
     private void initSites(Config config, String globalSpider, JsonObject object) {
-        String spider = TextUtils.isEmpty(globalSpider) ? UrlUtil.convert("./jars/XBPQ.jar") : globalSpider;
-        BaseLoader.get().parseJar(spider, true);
+        String spider = TextUtils.isEmpty(globalSpider) ? xbpqJar() : globalSpider;
+        if (TextUtils.isEmpty(spider)) {
+            SpiderDebug.log("config-sites", "site init aborted: xbpq jar url unavailable");
+        } else {
+            BaseLoader.get().parseJar(spider, true);
+        }
         List<Site> sites = new ArrayList<>();
         if (Setting.isSourceAllowed(Setting.SOURCE_VOD_URL)) {
             sites.addAll(Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new)));
         }
-        List<Site> fileSites = loadFileSites(XBPQ_JAR);
+        List<Site> fileSites = loadFileSites(spider);
+        SpiderDebug.log("config-sites", "file-sites built=%s jsonAllowed=%s mask=%s", String.valueOf(fileSites.size()), String.valueOf(Setting.isSourceAllowed(Setting.SOURCE_SITES_JSON)), String.valueOf(Setting.getSourceBlockMask()));
         sites.addAll(0, fileSites);
         setSites(sites);
+        String _pq = String.valueOf(sites.stream().filter(it -> it.getName().endsWith("| PQ")).count());
+        String _js = String.valueOf(sites.stream().filter(it -> it.getName().endsWith("| JS")).count());
+        String _py = String.valueOf(sites.stream().filter(it -> it.getName().endsWith("| PY")).count());
+        SpiderDebug.log("config-sites", "total=%s pq=%s js=%s py=%s vodUrl=%s jsonDir=%s", String.valueOf(sites.size()), _pq, _js, _py, String.valueOf(Setting.isSourceAllowed(Setting.SOURCE_VOD_URL)), String.valueOf(new File(CLAN_ROOT + "sites-json").isDirectory()));
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
         CustomCspSetting.Result custom = CustomCspSetting.inject(getSites());
@@ -841,49 +851,101 @@ public class VodConfig extends BaseConfig {
     // ==================== 文件站点加载器 ====================
 
     private static final String CLAN_ROOT = Path.root() + "/tvbox/";
-    private static final String XBPQ_JAR = UrlUtil.convert("./jars/XBPQ.jar");
+    /** XBPQ.jar 的引用保持原始写法：**不在类初始化时**转换成 http 地址。
+     * 早前写成 static final = UrlUtil.convert(...)，求值时机落在"本地服务端口还没绑上"的窗口，
+     * 结果被永久固化成 http://127.0.0.1:-1/file/...，parseJar 请求时抛 Invalid URL port: "-1"，
+     * json 分支整段异常、PQ 站点整批归零。现在改成每次用之前现算。 */
+    private static final String XBPQ_JAR = "./jars/XBPQ.jar";
+
+    /** 本地文件必须经本地 HTTP 服务读取（直读 /storage 会被分区存储权限挡住），
+     *  所以转换前先把端口同步等到就绪，绝不允许拼出 : -1 的坏地址。 */
+    private static String serveUrl(String url) {
+        if (!Server.get().awaitReady(2000)) SpiderDebug.log("config-sites", "url convert without port url=%s", url);
+        return UrlUtil.convert(url);
+    }
+
+    private static String xbpqJar() {
+        File local = new File(CLAN_ROOT + "jars/XBPQ.jar");
+        if (local.exists()) return serveUrl("./jars/XBPQ.jar");
+        SpiderDebug.log("config-sites", "pq warn reason=no-local-jar path=%s", local.getAbsolutePath());
+        return null;
+    }
 
     private List<Site> loadFileSites(String globalSpider) {
         List<Site> result = new ArrayList<>();
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_JSON)) {
-            try { result.addAll(loadXbpqSites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(loadXbpqSites(globalSpider)); } catch (Throwable e) { logFileSites("json", e); }
         }
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_JS)) {
-            try { result.addAll(loadJsSites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(loadJsSites(globalSpider)); } catch (Throwable e) { logFileSites("js", e); }
         }
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_PY)) {
-            try { result.addAll(loadPySites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(loadPySites(globalSpider)); } catch (Throwable e) { logFileSites("py", e); }
         }
         if (Setting.isIdjSitesEnabled()) {
-            try { result.addAll(IdjPluginStore.sites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(IdjPluginStore.sites(globalSpider)); } catch (Throwable e) { logFileSites("idj", e); }
         }
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_RAW)) {
-            try { result.addAll(loadRawSites(globalSpider)); } catch (Throwable ignored) {}
+            try { result.addAll(loadRawSites(globalSpider)); } catch (Throwable e) { logFileSites("raw", e); }
         }
         return result;
+    }
+
+    /** 文件源分支以前一律静默丢弃异常，PQ 站点整批消失时无从判断；这里把来源与异常原文留痕。 */
+    private static void logFileSites(String branch, Throwable e) {
+        Throwable cause = e.getCause() == null ? e : e.getCause();
+        SpiderDebug.log("config-sites", "file-sites error branch=%s type=%s msg=%s", branch, cause.getClass().getSimpleName(), String.valueOf(cause.getMessage()));
+        SpiderDebug.log("config-sites", e);
     }
 
     private List<Site> loadXbpqSites(String globalSpider) {
         File dir = new File(CLAN_ROOT + "sites-json");
         List<Site> result = new ArrayList<>();
-        if (!dir.exists() || !dir.isDirectory()) return result;
+        if (!dir.exists() || !dir.isDirectory()) {
+            SpiderDebug.log("config-sites", "pq skip reason=no-dir path=%s", dir.getAbsolutePath());
+            return result;
+        }
         List<File> files = listSorted(dir);
-        if (files.isEmpty()) return result;
-        // 本地 ./jars/XBPQ.jar 不存在时回退全局 spider（可为 http，由 parseJar 下载加载）；
-        // 注意 XBPQ_JAR 已被 convert 成 http 地址，本地是否存在必须看真实文件路径。
-        String jar = !new File(CLAN_ROOT + "jars/XBPQ.jar").exists() && !TextUtils.isEmpty(globalSpider) ? globalSpider : XBPQ_JAR;
+        if (files.isEmpty()) {
+            SpiderDebug.log("config-sites", "pq skip reason=empty-dir path=%s", dir.getAbsolutePath());
+            return result;
+        }
+        // jar 地址由调用方解析好传进来（本地文件走本地服务读，直读受分区存储限制）；
+        // 万一为空就现算一次，仍然为空说明本地 jar 缺失，逐个文件照建但运行时会失败，留日志。
+        boolean localJar = new File(CLAN_ROOT + "jars/XBPQ.jar").exists();
+        String jar = !TextUtils.isEmpty(globalSpider) ? globalSpider : xbpqJar();
+        if (TextUtils.isEmpty(jar)) {
+            // jar 地址都拿不到（本地 jar 缺失且没有全局 spider）：建出来的站点运行时也一定失败，直接留痕退出。
+            SpiderDebug.log("config-sites", "pq skip reason=no-jar files=%s dir=%s", String.valueOf(files.size()), dir.getAbsolutePath());
+            return result;
+        }
+        SpiderDebug.log("config-sites", "pq scan files=%s dir=%s localJar=%s jar=%s", String.valueOf(files.size()), dir.getAbsolutePath(), String.valueOf(localJar), jar);
         BaseLoader.get().parseJar(jar, true);
         for (File file : files) {
-            FileMeta meta = parseFileMeta(file.getName());
-            if (meta.name.isEmpty()) continue;
-            Site site = Site.get("XBPQ_" + file.getName() + "_file", meta.name);
-            site.setType(3);
-            site.setApi("csp_XBPQ");
-            site.setExt(UrlUtil.convert("clan://sites-json/" + file.getName()));
-            site.setJar(jar);
-            site.setName(meta.name + " | PQ");
-            meta.apply(site);
-            result.add(site);
+            try {
+                FileMeta meta = parseFileMeta(file.getName());
+                if (meta.name.isEmpty()) {
+                    SpiderDebug.log("config-sites", "pq skip name-empty file=%s", file.getName());
+                    continue;
+                }
+                Site site = Site.get("XBPQ_" + file.getName() + "_file", meta.name);
+                site.setType(3);
+                site.setApi("csp_XBPQ");
+                site.setExt(serveUrl("clan://sites-json/" + file.getName()));
+                site.setJar(jar);
+                site.setName(meta.name + " | PQ");
+                meta.apply(site);
+                result.add(site);
+            } catch (Throwable e) {
+                // 单个文件坏掉只丢它自己，不能像以前那样让整批 PQ 站点归零；异常原文与堆栈都留痕。
+                SpiderDebug.log("config-sites", "pq skip file=%s type=%s msg=%s", file.getName(), e.getClass().getSimpleName(), String.valueOf(e.getMessage()));
+                SpiderDebug.log("config-sites", e);
+            }
+        }
+        SpiderDebug.log("config-sites", "pq built=%s", String.valueOf(result.size()));
+        if (result.isEmpty()) {
+            // 目录里明明有文件却一个都没产出：说明整批走了同一处跳过/异常，这条必须能查到。
+            SpiderDebug.log("config-sites", "pq zero files=%s dir=%s", String.valueOf(files.size()), dir.getAbsolutePath());
         }
         return result;
     }
@@ -898,7 +960,7 @@ public class VodConfig extends BaseConfig {
             if (meta.name.isEmpty()) continue;
             Site site = Site.get("JS_" + file.getName() + "_file", meta.name);
             site.setType(3);
-            site.setApi(UrlUtil.convert("clan://sites-js/api/" + file.getName()));
+            site.setApi(serveUrl("clan://sites-js/api/" + file.getName()));
             site.setJar(globalSpider);
             site.setName(meta.name + " | JS");
             meta.apply(site);
@@ -917,7 +979,7 @@ public class VodConfig extends BaseConfig {
             if (meta.name.isEmpty()) continue;
             Site site = Site.get("PY_" + file.getName() + "_file", meta.name);
             site.setType(3);
-            site.setApi(UrlUtil.convert("clan://sites-py/" + file.getName()));
+            site.setApi(serveUrl("clan://sites-py/" + file.getName()));
             site.setJar(globalSpider);
             site.setName(meta.name + " | PY");
             meta.apply(site);

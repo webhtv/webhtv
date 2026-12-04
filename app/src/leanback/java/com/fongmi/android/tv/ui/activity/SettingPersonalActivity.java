@@ -44,6 +44,7 @@ public class SettingPersonalActivity extends BaseActivity {
             R.id.fullscreenMenuKey,
             R.id.homeMenuKey,
             R.id.homeLayout,
+            R.id.homeVodAutoLoad,
             R.id.homeButtons,
             R.id.homeHistory,
             R.id.playBackToDetail,
@@ -97,6 +98,7 @@ public class SettingPersonalActivity extends BaseActivity {
         mBinding.fullscreenMenuKey.setOnClickListener(this::setFullscreenMenuKey);
         mBinding.homeMenuKey.setOnClickListener(this::setHomeMenuKey);
         mBinding.homeLayout.setOnClickListener(this::setHomeLayout);
+        mBinding.homeVodAutoLoad.setOnClickListener(this::setHomeVodAutoLoad);
         mBinding.homeButtons.setOnClickListener(this::setHomeButtons);
         mBinding.homeHistory.setOnClickListener(this::setHomeHistory);
         mBinding.playBackToDetail.setOnClickListener(this::setPlayBackToDetail);
@@ -161,6 +163,8 @@ public class SettingPersonalActivity extends BaseActivity {
         // 定制布局里历史是一个可增删的按钮，不需要这个开关。
         mBinding.homeButtons.setVisibility(View.VISIBLE);
         mBinding.homeHistory.setVisibility(classic ? View.GONE : View.VISIBLE);
+        mBinding.homeVodAutoLoad.setVisibility(classic ? View.GONE : View.VISIBLE);
+        mBinding.homeVodAutoLoadText.setText(getSwitch(Setting.isHomeVodAutoLoad()));
         mBinding.homeButtonsText.setText(getString(R.string.home_buttons_selected, HomeButton.getVisibleButtons().size(), HomeButton.all().size()));
         mBinding.homeHistoryText.setText(getSwitch(Setting.isHomeHistory()));
         mBinding.playBackToDetailText.setText(getSwitch(Setting.isPlayBackToDetail()));
@@ -244,6 +248,14 @@ public class SettingPersonalActivity extends BaseActivity {
     /** 原生布局首页「最近观看」行的显示开关；定制布局里历史是可增删的按钮，不走这里。 */
     private void setHomeHistory(View view) {
         Setting.putHomeHistory(!Setting.isHomeHistory());
+        RefreshEvent.home();
+        setText();
+    }
+
+    /** 原生布局首页的分类标题行开关；关闭后首页只留推荐，分类只能从「点播」进入。 */
+    private void setHomeVodAutoLoad(View view) {
+        Setting.putHomeVodAutoLoad(!Setting.isHomeVodAutoLoad());
+        ConfigEvent.common();
         RefreshEvent.home();
         setText();
     }
