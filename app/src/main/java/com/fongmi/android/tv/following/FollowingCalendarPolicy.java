@@ -195,6 +195,7 @@ public final class FollowingCalendarPolicy {
                 reason = LocalReason.INVALID_DATA; warnings.add(new Warning(item, 0, WarningKind.SEASON_MISMATCH));
             }
             if (reason == null) reason = schedule.unavailableReason;
+            if (reason == LocalReason.LOADING) continue;
             if (reason != null) {
                 localRecords.add(new LocalRecord(item, reason, schedule == null ? "" : schedule.sanitizedError)); continue;
             }

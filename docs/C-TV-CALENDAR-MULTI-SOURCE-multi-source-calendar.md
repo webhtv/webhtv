@@ -14,6 +14,10 @@
   2. 为 TMDB / Bangumi / Trakt / 我的追更补齐响应内已有字段（`originalTitle` / `overview` / `year`），零额外请求支持列表项长按弹出详情弹窗（保留「续播 / 详情」或「站内搜索」动作）。
   3. 修复加载中切源被防抖吞掉与 `selectToday()` 未刷新跨周发现数据的竞态，并补充 `button.setSelected(selected)` 供无障碍与自动化校验。
   4. 36 例单元测试全过，Leanback 编译与 Mobile APK 打包安装通过，并在 `192.168.50.3:5555` 验证最近排期跳转、长按详情弹窗及切源重启持久化。
+- **`C-TV-CALENDAR-LOADING-FLICKER` 修复**：
+  - 根因：`FollowingCalendarPolicy.project` 将 `LocalReason.LOADING`（排期尚未返回）也放入 `localRecords`，导致刚进页面或点击刷新时先显示“本地记录”卡片，等排期返回后不在当前周的剧目（如《两京十五日》）又突然消失。手动刷新（`refresh=true`）本身已绕过缓存，无需缩短 `SEASON_CACHE_TTL`。
+  - 修复：在 `FollowingCalendarPolicy.project` 中跳过 `reason == LocalReason.LOADING` 的本地占位卡片，加载中仅展示进度条与 `排期加载中 X/Y 季`，排期就绪后仅展示真实命中当前周/月的剧集。
+  - 验证：新增 3 个 TDD 回归用例（`FollowingCalendarPolicyTest` 2 例 + `FollowingCalendarActivityTest` 1 例），39 例单元测试全过（0 失败，0 跳过），Leanback 编译与 Mobile APK 打包通过，已安装到 `192.168.50.3:5555` 并截图验证刷新加载期间不再闪现“本地记录”卡片。
 
 ---
 
