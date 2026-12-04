@@ -1758,6 +1758,10 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     @Override
     protected void onResume() {
         super.onResume();
+        // 跳板实例（定制布局经由 HomeClassicActivity 承载）不创建 mClock，
+        // 也不运行任何首页运行态逻辑；此前这里无条件 mClock.start()，
+        // 导致定制布局冷启动必崩（Unable to resume activity: Clock.start on null）。
+        if (mBridgeOnly) return;
         mClock.start();
         if (mWeb != null) mWeb.onResume();
         FollowingScheduler.ensurePeriodic(this);
@@ -1785,6 +1789,10 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Override
     protected void onPause() {
+        if (mBridgeOnly) {
+            super.onPause();
+            return;
+        }
         invalidatePendingFocusRequests();
         if (mFolder != null) mFolder.clearContentFocusRequest();
         mBinding.typeRecycler.removeCallbacks(mTypeSwitch);
