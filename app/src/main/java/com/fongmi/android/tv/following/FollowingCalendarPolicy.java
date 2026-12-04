@@ -17,16 +17,66 @@ public final class FollowingCalendarPolicy {
     private FollowingCalendarPolicy() { }
 
     public enum Source { NETWORK, FRESH_CACHE, STALE_CACHE, NONE }
+    public enum Provider { TMDB, BANGUMI, TRAKT }
+    public enum CalendarSource {
+        FOLLOWING, TMDB, BANGUMI, TRAKT, ALL;
+        public static CalendarSource fromName(String value) {
+            if (value == null) return FOLLOWING;
+            for (CalendarSource candidate : values()) {
+                if (candidate.name().equalsIgnoreCase(value.trim())) return candidate;
+            }
+            return FOLLOWING;
+        }
+        public boolean includesFollowing() { return this == FOLLOWING || this == ALL; }
+        public boolean includesTmdb() { return this == TMDB || this == ALL; }
+        public boolean includesBangumi() { return this == BANGUMI || this == ALL; }
+        public boolean includesTrakt() { return this == TRAKT || this == ALL; }
+    }
     public enum TemporalState { PAST, TODAY, FUTURE, UNKNOWN }
     public enum LocalReason { NO_IDENTITY, UNSUPPORTED, NO_CONFIG, LOADING, FAILED, EMPTY, INVALID_DATA, RATE_LIMITED }
     public enum WarningKind { SEASON_MISMATCH, INVALID_EPISODE, CONFLICTING_DATE }
 
+    public static final class DiscoveryEntry {
+        public final String identityKey, title, poster, name, searchKeyword, originalTitle, overview, year;
+        public final int seasonNumber, episodeNumber;
+        public final LocalDate date;
+        public final Provider provider;
+        public final boolean weekly;
+        public DiscoveryEntry(String identityKey, String title, String poster, String name,
+                              int seasonNumber, int episodeNumber, LocalDate date,
+                              Provider provider, boolean weekly, String searchKeyword) {
+            this(identityKey, title, poster, name, seasonNumber, episodeNumber, date, provider, weekly,
+                    searchKeyword, "", "", "");
+        }
+        public DiscoveryEntry(String identityKey, String title, String poster, String name,
+                              int seasonNumber, int episodeNumber, LocalDate date,
+                              Provider provider, boolean weekly, String searchKeyword,
+                              String originalTitle, String overview, String year) {
+            this.identityKey = text(identityKey);
+            this.title = text(title);
+            this.poster = text(poster);
+            this.name = text(name);
+            this.seasonNumber = seasonNumber;
+            this.episodeNumber = episodeNumber;
+            this.date = date;
+            this.provider = provider == null ? Provider.TMDB : provider;
+            this.weekly = weekly;
+            this.searchKeyword = text(searchKeyword).isEmpty() ? this.title : text(searchKeyword);
+            this.originalTitle = text(originalTitle);
+            this.overview = text(overview);
+            this.year = text(year);
+        }
+    }
+
     public static final class Episode {
         public final int seasonNumber, episodeNumber;
-        public final String name, airDate;
+        public final String name, airDate, overview;
         public Episode(int seasonNumber, int episodeNumber, String name, String airDate) {
+            this(seasonNumber, episodeNumber, name, airDate, "");
+        }
+        public Episode(int seasonNumber, int episodeNumber, String name, String airDate, String overview) {
             this.seasonNumber = seasonNumber; this.episodeNumber = episodeNumber;
-            this.name = text(name); this.airDate = airDate;
+            this.name = text(name); this.airDate = airDate; this.overview = text(overview);
         }
     }
 
@@ -46,20 +96,35 @@ public final class FollowingCalendarPolicy {
     }
 
     public static final class Entry {
-        public final String identityKey, title, poster, name;
+        public final String identityKey, title, poster, name, searchKeyword, originalTitle, overview, year;
         public final int seasonNumber, episodeNumber;
         public final LocalDate date;
         public final Source source;
+        public final Provider provider;
+        public final boolean weekly;
+        public final boolean discovery;
         public final TemporalState temporalState;
         public final boolean watched;
         public final long cachedAtMillis;
         public final String sanitizedError;
         private Entry(Following item, Episode episode, LocalDate date, SeasonSchedule schedule, LocalDate today) {
             identityKey = text(item.identityKey); title = text(item.vodName); poster = text(item.vodPic);
+            searchKeyword = title; originalTitle = ""; overview = episode.overview; year = "";
             name = episode.name; seasonNumber = episode.seasonNumber; episodeNumber = episode.episodeNumber;
-            this.date = date; source = schedule.source; cachedAtMillis = schedule.cachedAtMillis;
+            this.date = date; source = schedule.source; provider = Provider.TMDB; weekly = false; discovery = false;
+            cachedAtMillis = schedule.cachedAtMillis;
             sanitizedError = schedule.sanitizedError;
             watched = item.watchedSeason == seasonNumber && episodeNumber <= item.watchedEpisode;
+            temporalState = date == null ? TemporalState.UNKNOWN : date.isBefore(today) ? TemporalState.PAST
+                    : date.isAfter(today) ? TemporalState.FUTURE : TemporalState.TODAY;
+        }
+        private Entry(DiscoveryEntry discovery, LocalDate today) {
+            identityKey = discovery.identityKey; title = discovery.title; poster = discovery.poster;
+            searchKeyword = discovery.searchKeyword; originalTitle = discovery.originalTitle; overview = discovery.overview; year = discovery.year;
+            name = discovery.name; seasonNumber = discovery.seasonNumber; episodeNumber = discovery.episodeNumber;
+            this.date = discovery.date; source = Source.NETWORK; provider = discovery.provider;
+            weekly = discovery.weekly; this.discovery = true; cachedAtMillis = 0; sanitizedError = "";
+            watched = false;
             temporalState = date == null ? TemporalState.UNKNOWN : date.isBefore(today) ? TemporalState.PAST
                     : date.isAfter(today) ? TemporalState.FUTURE : TemporalState.TODAY;
         }
@@ -110,6 +175,11 @@ public final class FollowingCalendarPolicy {
     }
 
     public static CalendarProjection project(List<Following> items, Map<String, SeasonSchedule> schedules, LocalDate today) {
+        return project(items, schedules, Collections.emptyList(), today);
+    }
+
+    public static CalendarProjection project(List<Following> items, Map<String, SeasonSchedule> schedules,
+                                             List<DiscoveryEntry> discoveryEntries, LocalDate today) {
         NavigableMap<LocalDate, List<Entry>> days = new TreeMap<>();
         List<Entry> undated = new ArrayList<>();
         List<LocalRecord> localRecords = new ArrayList<>();
@@ -125,6 +195,7 @@ public final class FollowingCalendarPolicy {
                 reason = LocalReason.INVALID_DATA; warnings.add(new Warning(item, 0, WarningKind.SEASON_MISMATCH));
             }
             if (reason == null) reason = schedule.unavailableReason;
+            if (reason == LocalReason.LOADING) continue;
             if (reason != null) {
                 localRecords.add(new LocalRecord(item, reason, schedule == null ? "" : schedule.sanitizedError)); continue;
             }
@@ -144,6 +215,22 @@ public final class FollowingCalendarPolicy {
             for (Entry entry : episodes.values()) {
                 if (entry.date == null) undated.add(entry);
                 else days.computeIfAbsent(entry.date, key -> new ArrayList<>()).add(entry);
+            }
+        }
+        Set<String> followingKeys = new HashSet<>();
+        for (Map.Entry<LocalDate, List<Entry>> day : days.entrySet()) {
+            for (Entry existing : day.getValue()) {
+                followingKeys.add(existing.identityKey + "|" + day.getKey());
+            }
+        }
+        Set<String> seenDiscovery = new HashSet<>();
+        if (discoveryEntries != null) {
+            for (DiscoveryEntry discovery : discoveryEntries) {
+                if (discovery == null || discovery.date == null) continue;
+                if (followingKeys.contains(discovery.identityKey + "|" + discovery.date)) continue;
+                String dedupKey = discovery.identityKey + "|" + discovery.date + "|" + discovery.seasonNumber + "|" + discovery.episodeNumber;
+                if (!seenDiscovery.add(dedupKey)) continue;
+                days.computeIfAbsent(discovery.date, key -> new ArrayList<>()).add(new Entry(discovery, today));
             }
         }
         Comparator<Entry> order = Comparator.comparing((Entry e) -> e.title).thenComparing(e -> e.identityKey)

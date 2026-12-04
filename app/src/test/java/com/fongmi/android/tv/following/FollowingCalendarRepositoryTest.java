@@ -46,6 +46,42 @@ public class FollowingCalendarRepositoryTest {
         assertThrows(UnsupportedOperationException.class, () -> last.schedules.clear()); repo.close();
     }
 
+    @Test public void tmdbPublicSourceLoadsDiscoveryEntriesAndMissingKeyIsReportedWithoutRequest() {
+        ManualExecutor executor = new ManualExecutor();
+        List<FollowingCalendarRepository.CalendarSnapshot> events = new ArrayList<>();
+        AtomicInteger tmdbRequests = new AtomicInteger();
+        FollowingCalendarRepository repo = new FollowingCalendarRepository(
+                (i, s, c, r) -> { fail("TMDB public mode must not load per-following seasons"); return null; },
+                (week, cfg) -> {
+                    tmdbRequests.incrementAndGet();
+                    return Collections.singletonList(new DiscoveryEntry("tmdb:tv:7", "Show", "", "", 0, 0,
+                            week, Provider.TMDB, false, "Show"));
+                },
+                today -> Collections.emptyList(),
+                (week, clientId) -> Collections.emptyList(),
+                () -> config("key"), () -> "", executor, clock);
+        repo.load(Collections.emptyList(), CalendarSource.TMDB, LocalDate.of(2026, 11, 26), false, events::add);
+        assertEquals(1, executor.queue.size());
+        executor.runAll();
+        FollowingCalendarRepository.CalendarSnapshot snapshot = events.get(events.size() - 1);
+        assertEquals(1, tmdbRequests.get());
+        assertEquals(CalendarSource.TMDB, snapshot.calendarSource);
+        assertEquals("tmdb:tv:7", snapshot.project(LocalDate.of(2026, 11, 26)).days.values().iterator().next().get(0).identityKey);
+        repo.close();
+
+        ManualExecutor noKeyExecutor = new ManualExecutor();
+        List<FollowingCalendarRepository.CalendarSnapshot> noKeyEvents = new ArrayList<>();
+        FollowingCalendarRepository noKeyRepo = new FollowingCalendarRepository(
+                (i, s, c, r) -> { fail("No TMDB key must not request"); return null; },
+                (week, cfg) -> { fail("No TMDB key must not request public schedule"); return Collections.emptyList(); },
+                today -> Collections.emptyList(), (week, clientId) -> Collections.emptyList(),
+                () -> config(""), () -> "", noKeyExecutor, clock);
+        noKeyRepo.load(Collections.emptyList(), CalendarSource.TMDB, LocalDate.of(2026, 11, 26), false, noKeyEvents::add);
+        assertEquals(0, noKeyExecutor.queue.size());
+        assertEquals("TMDB API key not configured", noKeyEvents.get(0).discoveryError);
+        noKeyRepo.close();
+    }
+
     @Test public void partialFailureDoesNotLoseSuccessAndNeverWritesInput() {
         ManualExecutor executor = new ManualExecutor(); List<FollowingCalendarRepository.CalendarSnapshot> events = new ArrayList<>();
         Following a = item("a",1), b = item("b",2);
