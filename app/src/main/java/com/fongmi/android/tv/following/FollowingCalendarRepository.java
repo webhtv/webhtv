@@ -281,7 +281,8 @@ public final class FollowingCalendarRepository implements AutoCloseable {
         for (JsonElement value : array) {
             if (!value.isJsonObject()) { episodes.add(new Episode(requestedSeason, 0, "", null)); continue; }
             JsonObject episode = value.getAsJsonObject();
-            episodes.add(new Episode(integer(episode, "season_number"), integer(episode, "episode_number"), string(episode,"name"), string(episode,"air_date")));
+            episodes.add(new Episode(integer(episode, "season_number"), integer(episode, "episode_number"),
+                    string(episode,"name"), string(episode,"air_date"), string(episode,"overview")));
         }
         return new SeasonSchedule(integer(body,"season_number"), episodes, Source.valueOf(result.origin.name()),
                 result.cachedAtMillis, result.sanitizedError, result.retryAtMillis, null);

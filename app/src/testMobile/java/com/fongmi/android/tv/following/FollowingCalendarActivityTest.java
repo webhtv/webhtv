@@ -230,6 +230,20 @@ public class FollowingCalendarActivityTest {
         assertFalse(loader.refreshed);
     }
 
+    /** 当前周/月无排期但历史/未来有排期时，定位到最近的排期日期。 */
+    @Test
+    public void nearestScheduledDayFindsClosestAiringDate() {
+        LocalDate today = LocalDate.of(2026, 12, 4);
+        Following alpha = following("tmdb:tv:900001:s1", "Alpha", 900001, 1, 0);
+        Map<String, SeasonSchedule> schedules = new LinkedHashMap<>();
+        schedules.put(alpha.identityKey, schedule(1, Source.NETWORK,
+                new Episode(1, 1, "Ep1", "2026-11-20", "Intro")));
+        FollowingCalendarPolicy.CalendarProjection projection = FollowingCalendarPolicy.project(
+                List.of(alpha), schedules, today);
+        assertEquals(LocalDate.of(2026, 11, 20), FollowingCalendarViewModel.nearestScheduledDay(projection, today));
+        assertEquals("Intro", projection.days.get(LocalDate.of(2026, 11, 20)).get(0).overview);
+    }
+
     /** 显式刷新才允许 refresh=true。 */
     @Test
     public void explicitLoadCarriesRefreshFlag() {

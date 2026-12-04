@@ -38,6 +38,9 @@ public class FollowingCalendarEntryAdapter extends RecyclerView.Adapter<Followin
 
         default void onDiscoveryEntry(Entry entry) {
         }
+
+        default void onEntryLongClick(Entry entry) {
+        }
     }
 
     private static final class Row {
@@ -151,8 +154,13 @@ public class FollowingCalendarEntryAdapter extends RecyclerView.Adapter<Followin
         bindPoster(holder.binding.entryPoster, row.poster);
         holder.binding.entryRow.setOnClickListener(view -> {
             if (listener == null) return;
-            if (row.discoveryEntry != null) listener.onDiscoveryEntry(row.discoveryEntry);
+            if (row.discoveryEntry != null && row.discoveryEntry.discovery) listener.onDiscoveryEntry(row.discoveryEntry);
             else if (!TextUtils.isEmpty(row.identityKey)) listener.onEntryIdentity(row.identityKey);
+        });
+        holder.binding.entryRow.setOnLongClickListener(view -> {
+            if (listener == null || row.discoveryEntry == null) return false;
+            listener.onEntryLongClick(row.discoveryEntry);
+            return true;
         });
     }
 
@@ -210,7 +218,7 @@ public class FollowingCalendarEntryAdapter extends RecyclerView.Adapter<Followin
             if (status.length() > 0) status.append(" · ");
             status.append(entry.sanitizedError);
         }
-        return new Row(null, entry.title, episode.toString(), status.toString(), entry.identityKey, entry.poster, null, true, false);
+        return new Row(null, entry.title, episode.toString(), status.toString(), entry.identityKey, entry.poster, entry, true, false);
     }
 
     private static String providerLabel(Context context, com.fongmi.android.tv.following.FollowingCalendarPolicy.Provider provider) {

@@ -23,7 +23,7 @@ public class TmdbCalendarClientTest {
 
     private static JsonObject dayBody(String title, int id) {
         return JsonParser.parseString("{\"results\":[{\"id\":" + id + ",\"name\":\"" + title
-                + "\",\"original_name\":\"Original\",\"first_air_date\":\"2020-01-01\",\"poster_path\":\"/poster.jpg\",\"vote_average\":8.2,\"adult\":false}]}").getAsJsonObject();
+                + "\",\"original_name\":\"Original\",\"overview\":\"Overview text\",\"first_air_date\":\"2020-01-01\",\"poster_path\":\"/poster.jpg\",\"vote_average\":8.2,\"adult\":false}]}").getAsJsonObject();
     }
 
     @Test public void loadsEachDayInTheWeekAndAssociatesTheRequestedAiringDate() throws Exception {
@@ -40,6 +40,9 @@ public class TmdbCalendarClientTest {
         assertEquals("tmdb:tv:116", entries.get(0).identityKey);
         assertEquals(Provider.TMDB, entries.get(0).provider);
         assertTrue(entries.get(0).poster.contains("poster.jpg"));
+        assertEquals("Original", entries.get(0).originalTitle);
+        assertEquals("Overview text", entries.get(0).overview);
+        assertEquals("2020", entries.get(0).year);
     }
 
     @Test public void skipsAdultAndInvalidRowsAndLimitsResultsPerDay() {

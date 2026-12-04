@@ -3143,6 +3143,13 @@
     <string name="following_calendar_empty_week">本周暂无排期</string>
     <string name="following_calendar_month_scroll">滑动查看整月</string>
     <string name="following_calendar_empty_month">本月暂无排期</string>
+    <string name="following_calendar_empty_range_nearest">%1$s · 最近排期：%2$s（点击跳转）</string>
+    <string name="following_calendar_detail_original">原名：%1$s</string>
+    <string name="following_calendar_detail_year">年份：%1$s</string>
+    <string name="following_calendar_detail_air_date">排期：%1$s</string>
+    <string name="following_calendar_detail_no_overview">该数据源未返回简介。</string>
+    <string name="following_calendar_detail_open">续播 / 详情</string>
+    <string name="following_calendar_detail_search">站内搜索</string>
     <string name="following_calendar_day_label">%1$d月%2$d日</string>
     <string name="following_calendar_day_label_year">%1$d年%2$d月%3$d日</string>
     <string name="following_calendar_day_label_near">%1$d/%2$d</string>

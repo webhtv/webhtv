@@ -200,6 +200,18 @@ public class FollowingCalendarViewModel extends ViewModel {
         return userSelected && sectionPosition >= 0;
     }
 
+    public static LocalDate nearestScheduledDay(CalendarProjection projection, LocalDate reference) {
+        if (projection == null || projection.days.isEmpty()) return null;
+        if (reference == null) return projection.days.firstKey();
+        LocalDate floor = projection.days.floorKey(reference);
+        LocalDate ceiling = projection.days.ceilingKey(reference);
+        if (floor == null) return ceiling;
+        if (ceiling == null) return floor;
+        long floorDist = Math.abs(java.time.temporal.ChronoUnit.DAYS.between(floor, reference));
+        long ceilDist = Math.abs(java.time.temporal.ChronoUnit.DAYS.between(reference, ceiling));
+        return ceilDist <= floorDist ? ceiling : floor;
+    }
+
     public static boolean hasDaySection(List<Section> sections, LocalDate day) {
         for (Section section : sections) {
             if (section.kind == Section.Kind.DAY && day != null && day.equals(section.day)) return true;

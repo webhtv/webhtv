@@ -30,7 +30,7 @@ public class TraktCalendarClientTest {
     public void convertsUtcTimestampsToShanghaiDateAndFiltersWindow() {
         String body = """
                 [
-                  {"first_aired":"2026-11-15T16:00:00Z","episode":{"season":2,"number":5,"title":"Ep5"},"show":{"title":"ShowA","ids":{"tmdb":42,"trakt":99},"images":{"poster":["media.trakt.tv/a.jpg"]}}},
+                  {"first_aired":"2026-11-15T16:00:00Z","episode":{"season":2,"number":5,"title":"Ep5"},"show":{"title":"ShowA","year":2024,"overview":"Show overview","ids":{"tmdb":42,"trakt":99},"images":{"poster":["media.trakt.tv/a.jpg"]}}},
                   {"first_aired":"2026-11-15T15:59:59Z","episode":{"season":2,"number":4,"title":"TooEarly"},"show":{"title":"ShowA","ids":{"tmdb":42,"trakt":99}}},
                   {"first_aired":"2026-11-17T08:00:00+08:00","episode":{"season":1,"number":1,"title":"Ep1"},"show":{"title":"ShowB","ids":{"trakt":200}}}
                 ]
@@ -46,6 +46,8 @@ public class TraktCalendarClientTest {
         assertEquals("https://media.trakt.tv/a.jpg", first.poster);
         assertEquals(Provider.TRAKT, first.provider);
         assertFalse(first.weekly);
+        assertEquals("Show overview", first.overview);
+        assertEquals("2024", first.year);
 
         DiscoveryEntry second = entries.get(1);
         assertEquals("trakt:show:200", second.identityKey);

@@ -24,7 +24,7 @@ public class BangumiCalendarClientTest {
         String body = """
                 [
                   {"weekday":{"id":1},"items":[
-                    {"id":101,"type":2,"name":"Original","name_cn":"中文名","air_date":"2026-10-01","rating":{"score":7.5},"images":{"large":"http://lain.bgm.tv/pic/cover/a.jpg"}},
+                    {"id":101,"type":2,"name":"Original","name_cn":"中文名","air_date":"2026-10-01","summary":"番剧简介","rating":{"score":7.5},"images":{"large":"http://lain.bgm.tv/pic/cover/a.jpg"}},
                     {"id":102,"type":2,"name":"NSFW","nsfw":true},
                     {"id":103,"type":1,"name":"Book"},
                     {"id":104,"type":2,"name":"Future","air_date":"2026-12-01"}
@@ -44,6 +44,9 @@ public class BangumiCalendarClientTest {
         assertEquals(Provider.BANGUMI, first.provider);
         assertTrue(first.weekly);
         assertEquals("★ 7.5", first.name);
+        assertEquals("Original", first.originalTitle);
+        assertEquals("番剧简介", first.overview);
+        assertEquals("2026", first.year);
 
         DiscoveryEntry second = entries.get(1);
         assertEquals("FallbackName", second.title);

@@ -3151,6 +3151,13 @@
     <string name="following_calendar_empty_week">No episodes scheduled this week</string>
     <string name="following_calendar_month_scroll">Swipe to see the whole month</string>
     <string name="following_calendar_empty_month">No episodes scheduled this month</string>
+    <string name="following_calendar_empty_range_nearest">%1$s · Nearest schedule: %2$s (tap to jump)</string>
+    <string name="following_calendar_detail_original">Original title: %1$s</string>
+    <string name="following_calendar_detail_year">Year: %1$s</string>
+    <string name="following_calendar_detail_air_date">Air date: %1$s</string>
+    <string name="following_calendar_detail_no_overview">No synopsis returned by this source.</string>
+    <string name="following_calendar_detail_open">Open / Resume</string>
+    <string name="following_calendar_detail_search">Search in app</string>
     <string name="following_calendar_day_label">%1$d-%2$02d</string>
     <string name="following_calendar_day_label_year">%1$d-%2$02d-%3$02d</string>
     <string name="following_calendar_day_label_near">%1$d/%2$d</string>

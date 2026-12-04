@@ -37,7 +37,7 @@ public final class FollowingCalendarPolicy {
     public enum WarningKind { SEASON_MISMATCH, INVALID_EPISODE, CONFLICTING_DATE }
 
     public static final class DiscoveryEntry {
-        public final String identityKey, title, poster, name, searchKeyword;
+        public final String identityKey, title, poster, name, searchKeyword, originalTitle, overview, year;
         public final int seasonNumber, episodeNumber;
         public final LocalDate date;
         public final Provider provider;
@@ -45,6 +45,13 @@ public final class FollowingCalendarPolicy {
         public DiscoveryEntry(String identityKey, String title, String poster, String name,
                               int seasonNumber, int episodeNumber, LocalDate date,
                               Provider provider, boolean weekly, String searchKeyword) {
+            this(identityKey, title, poster, name, seasonNumber, episodeNumber, date, provider, weekly,
+                    searchKeyword, "", "", "");
+        }
+        public DiscoveryEntry(String identityKey, String title, String poster, String name,
+                              int seasonNumber, int episodeNumber, LocalDate date,
+                              Provider provider, boolean weekly, String searchKeyword,
+                              String originalTitle, String overview, String year) {
             this.identityKey = text(identityKey);
             this.title = text(title);
             this.poster = text(poster);
@@ -55,15 +62,21 @@ public final class FollowingCalendarPolicy {
             this.provider = provider == null ? Provider.TMDB : provider;
             this.weekly = weekly;
             this.searchKeyword = text(searchKeyword).isEmpty() ? this.title : text(searchKeyword);
+            this.originalTitle = text(originalTitle);
+            this.overview = text(overview);
+            this.year = text(year);
         }
     }
 
     public static final class Episode {
         public final int seasonNumber, episodeNumber;
-        public final String name, airDate;
+        public final String name, airDate, overview;
         public Episode(int seasonNumber, int episodeNumber, String name, String airDate) {
+            this(seasonNumber, episodeNumber, name, airDate, "");
+        }
+        public Episode(int seasonNumber, int episodeNumber, String name, String airDate, String overview) {
             this.seasonNumber = seasonNumber; this.episodeNumber = episodeNumber;
-            this.name = text(name); this.airDate = airDate;
+            this.name = text(name); this.airDate = airDate; this.overview = text(overview);
         }
     }
 
@@ -83,7 +96,7 @@ public final class FollowingCalendarPolicy {
     }
 
     public static final class Entry {
-        public final String identityKey, title, poster, name, searchKeyword;
+        public final String identityKey, title, poster, name, searchKeyword, originalTitle, overview, year;
         public final int seasonNumber, episodeNumber;
         public final LocalDate date;
         public final Source source;
@@ -96,7 +109,7 @@ public final class FollowingCalendarPolicy {
         public final String sanitizedError;
         private Entry(Following item, Episode episode, LocalDate date, SeasonSchedule schedule, LocalDate today) {
             identityKey = text(item.identityKey); title = text(item.vodName); poster = text(item.vodPic);
-            searchKeyword = title;
+            searchKeyword = title; originalTitle = ""; overview = episode.overview; year = "";
             name = episode.name; seasonNumber = episode.seasonNumber; episodeNumber = episode.episodeNumber;
             this.date = date; source = schedule.source; provider = Provider.TMDB; weekly = false; discovery = false;
             cachedAtMillis = schedule.cachedAtMillis;
@@ -107,7 +120,7 @@ public final class FollowingCalendarPolicy {
         }
         private Entry(DiscoveryEntry discovery, LocalDate today) {
             identityKey = discovery.identityKey; title = discovery.title; poster = discovery.poster;
-            searchKeyword = discovery.searchKeyword;
+            searchKeyword = discovery.searchKeyword; originalTitle = discovery.originalTitle; overview = discovery.overview; year = discovery.year;
             name = discovery.name; seasonNumber = discovery.seasonNumber; episodeNumber = discovery.episodeNumber;
             this.date = discovery.date; source = Source.NETWORK; provider = discovery.provider;
             weekly = discovery.weekly; this.discovery = true; cachedAtMillis = 0; sanitizedError = "";

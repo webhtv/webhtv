@@ -228,7 +228,7 @@ public class FollowingCalendarActivity extends AppCompatActivity
      */
     private void refreshItems(boolean refresh) {
         CalendarSnapshot snapshot = viewModel.snapshot();
-        if (refresh && snapshot != null && snapshot.loading) return;
+        if (refresh && snapshot != null && snapshot.loading && snapshot.calendarSource == calendarSource) return;
         int issued = ++loadEpoch;
         Task.execute(() -> {
             List<Following> list = FollowingStore.list();
@@ -259,6 +259,7 @@ public class FollowingCalendarActivity extends AppCompatActivity
         anchor = today;
         selectedDate = today;
         scrollPending = false;
+        if (calendarSource.includesTmdb() || calendarSource.includesTrakt()) refreshItems(false);
         render();
     }
 
@@ -268,7 +269,8 @@ public class FollowingCalendarActivity extends AppCompatActivity
         LocalDate today = viewModel.today();
         if (selectedDate == null) selectedDate = today;
         if (anchor == null) anchor = selectedDate;
-        CalendarSnapshot snapshot = viewModel.snapshot();
+        CalendarSnapshot rawSnapshot = viewModel.snapshot();
+        CalendarSnapshot snapshot = rawSnapshot != null && rawSnapshot.calendarSource != calendarSource ? null : rawSnapshot;
         CalendarProjection projection = snapshot == null ? null : snapshot.project(today);
         Grid grid = currentGrid();
 
@@ -318,9 +320,18 @@ public class FollowingCalendarActivity extends AppCompatActivity
         boolean emptyDay = settled && !nothing && !FollowingCalendarViewModel.hasDaySection(sections, selectedDate);
         binding.empty.setVisibility(nothing && !hasFollowings ? View.VISIBLE : View.GONE);
         binding.dayNotice.setVisibility(emptyDay || emptyRange ? View.VISIBLE : View.GONE);
-        binding.dayNotice.setText(emptyRange
-                ? getString(mode == Mode.WEEK ? R.string.following_calendar_empty_week : R.string.following_calendar_empty_month)
-                : getString(R.string.following_calendar_empty_day));
+        LocalDate nearest = emptyRange ? FollowingCalendarViewModel.nearestScheduledDay(projection, anchor) : null;
+        if (emptyRange && nearest != null) {
+            String base = getString(mode == Mode.WEEK ? R.string.following_calendar_empty_week : R.string.following_calendar_empty_month);
+            String dateLabel = FollowingCalendarEntryAdapter.dayLabel(this, nearest, today);
+            binding.dayNotice.setText(getString(R.string.following_calendar_empty_range_nearest, base, dateLabel));
+            binding.dayNotice.setOnClickListener(view -> onSelectDay(nearest));
+        } else {
+            binding.dayNotice.setOnClickListener(null);
+            binding.dayNotice.setText(emptyRange
+                    ? getString(mode == Mode.WEEK ? R.string.following_calendar_empty_week : R.string.following_calendar_empty_month)
+                    : getString(R.string.following_calendar_empty_day));
+        }
         int position = entryAdapter.indexOfDay(selectedDate);
         if (FollowingCalendarViewModel.shouldScrollToSection(scrollPending, position)) scrollToSelection(position);
         scrollPending = false;
@@ -423,6 +434,43 @@ public class FollowingCalendarActivity extends AppCompatActivity
         SearchActivity.direct(this, keyword);
     }
 
+    @Override
+    public void onEntryLongClick(Entry entry) {
+        if (entry == null) return;
+        StringBuilder details = new StringBuilder();
+        if (entry.originalTitle != null && !entry.originalTitle.isEmpty() && !entry.originalTitle.equals(entry.title)) {
+            details.append(getString(R.string.following_calendar_detail_original, entry.originalTitle)).append("\n");
+        }
+        if (entry.year != null && !entry.year.isEmpty()) {
+            details.append(getString(R.string.following_calendar_detail_year, entry.year)).append("\n");
+        }
+        if (entry.date != null) {
+            details.append(getString(R.string.following_calendar_detail_air_date, entry.date.toString())).append("\n");
+        }
+        if (entry.episodeNumber > 0) {
+            details.append(getString(R.string.following_calendar_episode, entry.seasonNumber, entry.episodeNumber));
+            if (entry.name != null && !entry.name.isEmpty()) details.append(" · ").append(entry.name);
+            details.append("\n");
+        } else if (entry.name != null && !entry.name.isEmpty()) {
+            details.append(entry.name).append("\n");
+        }
+        if (details.length() > 0) details.append("\n");
+        details.append(entry.overview != null && !entry.overview.isEmpty()
+                ? entry.overview
+                : getString(R.string.following_calendar_detail_no_overview));
+
+        int actionLabel = entry.discovery ? R.string.following_calendar_detail_search : R.string.following_calendar_detail_open;
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(entry.title)
+                .setMessage(details.toString().trim())
+                .setPositiveButton(actionLabel, (dialog, which) -> {
+                    if (entry.discovery) onDiscoveryEntry(entry);
+                    else onEntryIdentity(entry.identityKey);
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     private void bindSourceButtons() {
         binding.sourceFollowing.setOnClickListener(view -> selectCalendarSource(CalendarSource.FOLLOWING));
         binding.sourceTmdb.setOnClickListener(view -> selectCalendarSource(CalendarSource.TMDB));
@@ -440,7 +488,7 @@ public class FollowingCalendarActivity extends AppCompatActivity
         if (source == null) return;
         calendarSource = source;
         Setting.putCalendarSource(source.name());
-        renderSourceButtons();
+        render();
         if (source == CalendarSource.TMDB && !tmdbReady()) {
             showTmdbConfigDialog();
             return;
@@ -476,6 +524,7 @@ public class FollowingCalendarActivity extends AppCompatActivity
     }
 
     private void styleSourceButton(MaterialButton button, boolean selected, int accent, int text, int card, int edge) {
+        button.setSelected(selected);
         button.setBackgroundTintList(ColorStateList.valueOf(selected ? accent : card));
         button.setTextColor(selected ? Color.WHITE : text);
         button.setStrokeColor(ColorStateList.valueOf(selected ? accent : edge));

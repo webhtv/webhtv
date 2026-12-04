@@ -112,19 +112,13 @@ public final class TraktCalendarClient {
             if (season < 0 || number <= 0) continue;
             String epTitle = string(episode, "title");
             String poster = extractImage(obj(show, "images"), "poster");
+            String year = integer(show, "year") > 0 ? String.valueOf(integer(show, "year")) : "";
+            String originalTitle = string(show, "original_title");
             String key = id + "|" + aired + "|s" + season + "e" + number;
             entries.putIfAbsent(key, new DiscoveryEntry(
-                    id,
-                    title,
-                    poster,
-                    epTitle,
-                    season,
-                    number,
-                    aired,
-                    Provider.TRAKT,
-                    false,
-                    title
-            ));
+                    id, title, poster, epTitle, season, number, aired,
+                    Provider.TRAKT, false, title, originalTitle,
+                    string(show, "overview"), year));
         }
         return new ArrayList<>(entries.values());
     }

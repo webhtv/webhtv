@@ -9,7 +9,11 @@
 - **回滚锚点**：`aa8516b6c0564918bfc771337ab99d8f8e207e9f`
 - **验证结果**：
   - `bash gradlew :app:testMobileArm64_v8aDebugUnitTest --tests 'com.fongmi.android.tv.following.BangumiCalendarClientTest' --tests 'com.fongmi.android.tv.following.TraktCalendarClientTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarPolicyTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarRepositoryTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarActivityTest' :app:compileLeanbackArm64_v8aDebugJavaWithJavac`：BUILD SUCCESSFUL；32 tests passed (0 failed, 0 skipped)。
-- **下一步**：已完成 `C-TV-CALENDAR-TMDB-UI` 补强：增加 TMDB 公共剧集排期数据源（`TmdbService.discoverAiringDay` + `TmdbCalendarClient`），并将顶栏与数据源切换拆分为双行：顶栏保留完整「追剧日历 + 周|月 + 今天 + 刷新」，下方为横向胶囊栏「我的追更 / TMDB / Bangumi / Trakt / 全部」。35 例单元测试全过、Leanback 编译通过、已覆盖安装至 `192.168.50.3:5555`。
+- **下一步**：已完成 `C-TV-CALENDAR-PERSISTENCE-DETAILS` 补强：
+  1. 定位模拟器「我的追更刚进来有数据随后消失」原因：本地追更剧集已播日期为 11/20、11/29，不在当前周（11/30–12/6），加载中显示本地占位记录，排期回来后投影为空；新增 `FollowingCalendarViewModel.nearestScheduledDay`，空周/空月提示展示最近排期日期并支持点击直接跳转。
+  2. 为 TMDB / Bangumi / Trakt / 我的追更补齐响应内已有字段（`originalTitle` / `overview` / `year`），零额外请求支持列表项长按弹出详情弹窗（保留「续播 / 详情」或「站内搜索」动作）。
+  3. 修复加载中切源被防抖吞掉与 `selectToday()` 未刷新跨周发现数据的竞态，并补充 `button.setSelected(selected)` 供无障碍与自动化校验。
+  4. 36 例单元测试全过，Leanback 编译与 Mobile APK 打包安装通过，并在 `192.168.50.3:5555` 验证最近排期跳转、长按详情弹窗及切源重启持久化。
 
 ---
 

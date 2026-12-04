@@ -130,9 +130,10 @@ public final class BangumiCalendarClient {
         if (id <= 0) return null;
         long type = integer(subject, "type");
         if (type != 2L || isAdult(subject)) return null;
+        String originalName = string(subject, "name");
         String name = string(subject, "name_cn");
         if (name.isEmpty()) name = string(subject, "nameCN");
-        if (name.isEmpty()) name = string(subject, "name");
+        if (name.isEmpty()) name = originalName;
         if (name.isEmpty()) return null;
         LocalDate premiere = FollowingCalendarPolicy.parseAirDate(firstNonEmpty(
                 string(subject, "air_date"),
@@ -142,18 +143,11 @@ public final class BangumiCalendarClient {
         String pic = extractPoster(subject);
         String score = extractScore(subject);
         String subTitle = score.isEmpty() ? "" : ("★ " + score);
+        String year = premiere == null ? "" : String.valueOf(premiere.getYear());
         return new DiscoveryEntry(
-                "bangumi:subject:" + id,
-                name,
-                pic,
-                subTitle,
-                0,
-                0,
-                date,
-                Provider.BANGUMI,
-                true,
-                name
-        );
+                "bangumi:subject:" + id, name, pic, subTitle, 0, 0, date,
+                Provider.BANGUMI, true, name, originalName,
+                firstNonEmpty(string(subject, "summary"), string(subject, "short_summary")), year);
     }
 
     static String extractPoster(JsonObject subject) {

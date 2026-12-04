@@ -3044,6 +3044,13 @@
     <string name="following_calendar_week_label">%1$d/%2$d – %3$d/%4$d</string>
     <string name="following_calendar_week_range">%1$d月%2$d日 – %3$d月%4$d日</string>
     <string name="following_calendar_empty_month">本月暫無排期</string>
+    <string name="following_calendar_empty_range_nearest">%1$s · 最近排期：%2$s（點擊跳轉）</string>
+    <string name="following_calendar_detail_original">原名：%1$s</string>
+    <string name="following_calendar_detail_year">年份：%1$s</string>
+    <string name="following_calendar_detail_air_date">排期：%1$s</string>
+    <string name="following_calendar_detail_no_overview">該資料來源未返回簡介。</string>
+    <string name="following_calendar_detail_open">續播 / 詳情</string>
+    <string name="following_calendar_detail_search">站內搜尋</string>
     <string name="following_calendar_empty_week">本週暫無排期</string>
     <string name="following_calendar_month_scroll">滑動查看整月</string>
     <string name="following_calendar_day_label">%1$d月%2$d日</string>

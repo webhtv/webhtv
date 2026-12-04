@@ -75,19 +75,13 @@ public final class TmdbCalendarClient {
             String poster = posterPath.isEmpty() ? "" : TmdbProxy.imageUrl(imageBase, posterPath);
             String rating = formatVote(item.get("vote_average"));
             String sub = rating.isEmpty() ? "" : ("★ " + rating);
+            String originalTitle = string(item, "original_name");
+            String firstAirDate = string(item, "first_air_date");
+            String year = firstAirDate.length() >= 4 ? firstAirDate.substring(0, 4) : "";
             String key = "tmdb:tv:" + id;
             entries.putIfAbsent(key + "|" + date, new DiscoveryEntry(
-                    key,
-                    title,
-                    poster,
-                    sub,
-                    0,
-                    0,
-                    date,
-                    Provider.TMDB,
-                    false,
-                    title
-            ));
+                    key, title, poster, sub, 0, 0, date, Provider.TMDB, false, title,
+                    originalTitle, string(item, "overview"), year));
             if (++count >= 20) break;
         }
         return new ArrayList<>(entries.values());
