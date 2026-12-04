@@ -20,8 +20,12 @@ import com.fongmi.android.tv.databinding.DialogManagePageBinding;
 import com.fongmi.android.tv.service.ManageService;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
+import com.fongmi.android.tv.utils.QRCode;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.crawler.SpiderDebug;
+
+import java.net.URI;
+import java.util.Locale;
 
 public final class ManagePageDialog {
 
@@ -48,6 +52,13 @@ public final class ManagePageDialog {
         DialogManagePageBinding binding = DialogManagePageBinding.inflate(LayoutInflater.from(activity));
         binding.message.setText(activity.getString(R.string.manage_page_dialog_message, lanUrl, localUrl));
         setScrollHeight(activity, binding.contentScroll, 0.34f, 300);
+        if (isLanAddress(lanUrl)) {
+            android.graphics.Bitmap qr = QRCode.getLightBitmap(lanUrl, 160, 0);
+            if (qr != null) {
+                binding.qrImage.setImageBitmap(qr);
+                binding.qrArea.setVisibility(View.VISIBLE);
+            }
+        }
 
         Dialog dialog = LightDialog.create(activity, null, binding.getRoot(), 0.68f, 0.92f, 640);
         binding.open.setOnClickListener(v -> open(activity, localUrl));
@@ -58,6 +69,25 @@ public final class ManagePageDialog {
         });
         dialog.show();
         binding.open.requestFocus();
+    }
+
+    static boolean isLanAddress(String url) {
+        if (url == null) return false;
+        try {
+            URI uri = URI.create(url.trim());
+            String scheme = uri.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) return false;
+            String lower = host.toLowerCase(Locale.US);
+            if (lower.startsWith("[") && lower.endsWith("]")) lower = lower.substring(1, lower.length() - 1);
+            if ("localhost".equals(lower) || "127.0.0.1".equals(lower) || "0.0.0.0".equals(lower) || "::1".equals(lower)) {
+                return false;
+            }
+            return !lower.startsWith("127.") && !lower.startsWith("169.254.");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static void open(FragmentActivity activity, String url) {

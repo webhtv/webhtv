@@ -186,6 +186,27 @@ public class TvStateSurfaceContractTest {
         assertTrue("goHome 必须真的回首页", source.contains("HomeActivity.class"));
     }
 
+    @Test
+    public void historyInitialFocusFallbackIsOneShotAndPreservesCurrentItemFocus() throws Exception {
+        String source = read("app/src/leanback/java/com/fongmi/android/tv/ui/activity/HistoryActivity.java");
+        assertTrue("HistoryActivity must remember whether its initial list focus was handled",
+                source.contains("private boolean initialHistoryFocusHandled;"));
+        int from = source.indexOf("private void getHistory()");
+        int to = source.indexOf("private int reposition(", from);
+        assertTrue("getHistory callback should be present", from >= 0 && to > from);
+        String getHistory = source.substring(from, to);
+        int empty = getHistory.indexOf("if (mAdapter.getItemCount() == 0)");
+        int currentFocus = getHistory.indexOf("else if (focused != null)");
+        int initialFallback = getHistory.indexOf("else if (!initialHistoryFocusHandled)");
+        assertTrue("empty state remains first", empty >= 0 && empty < currentFocus);
+        assertTrue("existing focused item keeps priority", currentFocus < initialFallback);
+        int markRestored = getHistory.indexOf("initialHistoryFocusHandled = true;", initialFallback);
+        int firstItem = getHistory.indexOf("restoreFocus(0);", markRestored);
+        assertTrue("one-shot guard is set before restoring first row", initialFallback < markRestored && markRestored < firstItem);
+        assertFalse("an unconditional first-row fallback must not run on every refresh",
+                getHistory.contains("else restoreFocus(0);"));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** 取某个 {@code @+id/xxx} 控件自身的属性文本。 */
