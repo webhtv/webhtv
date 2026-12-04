@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_comments_title">Comments</string>
+    <string name="metadata_comments_short">Short comments</string>
+    <string name="metadata_comments_review">Review summaries</string>
+    <string name="metadata_comments_more">Load more</string>
+    <string name="metadata_comments_retry">Retry</string>
+    <string name="metadata_comments_close">Close</string>
+    <string name="metadata_comments_open">Open original</string>
+    <string name="metadata_comments_loading">Loading comments…</string>
+    <string name="metadata_comments_disabled">Douban comments are disabled or unavailable.</string>
+    <string name="metadata_comments_no_match">No confirmed Douban match.</string>
+    <string name="metadata_comments_empty">No comments in this category.</string>
+    <string name="metadata_comments_filtered">No readable comments on this page.</string>
+    <string name="metadata_comments_unavailable">Comments unavailable. Try again.</string>
+    <string name="metadata_comments_error">Could not load comments.</string>
+    <string name="metadata_comments_rate_limited">Douban is limiting requests. Try again later.</string>
+    <string name="metadata_comments_no_browser">No app can open this link.</string>
+    <string name="metadata_comments_unknown_author">Unknown author</string>
+    <string name="metadata_comments_rating">Rating %1$s/%2$s</string>
+    <string name="metadata_comments_unrated">Unrated</string>
+    <string name="metadata_comments_votes">Helpful %1$d</string>
+    <string name="metadata_comments_replies">Replies %1$d</string>
+</resources>

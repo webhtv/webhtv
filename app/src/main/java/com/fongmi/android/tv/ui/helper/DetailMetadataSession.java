@@ -13,6 +13,7 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataRepository;
+import com.fongmi.android.tv.ui.dialog.MetadataCommentsDialog;
 import com.fongmi.android.tv.ui.dialog.MetadataMatchDialog;
 import com.fongmi.android.tv.utils.Task;
 
@@ -30,6 +31,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
     private final FragmentActivity activity;
     private final Engine engine;
     private MetadataMatchDialog dialog;
+    private MetadataCommentsDialog commentsDialog;
     private Resource resource;
     private Query query;
     private boolean closed;
@@ -40,9 +42,15 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
 
     public DetailMetadataSession(FragmentActivity activity, Consumer<DetailMetadata> render,
                                  Consumer<List<String>> renderPhotos) {
+        this(activity, render, renderPhotos, MetadataAccess.repository(), Task.largeExecutor(),
+                value -> MetadataAccess.currentResource(value.siteKey(), value.vodId()));
+    }
+
+    DetailMetadataSession(FragmentActivity activity, Consumer<DetailMetadata> render,
+                          Consumer<List<String>> renderPhotos, MetadataRepository repository, Executor worker,
+                          Engine.CurrentResource current) {
         this.activity = activity;
-        engine = new Engine(MetadataAccess.repository(), Task.largeExecutor(), activity::runOnUiThread,
-                value -> MetadataAccess.currentResource(value.siteKey(), value.vodId()),
+        engine = new Engine(repository, worker, activity::runOnUiThread, current,
                 MetadataPreferences::isEnabled, MetadataPreferences::policyRevision, value -> {
                     if (!closed && !activity.isFinishing() && !activity.isDestroyed()) render.accept(value);
                 }, renderPhotos == null ? null : photos -> {
@@ -64,7 +72,17 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
     public void showMatchDialog() {
         if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return;
         dismissDialog();
-        dialog = MetadataMatchDialog.show(activity, MetadataAccess.repository(), resource, query, engine::refresh);
+        dialog = MetadataMatchDialog.show(activity, engine.repository, resource, query, () -> {
+            dismissComments();
+            engine.refresh();
+        });
+    }
+
+    public void showCommentsDialog() {
+        if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (commentsDialog != null && commentsDialog.isShowing()) return;
+        dismissDialog();
+        commentsDialog = MetadataCommentsDialog.show(activity, engine.repository, resource, query);
     }
 
     public void reset() {
@@ -93,6 +111,12 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
     private void dismissDialog() {
         if (dialog != null) dialog.dismiss();
         dialog = null;
+        dismissComments();
+    }
+
+    private void dismissComments() {
+        if (commentsDialog != null) commentsDialog.dismiss();
+        commentsDialog = null;
     }
 
     static final class Engine {

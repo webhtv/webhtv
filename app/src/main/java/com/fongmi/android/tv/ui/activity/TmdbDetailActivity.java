@@ -401,6 +401,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private DetailRuntimeModePolicy.Decision activeRuntimeDecision;
     private DetailMetadataSession metadataSession;
     private final List<MaterialButton> metadataGalleryActions = new ArrayList<>();
+    private final List<MaterialButton> metadataCommentsActions = new ArrayList<>();
     private List<String> metadataGalleryPhotos = List.of();
     private MetadataGalleryDialog metadataGalleryDialog;
     private DetailMetadata metadataOverlay;
@@ -891,6 +892,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         activeSourceItem = null;
         activeRuntimeDecision = null;
         if (metadataSession != null) metadataSession.reset();
+        updateMetadataCommentsActions();
         metadataOverlay = null;
         rawSourceMetadata = null;
         rawMetadataQuery = null;
@@ -955,6 +957,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         binding.rematchTop.setOnClickListener(view -> onRematchActionClicked());
         binding.rematchFusion.setOnClickListener(view -> onRematchActionClicked());
         initMetadataGalleryActions();
+        initMetadataCommentsActions();
         binding.episodeTitle.setOnClickListener(view -> showManualTmdbSeasonDialog());
         binding.rematch.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });
         binding.rematchTop.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });
@@ -2144,6 +2147,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         setDetailActionButton(binding.rematchTop, colors);
         setDetailActionButton(binding.rematchFusion, colors);
         for (MaterialButton action : metadataGalleryActions) setDetailActionButton(action, colors);
+        for (MaterialButton action : metadataCommentsActions) setDetailActionButton(action, colors);
         setDetailActionButton(binding.changeSource, colors);
         setDetailActionButton(binding.changeSourceDetail, colors);
         setDetailActionButton(binding.themeModeTop, colors);
@@ -2626,6 +2630,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         rawSourceMetadata = null;
         rawMetadataQuery = null;
         if (metadataSession != null) metadataSession.reset();
+        updateMetadataCommentsActions();
         if (isOriginSession()) { loadOriginContent(); return; }
         int generation = ++loadGeneration;
         tmdbConfig = TmdbConfig.effectiveCurrent();
@@ -3994,6 +3999,55 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         return action;
     }
 
+    private void initMetadataCommentsActions() {
+        addMetadataCommentsAction(binding.rematch);
+        addMetadataCommentsAction(binding.rematchFusion);
+    }
+
+    private MaterialButton addMetadataCommentsAction(MaterialButton anchor) {
+        ViewGroup parent = (ViewGroup) anchor.getParent();
+        MaterialButton action = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        action.setId(View.generateViewId());
+        action.setTag("metadata_comments_action");
+        action.setFocusableInTouchMode(false);
+        action.setText(R.string.metadata_comments_title);
+        action.setTextSize(TypedValue.COMPLEX_UNIT_PX, anchor.getTextSize());
+        action.setTypeface(anchor.getTypeface());
+        action.setAllCaps(false);
+        action.setSingleLine(true);
+        action.setEllipsize(TextUtils.TruncateAt.END);
+        action.setIncludeFontPadding(anchor.getIncludeFontPadding());
+        action.setMinWidth(anchor.getMinWidth());
+        action.setMinimumWidth(anchor.getMinimumWidth());
+        action.setMinHeight(Math.max(ResUtil.dp2px(52), anchor.getMinHeight()));
+        action.setMinimumHeight(Math.max(ResUtil.dp2px(52), anchor.getMinimumHeight()));
+        action.setPaddingRelative(anchor.getPaddingStart(), anchor.getPaddingTop(), anchor.getPaddingEnd(), anchor.getPaddingBottom());
+        action.setInsetTop(anchor.getInsetTop());
+        action.setInsetBottom(anchor.getInsetBottom());
+        action.setVisibility(View.GONE);
+        action.setOnClickListener(view -> showMetadataComments());
+        ViewGroup.LayoutParams params = parent instanceof FlexboxLayout
+                ? new FlexboxLayout.LayoutParams((FlexboxLayout.LayoutParams) anchor.getLayoutParams())
+                : new LinearLayout.LayoutParams((LinearLayout.LayoutParams) anchor.getLayoutParams());
+        parent.addView(action, parent.indexOfChild(anchor) + 1, params);
+        metadataCommentsActions.add(action);
+        return action;
+    }
+
+    private boolean metadataCommentsAvailable() {
+        return vod != null && !shouldSkipGenericMetadata() && metadataSession != null && metadataSession.isBound();
+    }
+
+    private void updateMetadataCommentsActions() {
+        int visibility = metadataCommentsAvailable() ? View.VISIBLE : View.GONE;
+        for (MaterialButton action : metadataCommentsActions) action.setVisibility(visibility);
+    }
+
+    private void showMetadataComments() {
+        if (!metadataCommentsAvailable() || isFinishing() || isDestroyed()) return;
+        metadataSession.showCommentsDialog();
+    }
+
     private void applyMetadataPhotos(List<String> photos) {
         if (isFinishing() || isDestroyed() || binding == null) return;
         boolean eligible = vod != null && !shouldSkipGenericMetadata()
@@ -4033,11 +4087,13 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         resetMetadataGallery();
         if (vod == null || shouldSkipGenericMetadata()) {
             if (metadataSession != null) metadataSession.reset();
+            updateMetadataCommentsActions();
             return;
         }
         DetailMetadata.Resource resource = MetadataAccess.currentResource(getKeyText(), getIdText());
         if (!resource.valid()) {
             if (metadataSession != null) metadataSession.reset();
+            updateMetadataCommentsActions();
             return;
         }
         if (metadataSession == null) metadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos);
@@ -4045,6 +4101,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         DetailMetadata.Query query = rawMetadataQuery != null ? rawMetadataQuery : MetadataAccess.query(vod);
         DetailMetadata tmdb = bundle != null ? TmdbMetadataProvider.fromBundle(bundle) : null;
         metadataSession.bind(resource, query, raw, tmdb);
+        updateMetadataCommentsActions();
     }
 
     private void updateMetadataSessionTmdb(@Nullable TmdbBundle bundle) {

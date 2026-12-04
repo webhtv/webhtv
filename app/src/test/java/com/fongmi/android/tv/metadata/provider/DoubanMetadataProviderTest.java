@@ -1,6 +1,9 @@
 package com.fongmi.android.tv.metadata.provider;
 
 import com.fongmi.android.tv.metadata.DetailMetadata;
+import com.fongmi.android.tv.metadata.MetadataComments;
+import com.fongmi.android.tv.metadata.MetadataComments.Kind;
+import static org.junit.Assert.assertThrows;
 import com.fongmi.android.tv.metadata.DetailMetadata.Candidate;
 import com.fongmi.android.tv.metadata.DetailMetadata.Identity;
 import com.fongmi.android.tv.metadata.DetailMetadata.MediaType;
@@ -24,6 +27,22 @@ public class DoubanMetadataProviderTest {
     private static final Resource RESOURCE = new Resource("cfg", "site", "vod-1");
 
     private static class FakeService extends PersonalRecommendationService {
+        FakeService() { super(null, new com.fongmi.android.tv.bean.TmdbConfig()); }
+        String commentsBody = "{'interests':[]}";
+        String commentsSuggestBody = "[]";
+        java.io.IOException commentsSearchError;
+        @Override public String loadDoubanCommentsSuggestions(String title) throws java.io.IOException {
+            if (commentsSearchError != null) throw commentsSearchError;
+            return commentsSuggestBody;
+        }
+        int commentsCalls;
+        boolean commentsTv;
+        Kind commentsKind;
+        int commentsOffset;
+        @Override public String loadDoubanMetadataComments(String id, boolean tv, Kind kind, int offset) {
+            commentsCalls++; commentsTv = tv; commentsKind = kind; commentsOffset = offset;
+            return commentsBody;
+        }
         String suggestBody = "";
         String abstractBody = "";
         String photosBody = "";
@@ -56,6 +75,132 @@ public class DoubanMetadataProviderTest {
         @Override public String loadDoubanMetadataCandidateSnapshot(String subjectId) {
             return snapshots.getOrDefault(subjectId, "");
         }
+    }
+
+    @Test public void realRepositoryInvalidationCannotResurrectGatewayDiskPage() throws Exception {
+        java.lang.reflect.Field blocked = PersonalRecommendationService.class.getDeclaredField("doubanRequestBlockedUntil");
+        java.lang.reflect.Field loaded = PersonalRecommendationService.class.getDeclaredField("doubanCooldownLoaded");
+        blocked.setAccessible(true); loaded.setAccessible(true);
+        blocked.setLong(null, 0); loaded.setBoolean(null, true);
+        class Gateway extends PersonalRecommendationService {
+            final Map<java.io.File, String> disk = new HashMap<>();
+            int calls;
+            Runnable invalidate = () -> {};
+            Gateway() { super(null, new com.fongmi.android.tv.bean.TmdbConfig()); }
+            @Override protected java.io.File doubanCacheDirectory() { return new java.io.File("test-real-comments"); }
+            @Override protected String readDoubanCache(java.io.File file, long ttl) { return disk.get(file); }
+            @Override protected void writeDoubanCache(java.io.File file, String body) { disk.put(file, body); }
+            @Override protected okhttp3.Response executeDoubanRequest(okhttp3.Request request) {
+                calls++;
+                invalidate.run();
+                String body = "{'interests':[{'id':'1','comment':'" + (calls == 1 ? "A" : "B") + "'}]}";
+                return new okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200).message("fixture").body(okhttp3.ResponseBody.create(body, okhttp3.MediaType.get("application/json"))).build();
+            }
+        }
+        Gateway gateway = new Gateway();
+        Map<Resource, Identity> pins = new HashMap<>();
+        com.fongmi.android.tv.metadata.MetadataRepository repository = new com.fongmi.android.tv.metadata.MetadataRepository(
+                List.of(new DoubanMetadataProvider(gateway)), new com.fongmi.android.tv.metadata.MetadataRepository.Bindings() {
+                    public Identity get(Resource resource) { return pins.get(resource); }
+                    public void put(Resource resource, Identity identity) { pins.put(resource, identity); }
+                    public void clear(Resource resource) { pins.remove(resource); }
+                }, source -> true, java.time.Clock.systemUTC());
+        Identity identity = new Identity(Source.DOUBAN, MediaType.MOVIE, "123");
+        Query query = new Query("Film", 2020, MediaType.MOVIE, "zh-CN");
+        assertTrue(repository.pin(RESOURCE, identity));
+        assertEquals(identity, repository.resolveCommentsIdentity(RESOURCE, query));
+        gateway.invalidate = repository::clearCache;
+        assertNull(repository.comments(RESOURCE, identity, Kind.SHORT, 0, "zh-CN"));
+        assertEquals(identity, repository.resolveCommentsIdentity(RESOURCE, query));
+        gateway.invalidate = () -> {};
+        assertEquals("B", repository.comments(RESOURCE, identity, Kind.SHORT, 0, "zh-CN").entries().get(0).text());
+        assertEquals(2, gateway.calls);
+        assertTrue(gateway.disk.isEmpty());
+    }
+
+    @Test public void commentsIdentityLookupIsStrictAndDoesNotPersistCandidates() throws Exception {
+        FakeService service = new FakeService();
+        DoubanMetadataProvider provider = new DoubanMetadataProvider(service);
+        Query query = new Query("Film", 2020, MediaType.MOVIE, "zh-CN");
+        assertTrue(provider.searchComments(RESOURCE, query).isEmpty());
+        service.commentsSuggestBody = "[{'id':'123','title':'Film','type':'movie'}]";
+        assertEquals(1, provider.searchComments(RESOURCE, query).size());
+        assertTrue(service.snapshots.isEmpty());
+        for (String body : List.of("", "{}", "[null]")) {
+            service.commentsSuggestBody = body;
+            assertThrows(java.io.IOException.class, () -> provider.searchComments(RESOURCE, query));
+        }
+        service.commentsSearchError = new java.io.IOException("offline");
+        assertThrows(java.io.IOException.class, () -> provider.searchComments(RESOURCE, query));
+        service.commentsSearchError = new PersonalRecommendationService.DoubanRateLimitException();
+        assertThrows(PersonalRecommendationService.DoubanRateLimitException.class, () -> provider.searchComments(RESOURCE, query));
+        Thread.currentThread().interrupt();
+        try { assertThrows(InterruptedException.class, () -> provider.searchComments(RESOURCE, query)); }
+        finally { Thread.interrupted(); }
+    }
+
+    @Test public void providerCommentsUseKnownTvAndLegacyPathsStaySeparate() throws Exception {
+        FakeService service = new FakeService();
+        DoubanMetadataProvider provider = new DoubanMetadataProvider(service);
+        Identity identity = new Identity(Source.DOUBAN, MediaType.TV, "123");
+        provider.comments(RESOURCE, identity, Kind.SHORT, 5, "zh-CN");
+        assertTrue(service.commentsTv);
+        assertEquals(Kind.SHORT, service.commentsKind);
+        assertEquals(5, service.commentsOffset);
+        provider.detail(RESOURCE, identity, "");
+        provider.photos(RESOURCE, identity, "");
+        assertEquals(1, service.commentsCalls);
+        assertThrows(Exception.class, () -> provider.comments(RESOURCE, new Identity(Source.TMDB, MediaType.MOVIE, "123"), Kind.SHORT, 0, ""));
+        assertThrows(Exception.class, () -> provider.comments(RESOURCE, new Identity(Source.DOUBAN, MediaType.UNKNOWN, "123"), Kind.SHORT, 0, ""));
+        assertEquals(1, service.commentsCalls);
+    }
+
+    @Test public void commentsPreserveRawCursorFieldsAndOrder() {
+        String body = "{'subject':{'id':'123'},'total':90,'interests':[null,"
+                + "{'id':'8','comment':'<b>Good</b> &amp; fine','user':{'name':'Alice'},'rating':{'value':4},"
+                + "'create_time':'2024-01-02','vote_count':7,'sharing_url':'https://www.douban.com/people/a/status/8/'},"
+                + "{'id':'8','comment':'duplicate'},{'id':'9','comment':''},{'id':'10','comment':'Second'}]}";
+        MetadataComments.Page page = DoubanMetadataProvider.parseComments(body, "123", Kind.SHORT, 5);
+        assertEquals(5, page.rawCount());
+        assertEquals(10, page.nextOffset());
+        assertEquals(90, page.total());
+        assertEquals(2, page.entries().size());
+        MetadataComments.Entry first = page.entries().get(0);
+        assertEquals("8", first.id());
+        assertEquals("Good & fine", first.text());
+        assertEquals("Alice", first.author());
+        assertEquals(4, first.rating(), 0);
+        assertEquals(5, first.ratingScale());
+        assertEquals("2024-01-02", first.date());
+        assertEquals(7, first.votes());
+        assertNotNull(first.safeExternalUri());
+    }
+
+    @Test public void reviewsUseOnlyTitleAndAbstractAndValidateLinks() {
+        String body = "{'total':20,'reviews':[{'id':'1','title':'Spoilers','abstract':'<p>Preview</p>',"
+                + "'content':'NEVER FULL TEXT','user':{'name':'Bob'},'rating':{'value':3},'useful_count':8,"
+                + "'comments_count':2,'sharing_url':'https://douban.com.evil/review/1/'}]}";
+        MetadataComments.Page page = DoubanMetadataProvider.parseComments(body, "123", Kind.REVIEW, 0);
+        assertEquals("Preview", page.entries().get(0).text());
+        assertEquals("Spoilers", page.entries().get(0).title());
+        assertEquals(8, page.entries().get(0).votes());
+        assertEquals(2, page.entries().get(0).replies());
+        assertEquals("", page.entries().get(0).url());
+        assertTrue(page.hasMore());
+    }
+
+    @Test public void commentsRejectInvalidPayloadInsteadOfClaimingEmpty() {
+        for (String body : List.of("", "[]", "{broken", "{'interests':{}}", "{'reviews':[]}",
+                "{'subject':{'id':'456'},'interests':[]}", "{'subject_id':null,'interests':[]}",
+                "{'r':0.5,'interests':[]}", "{'code':403,'interests':[]}",
+                "{'message':'captcha required','interests':[]}", "{'msg':'bad request','interests':[]}", "{'interests':[null,{'id':'1','comment':''}]}",
+                "{'total':-1,'interests':[]}")) {
+            assertThrows(body, Exception.class, () -> DoubanMetadataProvider.parseComments(body, "123", Kind.SHORT, 0));
+        }
+        MetadataComments.Page empty = DoubanMetadataProvider.parseComments("{'total':0,'interests':[]}", "123", Kind.SHORT, 0);
+        assertEquals(0, empty.rawCount());
+        assertTrue(empty.entries().isEmpty());
     }
 
     @Test public void photosUsesKnownKindAndActualImageUrlsWithoutGuessing() throws Exception {

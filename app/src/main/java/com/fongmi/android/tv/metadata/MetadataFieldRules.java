@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public final class MetadataFieldRules {
-    public enum Field { TITLE, OVERVIEW, POSTER, BACKDROP, YEAR, GENRE, REGION, ACTORS, DIRECTORS, RATING, PHOTOS }
+    public enum Field { TITLE, OVERVIEW, POSTER, BACKDROP, YEAR, GENRE, REGION, ACTORS, DIRECTORS, RATING, PHOTOS, COMMENTS }
     public enum Origin { TMDB, DOUBAN, BANGUMI, SOURCE }
     public enum Mode { PRIORITY, AGGREGATE }
     public record Rule(Mode mode, List<Origin> order) {
@@ -28,6 +28,7 @@ public final class MetadataFieldRules {
             List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI));
     private static final Rule PHOTOS_DEFAULT = new Rule(Mode.AGGREGATE,
             List.of(Origin.TMDB, Origin.DOUBAN));
+    private static final Rule COMMENTS_DEFAULT = new Rule(Mode.AGGREGATE, List.of(Origin.DOUBAN));
     private final Map<Field, Rule> rules;
 
     private MetadataFieldRules(Map<Field, Rule> rules) { this.rules = Map.copyOf(rules); }
@@ -93,16 +94,18 @@ public final class MetadataFieldRules {
     }
 
     public static boolean supports(Field field, Origin origin) {
+        if (field == Field.COMMENTS) return origin == Origin.DOUBAN;
         if (field == Field.RATING) return origin != Origin.SOURCE;
         if (field == Field.PHOTOS) return origin == Origin.TMDB || origin == Origin.DOUBAN;
         return true;
     }
 
     public static boolean supportsAggregate(Field field) {
-        return field == Field.RATING || field == Field.PHOTOS;
+        return field == Field.RATING || field == Field.PHOTOS || field == Field.COMMENTS;
     }
 
     private static Rule defaultRule(Field field) {
+        if (field == Field.COMMENTS) return COMMENTS_DEFAULT;
         if (field == Field.RATING) return RATING_DEFAULT;
         if (field == Field.PHOTOS) return PHOTOS_DEFAULT;
         return TEXT_DEFAULT;

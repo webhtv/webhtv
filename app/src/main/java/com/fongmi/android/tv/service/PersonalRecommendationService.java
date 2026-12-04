@@ -15,6 +15,11 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.helper.TmdbMatcher;
+import com.fongmi.android.tv.metadata.DetailMetadata.Source;
+import com.fongmi.android.tv.metadata.MetadataComments;
+import com.fongmi.android.tv.metadata.MetadataComments.Kind;
+import com.fongmi.android.tv.metadata.MetadataComments.Entry;
+import com.fongmi.android.tv.metadata.MetadataComments.Page;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Path;
 import com.google.gson.JsonArray;
@@ -23,6 +28,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -99,6 +105,10 @@ public class PersonalRecommendationService {
 
     private static final DoubanRatingMemoryCache DOUBAN_RATING_CACHE =
             new DoubanRatingMemoryCache(MAX_DOUBAN_RATING_CACHE, DOUBAN_CACHE_TTL);
+    protected Response executeDoubanRequest(Request request) throws IOException {
+        return com.github.catvod.net.OkHttp.client().newCall(request).execute();
+    }
+
     private static final Object DOUBAN_REQUEST_LOCK = new Object();
     private static volatile long doubanRequestBlockedUntil;
     private static volatile long doubanLastRequestAt;
@@ -174,6 +184,132 @@ public class PersonalRecommendationService {
         HttpUrl url = HttpUrl.parse("https://m.douban.com/rexxar/api/v2/" + (isTv ? "tv/" : "movie/")
                 + subjectId + "/photos?start=0&count=24");
         return requestDouban(url, String.format(Locale.ROOT, DOUBAN_MOBILE_REFERER, subjectId), "photos");
+    }
+
+    public String loadDoubanCommentsSuggestions(String title) throws IOException, InterruptedException {
+        Comments.checkInterrupted();
+        if (isBlank(title)) throw new IllegalArgumentException("Missing comments search title");
+        return requestDoubanChecked(HttpUrl.get(DOUBAN_SUGGEST_URL).newBuilder()
+                .addQueryParameter("q", title.trim()).build(), DOUBAN_REFERER, "comments_suggest");
+    }
+
+    public String loadDoubanMetadataComments(String subjectId, boolean isTv, Kind kind, int offset) throws IOException, InterruptedException {
+        Comments.checkInterrupted();
+        return requestDoubanChecked(Comments.url(subjectId, isTv, kind, offset),
+                String.format(Locale.ROOT, DOUBAN_MOBILE_REFERER, subjectId), Comments.container(kind));
+    }
+
+    public static final class DoubanRateLimitException extends IOException {
+        public DoubanRateLimitException() { super("Douban requests cooling down"); }
+    }
+
+    public static final class Comments {
+        private Comments() {}
+
+        static String container(Kind kind) { return kind == Kind.SHORT ? "interests" : "reviews"; }
+
+        public static HttpUrl url(String id, boolean tv, Kind kind, int offset) {
+            if (id == null || !id.matches("[1-9][0-9]{0,17}") || kind == null || offset < 0
+                    || offset > Integer.MAX_VALUE - MetadataComments.PAGE_SIZE) throw new IllegalArgumentException("Invalid comments request");
+            HttpUrl.Builder url = HttpUrl.get("https://m.douban.com/rexxar/api/v2/" + (tv ? "tv/" : "movie/")
+                    + id + "/" + container(kind)).newBuilder()
+                    .addQueryParameter("start", Integer.toString(offset))
+                    .addQueryParameter("count", Integer.toString(MetadataComments.PAGE_SIZE));
+            if (kind == Kind.SHORT) url.addQueryParameter("order_by", "hot");
+            return url.build();
+        }
+
+        public static Page parse(String body, String id, Kind kind, int offset) {
+            url(id, false, kind, offset);
+            JsonElement root = JsonParser.parseString(body);
+            if (!root.isJsonObject()) throw new IllegalArgumentException("Invalid comments object");
+            JsonObject object = root.getAsJsonObject();
+            if (hasDoubanApiError(object)) throw new IllegalArgumentException("Rejected comments response");
+            for (String key : List.of("r", "code")) {
+                if (object.has(key) && number(object, key, -1) != 0) throw new IllegalArgumentException("Rejected comments response");
+            }
+            for (String key : List.of("error", "error_code", "error_info", "error_message", "captcha", "challenge", "redirect_uri")) {
+                if (object.has(key)) throw new IllegalArgumentException("Rejected comments response");
+            }
+            if (!text(object, "msg").isEmpty() || !text(object, "message").isEmpty())
+                throw new IllegalArgumentException("Rejected comments message");
+            if (isChallenge(body)) throw new IllegalArgumentException("Comments challenge");
+            subject(object, id);
+            JsonElement rows = object.get(container(kind));
+            if (rows == null || !rows.isJsonArray()) throw new IllegalArgumentException("Missing comments array");
+            JsonArray array = rows.getAsJsonArray();
+            int total = object.has("total") ? integer(object, "total", -1) : offset + array.size();
+            if (total < 0) throw new IllegalArgumentException("Invalid comments total");
+            List<Entry> entries = new ArrayList<>();
+            for (JsonElement row : array) {
+                if (!row.isJsonObject()) continue;
+                JsonObject item = row.getAsJsonObject();
+                subject(item, id);
+                String entryId = text(item, "id");
+                String title = kind == Kind.REVIEW ? MetadataComments.plainText(text(item, "title")) : "";
+                String text = MetadataComments.plainText(text(item, kind == Kind.SHORT ? "comment" : "abstract"));
+                if (entryId.isEmpty() || title.isEmpty() && text.isEmpty()) continue;
+                JsonObject user = object(item, "user");
+                double rating = number(object(item, "rating"), "value", 0);
+                if (!Double.isFinite(rating) || rating < 0 || rating > 5) rating = 0;
+                Entry entry = new Entry(Source.DOUBAN, kind, entryId, title, text, text(user, "name"), rating, 5,
+                        text(item, "create_time"), Math.max(0, integer(item, kind == Kind.SHORT ? "vote_count" : "useful_count", 0)),
+                        Math.max(0, integer(item, "comments_count", 0)), text(item, "sharing_url"));
+                if (entry.safeExternalUri() == null) entry = new Entry(entry.source(), kind, entryId, title, text,
+                        entry.author(), rating, 5, entry.date(), entry.votes(), entry.replies(), "");
+                entries.add(entry);
+            }
+            if (array.size() > 0 && entries.isEmpty()) throw new IllegalArgumentException("No readable comments in response");
+            return new Page(kind, entries, total, offset, array.size());
+        }
+
+        private static void subject(JsonObject object, String id) {
+            if (object.has("subject_id") && !id.equals(text(object, "subject_id"))) throw new IllegalArgumentException("Mismatched comments subject");
+            if (object.has("subject")) {
+                JsonElement subject = object.get("subject");
+                if (!subject.isJsonObject() || !id.equals(text(subject.getAsJsonObject(), "id")))
+                    throw new IllegalArgumentException("Mismatched comments subject");
+            }
+        }
+
+        private static JsonObject object(JsonObject parent, String key) {
+            JsonElement value = parent.get(key);
+            return value != null && value.isJsonObject() ? value.getAsJsonObject() : new JsonObject();
+        }
+
+        private static String text(JsonObject object, String key) {
+            JsonElement value = object.get(key);
+            return value != null && value.isJsonPrimitive() ? value.getAsString().trim() : "";
+        }
+
+        private static double number(JsonObject object, String key, double fallback) {
+            try { return Double.parseDouble(text(object, key)); } catch (NumberFormatException e) { return fallback; }
+        }
+
+        private static int integer(JsonObject object, String key, int fallback) {
+            double value = number(object, key, fallback);
+            return Double.isFinite(value) && value >= 0 && value <= Integer.MAX_VALUE && value == Math.rint(value) ? (int) value : fallback;
+        }
+
+        static boolean isChallenge(String body) {
+            try {
+                JsonElement root = JsonParser.parseString(body);
+                if (!root.isJsonObject()) return Photos.isChallenge(body);
+                JsonObject object = root.getAsJsonObject();
+                for (String key : List.of("msg", "message", "error", "captcha", "challenge", "redirect_uri")) {
+                    if (object.has(key)) {
+                        String message = object.get(key).toString().toLowerCase(Locale.ROOT);
+                        if (Photos.isChallenge(message) || message.contains("login") || message.contains("forbidden")
+                                || message.contains("访问太频繁") || message.contains("请求太频繁")) return true;
+                    }
+                }
+                return object.has("captcha") || object.has("challenge");
+            } catch (RuntimeException e) { return Photos.isChallenge(body); }
+        }
+
+        static void checkInterrupted() throws InterruptedException {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Comments cancelled");
+        }
     }
 
     public static final class Photos {
@@ -1018,18 +1154,38 @@ public class PersonalRecommendationService {
     }
 
     private String requestDouban(HttpUrl url, String referer, String cacheType) {
-        if (url == null) return "";
-        String subjectId = "photos".equals(cacheType) ? url.pathSegments().get(url.pathSegments().size() - 2) : null;
-        File file = doubanCacheFile(cacheType, url.toString());
-        String cached = readUsableDoubanCache(file, DOUBAN_CACHE_TTL, cacheType, subjectId);
-        if (!isBlank(cached)) return cached;
-        if (isDoubanRequestBlocked()) return staleDoubanCache(file, cacheType, subjectId);
+        try { return requestDoubanChecked(url, referer, cacheType); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); return ""; }
+        catch (IOException e) { return ""; }
+    }
 
-        return serializeDoubanRequest(() -> {
-            String refreshedCache = readUsableDoubanCache(file, DOUBAN_CACHE_TTL, cacheType, subjectId);
+    private String requestDoubanChecked(HttpUrl url, String referer, String cacheType) throws IOException, InterruptedException {
+        boolean lookup = "comments_suggest".equals(cacheType);
+        boolean comments = lookup || "interests".equals(cacheType) || "reviews".equals(cacheType);
+        if (comments) Comments.checkInterrupted();
+        if (url == null) return "";
+        String subjectId = (!lookup && comments) || "photos".equals(cacheType) ? url.pathSegments().get(url.pathSegments().size() - 2) : null;
+        File file = comments ? null : doubanCacheFile(cacheType, url.toString());
+        String cached = comments ? null : readUsableDoubanCache(file, DOUBAN_CACHE_TTL, cacheType, subjectId);
+        if (!isBlank(cached)) return cached;
+        if (isDoubanRequestBlocked()) {
+            if (comments) throw new DoubanRateLimitException();
+            return staleDoubanCache(file, cacheType, subjectId);
+        }
+
+        synchronized (DOUBAN_REQUEST_LOCK) {
+            if (comments) Comments.checkInterrupted();
+            String refreshedCache = comments ? null : readUsableDoubanCache(file, DOUBAN_CACHE_TTL, cacheType, subjectId);
             if (!isBlank(refreshedCache)) return refreshedCache;
-            if (isDoubanRequestBlocked()) return staleDoubanCache(file, cacheType, subjectId);
-            if (!awaitDoubanRequestSlot()) return staleDoubanCache(file, cacheType, subjectId);
+            if (isDoubanRequestBlocked()) {
+                if (comments) throw new DoubanRateLimitException();
+                return staleDoubanCache(file, cacheType, subjectId);
+            }
+            if (!awaitDoubanRequestSlot()) {
+                if (comments) throw new InterruptedException("Comments cancelled");
+                return staleDoubanCache(file, cacheType, subjectId);
+            }
+            if (comments) Comments.checkInterrupted();
 
             Request request = new Request.Builder()
                     .url(url)
@@ -1038,30 +1194,53 @@ public class PersonalRecommendationService {
                     .header("Accept", "text/html,application/json,text/plain;q=0.9,*/*;q=0.8")
                     .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
                     .build();
-            try (Response response = com.github.catvod.net.OkHttp.client().newCall(request).execute()) {
+            try (Response response = executeDoubanRequest(request)) {
                 if (!response.isSuccessful() || response.body() == null) {
                     if (shouldCoolDownDoubanRequests(cacheType, response.code())) blockDoubanRequests();
+                    if (comments) {
+                        if (shouldCoolDownDoubanRequests(cacheType, response.code())) throw new DoubanRateLimitException();
+                        throw new IOException("Douban comments HTTP " + response.code());
+                    }
                     SpiderDebug.log("personal-rec", "Douban request rejected url=%s status=%d", url, response.code());
                     return staleDoubanCache(file, cacheType, subjectId);
                 }
                 String body = response.body().string();
+                if (comments) {
+                    Comments.checkInterrupted();
+                    if (Comments.isChallenge(body)) { blockDoubanRequests(); throw new DoubanRateLimitException(); }
+                    try {
+                        if (lookup) {
+                            JsonElement root = JsonParser.parseString(body);
+                            if (!root.isJsonArray()) throw new IllegalArgumentException("Invalid comments suggestions array");
+                        } else Comments.parse(body, subjectId, "interests".equals(cacheType) ? Kind.SHORT : Kind.REVIEW,
+                                Integer.parseInt(url.queryParameter("start")));
+                    }
+                    catch (RuntimeException e) { throw new IOException("Invalid Douban comments response", e); }
+                }
                 if ("search_page".equals(cacheType) && hasDoubanSearchPageError(body)) {
                     blockDoubanRequests();
                     SpiderDebug.log("personal-rec", "Douban requests cooling down after search rejection url=%s", url);
                     return staleDoubanCache(file, cacheType, subjectId);
                 }
                 if ("photos".equals(cacheType) && Photos.isChallenge(body)) blockDoubanRequests();
-                if (!isCacheableDoubanResponse(body) || "photos".equals(cacheType) && Photos.parse(body, subjectId).isEmpty()) {
+                if (!comments && (!isCacheableDoubanResponse(body) || "photos".equals(cacheType) && Photos.parse(body, subjectId).isEmpty())) {
                     SpiderDebug.log("personal-rec", "Douban response ignored url=%s", url);
                     return staleDoubanCache(file, cacheType, subjectId);
                 }
-                writeDoubanCache(file, body);
+                if (comments) Comments.checkInterrupted();
+                if (!comments) writeDoubanCache(file, body);
                 return body;
             } catch (Throwable e) {
+                if (comments) {
+                    Comments.checkInterrupted();
+                    if (e instanceof IOException) throw (IOException) e;
+                    if (e instanceof InterruptedException) throw (InterruptedException) e;
+                    throw new IOException("Douban comments request failed", e);
+                }
                 SpiderDebug.log("personal-rec", "Douban request failed url=%s error=%s", url, e.getMessage());
                 return staleDoubanCache(file, cacheType, subjectId);
             }
-        });
+        }
     }
 
     static boolean shouldCoolDownDoubanRequests(String cacheType, int status) {
@@ -1070,7 +1249,10 @@ public class PersonalRecommendationService {
         return "suggest".equals(cacheType)
                 || "search_page".equals(cacheType)
                 || "abstract".equals(cacheType)
-                || "photos".equals(cacheType);
+                || "photos".equals(cacheType)
+                || "comments_suggest".equals(cacheType)
+                || "interests".equals(cacheType)
+                || "reviews".equals(cacheType);
     }
 
     static long doubanRequestDelay(long now, long lastRequestAt, long minInterval) {
@@ -1098,6 +1280,10 @@ public class PersonalRecommendationService {
     private String readUsableDoubanCache(File file, long ttl, String cacheType, String subjectId) {
         String body = readDoubanCache(file, ttl);
         if (isBlank(body)) return null;
+        if ("interests".equals(cacheType) || "reviews".equals(cacheType)) {
+            try { Comments.parse(body, subjectId, "interests".equals(cacheType) ? Kind.SHORT : Kind.REVIEW, 0); return body; }
+            catch (RuntimeException e) { return null; }
+        }
         return isCacheableDoubanResponse(body) && (!"photos".equals(cacheType) || !Photos.parse(body, subjectId).isEmpty()) ? body : null;
     }
 
@@ -1251,7 +1437,7 @@ public class PersonalRecommendationService {
     }
 
     @Nullable
-    private File doubanCacheDirectory() {
+    protected File doubanCacheDirectory() {
         try {
             File dir = new File(Path.cache(), "douban_rec");
             if (!dir.exists() && !dir.mkdirs()) return null;
@@ -1275,7 +1461,7 @@ public class PersonalRecommendationService {
         writeDoubanCache(doubanCooldownFile(), String.valueOf(blockedUntil));
     }
 
-    private String readDoubanCache(File file, long ttl) {
+    protected String readDoubanCache(File file, long ttl) {
         try {
             if (file == null || !file.exists() || file.length() <= 0) return null;
             if (ttl != Long.MAX_VALUE && System.currentTimeMillis() - file.lastModified() > ttl) return null;
@@ -1285,7 +1471,7 @@ public class PersonalRecommendationService {
         }
     }
 
-    private void writeDoubanCache(File file, String body) {
+    protected void writeDoubanCache(File file, String body) {
         try {
             if (file == null || isBlank(body)) return;
             Path.write(file, body.getBytes(StandardCharsets.UTF_8));

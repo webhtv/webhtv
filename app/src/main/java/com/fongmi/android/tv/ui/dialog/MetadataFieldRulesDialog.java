@@ -213,6 +213,7 @@ public final class MetadataFieldRulesDialog {
             case DIRECTORS -> R.string.metadata_fields_directors;
             case RATING -> R.string.metadata_fields_rating;
             case PHOTOS -> R.string.metadata_fields_photos;
+            case COMMENTS -> R.string.metadata_comments_title;
         };
     }
 }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_comments_title">评论</string>
+    <string name="metadata_comments_short">短评</string>
+    <string name="metadata_comments_review">长评摘要</string>
+    <string name="metadata_comments_more">加载更多</string>
+    <string name="metadata_comments_retry">重试</string>
+    <string name="metadata_comments_close">关闭</string>
+    <string name="metadata_comments_open">查看原文</string>
+    <string name="metadata_comments_loading">正在加载评论…</string>
+    <string name="metadata_comments_disabled">豆瓣评论未启用或不可用。</string>
+    <string name="metadata_comments_no_match">未找到已确认的豆瓣匹配。</string>
+    <string name="metadata_comments_empty">此类别暂无评论。</string>
+    <string name="metadata_comments_filtered">此页没有可显示的评论。</string>
+    <string name="metadata_comments_unavailable">评论暂不可用，请重试。</string>
+    <string name="metadata_comments_error">无法加载评论。</string>
+    <string name="metadata_comments_rate_limited">豆瓣限制了请求，请稍后重试。</string>
+    <string name="metadata_comments_no_browser">没有应用可以打开此链接。</string>
+    <string name="metadata_comments_unknown_author">未知作者</string>
+    <string name="metadata_comments_rating">评分 %1$s/%2$s</string>
+    <string name="metadata_comments_unrated">未评分</string>
+    <string name="metadata_comments_votes">有用 %1$d</string>
+    <string name="metadata_comments_replies">回复 %1$d</string>
+</resources>

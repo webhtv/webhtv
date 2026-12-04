@@ -587,6 +587,7 @@ private boolean runtimeHasSourceBundle;
     private DetailMetadata mDetailMetadataOverlay;
     private List<String> mMetadataPhotos = List.of();
     private TextView mMetadataGalleryAction;
+    private com.google.android.material.button.MaterialButton mMetadataCommentsAction;
     private LinearLayoutCompat mMetadataGalleryRow;
     private int mMetadataGalleryNextFocusDownId = R.id.flag;
     private MetadataGalleryDialog mMetadataGalleryDialog;
@@ -1843,6 +1844,7 @@ private boolean runtimeHasSourceBundle;
     @SuppressLint("ClickableViewAccessibility")
     protected void initEvent() {
         initMetadataGalleryAction();
+        initMetadataCommentsAction();
         mBinding.keep.setOnClickListener(view -> onKeep());
         mBinding.following.setOnClickListener(view -> onFollowing());
         mBinding.searchDetail.setOnClickListener(view -> onSearch());
@@ -3352,7 +3354,10 @@ private boolean runtimeHasSourceBundle;
         boolean following = isVisible(mBinding.following);
         boolean visible = isVisible(mBinding.tmdbRematch);
         boolean gallery = mMetadataGalleryAction != null && isVisible(mMetadataGalleryAction);
+        boolean comments = mMetadataCommentsAction != null && isVisible(mMetadataCommentsAction);
+        int commentsId = comments ? mMetadataCommentsAction.getId() : View.NO_ID;
         int afterRematch = gallery ? R.id.metadataGalleryAction : View.NO_ID;
+        if (!gallery && comments) afterRematch = commentsId;
         int afterFollowing = visible ? R.id.tmdbRematch : afterRematch;
         mBinding.searchDetail.setNextFocusRightId(R.id.keep);
         mBinding.change1.setNextFocusRightId(R.id.keep);
@@ -3361,6 +3366,7 @@ private boolean runtimeHasSourceBundle;
         mBinding.tmdbRematch.setNextFocusLeftId(following ? R.id.following : R.id.keep);
         mBinding.tmdbRematch.setNextFocusRightId(afterRematch);
         int down = gallery ? R.id.metadataGalleryAction : mMetadataGalleryNextFocusDownId;
+        if (!gallery && comments) down = commentsId;
         mBinding.content.setNextFocusDownId(down);
         mBinding.shortDisplay.setNextFocusDownId(down);
         mBinding.searchDetail.setNextFocusDownId(down);
@@ -3370,9 +3376,16 @@ private boolean runtimeHasSourceBundle;
         mBinding.tmdbRematch.setNextFocusDownId(down);
         if (mMetadataGalleryAction != null) {
             mMetadataGalleryAction.setNextFocusLeftId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
-            mMetadataGalleryAction.setNextFocusRightId(View.NO_ID);
+            if (comments) mMetadataGalleryAction.setNextFocusRightId(commentsId);
+            else mMetadataGalleryAction.setNextFocusRightId(View.NO_ID);
             mMetadataGalleryAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
             mMetadataGalleryAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
+        }
+        if (mMetadataCommentsAction != null) {
+            mMetadataCommentsAction.setNextFocusLeftId(gallery ? R.id.metadataGalleryAction : visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
+            mMetadataCommentsAction.setNextFocusRightId(View.NO_ID);
+            mMetadataCommentsAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
+            mMetadataCommentsAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
         }
     }
 
@@ -3408,6 +3421,53 @@ private boolean runtimeHasSourceBundle;
         updateMetadataGalleryAction();
     }
 
+    private void initMetadataCommentsAction() {
+        if (mMetadataCommentsAction != null || mMetadataGalleryRow == null) return;
+        mMetadataCommentsAction = new com.google.android.material.button.MaterialButton(this, null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        mMetadataCommentsAction.setId(View.generateViewId());
+        mMetadataCommentsAction.setTag("metadata_comments_action");
+        mMetadataCommentsAction.setText(R.string.metadata_comments_title);
+        mMetadataCommentsAction.setContentDescription(getString(R.string.metadata_comments_title));
+        mMetadataCommentsAction.setTextColor(mBinding.tmdbRematch.getTextColors());
+        mMetadataCommentsAction.setTextSize(TypedValue.COMPLEX_UNIT_PX, mBinding.tmdbRematch.getTextSize());
+        mMetadataCommentsAction.setTypeface(mBinding.tmdbRematch.getTypeface());
+        mMetadataCommentsAction.setBackgroundResource(R.drawable.selector_video_item);
+        mMetadataCommentsAction.setAllCaps(false);
+        mMetadataCommentsAction.setSingleLine(true);
+        mMetadataCommentsAction.setEllipsize(TextUtils.TruncateAt.END);
+        mMetadataCommentsAction.setMinWidth(0);
+        mMetadataCommentsAction.setMinimumWidth(0);
+        mMetadataCommentsAction.setMinHeight(ResUtil.dp2px(52));
+        mMetadataCommentsAction.setInsetTop(0);
+        mMetadataCommentsAction.setInsetBottom(0);
+        mMetadataCommentsAction.setPaddingRelative(ResUtil.dp2px(12), 0, ResUtil.dp2px(12), 0);
+        mMetadataCommentsAction.setFocusable(true);
+        mMetadataCommentsAction.setFocusableInTouchMode(false);
+        mMetadataCommentsAction.setOnClickListener(view -> showMetadataComments());
+        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(120), ResUtil.dp2px(52));
+        params.setMarginStart(ResUtil.dp2px(12));
+        mMetadataGalleryRow.addView(mMetadataCommentsAction, params);
+        updateMetadataCommentsActions();
+    }
+
+    private boolean metadataCommentsAvailable() {
+        return isMetadataSessionBound();
+    }
+
+    private void updateMetadataCommentsActions() {
+        if (mMetadataCommentsAction == null) return;
+        mMetadataCommentsAction.setVisibility(metadataCommentsAvailable() ? View.VISIBLE : View.GONE);
+        mMetadataGalleryRow.setVisibility(metadataCommentsAvailable() || mMetadataGalleryAction.getVisibility() == View.VISIBLE
+                ? View.VISIBLE : View.GONE);
+        updateRematchFocusChain();
+    }
+
+    private void showMetadataComments() {
+        if (!metadataCommentsAvailable() || isFinishing() || isDestroyed()) return;
+        mMetadataSession.showCommentsDialog();
+    }
+
     private void applyMetadataPhotos(List<String> photos) {
         mMetadataPhotos = isMetadataSessionBound() && photos != null ? List.copyOf(photos) : List.of();
         if (mMetadataPhotos.isEmpty()) dismissMetadataGallery();
@@ -3419,6 +3479,7 @@ private boolean runtimeHasSourceBundle;
         if (mMetadataGalleryAction == null) return;
         mMetadataGalleryAction.setVisibility(isMetadataSessionBound() && !mMetadataPhotos.isEmpty() ? View.VISIBLE : View.GONE);
         mMetadataGalleryRow.setVisibility(mMetadataGalleryAction.getVisibility());
+        updateMetadataCommentsActions();
         updateRematchFocusChain();
     }
 
@@ -3451,6 +3512,7 @@ private boolean runtimeHasSourceBundle;
         mMetadataSession.bind(MetadataAccess.currentResource(getKey(), getId()), query, raw,
                 sourceBundle == null ? null : TmdbMetadataProvider.fromBundle(sourceBundle));
         setTmdbRematchVisible(false);
+        updateMetadataCommentsActions();
     }
 
     private void updateMetadataTmdb() {
@@ -3469,6 +3531,7 @@ private boolean runtimeHasSourceBundle;
         mLegacyMetadataText.clear();
         mLegacyMetadataVisibility.clear();
         if (mMetadataSession != null) mMetadataSession.reset();
+        updateMetadataCommentsActions();
     }
 
     private void closeMetadataSession() {

@@ -20,7 +20,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import com.fongmi.android.tv.metadata.MetadataComments.Kind;
+import com.fongmi.android.tv.metadata.MetadataComments.Page;
 import java.util.function.Predicate;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 public final class MetadataRepository {
@@ -30,6 +34,7 @@ public final class MetadataRepository {
     private static final int MAX_RESULTS = 30;
     private static final Pattern SPACING = Pattern.compile("[\\p{Z}\\s]+");
     private final Supplier<MetadataFieldRules> fieldRules;
+    private final LongSupplier policyRevision;
 
     public interface Bindings {
         Identity get(Resource resource);
@@ -46,17 +51,29 @@ public final class MetadataRepository {
     private final Map<DetailKey, Cached<List<String>>> photoCache = new LinkedHashMap<>(16, .75f, true);
     private final Map<PinnedKey, Cached<DetailMetadata>> selectedSnapshots = new LinkedHashMap<>(16, .75f, true);
 
+    private final Map<Resource, Cached<CommentsScope>> commentsScopes = new LinkedHashMap<>(16, .75f, true);
+    private final Map<CommentsKey, Cached<Page>> commentsCache = new LinkedHashMap<>(16, .75f, true);
+    private final Map<Resource, Cached<Long>> commentsRequests = new LinkedHashMap<>(16, .75f, true);
+    private long commentsRequest;
+    private long commentsGeneration;
+
     public MetadataRepository(List<MetadataProvider> providers, Bindings bindings, Predicate<Source> enabled, Clock clock) {
         this(providers, bindings, enabled, clock, MetadataFieldRules::defaults);
     }
 
     public MetadataRepository(List<MetadataProvider> providers, Bindings bindings, Predicate<Source> enabled,
                               Clock clock, Supplier<MetadataFieldRules> rules) {
+        this(providers, bindings, enabled, clock, rules, () -> 0);
+    }
+
+    public MetadataRepository(List<MetadataProvider> providers, Bindings bindings, Predicate<Source> enabled,
+                              Clock clock, Supplier<MetadataFieldRules> rules, LongSupplier revision) {
         for (MetadataProvider provider : providers) this.providers.put(provider.source(), provider);
         this.bindings = bindings;
         this.enabled = enabled;
         this.clock = clock;
         this.fieldRules = rules;
+        this.policyRevision = revision;
     }
 
     public Availability availability(Resource resource, Source source) {
@@ -88,14 +105,19 @@ public final class MetadataRepository {
         return valid(resource) ? bindings.get(resource) : null;
     }
 
-    public boolean pin(Resource resource, Identity identity) {
+    public synchronized boolean pin(Resource resource, Identity identity) {
         if (identity == null || availability(resource, identity.source()) != Availability.AVAILABLE) return false;
+        commentsRequests.remove(resource);
+        commentsScopes.remove(resource);
         bindings.put(resource, identity);
         return true;
     }
 
-    public void clear(Resource resource) {
-        if (valid(resource)) bindings.clear(resource);
+    public synchronized void clear(Resource resource) {
+        if (!valid(resource)) return;
+        commentsRequests.remove(resource);
+        commentsScopes.remove(resource);
+        bindings.clear(resource);
     }
 
     public DetailMetadata resolve(Resource resource, Query query, DetailMetadata raw, DetailMetadata tmdb) {
@@ -125,7 +147,7 @@ public final class MetadataRepository {
         };
         Map<Field, String> values = new EnumMap<>(Field.class);
         for (Field field : Field.values()) {
-            if (field == Field.RATING || field == Field.PHOTOS) continue;
+            if (field == Field.RATING || field == Field.PHOTOS || field == Field.COMMENTS) continue;
             String value = "";
             for (Origin origin : effectiveOrder(rules.rule(field), pin)) {
                 if (stopped()) break;
@@ -172,7 +194,7 @@ public final class MetadataRepository {
             case REGION -> value.region();
             case ACTORS -> value.actors();
             case DIRECTORS -> value.directors();
-            case RATING, PHOTOS -> "";
+            case RATING, PHOTOS, COMMENTS -> "";
         };
     }
 
@@ -211,6 +233,118 @@ public final class MetadataRepository {
             if (rule.mode() == Mode.PRIORITY && !merged.isEmpty()) break;
         }
         return List.copyOf(merged);
+    }
+
+    public boolean commentsAvailable(Resource resource) {
+        return commentsAllowed(resource, commentsPolicy());
+    }
+
+    public Identity resolveCommentsIdentity(Resource resource, Query query) throws Exception {
+        long revision = policyRevision.getAsLong();
+        MetadataFieldRules policy = commentsPolicy();
+        if (query == null || !commentsAllowed(resource, policy)) return null;
+        Identity pin = pinned(resource);
+        long generation;
+        long request;
+        synchronized (this) {
+            generation = commentsGeneration;
+            request = ++commentsRequest;
+            remember(commentsRequests, resource, request);
+            commentsScopes.remove(resource);
+        }
+        Identity identity;
+        if (pin != null && pin.source() == Source.DOUBAN) {
+            identity = pin.type() == MediaType.UNKNOWN ? null : pin;
+        } else {
+            Query trusted = query;
+            if (pin != null) {
+                DetailMetadata selected = getFresh(selectedSnapshots, new PinnedKey(resource, pin), DETAIL_TTL);
+                if (selected == null || selected.title().isEmpty() || selected.year() == 0 || pin.type() == MediaType.UNKNOWN)
+                    return null;
+                trusted = new Query(selected.title(), selected.year(), pin.type(), query.language());
+            }
+            identity = trusted.type() == MediaType.UNKNOWN ? null : matchComments(resource, trusted);
+        }
+        synchronized (this) {
+            if (identity == null || identity.source() != Source.DOUBAN || identity.type() == MediaType.UNKNOWN
+                    || revision != policyRevision.getAsLong() || generation != commentsGeneration || !Objects.equals(request, getFresh(commentsRequests, resource, SEARCH_TTL))
+                    || !Objects.equals(pin, pinned(resource))
+                    || !policy.equals(commentsPolicy()) || !commentsAllowed(resource, policy)) return null;
+            remember(commentsScopes, resource, new CommentsScope(identity, pin, policy, generation, request, revision));
+            return identity;
+        }
+    }
+
+    // Null is unavailable/cancelled/stale; a provider error remains an exception, not an empty page.
+    public Page comments(Resource resource, Identity identity, Kind kind, int offset, String language) throws Exception {
+        if (identity == null || identity.source() != Source.DOUBAN || identity.type() == MediaType.UNKNOWN
+                || kind == null || offset < 0 || !valid(resource)) return null;
+        CommentsScope scope = getFresh(commentsScopes, resource, SEARCH_TTL);
+        if (scope == null || !scope.identity().equals(identity) || !commentsCurrent(resource, scope)) return null;
+        CommentsKey key = new CommentsKey(resource, scope, kind, offset, DetailMetadata.text(language));
+        Page cached = getFresh(commentsCache, key, SEARCH_TTL);
+        if (cached != null) return commentsCurrent(resource, scope) ? cached : null;
+        Page page;
+        try {
+            page = providers.get(Source.DOUBAN).comments(resource, identity, kind, offset, key.language());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+        synchronized (this) {
+            if (!commentsCurrent(resource, scope)) return null;
+            if (page == null || page.kind() != kind || page.offset() != offset || page.rawCount() > MetadataComments.PAGE_SIZE)
+                throw new IllegalArgumentException("Provider returned an invalid comments page");
+            for (MetadataComments.Entry entry : page.entries()) {
+                if (entry.source() != identity.source() || entry.kind() != kind)
+                    throw new IllegalArgumentException("Provider returned comments from another scope");
+            }
+            if (page.entries().size() > page.rawCount()) throw new IllegalArgumentException("Invalid raw comment count");
+            if (!page.entries().isEmpty()) remember(commentsCache, key, page);
+            return commentsCurrent(resource, scope) ? page : null;
+        }
+    }
+
+    private MetadataFieldRules commentsPolicy() {
+        MetadataFieldRules policy = fieldRules.get();
+        return policy == null ? MetadataFieldRules.defaults() : policy;
+    }
+
+    private boolean commentsAllowed(Resource resource, MetadataFieldRules policy) {
+        return !stopped() && valid(resource) && policy.rule(Field.COMMENTS).order().contains(Origin.DOUBAN)
+                && availability(resource, Source.DOUBAN) == Availability.AVAILABLE;
+    }
+
+    private synchronized boolean commentsCurrent(Resource resource, CommentsScope scope) {
+        return scope.revision() == policyRevision.getAsLong() && scope.generation() == commentsGeneration
+                && Objects.equals(scope.request(), getFresh(commentsRequests, resource, SEARCH_TTL))
+                && scope.equals(getFresh(commentsScopes, resource, SEARCH_TTL))
+                && Objects.equals(scope.pin(), pinned(resource)) && scope.policy().equals(commentsPolicy())
+                && commentsAllowed(resource, scope.policy());
+    }
+
+    private Identity matchComments(Resource resource, Query query) throws Exception {
+        if (query.year() == 0 || query.type() == MediaType.UNKNOWN) return null;
+        String title = normalizedTitle(query.title());
+        if (title.isEmpty()) return null;
+        List<Candidate> candidates;
+        try {
+            candidates = providers.get(Source.DOUBAN).searchComments(resource, query);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+        Identity match = null;
+        if (candidates == null) return null;
+        for (Candidate candidate : candidates) {
+            if (candidate == null) continue;
+            Identity identity = candidate.identity();
+            if (identity.source() != Source.DOUBAN || identity.type() != query.type()
+                    || candidate.year() != query.year() || !normalizedTitle(candidate.title()).equals(title)) continue;
+            if (match != null && !match.equals(identity)) return null;
+            match = identity;
+        }
+        return match;
     }
 
     private List<String> loadPhotos(Resource resource, Identity identity, String language) {
@@ -281,6 +415,10 @@ public final class MetadataRepository {
         searches.clear();
         details.clear();
         photoCache.clear();
+        commentsCache.clear();
+        commentsScopes.clear();
+        commentsRequests.clear();
+        commentsGeneration++;
         selectedSnapshots.clear();
     }
 
@@ -305,6 +443,8 @@ public final class MetadataRepository {
     }
 
     private record SearchKey(Source source, Query query) {}
+    private record CommentsScope(Identity identity, Identity pin, MetadataFieldRules policy, long generation, long request, long revision) {}
+    private record CommentsKey(Resource resource, CommentsScope scope, Kind kind, int offset, String language) {}
     private record DetailKey(Identity identity, String language) {}
     private record PinnedKey(Resource resource, Identity identity) {}
     private record Cached<V>(V value, long time) {}

@@ -68,4 +68,5 @@
 - META-3B实现、三轮核心审查、双端回归与全部6个设备测试场景完成验收；基线dev2/39945d03f，无初始脏文件，PC只读，当前未提交。
 - 任务run数：核心Lead1、source-facts1、providers1、galleryUI1、standalone1、mobile2、TV2、core-review3、device3；设备预算用完后Lead仅接管未通过验收点，所有child已停写。
 - 所有发现风险已修复或证据澄清，没有待处理已知缺陷。最后仅测试夹具保持Home生命周期及删除临时诊断，生产未再变化。
-- 下一动作：task_guard finish原子提交并立即创建本地恢复标签，不push；评论、人物、IMDb/Wikidata仍属阶段3后续单元。
+- 状态：已提交 `3f08799e65ce168b02ab061b8b0f97594ae4a927`，本地恢复标签 `recovery/META-3B/20261204212950-3f08799e65ce`，未push。
+- 下一单元：[META-3C 按需短评与影评摘要](META-3C-comments.md)。

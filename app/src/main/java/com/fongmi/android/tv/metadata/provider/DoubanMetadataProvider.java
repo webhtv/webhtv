@@ -10,6 +10,8 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Rating;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataProvider;
+import com.fongmi.android.tv.metadata.MetadataComments.Kind;
+import com.fongmi.android.tv.metadata.MetadataComments.Page;
 import com.fongmi.android.tv.service.PersonalRecommendationService;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -54,6 +56,21 @@ public final class DoubanMetadataProvider implements MetadataProvider {
         return candidates;
     }
 
+    @Override public List<Candidate> searchComments(Resource resource, Query query) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Comments search cancelled");
+        if (availability(resource) != Availability.AVAILABLE || query == null || query.title().isEmpty())
+            throw new IllegalArgumentException("Missing comments search query");
+        String body = service.loadDoubanCommentsSuggestions(query.title());
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Comments search cancelled");
+        try {
+            JsonElement root = JsonParser.parseString(body);
+            if (!root.isJsonArray()) throw new IllegalArgumentException("Missing comments suggestions array");
+            List<Candidate> candidates = parseCandidates(body);
+            if (!root.getAsJsonArray().isEmpty() && candidates.isEmpty()) throw new IllegalArgumentException("Unreadable comments suggestions");
+            return candidates;
+        } catch (RuntimeException e) { throw new java.io.IOException("Invalid Douban comments suggestions", e); }
+    }
+
     @Override public DetailMetadata detail(Resource resource, Identity identity, String language) {
         if (identity == null || identity.source() != Source.DOUBAN) return null;
         Candidate fallback = findCandidate(identity.id());
@@ -65,6 +82,21 @@ public final class DoubanMetadataProvider implements MetadataProvider {
                 || identity.type() == MediaType.UNKNOWN || !validId(identity.id())) return List.of();
         return PersonalRecommendationService.Photos.parse(
                 service.loadDoubanMetadataPhotos(identity.id(), identity.type() == MediaType.TV), identity.id());
+    }
+
+    @Override public Page comments(Resource resource, Identity identity, Kind kind, int offset, String language) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Comments cancelled");
+        if (availability(resource) != Availability.AVAILABLE || identity == null || identity.source() != Source.DOUBAN
+                || identity.type() != MediaType.MOVIE && identity.type() != MediaType.TV || !validId(identity.id()))
+            throw new IllegalArgumentException("Comments require a confirmed Douban subject");
+        String body = service.loadDoubanMetadataComments(identity.id(), identity.type() == MediaType.TV, kind, offset);
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Comments cancelled");
+        try { return parseComments(body, identity.id(), kind, offset); }
+        catch (RuntimeException e) { throw new java.io.IOException("Invalid Douban comments response", e); }
+    }
+
+    public static Page parseComments(String body, String expectedId, Kind kind, int offset) {
+        return PersonalRecommendationService.Comments.parse(body, expectedId, kind, offset);
     }
 
     public static List<Candidate> parseCandidates(String body) {

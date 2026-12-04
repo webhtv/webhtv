@@ -658,6 +658,9 @@ private int mAudioBackgroundRandomNonce;
     private com.google.android.material.textview.MaterialTextView mMetadataGalleryButton;
     private ViewGroup.LayoutParams mMetadataGalleryActionRowParams;
     private MaterialButton mMetadataHeaderGalleryButton;
+    private MaterialButton mMetadataCommentsButton;
+    private MaterialButton mMetadataHeaderCommentsButton;
+    private ViewGroup.LayoutParams mMetadataCommentsActionRowParams;
     private MetadataGalleryDialog mMetadataGalleryDialog;
     private List<String> mMetadataPhotos = List.of();
     private DetailMetadata mMetadataOverlay;
@@ -1857,6 +1860,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setViewModel();
         initMetadataMatchAction();
         initMetadataGalleryAction();
+        initMetadataCommentsAction();
         mMetadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos);
         initTmdbMode();
         setShortDisplay();
@@ -3161,6 +3165,111 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mMetadataGalleryButton.setVisibility(View.GONE);
     }
 
+    private void initMetadataCommentsAction() {
+        if (mMetadataCommentsButton != null || mBinding.actionRow == null) return;
+        mMetadataCommentsButton = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        mMetadataCommentsButton.setId(View.generateViewId());
+        mMetadataCommentsButton.setTag("metadata_comments_action");
+        mMetadataCommentsButton.setText(R.string.metadata_comments_title);
+        mMetadataCommentsButton.setContentDescription(getString(R.string.metadata_comments_title));
+        mMetadataCommentsButton.setAllCaps(false);
+        mMetadataCommentsButton.setFocusableInTouchMode(false);
+        mMetadataCommentsButton.setTextColor(Color.WHITE);
+        mMetadataCommentsButton.setTextSize(12);
+        mMetadataCommentsButton.setSingleLine(true);
+        mMetadataCommentsButton.setEllipsize(TextUtils.TruncateAt.END);
+        mMetadataCommentsButton.setMinWidth(0);
+        mMetadataCommentsButton.setMinimumWidth(0);
+        mMetadataCommentsButton.setMinHeight(ResUtil.dp2px(52));
+        mMetadataCommentsButton.setPaddingRelative(ResUtil.dp2px(4), 0, ResUtil.dp2px(4), 0);
+        mMetadataCommentsButton.setInsetTop(0);
+        mMetadataCommentsButton.setInsetBottom(0);
+        mMetadataCommentsButton.setBackground(mBinding.search.getBackground().getConstantState().newDrawable());
+        mMetadataCommentsButton.setBackgroundTintList(mBinding.search.getBackgroundTintList());
+        Drawable icon = androidx.core.content.ContextCompat.getDrawable(this, android.R.drawable.ic_menu_edit);
+        mMetadataCommentsButton.setIcon(icon);
+        mMetadataCommentsButton.setIconTint(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        mMetadataCommentsButton.setIconSize(ResUtil.dp2px(24));
+        mMetadataCommentsButton.setIconPadding(0);
+        mMetadataCommentsButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_TOP);
+        mMetadataCommentsButton.setOnClickListener(view -> showMetadataComments());
+        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(0, ResUtil.dp2px(52), 1);
+        params.setMarginStart(ResUtil.dp2px(4));
+        mMetadataCommentsActionRowParams = params;
+        mBinding.actionRow.addView(mMetadataCommentsButton, params);
+        mMetadataCommentsButton.setVisibility(View.GONE);
+    }
+
+    private void initMetadataHeaderCommentsAction() {
+        if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
+        ViewGroup actions = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
+        if (actions == null || mMetadataHeaderCommentsButton != null && mMetadataHeaderCommentsButton.getParent() == actions) return;
+        mMetadataHeaderCommentsButton = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        mMetadataHeaderCommentsButton.setId(View.generateViewId());
+        mMetadataHeaderCommentsButton.setTag("metadata_comments_action");
+        mMetadataHeaderCommentsButton.setFocusableInTouchMode(false);
+        mMetadataHeaderCommentsButton.setText(R.string.metadata_comments_title);
+        mMetadataHeaderCommentsButton.setContentDescription(getString(R.string.metadata_comments_title));
+        mMetadataHeaderCommentsButton.setAllCaps(false);
+        mMetadataHeaderCommentsButton.setTextSize(13);
+        mMetadataHeaderCommentsButton.setMinWidth(ResUtil.dp2px(60));
+        mMetadataHeaderCommentsButton.setOnClickListener(view -> showMetadataComments());
+        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ResUtil.dp2px(52));
+        params.setMarginStart(ResUtil.dp2px(10));
+        actions.addView(mMetadataHeaderCommentsButton, params);
+        mMetadataHeaderCommentsButton.setVisibility(View.GONE);
+    }
+
+    private boolean metadataCommentsAvailable() {
+        return metadataEligible() && mMetadataSession != null && mMetadataSession.isBound();
+    }
+
+    private void updateMetadataCommentsActions() {
+        boolean available = metadataCommentsAvailable();
+        boolean nativeAction = isMetadataGalleryHostVisible(mBinding.actionRow);
+        View headerActions = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
+                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
+        View headerActionScroll = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
+                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActionsScroll);
+        boolean headerActionHost = isMetadataGalleryHostVisible(headerActions) && isMetadataGalleryHostVisible(headerActionScroll);
+        boolean showNativeFallback = available && !nativeAction && !headerActionHost;
+        moveNativeMetadataCommentsAction(showNativeFallback);
+        if (mMetadataCommentsButton != null) mMetadataCommentsButton.setVisibility(available && (nativeAction || showNativeFallback) ? View.VISIBLE : View.GONE);
+        if (mMetadataHeaderCommentsButton != null) {
+            mMetadataHeaderCommentsButton.setVisibility(available && !nativeAction && headerActionHost ? View.VISIBLE : View.GONE);
+            MaterialButton rematch = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbRematch);
+            if (rematch != null) {
+                mMetadataHeaderCommentsButton.setTextColor(rematch.getTextColors());
+                mMetadataHeaderCommentsButton.setBackgroundTintList(rematch.getBackgroundTintList());
+                mMetadataHeaderCommentsButton.setStrokeColor(rematch.getStrokeColor());
+                mMetadataHeaderCommentsButton.setStrokeWidth(rematch.getStrokeWidth());
+                mMetadataHeaderCommentsButton.setCornerRadius(rematch.getCornerRadius());
+                mMetadataHeaderCommentsButton.setRippleColor(rematch.getRippleColor());
+            }
+        }
+    }
+
+    private void moveNativeMetadataCommentsAction(boolean fallback) {
+        if (mMetadataCommentsButton == null) return;
+        ViewGroup target = fallback ? (ViewGroup) mBinding.scroll.getChildAt(0) : mBinding.actionRow;
+        ViewGroup parent = (ViewGroup) mMetadataCommentsButton.getParent();
+        if (target == null || parent == target) return;
+        if (parent != null) parent.removeView(mMetadataCommentsButton);
+        if (fallback) {
+            LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(88), ResUtil.dp2px(52));
+            params.gravity = Gravity.END;
+            params.setMargins(ResUtil.dp2px(16), ResUtil.dp2px(10), ResUtil.dp2px(16), 0);
+            target.addView(mMetadataCommentsButton, 0, params);
+        } else {
+            target.addView(mMetadataCommentsButton, target.getChildCount(), mMetadataCommentsActionRowParams);
+        }
+    }
+
+    private void showMetadataComments() {
+        if (!metadataCommentsAvailable() || isFinishing() || isDestroyed()) return;
+        mMetadataSession.showCommentsDialog();
+    }
+
     private void initMetadataHeaderGalleryAction() {
         if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
         ViewGroup actions = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
@@ -3184,6 +3293,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void updateMetadataGalleryActions() {
+        updateMetadataCommentsActions();
         boolean available = metadataGalleryAvailable();
         boolean nativeAction = isMetadataGalleryHostVisible(mBinding.actionRow);
         View headerActions = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
@@ -3273,6 +3383,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (mMetadataSession == null) return;
         if (!metadataEligible()) { mMetadataSession.reset(); return; }
         mMetadataSession.bind(MetadataAccess.currentResource(getKey(), getId()), MetadataAccess.query(item), raw, null);
+        updateMetadataCommentsActions();
     }
 
     private void showMetadataMatch() {
@@ -3292,6 +3403,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private void resetMetadata() {
         clearMetadataGallery();
         if (mMetadataSession != null) mMetadataSession.reset();
+        updateMetadataCommentsActions();
         restoreMetadataViews();
         mMetadataOverlay = null;
         mRawDetailMetadata = DetailMetadata.EMPTY;
@@ -9593,6 +9705,7 @@ private void checkOrientation() {
         mTmdbHeaderView.setDetailThemeMode(getFusionDetailThemeMode());
         mTmdbHeaderView.inflate();
         initMetadataHeaderGalleryAction();
+        initMetadataHeaderCommentsAction();
         mTmdbHeaderView.setActionListener(new com.fongmi.android.tv.ui.custom.TmdbHeaderView.ActionListener() {
             @Override
             public void onChangeSource() {

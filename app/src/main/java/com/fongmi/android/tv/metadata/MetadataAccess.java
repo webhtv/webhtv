@@ -22,7 +22,7 @@ public final class MetadataAccess {
             List.of(new TmdbMetadataProvider(), new DoubanMetadataProvider(), new BangumiMetadataProvider()),
             new MetadataPreferences(),
             source -> MetadataPreferences.isEnabled() && MetadataPreferences.isSourceEnabled(source),
-            Clock.systemUTC(), MetadataPreferences::fieldRules);
+            Clock.systemUTC(), MetadataPreferences::fieldRules, MetadataPreferences::policyRevision);
 
     private MetadataAccess() {}
 
