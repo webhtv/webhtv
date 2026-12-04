@@ -8,11 +8,11 @@
 - 唯一上游来源：Silent1566/webhtv PR #583 commit 4ec15e42339d32a6fdf378376da45f3b13f8a8f3（parent 82871935552f67f8297229272542867e9481e2f1）；最终已审 head 56201b65372369c7b62e7d5e9817f7087877a83b，base 3f469e2fe51716c2068a13b9d48f61de34a89e0d。该 hunk 在最终 head 中未再改动。
 - 保护预存未跟踪路径：.scratch-goal/；app/src/main/java/com/fongmi/android/tv/server/process/ProxyChunkedResponsePolicy.java；app/src/test/java/com/fongmi/android/tv/server/process/ProxyChunkedResponsePolicyTest.java。
 - 回滚：单原子提交可直接 revert；无偏好、数据库、API、二进制或迁移。
-- 状态：实现完成并通过定向 TV source-contract 测试和 Leanback Java 编译；已随 PR #583 选定功能合入本地 dev1，不推送。集成 commit/tag 坐标在 master index 闭环记录。
+- 状态：实现完成并通过定向 TV source-contract 测试和 Leanback Java 编译；已随 PR #583 选定功能合入本地 dev1，不推送。dev1 集成提交 bbfa4affc75a7062f93a345609f3b5df5325851a；恢复标签 recovery/C-PR583-DEV1-INTEGRATION/20261204193900-bbfa4affc75a。
 - RED：新测试在旧实现上按预期失败（缺少 initialHistoryFocusHandled 状态）。
 - GREEN：TvStateSurfaceContractTest 10 tests / 0 failures / 0 errors / 0 skipped；编译任务 compileLeanbackArm64_v8aDebugJavaWithJavac 在该 test task 中成功执行；git diff --check 通过。
 - 设备边界：本环境连接的 5557（SM-N9700）和 5561（HD1910）均为手机，未提供 TV-capable D-pad 设备；没有声称真机遥控验证或 Before/After 截图。无布局/样式改动。
-- 下一动作：记录 dev1 集成 merge commit/tag 的最终坐标；TV 遥控实机验证仍待真实 TV-capable 设备。
+- 下一动作：TV 遥控实机验证仍待真实 TV-capable 设备；无需改动源码或重跑当前定向测试。
 
 ## 决策问题 / 最佳实践
 

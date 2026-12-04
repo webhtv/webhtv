@@ -9,8 +9,8 @@
 - 授权：用户在已给出的候选顺序后请求“下一步”，本轮仅执行第二项提示开关，不进入历史页焦点或其它 PR 功能。
 - 基线：`feat/adblock-notice-toggle`、`feat/qr-render-and-manage-qr` 与 `feat/tv-history-initial-focus` 均从 `dev1@c66c14d3c5fdbe90f4d5cd88406d10cc72728da3` 独立创建；三项已保留原提交并本地集成。
 - 保护：`.scratch-goal/`、`ProxyChunkedResponsePolicy.java`、`ProxyChunkedResponsePolicyTest.java` 及 guard 展开的 373 个初始脏路径；扩入本记录与总索引时，仅接纳本轮已产生的 11 个已知生产差异，原保护指纹一致。
-- 状态：已合入本地 dev1 的 PR #583 选定功能 merge；双端编译及 54 项独立定向测试通过。本节源分支提交/tag 保留；集成 commit/tag 完成后补入总索引。未推送。
-- 下一动作：集成 commit/tag 落盘后关闭文档坐标记录。
+- 状态：已合入本地 dev1 的 PR #583 选定功能 merge；双端编译及 54 项独立定向测试通过。本节源分支提交/tag 保留；dev1 集成提交 bbfa4affc75a7062f93a345609f3b5df5325851a；恢复标签 recovery/C-PR583-DEV1-INTEGRATION/20261204193900-bbfa4affc75a；未推送。
+- 下一动作：无；可选后续为用户设备体验已合入开关。
 
 ### 来源与取舍
 

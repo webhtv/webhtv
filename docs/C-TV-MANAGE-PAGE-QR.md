@@ -4,11 +4,11 @@
 
 - 目标：统一二维码为手机标准扫码可识别的黑点白底图像，并在共享管理页对话框显示有效的局域网访问地址二维码。
 - 来源：Silent1566/webhtv PR #583 commit 948e38fa43e934b069b1b70dc1470a11f7427e79；父提交 15cafaa963c4b9a1f2b6a094e46889e868590779。PR base 3f469e2fe51716c2068a13b9d48f61de34a89e0d，最终审查 head 56201b65372369c7b62e7d5e9817f7087877a83b。
-- 本地实施：原子提交 aabc9dd05913e5923ea0d7097f3135ff40aa7a17（dev1 基线 c66c14d3c5fdbe90f4d5cd88406d10cc72728da3）。本次合入到 dev1 的恢复标签由 PR583 集成 task guard 生成并记录于总评估索引。
+- 本地实施：原子提交 aabc9dd05913e5923ea0d7097f3135ff40aa7a17（dev1 基线 c66c14d3c5fdbe90f4d5cd88406d10cc72728da3）。dev1 集成提交 bbfa4affc75a7062f93a345609f3b5df5325851a；恢复标签 recovery/C-PR583-DEV1-INTEGRATION/20261204193900-bbfa4affc75a。
 - 范围：QRCode.java、共享 ManagePageDialog/layout、三语言标签、QR decode / layout contract tests。排除 PR 中的应用身份、更新 URL、远程设置写入端点、版本、native/二进制及其他 UI。
 - 回滚：revert 对应 QR 代码提交，或回滚 PR583 集成 merge 提交；无数据迁移。
 - 状态：已随 C-PR583-DEV1-INTEGRATION 合入本地 dev1；QR 定向测试在组合树通过。未推送；未做设备相机实扫。
-- 下一动作：在集成合并坐标闭环后记录本次 task guard merge commit/hash/tag；设备实扫保留为明确的未验证项。
+- 下一动作：设备相机实扫保留为明确的未验证项；源码无需再改。
 
 ## 决策与适用边界
 
@@ -41,6 +41,6 @@
 
 ## 最终集成坐标
 
-- dev1 集成提交：见同一目录 master assessment 的 C-PR583 集成记录（在 merge 后补录实际 hash）。
-- 恢复标签：由 task guard 在集成提交创建后补录实际标签名。
+- dev1 集成提交：bbfa4affc75a7062f93a345609f3b5df5325851a。
+- 恢复标签：recovery/C-PR583-DEV1-INTEGRATION/20261204193900-bbfa4affc75a。
 - 推送：未经授权，不推送。

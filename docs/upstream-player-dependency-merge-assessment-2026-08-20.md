@@ -35,7 +35,7 @@
 - 组合差异：18 个单功能路径与各自已验证的提交 blob 完全一致；共同的三语言资源与本索引以 no-ff 集成。无冲突标记。
 - 合并后定向验证：Leanback ARM64 Debug 42/42，Mobile ARM64 Debug 32/32，共 74 项；failures/errors/skipped 均为 0。测试结果只覆盖列明的 QR、广告提示、净化与 Leanback 首焦类，不表示全量套件或设备相机/D-pad 实测。
 - 设备边界：本环境连接的 5557（SM-N9700）和 5561（HD1910）为手机，没有 TV-capable 设备；QR 摄像头实扫与电视遥控首焦未测。仅本地 dev1，不推送。
-- task guard merge commit 与唯一恢复 tag：提交创建后补录于本节并同步三份任务记录。
+- task guard merge commit：bbfa4affc75a7062f93a345609f3b5df5325851a；唯一恢复 tag：recovery/C-PR583-DEV1-INTEGRATION/20261204193900-bbfa4affc75a；本地，不推送。
 
 - `AD-NOTICE-01`（既有提示模块续修 / common）：PR #583 `091a5a494507ecd44f77577396621e520c399bdc` 仅提取广告拦截成功提示开关，默认开启、关闭不影响统计/去广/既有文案；独立实现 cef16f4e86a7687c8c3a573eaf6aea69416f5f30，双端编译及各27项定向测试通过（合计54）；已随 C-PR583-DEV1-INTEGRATION 本地合入，未推送；详见[唯一任务记录](AD-NOTICE-01-ad-notice-total-duration.md)。
 
