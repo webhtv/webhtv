@@ -176,8 +176,8 @@ public final class VodEpisodeQueue implements Player.Listener {
                 failQueuedItem(predecessorEnded);
             }
         } : null;
-        var localLease = draft.usesLocalProxyQueue() ? draft.leaseLocalProxyQueue(slot.mediaId()) : null;
-        PlaySpec spec = draft.usesLocalProxyQueue()
+        var localLease = draft.usesExoLocalProxyQueue() ? draft.leaseLocalProxyQueue(slot.mediaId()) : null;
+        PlaySpec spec = draft.usesExoLocalProxyQueue()
                 ? owner.appendLocalProxyPreparedVod(result, slot.mediaId(), metadata, localLease)
                 : owner.appendPreparedVod(result, slot.mediaId(), metadata, transport, mpvListener);
         if (spec == null) {
@@ -327,8 +327,8 @@ public final class VodEpisodeQueue implements Player.Listener {
             var kind = hls ? ShortDramaQueueCoordinator.MediaKind.HLS : ShortDramaQueueCoordinator.MediaKind.PROGRESSIVE_HTTP;
             var slot = state.acceptResolved(generation, next, new ShortDramaQueueCoordinator.ResolvedItem(
                     result.getRealUrl(), result.getHeader(), result.getFormat(), kind));
-            var localLease = slot != null && draft.usesLocalProxyQueue() ? draft.leaseLocalProxyQueue(slot.mediaId()) : null;
-            PlaySpec spec = slot == null ? null : draft.usesLocalProxyQueue()
+            var localLease = slot != null && draft.usesExoLocalProxyQueue() ? draft.leaseLocalProxyQueue(slot.mediaId()) : null;
+            PlaySpec spec = slot == null ? null : draft.usesExoLocalProxyQueue()
                     ? owner.appendLocalProxyPreparedVod(result, slot.mediaId(), metadata, localLease)
                     : owner.createPreparedVodSpec(result, metadata);
             if (spec == null) { if (localLease != null) localLease.close(); state.invalidate(); return false; }

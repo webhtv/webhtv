@@ -580,3 +580,119 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - 完成边界：满足原有前驱实际覆盖、健康/网络/内存及新鲜度门时，已证明local proxy同player自然/手动接棒，不再只在EOF走普通cold prepare。memory moderate仍可取消并普通切集，未承诺无条件预载或全媒体提前下载；无严格3-run配对性能统计，不写虚构median/percent。之前错误假设和失败case都保留，最终用户交付以本节和上一Lead验收为准。
 
 **Recovery anchor（同播放器代理接管已验收并部署）**：E-SP14-proxy-queue-handoff，以4117daa0fa80031cb5e6bf33282ce426b85b8519为基线、initialdirty0；15个任务文件（8生产/5测试/2文档）独立原子单元。129定向JVM、双端Java、compact原生队列、原源完整natural/manual视频、Exo自然/手动外字幕弹幕均通过；最终read-only review ready，所有已发现named风险已修并有回归。正常包01:40:44原位安装5561、数据保留、哈希一致且启动正常；无native/Lua/依赖改动，无push。唯一下一步：task_guard finish提交本阶段并立即创建annotated recovery/E-SP14-proxy-queue-handoff标签；用户可继续正式包原站源播放。
+
+
+### MPV本地代理续修计划（2026-12-04 10:32 UTC+8）
+- 用户确认Exo成功MPV失败，09:20:54–09:23:02 MPV全过程proxy_waiting_current_disk_cache/attempts0，EOF fallback_no_result，首帧普通解析延迟18.4秒。guard E-SP14-mpv-proxy-handoff，基线d755cedf9866d09805e669293ba137a38b9f4121 clean，唯一文档继续本档，不改native/Lua/dependency。
+- 决策：不变始终禁用MPV代理；直接去掉mpv限制会把UI缓存视作足够证据，拒绝。采用已有完整demuxer-cache-state NODE观察（现JNI支持JSON）；native eof-cached必须为true，当前位置所在可用range连续连接native最大end，绑定propertyGeneration/原始输入URI/5秒快照/无seek，不以250ms或UI比例替代。官方https://mpv.io/manual/stable/ demuxer-cache-state说明ranges实用边界且eof-cached指终点；原capture子路径均unavailable，故必须读取whole NODE。来源已实际curl保留/tmp/esp14-mpv-proxy-core/mpv-manual.html，查阅2026-12-04。
+- 复用现有P12有界MPV progressive queue，typed own-task QueueLease作为唯一精确loopback许可，remote PREPARED/DNS/redirect守卫不变，Range/HEAD及header isolation/取消由已有relay与task共同执行。正常切入前beginTransition、commit activate，原始task在pending/active保留，替换与release只删own。不扩大整集预载，不并行抢前驱。
+- 最便宜反馈：native range proof RED（尚无实现）；后续独立helper mock lease->MPV relay实际Range/Header/cancel/ownership回归，真实device同源自然/手动实际媒体读和画面，保留Exo保护回归。现有上游/mpv-android标准与P12 progressive实证已在仓库，无新原生机制；论文/benchmark对本地缺失接缝不适用，不扩到新播放器研究。正式包维持01:40:44至隔离验收通过；回滚到基线恢复标签recovery/E-SP14-proxy-queue-handoff/20261204014223-d755cedf9866。
+
+### MPV typed接管实现与红绿（2026-12-04 11:03 UTC+8）
+- 原Native NODE范围proof2tests绿，实际MpvPlayer NODE与seeking回归red缺method→green；真实NextEpisodePreload.tick原先foregroundAdmitted=false red→green，不能用Exo cache路径误导MPV等待。typedMpvRelay实际独立helperRange4096 bytes/header isolation/transition activate→task.close仍保留active→transport.close只删own，先红后绿。证据/tmp/esp14-mpv-proxy-core/。
+- 8生产路径改动（新增纯MpvLocalProxyTailProof），scheduler.coverage走native generation-rangeproof，localraw按已verifiedtask投射nativeMPVrelay；remoteprepared+DNSIndex不放开，LocalProxyLease给relay精确helper请求工厂。实际自动EOF/START进入pending-transition，业务commitactivate；explicit新source先验证item再begin/activate/owner transfer。logicalhelperURI与actualrelayURI只有已committedtypedtransport可映射，后继集仍可证明自己的cache。
+- 当前proof-build.log后台执行scopedJVM/双端Java/arm64proofAPK，source冻结。mpv-proxy-handoff-review只读review run1/3，device未验收、正式包仍01:40:44；不同native门必须按actualmediaread/queuecommit验收，不把Exo2秒sample观测套到MPVtimeline。原scope cleaninitial0，未改native/Lua/依赖。
+
+**Recovery anchor（MPV proof构建与审阅中）**：guardE-SP14-mpv-proxy-handoff active，base d755cedf9866d09805e669293ba137a38b9f4121 initialdirty0。8production+scopedtests未提交；native/actualscheduler/typedrelay三条RED/GREEN已过。proof-build与reviewrun1在运行。唯一下一步：收取构建/审阅并只装adaptiveproof，在5561同源MPV自然/手动实际native正媒体bytes+commit+画面验收；正式包不覆盖，Exo已确认路径不改。
+
+### MPV实机准入仍阻塞，缩小到native读/显示时间轴（2026-12-04 11:33 UTC+8）
+- 第一次187项定向JVM（Mobile85/Leanback102）0failures/error/skips，双端Java与proofbuild2m59s绿。之前todo写215是估计错误，实际XML总数187；所有通过日志保留，无编造更多用例。proofAPK11e5b0e2e3d3218f13ec3acf774e30bcbc69a36c478d1d65fb96896039409398，只装adaptiveproof，正式包保持01:40:44。
+- 第一实机用默认硬解mediacodec_embed无submitted首帧导致禁止预载（条件未满足），不改first-frame gate；使用realManager.toggleDecode在隔离测试匹配用户日志软解mode。wholeNODE可实际得到EOFtrue且连续range，softsubmittedtrue，但实际覆盖会交替true/false，使waiting_steady_foreground2秒健康门无法满足，整集仍attempts0。
+- 没有借此放宽cache/UI门；testonly短probe在收到EOF之后采3秒actualnativeRange/start/end/readerPTS/表示位置，提前返回不再播整集。native表明seekablerangestart以decoderpacket时钟、cachedposition以presentation时钟可能相差，必须先测。生产仍freeze，mpv-proxy-handoff-review run1在审。
+
+**Recovery anchor（短native时间轴probe采样中）**：guardE-SP14-mpv-proxy-handoffactive，based755cedf9866d09805e669293ba137a38b9f4121 initialdirty0。8production+scopedtests未提交，nativeproof/nativeNODE/scheduler/typedrelay红绿及187JVM通过，但真实MPV相邻preload未过，不能交付。模式对齐软解后EOFproof会抖动导致neversteady；正在tail-probe.log采3秒判定一个时钟/age原因，testonly、不放宽保护。唯一下一步：收短probe区分真实unbuffered间隙与已在decoder内的display-queue时差，按证据修一个接口并复验；不重新研究或重放整集盲试。
+
+### MPV当前reader EOF与typed逻辑URI修正（2026-12-04 11:55 UTC+8）
+- 短实机tail-probe.logOK1实证seekablerangesstart最多领先presentationclock约2秒，rawreader/cacheduration却持续有包到EOF；把可seek关键帧范围等同正在解码的尾缓存会误拒绝steady门。官方v0.40demux_get_reader_state现读/tmp/esp14-mpv-proxy-core/mpv-v040-demux.c:4506–4590，eof是active reader的in->eof，duration取最小活跃stream queue last_ts-base_ts、seek/no packets则0，与seekranges分开。纯captured-node keyframe testRED误拒绝→GREEN：alternate必须reader EOFtrue+EOFcachedtrue+无underrun+single range+finitepositiveforwardDuration>=nativeEnd-reader，不设2秒/250ms容差；原range连通判定和generation/URI/5sage/seek仍在。
+- reviewrun1确认P2manual/rendererrebuild将helperlogicalURI改成内部relay，导致下一集失去helper身份。真实own-task regressionlogical-uri-red为helperURIvsrelay差异；green经实际explicitSTARTED/rebuild/start，logicalhelper留存，private nativePlayableUri仅当前typedcommittedtransport精确source映射actualrelay，activehelper一直保留、最终release删除own一次。native slot的transport作为finalconstructor字段在arm前初始化，vodQueue volatile发布，修已观察跨线程窗口。
+- correctedfullbuild2m40s通过189项JVM（Mobile86＋Leanback103，0failure/error/skips）、双端Java/arm64proofAPK/AndroidTest。之前187对应修正前，不能混算。productionsource冻结，reviewwarmrun2/3进行中；新correctedAPK只装adaptiveproof，开始MPV软解same-source第6集manual/natural短转场录屏，目标actualpositivebodybeforeEOF/sameplayer/commit/3秒画面，正式包仍01:40:44。
+
+**Recovery anchor（MPV修正版实机与审阅中）**：guardE-SP14-mpv-proxy-handoff active based755cedf9866d09805e669293ba137a38b9f4121 initialdirty0。14任务文件已改（8production/5tests/1doc）未提交；nativekeyframe误判、typedURI身份和publication缺口经红绿修复，189JVM及双端build2通过。review2/3暖续、mpv-corrected-manual-1→natural-1正在隔离包运行。唯一下一步：收取实机与review，按第6→7actualmedia/同player/画面判定，不拿build成功代替preload成功，未通过不正式部署/commit。
+
+### MPV cold prefix cache阻塞修正（2026-12-04 12:30 UTC+8）
+- correctedmanual1已不再卡native缓存，11:58:27进入resolve，11:58:44注册POST200后立刻DELETE，晚期refresh同样重复；不是node/firstframe/relay新推断。实际代码warm前getCacheWriteDecision实际容量cache==null?0，MPV自身不创建ExoSimpleCache，因NO_ACTIVE_CAPACITY直接返回0；这是原共享prefixwarm假设缺口。
+- 新cold-cache regression先验证原生only staticcache=null→NO_ACTIVE_CAPACITY，再真实taskregister→warmLocalProxyPrefix应预热≤64KiB。RED缺helper，greenrun1/failures0。最小修正将getCache初始化放在writeAllowed前，其后容量、availability、64KiB上限以及existing acquire/releaseSession finally均保持；不改MediaSourceFactory政策或全局kernel设置。
+- proof-coldcache-build3m28s绿，XML实际190JVM=Mobile86/Leanback104，双端Java及proofAPK/AndroidTest过。冷cache delta让原warm gate真实可达，不表示device自动已过。最终review暖续run3/3只核对本delta；上一reviewrun2已接受nativeEOF/logicalURI/publication。当前coldcachemanual1→natural1在adaptiveproof采验收，正式仍01:40:44。
+
+**Recovery anchor（MPV coldcache修正版实机中）**：E-SP14-mpv-proxy-handoffactive，base d755cedf9866d09805e669293ba137a38b9f4121 initialdirty0。所有已观察nativeEOF/keyframe、logicalURI和coldprefix初始化缺口均红绿修复，190JVM/双端build3通过。mpv-coldcache-manual-1后接natural1后台运行；review3/3只读finaldelta。唯一下一步：收取实机正媒体读取/队列commit/画面及review，不再跑全构建或重复调查；未验收不得正式部署或commit。
+
+### MPV解析前冻结projectNow导致晚期结果不投射（2026-12-04 12:50 UTC+8）
+- coldcache版190JVM及build已绿，实际原源12:32:57前缀已65536bytes但仅raw。查到late请求12:32:45.999时remaining27534ms，oldprojectNow计算要求remaining+3000<=30000，故固定false；12:32:56.070新raw到达，57.609warm完成remaining16533ms，actualdeadline余28400>19533，完全合法但固定false从不投射。先前“15秒超freshness”判断错误，已以时戳和公式纠正并删错误未运行断言，不能据此放宽TTL。
+- 最小修正canAttemptQueueProjection仅对typedlocalproxy保留尝试资格；真实打开relay前已有canStartBy(actualraw.created, actualremaining)不变，未进入窗口仍return，普通remoteMPV/Exo时机不变。captured时序行为red明确expectedtruebutfalse（不是仅缺API），greenrun1/failures0，并验证early70秒仍真实deadline拒绝、falsepermission不放行。原每前驱2resolve/30秒raw/3秒余量不变。
+- 既有reviewrun3已readycoldcache，预算用完，当前一谓词直接Lead-Core审阅并验证；不循环追加review任务。只重编双端与API受影响suite/隔离APK，不重复所有190条。proof-projection-build在运行。产品验收至今未过，正式包依旧01:40:44、未提交本轮。
+
+**Recovery anchor（MPV投射许可时序修正构建中）**：guardE-SP14-mpv-proxy-handoff active based755cedf9866d09805e669293ba137a38b9f4121 initialdirty0。nativeproof/coldcache/typedlease/logicalURI已修红绿；最新实际已warm但项目标志在解析前冻结，修正一谓词capturedred→green。190条前版绿，最新只API重跑和双端APK构建中。唯一下一步：收构建后只装adaptiveproof复验manual/natural实际接管，失败读具体新阶段，不改TTL不虚报成功；无正式更新/commit。
+
+### MPV原源已真实手动接管，完善完整日志采集（2026-12-04 13:00 UTC+8）
+- projectionwindow行为red→green后增量build52s绿（仅API关联与双端Java/proofAPK）。mpv-projection-manual-1实际12:55:00.723 queued，01.929manualrequested，03.970explicit_next_accepted，逻辑第6→7、后继≥3秒并无fallbackreuse；录像7.073s before/after均看到有效画面，固定cropblackdetect无≥25ms近黑。不是正式完成：全局日志窗口在blockingnative切换期间被挤出，instrument以incrementalevidence incomplete失败，不能删除断言。
+- Test-only ProxyLiveJournal独立single daemon scheduledcollector每30ms保存bounded128相关actor事件，capture/text同步，close终止，保留null/reset/gap/overflow全部失败断言。生产源码完全不变，不把测试采集错误算播放通过；async-evidence-test-build1m20s绿，仅更新testAPK。完整mpv-accepted-natural-1后manual-1正在运行。
+- 审阅3轮配额已用，最新一谓词deadline行为由Lead-Core审读，noTTL/3秒margin变化。之前false15秒freshness解释已被公式反证且撤销，真正caller启动projectNow不可提前永久false；不扩大解析次数或nativeI/O许可。
+
+**Recovery anchor（MPV完整natural/manual日志验收中）**：guardE-SP14-mpv-proxy-handoffactive，base d755cedf9866d09805e669293ba137a38b9f4121初始clean。8production/5tests/原docs未提交；nativeproof/typedrelay/logicalURI/coldprefix/投射时序均有redgreen。build3共190JVM绿，build4仅受影响API增量绿；manual设备已实际预读+同player接管且无黑，但末尾log完整性失败。Test-onlycollector已修并启动natural/manual双场景，唯一下一步收两场完整日志/视频；不改生产、不重复已过矩阵，仍未正式安装/commit。
+
+### 当前停止点：MPV外字幕范围待用户决定（2026-12-04）
+- 已授权“请完善”指MPV修复，未撤销任何代码。早先误称未授权、计划撤销的消息已更正；git基线仍d755cedf9866d09805e669293ba137a38b9f4121，guard E-SP14-mpv-proxy-handoff active，所有本轮改动未提交。
+- mpv-final-natural-1和mpv-final-manual-1完整OK1，各有第6→7真实录屏、后继播放≥3秒、无fallback_reuse_result。MPV门验证实际正媒体读取，并非Exo的两秒样本门；先前将MPV手动称为“2.0秒样本”的消息不准确。原源本轮按用户日志匹配软解，硬解验证不在已通过范围。
+- 自然成功日志仍出现一次PERMISSION_REVOKED，未忽略：native相邻snapshot清除已认证尾部的时序被5项纯Java测试复现并修复。snapshot-order-red.log实际断言失败→snapshot-order-green.log OK5。最新proof-snapshot-order-build.log47秒通过，只重跑该证明suite与双端Java/隔离APK。这一最终小修尚未装候选包重测自然转场，不能把此前设备成功自动视为本修设备通过。
+- 风险验证：final-exo-unchanged-sidecars.log OK2；final-mpv-sidecars-exo-protection.log中Exo owned proxy native loop通过，MPV natural外字幕失败（轨道sid=1但text=null），MPV explicit在失败诊断处String.lines()遭Android NoSuchMethodError。已仅将该诊断改为Arrays.stream(split)，不削弱原断言，实际explicit首个失败原因尚未完整重采。
+- 基线对照：只将adaptiveproof切回既有Exo交付候选candidate-native-window-proof.apk，baseline-mpv-natural-sidecar.log同测试失败于“successor subtitle must appear in App track list”。两个版本失败阶段不同，不能认定同一原因、不能以baseline失败自动排除回归；MPV外字幕仍是不通过/未归因风险。
+- 正式com.fongmi.android.tv始终保持2026-12-04 01:40:44 Exo已确认版，未安装MPV修复。当前adaptiveproof是用于字幕对照的旧baseline，不是最新MPV候选。复工必须明确此状态，不能拿其后输出当候选验收。
+- ask_user_question已发送范围选择（先完成预载字幕另立项 / 本轮一起修字幕 / 暂停保留）；调用等待120秒超时，无收到用户答案。不得自行将字幕风险当已获豁免、不得部署/commit，不重复追问同一决定。无push。
+
+**Recovery anchor（等待MPV字幕范围决策）**：E-SP14-mpv-proxy-handoff active、base d755cedf9866d09805e669293ba137a38b9f4121、initialdirty0；本轮8生产及定向tests/doc未提交。原源natural/manual完整OK＋实际画面；最新snapshot-order修正构建/纯Java已过，尚未device复验；MPV字幕风险经baseline对照仍未归因，范围问题已发出未答。正式包保留01:40:44，adaptiveproof暂为对照baseline。唯一下一步：等待用户对已发字幕范围问题的决定，再据此恢复最新隔离候选并只跑剩余必要验收；未授权豁免/修复前不部署或commit。
+
+### 用户批准字幕同轮修复（2026-12-04 14:32 UTC+8）
+- 用户明确回复2，选择本轮一起修复字幕；不是runtime memory维护。既有guard E-SP14-mpv-proxy-handoff和原base/已改文件继续，字幕修复先限MpvPlayer/MPVEngine/PlayerManager/queue和已声明tests，保留所有既有MPV修复，不回退或换任务。
+- 先恢复14:04已构建的latestproof（含snapshot-order）到adaptiveproof并装带Arrays.stream诊断修正的testAPK，再收natural/explicit字幕原始failure；正式01:40:44保留。只读mpv-subtitle-path-check run1并行核实sub-add/track refresh/选择/queuedcommit事件链，无mutations。
+- 目标14:32开始至约15:00：10–15分钟查单一原因及红绿，8–12分钟build/device，收尾2–3分钟；超时删除可选验证不降低subtitle gate。无新native/Lua/依赖/其他scope。
+
+### 字幕root cause与最小startup修正（2026-12-04 15:27 UTC+8）
+- 恢复latestcandidate后的subtitle-current-pair.log实际natural走queue timeout/fallback，能瞬时显示cue但nativecommitassert失败；explicit已通过protectedstart，sid1后text瞬时出现6.0–7.9随后100ms消失且position停6.5。不是sub-add未成功，不是6.4秒短片EOF：MPVfixturepublicNext为BBBremote duration596.458。只读mpv-subtitle-path-check run3确认此证据与JavaOSD生命周期，不改代码。
+- subtitle-seek-native.log342–410：sid选择40.636，cue40.638，OSD创建/attach40.732，nativeSEEK40.746、video-reconfig、mediacodec_embed重启，40.946cue消失；新OSD绑定发生在播放中会触发重定位。exact同场景test-onlysetInitialOsdSurfaceRequested(true)在explicitstart前，successor-prewarm-explicit.logOK1，原媒体/字幕/断言超时不变。local-subtitle-prewarm-false/true都OK1但后者无lateOSD重定位额外时延；不宣称native永远死锁，只证明本实例恢复>6s导致字幕丢失。
+- 最小production仅MpvPlayer.openCurrent在初始化和applyMediaOptions后、bindVideoOutput前prepareDeclaredSubtitleSurface；已声明外字幕requestOSD，仍由requiresOsdSurface限制direct/ISO，existingisSurfaceReadyForLoad等待正确surface后loadfile。不改变sid/visibility/initial-track gate/sub-add自然PLAYBACK_RESTART时序、不将每部字幕元信息写持久initialflag。错误FILE_LOADED尝试已移除且stale测试job被终止，未据此算通过或正式部署。
+- hostdeclared-osd-red.log缺earlyhelper→declared-osd-green.logrun1fail0，验证direct声明触发/无字幕next不继承/保留显式initialrequest/GPU不需单独OSD/不选轨不改gate。实机assert加强：选中后actualposition继续>2秒且有text，不接受短瞬时cue，nativeState与判定同一次sub-text读取。finalproof-subtitle-startup-build正在全相关定向suite与双端Java/APK构建（一次）。
+
+**Recovery anchor（字幕startup修正版构建中）**：本轮用户选2已授权字幕修复，guardE-SP14-mpv-proxy-handoff active，base d755cedf9866d09805e669293ba137a38b9f4121 initialclean。MPV代理预载已originalnatural/manual通过但snapshotorder最终小修待合并device；字幕exactprewarm对照OK，最小MpvPlayerstartup变更host回归绿。唯一下一步收proof-subtitle-startup-build后同时更新隔离app/test包，原无override自然/手动字幕测试＋same-source预载复验，再正式部署和atomiccommit/tag；正式包还保持01:40:44。
+
+### 字幕startup真实通过与显式replacement的OSD抖动（2026-12-04 15:45 UTC+8）
+- proof-subtitle-startup-build1m36s绿，实际XML207=Mobile101/Leanback106、0failure/error/skips，相关nativeproof/queue/ownership/OSDgate/Exo回归俱过。latestapp/test已安装隔离包。subtitle-startup-pair natural完整code0，native_transition/sourcecommitted保持，同一MPV subtitletext在选轨后>2秒播放仍successor subtitle(time8.25/cue8–9.9)。
+- explicit这次失败在开始播放，不是subtitle断言：15:40:08.874 setOsdRequestedfalse解绑request11，09.187在openCurrent又true，09.360detach完成/12attach，09.679再load，20秒无firstframe。原因handleSetMediaItems在新旧皆有声明字幕时仍用initialsavedflagfalse重置surface请求，导致不必要解绑。
+- osd-replacement-red.log真实expectedtruebutfalse，greenrun1/fail0：handleSetMediaItems中per-item used/current请求以initialSaved OR 新MediaItem声明字幕为准；next无字幕仍false，initial字段本身不改；openCurrent helper保证初始化后VO判定/门限，GPU独立OSD仍false。只改MpvPlayer已有scope，没改native/MPV解码/字幕选择。stable-osd增量build与三项相关suite当前运行。
+
+**Recovery anchor（stable OSD replacement构建中）**：E-SP14-mpv-proxy-handoffactive，base d755cedf9866d09805e669293ba137a38b9f4121 initialclean。MPV代理原源natural/manual旧candidateOK、snapshot-order最终修正待同源复验；字幕已有真实natural含持续2秒cue通过，explicit新旧字幕时OSDrequest抖动已行为redgreen。最新stable-osd构建中；唯一下一步：收构建安装隔离app/test，原explicitsubtitle无override复验和完整same-sourceMPV两种cutover，再正式部署commit/tag。正式仍01:40:44；所有改动未提交不可当已交付。
+
+### 重启恢复与字幕完整验收（2026-12-04 16:23 UTC+8）
+- 用户明确要求中断处继续且重试前核实；宿主重启清空/tmp，所有旧tmp日志/录屏/快速JVMrunner消失。核对git仍原base+任务dirty、guardactive；APK仍15:37旧版，XML207条是15:36旧成功，最后stableOSD构建未执行完成。adb重新连接5561，正式仍01:40:44，adaptiveproof15:39旧candidate；先恢复相同proof.gradle到持久证据目录再只续跑受影响构建（1m37s绿），没有重跑已过整矩阵。
+- 所有新证据保存/home/maple/orca/workspaces/webhtv/dottyback-evidence/E-SP14-mpv-proxy-handoff/；宿主replay快照从idle隔离包read-only提取，生成hostzero副本只删除esp14-fixture历史并归零position，正式数据未读写。隔离db原件与重播副本加限制权限，仓库不含用户配置/凭据。
+- stableOSD版自然字幕再次完整OK，manual成功开始后fail于Apptracklist6秒不可见，日志原生sub-add已成功，scheduleTrackRefresh startup受到持续estimated-vf-fps重置2秒deadline饥饿。真实handler RED：track-list后60msfps，121ms未发布；最小修正仅fileLoaded+playbackRestarted+声明字幕且App还无TEXT时，track-list采用已有120ms优先标记，后续fps不延长；无sidecar启动保留旧debounce。subtitle-track-starvation-red.log断言失败，green-build49s通过相关24tests（MPVAdvance12/OSD9/Initial3）及双端Java/app/testAPK。
+- track-ready-mpv-sidecars.log naturalcode0、textsuccessor/time2.833，manual在原5秒投射deadline公网video超时并fallback（不是字幕失败，普通remote也14秒startup）。保持同代码/原timeout仅重试该不确定网络case，track-ready-manual-sidecar-retry.log OK1，sid1/textsuccessor/time8.208/cue8–9.9，选轨后播放推进>2秒。自然/手动subtitle+danmaku现均完整通过，没放宽gate、没有忽略risk。
+- 代码冻结，启动accepted-final-natural-1→manual-1同源第6集隔离recorddriver，实际nativepositivebody/E-Scope/3秒后继画面/不coldfallback保留。所有UI/host采集记录独立文件，不复用先前state记录冒充新候选。
+
+**Recovery anchor（最终同源cutover验收进行中）**：guardE-SP14-mpv-proxy-handoffactive，based755cedf9866d09805e669293ba137a38b9f4121初始clean。所有MPV缓存/lease/时序＋字幕OSD/trackpublication修复在同一未提交任务内；本轮sourcefrozen，既有207JVM成功＋最后增量24相关tests绿，natural/explicit字幕持续cue与弹幕均实机OK（manual网络超时重试一次后过）。新持久目录已代替丢失tmp证据。唯一下一步：收accepted-final natural/manual录屏结果并做必要Exo保护，Lead接受后正常包原位部署和task_guard原子commit/tag；正式还01:40:44不能冒充已交付。
+
+### 最终native尾部失败的两个具体条件（2026-12-04 16:35 UTC+8）
+- accepted-final-natural-1完整失败，不能部署。实际16:25:17.084permitrevoked，17.723detached_waiting_foreground，18.511fallbackreuse；完整原生trace保存于持久目录。最后节点不是仅前版设想的zeroempty：reader75.650612/end75.673832/cacheDuration0.02321995/EOFtrue/underrunfalse/ranges[]/eofcachedfalse，23ms音频仍可读但已无keyframe。previousproof完整，oldcode仅接受zeroempty故清掉证明。terminal-audio-red.log精确capturedtest断言失败（不是缺方法）。
+- 同次main tick间隔真实>1500ms，phase=sample_gap，native新鲜tail仍在；queuedlocalpermission用UI now-sampledAt1500误取消已由nativeEOF证明的读。native-not-ui-proof-red.log实测实际MpvPlayer＋freshnode、sameURI/gen/videoFrame/stateREADY，2秒UIage时错误false；pause/seek/itemchange/6秒原生stale也在test。不是networkTTL问题，不扩30sraw。
+- 最小改动：既有recent已认证同媒体tail的空ranges状态允许finitepositive剩余音频覆盖原nativeend，读头单调、end不缩小、无underrun且activeEOF；仍不凭emptyinventproof、不延长original5scert。queuedMPV读取用hasCurrentLocalProxyReadEvidence的真实MediaItemidentity/playing/首帧/nativeproof，而不是UI调度器时间；job解析/写缓存的1.5秒gate未改，Exoqueuedtimer未改，system/freshraw/session/typedURL门仍全部保留。
+- 当前only相关nativeproof/engine/task/API/queue回归＋双端proof构建。代码始终本guard未commit，已授权目标不变，不把任何单次部分通过当整体通过。最终字幕两条实机通过已在持久日志，不重复它们直到受影响范围需要。
+
+### 最终Lead验收与正常包打包（2026-12-04 16:47 UTC+8）
+- 代码冻结并通过最后两条本源测试：accepted-native-natural-1.log OK1，first_media_read8192bytes在EOF之前（16:39:51.242），nativecommit16:39:52.341；accepted-native-manual-1.log OK1，排队后actualpositivebody读、16:41:38.299manualrequest→40.509explicitaccepted，同一nativeplayer后继≥3秒，no普通coldfallback。manual日志cancelled表示取消自动队列并把同ownedtransport交给explicitSTARTED，并非discardactivehelper（测试检查helper仍存在）。不把MPV说成Exo2秒samplebuffer。
+- 每场source日志含restoredhistory，必须按recording起始本地时间＋行首2026过滤；accepted-current-run-evidence.json已按此核验本场permissionRefusals=0、rawFallbacks=0。此前直接grep包含历史出现1/1是旧失败日志而非本场，不以历史混合计数推翻或美化结果。
+- 真实录屏accepted-native-natural-1.mp4 5.349s、manual9.597s，固定960x540相同预览crop126:206:161:28，blackdetect阈值d0.025/pic0.97/pix0.06均无近黑段；Lead实际读了before/after4PNG，剧集6→7与后继新内容确定，无UI改版或虚构性能百分比。原始09:23:02.514→09:23:20.920的18.4s普通加载与当前手动request→accepted约2.21s不是同一指标，不做配对median声称。
+- MPV外字幕+弹幕：track-ready-mpv-sidecars.log naturalcode0/cue2.833s，track-ready-manual-sidecar-retry.log explicitOK1/cue8.208s，均exactsuccessor.SRT与native/Appsid一致，并要求选轨后播放推进>2秒仍有text；manual第一轮公网prepare5s超时，未放宽限时，仅env不确定项原样重试过。最后candidate的sharednative readproof变化不触字幕seam。
+- Exo保护：accepted-final-exo-protection.log OK3（ownedProxyLease实际native预载/同player接管＋自然/手动外字幕弹幕）。最终相关125JVM无失败，xml在native-read-jvm；此前207phase各suite0failure的XML在pre-restart-jvm，不能把两批相加冒充独立332tests。最后只对实际改动重跑关联scope，双端Java/app/androidTest过。
+- mpv-final-native-sub-review新scope run1/3 ready：只审最后currentEOF消耗证明、native-vsUIpermission和字幕OSD/首轨deadline，全部exactsource与测试证据无P1/P2。历史preloadreview3runs与subtitlefact3runs各独立完成，发现过的logicalURI/publication/sidlatency/trackstarve/terminal23ms/audio/UIdeadline缺陷已逐条redgreen路由修复；没有明知失败项留待用户自行承担。
+- native/Lua/JNI/locks/buildscripts没有变更；libexo_dovi_renderer.so仍ebf44244b58a43e279a5095dd9c9ed0826e8038faa50e4dde7d749c14a282102；保留currentpriority/原始raw30s/≤2resolve/system-mem/thermal/network门及fresh独立taskexactURI授权。最新UI1.5s时间只取消MPV已入队读的错误依赖，使用同媒体native实时playing/frame+本身5s证明，解析/预热与Exo原有1.5s门不改。
+
+**Recovery anchor（MPV＋字幕已验收，正式交付中）**：guardE-SP14-mpv-proxy-handoff active，base d755cedf9866d09805e669293ba137a38b9f4121 initialdirty0。最终same-sourceMPV natural/manual完整OK＋真实画面无新增黑屏；MPV字幕natural/manual持续cue与弹幕OK，Exo保护OK3；最新相关125JVM/双端构建绿，最终reviewready、Lead接受有保护条件的接管。正常包formal-build.log正在打包，无proofinit。唯一下一步：核对正常package/arm64/同signer后原位更新5561并记录身份/数据/installedSHA/启动，task_guard finish原子commit+annotatedtag，无push。正式目前仍01:40:44。
+
+### MPV预载＋外字幕正式交付（2026-12-04 16:52 UTC+8）
+- 正常applicationId=`com.fongmi.android.tv`、仅arm64-v8a、version5.6.0，formal-build.log21秒通过；签名SHA256仍32d245c5deda22a35c7a0b7cbecfc5d0c9eee62d5b56b53a7473467c4cd8df2e，无native重编。5561 `install -r -t` Success，lastUpdateTime=2026-12-04 16:52:17，UID10148、firstInstallTime2026-12-02 21:11:09不变；安装前后databases/tv及主shared_prefs大小/mtime完全一致。未卸载、未清正式数据，之前正式APK已备份formal-before.apk及SHA256。
+- 本地正常APK与设备base.apk SHA256均`9989dce6b0e39f69cb6023bd9ad6d6792b3e86b0b9b7d02eb6bbdfb155b3294c`；正常产物归档`/home/maple/orca/workspaces/webhtv/dottyback-evidence/E-SP14-mpv-proxy-handoff/webhtv-mpv-proxy-and-subtitles-arm64-v8a-debug.apk`，复制cmp确认。HomeActivity Statusok/1880ms。正式安装只验证包/数据/启动，不冒充新增播放样本。
+- 本轮解决：MPV不能使用Exo缓存证明、尾部关键帧/最后音频包/自然耗尽错误撤销、UItick抖动导致native读取消、MPV首次共享prefixcache未初始化、解析前固定projectNow漏掉合法投射、typedrelay源身份及same-media重建/EOF转场寿命；另按用户选2解决声明外字幕OSD过晚/连续集解绑重绑和track-list被fpsdebounce饿死。均不任意放行loopback、不扩大预热、不改RAW30秒/前驱2次resolve/3秒启动余量、memory和系统保护。
+- 完成验证：207条阶段JVM+最后受影响125条复验各0failure（不同集合，不相加充数）；双端Java、隔离app/test和正常APK构建；当前源MPV自然/手动完整通过，positive媒体实读、sameplayer、no rawfallback/no permitrefusal、后继≥3秒录像，Lead看过4before/afterPNG，无转场新增近黑段；MPV natural/manual后继外字幕+danmaku、选轨后持续推进>2秒和cue通过；最后Exo owned-native＋natural/manualsidecar3项通过。最终scopedreviewready、Leadaccepted。
+- 真实限制：原源MPV验收匹配用户软解模式，字幕用例是硬解direct-output；不承诺所有编码、所有站源和任意系统状态零等待。metadata声明外字幕保证当前media启动前OSD准备，不强制选择字幕；无字幕/GPU路径回归保持。安全门拒绝时既有普通前台回退保留，未做3次配对性能统计，不虚报提升百分比。旧失败与修正链保留在本唯一文档。
+- 宿主重启丢失/tmp旧原始文件（记录中的旧路径仅历史出处）；最终关键录屏、完整日志、current-run JSON、XML、包/签名/安装/launch证据均已落非tmp的同一持久目录。仓库仅代码/测试/文档，不包含媒体原始URL凭据、用户数据库或配置。Session未记录subagent允许列表，children按默认继承；未宣称受强制模型路由。
+
+**Recovery anchor（MPV预载与字幕已完成并正式安装）**：`E-SP14-mpv-proxy-handoff`基线`d755cedf9866d09805e669293ba137a38b9f4121`、initialdirty0；15任务文件为同一原子单元（8生产/5测试/2文档）。最后完整MPV两场、持续外字幕/弹幕、Exo保护、定向JVM与双端build俱过，最后reviewready，无未路由缺陷。5561正式包已16:52:17同签名原位更新，数据身份保留、installed/localSHA9989dce6…3294c一致且启动成功；不改native/Lua/依赖，无push。唯一下一步：task_guard finish原子commit并立即建annotated recovery/E-SP14-mpv-proxy-handoff标签；随后向用户交付，不再展开新验证。

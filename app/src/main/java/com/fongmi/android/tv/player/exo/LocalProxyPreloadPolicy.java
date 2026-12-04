@@ -53,13 +53,24 @@ public final class LocalProxyPreloadPolicy {
         }
     }
 
+    static Coverage proveMpvRemainder(androidx.media3.mpvplayer.MpvPlayer player, String uri) {
+        var proof = player.localProxyTailCoverage(uri);
+        return proof == null ? null : new Coverage(proof);
+    }
+
     static final class Coverage {
+        private java.util.function.BooleanSupplier nativeProof;
         private final Cache cache;
         private final String key;
         private final long prefixBytes;
         private final long totalBytes;
         private final long streamToken;
         private final long resourceSession;
+
+        private Coverage(java.util.function.BooleanSupplier nativeProof) {
+            this(null, "", 0, 0);
+            this.nativeProof = nativeProof;
+        }
 
         private Coverage(@Nullable Cache cache, String key, long prefixBytes, long totalBytes) {
             this(cache, key, prefixBytes, totalBytes, -1, -1);
@@ -76,6 +87,7 @@ public final class LocalProxyPreloadPolicy {
         }
 
         boolean isCurrent() {
+            if (nativeProof != null) return nativeProof.getAsBoolean();
             if (cache == null) return true;
             try {
                 if (streamToken >= 0) {

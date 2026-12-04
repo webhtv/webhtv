@@ -380,6 +380,25 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
 
         public String playbackUrl() { return url; }
 
+        public boolean beginTransition() { return beginTransition(mediaId); }
+        public boolean activate() { return activate(mediaId); }
+
+        public Call.Factory helperCalls() {
+            return request -> {
+                String range = request.header("Range");
+                var clean = request.newBuilder().headers(new okhttp3.Headers.Builder().build())
+                        .header("Accept-Encoding", "identity");
+                if (range != null) clean.header("Range", range);
+                Call call = task.queueClient.newCall(clean.build());
+                synchronized (task) {
+                    calls.add(call);
+                    if (!url.equals(request.url().toString()) || !("GET".equals(request.method())
+                            || "HEAD".equals(request.method())) || !isCurrent()) call.cancel();
+                }
+                return call;
+            };
+        }
+
         public boolean matches(String candidate, String id) {
             return url.equals(candidate) && mediaId.equals(id) && isCurrent();
         }

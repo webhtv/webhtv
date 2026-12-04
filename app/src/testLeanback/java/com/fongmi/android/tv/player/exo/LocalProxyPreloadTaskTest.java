@@ -343,6 +343,112 @@ public class LocalProxyPreloadTaskTest {
         @Override public void release() { releases++; if (lease != null) lease.close(); }
     }
 
+    @Test public void nativeEofRetainsAcceptedMpvHandoffBeforeQueuedLuaConfirmation() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var lease = task.queueLease("mpv-next", allowed::get, () -> true);
+        var transport = androidx.media3.mpvplayer.VodMpvQueueTransport.openLocalProxyBound(lease, value -> {});
+        var player = new androidx.media3.mpvplayer.MpvPlayer(App.get(), androidx.media3.mpvplayer.MpvPlayerConfig.builder(App.get()).build());
+        var slotClass = Class.forName("androidx.media3.mpvplayer.MpvPlayer$VodQueueSlot");
+        var ctor = slotClass.getDeclaredConstructors()[0]; ctor.setAccessible(true);
+        var item = new androidx.media3.common.MediaItem.Builder().setUri(task.playbackUrl()).setMediaId("mpv-next").build();
+        var listener = new androidx.media3.mpvplayer.MpvPlayer.VodQueueListener() {
+            @Override public void onTransition(String id, long position, long duration) {}
+            @Override public void onRefused(String id, boolean ended) {}
+        };
+        var slot = ctor.newInstance(item, transport.playbackUrl(), listener, 0L, 75_278L, 75_697L,
+                (java.util.function.BooleanSupplier) () -> true, null, transport);
+        org.robolectric.util.ReflectionHelpers.setField(player, "vodQueue", slot);
+        try {
+            assertFalse(player.isProtectedVodTransitioning("mpv-next"));
+            player.endFile(is.xyz.mpv.MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF, 0, null);
+            allowed.set(false);
+            assertTrue("native EOF acceptance must protect the slot before the main-thread Lua packet", player.isProtectedVodTransitioning("mpv-next"));
+            assertTrue("accepted pending handoff must retain its own helper", lease.isCurrent());
+            assertFalse(player.isProtectedVodTransitioning("unrelated"));
+        } finally { player.cancelProtectedVod(); transport.close(); task.close(); }
+    }
+
+    @Test public void nativeOnlyPlaybackCreatesTheSharedPrefixCacheBeforeTestingItsCapacity() throws Exception {
+        var oldCache = org.robolectric.util.ReflectionHelpers.getStaticField(MediaSourceFactory.class, "cache");
+        org.robolectric.util.ReflectionHelpers.setStaticField(MediaSourceFactory.class, "cache", null);
+        org.robolectric.shadows.ShadowStatFs.registerStats(com.github.catvod.utils.Path.exoCache().getAbsolutePath(), 2_000_000, 1_800_000, 1_800_000);
+        try {
+            assertEquals(ExoCacheWritePolicy.Reason.NO_ACTIVE_CAPACITY, MediaSourceFactory.getCacheWriteDecision().reason());
+            var task = open(); task.register(source(), Map.of());
+            var warm = NextEpisodePreload.class.getDeclaredMethod("warmLocalProxyPrefix", LocalProxyPreloadTask.class, java.util.function.BooleanSupplier.class);
+            warm.setAccessible(true);
+            assertTrue((long) warm.invoke(null, task, (java.util.function.BooleanSupplier) () -> true) > 0);
+            assertNotNull(org.robolectric.util.ReflectionHelpers.getStaticField(MediaSourceFactory.class, "cache"));
+            assertTrue(task.warmedBytes() <= 64 * 1024);
+        } finally {
+            var created = (androidx.media3.datasource.cache.Cache) org.robolectric.util.ReflectionHelpers.getStaticField(MediaSourceFactory.class, "cache");
+            if (created != null) created.release();
+            org.robolectric.util.ReflectionHelpers.setStaticField(MediaSourceFactory.class, "cache", oldCache);
+
+        }
+    }
+
+    @Test public void explicitMpvAndRendererRebuildKeepTheHelperLogicalUriAndOwnedNativeRelay() throws Exception {
+        var task = open(); var rewritten = task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        var lease = task.queueLease("mpv-next", () -> true);
+        var transport = androidx.media3.mpvplayer.VodMpvQueueTransport.openLocalProxyBound(lease, value -> {});
+        Class<?> unsafeType = Class.forName("sun.misc.Unsafe");
+        var unsafeField = unsafeType.getDeclaredField("theUnsafe"); unsafeField.setAccessible(true);
+        var engine = (com.fongmi.android.tv.player.engine.MpvPlayerEngine) unsafeType.getMethod("allocateInstance", Class.class)
+                .invoke(unsafeField.get(null), com.fongmi.android.tv.player.engine.MpvPlayerEngine.class);
+        var ownershipType = Class.forName("com.fongmi.android.tv.player.engine.MpvPlayerEngine$VodOwnership");
+        var constructor = ownershipType.getDeclaredConstructor(java.util.function.Consumer.class); constructor.setAccessible(true);
+        Object ownership = constructor.newInstance((java.util.function.Consumer<Object>) value -> transport.close());
+        org.robolectric.util.ReflectionHelpers.setField(engine, "vodOwnership", ownership);
+        var context = App.get();
+        org.robolectric.util.ReflectionHelpers.setField(engine, "player", new androidx.media3.mpvplayer.MpvPlayer(context,
+                androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build()));
+        var spec = com.fongmi.android.tv.player.engine.PlaySpec.from(rewritten, "work", androidx.media3.common.MediaMetadata.EMPTY);
+        try {
+            assertEquals(com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.STARTED,
+                    engine.advancePreparedVod(spec, "mpv-next", transport));
+            assertEquals("the successor remains the original independently owned helper task", task.playbackUrl(),
+                    engine.getPlayer().getCurrentMediaItem().localConfiguration.uri.toString());
+            var resolve = androidx.media3.mpvplayer.MpvPlayer.class.getDeclaredMethod("nativePlayableUri", androidx.media3.common.MediaItem.class);
+            resolve.setAccessible(true);
+            assertEquals(transport.playbackUrl(), resolve.invoke(engine.getPlayer(), engine.getPlayer().getCurrentMediaItem()));
+            engine.rebuild(new androidx.media3.common.Player.Listener() {}); engine.start(spec, 0, false);
+            assertEquals(task.playbackUrl(), engine.getPlayer().getCurrentMediaItem().localConfiguration.uri.toString());
+            assertEquals(transport.playbackUrl(), resolve.invoke(engine.getPlayer(), engine.getPlayer().getCurrentMediaItem()));
+            task.close(); assertEquals("same-media recovery must retain the owned helper", 2, tasks.size());
+        } finally { engine.release(); transport.close(); task.close(); }
+        assertTrue(deleted.await(3, TimeUnit.SECONDS)); assertEquals(Set.of("current"), tasks);
+    }
+
+    @Test public void typedMpvRelayOwnsOnlyItsHelperUriAndSurvivesAcceptedCutover() throws Exception {
+        var task = open(); task.register(source(), Map.of("Authorization", "origin-secret")); task.warm(cache, 64 * 1024);
+        var permitted = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var lease = task.queueLease("mpv-next", permitted::get, () -> true);
+        var opening = androidx.media3.mpvplayer.VodMpvQueueTransport.class.getMethod("openLocalProxyBound",
+                LocalProxyPreloadTask.QueueLease.class, java.util.function.Consumer.class);
+        var transport = (androidx.media3.mpvplayer.VodMpvQueueTransport) opening.invoke(null, lease,
+                (java.util.function.Consumer<androidx.media3.mpvplayer.VodMpvQueueTransport>) value -> {});
+        try {
+            assertFalse(transport.hasNativeMediaRequest());
+            assertTrue(transport.matchesPreparedSource(task.playbackUrl(), Map.of("Authorization", "origin-secret")));
+            assertFalse(transport.matchesPreparedSource(origin + "/proxy/current", Map.of()));
+            var request = new java.net.URL(transport.playbackUrl()).openConnection();
+            request.setRequestProperty("Range", "bytes=65536-69631");
+            try (var body = request.getInputStream()) { assertEquals(4096, body.readAllBytes().length); }
+            assertTrue(transport.hasNativeMediaRequest());
+            for (var item : requests) if (item.getPath().startsWith("/proxy/")) {
+                assertNull("origin authorization must never reach the helper relay", item.getHeader("Authorization"));
+                assertNull(item.getHeader("Cookie"));
+            }
+            var begin = transport.getClass().getMethod("beginLocalProxyTransition");
+            assertEquals(true, begin.invoke(transport)); permitted.set(false);
+            assertEquals(true, transport.getClass().getMethod("activateLocalProxy").invoke(transport));
+            task.close(); assertEquals("active owner must retain playback task", 2, tasks.size());
+        } finally { transport.close(); }
+        assertTrue(deleted.await(3, TimeUnit.SECONDS)); assertEquals(Set.of("current"), tasks);
+    }
+
     @Test public void queuedMediaHasAStallTimeoutWithoutAWholePlaybackDeadline() throws Exception {
         var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
         Object lease = queueLease(task, "queue:e2", () -> true); var data = queuedSource(lease);

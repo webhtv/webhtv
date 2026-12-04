@@ -82,6 +82,7 @@ public final class VodMpvQueueTransport implements Closeable {
             "proxy-connection", "range", "te", "trailer", "transfer-encoding", "upgrade");
 
     private final HttpUrl upstream;
+    private com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease localProxyLease;
     private boolean hls;
     private final java.util.function.UnaryOperator<String> hlsAdFilter;
     private volatile HlsAdTimeline directAdTimeline;
@@ -135,6 +136,29 @@ public final class VodMpvQueueTransport implements Closeable {
         if (exchange != null) builder.addInterceptor(exchange);
         client = builder.build();
     }
+
+    public static VodMpvQueueTransport openLocalProxyBound(
+            com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease local,
+            java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
+        if (local == null || owner == null || !local.isCurrent()) throw refused("local_lease");
+        var relay = new VodMpvQueueTransport(HttpUrl.get(local.playbackUrl()), new Headers.Builder().build(), null, null);
+        relay.localProxyLease = local;
+        try {
+            owner.accept(relay);
+            relay.prepare();
+            if (relay.hls || relay.playlist != null) throw refused("local_manifest");
+            synchronized (relay.active) {
+                if (relay.closed || !local.isCurrent()) throw refused("cancelled");
+                relay.server.start(5000, true);
+                relay.playbackUrl = "http://" + relay.server.authority() + relay.rootPath;
+            }
+            return relay;
+        } catch (IOException | RuntimeException failure) { relay.close(); throw safeFailure(failure); }
+    }
+
+    public boolean isLocalProxyLease() { return localProxyLease != null; }
+    public boolean beginLocalProxyTransition() { return localProxyLease == null || localProxyLease.beginTransition(); }
+    public boolean activateLocalProxy() { return localProxyLease == null || localProxyLease.activate(); }
 
     /** Verifies the item and starts its loopback lease; call on a worker. */
     public static VodMpvQueueTransport open(String upstream, Map<String, String> headers) throws IOException {
@@ -291,6 +315,11 @@ public final class VodMpvQueueTransport implements Closeable {
 
     /** Matches the immutable foreground projection, never merely another loopback lease. */
     public boolean matchesPreparedSource(String url, Map<String, String> sourceHeaders) {
+        if (localProxyLease != null) {
+            synchronized (active) {
+                return !closed && playbackUrl != null && localProxyLease.playbackUrl().equals(url) && localProxyLease.isCurrent();
+            }
+        }
         try {
             Headers.Builder fixed = new Headers.Builder();
             if (sourceHeaders != null) {
@@ -324,6 +353,7 @@ public final class VodMpvQueueTransport implements Closeable {
         server.stop();
         for (Resource resource : resources.values()) resource.discardWarm();
         client.connectionPool().evictAll();
+        if (localProxyLease != null) localProxyLease.close();
     }
 
     private enum Kind { MEDIA, HLS, DASH }
@@ -1028,7 +1058,8 @@ public final class VodMpvQueueTransport implements Closeable {
         Request.Builder request = new Request.Builder().url(url).headers(headers).header("Accept-Encoding", "identity");
         if (head) request.head();
         if (range != null) request.header("Range", range);
-        Call call = client.newCall(request.build());
+        if (localProxyLease != null && (!upstream.equals(url) || !localProxyLease.isCurrent())) throw refused("local_target");
+        Call call = localProxyLease == null ? client.newCall(request.build()) : localProxyLease.helperCalls().newCall(request.build());
         if (probe) call.timeout().timeout(12, TimeUnit.SECONDS);
         synchronized (active) {
             if (closed || active.size() >= MAX_REQUESTS) throw refused();
@@ -1484,6 +1515,7 @@ public final class VodMpvQueueTransport implements Closeable {
 
                 @Override
                 public int read() throws IOException {
+                    if (localProxyLease != null && !localProxyLease.isCurrent()) throw refused("cancelled");
                     int value = super.read();
                     if (value >= 0) noteRead(1);
                     return value;
@@ -1491,6 +1523,7 @@ public final class VodMpvQueueTransport implements Closeable {
 
                 @Override
                 public int read(byte[] bytes, int offset, int length) throws IOException {
+                    if (localProxyLease != null && !localProxyLease.isCurrent()) throw refused("cancelled");
                     try {
                         int count = super.read(bytes, offset, length);
                         noteRead(count);

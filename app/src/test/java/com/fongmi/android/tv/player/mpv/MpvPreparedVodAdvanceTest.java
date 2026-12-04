@@ -53,6 +53,124 @@ public class MpvPreparedVodAdvanceTest {
     }
 
     @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void declaredSubtitleTrackPublicationCannotBeStarvedByStartupFrameRateUpdates() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build());
+        var subtitle = new androidx.media3.common.MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse("https://media.example/next.srt"))
+                .setMimeType("application/x-subrip").build();
+        var item = new androidx.media3.common.MediaItem.Builder().setUri("https://media.example/next.mp4")
+                .setSubtitleConfigurations(java.util.List.of(subtitle)).build();
+        var schedule = MpvPlayer.class.getDeclaredMethod("scheduleTrackRefresh", String.class); schedule.setAccessible(true);
+        var looper = org.robolectric.shadows.ShadowLooper.shadowMainLooper();
+        try {
+            player.setMediaItem(item);
+            set(player, "fileLoaded", true); set(player, "playbackRestarted", true);
+            set(player, "fileLoadedAtElapsedRealtimeMs", android.os.SystemClock.elapsedRealtime());
+            schedule.invoke(player, "track-list");
+            looper.idleFor(java.time.Duration.ofMillis(60));
+            schedule.invoke(player, "estimated-vf-fps");
+            looper.idleFor(java.time.Duration.ofMillis(61));
+            assertEquals("known successor subtitle must publish on the existing 120ms deadline, not be repeatedly postponed", false,
+                    field(player, "trackRefreshScheduled"));
+            player.setMediaItem(androidx.media3.common.MediaItem.fromUri("https://media.example/plain.mp4"));
+            set(player, "fileLoaded", true); set(player, "playbackRestarted", true);
+            set(player, "fileLoadedAtElapsedRealtimeMs", android.os.SystemClock.elapsedRealtime());
+            schedule.invoke(player, "track-list");
+            looper.idleFor(java.time.Duration.ofMillis(121));
+            assertEquals("ordinary no-sidecar startup keeps its existing debounce", true, field(player, "trackRefreshScheduled"));
+        } finally { player.release(); }
+    }
+
+    @Test public void declaredSubtitlesPrepareDirectOsdBeforeLoadWithoutSelectingOrPersistingIt() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).vo("mediacodec_embed").build());
+        var subtitle = new androidx.media3.common.MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse("https://media.example/next.srt"))
+                .setMimeType("application/x-subrip").build();
+        var item = new androidx.media3.common.MediaItem.Builder().setUri("https://media.example/next.mp4")
+                .setSubtitleConfigurations(java.util.List.of(subtitle)).build();
+        var prepare = MpvPlayer.class.getDeclaredMethod("prepareDeclaredSubtitleSurface"); prepare.setAccessible(true);
+        try {
+            player.setMediaItem(item); prepare.invoke(player);
+            assertEquals(true, field(player, "osdSurfaceRequested"));
+            assertEquals(true, field(player, "osdSurfaceUsedForCurrentMedia"));
+            assertEquals(false, field(player, "initialOsdSurfaceRequested"));
+            assertEquals(false, field(player, "initialTrackSelectionGateActive"));
+            assertNull(field(player, "initialSubtitleTrackId"));
+            player.setMediaItem(item.buildUpon().setUri("https://media.example/episode3.mp4").build());
+            assertEquals("a declared-subtitle replacement must not detach OSD before openCurrent", true, field(player, "osdSurfaceRequested"));
+            player.setMediaItem(androidx.media3.common.MediaItem.fromUri("https://media.example/plain.mp4"));
+            prepare.invoke(player);
+            assertEquals("one item's declared subtitle does not create an OSD for unrelated plain media", false, field(player, "osdSurfaceRequested"));
+            player.setInitialOsdSurfaceRequested(true);
+            player.setMediaItem(androidx.media3.common.MediaItem.fromUri("https://media.example/saved-preference.mp4"));
+            prepare.invoke(player);
+            assertEquals("saved subtitle surface requests remain authoritative", true, field(player, "osdSurfaceRequested"));
+        } finally { player.release(); }
+        var gpu = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).vo("gpu").build());
+        try {
+            gpu.setMediaItem(item); prepare.invoke(gpu);
+            assertEquals("GPU renders subtitles without a separate direct-output OSD", false, field(gpu, "osdSurfaceRequested"));
+        } finally { gpu.release(); }
+    }
+
+    @Test public void queuedMpvReadPermissionUsesFreshNativeStateRatherThanAUiTickDeadline() throws Exception {
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(3));
+        long now = android.os.SystemClock.elapsedRealtime();
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build());
+        String uri = "http://127.0.0.1:5003/proxy/current";
+        var current = androidx.media3.common.MediaItem.fromUri(uri);
+        player.setMediaItem(current);
+        set(player, "currentPlayableUri", uri); set(player, "fileLoaded", true);
+        set(player, "cachedDurationMs", 75_697L); set(player, "cachedPositionMs", 74_100L);
+        set(player, "playWhenReady", true); set(player, "loading", false);
+        set(player, "playbackState", androidx.media3.common.Player.STATE_READY);
+        set(player, "videoFrameSubmitted", true);
+        var proof = field(player, "localProxyTailProof");
+        var update = proof.getClass().getMethod("update", long.class, String.class, String.class, long.class);
+        update.invoke(proof, 0L, uri, "{\"eof-cached\":true,\"seekable-ranges\":[{\"start\":0,\"end\":75.67}]}", now);
+        var scheduler = new com.fongmi.android.tv.player.exo.NextEpisodePreload();
+        org.robolectric.util.ReflectionHelpers.setField(scheduler, "player", player);
+        org.robolectric.util.ReflectionHelpers.setField(scheduler, "current", current);
+        org.robolectric.util.ReflectionHelpers.setField(scheduler, "localProxyOrigin", uri);
+        org.robolectric.util.ReflectionHelpers.setField(scheduler, "sampledAt", now - 2_000);
+        var gate = scheduler.getClass().getDeclaredMethod("localProxySampleCurrent", long.class); gate.setAccessible(true);
+        try {
+            assertEquals("fresh native EOF evidence is independent of the UI ticker", true, gate.invoke(scheduler, now));
+            set(player, "playWhenReady", false); assertEquals(false, gate.invoke(scheduler, now));
+            set(player, "playWhenReady", true); set(player, "cachedNativeSeeking", true); assertEquals(false, gate.invoke(scheduler, now));
+            set(player, "cachedNativeSeeking", false);
+            org.robolectric.util.ReflectionHelpers.setField(scheduler, "current", androidx.media3.common.MediaItem.fromUri(uri + "other"));
+            assertEquals(false, gate.invoke(scheduler, now));
+            org.robolectric.util.ReflectionHelpers.setField(scheduler, "current", current);
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(6));
+            assertEquals("native proof is still bounded, not a permanent permit", false,
+                    gate.invoke(scheduler, android.os.SystemClock.elapsedRealtime()));
+        } finally { player.release(); }
+    }
+
+    @Test public void wholeNativeNodeProtectsOnlyTheSameUnseekingProxyInput() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build());
+        String uri = "http://127.0.0.1:5000/cenc/owned/video.mp4";
+        player.setMediaItem(androidx.media3.common.MediaItem.fromUri(uri));
+        set(player, "currentPlayableUri", uri); set(player, "fileLoaded", true);
+        set(player, "cachedDurationMs", 100_000L); set(player, "cachedPositionMs", 20_000L);
+        var covers = MpvPlayer.class.getMethod("hasLocalProxyTailCoverage", String.class);
+        player.eventPropertyNode("demuxer-cache-state", "{\"eof-cached\":true,\"seekable-ranges\":[{\"start\":0,\"end\":99.97}]}");
+        org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+        assertEquals(true, covers.invoke(player, uri));
+        assertEquals(false, covers.invoke(player, uri + "other"));
+        player.eventProperty("seeking", true);
+        org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+        assertEquals(false, covers.invoke(player, uri));
+        player.eventProperty("seeking", false);
+        org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+        assertEquals("seek invalidation requires a new native range snapshot", false, covers.invoke(player, uri));
+    }
+
+    @Test
     public void rawWithoutOwnedTransportNeverStartsUnrestrictedUrl() {
         reject(next, "next", null);
     }

@@ -463,6 +463,65 @@ public class ExtensionlessMp4PreloadTest {
                 com.fongmi.android.tv.playback.vod.NextEpisodePolicy.Action.WAIT, directDecision.action());
     }
 
+    @Test public void proxyProjectionPermissionSurvivesResolutionEnteringTheFreshWindow() throws Exception {
+        var gate = NextEpisodePreload.class.getDeclaredMethod("canAttemptQueueProjection", boolean.class, boolean.class,
+                boolean.class, long.class, long.class, double.class);
+        gate.setAccessible(true);
+        long launched = 100_000;
+        long deadlineAtLaunch = com.fongmi.android.tv.playback.vod.NextEpisodeResolution.startBy(launched);
+        assertFalse(com.fongmi.android.tv.playback.vod.NextEpisodeResolution.canStartBy(deadlineAtLaunch, launched, 27_534));
+        assertEquals("typed proxy eligibility is not frozen by an as-yet-unreceived raw result", true,
+                gate.invoke(null, true, true, true, deadlineAtLaunch, launched, 27_534d));
+        assertEquals("ordinary MPV projection timing remains unchanged", false,
+                gate.invoke(null, true, true, false, deadlineAtLaunch, launched, 27_534d));
+        assertEquals(false, gate.invoke(null, false, true, true, deadlineAtLaunch, launched, 27_534d));
+        long rawReceived = launched + 10_071, warmed = rawReceived + 1_585;
+        assertTrue("the actual raw deadline is checked before opening the relay",
+                com.fongmi.android.tv.playback.vod.NextEpisodeResolution.canStartBy(
+                        com.fongmi.android.tv.playback.vod.NextEpisodeResolution.startBy(rawReceived), warmed, 16_533));
+        assertFalse("a truly early 70-second runway still cannot open the relay",
+                com.fongmi.android.tv.playback.vod.NextEpisodeResolution.canStartBy(deadlineAtLaunch, launched, 70_000));
+    }
+
+    @Test public void mpvNativeTerminalRangeCanAdmitTheSameProxyPredecessor() throws Exception {
+        site.setType(3); site.setApi("https://fixture.test/site.py");
+        var store = PlaybackAutoContextStore.process();
+        long now = android.os.SystemClock.elapsedRealtime();
+        var session = store.beginSession("p-mpv-proxyproof-1", now);
+        store.publishPlaybackFacts(session,
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.forSession(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Kernel.MPV,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.PLAYER_MANAGER,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.forSession(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.DecodeMode.SOFTWARE,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.PLAYBACK_REQUEST,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now), store.snapshot().path(), now);
+        var connectivity = App.get().getSystemService(ConnectivityManager.class);
+        var caps = ShadowNetworkCapabilities.newInstance();
+        var capShadow = Shadow.<ShadowNetworkCapabilities>extract(caps);
+        capShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        capShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        Shadow.<ShadowConnectivityManager>extract(connectivity).setNetworkCapabilities(connectivity.getActiveNetwork(), caps);
+        var player = new androidx.media3.mpvplayer.MpvPlayer(App.get(), androidx.media3.mpvplayer.MpvPlayerConfig.builder(App.get()).build());
+        String uri = "http://127.0.0.1:5003/proxy/current";
+        player.setMediaItem(androidx.media3.common.MediaItem.fromUri(uri));
+        for (var entry : Map.<String,Object>of("currentPlayableUri", uri, "fileLoaded", true, "playWhenReady", true,
+                "loading", false, "cachedDurationMs", 75_000L, "cachedPositionMs", 40_000L,
+                "playbackState", Player.STATE_READY).entrySet()) ReflectionHelpers.setField(player, entry.getKey(), entry.getValue());
+        player.eventPropertyNode("demuxer-cache-state", "{\"eof-cached\":true,\"seekable-ranges\":[{\"start\":0,\"end\":74.96}]}");
+        org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+        ReflectionHelpers.callInstanceMethod(player, "invalidateState");
+        assertTrue(player.hasLocalProxyTailCoverage(uri));
+        var preload = new NextEpisodePreload();
+        try {
+            preload.tick(player, new NextEpisodePreload.Target("work", site.getKey(), "line", "current", "line", "next"),
+                    now, true, true, true, false);
+            assertTrue("a protected native terminal range must not be permanently blocked waiting for Exo disk bytes",
+                    ReflectionHelpers.<Boolean>getField(preload, "foregroundAdmitted"));
+        } finally { preload.reset(); }
+    }
+
     @Test public void queuedMedia3TrafficDoesNotRevokeTheHealthyProxyPredecessor() throws Exception {
         site.setType(3); site.setApi("https://fixture.test/site.py");
         var store = PlaybackAutoContextStore.process();

@@ -810,6 +810,63 @@ public class NextEpisodeMediaSourceDeviceTest {
         checkRealVodPage(false, false, true, false, PlayerSetting.EXO, false, false, false, DiagnosticCase.EXPLICIT_SIDECARS);
     }
 
+    @Test public void mpvDirectExternalSubtitleSelectionKeepsRendering() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var home = instrumentation.startActivitySync(new android.content.Intent(context(), com.fongmi.android.tv.ui.activity.HomeActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        var player = new AtomicReference<androidx.media3.mpvplayer.MpvPlayer>();
+        var surface = new AtomicReference<android.view.SurfaceView>();
+        var failure = new AtomicReference<PlaybackException>();
+        File local = File.createTempFile("mpv-subtitle-local", ".mp4", context().getCacheDir());
+        Files.write(local.toPath(), makeMp4(context(), 24));
+        try (var source = new Fixture(null)) {
+            source.start();
+            main(() -> {
+                var view = new android.view.SurfaceView(home); surface.set(view);
+                ((android.view.ViewGroup) home.getWindow().getDecorView()).addView(view,
+                        new android.view.ViewGroup.LayoutParams(960, 540));
+                var config = androidx.media3.mpvplayer.MpvPlayerConfig.builder(context()).vo("mediacodec_embed")
+                        .hwdec("mediacodec").build();
+                var mpv = new androidx.media3.mpvplayer.MpvPlayer(context(), config); player.set(mpv);
+                mpv.addListener(new Player.Listener() { @Override public void onPlayerError(PlaybackException error) { failure.set(error); } });
+                mpv.setInitialOsdSurfaceRequested("true".equals(InstrumentationRegistry.getArguments().getString("esp14PrewarmOsd")));
+                mpv.setVideoSurfaceView(view);
+                mpv.setMediaItem(new MediaItem.Builder().setUri(android.net.Uri.fromFile(local))
+                        .setSubtitleConfigurations(java.util.List.of(new MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(source.url("successor.srt")))
+                                .setMimeType(MimeTypes.APPLICATION_SUBRIP).setLabel("successor").build())).build());
+                mpv.prepare(); mpv.play();
+            });
+            awaitPage(() -> {
+                if (failure.get() != null) throw new AssertionError(failure.get());
+                return player.get().isPlaying() && player.get().getCurrentPosition() > 0
+                        && player.get().getCurrentTracks().getGroups().stream().anyMatch(g -> g.getType() == C.TRACK_TYPE_TEXT);
+            }, 15_000, "local media and external subtitle must load");
+            var before = new java.util.concurrent.atomic.AtomicLong();
+            main(() -> {
+                var mpv = player.get(); before.set(mpv.getCurrentPosition());
+                String id = mpv.getCurrentTracks().getGroups().stream().filter(g -> g.getType() == C.TRACK_TYPE_TEXT)
+                        .findFirst().orElseThrow().getTrackFormat(0).id;
+                mpv.setTrackSelection(C.TRACK_TYPE_TEXT, id.substring(id.lastIndexOf(':') + 1));
+            });
+            var observed = new AtomicReference<String>();
+            awaitPage(() -> {
+                String text = is.xyz.mpv.MPVLib.getPropertyString("sub-text");
+                double position = is.xyz.mpv.MPVLib.getPropertyDouble("time-pos");
+                observed.set("position=" + position + " before=" + before.get() + " text=" + text
+                        + " seeking=" + is.xyz.mpv.MPVLib.getPropertyBoolean("seeking")
+                        + " pause=" + is.xyz.mpv.MPVLib.getPropertyBoolean("pause")
+                        + " cachePause=" + is.xyz.mpv.MPVLib.getPropertyBoolean("paused-for-cache"));
+                return text != null && text.contains("successor subtitle") && position * 1000 > before.get() + 2_000;
+            }, 8_000, "subtitle must remain rendered while local playback advances");
+            var status = new android.os.Bundle(); status.putString("stream", "ESP14_LOCAL_SUB " + observed.get() + "\n");
+            instrumentation.sendStatus(2, status);
+        } finally {
+            main(() -> { if (player.get() != null) player.get().release();
+                if (surface.get() != null && surface.get().getParent() instanceof android.view.ViewGroup parent) parent.removeView(surface.get()); });
+            local.delete();
+        }
+    }
+
     @Test public void realMpvNaturalNextKeepsExternalSubtitleAndDanmaku() throws Exception {
         checkRealVodPage(true, false, true, false, PlayerSetting.MPV, false, false, false, DiagnosticCase.MPV_SIDECARS);
     }
@@ -1011,6 +1068,11 @@ public class NextEpisodeMediaSourceDeviceTest {
         assertTrue("current source must support isolated Python resolution", SiteApi.supportsPythonPreload(history.getSiteKey()));
         assertTrue("existing user setting must permit next preload", PreloadSetting.isNextEpisodePreload());
         boolean expectQueue = "true".equals(InstrumentationRegistry.getArguments().getString("esp14ProxyQueue"));
+        boolean expectMpv = "true".equals(InstrumentationRegistry.getArguments().getString("esp14MpvProxy"));
+        if (expectMpv) {
+            assertTrue(expectQueue);
+            PlayerSetting.putPlayer(PlayerSetting.MPV);
+        }
         String marker = "esp14-local-proxy-live-" + UUID.randomUUID();
         var journal = new ProxyLiveJournal();
         com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", marker);
@@ -1031,6 +1093,35 @@ public class NextEpisodeMediaSourceDeviceTest {
         var predecessorRebuffers = new AtomicInteger();
         var advancing = new java.util.concurrent.atomic.AtomicBoolean();
         var requestedPlay = new java.util.concurrent.atomic.AtomicBoolean();
+        var matchedSoftMpv = new java.util.concurrent.atomic.AtomicBoolean();
+        var terminalEvidence = new java.util.ArrayDeque<String>();
+        is.xyz.mpv.MPVLib.EventObserver terminalObserver = new is.xyz.mpv.MPVLib.EventObserver() {
+            @Override public void eventPropertyNode(String property, String json) {
+                if (!expectMpv || !"demuxer-cache-state".equals(property) || json == null || player.get() == null) return;
+                try {
+                    long position = (long) diagnosticField(player.get(), "cachedPositionMs");
+                    long duration = (long) diagnosticField(player.get(), "cachedDurationMs");
+                    if (duration <= 0 || duration - position > 2_000 || duration < position) return;
+                    var node = new org.json.JSONObject(json);
+                    String evidence = android.os.SystemClock.elapsedRealtime() + " pos=" + position + " dur=" + duration
+                            + " eof=" + node.opt("eof") + " cached=" + node.opt("eof-cached")
+                            + " underrun=" + node.opt("underrun") + " reader=" + node.opt("reader-pts")
+                            + " end=" + node.opt("cache-end") + " forward=" + node.opt("cache-duration")
+                            + " ranges=" + node.opt("seekable-ranges");
+                    synchronized (terminalEvidence) {
+                        if (terminalEvidence.size() == 24) terminalEvidence.removeFirst();
+                        terminalEvidence.addLast(evidence);
+                    }
+                } catch (ReflectiveOperationException | org.json.JSONException ignored) { }
+            }
+            @Override public void eventProperty(String property) {}
+            @Override public void eventProperty(String property, long value) {}
+            @Override public void eventProperty(String property, boolean value) {}
+            @Override public void eventProperty(String property, String value) {}
+            @Override public void eventProperty(String property, double value) {}
+            @Override public void event(int event) {}
+        };
+        if (expectMpv) is.xyz.mpv.MPVLib.addObserver(terminalObserver);
         try {
             awaitPage(() -> {
                 var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
@@ -1042,12 +1133,18 @@ public class NextEpisodeMediaSourceDeviceTest {
                         + " ownerItem=" + (nativeOwner != null && nativeOwner.getCurrentMediaItem() != null)
                         + " samePlayer=" + (playing == nativeOwner));
                 if (nativeOwner == null || nativeOwner.getCurrentMediaItem() == null) return false;
+                if (expectMpv && nativeOwner.getPlaybackState() == Player.STATE_READY
+                        && matchedSoftMpv.compareAndSet(false, true)) {
+                    localProxyOwnerManager(page.get()).toggleDecode();
+                    requestedPlay.set(false);
+                    return false;
+                }
                 player.set(nativeOwner);
                 if (requestedPlay.compareAndSet(false, true)) nativeOwner.play();
                 return nativeOwner.getPlaybackState() == Player.STATE_READY;
             }, 60_000, "same source must finish foreground resolution and reach READY");
             main(() -> {
-                assertTrue(player.get() instanceof ExoPlayer);
+                assertTrue(expectMpv ? player.get() instanceof androidx.media3.mpvplayer.MpvPlayer : player.get() instanceof ExoPlayer);
                 currentProxy.set(player.get().getCurrentMediaItem().localConfiguration.uri.toString());
                 assertNotNull(LocalProxyPreloadPolicy.proxyOrigin(currentProxy.get()));
                 player.get().seekTo(0);
@@ -1055,6 +1152,22 @@ public class NextEpisodeMediaSourceDeviceTest {
             });
             awaitPage(() -> player.get().isPlaying() && player.get().getCurrentPosition() < 4_000,
                     8_000, "controlled same-source replay must start at the episode beginning");
+            if (expectMpv && "true".equals(InstrumentationRegistry.getArguments().getString("esp14TailProbeOnly"))) {
+                awaitPage(() -> {
+                    lastState.set(localProxyLiveState(page.get(), player.get()));
+                    return lastState.get().contains("proofEof=true");
+                }, 20_000, "native EOF range must be observed");
+                for (int i = 0; i < 10; i++) {
+                    final int index = i;
+                    main(() -> {
+                        var status = new android.os.Bundle();
+                        status.putString("stream", "ESP14_TAIL_PROBE " + index + " " + localProxyLiveState(page.get(), player.get()) + "\n");
+                        instrumentation.sendStatus(2, status);
+                    });
+                    android.os.SystemClock.sleep(300);
+                }
+                return;
+            }
             main(() -> player.get().addListener(new Player.Listener() {
                 @Override public void onPlaybackStateChanged(int state) {
                     var item = player.get().getCurrentMediaItem();
@@ -1066,7 +1179,9 @@ public class NextEpisodeMediaSourceDeviceTest {
                 journal.capture();
                 lastState.set(localProxyLiveState(page.get(), player.get()));
                 boolean ready = localProxyPrepared(page.get()) != null
-                        && (!expectQueue || player.get().getMediaItemCount() == 2);
+                        && (!expectQueue || expectMpv ? !expectQueue
+                        || ((androidx.media3.mpvplayer.MpvPlayer) player.get()).hasArmedProtectedVod()
+                        : player.get().getMediaItemCount() == 2);
                 if (!ready && "true".equals(InstrumentationRegistry.getArguments().getString("esp14StopOnProxyRefusal"))) {
                     String refusal = java.util.Arrays.stream(journal.text().split("\n"))
                             .filter(line -> line.contains("phase=proxy_preparation_declined"))
@@ -1080,7 +1195,8 @@ public class NextEpisodeMediaSourceDeviceTest {
             var prepared = candidate.get();
             assertNotNull(prepared);
             if (expectQueue) main(() -> {
-                assertEquals("same player must prepare its successor before cutover", 2, player.get().getMediaItemCount());
+                if (expectMpv) assertTrue(((androidx.media3.mpvplayer.MpvPlayer) player.get()).hasArmedProtectedVod());
+                else assertEquals("same player must prepare its successor before cutover", 2, player.get().getMediaItemCount());
                 assertEquals(0, player.get().getCurrentMediaItemIndex());
             });
             assertTrue("actual next-episode bytes must be cached, not just a registered URL",
@@ -1102,7 +1218,13 @@ public class NextEpisodeMediaSourceDeviceTest {
             });
             boolean natural = "true".equals(InstrumentationRegistry.getArguments().getString("esp14NaturalNext"));
             if (!natural) {
-                if (expectQueue) {
+                if (expectQueue && expectMpv) {
+                    awaitPage(() -> {
+                        journal.capture();
+                        return ((androidx.media3.mpvplayer.MpvPlayer) player.get()).hasReadProtectedVodMedia();
+                    }, 15_000, "MPV must read positive successor media bytes before the manual transition");
+                }
+                if (expectQueue && !expectMpv) {
                     var preloadBufferUs = new java.util.concurrent.atomic.AtomicLong(C.TIME_UNSET);
                     var nativeState = new java.util.concurrent.atomic.AtomicReference<>("not-sampled");
                     var samplePending = new java.util.concurrent.atomic.AtomicBoolean();
@@ -1152,6 +1274,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                         : item.localConfiguration.uri.toString().equals(resultUrl(prepared)));
             }, natural ? 120_000 : 25_000, "ordinary next must play through its retained proxy result");
             journal.capture();
+            journal.close();
             assertFalse("incremental evidence must not lose events before one-use checks", journal.incomplete);
             String events = journal.text();
             assertTrue(events.contains("phase=proxy_serial_resolving"));
@@ -1165,6 +1288,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             long resolves = java.util.Arrays.stream(events.split("\n")).filter(line -> line.contains("actor=resolver")
                     && line.contains("phase=finished") && line.contains("outcome=resolved")).count();
             if (natural) assertTrue("natural next permits at most the early resolve and one fresh late result", resolves >= 1 && resolves <= 2);
+            else if (expectMpv) assertTrue("MPV manual next must not exceed the early+fresh resolver budget", resolves >= 1 && resolves <= 2);
             else assertEquals("manual next must not resolve another candidate", 1, resolves);
             assertEquals("neither early warming nor refresh may rebuffer the predecessor", 0, predecessorRebuffers.get());
         } catch (AssertionError failure) {
@@ -1179,6 +1303,13 @@ public class NextEpisodeMediaSourceDeviceTest {
                     + String.join("\n", java.util.Arrays.copyOfRange(decisions, Math.max(0, decisions.length - 32), decisions.length))
                     + "\n");
             instrumentation.sendStatus(2, status);
+            journal.close();
+            if (expectMpv) {
+                is.xyz.mpv.MPVLib.removeObserver(terminalObserver);
+                var terminal = new android.os.Bundle();
+                synchronized (terminalEvidence) { terminal.putString("stream", "ESP14_NATIVE_TERMINAL\n" + String.join("\n", terminalEvidence) + "\n"); }
+                instrumentation.sendStatus(2, terminal);
+            }
             main(() -> { if (player.get() != null) player.get().pause(); });
         }
     }
@@ -1195,12 +1326,17 @@ public class NextEpisodeMediaSourceDeviceTest {
                 "host must start the transition recording before advancing");
     }
 
-    private static final class ProxyLiveJournal {
+    private static final class ProxyLiveJournal implements AutoCloseable {
         private final java.util.Set<String> events = new java.util.LinkedHashSet<>();
         private final String run;
         private final long generation;
         private long sequence;
-        private boolean incomplete;
+        private volatile boolean incomplete;
+        private final java.util.concurrent.ScheduledExecutorService collector = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "esp14-log-evidence");
+            thread.setDaemon(true);
+            return thread;
+        });
 
         private ProxyLiveJournal() {
             var snapshot = com.github.catvod.crawler.DebugLogStore.incremental(-1, "", -1);
@@ -1208,9 +1344,10 @@ public class NextEpisodeMediaSourceDeviceTest {
             run = snapshot.runId();
             generation = snapshot.generation();
             sequence = snapshot.newestSeq();
+            collector.scheduleWithFixedDelay(this::capture, 0, 30, TimeUnit.MILLISECONDS);
         }
 
-        private void capture() {
+        private synchronized void capture() {
             var snapshot = com.github.catvod.crawler.DebugLogStore.incremental(sequence, run, generation);
             if (snapshot == null) { incomplete = true; return; }
             incomplete |= snapshot.reset() || snapshot.gap();
@@ -1222,7 +1359,9 @@ public class NextEpisodeMediaSourceDeviceTest {
             }
         }
 
-        private String text() { return String.join("\n", events); }
+        private synchronized String text() { return String.join("\n", events); }
+
+        @Override public void close() { collector.shutdownNow(); capture(); }
     }
 
     private static void sampleNativeSuccessorPreload(ExoPlayer player,
@@ -1306,6 +1445,11 @@ public class NextEpisodeMediaSourceDeviceTest {
     }
 
     private static Player localProxyOwnerPlayer(com.fongmi.android.tv.ui.activity.VideoActivity page) {
+        var owner = localProxyOwnerManager(page);
+        return owner == null ? null : owner.getPlayer();
+    }
+
+    private static com.fongmi.android.tv.player.PlayerManager localProxyOwnerManager(com.fongmi.android.tv.ui.activity.VideoActivity page) {
         try {
             var service = com.fongmi.android.tv.ui.activity.PlaybackActivity.class.getDeclaredMethod("service");
             service.setAccessible(true);
@@ -1313,7 +1457,7 @@ public class NextEpisodeMediaSourceDeviceTest {
             var method = com.fongmi.android.tv.ui.activity.PlaybackActivity.class.getDeclaredMethod("player");
             method.setAccessible(true);
             var owner = (com.fongmi.android.tv.player.PlayerManager) method.invoke(page);
-            return owner == null ? null : owner.getPlayer();
+            return owner;
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 
@@ -1351,7 +1495,36 @@ public class NextEpisodeMediaSourceDeviceTest {
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 
+    private static String mpvCacheNodeSummary(androidx.media3.mpvplayer.MpvPlayer player) {
+        try {
+            Object snapshot = diagnosticField(player, "propertySnapshot");
+            var getter = snapshot.getClass().getDeclaredMethod("string", String.class); getter.setAccessible(true);
+            String json = (String) getter.invoke(snapshot, "demuxer-cache-state");
+            if (json == null) return "none";
+            var node = new org.json.JSONObject(json);
+            return "reader=" + node.opt("reader-pts") + ",duration=" + node.opt("cache-duration")
+                    + ",end=" + node.opt("cache-end") + ",eof=" + node.opt("eof-cached")
+                    + ",ranges=" + node.opt("seekable-ranges");
+        } catch (ReflectiveOperationException | org.json.JSONException failure) { throw new AssertionError(failure); }
+    }
+
     private static String localProxyLiveState(com.fongmi.android.tv.ui.activity.VideoActivity page, Player player) {
+        if (player instanceof androidx.media3.mpvplayer.MpvPlayer mpv) {
+            try {
+                Object proof = diagnosticField(mpv, "localProxyTailProof");
+                return "mpv positionMs=" + mpv.getCurrentPosition() + " durationMs=" + mpv.getDuration()
+                        + " playing=" + mpv.isPlaying() + " submitted=" + mpv.hasSubmittedVideoFrame()
+                        + " nativeSeeking=" + diagnosticField(mpv, "cachedNativeSeeking")
+                        + " proofGeneration=" + diagnosticField(proof, "generation")
+                        + " proofObservedAt=" + diagnosticField(proof, "observedAt")
+                        + " proofEof=" + diagnosticField(proof, "eof")
+                        + " proofRanges=" + diagnosticField(proof, "ranges")
+                        + " proofCurrent=" + mpv.hasLocalProxyTailCoverage(player.getCurrentMediaItem().localConfiguration.uri.toString())
+                        + " nativePositionMs=" + diagnosticField(mpv, "cachedPositionMs")
+                        + " nativeReaderMs=" + diagnosticField(mpv, "cachedCacheReaderPositionMs")
+                        + " rawNode=" + mpvCacheNodeSummary(mpv);
+            } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+        }
         var bytes = PlaybackBytePositionDataSource.snapshot();
         var item = player.getCurrentMediaItem();
         var uri = item == null || item.localConfiguration == null ? null : item.localConfiguration.uri.toString();
@@ -1815,7 +1988,11 @@ public class NextEpisodeMediaSourceDeviceTest {
             if (explicitNext) {
                 if (mpv) awaitPage(() -> debugAfter(commandMarker).contains("actor=prepare phase=prepared_result_ready"),
                         6_000, "early MPV raw must complete before the explicit foreground projection");
-                if (mpv) main(() -> assertFalse("manual fixture exercises raw-only foreground projection", preparedPageDraftReady(page.get())));
+                if (mpv) main(() -> {
+                    assertFalse("manual fixture exercises raw-only foreground projection", preparedPageDraftReady(page.get()));
+                    if (sidecars && "true".equals(InstrumentationRegistry.getArguments().getString("esp14PrewarmOsd")))
+                        ((androidx.media3.mpvplayer.MpvPlayer) queuePlayer.get()).setInitialOsdSurfaceRequested(true);
+                });
                 var next = com.fongmi.android.tv.ui.activity.VideoActivity.class.getDeclaredMethod("checkNext");
                 next.setAccessible(true);
                 main(() -> {
@@ -1856,7 +2033,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                         instrumentation.sendStatus(2, status);
                     });
                     var traceStatus = new android.os.Bundle();
-                    traceStatus.putString("stream", "ESP14_MPV_PHASES\n" + debugAfter(commandMarker).lines()
+                    traceStatus.putString("stream", "ESP14_MPV_PHASES\n" + java.util.Arrays.stream(debugAfter(commandMarker).split("\n"))
                             .filter(line -> line.contains("actor=prepare") || line.contains("actor=queue") || line.contains("actor=handoff"))
                             .limit(40).collect(java.util.stream.Collectors.joining("\n")) + "\n");
                     instrumentation.sendStatus(2, traceStatus);
@@ -2033,7 +2210,9 @@ public class NextEpisodeMediaSourceDeviceTest {
             }, 6_000, "native MPV must fetch and register the exact external successor subtitle");
             awaitPage(() -> player.getCurrentTracks().getGroups().stream().anyMatch(group -> group.getType() == C.TRACK_TYPE_TEXT),
                     6_000, "successor subtitle must appear in the App track list before selection");
+            var selectedAt = new java.util.concurrent.atomic.AtomicLong();
             main(() -> {
+                selectedAt.set(player.getCurrentPosition());
                 String appId = player.getCurrentTracks().getGroups().stream()
                         .filter(group -> group.getType() == C.TRACK_TYPE_TEXT).findFirst().orElseThrow()
                         .getTrackFormat(0).id;
@@ -2045,8 +2224,9 @@ public class NextEpisodeMediaSourceDeviceTest {
             var nativeState = new AtomicReference<String>();
             try {
                 awaitPage(() -> {
+                String text = is.xyz.mpv.MPVLib.getPropertyString("sub-text");
                 nativeState.set("sid=" + is.xyz.mpv.MPVLib.getPropertyString("sid")
-                        + " text=" + is.xyz.mpv.MPVLib.getPropertyString("sub-text")
+                        + " text=" + text
                         + " time=" + is.xyz.mpv.MPVLib.getPropertyDouble("time-pos")
                         + " subDelay=" + is.xyz.mpv.MPVLib.getPropertyDouble("sub-delay")
                         + " visibility=" + is.xyz.mpv.MPVLib.getPropertyBoolean("sub-visibility")
@@ -2057,8 +2237,8 @@ public class NextEpisodeMediaSourceDeviceTest {
                         + " osdRequested=" + mpvField(player, "osdSurfaceRequested")
                         + " osdAttached=" + mpvField(player, "osdSurfaceAttached")
                         + " osdPending=" + mpvField(player, "pendingOsdSurfaceRequestId"));
-                String text = is.xyz.mpv.MPVLib.getPropertyString("sub-text");
-                return text != null && text.contains("successor subtitle");
+                return text != null && text.contains("successor subtitle")
+                        && player.getCurrentPosition() > selectedAt.get() + 2_000;
                 }, 6_000, "selecting the loaded successor subtitle must render its text");
             } catch (AssertionError failure) {
                 throw new AssertionError("successor subtitle selection failed: " + nativeState.get(), failure);

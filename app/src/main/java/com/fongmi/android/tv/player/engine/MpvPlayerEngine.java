@@ -273,7 +273,10 @@ public class MpvPlayerEngine implements PlayerEngine {
             @Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
         if (next == null || mediaId == null || mediaId.isEmpty() || player == null
                 || next == spec || next.getDrm() != null || next.isParseSource()
-                || !com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())) return VodAdvanceResult.REJECTED;
+                || !(com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                || transport != null && transport.isLocalProxyLease()
+                || vodOwnership.pending != null && vodOwnership.pending.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport pending
+                && pending.isLocalProxyLease())) return VodAdvanceResult.REJECTED;
         ProtectedVod reserved;
         if (transport == null) {
             reserved = vodOwnership.pending;
@@ -289,6 +292,7 @@ public class MpvPlayerEngine implements PlayerEngine {
             reserved = new ProtectedVod(next, mediaId, transport.playbackUrl(), transport);
         }
         if (!player.canStartPreparedVod()) return VodAdvanceResult.REJECTED;
+        var acceptedTransport = (androidx.media3.mpvplayer.VodMpvQueueTransport) reserved.lease();
         // Construct before taking ownership: malformed metadata must leave a fresh lease with its caller.
         final MediaItem item;
         try {
@@ -296,6 +300,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         } catch (RuntimeException refused) {
             return VodAdvanceResult.REJECTED;
         }
+        if (!acceptedTransport.beginLocalProxyTransition() || !acceptedTransport.activateLocalProxy()) return VodAdvanceResult.REJECTED;
         vodOwnership.advance(reserved, player::cancelProtectedVod, () -> start(next, 0, true, item),
                 player::failPreparedVodStart);
         return VodAdvanceResult.STARTED;
@@ -320,7 +325,8 @@ public class MpvPlayerEngine implements PlayerEngine {
     public boolean commitProtectedVod(PlaySpec next, String mediaId) {
         if (vodOwnership.pending == null || vodOwnership.pending.spec() != next
                 || !vodOwnership.pending.id().equals(mediaId) || !player.isProtectedVodCurrent(mediaId)
-                || !(vodOwnership.pending.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)) return false;
+                || !(vodOwnership.pending.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)
+                || !transport.activateLocalProxy()) return false;
         closeProtectedVod(vodOwnership.active);
         vodOwnership.active = vodOwnership.pending;
         vodOwnership.pending = null;
@@ -361,9 +367,14 @@ public class MpvPlayerEngine implements PlayerEngine {
     }
 
     private MediaItem protectedMediaItem(MediaItem item, ProtectedVod value) {
+        if (value.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport && transport.isLocalProxyLease()) {
+            return item.buildUpon().setRequestMetadata(new MediaItem.RequestMetadata.Builder()
+                    .setMediaUri(item.localConfiguration.uri).setExtras(new android.os.Bundle()).build()).build();
+        }
         var local = android.net.Uri.parse(value.uri());
         var extras = new android.os.Bundle();
-        extras.putBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT, true);
+        if (!(value.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport) || !transport.isLocalProxyLease())
+            extras.putBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT, true);
         return item.buildUpon().setUri(local).setRequestMetadata(new MediaItem.RequestMetadata.Builder()
                 .setMediaUri(local).setExtras(extras).build()).build();
     }
