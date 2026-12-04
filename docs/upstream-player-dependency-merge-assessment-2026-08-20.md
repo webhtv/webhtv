@@ -28,6 +28,8 @@
 
 ### 当前任务队列
 
+- `AD-NOTICE-01`（既有提示模块续修 / common）：PR #583 `091a5a494507ecd44f77577396621e520c399bdc` 仅提取广告拦截成功提示开关，默认开启、关闭不影响统计/去广/既有文案；独立分支实现完成，双端编译及各27项定向测试通过（合计54）；由 ADBLOCK-NOTICE-583 guard 原子提交/恢复标签闭环，未合入dev1或推送，不带包名/版本/native，详见[唯一任务记录](AD-NOTICE-01-ad-notice-total-duration.md)。
+
 - `C-TV-PERF-05`（common/电视播放基线）：5556/Leanback ARMv7、生成的离线 AVC+PCM、真实 Exo 首帧、前后跳转和释放。独立包 3/3 会话通过，原 APK 和主偏好本轮前后不变；仅设备测试及基线：[唯一任务文档](C-TV-PERF-05-playback-baseline.md)。
 - `C-TV-PERF-06`（common/电视持续播放基线）：5556/Leanback ARMv7，隔离播放 344.8 秒，7/7 样本和清理门禁通过；记录 PSS、解码掉帧与缓冲欠载，不改生产行为：[唯一任务文档](C-TV-PERF-06-playback-soak.md)。
 - `C-TV-PERF-07`（common/电视卡片绑定）：在三种电视卡片重绑时复用点击/长按回调，保持分派与图片清理；ARMv7 定向 2/2：[唯一任务文档](C-TV-PERF-07-card-binding.md)。
