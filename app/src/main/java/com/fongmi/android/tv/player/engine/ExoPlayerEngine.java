@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
@@ -29,6 +30,8 @@ import com.fongmi.android.tv.player.audio.PlaybackMediaClock;
 import com.fongmi.android.tv.player.audio.PlaybackMediaSignalHub;
 import com.fongmi.android.tv.player.exo.ErrorMsgProvider;
 import com.fongmi.android.tv.player.exo.ExoAudioOutputState;
+import com.fongmi.android.tv.player.exo.ExoAudioSpeedTransition;
+import com.fongmi.android.tv.player.exo.ExoSpeedAudioRenderer;
 import com.fongmi.android.tv.player.exo.ExoDecoderRuntimeProfiles;
 import com.fongmi.android.tv.player.exo.ExoDecoderRuntimeSession;
 import com.fongmi.android.tv.player.exo.ExoCompressedAudioDirectPolicy;
@@ -68,6 +71,7 @@ public class ExoPlayerEngine implements PlayerEngine {
     private final Set<String> attemptedFormats;
     private final ExoDecoderRuntimeSession decoderRuntimeSession;
     private final ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy;
+    private final ExoAudioSpeedTransition audioSpeedTransition = new ExoAudioSpeedTransition();
     private final ExoDolbyVisionPlaybackState dolbyVisionPlaybackState;
     private final ExoFrameSchedulingSessionLock frameSchedulingSessionLock;
     private final PlaybackMediaSignalHub mediaSignals;
@@ -80,6 +84,9 @@ public class ExoPlayerEngine implements PlayerEngine {
     private PlaySpec spec;
     private PlaySpec queuedSpec;
     private String queuedMediaId;
+    private PlaySpec queuedVod;
+    private String queuedVodId;
+    private ExoPlayer.PreloadConfiguration previousVodPreload;
     private String activeFormat;
     private ExoPlayer player;
     private ExoAssSession assSession;
@@ -237,6 +244,86 @@ public class ExoPlayerEngine implements PlayerEngine {
     }
 
     @Override
+    public boolean appendVodPlaylistItem(PlaySpec next, String mediaId) {
+        if (player == null || next == null || queuedVod != null || spec == null || spec.getDrm() != null
+                || !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
+                || spec.isParseSource() || next.getDrm() != null || next.isParseSource()
+                || !com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
+                || !com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                || player.getMediaItemCount() != 1 || player.getCurrentMediaItemIndex() != 0
+                || player.getCurrentMediaItem() == null || mediaId.equals(player.getCurrentMediaItem().mediaId)
+                || player.isCurrentMediaItemLive() || player.isPlayingAd() || player.getShuffleModeEnabled()
+                || player.getRepeatMode() != Player.REPEAT_MODE_OFF || player.getVideoFormat() == null
+                || MimeTypes.VIDEO_DOLBY_VISION.equals(player.getVideoFormat().sampleMimeType)) return false;
+        var hdr = dolbyVisionPlaybackState.snapshot();
+        if (hdr.hdr10FallbackActive() || hdr.p81ConversionActive()) return false;
+        try {
+            MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
+            var source = ExoUtil.createQueuedVodSource(item, assSession);
+            queuedVod = next;
+            queuedVodId = mediaId;
+            previousVodPreload = player.getPreloadConfiguration();
+            player.addMediaSource(source);
+            player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
+            return true;
+        } catch (RuntimeException refused) {
+            cancelVodPlaylistItem();
+            return false;
+        }
+    }
+
+    @Override
+    public boolean commitVodPlaylistItem(PlaySpec next, String mediaId) {
+        if (player == null || queuedVod != next || !Objects.equals(queuedVodId, mediaId)
+                || player.getMediaItemCount() != 2 || player.getCurrentMediaItemIndex() != 1
+                || player.getCurrentMediaItem() == null || !mediaId.equals(player.getCurrentMediaItem().mediaId)) return false;
+        restoreVodPreloadConfiguration();
+        queuedVod = null;
+        queuedVodId = null;
+        spec = next;
+        activeFormat = next.getFormat();
+        resetAttemptedFormats();
+        subtitleSession.reset();
+        resourceClassification = PlaybackResourceClassifier.classifyRequest(next.getUrl(), next.getFormat(), activeFormat);
+        playWhenReady = player.getPlayWhenReady();
+        firstFrameRendered = false;
+        compressedAudioDirectPolicy.prepareForPlayback(spec.getUrl(), false);
+        cancelTunnelingProgressWatchdog();
+        cancelDecoderRuntimeStableWindow();
+        armTunnelingWatchdog();
+        preCache.stop("vod-queue-transition");
+        player.removeMediaItems(0, 1);
+        return true;
+    }
+
+    @Override
+    public boolean claimVodQueueRefusal(Throwable error) {
+        return queuedVod != null && queuedVodId != null
+                && com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(error, queuedVodId)
+                && com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(queuedVod.getParseResult(), error);
+    }
+
+    @Override
+    public void cancelVodPlaylistItem() {
+        if (queuedVod == null) return;
+        restoreVodPreloadConfiguration();
+        if (player != null) {
+            int nextIndex = player.getCurrentMediaItemIndex() + 1;
+            if (nextIndex >= 0 && nextIndex < player.getMediaItemCount()
+                    && Objects.equals(queuedVodId, player.getMediaItemAt(nextIndex).mediaId)) {
+                player.removeMediaItem(nextIndex);
+            }
+        }
+        queuedVod = null;
+        queuedVodId = null;
+    }
+
+    private void restoreVodPreloadConfiguration() {
+        if (player != null && previousVodPreload != null) player.setPreloadConfiguration(previousVodPreload);
+        previousVodPreload = null;
+    }
+
+    @Override
     public Player getPlayer() {
         return player;
     }
@@ -251,7 +338,9 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void release() {
+        invalidateAudioSpeedTransition();
         audioOutputAttemptGeneration++;
+        cancelVodPlaylistItem();
         compressedAudioDirectPolicy.resetOutputProgress();
         Runnable cacheRelease = null;
         if (cacheSessionActive) {
@@ -275,6 +364,8 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public Player rebuild(Player.Listener listener) {
+        invalidateAudioSpeedTransition();
+        cancelVodPlaylistItem();
         ExoFrameSchedulingPlayerSettings schedulingSettings =
                 settingsForRebuild();
         audioOutputAttemptGeneration++;
@@ -694,6 +785,7 @@ public class ExoPlayerEngine implements PlayerEngine {
     @Override
     public void stop() {
         audioOutputAttemptGeneration++;
+        cancelVodPlaylistItem();
         compressedAudioDirectPolicy.resetOutputProgress();
         preCache.stop("player-stop");
         cancelDecoderRuntimeStableWindow();
@@ -898,13 +990,66 @@ public class ExoPlayerEngine implements PlayerEngine {
                 output.sampleRate(), output.tunneling(), reason);
     }
 
+    public boolean isTunnelingEnabledForSession() {
+        return tunnelingEnabledForSession;
+    }
+
     /**
      * Forwards the rate the app is applying so the compressed-direct policy can refuse a vendor
      * output that cannot implement it. Must happen before the player applies the parameters: the
      * format/output claim is decided during configuration, not by the rate value seen later.
      */
     public void setPlaybackSpeed(float speed) {
+        compressedAudioDirectPolicy.setSpeedPcmEnabled(!tunnelingEnabledForSession);
         compressedAudioDirectPolicy.setPlaybackSpeed(speed);
+    }
+
+    public boolean applyPlaybackParametersForSpeed(PlaybackParameters parameters, Runnable rejected) {
+        compressedAudioDirectPolicy.setSpeedPcmEnabled(!tunnelingEnabledForSession);
+        ExoAudioSpeedTransition.Request request = audioSpeedTransition.request(parameters);
+        if (tunnelingEnabledForSession) return false;
+        ExoSpeedAudioRenderer audio = compressedAudioDirectPolicy.getSpeedAudioRenderer();
+        if (audio == null || (!audio.needsPcmTransition() && !audioSpeedTransition.pending())) {
+            compressedAudioDirectPolicy.setPlaybackSpeed(parameters.speed);
+            return false;
+        }
+        audioSpeedTransition.begin(request);
+        ExoPlayer expectedPlayer = player;
+        long expectedAttempt = audioOutputAttemptGeneration;
+        audio.setSpeedListener(new ExoSpeedAudioRenderer.Listener() {
+            @Override
+            public void onReady(ExoAudioSpeedTransition.Request ready) {
+                App.post(() -> {
+                    if (player != expectedPlayer || audioOutputAttemptGeneration != expectedAttempt
+                            || !audioSpeedTransition.complete(ready)) return;
+                    expectedPlayer.setPlaybackParameters(ready.parameters());
+                    PlaybackTrace.log("exo-audio-direct", getPlaybackTraceId(),
+                            "speed pcm-configured=%.3f generation=%d", ready.parameters().speed, ready.generation());
+                });
+            }
+
+            @Override
+            public void onUnavailable(ExoAudioSpeedTransition.Request unavailable) {
+                App.post(() -> {
+                    if (player != expectedPlayer || audioOutputAttemptGeneration != expectedAttempt
+                            || !audioSpeedTransition.complete(unavailable)) return;
+                    PlaybackTrace.log("exo-audio-direct", getPlaybackTraceId(),
+                            "speed pcm-unavailable=%.3f generation=%d", unavailable.parameters().speed,
+                            unavailable.generation());
+                    rejected.run();
+                });
+            }
+        });
+        expectedPlayer.createMessage(audio).setType(ExoSpeedAudioRenderer.MSG_SET_AUDIO_SPEED)
+                .setPayload(request).send();
+        return true;
+    }
+
+    private void invalidateAudioSpeedTransition() {
+        audioSpeedTransition.invalidate();
+        compressedAudioDirectPolicy.setPcmSpeedTransitionPending(false);
+        ExoSpeedAudioRenderer audio = compressedAudioDirectPolicy.getSpeedAudioRenderer();
+        if (audio != null) audio.setSpeedListener(null);
     }
 
     private boolean isAudioDiagnosticsFailure(PlaybackException error, Format selectedAudio) {
@@ -1188,7 +1333,9 @@ public class ExoPlayerEngine implements PlayerEngine {
     }
 
     private void startInternal(long position, boolean playWhenReady, boolean pcmRetry) {
+        invalidateAudioSpeedTransition();
         audioOutputAttemptGeneration++;
+        cancelVodPlaylistItem();
         compressedAudioDirectPolicy.prepareForPlayback(spec.getUrl(), pcmRetry);
         preCache.setPlaylistPreloadDurationMs(player, 0);
         queuedSpec = null;
@@ -1218,6 +1365,7 @@ public class ExoPlayerEngine implements PlayerEngine {
         MediaItem item = ExoUtil.getMediaItem(spec.copyWithFormat(activeFormat), decode);
         item = com.fongmi.android.tv.player.exo.ExoDiagnosticCollector.prepare(player, item, spec.getPlaybackTraceId());
         subtitleSession.reset();
+        item = com.fongmi.android.tv.player.exo.NextEpisodePreload.enableStartupCache(item, position);
         player.setMediaItem(item, position);
         preCache.start(player, item, spec.getPlaybackTraceId(), spec.getPlaybackRoute());
         player.prepare();

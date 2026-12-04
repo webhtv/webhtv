@@ -52,9 +52,22 @@
             android:value="2.5" />
 
         <activity
+            android:name=".ui.activity.SmbBrowserActivity"
+            android:exported="false"
+            android:label="@string/smb_browser_title"
+            android:theme="@style/Theme.App" />
+
+        <activity
             android:name=".ui.activity.FollowingActivity"
             android:exported="false"
             android:launchMode="singleTop" />
+
+        <!-- 只读追剧日历：由追更页以 Activity Result 打开，身份交回原页定位。 -->
+        <activity
+            android:name=".ui.activity.FollowingCalendarActivity"
+            android:exported="false"
+            android:label="@string/following_calendar_entry"
+            android:theme="@style/Theme.App" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -156,6 +169,11 @@
                 <action android:name="${applicationId}.audio" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".playback.vod.isolation.VodResolveService"
+            android:exported="false"
+            android:process=":vod_preload" />
 
         <service
             android:name=".service.PlaybackService"

@@ -187,6 +187,7 @@ dependencies {
     implementation libs.bundles.glide
     implementation libs.bundles.jupnp
     implementation libs.commons.compress
+    implementation libs.conscrypt.android
     implementation libs.customactivityoncrash
     implementation libs.eventbus
     implementation libs.flexbox
@@ -213,7 +214,7 @@ dependencies {
     annotationProcessor libs.eventbus.annotation.processor
     annotationProcessor libs.glide.compiler
     coreLibraryDesugaring libs.desugar
-    testLeanbackImplementation 'org.robolectric:robolectric:4.16'
+    testImplementation 'org.robolectric:robolectric:4.16'
     androidTestImplementation libs.junit
     androidTestImplementation libs.room.testing
     androidTestImplementation libs.work.testing

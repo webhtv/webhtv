@@ -2,6 +2,8 @@ package com.fongmi.android.tv;
 
 import android.app.Activity;
 import android.app.Application;
+
+import com.fongmi.android.tv.playback.vod.isolation.VodResolveService;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -10,6 +12,7 @@ import android.content.res.Resources;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -19,6 +22,7 @@ import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.server.proxy.MultiThreadProxy;
 import com.fongmi.android.tv.cache.CacheScheduler;
+import com.fongmi.android.tv.diagnostics.StartupTrace;
 import com.fongmi.android.tv.playback.PlaybackRemoteSyncer;
 import com.fongmi.android.tv.player.MediaBadgeCatalog;
 import com.fongmi.android.tv.player.PlaybackMemoryMonitor;
@@ -133,7 +137,8 @@ public class App extends Application implements Application.ActivityLifecycleCal
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.identify(base)) return;
         boolean errorProcess = CrashReport.isErrorProcess(base);
         crashPageProcess = errorProcess;
-        lightweightProcess = errorProcess || PlaybackRecoveryMonitor.isRecoveryProcess(base);
+        lightweightProcess = errorProcess || PlaybackRecoveryMonitor.isRecoveryProcess(base)
+                || VodResolveService.isWorkerProcess(base);
         if (lightweightProcess) {
             if (errorProcess) Init.set(base);
             return;
@@ -208,31 +213,40 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     @Override
     public void onCreate() {
+        long startupStart = SystemClock.elapsedRealtimeNanos();
         super.onCreate();
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.isWorker()) return;
         if (lightweightProcess) return;
-        PlaybackMemoryMonitor.process().initialize(this);
-        PlaybackSystemConditionMonitor.process().initialize(this);
-        Setting.applyLanguage();
-        ThemeController.applyNightModeToApp();
-        AppBranding.applyLauncherIcon(this);
-        DebugLogStore.restoreEnabled();
-        if (DebugLogStore.isEnabled()) {
-            PlaybackRecoveryMonitor.logPreviousResult(this);
-            Setting.logDebugEnvironment("restore");
-            PreviousProcessExitLogger.log(this);
+        boolean startupDebugRestored = false;
+        boolean startupOk = false;
+        try {
+            PlaybackMemoryMonitor.process().initialize(this);
+            PlaybackSystemConditionMonitor.process().initialize(this);
+            Setting.applyLanguage();
+            ThemeController.applyNightModeToApp();
+            AppBranding.applyLauncherIcon(this);
+            DebugLogStore.restoreEnabled();
+            startupDebugRestored = true;
+            if (DebugLogStore.isEnabled()) {
+                PlaybackRecoveryMonitor.logPreviousResult(this);
+                Setting.logDebugEnvironment("restore");
+                PreviousProcessExitLogger.log(this);
+            }
+            Notify.createChannel();
+            ProxySetting.apply();
+            registerActivityLifecycleCallbacks(this);
+            registerContentHandlers();
+            resumeBackgroundServices();
+            warmDeviceIdentity();
+            warmSubtitleProviders();
+            warmMediaBadgePatterns();
+            // 插件装载会读盘并初始化脚本引擎（阻塞），必须离开主线程；失败也已在本层吞掉。
+            Task.execute(PluginBootstrap::installAndReloadQuietly);
+            post(() -> CacheScheduler.get().start(), 30_000L);
+            startupOk = true;
+        } finally {
+            if (startupDebugRestored) StartupTrace.end("app.on_create", startupStart, startupOk);
         }
-        Notify.createChannel();
-        ProxySetting.apply();
-        registerActivityLifecycleCallbacks(this);
-        registerContentHandlers();
-        resumeBackgroundServices();
-        warmDeviceIdentity();
-        warmSubtitleProviders();
-        warmMediaBadgePatterns();
-        // 插件装载会读盘并初始化脚本引擎（阻塞），必须离开主线程；失败也已在本层吞掉。
-        Task.execute(PluginBootstrap::installAndReloadQuietly);
-        post(() -> CacheScheduler.get().start(), 30_000L);
     }
 
     /**
@@ -296,14 +310,63 @@ public class App extends Application implements Application.ActivityLifecycleCal
     }
 
     private void startBackgroundServicesNow() {
-        SpiderDebug.log("startup", "background services start cost=%sms", System.currentTimeMillis() - time);
-        Server.get().start();
-        startMultiThreadProxy();
-        PlaybackRemoteSyncer.start();
-        RemoteAgent.get().start();
-        NsdDeviceDiscovery.register();
-        com.fongmi.android.tv.lab.LabAutoStart.start(this);
-        SpiderDebug.log("startup", "background services ready cost=%sms", System.currentTimeMillis() - time);
+        long startupStart = StartupTrace.begin();
+        boolean startupOk = false;
+        try {
+            SpiderDebug.log("startup", "background services start cost=%sms", System.currentTimeMillis() - time);
+            long serverStart = StartupTrace.begin();
+            boolean serverOk = false;
+            try {
+                Server.get().start();
+                serverOk = true;
+            } finally {
+                StartupTrace.end("background.server", serverStart, serverOk);
+            }
+            long proxyStart = StartupTrace.begin();
+            boolean proxyOk = false;
+            try {
+                startMultiThreadProxy();
+                proxyOk = true;
+            } finally {
+                StartupTrace.end("background.proxy", proxyStart, proxyOk);
+            }
+            long syncStart = StartupTrace.begin();
+            boolean syncOk = false;
+            try {
+                PlaybackRemoteSyncer.start();
+                syncOk = true;
+            } finally {
+                StartupTrace.end("background.sync", syncStart, syncOk);
+            }
+            long remoteStart = StartupTrace.begin();
+            boolean remoteOk = false;
+            try {
+                RemoteAgent.get().start();
+                remoteOk = true;
+            } finally {
+                StartupTrace.end("background.remote", remoteStart, remoteOk);
+            }
+            long nsdStart = StartupTrace.begin();
+            boolean nsdOk = false;
+            try {
+                NsdDeviceDiscovery.register();
+                nsdOk = true;
+            } finally {
+                StartupTrace.end("background.nsd", nsdStart, nsdOk);
+            }
+            long labStart = StartupTrace.begin();
+            boolean labOk = false;
+            try {
+                com.fongmi.android.tv.lab.LabAutoStart.start(this);
+                labOk = true;
+            } finally {
+                StartupTrace.end("background.lab", labStart, labOk);
+            }
+            SpiderDebug.log("startup", "background services ready cost=%sms", System.currentTimeMillis() - time);
+            startupOk = true;
+        } finally {
+            StartupTrace.end("background.total", startupStart, startupOk);
+        }
     }
 
     private void startMultiThreadProxy() {

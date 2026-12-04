@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.fongmi.android.tv.player.engine.PlayerEngine;
+
 import org.junit.Test;
 
 /**
@@ -31,9 +33,9 @@ public class PlaybackSpeedMeterTest {
 
         // Baseline first: a kernel reading only stands in for an interval, never for
         // the startup sample that has no interval behind it.
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
 
         assertEquals(PlaybackSpeedMeter.Source.KERNEL, meter.getSource());
         assertEquals(1_000_000, meter.getBytesPerSecond());
@@ -50,9 +52,9 @@ public class PlaybackSpeedMeterTest {
         // A ROM that reports a constant never advances the delta, and a native engine
         // socket never reaches OkHttp either. Neither counter has ever been seen to
         // move, so their zeroes mean "cannot see" and the kernel must be believed.
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.advance(1000);
-        meter.observe(16_000_000);
+        fake.sample(meter, 16_000_000);
 
         assertEquals(PlaybackSpeedMeter.Source.KERNEL, meter.getSource());
         assertEquals(2_000_000, meter.getBytesPerSecond());
@@ -69,17 +71,17 @@ public class PlaybackSpeedMeterTest {
         // OkHttp never sees a native socket, so only TrafficStats can settle that. If a
         // stray poster download switched the kernel tier off, the fallback would be dead
         // in practice on exactly the ROMs it exists for.
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.okHttpBytes = 2_000;
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(PlaybackSpeedMeter.Source.OK_HTTP, meter.getSource());
         assertEquals(2_000, meter.getBytesPerSecond());
 
         // Poster finished; the native video stream is still running and still invisible
         // to both counters, so the kernel takes over again.
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(PlaybackSpeedMeter.Source.KERNEL, meter.getSource());
         assertEquals(1_000_000, meter.getBytesPerSecond());
     }
@@ -90,16 +92,16 @@ public class PlaybackSpeedMeterTest {
         fake.trafficBytes = 1_000_000;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.trafficBytes = 1_512_000;
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(512_000, meter.getBytesPerSecond());
 
         // TrafficStats has proven it counts, and it sees native sockets too. Its zero is
         // therefore the truth and the frozen kernel estimate must not resurrect.
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(PlaybackSpeedMeter.Source.TRAFFIC_STATS, meter.getSource());
         assertEquals(0, meter.getBytesPerSecond());
     }
@@ -111,22 +113,22 @@ public class PlaybackSpeedMeterTest {
         fake.okHttpBytes = 1_000_000;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.trafficBytes = 1_512_000;
         fake.okHttpBytes = 1_512_000;
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(512_000, meter.getBytesPerSecond());
 
         // Buffer full: nothing more arrives, but the kernel keeps reporting the
         // estimate it last computed. The readout must follow the bytes, not the
         // estimate, or it stays pinned at 512 KB/s for the rest of playback.
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(0, meter.getBytesPerSecond());
 
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(0, meter.getBytesPerSecond());
     }
 
@@ -139,9 +141,9 @@ public class PlaybackSpeedMeterTest {
 
         // A native engine socket on a ROM with no per-UID accounting: neither counter
         // can ever observe the transfer, so the kernel is the only witness left.
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(PlaybackSpeedMeter.Source.KERNEL, meter.getSource());
         assertEquals(1_000_000, meter.getBytesPerSecond());
     }
@@ -152,10 +154,10 @@ public class PlaybackSpeedMeterTest {
         fake.trafficBytes = 1_000_000;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.trafficBytes = 1_512_000;
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(512_000, meter.getBytesPerSecond());
 
         // A counter that has proven it counts is not expected to stop. If it does, the
@@ -164,7 +166,7 @@ public class PlaybackSpeedMeterTest {
         // not decay, so one blind interval cannot undo it.
         fake.trafficBytes = UNSUPPORTED;
         fake.advance(1000);
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         assertEquals(PlaybackSpeedMeter.Source.OK_HTTP, meter.getSource());
         assertEquals(0, meter.getBytesPerSecond());
     }
@@ -176,12 +178,12 @@ public class PlaybackSpeedMeterTest {
         PlaybackSpeedMeter meter = fake.meter();
 
         // The first sample only establishes a baseline.
-        meter.observe(0);
+        fake.sample(meter, 0);
         assertTrue(meter.isUnavailable());
 
         fake.okHttpBytes = 512_000;
         fake.advance(1000);
-        meter.observe(0);
+        fake.sample(meter, 0);
 
         assertEquals(PlaybackSpeedMeter.Source.OK_HTTP, meter.getSource());
         assertEquals(512_000, meter.getBytesPerSecond());
@@ -194,10 +196,10 @@ public class PlaybackSpeedMeterTest {
         fake.trafficBytes = 4096;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.okHttpBytes = 256_000;
         fake.advance(1000);
-        meter.observe(0);
+        fake.sample(meter, 0);
 
         assertEquals(PlaybackSpeedMeter.Source.OK_HTTP, meter.getSource());
         assertEquals(256_000, meter.getBytesPerSecond());
@@ -209,12 +211,12 @@ public class PlaybackSpeedMeterTest {
         fake.trafficBytes = 0;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(0);
+        fake.sample(meter, 0);
         // A native engine socket bypasses Java, so only TrafficStats sees those bytes.
         fake.trafficBytes = 1_024_000;
         fake.okHttpBytes = 16_000;
         fake.advance(1000);
-        meter.observe(0);
+        fake.sample(meter, 0);
 
         assertEquals(PlaybackSpeedMeter.Source.TRAFFIC_STATS, meter.getSource());
         assertEquals(1_024_000, meter.getBytesPerSecond());
@@ -226,9 +228,9 @@ public class PlaybackSpeedMeterTest {
         fake.trafficBytes = 4096;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.advance(1000);
-        meter.observe(0);
+        fake.sample(meter, 0);
 
         // No kernel reading either, so there is nothing to fall back to. A readable
         // counter reporting nothing is an idle interval, not a missing source: show
@@ -247,11 +249,11 @@ public class PlaybackSpeedMeterTest {
 
         // While the kernel answers, both baselines must keep tracking, or the first
         // fallback sample would bill every byte since startup to one interval.
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         fake.trafficBytes = 1_512_000;
         fake.okHttpBytes = 1_512_000;
         fake.advance(1000);
-        meter.observe(0);
+        fake.sample(meter, 0);
 
         assertEquals(512_000, meter.getBytesPerSecond());
     }
@@ -263,11 +265,11 @@ public class PlaybackSpeedMeterTest {
         fake.okHttpBytes = 1_000_000;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.trafficBytes = 4096;
         fake.okHttpBytes = 0;
         fake.advance(1000);
-        meter.observe(0);
+        fake.sample(meter, 0);
 
         assertEquals(PlaybackSpeedMeter.Source.NONE, meter.getSource());
         assertEquals(0, meter.getBytesPerSecond());
@@ -281,7 +283,7 @@ public class PlaybackSpeedMeterTest {
         fake.okHttpBytes = 1_000_000;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(8_000_000);
+        fake.sample(meter, 8_000_000);
         meter.reset();
 
         assertEquals(PlaybackSpeedMeter.Source.NONE, meter.getSource());
@@ -292,7 +294,7 @@ public class PlaybackSpeedMeterTest {
         fake.trafficBytes = 1_512_000;
         fake.okHttpBytes = 1_512_000;
         fake.advance(1000);
-        meter.observe(0);
+        fake.sample(meter, 0);
         assertEquals(512_000, meter.getBytesPerSecond());
     }
 
@@ -302,16 +304,16 @@ public class PlaybackSpeedMeterTest {
         fake.okHttpBytes = 1_000_000;
         PlaybackSpeedMeter meter = fake.meter();
 
-        meter.observe(0);
+        fake.sample(meter, 0);
         fake.advance(1000);
         fake.okHttpBytes = 1_512_000;
-        meter.observe(0);
+        fake.sample(meter, 0);
         assertEquals(512_000, meter.getBytesPerSecond());
 
         // No elapsed time means no new sample; the last good value must stand rather
         // than divide by zero or collapse to 0.
         fake.okHttpBytes = 9_000_000;
-        meter.observe(0);
+        fake.sample(meter, 0);
         assertEquals(512_000, meter.getBytesPerSecond());
     }
 
@@ -323,14 +325,290 @@ public class PlaybackSpeedMeterTest {
         assertEquals("0 KB/s", PlaybackSpeedMeter.format(-1));
     }
 
+    @Test
+    public void sampleSkipsKernelWithoutAnIntervalAndStillAdvancesBothBaselines() {
+        Fake fake = new Fake();
+        PlaybackSpeedMeter meter = fake.meter();
+        fake.player.bits = 8_000_000L;
+
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.NONE, 0, "");
+        assertEquals(0, fake.player.kernelQueries);
+
+        fake.advance(1000);
+        fake.trafficBytes = 1024;
+        fake.okHttpBytes = 2048;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 2048, "2 KB/s");
+        assertEquals(0, fake.player.kernelQueries);
+
+        fake.trafficBytes = 10_000;
+        fake.okHttpBytes = 20_000;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 2048, "2 KB/s");
+        fake.advance(-500);
+        fake.trafficBytes = 30_000;
+        fake.okHttpBytes = 40_000;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 2048, "2 KB/s");
+        assertEquals(0, fake.player.kernelQueries);
+
+        fake.advance(1000);
+        fake.trafficBytes += 4096;
+        fake.okHttpBytes += 1024;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.TRAFFIC_STATS, 4096, "4 KB/s");
+        assertEquals(0, fake.player.kernelQueries);
+    }
+
+    @Test
+    public void sampleSkipsKernelForEitherPositiveCounterAndProvenIdle() {
+        Fake fake = new Fake();
+        fake.trafficBytes = UNSUPPORTED;
+        PlaybackSpeedMeter meter = fake.meter();
+        meter.sample(fake.player);
+        fake.player.kernelQueries = 0;
+        fake.advance(1000);
+        fake.okHttpBytes = 2048;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 2048, "2 KB/s");
+        assertEquals(0, fake.player.kernelQueries);
+
+        fake.advance(1000);
+        fake.trafficBytes = 0;
+        fake.okHttpBytes += 2048;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 2048, "2 KB/s");
+        fake.advance(1000);
+        fake.trafficBytes += 4096;
+        fake.okHttpBytes += 1024;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.TRAFFIC_STATS, 4096, "4 KB/s");
+        fake.advance(1000);
+        fake.trafficBytes += 1024;
+        fake.okHttpBytes += 1024;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 1024, "1 KB/s");
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.TRAFFIC_STATS, 0, "0 KB/s");
+        fake.advance(1000);
+        fake.trafficBytes = UNSUPPORTED;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 0, "0 KB/s");
+        assertEquals(0, fake.player.kernelQueries);
+    }
+
+    @Test
+    public void sampleQueriesOnlyTheCurrentPlayerWhenCountersAreUnknown() {
+        Fake fake = new Fake();
+        fake.trafficBytes = 4096;
+        PlaybackSpeedMeter meter = fake.meter();
+        FakePlayer second = FakePlayer.create();
+        fake.player.bits = 8_000_000L;
+        second.bits = 16_000_000L;
+        meter.sample(fake.player);
+        fake.player.kernelQueries = 0;
+
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.KERNEL, 1_000_000, "976 KB/s");
+        assertEquals(1, fake.player.kernelQueries);
+        assertEquals(0, second.kernelQueries);
+        fake.advance(1000);
+        fake.trafficBytes = UNSUPPORTED;
+        meter.sample(second);
+        assertReadout(meter, PlaybackSpeedMeter.Source.KERNEL, 2_000_000, "1.9 MB/s");
+        assertEquals(1, fake.player.kernelQueries);
+        assertEquals(1, second.kernelQueries);
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.KERNEL, 1_000_000, "976 KB/s");
+        assertEquals(2, fake.player.kernelQueries);
+        assertEquals(1, second.kernelQueries);
+    }
+
+    @Test
+    public void sampleLocalGateAndResetKeepTrafficStatsProof() {
+        Fake fake = new Fake();
+        PlaybackSpeedMeter meter = fake.meter();
+        meter.sample(fake.player);
+        fake.advance(1000);
+        fake.trafficBytes = 1024;
+        meter.sample(fake.player);
+        fake.player.kernelQueries = 0;
+        fake.player.url = "/storage/video.mkv";
+        fake.advance(1000);
+        fake.trafficBytes = 30_000;
+        fake.okHttpBytes = 40_000;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.NONE, 0, "");
+        assertEquals(0, fake.player.kernelQueries);
+
+        fake.player.url = null;
+        fake.advance(1000);
+        fake.trafficBytes += 1024;
+        fake.okHttpBytes += 2048;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 2048, "2 KB/s");
+        meter.reset();
+        assertReadout(meter, PlaybackSpeedMeter.Source.NONE, 0, "");
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.TRAFFIC_STATS, 0, "0 KB/s");
+        fake.advance(1000);
+        fake.trafficBytes = UNSUPPORTED;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 0, "0 KB/s");
+        assertEquals(0, fake.player.kernelQueries);
+    }
+
+    @Test
+    public void sampleLocalGateDoesNotProveUnknownCountersLive() {
+        Fake fake = new Fake();
+        fake.trafficBytes = UNSUPPORTED;
+        fake.player.url = "/storage/video.mkv";
+        PlaybackSpeedMeter meter = fake.meter();
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.NONE, 0, "");
+        assertEquals(0, fake.player.kernelQueries);
+        fake.player.url = null;
+        fake.player.bits = 8_000_000L;
+        meter.sample(fake.player);
+        assertEquals(0, fake.player.kernelQueries);
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.KERNEL, 1_000_000, "976 KB/s");
+        assertEquals(1, fake.player.kernelQueries);
+    }
+
+    @Test
+    public void sampleMissingAndFailingKernelFallsBackWithoutLosingBaselines() {
+        Fake fake = new Fake();
+        fake.trafficBytes = 10_000;
+        fake.okHttpBytes = 10_000;
+        PlaybackSpeedMeter meter = fake.meter();
+        meter.sample(fake.player);
+        fake.player.kernelQueries = 0;
+        fake.advance(1000);
+        fake.trafficBytes = 0;
+        fake.okHttpBytes = 0;
+        fake.player.failure = new IllegalStateException("kernel unavailable");
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.NONE, 0, "");
+        assertEquals(1, fake.player.kernelQueries);
+
+        fake.player.failure = null;
+        fake.player.missingMetrics = true;
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.TRAFFIC_STATS, 0, "0 KB/s");
+        assertEquals(2, fake.player.kernelQueries);
+        fake.player.missingMetrics = false;
+        fake.player.bits = null;
+        fake.trafficBytes = UNSUPPORTED;
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 0, "0 KB/s");
+        assertEquals(3, fake.player.kernelQueries);
+        fake.player.bits = -8L;
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 0, "0 KB/s");
+        assertEquals(4, fake.player.kernelQueries);
+        fake.player.bits = 0L;
+        fake.advance(1000);
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 0, "0 KB/s");
+        assertEquals(5, fake.player.kernelQueries);
+
+        fake.advance(1000);
+        fake.okHttpBytes = 2048;
+        meter.sample(fake.player);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 2048, "2 KB/s");
+        assertEquals(5, fake.player.kernelQueries);
+    }
+
+    @Test
+    public void sampleWithoutPlayerKeepsCounterFallback() {
+        Fake fake = new Fake();
+        PlaybackSpeedMeter meter = fake.meter();
+        meter.sample(null);
+        assertReadout(meter, PlaybackSpeedMeter.Source.NONE, 0, "");
+        fake.advance(1000);
+        fake.okHttpBytes = 1024;
+        meter.sample(null);
+        assertReadout(meter, PlaybackSpeedMeter.Source.OK_HTTP, 1024, "1 KB/s");
+        fake.advance(1000);
+        meter.sample(null);
+        assertReadout(meter, PlaybackSpeedMeter.Source.TRAFFIC_STATS, 0, "0 KB/s");
+    }
+
+    private static void assertReadout(PlaybackSpeedMeter meter, PlaybackSpeedMeter.Source source,
+                                      long bytesPerSecond, String text) {
+        assertEquals(source, meter.getSource());
+        assertEquals(bytesPerSecond, meter.getBytesPerSecond());
+        assertEquals(text, meter.getText());
+        assertEquals(source == PlaybackSpeedMeter.Source.NONE, meter.isUnavailable());
+    }
+
+    private static final class FakePlayer extends PlayerManager {
+
+        private String url;
+        private Long bits;
+        private int kernelQueries;
+        private boolean missingMetrics;
+        private RuntimeException failure;
+
+        private FakePlayer() {
+            super(null);
+        }
+
+        private static FakePlayer create() {
+            try {
+                // Match PlayerManagerTest: skip the Android/service-dependent constructor.
+                Class<?> type = Class.forName("sun.misc.Unsafe");
+                java.lang.reflect.Field singleton = type.getDeclaredField("theUnsafe");
+                singleton.setAccessible(true);
+                return (FakePlayer) type.getMethod("allocateInstance", Class.class)
+                        .invoke(singleton.get(null), FakePlayer.class);
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        }
+
+        @Override
+        public String getUrl() {
+            return url;
+        }
+
+        @Override
+        public boolean isExo() {
+            kernelQueries++;
+            return false;
+        }
+
+        @Override
+        public PlayerEngine.RuntimeMetrics getRuntimeMetrics() {
+            if (failure != null) throw failure;
+            return missingMetrics ? null : new PlayerEngine.RuntimeMetrics(bits, null, null, null);
+        }
+    }
+
     private static final class Fake {
 
+        private final FakePlayer player = FakePlayer.create();
         private long trafficBytes;
         private long okHttpBytes;
         private long nowMs = 1_000;
 
         private PlaybackSpeedMeter meter() {
             return new PlaybackSpeedMeter(() -> trafficBytes, () -> okHttpBytes, () -> nowMs);
+        }
+
+        private void sample(PlaybackSpeedMeter meter, long bits) {
+            player.bits = bits;
+            meter.sample(player);
         }
 
         private void advance(long deltaMs) {

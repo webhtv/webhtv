@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.custom;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -76,8 +77,11 @@ public class PlayerOsdController {
         }
     }
 
+    private static final PlaybackAnalyticsListener.Snapshot EMPTY_DIAGNOSTICS_SNAPSHOT =
+            PlaybackAnalyticsListener.Snapshot.empty();
     private static volatile String cachedDeviceText;
     private static volatile String cachedSystemText;
+    private static volatile String cachedChipText;
     private static volatile String cachedWebViewText;
     private static volatile String cachedHevcDecoderText;
     /**
@@ -94,6 +98,7 @@ public class PlayerOsdController {
     private static final long SPEED_SAMPLE_THROTTLE_MS = 500L;
 
     private final SimpleDateFormat timeFormat;
+    private Date timeDate;
     private final TextView topLeft;
     private final TextView topRight;
     private final TextView bottomLeft;
@@ -114,6 +119,8 @@ public class PlayerOsdController {
     private final DecimalFormat refreshFormat;
     private final DecimalFormat bitrateFormat;
     private final DecimalFormat frameDropRateFormat;
+    private DecimalFormat networkProtectionRatioFormat;
+    private Locale networkProtectionRatioLocale;
     private final PlaybackSpeedMeter speedMeter = new PlaybackSpeedMeter();
     private long lastSpeedKBps;
     private String lastSpeedText;
@@ -121,7 +128,7 @@ public class PlayerOsdController {
     private boolean controlsVisible;
     private boolean diagnosticsVisible;
     private boolean persistentSuppressed;
-    private String mediaBadgeSignature = "";
+    private List<MediaBadgeResolver.MediaBadge> mediaBadgeContent = List.of();
     private View observedControlBar;
     private View.OnLayoutChangeListener observedControlBarListener;
     private boolean started;
@@ -336,7 +343,7 @@ public class PlayerOsdController {
             if (miniProgress != null) miniProgress.setVisibility(View.GONE);
             if (mediaBadges != null) {
                 mediaBadges.setVisibility(View.GONE);
-                mediaBadgeSignature = "";
+                mediaBadgeContent = List.of();
             }
             root.setVisibility(View.GONE);
             return false;
@@ -362,7 +369,8 @@ public class PlayerOsdController {
         }
         String title = showTitle ? source.getTitle() : "";
         String size = showResolution && player != null ? player.getSizeText() : "";
-        topLeft.setText(join("\n", title, size));
+        String text = join("\n", title, size);
+        if (!TextUtils.equals(topLeft.getText(), text)) topLeft.setText(text);
         topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
     }
 
@@ -370,18 +378,29 @@ public class PlayerOsdController {
         // 控制栏显示时，强制显示标题和分辨率
         String title = source.getTitle();
         String size = player != null ? player.getSizeText() : "";
-        topLeft.setText(join("\n", title, size));
+        String text = join("\n", title, size);
+        if (!TextUtils.equals(topLeft.getText(), text)) topLeft.setText(text);
         topLeft.setVisibility(TextUtils.isEmpty(topLeft.getText()) ? View.GONE : View.VISIBLE);
+    }
+
+    private String formatTime(long now) {
+        if (timeDate == null) timeDate = new Date(now);
+        else timeDate.setTime(now);
+        return timeFormat.format(timeDate);
     }
 
     private void setTopRight() {
         topRight.setVisibility(PlayerSetting.isOsdTime() ? View.VISIBLE : View.GONE);
-        if (PlayerSetting.isOsdTime()) topRight.setText(timeFormat.format(new Date()));
+        if (PlayerSetting.isOsdTime()) {
+            String text = formatTime(System.currentTimeMillis());
+            if (!TextUtils.equals(topRight.getText(), text)) topRight.setText(text);
+        }
     }
 
     private void setTopRightForControls() {
         // 控制栏显示时，强制显示时间，无论用户设置
-        topRight.setText(timeFormat.format(new Date()));
+        String text = formatTime(System.currentTimeMillis());
+        if (!TextUtils.equals(topRight.getText(), text)) topRight.setText(text);
         topRight.setVisibility(View.VISIBLE);
     }
 
@@ -390,20 +409,22 @@ public class PlayerOsdController {
             bottomLeft.setVisibility(View.GONE);
             return;
         }
-        long position = Math.max(0, player.getPosition());
         long duration = Math.max(0, player.getDuration());
         if (duration <= 0) {
             bottomLeft.setVisibility(View.GONE);
             return;
         }
-        bottomLeft.setText(Util.timeMs(position) + " / " + Util.timeMs(duration));
+        long position = Math.max(0, player.getPosition());
+        String text = Util.timeMs(position) + " / " + Util.timeMs(duration);
+        if (!TextUtils.equals(bottomLeft.getText(), text)) bottomLeft.setText(text);
         bottomLeft.setVisibility(View.VISIBLE);
     }
 
     private void setBottomRight() {
         bottomRight.setVisibility(PlayerSetting.isOsdTraffic() ? View.VISIBLE : View.GONE);
         if (!PlayerSetting.isOsdTraffic()) return;
-        bottomRight.setText(lastSpeedText);
+        String text = lastSpeedText == null ? "" : lastSpeedText;
+        if (!TextUtils.equals(bottomRight.getText(), text)) bottomRight.setText(text);
         bottomRight.setVisibility(TextUtils.isEmpty(lastSpeedText) ? View.GONE : View.VISIBLE);
     }
 
@@ -417,12 +438,14 @@ public class PlayerOsdController {
         DiagnosticsText text = getDiagnostics(player);
         boolean land = isLandscape();
         updateDiagnosticsWidth();
-        diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
-        diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
-        diagnostics.setText(land ? text.main() : text.all());
-        diagnosticsExtra.setText(text.extra());
+        float diagnosticsSp = getDiagnosticsSp();
+        diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, diagnosticsSp);
+        diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, diagnosticsSp);
+        String main = land ? text.main() : text.all();
+        if (!TextUtils.equals(diagnostics.getText(), main)) diagnostics.setText(main);
+        if (!TextUtils.equals(diagnosticsExtra.getText(), text.extra())) diagnosticsExtra.setText(text.extra());
         diagnosticsExtra.setVisibility(land && !TextUtils.isEmpty(text.extra()) ? View.VISIBLE : View.GONE);
-        diagnosticsPanel.setVisibility(TextUtils.isEmpty(text.all()) ? View.GONE : View.VISIBLE);
+        diagnosticsPanel.setVisibility(TextUtils.isEmpty(text.main()) && TextUtils.isEmpty(text.extra()) ? View.GONE : View.VISIBLE);
     }
 
     private void updateDiagnosticsWidth() {
@@ -438,12 +461,12 @@ public class PlayerOsdController {
             diagnosticsPanel.setLayoutParams(params);
         }
         diagnosticsPanel.setPadding(dp(land ? 8 : 5), dp(land ? 7 : 5), dp(land ? 8 : 7), dp(land ? 7 : 5));
-        diagnostics.setMaxWidth(width);
-        diagnosticsExtra.setMaxWidth(width);
+        if (diagnostics.getMaxWidth() != width) diagnostics.setMaxWidth(width);
+        if (diagnosticsExtra.getMaxWidth() != width) diagnosticsExtra.setMaxWidth(width);
         if (rootHeight > 0) {
             int maxHeight = Math.round(rootHeight * (land ? 0.84f : 1.0f));
-            diagnostics.setMaxHeight(maxHeight);
-            diagnosticsExtra.setMaxHeight(maxHeight);
+            if (diagnostics.getMaxHeight() != maxHeight) diagnostics.setMaxHeight(maxHeight);
+            if (diagnosticsExtra.getMaxHeight() != maxHeight) diagnosticsExtra.setMaxHeight(maxHeight);
         }
         diagnostics.setTextScaleX(land ? 0.96f : 0.92f);
         diagnosticsExtra.setTextScaleX(land ? 0.96f : 0.92f);
@@ -490,7 +513,7 @@ public class PlayerOsdController {
         if (player == null || !source.isFullscreen() || !PlayerSetting.isDisplayMediaBadges()
                 || (!controlsVisible && !PlayerSetting.isDisplayMediaBadgesPersistent())) {
             mediaBadges.setVisibility(View.GONE);
-            mediaBadgeSignature = "";
+            mediaBadgeContent = List.of();
             return;
         }
         Format video = player.getVideoFormat();
@@ -499,15 +522,12 @@ public class PlayerOsdController {
         List<MediaBadgeResolver.MediaBadge> badges = MediaBadgeResolver.resolve(video, details, audio == null ? null : audio.activeTrack(), player.getUrl(), source.getTitle());
         if (badges.isEmpty()) {
             mediaBadges.setVisibility(View.GONE);
-            mediaBadgeSignature = "";
+            mediaBadgeContent = List.of();
             return;
         }
         applyMediaBadgePosition();
-        StringBuilder signature = new StringBuilder();
-        for (MediaBadgeResolver.MediaBadge badge : badges) signature.append(badge.group()).append(':').append(badge.plate()).append(':').append(badge.text()).append('|');
-        String next = signature.toString();
-        if (!next.equals(mediaBadgeSignature)) {
-            mediaBadgeSignature = next;
+        if (!badges.equals(mediaBadgeContent)) {
+            mediaBadgeContent = badges;
             mediaBadges.removeAllViews();
             for (MediaBadgeResolver.MediaBadge badge : badges) mediaBadges.addView(createMediaBadge(badge));
         }
@@ -941,17 +961,23 @@ public class PlayerOsdController {
 
     private void setTextSize(float sp) {
         topLeft.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        topLeft.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(topLeft)) topLeft.setTextColor(0xFFFFFFFF);
         topRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        topRight.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(topRight)) topRight.setTextColor(0xFFFFFFFF);
         bottomLeft.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        bottomLeft.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(bottomLeft)) bottomLeft.setTextColor(0xFFFFFFFF);
         bottomRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        bottomRight.setTextColor(0xFFFFFFFF);
-        diagnostics.setTextColor(0xFFFFFFFF);
-        diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
-        diagnosticsExtra.setTextColor(0xFFFFFFFF);
-        diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, getDiagnosticsSp());
+        if (needsWhiteTextColor(bottomRight)) bottomRight.setTextColor(0xFFFFFFFF);
+        if (needsWhiteTextColor(diagnostics)) diagnostics.setTextColor(0xFFFFFFFF);
+        float diagnosticsSp = getDiagnosticsSp();
+        diagnostics.setTextSize(TypedValue.COMPLEX_UNIT_SP, diagnosticsSp);
+        if (needsWhiteTextColor(diagnosticsExtra)) diagnosticsExtra.setTextColor(0xFFFFFFFF);
+        diagnosticsExtra.setTextSize(TypedValue.COMPLEX_UNIT_SP, diagnosticsSp);
+    }
+
+    private boolean needsWhiteTextColor(TextView textView) {
+        ColorStateList colors = textView.getTextColors();
+        return colors.isStateful() || colors.getDefaultColor() != 0xFFFFFFFF;
     }
 
     private void hidePersistent() {
@@ -974,35 +1000,56 @@ public class PlayerOsdController {
         lastSpeedText = speedMeter.getText();
     }
 
+    private String formatNetworkProtectionRatio(double speed) {
+        Locale locale = Locale.getDefault();
+        if (networkProtectionRatioFormat == null || !locale.equals(networkProtectionRatioLocale)) {
+            networkProtectionRatioFormat = new DecimalFormat("0.00x");
+            networkProtectionRatioLocale = locale;
+        }
+        return networkProtectionRatioFormat.format(speed);
+    }
+
     private DiagnosticsText getDiagnostics(PlayerManager player) {
         GpuLoadMonitor.process().requestSample();
         resourceMonitor.requestSample();
-        PlaybackAnalyticsListener.Snapshot snapshot = player.isExo() ? PlaybackAnalyticsListener.getSnapshot() : PlaybackAnalyticsListener.Snapshot.empty();
+        PlaybackAnalyticsListener.Snapshot snapshot = player.isExo() ? PlaybackAnalyticsListener.getSnapshot() : EMPTY_DIAGNOSTICS_SNAPSHOT;
         Format video = snapshot.videoFormat() != null ? snapshot.videoFormat() : snapshot.errorFormat() != null ? snapshot.errorFormat() : player.getVideoFormat();
         Format audio = snapshot.audioFormat();
-        String state = stateText(player.getPlaybackState()) + (player.isLoading() ? " / 正在加载" : "");
-        String buffer = join(" / ", formatDuration(player.getBufferedDuration()), player.getBufferedPercentage() > 0 ? player.getBufferedPercentage() + "%" : "");
+        int playbackState = player.getPlaybackState();
+        String state = stateText(playbackState);
+        boolean loading = player.isLoading();
+        if (loading) state += " / 正在加载";
+        String bufferedDuration = formatDuration(player.getBufferedDuration());
+        int bufferedPercentage = player.getBufferedPercentage();
+        String buffer = join(" / ", bufferedDuration, bufferedPercentage > 0 ? bufferedPercentage + "%" : "");
         // 只有 Exo 有 analytics 快照；IJK/MPV 走的是 PlayerManager 的引擎无关缓冲追踪器。
         // 原先只对 MPV 分支，IJK 因此落到 Exo 分支读到 Snapshot.empty()，重缓冲计数恒为 0。
         int rebufferCount = player.isExo() ? snapshot.rebufferCount() : player.getRebufferCount();
-        long rebufferTotalMs = player.isExo() ? snapshot.rebufferTotalMs() : player.getRebufferTotalMs();
+        long rebufferTotalMs = rebufferCount <= 0 ? 0
+                : player.isExo() ? snapshot.rebufferTotalMs() : player.getRebufferTotalMs();
         String rebuffer = rebufferCount <= 0 ? "0 次" : rebufferCount + " 次 / " + formatDuration(rebufferTotalMs);
-        long stableThroughput = player.getNetworkProtectionStableThroughput();
-        long consumption = player.getNetworkProtectionConsumption();
-        String networkProtection = player.getNetworkProtectionText();
-        String strategy = join(" / ",
-                TextUtils.isEmpty(networkProtection) ? "" : networkProtection,
-                "可支撑 " + new DecimalFormat("0.00x").format(player.getNetworkProtectionSupportedSpeed()),
-                "当前 " + new DecimalFormat("0.00x").format(player.getEffectiveSpeed()));
         boolean localSource = PlaybackDiagnosticsSourcePolicy.isLocal(player.getUrl());
-        String currentNetworkSpeed = !TextUtils.isEmpty(lastSpeedText)
-                ? lastSpeedText : getBandwidthEstimateText(snapshot);
+        long stableThroughput = 0;
+        long consumption = 0;
+        String strategy = "";
+        String currentNetworkSpeed = "";
+        if (player.isExo() && !localSource) {
+            stableThroughput = player.getNetworkProtectionStableThroughput();
+            consumption = player.getNetworkProtectionConsumption();
+            String networkProtection = player.getNetworkProtectionText();
+            strategy = join(" / ",
+                    TextUtils.isEmpty(networkProtection) ? "" : networkProtection,
+                    "可支撑 " + formatNetworkProtectionRatio(player.getNetworkProtectionSupportedSpeed()),
+                    "当前 " + formatNetworkProtectionRatio(player.getEffectiveSpeed()));
+            currentNetworkSpeed = !TextUtils.isEmpty(lastSpeedText)
+                    ? lastSpeedText : getBandwidthEstimateText(snapshot);
+        }
         String network = localSource ? "本地文件 / 不检测网速" : player.isExo() ? join(" / ",
                 !TextUtils.isEmpty(currentNetworkSpeed) ? "当前 " + currentNetworkSpeed : "",
                 consumption > 0 ? "消费需求 " + formatBitrate(consumption) : "",
                 stableThroughput > 0 ? "稳定吞吐 " + formatBitrate(stableThroughput) : "",
                 stableThroughput > 0 && consumption > 0 ? "网络余量 " + formatSignedBitrate(stableThroughput - consumption) : "")
-                : join(" / ", "当前 " + emptyDash(lastSpeedText));
+                : "当前 " + emptyDash(lastSpeedText);
         if (TextUtils.isEmpty(network)) network = "待采样";
         String renderDiagnostics = player.isMpv() ? player.getRenderDiagnostics() : "";
         String runtimeDiagnostics = player.isMpv() ? player.getRuntimeDiagnostics() : "";
@@ -1014,11 +1061,12 @@ public class PlayerOsdController {
         String frameTiming = player.isExo() ? summarizeFrameTiming() : "";
         PlayerEngine.VideoPlaybackDetails videoDetails =
                 player.getVideoPlaybackDetails();
-        VideoTrackState videoTrack = getVideoTrackState(player);
+        Tracks tracks = player.getCurrentTracks();
+        VideoTrackState videoTrack = getVideoTrackState(tracks);
         String videoText = summarizeVideo(video, player,
                 snapshot.videoDecoderName(), videoTrack,
                 videoDetails);
-        AudioTrackState audioTrack = getAudioTrackState(player);
+        AudioTrackState audioTrack = getAudioTrackState(tracks);
         AudioPlaybackDiagnostics.Snapshot audioDetails = player.getAudioPlaybackDiagnostics();
         String runtimeAudio = AudioPlaybackDiagnostics.format(audioDetails);
         String audioText = TextUtils.isEmpty(runtimeAudio)
@@ -1026,13 +1074,15 @@ public class PlayerOsdController {
                 : runtimeAudio;
         String render = PlayerSetting.getRender() == PlayerSetting.RENDER_SURFACE ? "Surface" : "Texture";
         String tunnel = switchText(PlayerSetting.isTunnelingEnabled());
-        String performance = PlaybackPerformanceSetting.getProfileName(player.getPlayerType());
-        String passThrough = player.getAudioPassThroughText();
-        String preload = "预载" + switchText(PreloadSetting.isPreload(player.getPlayerType()));
+        int playerType = player.getPlayerType();
+        String performance = PlaybackPerformanceSetting.getProfileName(playerType);
+        String preload = "预载" + switchText(PreloadSetting.isPreload(playerType));
         String frameRateMatch = player.isExo() ? "帧率匹配 开" : "";
         String softTune = getSoftDecodeTuneText(player);
         String playerText = join(" / ", player.getPlayerText(), player.getDecodeText(), render, "隧道" + tunnel, "性能" + performance, frameRateMatch, preload, softTune, player.isExo() ? "兜底开" : "");
-        String playback = join(" / ", state, buffer, "重缓冲 " + rebuffer, droppedFrameText(player));
+        long droppedFrames = player.getDroppedFrames();
+        double droppedRate = player.isExo() ? PlaybackAnalyticsListener.droppedFramesPerSecond() : 0;
+        String playback = join(" / ", state, buffer, "重缓冲 " + rebuffer, droppedFrameText(player, droppedFrames, droppedRate));
         String startup = getStartupText(player);
         String error = getErrorText(player, snapshot);
         String main = join("\n",
@@ -1050,7 +1100,7 @@ public class PlayerOsdController {
                 row("播放", playback),
                 row("配置", playerText),
                 TextUtils.isEmpty(startup) ? "" : row("起播", startup),
-                row("结论", getDiagnosis(player, snapshot, video, videoTrack, audioTrack, audioDetails, localSource)));
+                row("结论", getDiagnosis(player, snapshot, video, videoTrack, audioTrack, audioDetails, localSource, droppedFrames, loading, playbackState, droppedRate)));
         String extra = join("\n",
                 row("设备", getDeviceText()),
                 row("系统", getSystemText()),
@@ -1078,11 +1128,9 @@ public class PlayerOsdController {
      * whatever tail accumulated while playing and a bare total looks like pause damage.
      * MPV and the other engines keep reporting their own raw counter unchanged.
      */
-    private String droppedFrameText(PlayerManager player) {
-        long dropped = player.getDroppedFrames();
+    private String droppedFrameText(PlayerManager player, long dropped, double droppedRate) {
         if (!player.isExo()) return "掉帧 " + dropped;
-        double rate = PlaybackAnalyticsListener.droppedFramesPerSecond();
-        return "掉帧 " + dropped + "（" + frameDropRateFormat.format(rate) + "/秒）";
+        return "掉帧 " + dropped + "（" + frameDropRateFormat.format(droppedRate) + "/秒）";
     }
 
     /**
@@ -1090,21 +1138,21 @@ public class PlayerOsdController {
      * budget while there is no measured play time to divide by; after that the rate decides,
      * so a pause that settles the accumulator no longer reads as decoder pressure.
      */
-    private boolean excessiveDroppedFrames(PlayerManager player) {
-        if (!player.isExo()) return player.getDroppedFrames() >= DROPPED_FRAMES_RAW_COUNT_DIAGNOSIS;
+    private boolean excessiveDroppedFrames(PlayerManager player, long droppedFrames, double droppedRate) {
+        if (!player.isExo()) return droppedFrames >= DROPPED_FRAMES_RAW_COUNT_DIAGNOSIS;
         long playTimeMs = PlaybackAnalyticsListener.playTimeMs();
         if (playTimeMs < DROPPED_FRAMES_RATE_MIN_PLAY_TIME_MS) {
-            return player.getDroppedFrames() >= DROPPED_FRAMES_RAW_COUNT_DIAGNOSIS;
+            return droppedFrames >= DROPPED_FRAMES_RAW_COUNT_DIAGNOSIS;
         }
-        return PlaybackAnalyticsListener.droppedFramesPerSecond() >= DROPPED_FRAMES_PER_SECOND_DIAGNOSIS;
+        return droppedRate >= DROPPED_FRAMES_PER_SECOND_DIAGNOSIS;
     }
 
-    private String getDiagnosis(PlayerManager player, PlaybackAnalyticsListener.Snapshot snapshot, Format video, VideoTrackState videoTrack, AudioTrackState audioTrack, AudioPlaybackDiagnostics.Snapshot audioDetails, boolean localSource) {
+    private String getDiagnosis(PlayerManager player, PlaybackAnalyticsListener.Snapshot snapshot, Format video, VideoTrackState videoTrack, AudioTrackState audioTrack, AudioPlaybackDiagnostics.Snapshot audioDetails, boolean localSource, long droppedFrames, boolean loading, int playbackState, double droppedRate) {
         if (audioDetails.runtimeState() == AudioPlaybackDiagnostics.RuntimeState.FAILED) return "音频链路失败，先看音频和错误行";
         if (isDecodeError(snapshot) && player.isHardDecode()) return "硬件解码失败：设备可能不支持该视频编码、分辨率、帧率或规格";
         if (!TextUtils.isEmpty(snapshot.errorCode())) return "播放器报错，先看错误行";
         if (audioTrack.hasTracks() && audioTrack.isUnsupported()) return "音频轨不支持：" + summarizeAudioFormat(audioTrack.format()) + " / " + supportText(audioTrack.support());
-        if (player.isExo() && audioTrack.hasTracks() && !audioTrack.selected() && snapshot.audioFormat() == null && player.getPlaybackState() == androidx.media3.common.Player.STATE_READY) return "已发现音轨但未选中，可能无声";
+        if (player.isExo() && audioTrack.hasTracks() && !audioTrack.selected() && snapshot.audioFormat() == null && playbackState == androidx.media3.common.Player.STATE_READY) return "已发现音轨但未选中，可能无声";
         // A video track without any usable decoder is dropped silently: playback
         // keeps advancing with audio and subtitles only, so nothing else in this
         // panel would flag it and the verdict would read as healthy. "Handled" is
@@ -1118,9 +1166,9 @@ public class PlayerOsdController {
             if (availableBitrate > 0 && mediaBitrate > 0 && availableBitrate < mediaBitrate * 13 / 10) return "网速可能低于资源码率";
             // Must use the raw buffered duration: getBufferedDuration() folds in completed
             // disk ranges, which reads high enough that this hint could never fire.
-            if (player.isLoading() && player.getNativeBufferedDuration() < 3000) return "缓冲偏少，可能是网络或源响应慢";
+            if (loading && player.getNativeBufferedDuration() < 3000) return "缓冲偏少，可能是网络或源响应慢";
         }
-        if (excessiveDroppedFrames(player)) return "掉帧较多，可能是解码或渲染压力";
+        if (excessiveDroppedFrames(player, droppedFrames, droppedRate)) return "掉帧较多，可能是解码或渲染压力";
         if (!localSource && formatBitrateValue(video) >= 30_000_000) return "资源码率较高，对网络和解码要求高";
         // Use the same observed output as the audio row. A missing decoder name
         // is not a failure signal, and encoded output does not need an app decoder.
@@ -1227,6 +1275,9 @@ public class PlayerOsdController {
     }
 
     private String getErrorText(PlayerManager player, PlaybackAnalyticsListener.Snapshot snapshot) {
+        if (TextUtils.isEmpty(snapshot.errorCode()) && TextUtils.isEmpty(snapshot.errorMessage())
+                && TextUtils.isEmpty(snapshot.errorDecoderName()) && TextUtils.isEmpty(snapshot.errorDiagnosticInfo())
+                && !snapshot.errorSecureDecoderRequired() && TextUtils.isEmpty(snapshot.errorCause())) return "";
         String raw = join(" ", snapshot.errorCode(), shortText(snapshot.errorMessage(), 72));
         String decoder = TextUtils.isEmpty(snapshot.errorDecoderName()) ? "" : "decoder " + snapshot.errorDecoderName();
         String diagnostic = TextUtils.isEmpty(snapshot.errorDiagnosticInfo()) ? "" : "diagnostic " + snapshot.errorDiagnosticInfo();
@@ -1285,7 +1336,7 @@ public class PlayerOsdController {
                 ? "codec -" : "codec " + codecValue;
         String color = getColor(format).replace("color ", "色彩 ");
         String support = videoTrack.hasTracks() && !videoTrack.isHandled() ? supportText(videoTrack.support()) : "";
-        String decode = "decoder " + emptyDash(decoderText(player, decoder));
+        String decode = "decoder " + emptyDash(decoderText(player, decoder, details));
         return join(" / ",
                 "格式 " + emptyDash(formatName),
                 "分辨率 " + emptyDash(size),
@@ -1300,14 +1351,20 @@ public class PlayerOsdController {
 
     private Format mergeFormat(Format primary, Format fallback) {
         if (primary == null) return fallback;
-        if (fallback == null) return primary;
+        if (fallback == null || primary == fallback) return primary;
+        if (!TextUtils.isEmpty(primary.sampleMimeType) && !TextUtils.isEmpty(primary.codecs)
+                && primary.width > 0 && primary.height > 0 && primary.frameRate > 0
+                && formatBitrateValue(primary) > 0 && primary.colorInfo != null) return primary;
         Format.Builder builder = primary.buildUpon();
         if (TextUtils.isEmpty(primary.sampleMimeType) && !TextUtils.isEmpty(fallback.sampleMimeType)) builder.setSampleMimeType(fallback.sampleMimeType);
         if (TextUtils.isEmpty(primary.codecs) && !TextUtils.isEmpty(fallback.codecs)) builder.setCodecs(fallback.codecs);
         if (primary.width <= 0 && fallback.width > 0) builder.setWidth(fallback.width);
         if (primary.height <= 0 && fallback.height > 0) builder.setHeight(fallback.height);
         if (primary.frameRate <= 0 && fallback.frameRate > 0) builder.setFrameRate(fallback.frameRate);
-        if (formatBitrateValue(primary) <= 0 && formatBitrateValue(fallback) > 0) builder.setAverageBitrate(formatBitrateValue(fallback));
+        if (formatBitrateValue(primary) <= 0) {
+            int fallbackBitrate = formatBitrateValue(fallback);
+            if (fallbackBitrate > 0) builder.setAverageBitrate(fallbackBitrate);
+        }
         if (primary.colorInfo == null && fallback.colorInfo != null) builder.setColorInfo(fallback.colorInfo);
         return builder.build();
     }
@@ -1321,11 +1378,11 @@ public class PlayerOsdController {
         return join(" / ", join(" ", summarizeAudioFormat(format), getBitrate(format)), TextUtils.isEmpty(audioDecoderText(decoder)) ? "" : "dec " + audioDecoderText(decoder), support);
     }
 
-    private String decoderText(PlayerManager player, String decoder) {
+    private String decoderText(PlayerManager player, String decoder, PlayerEngine.VideoPlaybackDetails details) {
         if (!TextUtils.isEmpty(decoder)) return decoder;
         if (player == null) return "";
         if (player.isMpv()) {
-            String hwdec = player.getVideoPlaybackDetails().hwdecCurrent();
+            String hwdec = details.hwdecCurrent();
             if (!TextUtils.isEmpty(hwdec)) return "MPV " + hwdec;
             return player.isHardDecode() ? "MPV mediacodec" : "MPV ffmpeg";
         }
@@ -1345,9 +1402,7 @@ public class PlayerOsdController {
         return join(" ", getAudioMime(format), channels, sampleRate, TextUtils.isEmpty(format.language) ? "" : format.language);
     }
 
-    private AudioTrackState getAudioTrackState(PlayerManager player) {
-        if (player == null) return AudioTrackState.empty();
-        Tracks tracks = player.getCurrentTracks();
+    private AudioTrackState getAudioTrackState(Tracks tracks) {
         if (tracks == null) return AudioTrackState.empty();
         AudioTrackCandidate selected = null;
         AudioTrackCandidate handled = null;
@@ -1373,9 +1428,7 @@ public class PlayerOsdController {
         return candidate == null ? new AudioTrackState(null, C.FORMAT_UNSUPPORTED_TYPE, false, total, supported) : new AudioTrackState(candidate.format(), candidate.support(), candidate.selected(), total, supported);
     }
 
-    private VideoTrackState getVideoTrackState(PlayerManager player) {
-        if (player == null) return VideoTrackState.empty();
-        Tracks tracks = player.getCurrentTracks();
+    private VideoTrackState getVideoTrackState(Tracks tracks) {
         if (tracks == null) return VideoTrackState.empty();
         VideoTrackCandidate selected = null;
         VideoTrackCandidate handled = null;
@@ -1420,8 +1473,9 @@ public class PlayerOsdController {
 
     private String getSize(Format format, PlayerManager player) {
         int width = format == null || format.width <= 0 ? player.getVideoWidth() : format.width;
+        if (width <= 0) return "";
         int height = format == null || format.height <= 0 ? player.getVideoHeight() : format.height;
-        return width <= 0 || height <= 0 ? "" : width + "x" + height;
+        return height <= 0 ? "" : width + "x" + height;
     }
 
     private String getFrameRate(Format format) {
@@ -1458,8 +1512,8 @@ public class PlayerOsdController {
     }
 
     private String summarizeFrameTiming() {
-        com.fongmi.android.tv.player.exo.ExoFrameTimingMetrics.Snapshot timing = PlaybackAnalyticsListener.getFrameTimingSnapshot();
         com.fongmi.android.tv.player.exo.ExoFrameSchedulingExperimentMetrics.Snapshot experiment = PlaybackAnalyticsListener.getFrameSchedulingExperimentSnapshot();
+        com.fongmi.android.tv.player.exo.ExoFrameTimingMetrics.Snapshot timing = experiment.timing();
         String unit = experiment.experimentApplied()
                 ? "帧调度A/B " + experiment.earlySchedulingThresholdUs() / 1000
                 + "ms / 耗时推进"
@@ -1498,8 +1552,14 @@ public class PlayerOsdController {
 
     private long getMediaBitrate(Format video, Format audio) {
         long bitrate = 0;
-        if (video != null && formatBitrateValue(video) > 0) bitrate += formatBitrateValue(video);
-        if (audio != null && formatBitrateValue(audio) > 0) bitrate += formatBitrateValue(audio);
+        if (video != null) {
+            int videoBitrate = formatBitrateValue(video);
+            if (videoBitrate > 0) bitrate += videoBitrate;
+        }
+        if (audio != null) {
+            int audioBitrate = formatBitrateValue(audio);
+            if (audioBitrate > 0) bitrate += audioBitrate;
+        }
         return bitrate;
     }
 
@@ -1582,9 +1642,11 @@ public class PlayerOsdController {
         return bitrateFormat.format(ms / 1000f) + " s";
     }
 
-    private String getDisplayRefreshText() {
-        if (root.getDisplay() == null || root.getDisplay().getRefreshRate() <= 0) return "";
-        return refreshFormat.format(root.getDisplay().getRefreshRate()) + " Hz";
+    private String getDisplayRefreshText(Display display) {
+        if (display == null) return "";
+        float refreshRate = display.getRefreshRate();
+        if (refreshRate <= 0) return "";
+        return refreshFormat.format(refreshRate) + " Hz";
     }
 
     private String getDeviceText() {
@@ -1606,7 +1668,9 @@ public class PlayerOsdController {
     }
 
     private String getChipText() {
-        return join(" / ",
+        String value = cachedChipText;
+        if (value != null) return value;
+        return cachedChipText = join(" / ",
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? "soc " + emptyDash(Build.SOC_MANUFACTURER) + " " + emptyDash(Build.SOC_MODEL) : "",
                 "hardware " + emptyDash(Build.HARDWARE),
                 "board " + emptyDash(Build.BOARD));
@@ -1630,7 +1694,7 @@ public class PlayerOsdController {
         Display display = root.getDisplay();
         DisplayMetrics metrics = App.get().getResources().getDisplayMetrics();
         String appSize = metrics.widthPixels > 0 && metrics.heightPixels > 0 ? "app " + metrics.widthPixels + "x" + metrics.heightPixels : "";
-        String refresh = getDisplayRefreshText();
+        String refresh = getDisplayRefreshText(display);
         if (display == null) return join(" / ", appSize, TextUtils.isEmpty(refresh) ? "" : refresh);
         Display.Mode mode = display.getMode();
         String modeText = mode == null ? "" : Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()) + "x" + Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) + "@" + refreshFormat.format(mode.getRefreshRate()) + "Hz";
@@ -1680,8 +1744,9 @@ public class PlayerOsdController {
 
     private String getSystemProxyText() {
         String host = System.getProperty("http.proxyHost");
+        if (TextUtils.isEmpty(host)) return "system proxy 关";
         String port = System.getProperty("http.proxyPort");
-        return TextUtils.isEmpty(host) ? "system proxy 关" : "system proxy " + host + (TextUtils.isEmpty(port) ? "" : ":" + port);
+        return "system proxy " + host + (TextUtils.isEmpty(port) ? "" : ":" + port);
     }
 
     private String getAppProxyText() {

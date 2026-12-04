@@ -16,6 +16,16 @@ public class MpvSurfaceTeardownPolicyTest {
     }
 
     @Test
+    public void surfaceLossResetsGpuNextButPreservesMediaCodecOutput() {
+        MpvSurfaceTeardownPolicy policy = new MpvSurfaceTeardownPolicy();
+
+        assertTrue(policy.shouldResetVideoOutputOnSurfaceLoss("gpu-next"));
+        assertFalse(policy.shouldResetVideoOutputOnSurfaceLoss("mediacodec_embed"));
+        assertFalse(policy.shouldResetVideoOutputOnSurfaceLoss("gpu"));
+        assertFalse(policy.shouldResetVideoOutputOnSurfaceLoss(null));
+    }
+
+    @Test
     public void terminalReleaseBlocksAttachAndDetach() {
         MpvSurfaceTeardownPolicy policy = new MpvSurfaceTeardownPolicy();
 

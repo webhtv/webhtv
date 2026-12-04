@@ -4,16 +4,26 @@ import android.content.Context;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
+import android.os.Process;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.diagnostics.StartupTrace;
 import com.github.catvod.Proxy;
 import com.github.catvod.crawler.SpiderDebug;
+
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 public class NsdDeviceDiscovery {
 
     private static final String SERVICE_TYPE = "_webhtv._tcp.";
 
+    private static final RegistrationPreparation<NsdManager> registrationPreparation = new RegistrationPreparation<>(
+            Task::execute, App::post, NsdDeviceDiscovery::getManager, error -> logFailure("register", error));
     private static NsdManager.RegistrationListener registration;
+    private static NsdManager registrationManager;
 
     private final Listener listener;
     private NsdManager.DiscoveryListener discovery;
@@ -25,41 +35,85 @@ public class NsdDeviceDiscovery {
 
     public static synchronized void register() {
         if (registration != null || Proxy.getPort() <= 0) return;
+        if (Util.isLeanback()) {
+            long requestedAt = StartupTrace.begin();
+            registrationPreparation.request(manager -> registerPrepared(manager, requestedAt));
+            return;
+        }
+        NsdManager manager;
+        try {
+            manager = getManager();
+        } catch (RuntimeException error) {
+            logFailure("register", error);
+            return;
+        }
+        registerPrepared(manager, -1);
+    }
+
+    private static synchronized void registerPrepared(NsdManager manager, long requestedAt) {
+        int port = Proxy.getPort();
+        if (registration != null || port <= 0) return;
+        long submitAt = requestedAt >= 0 ? StartupTrace.begin() : -1;
         NsdServiceInfo service = new NsdServiceInfo();
         service.setServiceName("WebHTV-" + Util.getDeviceName());
         service.setServiceType(SERVICE_TYPE);
-        service.setPort(Proxy.getPort());
-        registration = new NsdManager.RegistrationListener() {
+        service.setPort(port);
+        NsdManager.RegistrationListener listener = new NsdManager.RegistrationListener() {
             @Override
             public void onServiceRegistered(NsdServiceInfo serviceInfo) {
+                if (requestedAt >= 0 && isCurrentRegistration(this)) recordRegistration("registered", requestedAt);
             }
 
             @Override
             public void onRegistrationFailed(NsdServiceInfo serviceInfo, int errorCode) {
-                if (registration == this) registration = null;
+                clearRegistration(this);
             }
 
             @Override
             public void onServiceUnregistered(NsdServiceInfo serviceInfo) {
-                if (registration == this) registration = null;
+                clearRegistration(this);
             }
 
             @Override
             public void onUnregistrationFailed(NsdServiceInfo serviceInfo, int errorCode) {
             }
         };
-        RuntimeException failure = captureFailure(() -> getManager().registerService(service, NsdManager.PROTOCOL_DNS_SD, registration));
-        if (failure == null) return;
+        registration = listener;
+        registrationManager = manager;
+        RuntimeException failure = captureFailure(() -> manager.registerService(service, NsdManager.PROTOCOL_DNS_SD, listener));
+        if (failure == null) {
+            recordRegistration("submit", submitAt);
+        } else {
+            clearRegistration(listener);
+            logFailure("register", failure);
+        }
+    }
+
+    private static synchronized boolean isCurrentRegistration(NsdManager.RegistrationListener listener) {
+        return registration == listener;
+    }
+
+    private static synchronized void clearRegistration(NsdManager.RegistrationListener listener) {
+        if (registration != listener) return;
         registration = null;
-        logFailure("register", failure);
+        registrationManager = null;
+    }
+
+    private static void recordRegistration(String phase, long start) {
+        if (start < 0) return;
+        long now = StartupTrace.begin();
+        if (now >= start) SpiderDebug.log("startup", "nsd-startup-v1 pid=%d phase=%s duration_us=%d",
+                Process.myPid(), phase, (now - start) / 1000);
     }
 
     public static synchronized void unregister() {
+        registrationPreparation.cancel();
         NsdManager.RegistrationListener listener = registration;
         if (listener == null) return;
-        registration = null;
+        NsdManager manager = registrationManager;
+        clearRegistration(listener);
         try {
-            getManager().unregisterService(listener);
+            manager.unregisterService(listener);
         } catch (Exception ignored) {
         }
     }
@@ -169,6 +223,62 @@ public class NsdDeviceDiscovery {
 
     private static NsdManager getManager() {
         return (NsdManager) App.get().getSystemService(Context.NSD_SERVICE);
+    }
+
+    static final class RegistrationPreparation<T> {
+        private final Executor worker;
+        private final Executor owner;
+        private final Supplier<T> lookup;
+        private final Consumer<RuntimeException> reportFailure;
+        private final AtomicReference<Object> pending = new AtomicReference<>();
+
+        RegistrationPreparation(Executor worker, Executor owner, Supplier<T> lookup, Consumer<RuntimeException> reportFailure) {
+            this.worker = worker;
+            this.owner = owner;
+            this.lookup = lookup;
+            this.reportFailure = reportFailure;
+        }
+
+        void request(Consumer<T> ready) {
+            Object ticket = new Object();
+            if (!pending.compareAndSet(null, ticket)) return;
+            try {
+                worker.execute(() -> prepare(ticket, ready));
+            } catch (RuntimeException error) {
+                fail(ticket, error);
+            }
+        }
+
+        void cancel() {
+            pending.set(null);
+        }
+
+        private void prepare(Object ticket, Consumer<T> ready) {
+            if (pending.get() != ticket) return;
+            T service;
+            try {
+                service = lookup.get();
+            } catch (RuntimeException error) {
+                deliver(ticket, () -> reportFailure.accept(error));
+                return;
+            }
+            deliver(ticket, () -> ready.accept(service));
+        }
+
+        private void deliver(Object ticket, Runnable action) {
+            if (pending.get() != ticket) return;
+            try {
+                owner.execute(() -> {
+                    if (pending.compareAndSet(ticket, null)) action.run();
+                });
+            } catch (RuntimeException error) {
+                fail(ticket, error);
+            }
+        }
+
+        private void fail(Object ticket, RuntimeException error) {
+            if (pending.compareAndSet(ticket, null)) reportFailure.accept(error);
+        }
     }
 
     public interface Listener {

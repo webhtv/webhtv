@@ -212,6 +212,15 @@ final class MpvDiagnosticCollector {
                 .observed("metricScope", "registration result; property value availability reported separately"));
     }
 
+    void vodQueueEvidence(MpvVodQueueEvidence evidence, MpvVodQueueEvidence.Report report) {
+        log.emit(MpvVodQueueEvidence.EVENT_NAME, "protected-vod", event -> evidence.decorate(event, report));
+    }
+
+    void vodPreparationBlock(String phase, String reason, MpvPlayer.VodForegroundSample sample) {
+        log.emit(MpvVodQueueEvidence.EVENT_NAME, "protected-vod",
+                event -> MpvVodQueueEvidence.decoratePreparation(event, phase, reason, sample));
+    }
+
     void command(String operation, long id, int result, String phase, long elapsedMs) {
         boolean reply = "completed".equals(phase);
         log.emit(reply ? UNRESOLVED : log.context(), "mpv.command.result", "mpv-command-api",

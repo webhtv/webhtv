@@ -12,6 +12,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.ConscryptMode;
 
 import java.io.IOException;
 import java.net.ProtocolException;
@@ -35,6 +36,7 @@ import static org.junit.Assert.assertTrue;
  * build a {@link DataSpec} because {@code android.net.Uri} is not mocked there, hence Robolectric.
  */
 @RunWith(RobolectricTestRunner.class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
 @Config(sdk = 28, application = Application.class)
 public class HttpEofRecoveryCancellationTest {
 

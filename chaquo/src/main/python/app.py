@@ -3,16 +3,47 @@ import os
 import contextlib
 import tempfile
 import textwrap
+import sys
 from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_file_location, spec_from_loader
+from itertools import count
+import ast
 import json
+import hashlib
+import sys
+import types
+import uuid
+
+
+_entry_ids = count()
 
 
 def spider(cache, source, file_name=None):
     name = file_name or os.path.basename(source)
     path = cache + '/' + name
-    writeFile(path, textwrap.dedent(source).encode())
-    name = name.split('.')[0]
-    return SourceFileLoader(name, path).load_module().Spider()
+    content = textwrap.dedent(source).encode()
+    writeFile(path, content)
+    prefix = '_webhtv_spider_' + name.split('.', 1)[0] + '_'
+    entry_name = prefix + str(next(_entry_ids))
+    while entry_name in sys.modules:
+        entry_name = prefix + str(next(_entry_ids))
+    spec = spec_from_file_location(entry_name, path, loader=SourceFileLoader(entry_name, path))
+    module = module_from_spec(spec)
+    owner = (entry_name, module)
+    sys.modules[entry_name] = module
+    try:
+        # Compile these bytes, not a shared cache file another instance can replace.
+        exec(compile(content, path, 'exec', dont_inherit=True), module.__dict__)
+        return module.Spider(), owner
+    except BaseException:
+        _unregister_entry(owner)
+        raise
+
+
+def _unregister_entry(owner):
+    name, module = owner
+    if sys.modules.get(name) is module:
+        del sys.modules[name]
 
 
 def writeFile(path, content):
@@ -70,6 +101,87 @@ def redirect(url, timeout=REDIRECT_TIMEOUT, maxHops=REDIRECT_MAX_HOPS, verify=Tr
             return rsp
         url = location
     raise ValueError(f'too many redirects (limit {maxHops})')
+
+
+def spider_with_version(cache, source, file_name=None):
+    name = file_name or os.path.basename(source)
+    path = cache + '/' + name
+    snapshot = textwrap.dedent(source).encode()
+    writeFile(path, snapshot)
+    instance, owner = spider(cache, source, name)
+    instance._webhtv_entry_owner = owner
+    return instance, hashlib.sha256(snapshot).hexdigest()
+
+def spider_entry_owner(instance):
+    return getattr(instance, '_webhtv_entry_owner', None)
+
+
+def spider_from_snapshot(cache, snapshot, file_name):
+    name = file_name.split('.')[0]
+    path = cache + '/' + file_name
+    if not isinstance(snapshot, bytes):
+        snapshot = bytes(int(value) & 255 for value in snapshot)
+    writeFile(path, snapshot)
+    code = compile(snapshot, path, "exec")
+    spec = spec_from_loader(name, SourceFileLoader(name, path))
+    module = module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        exec(code, module.__dict__)
+        instance = module.Spider()
+        instance._webhtv_entry_owner = (name, module)
+        return instance
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+
+
+_LOCAL_BRIDGE_NAMES = {"Proxy", "getProxyUrl", "getCache", "setCache", "delCache", "removeCache"}
+_LOCAL_BRIDGE_MODULES = {"java", "com", "android", "threading", "multiprocessing", "subprocess"}
+
+
+def _preload_code(source, path):
+    tree = ast.parse(source, filename=path)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in _LOCAL_BRIDGE_NAMES:
+            return None
+        if isinstance(node, ast.Name) and node.id in _LOCAL_BRIDGE_NAMES:
+            return None
+        if isinstance(node, ast.alias) and (node.name in _LOCAL_BRIDGE_NAMES
+                                            or node.name.split('.')[0] in _LOCAL_BRIDGE_MODULES):
+            return None
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split('.')[0] in _LOCAL_BRIDGE_MODULES:
+            return None
+    return compile(tree, path, "exec")
+
+
+def _no_local_bridge(*args, **kwargs):
+    raise RuntimeError("local proxy/cache unavailable while preparing another episode")
+
+
+def preload_player_content(path, site_key, extend, flag, episode, vip_flags, snapshot=None):
+    if snapshot is None:
+        with open(path, "rb") as source:
+            snapshot = source.read()
+    if not isinstance(snapshot, (str, bytes)):
+        snapshot = bytes(int(value) & 255 for value in snapshot)
+    code = _preload_code(snapshot, path)
+    if code is None:
+        return None
+    name = "_webhtv_preload_" + uuid.uuid4().hex
+    module = types.ModuleType(name)
+    module.__file__ = path
+    sys.modules[name] = module
+    try:
+        exec(code, module.__dict__)
+        instance = module.Spider()
+        instance.siteKey = site_key
+        for helper in _LOCAL_BRIDGE_NAMES - {"Proxy"}:
+            setattr(instance, helper, _no_local_bridge)
+        init(instance, extend)
+        return playerContent(instance, flag, episode, vip_flags)
+    finally:
+        sys.modules.pop(name, None)
 
 
 def download(path, api):
@@ -225,8 +337,12 @@ def subtitle_resolve(ru, request):
     result = ru.resolve(str2json(request))
     return json.dumps(result, ensure_ascii=False)
 
-def destroy(ru):
-    ru.destroy()
+def destroy(ru, owner=None):
+    try:
+        ru.destroy()
+    finally:
+        if owner is not None:
+            _unregister_entry(owner)
 
 
 def run():

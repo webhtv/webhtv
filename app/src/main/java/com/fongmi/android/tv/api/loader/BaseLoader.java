@@ -16,8 +16,10 @@ import com.github.catvod.utils.Util;
 import org.json.JSONObject;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 
@@ -25,16 +27,19 @@ import dalvik.system.DexClassLoader;
 
 public class BaseLoader {
 
-    private final JarLoader jarLoader;
-    private final PyLoader pyLoader;
-    private final JsLoader jsLoader;
+    private volatile JarLoader jarLoader;
+    private final Set<JarLoader> retiringJars = new HashSet<>();
+    private volatile PyLoader pyLoader;
+    private final Set<PyLoader> retiringPy = new HashSet<>();
+    private volatile JsLoader jsLoader;
+    private final Set<JsLoader> retiringJs = new HashSet<>();
     private final java.util.concurrent.ConcurrentHashMap<String, Spider> catSpiders;
     private final LoaderClearQueue clearQueue;
 
     private BaseLoader() {
         jarLoader = new JarLoader();
         pyLoader = new PyLoader();
-        jsLoader = new JsLoader();
+        jsLoader = new JsLoader(jarLoader::dex);
         catSpiders = new java.util.concurrent.ConcurrentHashMap<>();
         clearQueue = new LoaderClearQueue(Task.loaderExecutor());
     }
@@ -78,15 +83,49 @@ public class BaseLoader {
     public Future<?> clear(String reason) {
         String source = reason == null || reason.isEmpty() ? "unknown" : reason;
         SpiderDebug.log("base-loader", "clear requested reason=%s", source);
-        LoaderClearQueue.Entry entry = clearQueue.submit(source, id -> clear(id, source));
-        return entry.future();
+        JarLoader nextJar = new JarLoader();
+        JsLoader nextJs = new JsLoader(nextJar::dex);
+        synchronized (clearQueue) {
+            JarLoader previousJar = jarLoader;
+            PyLoader previousPy = pyLoader;
+            JsLoader previousJs = jsLoader;
+            PyLoader nextPy = previousPy.nextGeneration();
+            previousJar.retire();
+            previousPy.retire();
+            previousJs.retire();
+            retiringJars.add(previousJar);
+            retiringPy.add(previousPy);
+            retiringJs.add(previousJs);
+            jarLoader = nextJar;
+            pyLoader = nextPy;
+            jsLoader = nextJs;
+            return clearQueue.submit(source, id -> clear(id, source, previousJar, previousPy, previousJs)).future();
+        }
     }
 
-    private void clear(int id, String reason) {
+    private void clear(int id, String reason, JarLoader previousJar, PyLoader previousPy, JsLoader previousJs) {
         SpiderDebug.log("base-loader", "clear start id=%d reason=%s", id, reason);
-        clear("jar", jarLoader::clear);
-        clear("py", pyLoader::clear);
-        clear("js", jsLoader::clear);
+        try {
+            clear("jar", previousJar::clear);
+        } finally {
+            synchronized (clearQueue) {
+                retiringJars.remove(previousJar);
+            }
+        }
+        try {
+            clear("py", previousPy::clear);
+        } finally {
+            synchronized (clearQueue) {
+                retiringPy.remove(previousPy);
+            }
+        }
+        try {
+            clear("js", previousJs::clear);
+        } finally {
+            synchronized (clearQueue) {
+                retiringJs.remove(previousJs);
+            }
+        }
         clear("cat", catSpiders::clear);
         SpiderDebug.log("base-loader", "clear done id=%d reason=%s", id, reason);
     }
@@ -119,6 +158,14 @@ public class BaseLoader {
             SpiderDebug.log("base-loader", "clear failed loader=%s error=%s:%s", name, e.getClass().getSimpleName(), e.getMessage());
             SpiderDebug.log("base-loader", e);
         }
+    }
+
+    public boolean supportsPythonPreload(Site site) {
+        return site.getType() == 3 && isPy(site.getApi());
+    }
+
+    public byte[] verifiedPreloadScript(Site site) {
+        return supportsPythonPreload(site) ? pyLoader.verifiedPreloadScript(site.getKey(), site.getApi()) : null;
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
@@ -202,8 +249,9 @@ public class BaseLoader {
     public void parseJar(String jar, boolean recent) {
         if (TextUtils.isEmpty(jar)) return;
         String key = Util.md5(jar);
-        jarLoader.parseJar(key, jar);
-        if (recent) jarLoader.setRecent(key);
+        JarLoader owner = jarLoader;
+        owner.parseJar(key, jar);
+        if (recent) owner.setRecent(key);
     }
 
     public DexClassLoader dex(String jar) {
@@ -212,9 +260,14 @@ public class BaseLoader {
 
     public java.util.Set<String> activePluginKeys() {
         java.util.HashSet<String> keys = new java.util.HashSet<>();
-        keys.addAll(jarLoader.activeKeys());
-        keys.addAll(jsLoader.activeKeys());
-        keys.addAll(pyLoader.activeKeys());
+        synchronized (clearQueue) {
+            keys.addAll(jarLoader.activeKeys());
+            for (JarLoader previous : retiringJars) keys.addAll(previous.activeKeys());
+            keys.addAll(jsLoader.activeKeys());
+            for (JsLoader previous : retiringJs) keys.addAll(previous.activeKeys());
+            keys.addAll(pyLoader.activeKeys());
+            for (PyLoader previous : retiringPy) keys.addAll(previous.activeKeys());
+        }
         return java.util.Set.copyOf(keys);
     }
 

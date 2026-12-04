@@ -3,6 +3,7 @@ package com.fongmi.android.tv.ui.base;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,7 +22,10 @@ import com.fongmi.android.tv.Updater;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.theme.ThemeController;
+import com.fongmi.android.tv.ui.activity.HomeActivity;
+import com.fongmi.android.tv.ui.activity.PlaybackActivity;
 import com.fongmi.android.tv.ui.audio.AudioMiniPlayer;
+import com.fongmi.android.tv.ui.audio.VideoAudioMiniPlayer;
 import com.fongmi.android.tv.ui.custom.CustomWallView;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.color.DynamicColors;
@@ -31,9 +35,13 @@ import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import java.lang.ref.WeakReference;
+
 public abstract class BaseActivity extends AppCompatActivity {
 
+    private static WeakReference<BaseActivity> lastBrowser = new WeakReference<>(null);
     private AudioMiniPlayer audioMiniPlayer;
+    private VideoAudioMiniPlayer videoAudioMiniPlayer;
 
     protected abstract ViewBinding getBinding();
 
@@ -152,18 +160,32 @@ public abstract class BaseActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (audioMiniPlayer != null) audioMiniPlayer.onResume();
+        if (!(this instanceof PlaybackActivity)) {
+            lastBrowser = new WeakReference<>(this);
+            if (videoAudioMiniPlayer == null) videoAudioMiniPlayer = new VideoAudioMiniPlayer(this);
+            videoAudioMiniPlayer.onResume();
+        }
         Updater.create().resume(this);
+    }
+
+    protected void showLastBrowser() {
+        BaseActivity browser = lastBrowser.get();
+        Class<?> target = browser != null && browser.getTaskId() == getTaskId() && !browser.isDestroyed() && !browser.isFinishing()
+                ? browser.getClass() : HomeActivity.class;
+        startActivity(new Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
     }
 
     @Override
     protected void onPause() {
         if (audioMiniPlayer != null) audioMiniPlayer.onPause();
+        if (videoAudioMiniPlayer != null) videoAudioMiniPlayer.onPause();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
         if (audioMiniPlayer != null) audioMiniPlayer.onDestroy();
+        if (videoAudioMiniPlayer != null) videoAudioMiniPlayer.onPause();
         EventBus.getDefault().unregister(this);
         super.onDestroy();
     }
