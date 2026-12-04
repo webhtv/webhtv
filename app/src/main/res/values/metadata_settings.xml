@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_metadata">Metadata</string>
+    <string name="setting_metadata_group_online">Online Enhancement</string>
+    <string name="setting_metadata_enabled">External metadata enhancement</string>
+    <string name="setting_metadata_douban">Douban (unofficial)</string>
+    <string name="setting_metadata_bangumi">Bangumi</string>
+    <string name="setting_metadata_privacy_hint">When enabled, only media titles are sent to enabled sources to fetch metadata. You can turn this off anytime. Douban uses an unofficial endpoint with limited availability.</string>
+    <string name="setting_metadata_group_tmdb">TMDB</string>
+    <string name="setting_metadata_tmdb_hint">TMDB data configuration is also used for metadata matching. Match mode and history aggregation retain their existing behavior; these settings do not disable Douban or Bangumi.</string>
+</resources>

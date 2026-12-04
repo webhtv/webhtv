@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_match_action">Match metadata</string>
+    <string name="metadata_match_title">Match metadata</string>
+    <string name="metadata_match_source_tmdb">TMDB</string>
+    <string name="metadata_match_source_douban">Douban</string>
+    <string name="metadata_match_source_bangumi">Bangumi</string>
+    <string name="metadata_match_type_movie">Movie</string>
+    <string name="metadata_match_type_tv">Series</string>
+    <string name="metadata_match_type_unknown">Media</string>
+    <string name="metadata_match_status_available">Ready</string>
+    <string name="metadata_match_status_disabled">Disabled</string>
+    <string name="metadata_match_status_not_configured">Not configured</string>
+    <string name="metadata_match_status_site_disabled">Site disabled</string>
+    <string name="metadata_match_pinned_source">Pinned: %1$s</string>
+    <string name="metadata_match_pinned_none">Auto match</string>
+    <string name="metadata_match_searching">Searching %1$s...</string>
+    <string name="metadata_match_empty">No matching results</string>
+    <string name="metadata_match_error">Search failed</string>
+    <string name="metadata_match_unavailable_hint">This source is unavailable; choose another source or enable it in settings.</string>
+    <string name="metadata_match_reset">Reset match</string>
+    <string name="metadata_match_saved">Metadata match saved</string>
+    <string name="metadata_match_cleared">Metadata match reset</string>
+    <string name="metadata_match_pin_failed">Unable to save match for this source</string>
+</resources>

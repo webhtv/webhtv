@@ -1,0 +1,159 @@
+package com.fongmi.android.tv.metadata;
+
+import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class StandaloneMetadataWiringTest {
+
+    @Test
+    public void sessionLifecycleAndResetAreWired() throws Exception {
+        String source = readActivity();
+        assertTrue(source.contains("private DetailMetadataSession metadataSession;"));
+        assertTrue(source.contains("new DetailMetadataSession(this, this::applyMetadataOverlay)"));
+
+        String reset = method(source, "private void resetDetailState()", "private void initPage()");
+        assertTrue(reset.contains("if (metadataSession != null) metadataSession.reset();"));
+        assertTrue(reset.contains("metadataOverlay = null;"));
+        assertTrue(reset.contains("rawSourceMetadata = null;"));
+        assertTrue(reset.contains("rawMetadataQuery = null;"));
+
+        String onDestroy = method(source, "protected void onDestroy()", "public String getSubtitlePlaybackKey()");
+        assertTrue(onDestroy.contains("if (metadataSession != null) metadataSession.close();"));
+    }
+
+    @Test
+    public void rawMetadataIsCapturedBeforeEnrichVodAndBoundAfterTmdbKnown() throws Exception {
+        String source = readActivity();
+        String applyLoaded = method(source, "private void applyLoaded(Vod loadedVod, TmdbBundle bundle, List<TmdbItem> searchItems, String error, boolean allowMatchDialog)", "private void fallbackToOriginalDetail");
+
+        int captureRaw = applyLoaded.indexOf("rawSourceMetadata = MetadataAccess.fromVod(loadedVod);");
+        int captureQuery = applyLoaded.indexOf("rawMetadataQuery = MetadataAccess.query(loadedVod);");
+        int enrich = applyLoaded.indexOf("enrichVod();");
+        int bindOverlay = applyLoaded.indexOf("bindMetadataSession(bundle);");
+
+        assertTrue("rawSourceMetadata must be captured before enrichVod()", captureRaw >= 0 && captureRaw < enrich);
+        assertTrue("rawMetadataQuery must be captured before enrichVod()", captureQuery >= 0 && captureQuery < enrich);
+        assertTrue("metadata session must bind after enrichVod() / applyTmdbBundle()", bindOverlay > enrich);
+
+        String applyTmdb = method(source, "private void applyTmdbResultNow(TmdbLoadResult result)", "private void startTmdbDetailPrefetch");
+        assertTrue(applyTmdb.contains("updateMetadataSessionTmdb(bundle);"));
+    }
+
+    @Test
+    public void skipPathsExcludePushAudioShortDramaAndLoadingOnlyPlayerIntent() throws Exception {
+        String source = readActivity();
+        String skip = method(source, "private boolean shouldSkipGenericMetadata()", "private void bindMetadataSession");
+        assertTrue(skip.contains("SiteApi.PUSH.equals(key)"));
+        assertTrue(skip.contains("AudioUtil.isAudioSiteEnabled(key)"));
+        assertTrue(skip.contains("isShortDramaSource()"));
+        assertTrue(skip.contains("shouldUseLoadingOnlyBeforeDefaultPlayback()"));
+    }
+
+    @Test
+    public void overlayCallbackUpdatesDisplayOnlyWithoutResettingPageOrMutatingPlayback() throws Exception {
+        String source = readActivity();
+        String callback = method(source, "private void applyMetadataOverlay(DetailMetadata overlay)", "private void applyOverlayRating");
+
+        assertTrue(callback.contains("metadataOverlay = overlay;"));
+        assertTrue(callback.contains("bindDisplayArtwork();"));
+        assertTrue(callback.contains("bindHeader();"));
+        assertTrue(callback.contains("bindMeta();"));
+        assertTrue(source.contains("applyOverlayRating(metadataOverlay);"));
+        assertTrue(callback.contains("bindOverview();"));
+
+        assertFalse("overlay callback must not call bindPage()", callback.contains("bindPage("));
+        assertFalse("overlay callback must not call setDetail()", callback.contains("setDetail("));
+        assertFalse("overlay callback must not call renderEpisodes()", callback.contains("renderEpisodes("));
+        assertFalse("overlay callback must not call renderFlagSelection()", callback.contains("renderFlagSelection("));
+        assertFalse("overlay callback must not steal focus", callback.contains("requestDetailPlayFocus("));
+        assertFalse("overlay callback must not call bindRatings() (would re-fetch ratings)", callback.contains("bindRatings("));
+        assertFalse("overlay callback must not mutate Vod", callback.contains("vod.set"));
+        assertFalse("overlay callback must not mutate episode adapter", callback.contains("episodeAdapter"));
+        String artwork = method(source, "private void bindDisplayArtwork()", "private String tmdbPosterUrl()");
+        assertFalse(artwork.contains("episodeAdapter"));
+        assertTrue("missing external backdrop must retain original fallback", artwork.contains("wallpaperBackdrop ? \"\" : vod.getPic()"));
+        assertFalse("overlay callback must not save TMDB match cache", callback.contains("saveTmdbMatch("));
+    }
+
+    @Test
+    public void overlayRatingIsDisplayOnlyWithoutDuplicateNetworkRequests() throws Exception {
+        String source = readActivity();
+        String rating = method(source, "private void applyOverlayRating(DetailMetadata overlay)", "private String ratingSourceLabel");
+        assertFalse(rating.contains("fetchDoubanRating"));
+        assertFalse(rating.contains("fetchOmdbRating"));
+        assertTrue(rating.contains("addRatingChip("));
+    }
+
+    @Test
+    public void legacyRatingRebuildFinishesWithOverlayForInitialAndLateTmdbBinding() throws Exception {
+        String source = readActivity();
+        String page = method(source, "private void bindPage()", "private void requestDetailPlayFocus()");
+        String late = method(source, "private void applyTmdbResultNow(TmdbLoadResult result)", "private void startTmdbDetailPrefetch");
+        for (String render : new String[]{page, late}) {
+            assertTrue(render.indexOf("bindRatings();") > render.indexOf("bindMeta();"));
+        }
+        String ratings = method(source, "private void bindRatings()", "private void bindExternalLinks()");
+        assertTrue("rebuild must restore overlay after legacy chips and fetch dispatch",
+                ratings.lastIndexOf("applyOverlayRating(metadataOverlay);") > ratings.indexOf("bindExternalLinks();"));
+    }
+
+    @Test
+    public void overlayKeepsLegacyRatingsForClearAndSuppressesSameSourceDuplicates() throws Exception {
+        String source = readActivity();
+        String overlay = method(source, "private void applyOverlayRating(DetailMetadata overlay)", "private String ratingSourceLabel");
+        assertTrue("clear and replace must reconcile legacy chip visibility", overlay.contains("syncLegacyRatingVisibility();"));
+        String add = method(source, "private void addRatingChip(", "private void styleDetailRatingChips()");
+        assertTrue("late legacy rating updates must retain overlay priority", add.contains("syncLegacyRatingVisibility();"));
+        String sync = method(source, "private void syncLegacyRatingVisibility()", "private String ratingSourceLabel");
+        assertTrue(sync.contains("metadataOverlay == null ? null : metadataOverlay.rating()"));
+        assertTrue(sync.contains("DetailMetadata.Source.DOUBAN"));
+        assertTrue(sync.contains("View.GONE : View.VISIBLE"));
+        assertFalse(sync.contains("removeView"));
+        assertFalse(sync.contains("fetch"));
+    }
+
+    @Test
+    public void rematchActionUsesMetadataLabelShowsChoiceMenuAndKeepsLegacyHooks() throws Exception {
+        String source = readActivity();
+        String initPage = method(source, "private void initPage()", "private boolean isOriginSession()");
+        assertTrue(initPage.contains("binding.rematch.setText(R.string.metadata_match_action);"));
+        assertTrue(initPage.contains("binding.rematchTop.setText(R.string.metadata_match_action);"));
+        assertTrue(initPage.contains("binding.rematchFusion.setText(R.string.metadata_match_action);"));
+        assertTrue(initPage.contains("binding.rematch.setOnClickListener(view -> onRematchActionClicked());"));
+        assertTrue(initPage.contains("binding.rematchTop.setOnClickListener(view -> onRematchActionClicked());"));
+        assertTrue(initPage.contains("binding.rematchFusion.setOnClickListener(view -> onRematchActionClicked());"));
+        assertTrue(initPage.contains("binding.rematch.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });"));
+        assertTrue(initPage.contains("binding.rematchTop.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });"));
+        assertTrue(initPage.contains("binding.rematchFusion.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });"));
+
+        String sourceOnly = method(source, "private void applySourceOnlyActionVisibility()", "private TmdbLoadResult loadTmdbResult()");
+        assertFalse("source-only must keep rematch button accessible for generic metadata", sourceOnly.contains("binding.rematch.setVisibility(View.GONE);"));
+        assertFalse("source-only must keep rematchFusion button accessible for generic metadata", sourceOnly.contains("binding.rematchFusion.setVisibility(View.GONE);"));
+
+        String rematch = method(source, "private void onRematchActionClicked()", "private void showManualTmdbMatchDialog()");
+        assertTrue(rematch.contains("R.string.metadata_match_action"));
+        assertTrue(rematch.contains("R.string.detail_tmdb_rematch"));
+        assertTrue(rematch.contains("showManualTmdbMatchDialog()"));
+        assertTrue(rematch.contains("metadataSession.showMatchDialog()"));
+    }
+
+    private static String readActivity() throws Exception {
+        Path root = Files.exists(Path.of("src", "main")) ? Path.of(".") : Path.of("app");
+        Path path = root.resolve(Path.of("src", "main", "java", "com", "fongmi", "android", "tv", "ui", "activity", "TmdbDetailActivity.java"));
+        return Files.readString(path, StandardCharsets.UTF_8);
+    }
+
+    private static String method(String source, String startMarker, String endMarker) {
+        int start = source.indexOf(startMarker);
+        assertTrue("missing marker: " + startMarker, start >= 0);
+        int end = source.indexOf(endMarker, start + startMarker.length());
+        assertTrue("missing end marker: " + endMarker, end > start);
+        return source.substring(start, end);
+    }
+}

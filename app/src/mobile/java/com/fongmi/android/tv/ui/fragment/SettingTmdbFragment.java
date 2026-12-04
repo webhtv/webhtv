@@ -11,6 +11,8 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.FragmentSettingTmdbBinding;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.metadata.DetailMetadata;
+import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.TmdbSourceDialog;
@@ -40,16 +42,48 @@ public class SettingTmdbFragment extends BaseFragment {
 
     @Override
     protected void initEvent() {
+        mBinding.metadataEnabled.setOnClickListener(this::setMetadataEnabled);
+        mBinding.metadataDouban.setOnClickListener(this::setMetadataDouban);
+        mBinding.metadataBangumi.setOnClickListener(this::setMetadataBangumi);
         mBinding.tmdbSource.setOnClickListener(this::setTmdbSource);
         mBinding.tmdbMatchMode.setOnClickListener(this::setTmdbMatchMode);
         mBinding.historyAggregation.setOnClickListener(this::setHistoryAggregation);
     }
 
     private void setText() {
+        boolean enabled = MetadataPreferences.isEnabled();
+        String state = getSwitch(enabled);
+        mBinding.metadataEnabledText.setText(state);
+        mBinding.metadataEnabled.setContentDescription(getString(R.string.setting_metadata_enabled) + ", " + state);
+        state = getSwitch(MetadataPreferences.isSourceEnabled(DetailMetadata.Source.DOUBAN));
+        mBinding.metadataDoubanText.setText(state);
+        mBinding.metadataDouban.setContentDescription(getString(R.string.setting_metadata_douban) + ", " + state);
+        state = getSwitch(MetadataPreferences.isSourceEnabled(DetailMetadata.Source.BANGUMI));
+        mBinding.metadataBangumiText.setText(state);
+        mBinding.metadataBangumi.setContentDescription(getString(R.string.setting_metadata_bangumi) + ", " + state);
+        mBinding.metadataDouban.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        mBinding.metadataBangumi.setVisibility(enabled ? View.VISIBLE : View.GONE);
         mBinding.tmdbSourceText.setText(getString(Setting.isTmdbReady() ? R.string.setting_configured : R.string.setting_unconfigured));
         mBinding.tmdbMatchModeText.setText((tmdbMatchMode = getResources().getStringArray(R.array.select_tmdb_match_mode))[Setting.getTmdbMatchMode()]);
         mBinding.historyAggregation.setVisibility(Setting.isTmdbReady() ? View.VISIBLE : View.GONE);
         mBinding.historyAggregationText.setText(getSwitch(Setting.isHistoryAggregationByTmdb()));
+    }
+
+    private void setMetadataEnabled(View view) {
+        MetadataPreferences.setEnabled(!MetadataPreferences.isEnabled());
+        setText();
+    }
+
+    private void setMetadataDouban(View view) {
+        if (!MetadataPreferences.isEnabled()) return;
+        MetadataPreferences.setSourceEnabled(DetailMetadata.Source.DOUBAN, !MetadataPreferences.isSourceEnabled(DetailMetadata.Source.DOUBAN));
+        setText();
+    }
+
+    private void setMetadataBangumi(View view) {
+        if (!MetadataPreferences.isEnabled()) return;
+        MetadataPreferences.setSourceEnabled(DetailMetadata.Source.BANGUMI, !MetadataPreferences.isSourceEnabled(DetailMetadata.Source.BANGUMI));
+        setText();
     }
 
     private void setTmdbSource(View view) {

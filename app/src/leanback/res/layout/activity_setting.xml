@@ -403,7 +403,7 @@
                 <com.google.android.material.textview.MaterialTextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/setting_tmdb"
+                    android:text="@string/setting_metadata"
                     android:textColor="?attr/webhtvColorOnWallpaper"
                     android:textSize="18sp" />
 

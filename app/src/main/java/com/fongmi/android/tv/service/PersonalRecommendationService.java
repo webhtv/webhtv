@@ -151,6 +151,37 @@ public class PersonalRecommendationService {
         return loadFromDouban(currentVod, 0, DEFAULT_PAGE_SIZE).getItems();
     }
 
+    /** Raw Douban suggestion payload for display metadata; deliberately excludes search-page fallback. */
+    public String loadDoubanMetadataSuggestions(@Nullable String title) {
+        if (isBlank(title)) return "";
+        HttpUrl base = HttpUrl.parse(DOUBAN_SUGGEST_URL);
+        if (base == null) return "";
+        HttpUrl url = base.newBuilder().addQueryParameter("q", title.trim()).build();
+        return requestDouban(url, DOUBAN_REFERER, "suggest");
+    }
+
+    /** Resolves a manually selected positive Douban id directly through the guarded abstract endpoint. */
+    public String loadDoubanMetadataAbstract(@Nullable String subjectId) {
+        if (isBlank(subjectId) || !subjectId.matches("[1-9][0-9]{0,17}")) return "";
+        HttpUrl base = HttpUrl.parse(DOUBAN_ABSTRACT_URL);
+        if (base == null) return "";
+        HttpUrl url = base.newBuilder().addQueryParameter("subject_id", subjectId).build();
+        return requestDouban(url, DOUBAN_REFERER, "abstract");
+    }
+
+    /** Persists a bounded per-ID suggestion snapshot in the existing Douban disk cache for restart fallback. */
+    public void saveDoubanMetadataCandidateSnapshot(@Nullable String subjectId, @Nullable String json) {
+        if (isBlank(subjectId) || !subjectId.matches("[1-9][0-9]{0,17}") || isBlank(json)) return;
+        writeDoubanCache(doubanCacheFile("meta_cand", subjectId), json);
+    }
+
+    /** Reads a persisted per-ID suggestion snapshot within the existing Douban cache TTL. */
+    public String loadDoubanMetadataCandidateSnapshot(@Nullable String subjectId) {
+        if (isBlank(subjectId) || !subjectId.matches("[1-9][0-9]{0,17}")) return "";
+        String cached = readDoubanCache(doubanCacheFile("meta_cand", subjectId), DOUBAN_CACHE_TTL);
+        return cached == null ? "" : cached;
+    }
+
     public DoubanRating loadDoubanRating(@Nullable String title, @Nullable String mediaType, int year) {
         if (isBlank(title)) return DoubanRating.empty();
         String cacheKey = doubanRatingCacheKey(title, mediaType, year);

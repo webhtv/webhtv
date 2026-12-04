@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/shape_shell_proxy_dialog"
+    android:orientation="vertical"
+    android:paddingStart="28dp"
+    android:paddingTop="24dp"
+    android:paddingEnd="28dp"
+    android:paddingBottom="24dp">
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/contentScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/metadata_match_title"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="24sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/pinnedBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/shape_tmdb_dialog_status"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:paddingStart="14dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="6dp"
+                    android:textColor="?attr/colorPrimary"
+                    android:textSize="15sp" />
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/sourceTabs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/sourceTmdb"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:minHeight="52dp"
+                    android:nextFocusRight="@id/sourceDouban"
+                    android:nextFocusDown="@id/query"
+                    android:textSize="15sp"
+                    app:strokeColor="@color/focus_ring_primary_container"
+                    app:strokeWidth="@dimen/webhtv_focus_ring_width" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/sourceDouban"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:minHeight="52dp"
+                    android:nextFocusLeft="@id/sourceTmdb"
+                    android:nextFocusRight="@id/sourceBangumi"
+                    android:nextFocusDown="@id/query"
+                    android:textSize="15sp"
+                    app:strokeColor="@color/focus_ring_primary_container"
+                    app:strokeWidth="@dimen/webhtv_focus_ring_width" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/sourceBangumi"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:minHeight="52dp"
+                    android:nextFocusLeft="@id/sourceDouban"
+                    android:nextFocusDown="@id/query"
+                    android:textSize="15sp"
+                    app:strokeColor="@color/focus_ring_primary_container"
+                    app:strokeWidth="@dimen/webhtv_focus_ring_width" />
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/searchBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/queryLayout"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="@string/detail_tmdb_search_hint">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/query"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:imeOptions="actionSearch"
+                        android:inputType="text"
+                        android:maxLines="1"
+                        android:minHeight="60dp"
+                        android:nextFocusUp="@id/sourceTmdb"
+                        android:nextFocusRight="@id/querySearch"
+                        android:nextFocusDown="@id/recycler"
+                        android:singleLine="true"
+                        android:textSize="18sp" />
+
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/querySearch"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:minWidth="112dp"
+                    android:minHeight="60dp"
+                    android:nextFocusUp="@id/sourceBangumi"
+                    android:nextFocusLeft="@id/query"
+                    android:nextFocusDown="@id/recycler"
+                    android:text="@string/detail_tmdb_search_action"
+                    android:textColor="@color/dialog_primary_button_text"
+                    android:textSize="18sp"
+                    app:backgroundTint="@color/dialog_primary_button_bg"
+                    app:strokeColor="@color/focus_ring_primary_container"
+                    app:strokeWidth="@dimen/webhtv_focus_ring_width" />
+
+            </LinearLayout>
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="14sp" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/recycler"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:nestedScrollingEnabled="false"
+                android:layout_marginTop="8dp"
+                android:nextFocusUp="@id/query"
+                android:nextFocusDown="@id/reset" />
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+    </androidx.core.widget.NestedScrollView>
+
+    <LinearLayout
+        android:id="@+id/actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:gravity="end|center_vertical"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/reset"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:minHeight="52dp"
+            android:nextFocusUp="@id/recycler"
+            android:nextFocusRight="@id/cancel"
+            android:text="@string/metadata_match_reset"
+            android:textColor="?attr/colorPrimary"
+            android:textSize="17sp"
+            app:backgroundTint="@android:color/transparent" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/cancel"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:minHeight="52dp"
+            android:nextFocusUp="@id/recycler"
+            android:nextFocusLeft="@id/reset"
+            android:text="@android:string/cancel"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textSize="17sp"
+            app:backgroundTint="@android:color/transparent" />
+
+    </LinearLayout>
+
+</androidx.appcompat.widget.LinearLayoutCompat>

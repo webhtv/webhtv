@@ -1,0 +1,216 @@
+package com.fongmi.android.tv.ui.helper;
+
+import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
+
+import com.fongmi.android.tv.metadata.DetailMetadata;
+import com.fongmi.android.tv.metadata.DetailMetadata.Availability;
+import com.fongmi.android.tv.metadata.DetailMetadata.Identity;
+import com.fongmi.android.tv.metadata.DetailMetadata.Query;
+import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
+import com.fongmi.android.tv.metadata.DetailMetadata.Source;
+import com.fongmi.android.tv.metadata.MetadataAccess;
+import com.fongmi.android.tv.metadata.MetadataPreferences;
+import com.fongmi.android.tv.metadata.MetadataRepository;
+import com.fongmi.android.tv.ui.dialog.MetadataMatchDialog;
+import com.fongmi.android.tv.utils.Task;
+
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+import java.util.concurrent.FutureTask;
+
+/** Activity-scoped display overlay. All public calls must be made on the UI thread. */
+public final class DetailMetadataSession implements DefaultLifecycleObserver {
+    private final FragmentActivity activity;
+    private final Engine engine;
+    private MetadataMatchDialog dialog;
+    private Resource resource;
+    private Query query;
+    private boolean closed;
+
+    public DetailMetadataSession(FragmentActivity activity, Consumer<DetailMetadata> render) {
+        this.activity = activity;
+        engine = new Engine(MetadataAccess.repository(), Task.largeExecutor(), activity::runOnUiThread,
+                value -> MetadataAccess.currentResource(value.siteKey(), value.vodId()),
+                MetadataPreferences::isEnabled, MetadataPreferences::policyRevision, value -> {
+                    if (!closed && !activity.isFinishing() && !activity.isDestroyed()) render.accept(value);
+                });
+        activity.getLifecycle().addObserver(this);
+    }
+
+    public void bind(Resource resource, Query query, DetailMetadata raw, DetailMetadata existingTmdb) {
+        if (closed) return;
+        dismissDialog();
+        this.resource = resource;
+        this.query = query;
+        engine.bind(resource, query, raw, existingTmdb);
+    }
+
+    public void updateTmdb(DetailMetadata existingTmdb) { engine.updateTmdb(existingTmdb); }
+
+    public void showMatchDialog() {
+        if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return;
+        dismissDialog();
+        dialog = MetadataMatchDialog.show(activity, MetadataAccess.repository(), resource, query, engine::refresh);
+    }
+
+    public void reset() {
+        if (closed) return;
+        dismissDialog();
+        resource = null;
+        query = null;
+        engine.reset();
+    }
+
+    public void close() {
+        if (closed) return;
+        closed = true;
+        dismissDialog();
+        resource = null;
+        query = null;
+        engine.close();
+        activity.getLifecycle().removeObserver(this);
+    }
+
+    @Override public void onDestroy(LifecycleOwner owner) { close(); }
+    @Override public void onStop(LifecycleOwner owner) { dismissDialog(); engine.invalidate(); }
+    @Override public void onStart(LifecycleOwner owner) { engine.refresh(); }
+    public boolean isBound() { return !closed && engine.isBound(); }
+
+    private void dismissDialog() {
+        if (dialog != null) dialog.dismiss();
+        dialog = null;
+    }
+
+    static final class Engine {
+        interface CurrentResource { Resource get(Resource requested); }
+        interface Enabled { boolean get(); }
+        private final MetadataRepository repository;
+        private final Executor worker, ui;
+        private final CurrentResource current;
+        private final Enabled enabled;
+        private final Consumer<DetailMetadata> render;
+        private final LongSupplier revision;
+        private FutureTask<Void> pending;
+        private Resource resource;
+        private Query query;
+        private DetailMetadata raw, tmdb;
+        private long token;
+        private boolean closed;
+
+        Engine(MetadataRepository repository, Executor worker, Executor ui, CurrentResource current,
+               Enabled enabled, Consumer<DetailMetadata> render) {
+            this(repository, worker, ui, current, enabled, () -> 0L, render);
+        }
+
+        Engine(MetadataRepository repository, Executor worker, Executor ui, CurrentResource current,
+               Enabled enabled, LongSupplier revision, Consumer<DetailMetadata> render) {
+            this.revision = revision;
+            this.repository = repository;
+            this.worker = worker;
+            this.ui = ui;
+            this.current = current;
+            this.enabled = enabled;
+            this.render = render;
+        }
+
+        synchronized void bind(Resource resource, Query query, DetailMetadata raw, DetailMetadata tmdb) {
+            if (closed) return;
+            this.resource = resource;
+            this.query = query;
+            this.raw = raw == null ? DetailMetadata.EMPTY : raw;
+            this.tmdb = tmdb;
+            invalidate();
+            resolve(token);
+        }
+
+        synchronized void updateTmdb(DetailMetadata value) {
+            if (closed || resource == null) return;
+            tmdb = value;
+            invalidate();
+            resolve(token);
+        }
+
+        synchronized void refresh() {
+            if (closed || resource == null) return;
+            invalidate();
+            resolve(token);
+        }
+        synchronized void invalidate() {
+            ++token;
+            if (pending != null) pending.cancel(true);
+            pending = null;
+        }
+        synchronized boolean isBound() {
+            return !closed && resource != null && resource.valid() && resource.equals(current.get(resource));
+        }
+
+        synchronized void reset() {
+            if (closed) return;
+            invalidate();
+            long expected = token;
+            resource = null; query = null; raw = null; tmdb = null;
+            deliver(expected, null);
+        }
+
+        synchronized void close() {
+            invalidate();
+            closed = true;
+            resource = null; query = null; raw = null; tmdb = null;
+        }
+
+        private void deliver(long expected, DetailMetadata value) {
+            ui.execute(() -> {
+                synchronized (Engine.this) {
+                    if (!closed && token == expected) render.accept(value);
+                }
+            });
+        }
+
+        private void resolve(long expected) {
+            Resource requested = resource;
+            Query requestedQuery = query;
+            DetailMetadata requestedRaw = raw, requestedTmdb = tmdb;
+            if (!isBound() || requestedQuery == null || !enabled.get()) {
+                deliver(expected, null);
+                return;
+            }
+            Map<Source, Availability> available = availability(requested);
+            Identity pin = repository.pinned(requested);
+            long policyRevision = revision.getAsLong();
+            pending = new FutureTask<>(() -> {
+                synchronized (Engine.this) {
+                    if (closed || token != expected || !isBound() || revision.getAsLong() != policyRevision
+                            || Thread.currentThread().isInterrupted()) return null;
+                }
+                DetailMetadata result = repository.resolve(requested, requestedQuery, requestedRaw, requestedTmdb);
+                if (Thread.currentThread().isInterrupted()) return null;
+                ui.execute(() -> {
+                    synchronized (Engine.this) {
+                        if (closed || token != expected || !requested.equals(resource) || !isBound()
+                                || revision.getAsLong() != policyRevision) return;
+                        if (!Objects.equals(pin, repository.pinned(requested))) return;
+                        if (!enabled.get() || !available.equals(availability(requested))) {
+                            render.accept(null);
+                            return;
+                        }
+                        render.accept(result.equals(requestedRaw) ? null : result);
+                    }
+                });
+                return null;
+            });
+            worker.execute(pending);
+        }
+
+        private Map<Source, Availability> availability(Resource value) {
+            EnumMap<Source, Availability> result = new EnumMap<>(Source.class);
+            for (Source source : Source.values()) result.put(source, repository.availability(value, source));
+            return result;
+        }
+    }
+}
