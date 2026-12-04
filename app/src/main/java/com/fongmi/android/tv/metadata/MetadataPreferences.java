@@ -22,6 +22,18 @@ public final class MetadataPreferences implements MetadataRepository.Bindings {
     public static void setSourceEnabled(Source source, boolean enabled) { setPolicy(sourceKey(source), enabled); }
     public static long policyRevision() { return POLICY_REVISION.get(); }
 
+    public static MetadataFieldRules fieldRules() {
+        return MetadataFieldRules.fromJson(Prefers.getString("detail_metadata_fields_v1"));
+    }
+
+    public static synchronized void setFieldRules(MetadataFieldRules rules) {
+        if (rules == null || rules.equals(fieldRules())) return;
+        Prefers.put("detail_metadata_fields_v1", rules.toJson());
+        POLICY_REVISION.incrementAndGet();
+    }
+
+    public static void resetFieldRules() { setFieldRules(MetadataFieldRules.defaults()); }
+
     private static synchronized void setPolicy(String key, boolean enabled) {
         if (Prefers.getBoolean(key, true) == enabled) return;
         Prefers.put(key, enabled);

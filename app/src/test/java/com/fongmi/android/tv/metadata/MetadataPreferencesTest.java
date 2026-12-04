@@ -52,6 +52,26 @@ public class MetadataPreferencesTest {
         assertNull(bindings.get(new Resource("config", "site|part", "1001")));
     }
 
+    @Test public void fieldPolicyPersistsIndependentlyAndResetDoesNotClearPinsOrSources() {
+        var binding = new MetadataPreferences();
+        binding.put(a, bangumi);
+        MetadataPreferences.setSourceEnabled(Source.DOUBAN, false);
+        var defaults = MetadataFieldRules.defaults();
+        long before = MetadataPreferences.policyRevision();
+        var changed = defaults.withRule(MetadataFieldRules.Field.TITLE,
+                new MetadataFieldRules.Rule(MetadataFieldRules.Mode.PRIORITY, java.util.List.of(MetadataFieldRules.Origin.SOURCE)));
+        MetadataPreferences.setFieldRules(changed);
+        assertEquals(changed, MetadataPreferences.fieldRules());
+        assertTrue(MetadataPreferences.policyRevision() > before);
+        long after = MetadataPreferences.policyRevision();
+        MetadataPreferences.setFieldRules(changed);
+        assertEquals(after, MetadataPreferences.policyRevision());
+        MetadataPreferences.resetFieldRules();
+        assertEquals(defaults, MetadataPreferences.fieldRules());
+        assertEquals(bangumi, binding.get(a));
+        assertFalse(MetadataPreferences.isSourceEnabled(Source.DOUBAN));
+    }
+
     @Test public void policyRevisionChangesEvenWhenTogglesReturnToPreviousValues() {
         long before = MetadataPreferences.policyRevision();
         MetadataPreferences.setEnabled(true);

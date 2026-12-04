@@ -1,9 +1,10 @@
 package com.fongmi.android.tv.metadata;
 
 import java.util.Objects;
+import java.util.List;
 
 public record DetailMetadata(String title, String overview, String poster, String backdrop, int year,
-                             String genre, String region, String actors, String directors, Rating rating) {
+                             String genre, String region, String actors, String directors, Rating rating, List<Rating> ratings) {
     public static final DetailMetadata EMPTY = new DetailMetadata("", "", "", "", 0, "", "", "", "", null);
 
     public DetailMetadata {
@@ -16,6 +17,17 @@ public record DetailMetadata(String title, String overview, String poster, Strin
         actors = text(actors);
         directors = text(directors);
         year = validYear(year);
+        java.util.LinkedHashMap<Source, Rating> bySource = new java.util.LinkedHashMap<>();
+        if (ratings != null) for (Rating value : ratings) if (value != null) bySource.putIfAbsent(value.source(), value);
+        if (bySource.isEmpty() && rating != null) bySource.put(rating.source(), rating);
+        ratings = List.copyOf(bySource.values());
+        rating = ratings.isEmpty() ? null : ratings.get(0);
+    }
+
+    public DetailMetadata(String title, String overview, String poster, String backdrop, int year,
+                          String genre, String region, String actors, String directors, Rating rating) {
+        this(title, overview, poster, backdrop, year, genre, region, actors, directors, rating,
+                rating == null ? List.of() : List.of(rating));
     }
 
     DetailMetadata fill(DetailMetadata fallback) {

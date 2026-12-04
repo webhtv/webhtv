@@ -15,6 +15,7 @@ import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.TmdbSourceDialog;
+import com.fongmi.android.tv.ui.dialog.MetadataFieldRulesDialog;
 
 public class SettingTmdbActivity extends BaseActivity {
 
@@ -45,6 +46,7 @@ public class SettingTmdbActivity extends BaseActivity {
         mBinding.metadataEnabled.setOnClickListener(this::setMetadataEnabled);
         mBinding.metadataDouban.setOnClickListener(this::setMetadataDouban);
         mBinding.metadataBangumi.setOnClickListener(this::setMetadataBangumi);
+        mBinding.metadataFieldRules.setOnClickListener(v -> MetadataFieldRulesDialog.show(this));
         mBinding.tmdbSource.setOnClickListener(this::setTmdbSource);
         mBinding.tmdbMatchMode.setOnClickListener(this::setTmdbMatchMode);
         mBinding.historyAggregation.setOnClickListener(this::setHistoryAggregation);
@@ -63,8 +65,9 @@ public class SettingTmdbActivity extends BaseActivity {
         mBinding.metadataBangumi.setContentDescription(getString(R.string.setting_metadata_bangumi) + ", " + state);
         mBinding.metadataDouban.setVisibility(enabled ? View.VISIBLE : View.GONE);
         mBinding.metadataBangumi.setVisibility(enabled ? View.VISIBLE : View.GONE);
-        mBinding.metadataEnabled.setNextFocusDownId(enabled ? R.id.metadataDouban : R.id.tmdbSource);
-        mBinding.tmdbSource.setNextFocusUpId(enabled ? R.id.metadataBangumi : R.id.metadataEnabled);
+        mBinding.metadataEnabled.setNextFocusDownId(enabled ? R.id.metadataDouban : R.id.metadataFieldRules);
+        mBinding.metadataFieldRules.setNextFocusUpId(enabled ? R.id.metadataBangumi : R.id.metadataEnabled);
+        mBinding.tmdbSource.setNextFocusUpId(R.id.metadataFieldRules);
         mBinding.tmdbMatchMode.setNextFocusDownId(Setting.isTmdbReady() ? R.id.historyAggregation : R.id.tmdbMatchMode);
         mBinding.tmdbSourceText.setText(getString(Setting.isTmdbReady() ? R.string.setting_configured : R.string.setting_unconfigured));
         mBinding.tmdbMatchModeText.setText((tmdbMatchMode = getResources().getStringArray(R.array.select_tmdb_match_mode))[Setting.getTmdbMatchMode()]);

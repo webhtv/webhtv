@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_fields_title">Field sources and ratings</string>
+    <string name="metadata_fields_hint">Changes save immediately. Select a source to move, enable or disable it for this field. With no sources, enhancement stops; original site data stays. Global source switches still apply.</string>
+    <string name="metadata_fields_offline">Online enhancement is off. Rules can still be edited without enabling sources.</string>
+    <string name="metadata_fields_source">Site source</string>
+    <string name="metadata_fields_field">Field: %1$s</string>
+    <string name="metadata_fields_mode">Rating mode: %1$s</string>
+    <string name="metadata_fields_priority">Priority (first available)</string>
+    <string name="metadata_fields_aggregate">Aggregate (keep each source)</string>
+    <string name="metadata_fields_up">Move up</string>
+    <string name="metadata_fields_down">Move down</string>
+    <string name="metadata_fields_enable">Enable for this field</string>
+    <string name="metadata_fields_disable">Disable for this field</string>
+    <string name="metadata_fields_disabled">%1$s · Disabled for this field</string>
+    <string name="metadata_fields_ordered">%1$d. %2$s</string>
+    <string name="metadata_fields_global_off">%1$s · Globally disabled</string>
+    <string name="metadata_fields_unconfigured">%1$s · Not configured</string>
+    <string name="metadata_fields_reset">Restore all defaults</string>
+    <string name="metadata_fields_title_field">Title</string>
+    <string name="metadata_fields_overview">Overview</string>
+    <string name="metadata_fields_poster">Poster</string>
+    <string name="metadata_fields_backdrop">Backdrop</string>
+    <string name="metadata_fields_year">Year</string>
+    <string name="metadata_fields_genre">Genre</string>
+    <string name="metadata_fields_region">Region</string>
+    <string name="metadata_fields_actors">Actors</string>
+    <string name="metadata_fields_directors">Directors</string>
+    <string name="metadata_fields_rating">Ratings</string>
+</resources>

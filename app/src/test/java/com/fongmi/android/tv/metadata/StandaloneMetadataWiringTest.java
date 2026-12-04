@@ -111,11 +111,47 @@ public class StandaloneMetadataWiringTest {
         String add = method(source, "private void addRatingChip(", "private void styleDetailRatingChips()");
         assertTrue("late legacy rating updates must retain overlay priority", add.contains("syncLegacyRatingVisibility();"));
         String sync = method(source, "private void syncLegacyRatingVisibility()", "private String ratingSourceLabel");
-        assertTrue(sync.contains("metadataOverlay == null ? null : metadataOverlay.rating()"));
+        assertTrue(sync.contains("metadataOverlay != null"));
+        assertTrue(sync.contains("metadataOverlay.ratings()"));
+        assertTrue(sync.contains("DetailMetadata.Source.TMDB"));
+        assertTrue(sync.contains("DetailMetadata.Source.BANGUMI"));
         assertTrue(sync.contains("DetailMetadata.Source.DOUBAN"));
         assertTrue(sync.contains("View.GONE : View.VISIBLE"));
         assertFalse(sync.contains("removeView"));
         assertFalse(sync.contains("fetch"));
+    }
+
+    @Test
+    public void overlayRendersEveryRatingInOrderWithOriginalScaleAndSource() throws Exception {
+        String source = readActivity();
+        String rating = method(source, "private void applyOverlayRating(DetailMetadata overlay)", "private String ratingSourceLabel");
+
+        assertTrue("overlay must consume the immutable multi-source ratings list", rating.contains("overlay.ratings()"));
+        assertTrue("overlay ratings must retain the source label", rating.contains("ratingSourceLabel(rating.source())"));
+        assertTrue("overlay ratings must retain each original scale", rating.contains("rating.scale()"));
+        assertTrue("overlay ratings must retain each original value", rating.contains("rating.value()"));
+        assertTrue("overlay ratings must iterate in metadata order", rating.contains("for (DetailMetadata.Rating rating : overlay.ratings())"));
+        assertTrue("overlay ratings must not compute a composite", !rating.contains("average") && !rating.contains("sum"));
+    }
+
+    @Test
+    public void keyedRefreshReconcilesOverlayChipsWithoutNetworkOrFocusReset() throws Exception {
+        String source = readActivity();
+        String callback = method(source, "private void applyMetadataOverlay(DetailMetadata overlay)", "private void applyOverlayRating");
+        String rating = method(source, "private void applyOverlayRating(DetailMetadata overlay)", "private String ratingSourceLabel");
+
+        String meta = method(source, "private void bindMeta()", "private int currentSeasonContextNumber()");
+        assertTrue("generic callback must reconcile ratings through display-only metadata binding",
+                callback.contains("bindMeta();") && meta.contains("applyOverlayRating(metadataOverlay);"));
+        assertFalse("generic callback must not trigger network-bearing bindRatings", callback.contains("bindRatings("));
+        assertFalse("generic callback must not reset page selection", callback.contains("renderFlagSelection(") || callback.contains("requestDetailPlayFocus(") || callback.contains("bindPage("));
+        assertTrue("keyed overlay refresh must remove stale metadata chips", rating.contains("removeOverlayRatingChips();"));
+        assertTrue("legacy chips must be reconciled after overlay changes", rating.contains("syncLegacyRatingVisibility();"));
+        String clear = method(source, "private void removeOverlayRatingChips()", "private String displayTitle()");
+        assertTrue("remove only metadata-tagged chips", clear.contains("tag.platform().startsWith(\"metadata:\")"));
+        assertFalse("overlay must preserve unrelated legacy ratings/categories", rating.contains("removeAllViews"));
+        assertTrue("metadata chips must be rebuilt in order, even after keyed legacy clearing",
+                rating.indexOf("removeOverlayRatingChips();") < rating.indexOf("for (DetailMetadata.Rating rating : overlay.ratings())"));
     }
 
     @Test

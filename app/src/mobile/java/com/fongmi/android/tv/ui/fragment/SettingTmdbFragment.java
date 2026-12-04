@@ -16,6 +16,7 @@ import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.TmdbSourceDialog;
+import com.fongmi.android.tv.ui.dialog.MetadataFieldRulesDialog;
 
 public class SettingTmdbFragment extends BaseFragment {
 
@@ -45,6 +46,7 @@ public class SettingTmdbFragment extends BaseFragment {
         mBinding.metadataEnabled.setOnClickListener(this::setMetadataEnabled);
         mBinding.metadataDouban.setOnClickListener(this::setMetadataDouban);
         mBinding.metadataBangumi.setOnClickListener(this::setMetadataBangumi);
+        mBinding.metadataFieldRules.setOnClickListener(v -> MetadataFieldRulesDialog.show(requireActivity()));
         mBinding.tmdbSource.setOnClickListener(this::setTmdbSource);
         mBinding.tmdbMatchMode.setOnClickListener(this::setTmdbMatchMode);
         mBinding.historyAggregation.setOnClickListener(this::setHistoryAggregation);

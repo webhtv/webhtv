@@ -100,6 +100,57 @@ public class TvMetadataWiringTest {
         assertFalse("Callback must not mutate History", overlayMethod.contains("mHistory.set"));
     }
 
+    @Test public void aggregateRatingsPreserveIndependentLegacyChipsAndRestoreEveryAddedView() throws Exception {
+        String source = readVideoActivity();
+        String apply = extractMethod(source, "private void applyMetadataRatingDisplay()");
+        assertFalse("Must not collapse aggregate", apply.contains("mDetailMetadataOverlay.rating()"));
+        assertTrue(apply.contains("mDetailMetadataOverlay.ratings()"));
+        assertTrue(apply.contains("rating.scale()"));
+        assertTrue(apply.contains("rating.value()"));
+        assertTrue(apply.contains("toPlainString()"));
+        assertFalse(apply.contains("formatRating(rating.value())"));
+        assertTrue(apply.contains("child.getTag(R.id.tmdbOmdbRatings)"));
+        assertTrue(apply.contains("matchesMetadataRatingSource"));
+        assertTrue(apply.contains("mMetadataRatingViews.add"));
+        String restore = extractMethod(source, "private void restoreMetadataRatingDisplay()");
+        assertTrue(restore.contains("for (View view : mMetadataRatingViews)"));
+        assertTrue(restore.contains("removeView(view)"));
+        assertTrue(restore.contains("mMetadataRatingViews.clear()"));
+        assertTrue(restore.contains("updateRatingChipFocus()"));
+        assertTrue(restore.contains("applyTmdbRowFocusChain()"));
+        assertTrue(restore.contains("entry.getKey().setVisibility(entry.getValue())"));
+        for (String marker : new String[]{"private void hideTmdbRatingChips(", "private void renderTmdbRatingChips("}) {
+            String bind = extractMethod(source, marker);
+            assertTrue(bind.indexOf("restoreMetadataRatingDisplay()") < bind.indexOf("removeAllViews()"));
+            assertTrue(bind.contains("applyMetadataRatingDisplay()"));
+        }
+        for (String forbidden : new String[]{"bindPage(", "setDetail(", "fetchTmdb", "updateTmdb(", "Setting.put", "mVod.set", "mHistory", "requestFocus("})
+            assertFalse(forbidden, apply.contains(forbidden));
+    }
+
+    @Test public void ratingFocusIsPreservedOnlyAcrossTheCompleteRowRebuild() throws Exception {
+        String source = readVideoActivity();
+        for (String marker : new String[]{"private void applyMetadataRatingDisplay()", "private void restoreMetadataRatingDisplay()",
+                "private void renderTmdbRatingChips(", "private void hideTmdbRatingChips("}) {
+            String method = extractMethod(source, marker);
+            assertTrue(marker, method.contains("withPreservedRatingFocus(() ->"));
+        }
+        String preserve = extractMethod(source, "private void withPreservedRatingFocus(Runnable update)");
+        assertTrue(preserve.contains("mRatingFocusUpdateDepth"));
+        assertTrue(preserve.contains("container.hasFocus()"));
+        assertTrue(preserve.indexOf("container.hasFocus()") < preserve.indexOf("update.run()"));
+        assertTrue(preserve.contains("child.hasFocus()"));
+        assertTrue(preserve.contains("ratingFocusKey(child)"));
+        assertTrue(preserve.contains("finally"));
+        assertTrue(preserve.contains("focusedSource != null"));
+        assertTrue(preserve.contains("View.VISIBLE"));
+        assertTrue(preserve.contains("Math.min(focusedIndex, visible.size() - 1)"));
+        assertTrue(preserve.contains("target.requestFocus()"));
+        String key = extractMethod(source, "private String ratingFocusKey(View view)");
+        assertTrue(key.contains("matchesMetadataRatingSource"));
+        assertTrue(key.contains("source.name()"));
+    }
+
     private static String readVideoActivity() throws IOException {
         Path root = moduleRoot();
         return Files.readString(root.resolve(Path.of("src", "leanback", "java", "com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java")), StandardCharsets.UTF_8);

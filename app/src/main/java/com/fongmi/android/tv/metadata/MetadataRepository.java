@@ -7,6 +7,10 @@ import com.fongmi.android.tv.metadata.DetailMetadata.MediaType;
 import com.fongmi.android.tv.metadata.DetailMetadata.Query;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
+import com.fongmi.android.tv.metadata.DetailMetadata.Rating;
+import com.fongmi.android.tv.metadata.MetadataFieldRules.*;
+import java.util.ArrayList;
+import java.util.function.Supplier;
 
 import java.text.Normalizer;
 import java.time.Clock;
@@ -25,7 +29,7 @@ public final class MetadataRepository {
     private static final int CACHE_CAP = 128;
     private static final int MAX_RESULTS = 30;
     private static final Pattern SPACING = Pattern.compile("[\\p{Z}\\s]+");
-    private static final List<Source> AUTOMATIC = List.of(Source.DOUBAN, Source.BANGUMI);
+    private final Supplier<MetadataFieldRules> fieldRules;
 
     public interface Bindings {
         Identity get(Resource resource);
@@ -41,10 +45,16 @@ public final class MetadataRepository {
     private final Map<DetailKey, Cached<DetailMetadata>> details = new LinkedHashMap<>(16, .75f, true);
 
     public MetadataRepository(List<MetadataProvider> providers, Bindings bindings, Predicate<Source> enabled, Clock clock) {
+        this(providers, bindings, enabled, clock, MetadataFieldRules::defaults);
+    }
+
+    public MetadataRepository(List<MetadataProvider> providers, Bindings bindings, Predicate<Source> enabled,
+                              Clock clock, Supplier<MetadataFieldRules> rules) {
         for (MetadataProvider provider : providers) this.providers.put(provider.source(), provider);
         this.bindings = bindings;
         this.enabled = enabled;
         this.clock = clock;
+        this.fieldRules = rules;
     }
 
     public Availability availability(Resource resource, Source source) {
@@ -87,17 +97,76 @@ public final class MetadataRepository {
     }
 
     public DetailMetadata resolve(Resource resource, Query query, DetailMetadata raw, DetailMetadata tmdb) {
-        DetailMetadata result = DetailMetadata.EMPTY;
-        Identity pinned = pinned(resource);
-        if (pinned != null) result = result.fill(load(resource, pinned, query.language()));
-        result = result.fill(tmdb);
-        for (Source source : AUTOMATIC) {
-            if (stopped()) break;
-            if (pinned != null && pinned.source() == source) continue;
-            Identity match = autoMatch(resource, source, query);
-            if (match != null) result = result.fill(load(resource, match, query.language()));
+        MetadataFieldRules rules = fieldRules.get();
+        if (rules == null) rules = MetadataFieldRules.defaults();
+        final DetailMetadata baseline = raw == null ? DetailMetadata.EMPTY : raw;
+        Identity pin = pinned(resource);
+        Map<Origin, DetailMetadata> loaded = new EnumMap<>(Origin.class);
+        loaded.put(Origin.SOURCE, baseline);
+        java.util.function.Function<Origin, DetailMetadata> snapshot = origin -> {
+            if (loaded.containsKey(origin)) return loaded.get(origin);
+            Source source = Source.valueOf(origin.name());
+            DetailMetadata value = null;
+            if (pin != null && pin.source() == source) value = load(resource, pin, query.language());
+            else if (source != Source.TMDB && !stopped()) {
+                Identity match = autoMatch(resource, source, query);
+                if (match != null) value = load(resource, match, query.language());
+            }
+            if (source == Source.TMDB) value = value == null ? tmdb : value.fill(tmdb);
+            loaded.put(origin, value);
+            return value;
+        };
+        Map<Field, String> values = new EnumMap<>(Field.class);
+        for (Field field : Field.values()) {
+            if (field == Field.RATING) continue;
+            String value = "";
+            for (Origin origin : effectiveOrder(rules.rule(field), pin)) {
+                if (stopped()) break;
+                value = fieldValue(snapshot.apply(origin), field);
+                if (!value.isEmpty()) break;
+            }
+            values.put(field, value.isEmpty() ? fieldValue(baseline, field) : value);
         }
-        return result.fill(raw);
+        Map<Source, Rating> ratings = new LinkedHashMap<>();
+        Rule ratingRule = rules.rule(Field.RATING);
+        for (Origin origin : effectiveOrder(ratingRule, pin)) {
+            if (stopped()) break;
+            DetailMetadata value = snapshot.apply(origin);
+            if (value == null) continue;
+            for (Rating rating : value.ratings()) if (rating.source().name().equals(origin.name()))
+                ratings.putIfAbsent(rating.source(), rating);
+            if (ratingRule.mode() == Mode.PRIORITY && !ratings.isEmpty()) break;
+        }
+        String year = values.get(Field.YEAR);
+        return new DetailMetadata(values.get(Field.TITLE), values.get(Field.OVERVIEW), values.get(Field.POSTER),
+                values.get(Field.BACKDROP), year.isEmpty() ? 0 : Integer.parseInt(year), values.get(Field.GENRE),
+                values.get(Field.REGION), values.get(Field.ACTORS), values.get(Field.DIRECTORS), null,
+                List.copyOf(ratings.values()));
+    }
+
+    private static List<Origin> effectiveOrder(Rule rule, Identity pin) {
+        if (pin == null || rule.order().isEmpty()) return rule.order();
+        Origin first = Origin.valueOf(pin.source().name());
+        List<Origin> order = new ArrayList<>();
+        order.add(first);
+        for (Origin origin : rule.order()) if (origin != first) order.add(origin);
+        return order;
+    }
+
+    private static String fieldValue(DetailMetadata value, Field field) {
+        if (value == null) return "";
+        return switch (field) {
+            case TITLE -> value.title();
+            case OVERVIEW -> value.overview();
+            case POSTER -> value.poster();
+            case BACKDROP -> value.backdrop();
+            case YEAR -> value.year() == 0 ? "" : String.valueOf(value.year());
+            case GENRE -> value.genre();
+            case REGION -> value.region();
+            case ACTORS -> value.actors();
+            case DIRECTORS -> value.directors();
+            case RATING -> "";
+        };
     }
 
     private Identity autoMatch(Resource resource, Source source, Query query) {

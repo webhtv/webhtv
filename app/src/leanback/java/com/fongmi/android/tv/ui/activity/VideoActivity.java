@@ -585,7 +585,8 @@ private boolean runtimeHasSourceBundle;
     private final Map<TextView, Integer> mLegacyMetadataVisibility = new HashMap<>();
     private Object mLegacyOverview;
     private AlertDialog mMetadataActionDialog;
-    private TextView mMetadataRatingView;
+    private final List<View> mMetadataRatingViews = new ArrayList<>();
+    private int mRatingFocusUpdateDepth;
     private final Map<View, Integer> mLegacyRatingVisibility = new HashMap<>();
     private com.fongmi.android.tv.ui.helper.TmdbUIAdapter mTmdbUIAdapter;
     private com.fongmi.android.tv.ui.custom.TmdbHeaderView mTmdbHeaderView;
@@ -3422,43 +3423,110 @@ private boolean runtimeHasSourceBundle;
         applyMetadataRatingDisplay();
     }
 
+    private String ratingFocusKey(View view) {
+        Object tag = view.getTag(R.id.tmdbOmdbRatings);
+        for (DetailMetadata.Source source : DetailMetadata.Source.values())
+            if (matchesMetadataRatingSource(tag, source)) return source.name();
+        return tag instanceof String name ? name : "";
+    }
+
+    private void withPreservedRatingFocus(Runnable update) {
+        boolean outermost = mRatingFocusUpdateDepth++ == 0;
+        ViewGroup container = mBinding.getRoot().findViewById(R.id.tmdbOmdbRatings);
+        String focusedSource = null;
+        int focusedIndex = 0;
+        if (outermost && container != null && container.hasFocus()) {
+            int visibleIndex = 0;
+            for (int i = 0; i < container.getChildCount(); i++) {
+                View child = container.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE || !child.isFocusable()) continue;
+                if (child.hasFocus()) {
+                    focusedSource = ratingFocusKey(child);
+                    focusedIndex = visibleIndex;
+                    break;
+                }
+                visibleIndex++;
+            }
+        }
+        try {
+            update.run();
+        } finally {
+            mRatingFocusUpdateDepth--;
+            if (focusedSource != null && container.getVisibility() == View.VISIBLE) {
+                List<View> visible = new ArrayList<>();
+                View target = null;
+                for (int i = 0; i < container.getChildCount(); i++) {
+                    View child = container.getChildAt(i);
+                    if (child.getVisibility() != View.VISIBLE || !child.isFocusable()) continue;
+                    visible.add(child);
+                    if (focusedSource.equals(ratingFocusKey(child))) target = child;
+                }
+                if (target == null && !visible.isEmpty()) target = visible.get(Math.min(focusedIndex, visible.size() - 1));
+                if (target != null && !target.hasFocus()) target.requestFocus();
+            }
+        }
+    }
+
     private void restoreMetadataRatingDisplay() {
-        if (mMetadataRatingView == null) return;
-        ViewGroup parent = (ViewGroup) mMetadataRatingView.getParent();
-        if (parent != null) parent.removeView(mMetadataRatingView);
-        for (Map.Entry<View, Integer> entry : mLegacyRatingVisibility.entrySet()) entry.getKey().setVisibility(entry.getValue());
-        mLegacyRatingVisibility.clear();
-        mMetadataRatingView = null;
+        withPreservedRatingFocus(() -> {
+            for (View view : mMetadataRatingViews) {
+                ViewGroup parent = (ViewGroup) view.getParent();
+                if (parent != null) parent.removeView(view);
+            }
+            mMetadataRatingViews.clear();
+            for (Map.Entry<View, Integer> entry : mLegacyRatingVisibility.entrySet()) entry.getKey().setVisibility(entry.getValue());
+            mLegacyRatingVisibility.clear();
+            updateRatingChipFocus();
+            applyTmdbRowFocusChain();
+        });
+    }
+
+    private boolean matchesMetadataRatingSource(Object label, DetailMetadata.Source source) {
+        if (!(label instanceof String name)) return false;
+        return switch (source) {
+            case TMDB -> "TMDB".equalsIgnoreCase(name);
+            case DOUBAN -> "豆瓣".equals(name) || "Douban".equalsIgnoreCase(name);
+            case BANGUMI -> "Bangumi".equalsIgnoreCase(name);
+        };
     }
 
     private void applyMetadataRatingDisplay() {
-        restoreMetadataRatingDisplay();
-        if (mDetailMetadataOverlay == null || mDetailMetadataOverlay.rating() == null) return;
-        ViewGroup container = mBinding.getRoot().findViewById(R.id.tmdbOmdbRatings);
-        if (container == null || container.hasFocus()) return;
-        DetailMetadata.Rating rating = mDetailMetadataOverlay.rating();
-        mLegacyRatingVisibility.put(container, container.getVisibility());
-        View label = mBinding.getRoot().findViewById(R.id.tmdbOmdbRatingsLabel);
-        if (label != null) {
-            mLegacyRatingVisibility.put(label, label.getVisibility());
-            label.setVisibility(View.VISIBLE);
-        }
-        for (int i = 0; i < container.getChildCount(); i++) {
-            View child = container.getChildAt(i);
-            mLegacyRatingVisibility.put(child, child.getVisibility());
-            child.setVisibility(View.GONE);
-        }
-        int source = switch (rating.source()) {
-            case TMDB -> R.string.metadata_match_source_tmdb;
-            case DOUBAN -> R.string.metadata_match_source_douban;
-            case BANGUMI -> R.string.metadata_match_source_bangumi;
-        };
-        mMetadataRatingView = new TextView(this);
-        mMetadataRatingView.setText(getString(source) + " " + formatRating(rating.value()) + "/" + rating.scale());
-        mMetadataRatingView.setTextColor(getColor(android.R.color.white));
-        mMetadataRatingView.setTextSize(17);
-        container.addView(mMetadataRatingView);
-        container.setVisibility(View.VISIBLE);
+        withPreservedRatingFocus(() -> {
+            restoreMetadataRatingDisplay();
+            if (mDetailMetadataOverlay == null || mDetailMetadataOverlay.ratings().isEmpty()) return;
+            ViewGroup container = mBinding.getRoot().findViewById(R.id.tmdbOmdbRatings);
+            if (container == null) return;
+            mLegacyRatingVisibility.put(container, container.getVisibility());
+            View label = mBinding.getRoot().findViewById(R.id.tmdbOmdbRatingsLabel);
+            if (label != null) {
+                mLegacyRatingVisibility.put(label, label.getVisibility());
+                label.setVisibility(View.VISIBLE);
+            }
+            for (int i = 0; i < container.getChildCount(); i++) {
+                View child = container.getChildAt(i);
+                for (DetailMetadata.Rating rating : mDetailMetadataOverlay.ratings()) {
+                    if (!matchesMetadataRatingSource(child.getTag(R.id.tmdbOmdbRatings), rating.source())) continue;
+                    mLegacyRatingVisibility.put(child, child.getVisibility());
+                    child.setVisibility(View.GONE);
+                    break;
+                }
+            }
+            for (DetailMetadata.Rating rating : mDetailMetadataOverlay.ratings()) {
+                int source = switch (rating.source()) {
+                    case TMDB -> R.string.metadata_match_source_tmdb;
+                    case DOUBAN -> R.string.metadata_match_source_douban;
+                    case BANGUMI -> R.string.metadata_match_source_bangumi;
+                };
+                String value = java.math.BigDecimal.valueOf(rating.value()).stripTrailingZeros().toPlainString()
+                        + "/" + rating.scale();
+                View chip = createOmdbRatingChip(getString(source), value, "#21D07A");
+                mMetadataRatingViews.add(chip);
+                container.addView(chip);
+            }
+            container.setVisibility(View.VISIBLE);
+            updateRatingChipFocus();
+            applyTmdbRowFocusChain();
+        });
     }
 
     private boolean canUseManualTmdbMatch() {
@@ -8686,17 +8754,19 @@ private boolean runtimeHasSourceBundle;
         });
     }
     private void hideTmdbRatingChips(View label, ViewGroup container) {
-        restoreMetadataRatingDisplay();
-        if (label != null) label.setVisibility(View.GONE);
-        if (container == null) return;
-        container.setVisibility(View.GONE);
-        container.setTag(null);
-        container.removeAllViews();
-        updateRatingChipFocus();
-        // 评分行是本行的邻居，它的显隐变化必须重算行链：
-        // 否则第一行 TMDB 区块的 up 目标会停留在已隐藏的评分行上。
-        applyTmdbRowFocusChain();
-        applyMetadataRatingDisplay();
+        withPreservedRatingFocus(() -> {
+            restoreMetadataRatingDisplay();
+            if (label != null) label.setVisibility(View.GONE);
+            if (container == null) return;
+            container.setVisibility(View.GONE);
+            container.setTag(null);
+            container.removeAllViews();
+            updateRatingChipFocus();
+            // 评分行是本行的邻居，它的显隐变化必须重算行链：
+            // 否则第一行 TMDB 区块的 up 目标会停留在已隐藏的评分行上。
+            applyTmdbRowFocusChain();
+            applyMetadataRatingDisplay();
+        });
     }
 
     private String omdbRatingCacheKey(String imdbId, String omdbApiKey) {
@@ -8704,27 +8774,29 @@ private boolean runtimeHasSourceBundle;
     }
 
     private void renderTmdbRatingChips(View label, ViewGroup container, java.util.List<String[]> chips) {
-        restoreMetadataRatingDisplay();
-        if (container == null) return;
-        container.removeAllViews();
-        if (chips == null || chips.isEmpty()) {
-            if (label != null) label.setVisibility(View.GONE);
-            container.setVisibility(View.GONE);
+        withPreservedRatingFocus(() -> {
+            restoreMetadataRatingDisplay();
+            if (container == null) return;
+            container.removeAllViews();
+            if (chips == null || chips.isEmpty()) {
+                if (label != null) label.setVisibility(View.GONE);
+                container.setVisibility(View.GONE);
+                updateRatingChipFocus();
+                applyTmdbRowFocusChain();
+                applyMetadataRatingDisplay();
+                return;
+            }
+            for (String[] chip : chips) {
+                container.addView(createOmdbRatingChip(chip[0], chip[1], chip[2]));
+            }
+            if (label != null) label.setVisibility(View.VISIBLE);
+            container.setVisibility(View.VISIBLE);
+            // 卡片是异步到达的（OMDB 回包），到达后必须重算焦点链，
+            // 否则选集下方仍然指向旧的下一行。
             updateRatingChipFocus();
             applyTmdbRowFocusChain();
             applyMetadataRatingDisplay();
-            return;
-        }
-        for (String[] chip : chips) {
-            container.addView(createOmdbRatingChip(chip[0], chip[1], chip[2]));
-        }
-        if (label != null) label.setVisibility(View.VISIBLE);
-        container.setVisibility(View.VISIBLE);
-        // 卡片是异步到达的（OMDB 回包），到达后必须重算焦点链，
-        // 否则选集下方仍然指向旧的下一行。
-        updateRatingChipFocus();
-        applyTmdbRowFocusChain();
-        applyMetadataRatingDisplay();
+        });
     }
 
     private java.util.List<String[]> buildTmdbRatingChips() {

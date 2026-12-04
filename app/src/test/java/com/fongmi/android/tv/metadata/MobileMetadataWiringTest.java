@@ -80,6 +80,69 @@ public class MobileMetadataWiringTest {
         assertTrue(block(source, "private void resetMetadata()").contains("restoreMetadataViews()"));
     }
 
+    @Test public void allRatingsKeepSourcePrecisionScaleAndLegacyRefreshIsolation() throws Exception {
+        String source = Files.readString(Files.exists(Path.of(VIDEO)) ? Path.of(VIDEO) : Path.of("../" + VIDEO));
+        String overlay = block(source, "private void applyMetadataOverlay(DetailMetadata metadata)");
+        assertFalse("Must not collapse aggregate to first score", overlay.contains("display.rating()"));
+        String ratings = block(source, "private String metadataRatingText(DetailMetadata metadata)");
+        assertTrue(ratings.contains("metadata.ratings()"));
+        assertTrue(ratings.contains("rating.value()"));
+        assertTrue(ratings.contains("rating.scale()"));
+        assertTrue(ratings.contains("toPlainString()"));
+        assertFalse(ratings.contains("%.1f"));
+        assertFalse(ratings.contains("/10"));
+        for (String label : new String[]{"tmdb", "douban", "bangumi"})
+            assertTrue(source.contains("R.string.metadata_match_source_" + label));
+        assertTrue(overlay.contains("suppressMetadataRatingChips(root, display)"));
+        String suppress = block(source, "private void suppressMetadataRatingChips(View root, DetailMetadata metadata)");
+        assertTrue(suppress.contains("R.id.tmdbRatingsContainer"));
+        assertTrue(suppress.contains("R.id.tmdbOmdbRatings"));
+        assertTrue(suppress.contains("onChildViewAdded"));
+        assertTrue(suppress.contains("setOnHierarchyChangeListener(null)"));
+        String hide = block(source, "private void suppressMetadataRatingChip(View child, DetailMetadata metadata)");
+        assertTrue(hide.contains("metadata.ratings()"));
+        assertTrue(hide.contains("matchesMetadataRatingSource"));
+        assertTrue(hide.contains("mMetadataRestore.add"));
+        for (String forbidden : new String[]{"bindPage(", "setDetail(", "loadDouban", "updateTmdb(", "Setting.put", "mVod.set", "mHistory", "requestFocus("}) {
+            assertFalse(forbidden, (ratings + suppress + hide).contains(forbidden));
+        }
+    }
+
+    @Test public void fusionUsesVisibleSubtitleAndEpisodeRefreshReappliesOverlay() throws Exception {
+        String source = Files.readString(Files.exists(Path.of(VIDEO)) ? Path.of(VIDEO) : Path.of("../" + VIDEO));
+        String overlay = block(source, "private void applyMetadataOverlay(DetailMetadata metadata)");
+        assertTrue(overlay.contains("R.id.tmdbFusionInfoCard"));
+        assertTrue(overlay.contains("R.id.tmdbFusionSubtitle"));
+        assertTrue(overlay.contains("metadataFusionSubtitle"));
+        String subtitle = block(source, "private String metadataFusionSubtitle(");
+        assertTrue(subtitle.contains("DetailMetadata.Source.TMDB"));
+        assertTrue(subtitle.contains("metadata.ratings()"));
+        String refresh = block(source, "private void refreshTmdbEpisodeTitles()");
+        assertTrue(refresh.indexOf("restoreMetadataViews()") >= 0);
+        assertTrue(refresh.indexOf("restoreMetadataViews()") < refresh.indexOf("refreshEpisodeMetadata()"));
+        assertTrue(refresh.indexOf("applyMetadataOverlay(mMetadataOverlay)") > refresh.indexOf("refreshEpisodeMetadata()"));
+    }
+
+    @Test public void multilineRatingsRestoreCapturedHorizontalScrollingWithOldApiLayoutInvariant() throws Exception {
+        String source = Files.readString(Files.exists(Path.of(VIDEO)) ? Path.of(VIDEO) : Path.of("../" + VIDEO));
+        String lines = block(source, "private void allowMetadataRatingLines(TextView view)");
+        assertTrue(lines.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q"));
+        assertTrue(lines.contains("view.isHorizontallyScrollable()"));
+        assertTrue(lines.contains("view.setHorizontallyScrolling(horizontalScrolling)"));
+        assertFalse(lines.contains("view.setHorizontallyScrolling(true)"));
+        assertTrue(lines.contains("if (view != mBinding.other) return;"));
+        assertFalse(source.contains("mBinding.other.setHorizontallyScrolling("));
+        assertFalse(source.contains("mBinding.other.setSingleLine("));
+        Path root = Files.exists(Path.of(VIDEO)) ? Path.of("app/src/mobile/res") : Path.of("src/mobile/res");
+        for (String layout : new String[]{"layout", "layout-land", "layout-sw600dp", "layout-sw600dp-land"}) {
+            String xml = Files.readString(root.resolve(layout).resolve("activity_video.xml"));
+            int start = xml.indexOf("@+id/other");
+            assertTrue(start >= 0);
+            String other = xml.substring(start, xml.indexOf("/>", start));
+            assertTrue(layout, other.contains("android:singleLine=" + (char) 34 + "true" + (char) 34));
+        }
+    }
+
     private static String block(String source, String marker) {
         int start = source.indexOf(marker);
         assertTrue("missing " + marker, start >= 0);

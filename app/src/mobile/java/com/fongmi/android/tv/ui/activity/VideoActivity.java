@@ -3182,6 +3182,91 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         ImgUtil.load("", url, view);
     }
 
+    private String metadataRatingText(DetailMetadata metadata) {
+        StringBuilder text = new StringBuilder();
+        for (DetailMetadata.Rating rating : metadata.ratings()) {
+            if (text.length() > 0) text.append("\n");
+            int label = switch (rating.source()) {
+                case TMDB -> R.string.metadata_match_source_tmdb;
+                case DOUBAN -> R.string.metadata_match_source_douban;
+                case BANGUMI -> R.string.metadata_match_source_bangumi;
+            };
+            text.append(getString(label)).append(" ")
+                    .append(java.math.BigDecimal.valueOf(rating.value()).stripTrailingZeros().toPlainString())
+                    .append("/").append(rating.scale());
+        }
+        return text.toString();
+    }
+
+    private String metadataFusionSubtitle(TextView view, DetailMetadata metadata, String ratings) {
+        String legacy = view.getText().toString();
+        for (DetailMetadata.Rating rating : metadata.ratings()) {
+            if (rating.source() != DetailMetadata.Source.TMDB) continue;
+            List<String> parts = new ArrayList<>();
+            for (String part : legacy.split(" · ")) if (!part.startsWith("评分 ")) parts.add(part);
+            legacy = TextUtils.join(" · ", parts);
+            break;
+        }
+        return legacy.isEmpty() ? ratings : legacy + "\n" + ratings;
+    }
+
+    private void allowMetadataRatingLines(TextView view) {
+        if (view != mBinding.other) return;
+        // Before API 29 this exact view is singleLine=true in every activity_video layout.
+        boolean horizontalScrolling = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? view.isHorizontallyScrollable() : true;
+        int maxLines = view.getMaxLines();
+        android.text.method.TransformationMethod transformation = view.getTransformationMethod();
+        mMetadataRestore.add(() -> {
+            view.setMaxLines(maxLines);
+            view.setHorizontallyScrolling(horizontalScrolling);
+            view.setTransformationMethod(transformation);
+        });
+        view.setMaxLines(Integer.MAX_VALUE);
+        view.setHorizontallyScrolling(false);
+        view.setTransformationMethod(null);
+    }
+
+    private boolean matchesMetadataRatingSource(String label, DetailMetadata.Source source) {
+        return switch (source) {
+            case TMDB -> "TMDB".equalsIgnoreCase(label);
+            case DOUBAN -> "豆瓣".equals(label) || "Douban".equalsIgnoreCase(label);
+            case BANGUMI -> "Bangumi".equalsIgnoreCase(label);
+        };
+    }
+
+    private void suppressMetadataRatingChip(View child, DetailMetadata metadata) {
+        String label = "";
+        if (child instanceof TextView text) {
+            label = text.getText().toString().split(" ★ ", 2)[0];
+        } else if (child instanceof ViewGroup group && group.getChildCount() > 0
+                && group.getChildAt(0) instanceof TextView text) {
+            label = text.getText().toString();
+        }
+        for (DetailMetadata.Rating rating : metadata.ratings()) {
+            if (!matchesMetadataRatingSource(label, rating.source())) continue;
+            int visibility = child.getVisibility();
+            mMetadataRestore.add(() -> child.setVisibility(visibility));
+            child.setVisibility(View.GONE);
+            break;
+        }
+    }
+
+    private void suppressMetadataRatingChips(View root, DetailMetadata metadata) {
+        for (int id : new int[]{R.id.tmdbRatingsContainer, R.id.tmdbOmdbRatings}) {
+            ViewGroup container = root.findViewById(id);
+            if (container == null) continue;
+            for (int i = 0; i < container.getChildCount(); i++)
+                suppressMetadataRatingChip(container.getChildAt(i), metadata);
+            container.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+                @Override public void onChildViewAdded(View parent, View child) {
+                    suppressMetadataRatingChip(child, metadata);
+                }
+                @Override public void onChildViewRemoved(View parent, View child) { }
+            });
+            mMetadataRestore.add(() -> container.setOnHierarchyChangeListener(null));
+        }
+    }
+
     private void applyMetadataOverlay(DetailMetadata metadata) {
         restoreMetadataViews();
         mMetadataOverlay = metadata;
@@ -3191,14 +3276,14 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (display.year() > 0) other.append(getString(R.string.detail_year, String.valueOf(display.year()))).append("  ");
         if (!display.region().isEmpty()) other.append(getString(R.string.detail_area, display.region())).append("  ");
         if (!display.genre().isEmpty()) other.append(getString(R.string.detail_type, display.genre()));
-        String rating = display.rating() == null ? "" : display.rating().source().name() + " "
-                + String.format(Locale.getDefault(), "%.1f/%d", display.rating().value(), display.rating().scale());
+        String rating = metadataRatingText(display);
         if (!shouldUseTmdbDetailLayout()) {
             overlayMetadataText(mBinding.name, display.title());
             overlayMetadataText(mBinding.content, display.overview());
             overlayMetadataText(mBinding.actor, display.actors().isEmpty() ? "" : getString(R.string.detail_actor, display.actors()));
             overlayMetadataText(mBinding.director, display.directors().isEmpty() ? "" : getString(R.string.detail_director, display.directors()));
-            overlayMetadataText(mBinding.other, (other + "  " + rating).trim());
+            overlayMetadataText(mBinding.other, (other + "\n" + rating).trim());
+            if (!rating.isEmpty()) allowMetadataRatingLines(mBinding.other);
             int visibility = mBinding.contentLayout.getVisibility();
             mMetadataRestore.add(() -> mBinding.contentLayout.setVisibility(visibility));
             mBinding.contentLayout.setVisibility(display.overview().isEmpty() ? View.GONE : View.VISIBLE);
@@ -3217,7 +3302,14 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             if (!display.directors().isEmpty()) summary += "\n" + getString(R.string.detail_director, display.directors());
             overlayMetadataText(root.findViewById(R.id.tmdbOverview), summary.trim());
             overlayMetadataText(root.findViewById(R.id.tmdbFusionOverview), summary.trim());
-            if (!rating.isEmpty()) overlayMetadataText(root.findViewById(R.id.tmdbRating), rating);
+            if (!rating.isEmpty()) {
+                View fusion = root.findViewById(R.id.tmdbFusionInfoCard);
+                TextView ratingView = root.findViewById(fusion != null && fusion.getVisibility() == View.VISIBLE
+                        ? R.id.tmdbFusionSubtitle : R.id.tmdbRating);
+                if (ratingView != null) overlayMetadataText(ratingView, ratingView.getId() == R.id.tmdbFusionSubtitle
+                        ? metadataFusionSubtitle(ratingView, display, rating) : rating);
+                suppressMetadataRatingChips(root, display);
+            }
             overlayMetadataImage(root, R.id.tmdbPoster, display.poster());
             overlayMetadataImage(root, R.id.tmdbFusionPoster, display.poster());
             overlayMetadataImage(root, R.id.tmdbBackdrop, display.backdrop());
@@ -7188,7 +7280,11 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (mTmdbUIAdapter == null || !mTmdbUIAdapter.isLoaded()) return;
         mSourceEpisodeSeasonCache.clear();
         updateEpisodeSeasonContext();
-        if (mTmdbHeaderView != null) mTmdbHeaderView.refreshEpisodeMetadata();
+        if (mTmdbHeaderView != null) {
+            restoreMetadataViews();
+            mTmdbHeaderView.refreshEpisodeMetadata();
+            applyMetadataOverlay(mMetadataOverlay);
+        }
         if (mEpisodeAdapter == null || mEpisodeGroupAdapter == null || mFlagAdapter == null || mFlagAdapter.isEmpty()) return;
         Flag flag = getFlag();
         if (flag == null) return;

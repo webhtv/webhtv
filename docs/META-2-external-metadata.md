@@ -69,5 +69,5 @@
 
 ## Recovery anchor
 
-- 状态：阶段 2 实现、审查、双端定向单测与隔离设备/物理触摸验收全部完成。
-- 下一动作：执行 `task_guard.sh finish` 原子提交并创建恢复标签，不 push。
+- 状态：阶段 2 已提交 f3d443587c6df0a702352b9259736cbf736581ac，恢复标签 recovery/META-2/20261204133534-f3d443587c6d，未 push。
+- 下一单元：[META-3A 字段来源优先级与多源评分](META-3A-field-priority-ratings.md)。

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_fields_title">字段来源与评分</string>
+    <string name="metadata_fields_hint">修改即时保存。选择来源可上移、下移或启停。全部停用表示停止该字段增强，仍保留站源原始内容；全局来源开关优先。</string>
+    <string name="metadata_fields_offline">在线增强已关闭，仍可编辑规则，不会开启任何来源。</string>
+    <string name="metadata_fields_source">站源</string>
+    <string name="metadata_fields_field">字段：%1$s</string>
+    <string name="metadata_fields_mode">评分模式：%1$s</string>
+    <string name="metadata_fields_priority">优先（首个可用）</string>
+    <string name="metadata_fields_aggregate">聚合（各来源独立保留）</string>
+    <string name="metadata_fields_up">上移</string>
+    <string name="metadata_fields_down">下移</string>
+    <string name="metadata_fields_enable">启用此字段来源</string>
+    <string name="metadata_fields_disable">停用此字段来源</string>
+    <string name="metadata_fields_disabled">%1$s · 此字段已停用</string>
+    <string name="metadata_fields_ordered">%1$d. %2$s</string>
+    <string name="metadata_fields_global_off">%1$s · 全局已停用</string>
+    <string name="metadata_fields_unconfigured">%1$s · 未配置</string>
+    <string name="metadata_fields_reset">恢复全部默认</string>
+    <string name="metadata_fields_title_field">标题</string>
+    <string name="metadata_fields_overview">简介</string>
+    <string name="metadata_fields_poster">海报</string>
+    <string name="metadata_fields_backdrop">背景图</string>
+    <string name="metadata_fields_year">年份</string>
+    <string name="metadata_fields_genre">类型</string>
+    <string name="metadata_fields_region">地区</string>
+    <string name="metadata_fields_actors">演员</string>
+    <string name="metadata_fields_directors">导演</string>
+    <string name="metadata_fields_rating">评分</string>
+</resources>

@@ -21,7 +21,8 @@ public final class MetadataAccess {
     private static final MetadataRepository REPOSITORY = new MetadataRepository(
             List.of(new TmdbMetadataProvider(), new DoubanMetadataProvider(), new BangumiMetadataProvider()),
             new MetadataPreferences(),
-            source -> MetadataPreferences.isEnabled() && MetadataPreferences.isSourceEnabled(source), Clock.systemUTC());
+            source -> MetadataPreferences.isEnabled() && MetadataPreferences.isSourceEnabled(source),
+            Clock.systemUTC(), MetadataPreferences::fieldRules);
 
     private MetadataAccess() {}
 

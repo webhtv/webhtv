@@ -402,7 +402,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private DetailMetadata metadataOverlay;
     private DetailMetadata rawSourceMetadata;
     private DetailMetadata.Query rawMetadataQuery;
-    private String overlayRatingPlatform = "";
     private TmdbItem initialTmdbItem;
     private TmdbItem matchedTmdbItem;
     private JsonObject matchedTmdbDetail;
@@ -890,7 +889,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         metadataOverlay = null;
         rawSourceMetadata = null;
         rawMetadataQuery = null;
-        overlayRatingPlatform = "";
         useParse = false;
         detailTmdbPhotos.clear();
         detailTmdbPosters.clear();
@@ -3999,34 +3997,35 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
 
     private void applyOverlayRating(DetailMetadata overlay) {
         if (binding == null || binding.ratingsContainer == null) return;
-        DetailMetadata.Rating rating = overlay == null ? null : overlay.rating();
-        String platform = rating == null ? "" : "metadata:" + rating.source().name();
-        if (!TextUtils.isEmpty(overlayRatingPlatform) && !TextUtils.equals(overlayRatingPlatform, platform)) {
-            removeOverlayRatingChip(overlayRatingPlatform);
-        }
-        if (rating == null || TextUtils.isEmpty(platform)) {
-            overlayRatingPlatform = "";
-            syncLegacyRatingVisibility();
-            if (binding.ratingsContainer.getChildCount() == 0) binding.ratingsContainer.setVisibility(View.GONE);
-            return;
-        }
+        removeOverlayRatingChips();
         String key = ratingDisplayKey();
         binding.ratingsContainer.setTag(key);
-        String value = String.format(Locale.US, "%.1f/%d", rating.value(), rating.scale());
-        overlayRatingPlatform = platform;
-        addRatingChip(key, platform, value, ratingSourceColor(rating.source()));
-        TextView chip = findRatingChip(platform);
-        if (chip != null) chip.setText(ratingSourceLabel(rating.source()) + "  " + value);
+        if (overlay != null) {
+            for (DetailMetadata.Rating rating : overlay.ratings()) {
+                String platform = "metadata:" + rating.source().name();
+                String value = java.math.BigDecimal.valueOf(rating.value()).toPlainString() + "/" + rating.scale();
+                addRatingChip(key, platform, value, ratingSourceColor(rating.source()));
+                TextView chip = findRatingChip(platform);
+                if (chip != null) chip.setText(ratingSourceLabel(rating.source()) + "  " + value);
+            }
+        }
+        syncLegacyRatingVisibility();
+        binding.ratingsContainer.setVisibility(binding.ratingsContainer.getChildCount() == 0 ? View.GONE : View.VISIBLE);
     }
 
     private void syncLegacyRatingVisibility() {
-        DetailMetadata.Rating rating = metadataOverlay == null ? null : metadataOverlay.rating();
-        String overridden = rating == null ? "" : rating.source() == DetailMetadata.Source.TMDB ? "TMDB"
-                : rating.source() == DetailMetadata.Source.DOUBAN ? "豆瓣" : "";
+        List<String> overridden = new ArrayList<>();
+        if (metadataOverlay != null) {
+            for (DetailMetadata.Rating rating : metadataOverlay.ratings()) {
+                if (rating.source() == DetailMetadata.Source.TMDB) overridden.add("TMDB");
+                else if (rating.source() == DetailMetadata.Source.DOUBAN) overridden.add("豆瓣");
+                else if (rating.source() == DetailMetadata.Source.BANGUMI) overridden.add("Bangumi");
+            }
+        }
         for (int i = 0; i < binding.ratingsContainer.getChildCount(); i++) {
             View chip = binding.ratingsContainer.getChildAt(i);
             if (!(chip.getTag() instanceof RatingChipTag tag) || tag.platform().startsWith("metadata:")) continue;
-            chip.setVisibility(tag.platform().equals(overridden) ? View.GONE : View.VISIBLE);
+            chip.setVisibility(overridden.contains(tag.platform()) ? View.GONE : View.VISIBLE);
         }
     }
 
@@ -4043,9 +4042,13 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         return 0xFFFB7299;
     }
 
-    private void removeOverlayRatingChip(String platform) {
-        TextView existing = findRatingChip(platform);
-        if (existing != null) binding.ratingsContainer.removeView(existing);
+    private void removeOverlayRatingChips() {
+        for (int i = binding.ratingsContainer.getChildCount() - 1; i >= 0; i--) {
+            View chip = binding.ratingsContainer.getChildAt(i);
+            if (chip.getTag() instanceof RatingChipTag tag && tag.platform().startsWith("metadata:")) {
+                binding.ratingsContainer.removeView(chip);
+            }
+        }
     }
 
     private String displayTitle() {
