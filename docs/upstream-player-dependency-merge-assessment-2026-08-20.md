@@ -35,7 +35,8 @@
 - 组合差异：18 个单功能路径与各自已验证的提交 blob 完全一致；共同的三语言资源与本索引以 no-ff 集成。无冲突标记。
 - 合并后定向验证：Leanback ARM64 Debug 42/42，Mobile ARM64 Debug 32/32，共 74 项；failures/errors/skipped 均为 0。测试结果只覆盖列明的 QR、广告提示、净化与 Leanback 首焦类，不表示全量套件或设备相机/D-pad 实测。
 - 设备边界：本环境连接的 5557（SM-N9700）和 5561（HD1910）为手机，没有 TV-capable 设备；QR 摄像头实扫与电视遥控首焦未测。仅本地 dev1，不推送。
-- task guard merge commit：bbfa4affc75a7062f93a345609f3b5df5325851a；唯一恢复 tag：recovery/C-PR583-DEV1-INTEGRATION/20261204193900-bbfa4affc75a；本地，不推送。
+- task guard merge commit：bbfa4affc75a7062f93a345609f3b5df5325851a；恢复 tag：recovery/C-PR583-DEV1-INTEGRATION/20261204193900-bbfa4affc75a。用户随后授权推送及创建 dev1 → beta PR；dev1 与本轮五个功能/集成恢复标签已推送。
+- 发布前同步 beta：冻结 origin/beta@6dbb4050c9dfc9190230f1c72e64588cb75730c9（Merge PR #625）。其 tree 与共同基线 c66c14d3c5fdbe90f4d5cd88406d10cc72728da3 完全相同；合并后的 tree 与已验收 dev1@31d6bd507a10567629a23379e739091abf11b5e2 完全相同，仅本条记录新增。无冲突，无生产/测试/资源变更，因此沿用组合树 74/74 定向结果，不重跑构建。同步 merge 由 Task-Guard: C-PR583-BETA-SYNC 定位，恢复标签前缀 recovery/C-PR583-BETA-SYNC/；推送当前 dev1 和该新标签后创建中文 PR，不直接合入 beta。
 
 - `AD-NOTICE-01`（既有提示模块续修 / common）：PR #583 `091a5a494507ecd44f77577396621e520c399bdc` 仅提取广告拦截成功提示开关，默认开启、关闭不影响统计/去广/既有文案；独立实现 cef16f4e86a7687c8c3a573eaf6aea69416f5f30，双端编译及各27项定向测试通过（合计54）；已随 C-PR583-DEV1-INTEGRATION 本地合入，未推送；详见[唯一任务记录](AD-NOTICE-01-ad-notice-total-duration.md)。
 
