@@ -2,6 +2,8 @@ package com.fongmi.android.tv.ui.helper;
 
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.TmdbEpisode;
+import com.fongmi.android.tv.playback.vod.EpisodeLabel;
+import com.fongmi.android.tv.playback.vod.EpisodeLabelParser;
 
 public final class TmdbEpisodeMatcher {
 
@@ -14,6 +16,7 @@ public final class TmdbEpisodeMatcher {
     public static boolean shouldApply(Episode episode, TmdbEpisode tmdbEpisode) {
         if (isManualTarget(episode, tmdbEpisode)) return true;
         if (episode == null || tmdbEpisode == null || episode.getNumber() <= 0 || tmdbEpisode.getNumber() <= 0) return false;
+        if (!compatibleLabel(episode, tmdbEpisode.getTitle())) return false;
         if (episode.getNumber() == tmdbEpisode.getNumber()) return true;
         return episode.isTmdbEpisodeMapped()
                 && episode.getAutomaticTmdbEpisode() == tmdbEpisode
@@ -26,6 +29,7 @@ public final class TmdbEpisodeMatcher {
     public static boolean shouldApply(Episode episode, TmdbEpisode tmdbEpisode, int mappedNumber) {
         if (isManualTarget(episode, tmdbEpisode)) return true;
         if (episode == null || tmdbEpisode == null || episode.getNumber() <= 0 || mappedNumber <= 0) return false;
+        if (!compatibleLabel(episode, tmdbEpisode.getTitle())) return false;
         if (episode.getNumber() == tmdbEpisode.getNumber()) return tmdbEpisode.getNumber() == mappedNumber;
         return episode.isTmdbEpisodeMapped()
                 && episode.getAutomaticTmdbEpisode() == tmdbEpisode
@@ -45,7 +49,8 @@ public final class TmdbEpisodeMatcher {
                 && mappedNumber > 0
                 && tmdbEpisode.getSeasonNumber() == mappedSeason
                 && tmdbEpisode.getNumber() == mappedNumber
-                && tmdbEpisode.getSeasonNumber() >= 0;
+                && tmdbEpisode.getSeasonNumber() >= 0
+                && compatibleLabel(episode, tmdbEpisode.getTitle());
     }
 
     public static void clearManualMetadata(java.util.List<Episode> episodes) {
@@ -67,6 +72,7 @@ public final class TmdbEpisodeMatcher {
 
     public static boolean shouldApplyAutomatic(Episode episode, TmdbEpisode target, int number) {
         if (episode == null || target == null || episode.getNumber() <= 0 || number <= 0) return false;
+        if (!compatibleLabel(episode, target.getTitle())) return false;
         if (episode.getNumber() == target.getNumber()) return target.getNumber() == number;
         return episode.isTmdbEpisodeMapped() && episode.getAutomaticTmdbEpisode() == target
                 && target.getNumber() == number && target.getSeasonNumber() >= 0;
@@ -78,6 +84,30 @@ public final class TmdbEpisodeMatcher {
     }
 
     public static boolean shouldApply(Episode episode, int number, String tmdbTitle) {
-        return true;
+        return episode != null && compatibleLabel(episode, tmdbTitle);
+    }
+
+    private static boolean compatibleLabel(Episode episode, String tmdbTitle) {
+        EpisodeLabel source = metadataLabel(episode.getName());
+        EpisodeLabel target = metadataLabel(tmdbTitle);
+        boolean hasVarietyCue = source.isVariety() || target.isVariety()
+                || !source.part().isEmpty() && !target.part().isEmpty();
+        if (!hasVarietyCue) return true;
+        if (source.isAmbiguous() || target.isAmbiguous()) return false;
+        if ((source.isIssue() || target.isIssue()) && source.number() != null && target.number() != null
+                && !source.number().equals(target.number())) return false;
+        return source.part().equals(target.part())
+                && source.variant().equals(target.variant())
+                && source.isPreview() == target.isPreview()
+                && source.isSpecial() == target.isSpecial();
+    }
+
+    private static EpisodeLabel metadataLabel(String title) {
+        String label = title == null ? "" : title;
+        int colon = label.indexOf(':');
+        int fullWidthColon = label.indexOf('：');
+        if (fullWidthColon >= 0 && (colon < 0 || fullWidthColon < colon)) colon = fullWidthColon;
+        // 冒号后的剧情文案不是期数、上下期或版本证据。
+        return EpisodeLabelParser.parse(colon < 0 ? label : label.substring(0, colon));
     }
 }

@@ -123,6 +123,64 @@ public class TmdbEpisodeMatcherTest {
     }
 
     @Test
+    public void rejectsScreenshotLowerPartBoundToUpperPartAcrossAutomaticPaths() {
+        Episode source = Episode.create("[10.98G] 20261011 第1期下：目击狼人杀升级，小白安宇猜词再共脑", "https://example.test/lower");
+        TmdbEpisode upper = new TmdbEpisode(1, "第1期上：看见蔚蓝生机", "2026-10-10", "", "", 0, 0);
+        assertEquals(1, source.getNumber());
+        assertFalse(TmdbEpisodeMatcher.shouldApply(source, upper));
+        assertFalse(TmdbEpisodeMatcher.shouldApply(source, upper, 1));
+        assertFalse(TmdbEpisodeMatcher.shouldApplyAutomatic(source, upper, 1));
+        assertFalse(TmdbEpisodeMatcher.shouldApplyMapped(source, upper, 1, 1));
+        assertFalse(TmdbEpisodeMatcher.shouldApply(source, 1, upper.getTitle()));
+    }
+
+    @Test
+    public void preservesSamePartAndManualOverridesWithoutGuessingANewEpisodeNumber() {
+        Episode source = Episode.create("[10.98G] 20261011 第1期下：源站简介", "https://example.test/lower");
+        TmdbEpisode lower = new TmdbEpisode(1, "第1期下：不同的官方标题", "2026-10-11", "", "", 0, 0);
+        assertTrue(TmdbEpisodeMatcher.shouldApplyAutomatic(source, lower, 1));
+        assertTrue(TmdbEpisodeMatcher.shouldApply(source, 1, lower.getTitle()));
+        TmdbEpisode actualLower = new TmdbEpisode(2, "第1期下：不同的官方标题", "2026-10-11", "", "", 0, 0);
+        assertFalse(TmdbEpisodeMatcher.shouldApplyAutomatic(source, actualLower, 2));
+        source.setManualTmdbEpisode(actualLower, false);
+        assertTrue(TmdbEpisodeMatcher.shouldApply(source, actualLower));
+        assertTrue(TmdbEpisodeMatcher.shouldApply(source, actualLower, 2));
+        TmdbEpisode explicit = new TmdbEpisode(1, "第1期上：用户明确指定", "", "", "", 0, 0);
+        source.setManualTmdbEpisode(explicit, false);
+        assertTrue(TmdbEpisodeMatcher.shouldApply(source, explicit));
+        assertFalse(TmdbEpisodeMatcher.shouldApplyAutomatic(source, explicit, 1));
+    }
+
+    @Test
+    public void rejectsDifferentVarietyTracksAndUnknownSplitParts() {
+        for (String[] labels : new String[][] {
+                {"第1期下：源标题", "第1期：完整版"},
+                {"第1期：源标题", "第1期上：官方标题"},
+                {"第1期加更：源标题", "第1期正片：官方标题"},
+                {"第1期纯享：源标题", "第1期加更：官方标题"},
+                {"第1期下：源标题", "第2期下：官方标题"},
+                {"第1期预告：源标题", "第1期：官方标题"}}) {
+            Episode source = Episode.create(labels[0], "https://example.test/1");
+            TmdbEpisode target = new TmdbEpisode(1, labels[1], "", "", "", 0, 0);
+            assertFalse(labels[0] + " -> " + labels[1], TmdbEpisodeMatcher.shouldApplyAutomatic(source, target, 1));
+            assertFalse(labels[0] + " -> " + labels[1], TmdbEpisodeMatcher.shouldApply(source, 1, labels[1]));
+        }
+    }
+
+    @Test
+    public void handlesAsciiColonTraditionalLabelsAndPlotWordsWithoutTrackConfusion() {
+        Episode source = Episode.create("第１期（下）: 源站标题", "https://example.test/1");
+        assertFalse(TmdbEpisodeMatcher.shouldApplyAutomatic(source,
+                new TmdbEpisode(1, "第1期（上）：官方标题", "", "", "", 0, 0), 1));
+        Episode extra = Episode.create("第一期加更：源标题", "https://example.test/extra");
+        assertTrue(TmdbEpisodeMatcher.shouldApplyAutomatic(extra,
+                new TmdbEpisode(1, "第1期加更: 官方标题", "", "", "", 0, 0), 1));
+        Episode drama = Episode.create("第1集：一路向下", "https://example.test/drama");
+        assertTrue(TmdbEpisodeMatcher.shouldApplyAutomatic(drama,
+                new TmdbEpisode(1, "第1集：纯享生活", "", "", "", 0, 0), 1));
+    }
+
+    @Test
     public void rejectsWhenSourceNumberMismatchesTmdb() {
         // 新逻辑：文件名有明确集号时，必须与 TMDB 集号一致才匹配
         // 即使 mappedNumber 说它是第1集，但文件名是"第14集"，就不应该匹配到 TMDB 第1集
