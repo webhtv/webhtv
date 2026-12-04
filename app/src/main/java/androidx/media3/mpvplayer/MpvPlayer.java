@@ -207,6 +207,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             new java.util.concurrent.atomic.AtomicLong();
     private record PropertyUpdate(long generation, Object value, long receivedNanos) {}
     private boolean pendingQueuedSubtitles;
+    private boolean videoDisabledByUser;
+    private long videoRecoveryInterruption;
     private final MpvCacheTimeState cacheTimeState;
     private final MpvSeekPositionState seekPositionState;
     private final MpvMediaReplacementCoordinator mediaReplacementCoordinator;
@@ -600,6 +602,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         boolean hadActiveMedia = mediaItem != null && (fileLoaded || loadStarted || playbackState != Player.STATE_IDLE);
         cancelScheduledTrackRefresh();
         mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(0);
+        videoDisabledByUser = false;
+        videoRecoveryInterruption++;
         initialSeekPositionMs = mediaItem != null && startPositionMs > 0
                 ? startPositionMs : C.TIME_UNSET;
         loadStartPositionMs = C.TIME_UNSET;
@@ -710,6 +714,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
 
     @Override
     protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
+        if (this.playWhenReady != playWhenReady) videoRecoveryInterruption++;
         this.playWhenReady = playWhenReady;
         hlsProxy.setPlaybackPaused(!playWhenReady);
         updateHlsAdBoundary(cachedPositionMs);
@@ -770,6 +775,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     }
 
     private ListenableFuture<?> seekToPosition(long positionMs, boolean automaticAdSkip) {
+        videoRecoveryInterruption++;
         if (positionMs == C.TIME_UNSET) positionMs = 0;
         if (discMenuActive) return Futures.immediateVoidFuture();
         long fromMs = cachedPositionMs;
@@ -1452,6 +1458,18 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
      * submission evidence, not a physical display presentation timestamp. */
     public boolean hasSubmittedVideoFrame() {
         return videoFrameSubmitted;
+    }
+
+    public long videoRecoveryInterruption() { return videoRecoveryInterruption; }
+
+    public long observedVideoRecoveryPositionMs() { return cachedPositionMs; }
+
+    public boolean hasMissingVideoOutput() {
+        return mediaItem != null && fileLoaded && playbackRestarted && !released && !stopping && !eofReached
+                && vodQueue == null && cachedPositionMs > 0 && isPlayingInternal() && !cachedNativeSeeking && !seekPositionState.hasTarget()
+                && !videoFrameSubmitted && !firstVideoFrameReported && !videoDisabledByUser
+                && !isDisabledTrackChoice(config.extraOptions().get("vid"))
+                && currentTracks.containsType(C.TRACK_TYPE_VIDEO);
     }
 
     private boolean reportFirstSubmittedVideoFrame() {
@@ -2188,6 +2206,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 slot.transitioned = true;
                 propertySnapshot.beginFile(slot.baseGeneration + 1);
                 mediaItem = slot.item;
+                videoDisabledByUser = false;
                 currentPlayableUri = slot.protectedUri;
                 currentLikelyHls = isLikelyHls(mediaItem, currentPlayableUri);
                 currentLikelyDash = isLikelyDash(mediaItem, currentPlayableUri);
@@ -2679,6 +2698,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 }
             }
             case "seeking" -> {
+                if (Boolean.TRUE.equals(value) && !cachedNativeSeeking) videoRecoveryInterruption++;
                 cachedNativeSeeking = Boolean.TRUE.equals(value);
                 if (cachedNativeSeeking) localProxyTailProof.clear();
             }
@@ -2703,6 +2723,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             case "demuxer-cache-state/eof-cached" -> cachedCacheEof = Boolean.TRUE.equals(value);
             case "pause" -> {
                 if (value instanceof Boolean paused) {
+                    if (paused) videoRecoveryInterruption++;
                     boolean activeMedia = fileLoaded
                             && !stopping
                             && !eofReached
@@ -2723,6 +2744,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             }
             case "paused-for-cache" -> {
                 boolean nextLoading = Boolean.TRUE.equals(value);
+                if (nextLoading && !loading) videoRecoveryInterruption++;
                 int nextPlaybackState = playbackState;
                 if (nextLoading) nextPlaybackState = Player.STATE_BUFFERING;
                 else if (playbackState == Player.STATE_BUFFERING && fileLoaded && playbackRestarted) nextPlaybackState = Player.STATE_READY;
@@ -3038,6 +3060,10 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     }
 
     private void setMpvTrack(int type, String mpvId) {
+        if (type == C.TRACK_TYPE_VIDEO) {
+            videoRecoveryInterruption++;
+            videoDisabledByUser = isDisabledTrackChoice(mpvId);
+        }
         if (!initialized) return;
         String property = mpvTrackProperty(type);
         if (property == null) return;

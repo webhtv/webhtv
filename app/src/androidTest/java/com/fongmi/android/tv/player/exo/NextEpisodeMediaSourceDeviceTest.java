@@ -1069,6 +1069,7 @@ public class NextEpisodeMediaSourceDeviceTest {
         assertTrue("existing user setting must permit next preload", PreloadSetting.isNextEpisodePreload());
         boolean expectQueue = "true".equals(InstrumentationRegistry.getArguments().getString("esp14ProxyQueue"));
         boolean expectMpv = "true".equals(InstrumentationRegistry.getArguments().getString("esp14MpvProxy"));
+        boolean verifyAutoDecode = "true".equals(InstrumentationRegistry.getArguments().getString("esp14AutoDecodeRecovery"));
         if (expectMpv) {
             assertTrue(expectQueue);
             PlayerSetting.putPlayer(PlayerSetting.MPV);
@@ -1133,7 +1134,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                         + " ownerItem=" + (nativeOwner != null && nativeOwner.getCurrentMediaItem() != null)
                         + " samePlayer=" + (playing == nativeOwner));
                 if (nativeOwner == null || nativeOwner.getCurrentMediaItem() == null) return false;
-                if (expectMpv && nativeOwner.getPlaybackState() == Player.STATE_READY
+                if (expectMpv && !verifyAutoDecode && nativeOwner.getPlaybackState() == Player.STATE_READY
                         && matchedSoftMpv.compareAndSet(false, true)) {
                     localProxyOwnerManager(page.get()).toggleDecode();
                     requestedPlay.set(false);
@@ -1143,6 +1144,47 @@ public class NextEpisodeMediaSourceDeviceTest {
                 if (requestedPlay.compareAndSet(false, true)) nativeOwner.play();
                 return nativeOwner.getPlaybackState() == Player.STATE_READY;
             }, 60_000, "same source must finish foreground resolution and reach READY");
+            if (verifyAutoDecode) {
+                var originalPlayer = player.get();
+                var owner = localProxyOwnerManager(page.get());
+                Object originalEngine = diagnosticField(owner, "engine");
+                Object originalSpec = diagnosticField(owner, "spec");
+                var originalUri = new AtomicReference<String>();
+                main(() -> {
+                    originalUri.set(originalPlayer.getCurrentMediaItem().localConfiguration.uri.toString());
+                    assertTrue("test must reproduce hard mode, not switch manually", owner.isHardDecode());
+                    assertFalse("the failing input must not already have a video frame", ((androidx.media3.mpvplayer.MpvPlayer) originalPlayer).hasSubmittedVideoFrame());
+                    owner.setSpeed(1.25f); owner.setRepeatOne(true);
+                    originalPlayer.seekTo(10_000); originalPlayer.play();
+                });
+                awaitTransitionRecorder(instrumentation, journal);
+                awaitPage(() -> {
+                    journal.capture();
+                    var active = localProxyOwnerPlayer(page.get());
+                    lastState.set("autoDecode hard=" + owner.isHardDecode() + " playerChanged=" + (active != originalPlayer)
+                            + " state=" + (active == null ? -1 : active.getPlaybackState())
+                            + " frame=" + owner.hasRenderedVodFrame());
+                    if (active != null) player.set(active);
+                    return !owner.isHardDecode() && active != originalPlayer && owner.hasRenderedVodFrame() && active.isPlaying();
+                }, 30_000, "READY without video must automatically recover and submit a real software frame");
+                org.junit.Assert.assertSame("recovery retains the engine owning protected proxy tasks", originalEngine, diagnosticField(owner, "engine"));
+                org.junit.Assert.assertSame(originalSpec, diagnosticField(owner, "spec"));
+                main(() -> {
+                    assertEquals(originalUri.get(), player.get().getCurrentMediaItem().localConfiguration.uri.toString());
+                    assertTrue("recovery must preserve the resumed position", player.get().getCurrentPosition() >= 10_000);
+                    assertEquals(1.25f, owner.getSpeed(), 0.001f);
+                    assertTrue(owner.isRepeatOne()); assertTrue(player.get().getPlayWhenReady());
+                });
+                var resumed = new java.util.concurrent.atomic.AtomicLong();
+                main(() -> resumed.set(player.get().getCurrentPosition()));
+                awaitPage(() -> player.get().isPlaying() && player.get().getCurrentPosition() >= resumed.get() + 3_000,
+                        8_000, "the software successor must keep producing playback after recovery");
+                assertTrue("same helper task must survive the renderer rebuild", localProxyStatus(originalUri.get()).has(LocalProxyPreloadTask.taskIdFor(originalUri.get())));
+                var report = new android.os.Bundle();
+                report.putString("stream", "ESP14_AUTO_DECODE_OK sameEngine=true sameSpec=true sameHelper=true preservedPosition=true speed=1.25 repeat=true realFrame=true\n");
+                instrumentation.sendStatus(2, report);
+                return;
+            }
             main(() -> {
                 assertTrue(expectMpv ? player.get() instanceof androidx.media3.mpvplayer.MpvPlayer : player.get() instanceof ExoPlayer);
                 currentProxy.set(player.get().getCurrentMediaItem().localConfiguration.uri.toString());

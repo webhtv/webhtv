@@ -150,6 +150,56 @@ public class MpvPreparedVodAdvanceTest {
         } finally { player.release(); }
     }
 
+    @Test public void mpvRecoveryEpochObservesEventsBetweenPeriodicSamples() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build());
+        try {
+            player.setMediaItem(androidx.media3.common.MediaItem.fromUri("https://media.example/clip.mp4"));
+            long initial = player.videoRecoveryInterruption();
+            var ready = MpvPlayer.class.getDeclaredMethod("handleSetPlayWhenReady", boolean.class); ready.setAccessible(true);
+            ready.invoke(player, true); ready.invoke(player, false); ready.invoke(player, true);
+            assertTrue(player.videoRecoveryInterruption() > initial); initial = player.videoRecoveryInterruption();
+            player.setTrackSelection(androidx.media3.common.C.TRACK_TYPE_VIDEO, "no");
+            player.setTrackSelection(androidx.media3.common.C.TRACK_TYPE_VIDEO, "auto");
+            assertTrue(player.videoRecoveryInterruption() > initial); initial = player.videoRecoveryInterruption();
+            var seek = MpvPlayer.class.getDeclaredMethod("seekToPosition", long.class, boolean.class); seek.setAccessible(true);
+            seek.invoke(player, 10000L, false);
+            assertTrue(player.videoRecoveryInterruption() > initial); initial = player.videoRecoveryInterruption();
+            var property = MpvPlayer.class.getDeclaredMethod("handleProperty", String.class, Object.class); property.setAccessible(true);
+            property.invoke(player, "seeking", true); property.invoke(player, "seeking", false);
+            assertTrue(player.videoRecoveryInterruption() > initial);
+        } finally { player.release(); }
+    }
+
+    @Test public void mpvReadyWithoutSubmittedVideoIsRecoverableUnlessUserDisabledIt() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build());
+        var video = new androidx.media3.common.Format.Builder().setSampleMimeType("video/hevc").build();
+        var tracks = new androidx.media3.common.Tracks(java.util.List.of(new androidx.media3.common.Tracks.Group(
+                new androidx.media3.common.TrackGroup("video", video), false,
+                new int[]{androidx.media3.common.C.FORMAT_HANDLED}, new boolean[]{false})));
+        var eligible = MpvPlayer.class.getMethod("hasMissingVideoOutput");
+        try {
+            player.setMediaItem(androidx.media3.common.MediaItem.fromUri("http://127.0.0.1:5000/proxy/owned"));
+            set(player, "fileLoaded", true); set(player, "playbackRestarted", true);
+            set(player, "playWhenReady", true); set(player, "loading", false);
+            set(player, "playbackState", androidx.media3.common.Player.STATE_READY); set(player, "currentTracks", tracks);
+            set(player, "cachedPositionMs", 10_000L);
+            assertEquals("recovery samples native callbacks, not extrapolated UI progress", 10_000L, player.observedVideoRecoveryPositionMs());
+            assertEquals("unselected HEVC after native vid=no must still count as video input", true, eligible.invoke(player));
+            set(player, "videoFrameSubmitted", true); assertEquals(false, eligible.invoke(player));
+            set(player, "videoFrameSubmitted", false); set(player, "playWhenReady", false); assertEquals(false, eligible.invoke(player));
+            set(player, "playWhenReady", true); set(player, "cachedNativeSeeking", true); assertEquals(false, eligible.invoke(player));
+            set(player, "cachedNativeSeeking", false); set(player, "currentTracks", androidx.media3.common.Tracks.EMPTY); assertEquals(false, eligible.invoke(player));
+            set(player, "currentTracks", tracks);
+            player.setTrackSelection(androidx.media3.common.C.TRACK_TYPE_VIDEO, "no");
+            set(player, "currentTracks", tracks);
+            assertEquals("explicit user-disabled video is not a decoder failure", false, eligible.invoke(player));
+            player.setTrackSelection(androidx.media3.common.C.TRACK_TYPE_VIDEO, "auto");
+            set(player, "currentTracks", tracks); assertEquals(true, eligible.invoke(player));
+        } finally { player.release(); }
+    }
+
     @Test public void wholeNativeNodeProtectsOnlyTheSameUnseekingProxyInput() throws Exception {
         var context = org.robolectric.RuntimeEnvironment.getApplication();
         var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build());

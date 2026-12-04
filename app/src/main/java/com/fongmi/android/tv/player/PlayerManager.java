@@ -161,6 +161,8 @@ public class PlayerManager implements ParseCallback {
     private final Runnable liveDanmakuMetricsRunnable;
     private final Runnable networkProtectionRunnable;
     private final Runnable playbackTelemetryRunnable;
+    private final com.fongmi.android.tv.player.mpv.MpvVideoOutputRecovery mpvVideoOutputRecovery =
+            new com.fongmi.android.tv.player.mpv.MpvVideoOutputRecovery();
     private final Callback callback;
     private final DynamicLutEffect dynamicLutEffect;
     private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener;
@@ -343,6 +345,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void release() {
+        mpvVideoOutputRecovery.clear();
         prepareSeq++;
         lutApplySeq++;
         prepareTerminalRelease();
@@ -6596,7 +6599,26 @@ public class PlayerManager implements ParseCallback {
     private void publishPlaybackTelemetryTick() {
         if (!playbackAutoSession.active()) return;
         publishPlaybackTelemetry();
+        maybeRecoverMpvVideoOutput(SystemClock.elapsedRealtime());
         schedulePlaybackTelemetry();
+    }
+
+    private void maybeRecoverMpvVideoOutput(long now) {
+        if (!(engine instanceof MpvPlayerEngine mpv) || !(player instanceof MpvPlayer nativeMpv) || spec == null) {
+            mpvVideoOutputRecovery.clear();
+            return;
+        }
+        boolean eligible = mpv.isHard() && PlaybackPerformanceSetting.isDecoderFallbackEnabled()
+                && !isDv7NativeAttemptRequested() && !mpv.isDv7P81Active() && !mpv.isDv7FelOutputEnabled()
+                && !mpvHlsManagedReload && nativeMpv.hasMissingVideoOutput();
+        if (!mpvVideoOutputRecovery.shouldRecover(spec, now, eligible, mpv.hasSubmittedVideoFrame(),
+                nativeMpv.observedVideoRecoveryPositionMs(), nativeMpv.videoRecoveryInterruption())) return;
+        hardDecodeSwitchRetryArmed = false;
+        softDecodeFallbackAttempted = true;
+        PlaybackTrace.log("switch-decode", playbackTrace.current(),
+                "auto software mode: MPV READY without video frame; preserve media position=%d", getPosition());
+        mpv.setDecode(PlayerEngine.SOFT);
+        rebuildAndRestartMpv(false, "no-video-frame-software");
     }
 
     private void publishPlaybackTelemetry() {

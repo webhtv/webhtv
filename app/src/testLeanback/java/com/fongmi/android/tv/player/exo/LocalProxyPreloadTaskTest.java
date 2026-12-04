@@ -413,7 +413,10 @@ public class LocalProxyPreloadTaskTest {
             var resolve = androidx.media3.mpvplayer.MpvPlayer.class.getDeclaredMethod("nativePlayableUri", androidx.media3.common.MediaItem.class);
             resolve.setAccessible(true);
             assertEquals(transport.playbackUrl(), resolve.invoke(engine.getPlayer(), engine.getPlayer().getCurrentMediaItem()));
-            engine.rebuild(new androidx.media3.common.Player.Listener() {}); engine.start(spec, 0, false);
+            engine.setDecode(com.fongmi.android.tv.player.engine.PlayerEngine.SOFT);
+            engine.rebuild(new androidx.media3.common.Player.Listener() {}); engine.start(spec, 12_345, false);
+            assertFalse("recovery must enter the explicit software output path", engine.isHard());
+            assertEquals(12_345, engine.getPlayer().getCurrentPosition());
             assertEquals(task.playbackUrl(), engine.getPlayer().getCurrentMediaItem().localConfiguration.uri.toString());
             assertEquals(transport.playbackUrl(), resolve.invoke(engine.getPlayer(), engine.getPlayer().getCurrentMediaItem()));
             task.close(); assertEquals("same-media recovery must retain the owned helper", 2, tasks.size());

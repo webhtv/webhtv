@@ -696,3 +696,37 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - 宿主重启丢失/tmp旧原始文件（记录中的旧路径仅历史出处）；最终关键录屏、完整日志、current-run JSON、XML、包/签名/安装/launch证据均已落非tmp的同一持久目录。仓库仅代码/测试/文档，不包含媒体原始URL凭据、用户数据库或配置。Session未记录subagent允许列表，children按默认继承；未宣称受强制模型路由。
 
 **Recovery anchor（MPV预载与字幕已完成并正式安装）**：`E-SP14-mpv-proxy-handoff`基线`d755cedf9866d09805e669293ba137a38b9f4121`、initialdirty0；15任务文件为同一原子单元（8生产/5测试/2文档）。最后完整MPV两场、持续外字幕/弹幕、Exo保护、定向JVM与双端build俱过，最后reviewready，无未路由缺陷。5561正式包已16:52:17同签名原位更新，数据身份保留、installed/localSHA9989dce6…3294c一致且启动成功；不改native/Lua/依赖，无push。唯一下一步：task_guard finish原子commit并立即建annotated recovery/E-SP14-mpv-proxy-handoff标签；随后向用户交付，不再展开新验证。
+
+### MPV硬解无首帧自动恢复续修计划（2026-12-04 17:35 UTC+8）
+- 用户截图17:12第8集硬解封面/进度走，并明确“请完善”；自动记忆快照不是保存请求，不写RuntimeMemory。正式4c69559014dd5ff5bf83e7357ce22fb032a10eb9(16:52:17)只读日志持久保存E-SP14-mpv-decode-failure，17:12:05 HARDstart，07 READY，09 vid=no/aid1，FIRST_FRAME始终0，fallbacksettingtrue。此前预载实际源软解通过不能证明这项恢复。
+- 未改过的PlayerManager恢复有空档：普通timeout在nonIDLE撤销，Exo-onlymaybeFallbackToSoftDecode忽略MPV，MPVstrictHW关闭native软回退。方案比较：不变留封面；直接开启nativefallback会在mediacodec_embed下混用softwareframe且UI仍硬解，不采纳；补应用层有边界的硬→软rebuild采用现有rebuildAndRestartMpv，保持同spec位置/速度/repeat/playWhenReady/已拥有任务，而非release新engine。无需更改native/JNI/Lua/依赖，普通App缺失guard补正不重走上游研究。
+- L2Clear/Lead-Core，guardE-SP14-mpv-no-frame-recovery base4c69559014dd5ff5bf83e7357ce22fb032a10eb9初始clean。许可仅在MPV硬解、允许decoderfallback、存在视频轨、native真实ready/playing但无submittedframe、无用户显式禁video/seek/特定DV恢复时，现有5秒telemetry轮询连续观察5秒后每spec一次自动SOFT；已有FIRST_FRAME或本集成功过video不因seek重复fallback。Exo/纯音频/关闭fallback/新媒体/暂停不误触发。旧普通startup超时不全局修改，仅本缺失视频路径独立受现有telemetry驱动。
+- 先purecontroller与真实MpvPlayer状态RED测试，再manager桥接状态保留，最后隔离包同源硬解自然呈现auto-switch/firstframe/position+ownedtask。最小档约17:50目标，所有证据非/tmp留存；正式包不变直至验收通过。只读mpv-recovery-contract-check独立核对existingrebuild/userintent，run1/3。
+
+### 硬解无画面恢复实现与验证（2026-12-04 17:52 UTC+8）
+- 已实现MpvVideoOutputRecovery：按PlaySpec对象绑定每media预算、连续eligible缺帧至少5秒才一次，已出过frame粘性抑制后续seek误触，clockreverse/newmedia重置待观察，paused/disabled/ineligible不消耗。MpvPlayer.hasMissingVideoOutput要求视频trackinventory即使unselected、fileLoaded/RESTART/READYplaying/position>0/无queue/seek/真实frame缺失，配置vid=no和用户setMpvTrack(no)排除；新media/naturalcommit清manualflag，auto/恢复video解除。
+- PlayerManager existing5s playbackTelemetryTick发布后调用，不依赖被READY移除的startupRunnable。硬解且decoderfallback开，排除DV7native/P81/FEL及managedHLSreload，确认后明确decodeSOFT再调用existingrebuildAndRestartMpv(false)。保留sameengine/samespec/proxyowner，position/speed/repeat/playWhenReady原方法捕获重建；不设置UI假首帧不改nativehardfallback设置。
+- no-frame-red.log缺控制器(编译RED)；no-frame-green及proof-build中19Mobile（controller3/nativeengine14/hwpolicy2）＋Leanback37helper实际任务测试0failures=56测试；explicitMpvAndRendererRebuildKeep...现包含SOFT/rebuild/start12345位置保留、samehelperURI/actualrelay、active任务不删、最终deleteonlyown。AndroidTest初次仅assertSame导入缺失编译失败，已qualify，未改变断言，也不重复已过56tests。
+- optIn原源新增esp14AutoDecodeRecovery分支保留默认HARD，不再manualtoggle。READY必须无frame，seek10000/speed1.25/repeattrue，等待owner自动soft+player重建但sameengine/spec/helper、真实submittedframe、后续播放至少3秒。只装adaptiveproof，formal仍16:52:17。首轮automatic-hard-soft-1第8集正在录屏；matchedsoft原预载测试分支未变。
+
+**Recovery anchor（MPV无帧自动恢复隔离实机中）**：guardE-SP14-mpv-no-frame-recovery active，base4c69559014dd5ff5bf83e7357ce22fb032a10eb9初始clean。新pure恢复控制器＋MpvPlayer意图/视频证据＋Managerexistingtelemetry，56定向JVM绿，AndroidTest导入修正后重包并实机。readonlycontractreviewrun2/3待回，actualautomatic-hard-soft-1正在第8集硬解复现、必须自动SOFT与真实画面，不可人工切解码蒙混。唯一下一步收device/review，若通过做相邻预载/字幕相关保护并原子交付；正式不提前更新。
+
+### 无首帧自动恢复最终验收（2026-12-04 18:23 UTC+8）
+- review run2两项真实缺口已修：cachedPosition>0不是推进证据；两次5秒轮询间暂停/恢复或seek/off-auto不能漏掉。recovery-interruption-red.log 5tests2failed；控制器改为observed原生位置前进、opaque interruption epoch变更立即清待确认计时但不重置已消耗budget。MpvPlayer实际app pause/resume、seek、native seeking/pause/cache pause、video选择/新media都更新epoch，三项旧控制器测试+两项新行为测试通过。
+- 进一步核实UIgetCurrentPosition是PositionSupplier extrapolating，Manager最终使用observedVideoRecoveryPositionMs(cachedPositionMs)而非推算值；保持界面进度不改。native-position-build40秒通过，最终Mobile20（policy5+engine15）/Leanback37（owned helper）各0failure/error/skip，前版hardwarepolicy2已通过且无后续相关改动，不把重复矩阵叠加为更多独立测试。
+- 独立mpv-recovery-contract-check最终run3/3 ready：确认actual原生推进、inter-tickepoch防误触、sameengine/spec/active lease保留、音频only/useroff/paused/seek/firstframe已出/DV7P81FEL和managedHLSreload排除。原owner CRITICAL猜测已撤回，经既有真实helperowner回归证明不删除active任务。
+- automatic-hard-soft-1仪器测试读Player在非main线程失败，尚未触发回退，不冒充生产失败；修test main读后automatic-hard-soft-2.log完整OK1，原默认HARD不人工toggle，第8集自动软解、真正submittedframe与sameengine/samespec/samehelper、position≥10000、1.25speed/repeattrue/playWhenReadytrue、持续后续3000ms全部过。
+- 真实时戳：18:04:05.000硬解start；18:04:17.047 auto software recovery position21977，17.422 sameengineSOFTstart21978，19.325首帧；native自动确认含现有5秒轮询，不能声称总延迟固定5秒或瞬时恢复。录屏15.775s及before/after明确第8集无画面→实际人物视频，Lead已看图。没有虚假firstframe、无人工切解码。
+- recovery-protection.log OK3，Exo owned proxy native queue与MPV自然/手动外字幕弹幕均过，选轨后持续显示cue（native2.875s和8.167s）。不重做已确认整个预载性能矩阵；本改动仅无帧failure恢复入口，旧Exo恢复和MPV预载策略未动。
+- 预计17:50未达：两项review安全缺口需行为redgreen及真实UI时钟纠正、AndroidTest main-thread修复，均基于具体证据；不为了赶时间省去用户意图和原生推进检查。现停止所有可选探索，完成正常包+原位部署+原子commit/tag。所有新证据位于非tmp目录E-SP14-mpv-no-frame-recovery，正式包此时仍16:52:17。
+
+**Recovery anchor（MPV无首帧恢复验收通过，正式打包中）**：guardE-SP14-mpv-no-frame-recovery active，base4c69559014dd5ff5bf83e7357ce22fb032a10eb9 initialclean。3生产（Manager/MpvPlayer/newpolicy）、4定向tests、原E-SP14及index文档同一任务未提交；默认HARD第8集真实autoSOFT+首帧/位置/速度/repeat/helper保留OK1，20+37关联JVM绿，MPV字幕/Exo保护OK3，review3ready，Leadaccepted。唯一下一步：收formal-build后同签名原位安装正式5561核对UID/data/APKSHA/启动，guard finish原子commit+annotated恢复tag，无push。
+
+### MPV无首帧恢复正式交付（2026-12-04 18:41 UTC+8）
+- 正常arm64包formal-build.log BUILD SUCCESSFUL25秒，applicationId=com.fongmi.android.tv、仅arm64-v8a，签名SHA256仍32d245c5deda22a35c7a0b7cbecfc5d0c9eee62d5b56b53a7473467c4cd8df2e。原位install-r-t Success，lastUpdateTime=2026-12-04 18:41:49；UID10148和firstInstallTime=2026-12-02 21:11:09不变，正式数据库tv/主偏好大小与mtime安装前后完全一致，未卸载未清数据。
+- 当前正常APK与devicebase.apk SHA256均`cff1ea7aa39fab04863c88708577f6068ce9afdf9b8cbd669b0f7f8aebb56c63`；候选归档webhtv-mpv-auto-decoder-recovery-arm64-v8a-debug.apk，之前正式包归档formal-before.apk/SHA256。HomeActivity Statusok，TotalTime2042ms。安装验收仅包/数据/启动，不冒充又播放原源。最终所有日志/录像/XML/包在/home/maple/orca/workspaces/webhtv/dottyback-evidence/E-SP14-mpv-no-frame-recovery/。
+- 当前代码从原4c695590…原子独立变化3生产文件（MpvPlayer/PlayerManager/MpvVideoOutputRecovery）、4定向测试和2原任务文档。最后57关联JVM（20Mobile+37Leanback）零失败，未改hardware-policy2先前成功不重复计入；双端编译/proofAPK/正式包构建过。第8集默认硬解至自动软解真实画面OK1，保留sameengine/spec/URI/activehelper，nativeposition/speed1.25/repeat/playWhenReady验证。保护用例3项（Exoowned native队列+MPV自然/手动外字幕弹幕）全过，最终独立reviewrun3ready且Lead读最终diff。
+- review发现的“正位置并非推进”“暂停/seek/off-auto在轮询之间漏重置”已用actualRED2failed→GREEN和handler epoch测试修复；Lead发现公开位置是推算时钟，改取原生cachedPosition，未动UI。初次devicewrong-thread是测试读取错误，已改为main并仅重跑未通过阶段。不会启动无视频媒体或用户显式vid=no，不会在本集已出首帧后因seek重试，DV7/P81/FEL/HLSmanaged及未稳定/native播放不满足仍交原专用回退。
+- 恢复不改native硬解严格策略、不偷偷混用softwareframes，而在失效确认后明确切SOFT使用适合输出；只走现有same-media重建，不删除独立代理任务、不再次resolve。保留原30秒raw/两次预载、字幕/弹幕/cache策略。不存在所有编码零延迟保证：约5秒确认窗口叠加现有轮询与设备重建耗时，测试本次恢复触发到首帧约2.28秒、从最初request到首帧约14.64秒，不能写成固定5秒切换或无等待。
+
+**Recovery anchor（MPV无首帧自动恢复已验收并正式安装）**：guard E-SP14-mpv-no-frame-recovery，base`4c69559014dd5ff5bf83e7357ce22fb032a10eb9` initialdirty0。9个task-owned文件，57定向JVM/双端/proofAPK＋第8集真实自动软解画面/状态保留＋3项保护验证均通过，最后reviewready、所有已发现风险已路由修正。5561正式包18:41:49同签名原位更新，数据身份保留、installed/localSHA`cff1ea7aa39fab04863c88708577f6068ce9afdf9b8cbd669b0f7f8aebb56c63`一致且启动正常。唯一下一步task_guard finish原子提交并立即annotated recovery/E-SP14-mpv-no-frame-recovery标签；不改native/Lua/依赖，不push，不追加验证。
