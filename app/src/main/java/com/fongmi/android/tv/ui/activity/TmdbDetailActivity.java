@@ -114,6 +114,7 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.setting.DetailRuntimeModePolicy;
 import com.fongmi.android.tv.setting.TmdbSourceState;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.fongmi.android.tv.ui.dialog.MetadataGalleryDialog;
 import com.fongmi.android.tv.ui.detail.DetailModeHost;
 import com.fongmi.android.tv.ui.detail.EnhancedDetailController;
 import com.fongmi.android.tv.ui.detail.FusionDetailController;
@@ -399,6 +400,9 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private TmdbItem activeSourceItem;
     private DetailRuntimeModePolicy.Decision activeRuntimeDecision;
     private DetailMetadataSession metadataSession;
+    private final List<MaterialButton> metadataGalleryActions = new ArrayList<>();
+    private List<String> metadataGalleryPhotos = List.of();
+    private MetadataGalleryDialog metadataGalleryDialog;
     private DetailMetadata metadataOverlay;
     private DetailMetadata rawSourceMetadata;
     private DetailMetadata.Query rawMetadataQuery;
@@ -841,6 +845,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void resetDetailState() {
+        resetMetadataGallery();
         cancelAiSeasonAnalysis(false);
         closeInlineSearch();
         tmdbConfig = TmdbConfig.effectiveCurrent();
@@ -949,6 +954,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         binding.rematch.setOnClickListener(view -> onRematchActionClicked());
         binding.rematchTop.setOnClickListener(view -> onRematchActionClicked());
         binding.rematchFusion.setOnClickListener(view -> onRematchActionClicked());
+        initMetadataGalleryActions();
         binding.episodeTitle.setOnClickListener(view -> showManualTmdbSeasonDialog());
         binding.rematch.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });
         binding.rematchTop.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });
@@ -2137,6 +2143,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         setDetailActionButton(binding.rematch, colors);
         setDetailActionButton(binding.rematchTop, colors);
         setDetailActionButton(binding.rematchFusion, colors);
+        for (MaterialButton action : metadataGalleryActions) setDetailActionButton(action, colors);
         setDetailActionButton(binding.changeSource, colors);
         setDetailActionButton(binding.changeSourceDetail, colors);
         setDetailActionButton(binding.themeModeTop, colors);
@@ -2614,6 +2621,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void loadContent(@Nullable TmdbBundle reusableBundle) {
+        resetMetadataGallery();
         metadataOverlay = null;
         rawSourceMetadata = null;
         rawMetadataQuery = null;
@@ -3952,6 +3960,68 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 });
     }
 
+    private void initMetadataGalleryActions() {
+        MaterialButton detail = addMetadataGalleryAction(binding.rematch);
+        MaterialButton fusion = addMetadataGalleryAction(binding.rematchFusion);
+        (modeController.isFusionMode() ? fusion : detail).setId(R.id.metadataGalleryAction);
+    }
+
+    private MaterialButton addMetadataGalleryAction(MaterialButton anchor) {
+        ViewGroup parent = (ViewGroup) anchor.getParent();
+        MaterialButton action = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        action.setId(View.generateViewId());
+        action.setText(R.string.metadata_gallery_action);
+        action.setTextSize(TypedValue.COMPLEX_UNIT_PX, anchor.getTextSize());
+        action.setTypeface(anchor.getTypeface());
+        action.setAllCaps(false);
+        action.setSingleLine(true);
+        action.setEllipsize(TextUtils.TruncateAt.END);
+        action.setIncludeFontPadding(anchor.getIncludeFontPadding());
+        action.setMinWidth(anchor.getMinWidth());
+        action.setMinimumWidth(anchor.getMinimumWidth());
+        action.setMinHeight(anchor.getMinHeight());
+        action.setMinimumHeight(anchor.getMinimumHeight());
+        action.setPaddingRelative(anchor.getPaddingStart(), anchor.getPaddingTop(), anchor.getPaddingEnd(), anchor.getPaddingBottom());
+        action.setInsetTop(anchor.getInsetTop());
+        action.setInsetBottom(anchor.getInsetBottom());
+        action.setVisibility(View.GONE);
+        action.setOnClickListener(view -> showMetadataGallery());
+        ViewGroup.LayoutParams params = parent instanceof FlexboxLayout
+                ? new FlexboxLayout.LayoutParams((FlexboxLayout.LayoutParams) anchor.getLayoutParams())
+                : new LinearLayout.LayoutParams((LinearLayout.LayoutParams) anchor.getLayoutParams());
+        parent.addView(action, parent.indexOfChild(anchor) + 1, params);
+        metadataGalleryActions.add(action);
+        return action;
+    }
+
+    private void applyMetadataPhotos(List<String> photos) {
+        if (isFinishing() || isDestroyed() || binding == null) return;
+        boolean eligible = vod != null && !shouldSkipGenericMetadata()
+                && metadataSession != null && metadataSession.isBound();
+        metadataGalleryPhotos = eligible && photos != null ? List.copyOf(photos) : List.of();
+        int visibility = metadataGalleryPhotos.isEmpty() ? View.GONE : View.VISIBLE;
+        for (MaterialButton action : metadataGalleryActions) action.setVisibility(visibility);
+        if (metadataGalleryPhotos.isEmpty()) dismissMetadataGallery();
+        else if (metadataGalleryDialog != null) metadataGalleryDialog.setPhotos(metadataGalleryPhotos);
+    }
+
+    private void showMetadataGallery() {
+        if (isFinishing() || isDestroyed() || shouldSkipGenericMetadata()
+                || metadataSession == null || !metadataSession.isBound() || metadataGalleryPhotos.isEmpty()) return;
+        dismissMetadataGallery();
+        metadataGalleryDialog = MetadataGalleryDialog.show(this, metadataGalleryPhotos);
+    }
+
+    private void dismissMetadataGallery() {
+        if (metadataGalleryDialog != null) metadataGalleryDialog.dismiss();
+        metadataGalleryDialog = null;
+    }
+
+    private void resetMetadataGallery() {
+        dismissMetadataGallery();
+        applyMetadataPhotos(List.of());
+    }
+
     private boolean shouldSkipGenericMetadata() {
         String key = getKeyText();
         if (TextUtils.isEmpty(key) || SiteApi.PUSH.equals(key)) return true;
@@ -3960,6 +4030,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void bindMetadataSession(@Nullable TmdbBundle bundle) {
+        resetMetadataGallery();
         if (vod == null || shouldSkipGenericMetadata()) {
             if (metadataSession != null) metadataSession.reset();
             return;
@@ -3969,7 +4040,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             if (metadataSession != null) metadataSession.reset();
             return;
         }
-        if (metadataSession == null) metadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay);
+        if (metadataSession == null) metadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos);
         DetailMetadata raw = rawSourceMetadata != null ? rawSourceMetadata : MetadataAccess.fromVod(vod);
         DetailMetadata.Query query = rawMetadataQuery != null ? rawMetadataQuery : MetadataAccess.query(vod);
         DetailMetadata tmdb = bundle != null ? TmdbMetadataProvider.fromBundle(bundle) : null;
@@ -12085,12 +12156,14 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     protected void onStop() {
+        dismissMetadataGallery();
         super.onStop();
         if (inlinePlayerUi != null) inlinePlayerUi.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        dismissMetadataGallery();
         persistOriginProgress(true);
         clearRenderChunks();
         introSkipPlayback.reset();

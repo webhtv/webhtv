@@ -22,4 +22,9 @@
     <string name="metadata_match_saved">Metadata match saved</string>
     <string name="metadata_match_cleared">Metadata match reset</string>
     <string name="metadata_match_pin_failed">Unable to save match for this source</string>
+    <string name="metadata_gallery_action">Gallery</string>
+    <string name="metadata_gallery_title">Gallery</string>
+    <string name="metadata_gallery_empty">No photos available</string>
+    <string name="metadata_gallery_close">Close</string>
+    <item type="id" name="metadataGalleryAction" />
 </resources>

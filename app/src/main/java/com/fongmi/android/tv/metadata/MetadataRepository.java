@@ -43,6 +43,8 @@ public final class MetadataRepository {
     private final Clock clock;
     private final Map<SearchKey, Cached<List<Candidate>>> searches = new LinkedHashMap<>(16, .75f, true);
     private final Map<DetailKey, Cached<DetailMetadata>> details = new LinkedHashMap<>(16, .75f, true);
+    private final Map<DetailKey, Cached<List<String>>> photoCache = new LinkedHashMap<>(16, .75f, true);
+    private final Map<PinnedKey, Cached<DetailMetadata>> selectedSnapshots = new LinkedHashMap<>(16, .75f, true);
 
     public MetadataRepository(List<MetadataProvider> providers, Bindings bindings, Predicate<Source> enabled, Clock clock) {
         this(providers, bindings, enabled, clock, MetadataFieldRules::defaults);
@@ -101,24 +103,29 @@ public final class MetadataRepository {
         if (rules == null) rules = MetadataFieldRules.defaults();
         final DetailMetadata baseline = raw == null ? DetailMetadata.EMPTY : raw;
         Identity pin = pinned(resource);
+        if (pin != null) {
+            synchronized (this) { selectedSnapshots.remove(new PinnedKey(resource, pin)); }
+        }
         Map<Origin, DetailMetadata> loaded = new EnumMap<>(Origin.class);
         loaded.put(Origin.SOURCE, baseline);
         java.util.function.Function<Origin, DetailMetadata> snapshot = origin -> {
             if (loaded.containsKey(origin)) return loaded.get(origin);
             Source source = Source.valueOf(origin.name());
             DetailMetadata value = null;
-            if (pin != null && pin.source() == source) value = load(resource, pin, query.language());
-            else if (source != Source.TMDB && !stopped()) {
+            if (pin != null && pin.source() == source) {
+                value = load(resource, pin, query.language());
+                if (value != null && !stopped()) remember(selectedSnapshots, new PinnedKey(resource, pin), value);
+            } else if (source != Source.TMDB && !stopped()) {
                 Identity match = autoMatch(resource, source, query);
                 if (match != null) value = load(resource, match, query.language());
             }
-            if (source == Source.TMDB) value = value == null ? tmdb : value.fill(tmdb);
+            if (source == Source.TMDB && (pin == null || pin.source() != Source.TMDB)) value = tmdb;
             loaded.put(origin, value);
             return value;
         };
         Map<Field, String> values = new EnumMap<>(Field.class);
         for (Field field : Field.values()) {
-            if (field == Field.RATING) continue;
+            if (field == Field.RATING || field == Field.PHOTOS) continue;
             String value = "";
             for (Origin origin : effectiveOrder(rules.rule(field), pin)) {
                 if (stopped()) break;
@@ -165,8 +172,67 @@ public final class MetadataRepository {
             case REGION -> value.region();
             case ACTORS -> value.actors();
             case DIRECTORS -> value.directors();
-            case RATING -> "";
+            case RATING, PHOTOS -> "";
         };
+    }
+
+    public List<String> resolvePhotos(Resource resource, Query query, DetailMetadata tmdb) {
+        if (stopped() || resource == null || !resource.valid() || query == null) return List.of();
+        MetadataFieldRules rules = fieldRules.get();
+        if (rules == null) rules = MetadataFieldRules.defaults();
+        Rule rule = rules.rule(Field.PHOTOS);
+        if (rule.order().isEmpty()) return List.of();
+        Identity pin = pinned(resource);
+        Query photoQuery = query;
+        if (pin != null) {
+            DetailMetadata selected = getFresh(selectedSnapshots, new PinnedKey(resource, pin), DETAIL_TTL);
+            photoQuery = selected != null && !selected.title().isEmpty() && selected.year() > 0
+                    ? new Query(selected.title(), selected.year(), pin.type(), query.language()) : null;
+        }
+        java.util.LinkedHashSet<String> merged = new java.util.LinkedHashSet<>();
+        for (Origin origin : effectiveOrder(rule, pin)) {
+            if (stopped()) break;
+            if (origin == Origin.SOURCE || origin == Origin.BANGUMI) continue;
+            List<String> part = List.of();
+            if (origin == Origin.TMDB) {
+                if (!enabled.test(Source.TMDB)) continue;
+                if (pin != null && pin.source() == Source.TMDB) part = loadPhotos(resource, pin, query.language());
+                else if (pin == null && tmdb != null) part = tmdb.photos();
+            } else {
+                Source source = Source.valueOf(origin.name());
+                Identity id = pin != null && pin.source() == source ? pin
+                        : photoQuery == null ? null : autoMatch(resource, source, photoQuery);
+                if (id != null) part = loadPhotos(resource, id, query.language());
+            }
+            for (String url : part) {
+                merged.add(url);
+                if (merged.size() >= 24) return List.copyOf(merged);
+            }
+            if (rule.mode() == Mode.PRIORITY && !merged.isEmpty()) break;
+        }
+        return List.copyOf(merged);
+    }
+
+    private List<String> loadPhotos(Resource resource, Identity identity, String language) {
+        Source source = identity.source();
+        if (stopped() || availability(resource, source) != Availability.AVAILABLE) return List.of();
+        DetailKey key = new DetailKey(identity, DetailMetadata.text(language));
+        boolean cacheable = source != Source.TMDB;
+        List<String> cached = cacheable ? getFresh(photoCache, key, DETAIL_TTL) : null;
+        if (cached != null) return cached;
+        MetadataProvider provider = providers.get(source);
+        if (provider == null) return List.of();
+        try {
+            List<String> loaded = DetailMetadata.normalizePhotos(provider.photos(resource, identity, language));
+            if (stopped() || availability(resource, source) != Availability.AVAILABLE) return List.of();
+            if (cacheable && !loaded.isEmpty()) remember(photoCache, key, loaded);
+            return loaded;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return List.of();
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     private Identity autoMatch(Resource resource, Source source, Query query) {
@@ -214,6 +280,8 @@ public final class MetadataRepository {
     public synchronized void clearCache() {
         searches.clear();
         details.clear();
+        photoCache.clear();
+        selectedSnapshots.clear();
     }
 
     private synchronized <K, V> V getFresh(Map<K, Cached<V>> cache, K key, long ttl) {
@@ -238,5 +306,6 @@ public final class MetadataRepository {
 
     private record SearchKey(Source source, Query query) {}
     private record DetailKey(Identity identity, String language) {}
+    private record PinnedKey(Resource resource, Identity identity) {}
     private record Cached<V>(V value, long time) {}
 }

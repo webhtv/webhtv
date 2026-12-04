@@ -15,7 +15,7 @@ public class StandaloneMetadataWiringTest {
     public void sessionLifecycleAndResetAreWired() throws Exception {
         String source = readActivity();
         assertTrue(source.contains("private DetailMetadataSession metadataSession;"));
-        assertTrue(source.contains("new DetailMetadataSession(this, this::applyMetadataOverlay)"));
+        assertTrue(source.contains("new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos)"));
 
         String reset = method(source, "private void resetDetailState()", "private void initPage()");
         assertTrue(reset.contains("if (metadataSession != null) metadataSession.reset();"));
@@ -177,6 +177,64 @@ public class StandaloneMetadataWiringTest {
         assertTrue(rematch.contains("R.string.detail_tmdb_rematch"));
         assertTrue(rematch.contains("showManualTmdbMatchDialog()"));
         assertTrue(rematch.contains("metadataSession.showMatchDialog()"));
+    }
+
+    @Test
+    public void galleryActionsCoverBothSkinWrappersWithOneVisibleStableId() throws Exception {
+        String source = readActivity();
+        String init = method(source, "private void initMetadataGalleryActions()", "private MaterialButton addMetadataGalleryAction");
+        assertTrue(init.contains("addMetadataGalleryAction(binding.rematch)"));
+        assertTrue(init.contains("addMetadataGalleryAction(binding.rematchFusion)"));
+        assertTrue(init.contains("modeController.isFusionMode()"));
+        assertTrue(init.contains("R.id.metadataGalleryAction"));
+        String create = method(source, "private MaterialButton addMetadataGalleryAction", "private void applyMetadataPhotos");
+        assertTrue(create.contains("View.generateViewId()"));
+        assertTrue(create.contains("R.string.metadata_gallery_action"));
+        assertTrue(create.contains("new FlexboxLayout.LayoutParams"));
+        assertTrue(create.contains("new LinearLayout.LayoutParams"));
+        assertTrue(create.contains("parent.indexOfChild(anchor) + 1"));
+        assertTrue(create.contains("showMetadataGallery()"));
+        assertTrue(source.contains("setDetailActionButton(action, colors)"));
+    }
+
+    @Test
+    public void photoCallbackOnlyUpdatesIndependentGalleryAndNeverStealsFocus() throws Exception {
+        String source = readActivity();
+        String photos = method(source, "private void applyMetadataPhotos", "private void showMetadataGallery()");
+        assertTrue(photos.contains("metadataGalleryPhotos ="));
+        assertTrue(photos.contains("metadataSession.isBound()"));
+        assertTrue(photos.contains("shouldSkipGenericMetadata()"));
+        assertTrue(photos.contains("metadataGalleryPhotos.isEmpty()"));
+        assertTrue(photos.contains("View.GONE : View.VISIBLE"));
+        assertTrue(photos.contains("metadataGalleryDialog.setPhotos(metadataGalleryPhotos)"));
+        for (String forbidden : new String[]{"bindPage(", "bindSeasonTmdbMedia(", "tmdbEpisodePhotos", "detailTmdbPhotos", "requestFocus(", "requestDetailPlayFocus(", "canMatchTmdb(", "hasCredentials(", "getPic(", "vod.set", "episodeAdapter"}) {
+            assertFalse("photo callback must stay isolated: " + forbidden, photos.contains(forbidden));
+        }
+        String show = method(source, "private void showMetadataGallery()", "private void dismissMetadataGallery()");
+        assertTrue(show.contains("metadataGalleryPhotos.isEmpty()"));
+        assertTrue(show.contains("metadataSession.isBound()"));
+        assertTrue(show.contains("MetadataGalleryDialog.show(this, metadataGalleryPhotos)"));
+    }
+
+    @Test
+    public void galleryIsDismissedAndClearedOnResetReloadAndLifecycleExit() throws Exception {
+        String source = readActivity();
+        String reset = method(source, "private void resetDetailState()", "private void initPage()");
+        String load = method(source, "private void loadContent(@Nullable TmdbBundle reusableBundle)", "private ");
+        assertTrue(reset.contains("resetMetadataGallery();"));
+        assertTrue(load.contains("resetMetadataGallery();"));
+        String clear = method(source, "private void resetMetadataGallery()", "private boolean shouldSkipGenericMetadata()");
+        assertTrue(clear.contains("dismissMetadataGallery();"));
+        assertTrue(clear.contains("applyMetadataPhotos(List.of());"));
+        String stop = method(source, "protected void onStop()", "protected void onDestroy()");
+        String destroy = method(source, "protected void onDestroy()", "public String getSubtitlePlaybackKey()");
+        assertTrue(stop.contains("dismissMetadataGallery();"));
+        assertTrue(destroy.contains("dismissMetadataGallery();"));
+        String dismiss = method(source, "private void dismissMetadataGallery()", "private void resetMetadataGallery()");
+        assertTrue(dismiss.contains("metadataGalleryDialog.dismiss()"));
+        assertTrue(dismiss.contains("metadataGalleryDialog = null;"));
+        String bind = method(source, "private void bindMetadataSession", "private void updateMetadataSessionTmdb");
+        assertTrue(bind.contains("resetMetadataGallery();"));
     }
 
     private static String readActivity() throws Exception {

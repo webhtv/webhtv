@@ -172,6 +172,7 @@ import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeGridDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
 import com.fongmi.android.tv.ui.dialog.InfoDialog;
+import com.fongmi.android.tv.ui.dialog.MetadataGalleryDialog;
 import com.fongmi.android.tv.ui.dialog.LutPanelDialog;
 import com.fongmi.android.tv.ui.dialog.MultiThreadProxyDialog;
 import com.fongmi.android.tv.ui.dialog.QuickSearchDialog;
@@ -654,6 +655,11 @@ private int mAudioBackgroundRandomNonce;
     private boolean mTmdbTabletLayoutApplied = false;
     private MaterialButton mFusionThemeButton;
     private com.google.android.material.textview.MaterialTextView mMetadataMatchButton;
+    private com.google.android.material.textview.MaterialTextView mMetadataGalleryButton;
+    private ViewGroup.LayoutParams mMetadataGalleryActionRowParams;
+    private MaterialButton mMetadataHeaderGalleryButton;
+    private MetadataGalleryDialog mMetadataGalleryDialog;
+    private List<String> mMetadataPhotos = List.of();
     private DetailMetadata mMetadataOverlay;
     private final List<Runnable> mMetadataRestore = new ArrayList<>();
     private DetailMetadataSession mMetadataSession;
@@ -1506,6 +1512,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void applySourceOnlyActionVisibility() {
+        updateMetadataGalleryActions();
         if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
         View rematch = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbRematch);
         boolean available = metadataEligible() && mMetadataSession != null && mMetadataSession.isBound();
@@ -1735,6 +1742,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     @Override
     protected void onNewIntent(Intent intent) {
+        clearMetadataGallery();
         if (mAudioMiniMode && (intent.getFlags() & Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0 && miniTrack() != null) {
             mAudioMiniExpanding = true;
             super.onNewIntent(intent);
@@ -1848,7 +1856,8 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setVideoView();
         setViewModel();
         initMetadataMatchAction();
-        mMetadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay);
+        initMetadataGalleryAction();
+        mMetadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos);
         initTmdbMode();
         setShortDisplay();
         if (hasInitialPreview()) showInitialPreview();
@@ -3123,6 +3132,134 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mMetadataMatchButton.setVisibility(View.GONE);
     }
 
+    private void initMetadataGalleryAction() {
+        if (mMetadataGalleryButton != null || mBinding.actionRow == null) return;
+        mMetadataGalleryButton = new com.google.android.material.textview.MaterialTextView(this);
+        mMetadataGalleryButton.setId(R.id.metadataGalleryAction);
+        mMetadataGalleryButton.setText(R.string.metadata_gallery_action);
+        mMetadataGalleryButton.setContentDescription(getString(R.string.metadata_gallery_action));
+        mMetadataGalleryButton.setAllCaps(false);
+        mMetadataGalleryButton.setFocusable(false);
+        mMetadataGalleryButton.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        mMetadataGalleryButton.setBackground(mBinding.search.getBackground().getConstantState().newDrawable());
+        mMetadataGalleryButton.setGravity(Gravity.CENTER);
+        mMetadataGalleryButton.setMaxLines(2);
+        Drawable icon = androidx.core.content.ContextCompat.getDrawable(this, android.R.drawable.ic_menu_gallery);
+        if (icon != null) {
+            icon = icon.mutate();
+            icon.setTint(Color.WHITE);
+            icon.setBounds(0, 0, ResUtil.dp2px(24), ResUtil.dp2px(24));
+        }
+        mMetadataGalleryButton.setCompoundDrawables(null, icon, null, null);
+        mMetadataGalleryButton.setTextColor(Color.WHITE);
+        mMetadataGalleryButton.setTextSize(12);
+        mMetadataGalleryButton.setOnClickListener(view -> showMetadataGallery());
+        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(0, ResUtil.dp2px(48), 1);
+        params.setMargins(ResUtil.dp2px(4), 0, 0, 0);
+        mMetadataGalleryActionRowParams = params;
+        mBinding.actionRow.addView(mMetadataGalleryButton, params);
+        mMetadataGalleryButton.setVisibility(View.GONE);
+    }
+
+    private void initMetadataHeaderGalleryAction() {
+        if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
+        ViewGroup actions = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
+        if (actions == null || mMetadataHeaderGalleryButton != null && mMetadataHeaderGalleryButton.getParent() == actions) return;
+        mMetadataHeaderGalleryButton = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        mMetadataHeaderGalleryButton.setId(R.id.metadataGalleryAction);
+        mMetadataHeaderGalleryButton.setText(R.string.metadata_gallery_action);
+        mMetadataHeaderGalleryButton.setContentDescription(getString(R.string.metadata_gallery_action));
+        mMetadataHeaderGalleryButton.setAllCaps(false);
+        mMetadataHeaderGalleryButton.setTextSize(13);
+        mMetadataHeaderGalleryButton.setMinWidth(ResUtil.dp2px(60));
+        mMetadataHeaderGalleryButton.setOnClickListener(view -> showMetadataGallery());
+        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ResUtil.dp2px(40));
+        params.setMarginStart(ResUtil.dp2px(10));
+        actions.addView(mMetadataHeaderGalleryButton, params);
+        mMetadataHeaderGalleryButton.setVisibility(View.GONE);
+    }
+
+    private boolean metadataGalleryAvailable() {
+        return metadataEligible() && mMetadataSession != null && mMetadataSession.isBound() && !mMetadataPhotos.isEmpty();
+    }
+
+    private void updateMetadataGalleryActions() {
+        boolean available = metadataGalleryAvailable();
+        boolean nativeAction = isMetadataGalleryHostVisible(mBinding.actionRow);
+        View headerActions = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
+                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
+        View headerActionScroll = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
+                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActionsScroll);
+        boolean headerActionHost = isMetadataGalleryHostVisible(headerActions) && isMetadataGalleryHostVisible(headerActionScroll);
+        boolean showNativeFallback = available && !nativeAction && !headerActionHost;
+        moveNativeMetadataGalleryAction(showNativeFallback);
+        if (mMetadataGalleryButton != null) mMetadataGalleryButton.setVisibility(available && (nativeAction || showNativeFallback) ? View.VISIBLE : View.GONE);
+        if (mMetadataHeaderGalleryButton != null) {
+            mMetadataHeaderGalleryButton.setVisibility(available && !nativeAction && headerActionHost ? View.VISIBLE : View.GONE);
+            MaterialButton rematch = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbRematch);
+            if (rematch != null) {
+                mMetadataHeaderGalleryButton.setTextColor(rematch.getTextColors());
+                mMetadataHeaderGalleryButton.setBackgroundTintList(rematch.getBackgroundTintList());
+                mMetadataHeaderGalleryButton.setStrokeColor(rematch.getStrokeColor());
+                mMetadataHeaderGalleryButton.setStrokeWidth(rematch.getStrokeWidth());
+                mMetadataHeaderGalleryButton.setCornerRadius(rematch.getCornerRadius());
+                mMetadataHeaderGalleryButton.setRippleColor(rematch.getRippleColor());
+            }
+        }
+    }
+
+    private boolean isMetadataGalleryHostVisible(View host) {
+        if (host == null) return false;
+        View current = host;
+        while (current != null) {
+            if (current.getVisibility() != View.VISIBLE) return false;
+            ViewParent parent = current.getParent();
+            current = parent instanceof View view ? view : null;
+        }
+        return true;
+    }
+
+    private void moveNativeMetadataGalleryAction(boolean fallback) {
+        if (mMetadataGalleryButton == null) return;
+        ViewGroup target = fallback ? (ViewGroup) mBinding.scroll.getChildAt(0) : mBinding.actionRow;
+        ViewGroup parent = (ViewGroup) mMetadataGalleryButton.getParent();
+        if (target == null || parent == target) return;
+        if (parent != null) parent.removeView(mMetadataGalleryButton);
+        if (fallback) {
+            LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(72), ResUtil.dp2px(48));
+            params.gravity = Gravity.END;
+            params.setMargins(ResUtil.dp2px(16), ResUtil.dp2px(10), ResUtil.dp2px(16), 0);
+            target.addView(mMetadataGalleryButton, 0, params);
+        } else {
+            target.addView(mMetadataGalleryButton, target.getChildCount(), mMetadataGalleryActionRowParams);
+        }
+    }
+
+    private void applyMetadataPhotos(List<String> photos) {
+        mMetadataPhotos = metadataEligible() && mMetadataSession != null && mMetadataSession.isBound()
+                && photos != null ? new ArrayList<>(photos) : List.of();
+        updateMetadataGalleryActions();
+        if (mMetadataPhotos.isEmpty()) dismissMetadataGallery();
+        else if (mMetadataGalleryDialog != null) mMetadataGalleryDialog.setPhotos(mMetadataPhotos);
+    }
+
+    private void showMetadataGallery() {
+        if (!metadataGalleryAvailable() || isFinishing() || isDestroyed()) return;
+        dismissMetadataGallery();
+        mMetadataGalleryDialog = MetadataGalleryDialog.show(this, mMetadataPhotos);
+    }
+
+    private void dismissMetadataGallery() {
+        if (mMetadataGalleryDialog != null) mMetadataGalleryDialog.dismiss();
+        mMetadataGalleryDialog = null;
+    }
+
+    private void clearMetadataGallery() {
+        mMetadataPhotos = List.of();
+        dismissMetadataGallery();
+        updateMetadataGalleryActions();
+    }
+
     private boolean metadataEligible() {
         return mVod != null && getSite() != null && !SiteApi.PUSH.equals(getKey())
                 && !AudioUtil.isAudioSiteEnabled(getKey()) && !isShortDramaSession() && !isAudioOnly()
@@ -3153,6 +3290,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void resetMetadata() {
+        clearMetadataGallery();
         if (mMetadataSession != null) mMetadataSession.reset();
         restoreMetadataViews();
         mMetadataOverlay = null;
@@ -3318,6 +3456,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private void setOriginalEnhancedActionVisibility(boolean hide) {
         mBinding.actionRow.setVisibility(hide ? View.GONE : View.VISIBLE);
+        updateMetadataGalleryActions();
     }
 
     private void setText(TextView view, int resId, String text) {
@@ -7626,6 +7765,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mBinding.actor.setVisibility(visible ? View.GONE : mBinding.actor.getText().length() == 0 ? View.GONE : View.VISIBLE);
         mBinding.contentLayout.setVisibility(visible ? View.GONE : mBinding.content.getText().length() == 0 ? View.GONE : View.VISIBLE);
         mBinding.actionRow.setVisibility(visible ? View.GONE : View.VISIBLE);
+        updateMetadataGalleryActions();
         mBinding.flag.setVisibility(visible || mFlagAdapter == null || mFlagAdapter.isEmpty() ? View.GONE : View.VISIBLE);
         boolean qualityVisible = mQualityAdapter != null && mQualityAdapter.getItemCount() > 1;
         boolean episodeGroupVisible = mEpisodeGroupAdapter != null && mEpisodeGroupAdapter.getItemCount() > 1;
@@ -9452,6 +9592,7 @@ private void checkOrientation() {
         mTmdbHeaderView = new com.fongmi.android.tv.ui.custom.TmdbHeaderView(this, scrollContainer);
         mTmdbHeaderView.setDetailThemeMode(getFusionDetailThemeMode());
         mTmdbHeaderView.inflate();
+        initMetadataHeaderGalleryAction();
         mTmdbHeaderView.setActionListener(new com.fongmi.android.tv.ui.custom.TmdbHeaderView.ActionListener() {
             @Override
             public void onChangeSource() {
@@ -9800,6 +9941,7 @@ private void checkOrientation() {
     private void hideTmdbHeader() {
         if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
         mTmdbHeaderView.getHeaderRoot().setVisibility(View.GONE);
+        updateMetadataGalleryActions();
     }
 
     private void scheduleTmdbDetailFallback() {
@@ -10937,6 +11079,7 @@ private void checkOrientation() {
 
     @Override
     protected void onStop() {
+        dismissMetadataGallery();
         mNextEpisodePreloadForeground = false;
         resetNextEpisodePreload();
         if (mAudioMiniMode) setAudioOnly(true);
@@ -10989,6 +11132,7 @@ private void checkOrientation() {
 
     @Override
     protected void onDestroy() {
+        dismissMetadataGallery();
         if (mMetadataSession != null) mMetadataSession.close();
         AudioMiniSession.INSTANCE.clear(this);
         resetNextEpisodePreload();

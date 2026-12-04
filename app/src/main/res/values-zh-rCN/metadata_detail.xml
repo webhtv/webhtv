@@ -22,4 +22,8 @@
     <string name="metadata_match_saved">已保存资料匹配</string>
     <string name="metadata_match_cleared">已重置当前资料匹配</string>
     <string name="metadata_match_pin_failed">当前来源不可用，无法保存匹配</string>
+    <string name="metadata_gallery_action">图集</string>
+    <string name="metadata_gallery_title">图集</string>
+    <string name="metadata_gallery_empty">暂无图片</string>
+    <string name="metadata_gallery_close">关闭</string>
 </resources>

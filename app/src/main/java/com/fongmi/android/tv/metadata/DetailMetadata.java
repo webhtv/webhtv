@@ -4,7 +4,7 @@ import java.util.Objects;
 import java.util.List;
 
 public record DetailMetadata(String title, String overview, String poster, String backdrop, int year,
-                             String genre, String region, String actors, String directors, Rating rating, List<Rating> ratings) {
+                             String genre, String region, String actors, String directors, Rating rating, List<Rating> ratings, List<String> photos) {
     public static final DetailMetadata EMPTY = new DetailMetadata("", "", "", "", 0, "", "", "", "", null);
 
     public DetailMetadata {
@@ -22,12 +22,18 @@ public record DetailMetadata(String title, String overview, String poster, Strin
         if (bySource.isEmpty() && rating != null) bySource.put(rating.source(), rating);
         ratings = List.copyOf(bySource.values());
         rating = ratings.isEmpty() ? null : ratings.get(0);
+        photos = normalizePhotos(photos);
     }
 
     public DetailMetadata(String title, String overview, String poster, String backdrop, int year,
                           String genre, String region, String actors, String directors, Rating rating) {
         this(title, overview, poster, backdrop, year, genre, region, actors, directors, rating,
-                rating == null ? List.of() : List.of(rating));
+                rating == null ? List.of() : List.of(rating), List.of());
+    }
+
+    public DetailMetadata(String title, String overview, String poster, String backdrop, int year,
+                          String genre, String region, String actors, String directors, Rating rating, List<Rating> ratings) {
+        this(title, overview, poster, backdrop, year, genre, region, actors, directors, rating, ratings, List.of());
     }
 
     DetailMetadata fill(DetailMetadata fallback) {
@@ -35,7 +41,8 @@ public record DetailMetadata(String title, String overview, String poster, Strin
         return new DetailMetadata(first(title, fallback.title), first(overview, fallback.overview),
                 first(poster, fallback.poster), first(backdrop, fallback.backdrop), year == 0 ? fallback.year : year,
                 first(genre, fallback.genre), first(region, fallback.region), first(actors, fallback.actors),
-                first(directors, fallback.directors), rating == null ? fallback.rating : rating);
+                first(directors, fallback.directors), null, ratings.isEmpty() ? fallback.ratings : ratings,
+                photos.isEmpty() ? fallback.photos : photos);
     }
 
     private static String first(String value, String fallback) {
@@ -88,6 +95,22 @@ public record DetailMetadata(String title, String overview, String poster, Strin
 
     public static String text(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    public static List<String> normalizePhotos(List<String> values) {
+        if (values == null || values.isEmpty()) return List.of();
+        java.util.LinkedHashSet<String> clean = new java.util.LinkedHashSet<>();
+        for (String raw : values) {
+            String url = text(raw);
+            try {
+                java.net.URI parsed = java.net.URI.create(url);
+                if (!("http".equalsIgnoreCase(parsed.getScheme()) || "https".equalsIgnoreCase(parsed.getScheme()))
+                        || parsed.getHost() == null || parsed.getHost().isEmpty() || parsed.getUserInfo() != null) continue;
+            } catch (IllegalArgumentException e) { continue; }
+            clean.add(url);
+            if (clean.size() >= 24) break;
+        }
+        return List.copyOf(clean);
     }
 
     private static int validYear(int year) {

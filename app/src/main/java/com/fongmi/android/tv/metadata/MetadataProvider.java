@@ -18,4 +18,8 @@ public interface MetadataProvider {
 
     // Returns null if no trustworthy display data could be resolved for this identity.
     DetailMetadata detail(Resource resource, Identity identity, String language) throws Exception;
+
+    default List<String> photos(Resource resource, Identity identity, String language) throws Exception {
+        return List.of();
+    }
 }

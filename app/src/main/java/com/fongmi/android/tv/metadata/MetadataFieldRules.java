@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public final class MetadataFieldRules {
-    public enum Field { TITLE, OVERVIEW, POSTER, BACKDROP, YEAR, GENRE, REGION, ACTORS, DIRECTORS, RATING }
+    public enum Field { TITLE, OVERVIEW, POSTER, BACKDROP, YEAR, GENRE, REGION, ACTORS, DIRECTORS, RATING, PHOTOS }
     public enum Origin { TMDB, DOUBAN, BANGUMI, SOURCE }
     public enum Mode { PRIORITY, AGGREGATE }
     public record Rule(Mode mode, List<Origin> order) {
@@ -26,22 +26,24 @@ public final class MetadataFieldRules {
             List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI, Origin.SOURCE));
     private static final Rule RATING_DEFAULT = new Rule(Mode.AGGREGATE,
             List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI));
+    private static final Rule PHOTOS_DEFAULT = new Rule(Mode.AGGREGATE,
+            List.of(Origin.TMDB, Origin.DOUBAN));
     private final Map<Field, Rule> rules;
 
     private MetadataFieldRules(Map<Field, Rule> rules) { this.rules = Map.copyOf(rules); }
 
     public static MetadataFieldRules defaults() { return new MetadataFieldRules(Map.of()); }
-    public Rule rule(Field field) { return rules.getOrDefault(field, field == Field.RATING ? RATING_DEFAULT : TEXT_DEFAULT); }
+    public Rule rule(Field field) { return rules.getOrDefault(field, defaultRule(field)); }
 
     public MetadataFieldRules withRule(Field field, Rule rule) {
         Objects.requireNonNull(field);
         Objects.requireNonNull(rule);
         List<Origin> order = new ArrayList<>();
         for (Origin origin : rule.order()) if (supports(field, origin) && !order.contains(origin)) order.add(origin);
-        Rule clean = new Rule(field == Field.RATING ? rule.mode() : Mode.PRIORITY, order);
+        Rule clean = new Rule(supportsAggregate(field) ? rule.mode() : Mode.PRIORITY, order);
         Map<Field, Rule> changed = new EnumMap<>(Field.class);
         changed.putAll(rules);
-        Rule fallback = field == Field.RATING ? RATING_DEFAULT : TEXT_DEFAULT;
+        Rule fallback = defaultRule(field);
         if (clean.equals(fallback)) changed.remove(field); else changed.put(field, clean);
         return new MetadataFieldRules(changed);
     }
@@ -90,7 +92,21 @@ public final class MetadataFieldRules {
         return root.toString();
     }
 
-    public static boolean supports(Field field, Origin origin) { return field != Field.RATING || origin != Origin.SOURCE; }
+    public static boolean supports(Field field, Origin origin) {
+        if (field == Field.RATING) return origin != Origin.SOURCE;
+        if (field == Field.PHOTOS) return origin == Origin.TMDB || origin == Origin.DOUBAN;
+        return true;
+    }
+
+    public static boolean supportsAggregate(Field field) {
+        return field == Field.RATING || field == Field.PHOTOS;
+    }
+
+    private static Rule defaultRule(Field field) {
+        if (field == Field.RATING) return RATING_DEFAULT;
+        if (field == Field.PHOTOS) return PHOTOS_DEFAULT;
+        return TEXT_DEFAULT;
+    }
     @Override public boolean equals(Object other) { return other instanceof MetadataFieldRules policy && rules.equals(policy.rules); }
     @Override public int hashCode() { return rules.hashCode(); }
 }

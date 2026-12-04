@@ -38,7 +38,7 @@ public class MetadataFieldRulesUiTest {
         for (String forbidden : List.of("setSourceEnabled(", "setEnabled(", "repository.clear(", "Prefers.", "Setting.put"))
             assertFalse(forbidden, text.contains(forbidden));
         assertTrue(text.contains("MetadataFieldRules.supports(field, origin)"));
-        assertTrue(text.contains("field == Field.RATING"));
+        assertTrue(text.contains("MetadataFieldRules.supportsAggregate(field)"));
         assertTrue(text.contains("Collections.swap(order,"));
         assertTrue(text.contains("order.remove(origin)"));
         assertTrue(text.contains("order.add(origin)"));
@@ -63,6 +63,28 @@ public class MetadataFieldRulesUiTest {
         assertTrue(text.contains("setFocusableInTouchMode(false)"));
         assertTrue(text.contains("if (value == dialog) LightDialog.apply(value)"));
         assertTrue(text.contains("focused.requestFocus()"));
+    }
+    @Test public void photoModeHasGenericWordingWithoutChangingRatingCopy() throws Exception {
+        for (String locale : List.of("values", "values-zh-rCN")) {
+            var doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(
+                    root().resolve("main/res/" + locale + "/metadata_fields.xml").toFile());
+            var strings = doc.getElementsByTagName("string");
+            String rating = "", generic = "";
+            for (int i = 0; i < strings.getLength(); i++) {
+                Element item = (Element) strings.item(i);
+                if (item.getAttribute("name").equals("metadata_fields_mode")) rating = item.getTextContent();
+                if (item.getAttribute("name").equals("metadata_fields_generic_mode")) generic = item.getTextContent();
+            }
+            assertTrue(rating.contains(locale.equals("values") ? "Rating mode" : "评分模式"));
+            assertTrue("Missing generic mode for photos", generic.contains("%1$s"));
+            assertFalse(generic.contains("Rating"));
+            assertFalse(generic.contains("评分"));
+        }
+        var rules = MetadataFieldRules.defaults();
+        assertEquals(List.of(MetadataFieldRules.Origin.TMDB, MetadataFieldRules.Origin.DOUBAN),
+                rules.rule(MetadataFieldRules.Field.PHOTOS).order());
+        assertFalse(MetadataFieldRules.supports(MetadataFieldRules.Field.PHOTOS, MetadataFieldRules.Origin.BANGUMI));
+        assertFalse(MetadataFieldRules.supports(MetadataFieldRules.Field.PHOTOS, MetadataFieldRules.Origin.SOURCE));
     }
     @Test public void orderedEmptyAndRatingRulesRoundTripWithoutChangingOtherFields() {
         var defaults = MetadataFieldRules.defaults();

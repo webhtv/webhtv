@@ -79,9 +79,9 @@ public final class MetadataFieldRulesDialog {
     }
 
     private void chooseMode() {
-        if (field != Field.RATING) return;
+        if (!MetadataFieldRules.supportsAggregate(field)) return;
         String[] labels = {activity.getString(R.string.metadata_fields_priority), activity.getString(R.string.metadata_fields_aggregate)};
-        picker = builder().setTitle(R.string.metadata_fields_rating)
+        picker = builder().setTitle(fieldLabel(field))
                 .setSingleChoiceItems(labels, rule().mode().ordinal(), (d, which) -> {
                     save(new Rule(Mode.values()[which], rule().order()), binding.ratingMode); d.dismiss();
                 }).setNegativeButton(android.R.string.cancel, null).create();
@@ -119,8 +119,9 @@ public final class MetadataFieldRulesDialog {
     private void refresh(View focused) {
         Rule rule = rule();
         binding.fieldSelector.setText(activity.getString(R.string.metadata_fields_field, activity.getString(fieldLabel(field))));
-        binding.ratingMode.setVisibility(field == Field.RATING ? View.VISIBLE : View.GONE);
-        binding.ratingMode.setText(activity.getString(R.string.metadata_fields_mode, activity.getString(
+        binding.ratingMode.setVisibility(MetadataFieldRules.supportsAggregate(field) ? View.VISIBLE : View.GONE);
+        binding.ratingMode.setText(activity.getString(field == Field.RATING
+                ? R.string.metadata_fields_mode : R.string.metadata_fields_generic_mode, activity.getString(
                 rule.mode() == Mode.PRIORITY ? R.string.metadata_fields_priority : R.string.metadata_fields_aggregate)));
         binding.offlineHint.setVisibility(MetadataPreferences.isEnabled() ? View.GONE : View.VISIBLE);
         List<Origin> displayed = new ArrayList<>(rule.order());
@@ -128,7 +129,7 @@ public final class MetadataFieldRulesDialog {
         binding.sourceRows.removeAllViews();
         List<View> chain = new ArrayList<>();
         chain.add(binding.fieldSelector);
-        if (field == Field.RATING) chain.add(binding.ratingMode);
+        if (MetadataFieldRules.supportsAggregate(field)) chain.add(binding.ratingMode);
         for (Origin origin : displayed) {
             TextView row = sources[origin.ordinal()];
             int index = rule.order().indexOf(origin);
@@ -211,6 +212,7 @@ public final class MetadataFieldRulesDialog {
             case ACTORS -> R.string.metadata_fields_actors;
             case DIRECTORS -> R.string.metadata_fields_directors;
             case RATING -> R.string.metadata_fields_rating;
+            case PHOTOS -> R.string.metadata_fields_photos;
         };
     }
 }

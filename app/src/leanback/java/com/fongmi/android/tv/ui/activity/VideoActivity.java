@@ -12,7 +12,9 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.text.style.ClickableSpan;
+import android.util.TypedValue;
 import android.view.KeyEvent;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -165,6 +167,8 @@ import com.fongmi.android.tv.ui.helper.TmdbMatchPolicy;
 import com.fongmi.android.tv.ui.helper.TmdbNavigation;
 import com.fongmi.android.tv.ui.helper.TmdbBundle;
 import com.fongmi.android.tv.ui.helper.DetailMetadataSession;
+import com.fongmi.android.tv.ui.dialog.MetadataGalleryDialog;
+import com.google.android.material.textview.MaterialTextView;
 import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.provider.TmdbMetadataProvider;
@@ -581,6 +585,11 @@ private boolean runtimeHasSourceBundle;
     // TMDB 模式相关字段
     private DetailMetadataSession mMetadataSession;
     private DetailMetadata mDetailMetadataOverlay;
+    private List<String> mMetadataPhotos = List.of();
+    private TextView mMetadataGalleryAction;
+    private LinearLayoutCompat mMetadataGalleryRow;
+    private int mMetadataGalleryNextFocusDownId = R.id.flag;
+    private MetadataGalleryDialog mMetadataGalleryDialog;
     private final Map<TextView, CharSequence> mLegacyMetadataText = new HashMap<>();
     private final Map<TextView, Integer> mLegacyMetadataVisibility = new HashMap<>();
     private Object mLegacyOverview;
@@ -1833,6 +1842,7 @@ private boolean runtimeHasSourceBundle;
     @Override
     @SuppressLint("ClickableViewAccessibility")
     protected void initEvent() {
+        initMetadataGalleryAction();
         mBinding.keep.setOnClickListener(view -> onKeep());
         mBinding.following.setOnClickListener(view -> onFollowing());
         mBinding.searchDetail.setOnClickListener(view -> onSearch());
@@ -3341,12 +3351,92 @@ private boolean runtimeHasSourceBundle;
     private void updateRematchFocusChain() {
         boolean following = isVisible(mBinding.following);
         boolean visible = isVisible(mBinding.tmdbRematch);
+        boolean gallery = mMetadataGalleryAction != null && isVisible(mMetadataGalleryAction);
+        int afterRematch = gallery ? R.id.metadataGalleryAction : View.NO_ID;
+        int afterFollowing = visible ? R.id.tmdbRematch : afterRematch;
         mBinding.searchDetail.setNextFocusRightId(R.id.keep);
         mBinding.change1.setNextFocusRightId(R.id.keep);
-        mBinding.keep.setNextFocusRightId(following ? R.id.following : visible ? R.id.tmdbRematch : View.NO_ID);
-        mBinding.following.setNextFocusRightId(visible ? R.id.tmdbRematch : View.NO_ID);
+        mBinding.keep.setNextFocusRightId(following ? R.id.following : afterFollowing);
+        mBinding.following.setNextFocusRightId(afterFollowing);
         mBinding.tmdbRematch.setNextFocusLeftId(following ? R.id.following : R.id.keep);
-        mBinding.tmdbRematch.setNextFocusRightId(View.NO_ID);
+        mBinding.tmdbRematch.setNextFocusRightId(afterRematch);
+        int down = gallery ? R.id.metadataGalleryAction : mMetadataGalleryNextFocusDownId;
+        mBinding.content.setNextFocusDownId(down);
+        mBinding.shortDisplay.setNextFocusDownId(down);
+        mBinding.searchDetail.setNextFocusDownId(down);
+        mBinding.keep.setNextFocusDownId(down);
+        mBinding.following.setNextFocusDownId(down);
+        mBinding.change1.setNextFocusDownId(down);
+        mBinding.tmdbRematch.setNextFocusDownId(down);
+        if (mMetadataGalleryAction != null) {
+            mMetadataGalleryAction.setNextFocusLeftId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
+            mMetadataGalleryAction.setNextFocusRightId(View.NO_ID);
+            mMetadataGalleryAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
+            mMetadataGalleryAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
+        }
+    }
+
+    private void initMetadataGalleryAction() {
+        if (mMetadataGalleryAction != null) return;
+        ViewGroup parent = (ViewGroup) mBinding.scroll.getChildAt(0);
+        mMetadataGalleryRow = new LinearLayoutCompat(this);
+        mMetadataGalleryRow.setOrientation(LinearLayoutCompat.HORIZONTAL);
+        mMetadataGalleryRow.setGravity(Gravity.END);
+        mMetadataGalleryRow.setPaddingRelative(ResUtil.dp2px(24), ResUtil.dp2px(8), ResUtil.dp2px(24), 0);
+        mMetadataGalleryRow.setVisibility(View.GONE);
+        mMetadataGalleryAction = new MaterialTextView(this);
+        mMetadataGalleryAction.setId(R.id.metadataGalleryAction);
+        mMetadataGalleryAction.setText(R.string.metadata_gallery_action);
+        mMetadataGalleryAction.setTextColor(mBinding.tmdbRematch.getTextColors());
+        mMetadataGalleryAction.setTextSize(TypedValue.COMPLEX_UNIT_PX, mBinding.tmdbRematch.getTextSize());
+        mMetadataGalleryAction.setTypeface(mBinding.tmdbRematch.getTypeface());
+        mMetadataGalleryAction.setBackgroundResource(R.drawable.selector_video_item);
+        mMetadataGalleryAction.setPaddingRelative(mBinding.tmdbRematch.getPaddingStart(), mBinding.tmdbRematch.getPaddingTop(),
+                mBinding.tmdbRematch.getPaddingEnd(), mBinding.tmdbRematch.getPaddingBottom());
+        mMetadataGalleryAction.setMinWidth(mBinding.tmdbRematch.getMinWidth());
+        mMetadataGalleryAction.setMinHeight(Math.max(ResUtil.dp2px(48), mBinding.tmdbRematch.getMinHeight()));
+        mMetadataGalleryAction.setGravity(mBinding.tmdbRematch.getGravity());
+        mMetadataGalleryAction.setSingleLine(true);
+        mMetadataGalleryAction.setFocusable(true);
+        mMetadataGalleryAction.setFocusableInTouchMode(false);
+        mMetadataGalleryAction.setVisibility(View.GONE);
+        mMetadataGalleryAction.setOnClickListener(view -> showMetadataGallery());
+        mMetadataGalleryRow.addView(mMetadataGalleryAction, new LinearLayoutCompat.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(mMetadataGalleryRow, 0, new LinearLayoutCompat.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        updateMetadataGalleryAction();
+    }
+
+    private void applyMetadataPhotos(List<String> photos) {
+        mMetadataPhotos = isMetadataSessionBound() && photos != null ? List.copyOf(photos) : List.of();
+        if (mMetadataPhotos.isEmpty()) dismissMetadataGallery();
+        else if (mMetadataGalleryDialog != null) mMetadataGalleryDialog.setPhotos(mMetadataPhotos);
+        updateMetadataGalleryAction();
+    }
+
+    private void updateMetadataGalleryAction() {
+        if (mMetadataGalleryAction == null) return;
+        mMetadataGalleryAction.setVisibility(isMetadataSessionBound() && !mMetadataPhotos.isEmpty() ? View.VISIBLE : View.GONE);
+        mMetadataGalleryRow.setVisibility(mMetadataGalleryAction.getVisibility());
+        updateRematchFocusChain();
+    }
+
+    private void showMetadataGallery() {
+        if (!isMetadataSessionBound() || mMetadataPhotos.isEmpty()) return;
+        dismissMetadataGallery();
+        mMetadataGalleryDialog = MetadataGalleryDialog.show(this, mMetadataPhotos);
+    }
+
+    private void dismissMetadataGallery() {
+        if (mMetadataGalleryDialog != null) mMetadataGalleryDialog.dismiss();
+        mMetadataGalleryDialog = null;
+    }
+
+    private void clearMetadataGallery() {
+        mMetadataPhotos = List.of();
+        dismissMetadataGallery();
+        updateMetadataGalleryAction();
     }
 
     private boolean isMetadataSessionBound() {
@@ -3357,7 +3447,7 @@ private boolean runtimeHasSourceBundle;
         if (isCast() || SiteApi.PUSH.equals(getKey()) || AudioUtil.isAudioSiteEnabled(getKey())
                 || isShortDramaSiteEnabled(getKey()) || isIntentTmdbPlayback() || mAudioStageVisible) return;
         captureLegacyMetadataDisplay();
-        if (mMetadataSession == null) mMetadataSession = new DetailMetadataSession(this, this::applyDetailMetadataOverlay);
+        if (mMetadataSession == null) mMetadataSession = new DetailMetadataSession(this, this::applyDetailMetadataOverlay, this::applyMetadataPhotos);
         mMetadataSession.bind(MetadataAccess.currentResource(getKey(), getId()), query, raw,
                 sourceBundle == null ? null : TmdbMetadataProvider.fromBundle(sourceBundle));
         setTmdbRematchVisible(false);
@@ -3371,6 +3461,7 @@ private boolean runtimeHasSourceBundle;
     }
 
     private void resetMetadataSession() {
+        clearMetadataGallery();
         if (mMetadataActionDialog != null) mMetadataActionDialog.dismiss();
         mMetadataActionDialog = null;
         restoreLegacyMetadataDisplay();
@@ -3381,6 +3472,7 @@ private boolean runtimeHasSourceBundle;
     }
 
     private void closeMetadataSession() {
+        clearMetadataGallery();
         if (mMetadataActionDialog != null) mMetadataActionDialog.dismiss();
         if (mMetadataSession != null) mMetadataSession.close();
     }
@@ -8151,6 +8243,8 @@ private boolean runtimeHasSourceBundle;
         mBinding.following.setNextFocusDownId(target);
         mBinding.change1.setNextFocusDownId(target);
         mBinding.tmdbRematch.setNextFocusDownId(target);
+        mMetadataGalleryNextFocusDownId = target;
+        updateRematchFocusChain();
     }
 
     private void bindTmdbData() {
@@ -8311,6 +8405,8 @@ private boolean runtimeHasSourceBundle;
             mBinding.searchDetail.setNextFocusDownId(R.id.flag);
             mBinding.change1.setNextFocusDownId(R.id.flag);
             mBinding.tmdbRematch.setNextFocusDownId(R.id.flag);
+            mMetadataGalleryNextFocusDownId = R.id.flag;
+            updateRematchFocusChain();
         }
 
         SpiderDebug.log("tmdb-tv", "绑定完成: 演员=%d 剧照=%d 海报=%d 主创=%d 推荐=%d 个性TMDB=%d 个性豆瓣=%d 个性智能=%d", cast.size(), photos.size(), posters.size(), creators.size(), recommendations.size(), personalTmdbRecommendations.size(), personalDoubanRecommendations.size(), personalAiRecommendations.size());
@@ -10138,6 +10234,7 @@ private boolean runtimeHasSourceBundle;
 
     @Override
     protected void onStop() {
+        clearMetadataGallery();
         cancelTvTouch();
         mNextEpisodePreloadForeground = false;
         resetNextEpisodePreload();

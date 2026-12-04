@@ -26,5 +26,7 @@
     <string name="metadata_fields_region">Region</string>
     <string name="metadata_fields_actors">Actors</string>
     <string name="metadata_fields_directors">Directors</string>
+    <string name="metadata_fields_photos">Photos / stills</string>
     <string name="metadata_fields_rating">Ratings</string>
+    <string name="metadata_fields_generic_mode">Mode: %1$s</string>
 </resources>

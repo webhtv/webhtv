@@ -60,6 +60,13 @@ public final class DoubanMetadataProvider implements MetadataProvider {
         return parseDetail(service.loadDoubanMetadataAbstract(identity.id()), identity.id(), fallback);
     }
 
+    @Override public List<String> photos(Resource resource, Identity identity, String language) {
+        if (availability(resource) != Availability.AVAILABLE || identity == null || identity.source() != Source.DOUBAN
+                || identity.type() == MediaType.UNKNOWN || !validId(identity.id())) return List.of();
+        return PersonalRecommendationService.Photos.parse(
+                service.loadDoubanMetadataPhotos(identity.id(), identity.type() == MediaType.TV), identity.id());
+    }
+
     public static List<Candidate> parseCandidates(String body) {
         List<Candidate> candidates = new ArrayList<>();
         if (body == null || body.isBlank()) return candidates;

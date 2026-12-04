@@ -26,5 +26,7 @@
     <string name="metadata_fields_region">地区</string>
     <string name="metadata_fields_actors">演员</string>
     <string name="metadata_fields_directors">导演</string>
+    <string name="metadata_fields_photos">剧照 / 图集</string>
     <string name="metadata_fields_rating">评分</string>
+    <string name="metadata_fields_generic_mode">模式：%1$s</string>
 </resources>

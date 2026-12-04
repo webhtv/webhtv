@@ -286,6 +286,60 @@ public class TmdbMetadataProviderTest {
         };
     }
 
+    @Test public void suppliedAbsolutePhotoUrlsAreNotPrefixedWithTmdbHost() {
+        JsonObject detail = JsonParser.parseString("{'images':{'backdrops':[{'file_path':'https://cdn.example/a.jpg'}]}}").getAsJsonObject();
+        assertEquals(List.of("https://cdn.example/a.jpg"), TmdbMetadataProvider.fromTmdb(null, detail, List.of(), List.of()).photos());
+    }
+
+    @Test public void fromBundleKeepsSuppliedPhotoHostAndRejectsMalformedSuppliedPhotos() {
+        TmdbItem item = new TmdbItem(123, "movie", "Source title", "", "", "", "");
+        JsonObject detail = JsonParser.parseString("{'id':123,'backdrop_path':'/api.jpg'}").getAsJsonObject();
+        TmdbBundle bundle = new TmdbBundle(item, detail, List.of(), List.of(),
+                List.of("https://proxy.example/t/p/w780/supplied.jpg", "javascript:bad", "https://example.org/subject/123"),
+                List.of(), List.of(), Map.of(), Map.of(), Map.of(), Map.of());
+        assertEquals(List.of("https://proxy.example/t/p/w780/supplied.jpg"), TmdbMetadataProvider.fromBundle(bundle).photos());
+    }
+
+    @Test public void photosReuseDetailSnapshotAndPreserveConfiguredImageHost() throws Exception {
+        RecordingTmdbService service = new RecordingTmdbService();
+        service.detailResult = JsonParser.parseString("{'id':123,'images':{'backdrops':[{'file_path':'/a.jpg'},{'file_path':'javascript:bad'},{'file_path':'/b.jpg'}]}}").getAsJsonObject();
+        AtomicReference<TmdbConfig> cfg = new AtomicReference<>(config(true, "", "https://proxy.example/t/p/w1280"));
+        AtomicBoolean enabled = new AtomicBoolean(true);
+        TmdbMetadataProvider provider = new TmdbMetadataProvider(service, cfg::get, (c, k, v) -> enabled.get());
+        Identity selected = new Identity(Source.TMDB, MediaType.MOVIE, "123");
+        assertTrue(provider.photos(RESOURCE, selected, "").isEmpty());
+        DetailMetadata detail = provider.detail(RESOURCE, selected, "");
+        List<String> expected = List.of("https://proxy.example/t/p/w780/a.jpg", "https://proxy.example/t/p/w780/b.jpg");
+        assertEquals(expected, detail.photos());
+        assertEquals(expected, provider.photos(RESOURCE, selected, ""));
+        assertEquals(expected, provider.photos(RESOURCE, selected, ""));
+        assertEquals(1, service.detailCalls.get());
+        enabled.set(false);
+        assertTrue(provider.photos(RESOURCE, selected, "").isEmpty());
+        enabled.set(true);
+        cfg.set(config(true, "", "https://other.example/t/p/w780"));
+        assertTrue(provider.photos(RESOURCE, selected, "").isEmpty());
+        cfg.set(config(false, "", ""));
+        assertTrue(provider.photos(RESOURCE, selected, "").isEmpty());
+        assertTrue(provider.photos(RESOURCE, new Identity(Source.TMDB, MediaType.TV, "123"), "").isEmpty());
+        assertEquals(1, service.detailCalls.get());
+    }
+
+    @Test public void photoSnapshotsAreBoundedAndRejectMismatchedPayloads() throws Exception {
+        RecordingTmdbService service = new RecordingTmdbService();
+        TmdbConfig cfg = config(true, "", "");
+        TmdbMetadataProvider provider = new TmdbMetadataProvider(service, () -> cfg, (c, k, v) -> true);
+        for (int id = 1; id <= 65; id++) {
+            service.detailResult = JsonParser.parseString("{'id':" + id + ",'backdrop_path':'/a.jpg'}").getAsJsonObject();
+            provider.detail(RESOURCE, new Identity(Source.TMDB, MediaType.MOVIE, "" + id), "");
+        }
+        assertTrue(provider.photos(RESOURCE, new Identity(Source.TMDB, MediaType.MOVIE, "1"), "").isEmpty());
+        assertEquals(1, provider.photos(RESOURCE, new Identity(Source.TMDB, MediaType.MOVIE, "65"), "").size());
+        assertNull(provider.detail(RESOURCE, new Identity(Source.TMDB, MediaType.MOVIE, "66"), ""));
+        assertTrue(provider.photos(RESOURCE, new Identity(Source.TMDB, MediaType.MOVIE, "66"), "").isEmpty());
+        assertEquals(66, service.detailCalls.get());
+    }
+
     private static TmdbConfig config(boolean ready, String imageBase, String backdropBase) {
         return new TmdbConfig() {
             @Override

@@ -169,6 +169,81 @@ public class PersonalRecommendationService {
         return requestDouban(url, DOUBAN_REFERER, "abstract");
     }
 
+    public String loadDoubanMetadataPhotos(@Nullable String subjectId, boolean isTv) {
+        if (isBlank(subjectId) || !subjectId.matches("[1-9][0-9]{0,17}")) return "";
+        HttpUrl url = HttpUrl.parse("https://m.douban.com/rexxar/api/v2/" + (isTv ? "tv/" : "movie/")
+                + subjectId + "/photos?start=0&count=24");
+        return requestDouban(url, String.format(Locale.ROOT, DOUBAN_MOBILE_REFERER, subjectId), "photos");
+    }
+
+    public static final class Photos {
+        private Photos() {}
+
+        public static List<String> parse(String body, String expectedId) {
+            if (isBlank(body) || isChallenge(body)) return List.of();
+            try {
+                JsonElement root = JsonParser.parseString(body);
+                if (!root.isJsonObject()) return List.of();
+                JsonObject object = root.getAsJsonObject();
+                for (String key : List.of("r", "code")) {
+                    if (object.has(key) && (!object.get(key).isJsonPrimitive()
+                            || object.get(key).getAsBigDecimal().signum() != 0)) return List.of();
+                }
+                if (!matchesSubject(object, "subject_id", expectedId) || !matchesSubject(object, "id", expectedId)) return List.of();
+                if (object.has("subject")) {
+                    if (!object.get("subject").isJsonObject() || !matchesSubject(object.getAsJsonObject("subject"), "id", expectedId)) return List.of();
+                }
+                JsonElement items = object.get("photos");
+                if (items == null || !items.isJsonArray()) return List.of();
+                Set<String> urls = new java.util.LinkedHashSet<>();
+                for (JsonElement item : items.getAsJsonArray()) {
+                    if (!item.isJsonObject()) continue;
+                    JsonObject photo = item.getAsJsonObject();
+                    if (!matchesSubject(photo, "subject_id", expectedId)) continue;
+                    JsonElement image = photo.get("image");
+                    if (image == null || !image.isJsonObject()) continue;
+                    String url = imageUrl(image.getAsJsonObject(), "large");
+                    if (url.isEmpty()) url = imageUrl(image.getAsJsonObject(), "normal");
+                    if (!url.isEmpty()) urls.add(url);
+                    if (urls.size() == 24) break;
+                }
+                return List.copyOf(urls);
+            } catch (RuntimeException ignored) {
+                return List.of();
+            }
+        }
+
+        private static boolean matchesSubject(JsonObject object, String key, String expectedId) {
+            if (!object.has(key)) return true;
+            JsonElement value = object.get(key);
+            if (!value.isJsonPrimitive()) return false;
+            String id = value.getAsString();
+            return id.matches("[1-9][0-9]{0,17}") && (expectedId == null || expectedId.equals(id));
+        }
+
+        private static String imageUrl(JsonObject image, String tier) {
+            JsonElement size = image.get(tier);
+            if (size == null || !size.isJsonObject()) return "";
+            JsonElement raw = size.getAsJsonObject().get("url");
+            if (raw == null || !raw.isJsonPrimitive()) return "";
+            String url = raw.getAsString().trim();
+            try {
+                java.net.URI uri = java.net.URI.create(url);
+                String path = Objects.toString(uri.getPath(), "").toLowerCase(Locale.ROOT);
+                return ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
+                        && uri.getHost() != null && uri.getUserInfo() == null
+                        && path.matches(".*\\.(jpg|jpeg|png|webp|gif|avif)$") ? url : "";
+            } catch (IllegalArgumentException ignored) { return ""; }
+        }
+
+        private static boolean isChallenge(String body) {
+            String lower = Objects.toString(body, "").toLowerCase(Locale.ROOT);
+            return lower.contains("captcha") || lower.contains("challenge") || lower.contains("forbidden")
+                    || lower.contains("login") || lower.contains("验证") || lower.contains("访问太频繁")
+                    || lower.contains("请求太频繁");
+        }
+    }
+
     /** Persists a bounded per-ID suggestion snapshot in the existing Douban disk cache for restart fallback. */
     public void saveDoubanMetadataCandidateSnapshot(@Nullable String subjectId, @Nullable String json) {
         if (isBlank(subjectId) || !subjectId.matches("[1-9][0-9]{0,17}") || isBlank(json)) return;
@@ -944,16 +1019,17 @@ public class PersonalRecommendationService {
 
     private String requestDouban(HttpUrl url, String referer, String cacheType) {
         if (url == null) return "";
+        String subjectId = "photos".equals(cacheType) ? url.pathSegments().get(url.pathSegments().size() - 2) : null;
         File file = doubanCacheFile(cacheType, url.toString());
-        String cached = readUsableDoubanCache(file, DOUBAN_CACHE_TTL, cacheType);
+        String cached = readUsableDoubanCache(file, DOUBAN_CACHE_TTL, cacheType, subjectId);
         if (!isBlank(cached)) return cached;
-        if (isDoubanRequestBlocked()) return staleDoubanCache(file, cacheType);
+        if (isDoubanRequestBlocked()) return staleDoubanCache(file, cacheType, subjectId);
 
         return serializeDoubanRequest(() -> {
-            String refreshedCache = readUsableDoubanCache(file, DOUBAN_CACHE_TTL, cacheType);
+            String refreshedCache = readUsableDoubanCache(file, DOUBAN_CACHE_TTL, cacheType, subjectId);
             if (!isBlank(refreshedCache)) return refreshedCache;
-            if (isDoubanRequestBlocked()) return staleDoubanCache(file, cacheType);
-            if (!awaitDoubanRequestSlot()) return staleDoubanCache(file, cacheType);
+            if (isDoubanRequestBlocked()) return staleDoubanCache(file, cacheType, subjectId);
+            if (!awaitDoubanRequestSlot()) return staleDoubanCache(file, cacheType, subjectId);
 
             Request request = new Request.Builder()
                     .url(url)
@@ -966,23 +1042,24 @@ public class PersonalRecommendationService {
                 if (!response.isSuccessful() || response.body() == null) {
                     if (shouldCoolDownDoubanRequests(cacheType, response.code())) blockDoubanRequests();
                     SpiderDebug.log("personal-rec", "Douban request rejected url=%s status=%d", url, response.code());
-                    return staleDoubanCache(file, cacheType);
+                    return staleDoubanCache(file, cacheType, subjectId);
                 }
                 String body = response.body().string();
                 if ("search_page".equals(cacheType) && hasDoubanSearchPageError(body)) {
                     blockDoubanRequests();
                     SpiderDebug.log("personal-rec", "Douban requests cooling down after search rejection url=%s", url);
-                    return staleDoubanCache(file, cacheType);
+                    return staleDoubanCache(file, cacheType, subjectId);
                 }
-                if (!isCacheableDoubanResponse(body)) {
+                if ("photos".equals(cacheType) && Photos.isChallenge(body)) blockDoubanRequests();
+                if (!isCacheableDoubanResponse(body) || "photos".equals(cacheType) && Photos.parse(body, subjectId).isEmpty()) {
                     SpiderDebug.log("personal-rec", "Douban response ignored url=%s", url);
-                    return staleDoubanCache(file, cacheType);
+                    return staleDoubanCache(file, cacheType, subjectId);
                 }
                 writeDoubanCache(file, body);
                 return body;
             } catch (Throwable e) {
                 SpiderDebug.log("personal-rec", "Douban request failed url=%s error=%s", url, e.getMessage());
-                return staleDoubanCache(file, cacheType);
+                return staleDoubanCache(file, cacheType, subjectId);
             }
         });
     }
@@ -992,7 +1069,8 @@ public class PersonalRecommendationService {
         if (status != 403) return false;
         return "suggest".equals(cacheType)
                 || "search_page".equals(cacheType)
-                || "abstract".equals(cacheType);
+                || "abstract".equals(cacheType)
+                || "photos".equals(cacheType);
     }
 
     static long doubanRequestDelay(long now, long lastRequestAt, long minInterval) {
@@ -1012,15 +1090,15 @@ public class PersonalRecommendationService {
         }
     }
 
-    private String staleDoubanCache(File file, String cacheType) {
-        String stale = readUsableDoubanCache(file, Long.MAX_VALUE, cacheType);
+    private String staleDoubanCache(File file, String cacheType, String subjectId) {
+        String stale = readUsableDoubanCache(file, Long.MAX_VALUE, cacheType, subjectId);
         return stale == null ? "" : stale;
     }
 
-    private String readUsableDoubanCache(File file, long ttl, String cacheType) {
+    private String readUsableDoubanCache(File file, long ttl, String cacheType, String subjectId) {
         String body = readDoubanCache(file, ttl);
         if (isBlank(body)) return null;
-        return isCacheableDoubanResponse(body) ? body : null;
+        return isCacheableDoubanResponse(body) && (!"photos".equals(cacheType) || !Photos.parse(body, subjectId).isEmpty()) ? body : null;
     }
 
     private boolean isDoubanRequestBlocked() {

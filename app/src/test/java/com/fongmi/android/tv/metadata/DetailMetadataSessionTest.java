@@ -210,6 +210,82 @@ public class DetailMetadataSessionTest {
         revision.addAndGet(2); ui.drain();
         assertTrue(renders.isEmpty());
     }
+    @Test public void photosResolveAsynchronouslyAfterTextAndCancelOnStopOrPolicyChange() {
+        List<List<String>> photoRenders = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicLong revision = new java.util.concurrent.atomic.AtomicLong();
+        var engine = new DetailMetadataSession.Engine(repository, work, ui, r -> r, () -> enabled, revision::get,
+                renders::add, photoRenders::add);
+        engine.bind(ONE, QUERY, new DetailMetadata("Raw", "", "", "", 2024, "", "", "", "", null), null);
+        work.next();
+        ui.drain();
+        assertEquals(1, renders.size());
+        assertEquals("Only clearing is allowed before photo aggregation runs", List.of(List.of()), photoRenders);
+        work.next();
+        ui.drain();
+        assertEquals(2, photoRenders.size());
+        engine.invalidate();
+        engine.bind(ONE, QUERY, new DetailMetadata("Raw", "", "", "", 2024, "", "", "", "", null), null);
+        work.next();
+        ui.drain();
+        revision.incrementAndGet();
+        work.next();
+        ui.drain();
+        assertEquals("Stale photo callback after policy change must be dropped", 3, photoRenders.size());
+    }
+
+    @Test public void stoppedPhotoRequestIsInterruptedAndNoLaterPhotosAreRenderedOrCached() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var interrupted = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        int[] requests = {0};
+        MetadataProvider provider = new MetadataProvider() {
+            public Source source() { return Source.DOUBAN; }
+            public List<Candidate> search(Resource resource, Query query) {
+                return List.of(new Candidate(new Identity(Source.DOUBAN, MediaType.MOVIE, "7"), query.title(), query.year(), ""));
+            }
+            public DetailMetadata detail(Resource resource, Identity identity, String language) { return data("Text"); }
+            public List<String> photos(Resource resource, Identity identity, String language) {
+                requests[0]++;
+                entered.countDown();
+                try { release.await(); } catch (InterruptedException e) {
+                    interrupted.countDown(); Thread.currentThread().interrupt();
+                }
+                return List.of("https://images.example/late.jpg");
+            }
+        };
+        var repo = new MetadataRepository(List.of(provider), new MetadataRepository.Bindings() {
+            public Identity get(Resource resource) { return null; }
+            public void put(Resource resource, Identity identity) {}
+            public void clear(Resource resource) {}
+        }, source -> true, Clock.systemUTC());
+        Queue jobs = new Queue(), delivery = new Queue();
+        List<List<String>> photos = new ArrayList<>();
+        var engine = new DetailMetadataSession.Engine(repo, jobs, delivery, resource -> resource,
+                () -> true, () -> 0L, renders::add, photos::add);
+        engine.bind(ONE, QUERY, data("Raw"), null);
+        jobs.next(); delivery.drain();
+        assertEquals("Text", last().title());
+        Thread worker = new Thread(jobs.tasks.remove(0), "gallery-cancel-fixture");
+        worker.start();
+        try {
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            engine.invalidate();
+            assertTrue(interrupted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+        } finally { release.countDown(); worker.join(2000); }
+        delivery.drain();
+        assertTrue(photos.stream().allMatch(List::isEmpty));
+        repo.resolvePhotos(ONE, QUERY, null);
+        assertEquals("Interrupted photo response must not be cached", 2, requests[0]);
+        engine.reset(); delivery.drain();
+        assertTrue(photos.get(photos.size() - 1).isEmpty());
+    }
+
+    @Test public void oldTwoCallbackEngineDoesNotScheduleUnobservedGalleryFetches() {
+        session.bind(ONE, QUERY, data("Raw"), null);
+        work.next(); ui.drain();
+        assertTrue("Legacy consumers should not queue hidden photo work", work.tasks.isEmpty());
+    }
+
     @Test public void matchButtonsKeepDpadFocusWithoutConsumingFirstTouch() {
         android.content.Context app = org.robolectric.RuntimeEnvironment.getApplication();
         com.github.catvod.Init.set(app);

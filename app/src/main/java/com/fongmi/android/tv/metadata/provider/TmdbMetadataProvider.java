@@ -41,6 +41,27 @@ public final class TmdbMetadataProvider implements MetadataProvider {
     private final TmdbService service;
     private final Supplier<TmdbConfig> configSupplier;
     private final SiteEnabledPolicy sitePolicy;
+    private final java.util.Map<PhotoKey, List<String>> photoSnapshots = new java.util.LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<PhotoKey, List<String>> eldest) {
+            return size() > 64;
+        }
+    };
+
+    private record PhotoKey(Identity identity, String configKey, String apiBase, String imageBase, String credentials) {}
+
+    private static PhotoKey photoKey(Resource resource, Identity identity, TmdbConfig config) {
+        return new PhotoKey(identity, resource.configKey(), config.getApiBase(), config.getBackdropBase(),
+                text(config.getApiKey()) + "|" + text(config.getAccessToken()));
+    }
+
+    @Override public List<String> photos(Resource resource, Identity identity, String language) {
+        TmdbConfig config = currentConfig();
+        if (!available(config, resource) || identity == null || identity.source() != Source.TMDB
+                || identity.type() == MediaType.UNKNOWN) return List.of();
+        synchronized (photoSnapshots) {
+            return photoSnapshots.getOrDefault(photoKey(resource, identity, config), List.of());
+        }
+    }
 
     public TmdbMetadataProvider() {
         this(new TmdbService(), TmdbConfig::effectiveCurrent, TmdbSitePolicy::isEnabled);
@@ -108,16 +129,32 @@ public final class TmdbMetadataProvider implements MetadataProvider {
         JsonObject payload = service.detail(item, config, false);
         if (payload == null || !matchesId(payload, tmdbId)) return null;
         TmdbItem mappedItem = withConfigImages(item, payload, config);
-        return fromTmdb(mappedItem, payload, service.cast(payload, config), service.creators(payload, config));
+        DetailMetadata result = fromTmdb(mappedItem, payload, service.cast(payload, config), service.creators(payload, config), config.getBackdropBase());
+        synchronized (photoSnapshots) {
+            PhotoKey key = photoKey(resource, identity, config);
+            if (result.photos().isEmpty()) photoSnapshots.remove(key);
+            else photoSnapshots.put(key, result.photos());
+        }
+        return result;
     }
 
     /** Maps an already assembled TMDB bundle without performing network or storage operations. */
     public static DetailMetadata fromBundle(TmdbBundle bundle) {
-        return bundle == null ? DetailMetadata.EMPTY : fromTmdb(bundle.item(), bundle.detail(), bundle.cast(), bundle.creators());
+        if (bundle == null) return DetailMetadata.EMPTY;
+        DetailMetadata mapped = fromTmdb(bundle.item(), bundle.detail(), bundle.cast(), bundle.creators());
+        if (bundle.photos() == null || bundle.photos().isEmpty()) return mapped;
+        List<String> supplied = bundle.photos().stream().filter(url -> url != null && !url.startsWith("/") && validPhotoPath(url))
+                .map(TmdbImageSelector::photoTier).toList();
+        return new DetailMetadata(mapped.title(), mapped.overview(), mapped.poster(), mapped.backdrop(), mapped.year(),
+                mapped.genre(), mapped.region(), mapped.actors(), mapped.directors(), mapped.rating(), mapped.ratings(), supplied);
     }
 
     /** Maps supplied TMDB item/detail/credits to display-only metadata. */
     public static DetailMetadata fromTmdb(TmdbItem item, JsonObject detail, List<TmdbPerson> cast, List<TmdbPerson> creators) {
+        return fromTmdb(item, detail, cast, creators, DEFAULT_BACKDROP_BASE);
+    }
+
+    private static DetailMetadata fromTmdb(TmdbItem item, JsonObject detail, List<TmdbPerson> cast, List<TmdbPerson> creators, String backdropBase) {
         String title = first(item == null ? "" : item.getTitle(), detailString(detail, "title", "name"));
         String overview = first(item == null ? "" : item.getOverview(), detailString(detail, "overview"));
         String poster = first(item == null ? "" : item.getPosterUrl(), detail == null ? "" : TmdbImageSelector.poster(detail, DEFAULT_IMAGE_BASE, ""));
@@ -134,7 +171,53 @@ public final class TmdbMetadataProvider implements MetadataProvider {
         double detailRating = detailNumber(detail, "vote_average");
         double ratingValue = validRating(itemRating) ? itemRating : detailRating;
         Rating rating = validRating(ratingValue) ? new Rating(Source.TMDB, ratingValue, 10) : null;
-        return new DetailMetadata(title, overview, poster, backdrop, year, genre, region, actors, directors, rating);
+        JsonObject photoDetail = validPhotoDetail(detail);
+        List<String> absolutePhotos = new ArrayList<>();
+        JsonArray relativePhotos = new JsonArray();
+        for (JsonElement element : photoDetail.getAsJsonObject("images").getAsJsonArray("backdrops")) {
+            String path = detailString(element.getAsJsonObject(), "file_path");
+            if (path.startsWith("/")) relativePhotos.add(element);
+            else absolutePhotos.add(path);
+        }
+        photoDetail.getAsJsonObject("images").add("backdrops", relativePhotos);
+        String rootPhoto = detailString(photoDetail, "backdrop_path");
+        if (!rootPhoto.isEmpty() && !rootPhoto.startsWith("/")) {
+            absolutePhotos.add(rootPhoto);
+            photoDetail.remove("backdrop_path");
+        }
+        List<String> photos = new ArrayList<>(TmdbImageSelector.backdrops(photoDetail, backdropBase, 24));
+        photos.addAll(absolutePhotos);
+        photos = photos.stream().map(TmdbImageSelector::photoTier).toList();
+        return new DetailMetadata(title, overview, poster, backdrop, year, genre, region, actors, directors, rating, rating == null ? List.of() : List.of(rating), photos);
+    }
+
+    private static JsonObject validPhotoDetail(JsonObject detail) {
+        JsonObject result = new JsonObject();
+        if (detail == null) detail = new JsonObject();
+        String rootPath = detailString(detail, "backdrop_path");
+        if (validPhotoPath(rootPath)) result.addProperty("backdrop_path", rootPath);
+        JsonObject images = new JsonObject();
+        JsonArray backdrops = new JsonArray();
+        JsonElement supplied = detail.get("images");
+        if (supplied != null && supplied.isJsonObject()) {
+            for (JsonElement item : detailArray(supplied.getAsJsonObject(), "backdrops")) {
+                if (item.isJsonObject() && validPhotoPath(detailString(item.getAsJsonObject(), "file_path"))) backdrops.add(item);
+            }
+        }
+        images.add("backdrops", backdrops);
+        result.add("images", images);
+        return result;
+    }
+
+    private static boolean validPhotoPath(String path) {
+        if (path.isEmpty()) return false;
+        try {
+            java.net.URI uri = java.net.URI.create(path);
+            boolean relative = path.startsWith("/") && !path.startsWith("//") && !path.contains("..");
+            boolean absolute = ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
+                    && uri.getHost() != null && uri.getUserInfo() == null;
+            return (relative || absolute) && text(uri.getPath()).toLowerCase(Locale.ROOT).matches(".*\\.(jpg|jpeg|png|webp|gif|avif)$");
+        } catch (IllegalArgumentException ignored) { return false; }
     }
 
     private boolean available(TmdbConfig config, Resource resource) {

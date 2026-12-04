@@ -26,6 +26,17 @@ public class DoubanMetadataProviderTest {
     private static class FakeService extends PersonalRecommendationService {
         String suggestBody = "";
         String abstractBody = "";
+        String photosBody = "";
+        int photosCalls;
+        boolean photosTv;
+        String photosId;
+
+        public String loadDoubanMetadataPhotos(String id, boolean isTv) {
+            photosCalls++;
+            photosId = id;
+            photosTv = isTv;
+            return photosBody;
+        }
         final Map<String, String> snapshots = new HashMap<>();
         int suggestCalls = 0;
 
@@ -45,6 +56,67 @@ public class DoubanMetadataProviderTest {
         @Override public String loadDoubanMetadataCandidateSnapshot(String subjectId) {
             return snapshots.getOrDefault(subjectId, "");
         }
+    }
+
+    @Test public void photosUsesKnownKindAndActualImageUrlsWithoutGuessing() throws Exception {
+        FakeService service = new FakeService();
+        service.photosBody = "{'subject':{'id':'123'},'photos':["
+                + "{'id':'99999','image':{'large':{'url':'https://img.example/a.jpg'}}},"
+                + "{'image':{'large':{'url':'javascript:alert(1)'},'normal':{'url':'https://img.example/b.webp'}}},"
+                + "{'image':{'large':{'url':'https://img.example/a.jpg'}}},"
+                + "{'image':{'large':{'url':'https://m.douban.com/movie/subject/123/'}}}]}";
+        DoubanMetadataProvider provider = new DoubanMetadataProvider(service);
+        assertEquals(List.of("https://img.example/a.jpg", "https://img.example/b.webp"),
+                provider.photos(RESOURCE, new Identity(Source.DOUBAN, MediaType.TV, "123"), "zh-CN"));
+        assertEquals("123", service.photosId);
+        assertTrue(service.photosTv);
+        for (Identity identity : List.of(new Identity(Source.DOUBAN, MediaType.UNKNOWN, "123"),
+                new Identity(Source.TMDB, MediaType.MOVIE, "123"))) {
+            assertTrue(provider.photos(RESOURCE, identity, "zh-CN").isEmpty());
+        }
+        assertTrue(provider.photos(null, new Identity(Source.DOUBAN, MediaType.MOVIE, "123"), "").isEmpty());
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> new Identity(Source.DOUBAN, MediaType.MOVIE, "0"));
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () -> new Identity(Source.DOUBAN, MediaType.MOVIE, "../123"));
+        assertEquals(1, service.photosCalls);
+        assertEquals(0, service.suggestCalls);
+    }
+
+    @Test public void photosRejectErrorsChallengesAndBadSubjectEchoWithoutNegativeCaching() throws Exception {
+        FakeService service = new FakeService();
+        DoubanMetadataProvider provider = new DoubanMetadataProvider(service);
+        Identity identity = new Identity(Source.DOUBAN, MediaType.MOVIE, "123");
+        String photo = "'photos':[{'id':'555','image':{'large':{'url':'https://img.example/a.jpg'}}}]";
+        for (String prefix : List.of("'r':1,", "'code':403,", "'r':0.5,", "'subject':{'id':'456'},",
+                "'subject':{'id':{}},", "'subject_id':null,", "'msg':'captcha required',", "'message':'验证访问',")) {
+            service.photosBody = "{" + prefix + photo + "}";
+            assertTrue(service.photosBody, provider.photos(RESOURCE, identity, "").isEmpty());
+        }
+        for (String bad : List.of("<html>captcha</html>", "[]", "{broken", "{'photos':{}}")) {
+            service.photosBody = bad;
+            assertTrue(provider.photos(RESOURCE, identity, "").isEmpty());
+        }
+        service.photosBody = "{" + photo + "}";
+        assertEquals(List.of("https://img.example/a.jpg"), provider.photos(RESOURCE, identity, ""));
+    }
+
+    @Test public void photosCapsOrderedUniqueImagesAt24() throws Exception {
+        FakeService service = new FakeService();
+        StringBuilder body = new StringBuilder("{'photos':[null,42");
+        for (int i = 0; i < 30; i++) body.append(",{'image':{'normal':{'url':'https://img.example/").append(i).append(".jpg'}}}");
+        service.photosBody = body.append("]}").toString();
+        List<String> photos = new DoubanMetadataProvider(service).photos(RESOURCE, new Identity(Source.DOUBAN, MediaType.MOVIE, "123"), "");
+        assertEquals(24, photos.size());
+        assertEquals("https://img.example/0.jpg", photos.get(0));
+        assertEquals("https://img.example/23.jpg", photos.get(23));
+    }
+
+    @Test public void photos403UsesExistingCooldownWithoutChangingOtherEndpoints() throws Exception {
+        java.lang.reflect.Method method = PersonalRecommendationService.class.getDeclaredMethod("shouldCoolDownDoubanRequests", String.class, int.class);
+        method.setAccessible(true);
+        assertEquals(true, method.invoke(null, "photos", 403));
+        assertEquals(false, method.invoke(null, "related", 403));
+        assertEquals(true, method.invoke(null, "related", 429));
+        assertEquals(false, method.invoke(null, "photos", 404));
     }
 
     @Test public void parsesVerifiedSuggestionCandidatesAndRejectsInvalidIds() {

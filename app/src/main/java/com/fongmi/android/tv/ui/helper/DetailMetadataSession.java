@@ -17,6 +17,7 @@ import com.fongmi.android.tv.ui.dialog.MetadataMatchDialog;
 import com.fongmi.android.tv.utils.Task;
 
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.Executor;
@@ -34,11 +35,18 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
     private boolean closed;
 
     public DetailMetadataSession(FragmentActivity activity, Consumer<DetailMetadata> render) {
+        this(activity, render, null);
+    }
+
+    public DetailMetadataSession(FragmentActivity activity, Consumer<DetailMetadata> render,
+                                 Consumer<List<String>> renderPhotos) {
         this.activity = activity;
         engine = new Engine(MetadataAccess.repository(), Task.largeExecutor(), activity::runOnUiThread,
                 value -> MetadataAccess.currentResource(value.siteKey(), value.vodId()),
                 MetadataPreferences::isEnabled, MetadataPreferences::policyRevision, value -> {
                     if (!closed && !activity.isFinishing() && !activity.isDestroyed()) render.accept(value);
+                }, renderPhotos == null ? null : photos -> {
+                    if (!closed && !activity.isFinishing() && !activity.isDestroyed()) renderPhotos.accept(photos);
                 });
         activity.getLifecycle().addObserver(this);
     }
@@ -95,8 +103,10 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         private final CurrentResource current;
         private final Enabled enabled;
         private final Consumer<DetailMetadata> render;
+        private final Consumer<List<String>> renderPhotos;
         private final LongSupplier revision;
         private FutureTask<Void> pending;
+        private FutureTask<Void> pendingPhotos;
         private Resource resource;
         private Query query;
         private DetailMetadata raw, tmdb;
@@ -105,11 +115,17 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
 
         Engine(MetadataRepository repository, Executor worker, Executor ui, CurrentResource current,
                Enabled enabled, Consumer<DetailMetadata> render) {
-            this(repository, worker, ui, current, enabled, () -> 0L, render);
+            this(repository, worker, ui, current, enabled, () -> 0L, render, null);
         }
 
         Engine(MetadataRepository repository, Executor worker, Executor ui, CurrentResource current,
                Enabled enabled, LongSupplier revision, Consumer<DetailMetadata> render) {
+            this(repository, worker, ui, current, enabled, revision, render, null);
+        }
+
+        Engine(MetadataRepository repository, Executor worker, Executor ui, CurrentResource current,
+               Enabled enabled, LongSupplier revision, Consumer<DetailMetadata> render,
+               Consumer<List<String>> renderPhotos) {
             this.revision = revision;
             this.repository = repository;
             this.worker = worker;
@@ -117,6 +133,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             this.current = current;
             this.enabled = enabled;
             this.render = render;
+            this.renderPhotos = renderPhotos;
         }
 
         synchronized void bind(Resource resource, Query query, DetailMetadata raw, DetailMetadata tmdb) {
@@ -126,6 +143,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             this.raw = raw == null ? DetailMetadata.EMPTY : raw;
             this.tmdb = tmdb;
             invalidate();
+            clearPhotos(token);
             resolve(token);
         }
 
@@ -133,18 +151,22 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             if (closed || resource == null) return;
             tmdb = value;
             invalidate();
+            clearPhotos(token);
             resolve(token);
         }
 
         synchronized void refresh() {
             if (closed || resource == null) return;
             invalidate();
+            clearPhotos(token);
             resolve(token);
         }
         synchronized void invalidate() {
             ++token;
             if (pending != null) pending.cancel(true);
+            if (pendingPhotos != null) pendingPhotos.cancel(true);
             pending = null;
+            pendingPhotos = null;
         }
         synchronized boolean isBound() {
             return !closed && resource != null && resource.valid() && resource.equals(current.get(resource));
@@ -167,7 +189,10 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         private void deliver(long expected, DetailMetadata value) {
             ui.execute(() -> {
                 synchronized (Engine.this) {
-                    if (!closed && token == expected) render.accept(value);
+                    if (!closed && token == expected) {
+                        render.accept(value);
+                        if (renderPhotos != null) renderPhotos.accept(List.of());
+                    }
                 }
             });
         }
@@ -177,7 +202,14 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             Query requestedQuery = query;
             DetailMetadata requestedRaw = raw, requestedTmdb = tmdb;
             if (!isBound() || requestedQuery == null || !enabled.get()) {
-                deliver(expected, null);
+                ui.execute(() -> {
+                    synchronized (Engine.this) {
+                        if (!closed && token == expected) {
+                            render.accept(null);
+                            if (renderPhotos != null) renderPhotos.accept(List.of());
+                        }
+                    }
+                });
                 return;
             }
             Map<Source, Availability> available = availability(requested);
@@ -197,14 +229,52 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
                         if (!Objects.equals(pin, repository.pinned(requested))) return;
                         if (!enabled.get() || !available.equals(availability(requested))) {
                             render.accept(null);
+                            if (renderPhotos != null) renderPhotos.accept(List.of());
                             return;
                         }
                         render.accept(result.equals(requestedRaw) ? null : result);
+                        schedulePhotos(expected, requested, requestedQuery, requestedTmdb, pin, available, policyRevision);
                     }
                 });
                 return null;
             });
             worker.execute(pending);
+        }
+
+        private void schedulePhotos(long expected, Resource requested, Query requestedQuery, DetailMetadata requestedTmdb,
+                                   Identity pin, Map<Source, Availability> available, long policyRevision) {
+            if (renderPhotos == null || closed || token != expected || !isBound() || revision.getAsLong() != policyRevision
+                    || !Objects.equals(pin, repository.pinned(requested))) return;
+            pendingPhotos = new FutureTask<>(() -> {
+                synchronized (Engine.this) {
+                    if (closed || token != expected || !isBound() || revision.getAsLong() != policyRevision
+                            || Thread.currentThread().isInterrupted()) return null;
+                }
+                List<String> photos = repository.resolvePhotos(requested, requestedQuery, requestedTmdb);
+                if (Thread.currentThread().isInterrupted()) return null;
+                ui.execute(() -> {
+                    synchronized (Engine.this) {
+                        if (closed || token != expected || !requested.equals(resource) || !isBound()
+                                || revision.getAsLong() != policyRevision || !Objects.equals(pin, repository.pinned(requested))) return;
+                        if (!enabled.get() || !available.equals(availability(requested))) {
+                            if (renderPhotos != null) renderPhotos.accept(List.of());
+                            return;
+                        }
+                        renderPhotos.accept(photos);
+                    }
+                });
+                return null;
+            });
+            worker.execute(pendingPhotos);
+        }
+
+        private void clearPhotos(long expected) {
+            if (renderPhotos == null) return;
+            ui.execute(() -> {
+                synchronized (Engine.this) {
+                    if (!closed && token == expected) renderPhotos.accept(List.of());
+                }
+            });
         }
 
         private Map<Source, Availability> availability(Resource value) {
