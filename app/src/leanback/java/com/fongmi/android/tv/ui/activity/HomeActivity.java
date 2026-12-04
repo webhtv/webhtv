@@ -29,6 +29,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Product;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.config.CastConfigMatch;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
@@ -148,7 +149,14 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private boolean webToolbarVisible = true;
     private boolean toolbarRequestedVisible = true;
     private boolean loadingHomeCategory;
-    private boolean skipNextVodConfigRefresh;
+    /**
+     * 配置重载期间的首页刷新防抖，与定制布局同一套判据：首启、手动刷新、刚加载完 1 秒内
+     * 到来的 VOD 事件都不要再发一次 HOME，否则首页会取两遍、闪一下（失败回滚也是这条路径）。
+     */
+    private boolean configInitStarted;
+    private boolean refreshingConfig;
+    private boolean homeContentShown;
+    private long homeLoadedAt;
     private boolean pendingOpenVod; // 手动点击"点播"后等待数据加载完成再进分类页
     private boolean webConfirmKeyDown;
     private boolean webConfirmLongPress;
@@ -856,7 +864,37 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void initConfig() {
+        initConfig(false);
+    }
+
+    private void initConfig(boolean force) {
+        // 与定制布局一致的一次性门槛：首帧主动 init 之后，权限回调等路径还会再调一次，
+        // 不设门槛首页会 load 两遍配置（列表出现→消失→再出现）。force 给用户主动刷新用，
+        // 否则点刷新/菜单刷新会被这个门槛直接吞掉，表现为刷新没反应。
+        if (configInitStarted && !force) return;
+        configInitStarted = true;
         PreviousProcessCrashRecovery.checkBeforeConfig(this, this::loadConfig);
+    }
+
+    /**
+     * 首页刷新（菜单「刷新」）：与定制布局一致，整条配置重建（重新下载、重新解析站点/解析器/规则），
+     * 再走加载回调 showContent() 重新取首页数据。旧实现只 mWeb.reload()/getVideo()，
+     * 接口内容或 jar 变了之后刷新拿不到新东西。
+     */
+    private void refreshHome() {
+        refreshingConfig = true;
+        showHomeProgress();
+        initConfig(true);
+    }
+
+    /**
+     * 首页进入加载态：居中转圈 + 收起内容。分类行在 progressLayout 之外，
+     * 三态切不到它，必须单独收起，否则刷新时会出现「列表都收走了、分类还在」的割裂画面。
+     */
+    private void showHomeProgress() {
+        mBinding.typeRecycler.setVisibility(View.GONE);
+        mBinding.progressLayout.showProgress();
+        mBinding.progressLayout.hideContent();
     }
 
     private void loadConfig() {
@@ -876,7 +914,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             @Override
             public void success() {
                 SpiderDebug.log("startup", "config load success cost=%sms", System.currentTimeMillis() - App.time());
-                skipNextVodConfigRefresh = true;
+                refreshingConfig = false;
                 showContent();
             }
 
@@ -892,7 +930,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             @Override
             public void noConfig() {
                 SpiderDebug.log("startup", "no vod config configured");
-                skipNextVodConfigRefresh = true;
+                refreshingConfig = false;
                 showNoConfig();
             }
 
@@ -900,7 +938,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             public void error(String msg) {
                 SpiderDebug.log("startup", "config load error cost=%sms msg=%s", System.currentTimeMillis() - App.time(), msg);
                 Notify.show(msg);
-                skipNextVodConfigRefresh = true;
+                refreshingConfig = false;
                 // 失败不接管首页：点播/直播/设置这一行是首页列表的第一行，全屏状态浮层会把它
                 // 整块藏起来（ProgressLayout 把内容视图置为 INVISIBLE），用户连切换内容源和进
                 // 设置都做不到；吐司几秒后消失，页面上也没有任何恢复入口。这里回到内容态，
@@ -934,6 +972,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         getHistory();
         getVideo();
         setFocus();
+        homeContentShown = true;
+        homeLoadedAt = android.os.SystemClock.elapsedRealtime();
         App.post(this::prewarmWebView, 1500);
         SpiderDebug.log("startup", "home showContent end cost=%sms", System.currentTimeMillis() - App.time());
         runStartupAction();
@@ -1230,10 +1270,11 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     public void onConfigEvent(ConfigEvent event) {
         switch (event.type()) {
             case VOD:
-                if (skipNextVodConfigRefresh) {
-                    skipNextVodConfigRefresh = false;
-                    SpiderDebug.log("startup", "skip duplicate vod config refresh");
-                } else {
+                // 与定制布局同一套防抖判据：手动刷新期间由 refreshHome 的加载回调收口，
+                // 首启时 showContent 自己会取一次，刚加载完 1 秒内到达的事件也跳过——
+                // 否则每次配置重载（含投屏失败回滚）都会把首页清空再取一遍，界面闪一下。
+                if (!refreshingConfig && homeContentShown
+                        && android.os.SystemClock.elapsedRealtime() - homeLoadedAt > 1000) {
                     RefreshEvent.history();
                     RefreshEvent.home();
                 }
@@ -1303,8 +1344,27 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onCastEvent(CastEvent event) {
-        if (VodConfig.get().getConfig().equals(event.config())) {
-            VideoActivity.cast(this, event.history().save(VodConfig.getCid()));
+        // 与定制布局一致：正在播放时先退出播放页，等它收干净（播放器、弹幕、trickplay 线程）
+        // 再分发，否则投屏会叠出第二个播放器，返回后还回到旧片。
+        if (App.activity() instanceof VideoActivity video) {
+            video.finishVideoForCast();
+            App.post(() -> dispatchCast(event), 300);
+        } else {
+            dispatchCast(event);
+        }
+    }
+
+    private void dispatchCast(CastEvent event) {
+        History history = event.history();
+        if (history == null) return;
+        // 判等必须按接口地址（含地址别名），不能按 Config.equals：它只比数据库主键 id，
+        // 两端 id 必然不同，真机上表现为每次投屏都重载配置。发送端的接口在本机加载失败过
+        // 也直接在当前接口播，不再切——否则会每次投屏都 clear→失败→回滚走一遍。
+        // 不再 save(VodConfig.getCid())：播放页 createHistory() 本来就按当前 cid 落库
+        // （History.find 也按当前 cid 查），而 save(cid) 会先走一次 force 同名合并，
+        // 对非 push 历史会删掉接收端同名的另一条记录。与定制布局保持一致。
+        if (!CastConfigMatch.needsSwitch(history, event.config())) {
+            VideoActivity.cast(this, history);
         } else {
             VodConfig.load(event.config(), getCallback(event));
         }
@@ -1314,7 +1374,12 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         return new Callback() {
             @Override
             public void success() {
-                onCastEvent(event);
+                History history = event.history();
+                if (history == null) return;
+                // 已经判过一次了：加载成功或回滚成功都直接播，绝不再回到事件分发。
+                // 回到分发会形成「判定要切→加载→失败→回滚→成功→再判定」的自激环，
+                // 实测 0.37 秒一轮、36 秒 96 次，弹窗不停闪且永远播不出来。
+                VideoActivity.cast(HomeActivity.this, history);
             }
 
             @Override
@@ -1553,8 +1618,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Override
     public void onRefresh() {
-        if (mWeb != null && mWeb.isVisible()) mWeb.reload();
-        else getVideo();
+        refreshHome();
     }
 
     @Override

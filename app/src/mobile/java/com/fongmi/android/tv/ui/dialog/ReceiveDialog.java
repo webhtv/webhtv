@@ -82,7 +82,7 @@ public class ReceiveDialog extends BaseBottomSheetDialog {
         // 跨接口跟着投屏端切换；切不动时 VodConfig 会回滚原接口并回调 success，这里照旧播。
         if (history == null || !CastConfigMatch.needsSwitch(history, event.config())) {
             if (history == null) return;
-            VideoActivity.cast(requireActivity(), history.save(VodConfig.getCid()));
+            VideoActivity.cast(requireActivity(), history);
             dismiss();
         } else {
             showProgress();
@@ -94,8 +94,13 @@ public class ReceiveDialog extends BaseBottomSheetDialog {
         return new Callback() {
             @Override
             public void success() {
-                onReceiveCast();
+                // 已判过一次：加载成功或回滚成功都直接播，不再递归回 onReceiveCast，
+                // 否则「要切→加载→失败→回滚→成功→再判定」会自激。
                 hideProgress();
+                History history = event.history();
+                if (history == null) return;
+                VideoActivity.cast(requireActivity(), history);
+                dismiss();
             }
 
             @Override

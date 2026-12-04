@@ -751,7 +751,12 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         return new Callback() {
             @Override
             public void success() {
-                onCastEvent(event);
+                // 已经判过一次了：加载成功或回滚成功都直接播，不再回到事件分发。
+                // 回到 onCastEvent 会形成「要切→加载→失败→回滚→成功→再判定」的自激环，
+                // 之前只靠 failedBefore 兜住才没转起来，不应该依赖这层运气。
+                History history = event.history();
+                if (history == null) return;
+                VideoActivity.cast(HomeClassicActivity.this, history);
             }
 
             @Override

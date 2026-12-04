@@ -6808,6 +6808,17 @@ public void resetTrack(int type) {
 
     private void setMediaItemNow(long timeout, boolean notifyPrepare) {
         if (spec == null || spec.getUrl() == null || engine == null) return;
+        // 每次新的媒体项从默认约束重来，避免上一次「解除约束重试」的状态漏到下一个片源。
+        ExoUtil.resetSessionConstraintMode();
+        // 硬解起播也要保留「一次重试」的机会：旧逻辑只有手动切到硬解时才 arm，
+        // 首次起播直接硬解失败就一路落到软解，等于没验证过「换约束能否硬解」。
+        hardDecodeSwitchRetryArmed = engine.isHard();
+        if (SpiderDebug.isEnabled()) {
+            SpiderDebug.log("decode-path", "step=1 action=initial player=%s decode=%s constraintMode=%s",
+                    getPlayerText(playerType),
+                    engine.getDecode() == PlayerEngine.SOFT ? "software" : "hardware",
+                    ExoUtil.describeConstraintMode(ExoUtil.getSessionConstraintMode()));
+        }
         prepareExoFrameSchedulingForNewPlayback();
         spec.setPlaybackTraceId(playbackTrace.ensure());
         spec.refreshPlaybackRoute();
@@ -9286,7 +9297,18 @@ public void resetTrack(int type) {
             onIjkRuntimeFirstFrame(SystemClock.elapsedRealtime());
             ijkFirstFrameWatchdog.onFirstFrame(playbackAutoSession);
             publishPlaybackTelemetry();
-            if (isExo()) callback.onExoFirstFrame();
+            if (isExo()) {
+                if (SpiderDebug.isEnabled()) {
+                    Format summary = getVideoFormat();
+                    SpiderDebug.log("decode-path",
+                            "step=done action=first-frame decode=%s size=%s constraintMode=%s startup=%s",
+                            engine.getDecode() == PlayerEngine.SOFT ? "software" : "hardware",
+                            summary == null ? "unknown" : summary.width + "x" + summary.height + "@" + summary.frameRate,
+                            ExoUtil.describeConstraintMode(ExoUtil.getSessionConstraintMode()),
+                            playbackTrace.startupSummary());
+                }
+                callback.onExoFirstFrame();
+            }
         }
 
         @Override
@@ -9695,6 +9717,14 @@ public void resetTrack(int type) {
         if (!hardDecodeSwitchRetryArmed || engine == null || player == null || spec == null || !engine.isHard()) return false;
         if (e.errorCode != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED && e.errorCode != PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED && e.errorCode != PlaybackException.ERROR_CODE_DECODING_FAILED) return false;
         hardDecodeSwitchRetryArmed = false;
+        // 第二次硬解不再带本应用自设的尺寸/帧率/码率上限：若首次失败源于约束参数，
+        // 这一支会成功；若仍失败，说明是平台解码器本身不接受该格式，日志可据此判死。
+        ExoUtil.setSessionConstraintMode(ExoUtil.CONSTRAINT_OFF);
+        if (SpiderDebug.isEnabled()) {
+            SpiderDebug.log("decode-path",
+                    "step=2 action=retry-hard-constraint-off position=%d errorCode=%d cause=%s",
+                    Math.max(0, getPosition()), e.errorCode, causeChain(e));
+        }
         int seq = ++prepareSeq;
         PlaySpec target = spec;
         long position = Math.max(0, getPosition());
@@ -9945,6 +9975,10 @@ public void resetTrack(int type) {
 
     private boolean fallbackDecode(PlaybackException e) {
         if (spec == null || spec.getUrl() == null || engine == null || !engine.isHard()) return false;
+        if (SpiderDebug.isEnabled()) {
+            SpiderDebug.log("decode-path", "step=3 action=fallback-soft errorCode=%d constraintMode=%s cause=%s",
+                    e.errorCode, ExoUtil.describeConstraintMode(ExoUtil.getSessionConstraintMode()), causeChain(e));
+        }
         SpiderDebug.log("player", "fallback decode player=%s from=hard to=soft spec=%s cause=%s", getPlayerText(playerType), debugSpec(), causeChain(e));
         App.removeCallbacks(runnable);
         localProxyRetry = 0;

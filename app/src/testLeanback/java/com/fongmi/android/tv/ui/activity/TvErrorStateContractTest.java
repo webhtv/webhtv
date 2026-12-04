@@ -149,7 +149,10 @@ public class TvErrorStateContractTest {
         }
         assertFalse("全屏错误态的私有辅助方法必须一并删除",
                 withoutJavaComments(source).contains("private void showConfigError("));
-        assertTrue("成功路径的跳过标记行为保持", source.contains("skipNextVodConfigRefresh = true;"));
+        assertFalse("配置重载后的首页刷新改用时间窗防抖，不再用一次性跳过标记",
+                source.contains("skipNextVodConfigRefresh"));
+        assertTrue("VOD 刷新必须走与定制布局同一套防抖判据（手动刷新期间 + 刚加载完 1 秒内跳过）",
+                source.contains("!refreshingConfig && homeContentShown"));
     }
 
     /**

@@ -113,6 +113,28 @@ public class ExoUtil {
     private static volatile EnhancedVideoProfile enhancedVideoProfile;
     private static volatile ExoPlaybackCapability.Report playbackCapabilityReport;
 
+    /** 选轨约束模式：AUTO=按屏幕能力；OFF=完全解除自设约束；DECODER=按解码器自报能力（旧行为）。 */
+    public static final int CONSTRAINT_AUTO = 0;
+    public static final int CONSTRAINT_OFF = 1;
+    public static final int CONSTRAINT_DECODER = 2;
+    private static volatile int sessionConstraintMode = CONSTRAINT_AUTO;
+
+    public static void setSessionConstraintMode(int mode) {
+        sessionConstraintMode = mode;
+    }
+
+    public static int getSessionConstraintMode() {
+        return sessionConstraintMode;
+    }
+
+    public static void resetSessionConstraintMode() {
+        sessionConstraintMode = CONSTRAINT_AUTO;
+    }
+
+    public static String describeConstraintMode(int mode) {
+        return mode == CONSTRAINT_OFF ? "off" : mode == CONSTRAINT_DECODER ? "decoder" : "screen";
+    }
+
     public static void setPlayerView(PlayerView view) {
         view.setRender(PlayerSetting.getRender());
         view.getSubtitleView().setStyle(getCaptionStyle());
@@ -490,10 +512,16 @@ public class ExoUtil {
         ExoTunnelingPolicy.Decision tunneling = getTunnelingDecision(decode, tunnelingFallbackAttempted);
         builder.setTunnelingEnabled(tunneling.enabled());
         if (SpiderDebug.isEnabled()) SpiderDebug.log("exo-tunnel", "requested=%s enabled=%s reason=%s decode=%d render=%d lut=%s fallback=%s", PlayerSetting.isTunnel(), tunneling.enabled(), tunneling.reason(), decode, PlayerSetting.getRender(), LutSetting.isEnabled(), tunnelingFallbackAttempted);
-        if (PlaybackPerformanceSetting.isTrackLimitEnabled()) {
+        boolean limitsEnabled = PlaybackPerformanceSetting.isTrackLimitEnabled()
+                && sessionConstraintMode != CONSTRAINT_OFF;
+        if (limitsEnabled) {
             applyEnhancedVideoProfile(builder, getEnhancedVideoProfile(decode));
         } else {
             builder.setForceHighestSupportedBitrate(true);
+            if (SpiderDebug.isEnabled()) {
+                SpiderDebug.log("exo-video-limit", "mode=off size=unbounded setting=%s session=%s",
+                        PlaybackPerformanceSetting.isTrackLimitEnabled(), describeConstraintMode(sessionConstraintMode));
+            }
         }
         trackSelector.setParameters(builder.build());
         return trackSelector;
@@ -529,8 +557,38 @@ public class ExoUtil {
     }
 
     private static void applyEnhancedVideoProfile(DefaultTrackSelector.Parameters.Builder builder, EnhancedVideoProfile profile) {
+        // 实测机型（Redmi 8A / Android 10）把该机 HEVC 硬解自报成 1280x720@30，
+        // 1922x1080 的片源因此被判成超出约束；同一台机器上别的播放器能硬解 1080p。
+        // 因此默认按屏幕能力取上限，另留「完全解除」和「按解码器自报」两档用于定位。
+        DisplayProfile display = getDisplayProfile(App.get());
+        int mode = sessionConstraintMode;
+        int width;
+        int height;
+        int frameRate;
+        String reason;
+        if (mode == CONSTRAINT_DECODER) {
+            width = profile.width();
+            height = profile.height();
+            frameRate = Math.max(1, profile.frameRate());
+            reason = "decoder-reported";
+        } else {
+            int longSide = Math.max(Math.max(display.width(), display.height()), 1920);
+            width = longSide;
+            height = longSide;
+            frameRate = display.currentRefreshRate() > 0
+                    ? Math.max(30, Math.round(display.currentRefreshRate()))
+                    : 60;
+            reason = "screen-capability";
+        }
+        if (SpiderDebug.isEnabled()) {
+            SpiderDebug.log("exo-video-limit",
+                    "mode=%s size=%dx%d@%d bitrate=%d decoder=%dx%d@%d screen=%dx%d@%.2f reason=%s",
+                    describeConstraintMode(mode), width, height, frameRate, profile.maxVideoBitrate(),
+                    profile.width(), profile.height(), profile.frameRate(),
+                    display.width(), display.height(), display.currentRefreshRate(), reason);
+        }
         applyVideoLimit(builder, new ExoAutomaticVideoConstraintPolicy.Limit(
-                profile.width(), profile.height(), profile.frameRate(), profile.maxVideoBitrate()));
+                width, height, frameRate, profile.maxVideoBitrate()));
     }
 
     private static void applyVideoLimit(
@@ -594,7 +652,54 @@ public class ExoUtil {
         ExoPlaybackCapability.DecoderCapability decoderCapability = new ExoPlaybackCapability.DecoderCapability(codec.name(), MediaFormat.MIMETYPE_VIDEO_HEVC, codec.profile().width(), codec.profile().height(), codec.profile().frameRate(), codec.profile().bitrate(), codec.profile().maxVideoBitrate(), codec.supported(), codec.performancePoint());
         ExoPlaybackCapability.Report report = ExoPlaybackCapability.Report.deviceOnly(displayCapability, decoderCapability);
         if (SpiderDebug.isEnabled()) SpiderDebug.log("exo-capability", "display=max%dx%d current=%dx%d@%.3f decoder=%s %s", display.width(), display.height(), display.currentWidth(), display.currentHeight(), display.currentRefreshRate(), codec.name(), codec.profileText());
+        logVideoDecoderCandidates();
         return report;
+    }
+
+    /**
+     * 把平台声明的每个 HEVC 解码器与真实能力逐条打印，用于判定「上报能力 ≠ 实际能力」：
+     * 片源是 1922x1080@30，任何一条 width/height/fps/alignment 不满足都可能让初始化报 -49999。
+     */
+    private static void logVideoDecoderCandidates() {
+        if (!SpiderDebug.isEnabled()) return;
+        try {
+            for (android.media.MediaCodecInfo info : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (info.isEncoder()) continue;
+                android.media.MediaCodecInfo.VideoCapabilities caps = getVideoCapabilities(info, MediaFormat.MIMETYPE_VIDEO_HEVC);
+                if (caps == null) continue;
+                SpiderDebug.log("exo-codec-list",
+                        "%s hw=%s levels=[%s] width=%s height=%s fps=%s align=%dx%d bitrate=%s 1920x1080=%s 1080p30=%s 1922x1080p30=%s",
+                        info.getName(), isHardwareCodec(info), describeProfileLevels(info, MediaFormat.MIMETYPE_VIDEO_HEVC),
+                        caps.getSupportedWidths(), caps.getSupportedHeights(), caps.getSupportedFrameRates(),
+                        caps.getWidthAlignment(), caps.getHeightAlignment(), caps.getBitrateRange(),
+                        supportsSize(caps, 1920, 1080), supportsRate(caps, 1920, 1080, 30),
+                        supportsRate(caps, 1922, 1080, 30));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String describeProfileLevels(android.media.MediaCodecInfo info, String mime) {
+        try {
+            android.media.MediaCodecInfo.CodecCapabilities capabilities = info.getCapabilitiesForType(mime);
+            if (capabilities == null || capabilities.profileLevels == null) return "";
+            StringBuilder builder = new StringBuilder();
+            for (android.media.MediaCodecInfo.CodecProfileLevel level : capabilities.profileLevels) {
+                if (builder.length() > 0) builder.append(',');
+                builder.append(level.profile).append('/').append(level.level);
+            }
+            return builder.toString();
+        } catch (Throwable error) {
+            return "unavailable:" + error.getClass().getSimpleName();
+        }
+    }
+
+    private static boolean supportsRate(android.media.MediaCodecInfo.VideoCapabilities caps, int width, int height, double frameRate) {
+        try {
+            return caps.areSizeAndRateSupported(width, height, frameRate);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static CodecVideoProfile toCodecVideoProfile(ExoPlaybackCapability.DecoderCapability decoder) {
@@ -1319,7 +1424,20 @@ public class ExoUtil {
                 // the switch off the list stays hardware-only, the track is reported
                 // unsupported, and the OSD tells the user to switch manually instead
                 // of letting a software decoder frame under a hard-decode label.
-                return hardwareInfos.isEmpty() && PlaybackPerformanceSetting.isDecoderFallbackEnabled() ? infos : hardwareInfos;
+                if (hardwareInfos.isEmpty()) {
+                    return PlaybackPerformanceSetting.isDecoderFallbackEnabled() ? infos : hardwareInfos;
+                }
+                if (!PlaybackPerformanceSetting.isDecoderFallbackEnabled() || hardwareInfos.size() == infos.size()) {
+                    return hardwareInfos;
+                }
+                // 硬解仍排在最前；平台软件解码器只作为媒体层的最后兜底候选追加在尾部，
+                // 这样首个硬解候选初始化失败时还能继续试下一个，而不是直接整机切软解。
+                List<MediaCodecInfo> ordered = new ArrayList<>(infos.size());
+                ordered.addAll(hardwareInfos);
+                for (MediaCodecInfo info : infos) {
+                    if (!hardwareInfos.contains(info)) ordered.add(info);
+                }
+                return ordered;
             };
         }
 
