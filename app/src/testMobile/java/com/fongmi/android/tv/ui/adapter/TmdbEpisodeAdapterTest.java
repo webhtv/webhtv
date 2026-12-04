@@ -44,11 +44,28 @@ public class TmdbEpisodeAdapterTest {
         TmdbEpisode resolved = TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(1, upper, 2, lower), 1);
 
         assertSame(lower, resolved);
-        assertEquals("2. 第1期下：启程", TmdbEpisodeAdapter.getCleanTitle(episode, resolved.getNumber(), resolved.getTitle()));
+        assertEquals("第1期下：启程", TmdbEpisodeAdapter.getCleanTitle(episode, resolved.getNumber(), resolved.getTitle()));
         assertEquals("https://image.test/s1e2.jpg", resolved.getStillUrl());
         assertEquals(1, episode.getNumber());
         assertEquals("第1期下", episode.getName());
         assertEquals("https://example.test/1", episode.getUrl());
+    }
+
+    @Test
+    public void varietyDetailTitleUsesIssueLabelWithoutSyntheticEpisodePrefix() {
+        TmdbEpisode episode = tmdbEpisode(2, "第1期下：神秘的热带雨林", 4);
+        assertEquals("第1期下：神秘的热带雨林", episode.getDisplayTitle());
+        assertEquals(2, episode.getNumber());
+        assertEquals(4, episode.getSeasonNumber());
+        assertEquals("20261011：旅行日记", tmdbEpisode(8, "20261011：旅行日记", 4).getDisplayTitle());
+    }
+
+    @Test
+    public void detailTitleDoesNotInventEpisodeZeroOrMinusOne() {
+        assertEquals("特别节目", tmdbEpisode(0, "特别节目", 4).getDisplayTitle());
+        assertEquals("特别节目", tmdbEpisode(-1, "特别节目", 4).getDisplayTitle());
+        assertEquals("", tmdbEpisode(0, "", 4).getDisplayTitle());
+        assertEquals("第3集 - 相遇", tmdbEpisode(3, "相遇", 1).getDisplayTitle());
     }
 
     @Test

@@ -6,7 +6,7 @@
 - **分支 / 基线**：`dev1` @ `0cd70ff0506ed53932bfe110c73941620f5dc982`
 - **参考来源**：`wobuhui666/TV` @ `e780dc9507b38fd58929d4cbe40cf28d5ad2252b`（`source/EpisodeLabel.java`、`EpisodeLabelParser.java`、`EpisodeNavigator.java`）
 - **允许范围**：`docs/wobuhui666-tv-analysis-2026-12-03.md`、本任务文档、`Episode.java`、`Flag.java`、`playback/vod/{EpisodeLabel,EpisodeLabelParser,EpisodeNavigator,VodPlaybackController}.java` 及对应单元测试。
-- **当前状态**：导航与自动刮削已分别闭环。C-TV-VARIETY-SEMANTIC-MATCH 完成同季唯一语义候选选择、实际绑定对象展示与未匹配原名回退；275 例定向回归通过，Leanback 编译、Mobile 安装与原节目两种标题模式验证通过，详见 §3。
+- **当前状态**：导航、自动刮削与未匹配原名回退已交付（§3）。C-TV-VARIETY-DISPLAY-TITLE 进一步分离内部TMDB序号与综艺展示：卡片和集详情不再给期号/日期/版本标题加“第几集”或数字前缀，186例回归和模拟器原场景通过，详见 §4。
 - **回滚锚点**：`0cd70ff0506ed53932bfe110c73941620f5dc982`（独立原子提交 + 本地 recovery tag）。
 - **验证结果**：
   - `bash gradlew :app:testMobileArm64_v8aDebugUnitTest --tests 'com.fongmi.android.tv.playback.vod.*' --tests 'com.fongmi.android.tv.bean.EpisodeVersionIdentityTest' --tests 'com.fongmi.android.tv.bean.FlagEpisodeTitleTest' --tests 'com.fongmi.android.tv.bean.FlagMergeEpisodesTest' --tests 'com.fongmi.android.tv.bean.FlagEpisodeIndexTest'`：128 passed (EpisodeLabelParserTest 30, EpisodeNavigatorTest 26, VarietyEpisodeNavigatorTest 22, VodPlaybackControllerTest 8, C129VodIntegrationContractTest 7, NextEpisodeResolutionTest 6, VodPreloaderTest 3, EpisodeVersionIdentityTest 17, Flag* 9)。
@@ -67,3 +67,14 @@
 - 模拟器192.168.50.3:5555：覆盖安装Success，无卸载；重新打开木偶[盘]/baidu/《现在就出发》第4季。刮削模式上期显示“1. 第1期上：看见蔚蓝生机”，下期显示“2. 第1期下：神秘的热带雨林”，加更/还有加更显示原名。下期集详情核对TMDB E2、2026-10-11 / 111m、对应简介与剧照；原文件名模式所有条目保留完整原名，测试后恢复之前原名模式。
 - 截图/XML证据保留 /tmp/webhtv-variety-semantic/：before.png、final-scraped.png、final-lower-details.png、final-original-names.png及对应XML。UI仅改变数据绑定与标题回退，未重新设计样式。
 - 未覆盖边界：没有TMDB候选或多个冲突候选的加更/纯享不虚构详情；未宣称任意站点100%命中。只验证当前Mobile模拟器，TV完成编译而非遥控器实测。可用本次原子提交revert恢复旧关联策略，无数据迁移。
+
+## 4. 2026-12-04：C-TV-VARIETY-DISPLAY-TITLE（已验收）
+
+- 用户要求：综艺没有集数的内容不应继续显示“第几集”。本轮仅修改显示，基线c31d26d6c0b267e67f53c8a8eb426a083d202ed1；允许EpisodeTitleFormatter.java、TmdbEpisode.java、两个对应测试及本文，共5文件。保留原有未跟踪文件。
+- 根因：EpisodeTitleFormatter对成功元数据加“2.”，TmdbEpisode.getDisplayTitle对详情加“第2集 -”；虽匹配到TMDB E2正确，但“第1期下”的展示不该再附加内部序号。
+- 修复：共享usesVarietyLabel复用既有EpisodeLabelParser识别冒号前的期号、版本与无显式集数的日期标识；综艺标题直接返回标题文本，源名已提供综艺证据时卡片也不再加序号。详情number<=0不显示第0集/第-1集。普通剧集（包括S01E02加发布日期文件名）保留既有数字显示；未匹配原文件名与原名开关保留。
+- 不变项：没有改Matcher、Episode的源集号/URL、TMDB内部集号、排序、连播和手动映射，只有两个生产文件的标题格式化行为变化。
+- 回归：调整2处原本期望“2. 第1期下”的已过时断言，新增期号/日期/纯享/繁体、仅源名提供综艺证据、普通剧集、无效集号等5个用例。先红45 tests/6 failed，后绿EpisodeTitleFormatterTest、TmdbEpisodeAdapterTest、TmdbEpisodeMatcherTest、TmdbEpisodeMatchIntegrationTest及playback.vod.*合计186 tests/0 failed/0 errors/0 skipped；Leanback arm64 Java编译、Mobile arm64 Debug打包通过。
+- 设备192.168.50.3:5555覆盖安装并启动成功，原节目《现在就出发》第4季的卡片显示“第1期上：看见蔚蓝生机”“第1期下：神秘的热带雨林”；下期集详情标题无第2集/2.前缀，仍显示2026-10-11 / 111m及正确简介、剧照。
+- 证据：/tmp/webhtv-variety-display-title/{red.log,green.log,cards.png,details.png,details.xml}。属纯显示逻辑与文案修正，无布局改动。风险检查：普通剧情末字“下”不触发综艺判断，文件名日期伴随明确S/E集号不隐藏正常集号；未发现未处置回归。
+- 回滚：revert本轮独立提交即可；内部元数据关联和数据表均未变更，不需要迁移。TV仅编译验证，设备显示验收为Mobile模拟器。
