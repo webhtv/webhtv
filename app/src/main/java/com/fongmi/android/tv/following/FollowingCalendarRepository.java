@@ -35,6 +35,9 @@ public final class FollowingCalendarRepository implements AutoCloseable {
     public interface BangumiReader {
         List<DiscoveryEntry> readWeek(LocalDate today) throws Exception;
     }
+    public interface TmdbDiscoveryReader {
+        List<DiscoveryEntry> readWeek(LocalDate weekStart, TmdbConfig config) throws Exception;
+    }
     public interface TraktReader {
         List<DiscoveryEntry> readWeek(LocalDate weekStart, String clientId) throws Exception;
     }
@@ -62,6 +65,7 @@ public final class FollowingCalendarRepository implements AutoCloseable {
     }
 
     private final SeasonReader reader;
+    private final TmdbDiscoveryReader tmdbDiscoveryReader;
     private final BangumiReader bangumiReader;
     private final TraktReader traktReader;
     private final Supplier<TmdbConfig> configs;
@@ -74,19 +78,29 @@ public final class FollowingCalendarRepository implements AutoCloseable {
     private Batch current;
 
     public FollowingCalendarRepository() {
-        this(new TmdbService()::seasonForCalendar, BangumiCalendarClient::fetchWeek, TraktCalendarClient::fetchWeek,
+        this(new TmdbService()::seasonForCalendar, TmdbCalendarClient::fetchWeek,
+                BangumiCalendarClient::fetchWeek, TraktCalendarClient::fetchWeek,
                 () -> TmdbConfig.objectFrom(Setting.getTmdbConfig()), Setting::getTraktClientId,
                 Executors.newFixedThreadPool(2), Clock.systemUTC());
     }
 
     public FollowingCalendarRepository(SeasonReader reader, Supplier<TmdbConfig> configs, ExecutorService executor, Clock clock) {
-        this(reader, BangumiCalendarClient::fetchWeek, TraktCalendarClient::fetchWeek, configs, Setting::getTraktClientId, executor, clock);
+        this(reader, TmdbCalendarClient::fetchWeek, BangumiCalendarClient::fetchWeek, TraktCalendarClient::fetchWeek,
+                configs, Setting::getTraktClientId, executor, clock);
     }
 
     public FollowingCalendarRepository(SeasonReader reader, BangumiReader bangumiReader, TraktReader traktReader,
                                        Supplier<TmdbConfig> configs, Supplier<String> traktClientIds,
                                        ExecutorService executor, Clock clock) {
+        this(reader, TmdbCalendarClient::fetchWeek, bangumiReader, traktReader, configs, traktClientIds, executor, clock);
+    }
+
+    public FollowingCalendarRepository(SeasonReader reader, TmdbDiscoveryReader tmdbDiscoveryReader,
+                                       BangumiReader bangumiReader, TraktReader traktReader,
+                                       Supplier<TmdbConfig> configs, Supplier<String> traktClientIds,
+                                       ExecutorService executor, Clock clock) {
         this.reader = reader;
+        this.tmdbDiscoveryReader = tmdbDiscoveryReader;
         this.bangumiReader = bangumiReader;
         this.traktReader = traktReader;
         this.configs = configs;
@@ -110,7 +124,8 @@ public final class FollowingCalendarRepository implements AutoCloseable {
         String traktClientId = traktClientIds == null ? "" : text(traktClientIds.get());
         String nextScope = digest(config.getApiBase() + "|" + config.isApiAuto() + "|" + config.getApiKey() + "|" + config.getAccessToken()
                 + "|" + TmdbLanguagePolicy.requestLanguage(config, Setting.getLanguage()) + "|" + config.getCredentialScopeEpoch()
-                + "|" + source.name() + "|" + (source.includesTrakt() ? weekStart.toString() : "") + "|" + (source.includesTrakt() ? traktClientId : ""));
+                + "|" + source.name() + "|" + ((source.includesTmdb() || source.includesTrakt()) ? weekStart.toString() : "")
+                + "|" + (source.includesTrakt() ? traktClientId : ""));
         List<Following> items = new ArrayList<>();
         StringBuilder signature = new StringBuilder(nextScope);
         if (source.includesFollowing()) {
@@ -145,6 +160,14 @@ public final class FollowingCalendarRepository implements AutoCloseable {
         batch.queue.addAll(tasks.values());
         batch.total = tasks.size();
         if (retryAtMillis > clock.millis()) stopQueue(batch, retryAtMillis);
+        if (source.includesTmdb()) {
+            if (!config.isReady()) {
+                batch.discoveryError = "TMDB API key not configured";
+            } else if (retryAtMillis <= clock.millis()) {
+                batch.total++;
+                batch.queue.add(Task.tmdbPublic());
+            }
+        }
         if (source.includesBangumi()) {
             batch.total++;
             batch.queue.add(Task.bangumi());
@@ -181,14 +204,16 @@ public final class FollowingCalendarRepository implements AutoCloseable {
     }
 
     private void fetch(Batch batch, Task task) {
-        if (task.kind == Task.Kind.BANGUMI || task.kind == Task.Kind.TRAKT) {
+        if (task.kind != Task.Kind.TMDB) {
             List<DiscoveryEntry> fetched = Collections.emptyList();
             String errorMessage = "";
+            long rateLimitRetry = 0;
             try {
-                fetched = task.kind == Task.Kind.BANGUMI
-                        ? bangumiReader.readWeek(LocalDate.now(clock.withZone(BangumiCalendarClient.TIME_ZONE)))
-                        : traktReader.readWeek(batch.weekStart, batch.traktClientId);
+                if (task.kind == Task.Kind.TMDB_PUBLIC) fetched = tmdbDiscoveryReader.readWeek(batch.weekStart, batch.config);
+                else if (task.kind == Task.Kind.BANGUMI) fetched = bangumiReader.readWeek(LocalDate.now(clock.withZone(BangumiCalendarClient.TIME_ZONE)));
+                else fetched = traktReader.readWeek(batch.weekStart, batch.traktClientId);
             } catch (Exception error) {
+                if (error instanceof TmdbService.RateLimitException) rateLimitRetry = ((TmdbService.RateLimitException) error).retryAtMillis;
                 errorMessage = safeError(error.getMessage(), batch.config, batch.traktClientId);
             }
             synchronized (this) {
@@ -199,6 +224,10 @@ public final class FollowingCalendarRepository implements AutoCloseable {
                     batch.discoveryError = batch.discoveryError.isEmpty() ? errorMessage : batch.discoveryError + " · " + errorMessage;
                 } else if (fetched != null) {
                     batch.discoveryEntries.addAll(fetched);
+                }
+                if (rateLimitRetry > clock.millis()) {
+                    retryAtMillis = Math.max(retryAtMillis, rateLimitRetry);
+                    stopQueue(batch, retryAtMillis);
                 }
                 pump(batch); emit(batch);
             }
@@ -283,12 +312,13 @@ public final class FollowingCalendarRepository implements AutoCloseable {
     }
 
     private static final class Task {
-        enum Kind { TMDB, BANGUMI, TRAKT }
+        enum Kind { TMDB, TMDB_PUBLIC, BANGUMI, TRAKT }
         final Kind kind;
         final Following item;
         final List<String> identities = new ArrayList<>();
         Task(Following item) { this.kind = Kind.TMDB; this.item = item; }
         private Task(Kind kind) { this.kind = kind; this.item = null; }
+        static Task tmdbPublic() { return new Task(Kind.TMDB_PUBLIC); }
         static Task bangumi() { return new Task(Kind.BANGUMI); }
         static Task trakt() { return new Task(Kind.TRAKT); }
     }

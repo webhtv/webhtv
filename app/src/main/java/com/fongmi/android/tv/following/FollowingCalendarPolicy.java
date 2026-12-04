@@ -19,7 +19,7 @@ public final class FollowingCalendarPolicy {
     public enum Source { NETWORK, FRESH_CACHE, STALE_CACHE, NONE }
     public enum Provider { TMDB, BANGUMI, TRAKT }
     public enum CalendarSource {
-        FOLLOWING, BANGUMI, TRAKT, ALL;
+        FOLLOWING, TMDB, BANGUMI, TRAKT, ALL;
         public static CalendarSource fromName(String value) {
             if (value == null) return FOLLOWING;
             for (CalendarSource candidate : values()) {
@@ -28,6 +28,7 @@ public final class FollowingCalendarPolicy {
             return FOLLOWING;
         }
         public boolean includesFollowing() { return this == FOLLOWING || this == ALL; }
+        public boolean includesTmdb() { return this == TMDB || this == ALL; }
         public boolean includesBangumi() { return this == BANGUMI || this == ALL; }
         public boolean includesTrakt() { return this == TRAKT || this == ALL; }
     }

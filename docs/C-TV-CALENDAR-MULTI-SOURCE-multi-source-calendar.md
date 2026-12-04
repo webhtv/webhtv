@@ -9,7 +9,7 @@
 - **回滚锚点**：`aa8516b6c0564918bfc771337ab99d8f8e207e9f`
 - **验证结果**：
   - `bash gradlew :app:testMobileArm64_v8aDebugUnitTest --tests 'com.fongmi.android.tv.following.BangumiCalendarClientTest' --tests 'com.fongmi.android.tv.following.TraktCalendarClientTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarPolicyTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarRepositoryTest' --tests 'com.fongmi.android.tv.following.FollowingCalendarActivityTest' :app:compileLeanbackArm64_v8aDebugJavaWithJavac`：BUILD SUCCESSFUL；32 tests passed (0 failed, 0 skipped)。
-- **下一步**：执行 `task_guard.sh finish` 完成原子提交与 recovery tag，并清理 `/tmp/tv-cal-xu08Fb` 临时目录。
+- **下一步**：已完成 `C-TV-CALENDAR-TMDB-UI` 补强：增加 TMDB 公共剧集排期数据源（`TmdbService.discoverAiringDay` + `TmdbCalendarClient`），并将顶栏与数据源切换拆分为双行：顶栏保留完整「追剧日历 + 周|月 + 今天 + 刷新」，下方为横向胶囊栏「我的追更 / TMDB / Bangumi / Trakt / 全部」。35 例单元测试全过、Leanback 编译通过、已覆盖安装至 `192.168.50.3:5555`。
 
 ---
 

@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
@@ -33,9 +35,12 @@ import com.fongmi.android.tv.model.FollowingCalendarViewModel.Section;
 import com.fongmi.android.tv.theme.ThemeController;
 import com.fongmi.android.tv.ui.adapter.FollowingCalendarDayAdapter;
 import com.fongmi.android.tv.bean.History;
+import com.fongmi.android.tv.bean.TmdbConfig;
 import com.fongmi.android.tv.bean.TmdbItem;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.adapter.FollowingCalendarEntryAdapter;
+import com.fongmi.android.tv.ui.dialog.TmdbSourceDialog;
+import com.google.android.material.button.MaterialButton;
 import com.fongmi.android.tv.ui.custom.CustomWallView;
 import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.Notify;
@@ -143,7 +148,7 @@ public class FollowingCalendarActivity extends AppCompatActivity
         binding.entries.setLayoutManager(agenda);
         binding.entries.setAdapter(entryAdapter);
         initWeekdays();
-        binding.sourceButton.setOnClickListener(view -> showSourceDialog());
+        bindSourceButtons();
         binding.prev.setOnClickListener(view -> shift(-1));
         binding.next.setOnClickListener(view -> shift(1));
         binding.today.setOnClickListener(view -> selectToday());
@@ -245,7 +250,7 @@ public class FollowingCalendarActivity extends AppCompatActivity
         if (mode == Mode.MONTH) anchor = anchor.withDayOfMonth(1);
         if (!currentGrid().cells.contains(selectedDate)) selectedDate = anchor;
         scrollPending = false;
-        if (calendarSource.includesTrakt()) refreshItems(false);
+        if (calendarSource.includesTmdb() || calendarSource.includesTrakt()) refreshItems(false);
         render();
     }
 
@@ -272,12 +277,13 @@ public class FollowingCalendarActivity extends AppCompatActivity
                 grid.cells.get(6).getMonthValue(), grid.cells.get(6).getDayOfMonth())
                 : getString(R.string.following_calendar_month_label, YearMonth.from(anchor).getYear(), YearMonth.from(anchor).getMonthValue()));
         binding.modeGroup.check(mode == Mode.WEEK ? R.id.weekMode : R.id.monthMode);
-        binding.sourceButton.setText(sourceButtonLabel(calendarSource));
+        renderSourceButtons();
         // 整页只有一个滚动面：日期面板跟着滚走，所以月历可以完整展开 4–6 行，
         // 不再需要把月切成固定行数、再让日期面板自己滚一层。
         int maxRows = mode == Mode.WEEK ? 1 : grid.rows;
         binding.statusLabel.setText(statusText(snapshot));
-        binding.statusLabel.setVisibility(snapshot == null || snapshot.loading || snapshot.failedSeasons > 0
+        boolean hasDiscoveryError = snapshot != null && snapshot.discoveryError != null && !snapshot.discoveryError.isEmpty();
+        binding.statusLabel.setVisibility(snapshot == null || snapshot.loading || snapshot.failedSeasons > 0 || hasDiscoveryError
                 || snapshot.retryAtMillis > System.currentTimeMillis() ? View.VISIBLE : View.GONE);
         int rowHeight = Math.round(48 * getResources().getDisplayMetrics().density);
         ViewGroup.LayoutParams gridParams = binding.grid.getLayoutParams();
@@ -304,7 +310,8 @@ public class FollowingCalendarActivity extends AppCompatActivity
         boolean nothing = sections.isEmpty() && settled;
         // 「没有任何追更」和「这一周/这月没有排期」是两件事：前者要求用户先去加追更，
         // 后者只需要他换个范围看，用同一句话会把已有追更的用户误导成配置丢了。
-        boolean hasFollowings = snapshot != null && snapshot.totalSeasons > 0;
+        boolean hasFollowings = snapshot != null && (snapshot.totalSeasons > 0 || !snapshot.discoveryEntries.isEmpty()
+                || calendarSource != CalendarSource.FOLLOWING);
         boolean emptyRange = nothing && hasFollowings;
         binding.entries.setVisibility(emptyRange ? View.GONE : View.VISIBLE);
         // 空日提示只在加载结束后给出：加载中既不能断言“当天没排期”，也不能把空日当成整月空。
@@ -325,6 +332,14 @@ public class FollowingCalendarActivity extends AppCompatActivity
         if (snapshot.retryAtMillis > now)
             return getString(R.string.following_calendar_status_rate, Math.max(1L, (snapshot.retryAtMillis - now) / 1000L));
         if (snapshot.loading) return getString(R.string.following_calendar_status_loading, snapshot.completedSeasons, snapshot.totalSeasons);
+        if (snapshot.discoveryError != null && !snapshot.discoveryError.isEmpty()) {
+            boolean tmdbMissing = snapshot.discoveryError.contains("TMDB API key not configured");
+            boolean traktMissing = snapshot.discoveryError.contains("Trakt Client ID not configured");
+            if (tmdbMissing && traktMissing) return getString(R.string.following_calendar_sources_config_required);
+            if (tmdbMissing) return getString(R.string.following_calendar_tmdb_config_required);
+            if (traktMissing) return getString(R.string.following_calendar_trakt_client_id_required);
+            return snapshot.discoveryError;
+        }
         int loaded = Math.max(0, snapshot.completedSeasons - snapshot.failedSeasons);
         return getString(R.string.following_calendar_status_idle, snapshot.totalSeasons, loaded, snapshot.failedSeasons);
     }
@@ -408,43 +423,64 @@ public class FollowingCalendarActivity extends AppCompatActivity
         SearchActivity.direct(this, keyword);
     }
 
-    private int sourceButtonLabel(CalendarSource source) {
-        if (source == CalendarSource.BANGUMI) return R.string.following_calendar_provider_bangumi;
-        if (source == CalendarSource.TRAKT) return R.string.following_calendar_provider_trakt;
-        if (source == CalendarSource.ALL) return R.string.following_calendar_provider_all;
-        return R.string.following_calendar_provider_following;
+    private void bindSourceButtons() {
+        binding.sourceFollowing.setOnClickListener(view -> selectCalendarSource(CalendarSource.FOLLOWING));
+        binding.sourceTmdb.setOnClickListener(view -> selectCalendarSource(CalendarSource.TMDB));
+        binding.sourceBangumi.setOnClickListener(view -> selectCalendarSource(CalendarSource.BANGUMI));
+        binding.sourceTrakt.setOnClickListener(view -> selectCalendarSource(CalendarSource.TRAKT));
+        binding.sourceAll.setOnClickListener(view -> selectCalendarSource(CalendarSource.ALL));
+        binding.sourceTrakt.setOnLongClickListener(view -> {
+            showTraktClientIdDialog();
+            return true;
+        });
+        renderSourceButtons();
     }
 
-    private void showSourceDialog() {
-        final CalendarSource[] values = new CalendarSource[]{
-                CalendarSource.FOLLOWING, CalendarSource.BANGUMI, CalendarSource.TRAKT, CalendarSource.ALL
-        };
-        final String[] labels = new String[]{
-                getString(R.string.following_calendar_provider_following),
-                getString(R.string.following_calendar_provider_bangumi),
-                getString(R.string.following_calendar_provider_trakt),
-                getString(R.string.following_calendar_provider_all)
-        };
-        int checked = 0;
-        for (int i = 0; i < values.length; i++) {
-            if (values[i] == calendarSource) { checked = i; break; }
+    private void selectCalendarSource(CalendarSource source) {
+        if (source == null) return;
+        calendarSource = source;
+        Setting.putCalendarSource(source.name());
+        renderSourceButtons();
+        if (source == CalendarSource.TMDB && !tmdbReady()) {
+            showTmdbConfigDialog();
+            return;
         }
-        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.following_calendar_source_dialog_title)
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    dialog.dismiss();
-                    calendarSource = values[which];
-                    Setting.putCalendarSource(calendarSource.name());
-                    binding.sourceButton.setText(sourceButtonLabel(calendarSource));
-                    if (calendarSource.includesTrakt() && Setting.getTraktClientId().isEmpty()) {
-                        showTraktClientIdDialog();
-                    } else {
-                        refreshItems(true);
-                    }
-                })
-                .setNeutralButton(R.string.following_calendar_trakt_client_id_title, (dialog, which) -> showTraktClientIdDialog())
-                .setNegativeButton(android.R.string.cancel, null)
+        if (source == CalendarSource.TRAKT && Setting.getTraktClientId().isEmpty()) {
+            showTraktClientIdDialog();
+            return;
+        }
+        refreshItems(true);
+    }
+
+    private boolean tmdbReady() {
+        return TmdbConfig.objectFrom(Setting.getTmdbConfig()).isReady();
+    }
+
+    private void showTmdbConfigDialog() {
+        TmdbSourceDialog.create(this)
+                .onDismiss(() -> refreshItems(true))
                 .show();
+    }
+
+    private void renderSourceButtons() {
+        if (binding == null) return;
+        int accent = getColor(R.color.calendar_accent);
+        int text = getColor(R.color.calendar_text);
+        int card = getColor(R.color.calendar_card);
+        int edge = getColor(R.color.calendar_card_edge);
+        styleSourceButton(binding.sourceFollowing, calendarSource == CalendarSource.FOLLOWING, accent, text, card, edge);
+        styleSourceButton(binding.sourceTmdb, calendarSource == CalendarSource.TMDB, accent, text, card, edge);
+        styleSourceButton(binding.sourceBangumi, calendarSource == CalendarSource.BANGUMI, accent, text, card, edge);
+        styleSourceButton(binding.sourceTrakt, calendarSource == CalendarSource.TRAKT, accent, text, card, edge);
+        styleSourceButton(binding.sourceAll, calendarSource == CalendarSource.ALL, accent, text, card, edge);
+    }
+
+    private void styleSourceButton(MaterialButton button, boolean selected, int accent, int text, int card, int edge) {
+        button.setBackgroundTintList(ColorStateList.valueOf(selected ? accent : card));
+        button.setTextColor(selected ? Color.WHITE : text);
+        button.setStrokeColor(ColorStateList.valueOf(selected ? accent : edge));
+        button.setStrokeWidth(Math.round(getResources().getDisplayMetrics().density));
+        button.setCornerRadius(Math.round(21 * getResources().getDisplayMetrics().density));
     }
 
     private void showTraktClientIdDialog() {

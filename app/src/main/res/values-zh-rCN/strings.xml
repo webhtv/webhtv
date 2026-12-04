@@ -3163,6 +3163,9 @@
     <string name="following_calendar_unwatched">未看</string>
     <string name="following_calendar_source_network">TMDB</string>
     <string name="following_calendar_provider_following">我的追更</string>
+    <string name="following_calendar_provider_tmdb">TMDB</string>
+    <string name="following_calendar_tmdb_config_required">配置 TMDB API Key 后可查看公开剧集播出排期</string>
+    <string name="following_calendar_sources_config_required">配置 TMDB API Key 和/或 Trakt Client ID 后可加载相应排期</string>
     <string name="following_calendar_provider_bangumi">Bangumi</string>
     <string name="following_calendar_provider_trakt">Trakt</string>
     <string name="following_calendar_provider_all">全部源</string>

@@ -3171,6 +3171,9 @@
     <string name="following_calendar_unwatched">Not watched</string>
     <string name="following_calendar_source_network">TMDB</string>
     <string name="following_calendar_provider_following">Following</string>
+    <string name="following_calendar_provider_tmdb">TMDB</string>
+    <string name="following_calendar_tmdb_config_required">Configure a TMDB API key to load public TV airing schedules</string>
+    <string name="following_calendar_sources_config_required">Configure TMDB and/or Trakt credentials to load those schedules</string>
     <string name="following_calendar_provider_bangumi">Bangumi</string>
     <string name="following_calendar_provider_trakt">Trakt</string>
     <string name="following_calendar_provider_all">All sources</string>
