@@ -49,6 +49,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:background="@drawable/selector_item"
+            android:gravity="center_vertical"
+            android:minHeight="52dp"
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:nextFocusDown="@id/metadataFieldRules"
@@ -112,6 +114,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:background="@drawable/selector_item"
+            android:gravity="center_vertical"
+            android:minHeight="52dp"
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:nextFocusDown="@id/metadataTerms"
@@ -137,7 +141,21 @@
 
         </androidx.appcompat.widget.LinearLayoutCompat>
 
-        <com.google.android.material.textview.MaterialTextView android:id="@+id/metadataTerms" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:background="@drawable/selector_item" android:textSize="16sp" android:text="@string/metadata_enrichment_terms" android:textColor="?attr/webhtvColorOnWallpaper" android:focusable="true" android:clickable="true" android:nextFocusUp="@id/metadataWikidata" android:nextFocusDown="@id/tmdbSource" />
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/metadataTerms"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/selector_item"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:minHeight="52dp"
+            android:nextFocusDown="@id/tmdbSource"
+            android:nextFocusUp="@id/metadataWikidata"
+            android:text="@string/metadata_enrichment_terms"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp" />
 
         <com.google.android.material.textview.MaterialTextView
             android:layout_width="match_parent"
@@ -163,6 +181,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:background="@drawable/selector_item"
+            android:gravity="center_vertical"
+            android:minHeight="52dp"
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:nextFocusDown="@id/tmdbMatchMode"
@@ -194,6 +214,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:background="@drawable/selector_item"
+            android:gravity="center_vertical"
+            android:minHeight="52dp"
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:nextFocusDown="@id/historyAggregation"
@@ -225,6 +247,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:background="@drawable/selector_item"
+            android:gravity="center_vertical"
+            android:minHeight="52dp"
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:nextFocusDown="@id/historyAggregation"
