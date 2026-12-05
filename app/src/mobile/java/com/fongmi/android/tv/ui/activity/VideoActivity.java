@@ -94,6 +94,7 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
+import com.fongmi.android.tv.playback.vod.VodArtworkState;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.player.exo.NextEpisodePreload;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
@@ -270,6 +271,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private String mInlineLyrics;
     private long mLyricsLoopLastPlayerPosition = C.TIME_UNSET;
     private boolean mLyricsLoopLastPlaying;
+    private final VodArtworkState mPlaybackArtwork = new VodArtworkState();
     private String mPlaybackEpisodeKey;
     private String mArtworkRequestUrl;
     private String mArtworkRequestOwner;
@@ -1471,6 +1473,9 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void invalidateVodRequests() {
+        mPlaybackArtwork.clear();
+        mArtworkRequestUrl = null;
+        mArtworkRequestOwner = null;
         resetNextEpisodePreload();
         mPendingDetailVod = null;
         mPendingPlayerResult = null;
@@ -1622,6 +1627,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         String playFlag = getEpisodePlayFlag(flag, episode);
         String previousEpisodeKey = Objects.toString(mPlaybackEpisodeKey, "");
         mPlaybackEpisodeKey = audioQueueEpisodeKey(episode);
+        mPlaybackArtwork.clear();
         mSkipKaraokeTrackAutoLoad = isMusicLike() && !TextUtils.isEmpty(previousEpisodeKey) && !TextUtils.equals(previousEpisodeKey, mPlaybackEpisodeKey);
         mInlineLyrics = getEpisodeInlineLyrics(episode);
         applyPlaybackArtwork(episode);
@@ -1658,8 +1664,9 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mBinding.swipeLayout.setRefreshing(false);
         setQualityVisible(result.getUrl().isMulti());
         result.getUrl().set(mQualityAdapter.getPosition());
-        if (result.hasArtwork() && !shouldKeepPushArtwork()) setArtwork(result.getArtwork());
-        else applyPlaybackArtwork(getPlaybackEpisode());
+        if (!shouldKeepPushArtwork()) mPlaybackArtwork.set(mPlaybackEpisodeKey, result.getArtwork());
+        applyPlaybackArtwork(getPlaybackEpisode());
+        if (result.hasArtwork() && !shouldKeepPushArtwork()) setContextWall(getContextWall());
         if (result.hasPosition()) mHistory.setPosition(result.getPosition());
         if (result.hasDesc()) {
             setText(mBinding.content, 0, result.getDesc());
@@ -4643,7 +4650,8 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     private void setArtwork(String url) {
         if (mHistory != null) mHistory.setVodPic(url);
-        loadArtwork(url, mPlaybackEpisodeKey);
+        if (mHistory == null) loadArtwork(url, mPlaybackEpisodeKey);
+        else applyPlaybackArtwork(getPlaybackEpisode());
         setContextWall(getContextWall());
     }
 
@@ -5402,7 +5410,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private String getEpisodeArtwork(Episode episode) {
         String queuedPic = mAudioQueuePics.get(audioQueueEpisodeKey(episode));
         if (!TextUtils.isEmpty(queuedPic)) return queuedPic;
-        return mHistory == null ? "" : mHistory.getVodPic();
+        return mPlaybackArtwork.get(audioQueueEpisodeKey(episode), mHistory == null ? "" : mHistory.getVodPic());
     }
 
     private Episode getPlaybackEpisode() {
@@ -6538,7 +6546,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private MediaMetadata buildMetadata() {
         String title = getAudioStageTitle();
         String artist = getAudioStageArtist(title);
-        return PlayerManager.buildMetadata(title, artist, getEpisodeArtwork(getEpisode()));
+        return PlayerManager.buildMetadata(title, artist, getEpisodeArtwork(getPlaybackEpisode()));
     }
 
     private void setMetadata() {

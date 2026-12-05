@@ -14,7 +14,7 @@ import java.lang.reflect.Method;
 
 /** Executes the Activity's exact adoption/metadata methods with Android and service effects stubbed. */
 public class VideoPlaybackDetailsTest {
-    private static Method scenario;
+    static Method scenario;
 
     @BeforeClass
     public static void compileActivityHook() throws Exception {
@@ -23,8 +23,15 @@ public class VideoPlaybackDetailsTest {
         String source = Files.readString(root.resolve("app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java"));
         StringBuilder methods = new StringBuilder();
         for (String signature : new String[]{
+                "private void setArtwork(String url)", "private void setArtwork()",
+                "private void applyPlaybackArtwork(Episode episode)", "private String getEpisodeArtwork(Episode episode)",
+                "private void loadArtwork(String url, String owner)", "private boolean isCurrentArtworkRequest(String url, String owner)",
+                "private String prepareVodEpisodeUi(Flag flag, Episode episode)", "private void invalidateVodRequests()",
+                "private boolean shouldKeepPushArtwork()", "private MediaMetadata buildMetadata()",
+                "private void saveHistorySnapshot(boolean exit)",
                 "private String getKey()", "private String getId()", "private String getHistoryKey()",
-                "private Episode getEpisode()", "private Episode getPlaybackEpisode()",
+                "private Flag getFlag()", "private Episode getEpisode()", "private Episode getPlaybackEpisode()",
+                "public void onItemClick(Result result)",
                 "private String audioQueueEpisodeKey(Episode episode)",
                 "private void setPlayer(Result result)", "private void updateVod(Vod item)",
                 "private void updatePlaybackDetails(Vod item)", "private void updateVod(Vod item, boolean partial)",
@@ -46,7 +53,7 @@ public class VideoPlaybackDetailsTest {
         var compiler = Class.forName("javax.tools.ToolProvider").getMethod("getSystemJavaCompiler").invoke(null);
         assertNotNull("Run this deterministic hook test with a JDK", compiler);
         var compile = Class.forName("javax.tools.Tool").getMethod("run", java.io.InputStream.class, java.io.OutputStream.class, java.io.OutputStream.class, String[].class);
-        int exitCode = (Integer) compile.invoke(compiler, null, null, null, new String[]{"-d", output.toString(), java.toString()});
+        int exitCode = (Integer) compile.invoke(compiler, null, null, null, new String[]{"-d", output.toString(), java.toString(), root.resolve("app/src/main/java/com/fongmi/android/tv/playback/vod/VodArtworkState.java").toString()});
         assertEquals("Exact production hook must compile", 0, exitCode);
         var loader = new URLClassLoader(new java.net.URL[]{output.toUri().toURL()});
         scenario = loader.loadClass("PlaybackDetailsHarness").getMethod("scenario", String.class);
@@ -83,7 +90,7 @@ public class VideoPlaybackDetailsTest {
         assertEquals("new|episode|1|old-pic|[00]old|2020  US  drama", run("description"));
     }
     @Test public void resultDescriptionKeepsExistingPriorityOverQueueLyrics() throws Exception {
-        assertEquals("new|episode|2|result-pic|[00]result|2020  US  drama", run("queue-result"));
+        assertEquals("new|episode|2|queue-pic|[00]result|2020  US  drama", run("queue-result"));
     }
     @Test public void pushArtworkCannotBeReplacedByDetailOrResult() throws Exception {
         assertEquals("new|episode|2|old-pic|[00]detail|2020  US  drama", run("push"));
@@ -131,6 +138,7 @@ public class VideoPlaybackDetailsTest {
     private static final String FIXTURE = """
             import java.util.*;
             import java.util.function.Consumer;
+            import com.fongmi.android.tv.playback.vod.VodArtworkState;
             public class PlaybackDetailsHarness {
                 String mDetailLyrics, mInlineLyrics, mDetailYear, mDetailArea, mDetailTypeName, mPlaybackEpisodeKey;
                 EpisodeAdapter mEpisodeAdapter = new EpisodeAdapter();
@@ -145,8 +153,59 @@ public class VideoPlaybackDetailsTest {
                 Quality mQualityAdapter = new Quality();
                 Queue mVodEpisodeQueue = new Queue();
                 PlayerManager manager = new PlayerManager();
-                String artwork = "old-pic";
+                String artwork = "old-pic", mArtworkRequestUrl, mArtworkRequestOwner;
+                final VodArtworkState mPlaybackArtwork = new VodArtworkState();
+                Map<String,String> mAudioQueuePics = new HashMap<>();
+                boolean mSkipKaraokeTrackAutoLoad;
+                Vod mPendingDetailVod;
+                Model mViewModel = new Model();
                 // ACTIVITY_METHODS
+                String artworkScenario(String name) {
+                    mHistory.pic="A"; setArtwork("A");
+                    Episode first=getEpisode();
+                    if(name.equals("art-initial")){ getFlag().episodes.clear();mPlaybackEpisodeKey=null;setArtwork("A");return artwork; }
+                    Result r=new Result();r.artwork="B";
+                    if(name.equals("art-queue"))mAudioQueuePics.put(mPlaybackEpisodeKey,"Q");
+                    if(name.equals("art-push")){intent.putExtra("key","push");intent.putExtra("pic","A");}
+                    if(name.equals("art-rejected")){prepared=true;current=false;}
+                    if(name.equals("art-prepared"))prepared=true;
+                    if(name.equals("art-deferred")||name.equals("art-deferred-invalidate"))available=false;
+                    if(name.equals("art-finishing"))finishing=true;
+                    if(name.equals("art-destroyed"))destroyed=true;
+                    setPlayer(r);
+                    if(name.equals("art-deferred")){String before=artwork;available=true;setPlayer(mPendingPlayerResult);return before+"|"+artwork+"|"+mHistory.pic;}
+                    if(name.equals("art-reopen")){saveHistorySnapshot(false);PlaybackDetailsHarness reopened=new PlaybackDetailsHarness();reopened.mHistory.pic=History.savedPic;reopened.setArtwork();return mHistory.pic+"|"+reopened.artwork;}
+                    if(name.equals("art-refresh")){Vod v=new Vod();v.pic="C";updatePlaybackDetails(v);return mHistory.pic+"|"+artwork+"|"+buildMetadata().pic;}
+                    if(name.equals("art-quality")){onItemClick(new Result());return mHistory.pic+"|"+artwork+"|"+startedMetadata.pic;}
+                    if(name.equals("art-null")){r.artwork=null;setPlayer(r);return mHistory.pic+"|"+artwork+"|"+buildMetadata().pic;}
+                    if(name.equals("art-empty")){r.artwork="";setPlayer(r);return mHistory.pic+"|"+artwork+"|"+buildMetadata().pic;}
+                    if(name.equals("art-deferred-invalidate")){invalidateVodRequests();return getEpisodeArtwork(first)+"|"+(mPendingPlayerResult==null);}
+                    if(name.equals("art-prepared-next")){Episode next=new Episode("next",true);first.selected=false;getFlag().episodes.add(next);prepareVodEpisodeUi(getFlag(),next);prepared=true;setPlayer(new Result());return artwork+"|"+buildMetadata().pic+"|"+mHistory.pic;}
+                    if(name.equals("art-new-item")){invalidateVodRequests();mHistory=new History();setArtwork("C");prepareVodEpisodeUi(getFlag(),first);setPlayer(new Result());return artwork+"|"+buildMetadata().pic+"|"+mHistory.pic;}
+                    if(name.equals("art-image-invalidate")){CustomTarget<Drawable> old=ImgUtil.requests.get(ImgUtil.requests.size()-1);mBinding.exo.shown=new Drawable("current");invalidateVodRequests();old.onResourceReady(new Drawable("stale"),null);old.onLoadFailed(new Drawable("failed"));return mBinding.exo.shown.name;}
+                    if(name.equals("art-empty-owner")){loadArtwork("empty-owner",null);CustomTarget<Drawable> old=ImgUtil.requests.get(ImgUtil.requests.size()-1);mBinding.exo.shown=new Drawable("current");invalidateVodRequests();old.onResourceReady(new Drawable("stale"),null);old.onLoadFailed(new Drawable("failed"));return mBinding.exo.shown.name;}
+                    if(name.equals("art-empty-url")){int count=ImgUtil.requests.size();loadArtwork(null,null);invalidateVodRequests();return (count==ImgUtil.requests.size())+"|"+isCurrentArtworkRequest("","");}
+                    if(name.equals("art-stale-url")){CustomTarget<Drawable> old=ImgUtil.requests.get(ImgUtil.requests.size()-1);r.artwork="C";setPlayer(r);ImgUtil.requests.get(ImgUtil.requests.size()-1).onResourceReady(new Drawable("latest"),null);old.onResourceReady(new Drawable("stale"),null);old.onLoadFailed(new Drawable("failed"));return mBinding.exo.shown.name;}
+                    if(name.equals("art-retry")){prepareVodEpisodeUi(getFlag(),first);return artwork+"|"+mHistory.pic;}
+                    if(name.equals("art-invalidate")){invalidateVodRequests();return getEpisodeArtwork(first)+"|"+(mPendingPlayerResult==null);}
+                    if(name.equals("art-next")){Episode next=new Episode("next",true);first.selected=false;getFlag().episodes.add(next);prepareVodEpisodeUi(getFlag(),next);setPlayer(new Result());return artwork+"|"+buildMetadata().pic+"|"+mHistory.pic;}
+                    if(name.equals("art-metadata")){first.selected=false;Episode selected=new Episode("selected",true);getFlag().episodes.add(selected);mAudioQueuePics.put(audioQueueEpisodeKey(selected),"wrong");return artwork+"|"+buildMetadata().pic+"|"+mPlaybackEpisodeKey;}
+                    if(name.equals("art-stale-image")){CustomTarget<Drawable> old=ImgUtil.requests.get(ImgUtil.requests.size()-1);Episode next=new Episode("next",true);first.selected=false;getFlag().episodes.add(next);prepareVodEpisodeUi(getFlag(),next);Drawable latest=new Drawable("latest");ImgUtil.requests.get(ImgUtil.requests.size()-1).onResourceReady(latest,null);old.onResourceReady(new Drawable("stale"),null);old.onLoadFailed(new Drawable("failed"));return mBinding.exo.shown.name;}
+                    return mHistory.pic+"|"+artwork+"|"+buildMetadata().pic;
+                }
+                static class Model {void cancelDetailContent(){} void cancelPlayerContent(){}}
+                static class MediaMetadata {String pic; MediaMetadata(String p){pic=p;}}
+                static class Task {static void execute(Runnable r){r.run();}}
+                static class RefreshEvent {static void history(){}}
+                @interface NonNull {} @interface Nullable {}
+                static class Drawable {String name; Drawable(String n){name=n;}}
+                interface Transition<T> {}
+                static abstract class CustomTarget<T> {public abstract void onResourceReady(T d,Transition<? super T> t); public void onLoadFailed(Drawable d){}}
+                static class ImgUtil {static List<CustomTarget<Drawable>> requests=new ArrayList<>();
+                    static void load(PlaybackDetailsHarness h,String url,CustomTarget<Drawable> target){h.artwork=url;requests.add(target);}}
+                static class Exo {Drawable shown; void setDefaultArtwork(Drawable d){shown=d;}}
+                static class Cover {void setImageResource(int r){} void setImageDrawable(Drawable d){}}
+
                 public static String scenario(String name) {
                     PlaybackDetailsHarness h = new PlaybackDetailsHarness();
                     Vod old = new Vod(); old.year="2020"; old.area="US"; old.type="drama"; old.content="[00]old";
@@ -155,6 +214,8 @@ public class VideoPlaybackDetailsTest {
                     h.mFlagAdapter.items.add(new Flag());
                     h.getFlag().episodes.add(new Episode("episode", true));
                     h.getFlag().position = 0;
+                    h.mPlaybackEpisodeKey=h.audioQueueEpisodeKey(h.getEpisode());
+                    if (name.startsWith("art-")) return h.artworkScenario(name);
                     if (name.startsWith("id-")) return h.identityScenario(name);
                     Vod detail = new Vod(); detail.name="new";
                     Result r = new Result(); r.list.add(detail);
@@ -163,9 +224,9 @@ public class VideoPlaybackDetailsTest {
                         Flag f = new Flag(); f.episodes.add(new Episode("addition", false)); detail.flags.add(f);
                     }
                     if (name.equals("year")) detail.year="2025";
-                    if (name.startsWith("queue")) { h.queued=true; h.mInlineLyrics="[00]queue"; }
+                    if (name.startsWith("queue")) { h.queued=true; h.mInlineLyrics="[00]queue"; h.mAudioQueuePics.put(h.mPlaybackEpisodeKey,"queue-pic"); }
                     if (name.equals("description")) detail.content="Updated description without timed lyrics";
-                    if (name.equals("push")) h.push=true;
+                    if (name.equals("push")) { h.intent.putExtra("key","push"); h.intent.putExtra("pic","old-pic"); }
                     if (name.endsWith("result")) { r.artwork="result-pic"; r.desc="[00]result"; }
                     if (name.equals("finishing")) h.finishing=true;
                     if (name.equals("destroyed")) h.destroyed=true;
@@ -220,15 +281,22 @@ public class VideoPlaybackDetailsTest {
                 Object service(){return available?this:null;} PlayerManager player(){return manager;}
                 boolean isFinishing(){return finishing;} boolean isDestroyed(){return destroyed;}
                 void invalidateAutoDanmaku(){} void setUseParse(boolean v){} boolean isUseParse(){return false;}
-                void setQualityVisible(boolean v){} boolean shouldKeepPushArtwork(){return push;}
-                void setArtwork(String s){artwork=s; mHistory.pic=s;}
-                void applyPlaybackArtwork(Episode e){artwork=queued?"queue-pic":mHistory.pic;}
+                void setQualityVisible(boolean v){}
+                String getPic(){return Objects.toString(intent.getStringExtra("pic"), "");}
+                String getContextWall(){return "wall";} void setContextWall(String s){}
+                void beginPlayHealth(){} String getEpisodePlayFlag(Flag f,Episode e){return "flag";}
+                boolean isMusicLike(){return false;} String getEpisodeInlineLyrics(Episode e){return mDetailLyrics;}
+                void clearLyrics(){} void clearKaraokeState(){} boolean shouldUseImmersiveAudio(){return false;}
+                void setAudioStageVisible(boolean b){} void resetNextEpisodePreload(){}
+                void updateAudioMiniPlayer(){} void updateAudioArtworkColor(Drawable d){}
+                boolean canSavePlaybackHistory(History h){return h!=null;}
+                String getAudioStageTitle(){return "title";} String getAudioStageArtist(String s){return "artist";}
                 boolean isAudioQueueEpisode(Episode e){return queued;}
-                void updateAudioStageText(){} Object buildMetadata(){return null;}
+                void updateAudioStageText(){}
                 void searchAutoDanmaku(Result r,PlayerManager p,String s){}
-                void startPlayer(String k,Result r,boolean b,int t,Object m){}
+                MediaMetadata startedMetadata; void startPlayer(String k,Result r,boolean b,int t,Object m){startedMetadata=(MediaMetadata)m;}
                 Site getSite(){return new Site();}
-                Flag getFlag(){return mFlagAdapter.items.get(0);}
+
                 void setEpisodeAdapter(List<Episode> items){} void setMetadata(){}
                 void syncHistory(){historySaves++; mHistory.historyRows.add(mHistory.key);}
                 void updateKeep(){} void updateNavigationKey(){navigationUpdates++;} Intent getIntent(){return intent;}
@@ -247,7 +315,7 @@ public class VideoPlaybackDetailsTest {
                 static class Result {
                     String artwork="",desc=""; List<Vod> list=new ArrayList<>();
                     boolean shouldUseParse(){return false;} Url getUrl(){return new Url();} String getMsg(){return "";}
-                    boolean hasArtwork(){return !artwork.isEmpty();} String getArtwork(){return artwork;}
+                    boolean hasArtwork(){return artwork!=null&&!artwork.isEmpty();} String getArtwork(){return artwork;}
                     boolean hasPosition(){return false;} long getPosition(){return 0;}
                     boolean hasDesc(){return !desc.isEmpty();} String getDesc(){return desc;}
                 }
@@ -265,15 +333,18 @@ public class VideoPlaybackDetailsTest {
                     // MERGE_METHOD
                     public boolean equals(Object o){return o instanceof Flag;}
                 }
-                static class Adapter {List<Flag> items=new ArrayList<>(); List<Flag> getItems(){return items;} void add(Flag f){items.add(f);}}
+                static class Adapter {List<Flag> items=new ArrayList<>(); List<Flag> getItems(){return items;} void add(Flag f){items.add(f);} boolean isEmpty(){return items.isEmpty();} Flag getActivated(){return items.get(0);}}
                 class Queue {boolean isApplying(Result r){return prepared;}}
-                class PlayerManager {boolean isCurrentVodResult(Result r){return current;} void setMetadata(Object m){}
+                class PlayerManager {static MediaMetadata buildMetadata(String t,String a,String p){return new MediaMetadata(p);} boolean isCurrentVodResult(Result r){return current;} void setMetadata(Object m){}
                     String getPlaybackTraceId(){return "";} void applyPreparedVodDanmaku(Result r){}}
                 static class History {
                     String pic="old-pic", key=""; int replacements;
                     Set<String> historyRows=new HashSet<>(), trackRows=new HashSet<>();
                     void replace(String next){replacements++; historyRows.remove(key); trackRows.remove(key); key=next;}
                     String getKey(){return key;} void setVodName(String s){}
+                    String getVodPic(){return pic;} void setVodPic(String s){pic=s;}
+                    static String savedPic; History copy(){History h=new History();h.pic=pic;return h;}
+                    long getDuration(){return 0;} History merge(){return this;} void save(){savedPic=pic;}
                     boolean isRevSort(){return true;} void setPosition(long p){} long getPosition(){return 0;} long getOpening(){return 0;}
                 }
                 static class Intent {
@@ -284,17 +355,18 @@ public class VideoPlaybackDetailsTest {
                 static class VodConfig {static int getCid(){return 1;}}
                 static class SiteApi {static final String PUSH="push";}
                 static class Site {String getName(){return "site";} int getTimeout(){return 0;}}
-                static class TextView {String text="";void setText(String s){text=s;}void setVisibility(int v){}}
+                static class TextView {String text="";void setText(String s){text=s;}void setVisibility(int v){} String getText(){return text;} void setSelected(boolean v){}}
                 static class Swipe {void setRefreshing(boolean b){}}
                 static class Binding {TextView name=new TextView(),site=new TextView(),director=new TextView(),actor=new TextView(),
-                    content=new TextView(),remark=new TextView(),other=new TextView(); Control control=new Control(); Swipe swipeLayout=new Swipe();}
+                    content=new TextView(),remark=new TextView(),other=new TextView(); Control control=new Control(); Swipe swipeLayout=new Swipe();
+                    Exo exo=new Exo(); Cover audioCover=new Cover();}
                 static class Control {TextView title=new TextView(),parse=new TextView();}
                 static class Quality {void addAll(Result r){}int getPosition(){return 0;}}
                 static class Url {boolean isMulti(){return false;}void set(int p){}}
                 static class View {static int GONE=8,VISIBLE=0;}
                 static class TextUtils {static boolean isEmpty(String s){return s==null||s.isEmpty();} static boolean equals(String a,String b){return Objects.equals(a,b);}}
                 static class Util {static String substring(String s,int n){return s.length()<n?"":s.substring(0,s.length()-n);}}
-                static class R {static class string {static int detail_site,detail_director,detail_actor,detail_year,detail_area,detail_type,detail_title;}}
+                static class R {static class drawable {static int artwork;} static class string {static int detail_site,detail_director,detail_actor,detail_year,detail_area,detail_type,detail_title;}}
                 static class SpiderDebug {static void log(String a,String b,Object... values){}}
                 static class NextEpisodePreload {static void discardReady(){}}
                 static class PlaybackEventCollector {static PlaybackEventCollector get(){return new PlaybackEventCollector();}void updateHistory(History h){}}
