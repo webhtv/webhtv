@@ -1,11 +1,15 @@
 package com.fongmi.android.tv.setting;
 
 import org.junit.Test;
+import org.w3c.dom.Element;
+
+import javax.xml.parsers.DocumentBuilderFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -59,19 +63,26 @@ public class SettingDetailNavigationWiringTest {
             assertTrue(tmdbSource.contains("isHistoryAggregationByTmdb"));
             assertTrue(tmdbSource.contains("MetadataPreferences.isEnabled()"));
             assertTrue(tmdbSource.contains("MetadataPreferences.setEnabled("));
-            assertTrue(tmdbSource.contains("MetadataPreferences.isSourceEnabled(DetailMetadata.Source.DOUBAN)"));
-            assertTrue(tmdbSource.contains("MetadataPreferences.setSourceEnabled(DetailMetadata.Source.DOUBAN"));
-            assertTrue(tmdbSource.contains("MetadataPreferences.isSourceEnabled(DetailMetadata.Source.BANGUMI)"));
-            assertTrue(tmdbSource.contains("MetadataPreferences.setSourceEnabled(DetailMetadata.Source.BANGUMI"));
-            assertTrue(tmdbSource.contains("mBinding.metadataDouban.setVisibility(enabled ? View.VISIBLE : View.GONE)"));
-            assertTrue(tmdbSource.contains("mBinding.metadataBangumi.setVisibility(enabled ? View.VISIBLE : View.GONE)"));
-            assertTrue(tmdbSource.contains("if (!MetadataPreferences.isEnabled()) return;"));
+            assertTrue(tmdbSource.contains("MetadataPreferences.isWikidataEnabled()"));
+            assertTrue(tmdbSource.contains("MetadataPreferences.setWikidataEnabled("));
+            assertTrue(tmdbSource.contains("mBinding.metadataWikidata.setVisibility(enabled ? View.VISIBLE : View.GONE)"));
+            assertTrue(tmdbSource.contains("mBinding.metadataFieldRules.setOnClickListener("));
+            assertTrue(tmdbSource.contains("MetadataFieldRulesDialog.show("));
+            assertTrue(tmdbSource.contains("mBinding.metadataTerms.setOnClickListener("));
+            for (String removed : new String[]{"metadataDouban", "metadataBangumi", "metadataImdb", "setSourceEnabled(", "setImdbEnabled("})
+                assertFalse("Obsolete source switch: " + removed, tmdbSource.contains(removed));
+            assertFalse(tmdbSource.contains("metadataFieldRules.setVisibility"));
+            assertFalse(tmdbSource.contains("metadataFieldRules.setEnabled"));
             int masterStart = tmdbSource.indexOf("private void setMetadataEnabled(View view)");
-            int masterEnd = tmdbSource.indexOf("private void setMetadataDouban(View view)", masterStart);
+            assertTrue("Master handler is missing", masterStart >= 0);
+            int masterEnd = tmdbSource.indexOf("\n    }", masterStart);
+            assertTrue("Master handler must terminate", masterEnd > masterStart);
             String master = tmdbSource.substring(masterStart, masterEnd);
-            assertFalse("Master must preserve saved source choices", master.contains("setSourceEnabled"));
+            assertFalse("Master must preserve saved field rules", master.contains("setFieldRules"));
+            assertFalse("Master must not reset saved field rules", master.contains("resetFieldRules"));
+            assertFalse("Master must preserve Wikidata preference", master.contains("setWikidataEnabled"));
             assertFalse("Master must not write legacy TMDB preferences", master.contains("Setting."));
-            for (String control : new String[]{"metadataEnabled", "metadataDouban", "metadataBangumi"}) {
+            for (String control : new String[]{"metadataEnabled", "metadataWikidata"}) {
                 assertTrue(tmdbSource.contains("mBinding." + control + ".setOnClickListener("));
                 assertTrue(tmdbSource.contains("mBinding." + control + ".setContentDescription("));
             }
@@ -103,24 +114,35 @@ public class SettingDetailNavigationWiringTest {
             assertTrue(layout.contains("@string/setting_metadata_group_tmdb"));
             assertTrue(layout.contains("@string/setting_metadata_tmdb_hint"));
             assertTrue(layout.contains("@+id/metadataEnabled"));
-            assertTrue(layout.contains("@+id/metadataDouban"));
-            assertTrue(layout.contains("@+id/metadataBangumi"));
+            assertTrue(layout.contains("@+id/metadataFieldRules"));
+            assertTrue(layout.contains("@+id/metadataWikidata"));
+            assertTrue(layout.contains("@+id/metadataTerms"));
+            for (String removed : new String[]{"metadataDouban", "metadataBangumi", "metadataImdb"})
+                assertFalse("Obsolete source row: " + removed, layout.contains("@+id/" + removed));
+            int previous = -1;
+            for (String row : new String[]{"metadataEnabled", "metadataFieldRules", "metadataWikidata", "metadataTerms", "tmdbSource"}) {
+                int position = layout.indexOf("@+id/" + row + "\"");
+                assertTrue("Incorrect settings order: " + row, position > previous);
+                previous = position;
+            }
             assertTrue(layout.contains("@+id/metadataPrivacyHint"));
             assertTrue(layout.contains("@+id/tmdbSource"));
             assertTrue(layout.contains("@+id/tmdbMatchMode"));
             assertTrue(layout.contains("@+id/historyAggregation"));
         }
 
-        assertTrue(leanbackLayout.contains("android:nextFocusDown=\"@id/metadataDouban\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusUp=\"@id/metadataEnabled\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusDown=\"@id/metadataBangumi\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusUp=\"@id/metadataDouban\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusDown=\"@id/tmdbSource\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusUp=\"@id/metadataBangumi\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusDown=\"@id/tmdbMatchMode\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusUp=\"@id/tmdbSource\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusDown=\"@id/historyAggregation\""));
-        assertTrue(leanbackLayout.contains("android:nextFocusUp=\"@id/tmdbMatchMode\""));
+        var tvDocument = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(
+                root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_tmdb.xml")).toFile());
+        String[] focusOrder = {"metadataEnabled", "metadataFieldRules", "metadataWikidata", "metadataTerms", "tmdbSource", "tmdbMatchMode", "historyAggregation"};
+        for (int i = 0; i < focusOrder.length; i++) {
+            Element row = element(tvDocument, focusOrder[i]);
+            assertEquals(focusOrder[i], "true", row.getAttribute("android:focusable"));
+            assertEquals(focusOrder[i], "@id/" + focusOrder[Math.max(0, i - 1)], row.getAttribute("android:nextFocusUp"));
+            assertEquals(focusOrder[i], "@id/" + focusOrder[Math.min(focusOrder.length - 1, i + 1)], row.getAttribute("android:nextFocusDown"));
+        }
+        assertFalse("Mobile must not force D-pad focus navigation", mobileLayout.contains("android:nextFocus"));
+        String mobileSource = read(root.resolve(Path.of("src", "mobile", "java", "com", "fongmi", "android", "tv", "ui", "fragment", "SettingTmdbFragment.java")));
+        assertFalse("Mobile must not force D-pad focus navigation", mobileSource.contains("setNextFocus"));
 
         for (String values : new String[]{"values", "values-zh-rCN"}) {
             String metaStrings = read(root.resolve(Path.of("src", "main", "res", values, "metadata_settings.xml")));
@@ -128,8 +150,7 @@ public class SettingDetailNavigationWiringTest {
                     "setting_metadata",
                     "setting_metadata_group_online",
                     "setting_metadata_enabled",
-                    "setting_metadata_douban",
-                    "setting_metadata_bangumi",
+                    "setting_metadata_group_supplemental",
                     "setting_metadata_privacy_hint",
                     "setting_metadata_group_tmdb",
                     "setting_metadata_tmdb_hint"
@@ -148,6 +169,15 @@ public class SettingDetailNavigationWiringTest {
             assertTrue(values + " missing setting_detail_backdrop_slide", strings.contains("name=\"setting_detail_backdrop_slide\""));
             assertTrue(values + " missing setting_detail_episode_file_size", strings.contains("name=\"setting_detail_episode_file_size\""));
         }
+    }
+
+    private static Element element(org.w3c.dom.Document document, String id) {
+        var elements = document.getElementsByTagName("*");
+        for (int i = 0; i < elements.getLength(); i++) {
+            Element element = (Element) elements.item(i);
+            if (element.getAttribute("android:id").equals("@+id/" + id)) return element;
+        }
+        throw new AssertionError("Missing settings row: " + id);
     }
 
     private static String read(Path path) throws Exception {

@@ -10,6 +10,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 public final class MetadataFieldRules {
     public enum Field { TITLE, OVERVIEW, POSTER, BACKDROP, YEAR, GENRE, REGION, ACTORS, DIRECTORS, RATING, PHOTOS, COMMENTS, PEOPLE }
@@ -36,6 +37,21 @@ public final class MetadataFieldRules {
 
     public static MetadataFieldRules defaults() { return new MetadataFieldRules(Map.of()); }
     public Rule rule(Field field) { return rules.getOrDefault(field, defaultRule(field)); }
+
+    boolean uses(Origin origin) {
+        for (Field field : Field.values()) if (rule(field).order().contains(origin)) return true;
+        return false;
+    }
+
+    MetadataFieldRules without(Set<Origin> origins) {
+        MetadataFieldRules result = this;
+        for (Field field : Field.values()) {
+            Rule rule = rule(field);
+            List<Origin> order = new ArrayList<>(rule.order());
+            if (order.removeAll(origins)) result = result.withRule(field, new Rule(rule.mode(), order));
+        }
+        return result;
+    }
 
     public MetadataFieldRules withRule(Field field, Rule rule) {
         Objects.requireNonNull(field);

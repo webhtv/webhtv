@@ -29,10 +29,11 @@ public class MetadataFieldRulesUiTest {
             assertFalse(text.contains("metadataFieldRules.setEnabled"));
         }
         String tv = source("leanback/java/com/fongmi/android/tv/ui/activity/SettingTmdbActivity.java");
-        assertTrue(tv.contains("enabled ? R.id.metadataDouban : R.id.metadataTerms"));
-        assertTrue(tv.contains("mBinding.metadataFieldRules.setNextFocusUpId(R.id.metadataTerms)"));
-        assertTrue(tv.contains("mBinding.metadataTerms.setNextFocusUpId(enabled ? R.id.metadataWikidata : R.id.metadataEnabled)"));
-        assertTrue(tv.contains("mBinding.tmdbSource.setNextFocusUpId(R.id.metadataFieldRules)"));
+        assertTrue(tv.contains("mBinding.metadataEnabled.setNextFocusDownId(R.id.metadataFieldRules)"));
+        assertTrue(tv.contains("mBinding.metadataFieldRules.setNextFocusUpId(R.id.metadataEnabled)"));
+        assertTrue(tv.contains("mBinding.metadataFieldRules.setNextFocusDownId(enabled ? R.id.metadataWikidata : R.id.metadataTerms)"));
+        assertTrue(tv.contains("mBinding.metadataTerms.setNextFocusUpId(enabled ? R.id.metadataWikidata : R.id.metadataFieldRules)"));
+        assertTrue(tv.contains("mBinding.tmdbSource.setNextFocusUpId(R.id.metadataTerms)"));
     }
     @Test public void editorUsesOverviewWithoutOrdinalSourceMappingOrSecondaryPickers() throws Exception {
         String text = source("main/java/com/fongmi/android/tv/ui/dialog/MetadataFieldRulesDialog.java");
@@ -45,7 +46,9 @@ public class MetadataFieldRulesUiTest {
         assertTrue(text.contains("MetadataPreferences.resetFieldRules()"));
         for (String forbidden : List.of("MetadataPreferences.setEnabled(", "setSourceEnabled(", "setImdbEnabled(", "repository.clear(", "Prefers.", "Setting.put"))
             assertFalse(forbidden, text.contains(forbidden));
-        assertTrue(text.contains("isImdbEnabled()"));
+        assertFalse(text.contains("isImdbEnabled()"));
+        assertFalse(text.contains("isSourceEnabled("));
+        assertFalse(text.contains("metadata_fields_global_off"));
         assertTrue(text.contains("isTmdbReady()"));
         assertTrue(text.contains("canDropOver("));
         assertTrue(text.contains("notifyItemMoved("));
@@ -182,7 +185,6 @@ public class MetadataFieldRulesUiTest {
         var prefs = com.github.catvod.utils.Prefers.getPrefers();
         prefs.edit().clear().commit();
         MetadataPreferences.setEnabled(false);
-        MetadataPreferences.setSourceEnabled(DetailMetadata.Source.DOUBAN, false);
         var saved = MetadataFieldRules.defaults().withRule(MetadataFieldRules.Field.TITLE,
                 new MetadataFieldRules.Rule(MetadataFieldRules.Mode.PRIORITY, List.of()));
         MetadataPreferences.setFieldRules(saved);
@@ -238,15 +240,20 @@ public class MetadataFieldRulesUiTest {
             layout(binding.getRoot(), 760, 640);
             assertTrue("At the upper boundary focus stays on the origin checkbox", row.sourceEnabled.hasFocus());
             assertFalse(row.moveUp.isEnabled());
-            assertEquals(saved.rule(MetadataFieldRules.Field.TITLE), MetadataPreferences.fieldRules().rule(MetadataFieldRules.Field.TITLE));
             rating.priority.performClick();
             assertEquals(MetadataFieldRules.Mode.PRIORITY, MetadataPreferences.fieldRules().rule(MetadataFieldRules.Field.RATING).mode());
+            for (var field : MetadataFieldRules.Field.values()) {
+                if (field != MetadataFieldRules.Field.RATING)
+                    assertEquals("Only the current field changes: " + field, saved.rule(field), MetadataPreferences.fieldRules().rule(field));
+            }
+            assertFalse("Editing rules must not turn on the master switch", MetadataPreferences.isEnabled());
             var after = new java.util.HashMap<>(prefs.getAll());
             before.remove("detail_metadata_fields_v1");
             after.remove("detail_metadata_fields_v1");
             assertEquals("Only field rules may be persisted", before, after);
             binding.reset.performClick();
             assertEquals(MetadataFieldRules.defaults(), MetadataPreferences.fieldRules());
+            assertFalse("Reset must preserve the disabled master switch", MetadataPreferences.isEnabled());
             binding.cancel.performClick();
             assertFalse(((androidx.appcompat.app.AlertDialog) member(editor, "dialog")).isShowing());
         } finally {

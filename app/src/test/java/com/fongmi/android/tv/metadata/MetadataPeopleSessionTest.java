@@ -12,6 +12,7 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.metadata.DetailMetadata.*;
 import com.fongmi.android.tv.metadata.MetadataPeople.*;
+import com.fongmi.android.tv.metadata.MetadataFieldRules;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataProvider;
 import com.fongmi.android.tv.metadata.MetadataRepository;
@@ -149,16 +150,33 @@ public class MetadataPeopleSessionTest {
         }
 
         @Test public void policyAndPinAbaDismissBeforeOldRequestRuns() {
-            for (boolean pin : List.of(false, true)) {
+            for (String change : List.of("source", "master", "wikidata", "pin")) {
                 try (Fixture f = new Fixture()) {
                     f.session.showPeopleDialog();
                     var panel = f.panel();
                     var pending = f.pending();
-                    if (pin) { f.repository.clear(Fixture.RESOURCE); f.repository.pin(Fixture.RESOURCE, Fixture.ID); }
-                    else {
-                        MetadataPreferences.setSourceEnabled(Source.DOUBAN, false);
-                        MetadataPreferences.setSourceEnabled(Source.DOUBAN, true);
+                    var original = MetadataPreferences.fieldRules();
+                    switch (change) {
+                        case "pin" -> { f.repository.clear(Fixture.RESOURCE); f.repository.pin(Fixture.RESOURCE, Fixture.ID); }
+                        case "master" -> { MetadataPreferences.setEnabled(false); MetadataPreferences.setEnabled(true); }
+                        case "wikidata" -> { MetadataPreferences.setWikidataEnabled(false); MetadataPreferences.setWikidataEnabled(true); }
+                        case "source" -> {
+                            var disabled = original;
+                            for (var field : MetadataFieldRules.Field.values()) {
+                                var rule = disabled.rule(field);
+                                var order = new ArrayList<>(rule.order());
+                                order.remove(MetadataFieldRules.Origin.DOUBAN);
+                                disabled = disabled.withRule(field, new MetadataFieldRules.Rule(rule.mode(), order));
+                            }
+                            MetadataPreferences.setFieldRules(disabled);
+                            assertFalse(MetadataPreferences.isSourceEnabled(Source.DOUBAN));
+                            assertEquals(Fixture.ID, f.repository.pinned(Fixture.RESOURCE));
+                            MetadataPreferences.setFieldRules(original);
+                        }
                     }
+                    assertTrue(MetadataPreferences.isSourceEnabled(Source.DOUBAN));
+                    assertEquals(original, MetadataPreferences.fieldRules());
+                    assertEquals(Fixture.ID, f.repository.pinned(Fixture.RESOURCE));
                     Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idle();
                     assertFalse(panel.isShowing());
                     assertTrue(pending.isCancelled());
@@ -184,7 +202,7 @@ public class MetadataPeopleSessionTest {
             Fixture() {
                 Init.set(RuntimeEnvironment.getApplication());
                 MetadataPreferences.setEnabled(true);
-                MetadataPreferences.setSourceEnabled(Source.DOUBAN, true);
+                MetadataPreferences.setWikidataEnabled(true);
                 MetadataPreferences.resetFieldRules();
                 previousConfig = ReflectionHelpers.getField(VodConfig.get(), "config");
                 ReflectionHelpers.setField(VodConfig.get(), "config", new Config().interfaceKey("config"));
@@ -231,7 +249,8 @@ public class MetadataPeopleSessionTest {
             }
             @Override public void close() {
                 session.close(); repository.clear(RESOURCE);
-                MetadataPreferences.setEnabled(true); MetadataPreferences.setSourceEnabled(Source.DOUBAN, true);
+                MetadataPreferences.setEnabled(true); MetadataPreferences.setWikidataEnabled(true);
+                MetadataPreferences.resetFieldRules();
                 controller.pause().stop().destroy();
                 ReflectionHelpers.setField(VodConfig.get(), "config", previousConfig);
             }

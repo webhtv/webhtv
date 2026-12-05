@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="metadata_fields_title">字段来源与评分</string>
-    <string name="metadata_fields_hint">修改立即保存。勾选要使用的来源；优先模式采用首个可用来源。拖动已勾选来源或使用箭头调整字段内顺序。全部关闭时保留站点原始数据。全局来源开关仍然有效。</string>
-    <string name="metadata_fields_offline">在线增强已关闭，仍可编辑规则，不会开启任何来源。</string>
+    <string name="metadata_fields_hint">修改立即保存。字段选择决定使用哪些来源，IMDb 在评分字段中选择。优先模式采用首个可用来源。拖动已勾选来源或使用箭头调整字段内顺序。某字段未选来源时保留站点原始数据。</string>
+    <string name="metadata_fields_offline">在线增强已关闭，仍可编辑规则，不会打开总开关。</string>
     <string name="metadata_fields_source">站源</string>
     <string name="metadata_fields_field">字段：%1$s</string>
     <string name="metadata_fields_mode">评分模式：%1$s</string>
@@ -14,7 +14,6 @@
     <string name="metadata_fields_disable">停用此字段来源</string>
     <string name="metadata_fields_disabled">%1$s · 此字段已停用</string>
     <string name="metadata_fields_ordered">%1$d. %2$s</string>
-    <string name="metadata_fields_global_off">%1$s · 全局已停用</string>
     <string name="metadata_fields_unconfigured">%1$s · 未配置</string>
     <string name="metadata_fields_reset">恢复全部默认</string>
     <string name="metadata_fields_title_field">标题</string>

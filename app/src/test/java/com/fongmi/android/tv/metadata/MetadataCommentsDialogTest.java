@@ -103,13 +103,15 @@ public class MetadataCommentsDialogTest {
     }
 
     @Test public void dismissPinAndPolicyChangesRevokePendingWork() {
-        for (String change : List.of("dismiss", "pin", "source", "field", "config")) {
+        for (String change : List.of("dismiss", "pin", "master", "wikidata", "source", "field", "config")) {
             try (Fixture f = new Fixture()) {
                 Future<?> task = (Future<?>) f.work.element();
                 switch (change) {
                     case "dismiss" -> f.dialog.dismiss();
                     case "pin" -> f.repository.pin(RESOURCE, new Identity(Source.DOUBAN, MediaType.MOVIE, "100"));
-                    case "source" -> MetadataPreferences.setSourceEnabled(Source.DOUBAN, false);
+                    case "master" -> MetadataPreferences.setEnabled(false);
+                    case "wikidata" -> MetadataPreferences.setWikidataEnabled(false);
+                    case "source" -> MetadataPreferences.setFieldRules(withoutDouban(MetadataPreferences.fieldRules()));
                     case "field" -> MetadataPreferences.setFieldRules(MetadataPreferences.fieldRules().withRule(
                             MetadataFieldRules.Field.COMMENTS, new MetadataFieldRules.Rule(MetadataFieldRules.Mode.AGGREGATE, List.of())));
                     case "config" -> {
@@ -158,8 +160,14 @@ public class MetadataCommentsDialogTest {
         try (Fixture f = new Fixture()) {
             f.work.remove().run();
             assertEquals(List.of("SHORT:0"), f.calls);
-            MetadataPreferences.setSourceEnabled(Source.DOUBAN, false);
-            MetadataPreferences.setSourceEnabled(Source.DOUBAN, true);
+            var original = MetadataPreferences.fieldRules();
+            MetadataPreferences.setFieldRules(withoutDouban(original));
+            assertFalse(MetadataPreferences.isSourceEnabled(Source.DOUBAN));
+            assertEquals(ID, f.repository.pinned(RESOURCE));
+            MetadataPreferences.setFieldRules(original);
+            assertTrue(MetadataPreferences.isSourceEnabled(Source.DOUBAN));
+            assertEquals(original, MetadataPreferences.fieldRules());
+            assertEquals(ID, f.repository.pinned(RESOURCE));
             Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idle();
             assertFalse(f.dialog.isShowing());
             assertEquals(0, f.count());
@@ -285,6 +293,16 @@ public class MetadataCommentsDialogTest {
         }
     }
 
+    private static MetadataFieldRules withoutDouban(MetadataFieldRules rules) {
+        for (var field : MetadataFieldRules.Field.values()) {
+            var rule = rules.rule(field);
+            var order = new ArrayList<>(rule.order());
+            order.remove(MetadataFieldRules.Origin.DOUBAN);
+            rules = rules.withRule(field, new MetadataFieldRules.Rule(rule.mode(), order));
+        }
+        return rules;
+    }
+
     private static final class Fixture implements AutoCloseable {
         final org.robolectric.android.controller.ActivityController<FragmentActivity> controller;
         final FragmentActivity activity;
@@ -305,7 +323,7 @@ public class MetadataCommentsDialogTest {
         Fixture(boolean enabled, boolean pinned, boolean emptyPage) {
             Init.set(RuntimeEnvironment.getApplication());
             MetadataPreferences.setEnabled(enabled);
-            MetadataPreferences.setSourceEnabled(Source.DOUBAN, true);
+            MetadataPreferences.setWikidataEnabled(true);
             MetadataPreferences.resetFieldRules();
             controller = Robolectric.buildActivity(FragmentActivity.class).setup();
             activity = controller.get();
@@ -352,7 +370,7 @@ public class MetadataCommentsDialogTest {
             dialog.dismiss();
             repository.clear(RESOURCE);
             MetadataPreferences.setEnabled(true);
-            MetadataPreferences.setSourceEnabled(Source.DOUBAN, true);
+            MetadataPreferences.setWikidataEnabled(true);
             MetadataPreferences.resetFieldRules();
             controller.pause().stop().destroy();
             Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idle();

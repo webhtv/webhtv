@@ -5,7 +5,8 @@
     <string name="setting_metadata_enabled">External metadata enhancement</string>
     <string name="setting_metadata_douban">Douban (unofficial)</string>
     <string name="setting_metadata_bangumi">Bangumi</string>
-    <string name="setting_metadata_privacy_hint">When enabled, only media titles are sent to enabled sources to fetch metadata. You can turn this off anytime. Douban uses an unofficial endpoint with limited availability.</string>
-    <string name="setting_metadata_group_tmdb">TMDB</string>
-    <string name="setting_metadata_tmdb_hint">TMDB data configuration is also used for metadata matching. Match mode and history aggregation retain their existing behavior; these settings do not disable Douban or Bangumi.</string>
+    <string name="setting_metadata_privacy_hint">Field selections determine which sources are used, including IMDb for ratings. When online enhancement is on, media titles or identifiers may be sent to the selected sources; Wikidata is controlled separately below. Douban uses an unofficial endpoint with limited availability.</string>
+    <string name="setting_metadata_group_tmdb">Native TMDB</string>
+    <string name="setting_metadata_tmdb_hint">TMDB configuration is also used for metadata matching. Turning off online enhancement does not disable native TMDB. Match mode and history aggregation keep their existing behavior.</string>
+    <string name="setting_metadata_group_supplemental">Supplemental features</string>
 </resources>

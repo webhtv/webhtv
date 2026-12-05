@@ -18,7 +18,6 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.AdapterMetadataFieldSourceBinding;
 import com.fongmi.android.tv.databinding.DialogMetadataFieldRulesBinding;
 import com.fongmi.android.tv.databinding.ItemMetadataFieldSectionBinding;
-import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataFieldRules;
 import com.fongmi.android.tv.metadata.MetadataFieldRules.Field;
 import com.fongmi.android.tv.metadata.MetadataFieldRules.Mode;
@@ -268,12 +267,7 @@ public final class MetadataFieldRulesDialog {
             boolean enabled = index >= 0;
             String label = sourceName(origin);
             if (enabled) label = activity.getString(R.string.metadata_fields_ordered, index + 1, label);
-            if (origin == Origin.IMDB) {
-                if (!MetadataPreferences.isImdbEnabled()) label = activity.getString(R.string.metadata_fields_global_off, label);
-            } else if (origin != Origin.SOURCE) {
-                if (!MetadataPreferences.isSourceEnabled(Source.valueOf(origin.name()))) label = activity.getString(R.string.metadata_fields_global_off, label);
-                else if (origin == Origin.TMDB && !Setting.isTmdbReady()) label = activity.getString(R.string.metadata_fields_unconfigured, label);
-            }
+            if (origin == Origin.TMDB && !Setting.isTmdbReady()) label = activity.getString(R.string.metadata_fields_unconfigured, label);
             var row = holder.views;
             row.sourceEnabled.setOnCheckedChangeListener(null);
             row.sourceEnabled.setChecked(enabled);
