@@ -9,6 +9,29 @@ local function equal(actual, expected)
     assert(actual == expected, "expected " .. tostring(expected) .. ", got " .. tostring(actual))
 end
 
+local option_fixtures = {
+    ['{}'] = {},
+    ['{' .. string.rep(' ', 2046) .. '}'] = {},
+    ['{"hwdec":"mediacodec-copy","hwdec-software-fallback":"3","vd-lavc-fast":"no","vd-lavc-threads":"0","vd-lavc-skiploopfilter":"default"}'] = {
+        hwdec = "mediacodec-copy", ["hwdec-software-fallback"] = "3", ["vd-lavc-fast"] = "no",
+        ["vd-lavc-threads"] = "0", ["vd-lavc-skiploopfilter"] = "default",
+    },
+    ['{"vo":"gpu"}'] = {vo = "gpu"},
+    ['{"hwdec":true}'] = {hwdec = true},
+    ['{"hwdec":1}'] = {hwdec = 1},
+    ['{"hwdec":{}}'] = {hwdec = {}},
+    ['{"hwdec":[]}'] = {hwdec = {}},
+    ['{"hwdec":null}'] = {},
+    ['[]'] = {},
+    ['{"hwdec":"' .. string.rep("a", 129) .. '"}'] = {hwdec = string.rep("a", 129)},
+    ['{"hwdec":"' .. string.rep("a", 128) .. '"}'] = {hwdec = string.rep("a", 128)},
+}
+if not host then
+    package.preload["mp.utils"] = function()
+        return {parse_json = function(text) return option_fixtures[text], "fixture parse error" end}
+    end
+end
+
 local function runtime(prefetch_value)
     local s = { entries = {81}, current = 81, playing = 81, output = "", writes = 0,
         prefetch = prefetch_value, appended = 0, cleared = 0, next_id = 150, filenames = {} }
@@ -43,7 +66,13 @@ local function runtime(prefetch_value)
         command_native = function(command)
             if command[1] == "loadfile" then
                 equal(command[3], "append")
-                equal(#command, 3)
+                if command[5] then
+                    equal(#command, 5)
+                    equal(command[4], -1)
+                    s.successor_options = command[5]
+                else
+                    equal(#command, 3)
+                end
                 s.appended = s.appended + 1
                 local id = s.next_id
                 s.next_id = s.next_id + 1
@@ -90,6 +119,45 @@ local function runtime(prefetch_value)
 end
 
 local function verify()
+    for _, payload in ipairs({"", "{}", "{" .. string.rep(" ", 2046) .. "}"}) do
+        local legacy = runtime(false)
+        legacy.arm("1", uri, payload)
+        legacy.expect("1", 1, "ARMED", 81, 150)
+        equal(legacy.successor_options, nil)
+    end
+    local valid = '{"hwdec":"mediacodec-copy","hwdec-software-fallback":"3","vd-lavc-fast":"no","vd-lavc-threads":"0","vd-lavc-skiploopfilter":"default"}'
+    local configured = runtime(false)
+    configured.arm("1", uri, valid)
+    configured.expect("1", 1, "ARMED", 81, 150)
+    for key, value in pairs(option_fixtures[valid]) do equal(configured.successor_options[key], value) end
+    equal(configured.current, 81)
+    equal(configured.playing, 81)
+    equal(configured.appended, 1)
+    configured.done(81, "eof")
+    configured.load_next()
+    configured.loaded()
+    for seq, event in ipairs({"ARMED", "EOF", "STARTED", "LOADED"}) do
+        configured.expect("1", seq, event, 81, 150)
+        configured.ack("1", tostring(seq))
+    end
+    equal(configured.output, "")
+    local boundary = runtime(false)
+    boundary.arm("1", uri, '{"hwdec":"' .. string.rep("a", 128) .. '"}')
+    equal(boundary.successor_options.hwdec, string.rep("a", 128))
+    for _, payload in ipairs({
+        "{", "not-json", "[]", "null", "true", '"hwdec"',
+        '{"vo":"gpu"}', '{"hwdec":true}', '{"hwdec":1}', '{"hwdec":{}}',
+        '{"hwdec":[]}', '{"hwdec":null}', '{"hwdec":"' .. string.rep("a", 129) .. '"}',
+        "{" .. string.rep(" ", 2047) .. "}", true, 7,
+    }) do
+        local invalid = runtime(false)
+        invalid.arm("1", uri, payload)
+        invalid.expect("1", 1, "FAILED", 0, 0, "INVALID_OPTIONS")
+        equal(invalid.appended, 0)
+        equal(invalid.prefetch, false)
+        equal(invalid.current, 81)
+        equal(invalid.playing, 81)
+    end
     local generic = runtime(false)
     generic.arm("1", root .. "index.media")
     generic.expect("1", 1, "ARMED", 81, 150)

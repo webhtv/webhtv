@@ -82,6 +82,7 @@ public final class VodMpvQueueTransport implements Closeable {
             "proxy-connection", "range", "te", "trailer", "transfer-encoding", "upgrade");
 
     private final HttpUrl upstream;
+    private com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease localProxyLease;
     private boolean hls;
     private final java.util.function.UnaryOperator<String> hlsAdFilter;
     private volatile HlsAdTimeline directAdTimeline;
@@ -135,6 +136,29 @@ public final class VodMpvQueueTransport implements Closeable {
         if (exchange != null) builder.addInterceptor(exchange);
         client = builder.build();
     }
+
+    public static VodMpvQueueTransport openLocalProxyBound(
+            com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease local,
+            java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
+        if (local == null || owner == null || !local.isCurrent()) throw refused("local_lease");
+        var relay = new VodMpvQueueTransport(HttpUrl.get(local.playbackUrl()), new Headers.Builder().build(), null, null);
+        relay.localProxyLease = local;
+        try {
+            owner.accept(relay);
+            relay.prepare();
+            if (relay.hls || relay.playlist != null) throw refused("local_manifest");
+            synchronized (relay.active) {
+                if (relay.closed || !local.isCurrent()) throw refused("cancelled");
+                relay.server.start(5000, true);
+                relay.playbackUrl = "http://" + relay.server.authority() + relay.rootPath;
+            }
+            return relay;
+        } catch (IOException | RuntimeException failure) { relay.close(); throw safeFailure(failure); }
+    }
+
+    public boolean isLocalProxyLease() { return localProxyLease != null; }
+    public boolean beginLocalProxyTransition() { return localProxyLease == null || localProxyLease.beginTransition(); }
+    public boolean activateLocalProxy() { return localProxyLease == null || localProxyLease.activate(); }
 
     /** Verifies the item and starts its loopback lease; call on a worker. */
     public static VodMpvQueueTransport open(String upstream, Map<String, String> headers) throws IOException {
@@ -289,6 +313,30 @@ public final class VodMpvQueueTransport implements Closeable {
         }
     }
 
+    /** Matches the immutable foreground projection, never merely another loopback lease. */
+    public boolean matchesPreparedSource(String url, Map<String, String> sourceHeaders) {
+        if (localProxyLease != null) {
+            synchronized (active) {
+                return !closed && playbackUrl != null && localProxyLease.playbackUrl().equals(url) && localProxyLease.isCurrent();
+            }
+        }
+        try {
+            Headers.Builder fixed = new Headers.Builder();
+            if (sourceHeaders != null) {
+                for (var header : sourceHeaders.entrySet()) {
+                    if (!TRANSPORT_HEADERS.contains(header.getKey().toLowerCase(Locale.ROOT)))
+                        fixed.set(header.getKey(), header.getValue());
+                }
+            }
+            synchronized (active) {
+                return !closed && playbackUrl != null && upstream.equals(HttpUrl.get(url))
+                        && headers.toMultimap().equals(fixed.build().toMultimap());
+            }
+        } catch (RuntimeException refused) {
+            return false;
+        }
+    }
+
     public String playbackUrl() {
         return playbackUrl;
     }
@@ -305,6 +353,7 @@ public final class VodMpvQueueTransport implements Closeable {
         server.stop();
         for (Resource resource : resources.values()) resource.discardWarm();
         client.connectionPool().evictAll();
+        if (localProxyLease != null) localProxyLease.close();
     }
 
     private enum Kind { MEDIA, HLS, DASH }
@@ -1005,18 +1054,56 @@ public final class VodMpvQueueTransport implements Closeable {
         return null;
     }
 
+    private Response cachedLocalFetch(HttpUrl url, boolean head, String range) throws IOException {
+        if (!upstream.equals(url) || !localProxyLease.isCurrent()) throw refused("local_target");
+        long total = localProxyLease.contentLength();
+        if (total <= 0) return null;
+        long start = 0, end = total - 1;
+        if (range != null) {
+            var match = RANGE.matcher(range);
+            if (!match.matches() || match.group(1).isEmpty()) return null;
+            try {
+                start = Long.parseLong(match.group(1));
+                if (!match.group(2).isEmpty()) end = Math.min(end, Long.parseLong(match.group(2)));
+            } catch (NumberFormatException invalid) { return null; }
+            if (start >= total || end < start) return null;
+        }
+        long length = end - start + 1;
+        var request = new Request.Builder().url(url).build();
+        var builder = new Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(range == null ? 200 : 206).message(range == null ? "OK" : "Partial Content")
+                .header("Content-Type", localProxyLease.contentType()).header("Content-Length", Long.toString(length))
+                .header("Accept-Ranges", "bytes");
+        if (range != null) builder.header("Content-Range", "bytes " + start + "-" + end + "/" + total);
+        if (head) return builder.body(okhttp3.ResponseBody.create(null, new byte[0])).build();
+        var source = localProxyLease.cachedMediaSource();
+        try {
+            source.open(new androidx.media3.datasource.DataSpec.Builder().setUri(url.toString())
+                    .setPosition(start).setLength(length).build());
+            var stream = new InputStream() {
+                @Override public int read() throws IOException { byte[] one = new byte[1]; return read(one, 0, 1) < 0 ? -1 : one[0] & 255; }
+                @Override public int read(byte[] data, int offset, int count) throws IOException { return source.read(data, offset, count); }
+                @Override public void close() throws IOException { source.close(); }
+            };
+            return builder.body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse(localProxyLease.contentType()),
+                    length, okio.Okio.buffer(okio.Okio.source(stream)))).build();
+        } catch (IOException | RuntimeException failure) { source.close(); throw failure; }
+    }
+
     private Fetch fetch(HttpUrl url, boolean head, String range, boolean probe) throws IOException {
         Request.Builder request = new Request.Builder().url(url).headers(headers).header("Accept-Encoding", "identity");
         if (head) request.head();
         if (range != null) request.header("Range", range);
-        Call call = client.newCall(request.build());
+        if (localProxyLease != null && (!upstream.equals(url) || !localProxyLease.isCurrent())) throw refused("local_target");
+        Call call = localProxyLease == null ? client.newCall(request.build()) : localProxyLease.helperCalls().newCall(request.build());
         if (probe) call.timeout().timeout(12, TimeUnit.SECONDS);
         synchronized (active) {
             if (closed || active.size() >= MAX_REQUESTS) throw refused();
             active.add(call);
         }
         try {
-            return new Fetch(call, call.execute());
+            Response cached = localProxyLease == null ? null : cachedLocalFetch(url, head, range);
+            return new Fetch(call, cached == null ? call.execute() : cached);
         } catch (IOException | RuntimeException failure) {
             release(call);
             throw call.isCanceled() ? refused("cancelled") : safeFailure(failure);
@@ -1465,6 +1552,7 @@ public final class VodMpvQueueTransport implements Closeable {
 
                 @Override
                 public int read() throws IOException {
+                    if (localProxyLease != null && !localProxyLease.isCurrent()) throw refused("cancelled");
                     int value = super.read();
                     if (value >= 0) noteRead(1);
                     return value;
@@ -1472,6 +1560,7 @@ public final class VodMpvQueueTransport implements Closeable {
 
                 @Override
                 public int read(byte[] bytes, int offset, int length) throws IOException {
+                    if (localProxyLease != null && !localProxyLease.isCurrent()) throw refused("cancelled");
                     try {
                         int count = super.read(bytes, offset, length);
                         noteRead(count);

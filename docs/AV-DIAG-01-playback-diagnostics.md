@@ -1030,13 +1030,70 @@ Web默认两行固定顶部；搜索在手机按需展开、桌面限宽260px；
 
 官方接口语义、实际代码、成熟项目事件桥接及维护者讨论已能决定：**建立分层证据、输出路径观测、非阻塞有界日志、隐私和完整性，不能把更多verbose等同于足够诊断。** 继续扩大搜索不会解决无法访问的电视/模拟器/AVR状态；剩余不确定性应转入上面的验收和最小设备对照，而不是继续罗列资料。
 
-## 18. Recovery anchor / 后续唯一动作
+## 18. 输入指纹与MPV加载时序补强（2026-12-05）
 
-- Objective：完成获批的Exo单轨无效自动约束门控和能力日志快照复用，减少选轨时对播放线程的干扰，见14.18。
-- Plan：两项优化、32项定向用例、真实查询fixture回放和TV32快速Release均已完成；按本guard原子提交/tag收尾。
-- Current unit：`feature/mpv-dv7-fel` / 基线 `4818057cd64c2c62c94e7208d9121719b4d11fe0`；guard `AV-DIAG-01-EXO-RESELECT`；保护 `app/.cxx/` 104文件。
-- Files：14.18列出的Exo App源码、两个定向测试与本文/索引。
-- Evidence：32项用例通过；18次真实查询的候选事件222→56；TV32构建、ZIP/ABI条目与签名校验通过。产物SHA及详细证据见14.18与 `build/avdiag-exo-reselect/`。
-- Unverified：未安装/发布新APK；用户电视无法ADB，同片DV5最终掉帧收益需新包在线日志确认。
-- Rollback：本guard单元原子回退至基线；不推送。
-- Exactly one next action：以本节软件验证证据执行guard finish，原子提交并创建本地恢复tag。
+### 授权、基线与完成边界
+
+用户已明确批准实施此前的最小诊断方案。本轮不是原播放故障修复。基线Silent1566 / 9b769c3bcfd133f8dc902f7391b7d25f8cb5cdab，工作树干净；guard AV-DIAG-01-INPUT-LOAD，standard lane。14:24 CST起预计25–35分钟，目标14:59前：实现15–20分钟、测试构建7–10分钟、验收和提交tag 3–5分钟。禁止设备重放、安装、清数据、推送。
+
+完成目标：同一采集中比较来源返回、Source处理后、最终MPV输入，并关联load命令提交/返回与回调代次；不把候选关联当媒体身份，不改变请求、解码、代理、预载、恢复或回调顺序。
+
+### 证据、先例与取舍
+
+| 证据（2026-12-05读取） | 等级/支持结论 | 限制和决定 |
+| --- | --- | --- |
+| 本基线SiteApi:225–234、Source:87–125、MpvPlayerEngine:269–293、PlaySpec:40–58 | A/既有三个观察缝隙，PlaySpec保留Result | 不重复解析或额外HTTP；source黑盒内部选择不可见 |
+| MpvDiagnosticCollector:81–90,119–124,179–192；MpvPlayer:1602–1616,6624–6635；JNI event.cpp:55–84 | A/已有load钩子和上下文隔离，通用START仅事件编号 | 导出既有sequence，不补native媒体身份、不改ABI |
+| [mpv client.h v0.40.0](https://github.com/mpv-player/mpv/blob/v0.40.0/include/mpv/client.h):1434–1451,1497–1521 | A/START与END含playlist_entry_id，log无此字段；非ERROR的end.error为0 | Java桥未携带该身份；零错误不证明完整播放 |
+| [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)，Data to exclude/Verification | A/不记录敏感token，必要时散列会话标识；日志失败不得影响应用 | capture随机秘密密钥HMAC，限制输入，关闭不计算，不输出密钥/原值 |
+| 本文17节既有上游、成熟实现和维护者讨论证据，以及隐私合同 | 复用已有分层、有限队列、未知不能当成功的研究 | 不重复无关上游调查；无新播放策略、依赖、许可或native产物变化 |
+| 工作区外formal-failure-20261205/diagnosis-reviewed-summary.md及关联日志 | C/原direct未重现；proxy能起播但有partial-file上下文线索；后续load未归属 | log-media-unconfirmed仍成立；输入不等价，不声称合并致因或排除合并 |
+
+无上游移植commit，commit清单不适用；PR/revert及成熟实现沿用本文17节研究。论文/性能基准不决定此有限事件相关性，不新增性能收益主张。比较：不改会保留缺口；完整native身份透传需JNI/二进制另行批准且仍不能识别所有自由文本；采用窄App补充，复用现有框架。
+
+### 冻结契约与任务边界
+
+1. 输入任务：SiteApi.java、Result.java、新增player/PlaybackInputDiagnostics.java、engine/MpvPlayerEngine.java；测试PlaybackInputDiagnosticsTest.java、必要时PlaySpecPlaybackTraceTest.java。Result仅加transient元数据，不改变JSON/Parcel/源协议。
+2. MPV任务：MpvDiagnosticCollector.java、MpvPlayer.java及MpvDiagnosticCollectorTest.java。禁止修改MPVLib/JNI/native/队列协议/catvod schema。
+3. Lead独占本文和assessment索引并统一验收、构建、提交。两任务无共享写文件，仅复用既有事件字段，不引入彼此依赖。拓扑Hybrid：Lead冻结现有字段契约与文档，两个实现模块独立分派；不创建第二日志系统。
+4. input.route复用sourceStage、fingerprintDigest、headersCount、inputRoute、operationId、captureGeneration、positionMs、association等allowlist；若需URL/header两个摘要可用固定phase分行，不扩schema或塞原始对象。source/prepared只输出固定枚举。
+5. 摘要用capture generation隔离的随机秘密密钥；限定长度/项数；稳定排序header但不修改实际header；URL和头值只参与摘要、不输出。未知/缺失/过期/超限显式unknown；跨capture不可比较；关闭不散列/序列化。诊断失败必须被隔离。
+6. load提交前冻结controller context，提交/返回使用同一个现有sequence。回调带propertyGeneration；单pending仅候选，多个同attempt请求也不可合并成已证明身份。无pending、失败、多候选和overflow明确未知，native文本保留log-media-unconfirmed，不从currentMediaId补值。禁止额外同步JNI属性查询。
+7. 复用既有错误留存，不新增传输成功推断；EOF/error0不证明完整播放；不改变命令参数、真实输入和错误路径。
+
+### 验收与回退
+
+先RED再GREEN：输入变化、头重排、capture轮换、缺失/超限/关闭/隐私/JSON与Parcel；MPV重叠同/不同attempt、START先于return、迟到log/END、失败/overflow、无命令后继加载及命令异常。既有MpvPropertySnapshotTest、MpvVodQueueRelayTest、PlaySpecPlaybackTraceTest、PlaybackDiagnosticSessionTest作回归锚。Lead独立读最终diff并运行最终定向JUnit、一次Leanback arm64构建和Mobile公共Java编译。不重编第三方native、不做全ABI矩阵；无UI改动，视觉对照不适用。共用Gradle用单写者锁，子任务自检不替代最终验收。
+
+事件量须有限、关闭无新增重工作、无敏感原文；设备和性能实测待另行授权，构建成功不等于原故障修复。回退为本原子commit整体revert，不改之前已安装包、发布标签或用户数据。
+
+任务簿：input实现run2/3（Lead复核发现无效UTF-16被默认UTF-8替换而可能摘要碰撞，原边界内补拒绝/unknown测试）；MPV实现run1/3已完成自检和Lead diff审查，Lead整体验收run1/3待执行。14:57 CST修订预计15:05前结束：共享testCompile暂态阻塞与此必要隐私/正确性回归导致延后；停止可选工作，只走最终验收和原子提交/tag。潜在冲突检查：两任务仅共用不修改的DiagnosticEvent allowlist；input不依赖新MPV状态，MPV不依赖新helper；分别自含调用点与测试，无互相矛盾的验收要求。
+
+### 最终实现与独立审查记录
+
+- 输入：新增PlaybackInputDiagnostics，使用DebugLogStore标准采集generation而非深度DiagnosticCapture；disable/clear及重新开启按现有DiagnosticLogBuffer推进generation。每代次独立随机256-bit HMAC-SHA256密钥；URL及header摘要分别写固定phase。URL最多32768个UTF-16单元，header最多64项且总长度最多32768；精确header大小写/值保留、key排序、长度前缀，真实map不修改。无效代理字符输出unknown，不让默认UTF-8替换制造假相等。
+- 输入归属：source-result及post-source以匿名operationId串联；MPV最终PlaySpec输入附trace和实际position。Result仅存transient的代次/操作号/固定branch，JSON/Parcel不持久化。缺失metadata时不推断来源关联，仍可观察当前PlaySpec；过期metadata摘要与关联标stale，不移植跨采集相等。inline分支原本无Source处理，只记source和最终输入。
+- MPV：loadRequested在JNI前冻结LoadRequest(id,context,startedAtMs)，提交/返回/抛异常同ID；保留durationMs和真实command返回/异常。START-before-return不换身份；重叠同attempt或跨attempt一律候选未知，拒绝、overflow、关闭时替代请求清除候选；native回调携带propertyGeneration，仍保留log-media-unconfirmed和candidate-not-native-identity。
+- 错误留存：继续沿用既有first/last native错误和attempt结束摘要，不把END EOF/error0视为完整性成功，不新增完整性探针/媒体字节读取。JNI、回调、解码/代理/恢复/预载逻辑及参数不变。
+- 审查处置：子任务测试发现并修复disabled replacement残留旧pending和load durationMs丢失；Lead独立diff审查发现并退回无效Unicode摘要碰撞，run2/3已按RED→GREEN修正。未遗留已识别而未处置的缺陷；native实际身份不可知与设备性能未实测是已批准限制，不作为通过事实。
+- RED/GREEN：MPV initial 8项7失败，边界12项1失败、duration回归12项2失败后修复；最终MPV 12项+snapshot10项+queue3项命令GREEN。input原6项+trace4项GREEN，Unicode新增1项RED后最终7项+trace4项GREEN。日志原件在/tmp/avdiag-mpv-{red,edge-red,duration-red,final-green}.log及/tmp/avdiag-input-unicode-{red,green}.log；Lead最终统一证据单独保存，不依赖被并发Gradle覆写的XML。
+
+### Lead最终验收（2026-12-05 15:04 CST）
+
+- 最终统一命令：flock /tmp/dottyback-avdiag-gradle.lock bash ./gradlew :app:testLeanbackArm64_v8aDebugUnitTest --tests com.fongmi.android.tv.player.PlaybackInputDiagnosticsTest --tests androidx.media3.mpvplayer.MpvDiagnosticCollectorTest --tests androidx.media3.mpvplayer.MpvPropertySnapshotTest --tests androidx.media3.mpvplayer.MpvVodQueueRelayTest --tests com.fongmi.android.tv.player.engine.PlaySpecPlaybackTraceTest --tests com.fongmi.android.tv.player.PlaybackDiagnosticSessionTest :app:assembleLeanbackArm64_v8aDebug :app:compileMobileArm64_v8aDebugJavaWithJavac --console=plain。
+- 结果：BUILD SUCCESSFUL，exit 0，2m31s；126任务中14执行、112复用。XML独立汇总40 tests、0 failures、0 errors、0 skipped：输入7、MPV collector12、snapshot10、queue3、trace4、diagnostic session4。
+- 日志：build/avdiag-input-load/final-verification.log；机器可读摘要：build/avdiag-input-load/evidence-summary.json。未扩大测试矩阵；App本地CMake包装任务参与常规打包，未修改native/JNI源码或第三方预编译库，也未运行第三方native构建。
+- APK：app/build/outputs/apk/leanbackArm64_v8a/debug/app-leanback-arm64_v8a-debug.apk，166994978 bytes；SHA-256 bfea59111d011adf0fbefbb585ff803d0924a7a831471cdd84c54b8c6275ab30。它是验收Debug产物而非已安装包；未执行ADB、安装、重放或推送。
+- 验收结论：6个生产文件、2个新测试文件和2份既有文档形成同一可回退单元。最初允许的PlaySpecPlaybackTraceTest.java无需修改。原错误证据/播放行为保留，复核缺陷均已修正；未知身份、采集外不可比、性能和原故障未复现的限制仍明确。原故障根因与播放修复均未被此验收证明。
+- 本地收尾：首次finish正确拦截35个15:03由本轮App CMake生成的范围外未跟踪缓存；核实不含tracked/预存路径后，原样保存在build/avdiag-input-load/generated-cxx，不扩大源码scope、不重跑已通过验收。guard AV-DIAG-01-INPUT-LOAD的finish随后负责原子commit及唯一annotated recovery tag，以命令返回值为准；不推送。整体回退只需revert该commit。
+
+## 19. Recovery anchor / 后续唯一动作
+
+- Objective：实施18节输入指纹和MPV加载诊断，不修播放策略、不操作设备。
+- Baseline：Silent1566 / 9b769c3bcfd133f8dc902f7391b7d25f8cb5cdab；guard AV-DIAG-01-INPUT-LOAD；无预存脏路径。
+- Plan：input run2/3、MPV run1/3均通过，Lead最终验收run1/3完成；按guard执行本地原子提交/tag。
+- Files：18节6个生产路径、3个允许测试路径及本文/索引。
+- Evidence：最终40项JUnit零失败/错误/跳过；Leanback arm64 Debug APK及Mobile Java编译成功；产物与SHA-256见上一节。
+- Risks：autoload身份、native文本归属、跨capture可比性仍有明确限制。
+- Rollback：本guard原子commit整体revert；禁止推送、安装、清数据。
+- Exactly one next action：等待用户另行授权设备验证；本实现验收后仅本地commit/tag，不自动安装或推送。

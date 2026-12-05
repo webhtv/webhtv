@@ -2,6 +2,8 @@
 
 审计日期：2026-08-20（Asia/Shanghai）
 
+- 2026-12-05 来源 `AV-DIAG-01` [输入指纹与MPV加载时序补强](AV-DIAG-01-playback-diagnostics.md#18-输入指纹与mpv加载时序补强2026-12-05)：来源目标 `851db96e865d763d48df7f00b3690d9c440c8666`，不改native；来源40项测试/设备记录不代表本地验收。本地整合、回归与提交/tag归 [C136](C136-upstream-sync-silent1566-merge.md)。
+
 - 2026-12-02 来源移动端音频小窗记录：[手机音频小窗](MOBILE-AUDIO-MINI-player.md)；当前分支整合/验证见 C132，来源设备结论不代表本地验收。
 - 2026-12-02 来源P13记录：[MPV Vulkan能力与有界恢复](P13-mpv-vulkan-capabilities.md)；来源设备结论是历史证据，当前dev2合并/验收见C134，不视为本地已验证。
 
@@ -68,6 +70,7 @@
 
 | 顺序 | 任务 ID | 类别 | 功能/能力 | 状态 | 唯一文档 |
 | ---: | --- | --- | --- | --- | --- |
+| 来源既有任务续修 | `E-SP14` | Exo → MPV / App | 短剧预载、代理接管、字幕就绪及终止解码快恢复 | Silent1566 来源实现/设备验收记录保留；当前dev1整合及本地验证归C136，不把来源设备结论视为本地验收 | [E-SP14-exo-next-episode-preload.md](E-SP14-exo-next-episode-preload.md)、[C136](C136-upstream-sync-silent1566-merge.md) |
 | 既有App修复续修 | `SPEED-01` | Exo/App，非上游移植 | 压缩直出长按倍速转PCM时保留视频和片源，处理PCM就绪与快速松手竞态 | 2026-11-28局部音频切換已实施并经Lead独立验收：Gradle15/15、真实renderer等harness23/23、Mobile64 Java编译通过；以Task-Guard SPEED-01-BLACKOUT及恢复tag闭环，不推送；目标手机实测待复核，不改依赖/native | [SPEED-01-exo-direct-playback-speed.md](SPEED-01-exo-direct-playback-speed.md) |
 | 字幕 ZIP 子项 | `C-TV-FILE-SAFETY` | 通用/App | 仅加固字幕压缩包路径、限额、完整性和失败清理；不改公共解压 | 已授权实施，回归先行 | [C-TV-FILE-SAFETY-subtitle-archives.md](C-TV-FILE-SAFETY-subtitle-archives.md) |
 | 404 子项 | `C-TV-FILE-SAFETY` | 通用/App | 本地文件端点缺失时返回 404，其余异常仍 500 | 已授权实施，回归先行 | [C-TV-FILE-SAFETY-missing-local-source-404.md](C-TV-FILE-SAFETY-missing-local-source-404.md) |
@@ -5231,3 +5234,25 @@ C3 的触发来源主要是 media `990abc2368fd74779f525ee345734470659f3d53`（`
 
 - 唯一记录：[C135-beta-merge-dev2-20261203.md](C135-beta-merge-dev2-20261203.md)。origin/beta 5743a6d95047adb8323177f4c577c55a2ba3cd1e 已是 HEAD 祖先，incoming 0 commit，无需新merge。用户授权push dev2/本次新tag和中文PR到beta，不merge PR。
 - 两轴run1发现摘要P2：只有软件Vulkan候选而无MediaCodec导入时，设置摘要错误省略硬解OpenGL回退；真实RED/GREEN反例修正后23项定向/相邻测试和Mobile/Leanback ARM64 Java编译通过；实际播放选择不变。Standards与Spec run2均通过，Spec P2关闭且无新发现；Lead接受。commit `b4ae376831bc9fc3ebdb12d069f8aaee1ef61985` 及tag `recovery/C135-beta-merge-dev2-20261203/20261203132902-b4ae376831bc` 已普通push dev2。中文PR [#622](https://github.com/Silent1566/webhtv/pull/622)（“MPV：加入 Vulkan 能力检测与有界软解恢复”），dev2→beta，GitHub返回OPEN/CLEAN，未直接merge；当前仅文档交付坐标收口。
+
+
+## C136：2026-12-05 dev1 合并 Silent1566 最新预载与恢复
+
+- 唯一记录：[C136-upstream-sync-silent1566-merge.md](C136-upstream-sync-silent1566-merge.md)。冻结目标 `851db96e865d763d48df7f00b3690d9c440c8666`，14提交/57路径/9冲突；保留本地播放和所有权合同，guard内本地merge/tag，不push。方案与最佳实践、验收/回退见唯一记录。
+
+| 仓库 | 完整 commit ID | 主题 | 处置 |
+| --- | --- | --- | --- |
+| webhtv/webhtv | `5ccfea154013a8af5db490c0b965694a84a93cfc` | docs(E-SP14): 完善短剧自然与手动切集自适应预载设计 | 合并来源文档；不视为本地设备验收 |
+| webhtv/webhtv | `d885292fb767405270722e1b323cf2c48ab83f07` | feat(E-SP14): 自适应预载与安全接管相邻下一集 | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `b9220e1a5a3d556962f09626bdd47a99044dd911` | fix(player): preserve sidecars and safely reuse next episode results | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `88d7b8ffa0e76bdbbb275c3fa41b66f34202e95b` | docs(player): record formal preload compatibility deployment on 5561 | 合并来源文档；不视为本地设备验收 |
+| webhtv/webhtv | `ba92369d5ce3ce43a460ce522b0ee60a51380bfa` | fix(E-SP14): serialize local proxy next-episode preload | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `45f2db1eacbf87cce6d6edcf6eedcf064cf64655` | fix(E-SP14): clarify local proxy preload diagnostics | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `2c1c5ebc9025b9e3bb82eff5c64f436d125990d0` | docs(E-SP14): record proxy diagnostic recovery point | 合并来源文档；不视为本地设备验收 |
+| webhtv/webhtv | `4117daa0fa80031cb5e6bf33282ce426b85b8519` | docs(E-SP14): select scoped proxy queue handoff | 合并来源文档；不视为本地设备验收 |
+| webhtv/webhtv | `d755cedf9866d09805e669293ba137a38b9f4121` | fix(E-SP14): hand off owned proxy episodes through Exo queue | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `4c69559014dd5ff5bf83e7357ce22fb032a10eb9` | fix(E-SP14): complete MPV proxy handoff and subtitle readiness | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `37c218e658b6c30114ce754c96a0a9a7076ea599` | fix(E-SP14): recover MPV hardware playback without a video frame | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `98747e4f2c850652942085a7460a37f4152027f0` | fix(player): preserve terminal MPV recovery through initial seek and harden preload handoff | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `9b769c3bcfd133f8dc902f7391b7d25f8cb5cdab` | 合并上游P13并保留E-SP14快速恢复与连续预载 | 合并并窄适配，保留本地合同；定向验证 |
+| webhtv/webhtv | `851db96e865d763d48df7f00b3690d9c440c8666` | 补强播放输入匿名指纹与MPV加载时序诊断 | 合并并窄适配，保留本地合同；定向验证 |

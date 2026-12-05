@@ -25,7 +25,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class VodResolveClient implements AutoCloseable {
-    public record Request(byte[] script, String site, String extend, String flag, String episode, List<String> vipFlags) {}
+    public record Request(byte[] script, String site, String extend, String flag, String episode,
+                          List<String> vipFlags, boolean bypassLocalProxyRewrite) {
+        public Request(byte[] script, String site, String extend, String flag, String episode, List<String> vipFlags) {
+            this(script, site, extend, flag, episode, vipFlags, false);
+        }
+    }
 
     private static final long TIMEOUT_MS = 25_000;
     private static final AtomicLong IDS = new AtomicLong();
@@ -113,6 +118,7 @@ public final class VodResolveClient implements AutoCloseable {
         data.putString("flag", task.flag());
         data.putString("episode", task.episode());
         data.putStringArrayList("vip", new ArrayList<>(task.vipFlags()));
+        data.putBoolean("bypassLocalProxyRewrite", task.bypassLocalProxyRewrite());
         try {
             service.linkToDeath(() -> VodResolveService.deleteLease(context, lease), 0);
             new Messenger(service).send(message);
