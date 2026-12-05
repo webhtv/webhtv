@@ -75,6 +75,22 @@ public final class MpvSoftwareFallbackPolicyTest {
         field.setAccessible(true);
         field.set(target, value);
     }
+    @Test public void competingDetectorsShareOneAttemptAndOneAutomaticRestore() {
+        MpvSoftwareFallbackPolicy owner = new MpvSoftwareFallbackPolicy();
+        MpvVideoOutputRecovery detector = new MpvVideoOutputRecovery();
+        Object item = new Object();
+        assertTrue(detector.claimDecoderFailure(item, true, false));
+        assertTrue("terminal recovery claims the common budget", owner.claim());
+        assertFalse("later P13 error cannot trigger a second rebuild", owner.claim());
+        assertFalse(detector.shouldRecover(item, 10_000, true, false, 10_000, 0));
+        assertTrue(owner.restoreHardwareForNewItem());
+        assertFalse("automatic software ownership is consumed once", owner.restoreHardwareForNewItem());
+        owner.beginItem();
+        assertTrue(owner.claim());
+        owner.manualSelection();
+        assertFalse("manual selection must not rearm the same item", owner.claim());
+        assertFalse("manual software selection survives the next item", owner.restoreHardwareForNewItem());
+    }
     @Test public void failedSoftwareRetryDoesNotPermitAnotherAttemptUntilNewItem() {
         MpvSoftwareFallbackPolicy policy = new MpvSoftwareFallbackPolicy();
         assertTrue(policy.claim());

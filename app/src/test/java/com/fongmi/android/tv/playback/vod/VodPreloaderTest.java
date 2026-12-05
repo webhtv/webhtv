@@ -10,6 +10,20 @@ import org.junit.Test;
 public class VodPreloaderTest {
     private final VodPreloader.Target target = new VodPreloader.Target("series", "site", "route", "1", "2");
 
+    @Test public void fiveSecondEpisodeStartsAfterHalfSecondOfActualPlaying() throws Exception {
+        var preloader = new VodPreloader();
+        java.lang.reflect.Method adaptive;
+        try { adaptive = VodPreloader.class.getMethod("update", VodPreloader.Target.class, long.class, boolean.class, boolean.class, long.class); }
+        catch (NoSuchMethodException oldPath) { adaptive = null; }
+        if (adaptive == null) {
+            preloader.update(target, 0, true, true);
+            assertNotNull("approved 5s threshold is 500ms, not legacy 15s", preloader.update(target, 500, true, true));
+        } else {
+            adaptive.invoke(preloader, target, 0L, true, true, 5_000L);
+            assertNotNull(adaptive.invoke(preloader, target, 500L, true, true, 5_000L));
+        }
+    }
+
     @Test public void admitsOneCandidateAfterFifteenSecondsOfActualPlayback() {
         var preloader = new VodPreloader();
         for (int second = 0; second < 15; second++) {

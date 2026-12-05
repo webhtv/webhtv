@@ -351,6 +351,54 @@ public class MediaSourceFactory implements MediaSource.Factory {
         return assSession == null ? source : assSession.bindMediaSource(source, fonts);
     }
 
+    MediaSource createLocalProxyQueuedSource(MediaItem item, LocalProxyPreloadTask.QueueLease lease) {
+        if (item.localConfiguration == null || !lease.matches(item.localConfiguration.uri.toString(), item.mediaId))
+            throw new IllegalArgumentException("Invalid local proxy queue lease");
+        AssFontSet fonts = assSession == null ? null : assSession.createMediaFonts();
+        DataSource.Factory media = lease.dataSourceFactory(getCache());
+        java.util.Set<String> subtitles = new java.util.HashSet<>();
+        for (var subtitle : item.localConfiguration.subtitleConfigurations) subtitles.add(subtitle.uri.toString());
+        var remoteClient = com.fongmi.android.tv.api.SiteApi.preparedMediaClient(OkHttp.player(),
+                okhttp3.HttpUrl.get(lease.playbackUrl()), item.mediaId);
+        DataSource.Factory sidecars = new OkHttpDataSource.Factory(lease.sidecarCalls(remoteClient));
+        DataSource.Factory scoped = () -> new DataSource() {
+            private DataSource delegate;
+            private final java.util.List<androidx.media3.datasource.TransferListener> listeners = new java.util.ArrayList<>();
+            @Override public long open(androidx.media3.datasource.DataSpec spec) throws java.io.IOException {
+                if (!lease.isCurrent()) throw new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId);
+                if (lease.playbackUrl().equals(spec.uri.toString())) delegate = media.createDataSource();
+                else {
+                    if (!subtitles.contains(spec.uri.toString())) throw new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId);
+                    com.fongmi.android.tv.api.SiteApi.checkPreparedDataSpec(spec);
+                    delegate = sidecars.createDataSource();
+                }
+                for (var listener : listeners) delegate.addTransferListener(listener);
+                try { return delegate.open(spec.buildUpon().setHttpRequestHeaders(Map.of()).build()); }
+                catch (java.io.IOException failure) {
+                    var refused = new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId);
+                    refused.initCause(failure); throw refused;
+                }
+            }
+            @Override public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
+                if (!lease.isCurrent()) throw new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId);
+                try { return delegate.read(buffer, offset, length); }
+                catch (java.io.IOException failure) {
+                    var refused = new com.fongmi.android.tv.api.SiteApi.PreparedTransportRefused(item.mediaId);
+                    refused.initCause(failure); throw refused;
+                }
+            }
+            @Override public Uri getUri() { return delegate == null ? null : delegate.getUri(); }
+            @Override public Map<String, List<String>> getResponseHeaders() { return delegate == null ? Map.of() : delegate.getResponseHeaders(); }
+            @Override public void addTransferListener(androidx.media3.datasource.TransferListener listener) { listeners.add(listener); }
+            @Override public void close() throws java.io.IOException { if (delegate != null) delegate.close(); }
+        };
+        var priority = new PriorityTaskDataSource.Factory(scoped, PLAYBACK_PRIORITY_MANAGER, C.PRIORITY_PLAYBACK_PRELOAD, false);
+        var extractors = Media3DiagnosticBridge.extractors(buildExtractorsFactory(fonts), item);
+        MediaSource source = new DefaultMediaSourceFactory(priority, extractors)
+                .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled()).createMediaSource(item);
+        return assSession == null ? source : assSession.bindMediaSource(source, fonts);
+    }
+
     private MediaSource createPlaybackSourceWithStartupCache(MediaItem item, Map<String, String> headers,
                                                               @Nullable AssFontSet fonts, boolean prepared) {
         var client = OkHttp.player();
