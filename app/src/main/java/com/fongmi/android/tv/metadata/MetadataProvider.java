@@ -20,6 +20,26 @@ public interface MetadataProvider {
         return search(resource, query);
     }
 
+    default List<Candidate> searchPeople(Resource resource, Query query) throws Exception {
+        return search(resource, query);
+    }
+
+    default List<MetadataPeople.Credit> people(Resource resource, Identity identity, String language) throws Exception {
+        throw new UnsupportedOperationException("People are not supported");
+    }
+
+    default MetadataPeople.Person person(Resource resource, MetadataPeople.Ref ref, String language) throws Exception {
+        throw new UnsupportedOperationException("People are not supported");
+    }
+
+    default MetadataPeople.Photos personPhotos(Resource resource, MetadataPeople.Ref ref, String language) throws Exception {
+        throw new UnsupportedOperationException("People are not supported");
+    }
+
+    default MetadataPeople.Works personWorks(Resource resource, MetadataPeople.Ref ref, String language) throws Exception {
+        throw new UnsupportedOperationException("People are not supported");
+    }
+
     // Returns null if no trustworthy display data could be resolved for this identity.
     DetailMetadata detail(Resource resource, Identity identity, String language) throws Exception;
 

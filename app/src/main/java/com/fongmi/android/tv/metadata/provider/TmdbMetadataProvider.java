@@ -13,6 +13,9 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Rating;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataProvider;
+import com.fongmi.android.tv.metadata.MetadataPeople;
+import com.fongmi.android.tv.metadata.MetadataPeople.*;
+import java.util.concurrent.CancellationException;
 import com.fongmi.android.tv.service.TmdbService;
 import com.fongmi.android.tv.setting.TmdbSitePolicy;
 import com.fongmi.android.tv.ui.helper.TmdbBundle;
@@ -108,6 +111,199 @@ public final class TmdbMetadataProvider implements MetadataProvider {
             ));
         }
         return List.copyOf(candidates);
+    }
+
+    @Override
+    public List<Candidate> searchPeople(Resource resource, Query query) throws Exception {
+        if (query == null || text(query.title()).isEmpty()) throw new IllegalArgumentException("Missing TMDB query");
+        return requestPeople(resource, config -> {
+            JsonObject object = peopleObject(service.peopleSearch(query.title(), config));
+            List<Candidate> candidates = new ArrayList<>();
+            Set<Identity> seen = new LinkedHashSet<>();
+            for (JsonElement element : peopleArray(object, "results")) {
+                JsonObject row = peopleObject(element);
+                String type = requiredPeopleText(row, "media_type");
+                if ("person".equals(type)) continue;
+                MediaType mediaType = peopleMediaType(type);
+                Identity ref = new Identity(Source.TMDB, mediaType, peopleId(row));
+                String title = requiredPeopleText(row, mediaType == MediaType.TV ? "name" : "title");
+                if (seen.add(ref)) candidates.add(new Candidate(ref, title,
+                        year(detailString(row, mediaType == MediaType.TV ? "first_air_date" : "release_date")),
+                        peopleImage(detailString(row, "poster_path"), config.getImageBase())));
+            }
+            return List.copyOf(candidates);
+        });
+    }
+
+    @Override
+    public List<Credit> people(Resource resource, Identity subject, String language) throws Exception {
+        if (subject == null || subject.source() != Source.TMDB || subject.type() == MediaType.UNKNOWN)
+            throw new IllegalArgumentException("Invalid TMDB subject");
+        String type = subject.type() == MediaType.TV ? "tv" : "movie";
+        return requestPeople(resource, config -> {
+            JsonObject object = peopleResponse(service.peopleCredits(subject.id(), type, config, language), subject.id());
+            List<Credit> result = new ArrayList<>();
+            for (String section : new String[]{"cast", "crew"}) for (JsonElement element : peopleArray(object, section)) {
+                JsonObject row = peopleObject(element);
+                Ref ref = new Ref(Source.TMDB, peopleId(row), EntityKind.PERSON);
+                result.add(new Credit(ref, requiredPeopleText(row, "name"), peopleRole(row, "cast".equals(section)),
+                        peopleImage(detailString(row, "profile_path"), config.getImageBase())));
+            }
+            return List.copyOf(result);
+        });
+    }
+
+    @Override
+    public Person person(Resource resource, Ref ref, String language) throws Exception {
+        requirePersonRef(ref);
+        return requestPeople(resource, config -> {
+            JsonObject object = peopleResponse(service.peoplePerson(ref.id(), config, language), ref.id());
+            List<Attribute> attributes = new ArrayList<>();
+            addPeopleAttribute(attributes, object, "birthday", "出生日期");
+            addPeopleAttribute(attributes, object, "deathday", "逝世日期");
+            addPeopleAttribute(attributes, object, "place_of_birth", "出生地");
+            addPeopleAttribute(attributes, object, "known_for_department", "部门");
+            if (object.has("also_known_as")) {
+                JsonElement aliases = object.get("also_known_as");
+                if (!aliases.isJsonArray()) throw new IllegalStateException("Invalid TMDB person aliases");
+                Set<String> names = new LinkedHashSet<>();
+                for (JsonElement alias : aliases.getAsJsonArray()) {
+                    if (!alias.isJsonPrimitive() || !alias.getAsJsonPrimitive().isString()) throw new IllegalStateException("Invalid TMDB person alias");
+                    String name = MetadataPeople.plainText(alias.getAsString());
+                    if (!name.isEmpty()) names.add(name);
+                }
+                if (!names.isEmpty()) attributes.add(new Attribute("别名", String.join(" / ", names)));
+            }
+            return new Person(new Ref(Source.TMDB, ref.id(), EntityKind.PERSON), requiredPeopleText(object, "name"),
+                    detailString(object, "biography"), attributes, peopleImage(detailString(object, "profile_path"), config.getImageBase()));
+        });
+    }
+
+    @Override
+    public Photos personPhotos(Resource resource, Ref ref, String language) throws Exception {
+        requirePersonRef(ref);
+        return requestPeople(resource, config -> {
+            JsonObject object = peopleResponse(service.peoplePersonPhotos(ref.id(), config, language), ref.id());
+            List<String> images = new ArrayList<>();
+            for (JsonElement element : peopleArray(object, "profiles")) {
+                String image = peopleImage(detailString(peopleObject(element), "file_path"), config.getBackdropBase());
+                if (!image.isEmpty()) images.add(image);
+            }
+            return new Photos(images, true);
+        });
+    }
+
+    @Override
+    public Works personWorks(Resource resource, Ref ref, String language) throws Exception {
+        requirePersonRef(ref);
+        return requestPeople(resource, config -> {
+            JsonObject credits = peopleResponse(service.peoplePersonWorks(ref.id(), config, language), ref.id());
+            Set<Work> works = new LinkedHashSet<>();
+            for (String section : new String[]{"cast", "crew"}) for (JsonElement element : peopleArray(credits, section)) {
+                JsonObject row = peopleObject(element);
+                String type = requiredPeopleText(row, "media_type");
+                boolean tv = peopleMediaType(type) == MediaType.TV;
+                works.add(new Work(Source.TMDB, peopleId(row), type, requiredPeopleText(row, tv ? "name" : "title"),
+                        detailString(row, tv ? "original_name" : "original_title"),
+                        year(detailString(row, tv ? "first_air_date" : "release_date")),
+                        peopleImage(detailString(row, "poster_path"), config.getImageBase()), peopleRole(row, "cast".equals(section))));
+            }
+            return new Works(List.copyOf(works), true);
+        });
+    }
+
+    private <T> T requestPeople(Resource resource, PeopleRequest<T> request) throws Exception {
+        TmdbConfig config = currentConfig();
+        if (Thread.currentThread().isInterrupted() || !available(config, resource)) return null;
+        String scope = peopleScope(config);
+        try {
+            T result = request.load(config);
+            TmdbConfig current = currentConfig();
+            return Thread.currentThread().isInterrupted() || !available(current, resource) || !scope.equals(peopleScope(current)) ? null : result;
+        } catch (CancellationException e) {
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            if (Thread.currentThread().isInterrupted()) return null;
+            throw e;
+        }
+    }
+
+    private static String peopleScope(TmdbConfig config) {
+        return String.join("|", config.getApiBase(), config.getApiKey(), config.getAccessToken(), config.getCredentialOrigin(),
+                config.getCredentialSubscriptionKey(), String.valueOf(config.getCredentialScopeEpoch()), config.getImageBase(), config.getBackdropBase());
+    }
+
+    private interface PeopleRequest<T> { T load(TmdbConfig config) throws Exception; }
+
+    private static void requirePersonRef(Ref ref) {
+        if (ref == null || ref.source() != Source.TMDB || (ref.kind() != EntityKind.PERSON && ref.kind() != EntityKind.UNKNOWN))
+            throw new IllegalArgumentException("Invalid TMDB person reference");
+    }
+
+    private static JsonObject peopleObject(JsonElement value) {
+        if (value == null || !value.isJsonObject()) throw new IllegalStateException("Invalid TMDB people object");
+        JsonObject object = value.getAsJsonObject();
+        for (String key : new String[]{"success", "status_code", "status_message", "error", "errors", "challenge"})
+            if (object.has(key)) throw new IllegalStateException("Rejected TMDB people payload");
+        return object;
+    }
+
+    private static JsonObject peopleResponse(JsonObject object, String id) {
+        object = peopleObject(object);
+        if (!id.equals(peopleId(object))) throw new IllegalStateException("Mismatched TMDB people identity");
+        return object;
+    }
+
+    private static String peopleId(JsonObject object) {
+        String id = detailString(object, "id");
+        if (!id.matches("[1-9][0-9]{0,17}")) throw new IllegalStateException("Invalid TMDB people ID");
+        return id;
+    }
+
+    private static JsonArray peopleArray(JsonObject object, String key) {
+        JsonElement array = object.get(key);
+        if (array == null || !array.isJsonArray()) throw new IllegalStateException("Invalid TMDB people array: " + key);
+        return array.getAsJsonArray();
+    }
+
+    private static String requiredPeopleText(JsonObject object, String key) {
+        JsonElement value = object.get(key);
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
+                || MetadataPeople.plainText(value.getAsString()).isEmpty()) throw new IllegalStateException("Missing TMDB people " + key);
+        return MetadataPeople.plainText(value.getAsString());
+    }
+
+    private static MediaType peopleMediaType(String type) {
+        if ("movie".equals(type)) return MediaType.MOVIE;
+        if ("tv".equals(type)) return MediaType.TV;
+        throw new IllegalStateException("Invalid TMDB work type");
+    }
+
+    private static String peopleRole(JsonObject row, boolean cast) {
+        String key = cast ? "character" : "job";
+        String aggregate = cast ? "roles" : "jobs";
+        Set<String> roles = new LinkedHashSet<>();
+        String role = MetadataPeople.plainText(detailString(row, key));
+        if (!role.isEmpty()) roles.add(role);
+        if (row.has(aggregate)) for (JsonElement item : peopleArray(row, aggregate)) {
+            role = MetadataPeople.plainText(detailString(peopleObject(item), key));
+            if (!role.isEmpty()) roles.add(role);
+        }
+        return String.join(" / ", roles);
+    }
+
+    private static String peopleImage(String path, String base) {
+        if (!validPhotoPath(path) || (path.startsWith("/") && !path.matches("/[A-Za-z0-9_./-]+"))) return "";
+        String result = image(path, base, "");
+        return validPhotoPath(result) ? result : "";
+    }
+
+    private static void addPeopleAttribute(List<Attribute> attributes, JsonObject object, String key, String label) {
+        String value = MetadataPeople.plainText(detailString(object, key));
+        if (!value.isEmpty()) attributes.add(new Attribute(label, value));
     }
 
     @Override

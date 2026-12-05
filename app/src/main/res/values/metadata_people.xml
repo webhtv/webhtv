@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_people">People</string>
+    <string name="metadata_people_field">People</string>
+    <string name="metadata_people_biography">Biography</string>
+    <string name="metadata_people_photos">Photos</string>
+    <string name="metadata_people_works">Works</string>
+    <string name="metadata_people_retry">Retry</string>
+    <string name="metadata_people_back">Back</string>
+    <string name="metadata_people_close">Close</string>
+    <string name="metadata_people_loading">Loading…</string>
+    <string name="metadata_people_disabled">People metadata is disabled or unavailable.</string>
+    <string name="metadata_people_no_match">No matching subject.</string>
+    <string name="metadata_people_empty">No people available.</string>
+    <string name="metadata_people_biography_missing">Biography unavailable.</string>
+    <string name="metadata_people_photos_empty">No photos available.</string>
+    <string name="metadata_people_works_empty">No works available.</string>
+    <string name="metadata_people_error">Could not load this section. Retry to try again.</string>
+    <string name="metadata_people_preview">Preview only — this source has not provided a complete list.</string>
+    <string name="metadata_people_search_work">Search this work: %1$s</string>
+    <string name="metadata_people_photo">Photo %1$d of %2$d</string>
+    <string name="metadata_people_attribution">%1$s · %2$s</string>
+    <string name="metadata_people_unsupported">This source does not support this section.</string>
+</resources>

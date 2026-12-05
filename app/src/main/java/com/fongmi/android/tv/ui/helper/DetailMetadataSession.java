@@ -14,6 +14,7 @@ import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataRepository;
 import com.fongmi.android.tv.ui.dialog.MetadataCommentsDialog;
+import com.fongmi.android.tv.ui.dialog.MetadataPeopleDialog;
 import com.fongmi.android.tv.ui.dialog.MetadataMatchDialog;
 import com.fongmi.android.tv.utils.Task;
 
@@ -32,6 +33,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
     private final Engine engine;
     private MetadataMatchDialog dialog;
     private MetadataCommentsDialog commentsDialog;
+    private MetadataPeopleDialog peopleDialog;
     private Resource resource;
     private Query query;
     private boolean closed;
@@ -85,6 +87,15 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         commentsDialog = MetadataCommentsDialog.show(activity, engine.repository, resource, query);
     }
 
+    public void showPeopleDialog() {
+        if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (peopleDialog != null && peopleDialog.isShowing()) return;
+        dismissDialog();
+        Resource requested = resource;
+        peopleDialog = MetadataPeopleDialog.show(activity, engine.repository, requested, query,
+                () -> engine.current.get(requested), engine.worker, engine.ui);
+    }
+
     public void reset() {
         if (closed) return;
         dismissDialog();
@@ -112,6 +123,8 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         if (dialog != null) dialog.dismiss();
         dialog = null;
         dismissComments();
+        if (peopleDialog != null) peopleDialog.dismiss();
+        peopleDialog = null;
     }
 
     private void dismissComments() {

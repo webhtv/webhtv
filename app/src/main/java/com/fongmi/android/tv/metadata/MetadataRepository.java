@@ -56,6 +56,9 @@ public final class MetadataRepository {
     private final Map<Resource, Cached<Long>> commentsRequests = new LinkedHashMap<>(16, .75f, true);
     private long commentsRequest;
     private long commentsGeneration;
+    private final Map<Resource, PeopleState> peopleScopes = new LinkedHashMap<>();
+    private long peopleToken;
+    private long peopleGeneration;
 
     public MetadataRepository(List<MetadataProvider> providers, Bindings bindings, Predicate<Source> enabled, Clock clock) {
         this(providers, bindings, enabled, clock, MetadataFieldRules::defaults);
@@ -109,6 +112,7 @@ public final class MetadataRepository {
         if (identity == null || availability(resource, identity.source()) != Availability.AVAILABLE) return false;
         commentsRequests.remove(resource);
         commentsScopes.remove(resource);
+        peopleScopes.remove(resource);
         bindings.put(resource, identity);
         return true;
     }
@@ -117,6 +121,7 @@ public final class MetadataRepository {
         if (!valid(resource)) return;
         commentsRequests.remove(resource);
         commentsScopes.remove(resource);
+        peopleScopes.remove(resource);
         bindings.clear(resource);
     }
 
@@ -126,7 +131,11 @@ public final class MetadataRepository {
         final DetailMetadata baseline = raw == null ? DetailMetadata.EMPTY : raw;
         Identity pin = pinned(resource);
         if (pin != null) {
-            synchronized (this) { selectedSnapshots.remove(new PinnedKey(resource, pin)); }
+            synchronized (this) {
+                selectedSnapshots.remove(new PinnedKey(resource, pin));
+                PeopleState people = peopleScopes.get(resource);
+                if (people != null && people.source != pin.source()) peopleScopes.remove(resource);
+            }
         }
         Map<Origin, DetailMetadata> loaded = new EnumMap<>(Origin.class);
         loaded.put(Origin.SOURCE, baseline);
@@ -147,7 +156,7 @@ public final class MetadataRepository {
         };
         Map<Field, String> values = new EnumMap<>(Field.class);
         for (Field field : Field.values()) {
-            if (field == Field.RATING || field == Field.PHOTOS || field == Field.COMMENTS) continue;
+            if (field == Field.RATING || field == Field.PHOTOS || field == Field.COMMENTS || field == Field.PEOPLE) continue;
             String value = "";
             for (Origin origin : effectiveOrder(rules.rule(field), pin)) {
                 if (stopped()) break;
@@ -194,7 +203,7 @@ public final class MetadataRepository {
             case REGION -> value.region();
             case ACTORS -> value.actors();
             case DIRECTORS -> value.directors();
-            case RATING, PHOTOS, COMMENTS -> "";
+            case RATING, PHOTOS, COMMENTS, PEOPLE -> "";
         };
     }
 
@@ -233,6 +242,204 @@ public final class MetadataRepository {
             if (rule.mode() == Mode.PRIORITY && !merged.isEmpty()) break;
         }
         return List.copyOf(merged);
+    }
+
+    public List<Source> peopleSources(Resource resource) {
+        if (!valid(resource) || stopped()) return List.of();
+        List<Source> result = new ArrayList<>();
+        for (Origin origin : effectiveOrder(commentsPolicy().rule(Field.PEOPLE), pinned(resource))) {
+            if (origin == Origin.SOURCE) continue;
+            Source source = Source.valueOf(origin.name());
+            if (availability(resource, source) == Availability.AVAILABLE) result.add(source);
+        }
+        return List.copyOf(result);
+    }
+
+    public boolean peopleAvailable(Resource resource) { return !peopleSources(resource).isEmpty(); }
+
+    public MetadataPeople.Scope resolvePeopleScope(Resource resource, Source source, Query query) throws Exception {
+        PeopleState state;
+        synchronized (this) {
+            if (query == null || !peopleSources(resource).contains(source)) return null;
+            Identity pin = pinned(resource);
+            DetailMetadata selected = pin != null && pin.source() != source
+                    ? getFresh(selectedSnapshots, new PinnedKey(resource, pin), DETAIL_TTL) : null;
+            state = new PeopleState(resource, source, pin, commentsPolicy(), policyRevision.getAsLong(),
+                    peopleGeneration, ++peopleToken, selected);
+            peopleScopes.put(resource, state);
+            if (peopleScopes.size() > CACHE_CAP) peopleScopes.remove(peopleScopes.keySet().iterator().next());
+        }
+        Identity identity;
+        if (state.pin != null && state.pin.source() == source) {
+            identity = state.pin.type() == MediaType.UNKNOWN ? null : state.pin;
+        } else {
+            Query trusted = query;
+            if (state.pin != null) {
+                if (state.selected == null || state.selected.title().isEmpty() || state.selected.year() == 0
+                        || state.pin.type() == MediaType.UNKNOWN) return null;
+                trusted = new Query(state.selected.title(), state.selected.year(), state.pin.type(), query.language());
+            }
+            if (trusted.year() == 0 || trusted.type() == MediaType.UNKNOWN || normalizedTitle(trusted.title()).isEmpty()) return null;
+            List<Candidate> candidates;
+            try {
+                synchronized (this) { if (!peopleStateCurrent(state)) return null; }
+                candidates = providers.get(source).searchPeople(resource, trusted);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } catch (Exception e) {
+                synchronized (this) { if (!peopleStateCurrent(state)) return null; }
+                throw e;
+            }
+            synchronized (this) { if (!peopleStateCurrent(state)) return null; }
+            if (candidates == null) throw new IllegalArgumentException("Null people candidates");
+            Identity match = null;
+            boolean ambiguous = false;
+            for (Candidate candidate : candidates) {
+                if (candidate == null || candidate.identity().source() != source || candidate.title().isEmpty())
+                    throw new IllegalArgumentException("Invalid people candidate");
+                Identity candidateId = candidate.identity();
+                if (candidateId.type() != trusted.type() || candidate.year() != trusted.year()
+                        || !normalizedTitle(candidate.title()).equals(normalizedTitle(trusted.title()))) continue;
+                if (match != null && !match.equals(candidateId)) ambiguous = true;
+                match = candidateId;
+            }
+            identity = ambiguous ? null : match;
+        }
+        synchronized (this) {
+            if (identity == null || !peopleStateCurrent(state)) return null;
+            state.scope = new MetadataPeople.Scope(resource, identity, state.token);
+            return state.scope;
+        }
+    }
+
+    public List<MetadataPeople.Credit> people(MetadataPeople.Scope scope, String language) throws Exception {
+        PeopleState state;
+        long version;
+        synchronized (this) {
+            if (!peopleCurrent(scope)) return null;
+            state = peopleScopes.get(scope.resource());
+            version = ++state.creditsVersion;
+            state.refs = java.util.Set.of();
+        }
+        List<MetadataPeople.Credit> loaded;
+        try {
+            loaded = providers.get(state.source).people(scope.resource(), scope.subject(), DetailMetadata.text(language));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            synchronized (this) { if (!peopleCurrent(scope) || version != state.creditsVersion) return null; }
+            throw e;
+        }
+        synchronized (this) {
+            if (!peopleCurrent(scope) || version != state.creditsVersion) return null;
+            if (loaded == null) throw new IllegalArgumentException("Null people credits");
+            java.util.Set<MetadataPeople.Ref> refs = new java.util.HashSet<>();
+            for (MetadataPeople.Credit credit : loaded) {
+                if (credit == null || credit.ref().source() != state.source || credit.name().isEmpty())
+                    throw new IllegalArgumentException("Invalid people credit");
+                refs.add(credit.ref());
+            }
+            List<MetadataPeople.Credit> result = List.copyOf(loaded);
+            state.refs = java.util.Set.copyOf(refs);
+            return result;
+        }
+    }
+
+    public MetadataPeople.Person person(MetadataPeople.Scope scope, MetadataPeople.Ref ref, String language) throws Exception {
+        return peopleSection(scope, ref, () -> providers.get(ref.source()).person(scope.resource(), ref, DetailMetadata.text(language)),
+                person -> {
+                    if (!person.ref().equals(ref) || person.name().isEmpty()) throw new IllegalArgumentException("Invalid person identity");
+                });
+    }
+
+    public MetadataPeople.Photos personPhotos(MetadataPeople.Scope scope, MetadataPeople.Ref ref, String language) throws Exception {
+        return peopleSection(scope, ref, () -> providers.get(ref.source()).personPhotos(scope.resource(), ref, DetailMetadata.text(language)),
+                photos -> {});
+    }
+
+    public MetadataPeople.Works personWorks(MetadataPeople.Scope scope, MetadataPeople.Ref ref, String language) throws Exception {
+        return peopleSection(scope, ref, () -> providers.get(ref.source()).personWorks(scope.resource(), ref, DetailMetadata.text(language)),
+                works -> {
+                    for (MetadataPeople.Work work : works.items()) {
+                        if (work.source() != ref.source() || work.title().isEmpty()) throw new IllegalArgumentException("Invalid person work");
+                    }
+                });
+    }
+
+    public synchronized boolean peopleCurrent(MetadataPeople.Scope scope) {
+        if (scope == null) return false;
+        PeopleState state = peopleScopes.get(scope.resource());
+        return state != null && state.scope == scope && peopleStateCurrent(state);
+    }
+
+    public synchronized void invalidatePeople(MetadataPeople.Scope scope) {
+        if (scope == null) return;
+        PeopleState state = peopleScopes.get(scope.resource());
+        if (state != null && state.scope == scope) peopleScopes.remove(scope.resource());
+    }
+
+    private boolean peopleStateCurrent(PeopleState state) {
+        return peopleScopes.get(state.resource) == state && state.generation == peopleGeneration
+                && state.revision == policyRevision.getAsLong() && Objects.equals(state.pin, pinned(state.resource))
+                && state.policy.equals(commentsPolicy()) && peopleSources(state.resource).contains(state.source)
+                && (state.pin == null || state.pin.source() == state.source
+                || state.selected != null && state.selected == getFresh(selectedSnapshots, new PinnedKey(state.resource, state.pin), DETAIL_TTL));
+    }
+
+    private <T> T peopleSection(MetadataPeople.Scope scope, MetadataPeople.Ref ref, PeopleCall<T> call,
+                                java.util.function.Consumer<T> validate) throws Exception {
+        PeopleState state;
+        long version;
+        synchronized (this) {
+            if (!peopleCurrent(scope)) return null;
+            state = peopleScopes.get(scope.resource());
+            if (ref == null || ref.source() != state.source || !state.refs.contains(ref)) return null;
+            version = state.creditsVersion;
+        }
+        T result;
+        try {
+            result = call.load();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            synchronized (this) { if (!peopleCurrent(scope) || version != state.creditsVersion) return null; }
+            throw e;
+        }
+        synchronized (this) {
+            if (!peopleCurrent(scope) || version != state.creditsVersion || !state.refs.contains(ref)) return null;
+            if (result == null) throw new IllegalArgumentException("Null people section");
+            validate.accept(result);
+            return result;
+        }
+    }
+
+    private interface PeopleCall<T> { T load() throws Exception; }
+
+    private static final class PeopleState {
+        final Resource resource;
+        final Source source;
+        final Identity pin;
+        final MetadataFieldRules policy;
+        final long revision, generation, token;
+        final DetailMetadata selected;
+        MetadataPeople.Scope scope;
+        java.util.Set<MetadataPeople.Ref> refs = java.util.Set.of();
+        long creditsVersion;
+
+        PeopleState(Resource resource, Source source, Identity pin, MetadataFieldRules policy,
+                    long revision, long generation, long token, DetailMetadata selected) {
+            this.resource = resource;
+            this.source = source;
+            this.pin = pin;
+            this.policy = policy;
+            this.revision = revision;
+            this.generation = generation;
+            this.token = token;
+            this.selected = selected;
+        }
     }
 
     public boolean commentsAvailable(Resource resource) {
@@ -419,6 +626,8 @@ public final class MetadataRepository {
         commentsScopes.clear();
         commentsRequests.clear();
         commentsGeneration++;
+        peopleScopes.clear();
+        peopleGeneration++;
         selectedSnapshots.clear();
     }
 

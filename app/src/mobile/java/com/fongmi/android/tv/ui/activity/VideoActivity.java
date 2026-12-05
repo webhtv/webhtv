@@ -658,6 +658,9 @@ private int mAudioBackgroundRandomNonce;
     private com.google.android.material.textview.MaterialTextView mMetadataGalleryButton;
     private ViewGroup.LayoutParams mMetadataGalleryActionRowParams;
     private MaterialButton mMetadataHeaderGalleryButton;
+    private MaterialButton metadataPeople;
+    private MaterialButton metadataPeopleHeader;
+    private LinearLayoutCompat metadataPeopleRow;
     private MaterialButton mMetadataCommentsButton;
     private MaterialButton mMetadataHeaderCommentsButton;
     private ViewGroup.LayoutParams mMetadataCommentsActionRowParams;
@@ -1861,6 +1864,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         initMetadataMatchAction();
         initMetadataGalleryAction();
         initMetadataCommentsAction();
+        initMetadataPeopleAction();
         mMetadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos);
         initTmdbMode();
         setShortDisplay();
@@ -3225,6 +3229,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void updateMetadataCommentsActions() {
+        updateMetadataPeopleActions();
         boolean available = metadataCommentsAvailable();
         boolean nativeAction = isMetadataGalleryHostVisible(mBinding.actionRow);
         View headerActions = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
@@ -3268,6 +3273,114 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private void showMetadataComments() {
         if (!metadataCommentsAvailable() || isFinishing() || isDestroyed()) return;
         mMetadataSession.showCommentsDialog();
+    }
+
+    private void initMetadataPeopleAction() {
+        if (metadataPeople != null || mBinding.actionRow == null) return;
+        metadataPeople = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        metadataPeople.setId(View.generateViewId());
+        metadataPeople.setTag("metadata_people_action");
+        metadataPeople.setText(R.string.metadata_people);
+        metadataPeople.setContentDescription(getString(R.string.metadata_people));
+        metadataPeople.setAllCaps(false);
+        metadataPeople.setFocusableInTouchMode(false);
+        metadataPeople.setTextColor(Color.WHITE);
+        metadataPeople.setTextSize(12);
+        metadataPeople.setSingleLine(true);
+        metadataPeople.setEllipsize(TextUtils.TruncateAt.END);
+        metadataPeople.setMinWidth(0);
+        metadataPeople.setMinimumWidth(0);
+        metadataPeople.setMinHeight(ResUtil.dp2px(52));
+        metadataPeople.setPaddingRelative(ResUtil.dp2px(4), 0, ResUtil.dp2px(4), 0);
+        metadataPeople.setInsetTop(0);
+        metadataPeople.setInsetBottom(0);
+        metadataPeople.setBackground(mBinding.search.getBackground().getConstantState().newDrawable());
+        metadataPeople.setBackgroundTintList(mBinding.search.getBackgroundTintList());
+        Drawable icon = androidx.core.content.ContextCompat.getDrawable(this, android.R.drawable.ic_menu_myplaces);
+        metadataPeople.setIcon(icon);
+        metadataPeople.setIconTint(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        metadataPeople.setIconSize(ResUtil.dp2px(24));
+        metadataPeople.setIconPadding(0);
+        metadataPeople.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_TOP);
+        metadataPeople.setOnClickListener(view -> showMetadataPeople());
+        metadataPeopleRow = new LinearLayoutCompat(this);
+        metadataPeopleRow.setGravity(Gravity.END);
+        ViewGroup parent = (ViewGroup) mBinding.actionRow.getParent();
+        parent.addView(metadataPeopleRow, parent.indexOfChild(mBinding.actionRow) + 1,
+                new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayoutCompat.LayoutParams peopleParams = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(120), ResUtil.dp2px(52));
+        peopleParams.setMargins(ResUtil.dp2px(16), ResUtil.dp2px(10), ResUtil.dp2px(16), 0);
+        metadataPeopleRow.addView(metadataPeople, peopleParams);
+        metadataPeople.setVisibility(View.GONE);
+    }
+
+    private void initMetadataHeaderPeopleAction() {
+        if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
+        ViewGroup actions = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
+        if (actions == null || metadataPeopleHeader != null && metadataPeopleHeader.getParent() == actions) return;
+        metadataPeopleHeader = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        metadataPeopleHeader.setId(View.generateViewId());
+        metadataPeopleHeader.setTag("metadata_people_action");
+        metadataPeopleHeader.setFocusableInTouchMode(false);
+        metadataPeopleHeader.setText(R.string.metadata_people);
+        metadataPeopleHeader.setContentDescription(getString(R.string.metadata_people));
+        metadataPeopleHeader.setAllCaps(false);
+        metadataPeopleHeader.setTextSize(13);
+        metadataPeopleHeader.setMinWidth(ResUtil.dp2px(60));
+        metadataPeopleHeader.setOnClickListener(view -> showMetadataPeople());
+        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ResUtil.dp2px(52));
+        params.setMarginStart(ResUtil.dp2px(10));
+        actions.addView(metadataPeopleHeader, params);
+        metadataPeopleHeader.setVisibility(View.GONE);
+    }
+
+    private boolean metadataPeopleAvailable() {
+        return metadataEligible() && mMetadataSession != null && mMetadataSession.isBound();
+    }
+
+    private void updateMetadataPeopleActions() {
+        boolean available = metadataPeopleAvailable();
+        boolean nativeAction = isMetadataGalleryHostVisible(mBinding.actionRow);
+        View headerActions = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
+                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
+        View headerActionScroll = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
+                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActionsScroll);
+        boolean headerActionHost = isMetadataGalleryHostVisible(headerActions) && isMetadataGalleryHostVisible(headerActionScroll);
+        boolean showNativeFallback = available && !nativeAction && !headerActionHost;
+        moveNativeMetadataPeopleAction(showNativeFallback);
+        if (metadataPeople != null) metadataPeople.setVisibility(available && (nativeAction || showNativeFallback) ? View.VISIBLE : View.GONE);
+        if (metadataPeopleRow != null) metadataPeopleRow.setVisibility(available && (nativeAction || showNativeFallback) ? View.VISIBLE : View.GONE);
+        if (metadataPeopleHeader != null) {
+            metadataPeopleHeader.setVisibility(available && !nativeAction && headerActionHost ? View.VISIBLE : View.GONE);
+            MaterialButton rematch = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbRematch);
+            if (rematch != null) {
+                metadataPeopleHeader.setTextColor(rematch.getTextColors());
+                metadataPeopleHeader.setBackgroundTintList(rematch.getBackgroundTintList());
+                metadataPeopleHeader.setStrokeColor(rematch.getStrokeColor());
+                metadataPeopleHeader.setStrokeWidth(rematch.getStrokeWidth());
+                metadataPeopleHeader.setCornerRadius(rematch.getCornerRadius());
+                metadataPeopleHeader.setRippleColor(rematch.getRippleColor());
+            }
+        }
+    }
+
+    private void moveNativeMetadataPeopleAction(boolean fallback) {
+        if (metadataPeopleRow == null) return;
+        ViewGroup target = fallback ? (ViewGroup) mBinding.scroll.getChildAt(0) : (ViewGroup) mBinding.actionRow.getParent();
+        ViewGroup parent = (ViewGroup) metadataPeopleRow.getParent();
+        if (target == null) return;
+        int currentIndex = parent == target ? target.indexOfChild(metadataPeopleRow) : -1;
+        int desiredIndex = fallback ? 0 : target.indexOfChild(mBinding.actionRow) + 1;
+        if (parent == target && currentIndex == desiredIndex) return;
+        if (parent != null) parent.removeView(metadataPeopleRow);
+        int index = fallback ? 0 : target.indexOfChild(mBinding.actionRow) + 1;
+        target.addView(metadataPeopleRow, index, new LinearLayoutCompat.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void showMetadataPeople() {
+        if (!metadataPeopleAvailable() || isFinishing() || isDestroyed()) return;
+        mMetadataSession.showPeopleDialog();
     }
 
     private void initMetadataHeaderGalleryAction() {
@@ -9706,6 +9819,7 @@ private void checkOrientation() {
         mTmdbHeaderView.inflate();
         initMetadataHeaderGalleryAction();
         initMetadataHeaderCommentsAction();
+        initMetadataHeaderPeopleAction();
         mTmdbHeaderView.setActionListener(new com.fongmi.android.tv.ui.custom.TmdbHeaderView.ActionListener() {
             @Override
             public void onChangeSource() {

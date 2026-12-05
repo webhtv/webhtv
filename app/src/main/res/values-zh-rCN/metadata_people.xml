@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_people">人物资料</string>
+    <string name="metadata_people_field">人物资料</string>
+    <string name="metadata_people_biography">简介</string>
+    <string name="metadata_people_photos">照片</string>
+    <string name="metadata_people_works">作品</string>
+    <string name="metadata_people_retry">重试</string>
+    <string name="metadata_people_back">返回</string>
+    <string name="metadata_people_close">关闭</string>
+    <string name="metadata_people_loading">加载中…</string>
+    <string name="metadata_people_disabled">人物元数据已禁用或不可用。</string>
+    <string name="metadata_people_no_match">没有匹配的条目。</string>
+    <string name="metadata_people_empty">暂无人物。</string>
+    <string name="metadata_people_biography_missing">暂无简介。</string>
+    <string name="metadata_people_photos_empty">暂无照片。</string>
+    <string name="metadata_people_works_empty">暂无作品。</string>
+    <string name="metadata_people_error">此部分加载失败，请重试。</string>
+    <string name="metadata_people_preview">仅供预览：此来源未提供完整列表。</string>
+    <string name="metadata_people_search_work">搜索此作品：%1$s</string>
+    <string name="metadata_people_photo">照片 %1$d / %2$d</string>
+    <string name="metadata_people_attribution">%1$s · %2$s</string>
+    <string name="metadata_people_unsupported">此来源不支持此部分。</string>
+</resources>

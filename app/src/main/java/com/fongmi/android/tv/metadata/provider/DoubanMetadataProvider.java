@@ -10,6 +10,7 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Rating;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataProvider;
+import com.fongmi.android.tv.metadata.MetadataPeople.*;
 import com.fongmi.android.tv.metadata.MetadataComments.Kind;
 import com.fongmi.android.tv.metadata.MetadataComments.Page;
 import com.fongmi.android.tv.service.PersonalRecommendationService;
@@ -69,6 +70,151 @@ public final class DoubanMetadataProvider implements MetadataProvider {
             if (!root.getAsJsonArray().isEmpty() && candidates.isEmpty()) throw new IllegalArgumentException("Unreadable comments suggestions");
             return candidates;
         } catch (RuntimeException e) { throw new java.io.IOException("Invalid Douban comments suggestions", e); }
+    }
+
+    @Override public List<Candidate> searchPeople(Resource resource, Query query) throws Exception {
+        checkPeopleInterrupted();
+        if (availability(resource) != Availability.AVAILABLE || query == null || query.title().isEmpty())
+            throw new IllegalArgumentException("Missing people subject query");
+        String body = service.loadDoubanCommentsSuggestions(query.title());
+        checkPeopleInterrupted();
+        JsonElement root = JsonParser.parseString(body);
+        if (!root.isJsonArray()) throw new IllegalArgumentException("Missing people suggestions array");
+        List<Candidate> candidates = new ArrayList<>();
+        for (JsonElement item : root.getAsJsonArray()) {
+            if (!item.isJsonObject()) throw new IllegalArgumentException("Invalid people suggestion");
+            JsonObject object = item.getAsJsonObject();
+            String type = text(object, "type");
+            if ("celebrity".equals(type)) continue;
+            if (!validId(text(object, "id")) || text(object, "title", "name").isEmpty() || mediaType(object) == MediaType.UNKNOWN
+                    || isRejected(object) || object.has("error") || object.has("error_code") || object.has("challenge"))
+                throw new IllegalArgumentException("Invalid people subject suggestion");
+            candidates.add(new Candidate(new Identity(Source.DOUBAN, mediaType(object), text(object, "id")),
+                    text(object, "title", "name"), year(text(object, "year", "release_year", "sub_title", "card_subtitle")), poster(object)));
+        }
+        return List.copyOf(candidates);
+    }
+
+    @Override public List<Credit> people(Resource resource, Identity identity, String language) throws Exception {
+        checkPeopleInterrupted();
+        if (availability(resource) != Availability.AVAILABLE || identity == null || identity.source() != Source.DOUBAN
+                || identity.type() != MediaType.MOVIE && identity.type() != MediaType.TV || !validId(identity.id()))
+            throw new IllegalArgumentException("People require a confirmed Douban subject");
+        JsonObject root = PersonalRecommendationService.People.validate(service.loadDoubanPeopleCredits(identity.id(), identity.type() == MediaType.TV),
+                identity.id(), identity.type() == MediaType.TV ? "tv" : "movie", "items");
+        checkPeopleInterrupted();
+        List<Credit> result = new ArrayList<>();
+        for (JsonElement item : root.getAsJsonArray("items")) {
+            JsonObject row = item.getAsJsonObject();
+            if (!validId(text(row, "id")) || text(row, "name").isEmpty()
+                    || row.has("type") && !"celebrity".equals(text(row, "type")))
+                throw new IllegalArgumentException("Invalid celebrity credit");
+            String roles = peopleText(row.get("roles"));
+            String character = text(row, "character");
+            result.add(new Credit(new Ref(Source.DOUBAN, text(row, "id"), EntityKind.PERSON), text(row, "name"),
+                    roles.isEmpty() ? character : character.isEmpty() ? roles : roles + " / " + character, peoplePortrait(row)));
+        }
+        return List.copyOf(result);
+    }
+
+    @Override public Person person(Resource resource, Ref ref, String language) throws Exception {
+        requirePerson(resource, ref);
+        JsonObject root = PersonalRecommendationService.People.validate(service.loadDoubanCelebrity(ref.id()), ref.id(), "celebrity", "");
+        checkPeopleInterrupted();
+        List<Attribute> attributes = new ArrayList<>();
+        JsonObject extra = peopleObject(root, "extra");
+        JsonArray info = extra == null ? null : array(extra, "info");
+        if (extra != null && extra.has("info") && info == null) throw new IllegalArgumentException("Malformed celebrity info");
+        if (info != null) for (JsonElement row : info) {
+            if (!row.isJsonArray() || row.getAsJsonArray().size() != 2) throw new IllegalArgumentException("Malformed celebrity attribute");
+            JsonArray pair = row.getAsJsonArray();
+            attributes.add(new Attribute(peopleText(pair.get(0)), peopleText(pair.get(1))));
+        }
+        return new Person(ref, text(root, "name", "title"), text(root, "intro", "summary", "biography"), attributes, peoplePortrait(root));
+    }
+
+    @Override public Photos personPhotos(Resource resource, Ref ref, String language) throws Exception {
+        requirePerson(resource, ref);
+        JsonObject root = PersonalRecommendationService.People.validate(service.loadDoubanCelebrityPhotos(ref.id()), ref.id(), "celebrity", "photos");
+        checkPeopleInterrupted();
+        JsonArray rows = root.getAsJsonArray("photos");
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i < Math.min(24, rows.size()); i++) {
+            JsonObject image = peopleObject(rows.get(i).getAsJsonObject(), "image");
+            if (image == null) throw new IllegalArgumentException("Missing celebrity photo image");
+            String url = "";
+            for (String size : List.of("large", "normal")) {
+                JsonObject variant = peopleObject(image, size);
+                List<String> normalized = variant == null ? List.of() : DetailMetadata.normalizePhotos(List.of(text(variant, "url")));
+                if (!normalized.isEmpty()) { url = normalized.get(0); break; }
+            }
+            if (url.isEmpty()) throw new IllegalArgumentException("Missing celebrity photo URL");
+            result.add(url);
+        }
+        return new Photos(result, peopleComplete(root, rows.size(), 24));
+    }
+
+    @Override public Works personWorks(Resource resource, Ref ref, String language) throws Exception {
+        requirePerson(resource, ref);
+        JsonObject root = PersonalRecommendationService.People.validate(service.loadDoubanCelebrityWorks(ref.id()), ref.id(), "celebrity", "works");
+        checkPeopleInterrupted();
+        JsonArray rows = root.getAsJsonArray("works");
+        List<Work> result = new ArrayList<>();
+        for (int i = 0; i < Math.min(50, rows.size()); i++) {
+            JsonObject row = rows.get(i).getAsJsonObject();
+            JsonObject work = peopleObject(row, "work");
+            if (work == null || !validId(text(work, "id")) || text(work, "title").isEmpty() || text(work, "type").isEmpty()
+                    || "celebrity".equals(text(work, "type"))) throw new IllegalArgumentException("Invalid celebrity work");
+            result.add(new Work(Source.DOUBAN, text(work, "id"), text(work, "type"), text(work, "title"),
+                    text(work, "original_title"), year(text(work, "year")), poster(work), peopleText(row.get("roles"))));
+        }
+        return new Works(result, peopleComplete(root, rows.size(), 50));
+    }
+
+    private void requirePerson(Resource resource, Ref ref) throws InterruptedException {
+        checkPeopleInterrupted();
+        if (availability(resource) != Availability.AVAILABLE || ref == null || ref.source() != Source.DOUBAN || ref.kind() != EntityKind.PERSON)
+            throw new IllegalArgumentException("Expected Douban celebrity reference");
+    }
+
+    private static void checkPeopleInterrupted() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("People request cancelled");
+    }
+
+    private static JsonObject peopleObject(JsonObject object, String key) {
+        JsonElement value = object.get(key);
+        if (value == null || value.isJsonNull()) return null;
+        if (!value.isJsonObject()) throw new IllegalArgumentException("Invalid people object: " + key);
+        return value.getAsJsonObject();
+    }
+
+    private static String peopleText(JsonElement value) {
+        if (value == null || value.isJsonNull()) return "";
+        if (value.isJsonPrimitive()) return value.getAsString();
+        if (!value.isJsonArray()) throw new IllegalArgumentException("Invalid people text");
+        List<String> parts = new ArrayList<>();
+        for (JsonElement part : value.getAsJsonArray()) {
+            if (!part.isJsonPrimitive()) throw new IllegalArgumentException("Invalid people text array");
+            if (!part.getAsString().isBlank()) parts.add(part.getAsString());
+        }
+        return String.join(" / ", parts);
+    }
+
+    private static String peoplePortrait(JsonObject root) {
+        JsonObject avatar = peopleObject(root, "avatar");
+        return avatar == null ? "" : text(avatar, "large", "normal");
+    }
+
+    private static boolean peopleComplete(JsonObject root, int count, int cap) {
+        if (count >= cap) return false;
+        for (String key : List.of("has_more", "hasMore", "more", "next", "next_start")) {
+            JsonElement value = root.get(key);
+            if (value != null && !value.isJsonNull() && !"false".equalsIgnoreCase(peopleText(value))
+                    && !"0".equals(peopleText(value)) && !peopleText(value).isEmpty()) return false;
+        }
+        if (root.has("start") && !"0".equals(text(root, "start"))) return false;
+        String total = text(root, "total");
+        return total.matches("[0-9]+") && Long.parseLong(total) == count;
     }
 
     @Override public DetailMetadata detail(Resource resource, Identity identity, String language) {

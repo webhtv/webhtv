@@ -70,4 +70,5 @@ E Lead验收（review run0/3；meta3c-device夹具准备run1/3，设备执行未
 - 详情路线：普通独立、原生Enhanced、原生Cinema/文本配置、独立Fusion；真实入口、SHORT/REVIEW分离、raw offset 0/5/5/10、重试/去重、原始评分量纲、关闭、图库独立、Vod/Episode引用/URL/顺序/索引/完整History不变通过。Mobile两host隐藏后的回退首次触摸、TV图库隐藏时前驱RIGHT/DOWN→评论→CENTER通过；仅前驱可显式聚焦，未直接聚焦评论伪造导航。
 - 视觉：Lead检查`5557-mobile/routes/after/route-3-review-after.png`与`native-2-both-hosts-hidden-fallback-after.png`，以及`5557-leanback/navigation/after/native-2-gallery-absent-down-comments-after.png`、`route-3-review-after.png`和`5557-leanback/settled/after/landscape-footer-first-touch-after.png`；文字、来源、评分、摘要、原文动作、焦点和页脚清晰可见，无裁切。无可靠同夹具Before，按After-only验收；桌面截图不是UI基线。
 - 限制：设备使用注入豆瓣数据和不可播放fixture，不等同真实豆瓣联网/风控成功或播放回归测试。仅夹具在基线后release原生/融合Clock隔离既有计时写History，未修改产品播放/历史逻辑，也未移除History字段比较。来源解析、限流、scope/cache与安全原文URL由单测验收。
-- 下一动作：停止fixture服务，使用task_guard finish一次原子本地commit与annotated recovery tag；不push、不额外构建。
+- 已收口：fixture服务已停止；原子本地commit `1363bc9733c1f2e8d90f732aaa36dd7716188c78`，annotated recovery tag `recovery/META-3C/20261205021125-1363bc9733c1`；未push。
+- 下一单元：用户已选择先做手机/TV通用人物扩展，见唯一任务文档 [META-3D](META-3D-people.md)；IMDb/Wikidata后续，全路线完成后才打包安装5557。

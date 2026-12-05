@@ -11,6 +11,7 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Rating;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataProvider;
+import com.fongmi.android.tv.metadata.MetadataPeople;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -145,6 +146,15 @@ public final class BangumiMetadataProvider implements MetadataProvider {
 
     @Override
     public List<Candidate> search(Resource resource, Query query) throws Exception {
+        return search(resource, query, false);
+    }
+
+    @Override
+    public List<Candidate> searchPeople(Resource resource, Query query) throws Exception {
+        return search(resource, query, true);
+    }
+
+    private List<Candidate> search(Resource resource, Query query, boolean strictPeople) throws Exception {
         if (availability(resource) != Availability.AVAILABLE || query == null || query.title().isEmpty()) return List.of();
         HttpUrl url = baseUrl.newBuilder()
                 .addPathSegments("v0/search/subjects")
@@ -162,15 +172,19 @@ public final class BangumiMetadataProvider implements MetadataProvider {
                 .post(RequestBody.create(payload.toString(), JSON))
                 .build();
         JsonElement root = executeJson(request, false);
+        if (strictPeople) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Bangumi request cancelled");
+            peopleObject(root);
+        }
         if (root == null || !root.isJsonObject()) throw new IOException("Bangumi search response is not a JSON object");
         JsonElement data = root.getAsJsonObject().get("data");
         if (data == null || !data.isJsonArray()) throw new IOException("Bangumi search response missing data array");
         List<Candidate> candidates = new ArrayList<>();
         for (JsonElement element : data.getAsJsonArray()) {
             if (!element.isJsonObject()) throw new IOException("Bangumi search item is not a JSON object");
-            Candidate candidate = toCandidate(element.getAsJsonObject());
-            if (candidate != null) candidates.add(candidate);
-            if (candidates.size() >= SEARCH_LIMIT) break;
+            Candidate candidate = strictPeople ? toPeopleCandidate(element.getAsJsonObject()) : toCandidate(element.getAsJsonObject());
+            if (candidate != null && candidates.size() < SEARCH_LIMIT) candidates.add(candidate);
+            if (!strictPeople && candidates.size() >= SEARCH_LIMIT) break;
         }
         return List.copyOf(candidates);
     }
@@ -197,6 +211,163 @@ public final class BangumiMetadataProvider implements MetadataProvider {
         if (responseId == null) throw new IOException("Bangumi detail missing valid subject id");
         if (!supportedSubjectType(subject.get("type"))) return null;
         return toDetailMetadata(subject);
+    }
+
+    @Override
+    public List<MetadataPeople.Credit> people(Resource resource, Identity identity, String language) throws Exception {
+        if (availability(resource) != Availability.AVAILABLE) return null;
+        if (identity == null || identity.source() != Source.BANGUMI || !POSITIVE_INT.matcher(identity.id()).matches()) {
+            throw new IllegalArgumentException("Invalid Bangumi subject reference");
+        }
+        List<MetadataPeople.Credit> result = new ArrayList<>();
+        for (JsonElement element : peopleArray(peopleJson("subjects", identity.id(), "persons"))) {
+            JsonObject person = peopleObject(element);
+            MetadataPeople.Ref ref = personRef(person);
+            result.add(new MetadataPeople.Credit(ref, peopleName(person),
+                    peopleRole(peopleString(person, "relation"), careers(person), peopleString(person, "eps")),
+                    peoplePortrait(person)));
+        }
+        return List.copyOf(result);
+    }
+
+    @Override
+    public MetadataPeople.Person person(Resource resource, MetadataPeople.Ref ref, String language) throws Exception {
+        if (availability(resource) != Availability.AVAILABLE) return null;
+        requirePersonRef(ref);
+        JsonObject person = peopleObject(peopleJson("persons", ref.id(), ""));
+        if (!ref.equals(personRef(person))) throw new IOException("Bangumi person identity mismatch");
+        List<MetadataPeople.Attribute> attributes = new ArrayList<>();
+        String career = careers(person);
+        if (!career.isEmpty()) attributes.add(new MetadataPeople.Attribute("职业", career));
+        JsonElement box = person.get("infobox");
+        if (box != null && !box.isJsonNull()) {
+            for (JsonElement element : peopleArray(box)) {
+                JsonObject entry = peopleObject(element);
+                String label = peopleString(entry, "key");
+                JsonElement value = entry.get("value");
+                if (value != null && !value.isJsonNull() && !value.isJsonPrimitive() && !value.isJsonArray()) {
+                    throw new IOException("Invalid Bangumi infobox value");
+                }
+                if (value != null && value.isJsonArray()) {
+                    for (JsonElement item : value.getAsJsonArray()) {
+                        JsonObject alias = peopleObject(item);
+                        peopleString(alias, "v");
+                        peopleString(alias, "name");
+                    }
+                }
+                String content = infoboxValue(value);
+                if (!label.isEmpty() && !content.isEmpty()) attributes.add(new MetadataPeople.Attribute(label, content));
+            }
+        }
+        return new MetadataPeople.Person(ref, peopleName(person), peopleString(person, "summary"), attributes, peoplePortrait(person));
+    }
+
+    @Override
+    public MetadataPeople.Photos personPhotos(Resource resource, MetadataPeople.Ref ref, String language) throws Exception {
+        MetadataPeople.Person person = person(resource, ref, language);
+        if (person == null) return null;
+        return new MetadataPeople.Photos(person.portrait().isEmpty() ? List.of() : List.of(person.portrait()), true);
+    }
+
+    @Override
+    public MetadataPeople.Works personWorks(Resource resource, MetadataPeople.Ref ref, String language) throws Exception {
+        if (availability(resource) != Availability.AVAILABLE) return null;
+        requirePersonRef(ref);
+        List<MetadataPeople.Work> result = new ArrayList<>();
+        for (JsonElement element : peopleArray(peopleJson("persons", ref.id(), "subjects"))) {
+            JsonObject work = peopleObject(element);
+            String id = positiveId(work.get("id"));
+            String type = positiveId(work.get("type"));
+            if (id == null || type == null) throw new IOException("Invalid Bangumi work identity");
+            String original = peopleString(work, "name");
+            String title = firstNonEmpty(peopleString(work, "name_cn"), original);
+            if (MetadataPeople.plainText(title).isEmpty()) throw new IOException("Bangumi work missing name");
+            result.add(new MetadataPeople.Work(Source.BANGUMI, id, type, title, original, 0,
+                    peopleString(work, "image"), peopleRole(peopleString(work, "staff"), peopleString(work, "eps"))));
+        }
+        return new MetadataPeople.Works(result, true);
+    }
+
+    private JsonElement peopleJson(String collection, String id, String relation) throws Exception {
+        HttpUrl.Builder url = baseUrl.newBuilder().addPathSegment("v0").addPathSegment(collection).addPathSegment(id);
+        if (!relation.isEmpty()) url.addPathSegment(relation);
+        JsonElement result = executeJson(requestBuilder(url.build()).get().build(), false);
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Bangumi request cancelled");
+        return result;
+    }
+
+    private static void requirePersonRef(MetadataPeople.Ref ref) {
+        if (ref == null || ref.source() != Source.BANGUMI || !POSITIVE_INT.matcher(ref.id()).matches()
+                || ref.kind() == MetadataPeople.EntityKind.UNKNOWN) {
+            throw new IllegalArgumentException("Invalid Bangumi person reference");
+        }
+    }
+
+    private static JsonObject peopleObject(JsonElement value) throws IOException {
+        if (value == null || !value.isJsonObject()) throw new IOException("Bangumi people response is not an object");
+        JsonObject object = value.getAsJsonObject();
+        if (object.has("error")) throw new IOException("Bangumi people error response");
+        return object;
+    }
+
+    private static JsonArray peopleArray(JsonElement value) throws IOException {
+        if (value == null || !value.isJsonArray()) throw new IOException("Bangumi people response is not an array");
+        return value.getAsJsonArray();
+    }
+
+    private static MetadataPeople.Ref personRef(JsonObject person) throws IOException {
+        String id = positiveId(person.get("id"));
+        String type = positiveId(person.get("type"));
+        if (id == null || type == null) throw new IOException("Invalid Bangumi person identity");
+        MetadataPeople.EntityKind kind = switch (type) {
+            case "1" -> MetadataPeople.EntityKind.PERSON;
+            case "2" -> MetadataPeople.EntityKind.COMPANY;
+            case "3" -> MetadataPeople.EntityKind.GROUP;
+            default -> throw new IOException("Invalid Bangumi person kind");
+        };
+        return new MetadataPeople.Ref(Source.BANGUMI, id, kind);
+    }
+
+    private static String peopleString(JsonObject object, String key) throws IOException {
+        JsonElement value = object.get(key);
+        if (value == null || value.isJsonNull()) return "";
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw new IOException("Invalid Bangumi people field: " + key);
+        }
+        return value.getAsString().trim();
+    }
+
+    private static String peopleName(JsonObject person) throws IOException {
+        String name = peopleString(person, "name");
+        if (MetadataPeople.plainText(name).isEmpty()) throw new IOException("Bangumi person missing name");
+        return name;
+    }
+
+    private static String careers(JsonObject person) throws IOException {
+        JsonElement raw = person.get("career");
+        if (raw == null || raw.isJsonNull()) return "";
+        List<String> result = new ArrayList<>();
+        for (JsonElement career : peopleArray(raw)) {
+            if (!career.isJsonPrimitive() || !career.getAsJsonPrimitive().isString()) throw new IOException("Invalid Bangumi career");
+            if (!career.getAsString().trim().isEmpty()) result.add(career.getAsString().trim());
+        }
+        return String.join(" / ", result);
+    }
+
+    private static String peopleRole(String... values) {
+        List<String> result = new ArrayList<>();
+        for (String value : values) if (!value.isEmpty()) result.add(value);
+        return String.join(" / ", result);
+    }
+
+    private static String peoplePortrait(JsonObject person) throws IOException {
+        JsonElement raw = person.get("images");
+        if (raw == null || raw.isJsonNull()) return "";
+        JsonObject images = peopleObject(raw);
+        List<String> sizes = new ArrayList<>();
+        for (String size : List.of("large", "medium", "small", "grid")) sizes.add(peopleString(images, size));
+        List<String> safe = DetailMetadata.normalizePhotos(sizes);
+        return safe.isEmpty() ? "" : safe.get(0);
     }
 
     private Request.Builder requestBuilder(HttpUrl url) {
@@ -325,6 +496,16 @@ public final class BangumiMetadataProvider implements MetadataProvider {
         } catch (RuntimeException ignored) {
             return fallback;
         }
+    }
+
+    private static Candidate toPeopleCandidate(JsonObject subject) throws IOException {
+        peopleObject(subject);
+        if (positiveId(subject.get("type")) == null) throw new IOException("Bangumi search item missing valid subject type");
+        if (!supportedSubjectType(subject.get("type"))) return null;
+        if (positiveId(subject.get("id")) == null) throw new IOException("Bangumi search item missing valid subject id");
+        String title = firstNonEmpty(peopleString(subject, "name_cn"), peopleString(subject, "name"));
+        if (MetadataPeople.plainText(title).isEmpty()) throw new IOException("Bangumi search item missing title");
+        return toCandidate(subject);
     }
 
     private static Candidate toCandidate(JsonObject subject) {

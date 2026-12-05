@@ -10,6 +10,19 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class MetadataFieldRulesTest {
+    @Test public void peopleAreSourceOnlyPriorityAndRoundTripOff() {
+        Field people = java.util.Arrays.stream(Field.values()).filter(f -> f.name().equals("PEOPLE")).findFirst().orElse(null);
+        assertNotNull("People field must be configurable", people);
+        var defaults = MetadataFieldRules.defaults();
+        assertEquals(List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI), defaults.rule(people).order());
+        assertFalse(MetadataFieldRules.supports(people, Origin.SOURCE));
+        var rules = defaults.withRule(people, new Rule(Mode.AGGREGATE, List.of(Origin.SOURCE, Origin.BANGUMI, Origin.BANGUMI)));
+        assertEquals(new Rule(Mode.PRIORITY, List.of(Origin.BANGUMI)), rules.rule(people));
+        rules = rules.withRule(people, new Rule(Mode.AGGREGATE, List.of()));
+        assertEquals(rules, MetadataFieldRules.fromJson(rules.toJson()));
+        assertTrue(rules.rule(people).order().isEmpty());
+    }
+
     @Test public void defaultsKeepOriginalTextPriorityAndAggregateRatings() {
         var rules = MetadataFieldRules.defaults();
         assertEquals(List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI, Origin.SOURCE), rules.rule(Field.TITLE).order());

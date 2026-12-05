@@ -587,6 +587,7 @@ private boolean runtimeHasSourceBundle;
     private DetailMetadata mDetailMetadataOverlay;
     private List<String> mMetadataPhotos = List.of();
     private TextView mMetadataGalleryAction;
+    private com.google.android.material.button.MaterialButton metadataPeople;
     private com.google.android.material.button.MaterialButton mMetadataCommentsAction;
     private LinearLayoutCompat mMetadataGalleryRow;
     private int mMetadataGalleryNextFocusDownId = R.id.flag;
@@ -1845,6 +1846,7 @@ private boolean runtimeHasSourceBundle;
     protected void initEvent() {
         initMetadataGalleryAction();
         initMetadataCommentsAction();
+        initMetadataPeopleAction();
         mBinding.keep.setOnClickListener(view -> onKeep());
         mBinding.following.setOnClickListener(view -> onFollowing());
         mBinding.searchDetail.setOnClickListener(view -> onSearch());
@@ -3355,9 +3357,12 @@ private boolean runtimeHasSourceBundle;
         boolean visible = isVisible(mBinding.tmdbRematch);
         boolean gallery = mMetadataGalleryAction != null && isVisible(mMetadataGalleryAction);
         boolean comments = mMetadataCommentsAction != null && isVisible(mMetadataCommentsAction);
+        boolean people = metadataPeople != null && isVisible(metadataPeople);
+        int peopleId = people ? metadataPeople.getId() : View.NO_ID;
         int commentsId = comments ? mMetadataCommentsAction.getId() : View.NO_ID;
         int afterRematch = gallery ? R.id.metadataGalleryAction : View.NO_ID;
         if (!gallery && comments) afterRematch = commentsId;
+        if (!gallery && !comments && people) afterRematch = peopleId;
         int afterFollowing = visible ? R.id.tmdbRematch : afterRematch;
         mBinding.searchDetail.setNextFocusRightId(R.id.keep);
         mBinding.change1.setNextFocusRightId(R.id.keep);
@@ -3367,6 +3372,7 @@ private boolean runtimeHasSourceBundle;
         mBinding.tmdbRematch.setNextFocusRightId(afterRematch);
         int down = gallery ? R.id.metadataGalleryAction : mMetadataGalleryNextFocusDownId;
         if (!gallery && comments) down = commentsId;
+        if (!gallery && !comments && people) down = peopleId;
         mBinding.content.setNextFocusDownId(down);
         mBinding.shortDisplay.setNextFocusDownId(down);
         mBinding.searchDetail.setNextFocusDownId(down);
@@ -3377,15 +3383,24 @@ private boolean runtimeHasSourceBundle;
         if (mMetadataGalleryAction != null) {
             mMetadataGalleryAction.setNextFocusLeftId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
             if (comments) mMetadataGalleryAction.setNextFocusRightId(commentsId);
-            else mMetadataGalleryAction.setNextFocusRightId(View.NO_ID);
+            else mMetadataGalleryAction.setNextFocusRightId(peopleId);
             mMetadataGalleryAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
             mMetadataGalleryAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
         }
         if (mMetadataCommentsAction != null) {
             mMetadataCommentsAction.setNextFocusLeftId(gallery ? R.id.metadataGalleryAction : visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
-            mMetadataCommentsAction.setNextFocusRightId(View.NO_ID);
+            if (people) mMetadataCommentsAction.setNextFocusRightId(peopleId);
+            else mMetadataCommentsAction.setNextFocusRightId(View.NO_ID);
             mMetadataCommentsAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
             mMetadataCommentsAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
+        }
+        if (metadataPeople != null) {
+            int previous = comments ? mMetadataCommentsAction.getId() : gallery ? R.id.metadataGalleryAction
+                    : visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep;
+            metadataPeople.setNextFocusLeftId(previous);
+            metadataPeople.setNextFocusRightId(View.NO_ID);
+            metadataPeople.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
+            metadataPeople.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
         }
     }
 
@@ -3456,9 +3471,10 @@ private boolean runtimeHasSourceBundle;
     }
 
     private void updateMetadataCommentsActions() {
+        updateMetadataPeopleActions();
         if (mMetadataCommentsAction == null) return;
         mMetadataCommentsAction.setVisibility(metadataCommentsAvailable() ? View.VISIBLE : View.GONE);
-        mMetadataGalleryRow.setVisibility(metadataCommentsAvailable() || mMetadataGalleryAction.getVisibility() == View.VISIBLE
+        mMetadataGalleryRow.setVisibility(metadataCommentsAvailable() || metadataPeopleAvailable() || mMetadataGalleryAction.getVisibility() == View.VISIBLE
                 ? View.VISIBLE : View.GONE);
         updateRematchFocusChain();
     }
@@ -3466,6 +3482,54 @@ private boolean runtimeHasSourceBundle;
     private void showMetadataComments() {
         if (!metadataCommentsAvailable() || isFinishing() || isDestroyed()) return;
         mMetadataSession.showCommentsDialog();
+    }
+
+    private void initMetadataPeopleAction() {
+        if (metadataPeople != null || mMetadataGalleryRow == null) return;
+        metadataPeople = new com.google.android.material.button.MaterialButton(this, null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        metadataPeople.setId(View.generateViewId());
+        metadataPeople.setTag("metadata_people_action");
+        metadataPeople.setText(R.string.metadata_people);
+        metadataPeople.setContentDescription(getString(R.string.metadata_people));
+        metadataPeople.setTextColor(mBinding.tmdbRematch.getTextColors());
+        metadataPeople.setTextSize(TypedValue.COMPLEX_UNIT_PX, mBinding.tmdbRematch.getTextSize());
+        metadataPeople.setTypeface(mBinding.tmdbRematch.getTypeface());
+        metadataPeople.setBackgroundResource(R.drawable.selector_video_item);
+        metadataPeople.setSupportBackgroundTintList(null);
+        metadataPeople.setAllCaps(false);
+        metadataPeople.setSingleLine(true);
+        metadataPeople.setEllipsize(TextUtils.TruncateAt.END);
+        metadataPeople.setMinWidth(0);
+        metadataPeople.setMinimumWidth(0);
+        metadataPeople.setMinHeight(ResUtil.dp2px(52));
+        metadataPeople.setInsetTop(0);
+        metadataPeople.setInsetBottom(0);
+        metadataPeople.setPaddingRelative(ResUtil.dp2px(12), 0, ResUtil.dp2px(12), 0);
+        metadataPeople.setFocusable(true);
+        metadataPeople.setFocusableInTouchMode(false);
+        metadataPeople.setOnClickListener(view -> showMetadataPeople());
+        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(120), ResUtil.dp2px(52));
+        params.setMarginStart(ResUtil.dp2px(12));
+        mMetadataGalleryRow.addView(metadataPeople, params);
+        updateMetadataPeopleActions();
+    }
+
+    private boolean metadataPeopleAvailable() {
+        return isMetadataSessionBound();
+    }
+
+    private void updateMetadataPeopleActions() {
+        if (metadataPeople == null) return;
+        metadataPeople.setVisibility(metadataPeopleAvailable() ? View.VISIBLE : View.GONE);
+        mMetadataGalleryRow.setVisibility(metadataPeopleAvailable() || metadataCommentsAvailable() || mMetadataGalleryAction.getVisibility() == View.VISIBLE
+                ? View.VISIBLE : View.GONE);
+        updateRematchFocusChain();
+    }
+
+    private void showMetadataPeople() {
+        if (!metadataPeopleAvailable() || isFinishing() || isDestroyed()) return;
+        mMetadataSession.showPeopleDialog();
     }
 
     private void applyMetadataPhotos(List<String> photos) {
