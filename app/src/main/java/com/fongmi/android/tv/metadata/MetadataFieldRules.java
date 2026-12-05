@@ -13,7 +13,7 @@ import java.util.Objects;
 
 public final class MetadataFieldRules {
     public enum Field { TITLE, OVERVIEW, POSTER, BACKDROP, YEAR, GENRE, REGION, ACTORS, DIRECTORS, RATING, PHOTOS, COMMENTS, PEOPLE }
-    public enum Origin { TMDB, DOUBAN, BANGUMI, SOURCE }
+    public enum Origin { TMDB, DOUBAN, BANGUMI, IMDB, SOURCE }
     public enum Mode { PRIORITY, AGGREGATE }
     public record Rule(Mode mode, List<Origin> order) {
         public Rule {
@@ -25,7 +25,7 @@ public final class MetadataFieldRules {
     private static final Rule TEXT_DEFAULT = new Rule(Mode.PRIORITY,
             List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI, Origin.SOURCE));
     private static final Rule RATING_DEFAULT = new Rule(Mode.AGGREGATE,
-            List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI));
+            List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI, Origin.IMDB));
     private static final Rule PHOTOS_DEFAULT = new Rule(Mode.AGGREGATE,
             List.of(Origin.TMDB, Origin.DOUBAN));
     private static final Rule PEOPLE_DEFAULT = new Rule(Mode.PRIORITY, List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI));
@@ -95,6 +95,7 @@ public final class MetadataFieldRules {
     }
 
     public static boolean supports(Field field, Origin origin) {
+        if (origin == Origin.IMDB) return field == Field.RATING;
         if (field == Field.PEOPLE) return origin != Origin.SOURCE;
         if (field == Field.COMMENTS) return origin == Origin.DOUBAN;
         if (field == Field.RATING) return origin != Origin.SOURCE;

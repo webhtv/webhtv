@@ -2908,7 +2908,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         TmdbConfig tmdbConfig = TmdbConfig.effectiveCurrent();
         TmdbSourcePayload sourcePayload = TmdbSourcePayloadParser.parse(item.getTmdb());
         TmdbBundle sourceBundle = TmdbSourceAdapter.toBundle(sourcePayload, item, tmdbConfig);
-        if (mMetadataSession != null && sourceBundle != null) mMetadataSession.updateTmdb(TmdbMetadataProvider.fromBundle(sourceBundle));
+        if (mMetadataSession != null && sourceBundle != null) mMetadataSession.updateTmdb(TmdbMetadataProvider.fromBundle(sourceBundle), sourceBundle.item(), sourceBundle.detail());
         TmdbSourceState sourceState = TmdbSourceAvailability.classify(item, sourcePayload, sourceBundle);
         DetailRuntimeModePolicy.Decision decision = DetailRuntimeModePolicy.resolve(new DetailRuntimeModePolicy.Input(
                 policyConfiguredMode(),
@@ -3483,6 +3483,10 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         updateMetadataGalleryActions();
     }
 
+    private boolean isMetadataSessionBound() {
+        return metadataEligible() && mMetadataSession != null && mMetadataSession.isBound();
+    }
+
     private boolean metadataEligible() {
         return mVod != null && getSite() != null && !SiteApi.PUSH.equals(getKey())
                 && !AudioUtil.isAudioSiteEnabled(getKey()) && !isShortDramaSession() && !isAudioOnly()
@@ -3553,6 +3557,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
                 case TMDB -> R.string.metadata_match_source_tmdb;
                 case DOUBAN -> R.string.metadata_match_source_douban;
                 case BANGUMI -> R.string.metadata_match_source_bangumi;
+                    case IMDB -> R.string.metadata_rating_imdb;
             };
             text.append(getString(label)).append(" ")
                     .append(java.math.BigDecimal.valueOf(rating.value()).stripTrailingZeros().toPlainString())
@@ -3564,7 +3569,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private String metadataFusionSubtitle(TextView view, DetailMetadata metadata, String ratings) {
         String legacy = view.getText().toString();
         for (DetailMetadata.Rating rating : metadata.ratings()) {
-            if (rating.source() != DetailMetadata.Source.TMDB) continue;
+            if (rating.source() != DetailMetadata.RatingSource.TMDB) continue;
             List<String> parts = new ArrayList<>();
             for (String part : legacy.split(" · ")) if (!part.startsWith("评分 ")) parts.add(part);
             legacy = TextUtils.join(" · ", parts);
@@ -3589,11 +3594,12 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         view.setTransformationMethod(null);
     }
 
-    private boolean matchesMetadataRatingSource(String label, DetailMetadata.Source source) {
+    private boolean matchesMetadataRatingSource(String label, DetailMetadata.RatingSource source) {
         return switch (source) {
             case TMDB -> "TMDB".equalsIgnoreCase(label);
             case DOUBAN -> "豆瓣".equals(label) || "Douban".equalsIgnoreCase(label);
             case BANGUMI -> "Bangumi".equalsIgnoreCase(label);
+            case IMDB -> "IMDB".equalsIgnoreCase(label);
         };
     }
 
@@ -3604,6 +3610,12 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         } else if (child instanceof ViewGroup group && group.getChildCount() > 0
                 && group.getChildAt(0) instanceof TextView text) {
             label = text.getText().toString();
+        }
+        if ("IMDB".equalsIgnoreCase(label) && isMetadataSessionBound()) {
+            int visibility = child.getVisibility();
+            mMetadataRestore.add(() -> child.setVisibility(visibility));
+            child.setVisibility(View.GONE);
+            return;
         }
         for (DetailMetadata.Rating rating : metadata.ratings()) {
             if (!matchesMetadataRatingSource(label, rating.source())) continue;
@@ -7560,7 +7572,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (pic || name) updateKeep();
         if (id) updateNavigationKey();
         if (mMetadataSession != null && mTmdbUIAdapter != null && mTmdbUIAdapter.isLoaded()) {
-            mMetadataSession.updateTmdb(TmdbMetadataProvider.fromTmdb(mTmdbUIAdapter.getTmdbItem(), mTmdbUIAdapter.getTmdbDetail(), mTmdbUIAdapter.getCast(), mTmdbUIAdapter.getCreators()));
+            mMetadataSession.updateTmdb(TmdbMetadataProvider.fromTmdb(mTmdbUIAdapter.getTmdbItem(), mTmdbUIAdapter.getTmdbDetail(), mTmdbUIAdapter.getCast(), mTmdbUIAdapter.getCreators()), mTmdbUIAdapter == null ? null : mTmdbUIAdapter.getTmdbItem(), mTmdbUIAdapter == null ? null : mTmdbUIAdapter.getTmdbDetail());
         }
         PlaybackEventCollector.get().updateHistory(mHistory);
         setText(item);
@@ -9815,6 +9827,7 @@ private void checkOrientation() {
         // 注入 TMDB 风格头部面板
         ViewGroup scrollContainer = (ViewGroup) mBinding.scroll.getChildAt(0);
         mTmdbHeaderView = new com.fongmi.android.tv.ui.custom.TmdbHeaderView(this, scrollContainer);
+        mTmdbHeaderView.setMetadataRatingsOwned(this::isMetadataSessionBound);
         mTmdbHeaderView.setDetailThemeMode(getFusionDetailThemeMode());
         mTmdbHeaderView.inflate();
         initMetadataHeaderGalleryAction();

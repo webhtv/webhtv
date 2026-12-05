@@ -17,7 +17,7 @@ public record DetailMetadata(String title, String overview, String poster, Strin
         actors = text(actors);
         directors = text(directors);
         year = validYear(year);
-        java.util.LinkedHashMap<Source, Rating> bySource = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<RatingSource, Rating> bySource = new java.util.LinkedHashMap<>();
         if (ratings != null) for (Rating value : ratings) if (value != null) bySource.putIfAbsent(value.source(), value);
         if (bySource.isEmpty() && rating != null) bySource.put(rating.source(), rating);
         ratings = List.copyOf(bySource.values());
@@ -86,10 +86,13 @@ public record DetailMetadata(String title, String overview, String poster, Strin
         }
     }
 
-    public record Rating(Source source, double value, int scale) {
+    public enum RatingSource { TMDB, DOUBAN, BANGUMI, IMDB }
+
+    public record Rating(RatingSource source, double value, int scale) {
+        public Rating(Source source, double value, int scale) { this(RatingSource.valueOf(source.name()), value, scale); }
         public Rating {
             Objects.requireNonNull(source);
-            if (!Double.isFinite(value) || value <= 0 || scale < value) throw new IllegalArgumentException("Invalid rating");
+            if (!Double.isFinite(value) || value < 0 || scale < value) throw new IllegalArgumentException("Invalid rating");
         }
     }
 

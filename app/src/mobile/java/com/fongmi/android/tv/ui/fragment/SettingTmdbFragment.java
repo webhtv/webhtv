@@ -46,6 +46,9 @@ public class SettingTmdbFragment extends BaseFragment {
         mBinding.metadataEnabled.setOnClickListener(this::setMetadataEnabled);
         mBinding.metadataDouban.setOnClickListener(this::setMetadataDouban);
         mBinding.metadataBangumi.setOnClickListener(this::setMetadataBangumi);
+        mBinding.metadataImdb.setOnClickListener(v -> { MetadataPreferences.setImdbEnabled(!MetadataPreferences.isImdbEnabled()); setText(); });
+        mBinding.metadataWikidata.setOnClickListener(v -> { MetadataPreferences.setWikidataEnabled(!MetadataPreferences.isWikidataEnabled()); setText(); });
+        mBinding.metadataTerms.setOnClickListener(v -> new androidx.appcompat.app.AlertDialog.Builder(requireContext()).setTitle(R.string.metadata_enrichment_terms).setMessage(R.string.metadata_enrichment_terms_body).setPositiveButton(android.R.string.ok, null).show());
         mBinding.metadataFieldRules.setOnClickListener(v -> MetadataFieldRulesDialog.show(requireActivity()));
         mBinding.tmdbSource.setOnClickListener(this::setTmdbSource);
         mBinding.tmdbMatchMode.setOnClickListener(this::setTmdbMatchMode);
@@ -54,6 +57,12 @@ public class SettingTmdbFragment extends BaseFragment {
 
     private void setText() {
         boolean enabled = MetadataPreferences.isEnabled();
+        mBinding.metadataImdbText.setText(getSwitch(MetadataPreferences.isImdbEnabled()));
+        mBinding.metadataWikidataText.setText(getSwitch(MetadataPreferences.isWikidataEnabled()));
+        mBinding.metadataImdb.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        mBinding.metadataWikidata.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        mBinding.metadataImdb.setContentDescription(getString(R.string.setting_metadata_imdb) + ", " + getSwitch(MetadataPreferences.isImdbEnabled()));
+        mBinding.metadataWikidata.setContentDescription(getString(R.string.setting_metadata_wikidata) + ", " + getSwitch(MetadataPreferences.isWikidataEnabled()));
         String state = getSwitch(enabled);
         mBinding.metadataEnabledText.setText(state);
         mBinding.metadataEnabled.setContentDescription(getString(R.string.setting_metadata_enabled) + ", " + state);

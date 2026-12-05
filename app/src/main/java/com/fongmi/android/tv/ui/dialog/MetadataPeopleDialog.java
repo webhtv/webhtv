@@ -2,6 +2,8 @@ package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Dialog;
 import android.content.SharedPreferences;
+import android.content.Intent;
+import android.net.Uri;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
@@ -72,7 +74,8 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
     private final Rows rows = new Rows();
     private final TmdbPhotoAdapter photoRows = new TmdbPhotoAdapter();
     private final SharedPreferences.OnSharedPreferenceChangeListener changed = (prefs, key) -> {
-        if (key != null && (key.startsWith("detail_external_metadata") || key.startsWith("detail_metadata_binding_v1_") || key.equals("detail_metadata_fields_v1"))) dismiss();
+        if (key != null && (key.startsWith("detail_external_metadata") || key.startsWith("detail_metadata_binding_v1_") || key.equals("detail_metadata_fields_v1")
+                || key.equals("detail_metadata_wikidata") || key.equals("detail_metadata_imdb"))) dismiss();
     };
     private final ViewTreeObserver.OnGlobalLayoutListener resize = this::configureWindow;
     private List<Source> sources = List.of();
@@ -125,6 +128,8 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
         binding.peopleList.setLayoutManager(new LinearLayoutManager(activity));
         binding.peopleList.setAdapter(rows);
         binding.peopleBiography.setOnClickListener(view -> section("biography"));
+        binding.peopleBiographyArticle.setOnClickListener(view -> openAttributionUrl(true));
+        binding.peopleBiographyLicense.setOnClickListener(view -> openAttributionUrl(false));
         binding.peoplePhotos.setOnClickListener(view -> section("photos"));
         binding.peopleWorks.setOnClickListener(view -> section("works"));
         binding.peopleRetry.setOnClickListener(view -> load());
@@ -320,6 +325,9 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
     }
 
     private void render() {
+        binding.peopleBiographyAttribution.setVisibility(View.GONE);
+        binding.peopleBiographySource.setText("");
+        binding.peopleBiographyModified.setText("");
         if (closed) return;
         String section = requests.section();
         String status = requests.status();
@@ -354,6 +362,11 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
         binding.peoplePreview.setVisibility(preview ? View.VISIBLE : View.GONE);
         if (biography && data instanceof Person value) {
             binding.peopleBiographyText.setText(biography(value));
+            MetadataPeople.BiographyAttribution attribution = attribution(requests);
+            boolean attributed = attribution != null && !attribution.url().isEmpty();
+            binding.peopleBiographyAttribution.setVisibility(attributed ? View.VISIBLE : View.GONE);
+            binding.peopleBiographySource.setText(attributed ? activity.getString(R.string.metadata_biography_source, attribution.language()) : "");
+            binding.peopleBiographyModified.setText(attributed ? activity.getString(attribution.modified() ? R.string.metadata_biography_modified : R.string.metadata_biography_unmodified) : "");
         } else if (photos && data instanceof Photos value) {
             binding.peopleList.setLayoutManager(new LinearLayoutManager(activity, RecyclerView.HORIZONTAL, false));
             binding.peopleList.setAdapter(photoRows);
@@ -366,6 +379,23 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
             if (data instanceof Works value) rows.items.addAll(value.items());
             rows.notifyDataSetChanged();
         }
+    }
+
+    static MetadataPeople.BiographyAttribution attribution(Requests requests) {
+        if (!"biography".equals(requests.section()) || !"ready".equals(requests.status())) return null;
+        return requests.data() instanceof Person value ? value.biographyAttribution() : null;
+    }
+
+    private void openAttributionUrl(boolean article) {
+        if (!current()) return;
+        MetadataPeople.BiographyAttribution value = attribution(requests);
+        if (value == null) return;
+        try {
+            // The model admits only language.wikipedia.org articles and the fixed CC BY-SA URL.
+            Uri uri = Uri.parse(article ? value.url() : value.licenseUrl());
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+            if (intent.resolveActivity(activity.getPackageManager()) != null && current()) activity.startActivity(intent);
+        } catch (RuntimeException ignored) { }
     }
 
     private String biography(Person value) {

@@ -16,7 +16,15 @@
     <FrameLayout android:id="@+id/peopleContent" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <androidx.recyclerview.widget.RecyclerView android:id="@+id/peopleList" android:layout_width="match_parent" android:layout_height="match_parent" android:descendantFocusability="afterDescendants" android:focusable="true" android:focusableInTouchMode="false" android:scrollbars="vertical" />
         <ScrollView android:id="@+id/peopleBiographyScroll" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone" android:focusable="true" android:focusableInTouchMode="false" android:fillViewport="true">
-            <TextView android:id="@+id/peopleBiographyText" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="8dp" android:textColor="?attr/colorOnSurface" android:textSize="16sp" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="8dp">
+                <TextView android:id="@+id/peopleBiographyText" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="?attr/colorOnSurface" android:textSize="16sp" />
+                <LinearLayout android:id="@+id/peopleBiographyAttribution" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                    <TextView android:id="@+id/peopleBiographySource" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="8dp" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="14sp" />
+                    <TextView android:id="@+id/peopleBiographyArticle" android:layout_width="match_parent" android:layout_height="52dp" android:background="@drawable/selector_tmdb_search_item" android:focusable="true" android:focusableInTouchMode="false" android:gravity="center_vertical" android:paddingHorizontal="8dp" android:text="@string/metadata_biography_attribution" android:textColor="?attr/colorOnSurface" />
+                    <TextView android:id="@+id/peopleBiographyLicense" android:layout_width="match_parent" android:layout_height="52dp" android:background="@drawable/selector_tmdb_search_item" android:focusable="true" android:focusableInTouchMode="false" android:gravity="center_vertical" android:paddingHorizontal="8dp" android:text="@string/metadata_biography_license" android:textColor="?attr/colorOnSurface" />
+                    <TextView android:id="@+id/peopleBiographyModified" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="4dp" android:textColor="?attr/colorOnSurfaceVariant" android:textSize="14sp" />
+                </LinearLayout>
+            </LinearLayout>
         </ScrollView>
         <ImageView android:id="@+id/peoplePhotoViewer" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:visibility="gone" />
     </FrameLayout>

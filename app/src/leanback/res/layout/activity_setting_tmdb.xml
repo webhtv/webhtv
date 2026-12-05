@@ -113,7 +113,7 @@
             android:background="@drawable/selector_item"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:nextFocusDown="@id/metadataFieldRules"
+            android:nextFocusDown="@id/metadataImdb"
             android:nextFocusUp="@id/metadataDouban"
             android:orientation="horizontal">
 
@@ -136,13 +136,77 @@
 
         </androidx.appcompat.widget.LinearLayoutCompat>
 
+            <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/metadataImdb"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/selector_item"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:nextFocusDown="@id/metadataWikidata"
+            android:nextFocusUp="@id/metadataBangumi"
+            android:orientation="horizontal">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:text="@string/setting_metadata_imdb"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="18sp" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/metadataImdbText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="18sp"
+                tools:text="On" />
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+            <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/metadataWikidata"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/selector_item"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:nextFocusDown="@id/metadataTerms"
+            android:nextFocusUp="@id/metadataImdb"
+            android:orientation="horizontal">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:text="@string/setting_metadata_wikidata"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="18sp" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/metadataWikidataText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="18sp"
+                tools:text="On" />
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+            <com.google.android.material.textview.MaterialTextView android:id="@+id/metadataTerms" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="16dp" android:background="@drawable/selector_item" android:textSize="16sp" android:text="@string/metadata_enrichment_terms" android:textColor="?attr/webhtvColorOnWallpaper" android:focusable="true" android:clickable="true" android:nextFocusUp="@id/metadataWikidata" android:nextFocusDown="@id/metadataFieldRules" />
+
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/metadataFieldRules"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:minHeight="52dp" android:gravity="center_vertical" android:layout_marginTop="12dp"
             android:background="@drawable/selector_item"
             android:focusable="true" android:focusableInTouchMode="false"
-            android:nextFocusUp="@id/metadataBangumi" android:nextFocusDown="@id/tmdbSource"
+            android:nextFocusUp="@id/metadataTerms" android:nextFocusDown="@id/tmdbSource"
             android:text="@string/metadata_fields_title"
             android:textColor="?attr/webhtvColorOnWallpaper" android:textSize="18sp" />
 

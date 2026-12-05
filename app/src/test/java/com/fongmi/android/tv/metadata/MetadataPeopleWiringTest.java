@@ -9,6 +9,22 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class MetadataPeopleWiringTest {
+    @Test public void enrichmentPolicyListenerDismissesForExactNewKeysAndPreservesExistingKeys() throws Exception {
+        String dialog = source("main/java/com/fongmi/android/tv/ui/dialog/MetadataPeopleDialog.java");
+        int start = dialog.indexOf("OnSharedPreferenceChangeListener changed");
+        assertTrue(start >= 0);
+        String listener = dialog.substring(start, dialog.indexOf("};", start));
+        assertTrue(listener.contains("key != null"));
+        assertTrue(listener.contains("dismiss()"));
+        assertTrue(listener.contains("key.startsWith(\"detail_external_metadata\")"));
+        assertTrue(listener.contains("key.startsWith(\"detail_metadata_binding_v1_\")"));
+        assertTrue(listener.contains("key.equals(\"detail_metadata_fields_v1\")"));
+        assertTrue(listener.contains("key.equals(\"detail_metadata_wikidata\")"));
+        assertTrue(listener.contains("key.equals(\"detail_metadata_imdb\")"));
+        assertEquals("Only the two established prefixes may dismiss unrelated suffix keys", 2, count(listener, "startsWith("));
+        assertEquals("Only three exact field/enrichment policy keys", 3, count(listener, "key.equals("));
+    }
+
     private static final String ACTIVITY = "/java/com/fongmi/android/tv/ui/activity/";
     private static final List<String> HOSTS = List.of("main" + ACTIVITY + "TmdbDetailActivity.java",
             "mobile" + ACTIVITY + "VideoActivity.java", "leanback" + ACTIVITY + "VideoActivity.java");

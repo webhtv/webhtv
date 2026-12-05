@@ -135,7 +135,9 @@ public final class MetadataFieldRulesDialog {
             int index = rule.order().indexOf(origin);
             String text = index >= 0 ? activity.getString(R.string.metadata_fields_ordered, index + 1, sourceName(origin))
                     : activity.getString(R.string.metadata_fields_disabled, sourceName(origin));
-            if (origin != Origin.SOURCE) {
+            if (origin == Origin.IMDB) {
+                if (!MetadataPreferences.isImdbEnabled()) text = activity.getString(R.string.metadata_fields_global_off, text);
+            } else if (origin != Origin.SOURCE) {
                 if (!MetadataPreferences.isSourceEnabled(Source.valueOf(origin.name()))) text = activity.getString(R.string.metadata_fields_global_off, text);
                 else if (origin == Origin.TMDB && !Setting.isTmdbReady()) text = activity.getString(R.string.metadata_fields_unconfigured, text);
             }
@@ -197,6 +199,7 @@ public final class MetadataFieldRulesDialog {
             case TMDB -> R.string.metadata_match_source_tmdb;
             case DOUBAN -> R.string.metadata_match_source_douban;
             case BANGUMI -> R.string.metadata_match_source_bangumi;
+            case IMDB -> R.string.metadata_rating_imdb;
             case SOURCE -> R.string.metadata_fields_source;
         });
     }

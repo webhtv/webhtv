@@ -70,6 +70,15 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
     }
 
     public void updateTmdb(DetailMetadata existingTmdb) { engine.updateTmdb(existingTmdb); }
+    public void updateTmdb(DetailMetadata existingTmdb, com.fongmi.android.tv.bean.TmdbItem item, com.google.gson.JsonObject detail) {
+        Identity identity = item != null && item.getTmdbId() > 0 ? new Identity(Source.TMDB,
+                "movie".equalsIgnoreCase(item.getMediaType()) ? DetailMetadata.MediaType.MOVIE : DetailMetadata.MediaType.TV,
+                String.valueOf(item.getTmdbId())) : null;
+        String imdbId = "";
+        try { imdbId = detail.getAsJsonObject("external_ids").get("imdb_id").getAsString(); }
+        catch (RuntimeException ignored) { }
+        engine.updateTmdb(existingTmdb, identity, imdbId);
+    }
 
     public void showMatchDialog() {
         if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return;
@@ -147,6 +156,8 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         private Resource resource;
         private Query query;
         private DetailMetadata raw, tmdb;
+        private Identity tmdbIdentity;
+        private String trustedImdbId = "";
         private long token;
         private boolean closed;
 
@@ -179,14 +190,20 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             this.query = query;
             this.raw = raw == null ? DetailMetadata.EMPTY : raw;
             this.tmdb = tmdb;
+            this.tmdbIdentity = null;
+            this.trustedImdbId = "";
             invalidate();
             clearPhotos(token);
             resolve(token);
         }
 
-        synchronized void updateTmdb(DetailMetadata value) {
+        synchronized void updateTmdb(DetailMetadata value) { updateTmdb(value, null, ""); }
+
+        synchronized void updateTmdb(DetailMetadata value, Identity identity, String imdbId) {
             if (closed || resource == null) return;
             tmdb = value;
+            tmdbIdentity = identity;
+            trustedImdbId = imdbId == null ? "" : imdbId;
             invalidate();
             clearPhotos(token);
             resolve(token);
@@ -238,6 +255,8 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             Resource requested = resource;
             Query requestedQuery = query;
             DetailMetadata requestedRaw = raw, requestedTmdb = tmdb;
+            Identity requestedIdentity = tmdbIdentity;
+            String requestedImdbId = trustedImdbId;
             if (!isBound() || requestedQuery == null || !enabled.get()) {
                 ui.execute(() -> {
                     synchronized (Engine.this) {
@@ -257,7 +276,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
                     if (closed || token != expected || !isBound() || revision.getAsLong() != policyRevision
                             || Thread.currentThread().isInterrupted()) return null;
                 }
-                DetailMetadata result = repository.resolve(requested, requestedQuery, requestedRaw, requestedTmdb);
+                DetailMetadata result = repository.resolve(requested, requestedQuery, requestedRaw, requestedTmdb, requestedIdentity, requestedImdbId);
                 if (Thread.currentThread().isInterrupted()) return null;
                 ui.execute(() -> {
                     synchronized (Engine.this) {

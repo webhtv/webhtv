@@ -1,5 +1,7 @@
 # META-2 — 通用详情元数据与跨来源匹配
 
+后续实施/验收见 [META-3E — IMDb/Wikidata](META-3E-imdb-wikidata.md)。2026-12-05：META-2与META-3A～3E全部已批准范围均验收完成，5557正式应用已同签名保留数据覆盖更新并验证启动；具体证据与联网验证边界见META-3E最终记录。
+
 关联：[META-1](META-1-generic-detail-skins.md) / PC a1a2ea98f31e38b8de73586999122070e119f26e。Android 起点 35128bacaec297cf3cdb78cce8d98d3ce7139f78（dev2，初始无改动）。用户确认 A + A：两个 Android 端所有既有详情模式可手动跨源匹配；按配置身份 + 站源 key + Vod ID 隔离手动绑定；手动来源优先、缺字段继续补全。
 
 ## 交付范围与接口

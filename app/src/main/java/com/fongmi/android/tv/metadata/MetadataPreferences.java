@@ -20,6 +20,10 @@ public final class MetadataPreferences implements MetadataRepository.Bindings {
     public static void setEnabled(boolean enabled) { setPolicy(ENABLED, enabled); }
     public static boolean isSourceEnabled(Source source) { return Prefers.getBoolean(sourceKey(source), true); }
     public static void setSourceEnabled(Source source, boolean enabled) { setPolicy(sourceKey(source), enabled); }
+    public static boolean isImdbEnabled() { return isEnabled() && Prefers.getBoolean("detail_metadata_imdb", true); }
+    public static void setImdbEnabled(boolean enabled) { setPolicy("detail_metadata_imdb", enabled); }
+    public static boolean isWikidataEnabled() { return isEnabled() && Prefers.getBoolean("detail_metadata_wikidata", true); }
+    public static void setWikidataEnabled(boolean enabled) { setPolicy("detail_metadata_wikidata", enabled); }
     public static long policyRevision() { return POLICY_REVISION.get(); }
 
     public static MetadataFieldRules fieldRules() {

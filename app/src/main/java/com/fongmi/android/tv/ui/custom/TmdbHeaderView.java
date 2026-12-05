@@ -24,6 +24,9 @@ import com.fongmi.android.tv.bean.TmdbItem;
 import com.fongmi.android.tv.bean.TmdbVideo;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.service.OmdbService;
+import com.fongmi.android.tv.metadata.MetadataPreferences;
+import com.fongmi.android.tv.metadata.MetadataFieldRules;
+import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.service.PersonalRecommendationService;
 import com.fongmi.android.tv.ui.adapter.TmdbCastAdapter;
 import com.fongmi.android.tv.ui.adapter.TmdbVideoAdapter;
@@ -1065,6 +1068,7 @@ public class TmdbHeaderView {
     }
 
     private void fetchRatingChipsForDisplay(String imdbId, String omdbApiKey, String cacheKey, String displayKey, ViewGroup container) {
+        long policyRevision = MetadataPreferences.policyRevision();
         backgroundTasks.submit(() -> {
             try {
                 JsonObject jsonObj = OmdbService.fetch(imdbId, omdbApiKey);
@@ -1075,6 +1079,7 @@ public class TmdbHeaderView {
                 if (omdbChips.isEmpty()) return;
 
                 activity.runOnUiThread(() -> {
+                    if (policyRevision != MetadataPreferences.policyRevision()) return;
                     if (headerRoot == null) return;
                     if (!(container.getTag() instanceof String) || !displayKey.equals(container.getTag())) return;
                     putRatingDisplayChips(displayKey, omdbChips);
@@ -1129,9 +1134,10 @@ public class TmdbHeaderView {
             return;
         }
         for (String[] chip : chips) {
+            if ("IMDB".equals(chip[0]) && !showImdbRating()) continue;
             container.addView(createRatingChip(chip[0], chip[1], chip[2]));
         }
-        setRatingContainerVisible(container, true);
+        setRatingContainerVisible(container, container.getChildCount() > 0);
     }
 
     private void setRatingContainerVisible(ViewGroup container, boolean visible) {
@@ -1317,6 +1323,7 @@ public class TmdbHeaderView {
      * 异步请求 OMDB 并渲染多来源评分。匹配不到数据时保持隐藏。
      */
     private void fetchOmdbRatings(String imdbId, String omdbApiKey, String cacheKey, com.google.android.material.textview.MaterialTextView label, View scroll, ViewGroup container) {
+        long policyRevision = MetadataPreferences.policyRevision();
         backgroundTasks.submit(() -> {
             try {
                 JsonObject jsonObj = OmdbService.fetch(imdbId, omdbApiKey);
@@ -1335,6 +1342,7 @@ public class TmdbHeaderView {
                 if (chips.isEmpty()) return;
 
                 activity.runOnUiThread(() -> {
+                    if (policyRevision != MetadataPreferences.policyRevision()) return;
                     if (headerRoot == null) return;
                     if (!(container.getTag() instanceof String) || !cacheKey.equals(container.getTag())) return;
                     renderSourceRatingChips(label, scroll, container, chips);
@@ -1353,6 +1361,7 @@ public class TmdbHeaderView {
             return;
         }
         for (String[] chip : chips) {
+            if ("IMDB".equals(chip[0]) && !showImdbRating()) continue;
             container.addView(createSourceRatingChip(chip[0], chip[1], chip[2]));
         }
         label.setVisibility(View.VISIBLE);
@@ -1360,7 +1369,7 @@ public class TmdbHeaderView {
     }
 
     private String omdbRatingCacheKey(String imdbId, String omdbApiKey) {
-        return imdbId + "|" + omdbApiKey;
+        return imdbId + "|" + omdbApiKey + "|" + MetadataPreferences.policyRevision();
     }
 
     private java.util.List<String[]> getCachedOmdbRatingChips(String key) {
@@ -1380,12 +1389,23 @@ public class TmdbHeaderView {
     /**
      * 从 OMDB 响应组装评分卡片数据：每项为 {平台名, 评分文本, 颜色}。
      */
+    private java.util.function.BooleanSupplier metadataRatingsOwned = () -> true;
+
+    public void setMetadataRatingsOwned(java.util.function.BooleanSupplier owned) {
+        metadataRatingsOwned = owned;
+    }
+
+    private boolean showImdbRating() {
+        return !metadataRatingsOwned.getAsBoolean() && MetadataPreferences.isImdbEnabled() && MetadataPreferences.isSourceEnabled(DetailMetadata.Source.TMDB)
+                && MetadataPreferences.fieldRules().rule(MetadataFieldRules.Field.RATING).order().contains(MetadataFieldRules.Origin.IMDB);
+    }
+
     private java.util.List<String[]> buildRatingChips(JsonObject jsonObj) {
         java.util.List<String[]> chips = new java.util.ArrayList<>();
 
         // IMDb 评分（附投票数）
         String imdbRating = optString(jsonObj, "imdbRating");
-        if (!TextUtils.isEmpty(imdbRating)) {
+        if (OmdbService.rating(jsonObj) != null && showImdbRating()) {
             String votes = optString(jsonObj, "imdbVotes");
             String text = buildImdbRatingText(imdbRating, votes);
             chips.add(new String[]{"IMDB", text, "#F5C518"});
@@ -2294,6 +2314,7 @@ public class TmdbHeaderView {
                                           com.google.android.material.textview.MaterialTextView imdbRatingView,
                                           com.google.android.material.textview.MaterialTextView rottenRatingView,
                                           com.google.android.material.textview.MaterialTextView metacriticRatingView) {
+        long policyRevision = MetadataPreferences.policyRevision();
         backgroundTasks.submit(() -> {
             try {
                 JsonObject jsonObj = OmdbService.fetch(imdbId, omdbApiKey);
@@ -2312,9 +2333,10 @@ public class TmdbHeaderView {
                 final String finalRottenRating = rottenRating;
                 final String finalMetacriticRating = metacriticRating;
                 activity.runOnUiThread(() -> {
+                    if (policyRevision != MetadataPreferences.policyRevision()) return;
                     if (headerRoot == null) return;
                     if (!(container.getTag() instanceof String) || !imdbId.equals(container.getTag())) return;
-                    setExternalRating(imdbRatingView, finalImdbRating);
+                    setExternalRating(imdbRatingView, showImdbRating() ? finalImdbRating : "");
                     setExternalRating(rottenRatingView, finalRottenRating);
                     setExternalRating(metacriticRatingView, finalMetacriticRating);
                 });

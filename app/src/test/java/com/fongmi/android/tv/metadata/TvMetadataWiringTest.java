@@ -204,7 +204,8 @@ public class TvMetadataWiringTest {
         assertTrue(chain.contains("mBinding.following.setNextFocusRightId(afterFollowing)"));
         assertTrue(chain.contains("mBinding.tmdbRematch.setNextFocusRightId(afterRematch)"));
         assertTrue(chain.contains("mMetadataGalleryAction.setNextFocusLeftId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep)"));
-        assertTrue(chain.contains("mMetadataGalleryAction.setNextFocusRightId(View.NO_ID)"));
+        assertTrue(chain.contains("if (comments) mMetadataGalleryAction.setNextFocusRightId(commentsId)"));
+        assertTrue(chain.contains("else mMetadataGalleryAction.setNextFocusRightId(peopleId)"));
         assertFalse("Late photo callbacks must not steal episode focus", chain.contains("requestFocus("));
         assertTrue(chain.contains("mMetadataGalleryAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep)"));
         assertTrue(chain.contains("mMetadataGalleryAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId)"));

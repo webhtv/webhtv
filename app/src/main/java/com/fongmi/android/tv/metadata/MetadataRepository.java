@@ -36,6 +36,11 @@ public final class MetadataRepository {
     private final Supplier<MetadataFieldRules> fieldRules;
     private final LongSupplier policyRevision;
 
+    public interface ImdbRatings {
+        Rating resolve(Identity identity, String language, String trustedImdbId);
+    }
+    private ImdbRatings imdbRatings = (identity, language, id) -> null;
+
     public interface Bindings {
         Identity get(Resource resource);
         void put(Resource resource, Identity identity);
@@ -78,6 +83,8 @@ public final class MetadataRepository {
         this.fieldRules = rules;
         this.policyRevision = revision;
     }
+
+    public MetadataRepository withImdbRatings(ImdbRatings ratings) { this.imdbRatings = ratings; return this; }
 
     public Availability availability(Resource resource, Source source) {
         MetadataProvider provider = providers.get(source);
@@ -126,6 +133,10 @@ public final class MetadataRepository {
     }
 
     public DetailMetadata resolve(Resource resource, Query query, DetailMetadata raw, DetailMetadata tmdb) {
+        return resolve(resource, query, raw, tmdb, null, "");
+    }
+
+    public DetailMetadata resolve(Resource resource, Query query, DetailMetadata raw, DetailMetadata tmdb, Identity tmdbIdentity, String trustedImdbId) {
         MetadataFieldRules rules = fieldRules.get();
         if (rules == null) rules = MetadataFieldRules.defaults();
         final DetailMetadata baseline = raw == null ? DetailMetadata.EMPTY : raw;
@@ -137,10 +148,14 @@ public final class MetadataRepository {
                 if (people != null && people.source != pin.source()) peopleScopes.remove(resource);
             }
         }
+        Map<Source, Identity> identities = new EnumMap<>(Source.class);
+        if (pin != null && availability(resource, pin.source()) == Availability.AVAILABLE) identities.put(pin.source(), pin);
+        if (tmdbIdentity != null && availability(resource, Source.TMDB) == Availability.AVAILABLE) identities.putIfAbsent(Source.TMDB, tmdbIdentity);
         Map<Origin, DetailMetadata> loaded = new EnumMap<>(Origin.class);
         loaded.put(Origin.SOURCE, baseline);
         java.util.function.Function<Origin, DetailMetadata> snapshot = origin -> {
             if (loaded.containsKey(origin)) return loaded.get(origin);
+            if (origin == Origin.IMDB) return null;
             Source source = Source.valueOf(origin.name());
             DetailMetadata value = null;
             if (pin != null && pin.source() == source) {
@@ -148,7 +163,7 @@ public final class MetadataRepository {
                 if (value != null && !stopped()) remember(selectedSnapshots, new PinnedKey(resource, pin), value);
             } else if (source != Source.TMDB && !stopped()) {
                 Identity match = autoMatch(resource, source, query);
-                if (match != null) value = load(resource, match, query.language());
+                if (match != null) { identities.put(source, match); value = load(resource, match, query.language()); }
             }
             if (source == Source.TMDB && (pin == null || pin.source() != Source.TMDB)) value = tmdb;
             loaded.put(origin, value);
@@ -165,10 +180,36 @@ public final class MetadataRepository {
             }
             values.put(field, value.isEmpty() ? fieldValue(baseline, field) : value);
         }
-        Map<Source, Rating> ratings = new LinkedHashMap<>();
+        Map<DetailMetadata.RatingSource, Rating> ratings = new LinkedHashMap<>();
         Rule ratingRule = rules.rule(Field.RATING);
         for (Origin origin : effectiveOrder(ratingRule, pin)) {
             if (stopped()) break;
+            if (origin == Origin.IMDB) {
+                List<Source> candidates = new ArrayList<>();
+                if (pin != null) candidates.add(pin.source());
+                for (Source source : Source.values()) if (!candidates.contains(source)) candidates.add(source);
+                if (trustedImdbId != null && trustedImdbId.matches("tt[0-9]{7,10}")
+                        && (pin == null || pin.equals(tmdbIdentity))
+                        && availability(resource, Source.TMDB) == Availability.AVAILABLE) {
+                    Rating rating = imdbRatings.resolve(identities.get(Source.TMDB), query.language(), trustedImdbId);
+                    if (rating != null) ratings.putIfAbsent(rating.source(), rating);
+                }
+                for (Source source : candidates) {
+                    if (ratings.containsKey(DetailMetadata.RatingSource.IMDB)) break;
+                    if (availability(resource, source) != Availability.AVAILABLE || stopped()) continue;
+                    Identity identity = identities.get(source);
+                    if (identity == null && source != Source.TMDB) {
+                        snapshot.apply(Origin.valueOf(source.name()));
+                        identity = identities.get(source);
+                    }
+                    String hint = source == Source.TMDB && (pin == null || pin.source() != Source.TMDB || pin.equals(tmdbIdentity)) ? trustedImdbId : "";
+                    if (identity == null && hint.isEmpty()) continue;
+                    Rating rating = imdbRatings.resolve(identity, query.language(), hint);
+                    if (rating != null) { ratings.putIfAbsent(rating.source(), rating); break; }
+                }
+                if (ratingRule.mode() == Mode.PRIORITY && !ratings.isEmpty()) break;
+                continue;
+            }
             DetailMetadata value = snapshot.apply(origin);
             if (value == null) continue;
             for (Rating rating : value.ratings()) if (rating.source().name().equals(origin.name()))
@@ -348,7 +389,7 @@ public final class MetadataRepository {
     }
 
     public MetadataPeople.Person person(MetadataPeople.Scope scope, MetadataPeople.Ref ref, String language) throws Exception {
-        return peopleSection(scope, ref, () -> providers.get(ref.source()).person(scope.resource(), ref, DetailMetadata.text(language)),
+        return peopleSection(scope, ref, () -> MetadataPeopleEnrichment.fill(providers.get(ref.source()).person(scope.resource(), ref, DetailMetadata.text(language)), DetailMetadata.text(language)),
                 person -> {
                     if (!person.ref().equals(ref) || person.name().isEmpty()) throw new IllegalArgumentException("Invalid person identity");
                 });

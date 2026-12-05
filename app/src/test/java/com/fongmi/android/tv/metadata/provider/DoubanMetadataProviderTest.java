@@ -280,7 +280,7 @@ public class DoubanMetadataProviderTest {
         assertEquals("想见你", metadata.title());
         assertEquals(2019, metadata.year());
         assertEquals("https://img.example/poster.jpg", metadata.poster());
-        assertEquals(Source.DOUBAN, metadata.rating().source());
+        assertEquals(DetailMetadata.RatingSource.DOUBAN, metadata.rating().source());
         assertEquals(9.3, metadata.rating().value(), 0.01);
         DetailMetadata rejected = DoubanMetadataProvider.parseDetail("{\"code\":403,\"msg\":\"forbidden\"}", candidate);
         assertEquals("想见你", rejected.title());

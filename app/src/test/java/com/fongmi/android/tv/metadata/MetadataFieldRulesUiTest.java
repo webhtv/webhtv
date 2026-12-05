@@ -26,8 +26,9 @@ public class MetadataFieldRulesUiTest {
             assertFalse(text.contains("metadataFieldRules.setEnabled"));
         }
         String tv = source("leanback/java/com/fongmi/android/tv/ui/activity/SettingTmdbActivity.java");
-        assertTrue(tv.contains("enabled ? R.id.metadataDouban : R.id.metadataFieldRules"));
-        assertTrue(tv.contains("mBinding.metadataFieldRules.setNextFocusUpId(enabled ? R.id.metadataBangumi : R.id.metadataEnabled)"));
+        assertTrue(tv.contains("enabled ? R.id.metadataDouban : R.id.metadataTerms"));
+        assertTrue(tv.contains("mBinding.metadataFieldRules.setNextFocusUpId(R.id.metadataTerms)"));
+        assertTrue(tv.contains("mBinding.metadataTerms.setNextFocusUpId(enabled ? R.id.metadataWikidata : R.id.metadataEnabled)"));
         assertTrue(tv.contains("mBinding.tmdbSource.setNextFocusUpId(R.id.metadataFieldRules)"));
     }
     @Test public void editorOnlyWritesFieldPolicyAndPreservesGlobalPreferences() throws Exception {

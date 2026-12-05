@@ -115,7 +115,7 @@ public class MobileMetadataWiringTest {
         assertTrue(overlay.contains("R.id.tmdbFusionSubtitle"));
         assertTrue(overlay.contains("metadataFusionSubtitle"));
         String subtitle = block(source, "private String metadataFusionSubtitle(");
-        assertTrue(subtitle.contains("DetailMetadata.Source.TMDB"));
+        assertTrue(subtitle.contains("DetailMetadata.RatingSource.TMDB"));
         assertTrue(subtitle.contains("metadata.ratings()"));
         String refresh = block(source, "private void refreshTmdbEpisodeTitles()");
         assertTrue(refresh.indexOf("restoreMetadataViews()") >= 0);

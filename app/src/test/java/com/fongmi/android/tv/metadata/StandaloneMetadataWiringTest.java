@@ -113,9 +113,9 @@ public class StandaloneMetadataWiringTest {
         String sync = method(source, "private void syncLegacyRatingVisibility()", "private String ratingSourceLabel");
         assertTrue(sync.contains("metadataOverlay != null"));
         assertTrue(sync.contains("metadataOverlay.ratings()"));
-        assertTrue(sync.contains("DetailMetadata.Source.TMDB"));
-        assertTrue(sync.contains("DetailMetadata.Source.BANGUMI"));
-        assertTrue(sync.contains("DetailMetadata.Source.DOUBAN"));
+        assertTrue(sync.contains("DetailMetadata.RatingSource.TMDB"));
+        assertTrue(sync.contains("DetailMetadata.RatingSource.BANGUMI"));
+        assertTrue(sync.contains("DetailMetadata.RatingSource.DOUBAN"));
         assertTrue(sync.contains("View.GONE : View.VISIBLE"));
         assertFalse(sync.contains("removeView"));
         assertFalse(sync.contains("fetch"));
