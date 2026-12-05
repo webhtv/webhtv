@@ -974,6 +974,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setSub(Sub sub) {
+        if (sub == null || sub.isEmpty()) return;
         if (spec != null) spec.setSub(sub);
         setMediaItem();
     }
