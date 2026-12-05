@@ -36,6 +36,16 @@ import java.util.Map;
 @Root(name = "rss", strict = false)
 public class Result implements Parcelable {
 
+    private transient com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata inputDiagnostics;
+
+    public com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata getInputDiagnostics() {
+        return inputDiagnostics;
+    }
+
+    public void setInputDiagnostics(com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata metadata) {
+        inputDiagnostics = metadata;
+    }
+
     @Path("class")
     @ElementList(entry = "ty", required = false, inline = true)
     @SerializedName("class")

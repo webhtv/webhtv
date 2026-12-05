@@ -40,8 +40,11 @@ final class MpvDiagnosticCollector {
     private volatile boolean closed;
     // Controller requests may advance before the native thread finishes the previous file.
     private volatile Context nativeOwner = UNRESOLVED;
-    private Context pendingLoadOwner;
-    private long nativeGeneration = -1, loadSequence, pendingLoadId;
+    record LoadRequest(long id, Context owner, long startedAtMs) {}
+    private LoadRequest pendingLoad;
+    private boolean overlappingLoads;
+    private long nativeLoadId;
+    private long nativeGeneration = -1, loadSequence;
     private final Map<String, MpvPropertySnapshot.DiagnosticValue> emitted = new java.util.HashMap<>();
     private final Set<String> emittedMissing = new java.util.HashSet<>();
     private MpvPropertySnapshot.TrackList emittedTracks;
@@ -78,16 +81,50 @@ final class MpvDiagnosticCollector {
         if (PlaybackDiagnosticCollector.enabled()) { capture(); health(); }
     }
 
-    synchronized long loadRequested() {
-        Context owner = log.context();
-        // The public START_FILE callback has no playlist entry ID. Never guess across
-        // overlapping attempts, including load commands whose return has not arrived.
-        pendingLoadOwner = pendingLoadOwner == null || pendingLoadOwner == owner ? owner : UNRESOLVED;
-        return pendingLoadId = ++loadSequence;
+    synchronized LoadRequest loadRequested(long startedAtMs) {
+        if (!PlaybackDiagnosticCollector.enabled()) {
+            pendingLoad = null;
+            overlappingLoads = false;
+            return null;
+        }
+        LoadRequest request = new LoadRequest(++loadSequence, log.context(), startedAtMs);
+        if (pendingLoad != null || overlappingLoads) {
+            pendingLoad = null;
+            overlappingLoads = true;
+        } else pendingLoad = request;
+        loadCommand(request, null, "submitted");
+        return request;
     }
 
-    synchronized void loadReturned(long requestId, int result) {
-        if (result < 0 && pendingLoadId == requestId) pendingLoadOwner = null;
+    synchronized void loadReturned(LoadRequest request, int result) {
+        loadFinished(request, result, "returned");
+    }
+
+    synchronized void loadThrew(LoadRequest request) {
+        loadFinished(request, null, "threw");
+    }
+
+    private void loadFinished(LoadRequest request, Integer result, String phase) {
+        if (request == null) return;
+        if (result == null || result < 0) {
+            if (pendingLoad == request) pendingLoad = null;
+            if (nativeLoadId == request.id()) {
+                nativeLoadId = 0;
+                nativeOwner = UNRESOLVED;
+            }
+        }
+        loadCommand(request, result, phase);
+    }
+
+    private void loadCommand(LoadRequest request, Integer result, String phase) {
+        log.emit(request.owner(), "mpv.command.result", "mpv-command-wrapper",
+                "java-load-request-context; candidate-not-native-identity", e -> {
+                    e.observed("operation", "loadfile").observed("operationId", request.id()).observed("phase", phase)
+                            .observed("durationMs", request.startedAtMs() < 0 || "submitted".equals(phase)
+                                    ? -1 : SystemClock.elapsedRealtime() - request.startedAtMs());
+                    if (result == null) e.unknown("errorCode", UNKNOWN);
+                    else e.observed("errorCode", result);
+                });
     }
 
     synchronized void nativeLog(String prefix, int level, String text) {
@@ -117,7 +154,7 @@ final class MpvDiagnosticCollector {
             lastVideoFailure = safe.substring(0, Math.min(240, safe.length()));
         }
         log.emitNative(nativeOwner, boundary ? "mpv.decoder.attempt" : "mpv.native.output", "mpv-log-callback", "native-load-start-context; log-media-unconfirmed", prefix, e -> {
-            e.severity(severity).observed("nativePrefix", prefix).observed("nativeLevel", level).observed("count", sourceSeq)
+            e.severity(severity).observed("nativePrefix", prefix).observed("nativeLevel", level).observed("count", sourceSeq).observed("propertyGeneration", nativeGeneration)
                     .observed("stage", stage).message(bounded);
             if (boundary) e.inferred().pin(cacheId + "-last-boundary");
             if (lookup || videoFailure) e.unknown("operation", UNKNOWN).observed("nativeHook", "legacy text; correlate with packaged AV-DIAG-01-v1 operation events");
@@ -146,7 +183,7 @@ final class MpvDiagnosticCollector {
         boolean failed = code != null && code < 0 || Set.of("query-failed", "jvm-unavailable", "no-eligible-candidate", "null").contains(values.getOrDefault("outcome", ""));
         if (!audio && failed) lastVideoFailure = text.substring(0, Math.min(240, text.length()));
         log.emitNative(nativeOwner, event, "packaged-native-hook-v1", "native-load-start-context; log-media-unconfirmed", prefix, e -> {
-            e.observed("nativePrefix", prefix).observed("nativeLevel", level).observed("count", sourceSeq)
+            e.observed("nativePrefix", prefix).observed("nativeLevel", level).observed("count", sourceSeq).observed("propertyGeneration", nativeGeneration)
                     .observed("nativeHook", "AV-DIAG-01-v1").observed("operation", values.get("operation"))
                     .observed("phase", values.get("phase")).observed("result", values.get("outcome")).message(text);
             if (failed) e.severity("error").pin(cacheId + "-native-hook-failure");
@@ -178,18 +215,24 @@ final class MpvDiagnosticCollector {
 
     synchronized void event(int event, long propertyGeneration) {
         if (event == MPVLib.MpvEvent.MPV_EVENT_START_FILE) {
-            nativeOwner = pendingLoadOwner == null ? UNRESOLVED : pendingLoadOwner;
-            pendingLoadOwner = null; nativeGeneration = propertyGeneration; lastVideoFailure = null;
+            nativeOwner = pendingLoad == null ? UNRESOLVED : pendingLoad.owner();
+            nativeLoadId = pendingLoad == null ? 0 : pendingLoad.id();
+            pendingLoad = null; overlappingLoads = false; nativeGeneration = propertyGeneration; lastVideoFailure = null;
             emitted.clear(); emittedMissing.clear(); emittedTracks = null;
         } else if (event == MPVLib.MpvEvent.MPV_EVENT_QUEUE_OVERFLOW) {
             // A dropped start/end boundary invalidates media association until a new load.
-            nativeOwner = UNRESOLVED; pendingLoadOwner = null; lastVideoFailure = null;
+            nativeOwner = UNRESOLVED; nativeLoadId = 0; pendingLoad = null; overlappingLoads = false; lastVideoFailure = null;
         }
         if (!PlaybackDiagnosticCollector.enabled()) return;
         capture();
         if (event == MPVLib.MpvEvent.MPV_EVENT_QUEUE_OVERFLOW) nativeOverflow++;
-        log.emit(nativeOwner, "mpv.event", "mpv-event-callback", "native-load-start-context", e -> e.observed("value", event).observed("propertyGeneration", propertyGeneration)
-                .observed("stage", event == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART ? "playback-restart; not frame-present" : "native-event"));
+        log.emit(nativeOwner, "mpv.event", "mpv-event-callback",
+                "native-load-start-context; java-load-candidate; media-unconfirmed", e -> {
+                    e.observed("value", event).observed("propertyGeneration", propertyGeneration)
+                            .observed("stage", event == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART ? "playback-restart; not frame-present" : "native-event");
+                    if (nativeLoadId == 0) e.unknown("operationId", UNKNOWN);
+                    else e.observed("operationId", nativeLoadId);
+                });
         health();
     }
 

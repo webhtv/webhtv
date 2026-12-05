@@ -281,6 +281,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         this.retriedFormat = false;
         player.setPlaybackTraceId(spec.getPlaybackTraceId());
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "start mpv decode=%d position=%d play=%s urlLen=%d headers=%d", decode, position, playWhenReady, spec.getUrl() == null ? 0 : spec.getUrl().length(), spec.getHeaders() == null ? 0 : spec.getHeaders().size());
+        com.fongmi.android.tv.player.PlaybackInputDiagnostics.finalInput(spec, position);
         MediaItem item = preparedItem == null ? mediaItemForPlayback(spec) : preparedItem;
         if (position > 0) player.setMediaItem(item, position);
         else player.setMediaItem(item);

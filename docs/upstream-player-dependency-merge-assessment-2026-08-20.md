@@ -6,6 +6,7 @@
 
 - 2026-12-02 移动端音频交互适配。[手机音频小窗](MOBILE-AUDIO-MINI-player.md)
 
+- 2026-12-05 `AV-DIAG-01` [输入指纹与MPV加载时序补强](AV-DIAG-01-playback-diagnostics.md#18-输入指纹与mpv加载时序补强2026-12-05)：用户批准App诊断实施；基线 `9b769c3bcfd133f8dc902f7391b7d25f8cb5cdab`，guard `AV-DIAG-01-INPUT-LOAD`。App诊断已实现，40项定向测试、Leanback arm64 Debug构建及Mobile Java编译通过；不改native/播放策略，未安装/推送，不声称原播放故障已修复。本guard原子提交和恢复tag收尾。
 - 2026-09-18 `AV-DIAG-01` [14.18 单视频轨无效重选与重复能力日志优化](AV-DIAG-01-playback-diagnostics.md#1418-单视频轨无效重选与重复能力日志优化2026-09-18)：两项优化已实现，32项定向用例通过；日志35的18次实际查询回放将候选事件从222条减至56条。TV32快速Release在3分12秒内打包成功，APK/ZIP/签名证据及SHA-256见唯一文档；未安装、实际电视掉帧收益待在线日志对照。guard `AV-DIAG-01-EXO-RESELECT`，基线 `4818057cd64c2c62c94e7208d9121719b4d11fe0`，保护104个 `app/.cxx/` 文件；仅App Java和定向测试，native保持；本单元原子提交/tag收尾。
 
 - 2026-09-17 `C-AVS3` [AVS3 视频解码](C-AVS3-video-decoding.md)：HPM 15.0 的0x32软件后端已提交 `edf4324034fe1681a658dd4557dd8451fcfdb792`，用户接受设备4K50软件吞吐限制；重复续播seek已修复于 `13053755eaea00aa9c6449e8ad55c2ccf1fbc68a`。获批的MPV AVS3 MediaCodec接入已完成双ARM库与Mobile64 APK；ASan/UBSan、完整补丁链、双ABI/16KB/导出、9项Java检查及手机真实JNI/NDK无硬件拒绝通过，guard `C-AVS3-mpv-mediacodec`收尾。硬解出帧/profile/性能仍需具备AVS3硬件的目标设备实测；手动解码、FEL/ASS/软件后端与其他native制品保持。

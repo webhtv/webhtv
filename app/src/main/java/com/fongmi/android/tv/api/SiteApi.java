@@ -16,6 +16,7 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.player.Source;
+import com.fongmi.android.tv.player.PlaybackInputDiagnostics;
 import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy;
 import com.fongmi.android.tv.player.exo.LocalProxyPreloadTask;
@@ -205,7 +206,11 @@ public class SiteApi {
                                        @Nullable PreparedVodPlayer prepared) throws Exception {
         SpiderDebug.log("player", "key=%s,flag=%s,id=%s", key, flag, id);
         Source.get().stop();
-        if (WebHomeInlineVodStore.KEY.equals(key)) return WebHomeInlineVodStore.player(flag, id);
+        if (WebHomeInlineVodStore.KEY.equals(key)) {
+            Result result = WebHomeInlineVodStore.player(flag, id);
+            PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.INLINE);
+            return result;
+        }
         Site site = VodConfig.get().getSite(key);
         Result preparedResult = prepared == null ? null : Result.fromJson(prepared.raw());
         LocalProxyPreloadPolicy.Origin proxyOrigin = prepared == null ? null : LOCAL_PROXY_RAW.get(prepared);
@@ -224,6 +229,7 @@ public class SiteApi {
             }
             SpiderDebug.log("player", playerContent);
             Result result = Result.fromJson(playerContent);
+            PlaybackInputDiagnostics.source(result, usePrepared ? PlaybackInputDiagnostics.Branch.PREPARED_SPIDER : PlaybackInputDiagnostics.Branch.SPIDER);
             if (result.getFlag().isEmpty()) result.setFlag(flag);
             try {
                 result.setUrl(Source.get().fetch(result, playerType));
@@ -232,6 +238,7 @@ public class SiteApi {
                 throw failure;
             }
             result.setHeader(site.getHeader());
+            PlaybackInputDiagnostics.processed(result);
             result.setKey(key);
             if (usePrepared) {
                 adoptLocalProxyPrepared(prepared);
@@ -242,9 +249,11 @@ public class SiteApi {
             String playerContent = usePrepared ? prepared.raw() : call(site, typeFourPlayerParams(flag, id));
             SpiderDebug.log("player", playerContent);
             Result result = Result.fromJson(playerContent);
+            PlaybackInputDiagnostics.source(result, usePrepared ? PlaybackInputDiagnostics.Branch.PREPARED_API : PlaybackInputDiagnostics.Branch.API);
             if (result.getFlag().isEmpty()) result.setFlag(flag);
             result.setUrl(Source.get().fetch(result, playerType));
             result.setHeader(site.getHeader());
+            PlaybackInputDiagnostics.processed(result);
             if (usePrepared) {
                 adoptLocalProxyPrepared(prepared);
                 result.setKey(key);
@@ -256,7 +265,9 @@ public class SiteApi {
             result.setUrl(id);
             result.setParse(0);
             result.setFlag(flag);
+            PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.PUSH);
             result.setUrl(Source.get().fetch(result, playerType));
+            PlaybackInputDiagnostics.processed(result);
             SpiderDebug.log("player", result.toString());
             return result;
         } else {
@@ -266,7 +277,9 @@ public class SiteApi {
             result.setHeader(site.getHeader());
             result.setPlayUrl(site.getPlayUrl());
             result.setParse(Sniffer.isVideoFormat(id) && result.getPlayUrl().isEmpty() ? 0 : 1);
+            PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.DIRECT);
             result.setUrl(Source.get().fetch(result, playerType));
+            PlaybackInputDiagnostics.processed(result);
             SpiderDebug.log("player", result.toString());
             return result;
         }
