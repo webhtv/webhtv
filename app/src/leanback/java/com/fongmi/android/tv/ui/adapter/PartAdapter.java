@@ -7,7 +7,9 @@ import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.AdapterPartBinding;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
@@ -18,6 +20,7 @@ public class PartAdapter extends RecyclerView.Adapter<PartAdapter.ViewHolder> {
     private final OnClickListener mListener;
     private final List<String> mItems;
     private final int maxWidth;
+    private RecyclerView mRecyclerView;
     private int nextFocusDown;
     private int nextFocusUp;
 
@@ -27,15 +30,32 @@ public class PartAdapter extends RecyclerView.Adapter<PartAdapter.ViewHolder> {
         maxWidth = ResUtil.getScreenWidth() - ResUtil.dp2px(48);
     }
 
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        if (mRecyclerView == recyclerView) mRecyclerView = null;
+        super.onDetachedFromRecyclerView(recyclerView);
+    }
+
     public void addAll(List<String> items) {
-        mItems.clear();
-        mItems.addAll(items);
-        notifyDataSetChanged();
+        List<String> copy = items == null ? new ArrayList<>() : new ArrayList<>(items);
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            mItems.addAll(copy);
+            notifyDataSetChanged();
+        });
     }
 
     public void clear() {
-        mItems.clear();
-        notifyDataSetChanged();
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            notifyDataSetChanged();
+        });
     }
 
     public void setNextFocusUp(int nextFocusUp) {
@@ -46,7 +66,7 @@ public class PartAdapter extends RecyclerView.Adapter<PartAdapter.ViewHolder> {
         if (this.nextFocusUp == nextFocusUp && this.nextFocusDown == nextFocusDown) return;
         this.nextFocusUp = nextFocusUp;
         this.nextFocusDown = nextFocusDown;
-        notifyDataSetChanged();
+        RecyclerSafe.updateChildFocusIds(mRecyclerView, R.id.text, nextFocusUp, nextFocusDown);
     }
 
     @Override

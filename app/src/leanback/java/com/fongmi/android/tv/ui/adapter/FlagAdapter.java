@@ -11,6 +11,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.databinding.AdapterFlagBinding;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -20,6 +21,7 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
 
     private final OnClickListener mListener;
     private final List<Flag> mItems;
+    private RecyclerView mRecyclerView;
     private View.OnKeyListener keyListener;
     private int nextFocusDown;
 
@@ -29,23 +31,44 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
         nextFocusDown = R.id.episode;
     }
 
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        if (mRecyclerView == recyclerView) mRecyclerView = null;
+        super.onDetachedFromRecyclerView(recyclerView);
+    }
+
     public void addAll(List<Flag> items) {
-        mItems.clear();
-        mItems.addAll(items);
-        notifyDataSetChanged();
+        List<Flag> copy = items == null ? Collections.emptyList() : new ArrayList<>(items);
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            mItems.addAll(copy);
+            notifyDataSetChanged();
+        });
     }
 
     public void add(Flag item) {
-        mItems.add(item);
-        notifyItemInserted(mItems.size() - 1);
+        if (item == null) return;
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.add(item);
+            notifyItemInserted(mItems.size() - 1);
+        });
     }
 
     public void clear() {
-        mItems.clear();
-        notifyDataSetChanged();
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            notifyDataSetChanged();
+        });
     }
 
     public Flag get(int position) {
+        if (position < 0 || position >= mItems.size()) return new Flag();
         return mItems.get(position);
     }
 
@@ -68,11 +91,12 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
     }
 
     public Flag getActivated() {
+        if (mItems.isEmpty()) return new Flag();
         return mItems.get(getPosition());
     }
 
     public void setSelected(Flag item) {
-        if (mItems.isEmpty()) return;
+        if (mItems.isEmpty() || item == null) return;
         if (indexOf(item) == -1) item.setFlag(mItems.get(0).getFlag());
         for (Flag flag : mItems) flag.setSelected(item);
     }
@@ -80,23 +104,24 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
     public void toggle(Episode item) {
         int flagPosition = getPosition();
         for (int i = 0; i < mItems.size(); i++) mItems.get(i).toggle(flagPosition == i, item);
-        notifyDataSetChanged();
     }
 
     public void reverse() {
-        for (Flag flag : mItems) Collections.reverse(flag.getEpisodes());
-        notifyDataSetChanged();
+        RecyclerSafe.run(mRecyclerView, () -> {
+            for (Flag flag : mItems) Collections.reverse(flag.getEpisodes());
+            notifyDataSetChanged();
+        });
     }
 
     public void setNextFocusDown(int nextFocusDown) {
         if (this.nextFocusDown == nextFocusDown) return;
         this.nextFocusDown = nextFocusDown;
-        notifyDataSetChanged();
+        RecyclerSafe.updateChildFocusIds(mRecyclerView, R.id.text, -1, nextFocusDown);
     }
 
     public void setOnKeyListener(View.OnKeyListener keyListener) {
         this.keyListener = keyListener;
-        notifyDataSetChanged();
+        RecyclerSafe.run(mRecyclerView, this::notifyDataSetChanged);
     }
 
     @Override

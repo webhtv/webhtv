@@ -27,6 +27,7 @@ import com.fongmi.android.tv.databinding.DialogEpisodeListBinding;
 import com.fongmi.android.tv.ui.adapter.ArrayAdapter;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
 import com.fongmi.android.tv.ui.adapter.FlagAdapter;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -259,7 +260,11 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
     @Override
     public void onItemClick(Flag item) {
         ((FlagAdapter.OnClickListener) requireActivity()).onItemClick(item);
-        flagAdapter.notifyItemRangeChanged(0, flagAdapter.getItemCount());
+        RecyclerSafe.run(binding == null ? null : binding.flag, () -> {
+            if (flagAdapter != null && flagAdapter.getItemCount() > 0) {
+                flagAdapter.notifyItemRangeChanged(0, flagAdapter.getItemCount());
+            }
+        });
         setEpisodes(item);
     }
 
