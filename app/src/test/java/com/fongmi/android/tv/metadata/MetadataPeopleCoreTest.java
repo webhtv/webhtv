@@ -101,7 +101,124 @@ public class MetadataPeopleCoreTest {
         douban.candidates = List.of(candidate(douban.subject), candidate(douban.subject));
         assertNotNull(scope());
         assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, new Query(QUERY.title(), 0, MediaType.MOVIE,"")));
-        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, new Query(QUERY.title(), 2023, MediaType.UNKNOWN,"")));
+    }
+
+    @Test public void unknownQueryUsesUniqueTypedFreshMatchWhenTmdbIsNotConfigured() throws Exception {
+        tmdb.available = Availability.NOT_CONFIGURED;
+        Query query = new Query(QUERY.title(), 2023, MediaType.UNKNOWN, "zh-CN");
+        douban.candidates = List.of(new Candidate(douban.subject, "Ｐｅｏｐｌｅ　ＭＯＶＩＥ", 2023, ""));
+        Scope accepted = repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query);
+        assertNotNull(accepted);
+        assertEquals(douban.subject, accepted.subject());
+        assertEquals(List.of(douban.credit), repository.people(accepted, query.language()));
+        assertEquals(query, douban.lastQuery);
+        assertEquals(1, douban.searchCalls);
+        assertEquals(0, tmdb.calls);
+    }
+
+    @Test public void unknownQueryWithoutTmdbAcceptsOneDistinctMovieOrTvIdentity() throws Exception {
+        MetadataRepository keyless = new MetadataRepository(List.of(douban), new MetadataRepository.Bindings() {
+            public Identity get(Resource resource) { return pins.get(resource); }
+            public void put(Resource resource, Identity identity) { pins.put(resource, identity); }
+            public void clear(Resource resource) { pins.remove(resource); }
+        }, source -> true, Clock.systemUTC());
+        Query query = new Query(QUERY.title(), 2023, MediaType.UNKNOWN, "");
+        assertEquals(List.of(Source.DOUBAN), keyless.peopleSources(RESOURCE));
+        for (MediaType type : List.of(MediaType.MOVIE, MediaType.TV)) {
+            Identity identity = new Identity(Source.DOUBAN, type, "31");
+            douban.candidates = List.of(candidate(identity), candidate(identity));
+            Scope accepted = keyless.resolvePeopleScope(RESOURCE, Source.DOUBAN, query);
+            assertNotNull(accepted);
+            assertEquals(identity, accepted.subject());
+            assertEquals(List.of(douban.credit), keyless.people(accepted, ""));
+        }
+        assertEquals(2, douban.searchCalls);
+    }
+
+    @Test public void unknownQueryRejectsMovieTvAndMultipleIdAmbiguity() throws Exception {
+        Query query = new Query(QUERY.title(), 2023, MediaType.UNKNOWN, "");
+        for (Identity other : List.of(new Identity(Source.DOUBAN, MediaType.TV, "31"),
+                new Identity(Source.DOUBAN, MediaType.MOVIE, "32"))) {
+            douban.candidates = List.of(candidate(douban.subject), candidate(other), candidate(douban.subject));
+            assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query));
+        }
+        assertEquals(2, douban.searchCalls);
+    }
+
+    @Test public void unknownQueryStillRequiresTitleYearAndResolvedCandidateType() throws Exception {
+        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, new Query(QUERY.title(), 0, MediaType.UNKNOWN, "")));
+        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, new Query(" ", 2023, MediaType.UNKNOWN, "")));
+        assertEquals(0, douban.searchCalls);
+        Query query = new Query(QUERY.title(), 2023, MediaType.UNKNOWN, "");
+        for (Candidate invalid : List.of(
+                new Candidate(douban.subject, QUERY.title(), 0, ""),
+                new Candidate(douban.subject, QUERY.title(), 2022, ""),
+                new Candidate(douban.subject, "Another title", 2023, ""),
+                candidate(new Identity(Source.DOUBAN, MediaType.UNKNOWN, "31")))) {
+            douban.candidates = List.of(invalid);
+            assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query));
+        }
+        assertEquals(4, douban.searchCalls);
+    }
+
+    @Test public void unknownQueryCannotUseScalarCacheAfterFreshEmptyOrError() throws Exception {
+        Query query = new Query(QUERY.title(), 2023, MediaType.UNKNOWN, "");
+        assertEquals(List.of(candidate(douban.subject)), repository.search(RESOURCE, Source.DOUBAN, query));
+        douban.candidates = List.of();
+        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query));
+        douban.error = new IOException("fresh people search failed");
+        assertSame(douban.error, assertThrows(IOException.class,
+                () -> repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query)));
+        assertEquals(2, douban.searchCalls);
+        assertEquals(List.of(candidate(douban.subject)), repository.search(RESOURCE, Source.DOUBAN, query));
+        assertEquals(0, tmdb.searchCalls + bangumi.searchCalls);
+    }
+
+    @Test public void unknownQueryKeepsSourcePolicyAndInFlightInvalidationGates() throws Exception {
+        Query query = new Query(QUERY.title(), 2023, MediaType.UNKNOWN, "");
+        disabled.add(Source.DOUBAN);
+        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query));
+        disabled.clear();
+        rules = rules.withRule(Field.PEOPLE, new Rule(Mode.PRIORITY, List.of()));
+        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query));
+        assertEquals(0, douban.searchCalls);
+        rules = MetadataFieldRules.defaults();
+        douban.after = () -> revision.addAndGet(2);
+        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query));
+        douban.after = repository::clearCache;
+        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query));
+        douban.after = () -> {};
+        Scope accepted = repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query);
+        assertNotNull(accepted);
+        assertTrue(repository.peopleCurrent(accepted));
+        assertEquals(3, douban.searchCalls);
+    }
+
+    @Test public void unavailableTmdbPinDoesNotAuthorizeRawQueryFallback() throws Exception {
+        assertTrue(repository.pin(RESOURCE, tmdb.subject));
+        tmdb.available = Availability.NOT_CONFIGURED;
+        Query query = new Query(QUERY.title(), 2023, MediaType.UNKNOWN, "");
+        repository.resolve(RESOURCE, query, DetailMetadata.EMPTY, null);
+        assertNull(repository.resolvePeopleScope(RESOURCE, Source.DOUBAN, query));
+        assertEquals(0, douban.searchCalls);
+        assertEquals(tmdb.subject, repository.pinned(RESOURCE));
+    }
+
+    @Test public void doubanPinCannotSupplyBackdropWhenFieldExcludesDouban() {
+        assertTrue(repository.pin(RESOURCE, douban.subject));
+        douban.metadata = new DetailMetadata("Pinned title", "", "", "https://img.test/douban-landscape.jpg", 2023, "", "", "", "", null);
+        DetailMetadata raw = new DetailMetadata("Raw title", "", "", "https://img.test/source.jpg", 2023, "", "", "", "", null);
+        rules = rules.withRule(Field.TITLE, new Rule(Mode.PRIORITY, List.of(Origin.SOURCE)))
+                .withRule(Field.POSTER, new Rule(Mode.PRIORITY, List.of(Origin.DOUBAN, Origin.SOURCE)));
+        for (List<Origin> order : List.of(List.<Origin>of(), List.of(Origin.SOURCE), List.of(Origin.TMDB, Origin.SOURCE))) {
+            rules = rules.withRule(Field.BACKDROP, new Rule(Mode.PRIORITY, order));
+            DetailMetadata resolved = repository.resolve(RESOURCE, QUERY, raw, null);
+            assertEquals(raw.backdrop(), resolved.backdrop());
+            assertEquals("Pinned title", resolved.title());
+        }
+        rules = rules.withRule(Field.BACKDROP, new Rule(Mode.PRIORITY, List.of(Origin.DOUBAN, Origin.SOURCE)));
+        assertEquals(douban.metadata.backdrop(), repository.resolve(RESOURCE, QUERY, raw, null).backdrop());
+        assertEquals(douban.subject, repository.pinned(RESOURCE));
     }
 
     @Test public void sameSourcePinSkipsSearchAndCrossPinRequiresCurrentSnapshot() throws Exception {

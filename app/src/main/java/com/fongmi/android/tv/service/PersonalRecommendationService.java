@@ -393,6 +393,16 @@ public class PersonalRecommendationService {
         private Photos() {}
 
         public static List<String> parse(String body, String expectedId) {
+            return parse(body, expectedId, false);
+        }
+
+        public static String backdrop(String body, String expectedId) {
+            if (expectedId == null || !expectedId.matches("[1-9][0-9]{0,17}")) return "";
+            List<String> urls = parse(body, expectedId, true);
+            return urls.isEmpty() ? "" : urls.get(0);
+        }
+
+        private static List<String> parse(String body, String expectedId, boolean landscapeOnly) {
             if (isBlank(body) || isChallenge(body)) return List.of();
             try {
                 JsonElement root = JsonParser.parseString(body);
@@ -412,13 +422,13 @@ public class PersonalRecommendationService {
                 for (JsonElement item : items.getAsJsonArray()) {
                     if (!item.isJsonObject()) continue;
                     JsonObject photo = item.getAsJsonObject();
-                    if (!matchesSubject(photo, "subject_id", expectedId)) continue;
+                    if (!matchesSubject(photo, "subject_id", expectedId) || !matchesOwner(photo, expectedId)) continue;
                     JsonElement image = photo.get("image");
                     if (image == null || !image.isJsonObject()) continue;
-                    String url = imageUrl(image.getAsJsonObject(), "large");
-                    if (url.isEmpty()) url = imageUrl(image.getAsJsonObject(), "normal");
+                    String url = imageUrl(image.getAsJsonObject(), "large", landscapeOnly);
+                    if (url.isEmpty()) url = imageUrl(image.getAsJsonObject(), "normal", landscapeOnly);
                     if (!url.isEmpty()) urls.add(url);
-                    if (urls.size() == 24) break;
+                    if (urls.size() == (landscapeOnly ? 1 : 24)) break;
                 }
                 return List.copyOf(urls);
             } catch (RuntimeException ignored) {
@@ -434,9 +444,28 @@ public class PersonalRecommendationService {
             return id.matches("[1-9][0-9]{0,17}") && (expectedId == null || expectedId.equals(id));
         }
 
-        private static String imageUrl(JsonObject image, String tier) {
+        private static boolean matchesOwner(JsonObject photo, String expectedId) {
+            if (!photo.has("owner_uri")) return true;
+            JsonElement owner = photo.get("owner_uri");
+            if (!owner.isJsonPrimitive()) return false;
+            String uri = owner.getAsString();
+            if (!uri.matches("douban://douban[.]com/(movie|tv)/[1-9][0-9]{0,17}")) return false;
+            return expectedId == null || uri.substring(uri.lastIndexOf('/') + 1).equals(expectedId);
+        }
+
+        private static boolean isLandscape(JsonObject size) {
+            try {
+                JsonElement width = size.get("width"), height = size.get("height");
+                if (width == null || height == null || !width.isJsonPrimitive() || !height.isJsonPrimitive()
+                        || !width.getAsJsonPrimitive().isNumber() || !height.getAsJsonPrimitive().isNumber()) return false;
+                int w = width.getAsBigDecimal().intValueExact(), h = height.getAsBigDecimal().intValueExact();
+                return w > h && h > 0;
+            } catch (RuntimeException ignored) { return false; }
+        }
+
+        private static String imageUrl(JsonObject image, String tier, boolean landscapeOnly) {
             JsonElement size = image.get(tier);
-            if (size == null || !size.isJsonObject()) return "";
+            if (size == null || !size.isJsonObject() || landscapeOnly && !isLandscape(size.getAsJsonObject())) return "";
             JsonElement raw = size.getAsJsonObject().get("url");
             if (raw == null || !raw.isJsonPrimitive()) return "";
             String url = raw.getAsString().trim();

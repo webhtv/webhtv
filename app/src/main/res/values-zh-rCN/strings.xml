@@ -2410,7 +2410,8 @@
     <string name="detail_tmdb_cast">演员</string>
     <string name="detail_tmdb_creators">主创团队</string>
     <string name="detail_tmdb_works">猜你喜欢</string>
-    <string name="detail_tmdb_loading_detail">正在加载 TMDB 详情...</string>
+    <string name="detail_tmdb_loading_detail">正在加载详情...</string>
+    <string name="detail_metadata_empty">暂无补充详情</string>
     <string name="detail_episode_detail_title">第 %1$d 集 · %2$s</string>
     <string name="detail_episode_guests">客串演员</string>
     <string name="detail_episode_crew">职员</string>

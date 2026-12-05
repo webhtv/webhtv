@@ -7172,19 +7172,11 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         binding.externalLinksTitle.setVisibility(hasExternalLinks ? View.VISIBLE : View.GONE);
         binding.externalLinksContainer.setVisibility(hasExternalLinks ? View.VISIBLE : View.GONE);
 
-        if (isTmdbSourceOnly()) {
+        if (isTmdbSourceOnly() || tmdbSectionData) {
             binding.tmdbStatus.setVisibility(View.GONE);
-        } else if (!tmdbConfig.isReady()) {
-            binding.tmdbStatus.setVisibility(View.VISIBLE);
-            binding.tmdbStatus.setText(R.string.detail_tmdb_need_key);
-        } else if (!isTmdbAllowedForCurrentSite()) {
-            binding.tmdbStatus.setVisibility(View.VISIBLE);
-            binding.tmdbStatus.setText(R.string.detail_tmdb_site_disabled);
-        } else if (!hasMetadataComments && !hasPhotos && !hasPosters && !hasCast && !hasCreators && !hasRelated && !hasRelatedVideos && !hasPersonalTmdb && !hasPersonalDouban && !hasPersonalAi && !hasExternalLinks) {
-            binding.tmdbStatus.setVisibility(View.VISIBLE);
-            binding.tmdbStatus.setText(R.string.detail_tmdb_empty);
         } else {
-            binding.tmdbStatus.setVisibility(View.GONE);
+            binding.tmdbStatus.setVisibility(View.VISIBLE);
+            binding.tmdbStatus.setText(R.string.detail_metadata_empty);
         }
         binding.metadataCommentsSection.bind(metadataContent, this::showMetadataComments);
         binding.metadataCommentsSection.setVisibility(hasMetadataComments ? View.VISIBLE : View.GONE);

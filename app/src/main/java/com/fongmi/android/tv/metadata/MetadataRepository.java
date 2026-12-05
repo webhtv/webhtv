@@ -9,6 +9,7 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.DetailMetadata.Rating;
 import com.fongmi.android.tv.metadata.MetadataFieldRules.*;
+import com.fongmi.android.tv.metadata.provider.DoubanMetadataProvider;
 import java.util.ArrayList;
 import java.util.function.Supplier;
 
@@ -173,9 +174,17 @@ public final class MetadataRepository {
         for (Field field : Field.values()) {
             if (field == Field.RATING || field == Field.PHOTOS || field == Field.COMMENTS || field == Field.PEOPLE) continue;
             String value = "";
-            for (Origin origin : effectiveOrder(rules.rule(field), pin)) {
+            Rule rule = rules.rule(field);
+            List<Origin> order = field == Field.BACKDROP && pin != null && pin.source() == Source.DOUBAN
+                    && !rule.order().contains(Origin.DOUBAN) ? rule.order() : effectiveOrder(rule, pin);
+            for (Origin origin : order) {
                 if (stopped()) break;
-                value = fieldValue(snapshot.apply(origin), field);
+                DetailMetadata selected = snapshot.apply(origin);
+                value = fieldValue(selected, field);
+                if (value.isEmpty() && field == Field.BACKDROP && origin == Origin.DOUBAN && selected != null
+                        && identities.get(Source.DOUBAN) != null && providers.get(Source.DOUBAN) instanceof DoubanMetadataProvider douban) {
+                    value = douban.backdrop(resource, identities.get(Source.DOUBAN), query.language());
+                }
                 if (!value.isEmpty()) break;
             }
             values.put(field, value.isEmpty() ? fieldValue(baseline, field) : value);
@@ -320,7 +329,7 @@ public final class MetadataRepository {
                         || state.pin.type() == MediaType.UNKNOWN) return null;
                 trusted = new Query(state.selected.title(), state.selected.year(), state.pin.type(), query.language());
             }
-            if (trusted.year() == 0 || trusted.type() == MediaType.UNKNOWN || normalizedTitle(trusted.title()).isEmpty()) return null;
+            if (trusted.year() == 0 || normalizedTitle(trusted.title()).isEmpty()) return null;
             List<Candidate> candidates;
             try {
                 synchronized (this) { if (!peopleStateCurrent(state)) return null; }
@@ -340,7 +349,9 @@ public final class MetadataRepository {
                 if (candidate == null || candidate.identity().source() != source || candidate.title().isEmpty())
                     throw new IllegalArgumentException("Invalid people candidate");
                 Identity candidateId = candidate.identity();
-                if (candidateId.type() != trusted.type() || candidate.year() != trusted.year()
+                if (candidateId.type() == MediaType.UNKNOWN
+                        || (trusted.type() != MediaType.UNKNOWN && candidateId.type() != trusted.type())
+                        || candidate.year() != trusted.year()
                         || !normalizedTitle(candidate.title()).equals(normalizedTitle(trusted.title()))) continue;
                 if (match != null && !match.equals(candidateId)) ambiguous = true;
                 match = candidateId;

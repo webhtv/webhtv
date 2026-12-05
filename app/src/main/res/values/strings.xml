@@ -2462,7 +2462,8 @@
     <string name="detail_tmdb_cast">Cast</string>
     <string name="detail_tmdb_creators">Creators</string>
     <string name="detail_tmdb_works">You Might Like</string>
-    <string name="detail_tmdb_loading_detail">Loading TMDB details...</string>
+    <string name="detail_tmdb_loading_detail">Loading details...</string>
+    <string name="detail_metadata_empty">No additional details</string>
     <string name="detail_episode_detail_title">Episode %1$d · %2$s</string>
     <string name="detail_episode_guests">Guest Cast</string>
     <string name="detail_episode_crew">Crew</string>

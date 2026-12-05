@@ -110,11 +110,18 @@ public final class DoubanMetadataProvider implements MetadataProvider {
             if (!validId(text(row, "id")) || text(row, "name").isEmpty()
                     || row.has("type") && !"celebrity".equals(text(row, "type")))
                 throw new IllegalArgumentException("Invalid celebrity credit");
-            String roles = peopleText(row.get("roles"));
+            String category = text(row, "category");
             String character = text(row, "character");
-            for (CreditKind kind : creditKinds(roles)) {
+            List<CreditKind> kinds = creditKinds(category);
+            String role = character.isEmpty() ? category : character;
+            if (kinds.get(0) == CreditKind.UNKNOWN) {
+                String roles = peopleText(row.get("roles"));
+                kinds = creditKinds(roles);
+                role = roles.isEmpty() ? character : character.isEmpty() ? roles : roles + " / " + character;
+            }
+            for (CreditKind kind : kinds) {
                 result.add(new Credit(new Ref(Source.DOUBAN, text(row, "id"), EntityKind.PERSON), text(row, "name"),
-                        roles.isEmpty() ? character : character.isEmpty() ? roles : roles + " / " + character, peoplePortrait(row), kind));
+                        role, peoplePortrait(row), kind));
             }
         }
         return List.copyOf(result);
@@ -238,6 +245,17 @@ public final class DoubanMetadataProvider implements MetadataProvider {
         if (identity == null || identity.source() != Source.DOUBAN) return null;
         Candidate fallback = findCandidate(identity.id());
         return parseDetail(service.loadDoubanMetadataAbstract(identity.id()), identity.id(), fallback);
+    }
+
+    public String backdrop(Resource resource, Identity identity, String language) {
+        if (availability(resource) != Availability.AVAILABLE || identity == null || identity.source() != Source.DOUBAN
+                || !validId(identity.id()) || identity.type() != MediaType.MOVIE && identity.type() != MediaType.TV) return "";
+        try {
+            return PersonalRecommendationService.Photos.backdrop(
+                    service.loadDoubanMetadataPhotos(identity.id(), identity.type() == MediaType.TV), identity.id());
+        } catch (RuntimeException ignored) {
+            return "";
+        }
     }
 
     @Override public List<String> photos(Resource resource, Identity identity, String language) {
