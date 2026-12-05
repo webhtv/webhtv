@@ -797,3 +797,17 @@ USB 再次短暂重连后，改为手机本地 shell 连续测量，保留原已
 | `app/build/outputs/apk/mobileArm64_v8a/release/mobile-arm64_v8a.apk` | 150060204 | `495157f6c45a515278bf5f74ad4dc9f09edd30522025887981e85e8162c05b50` |
 | `app/build/outputs/apk/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug.apk` | 181893921 | `ce9d02c97edcbd595f40db5ae9fa8f28fa9b4dce750ef0b1cddd0471e35183a0` |
 | `app/build/outputs/apk/androidTest/mobileArm64_v8a/debug/app-mobile-arm64_v8a-debug-androidTest.apk` | 1370334 | `05073818d8e0edbeb02dc86388d88c5e70ef2a69ec000481303681eecba0ae28` |
+
+## 2026-12-05：无效外挂字幕输入防护
+
+- 用户批准「开始吧」。仅适配 FongMi/TV [`753b66fc0e390b27e7a49c7553d4dda5e3831054`](https://github.com/FongMi/TV/commit/753b66fc0e390b27e7a49c7553d4dda5e3831054) 的空项/空地址防护；不包含搜索下载、MIME 推断、UUID、UI 或原生/依赖变更。总索引已有 E4-LIBASS 到本文件的链接。
+- 2026-12-05 CST 源码证据（A / 可定位）：上述提交完整 diff 和冻结树 `e296b5905ddb2ba34914f55c205b8cfb92279bc6` 的 `MediaItemFactory.buildSubtitleConfigs` 均支持忽略 null/空地址；冻结范围提交信息未发现反转，不推断实时 PR/issue 状态。AndroidX Media3 官方 [MediaItem.java（1.11.0-alpha01）](https://raw.githubusercontent.com/androidx/media/1.11.0-alpha01/libraries/common/src/main/java/androidx/media3/common/MediaItem.java#L1570-L1640) 的 URI、标记、ID 设置语义支持在调用方过滤；成熟项目源码已交叉检查。论文、性能基准与编解码器资料不回答此输入语义，不适用。
+- 本地基线 `0ab4087301d7fc650b79e51da9683ed1364519d9`：`Result.getSubs()` 复制但不筛选，`PlaySpec.from/fromParse` 通往 Exo/MPV 共用的 `ExoUtil.buildSubtitleConfigs`，可解引用空项；`PlayerManager.setSub` 未预检即重设媒体，MPV 低功耗策略亦从 `PlaySpec.getSubs()` 判断外挂字幕是否存在。
+- 不改会保留失败路径；照搬会引入上游工厂、选轨协议与 MPV 动态追加接口。选择补强 `PlaySpec` 的站源快照与解析入口，在已复制列表筛掉坏项；手工入口和播放规格追加共用判定。有效字幕的次序、flags、`webhtv-ass-external:<数字>` 规则不变（数字为有效配置的位置）；仅一次小列表过滤，无额外网络、依赖或二进制，不宣称实测性能或 APK 体积。
+- 验收：混合列表、无有效列表、解析/copy 转换、有效追加与无效追加不重载；ASS 数字 ID/default/forced/语言，双端编译以及既有 ASS、双字幕与 Exo/MPV 预载定向测试。无 UI 样式改动；不把 JVM 测试当设备/原生验证。
+- 回滚：`git revert -m 1 recovery/E4-LIBASS-invalid-subtitle-merge/20261205-final`；实现另有 guard 注解标签。
+- 实施归档：[11 月评估台账第 22 条](upstream-player-dependency-merge-assessment-2026-11-08.md#L339) 的空项/空地址子项已窄适配并通过本地验证；该台账为冻结评估，当前执行状态以此处为准。其他 E4 子项未合入。
+- RED（原生产代码，Leanback）：3/3 用例按预期失败，分别证实空指针、3 次无效重载、纯坏列表仍被标为有字幕。首次 GREEN 暴露解析夹具没设置响应 headers，补齐真实解析成功路径的初始化后重试；未改生产解析流程。
+- 最终验证（JDK 21、Gradle 9.5.1，ARM64 Debug）：`:app:testLeanbackArm64_v8aDebugUnitTest` 与 `:app:testMobileArm64_v8aDebugUnitTest` 同次执行，均完成生产/测试 Java 编译及 80/80（无失败、错误、跳过）。各端含 `ExternalSubtitleInputTest` 3、`AssInputTest` 6、`AssPacketInputTest` 8、`ExoPreparedVodAdvanceTest` 19、`MpvPreparedVodAdvanceTest` 26、`MpvQueuedSubtitleTimingTest` 2、`VodEpisodeQueueExplicitTest` 16；`git diff --check` 通过。未运行设备双字幕同屏、原生渲染或 APK 包体验证。
+- 审阅：两处站源工厂处理 `Result` 的新列表副本，保持有效顺序且不回写厂商数据；有效手工前插、去重与重载沿用旧逻辑。`ExoUtil` 及两引擎的选轨、ASS 数字 ID 构造和预载流程未改，防止过滤时误删有效字幕或误触发低功耗策略的外挂字幕存在判断。
+- Recovery anchor：基线 `0ab4087301d7fc650b79e51da9683ed1364519d9`，专题 `upstream/subtitle-invalid-20261205`；已完成定向验证。唯一收尾是 guard 提交并立即生成其注解标签，再本地合并至 `Silent1566` 并生成 `recovery/E4-LIBASS-invalid-subtitle-merge/20261205-final`（其第二父提交即专题补丁）；不推送。
