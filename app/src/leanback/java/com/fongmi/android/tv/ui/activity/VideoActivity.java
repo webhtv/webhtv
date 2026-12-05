@@ -1370,8 +1370,19 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void setText(Vod item) {
-        mBinding.content.setTag(item.getContent());
-        setDetailLyrics(item.getContent());
+        setText(item, false);
+    }
+
+    private void setText(Vod item, boolean partial) {
+        if (!partial || !item.getContent().isEmpty()) mBinding.content.setTag(item.getContent());
+        if (!partial) setDetailLyrics(item.getContent());
+        else {
+            String lyrics = getTimedLyrics(item.getContent());
+            if (!TextUtils.isEmpty(lyrics)) {
+                mDetailLyrics = lyrics;
+                if (!isAudioQueueEpisode(getPlaybackEpisode())) mInlineLyrics = lyrics;
+            }
+        }
         setText(mBinding.year, R.string.detail_year, item.getYear());
         setText(mBinding.area, R.string.detail_area, item.getArea());
         setText(mBinding.type, R.string.detail_type, item.getTypeName());
@@ -1454,6 +1465,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             SpiderDebug.log("video-flow", "player pending service key=%s id=%s", getKey(), getId());
             return;
         }
+        VodPlaybackController.applyPlaybackDetails(result, this::updatePlaybackDetails);
         mQualityAdapter.addAll(result);
         setUseParse(result.shouldUseParse());
         setQualityVisible(result.getUrl().isMulti());
@@ -4086,15 +4098,23 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
     }
 
+    private void updatePlaybackDetails(Vod item) {
+        if (mHistory != null) updateVod(item, true);
+    }
+
     private void updateVod(Vod item) {
-        boolean id = !item.getId().isEmpty();
-        boolean pic = !item.getPic().isEmpty();
+        updateVod(item, false);
+    }
+
+    private void updateVod(Vod item, boolean partial) {
+        boolean id = !partial && !item.getId().isEmpty();
+        boolean pic = !item.getPic().isEmpty() && (!partial || !shouldKeepPushArtwork());
         boolean name = !item.getName().isEmpty();
         if (id) getIntent().putExtra("id", item.getId());
         if (id) mHistory.replace(getHistoryKey());
         if (name) mHistory.setVodName(item.getName());
         if (name) mBinding.name.setText(item.getName());
-        if (name) mBinding.widget.title.setText(item.getName());
+        if (name && !partial) mBinding.widget.title.setText(item.getName());
         if (name) updateAudioStageText();
         updateFlag(getFlag(), item.getFlags());
         if (pic) setArtwork(item.getPic());
@@ -4104,7 +4124,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (id) updateNavigationKey();
         if (name) setPartAdapter();
         PlaybackEventCollector.get().updateHistory(mHistory);
-        setText(item);
+        setText(item, partial);
     }
 
     private void updateFlag(Flag activated, List<Flag> items) {
