@@ -65,3 +65,14 @@
 - 实机证据：仅 192.168.50.3:5557 两次 install -r，未清数据、未选候选改匹配/季度。两京十五日/1920×1080/同主题：before-results.png/xml 搜索2条、无海报、简介只有TMDB；before-return 切回为空。after-results/after-return 证明 TMDB2条保持，after-douban/return-douban 与 after-bangumi/return-bangumi 证明豆瓣1条、Bangumi10条的 query/status/可见候选均无需重搜且完全一致。最终 final-results.png/xml 显示海报、副标题“剧集 · 2026-11-20 · 评分 8.2 · TMDB”和独立完整简介，无重复评分/可见裁切；卡片外背景随原生详情自动更换，尺寸/主题未变。全部证据位于 ~/.cache/webhtv-inline-device/match-state/。
 - 验证边界：手机端通过构建及接线测试，未操作手机真机；原生选择后的持久匹配/季度修正本轮未人为执行，既有63项入口/session测试覆盖接线。无新增逐条详情请求，缺失简介/评分保持空；没有剩余已知范围内缺陷。
 - Recovery anchor：目标搜索状态与卡片内容恢复已实现并通过验收；全部13个变更文件均在本 guard 范围，起点1065e9da5a8c、初始无脏文件；状态只保留本次对话框生命周期，兼容四参Candidate，PC只读，播放/宿主/layout未改。回滚使用原恢复点 recovery/META-3E-MATCH-ENTRY/20261205190935-1065e9da5a8c；下一步：task_guard finish 原子提交并生成 META-3E-MATCH-STATE 恢复标签。
+
+### 手动匹配多来源相似度排序（META-3E-MATCH-RANK）
+
+- 完成目标：TMDB、豆瓣、Bangumi 手动搜索候选共用既有原生 TMDB 名称/年份排序，而非直接照 provider 顺序显示；现有搜索快照、海报/简介、可用性、原生选择回调不变。
+- 根因与既有标准：MetadataRepository.java:103-111 去重后保留来源顺序；MetadataMatchDialog.java:201 原样转交搜索结果。TmdbMatcher.java:200-250 已实现简繁/标点/大小写归一的标题相似度优先、匹配年份距离、较新年份及地区/评分同分规则。候选未携带地区数据，保持中性，不编造。
+- 最小方案：只开放现有三参数排序方法给同包候选适配器；候选投影成临时 TmdbItem，年份/评分提供给既有算法，再按对象身份映回原 Candidate（不改 ID/海报/副标题/简介）。显式 Query.year 优先，缺失时沿用关键词年份。评分统一10分尺度。仅手动对话框调用，repository 自动选择/缓存契约不变，不增加请求。无变化无法满足用户；复制算法会漂移，故采用既有排序实现而非新设计（局部修复，免外部研究）。
+- Scope：ui/helper/TmdbMatcher.java、ui/helper/MetadataCandidateRanker.java、ui/dialog/MetadataMatchDialog.java、test/ui/helper/MetadataCandidateRankerTest.java 及本文档，最多5文件；quick-fix，初始干净。当前20:14 CST，目标20:24 CST，开发/定向测试约5分钟、构建/5557/提交约5分钟。
+- 验收：每来源乱序候选的精确名称优先于模糊名称；同名按年份精确/相近/未知排序；关键词年份回退；简繁归一；评分同分与稳定顺序；保留原对象及输入，空/缺失数据安全；手动窗口在 state.complete 前排序、旧请求 guards 不变。聚焦新测试和原生 matcher/state/provider 相邻回归；双 ARM64 增量构建；仅5557 install-r，无清数据/修改匹配。
+- 验收结果：8个新排序/接线测试在仅保持原顺序时全部按断言失败（red.log），复用原生排序后通过；Mobile ARM64 聚焦44测试全部通过：新ranker8、原TmdbMatcher7、简繁5、MatchPolicy4、窗口5、状态7、Repository8。Mobile/Leanback双ARM64构建成功（2m2s），git diff --check通过，日志 ~/.cache/webhtv-inline-device/match-rank/green.log。独立检查生产变更仅同包三参方法可见性、35行候选适配器、窗口一处导入与排序调用；原生算法本身和自动匹配均未修改。
+- 实机：仅192.168.50.3:5557 install-r成功，保留数据/匹配；两京十五日 Bangumi 搜索10条，before-bangumi.xml 首位无年份电影，after-bangumi.xml/png 首位为“2026-11-20 · 影视 · Bangumi”，正确的同名/年份条目前置。切TMDB再回Bangumi后 after-return.xml 的query/status/title/subtitle/overview/poster与搜索后完全一致，原状态缓存无回归。截图为逻辑验收记录，布局未改变。候选完整乱序矩阵/名称年份优先级由上述确定性测试覆盖，不把单一实机样例当作所有来源线上结果的证明。
+- Recovery anchor：dev2 起点251c621c1b3c3923f088b4244396cd7f04e37b27；guard META-3E-MATCH-RANK 活跃；5个任务文件已完成并通过上述 gate，无已知范围内缺陷。当前20:24 CST，完成目标实现，手机端未做真机测试，未人为修改原生持久匹配。回滚 recovery/META-3E-MATCH-STATE/20261205200019-251c621c1b3c；下一步：task_guard finish 原子提交/恢复标签。

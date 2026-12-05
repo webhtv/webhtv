@@ -30,6 +30,7 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataRepository;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.fongmi.android.tv.ui.helper.MetadataCandidateRanker;
 import com.fongmi.android.tv.ui.helper.MetadataMatchState;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.KeyUtil;
@@ -198,7 +199,7 @@ public final class MetadataMatchDialog {
         FutureTask<Void> task = new FutureTask<>(() -> {
             List<Candidate> results;
             boolean failed = false;
-            try { results = repository.search(resource, requestedSource, request); }
+            try { results = MetadataCandidateRanker.rank(request, repository.search(resource, requestedSource, request)); }
             catch (InterruptedException e) { Thread.currentThread().interrupt(); results = Collections.emptyList(); failed = true; }
             catch (Exception e) { results = Collections.emptyList(); failed = true; }
             boolean searchFailed = failed;
