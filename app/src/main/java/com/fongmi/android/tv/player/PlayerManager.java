@@ -161,6 +161,10 @@ public class PlayerManager implements ParseCallback {
     private final Runnable liveDanmakuMetricsRunnable;
     private final Runnable networkProtectionRunnable;
     private final Runnable playbackTelemetryRunnable;
+    private final Runnable mpvVideoOutputRunnable = () -> {
+        maybeRecoverMpvVideoOutput(SystemClock.elapsedRealtime());
+        scheduleMpvVideoOutputCheck();
+    };
     private final com.fongmi.android.tv.player.mpv.MpvVideoOutputRecovery mpvVideoOutputRecovery =
             new com.fongmi.android.tv.player.mpv.MpvVideoOutputRecovery();
     private final Callback callback;
@@ -355,6 +359,7 @@ public class PlayerManager implements ParseCallback {
         App.removeCallbacks(runnable);
         App.removeCallbacks(networkProtectionRunnable);
         App.removeCallbacks(playbackTelemetryRunnable);
+        App.removeCallbacks(mpvVideoOutputRunnable);
         mpvResourceMemoryRegistration.close();
         ijkBufferMemoryRegistration.close();
         mpvResourceSystemRegistration.close();
@@ -6599,7 +6604,6 @@ public class PlayerManager implements ParseCallback {
     private void publishPlaybackTelemetryTick() {
         if (!playbackAutoSession.active()) return;
         publishPlaybackTelemetry();
-        maybeRecoverMpvVideoOutput(SystemClock.elapsedRealtime());
         schedulePlaybackTelemetry();
     }
 
@@ -6608,17 +6612,45 @@ public class PlayerManager implements ParseCallback {
             mpvVideoOutputRecovery.clear();
             return;
         }
-        boolean eligible = mpv.isHard() && PlaybackPerformanceSetting.isDecoderFallbackEnabled()
-                && !isDv7NativeAttemptRequested() && !mpv.isDv7P81Active() && !mpv.isDv7FelOutputEnabled()
-                && !mpvHlsManagedReload && nativeMpv.hasMissingVideoOutput();
+        boolean eligible = allowsMpvVideoRecovery(mpv) && nativeMpv.hasMissingVideoOutput();
         if (!mpvVideoOutputRecovery.shouldRecover(spec, now, eligible, mpv.hasSubmittedVideoFrame(),
                 nativeMpv.observedVideoRecoveryPositionMs(), nativeMpv.videoRecoveryInterruption())) return;
+        recoverMpvSoftwareOutput(mpv, "no-video-frame-software");
+    }
+
+    private boolean allowsMpvVideoRecovery(MpvPlayerEngine mpv) {
+        return mpv.isHard() && PlaybackPerformanceSetting.isDecoderFallbackEnabled()
+                && !isDv7NativeAttemptRequested() && !mpv.isDv7P81Active() && !mpv.isDv7FelOutputEnabled()
+                && !mpvHlsManagedReload;
+    }
+
+    private boolean recoverMpvDecoderInitialization(PlaybackException error) {
+        if (!(engine instanceof MpvPlayerEngine mpv) || !(player instanceof MpvPlayer) || spec == null
+                || error.errorCode != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                || error.getMessage() == null || !error.getMessage().startsWith(MpvPlayer.ERROR_VIDEO_DECODER_INIT_FAILED)) return false;
+        boolean eligible = allowsMpvVideoRecovery(mpv) && player.getPlayWhenReady();
+        if (!mpvVideoOutputRecovery.claimDecoderFailure(spec, eligible, mpv.hasSubmittedVideoFrame())) return false;
+        recoverMpvSoftwareOutput(mpv, "terminal-video-decoder-init");
+        return true;
+    }
+
+    private void recoverMpvSoftwareOutput(MpvPlayerEngine mpv, String reason) {
+        App.removeCallbacks(mpvVideoOutputRunnable);
         hardDecodeSwitchRetryArmed = false;
         softDecodeFallbackAttempted = true;
         PlaybackTrace.log("switch-decode", playbackTrace.current(),
-                "auto software mode: MPV READY without video frame; preserve media position=%d", getPosition());
+                "auto software mode: reason=%s preserve media position=%d", reason, getPosition());
         mpv.setDecode(PlayerEngine.SOFT);
-        rebuildAndRestartMpv(false, "no-video-frame-software");
+        rebuildAndRestartMpv(false, reason);
+    }
+
+    private void scheduleMpvVideoOutputCheck() {
+        App.removeCallbacks(mpvVideoOutputRunnable);
+        if (!playbackAutoSession.active() || spec == null || !(engine instanceof MpvPlayerEngine mpv)
+                || !(player instanceof MpvPlayer) || !allowsMpvVideoRecovery(mpv)
+                || mpv.hasSubmittedVideoFrame() || !player.getPlayWhenReady()
+                || player.getPlaybackState() != Player.STATE_READY) return;
+        App.post(mpvVideoOutputRunnable, 500);
     }
 
     private void publishPlaybackTelemetry() {
@@ -6888,6 +6920,7 @@ public class PlayerManager implements ParseCallback {
 
     private void endPlaybackTelemetrySession(String reason) {
         App.removeCallbacks(playbackTelemetryRunnable);
+        App.removeCallbacks(mpvVideoOutputRunnable);
         if (!playbackAutoSession.active()) return;
         long now = SystemClock.elapsedRealtime();
         PlaybackTelemetry.RuntimeObservation observation =
@@ -7691,6 +7724,7 @@ public class PlayerManager implements ParseCallback {
                 networkProtectionReason = "buffering-hold";
             }
             publishPlaybackTelemetry();
+            scheduleMpvVideoOutputCheck();
         }
 
         @Override
@@ -7731,6 +7765,7 @@ public class PlayerManager implements ParseCallback {
             } else {
                 schedulePlaybackTelemetry();
             }
+            scheduleMpvVideoOutputCheck();
         }
 
         @Override
@@ -7812,6 +7847,7 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onRenderedFirstFrame() {
+            App.removeCallbacks(mpvVideoOutputRunnable);
             // A rendered video frame proves that the media and video decoder are
             // working even if a slow audio track keeps Exo in BUFFERING briefly.
             // Do not let the generic startup timer turn that valid playback into
@@ -7836,6 +7872,8 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onPlayerError(@NonNull PlaybackException e) {
+            App.removeCallbacks(mpvVideoOutputRunnable);
+            if (recoverMpvDecoderInitialization(e)) return;
             App.removeCallbacks(runnable);
             App.removeCallbacks(networkProtectionRunnable);
             if (handleExoDecoderResourcesReclaimed(e)) return;

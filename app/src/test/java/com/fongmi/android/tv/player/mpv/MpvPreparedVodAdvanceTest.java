@@ -138,6 +138,13 @@ public class MpvPreparedVodAdvanceTest {
         var gate = scheduler.getClass().getDeclaredMethod("localProxySampleCurrent", long.class); gate.setAccessible(true);
         try {
             assertEquals("fresh native EOF evidence is independent of the UI ticker", true, gate.invoke(scheduler, now));
+            set(player, "firstVideoFrameReported", true);
+            var handle = MpvPlayer.class.getDeclaredMethod("handleProperty", String.class, Object.class); handle.setAccessible(true);
+            handle.invoke(player, "video-frame-submitted", false);
+            assertEquals("same-media output epoch reset must not revoke a proved queued tail after a real first frame", true, gate.invoke(scheduler, now));
+            set(player, "firstVideoFrameReported", false);
+            assertEquals("an item with no first frame must still be denied", false, gate.invoke(scheduler, now));
+            set(player, "firstVideoFrameReported", true);
             set(player, "playWhenReady", false); assertEquals(false, gate.invoke(scheduler, now));
             set(player, "playWhenReady", true); set(player, "cachedNativeSeeking", true); assertEquals(false, gate.invoke(scheduler, now));
             set(player, "cachedNativeSeeking", false);
@@ -147,6 +154,72 @@ public class MpvPreparedVodAdvanceTest {
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(6));
             assertEquals("native proof is still bounded, not a permanent permit", false,
                     gate.invoke(scheduler, android.os.SystemClock.elapsedRealtime()));
+        } finally { player.release(); }
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void onlyCurrentTerminalVideoDecoderFailureIsReportedForImmediateRecovery() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).hwdec("mediacodec").build());
+        var errors = new java.util.ArrayList<androidx.media3.common.PlaybackException>();
+        player.addListener(new androidx.media3.common.Player.Listener() {
+            @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { errors.add(error); }
+        });
+        try {
+            player.setMediaItem(androidx.media3.common.MediaItem.fromUri("http://127.0.0.1:5000/proxy/owned"));
+            player.logMessage("vd", 20, "Could not open codec.\n");
+            player.logMessage("vd", 30, "Decoder init failed for hevc\n");
+            player.logMessage("ad", 20, "Failed to initialize a decoder for codec 'aac'.\n");
+            assertTrue("individual candidates and audio failures are not terminal video errors", errors.isEmpty());
+            Thread stale = new Thread(() -> player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n"));
+            stale.start(); stale.join();
+            ((java.util.concurrent.atomic.AtomicLong) field(player, "propertyGeneration")).incrementAndGet();
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+            assertTrue("old generation failures never replace the new item", errors.isEmpty());
+            player.setTrackSelection(androidx.media3.common.C.TRACK_TYPE_VIDEO, "no");
+            player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+            assertTrue("user-disabled video is respected", errors.isEmpty());
+            player.setTrackSelection(androidx.media3.common.C.TRACK_TYPE_VIDEO, "auto");
+            var seekState = field(player, "seekPositionState");
+            var beginSeek = seekState.getClass().getDeclaredMethod("begin", long.class, long.class);
+            beginSeek.setAccessible(true);
+            beginSeek.invoke(seekState, 10_000L, android.os.SystemClock.elapsedRealtime());
+            player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+            assertTrue("pending seek blocks fast recovery before native seeking is observed", errors.isEmpty());
+            var clearSeek = seekState.getClass().getDeclaredMethod("clear");
+            clearSeek.setAccessible(true);
+            clearSeek.invoke(seekState);
+            player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+            assertEquals("terminal video init failure is delivered without READY or elapsed watchdog", 1, errors.size());
+            assertEquals(androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, errors.get(0).errorCode);
+            player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+            assertEquals(1, errors.size());
+        } finally { player.release(); }
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void mediaReplacementInvalidatesTerminalLogsBeforeNativeStartFile() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).hwdec("mediacodec").build());
+        var errors = new java.util.ArrayList<androidx.media3.common.PlaybackException>();
+        player.addListener(new androidx.media3.common.Player.Listener() {
+            @Override public void onPlayerError(androidx.media3.common.PlaybackException error) { errors.add(error); }
+        });
+        try {
+            var item = androidx.media3.common.MediaItem.fromUri("http://127.0.0.1:5000/proxy/owned");
+            player.setMediaItem(item);
+            long generation = ((java.util.concurrent.atomic.AtomicLong) field(player, "propertyGeneration")).get();
+            Thread stale = new Thread(() -> player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n"));
+            stale.start(); stale.join();
+            player.setMediaItem(item);
+            assertEquals("Java replacement precedes native START_FILE", generation,
+                    ((java.util.concurrent.atomic.AtomicLong) field(player, "propertyGeneration")).get());
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+            assertTrue("old terminal logs must not fail the replaced media, even when reusing its item", errors.isEmpty());
+            player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+            assertEquals("a current media terminal failure still recovers immediately", 1, errors.size());
         } finally { player.release(); }
     }
 
@@ -370,6 +443,61 @@ public class MpvPreparedVodAdvanceTest {
         Field field = unsafe.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         return type.cast(unsafe.getMethod("allocateInstance", Class.class).invoke(field.get(null), type));
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void terminalFailureDuringResumeSeekReplaysAfterSeekSettles() throws Exception {
+        checkDeferredTerminalFailure("none", true);
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void newUserSeekInvalidatesDeferredTerminalFailure() throws Exception {
+        checkDeferredTerminalFailure("seek", false);
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void mediaReplacementInvalidatesDeferredTerminalFailure() throws Exception {
+        checkDeferredTerminalFailure("media", false);
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void renderedFrameInvalidatesDeferredTerminalFailure() throws Exception {
+        checkDeferredTerminalFailure("frame", false);
+    }
+
+    private void checkDeferredTerminalFailure(String invalidation, boolean expected) throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).hwdec("mediacodec").build());
+        try {
+            var item = androidx.media3.common.MediaItem.fromUri("http://127.0.0.1:5000/proxy/owned");
+            player.setMediaItem(item, 13_200);
+            player.eventProperty("seeking", false);
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+            var state = field(player, "seekPositionState");
+            var begin = state.getClass().getDeclaredMethod("begin", long.class, long.class);
+            begin.setAccessible(true);
+            begin.invoke(state, 13_200L, android.os.SystemClock.elapsedRealtime());
+            set(player, "initialSeekPositionMs", androidx.media3.common.C.TIME_UNSET);
+            player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+            assertNull("active seek must not recover early", player.getPlayerError());
+            if ("seek".equals(invalidation)) player.seekTo(25_000);
+            if ("media".equals(invalidation)) player.setMediaItem(item, 13_200);
+            if ("frame".equals(invalidation)) set(player, "videoFrameSubmitted", true);
+            var settle = MpvPlayer.class.getDeclaredMethod("stabilizedPositionMs", long.class);
+            settle.setAccessible(true);
+            settle.invoke(player, 13_200L);
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+            if (expected) {
+                assertNotNull("settled resume seek must retain the exhausted decoder failure", player.getPlayerError());
+                assertEquals(androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, player.getPlayerError().errorCode);
+            } else assertNull("stale or recovered failures must not replay", player.getPlayerError());
+        } finally {
+            player.release();
+        }
     }
 
     private static Object field(Object target, String name) throws Exception {

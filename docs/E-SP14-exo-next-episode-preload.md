@@ -730,3 +730,61 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - 恢复不改native硬解严格策略、不偷偷混用softwareframes，而在失效确认后明确切SOFT使用适合输出；只走现有same-media重建，不删除独立代理任务、不再次resolve。保留原30秒raw/两次预载、字幕/弹幕/cache策略。不存在所有编码零延迟保证：约5秒确认窗口叠加现有轮询与设备重建耗时，测试本次恢复触发到首帧约2.28秒、从最初request到首帧约14.64秒，不能写成固定5秒切换或无等待。
 
 **Recovery anchor（MPV无首帧自动恢复已验收并正式安装）**：guard E-SP14-mpv-no-frame-recovery，base`4c69559014dd5ff5bf83e7357ce22fb032a10eb9` initialdirty0。9个task-owned文件，57定向JVM/双端/proofAPK＋第8集真实自动软解画面/状态保留＋3项保护验证均通过，最后reviewready、所有已发现风险已路由修正。5561正式包18:41:49同签名原位更新，数据身份保留、installed/localSHA`cff1ea7aa39fab04863c88708577f6068ce9afdf9b8cbd669b0f7f8aebb56c63`一致且启动正常。唯一下一步task_guard finish原子提交并立即annotated recovery/E-SP14-mpv-no-frame-recovery标签；不改native/Lua/依赖，不push，不追加验证。
+
+### 用户批准快速恢复与剩余预载一并修复（2026-12-04 20:48 UTC+8）
+- ask_user_question明确选择两部分一起修复，37c218e658b6c30114ce754c96a0a9a7076ea599基线初始clean；guard E-SP14-mpv-fast-recovery-preload与本任务scope启动。源码修改前读取actual20:45基线，正式18:41:49未动。
+- 最新19:07:11.264硬解终止错误→21.746恢复有10.48秒无效等待；MPV指定cca559b41ceb0bb7731cf6ef2e1f33276cd30c42和Media3研究8c6678b657ede1e7883fc164ef73ed483c7796c3明确initerror立即换候选，而默认3是连续失败frame非3秒；VLCAndroid b34e21fb6bbbcd6afab04f4388b260b1e943d37d未证明fixedtimer。完整已读source/URL及caveats记录于外部assessment.md和conversationreport，不引用搜索片段做决策。
+- 比较不改会持续10秒空播；直接nativefallback会让软件帧进入mediacodec_embed不兼容，不采用；采用terminal-vd初始化失败媒体generation事实驱动现有Manager一回恢复，保留原静默watchdog/用户off/seek/pause/DV排除，不改position恢复语义。nativefailedcandidate不是terminal，不用泛error/vidno匹配。
+- 预载latestfailure19:09:24queued、28.813permitrevoked、29.517commitrefused，rawonly6.46秒旧，无TTL过期；fullnode未保留不能预判某predicate。已证实firstprefix-only timing仍缩latelead为17秒，late队列4.6秒才形成；修nativeproxy所有resolve反馈不缩lead，head/prefix通过同taskMPV relay复用，单媒体/所有权/TTL不扩。exactpermitpredicate由只读agent核实，若缺数据通过已existingdeviceinstrument采nativefinalstates，而非放开防线。
+- LeadCore连续实现，completion包括原源首帧错误后更快恢复与native/explicitactualqueuedbody→commit→后继画面。时间20:48开始：回归/实现15–20分、build/device10–15分，目标21:25左右；不追加泛研究/全部ABI/重复已绿矩阵，nativeLua/依赖正式数据保护。
+
+### 快路径与前缀复用红绿（2026-12-04 21:24 UTC+8）
+- pinned filters/f_decoder_wrapper.c:528–530只有全部候选耗尽才vdERROR Failed to initialize a decoder for codec；日志19:07:11.348实际有此句，单个Could not open codec/Decoder init failed for不是终止。MpvPlayer按vd/level≤20/确切终止句/currentgeneration/无用户off/无seek/无首帧/非queued入口报告标记error，Manager只在eligible硬解+开fallback+非DV等时同budget claim立即soft/GPU现有重建。ErrorFlow提前无需READY计时；静默no-frame仍保持5sprogress确认，但从统计5s解耦为只在未首帧ready时500ms检查。fast-init-red两个失败→fast-init-green通过。
+- MPVrelaybytes0–4095仍向helper重复取数：真实mockwarm64KiB后relayopen/request增加HTTP请求，mpv-prefix-reuse-red断言失败；修QueueLease缓存source与helperknownContentRange总长绑定，relayGET/Range从已warm同cache读取，无额外预热/原header泄漏，仅缺失范围回helper。prefixreusegreen整37+1tasktests通过，原guard/cancel/redirect/error/activation/identity不放宽。HEAD/suffix无可用cachemetadata时保留原路径。
+- 只读片尾agent首轮失败，第二轮指出conditionalcounterexample：same-generationvideo-frame-submittedfalse但stickyfirstframe和tail仍真时，旧queuedreadgate错误取消；当前trace缺exactflag不能当确定现场根因。Lead新增actualnativehandler gate红测，随后仅改已出首帧证据，未删除tail/seek/system/TTL，添加固定拒绝细分为后续真实现场归因。
+- nativeproxy无draft的prefix-only结果也不得缩latelead；旧条件localOrigin&&draft存在漏raw-onlypath，当前改该caller范围而非扩大deadline。所有production在既定scope，不碰nativeLua/deps，正式18:41:49保持，预期21:25因必须分类terminal/init和transport字节复用回归超时，停止可选研究转唯一device验收链。
+
+### 本轮快速恢复与本源预载实机结果（2026-12-04 23:05 UTC+8）
+- 182项本轮关联JVM（Mobile74/Leanback108）无failure/error/skip，proof-build1m13s绿，6生产及既有tests变更，nativeLua/deps未改。mpv-fast-final-reviewrun1ready，明确源码review非device verdict。
+- fast-terminal-1在30秒test窗口内混入站源解析约28秒后失败；完整设备日志实际initerror21:58:18.513→switch19.360(847ms)→firstframe23.244。不能把这个test失败当恢复真的未出帧；仅test分离source-resolution60s和errorreaction30s，并监听exactnativevd终止句计时，保留firstframe与sustained+sameowner断言。
+- fast-terminal-2完整OK1。actualnative终止句22:08:48.541→应用recovery请求48.827约286ms→firstframe52.044；instrument在同步重建结束后观察soft记录2324ms。这两个boundary不同，分别保留，不宣传固定0.286秒firstframe或2324ms总startup。sameengine/samespec/samehelper/持续播放通过；默认HARD未人工toggle。完整phase和录像保存在durable evidence。
+- final-native-manual-1/natural-1均完整OK1，当前行首时间过滤后readRefusals=0/rawFallbacks=0；自然first_media_read8192bytesbeforeEOF，committed，manual实际正媒体读取且业务explicitaccepted，queuecancel是automaticqueue让位explicitSTARTED后同transport保持，不是helper删除。两部第6→7视频确实出后继内容；natural唯一近黑8.669–8.836s处仍第6集为片内黑场，manual6.022–6.456s处已测试退出全屏布局改变，固定previewcrop落到黑边，不算切集black。没有给出配对性能百分比或零帧保证。
+- final-protection3测试中Exoownednativequeue过、MPVnatural字幕持续successorcue过；manualexternalfixture及一次原样重试都未完成受保护接管，尚未进入字幕断言。恢复审阅核实两次分别在5.029s/5.005s达到应用投射deadline，失败快照playing=true、protected=false、nextResolutions=2；仅有Refusal类名，缺失底层reason，不能认定network fetch超时。此前“网络失败”的归类撤回；未延长限时，不再重复同一公网样本，改以已在任务内的受控本地typed-lease媒体夹具隔离传输因素，仍保留同player、精确字幕、真实媒体读取及字幕显示时推进2秒断言。
+
+### 续接受控字幕与审阅边界修复（2026-12-05 00:30 CST）
+- 受控localProxyManualMpvHandoffKeepsExternalSubtitleRendering最终run3/3完整OK1（8.266s、exit0）；同player、typed lease、exact subtitle URI/MIME、logical helper URI、PREPARED_TRANSPORT=false、真实媒体bytes全部严格通过。字幕显示采样297ms→2411ms推进2114ms；subtitleRequests=1。run2是所有行为断言后取证输出错误线程读Player异常，不计成功；run3仅在原main成功采样点记录AtomicLong，未扩大限时。此次只安装testAPK，target仍21:47:42基线，未覆盖后续生产修正。
+- 冻结六生产文件审阅无P1，但确认两个可构造P2：pending seek早于native seeking回填；Java媒体替换早于native START_FILE代际变化。Lead在既定MpvPlayer路径补seekPositionState.hasTarget否决和独立AtomicLong Java mediaGeneration日志capture/check，仅在handleSetMediaItems替换边界递增，不改变native propertyGeneration。正常initialSeek不等同pending latch，原cachedPosition捕获重放保留，不能用initialSeek未清作为全局禁用条件。
+- 确定性fast-review-two-red.log两测试两失败；补丁后fast-review-green.log成功，最新XML为MpvPreparedVodAdvanceTest17和MpvVideoOutputRecoveryTest6共23，0failure/error。新增相同MediaItem重复set、旧日志入队→Java替换→新START_FILE前处理交错回归，及pending seek阻止/clear后仍快速报告回归；不靠简单MediaItem引用比较。原182JVM成功证据仍有效，但不相加为205个唯一用例。mpv-frozen-review最终run3/3只读复审ready，两P2闭环、无新增可证生产阻塞；Lead已收取green实际结果。
+- 公网manual protected失败两次仍未完成：约5s deadline与remote connect timeout同长、仅Refusal类名，不能确定network根因；受控local成功不替代remote。已通过ask_user_question请求继续最小诊断或明确拆分交付，工具超时无答复，备用编号问题已发；未扩大VodEpisodeQueue路径、未延时/减弱保护、未正式部署。
+
+### 新生产补丁实机复验与保留门禁（2026-12-05 00:46 CST）
+- 新proof target+test arm64增量构建成功（15s）；00:33:05原地更新隔离target，UID10146/firstInstall不变，未清数据。第一次同源测试4.353s在播放前失败：最近History已被受控fixture占据，并非Python源。只读快照确认原同源历史仍在；仅在现有测试加入可选esp14HistorySiteKey精确选择（缺项直接失败、默认仍最新），bootstrap和播放使用同一条既有history，未修改History数据或放宽前置条件。testAPK再构建9s成功。
+- 显式原源第一次52.793s恢复至soft/frame=true/state=READY，但3s严格门禁失败：reactionMs=7733，不能算成功。adb exit0不等于测试通过；qualified.exit=1。logcat -T的远端参数未保留空格，取证文件仅报时间格式错误；后补buffer与journal不足以重建第一次完整时序，不归因为网络或测试环境。
+- 仅补一次持续logcat取证、同production/test/源/3s断言：00:45:13完整OK1（30.277s、qualified.exit0），sameEngine/spec/helper、realFrame/sustained=true、reactionMs=1625。原始持续日志00:45:06.233 native终止→06.434 MPV_VIDEO_DECODER_INIT_FAILED→06.436 terminal-video-decoder-init切软解→06.785 rebuild，表明该次错误识别203ms、不靠旧watchdog等待。第一次7733ms慢样本没有足够日志解释，不能据第二次通过抹掉时延波动；若完整目标继续，该性能门禁仍需闭环。
+- 00:45正式包复核userId10148、firstInstall2026-12-02 21:11:09、lastUpdate2026-12-04 18:41:49，不覆盖、不commit/tag/push。约00:30目标滑落原因是两个review缺口及fixture前置条件/7.7s慢样本，已停止额外测试，只保留当前最小结果及问题。
+
+**Recovery anchor（2026-12-05 00:46 CST，待范围决定）**：guard E-SP14-mpv-fast-recovery-preload active，branchSilent1566/base37c218e658b6c30114ce754c96a0a9a7076ea599，initialclean、12task-owned dirty路径保留。受控local字幕run3/3OK1；两review P2 RED2→GREEN23且final reviewrun3/3通过；新proof实机一次7733ms失败、持续取证一次1625msOK1。第二次成功不关闭第一次时延波动。原本源自然/手动已通过证据保留；公网manual protected两次失败根因不明；新增慢样本后已通过ask_user_question更新为继续闭环两个门禁/保留现场暂停，等待600s仍超时无答复。自动等待不是授权，保留现场且停止设备操作。formal最后更新时间仍18:41:49；proof00:33:05新production，未清数据。证据app/build/esp14-resume-evidence/，关键日志及XML副本相邻dottyback-evidence/E-SP14-mpv-fast-recovery-preload/resume-20261205/。唯一下一步取得公网范围选择，结合新增时延波动确定继续诊断或明确拆分；在此之前不得formal部署/finish/tag，不改native/Lua/依赖，不push。
+
+### 两门禁续接授权（2026-12-05 08:47 CST）
+- 用户明确选择继续闭环两个门禁；此前暂停状态结束，正式部署仍以全部验收通过为前提。保持3秒恢复、5秒投射/relay、30秒新鲜度与两次解析限额，不改native/Lua/依赖，不push。
+- 原guard继续使用，新增仅VodEpisodeQueue.java及VodEpisodeQueueExplicitTest.java两个原clean路径用于安全拒绝诊断与定向测试。主线负责MpvPlayer/PlayerManager时序与设备，子任务负责队列拒绝诊断；现有其余修改全部保留。
+- 完成目标09:10–09:20 CST：诊断5–8分钟、修复/测试8–12分钟、验收及部署闭合约10分钟；若新证据推翻估时，说明原因并走最短可靠路径。
+
+### 两门禁诊断及确定性慢样本（2026-12-05 09:10 CST）
+- 两文件队列诊断（不变更行为/5秒deadline）已接受：复用安全refusalReason/destination，加elapsed/rawAge/workerDelay/cancelled；定向JVM39项零失败。
+- public-classified-instrumentation.log：公网MPV显式下集字幕/弹幕用例38.372秒，OK(1 test)；08:58:24.442投射→25.632接受，字幕sid=1/text=successor subtitle/time=8.375。无URL/用户数据写入文档。
+- fast-classified-instrumentation.log：严格失败7284ms，nativeAt=170459439、mainAt=170460068、softwareAt=170466723。完整流日志证明08:59:16.647终止错误→16.907初始seek embedded→17.348 latch释放→22.784 no-video-frame-software；不是主线程7秒排队，而是初始定位期间终止错误被守卫丢弃。此前7733ms日志缺失，不能追溯证明同一根因，但同症状已复现并确定性红测。
+- 新回归21项中1项真实RED：terminalFailureDuringResumeSeekReplaysAfterSeekSettles；最小修复仅暂存初始定位的终止错误，定位结束异步重放，用户新seek/换媒体/stop/frame使其失效。首次合并GREEN43项；继续补初始seeking=false乱序边界后才实机。
+- 下一步：完成属性乱序边界和严格设备复验，未部署、未提交。
+
+### 两门禁最终验收及正式部署（2026-12-05 09:37 CST）
+- 延后错误状态只覆盖初始续播定位：DeferredVideoDecoderFailure记录native/Java generation；seek latch与native seeking均结束后异步重放，使位置赋值先完成。新用户seek、换媒体、stop/release使其失效；现有禁视频、queued handoff、已有帧守卫不放宽。早到的seeking=false不能提前清除初始标记。
+- TDD：deferred-terminal-red.log 21项中1项失败，准确复现初始续播丢失终止错误；deferred-early-seeking-red.log单项属性乱序真实RED；最终deferred-final-green.log 43项全绿（engine21/queue16/recovery6），XML已归档。此前182项/8套件保留，重叠运行不累加为独立测试总数。
+- 冻结版本实机：deferred-final-fast.log 41.303秒OK(1 test)，reaction1904ms；final-variance-fast.log 26.639秒OK(1 test)，reaction2368ms。两次均sameEngine/sameSpec/sameHelper/realFrame/sustained=true；连续日志确认terminal-video-decoder-init，不再等待no-video-frame-software watchdog。3秒判据不变，不承诺任意设备/网络下无条件延迟上界。
+- 公网：deferred-final-public-short.log 14.024秒OK(1 test)，无sidecar夹具真实保护接管；final-public-sidecars.log 24.111秒OK(1 test)，原生字幕sid1/text=successor subtitle/time8.25/visibility=true/OSDattached=true。断言覆盖远端projection、同player保护relay、exactly1resolution、手选字幕后播放前进>2秒的cue及弹幕URL归属；不扩称字幕像素验证、弹幕绘制或全程连续可见。
+- 队列诊断独立review run2/3接受；延后错误冻结review run1/3无阻断。风险处置：初始seek丢错误与早到seeking=false均已RED→GREEN；旧公网拒绝只定位到deadline邻近，不编造网络根因，保留安全分类诊断；不改5秒投射/30秒freshness/两解析限制，不改native/Lua/依赖。
+- two-gates-formal-build.log 16秒BUILD SUCCESSFUL：正式Leanback arm64 APK及Mobile公共Java编译通过。正式包com.fongmi.android.tv于2026-12-05 09:16:39同签名原位安装，UID10148、firstInstall2026-12-02 21:11:09不变。installed/local SHA256均dfa57d8287dc6db866ffbc75566f60d0fb2c43305663160c580a68c146ebc71d；HomeActivity启动Status ok/TotalTime2171ms，PID12142无FATAL日志。未卸载、未清数据。
+- 数据验收：9文件中6个字节指纹一致；tv/tv-wal/tv-shm变化，未将字节一致断言强行算通过。只读快照integrity_check=ok；对比既有proof-replay-original原库，23配置、4直播、58真实历史身份集合全保留；旧库唯一额外历史为esp14 Controlled next episode夹具。此证据不宣称DB字节或每个可变进度完全一致。首次脚本在字节检查暂停；未重复安装或改库，补逻辑检查后续完哈希和启动验收。
+- 最终日志、43项XML、正式前/后APK、签名/哈希/数据统计/启动证据归档到 /home/maple/orca/workspaces/webhtv/dottyback-evidence/E-SP14-mpv-fast-recovery-preload/resume-20261205-final/，逐文件SHA256核对；用户数据库原文不进仓库。Session未记录subagent模型允许列表，不宣称强制按任务路由。
+
+**Recovery anchor（门禁通过，待原子闭合）**：任务E-SP14-mpv-fast-recovery-preload、基线37c218e658b6c30114ce754c96a0a9a7076ea599、分支Silent1566，沿用原guard和18路径scope，initialdirty/protected为空；15任务文件含唯一档和索引。两门禁与风险验证通过，正式已部署，无剩余阻断缺陷。下一动作仅task_guard.sh finish原子提交，由脚本立即生成本commit唯一annotated recovery标签；不另造标签，不push。提交/tag以guard归档和最终交付为准，无需额外文档commit。回退：recovery/E-SP14-mpv-no-frame-recovery/20261204184338-37c218e658及归档formal-before.apk。

@@ -77,6 +77,32 @@ public class VodEpisodeQueueExplicitTest {
         ReflectionHelpers.setField(VodConfig.get(), "sites", oldSites);
     }
 
+    @Test public void explicitProjectionDiagnosticsPreserveSafeHttpStatusAndDestination() throws Exception {
+        var refusal = Class.forName(VodMpvQueueTransport.class.getName() + "$Refusal")
+                .getDeclaredConstructor(String.class, String.class);
+        refusal.setAccessible(true);
+        assertEquals("reason=http_403 destination=cross_origin", VodEpisodeQueue.explicitProjectionFailure(
+                (java.io.IOException) refusal.newInstance("http_403", "cross_origin")));
+    }
+
+    @Test public void explicitProjectionDiagnosticsDistinguishRelayTimeoutFromPolicy() throws Exception {
+        var refusal = Class.forName(VodMpvQueueTransport.class.getName() + "$Refusal")
+                .getDeclaredConstructor(String.class, String.class);
+        refusal.setAccessible(true);
+        for (String reason : List.of("timeout_or_interrupted", "policy", "target", "network_io")) {
+            assertEquals("reason=" + reason + " destination=unknown", VodEpisodeQueue.explicitProjectionFailure(
+                    (java.io.IOException) refusal.newInstance(reason, "unknown")));
+        }
+    }
+
+    @Test public void explicitProjectionDiagnosticsNeverExposeUnclassifiedExceptionMessages() {
+        String secret = "https://user:password@fixture.test/private?token=secret\nbody=private";
+        assertEquals("reason=other destination=unknown",
+                VodEpisodeQueue.explicitProjectionFailure(new java.io.IOException(secret)));
+        assertEquals("reason=runtime destination=unknown",
+                VodEpisodeQueue.explicitProjectionFailure(new IllegalArgumentException(secret)));
+    }
+
     @Test public void failedExplicitCommitDetachesTransferredLocalDraft() throws Exception {
         var draft = draft("e2", SystemClock.elapsedRealtime());
         ReflectionHelpers.setField(draft, "localProxyOwner", new NextEpisodePreload());

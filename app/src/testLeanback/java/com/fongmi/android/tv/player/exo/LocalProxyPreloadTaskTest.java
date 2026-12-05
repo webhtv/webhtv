@@ -424,6 +424,22 @@ public class LocalProxyPreloadTaskTest {
         assertTrue(deleted.await(3, TimeUnit.SECONDS)); assertEquals(Set.of("current"), tasks);
     }
 
+    @Test public void mpvRelayReadsTheAlreadyWarmedPrefixWithoutAnotherHelperRequest() throws Exception {
+        var task = open(); task.register(source(), Map.of()); task.warm(cache, 64 * 1024);
+        long before = requests.stream().filter(r -> r.getPath().startsWith("/proxy/")).count();
+        var lease = task.queueLease("mpv-cached", () -> true);
+        try (var relay = androidx.media3.mpvplayer.VodMpvQueueTransport.openLocalProxyBound(lease, value -> {})) {
+            var conn = (java.net.HttpURLConnection) new java.net.URL(relay.playbackUrl()).openConnection();
+            conn.setRequestProperty("Range", "bytes=0-4095");
+            assertEquals(206, conn.getResponseCode());
+            assertEquals("bytes 0-4095/" + (LIMIT * 4), conn.getHeaderField("Content-Range"));
+            try (var input = conn.getInputStream()) { assertEquals(4096, input.readAllBytes().length); }
+            assertTrue("only replay to native counts as actual successor read", relay.hasNativeMediaRequest());
+            assertEquals("MPV must consume the prefix warmed for this exact task rather than refetch it", before,
+                    requests.stream().filter(r -> r.getPath().startsWith("/proxy/")).count());
+        } finally { task.close(); }
+    }
+
     @Test public void typedMpvRelayOwnsOnlyItsHelperUriAndSurvivesAcceptedCutover() throws Exception {
         var task = open(); task.register(source(), Map.of("Authorization", "origin-secret")); task.warm(cache, 64 * 1024);
         var permitted = new java.util.concurrent.atomic.AtomicBoolean(true);

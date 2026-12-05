@@ -70,6 +70,7 @@ public final class NextEpisodePreload {
     private PlaybackAutoContext.SessionToken currentSession;
     private String lastPhase;
     private String lastMpvForegroundReason;
+    private String lastLocalQueueRefusal;
     private boolean attempted;
     private PlaylistDraft lastDraft;
     private boolean mpvForegroundRetryUsed;
@@ -127,6 +128,8 @@ public final class NextEpisodePreload {
                 PlaybackBytePositionDataSource.snapshot(), progressive,
                 exo.isCurrentMediaItemLive(), exo.isPlayingAd(), seekPending);
         boolean proxyCacheComplete = coverage != null;
+        if (proxyCacheComplete && exo instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv
+                && nativeMpv.hasCurrentLocalProxyReadEvidence(item, uri)) firstFrame = true;
         localProxyOrigin = proxyOrigin == null ? null : uri;
         localProxyCoverage = coverage;
         tail |= proxyCacheComplete;
@@ -512,6 +515,11 @@ public final class NextEpisodePreload {
         return allowed && (!mpv || localProxy || NextEpisodeResolution.canStartBy(startBy, now, remainingWallMs));
     }
 
+    private static void recordJobResolutionTiming(NextEpisodePolicy policy, String localProxyOrigin, boolean hasDraft,
+            long resolveMs, long prepareMs, long timeoutMs) {
+        recordResolutionTiming(policy, localProxyOrigin != null, resolveMs, prepareMs, timeoutMs);
+    }
+
     private static void recordResolutionTiming(NextEpisodePolicy policy, boolean nativeProxyQueue,
             long resolveMs, long prepareMs, long timeoutMs) {
         if (!nativeProxyQueue) policy.observedTiming(resolveMs, prepareMs, timeoutMs);
@@ -533,13 +541,19 @@ public final class NextEpisodePreload {
     private boolean localProxyQueuePermitted(SiteApi.PreparedVodPlayer prepared) {
         long now = android.os.SystemClock.elapsedRealtime();
         var coverage = localProxyCoverage;
-        return foregroundAdmitted && localProxySampleCurrent(now)
-                && coverage != null && coverage.isCurrent()
-                && NextEpisodeResolution.isFresh(prepared.created(), now)
-                && SiteApi.canReuseExoPlaylistResult(prepared)
-                && SiteApi.isPreparedLocalProxyOrigin(prepared, localProxyOrigin)
-                && currentSession != null && currentSession.equals(PlaybackAutoContextStore.process().snapshot().session())
-                && systemAllows(currentSession);
+        String denied = !foregroundAdmitted ? "foreground_not_admitted"
+                : !localProxySampleCurrent(now) ? "native_read_evidence"
+                : coverage == null || !coverage.isCurrent() ? "tail_coverage"
+                : !NextEpisodeResolution.isFresh(prepared.created(), now) ? "raw_expired"
+                : !SiteApi.canReuseExoPlaylistResult(prepared) ? "source_scope"
+                : !SiteApi.isPreparedLocalProxyOrigin(prepared, localProxyOrigin) ? "helper_origin"
+                : currentSession == null || !currentSession.equals(PlaybackAutoContextStore.process().snapshot().session()) ? "session_changed"
+                : !systemAllows(currentSession) ? "system_gate" : null;
+        if (denied != null && !denied.equals(lastLocalQueueRefusal)) {
+            com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=queue phase=proxy_permission_lost reason=%s", denied);
+        }
+        lastLocalQueueRefusal = denied;
+        return denied == null;
     }
 
     private void clearResolved() {
@@ -973,8 +987,8 @@ public final class NextEpisodePreload {
                 SiteApi.PreparedVodPlayer prepared = preparedResult;
                 PlaylistDraft nextPlaylistResult = playlistResult;
                 App.post(() -> {
-                    if (prepared != null) recordResolutionTiming(timingPolicy,
-                            localProxyOrigin != null && nextPlaylistResult != null, resolveMs, prepareMs, typeFour ? 8_000 : 25_000);
+                    if (prepared != null) recordJobResolutionTiming(timingPolicy,
+                            localProxyOrigin, nextPlaylistResult != null, resolveMs, prepareMs, typeFour ? 8_000 : 25_000);
                     if (prepared != null && nextPlaylistResult == null
                             && (playlistAllowed || localProxyOrigin != null) && !cancelled)
                         timingPolicy.projectionUnsupported();

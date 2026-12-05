@@ -441,6 +441,23 @@ public class ExtensionlessMp4PreloadTest {
         }
     }
 
+    @Test public void localProxyRawOnlyCompletionCannotReduceTheNativePreparationLead() throws Exception {
+        var timing = NextEpisodePreload.class.getDeclaredMethod("recordJobResolutionTiming",
+                com.fongmi.android.tv.playback.vod.NextEpisodePolicy.class, String.class, boolean.class, long.class, long.class, long.class);
+        timing.setAccessible(true);
+        var policy = new com.fongmi.android.tv.playback.vod.NextEpisodePolicy();
+        timing.invoke(null, policy, "http://127.0.0.1:5000/proxy/current", false, 9764L, 1278L, 25_000L);
+        assertTrue(policy.startedResolve(false));
+        com.fongmi.android.tv.playback.vod.NextEpisodePolicy.Decision decision = null;
+        for (long now = 0; now <= 3_000; now += 1_000) {
+            var sample = new com.fongmi.android.tv.playback.vod.NextEpisodePolicy.Sample(now, 135_651, 114_651,
+                    1f, 21_000, true, true, true, true, false, true);
+            decision = policy.evaluate(sample, false, -1, true, true);
+        }
+        assertEquals("raw-only prefix timing must not shrink the conservative27s native lead to17s",
+                com.fongmi.android.tv.playback.vod.NextEpisodePolicy.Action.REFRESH, decision.action());
+    }
+
     @Test public void resolverOnlyTimingsMustNotShrinkTheNativeProxyQueueWarmupWindow() throws Exception {
         var recorder = NextEpisodePreload.class.getDeclaredMethod("recordResolutionTiming",
                 com.fongmi.android.tv.playback.vod.NextEpisodePolicy.class, boolean.class, long.class, long.class, long.class);
@@ -519,6 +536,11 @@ public class ExtensionlessMp4PreloadTest {
                     now, true, true, true, false);
             assertTrue("a protected native terminal range must not be permanently blocked waiting for Exo disk bytes",
                     ReflectionHelpers.<Boolean>getField(preload, "foregroundAdmitted"));
+            ReflectionHelpers.setField(player, "firstVideoFrameReported", true);
+            ReflectionHelpers.setField(player, "videoFrameSubmitted", false);
+            preload.tick(player, new NextEpisodePreload.Target("work", site.getKey(), "line", "current", "line", "next"),
+                    now + 1, true, true, false, false);
+            assertTrue("same-media frame epoch reset must not erase admitted native tail", ReflectionHelpers.<Boolean>getField(preload, "foregroundAdmitted"));
         } finally { preload.reset(); }
     }
 

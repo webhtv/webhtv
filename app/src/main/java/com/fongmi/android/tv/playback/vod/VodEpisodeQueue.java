@@ -210,6 +210,14 @@ public final class VodEpisodeQueue implements Player.Listener {
         return true;
     }
 
+    static String explicitProjectionFailure(Throwable failure) {
+        if (failure instanceof IOException io) {
+            return "reason=" + VodMpvQueueTransport.refusalReason(io)
+                    + " destination=" + VodMpvQueueTransport.refusalDestination(io);
+        }
+        return "reason=runtime destination=unknown";
+    }
+
     private final class ExplicitProjection {
         private final PlayerManager owner;
         private final MpvPlayer player;
@@ -224,6 +232,9 @@ public final class VodEpisodeQueue implements Player.Listener {
         private Future<?> worker;
         private VodMpvQueueTransport lease;
         private boolean cancelled;
+        private final long startedAt = android.os.SystemClock.elapsedRealtime();
+        private volatile long workerStartedAt = -1;
+        private volatile boolean transportBound;
 
         private ExplicitProjection(PlayerManager owner, MpvPlayer player, NextEpisodePreload.Target target,
                 SiteApi.PreparedVodPlayer raw, MediaMetadata metadata, Runnable fallback) {
@@ -247,6 +258,9 @@ public final class VodEpisodeQueue implements Player.Listener {
         private void timedOut() {
             if (explicitProjection != this) return;
             explicitProjection = null;
+            logProjection("explicit_projection_deadline",
+                    android.os.SystemClock.elapsedRealtime() >= NextEpisodeResolution.startBy(raw.created())
+                            ? "reason=raw_freshness_deadline" : "reason=projection_deadline");
             cancel();
             if (stillCurrent()) {
                 trace(target, "explicit_next_projection_timeout");
@@ -260,19 +274,31 @@ public final class VodEpisodeQueue implements Player.Listener {
         }
 
         private void run() {
+            workerStartedAt = android.os.SystemClock.elapsedRealtime();
             NextEpisodePreload.PlaylistDraft draft = null;
             try { draft = NextEpisodePreload.projectExplicitMpv(raw, session, selectedHlsBitrate, this::own); }
             catch (IOException | RuntimeException failure) {
-                com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
-                        "actor=queue phase=explicit_projection_refused type=%s", failure.getClass().getSimpleName());
+                logProjection("explicit_projection_refused", explicitProjectionFailure(failure));
             }
             var completion = draft;
             App.post(() -> finish(completion));
         }
 
         private synchronized void own(VodMpvQueueTransport transport) {
+            transportBound = true;
             if (cancelled) transport.close();
             else lease = transport;
+        }
+
+        private void logProjection(String phase, String detail) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            long workerStart = workerStartedAt;
+            boolean wasCancelled;
+            synchronized (this) { wasCancelled = cancelled; }
+            com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
+                    "actor=queue phase=%s %s elapsedMs=%d rawAgeMs=%d workerDelayMs=%d transportBound=%s cancelled=%s",
+                    phase, detail, now - startedAt, now - raw.created(),
+                    workerStart < 0 ? -1 : workerStart - startedAt, transportBound, wasCancelled);
         }
 
         void cancel() {
@@ -295,6 +321,8 @@ public final class VodEpisodeQueue implements Player.Listener {
                 synchronized (this) { lease = null; }
                 if (!stillCurrent()) return;
                 if (draft == null || !advanceExplicit(owner, target, draft, metadata)) {
+                    logProjection("explicit_projection_fallback", draft == null
+                            ? "reason=no_draft" : "reason=advance_rejected");
                     trace(target, "explicit_next_projection_fallback");
                     fallback.run();
                 }

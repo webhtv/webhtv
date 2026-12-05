@@ -4,6 +4,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class MpvVideoOutputRecoveryTest {
+    @Test public void terminalDecoderFailureRecoversWithoutWaitingAndSharesTheOneAttemptBudget() throws Exception {
+        var recovery = new MpvVideoOutputRecovery();
+        var claim = MpvVideoOutputRecovery.class.getMethod("claimDecoderFailure", Object.class, boolean.class, boolean.class);
+        Object media = new Object();
+        assertEquals(false, claim.invoke(recovery, media, false, false));
+        assertEquals(true, claim.invoke(recovery, media, true, false));
+        assertEquals(false, claim.invoke(recovery, media, true, false));
+        assertFalse(recovery.shouldRecover(media, 1000, true, false, 1000, 0));
+        assertFalse(recovery.shouldRecover(media, 9000, true, false, 9000, 0));
+        Object next = new Object();
+        assertEquals(false, claim.invoke(recovery, next, true, true));
+        assertEquals(false, claim.invoke(recovery, next, true, false));
+        assertEquals(true, claim.invoke(recovery, new Object(), true, false));
+    }
+
     @Test public void readyWithoutVideoFrameRecoversOncePerMedia() {
         var recovery = new MpvVideoOutputRecovery();
         Object episode = new Object();

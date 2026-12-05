@@ -32,6 +32,16 @@ public final class MpvVideoOutputRecovery {
         return true;
     }
 
+    public boolean claimDecoderFailure(Object media, boolean eligible, boolean frameSubmitted) {
+        if (media == null) return false;
+        if (this.media != media) { clear(); this.media = media; }
+        rendered |= frameSubmitted;
+        if (!eligible || rendered || attempted) return false;
+        attempted = true;
+        missingSince = -1;
+        return true;
+    }
+
     public void clear() {
         media = null;
         missingSince = previousTime = previousPosition = interruption = -1;

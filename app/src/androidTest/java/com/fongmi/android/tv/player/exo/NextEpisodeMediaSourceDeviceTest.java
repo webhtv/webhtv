@@ -867,6 +867,96 @@ public class NextEpisodeMediaSourceDeviceTest {
         }
     }
 
+    @Test public void localProxyManualMpvHandoffKeepsExternalSubtitleRendering() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var home = instrumentation.startActivitySync(new android.content.Intent(context(), com.fongmi.android.tv.ui.activity.HomeActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        var engine = new AtomicReference<com.fongmi.android.tv.player.engine.MpvPlayerEngine>();
+        var view = new AtomicReference<android.view.SurfaceView>();
+        var error = new AtomicReference<PlaybackException>();
+        File local = File.createTempFile("mpv-owned-subtitle", ".mp4", context().getCacheDir());
+        Files.write(local.toPath(), makeMp4(context(), 24));
+        try (var bytes = new Fixture(Files.readAllBytes(local.toPath())); var helper = new QueueHelperFixture(bytes)) {
+            bytes.currentMp4 = bytes.mp4; bytes.start(); helper.start();
+            var task = LocalProxyPreloadTask.open(helper.url("proxy/current"), new okhttp3.OkHttpClient(), call -> {}, () -> true);
+            var source = com.fongmi.android.tv.bean.Result.fromJson("{\"parse\":0,\"format\":\"video/mp4\",\"url\":\"https://fixture.invalid/next.mp4\",\"subs\":[{\"name\":\"English\",\"lang\":\"en\",\"format\":\"application/x-subrip\",\"url\":"
+                    + org.json.JSONObject.quote(bytes.url("successor.srt")) + "}]}");
+            var rewritten = task.register(source, Map.of());
+            task.warm(MediaSourceFactory.getCache(), 64 * 1024);
+            var lease = task.queueLease("local-sidecar-next", () -> true, () -> true);
+            try (var transport = androidx.media3.mpvplayer.VodMpvQueueTransport.openLocalProxyBound(lease, value -> {})) {
+                main(() -> {
+                    var surface = new android.view.SurfaceView(home); view.set(surface);
+                    ((android.view.ViewGroup) home.getWindow().getDecorView()).addView(surface,
+                            new android.view.ViewGroup.LayoutParams(960, 540));
+                    var instance = new com.fongmi.android.tv.player.engine.MpvPlayerEngine(
+                            com.fongmi.android.tv.player.engine.PlayerEngine.HARD, new Player.Listener() {
+                        @Override public void onPlayerError(PlaybackException failure) { error.set(failure); }
+                    }, (width, height) -> {});
+                    engine.set(instance); instance.getPlayer().setVideoSurfaceView(surface);
+                    instance.start(PlaySpec.from("local-sidecar-base", android.net.Uri.fromFile(local).toString(), Map.of(), MediaMetadata.EMPTY), 0, true);
+                });
+                awaitPage(() -> {
+                    if (error.get() != null) throw new AssertionError(error.get());
+                    return engine.get().getPlayer().isPlaying() && engine.get().getPlayer().getCurrentPosition() > 0;
+                }, 15_000, "controlled predecessor must play before explicit handoff");
+                var originalPlayer = engine.get().getPlayer();
+                assertTrue("handoff requires a typed local proxy lease", transport.isLocalProxyLease());
+                var next = PlaySpec.from(rewritten, "local-sidecar-next", MediaMetadata.EMPTY);
+                main(() -> assertEquals(com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.STARTED,
+                        engine.get().advancePreparedVod(next, "local-sidecar-next", transport)));
+                awaitPage(() -> {
+                    if (error.get() != null) throw new AssertionError(error.get());
+                    var nativePlayer = engine.get().getPlayer();
+                    return nativePlayer.isPlaying() && nativePlayer.getCurrentPosition() > 0
+                            && "local-sidecar-next".equals(nativePlayer.getCurrentMediaItem().mediaId)
+                            && nativePlayer.getCurrentTracks().getGroups().stream().anyMatch(group -> group.getType() == C.TRACK_TYPE_TEXT);
+                }, 15_000, "same native player must adopt the leased media and expose its subtitle");
+                var selectedAt = new java.util.concurrent.atomic.AtomicLong();
+                main(() -> {
+                    var nativePlayer = engine.get().getPlayer();
+                    var format = nativePlayer.getCurrentTracks().getGroups().stream().filter(group -> group.getType() == C.TRACK_TYPE_TEXT)
+                            .findFirst().orElseThrow().getTrackFormat(0);
+                    String id = format.id.substring(format.id.lastIndexOf(':') + 1);
+                    selectedAt.set(nativePlayer.getCurrentPosition());
+                    ((androidx.media3.mpvplayer.MpvPlayer) nativePlayer).setTrackSelection(C.TRACK_TYPE_TEXT, id);
+                });
+                var sustainedAt = new java.util.concurrent.atomic.AtomicLong();
+                awaitPage(() -> {
+                    String text = is.xyz.mpv.MPVLib.getPropertyString("sub-text");
+                    long position = engine.get().getPlayer().getCurrentPosition();
+                    if (text == null || !text.contains("successor subtitle") || position <= selectedAt.get() + 2_000) return false;
+                    sustainedAt.set(position);
+                    return true;
+                }, 6_000, "loaded successor subtitle must render while playback advances");
+                main(() -> {
+                    org.junit.Assert.assertSame("manual handoff must retain the native player", originalPlayer, engine.get().getPlayer());
+                    assertTrue("successor must retain the typed lease", engine.get().hasProtectedVodLease(next));
+                    var item = engine.get().getPlayer().getCurrentMediaItem();
+                    assertEquals(1, item.localConfiguration.subtitleConfigurations.size());
+                    var subtitle = item.localConfiguration.subtitleConfigurations.get(0);
+                    assertEquals(bytes.url("successor.srt"), subtitle.uri.toString());
+                    assertEquals(MimeTypes.APPLICATION_SUBRIP, subtitle.mimeType);
+                    assertEquals(task.playbackUrl(), item.localConfiguration.uri.toString());
+                    assertFalse(engine.get().getPlayer().getCurrentMediaItem().requestMetadata.extras.getBoolean(SiteApi.PREPARED_TRANSPORT));
+                });
+                assertTrue("only native replay, not warmup, counts as real successor media", transport.hasNativeMediaRequest());
+                assertTrue("successor subtitle must be fetched from its declared URI", bytes.successorSubRequests.get() > 0);
+                var status = new android.os.Bundle();
+                status.putString("stream", "ESP14_LOCAL_MANUAL_SIDECAR samePlayer=true typedLease=true realMediaRead=true sustainedCue=true selectedAtMs="
+                        + selectedAt.get() + " positionMs=" + sustainedAt.get()
+                        + " subtitleRequests=" + bytes.successorSubRequests.get() + "\n");
+                instrumentation.sendStatus(2, status);
+            } finally {
+                main(() -> { if (engine.get() != null) engine.get().release(); });
+                lease.close(); task.close();
+            }
+        } finally {
+            main(() -> { if (view.get() != null && view.get().getParent() instanceof android.view.ViewGroup parent) parent.removeView(view.get()); });
+            local.delete();
+        }
+    }
+
     @Test public void realMpvNaturalNextKeepsExternalSubtitleAndDanmaku() throws Exception {
         checkRealVodPage(true, false, true, false, PlayerSetting.MPV, false, false, false, DiagnosticCase.MPV_SIDECARS);
     }
@@ -1050,21 +1140,22 @@ public class NextEpisodeMediaSourceDeviceTest {
         var home = instrumentation.startActivitySync(new android.content.Intent(context(),
                 com.fongmi.android.tv.ui.activity.HomeActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
         awaitPage(() -> !VodConfig.get().getSites().isEmpty(), 20_000, "saved source configuration must load");
+        var histories = com.fongmi.android.tv.bean.History.get();
+        assertFalse("live replay uses the existing user history", histories.isEmpty());
+        String replaySiteKey = InstrumentationRegistry.getArguments().getString("esp14HistorySiteKey");
+        var history = replaySiteKey == null ? histories.get(0) : histories.stream()
+                .filter(value -> replaySiteKey.equals(value.getSiteKey())).findFirst()
+                .orElseThrow(() -> new AssertionError("requested saved source history must exist"));
         var bootstrap = new java.util.concurrent.CountDownLatch(1);
         com.fongmi.android.tv.utils.Task.execute(() -> {
             try {
-                var currentHistory = com.fongmi.android.tv.bean.History.get();
-                assertFalse("same-source bootstrap needs the saved playback history", currentHistory.isEmpty());
-                var loaded = com.fongmi.android.tv.api.loader.BaseLoader.get().getSpider(currentHistory.get(0).getSiteKey());
+                var loaded = com.fongmi.android.tv.api.loader.BaseLoader.get().getSpider(history.getSiteKey());
                 loaded.homeContent(false);
             } catch (Exception failure) {
                 throw new AssertionError("same-source helper initialization failed", failure);
             } finally { bootstrap.countDown(); }
         });
         assertTrue("configured helper bootstrap must finish", bootstrap.await(15, TimeUnit.SECONDS));
-        var histories = com.fongmi.android.tv.bean.History.get();
-        assertFalse("live replay uses the existing user history", histories.isEmpty());
-        var history = histories.get(0);
         assertTrue("current source must support isolated Python resolution", SiteApi.supportsPythonPreload(history.getSiteKey()));
         assertTrue("existing user setting must permit next preload", PreloadSetting.isNextEpisodePreload());
         boolean expectQueue = "true".equals(InstrumentationRegistry.getArguments().getString("esp14ProxyQueue"));
@@ -1122,8 +1213,78 @@ public class NextEpisodeMediaSourceDeviceTest {
             @Override public void eventProperty(String property, double value) {}
             @Override public void event(int event) {}
         };
+        var decoderFailedAt = new java.util.concurrent.atomic.AtomicLong(-1);
+        var decoderMainAt = new java.util.concurrent.atomic.AtomicLong(-1);
+        var softwareAt = new java.util.concurrent.atomic.AtomicLong(-1);
+        var softwareSampleAt = new java.util.concurrent.atomic.AtomicLong(-1);
+        var recoveryReadyAt = new java.util.concurrent.atomic.AtomicLong(-1);
+        is.xyz.mpv.MPVLib.LogObserver decoderFailureObserver = (prefix, level, text) -> {
+            if (verifyAutoDecode && "vd".equals(prefix) && level <= 20 && text != null
+                    && text.startsWith("Failed to initialize a decoder for codec")
+                    && decoderFailedAt.compareAndSet(-1, android.os.SystemClock.elapsedRealtime()))
+                com.fongmi.android.tv.App.post(() -> decoderMainAt.compareAndSet(-1, android.os.SystemClock.elapsedRealtime()));
+        };
         if (expectMpv) is.xyz.mpv.MPVLib.addObserver(terminalObserver);
+        if (verifyAutoDecode) is.xyz.mpv.MPVLib.addLogObserver(decoderFailureObserver);
         try {
+            if (verifyAutoDecode && "true".equals(InstrumentationRegistry.getArguments().getString("esp14FastInitRecovery"))) {
+                var originalEngine = new AtomicReference<Object>();
+                var originalSpec = new AtomicReference<Object>();
+                var originalPlayer = new AtomicReference<Player>();
+                var originalUri = new AtomicReference<String>();
+                awaitPage(() -> {
+                    journal.capture();
+                    var owner = localProxyOwnerManager(page.get());
+                    var active = owner == null ? null : owner.getPlayer();
+                    if (active == null || active.getCurrentMediaItem() == null) return false;
+                    player.set(active);
+                    try {
+                        if (originalEngine.get() == null) {
+                            assertTrue("observe the real default hard mode before any recovery", owner.isHardDecode());
+                            originalEngine.set(diagnosticField(owner, "engine"));
+                            originalSpec.set(diagnosticField(owner, "spec"));
+                            originalPlayer.set(active);
+                            originalUri.set(active.getCurrentMediaItem().localConfiguration.uri.toString());
+                        }
+                        if (!active.getPlayWhenReady()) active.play();
+                        return true;
+                    } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+                }, 60_000, "site resolution must first deliver the actual hard-mode media");
+                awaitPage(() -> {
+                    var owner = localProxyOwnerManager(page.get());
+                    if (!owner.isHardDecode()) softwareSampleAt.compareAndSet(-1, android.os.SystemClock.elapsedRealtime());
+                    journal.capture();
+                    var active = owner.getPlayer();
+                    player.set(active);
+                    if (!owner.isHardDecode()) softwareAt.compareAndSet(-1, android.os.SystemClock.elapsedRealtime());
+                    lastState.set("fastInit hard=" + owner.isHardDecode() + " frame=" + owner.hasRenderedVodFrame()
+                            + " state=" + active.getPlaybackState());
+                    boolean ready = !owner.isHardDecode() && owner.hasRenderedVodFrame() && active.isPlaying();
+                    if (ready) recoveryReadyAt.compareAndSet(-1, android.os.SystemClock.elapsedRealtime());
+                    return ready;
+                }, 30_000, "explicit terminal decoder failure must recover without the telemetry confirmation delay");
+                assertTrue("native decoder exhaustion must actually be observed", decoderFailedAt.get() >= 0);
+                long reactionMs = softwareAt.get() - decoderFailedAt.get();
+                assertTrue("terminal decoder failure must trigger within3seconds, not the prior10second polling wait: " + reactionMs,
+                        reactionMs >= 0 && reactionMs <= 3_000);
+                main(() -> {
+                    var owner = localProxyOwnerManager(page.get());
+                    try {
+                        org.junit.Assert.assertSame(originalEngine.get(), diagnosticField(owner, "engine"));
+                        org.junit.Assert.assertSame(originalSpec.get(), diagnosticField(owner, "spec"));
+                    } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+                    assertFalse(originalPlayer.get() == player.get());
+                    assertEquals(originalUri.get(), player.get().getCurrentMediaItem().localConfiguration.uri.toString());
+                });
+                var from = new java.util.concurrent.atomic.AtomicLong(); main(() -> from.set(player.get().getCurrentPosition()));
+                awaitPage(() -> player.get().isPlaying() && player.get().getCurrentPosition() >= from.get() + 3_000,
+                        7_000, "recovered software playback must sustain frames");
+                assertTrue(localProxyStatus(originalUri.get()).has(LocalProxyPreloadTask.taskIdFor(originalUri.get())));
+                var status = new android.os.Bundle();
+                status.putString("stream", "ESP14_FAST_INIT_RECOVERY sameEngine=true sameSpec=true sameHelper=true realFrame=true sustained=true reactionMs=" + reactionMs + "\n");
+                instrumentation.sendStatus(2, status);
+                return;
+            }
             awaitPage(() -> {
                 var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
                 var playing = view.getPlayer();
@@ -1336,6 +1497,13 @@ public class NextEpisodeMediaSourceDeviceTest {
         } catch (AssertionError failure) {
             throw new AssertionError("live proxy state: " + lastState.get(), failure);
         } finally {
+            if (verifyAutoDecode && decoderFailedAt.get() >= 0) {
+                var timing = new android.os.Bundle();
+                timing.putString("stream", "ESP14_RECOVERY_TIMING nativeAt=" + decoderFailedAt.get()
+                        + " mainAt=" + decoderMainAt.get() + " sampleAt=" + softwareSampleAt.get()
+                        + " softwareAt=" + softwareAt.get() + " readyAt=" + recoveryReadyAt.get() + "\n");
+                instrumentation.sendStatus(2, timing);
+            }
             var status = new android.os.Bundle();
             journal.capture();
             String[] decisions = java.util.Arrays.stream(journal.text().split("\n"))
@@ -1346,6 +1514,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                     + "\n");
             instrumentation.sendStatus(2, status);
             journal.close();
+            if (verifyAutoDecode) is.xyz.mpv.MPVLib.removeLogObserver(decoderFailureObserver);
             if (expectMpv) {
                 is.xyz.mpv.MPVLib.removeObserver(terminalObserver);
                 var terminal = new android.os.Bundle();

@@ -97,6 +97,9 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
     private CacheWriter writer;
     private Thread warmingThread;
     private long warmed;
+    private Cache warmedCache;
+    private long warmedContentLength = -1;
+    private String warmedContentType = "application/octet-stream";
 
     private LocalProxyPreloadTask(LocalProxyPreloadPolicy.Origin origin, OkHttpClient base,
             Consumer<Call> ownCall, BooleanSupplier allowed) {
@@ -312,6 +315,7 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
             checkAllowed();
             synchronized (this) {
                 warmed = cache.getCachedBytes(taskUrl, 0, requestedBytes);
+                warmedCache = cache;
                 if (warmed <= 0) throw refused(Reason.WARM_UNAVAILABLE);
                 return warmed;
             }
@@ -379,6 +383,17 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
         }
 
         public String playbackUrl() { return url; }
+
+        public long contentLength() { synchronized (task) { return task.warmedContentLength; } }
+        public String contentType() { synchronized (task) { return task.warmedContentType; } }
+
+        public DataSource cachedMediaSource() throws IOException {
+            check();
+            synchronized (task) {
+                if (task.warmedCache == null || task.warmedContentLength <= 0) throw refused(Reason.WARM_UNAVAILABLE);
+                return new QueueSource(task.warmedCache);
+            }
+        }
 
         public boolean beginTransition() { return beginTransition(mediaId); }
         public boolean activate() { return activate(mediaId); }
@@ -620,7 +635,19 @@ public final class LocalProxyPreloadTask implements AutoCloseable {
             checkAllowed();
             if (spec.position < 0 || spec.position >= WARM_LIMIT) throw refused();
             remaining = Math.min(spec.length < 0 ? WARM_LIMIT : spec.length, WARM_LIMIT - spec.position);
-            return upstream.open(spec.buildUpon().setLength(remaining).build());
+            long opened = upstream.open(spec.buildUpon().setLength(remaining).build());
+            synchronized (LocalProxyPreloadTask.this) {
+                for (var header : upstream.getResponseHeaders().entrySet()) {
+                    if (header.getKey() == null || header.getValue().size() != 1) continue;
+                    String value = header.getValue().get(0);
+                    if ("Content-Type".equalsIgnoreCase(header.getKey())) warmedContentType = value;
+                    if ("Content-Range".equalsIgnoreCase(header.getKey())) {
+                        var match = java.util.regex.Pattern.compile("bytes [0-9]+-[0-9]+/([0-9]+)").matcher(value);
+                        if (match.matches()) try { warmedContentLength = Long.parseLong(match.group(1)); } catch (NumberFormatException ignored) { }
+                    }
+                }
+            }
+            return opened;
         }
         @Override public int read(byte[] buffer, int offset, int length) throws IOException {
             checkAllowed();

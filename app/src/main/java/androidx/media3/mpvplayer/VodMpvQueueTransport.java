@@ -1054,6 +1054,42 @@ public final class VodMpvQueueTransport implements Closeable {
         return null;
     }
 
+    private Response cachedLocalFetch(HttpUrl url, boolean head, String range) throws IOException {
+        if (!upstream.equals(url) || !localProxyLease.isCurrent()) throw refused("local_target");
+        long total = localProxyLease.contentLength();
+        if (total <= 0) return null;
+        long start = 0, end = total - 1;
+        if (range != null) {
+            var match = RANGE.matcher(range);
+            if (!match.matches() || match.group(1).isEmpty()) return null;
+            try {
+                start = Long.parseLong(match.group(1));
+                if (!match.group(2).isEmpty()) end = Math.min(end, Long.parseLong(match.group(2)));
+            } catch (NumberFormatException invalid) { return null; }
+            if (start >= total || end < start) return null;
+        }
+        long length = end - start + 1;
+        var request = new Request.Builder().url(url).build();
+        var builder = new Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(range == null ? 200 : 206).message(range == null ? "OK" : "Partial Content")
+                .header("Content-Type", localProxyLease.contentType()).header("Content-Length", Long.toString(length))
+                .header("Accept-Ranges", "bytes");
+        if (range != null) builder.header("Content-Range", "bytes " + start + "-" + end + "/" + total);
+        if (head) return builder.body(okhttp3.ResponseBody.create(null, new byte[0])).build();
+        var source = localProxyLease.cachedMediaSource();
+        try {
+            source.open(new androidx.media3.datasource.DataSpec.Builder().setUri(url.toString())
+                    .setPosition(start).setLength(length).build());
+            var stream = new InputStream() {
+                @Override public int read() throws IOException { byte[] one = new byte[1]; return read(one, 0, 1) < 0 ? -1 : one[0] & 255; }
+                @Override public int read(byte[] data, int offset, int count) throws IOException { return source.read(data, offset, count); }
+                @Override public void close() throws IOException { source.close(); }
+            };
+            return builder.body(okhttp3.ResponseBody.create(okhttp3.MediaType.parse(localProxyLease.contentType()),
+                    length, okio.Okio.buffer(okio.Okio.source(stream)))).build();
+        } catch (IOException | RuntimeException failure) { source.close(); throw failure; }
+    }
+
     private Fetch fetch(HttpUrl url, boolean head, String range, boolean probe) throws IOException {
         Request.Builder request = new Request.Builder().url(url).headers(headers).header("Accept-Encoding", "identity");
         if (head) request.head();
@@ -1066,7 +1102,8 @@ public final class VodMpvQueueTransport implements Closeable {
             active.add(call);
         }
         try {
-            return new Fetch(call, call.execute());
+            Response cached = localProxyLease == null ? null : cachedLocalFetch(url, head, range);
+            return new Fetch(call, cached == null ? call.execute() : cached);
         } catch (IOException | RuntimeException failure) {
             release(call);
             throw call.isCanceled() ? refused("cancelled") : safeFailure(failure);
