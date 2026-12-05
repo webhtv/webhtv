@@ -147,8 +147,13 @@ public final class MPVLib {
         return deviceVulkan13Capable;
     }
 
+    public static VulkanCapabilities getOrdinaryVulkanCapabilities() {
+        return VulkanCapabilities.probe(Build.VERSION.SDK_INT);
+    }
+
     public static boolean isVulkanRendererAvailable(Context context) {
-        return isBundledVulkanEnabled(context) && isDeviceVulkan13Capable(context);
+        return isBundledVulkanEnabled(context) && (isDeviceVulkan13Capable(context)
+                || getOrdinaryVulkanCapabilities().ordinaryCandidate());
     }
 
     private static String chooseAbi(AssetManager assets) {

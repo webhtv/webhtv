@@ -1264,7 +1264,9 @@ public class NextEpisodeMediaSourceDeviceTest {
                     return ready;
                 }, 30_000, "explicit terminal decoder failure must recover without the telemetry confirmation delay");
                 assertTrue("native decoder exhaustion must actually be observed", decoderFailedAt.get() >= 0);
-                long reactionMs = softwareAt.get() - decoderFailedAt.get();
+                journal.capture();
+                assertTrue("automatic software recovery event must be observed", journal.softwareRecoveryAt >= 0);
+                long reactionMs = journal.softwareRecoveryAt - decoderFailedAt.get();
                 assertTrue("terminal decoder failure must trigger within3seconds, not the prior10second polling wait: " + reactionMs,
                         reactionMs >= 0 && reactionMs <= 3_000);
                 main(() -> {
@@ -1283,7 +1285,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 var status = new android.os.Bundle();
                 status.putString("stream", "ESP14_FAST_INIT_RECOVERY sameEngine=true sameSpec=true sameHelper=true realFrame=true sustained=true reactionMs=" + reactionMs + "\n");
                 instrumentation.sendStatus(2, status);
-                return;
+                if (!"true".equals(InstrumentationRegistry.getArguments().getString("esp14NaturalNext"))) return;
             }
             awaitPage(() -> {
                 var view = (androidx.media3.ui.PlayerView) page.get().findViewById(com.fongmi.android.tv.R.id.exo);
@@ -1305,7 +1307,7 @@ public class NextEpisodeMediaSourceDeviceTest {
                 if (requestedPlay.compareAndSet(false, true)) nativeOwner.play();
                 return nativeOwner.getPlaybackState() == Player.STATE_READY;
             }, 60_000, "same source must finish foreground resolution and reach READY");
-            if (verifyAutoDecode) {
+            if (verifyAutoDecode && !"true".equals(InstrumentationRegistry.getArguments().getString("esp14FastInitRecovery"))) {
                 var originalPlayer = player.get();
                 var owner = localProxyOwnerManager(page.get());
                 Object originalEngine = diagnosticField(owner, "engine");
@@ -1467,6 +1469,16 @@ public class NextEpisodeMediaSourceDeviceTest {
                 }, 120_000, "natural transition recording must begin in the actual final runway");
                 awaitTransitionRecorder(instrumentation, journal);
             }
+            journal.capture();
+            long commandsBeforeHandoff = journal.loadOrSeekCommands;
+            var retainedPlayer = player.get();
+            var retainedEngine = diagnosticField(localProxyOwnerManager(page.get()), "engine");
+            Object retainedTransport = null;
+            if (natural && expectMpv && expectQueue) {
+                var slot = diagnosticField(retainedPlayer, "vodQueue");
+                assertNotNull("natural successor retains an armed queue slot", slot);
+                retainedTransport = diagnosticField(slot, "localProxyTransport");
+            }
             awaitPage(() -> {
                 journal.capture();
                 var item = player.get().getCurrentMediaItem();
@@ -1479,6 +1491,21 @@ public class NextEpisodeMediaSourceDeviceTest {
             journal.capture();
             journal.close();
             assertFalse("incremental evidence must not lose events before one-use checks", journal.incomplete);
+            if (natural && expectMpv && expectQueue) {
+                org.junit.Assert.assertSame("natural handoff keeps the recovered player", retainedPlayer, localProxyOwnerPlayer(page.get()));
+                org.junit.Assert.assertSame("natural handoff keeps the engine", retainedEngine,
+                        diagnosticField(localProxyOwnerManager(page.get()), "engine"));
+                var ownership = diagnosticField(retainedEngine, "vodOwnership");
+                var active = diagnosticField(ownership, "active");
+                assertNotNull("native handoff adopts the typed lease", active);
+                org.junit.Assert.assertSame("native handoff retains its prepared transport", retainedTransport, diagnosticField(active, "lease"));
+                assertEquals("native handoff must not issue extra Java loadfile or seek commands", commandsBeforeHandoff, journal.loadOrSeekCommands);
+                if (verifyAutoDecode) assertTrue("next item restores requested HARD before its native load", localProxyOwnerManager(page.get()).isHardDecode());
+                var continuity = new android.os.Bundle();
+                continuity.putString("stream", "ESP14_RECOVERED_NATIVE_NEXT sameEngine=true samePlayer=true sameTransport=true extraLoadSeek=0 requestedHard="
+                        + localProxyOwnerManager(page.get()).isHardDecode() + "\n");
+                instrumentation.sendStatus(2, continuity);
+            }
             String events = journal.text();
             assertTrue(events.contains("phase=proxy_serial_resolving"));
             if (expectQueue) {
@@ -1543,6 +1570,8 @@ public class NextEpisodeMediaSourceDeviceTest {
         private final long generation;
         private long sequence;
         private volatile boolean incomplete;
+        private volatile long softwareRecoveryAt = -1;
+        private volatile long loadOrSeekCommands;
         private final java.util.concurrent.ScheduledExecutorService collector = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "esp14-log-evidence");
             thread.setDaemon(true);
@@ -1564,6 +1593,17 @@ public class NextEpisodeMediaSourceDeviceTest {
             incomplete |= snapshot.reset() || snapshot.gap();
             sequence = snapshot.newestSeq();
             for (String line : snapshot.lines()) {
+                if (softwareRecoveryAt < 0 && (line.contains("switch-decode:")
+                        && line.contains("auto software mode: reason=terminal-video-decoder-init")
+                        || line.contains("mpv-video-recovery:") && line.contains("action=software-once")))
+                    softwareRecoveryAt = android.os.SystemClock.elapsedRealtime();
+                if (line.contains("\"event\":\"mpv.command.result\"")) {
+                    try {
+                        var event = new org.json.JSONObject(line.substring(line.indexOf('{'), line.lastIndexOf('}') + 1));
+                        String operation = event.getJSONObject("observed").getJSONObject("operation").getString("value");
+                        if ("loadfile".equals(operation) || "seek".equals(operation)) loadOrSeekCommands++;
+                    } catch (org.json.JSONException error) { incomplete = true; }
+                }
                 if (!line.contains("exo-next-episode:") || !line.contains("actor=")) continue;
                 if (events.size() >= 128 || line.length() > 1024) { incomplete = true; continue; }
                 events.add(line);

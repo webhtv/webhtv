@@ -788,3 +788,42 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - 最终日志、43项XML、正式前/后APK、签名/哈希/数据统计/启动证据归档到 /home/maple/orca/workspaces/webhtv/dottyback-evidence/E-SP14-mpv-fast-recovery-preload/resume-20261205-final/，逐文件SHA256核对；用户数据库原文不进仓库。Session未记录subagent模型允许列表，不宣称强制按任务路由。
 
 **Recovery anchor（门禁通过，待原子闭合）**：任务E-SP14-mpv-fast-recovery-preload、基线37c218e658b6c30114ce754c96a0a9a7076ea599、分支Silent1566，沿用原guard和18路径scope，initialdirty/protected为空；15任务文件含唯一档和索引。两门禁与风险验证通过，正式已部署，无剩余阻断缺陷。下一动作仅task_guard.sh finish原子提交，由脚本立即生成本commit唯一annotated recovery标签；不另造标签，不push。提交/tag以guard归档和最终交付为准，无需额外文档commit。回退：recovery/E-SP14-mpv-no-frame-recovery/20261204184338-37c218e658及归档formal-before.apk。
+
+### E-SP14 / P13 安全合并计划（2026-12-05 10:18 CST）
+- 用户批准：保留双方能力、安全合并后使用中文提交并推送，不强推。原推送因远端5个/本地12个独有提交而拒绝；没有修改远端。
+- 合并基线 98747e4f2c850652942085a7460a37f4152027f0；目标 b0d836de0fca05f4cc9edc56e6f73a627f9027c8。guard E-SP14-P13-safe-sync，初始工作区干净；范围为远端32路径、E-SP14唯一任务档及两项直接回归测试，无其他路径。
+- 设计：采用merge而非rebase/cherry-pick，保留原提交和恢复标签；逐块保留P13 Vulkan运行时能力门控、内置配置/实际解码显示、显式禁用软解保护，以及E-SP14初始seek延后终止恢复、双generation失效、队列/代理所有权、5s/30s/max2边界。软件恢复只能由一个生效路径消费一次，不得使queued/已有帧/用户seek回退。
+- 计划：Lead-Core解决耦合代码；只读子任务审查不可变远端意图和合并遗漏；运行相关JVM、Leanback/Mobile编译与关键设备场景；复审最终差异后guard中文merge commit及新恢复标签，原子推送分支、本轮标签和此前待推E-SP14标签。
+- 验收：双方回归通过且不放宽既有门禁；仅做必要兼容，不改依赖或重建第三方核心native；P13已提交probe二进制按原样合入并核对打包。若预演/验证失败，保留本地现场继续修复，不覆盖远端。回退锚为上述本地HEAD与已存在恢复标签。
+
+#### 安全合并追加决策与门禁（2026-12-05 11:14 CST）
+- 用户批准最小扩围：原35路径追加queue Lua及既有runtime测试，原guard/HEAD/protected保持不变；不改native二进制、不降验收门槛。
+- 初验43项通过；扩大18类184项，183通过、Lua环境1项跳过、0失败；Leanback arm64打包/Mobile arm64编译通过；Vulkan probe主机49项通过，两ABI二进制与远端一致，APK差异已用AGP strip-unneeded精确解释。
+- 独立包实机快速恢复3240ms未达到3000ms：初始嵌入定位已到目标但seek-latch额外等待；采用既有位置稳定器立即确认，不改变门槛。另一复审问题是早于motion元数据的终止日志丢失；新增ordering用例先红再绿，prepared回归整类修后通过。
+- prepared下一集绕过P13条目恢复入口。采用mpv官方loadfile逐文件options而非file-loaded后set hwdec，保存HARD实际生效的解码/回退/软解调优选项，仅传给下一集，保留当前软解播放和队列租约；手动SOFT不恢复。官方原文https://raw.githubusercontent.com/mpv-player/mpv/master/DOCS/man/input.rst，2026-12-05读取，loadfile URL flags index options；代码证据为既有Java loadfile与Lua append。无新增依赖/第三方native构建。
+- 证据在工作区外 ../dottyback-evidence/E-SP14-mpv-fast-recovery-preload/safe-merge-20261205/，历史及源地址不提交。设备仅更新adaptiveproof/test；正式应用及数据不变。
+
+**Recovery anchor（安全合并未提交）**：Silent1566，HEAD 98747e4f2c850652942085a7460a37f4152027f0、MERGE_HEAD b0d836de0fca05f4cc9edc56e6f73a627f9027c8，E-SP14-P13-safe-sync现37路径，无初始dirty。Java时序回归已绿，设备时限待复验，逐项选项在实现；11:10原估时因门禁失败作废，扩围批准后约20–30分钟。下一动作：完成逐项硬解恢复并定向验证，再UI后态/最终验收/中文commit及唯一tag/atomic push，不强推。
+
+
+### 安全合并最终复审收敛（2026-12-05 11:36 CST）
+
+- Java逐项快照携带原有效硬解参数；Lua仅把白名单映射用于下一项的loadfile第五参数。显式prepared路径以UTF-8字节长度引用子选项，避免mediacodec,mediacodec-copy逗号被mpv子选项解析器拆开。不得在下一项file-loaded后才修改解码器。
+- 最终只读复审检出并处理两个阻断项：早于FILE_LOADED的终止失败必须尊重已初始化native的用户禁用快照；显式loadfile不能以反斜线转义逗号。对应回归覆盖早期拒绝、UTF-8长度编码、拒绝事务不消费恢复、成功prepared恢复及手动SOFT保持。
+- 先前修订proof真实Python源门禁merged-live-recovery-revised.log：Time: 46.948、OK (1 test)，严格3000ms门槛未变；与本轮两处修正相关的最终包仍须复验。
+- 公开样本按钮门禁第一次在投影5000ms连接期限拒绝，未到解码初始化；保留失败证据。设备独立Range请求HTTP206、连接0.015742s、总2.156032s，允许有相关修正后的严格重试，不放宽保护期限。
+- 视觉验收：proof、1920×1080、原主题的mpv-config-profiles-after.png已检查，配置说明和48dp菜单无重叠/截断。缺少可靠Before，因此按After-only记录；截图仅在相邻evidence目录，不提交到源仓库。
+- Recovery anchor：37路径仍受同一守卫管理，未提交/未推送；native二进制不改。当前未验收的是最后两个边界修正的JVM/proof与设备门禁。下一步：收取最终定向构建结果并用最终proof完成受影响的严格设备复验，然后一次中文合并提交、恢复标签和原子推送。
+
+
+### 最后设备证据修正（2026-12-05 11:49 CST）
+
+- 用户批准只增加既有NextEpisodeMediaSourceDeviceTest.java，守卫范围38路径。真实问题是主线程轮询在重建后才读到SOFT：旧采样3219ms，而日志中终止失败至自动切换只有1551ms。后台增量journal现在观测既有自动切换事件，观测时刻只会比事件晚，不削减恢复耗时；3000ms断言不变，同时仍要求真实帧与持续播放。
+- 既有fastInit分支会直接return，导致NaturalNext参数被忽略。现在只有非自然场景提前返回；自然场景继续验证同引擎、同player、同typed transport、无额外Java loadfile/seek及下一项requested HARD。未更改生产逻辑或native二进制。
+- 最终生产源JVM：6类56项、0失败/错误；Leanback+Mobile编译通过。正式Leanback arm64 debug构建17s通过，留存formal-final.apk，SHA-256：3e5261d6f579c1a88e723dd07079f52cc88917547f74d2984fd2a7441079f207。后续只有androidTest变化，不影响此正式包。
+- 公开样本按钮门禁最终包20.987s，字面OK (1 test)；旧投影5000ms拒绝由成功严格复验关闭，未提高期限。
+- libmpv0.40现有宿主探针实测hwdec=%26%mediacodec,mediacodec-copy及前导逗号形式，两者mpv_command=0。只证明语法解析，播放连续性仍由设备门禁验收。
+- 最终合并设备门禁通过：merged-recovered-native-next-timed.log，120.598s，字面OK (1 test)。reactionMs=2683；同一engine/player/typed transport，extraLoadSeek=0，requestedHard=true，真实帧且持续播放，原生自然续集通过。事件计时覆盖terminal主动恢复及mpv-video-recovery action=software-once两条共享单次恢复路径；仅匹配第一条时的测试失败已通过此最小修正关闭。
+- Lead独立执行现有libmpv宿主探针，两种UTF-8长度形式均返回0；前导逗号不是缺陷，无生产改动。最终生产源与正式包未变，新增测试编译通过。
+- 风险处置：早期有效配置拒绝与下一项hwdec选项编码缺陷均修复并回归；旧3219ms主线程采样偏差与fastInit提前返回覆盖缺口经用户批准修正后严格门禁通过；布局无可靠Before，以同场景1920×1080 After截图验收无截断/重叠。无已知未路由阻断。
+- Recovery anchor：安全合并保留本地E-SP14与远端P13；38路径全部验收，最终JVM/native/Lua/公开按钮/恢复后原生续集/视觉/正式包证据齐备。分支Silent1566，合并父提交98747e4f2c850652942085a7460a37f4152027f0及b0d836de0fca05f4cc9edc56e6f73a627f9027c8。唯一下一步：以中文说明完成守卫合并提交和新恢复标签，原子推送HEAD、该标签及既有E-SP14待推标签；不强推、不改写历史、不改已发布标签。

@@ -53,6 +53,37 @@ public class MpvPreparedVodAdvanceTest {
     }
 
     @Test
+    public void preparedDecoderOptionsAreItemLocalAndManualSelectionClearsOwnership() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var hard = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).hwdec("mediacodec-copy").build());
+        var soft = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).hwdec("no").build());
+        var options = Map.of("hwdec", "mediacodec-copy", "hwdec-software-fallback", "3",
+                "vd-lavc-fast", "no", "vd-lavc-threads", "0", "vd-lavc-skiploopfilter", "default");
+        try {
+            set(hard, "decoderOptions", options);
+            set(engine, "player", hard);
+            set(engine, "decode", PlayerEngine.HARD);
+            engine.beginAutomaticSoftwareRecovery();
+            assertEquals(PlayerEngine.SOFT, engine.getDecode());
+            assertEquals(options, field(engine, "automaticRecoveryOptions"));
+            soft.setPreparedVodDecoderOptions(options);
+            assertEquals("no", field(soft, "requestedHwdec"));
+            assertFalse(soft.hasPreparedVodDecoderOptions());
+            assertTrue(soft.usePreparedVodDecoderOptions());
+            assertEquals("mediacodec-copy", field(soft, "requestedHwdec"));
+            assertEquals("3", soft.decoderOptionsForNextItem().get("hwdec-software-fallback"));
+            set(soft, "observedHwdecCurrent", true);
+            set(soft, "cachedHwdecCurrent", "no");
+            set(engine, "player", soft);
+            set(engine, "decode", PlayerEngine.HARD);
+            assertFalse("actual software must still deny hardware-only output", engine.isHardwareOutputEligible());
+            engine.setDecode(PlayerEngine.SOFT);
+            assertTrue(((Map<?, ?>) field(engine, "automaticRecoveryOptions")).isEmpty());
+            assertFalse("manual SOFT has no prepared restoration", soft.usePreparedVodDecoderOptions());
+        } finally { hard.release(); soft.release(); }
+    }
+
+    @Test
     @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
     public void declaredSubtitleTrackPublicationCannotBeStarvedByStartupFrameRateUpdates() throws Exception {
         var context = org.robolectric.RuntimeEnvironment.getApplication();
@@ -168,6 +199,7 @@ public class MpvPreparedVodAdvanceTest {
         });
         try {
             player.setMediaItem(androidx.media3.common.MediaItem.fromUri("http://127.0.0.1:5000/proxy/owned"));
+            set(player, "recoveryVideoTrack", true);
             player.logMessage("vd", 20, "Could not open codec.\n");
             player.logMessage("vd", 30, "Decoder init failed for hevc\n");
             player.logMessage("ad", 20, "Failed to initialize a decoder for codec 'aac'.\n");
@@ -210,10 +242,12 @@ public class MpvPreparedVodAdvanceTest {
         try {
             var item = androidx.media3.common.MediaItem.fromUri("http://127.0.0.1:5000/proxy/owned");
             player.setMediaItem(item);
+            set(player, "recoveryVideoTrack", true);
             long generation = ((java.util.concurrent.atomic.AtomicLong) field(player, "propertyGeneration")).get();
             Thread stale = new Thread(() -> player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n"));
             stale.start(); stale.join();
             player.setMediaItem(item);
+            set(player, "recoveryVideoTrack", true);
             assertEquals("Java replacement precedes native START_FILE", generation,
                     ((java.util.concurrent.atomic.AtomicLong) field(player, "propertyGeneration")).get());
             org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
@@ -348,6 +382,11 @@ public class MpvPreparedVodAdvanceTest {
         var context = org.robolectric.RuntimeEnvironment.getApplication();
         var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build());
         set(engine, "player", player);
+        set(engine, "decode", PlayerEngine.SOFT);
+        player.setPreparedVodDecoderOptions(Map.of("hwdec", "mediacodec-copy", "hwdec-software-fallback", "3"));
+        assertEquals(PlayerEngine.VodAdvanceResult.REJECTED, engine.advancePreparedVod(null, "next", transport));
+        assertEquals(PlayerEngine.SOFT, engine.getDecode());
+        assertFalse(player.hasPreparedVodDecoderOptions());
         set(next, "key", "source-key");
         set(next, "metadata", androidx.media3.common.MediaMetadata.EMPTY);
         assertEquals(PlayerEngine.VodAdvanceResult.STARTED, engine.advancePreparedVod(next, "next", transport));
@@ -355,6 +394,9 @@ public class MpvPreparedVodAdvanceTest {
             org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
             fail("accepted start failed: " + player.getPlayerError());
         }
+        assertEquals(PlayerEngine.HARD, engine.getDecode());
+        assertEquals("mediacodec-copy", field(player, "requestedHwdec"));
+        assertEquals("3", player.decoderOptionsForNextItem().get("hwdec-software-fallback"));
         assertEquals("next", player.getCurrentMediaItem().mediaId);
         assertProtectedMetadata(player.getCurrentMediaItem());
         assertEquals(transport.playbackUrl(), player.getCurrentMediaItem().localConfiguration.uri.toString());
@@ -373,11 +415,13 @@ public class MpvPreparedVodAdvanceTest {
         var context = org.robolectric.RuntimeEnvironment.getApplication();
         var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).build());
         set(engine, "player", player);
+        engine.setDecode(PlayerEngine.SOFT);
         set(next, "key", "source-key");
         set(next, "metadata", androidx.media3.common.MediaMetadata.EMPTY);
         ownership.pending = new MpvPlayerEngine.ProtectedVod(next, "next", transport.playbackUrl(), transport);
         assertEquals(PlayerEngine.VodAdvanceResult.STARTED, engine.advancePreparedVod(next, "next", null));
         assertNull(ownership.pending);
+        assertEquals("manual software is not automatically restored", PlayerEngine.SOFT, engine.getDecode());
         if (!engine.hasProtectedVodLease(next)) {
             org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
             fail("accepted start failed: " + player.getPlayerError());
@@ -446,6 +490,56 @@ public class MpvPreparedVodAdvanceTest {
     }
 
     @Test
+    public void decoderLoadOptionsUseMpvUtf8LengthQuoting() throws Exception {
+        var encode = MpvPlayer.class.getDeclaredMethod("encodeLoadOption", String.class, String.class);
+        encode.setAccessible(true);
+        assertEquals("hwdec=%26%mediacodec,mediacodec-copy", encode.invoke(null, "hwdec", "mediacodec,mediacodec-copy"));
+        assertEquals("x=%5%中,%", encode.invoke(null, "x", "中,%"));
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void effectiveConfigRefusalSurvivesMediaResetBeforeFileLoaded() throws Exception {
+        for (String guard : new String[]{"configuredSoftwareFallbackDisabled", "configuredVideoDisabled"}) {
+            var context = org.robolectric.RuntimeEnvironment.getApplication();
+            var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).hwdec("mediacodec").build());
+            try {
+                set(player, guard, true);
+                player.setMediaItem(androidx.media3.common.MediaItem.fromUri("https://example.invalid/video"));
+                player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+                set(player, "recoveryVideoTrack", true);
+                var replay = MpvPlayer.class.getDeclaredMethod("replayDeferredVideoDecoderFailure");
+                replay.setAccessible(true);
+                replay.invoke(player);
+                player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+                org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+                assertNull(guard, player.getPlayerError());
+                assertFalse(guard, player.canRecoverVideoDecode());
+            } finally { player.release(); }
+        }
+    }
+
+    @Test
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void terminalFailureBeforeMotionMetadataIsRetainedUntilConfirmed() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).hwdec("mediacodec").build());
+        try {
+            player.setMediaItem(androidx.media3.common.MediaItem.fromUri("https://example.invalid/video"));
+            player.logMessage("vd", 20, "Failed to initialize a decoder for codec 'hevc'.\n");
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+            assertNull("unknown motion metadata cannot cause recovery", player.getPlayerError());
+            assertNotNull("terminal evidence must survive metadata arrival order", field(player, "deferredVideoDecoderFailure"));
+            set(player, "recoveryVideoTrack", true);
+            var replay = MpvPlayer.class.getDeclaredMethod("replayDeferredVideoDecoderFailure");
+            replay.setAccessible(true);
+            replay.invoke(player);
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+            assertNotNull("confirmed motion video replays the retained terminal evidence", player.getPlayerError());
+        } finally { player.release(); }
+    }
+
+    @Test
     @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
     public void terminalFailureDuringResumeSeekReplaysAfterSeekSettles() throws Exception {
         checkDeferredTerminalFailure("none", true);
@@ -475,6 +569,7 @@ public class MpvPreparedVodAdvanceTest {
         try {
             var item = androidx.media3.common.MediaItem.fromUri("http://127.0.0.1:5000/proxy/owned");
             player.setMediaItem(item, 13_200);
+            set(player, "recoveryVideoTrack", true);
             player.eventProperty("seeking", false);
             org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
             var state = field(player, "seekPositionState");
@@ -498,6 +593,42 @@ public class MpvPreparedVodAdvanceTest {
         } finally {
             player.release();
         }
+    }
+
+    @Test public void combinedRecoveryGuardsRespectQueueUserConfigAndActualDecoder() throws Exception {
+        var context = org.robolectric.RuntimeEnvironment.getApplication();
+        var player = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context).hwdec("mediacodec").build());
+        try {
+            set(player, "recoveryVideoTrack", true);
+            assertTrue(player.canRecoverVideoDecode());
+            for (String guard : new String[]{"videoDisabledByUser", "recoveryVideoDisabled", "recoverySoftwareFallbackDisabled", "androidFelActive", "discNavigationActive"}) {
+                set(player, guard, true);
+                assertFalse(guard, player.canRecoverVideoDecode());
+                set(player, guard, false);
+                assertTrue(guard + " must not permanently disable an eligible item", player.canRecoverVideoDecode());
+            }
+            Field queue = MpvPlayer.class.getDeclaredField("vodQueue");
+            queue.setAccessible(true);
+            queue.set(player, allocate(queue.getType()));
+            assertFalse("queued media cannot be destroyed by recovery rebuild", player.canRecoverVideoDecode());
+            var synthetic = MpvPlayer.class.getDeclaredMethod("maybeRecoverMissingVideoOutput");
+            synthetic.setAccessible(true);
+            assertEquals(false, synthetic.invoke(player));
+            queue.set(player, null);
+            set(player, "observedHwdecCurrent", true);
+            set(player, "cachedHwdecCurrent", "no");
+            assertFalse("native software decoder must not be retried", player.canRecoverVideoDecode());
+            set(player, "observedHwdecCurrent", false);
+            assertTrue("unobserved decoder value is not software evidence", player.canRecoverVideoDecode());
+            set(player, "recoveryVideoTrack", false);
+            assertFalse("non-motion video cannot trigger recovery", player.canRecoverVideoDecode());
+        } finally { set(player, "vodQueue", null); player.release(); }
+        var disabled = new MpvPlayer(context, androidx.media3.mpvplayer.MpvPlayerConfig.builder(context)
+                .hwdec("mediacodec").option("hwdec-software-fallback", "no").build());
+        try {
+            set(disabled, "recoveryVideoTrack", true);
+            assertFalse("explicit configuration veto survives native direct safety isolation", disabled.canRecoverVideoDecode());
+        } finally { disabled.release(); }
     }
 
     private static Object field(Object target, String name) throws Exception {

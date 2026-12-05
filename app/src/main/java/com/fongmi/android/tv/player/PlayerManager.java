@@ -96,6 +96,8 @@ import com.fongmi.android.tv.player.mpv.MpvPreloadController;
 import com.fongmi.android.tv.player.mpv.MpvPreloadPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressureController;
 import com.fongmi.android.tv.player.mpv.MpvVulkanBackendPolicy;
+import com.fongmi.android.tv.player.mpv.MpvVulkanFallbackPolicy;
+import com.fongmi.android.tv.player.mpv.MpvSoftwareFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressurePolicy;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.ExoPerformanceSetting;
@@ -251,6 +253,7 @@ public class PlayerManager implements ParseCallback {
     private boolean lutWarmupReloadPreviewPending;
     private boolean hardDecodeSwitchRetryArmed;
     private boolean softDecodeFallbackAttempted;
+    private final MpvSoftwareFallbackPolicy mpvSoftwareFallback = new MpvSoftwareFallbackPolicy();
     private boolean lutAllowed = true;
     private boolean mpvAutoOutputEvaluated;
     private boolean mpvAutoOutputFrameReady;
@@ -259,6 +262,7 @@ public class PlayerManager implements ParseCallback {
     private boolean mpvAutoGpuPinnedForSession;
     private boolean mpvAutoVulkanPinnedForItem;
     private boolean mpvAutoVulkanDisabledForItem;
+    private boolean mpvVulkanOpenGlFallbackForItem;
     private boolean mpvSurfaceFallbackTried;
     private boolean mpvVulkanFallbackTried;
     private boolean mpvHlsManagedReload;
@@ -433,7 +437,7 @@ public class PlayerManager implements ParseCallback {
         if (retryLutWarmupByRefresh("timeout")) return;
         if (retryMpvDv7P81FirstFrameTimeout()) return;
         if (retryMpvVulkanBackendTimeout()) return;
-        if (retryMpvAutoVulkanToOpenGl("auto-vulkan-first-frame-timeout")) return;
+        if (retryMpvVulkanToOpenGl("vulkan-first-frame-timeout", false, true)) return;
         if (retryExoDv7FirstFrameTimeout()) return;
         callback.onError(ResUtil.getString(R.string.error_play_timeout));
     }
@@ -522,6 +526,7 @@ public class PlayerManager implements ParseCallback {
             return com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.REJECTED;
         var result = engine.advancePreparedVod(next, mediaId, transport);
         if (result == com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.STARTED) {
+            beginPreparedMpvItem();
             spec = next;
             bindPlaybackTrace();
             initTrack = false;
@@ -535,11 +540,18 @@ public class PlayerManager implements ParseCallback {
         boolean committed = engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv ? mpv.commitProtectedVod(next, mediaId)
                 : engine.commitVodPlaylistItem(next, mediaId);
         if (!committed) return false;
+        beginPreparedMpvItem();
         spec = next;
         bindPlaybackTrace();
         initTrack = false;
         applySubtitleStyle();
         return true;
+    }
+
+    private void beginPreparedMpvItem() {
+        if (!(engine instanceof MpvPlayerEngine)) return;
+        if (engine.isHard()) mpvSoftwareFallback.restoreHardwareForNewItem();
+        mpvSoftwareFallback.beginItem();
     }
 
     public void cancelPreparedVod(Player expected) {
@@ -1450,6 +1462,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void toggleDecode() {
+        mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
         boolean resetVideoSurface = playerType == PlayerSetting.EXO && next == PlayerEngine.HARD;
@@ -1518,6 +1531,7 @@ public class PlayerManager implements ParseCallback {
 
     public void switchDecode(PlaySpec freshSpec, long position, float speed, boolean repeat) {
         if (engine == null || player == null || freshSpec == null) return;
+        mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-fresh");
         int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
@@ -1543,6 +1557,7 @@ public class PlayerManager implements ParseCallback {
 
     public void switchDecode(Result result, String key, MediaMetadata metadata, boolean useParse, long position, float speed, boolean repeat) {
         if (engine == null || player == null || result == null || result.hasMsg() || result.getRealUrl().isEmpty()) return;
+        mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-result");
         int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
@@ -4781,6 +4796,7 @@ public class PlayerManager implements ParseCallback {
         if (!isMpv() || spec == null || TextUtils.isEmpty(spec.getUrl()) || !(engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv)) return;
         resetMpvOutputEvaluationState();
         mpvSurfaceFallbackTried = false; // An explicit settings change permits a fresh attempt.
+        mpvVulkanOpenGlFallbackForItem = false;
         mpvAutoVulkanPinnedForItem = false;
         mpvAutoVulkanDisabledForItem = false;
         mpv.setSurfaceDirectOverride(null);
@@ -4823,7 +4839,9 @@ public class PlayerManager implements ParseCallback {
             callback.onReload(RELOAD_PREPARED_REFUSED);
             return true;
         }
-        long position = Math.max(0, player.getCurrentPosition());
+        long position = MpvSoftwareFallbackPolicy.resumePositionMs(
+                player.getCurrentPosition(), pendingInitialStartPositionMs);
+        pendingInitialStartPositionMs = C.TIME_UNSET;
         float speed = getSpeed();
         boolean repeat = isRepeatOne();
         boolean wasPlayWhenReady = player.getPlayWhenReady();
@@ -4855,6 +4873,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void prepareMpvOutputForNewItem() {
+        boolean restoreHardware = mpvSoftwareFallback.restoreHardwareForNewItem()
+                && engine instanceof MpvPlayerEngine;
+        if (restoreHardware) engine.setDecode(PlayerEngine.HARD);
+        mpvSoftwareFallback.beginItem();
         resetMpvOutputEvaluationState();
         mpvSurfaceFallbackTried = false;
         List<Track> persistedTracks = Track.find(getKey());
@@ -4864,8 +4886,9 @@ public class PlayerManager implements ParseCallback {
         mpv.prepareSubtitleForNewItem(persistedSubtitle);
         boolean dv7HandlingChanged = mpv.resetDv7HandlingForNewItem();
         boolean dv8HandlingChanged = mpv.resetDv8HandlingForNewItem();
-        boolean clearAutoVulkanRenderer = mpvAutoVulkanPinnedForItem
-                && !mpv.isDv7FelOutputEnabled();
+        boolean clearAutoVulkanRenderer = (mpvAutoVulkanPinnedForItem
+                || mpvVulkanOpenGlFallbackForItem) && !mpv.isDv7FelOutputEnabled();
+        mpvVulkanOpenGlFallbackForItem = false;
         mpvAutoVulkanPinnedForItem = false;
         mpvAutoVulkanDisabledForItem = false;
         mpv.setVulkanRenderOverride(null);
@@ -4887,7 +4910,8 @@ public class PlayerManager implements ParseCallback {
         boolean shouldStartDirect = MpvPerformanceSetting.shouldUseSurfaceDirect(
                 autoDirectEligible, Util.isLeanback(), engine.isHard());
         if (mpv.isConfiguredSurfaceDirect() == shouldStartDirect
-                && !clearAutoVulkanRenderer && !dv7HandlingChanged && !dv8HandlingChanged) return;
+                && !clearAutoVulkanRenderer && !dv7HandlingChanged && !dv8HandlingChanged
+                && !restoreHardware) return;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv-output", "prepare new item rebuild currentDirect=%s desiredDirect=%s clearAutoVulkan=%s mode=%s", mpv.isSurfaceDirect(), shouldStartDirect, clearAutoVulkanRenderer, MpvPerformanceSetting.getOutputModeText());
         mpv.setSurfaceDirectOverride(shouldStartDirect);
         rebuildPlayer();
@@ -4899,6 +4923,7 @@ public class PlayerManager implements ParseCallback {
         mpvAutoGpuPinnedForSession = false;
         mpvAutoVulkanPinnedForItem = false;
         mpvAutoVulkanDisabledForItem = false;
+        mpvVulkanOpenGlFallbackForItem = false;
         lastMpvFrameTimingLogMs = 0;
         if (engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
             mpv.setSurfaceDirectOverride(null);
@@ -5017,7 +5042,7 @@ public class PlayerManager implements ParseCallback {
                 && videoDetails.dolbyVisionProfile() == 7
                 && mpv.isDv7Hdr10Active();
         MpvAutoOutputPolicy.Decision decision = MpvAutoOutputPolicy.evaluate(
-                width, height, engine.isHard(),
+                width, height, mpv.isHardwareOutputEligible(),
                 Util.isLeanback(), lutOrFilterActive, customGpuProcessing,
                 dolbyVisionSupport,
                 dolbyVision ? videoDetails.dolbyVisionProfile() : C.INDEX_UNSET,
@@ -5032,7 +5057,7 @@ public class PlayerManager implements ParseCallback {
         MpvAutoRenderPolicy.Decision renderDecision = MpvAutoRenderPolicy.evaluate(
                 PlaybackPerformanceSetting.isAuto(
                         PlayerSetting.MPV, PlaybackPerformanceCatalog.MPV_RENDER),
-                engine.isHard(), dolbyVisionProfile, dolbyVisionSupport,
+                mpv.isHardwareOutputEligible(), dolbyVisionProfile, dolbyVisionSupport,
                 MPVLib.isBundledVulkanEnabled(App.get()),
                 MPVLib.isDeviceVulkan13Capable(App.get()),
                 currentlyVulkan, mpvAutoVulkanDisabledForItem,
@@ -5091,7 +5116,7 @@ public class PlayerManager implements ParseCallback {
                         List.of(
                                 PlaybackTelemetry.DecisionInput.number("width", width, PlaybackAutoContext.ValueSource.PLAYER_CALLBACK, PlaybackAutoContext.Confidence.HIGH),
                                 PlaybackTelemetry.DecisionInput.number("height", height, PlaybackAutoContext.ValueSource.PLAYER_CALLBACK, PlaybackAutoContext.Confidence.HIGH),
-                                PlaybackTelemetry.DecisionInput.bool("hard_decode", engine.isHard(), PlaybackAutoContext.ValueSource.PLAYBACK_REQUEST, PlaybackAutoContext.Confidence.HIGH),
+                                PlaybackTelemetry.DecisionInput.bool("hard_decode", mpv.isHardwareOutputEligible(), PlaybackAutoContext.ValueSource.PLAYBACK_REQUEST, PlaybackAutoContext.Confidence.HIGH),
                                 PlaybackTelemetry.DecisionInput.bool("leanback", Util.isLeanback(), PlaybackAutoContext.ValueSource.SYSTEM_API, PlaybackAutoContext.Confidence.HIGH),
                                 PlaybackTelemetry.DecisionInput.bool("tracks_ready", tracksReady, PlaybackAutoContext.ValueSource.PLAYER_CALLBACK, PlaybackAutoContext.Confidence.HIGH),
                                 PlaybackTelemetry.DecisionInput.bool("early_evaluation", earlyEvaluation, PlaybackAutoContext.ValueSource.PLAYER_MANAGER, PlaybackAutoContext.Confidence.HIGH),
@@ -5237,29 +5262,50 @@ public class PlayerManager implements ParseCallback {
         return rebuildAndRestartMpv(false, reason);
     }
 
-    private boolean retryMpvAutoVulkanFailure(PlaybackException error) {
-        if (error == null || !mpvAutoVulkanPinnedForItem
-                || !(engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv)
-                || !mpv.isVulkanRenderer()) return false;
+    private boolean retryMpvSoftwareDecode(PlaybackException error) {
+        if (!(engine instanceof MpvPlayerEngine mpv) || !engine.isHard()
+                || spec == null || player == null || mpv.isDv7FelRequested()
+                || mpv.isDv7FelOutputEnabled() || error == null) return false;
+        String message = error.getMessage();
+        if (message == null || !(message.startsWith(MpvPlayer.ERROR_VIDEO_DECODE_RECOVERY)
+                || error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED
+                && message.startsWith(MpvPlayer.ERROR_DECODE_FAILED)
+                && ((MpvPlayer) player).hasVideoDecoderFailure())) return false;
+        if (!((MpvPlayer) player).canRecoverVideoDecode() || !mpvSoftwareFallback.claim()) return false;
+        hardDecodeSwitchRetryArmed = false;
+        PlaybackTrace.log("mpv-video-recovery", playbackTrace.current(),
+                "action=software-once reason=%s position=%d", message,
+                MpvSoftwareFallbackPolicy.resumePositionMs(
+                        player.getCurrentPosition(), pendingInitialStartPositionMs));
+        mpv.beginAutomaticSoftwareRecovery();
+        return rebuildAndRestartMpv(false, "video-decode-software-once");
+    }
+
+    private boolean retryMpvVulkanOutputFailure(PlaybackException error) {
+        if (error == null) return false;
         String message = error.getMessage();
         boolean outputFailure = error.errorCode
                 == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED
                 || message != null
                 && message.startsWith(MpvPlayer.ERROR_VIDEO_OUTPUT_FAILED);
         return outputFailure
-                && retryMpvAutoVulkanToOpenGl("auto-vulkan-output-failure");
+                && retryMpvVulkanToOpenGl("vulkan-output-failure", true, false);
     }
 
-    private boolean retryMpvAutoVulkanToOpenGl(String reason) {
-        if (!mpvAutoVulkanPinnedForItem
-                || !(engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv)
-                || !mpv.isVulkanRenderer()) return false;
+    private boolean retryMpvVulkanToOpenGl(String reason, boolean outputFailure,
+                                          boolean firstFrameTimeout) {
+        if (!(engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv)
+                || !MpvVulkanFallbackPolicy.shouldFallback(mpv.isVulkanRenderer(),
+                        mpvVulkanOpenGlFallbackForItem, outputFailure, firstFrameTimeout,
+                        playbackTrace.hasStage(PlaybackTrace.Stage.FIRST_FRAME),
+                        mpv.isDv7FelOutputEnabled() && !mpvAutoVulkanPinnedForItem)) return false;
+        mpvVulkanOpenGlFallbackForItem = true;
         mpvAutoVulkanPinnedForItem = false;
         mpvAutoVulkanDisabledForItem = true;
         mpv.setVulkanRenderOverride(false);
         mpv.setVulkanBackendOverride(null);
         PlaybackTrace.log("mpv-vulkan", playbackTrace.current(),
-                "automatic DV GPU Vulkan failed; fallback OpenGL once reason=%s",
+                "Vulkan video output failed; fallback OpenGL once reason=%s",
                 reason);
         return rebuildAndRestartMpv(false, reason);
     }
@@ -6621,7 +6667,8 @@ public class PlayerManager implements ParseCallback {
     private boolean allowsMpvVideoRecovery(MpvPlayerEngine mpv) {
         return mpv.isHard() && PlaybackPerformanceSetting.isDecoderFallbackEnabled()
                 && !isDv7NativeAttemptRequested() && !mpv.isDv7P81Active() && !mpv.isDv7FelOutputEnabled()
-                && !mpvHlsManagedReload;
+                && !mpvHlsManagedReload && player instanceof MpvPlayer mpvPlayer
+                && mpvPlayer.canRecoverVideoDecode();
     }
 
     private boolean recoverMpvDecoderInitialization(PlaybackException error) {
@@ -6630,18 +6677,19 @@ public class PlayerManager implements ParseCallback {
                 || error.getMessage() == null || !error.getMessage().startsWith(MpvPlayer.ERROR_VIDEO_DECODER_INIT_FAILED)) return false;
         boolean eligible = allowsMpvVideoRecovery(mpv) && player.getPlayWhenReady();
         if (!mpvVideoOutputRecovery.claimDecoderFailure(spec, eligible, mpv.hasSubmittedVideoFrame())) return false;
-        recoverMpvSoftwareOutput(mpv, "terminal-video-decoder-init");
-        return true;
+        return recoverMpvSoftwareOutput(mpv, "terminal-video-decoder-init");
     }
 
-    private void recoverMpvSoftwareOutput(MpvPlayerEngine mpv, String reason) {
+    private boolean recoverMpvSoftwareOutput(MpvPlayerEngine mpv, String reason) {
+        if (!mpvSoftwareFallback.claim()) return false;
         App.removeCallbacks(mpvVideoOutputRunnable);
         hardDecodeSwitchRetryArmed = false;
         softDecodeFallbackAttempted = true;
         PlaybackTrace.log("switch-decode", playbackTrace.current(),
                 "auto software mode: reason=%s preserve media position=%d", reason, getPosition());
-        mpv.setDecode(PlayerEngine.SOFT);
+        mpv.beginAutomaticSoftwareRecovery();
         rebuildAndRestartMpv(false, reason);
+        return true;
     }
 
     private void scheduleMpvVideoOutputCheck() {
@@ -7893,9 +7941,10 @@ public class PlayerManager implements ParseCallback {
                     PlaybackAutoContext.PlaybackPhase.ERROR, false);
             if (recoverMpvHlsVariantError()) return;
             if (retryMpvDv7P81Failure(e)) return;
+            if (retryMpvSoftwareDecode(e)) return;
             if (retryMpvSurfaceDirectFailure(e)) return;
             if (retryMpvVulkanBackendFailure(e)) return;
-            if (retryMpvAutoVulkanFailure(e)) return;
+            if (retryMpvVulkanOutputFailure(e)) return;
             if (engine.claimVodQueueRefusal(e)) {
                 callback.onReload(RELOAD_VOD_QUEUE_REFUSED);
                 return;

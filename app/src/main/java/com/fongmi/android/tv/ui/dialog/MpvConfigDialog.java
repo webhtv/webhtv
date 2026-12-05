@@ -25,6 +25,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogMpvConfigManagerBinding;
 import com.fongmi.android.tv.player.mpv.MpvConfigStore;
+import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.adapter.MpvConfigProfileAdapter;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -178,7 +179,9 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
             openEditor(profile);
             return;
         }
-        if (profile.active) return;
+        boolean builtin = MpvConfigStore.TARGET_MPV_CONF.equals(target) && profile.isBuiltin();
+        if (profile.active && (!builtin
+                || MpvConfigStore.builtinRender(profile.id) == PlayerSetting.getMpvRender())) return;
         String selectedTarget = target;
         runAsync(() -> {
             MpvConfigStore.selectProfile(selectedTarget, profile.id);
@@ -196,7 +199,9 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundResource(R.drawable.shape_mpv_action_menu);
         PopupWindow popup = new PopupWindow(content, ResUtil.dp2px(176), WindowManager.LayoutParams.WRAP_CONTENT, true);
-        content.addView(actionItem(R.string.mpv_config_edit, R.drawable.ic_git_cloud_edit, false, () -> {
+        boolean builtin = MpvConfigStore.TARGET_MPV_CONF.equals(target) && profile.isBuiltin();
+        int editLabel = builtin ? R.string.mpv_config_builtin_edit : R.string.mpv_config_edit;
+        content.addView(actionItem(editLabel, R.drawable.ic_git_cloud_edit, false, () -> {
             popup.dismiss();
             openEditor(profile);
         }));
@@ -317,7 +322,9 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
                         MpvConfigCreateDialog.showScriptSettings(getChildFragmentManager(), profile.id,
                                 profile.name, content, MpvConfigStore.scriptButton(profile.id), this::onScriptButtonSaved);
                     } else {
-                        String name = profile.isDefault() ? getString(R.string.mpv_config_default_copy) : profile.name;
+                        String name = MpvConfigStore.TARGET_MPV_CONF.equals(target) && profile.isBuiltin()
+                                ? getString(R.string.mpv_config_builtin_copy, profile.name)
+                                : profile.isDefault() ? getString(R.string.mpv_config_default_copy) : profile.name;
                         showEditor(profile.id, name, content, profile.isDefault(), false, "startup");
                     }
                 });
