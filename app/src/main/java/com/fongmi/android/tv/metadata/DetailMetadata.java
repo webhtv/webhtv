@@ -77,12 +77,19 @@ public record DetailMetadata(String title, String overview, String poster, Strin
         }
     }
 
-    public record Candidate(Identity identity, String title, int year, String poster) {
+    public record Candidate(Identity identity, String title, int year, String poster,
+                            String subtitle, String overview, Rating rating) {
+        public Candidate(Identity identity, String title, int year, String poster) {
+            this(identity, title, year, poster, "", "", null);
+        }
+
         public Candidate {
             Objects.requireNonNull(identity);
             title = text(title);
             year = validYear(year);
             poster = text(poster);
+            subtitle = text(subtitle);
+            overview = text(overview);
         }
     }
 

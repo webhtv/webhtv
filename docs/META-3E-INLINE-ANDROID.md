@@ -54,3 +54,14 @@
 - 回归：旧代码下三端接线 35 项中恰有预期的 3 项失败；新代码聚焦测试 63/63（Mobile 11、Leanback 10、独立详情 14、共享会话 28）。覆盖电影/剧集类型、非 TMDB 和不可转为原生 ID 的候选。Mobile 与 Leanback ARM64 Debug 装配任务通过；PC 未修改。
 - 5557（192.168.50.3:5557）：正式包 com.silent.android.webhtv 5.6.0 (560) 用 install -r 覆盖成功，19:04:07 CST 更新，保留原安装与资料。同一部《两京十五日》、1920×1080、同主题：旧版首次点击出现「匹配资料／TMDB」；新版直达列表，三个来源均可用。点击搜索后 TMDB 返回 2 条；长按仍出现「匹配 TMDB 季度」，包含第 1 季 26 集。截图见 ~/.cache/webhtv-inline-device/match-entry/{before-menu,after-picker,after-season}.png。
 - 验证边界：设备上未保存新匹配或切换季节，避免改动用户记录；TMDB 选择后的原生纠错由类型/ID、来源接线测试和既有原生加载守卫复核，不把它记为设备上的持久化或剧集重绑实测。复核未发现需扩大范围的问题；以本次 guard 生成的本地提交及恢复标签为交付，不 push。
+
+## 搜索状态与候选内容修复（META-3E-MATCH-STATE）
+- 2026-12-05，基线 1065e9da5a8c673682c39f31d658dc043b27c70f，dev2，工作树干净。用户要求：按 PC 保留切换来源后的搜索记录，恢复图片及旧 Android 结果内容；Android 修改，PC 只读。
+- 根因/依据：MetadataMatchDialog.select:146 每次清空 rows；Row.bind:286 隐藏图片且只显示类型/年份/ID。旧 TmdbAdapter:75–82 已显示海报、副标题、简介。PC meta_match_dialog.dart:109–174 按来源保存 query/results/hint，219–262 显示 poster/overview/rating。复用既有设计，不更改播放、存储、权限、原生纠错；不是新 UI 方案或新数据源。
+- 决策/边界：当前弹窗内保留每个来源的搜索词、结果、状态；显式搜索才替换该来源结果。请求期间切换不得串结果，关闭/资源或权限变化不得复用旧数据。Candidate 追加 subtitle/overview/nullable Rating，并保留四参数构造器；providers 只映射当前响应里已有信息，不逐条额外请求详情。旧卡片布局和图片工具复用。
+- Hybrid：Lead 冻结兼容 Candidate（红测缺少字段，独立 javac/JUnit 3/3）；UI 子任务负责状态和卡片；provider 子任务负责三来源字段映射。边界为本次 guard 声明的 6 个生产路径、metadata tests、本文；最多修改 UI 4 个文件/provider 6 个文件，不动布局、PC、宿主纠错或依赖。
+- 验收/回退：状态切回保留且显式刷新可替换，异步与来源限制无回归；海报、副标题、简介/现有评分恢复，缺字段优雅隐藏；聚焦测试和 Mobile/Leanback ARM64 构建，5557 同场景前后捕获，不保存匹配；独立提交及恢复标签，不 push。
+- 验收结论：UI run 2/3 与 providers run 1/3 均由 Lead 独立审查接受。首轮双 ARM64 build successful 2m43s，10 类 131 测试全过（provider 54、模型3、状态/卡片11、入口/session63），日志 ~/.cache/webhtv-inline-device/match-state/build.log。视觉审查发现副标题混入简介造成重复评分/简介挤占，已回交原 UI 子任务修复；新增接线 red 5测试/1失败，修正后 green12/12。最终双 ARM64 重建 successful 1m26s，受影响状态/UI测试12/12，日志 card-rebuild.log；未重复未受影响的 provider/session 测试。
+- 实机证据：仅 192.168.50.3:5557 两次 install -r，未清数据、未选候选改匹配/季度。两京十五日/1920×1080/同主题：before-results.png/xml 搜索2条、无海报、简介只有TMDB；before-return 切回为空。after-results/after-return 证明 TMDB2条保持，after-douban/return-douban 与 after-bangumi/return-bangumi 证明豆瓣1条、Bangumi10条的 query/status/可见候选均无需重搜且完全一致。最终 final-results.png/xml 显示海报、副标题“剧集 · 2026-11-20 · 评分 8.2 · TMDB”和独立完整简介，无重复评分/可见裁切；卡片外背景随原生详情自动更换，尺寸/主题未变。全部证据位于 ~/.cache/webhtv-inline-device/match-state/。
+- 验证边界：手机端通过构建及接线测试，未操作手机真机；原生选择后的持久匹配/季度修正本轮未人为执行，既有63项入口/session测试覆盖接线。无新增逐条详情请求，缺失简介/评分保持空；没有剩余已知范围内缺陷。
+- Recovery anchor：目标搜索状态与卡片内容恢复已实现并通过验收；全部13个变更文件均在本 guard 范围，起点1065e9da5a8c、初始无脏文件；状态只保留本次对话框生命周期，兼容四参Candidate，PC只读，播放/宿主/layout未改。回滚使用原恢复点 recovery/META-3E-MATCH-ENTRY/20261205190935-1065e9da5a8c；下一步：task_guard finish 原子提交并生成 META-3E-MATCH-STATE 恢复标签。

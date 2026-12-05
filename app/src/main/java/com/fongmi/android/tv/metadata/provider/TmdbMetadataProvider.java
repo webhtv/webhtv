@@ -107,7 +107,10 @@ public final class TmdbMetadataProvider implements MetadataProvider {
                     new Identity(Source.TMDB, type, Integer.toString(item.getTmdbId())),
                     title,
                     year(item.getSubtitle()),
-                    item.getPosterUrl()
+                    item.getPosterUrl(),
+                    item.getSubtitle(),
+                    item.getOverview(),
+                    validRating(item.getTmdbRating()) ? new Rating(Source.TMDB, item.getTmdbRating(), 10) : null
             ));
         }
         return List.copyOf(candidates);

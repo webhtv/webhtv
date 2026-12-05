@@ -77,6 +77,47 @@ public class DoubanMetadataProviderTest {
         }
     }
 
+    @Test public void searchPreservesResponseCardFieldsWithoutDetailRequests() {
+        FakeService service = new FakeService() {
+            @Override public String loadDoubanMetadataAbstract(String id) {
+                throw new AssertionError("Search must not request detail");
+            }
+        };
+        service.suggestBody = """
+                {"subjects":{"items":[{"layout":"subject","target":{"id":"123","title":"Film","type":"movie",
+                "year":"2020","card_subtitle":"2020 / 日本 / 剧情","summary":"Search summary",
+                "pic":{"normal":"https://img/123.jpg"},"rating":{"value":8.6}}}]}}
+                """;
+        Candidate candidate = new DoubanMetadataProvider(service)
+                .search(RESOURCE, new Query("Film", 2020, MediaType.MOVIE, "zh-CN")).get(0);
+        assertEquals("2020 / 日本 / 剧情", candidate.subtitle());
+        assertEquals("Search summary", candidate.overview());
+        assertEquals("https://img/123.jpg", candidate.poster());
+        assertEquals(new DetailMetadata.Rating(Source.DOUBAN, 8.6, 10), candidate.rating());
+        assertEquals(1, service.suggestCalls);
+    }
+
+    @Test public void candidatesUseResponseAliasesAndTolerateSparseMalformedRatings() {
+        Candidate aliased = DoubanMetadataProvider.parseCandidates("""
+                [{"id":"123","title":"Film","sub_title":"2020 / Film","intro":"Intro","rate":"7.2"}]
+                """).get(0);
+        assertEquals("2020 / Film", aliased.subtitle());
+        assertEquals("Intro", aliased.overview());
+        assertEquals(new DetailMetadata.Rating(Source.DOUBAN, 7.2, 10), aliased.rating());
+        for (String rating : List.of("null", "{}", "[]", "true", "0", "-1", "11", "'NaN'",
+                "'Infinity'", "{value:'bad'}")) {
+            List<Candidate> candidates = DoubanMetadataProvider.parseCandidates(
+                    "[{id:'123',title:'Sparse',rating:" + rating + "}]");
+            assertEquals(1, candidates.size());
+            Candidate candidate = candidates.get(0);
+            assertEquals("", candidate.subtitle());
+            assertEquals("", candidate.overview());
+            assertEquals("", candidate.poster());
+            assertNull(candidate.rating());
+        }
+        assertNull(DoubanMetadataProvider.parseCandidates("[{id:'123',title:'Missing'}]").get(0).rating());
+    }
+
     @Test public void realRepositoryInvalidationCannotResurrectGatewayDiskPage() throws Exception {
         java.lang.reflect.Field blocked = PersonalRecommendationService.class.getDeclaredField("doubanRequestBlockedUntil");
         java.lang.reflect.Field loaded = PersonalRecommendationService.class.getDeclaredField("doubanCooldownLoaded");

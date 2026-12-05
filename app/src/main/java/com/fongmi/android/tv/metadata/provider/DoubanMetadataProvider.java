@@ -275,8 +275,11 @@ public final class DoubanMetadataProvider implements MetadataProvider {
                 String id = text(object, "id");
                 String title = text(object, "title", "name");
                 if (!validId(id) || title.isEmpty()) continue;
+                double value = rating(object);
+                Rating rating = Double.isFinite(value) && value > 0 && value <= 10 ? new Rating(Source.DOUBAN, value, 10) : null;
                 candidates.add(new Candidate(new Identity(Source.DOUBAN, mediaType(object), id), title,
-                        year(text(object, "year", "release_year", "sub_title", "card_subtitle")), poster(object)));
+                        year(text(object, "year", "release_year", "sub_title", "card_subtitle")), poster(object),
+                        text(object, "sub_title", "card_subtitle"), text(object, "summary", "intro", "description"), rating));
             }
         } catch (RuntimeException ignored) {
             return new ArrayList<>();

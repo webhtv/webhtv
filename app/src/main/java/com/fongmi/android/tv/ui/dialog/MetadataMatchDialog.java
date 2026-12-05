@@ -30,6 +30,8 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataRepository;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.fongmi.android.tv.ui.helper.MetadataMatchState;
+import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Task;
@@ -37,6 +39,9 @@ import com.fongmi.android.tv.utils.Util;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Locale;
 import java.util.concurrent.FutureTask;
 import java.util.function.Predicate;
 
@@ -53,9 +58,8 @@ public final class MetadataMatchDialog {
     private final Rows rows = new Rows();
     private AlertDialog dialog;
     private Source source = Source.TMDB;
-    private long searchToken;
-    private String text;
-    private FutureTask<Void> pending;
+    private final MetadataMatchState state = new MetadataMatchState();
+    private final Map<Source, FutureTask<Void>> pending = new EnumMap<>(Source.class);
     private final ViewTreeObserver.OnGlobalLayoutListener resizeListener = this::configureWindow;
 
     public static MetadataMatchDialog show(FragmentActivity activity, MetadataRepository repository,
@@ -69,7 +73,7 @@ public final class MetadataMatchDialog {
                                 Query query, Runnable changed, Predicate<Candidate> applyNativeMatch) {
         this.applyNativeMatch = applyNativeMatch;
         this.activity = activity; this.repository = repository; this.resource = resource;
-        this.initialQuery = query; this.changed = changed; this.text = query.title();
+        this.initialQuery = query; this.changed = changed;
         Context themed = new ContextThemeWrapper(activity, R.style.Theme_WebHTV_Dialog);
         binding = DialogMetadataMatchBinding.inflate(LayoutInflater.from(themed));
     }
@@ -93,7 +97,7 @@ public final class MetadataMatchDialog {
         binding.sourceTmdb.setOnClickListener(v -> select(Source.TMDB));
         binding.sourceDouban.setOnClickListener(v -> select(Source.DOUBAN));
         binding.sourceBangumi.setOnClickListener(v -> select(Source.BANGUMI));
-        binding.query.setText(text);
+        binding.query.setText(initialQuery.title());
         binding.query.setOnEditorActionListener((view, action, event) -> {
             if (action == EditorInfo.IME_ACTION_SEARCH || confirm(event)) { search(); return true; }
             return false;
@@ -120,9 +124,13 @@ public final class MetadataMatchDialog {
     public void dismiss() { cancelSearch(); if (dialog != null && dialog.isShowing()) dialog.dismiss(); }
 
     private void cancelSearch() {
-        ++searchToken;
-        if (pending != null) pending.cancel(true);
-        pending = null;
+        for (Source value : Source.values()) cancelSearch(value);
+    }
+
+    private void cancelSearch(Source value) {
+        state.cancel(value);
+        FutureTask<Void> task = pending.remove(value);
+        if (task != null) task.cancel(true);
     }
 
     private void configureWindow() {
@@ -144,50 +152,71 @@ public final class MetadataMatchDialog {
     }
 
     private void select(Source value) {
-        cancelSearch();
+        if (!current()) { dismiss(); return; }
         source = value;
-        Availability availability = repository.availability(resource, source);
+        MetadataMatchState.Snapshot cached = state.get(source);
+        if (cached != null) {
+            binding.query.setText(cached.query());
+            binding.query.setSelection(binding.query.length());
+        }
+        render();
+    }
 
-        binding.status.setText(availability == Availability.AVAILABLE ? R.string.metadata_match_empty : R.string.metadata_match_unavailable_hint);
-        binding.queryLayout.setEnabled(availability == Availability.AVAILABLE);
-        binding.query.setEnabled(availability == Availability.AVAILABLE);
-        binding.querySearch.setEnabled(availability == Availability.AVAILABLE);
-        rows.setItems(Collections.emptyList());
+    private void render() {
+        if (!current()) { dismiss(); return; }
+        Availability availability = repository.availability(resource, source);
+        boolean available = availability == Availability.AVAILABLE;
+        MetadataMatchState.Snapshot cached = state.get(source);
+        List<Candidate> results = available && cached != null ? cached.results() : Collections.emptyList();
+        binding.queryLayout.setEnabled(available);
+        binding.query.setEnabled(available);
+        binding.querySearch.setEnabled(available);
+        rows.setItems(results);
+        if (!available) binding.status.setText(R.string.metadata_match_unavailable_hint);
+        else if (cached == null) binding.status.setText(R.string.metadata_match_empty);
+        else switch (cached.status()) {
+            case SEARCHING -> binding.status.setText(activity.getString(R.string.metadata_match_searching, sourceName(source)));
+            case ERROR -> binding.status.setText(R.string.metadata_match_error);
+            case EMPTY -> binding.status.setText(R.string.metadata_match_empty);
+            case RESULTS -> binding.status.setText(activity.getString(R.string.detail_tmdb_result_count, results.size()));
+        }
         refreshSources(); refreshBadge();
         binding.query.setNextFocusUpId(button(source).getId());
-        binding.querySearch.setNextFocusDownId(R.id.reset);
+        binding.querySearch.setNextFocusDownId(results.isEmpty() ? R.id.reset : R.id.recycler);
     }
 
     private void search() {
         String keyword = binding.query.getText() == null ? "" : binding.query.getText().toString().trim();
         if (!current() || keyword.isEmpty() || repository.availability(resource, source) != Availability.AVAILABLE) return;
-        text = keyword; binding.query.clearFocus(); Util.hideKeyboard(binding.query);
-        cancelSearch();
-        Source requestedSource = source; long token = searchToken;
+        binding.query.clearFocus(); Util.hideKeyboard(binding.query);
+        Source requestedSource = source;
+        cancelSearch(requestedSource);
+        long token = state.begin(requestedSource, keyword);
         MediaType type = requestedSource == Source.TMDB && applyNativeMatch != null ? MediaType.UNKNOWN : initialQuery.type();
         Query request = new Query(keyword, initialQuery.year(), type, initialQuery.language());
-        binding.status.setText(activity.getString(R.string.metadata_match_searching, sourceName(requestedSource)));
-        rows.setItems(Collections.emptyList());
-        pending = new FutureTask<>(() -> {
+        render();
+        FutureTask<Void> task = new FutureTask<>(() -> {
             List<Candidate> results;
             boolean failed = false;
             try { results = repository.search(resource, requestedSource, request); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); results = Collections.emptyList(); failed = true; }
             catch (Exception e) { results = Collections.emptyList(); failed = true; }
             boolean searchFailed = failed;
             List<Candidate> bounded = results == null ? Collections.emptyList() : List.copyOf(results.subList(0, Math.min(RESULT_LIMIT, results.size())));
             List<Candidate> finalResults = bounded;
             activity.runOnUiThread(() -> {
-                if (!current() || dialog == null || !dialog.isShowing() || token != searchToken || source != requestedSource) return;
-                if (repository.availability(resource, requestedSource) != Availability.AVAILABLE) { select(requestedSource); return; }
-                rows.setItems(finalResults);
-                binding.querySearch.setNextFocusDownId(finalResults.isEmpty() ? R.id.reset : R.id.recycler);
-                binding.status.setText(searchFailed ? activity.getString(R.string.metadata_match_error) : finalResults.isEmpty() ? activity.getString(R.string.metadata_match_empty) : activity.getString(R.string.detail_tmdb_result_count, finalResults.size()));
-                if (!focusFirst()) binding.query.requestFocus();
+                if (!current() || dialog == null || !dialog.isShowing()) return;
+                if (!state.complete(requestedSource, token, finalResults, searchFailed)) return;
+                pending.remove(requestedSource);
+                if (source != requestedSource) return;
+                render();
+                if (repository.availability(resource, requestedSource) == Availability.AVAILABLE
+                        && !focusFirst()) binding.query.requestFocus();
             });
             return null;
         });
-        Task.largeExecutor().execute(pending);
+        pending.put(requestedSource, task);
+        Task.largeExecutor().execute(task);
     }
 
     private void choose(Candidate candidate) {
@@ -291,13 +320,31 @@ public final class MetadataMatchDialog {
                 default -> activity.getString(R.string.metadata_match_type_unknown);
             };
             String year = candidate.year() == 0 ? "" : String.valueOf(candidate.year());
-            item.subtitle.setText(year.isEmpty() ? type : year + " · " + type);
-            item.overview.setText(sourceName(candidate.identity().source()));
+            String metadata = candidate.subtitle();
+            if (metadata.isEmpty()) metadata = year.isEmpty() ? type : year + " · " + type;
+            else {
+                if (!year.isEmpty() && !metadata.contains(year)) metadata += " · " + year;
+                if (!metadata.contains(type)) metadata += " · " + type;
+            }
+            String sourceLabel = sourceName(candidate.identity().source());
+            if (!metadata.contains(sourceLabel)) metadata += " · " + sourceLabel;
+            if (candidate.rating() != null && candidate.rating().value() > 0) {
+                String rating = String.format(Locale.ROOT, "%.1f", candidate.rating().value());
+                String localRating = String.format(Locale.getDefault(), "%.1f", candidate.rating().value());
+                if (!metadata.contains(rating) && !metadata.contains(localRating)) {
+                    metadata += " · " + localRating + "/" + candidate.rating().scale();
+                }
+            }
+            item.subtitle.setText(metadata);
+            String overview = candidate.overview();
+            item.overview.setText(overview);
+            item.overview.setVisibility(overview.isEmpty() ? View.GONE : View.VISIBLE);
             boolean pinned = candidate.identity().equals(repository.pinned(resource));
             item.current.setVisibility(pinned ? View.VISIBLE : View.GONE);
             item.getRoot().setSelected(pinned);
-            item.poster.setVisibility(View.GONE);
-            item.getRoot().setContentDescription(candidate.title() + ", " + year + ", " + type + ", " + sourceName(candidate.identity().source()));
+            item.poster.setVisibility(View.VISIBLE);
+            ImgUtil.load(candidate.title(), candidate.poster(), item.poster);
+            item.getRoot().setContentDescription(candidate.title() + ", " + metadata + (overview.isEmpty() ? "" : ", " + overview));
             item.getRoot().setOnClickListener(v -> choose(candidate));
         }
     }

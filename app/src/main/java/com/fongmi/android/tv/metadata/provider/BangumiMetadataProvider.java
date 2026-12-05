@@ -526,7 +526,8 @@ public final class BangumiMetadataProvider implements MetadataProvider {
         String title = preferredTitle(subject);
         if (title.isEmpty()) return null;
         return new Candidate(new Identity(Source.BANGUMI, deriveMediaType(subject), id),
-                title, year(text(subject.get("date"))), safePoster(subject));
+                title, year(text(subject.get("date"))), safePoster(subject),
+                text(subject.get("date")), text(subject.get("summary")), rating(subject.get("rating")));
     }
 
     private static DetailMetadata toDetailMetadata(JsonObject subject) {

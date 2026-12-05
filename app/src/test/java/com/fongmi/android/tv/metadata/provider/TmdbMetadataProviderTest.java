@@ -170,6 +170,40 @@ public class TmdbMetadataProviderTest {
     }
 
     @Test
+    public void searchPreservesNativeCardFieldsWithoutDetailRequests() throws Exception {
+        RecordingTmdbService service = new RecordingTmdbService();
+        service.searchResults = List.of(new TmdbItem(201, "movie", "Movie Hit",
+                "电影 · 2021-07-01 · 评分 7.5", "Search overview", "https://img/m.jpg", "", "", 7.5));
+        TmdbMetadataProvider provider = new TmdbMetadataProvider(service, () -> config(true, "", ""), (cfg, key, id) -> true);
+        Candidate candidate = provider.search(RESOURCE, new Query("Hit", 0, MediaType.MOVIE, "zh-CN")).get(0);
+        assertEquals("电影 · 2021-07-01 · 评分 7.5", candidate.subtitle());
+        assertEquals("Search overview", candidate.overview());
+        assertEquals("https://img/m.jpg", candidate.poster());
+        assertEquals(new Rating(Source.TMDB, 7.5, 10), candidate.rating());
+        assertEquals(1, service.searchCalls.get());
+        assertEquals(0, service.detailCalls.get());
+    }
+
+    @Test
+    public void searchKeepsSparseCardsAndDoesNotInventRatings() throws Exception {
+        RecordingTmdbService service = new RecordingTmdbService();
+        for (double value : new double[]{0, -1, 10.1, Double.NaN, Double.POSITIVE_INFINITY}) {
+            service.searchResults.add(new TmdbItem(service.searchResults.size() + 1, "movie", "Sparse",
+                    null, null, null, "", "", value));
+        }
+        TmdbMetadataProvider provider = new TmdbMetadataProvider(service, () -> config(true, "", ""), (cfg, key, id) -> true);
+        List<Candidate> candidates = provider.search(RESOURCE, new Query("Sparse", 0, MediaType.UNKNOWN, "zh-CN"));
+        assertEquals(5, candidates.size());
+        for (Candidate candidate : candidates) {
+            assertEquals("", candidate.subtitle());
+            assertEquals("", candidate.overview());
+            assertEquals("", candidate.poster());
+            assertNull(candidate.rating());
+        }
+        assertEquals(0, service.detailCalls.get());
+    }
+
+    @Test
     public void searchFiltersByMediaTypeAndSkipsInvalidIds() throws Exception {
         RecordingTmdbService service = new RecordingTmdbService();
         service.searchResults = List.of(

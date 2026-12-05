@@ -52,6 +52,37 @@ public class BangumiMetadataProviderTest {
         return CompletableFuture.completedFuture(null);
     });
 
+    @Test public void searchPreservesResponseCardFieldsWithoutDetailRequests() throws Exception {
+        http.body = "{data:[" + SUBJECT + "]}";
+        Candidate candidate = provider.search(RESOURCE, QUERY).get(0);
+        assertEquals("2020-01-02", candidate.subtitle());
+        assertEquals("Summary", candidate.overview());
+        assertEquals("https://img.bgm.tv/a.jpg", candidate.poster());
+        assertEquals(new Rating(Source.BANGUMI, 8.2, 10), candidate.rating());
+        assertEquals(1, http.requests.size());
+        assertEquals("/v0/search/subjects", http.requests.get(0).url().encodedPath());
+    }
+
+    @Test public void searchKeepsSparseCardsAndIgnoresMalformedRatings() throws Exception {
+        StringJoiner rows = new StringJoiner(",", "{data:[", "]}");
+        int id = 1;
+        for (String rating : List.of("null", "{}", "[]", "{score:0}", "{score:-1}",
+                "{score:11}", "{score:'NaN'}", "{score:'Infinity'}", "{score:'bad'}")) {
+            rows.add("{id:" + id++ + ",type:2,name:'Sparse',rating:" + rating + "}");
+        }
+        rows.add("{id:10,type:2,name:'Missing'}");
+        http.body = rows.toString();
+        List<Candidate> candidates = provider.search(RESOURCE, QUERY);
+        assertEquals(10, candidates.size());
+        for (Candidate candidate : candidates) {
+            assertEquals("", candidate.subtitle());
+            assertEquals("", candidate.overview());
+            assertEquals("", candidate.poster());
+            assertNull(candidate.rating());
+        }
+        assertEquals(1, http.requests.size());
+    }
+
     @Test public void productionNoArgCtorAndResourceAvailability() throws Exception {
         BangumiMetadataProvider production = new BangumiMetadataProvider();
         assertEquals(Source.BANGUMI, production.source());
