@@ -3184,17 +3184,18 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void showMetadataMatch() {
-        if (metadataEligible() && mMetadataSession != null && mMetadataSession.isBound()) mMetadataSession.showMatchDialog();
+        if (!metadataEligible() || mMetadataSession == null || !mMetadataSession.isBound()) return;
+        mMetadataSession.showMatchDialog(canUseManualTmdbMatch() ? this::applyMetadataTmdbMatch : null);
     }
 
-    private void showMetadataRematchChoices() {
-        if (mMetadataSession == null || !metadataEligible() || !mMetadataSession.isBound()) return;
-        boolean legacyAllowed = !runtimeSourceOnly && mTmdbUIAdapter != null && mTmdbUIAdapter.isReady() && isTmdbSourceEnabled();
-        String[] choices = !legacyAllowed ? new String[]{getString(R.string.metadata_match_action)}
-                : new String[]{getString(R.string.metadata_match_action), getString(R.string.detail_tmdb_rematch)};
-        new MaterialAlertDialogBuilder(this).setItems(choices, (dialog, which) -> {
-            if (which == 0) showMetadataMatch(); else showManualTmdbMatchDialog();
-        }).show();
+    private boolean canUseManualTmdbMatch() {
+        return !runtimeSourceOnly && mTmdbUIAdapter != null && mTmdbUIAdapter.isReady() && isTmdbSourceEnabled();
+    }
+
+    private boolean applyMetadataTmdbMatch(TmdbItem item) {
+        if (!canUseManualTmdbMatch()) return false;
+        applyManualTmdb(item);
+        return true;
     }
 
     private void resetMetadata() {
@@ -9527,7 +9528,7 @@ private void checkOrientation() {
 
             @Override
             public void onRematch() {
-                showMetadataRematchChoices();
+                showMetadataMatch();
             }
 
             @Override

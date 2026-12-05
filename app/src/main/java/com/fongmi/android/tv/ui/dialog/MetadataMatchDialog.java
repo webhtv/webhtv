@@ -24,6 +24,7 @@ import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.DetailMetadata.Availability;
 import com.fongmi.android.tv.metadata.DetailMetadata.Candidate;
 import com.fongmi.android.tv.metadata.DetailMetadata.Identity;
+import com.fongmi.android.tv.metadata.DetailMetadata.MediaType;
 import com.fongmi.android.tv.metadata.DetailMetadata.Query;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
@@ -37,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.FutureTask;
+import java.util.function.Predicate;
 
 /** Manual, resource-scoped source match picker. */
 public final class MetadataMatchDialog {
@@ -46,6 +48,7 @@ public final class MetadataMatchDialog {
     private final Resource resource;
     private final Query initialQuery;
     private final Runnable changed;
+    private final Predicate<Candidate> applyNativeMatch;
     private final DialogMetadataMatchBinding binding;
     private final Rows rows = new Rows();
     private AlertDialog dialog;
@@ -56,13 +59,15 @@ public final class MetadataMatchDialog {
     private final ViewTreeObserver.OnGlobalLayoutListener resizeListener = this::configureWindow;
 
     public static MetadataMatchDialog show(FragmentActivity activity, MetadataRepository repository,
-                                           Resource resource, Query query, Runnable changed) {
-        MetadataMatchDialog value = new MetadataMatchDialog(activity, repository, resource, query, changed);
+                                           Resource resource, Query query, Runnable changed,
+                                           Predicate<Candidate> applyNativeMatch) {
+        MetadataMatchDialog value = new MetadataMatchDialog(activity, repository, resource, query, changed, applyNativeMatch);
         value.show(); return value;
     }
 
     private MetadataMatchDialog(FragmentActivity activity, MetadataRepository repository, Resource resource,
-                                Query query, Runnable changed) {
+                                Query query, Runnable changed, Predicate<Candidate> applyNativeMatch) {
+        this.applyNativeMatch = applyNativeMatch;
         this.activity = activity; this.repository = repository; this.resource = resource;
         this.initialQuery = query; this.changed = changed; this.text = query.title();
         Context themed = new ContextThemeWrapper(activity, R.style.Theme_WebHTV_Dialog);
@@ -159,7 +164,8 @@ public final class MetadataMatchDialog {
         text = keyword; binding.query.clearFocus(); Util.hideKeyboard(binding.query);
         cancelSearch();
         Source requestedSource = source; long token = searchToken;
-        Query request = new Query(keyword, initialQuery.year(), initialQuery.type(), initialQuery.language());
+        MediaType type = requestedSource == Source.TMDB && applyNativeMatch != null ? MediaType.UNKNOWN : initialQuery.type();
+        Query request = new Query(keyword, initialQuery.year(), type, initialQuery.language());
         binding.status.setText(activity.getString(R.string.metadata_match_searching, sourceName(requestedSource)));
         rows.setItems(Collections.emptyList());
         pending = new FutureTask<>(() -> {
@@ -189,7 +195,8 @@ public final class MetadataMatchDialog {
         if (!repository.pin(resource, candidate.identity())) {
             binding.status.setText(R.string.metadata_match_pin_failed); return;
         }
-        dismiss(); changed.run(); Notify.show(R.string.metadata_match_saved);
+        dismiss(); changed.run();
+        if (applyNativeMatch == null || !applyNativeMatch.test(candidate)) Notify.show(R.string.metadata_match_saved);
     }
 
     private void reset() {

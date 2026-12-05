@@ -44,6 +44,28 @@ public class DetailMetadataSessionTest {
     private final DetailMetadataSession.Engine session = new DetailMetadataSession.Engine(repository, work, ui,
             resource -> new Resource(config, resource.siteKey(), resource.vodId()), () -> enabled, renders::add);
 
+    @Test public void nativeTmdbMatchKeepsTheSelectedMediaTypeAndId() {
+        var movie = DetailMetadataSession.nativeTmdbMatch(
+                new Candidate(new Identity(Source.TMDB, MediaType.MOVIE, "7"), "Movie", 2024, "poster"));
+        var tv = DetailMetadataSession.nativeTmdbMatch(
+                new Candidate(new Identity(Source.TMDB, MediaType.TV, "8"), "Series", 0, ""));
+        assertEquals(7, movie.getTmdbId());
+        assertEquals("movie", movie.getMediaType());
+        assertEquals("poster", movie.getPosterUrl());
+        assertEquals(8, tv.getTmdbId());
+        assertEquals("tv", tv.getMediaType());
+    }
+
+    @Test public void nativeTmdbMatchRejectsOtherSourcesAndUnsupportedIdentities() {
+        for (Identity identity : List.of(
+                new Identity(Source.DOUBAN, MediaType.MOVIE, "7"),
+                new Identity(Source.BANGUMI, MediaType.TV, "7"),
+                new Identity(Source.TMDB, MediaType.UNKNOWN, "7"),
+                new Identity(Source.TMDB, MediaType.TV, "4294967296"))) {
+            assertNull(DetailMetadataSession.nativeTmdbMatch(new Candidate(identity, "Fixture", 0, "")));
+        }
+    }
+
     @Test public void resolvesOffUiAndRendersOnlyAfterDispatch() {
         session.bind(ONE, QUERY, data("Raw"), null);
         assertTrue(renders.isEmpty()); assertEquals(0, searches);

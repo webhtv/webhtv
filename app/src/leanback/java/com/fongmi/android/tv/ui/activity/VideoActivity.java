@@ -594,7 +594,6 @@ private boolean runtimeHasSourceBundle;
     private final Map<TextView, CharSequence> mLegacyMetadataText = new HashMap<>();
     private final Map<TextView, Integer> mLegacyMetadataVisibility = new HashMap<>();
     private Object mLegacyOverview;
-    private AlertDialog mMetadataActionDialog;
     private final List<View> mMetadataRatingViews = new ArrayList<>();
     private int mRatingFocusUpdateDepth;
     private final Map<View, Integer> mLegacyRatingVisibility = new HashMap<>();
@@ -3449,8 +3448,6 @@ private boolean runtimeHasSourceBundle;
 
     private void resetMetadataSession() {
         applyMetadataContent(MetadataDetailContent.EMPTY);
-        if (mMetadataActionDialog != null) mMetadataActionDialog.dismiss();
-        mMetadataActionDialog = null;
         restoreLegacyMetadataDisplay();
         mDetailMetadataOverlay = null;
         mLegacyMetadataText.clear();
@@ -3462,7 +3459,6 @@ private boolean runtimeHasSourceBundle;
 
     private void closeMetadataSession() {
         applyMetadataContent(MetadataDetailContent.EMPTY);
-        if (mMetadataActionDialog != null) mMetadataActionDialog.dismiss();
         if (mMetadataSession != null) mMetadataSession.close();
     }
 
@@ -3618,25 +3614,18 @@ private boolean runtimeHasSourceBundle;
                 && isTmdbSourceEnabled() && config.isReady() && TmdbSitePolicy.isEnabled(config, getKey(), getId());
     }
 
-    private void showMetadataMatchDialog() {
-        if (isMetadataSessionBound()) mMetadataSession.showMatchDialog();
-    }
-
     private void onMetadataMatchAction() {
         if (!isMetadataSessionBound()) {
             if (canUseManualTmdbMatch()) showManualTmdbMatchDialog();
             return;
         }
-        if (!canUseManualTmdbMatch()) {
-            showMetadataMatchDialog();
-            return;
-        }
-        mMetadataActionDialog = new WebHtvAlertDialogBuilder(this)
-                .setItems(new String[]{getString(R.string.metadata_match_action), getString(R.string.detail_tmdb_rematch)},
-                        (dialog, which) -> {
-                            if (which == 0) showMetadataMatchDialog();
-                            else if (canUseManualTmdbMatch()) showManualTmdbMatchDialog();
-                        }).show();
+        mMetadataSession.showMatchDialog(canUseManualTmdbMatch() ? this::applyMetadataTmdbMatch : null);
+    }
+
+    private boolean applyMetadataTmdbMatch(TmdbItem item) {
+        if (!canUseManualTmdbMatch()) return false;
+        applyManualTmdb(item);
+        return true;
     }
 
     private void showTmdbDetailLoading() {

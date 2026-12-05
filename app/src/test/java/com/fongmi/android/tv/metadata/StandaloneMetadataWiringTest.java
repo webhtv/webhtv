@@ -160,7 +160,7 @@ public class StandaloneMetadataWiringTest {
     }
 
     @Test
-    public void rematchActionUsesMetadataLabelShowsChoiceMenuAndKeepsLegacyHooks() throws Exception {
+    public void rematchActionUsesMetadataLabelAndOpensUnifiedMatcherWithNativeCorrection() throws Exception {
         String source = readActivity();
         String initPage = method(source, "private void initPage()", "private boolean isOriginSession()");
         assertTrue(initPage.contains("binding.rematch.setText(R.string.metadata_match_action);"));
@@ -178,10 +178,10 @@ public class StandaloneMetadataWiringTest {
         assertFalse("source-only must keep rematchFusion button accessible for generic metadata", sourceOnly.contains("binding.rematchFusion.setVisibility(View.GONE);"));
 
         String rematch = method(source, "private void onRematchActionClicked()", "private void showManualTmdbMatchDialog()");
-        assertTrue(rematch.contains("R.string.metadata_match_action"));
-        assertTrue(rematch.contains("R.string.detail_tmdb_rematch"));
         assertTrue(rematch.contains("showManualTmdbMatchDialog()"));
-        assertTrue(rematch.contains("metadataSession.showMatchDialog()"));
+        assertTrue(rematch.contains("metadataSession.showMatchDialog("));
+        assertTrue(rematch.contains("this::applyMetadataTmdbMatch"));
+        assertFalse(rematch.contains("ChoiceDialog.showSingle("));
     }
 
     @Test

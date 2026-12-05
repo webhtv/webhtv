@@ -30,7 +30,7 @@ public class TvMetadataWiringTest {
     }
 
     @Test
-    public void rematchMenuPresentsGeneralMetadataFirstAndPreservesLegacyTmdbAndSeasonActions() throws Exception {
+    public void rematchOpensUnifiedMatcherAndPreservesNativeCorrectionAndSeasonActions() throws Exception {
         String source = readVideoActivity();
 
         String initEvent = extractMethod(source, "protected void initEvent()");
@@ -40,10 +40,10 @@ public class TvMetadataWiringTest {
                 initEvent.contains("mBinding.tmdbRematch.setOnLongClickListener(view -> {") && initEvent.contains("showManualTmdbSeasonDialog();"));
 
         String actionMethod = extractMethod(source, "private void onMetadataMatchAction()");
-        assertTrue("Expected general metadata action to be offered",
-                actionMethod.contains("showMetadataMatchDialog()"));
-        assertTrue("Expected legacy TMDB rematch to remain guarded by TMDB permission",
-                actionMethod.contains("canUseManualTmdbMatch()") && actionMethod.contains("showManualTmdbMatchDialog()"));
+        assertTrue(actionMethod.contains("mMetadataSession.showMatchDialog("));
+        assertTrue(actionMethod.contains("this::applyMetadataTmdbMatch"));
+        assertTrue(actionMethod.contains("canUseManualTmdbMatch()") && actionMethod.contains("showManualTmdbMatchDialog()"));
+        assertFalse(actionMethod.contains("setItems("));
 
         assertTrue("Expected auto TMDB match handler to remain unchanged",
                 source.contains("if (shouldShowAutoTmdbMatchDialog(item)) showManualTmdbMatchDialog();"));

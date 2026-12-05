@@ -6,12 +6,14 @@ import androidx.lifecycle.LifecycleOwner;
 
 import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.metadata.DetailMetadata.Availability;
+import com.fongmi.android.tv.metadata.DetailMetadata.Candidate;
 import com.fongmi.android.tv.metadata.DetailMetadata.Identity;
 import com.fongmi.android.tv.metadata.DetailMetadata.Query;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.MetadataDetailContent;
+import com.fongmi.android.tv.bean.TmdbItem;
 import com.fongmi.android.tv.bean.TmdbPerson;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataRepository;
@@ -27,6 +29,7 @@ import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.concurrent.FutureTask;
 
 /** Activity-scoped display overlay. All public calls must be made on the UI thread. */
@@ -104,13 +107,36 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         engine.updateTmdb(existingTmdb, identity, imdbId);
     }
 
-    public void showMatchDialog() {
+    public void showMatchDialog(Predicate<TmdbItem> applyNativeMatch) {
         if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return;
         dismissDialog();
         dialog = MetadataMatchDialog.show(activity, engine.repository, resource, query, () -> {
             dismissComments();
             engine.refresh();
+        }, applyNativeMatch == null ? null : candidate -> {
+            TmdbItem item = nativeTmdbMatch(candidate);
+            return item != null && applyNativeMatch.test(item);
         });
+    }
+
+    static TmdbItem nativeTmdbMatch(Candidate candidate) {
+        Identity identity = candidate.identity();
+        if (identity.source() != Source.TMDB) return null;
+        String type = switch (identity.type()) {
+            case MOVIE -> "movie";
+            case TV -> "tv";
+            default -> null;
+        };
+        if (type == null) return null;
+        int id;
+        try {
+            id = Integer.parseInt(identity.id());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+        if (id <= 0) return null;
+        String year = candidate.year() > 0 ? Integer.toString(candidate.year()) : "";
+        return new TmdbItem(id, type, candidate.title(), year, "", candidate.poster(), "");
     }
 
     public void showCommentsDialog() {

@@ -19,19 +19,20 @@ public class MobileMetadataWiringTest {
         assertTrue(source.contains("mBinding.actionRow.addView(mMetadataMatchButton"));
         assertTrue(source.contains("mMetadataMatchButton.setFocusable(false)"));
         assertTrue(source.contains("mMetadataMatchButton.setOnClickListener(view -> showMetadataMatch())"));
-        assertTrue(source.contains("mMetadataSession.showMatchDialog()"));
+        assertTrue(source.contains("mMetadataSession.showMatchDialog("));
         assertFalse(block(source, "private void applyMetadataOverlay(DetailMetadata metadata)").contains("mVod.set"));
         assertFalse(block(source, "private void applyMetadataOverlay(DetailMetadata metadata)").contains("bindPage("));
         assertFalse(block(source, "private void applyMetadataOverlay(DetailMetadata metadata)").contains("setDetail("));
     }
 
-    @Test public void existingHeaderRematchRoutesThroughChoiceAndRetainsLegacyTmdb() throws Exception {
+    @Test public void existingHeaderRematchOpensUnifiedMatcherAndRetainsNativeCorrection() throws Exception {
         String source = Files.readString(Files.exists(Path.of(VIDEO)) ? Path.of(VIDEO) : Path.of("../" + VIDEO));
         String header = block(source, "public void onRematch()");
-        assertTrue(header.contains("showMetadataRematchChoices()"));
-        String choices = block(source, "private void showMetadataRematchChoices()");
-        assertTrue(choices.indexOf("showMetadataMatch()") < choices.indexOf("showManualTmdbMatchDialog()"));
-        assertTrue(choices.contains("showManualTmdbMatchDialog()"));
+        assertTrue(header.contains("showMetadataMatch()"));
+        String match = block(source, "private void showMetadataMatch()");
+        assertTrue(match.contains("mMetadataSession.showMatchDialog("));
+        assertTrue(match.contains("this::applyMetadataTmdbMatch"));
+        assertFalse(source.contains("showMetadataRematchChoices"));
         assertTrue(block(source, "private void showManualTmdbMatchDialog()").contains("if (runtimeSourceOnly) return;"));
         assertTrue(block(source, "public void onRematchLongClick()").contains("showManualTmdbSeasonDialog()"));
     }

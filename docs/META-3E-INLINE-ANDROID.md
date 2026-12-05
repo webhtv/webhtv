@@ -44,4 +44,13 @@
 - 工作树dev2；基线7de8d4515fad745e3bfb3b03a989bc2e6fcaf3af；无初始受保护脏路径。guard META-3E-INLINE-ANDROID 管理唯一任务；用户批准增加MetadataPeople和三个来源适配器范围。
 - Lead验收通过；应用/聚焦单测/四个设备场景均有上列证据。无未路由已知生产缺陷；视觉和在线验证范围限制见上。最后代码更动只在设备夹具，已按实际SHA构建并复测。
 - 回滚：完成后反向还原本任务原子提交；恢复标签由guard生成 recovery/META-3E-INLINE-ANDROID/<timestamp>。不push、不覆盖生产安装。
-- 唯一下一步：task_guard finish原子提交并立即创建本地恢复标签，然后向用户交付提交/标签和范围说明；不再运行额外构建/设备检查。
+- 初版已由 guard 原子提交并打本地标签；提交 3c10431d3，恢复标签 recovery/META-3E-INLINE-ANDROID/20261205180429-3c10431d3b0e。
+
+## 后续修正：统一匹配入口（META-3E-MATCH-ENTRY）
+- 2026-12-05，dev2 / 3c10431d3b0e78a63dc1a20b3a27bcc4c6b0ed07，初始工作树干净。用户复现：5557 独立详情的「匹配资料」下又出现「匹配资料／TMDB」，并确认只保留统一入口而不丢失原生纠错。只触及三端 Activity、DetailMetadataSession、MetadataMatchDialog、关联测试和本文档，PC 只读。
+- 依据（本地源码/直接路径，证据 A，2026-12-05）：三个外层入口分别见 TmdbDetailActivity:3948、Leanback VideoActivity:3625、Mobile VideoActivity:3190。MetadataMatchDialog:88/188 已提供 TMDB 及按来源 pin；旧原生选择器则复用各端 applyManualTmdb，保留选季、手动缓存和剧集绑定。仅删菜单会损失纠错；保留并改名仍需多一层。PC 只作内容区对照，无适用的 Android 原生应用管线；不引入外部方案、依赖、原生包、数据迁移或新存储。
+- 已确认方案：点「匹配资料」直进现有多来源弹窗；成功固定有效 TMDB 电影/剧集结果时，按当前原生权限追加调用各端既有纠错入口，选择其他来源仍仅更新资料。无统一会话则保留原有原生回退；原资料固定重置、长按选季、政策限制和当前性守卫不变。
+- 验收：三端无外层二选一且保留原生纠错/选季；非 TMDB 与无效 ID 不触发纠错；有资格时可修正电影/剧集类型。先执行三端接线红测，再应用共享回调及三端接线，两个 ARM64 变体风险相关验证，5557 覆盖安装与点开检查。回退用本次独立提交及其本地恢复标签；不 push。
+- 回归：旧代码下三端接线 35 项中恰有预期的 3 项失败；新代码聚焦测试 63/63（Mobile 11、Leanback 10、独立详情 14、共享会话 28）。覆盖电影/剧集类型、非 TMDB 和不可转为原生 ID 的候选。Mobile 与 Leanback ARM64 Debug 装配任务通过；PC 未修改。
+- 5557（192.168.50.3:5557）：正式包 com.silent.android.webhtv 5.6.0 (560) 用 install -r 覆盖成功，19:04:07 CST 更新，保留原安装与资料。同一部《两京十五日》、1920×1080、同主题：旧版首次点击出现「匹配资料／TMDB」；新版直达列表，三个来源均可用。点击搜索后 TMDB 返回 2 条；长按仍出现「匹配 TMDB 季度」，包含第 1 季 26 集。截图见 ~/.cache/webhtv-inline-device/match-entry/{before-menu,after-picker,after-season}.png。
+- 验证边界：设备上未保存新匹配或切换季节，避免改动用户记录；TMDB 选择后的原生纠错由类型/ID、来源接线测试和既有原生加载守卫复核，不把它记为设备上的持久化或剧集重绑实测。复核未发现需扩大范围的问题；以本次 guard 生成的本地提交及恢复标签为交付，不 push。

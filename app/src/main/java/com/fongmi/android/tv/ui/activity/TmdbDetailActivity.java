@@ -3950,16 +3950,13 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             showManualTmdbMatchDialog();
             return;
         }
-        if (!canMatchTmdb()) {
-            metadataSession.showMatchDialog();
-            return;
-        }
-        ChoiceDialog.showSingle(this, R.string.metadata_match_action,
-                new CharSequence[]{getString(R.string.metadata_match_action), getString(R.string.detail_tmdb_rematch)},
-                0, which -> {
-                    if (which == 0) metadataSession.showMatchDialog();
-                    else showManualTmdbMatchDialog();
-                });
+        metadataSession.showMatchDialog(canMatchTmdb() ? this::applyMetadataTmdbMatch : null);
+    }
+
+    private boolean applyMetadataTmdbMatch(TmdbItem item) {
+        if (!canMatchTmdb()) return false;
+        applyManualTmdb(item);
+        return true;
     }
 
     private boolean shouldSkipGenericMetadata() {
