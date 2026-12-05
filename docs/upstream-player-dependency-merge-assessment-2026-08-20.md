@@ -28,6 +28,12 @@
 
 ### 当前任务队列
 
+#### C-PLAYER-KERNEL-INTENT：自动回退后的新播放内核恢复（2026-12-04）
+
+- 用户批准补齐普通点播之外的直接起播入口；只借鉴 PR #583 `8adee4e6d0e8eabf3d2ec4f4eea8a094af49db7b` 的回退不粘滞意图，不整提交移植。
+- 状态：实现与 Lead 验收完成；恢复回退前内核意图，覆盖 start/parse、显式选择、IJK 连续回退及重建归属。新增16项通过；定向136项中133通过、3项既有陈旧源码断言失败，用户批准记录旧失败并保持原范围提交；双端ARM64 Java编译通过。未做设备播放验证、不推送。提交由 Task-Guard: C-PLAYER-KERNEL-INTENT 定位，恢复标签前缀 recovery/C-PLAYER-KERNEL-INTENT/。
+- 唯一任务记录：[C-PLAYER-KERNEL-INTENT.md](C-PLAYER-KERNEL-INTENT.md)。
+
 #### PR #583 选定功能本地集成（2026-12-04）
 
 - 来源：Silent1566/webhtv PR #583，source base 3f469e2fe51716c2068a13b9d48f61de34a89e0d，最终审查 head 56201b65372369c7b62e7d5e9817f7087877a83b；本地集成基线 dev1 c66c14d3c5fdbe90f4d5cd88406d10cc72728da3。
