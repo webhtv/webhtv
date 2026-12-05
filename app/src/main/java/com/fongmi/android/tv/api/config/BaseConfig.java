@@ -30,6 +30,7 @@ abstract class BaseConfig {
     public static final int LIVE = 1;
     public static final int WALL = 2;
 
+    protected final Object stateLock = new Object();
     private final AtomicInteger taskId = new AtomicInteger(0);
 
     protected boolean sync;
@@ -42,12 +43,68 @@ abstract class BaseConfig {
 
     protected abstract void load(Config config) throws Throwable;
 
+    protected void load(int id, Config config) throws Throwable {
+        load(config);
+    }
+
     protected abstract boolean isLoaded();
 
     protected void beforeLoad() {
     }
 
     protected void onLoadSuccess() {
+    }
+
+    protected Future<?> submitTask(Runnable task) {
+        return Task.submit(task);
+    }
+
+    protected void postUi(Runnable action) {
+        App.post(action);
+    }
+
+    protected void startServer() {
+        Server.get().start();
+    }
+
+    protected void cancelHttp(String tag) {
+        OkHttp.cancel(tag);
+    }
+
+    protected void updateConfigRecord(Config target) {
+        if (target != null) target.update();
+    }
+
+    protected void notifyConfigNotice(Config target) {
+        if (target != null) postUi(() -> Notify.show(target.getNotice()));
+    }
+
+    protected void reportLoadError(Config target, Throwable e, Callback callback) {
+        if (target == null || isEmptyText(target.getUrl())) postUi(() -> callback.error(""));
+        else postUi(() -> callback.error(Notify.getError(R.string.error_config_get, e)));
+    }
+
+    protected static boolean isEmptyText(CharSequence s) {
+        return s == null || s.length() == 0;
+    }
+
+    protected int nextTaskIdLocked() {
+        int id = taskId.incrementAndGet();
+        if (future != null && !future.isDone()) future.cancel(true);
+        return id;
+    }
+
+    protected void invalidateTasksLocked() {
+        nextTaskIdLocked();
+        cancelHttp(getTag());
+    }
+
+    protected void submitManagedTaskLocked(Runnable task) {
+        future = submitTask(task);
+    }
+
+    protected boolean isActiveTask(int id, Config expected) {
+        return taskId.get() == id && expected != null && expected.equals(this.config);
     }
 
     public synchronized void ensureLoaded() {
@@ -89,30 +146,36 @@ abstract class BaseConfig {
 
     public void load(Callback callback) {
         beforeLoad();
-        int id = taskId.incrementAndGet();
-        if (future != null && !future.isDone()) future.cancel(true);
-        future = Task.submit(() -> loadConfig(id, config, callback));
+        synchronized (stateLock) {
+            int id = nextTaskIdLocked();
+            Config target = config;
+            submitManagedTaskLocked(() -> loadConfig(id, target, callback));
+        }
         callback.start();
     }
 
     protected void loadConfig(int id, Config config, Callback callback) {
         try {
-            Server.get().start();
-            OkHttp.cancel(getTag());
-            load(config);
-            if (taskId.get() != id) return;
-            if (config.equals(this.config)) config.update();
-            onLoadSuccess();
-            App.post(() -> Notify.show(config.getNotice()));
-            App.post(callback::success);
+            if (!isActiveTask(id, config)) return;
+            startServer();
+            cancelHttp(getTag());
+            load(id, config);
+            synchronized (stateLock) {
+                if (!isActiveTask(id, config)) return;
+                updateConfigRecord(config);
+                onLoadSuccess();
+            }
+            notifyConfigNotice(config);
+            postUi(() -> {
+                if (isActiveTask(id, config)) callback.success();
+            });
         } catch (Throwable e) {
             e.printStackTrace();
             if (isCanceled(e)) return;
-            if (taskId.get() != id) return;
-            if (TextUtils.isEmpty(config.getUrl())) App.post(() -> callback.error(""));
-            else App.post(() -> callback.error(Notify.getError(R.string.error_config_get, e)));
+            if (!isActiveTask(id, config)) return;
+            reportLoadError(config, e, callback);
         } finally {
-            if (taskId.get() == id) postEvent();
+            if (isActiveTask(id, config)) postEvent();
         }
     }
 

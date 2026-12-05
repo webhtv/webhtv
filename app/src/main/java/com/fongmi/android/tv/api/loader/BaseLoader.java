@@ -83,9 +83,17 @@ public class BaseLoader {
         return jarLoader.proxy(params);
     }
 
+    public void setRecentJar(String jar) {
+        if (TextUtils.isEmpty(jar)) return;
+        String key = Util.md5(jar);
+        jarLoader.registerJar(key, jar);
+        jarLoader.setRecent(key);
+    }
+
     public void parseJar(String jar, boolean recent) {
         if (TextUtils.isEmpty(jar)) return;
         String key = Util.md5(jar);
+        jarLoader.registerJar(key, jar);
         jarLoader.parseJar(key, jar);
         if (recent) jarLoader.setRecent(key);
     }
