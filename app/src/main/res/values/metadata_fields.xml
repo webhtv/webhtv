@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="metadata_fields_title">Field sources and ratings</string>
-    <string name="metadata_fields_hint">Changes save immediately. Select a source to move, enable or disable it for this field. With no sources, enhancement stops; original site data stays. Global source switches still apply.</string>
+    <string name="metadata_fields_hint">Changes save immediately. Check sources to use them; the first available source wins in priority mode. Drag checked sources or use the arrows to reorder within a field. With all sources off, original site data stays. Global source switches still apply.</string>
     <string name="metadata_fields_offline">Online enhancement is off. Rules can still be edited without enabling sources.</string>
     <string name="metadata_fields_source">Site source</string>
     <string name="metadata_fields_field">Field: %1$s</string>
@@ -29,4 +29,10 @@
     <string name="metadata_fields_photos">Photos / stills</string>
     <string name="metadata_fields_rating">Ratings</string>
     <string name="metadata_fields_generic_mode">Mode: %1$s</string>
+    <string name="metadata_fields_close">Close</string>
+    <string name="metadata_fields_source_label">%1$s · %2$s</string>
+    <string name="metadata_fields_move_label">%1$s · %2$s · %3$s</string>
+    <string name="metadata_fields_drag_label">Drag %1$s within %2$s</string>
+    <string name="metadata_fields_empty">No field sources selected. Original site data stays.</string>
+    <string name="metadata_fields_mode_label">%1$s · %2$s</string>
 </resources>

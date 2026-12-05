@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="metadata_fields_title">字段来源与评分</string>
-    <string name="metadata_fields_hint">修改即时保存。选择来源可上移、下移或启停。全部停用表示停止该字段增强，仍保留站源原始内容；全局来源开关优先。</string>
+    <string name="metadata_fields_hint">修改立即保存。勾选要使用的来源；优先模式采用首个可用来源。拖动已勾选来源或使用箭头调整字段内顺序。全部关闭时保留站点原始数据。全局来源开关仍然有效。</string>
     <string name="metadata_fields_offline">在线增强已关闭，仍可编辑规则，不会开启任何来源。</string>
     <string name="metadata_fields_source">站源</string>
     <string name="metadata_fields_field">字段：%1$s</string>
@@ -29,4 +29,10 @@
     <string name="metadata_fields_photos">剧照 / 图集</string>
     <string name="metadata_fields_rating">评分</string>
     <string name="metadata_fields_generic_mode">模式：%1$s</string>
+    <string name="metadata_fields_close">关闭</string>
+    <string name="metadata_fields_source_label">%1$s · %2$s</string>
+    <string name="metadata_fields_move_label">%1$s · %2$s · %3$s</string>
+    <string name="metadata_fields_drag_label">在%2$s内拖动%1$s</string>
+    <string name="metadata_fields_empty">未选择字段来源，保留站点原始数据。</string>
+    <string name="metadata_fields_mode_label">%1$s · %2$s</string>
 </resources>
