@@ -87,6 +87,7 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
+import com.fongmi.android.tv.playback.vod.VodArtworkState;
 import com.fongmi.android.tv.player.exo.NextEpisodePreload;
 import com.fongmi.android.tv.model.SearchProgress;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
@@ -237,6 +238,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private String mLyricsSelectedResultKey;
     private String mDetailLyrics;
     private String mInlineLyrics;
+    private final VodArtworkState mVodArtworkState = new VodArtworkState();
+    private long mArtworkRequestGeneration;
     private String mPlaybackEpisodeKey;
     private String mArtworkRequestOwner;
     private String mAudioArtworkColorKey;
@@ -1293,6 +1296,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void invalidateVodRequests() {
+        mVodArtworkState.clear();
+        mArtworkRequestGeneration++;
         resetNextEpisodePreload();
         mPendingDetail = null;
         mPendingPlayer = null;
@@ -1425,6 +1430,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         String playFlag = getEpisodePlayFlag(flag, episode);
         String previousEpisodeKey = Objects.toString(mPlaybackEpisodeKey, "");
         mPlaybackEpisodeKey = audioQueueEpisodeKey(episode);
+        mVodArtworkState.clear();
         mSkipKaraokeTrackAutoLoad = isMusicLike() && !TextUtils.isEmpty(previousEpisodeKey) && !TextUtils.equals(previousEpisodeKey, mPlaybackEpisodeKey);
         mInlineLyrics = getEpisodeInlineLyrics(episode);
         long step = System.currentTimeMillis();
@@ -1470,8 +1476,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         setUseParse(result.shouldUseParse());
         setQualityVisible(result.getUrl().isMulti());
         result.getUrl().set(mQualityAdapter.getPosition());
-        if (result.hasArtwork() && !shouldKeepPushArtwork()) setArtwork(result.getArtwork());
-        else applyPlaybackArtwork(getPlaybackEpisode());
+        mVodArtworkState.set(mPlaybackEpisodeKey, shouldKeepPushArtwork() ? "" : result.getArtwork());
+        applyPlaybackArtwork(getPlaybackEpisode());
         if (result.hasDesc()) {
             mBinding.content.setTag(result.getDesc());
             setPlaybackLyrics(result.getDesc());
@@ -3837,7 +3843,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void setArtwork(String url) {
         if (mHistory != null) mHistory.setVodPic(url);
-        loadArtwork(url, mPlaybackEpisodeKey);
+        if (mHistory == null || TextUtils.isEmpty(mPlaybackEpisodeKey) || mEpisodeAdapter == null || mEpisodeAdapter.getItemCount() == 0) loadArtwork(url, mPlaybackEpisodeKey);
+        else applyPlaybackArtwork(getPlaybackEpisode());
         setContextWall(getContextWall());
     }
 
@@ -3851,6 +3858,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void loadArtwork(String url, String owner) {
+        long generation = ++mArtworkRequestGeneration;
         mArtworkRequestOwner = owner;
         String colorKey = Objects.toString(owner, "") + "|" + Objects.toString(url, "");
         if (TextUtils.isEmpty(url)) {
@@ -3864,7 +3872,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         ImgUtil.load(this, url, size, size, new CustomTarget<>() {
             @Override
             public void onResourceReady(@NonNull Drawable resource, @Nullable Transition<? super Drawable> transition) {
-                if (!TextUtils.equals(mArtworkRequestOwner, owner)) return;
+                if (generation != mArtworkRequestGeneration || !TextUtils.equals(mArtworkRequestOwner, owner)) return;
                 mBinding.exo.setDefaultArtwork(resource);
                 mBinding.audioCover.setImageDrawable(resource);
                 scheduleAudioArtworkColorUpdate(owner, colorKey, resource);
@@ -3872,7 +3880,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
             @Override
             public void onLoadFailed(@Nullable Drawable errorDrawable) {
-                if (!TextUtils.equals(mArtworkRequestOwner, owner)) return;
+                if (generation != mArtworkRequestGeneration || !TextUtils.equals(mArtworkRequestOwner, owner)) return;
                 mBinding.exo.setDefaultArtwork(errorDrawable);
                 if (errorDrawable == null) mBinding.audioCover.setImageResource(R.drawable.artwork);
                 else mBinding.audioCover.setImageDrawable(errorDrawable);
@@ -4483,8 +4491,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void scheduleAudioArtworkColorUpdate(String owner, String key, @Nullable Drawable drawable) {
+        long generation = mArtworkRequestGeneration;
         App.post(() -> {
-            if (!TextUtils.equals(mArtworkRequestOwner, owner)) return;
+            if (generation != mArtworkRequestGeneration || !TextUtils.equals(mArtworkRequestOwner, owner)) return;
             updateAudioArtworkColor(key, drawable);
         }, 180);
     }
@@ -4583,7 +4592,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private String getEpisodeArtwork(Episode episode) {
         String queuedPic = mAudioQueuePics.get(audioQueueEpisodeKey(episode));
         if (!TextUtils.isEmpty(queuedPic)) return queuedPic;
-        return mHistory == null ? "" : mHistory.getVodPic();
+        return mVodArtworkState.get(audioQueueEpisodeKey(episode), mHistory == null ? "" : mHistory.getVodPic());
     }
 
     private Episode getPlaybackEpisode() {
@@ -5989,7 +5998,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private MediaMetadata buildMetadata() {
         String title = getAudioStageTitle();
         String artist = getAudioStageArtist(title);
-        return PlayerManager.buildMetadata(title, artist, getEpisodeArtwork(getEpisode()));
+        return PlayerManager.buildMetadata(title, artist, getEpisodeArtwork(getPlaybackEpisode()));
     }
 
     private void setMetadata() {

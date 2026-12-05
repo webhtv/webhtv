@@ -78,7 +78,9 @@
 - 最小实施步骤 / 适配 / 兼容性能包体 / 回滚：先过滤null/空url，并保留valid entries原flag和默认/forced策略。；使用稳定URL digest独立映射，保留webhtv-ass-external:index可解析契约，或同一原子单元更新AssInput/流绑定；不改视频输出。；直下通过既有Download/setSub加入有限maxBytes/格式判定/空结果错误；zip复用安全候选限额。；外部font选择如有产品需求沿现有E4任务接线；不创建第二套渲染器，不改变弹幕宿主。；no-change无效配置缺口保留；原样上游破坏ASS。选择窄适配；回滚Java字幕入口及其映射/测试，不动现有JNI/Media3/MPV产物。
 - 预计需要的验证 / 未完成门槛：未运行：null/空/重复/重排Sub，缺MIME srt/ass/vtt，forced/default flags，内嵌+外挂双轨切源/seek/附件字体/HDR。；未运行：同URL不同参数、取消/HTTP错误/空/截断/超限下载，原progress speed/elapsed消费者兼容。；36/37新Media3 API的完整跨仓库fullhash链尚未冻结；这是拒绝整升级的门槛，不是本地E4能力缺失。
 
-### C-TV-ARTWORK — 通用：通知/媒体浏览封面Headers与data URI边界
+### C-TV-ARTWORK — 通用：播放封面所有权与通知/媒体浏览图片边界
+
+- 2026-12-05 已批准窄子项：播放临时封面与历史海报分离；来源 `e3fd411e3cb33f4ffb79a6d5107921ff92d0c28b`，已完成窄适配及验收（Mobile127/Leanback151全通过、双端Java编译与独立审查通过），本地合并锚见执行记录。唯一执行记录：[C-TV-ARTWORK](C-TV-ARTWORK-playback-history.md)。以下 Headers/data URI 候选仍暂缓，不属于本轮授权。
 - 所属审查分类：early（实际Exo/MPV/common按适配所有权分阶段）
 - 建议：有条件候选，适配持久性及访问边界后再实施；不原样使用会逐出的LAN内存URL作为History。
 - 涉及仓库及完整 commit ID：
