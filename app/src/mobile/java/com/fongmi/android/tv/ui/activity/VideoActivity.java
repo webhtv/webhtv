@@ -2394,12 +2394,16 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         int top = Math.max(margin, Math.round(mBinding.video.getHeight() * 0.65f - height / 2f));
         FrameLayout.LayoutParams leftParams = (FrameLayout.LayoutParams) mCustomLeftButtons.getLayoutParams();
         FrameLayout.LayoutParams rightParams = (FrameLayout.LayoutParams) mCustomRightButtons.getLayoutParams();
-        leftParams.width = width;
-        rightParams.width = width;
-        leftParams.topMargin = top;
-        rightParams.topMargin = top;
-        mCustomLeftButtons.setLayoutParams(leftParams);
-        mCustomRightButtons.setLayoutParams(rightParams);
+        if (leftParams.width != width || leftParams.topMargin != top) {
+            leftParams.width = width;
+            leftParams.topMargin = top;
+            mCustomLeftButtons.setLayoutParams(leftParams);
+        }
+        if (rightParams.width != width || rightParams.topMargin != top) {
+            rightParams.width = width;
+            rightParams.topMargin = top;
+            mCustomRightButtons.setLayoutParams(rightParams);
+        }
     }
 
     private void updateCustomButtonVisibility() {
