@@ -98,3 +98,5 @@
 - E-SP8：[短剧 Exo 队列无重启过渡](E-SP8-exo-short-drama-queue.md)，基于 bdec36b38fc05f9ae4c6189979790eab4a4d2ce3 的独立 App 接入；保守复用参考下游 2b22c5240d52a8c2054299326f44fee6743ab26f / 2bc1244a09ca5d0bd9992a4c5e617346827fe8a9，不升级依赖，验收未完成。
 
 - P12：[MPV 下一集有界队列](P12-mpv-episode-queue.md)，基于现有 MPV pin cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 的 Lua 与已防守传输，不升级依赖；5558 Android 同实例、先行实际媒体请求及真实 LOADED 一次通过。
+
+- C-TV-VOD-CONTROLLER：[VOD 请求、导航与播放结果详情协调](C-TV-VOD-CONTROLLER-request-coordination.md)。前两阶段已合入；2026-12-05 第三阶段适配 ef58e5551f9a9d8679821b38422c06373185a04e 的详情回填/选集保持已验证（Mobile 91、Leanback 123 次测试，零失败），专题两父本地 merge，不含 E-SP14、入口/历史 ID 迁移或旧事件删除。

@@ -229,6 +229,7 @@ public class SiteApi {
             }
             SpiderDebug.log("player", playerContent);
             Result result = Result.fromJson(playerContent);
+            if (!result.getList().isEmpty() && result.getList().get(0) != null) result.getList().get(0).setFlags();
             PlaybackInputDiagnostics.source(result, usePrepared ? PlaybackInputDiagnostics.Branch.PREPARED_SPIDER : PlaybackInputDiagnostics.Branch.SPIDER);
             if (result.getFlag().isEmpty()) result.setFlag(flag);
             try {
@@ -249,6 +250,7 @@ public class SiteApi {
             String playerContent = usePrepared ? prepared.raw() : call(site, typeFourPlayerParams(flag, id));
             SpiderDebug.log("player", playerContent);
             Result result = Result.fromJson(playerContent);
+            if (!result.getList().isEmpty() && result.getList().get(0) != null) result.getList().get(0).setFlags();
             PlaybackInputDiagnostics.source(result, usePrepared ? PlaybackInputDiagnostics.Branch.PREPARED_API : PlaybackInputDiagnostics.Branch.API);
             if (result.getFlag().isEmpty()) result.setFlag(flag);
             result.setUrl(Source.get().fetch(result, playerType));

@@ -264,6 +264,9 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private String mLyricsLastSearchKeyword;
     private String mLyricsSelectedResultKey;
     private String mDetailLyrics;
+    private String mDetailYear;
+    private String mDetailArea;
+    private String mDetailTypeName;
     private String mInlineLyrics;
     private long mLyricsLoopLastPlayerPosition = C.TIME_UNSET;
     private boolean mLyricsLoopLastPlaying;
@@ -1548,13 +1551,24 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void setText(Vod item) {
+        setText(item, false);
+    }
+
+    private void setText(Vod item, boolean partial) {
         setText(mBinding.site, R.string.detail_site, getSite().getName());
         setText(mBinding.director, R.string.detail_director, item.getDirector());
         setText(mBinding.actor, R.string.detail_actor, item.getActor());
         setText(mBinding.content, 0, item.getContent());
-        setDetailLyrics(item.getContent());
+        if (!partial) setDetailLyrics(item.getContent());
+        else {
+            String lyrics = getTimedLyrics(item.getContent());
+            if (!TextUtils.isEmpty(lyrics)) {
+                mDetailLyrics = lyrics;
+                if (!isAudioQueueEpisode(getPlaybackEpisode())) mInlineLyrics = lyrics;
+            }
+        }
         setText(mBinding.remark, 0, item.getRemarks());
-        setOther(mBinding.other, item);
+        setOther(mBinding.other, item, partial);
         updateAudioStageText();
         if (mAudioStageVisible) applyAudioPageMode(true);
     }
@@ -1583,11 +1597,14 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         };
     }
 
-    private void setOther(TextView view, Vod item) {
+    private void setOther(TextView view, Vod item, boolean partial) {
+        if (!partial || !item.getYear().isEmpty()) mDetailYear = item.getYear();
+        if (!partial || !item.getArea().isEmpty()) mDetailArea = item.getArea();
+        if (!partial || !item.getTypeName().isEmpty()) mDetailTypeName = item.getTypeName();
         StringBuilder sb = new StringBuilder();
-        if (!item.getYear().isEmpty()) sb.append(getString(R.string.detail_year, item.getYear())).append("  ");
-        if (!item.getArea().isEmpty()) sb.append(getString(R.string.detail_area, item.getArea())).append("  ");
-        if (!item.getTypeName().isEmpty()) sb.append(getString(R.string.detail_type, item.getTypeName())).append("  ");
+        if (!TextUtils.isEmpty(mDetailYear)) sb.append(getString(R.string.detail_year, mDetailYear)).append("  ");
+        if (!TextUtils.isEmpty(mDetailArea)) sb.append(getString(R.string.detail_area, mDetailArea)).append("  ");
+        if (!TextUtils.isEmpty(mDetailTypeName)) sb.append(getString(R.string.detail_type, mDetailTypeName)).append("  ");
         view.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
         view.setText(Util.substring(sb.toString(), 2));
     }
@@ -1634,6 +1651,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
             mPendingPlayerResult = result;
             return;
         }
+        VodPlaybackController.applyPlaybackDetails(result, this::updatePlaybackDetails);
         SpiderDebug.log("video-flow", "player finish cost=%dms useParse=%s multi=%s msg=%s", System.currentTimeMillis() - playerStartTime, result.shouldUseParse(), result.getUrl().isMulti(), result.getMsg());
         mQualityAdapter.addAll(result);
         setUseParse(result.shouldUseParse());
@@ -4932,9 +4950,17 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         }
     }
 
+    private void updatePlaybackDetails(Vod item) {
+        if (mHistory != null) updateVod(item, true);
+    }
+
     private void updateVod(Vod item) {
-        boolean id = !item.getId().isEmpty();
-        boolean pic = !item.getPic().isEmpty();
+        updateVod(item, false);
+    }
+
+    private void updateVod(Vod item, boolean partial) {
+        boolean id = !partial && !item.getId().isEmpty();
+        boolean pic = !item.getPic().isEmpty() && (!partial || !shouldKeepPushArtwork());
         boolean name = !item.getName().isEmpty();
         if (id) getIntent().putExtra("id", item.getId());
         if (id) mHistory.replace(getHistoryKey());
@@ -4949,7 +4975,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         if (pic || name) updateKeep();
         if (id) updateNavigationKey();
         PlaybackEventCollector.get().updateHistory(mHistory);
-        setText(item);
+        setText(item, partial);
     }
 
     private void updateFlag(Flag activated, List<Flag> items) {
