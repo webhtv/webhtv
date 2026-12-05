@@ -42,6 +42,7 @@ import com.fongmi.android.tv.utils.PermissionUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.net.OkHttp;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
@@ -114,6 +115,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.size.setOnClickListener(this::setSize);
         mBinding.language.setOnClickListener(this::setLanguage);
         mBinding.cache.setOnClickListener(this::onCache);
+        mBinding.cache.setOnLongClickListener(this::onCacheLong);
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.enhance.setOnClickListener(this::onEnhance);
         mBinding.player.setOnClickListener(this::onPlayer);
@@ -296,12 +298,32 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private void onCache(View view) {
-        FileUtil.clearCache(new Callback() {
+        FileUtil.clearCache(false, new Callback() {
             @Override
             public void success() {
                 setCacheText();
+                Notify.show("已安全清理缓存（观看记录、登录态与插件已保留）");
             }
         });
+    }
+
+    private boolean onCacheLong(View view) {
+        String[] options = new String[]{
+                "清理常规缓存（推荐，保留记录/登录态/爬虫插件）",
+                "深度清理缓存（含已下载爬虫插件，保留观看记录与登录态）"
+        };
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("缓存清理")
+                .setItems(options, (dialog, which) -> FileUtil.clearCache(which == 1, new Callback() {
+                    @Override
+                    public void success() {
+                        setCacheText();
+                        Notify.show(which == 1 ? "已深度清理缓存（观看记录与登录态已保留）" : "已安全清理缓存（观看记录、登录态与插件已保留）");
+                    }
+                }))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+        return true;
     }
 
     private void onBackup(View view) {
