@@ -114,7 +114,6 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.setting.DetailRuntimeModePolicy;
 import com.fongmi.android.tv.setting.TmdbSourceState;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
-import com.fongmi.android.tv.ui.dialog.MetadataGalleryDialog;
 import com.fongmi.android.tv.ui.detail.DetailModeHost;
 import com.fongmi.android.tv.ui.detail.EnhancedDetailController;
 import com.fongmi.android.tv.ui.detail.FusionDetailController;
@@ -170,6 +169,7 @@ import com.fongmi.android.tv.ui.adapter.TmdbVideoAdapter;
 import com.fongmi.android.tv.ui.controller.VodPlayerControlController;
 import com.fongmi.android.tv.ui.custom.CustomSeekView;
 import com.fongmi.android.tv.metadata.DetailMetadata;
+import com.fongmi.android.tv.metadata.MetadataDetailContent;
 import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.provider.TmdbMetadataProvider;
 import com.fongmi.android.tv.ui.helper.DetailMetadataSession;
@@ -402,12 +402,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private TmdbItem activeSourceItem;
     private DetailRuntimeModePolicy.Decision activeRuntimeDecision;
     private DetailMetadataSession metadataSession;
-    private final List<MaterialButton> metadataGalleryActions = new ArrayList<>();
-    private MaterialButton metadataPeople;
-    private final List<MaterialButton> metadataPeopleActions = new ArrayList<>();
-    private final List<MaterialButton> metadataCommentsActions = new ArrayList<>();
-    private List<String> metadataGalleryPhotos = List.of();
-    private MetadataGalleryDialog metadataGalleryDialog;
+    private MetadataDetailContent metadataContent = MetadataDetailContent.EMPTY;
+    private List<String> displayedMetadataPhotos = List.of();
     private DetailMetadata metadataOverlay;
     private DetailMetadata rawSourceMetadata;
     private DetailMetadata.Query rawMetadataQuery;
@@ -850,7 +846,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void resetDetailState() {
-        resetMetadataGallery();
         cancelAiSeasonAnalysis(false);
         closeInlineSearch();
         tmdbConfig = TmdbConfig.effectiveCurrent();
@@ -896,7 +891,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         activeSourceItem = null;
         activeRuntimeDecision = null;
         if (metadataSession != null) metadataSession.reset();
-        updateMetadataCommentsActions();
         metadataOverlay = null;
         rawSourceMetadata = null;
         rawMetadataQuery = null;
@@ -905,6 +899,9 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         detailTmdbPosters.clear();
         detailBackdropSlides.clear();
         tmdbEpisodePhotos.clear();
+        castItems.clear();
+        creatorItems.clear();
+        applyMetadataContent(MetadataDetailContent.EMPTY);
         relatedVideoItems.clear();
         relatedVideoLoading = false;
         relatedVideoContextKey = "";
@@ -960,9 +957,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         binding.rematch.setOnClickListener(view -> onRematchActionClicked());
         binding.rematchTop.setOnClickListener(view -> onRematchActionClicked());
         binding.rematchFusion.setOnClickListener(view -> onRematchActionClicked());
-        initMetadataGalleryActions();
-        initMetadataCommentsActions();
-        initMetadataPeopleActions();
         binding.episodeTitle.setOnClickListener(view -> showManualTmdbSeasonDialog());
         binding.rematch.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });
         binding.rematchTop.setOnLongClickListener(view -> { showManualTmdbSeasonDialog(); return true; });
@@ -2151,9 +2145,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         setDetailActionButton(binding.rematch, colors);
         setDetailActionButton(binding.rematchTop, colors);
         setDetailActionButton(binding.rematchFusion, colors);
-        for (MaterialButton action : metadataGalleryActions) setDetailActionButton(action, colors);
-        for (MaterialButton action : metadataCommentsActions) setDetailActionButton(action, colors);
-        for (MaterialButton action : metadataPeopleActions) setDetailActionButton(action, colors);
+        binding.metadataCommentsSection.setTextColors(colors.primary, colors.secondary);
         setDetailActionButton(binding.changeSource, colors);
         setDetailActionButton(binding.changeSourceDetail, colors);
         setDetailActionButton(binding.themeModeTop, colors);
@@ -2631,12 +2623,11 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void loadContent(@Nullable TmdbBundle reusableBundle) {
-        resetMetadataGallery();
         metadataOverlay = null;
         rawSourceMetadata = null;
         rawMetadataQuery = null;
         if (metadataSession != null) metadataSession.reset();
-        updateMetadataCommentsActions();
+        applyMetadataContent(MetadataDetailContent.EMPTY);
         if (isOriginSession()) { loadOriginContent(); return; }
         int generation = ++loadGeneration;
         tmdbConfig = TmdbConfig.effectiveCurrent();
@@ -3971,214 +3962,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 });
     }
 
-    private void initMetadataGalleryActions() {
-        MaterialButton detail = addMetadataGalleryAction(binding.rematch);
-        MaterialButton fusion = addMetadataGalleryAction(binding.rematchFusion);
-        (modeController.isFusionMode() ? fusion : detail).setId(R.id.metadataGalleryAction);
-    }
-
-    private MaterialButton addMetadataGalleryAction(MaterialButton anchor) {
-        ViewGroup parent = (ViewGroup) anchor.getParent();
-        MaterialButton action = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        action.setId(View.generateViewId());
-        action.setText(R.string.metadata_gallery_action);
-        action.setTextSize(TypedValue.COMPLEX_UNIT_PX, anchor.getTextSize());
-        action.setTypeface(anchor.getTypeface());
-        action.setAllCaps(false);
-        action.setSingleLine(true);
-        action.setEllipsize(TextUtils.TruncateAt.END);
-        action.setIncludeFontPadding(anchor.getIncludeFontPadding());
-        action.setMinWidth(anchor.getMinWidth());
-        action.setMinimumWidth(anchor.getMinimumWidth());
-        action.setMinHeight(anchor.getMinHeight());
-        action.setMinimumHeight(anchor.getMinimumHeight());
-        action.setPaddingRelative(anchor.getPaddingStart(), anchor.getPaddingTop(), anchor.getPaddingEnd(), anchor.getPaddingBottom());
-        action.setInsetTop(anchor.getInsetTop());
-        action.setInsetBottom(anchor.getInsetBottom());
-        action.setVisibility(View.GONE);
-        action.setOnClickListener(view -> showMetadataGallery());
-        ViewGroup.LayoutParams params = parent instanceof FlexboxLayout
-                ? new FlexboxLayout.LayoutParams((FlexboxLayout.LayoutParams) anchor.getLayoutParams())
-                : new LinearLayout.LayoutParams((LinearLayout.LayoutParams) anchor.getLayoutParams());
-        parent.addView(action, parent.indexOfChild(anchor) + 1, params);
-        metadataGalleryActions.add(action);
-        return action;
-    }
-
-    private void initMetadataCommentsActions() {
-        addMetadataCommentsAction(binding.rematch);
-        addMetadataCommentsAction(binding.rematchFusion);
-    }
-
-    private MaterialButton addMetadataCommentsAction(MaterialButton anchor) {
-        ViewGroup parent = (ViewGroup) anchor.getParent();
-        MaterialButton action = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        action.setId(View.generateViewId());
-        action.setTag("metadata_comments_action");
-        action.setFocusableInTouchMode(false);
-        action.setText(R.string.metadata_comments_title);
-        action.setTextSize(TypedValue.COMPLEX_UNIT_PX, anchor.getTextSize());
-        action.setTypeface(anchor.getTypeface());
-        action.setAllCaps(false);
-        action.setSingleLine(true);
-        action.setEllipsize(TextUtils.TruncateAt.END);
-        action.setIncludeFontPadding(anchor.getIncludeFontPadding());
-        action.setMinWidth(anchor.getMinWidth());
-        action.setMinimumWidth(anchor.getMinimumWidth());
-        action.setMinHeight(Math.max(ResUtil.dp2px(52), anchor.getMinHeight()));
-        action.setMinimumHeight(Math.max(ResUtil.dp2px(52), anchor.getMinimumHeight()));
-        action.setPaddingRelative(anchor.getPaddingStart(), anchor.getPaddingTop(), anchor.getPaddingEnd(), anchor.getPaddingBottom());
-        action.setInsetTop(anchor.getInsetTop());
-        action.setInsetBottom(anchor.getInsetBottom());
-        action.setVisibility(View.GONE);
-        action.setOnClickListener(view -> showMetadataComments());
-        ViewGroup.LayoutParams params = parent instanceof FlexboxLayout
-                ? new FlexboxLayout.LayoutParams((FlexboxLayout.LayoutParams) anchor.getLayoutParams())
-                : new LinearLayout.LayoutParams((LinearLayout.LayoutParams) anchor.getLayoutParams());
-        parent.addView(action, parent.indexOfChild(anchor) + 1, params);
-        metadataCommentsActions.add(action);
-        return action;
-    }
-
-    private boolean metadataCommentsAvailable() {
-        return vod != null && !shouldSkipGenericMetadata() && metadataSession != null && metadataSession.isBound();
-    }
-
-    private void updateMetadataCommentsActions() {
-        int visibility = metadataCommentsAvailable() ? View.VISIBLE : View.GONE;
-        for (MaterialButton action : metadataCommentsActions) action.setVisibility(visibility);
-        updateMetadataPeopleActions();
-    }
-
-    private void showMetadataComments() {
-        if (!metadataCommentsAvailable() || isFinishing() || isDestroyed()) return;
-        metadataSession.showCommentsDialog();
-    }
-
-    private void initMetadataPeopleActions() {
-        MaterialButton detail = addMetadataPeopleAction(metadataGalleryActions.get(0));
-        MaterialButton fusion = addMetadataPeopleAction(metadataGalleryActions.get(1));
-        metadataPeople = modeController.isFusionMode() ? fusion : detail;
-    }
-
-    private MaterialButton addMetadataPeopleAction(MaterialButton anchor) {
-        ViewGroup parent = (ViewGroup) anchor.getParent();
-        MaterialButton action = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        action.setId(View.generateViewId());
-        action.setTag("metadata_people_action");
-        action.setFocusableInTouchMode(false);
-        action.setText(R.string.metadata_people);
-        action.setContentDescription(getString(R.string.metadata_people));
-        action.setTextSize(TypedValue.COMPLEX_UNIT_PX, anchor.getTextSize());
-        action.setTypeface(anchor.getTypeface());
-        action.setAllCaps(false);
-        action.setSingleLine(true);
-        action.setEllipsize(TextUtils.TruncateAt.END);
-        action.setIncludeFontPadding(anchor.getIncludeFontPadding());
-        action.setMinWidth(anchor.getMinWidth());
-        action.setMinimumWidth(anchor.getMinimumWidth());
-        action.setMinHeight(Math.max(ResUtil.dp2px(52), anchor.getMinHeight()));
-        action.setMinimumHeight(Math.max(ResUtil.dp2px(52), anchor.getMinimumHeight()));
-        action.setPaddingRelative(anchor.getPaddingStart(), anchor.getPaddingTop(), anchor.getPaddingEnd(), anchor.getPaddingBottom());
-        action.setInsetTop(anchor.getInsetTop());
-        action.setInsetBottom(anchor.getInsetBottom());
-        action.setVisibility(View.GONE);
-        action.setOnClickListener(view -> showMetadataPeople());
-        ViewGroup.LayoutParams params = parent instanceof FlexboxLayout
-                ? new FlexboxLayout.LayoutParams((FlexboxLayout.LayoutParams) anchor.getLayoutParams())
-                : new LinearLayout.LayoutParams((LinearLayout.LayoutParams) anchor.getLayoutParams());
-        if (parent instanceof FlexboxLayout) {
-            FlexboxLayout.LayoutParams flex = (FlexboxLayout.LayoutParams) params;
-            flex.width = ResUtil.dp2px(88);
-            flex.height = ResUtil.dp2px(52);
-            flex.setFlexBasisPercent(-1);
-            flex.setFlexGrow(0);
-            flex.setFlexShrink(0);
-            parent.addView(action, parent.indexOfChild(anchor) + 1, flex);
-        } else {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.END);
-            ViewGroup container = (ViewGroup) parent.getParent();
-            container.addView(row, container.indexOfChild(parent) + 1,
-                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            row.addView(action, new LinearLayout.LayoutParams(ResUtil.dp2px(88), ResUtil.dp2px(52)));
-        }
-        metadataPeopleActions.add(action);
-        return action;
-    }
-
-    private boolean metadataPeopleAvailable() {
-        return vod != null && !shouldSkipGenericMetadata() && metadataSession != null && metadataSession.isBound();
-    }
-
-    private void updateMetadataPeopleActions() {
-        int visibility = metadataPeopleAvailable() ? View.VISIBLE : View.GONE;
-        for (MaterialButton action : metadataPeopleActions) {
-            action.setVisibility(visibility);
-            if (!(action.getParent() instanceof FlexboxLayout)) ((View) action.getParent()).setVisibility(visibility);
-        }
-        updateMetadataPeopleFocusChain();
-    }
-
-    private void showMetadataPeople() {
-        if (!metadataPeopleAvailable() || isFinishing() || isDestroyed()) return;
-        metadataSession.showPeopleDialog();
-    }
-
-    private void updateMetadataPeopleFocusChain() {
-        for (int i = 0; i < metadataPeopleActions.size(); i++) {
-            MaterialButton action = metadataPeopleActions.get(i);
-            ViewGroup actions = (ViewGroup) metadataGalleryActions.get(i).getParent();
-            View previous = null;
-            for (int j = 0; j < actions.getChildCount(); j++) {
-                View current = actions.getChildAt(j);
-                if (current == action || current.getVisibility() != View.VISIBLE || !current.isFocusable()) continue;
-                if (previous != null) {
-                    previous.setNextFocusRightId(current.getId());
-                    current.setNextFocusLeftId(previous.getId());
-                }
-                current.setNextFocusRightId(View.NO_ID);
-                previous = current;
-            }
-            if (previous != null && action.getVisibility() == View.VISIBLE) {
-                previous.setNextFocusRightId(action.getId());
-                previous.setNextFocusDownId(action.getId());
-                action.setNextFocusLeftId(previous.getId());
-                action.setNextFocusUpId(previous.getId());
-                action.setNextFocusRightId(View.NO_ID);
-            }
-        }
-    }
-
-    private void applyMetadataPhotos(List<String> photos) {
-        if (isFinishing() || isDestroyed() || binding == null) return;
-        boolean eligible = vod != null && !shouldSkipGenericMetadata()
-                && metadataSession != null && metadataSession.isBound();
-        metadataGalleryPhotos = eligible && photos != null ? List.copyOf(photos) : List.of();
-        int visibility = metadataGalleryPhotos.isEmpty() ? View.GONE : View.VISIBLE;
-        for (MaterialButton action : metadataGalleryActions) action.setVisibility(visibility);
-        updateMetadataPeopleFocusChain();
-        if (metadataGalleryPhotos.isEmpty()) dismissMetadataGallery();
-        else if (metadataGalleryDialog != null) metadataGalleryDialog.setPhotos(metadataGalleryPhotos);
-    }
-
-    private void showMetadataGallery() {
-        if (isFinishing() || isDestroyed() || shouldSkipGenericMetadata()
-                || metadataSession == null || !metadataSession.isBound() || metadataGalleryPhotos.isEmpty()) return;
-        dismissMetadataGallery();
-        metadataGalleryDialog = MetadataGalleryDialog.show(this, metadataGalleryPhotos);
-    }
-
-    private void dismissMetadataGallery() {
-        if (metadataGalleryDialog != null) metadataGalleryDialog.dismiss();
-        metadataGalleryDialog = null;
-    }
-
-    private void resetMetadataGallery() {
-        dismissMetadataGallery();
-        applyMetadataPhotos(List.of());
-    }
-
     private boolean shouldSkipGenericMetadata() {
         String key = getKeyText();
         if (TextUtils.isEmpty(key) || SiteApi.PUSH.equals(key)) return true;
@@ -4186,26 +3969,38 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         return shouldUseLoadingOnlyBeforeDefaultPlayback();
     }
 
+    private void applyMetadataContent(MetadataDetailContent content) {
+        metadataContent = content == null ? MetadataDetailContent.EMPTY : content;
+        bindTmdbSection();
+    }
+
+    private void showMetadataComments() {
+        if (!metadataContent.commentsAvailable() || metadataSession == null || !metadataSession.isBound()
+                || shouldSkipGenericMetadata() || isFinishing() || isDestroyed()) return;
+        metadataSession.showCommentsDialog();
+    }
+
     private void bindMetadataSession(@Nullable TmdbBundle bundle) {
-        resetMetadataGallery();
         if (vod == null || shouldSkipGenericMetadata()) {
             if (metadataSession != null) metadataSession.reset();
-            updateMetadataCommentsActions();
+            applyMetadataContent(MetadataDetailContent.EMPTY);
             return;
         }
         DetailMetadata.Resource resource = MetadataAccess.currentResource(getKeyText(), getIdText());
         if (!resource.valid()) {
             if (metadataSession != null) metadataSession.reset();
-            updateMetadataCommentsActions();
+            applyMetadataContent(MetadataDetailContent.EMPTY);
             return;
         }
-        if (metadataSession == null) metadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos);
+        if (metadataSession == null) {
+            metadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay);
+            metadataSession.setContentRenderer(this::applyMetadataContent);
+        }
         DetailMetadata raw = rawSourceMetadata != null ? rawSourceMetadata : MetadataAccess.fromVod(vod);
         DetailMetadata.Query query = rawMetadataQuery != null ? rawMetadataQuery : MetadataAccess.query(vod);
         DetailMetadata tmdb = bundle != null ? TmdbMetadataProvider.fromBundle(bundle) : null;
         metadataSession.bind(resource, query, raw, tmdb);
         if (bundle != null) updateMetadataSessionTmdb(bundle);
-        updateMetadataCommentsActions();
     }
 
     private void updateMetadataSessionTmdb(@Nullable TmdbBundle bundle) {
@@ -6150,6 +5945,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 || focusTmdbRecycler(binding.personalDoubanList)
                 || focusTmdbRecycler(binding.personalTmdbList)
                 || focusTmdbRecycler(binding.relatedList)
+                || focusMetadataComments()
                 || focusTmdbRecycler(binding.creatorList)
                 || focusTmdbRecycler(binding.castList)
                 || focusTmdbRecycler(binding.relatedVideoList)
@@ -6161,10 +5957,17 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 || focusTmdbRecycler(binding.relatedVideoList)
                 || focusTmdbRecycler(binding.castList)
                 || focusTmdbRecycler(binding.creatorList)
+                || focusMetadataComments()
                 || focusTmdbRecycler(binding.relatedList)
                 || focusTmdbRecycler(binding.personalTmdbList)
                 || focusTmdbRecycler(binding.personalDoubanList)
                 || focusTmdbRecycler(binding.personalAiList);
+    }
+
+    private boolean focusMetadataComments() {
+        if (!binding.metadataCommentsSection.isShown()) return false;
+        scrollDetailChildIntoViewNow(binding.metadataCommentsSection, 12);
+        return binding.metadataCommentsSection.requestFocus();
     }
 
     private boolean focusTmdbRecycler(RecyclerView recycler) {
@@ -7291,9 +7094,12 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void bindTmdbSection() {
-        boolean hasCast = !castItems.isEmpty();
-        boolean hasCreators = !creatorItems.isEmpty();
-        boolean hasPhotos = !tmdbEpisodePhotos.isEmpty();
+        displayedMetadataPhotos = metadataContent.mergePhotos(tmdbEpisodePhotos);
+        List<TmdbPerson> displayedCast = metadataContent.mergeCast(castItems);
+        List<TmdbPerson> displayedCreators = metadataContent.mergeCrew(creatorItems);
+        boolean hasCast = !displayedCast.isEmpty();
+        boolean hasCreators = !displayedCreators.isEmpty();
+        boolean hasPhotos = !displayedMetadataPhotos.isEmpty();
         boolean hasPosters = !detailTmdbPosters.isEmpty();
         boolean hasRelated = !relatedItems.isEmpty();
         boolean hasRelatedVideos = !relatedVideoItems.isEmpty();
@@ -7301,12 +7107,13 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         boolean hasPersonalDouban = !personalDoubanItems.isEmpty();
         boolean hasPersonalAi = !personalAiItems.isEmpty();
         boolean hasExternalLinks = binding.externalLinksContainer.getChildCount() > 0;
-        boolean tmdbSectionData = hasPhotos || hasPosters || hasCast || hasCreators || hasRelated || hasRelatedVideos || hasPersonalTmdb || hasPersonalDouban || hasPersonalAi || hasExternalLinks;
+        boolean hasMetadataComments = metadataContent.commentsAvailable() && !shouldSkipGenericMetadata();
+        boolean tmdbSectionData = hasMetadataComments || hasPhotos || hasPosters || hasCast || hasCreators || hasRelated || hasRelatedVideos || hasPersonalTmdb || hasPersonalDouban || hasPersonalAi || hasExternalLinks;
         binding.tmdbSection.setVisibility(tmdbSectionData || canMatchTmdb() || (!isTmdbSourceOnly() && matchedTmdbDetail != null) ? View.VISIBLE : View.GONE);
 
         binding.episodePhotoTitle.setVisibility(hasPhotos ? View.VISIBLE : View.GONE);
         binding.episodePhotoList.setVisibility(hasPhotos ? View.VISIBLE : View.GONE);
-        episodePhotoAdapter.setItems(tmdbEpisodePhotos);
+        episodePhotoAdapter.setItems(displayedMetadataPhotos);
         episodePhotoAdapter.rebindAttached(binding.episodePhotoList);
 
         int sectionGapDp = modeController.isPlayerMode() && !modeController.isCinemaStyle() ? 12 : 20;
@@ -7325,13 +7132,13 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         setTopMargin(binding.castTitle, hasPhotos || hasPosters || hasRelatedVideos ? sectionGapDp : 0);
         binding.castTitle.setVisibility(hasCast ? View.VISIBLE : View.GONE);
         binding.castList.setVisibility(hasCast ? View.VISIBLE : View.GONE);
-        castAdapter.setItems(castItems);
+        castAdapter.setItems(displayedCast);
         castAdapter.rebindAttached(binding.castList);
 
         setTopMargin(binding.creatorTitle, hasPhotos || hasPosters || hasRelatedVideos || hasCast ? sectionGapDp : 0);
         binding.creatorTitle.setVisibility(hasCreators ? View.VISIBLE : View.GONE);
         binding.creatorList.setVisibility(hasCreators ? View.VISIBLE : View.GONE);
-        creatorAdapter.setItems(creatorItems);
+        creatorAdapter.setItems(displayedCreators);
         creatorAdapter.rebindAttached(binding.creatorList);
 
         setTopMargin(binding.relatedTitle, hasPhotos || hasPosters || hasRelatedVideos || hasCast || hasCreators ? sectionGapDp : 0);
@@ -7376,13 +7183,16 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         } else if (!isTmdbAllowedForCurrentSite()) {
             binding.tmdbStatus.setVisibility(View.VISIBLE);
             binding.tmdbStatus.setText(R.string.detail_tmdb_site_disabled);
-        } else if (!hasPhotos && !hasPosters && !hasCast && !hasCreators && !hasRelated && !hasRelatedVideos && !hasPersonalTmdb && !hasPersonalDouban && !hasPersonalAi && !hasExternalLinks) {
+        } else if (!hasMetadataComments && !hasPhotos && !hasPosters && !hasCast && !hasCreators && !hasRelated && !hasRelatedVideos && !hasPersonalTmdb && !hasPersonalDouban && !hasPersonalAi && !hasExternalLinks) {
             binding.tmdbStatus.setVisibility(View.VISIBLE);
             binding.tmdbStatus.setText(R.string.detail_tmdb_empty);
         } else {
             binding.tmdbStatus.setVisibility(View.GONE);
         }
+        binding.metadataCommentsSection.bind(metadataContent, this::showMetadataComments);
+        binding.metadataCommentsSection.setVisibility(hasMetadataComments ? View.VISIBLE : View.GONE);
     }
+
 
     private void showAiRecommendationReason(TmdbItem item, boolean focused) {
         if (binding == null) return;
@@ -7879,7 +7689,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
 
     private void showPhotoDialog(int position, String url) {
         if (TextUtils.isEmpty(url)) return;
-        showPhotoDialog(position, url, new ArrayList<>(tmdbEpisodePhotos));
+        showPhotoDialog(position, url, new ArrayList<>(displayedMetadataPhotos));
     }
 
     private void showPhotoDialog(int position, String url, List<String> sourcePhotos) {
@@ -11633,9 +11443,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         if (!KeyUtil.isActionDown(event)) return true;
         int nextId = KeyUtil.isLeftKey(event) ? focus.getNextFocusLeftId() : focus.getNextFocusRightId();
         View target = nextId == View.NO_ID ? null : focus.getRootView().findViewById(nextId);
-        boolean peopleLink = (metadataPeopleActions.contains(focus) || metadataPeopleActions.contains(target))
-                && target != null && target.isShown() && target.isEnabled() && target.isFocusable();
-        if (!peopleLink) target = horizontalFocusTarget(group, focus, KeyUtil.isLeftKey(event));
+        target = horizontalFocusTarget(group, focus, KeyUtil.isLeftKey(event));
         if (target == null) return true;
         scrollDetailChildIntoViewNow(target, 12);
         target.requestFocus(KeyUtil.isLeftKey(event) ? View.FOCUS_LEFT : View.FOCUS_RIGHT);
@@ -12334,14 +12142,12 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     protected void onStop() {
-        dismissMetadataGallery();
         super.onStop();
         if (inlinePlayerUi != null) inlinePlayerUi.onStop();
     }
 
     @Override
     protected void onDestroy() {
-        dismissMetadataGallery();
         persistOriginProgress(true);
         clearRenderChunks();
         introSkipPlayback.reset();
@@ -13264,6 +13070,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void loadPersonDetail(TmdbPerson person) {
+        if (metadataSession != null && metadataSession.showPerson(person)) return;
         if (!canMatchTmdb()) {
             Notify.show(getString(R.string.detail_tmdb_need_key));
             return;

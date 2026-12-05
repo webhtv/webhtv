@@ -1,0 +1,47 @@
+# META-3E-INLINE-ANDROID：复用既有 TMDB 内容区
+
+## 决策与验收
+- 用户明确：PC 仅参照，只修改 Android；升级来源和多源合并，复用详情页，不新增平行按钮／页面。
+- 完成：独立详情、Mobile、Leanback 的图片与演职人员进入原有内容区；重复图库／人物／评论主操作消失，必要的匹配纠错保留。评论使用内容区预览，完整评论功能仍可打开。
+- 维持可信来源 ID、无姓名跨源合并、IMDb 精确 ID、Wikipedia 署名、策略／生命周期取消和原生 TMDB 人物导航。无数据和策略关闭恢复原始内容。
+
+## 既有标准与最小方案
+- Android 基线 7de8d4515fad745e3bfb3b03a989bc2e6fcaf3af；TmdbDetailActivity.bindTmdbSection、TmdbHeaderView.bind、Leanback VideoActivity.bindTmdbData 已有 cast/crew/photos/posters。
+- PC 只读参考 ca431af87e7952003234c965f3fe0799519e8397，apps/desktop-flutter/lib/ui/tmdb_detail_view.dart:558-604：inline 图片／演员／主创墙与统一人物点击。
+- 属于修正为既有展示标准，不引入新 UI 体系或依赖。保留现状不满足用户要求；照搬 PC 的数据身份策略不可取；选择适配 Android 的原有渲染区和严格来源身份。外部 API／上游变更／性能研究不适用于此次既有 UI 接线。
+- Hybrid：Lead 固定共享内容快照及 session 失效防护；三端渲染器按快照接线；复用原适配器和各端现有图片查看器（独立详情为 showPhotoDialog，其他两端为 PhotoViewerDialog）。非 TMDB 人物卡片直接进入现有来源详情内容，不再打开人物列表。
+
+## 固定接入契约
+- MetadataDetailContent 不含 Android View：photos、credits、comment preview；EMPTY；mergePhotos(native)、mergeCast(native)、mergeCrew(native)。来源卡片通过 TmdbPerson.getMetadataRef() 携带来源限定 ID；纯原生 TMDB 无 ref。
+- DetailMetadataSession 新增 setContentRenderer(Consumer<MetadataDetailContent>)，注册后 bind/update/match/policy 变更使旧快照清空并重新异步加载；showPerson(TmdbPerson) 返回是否已接管来源人物，false 时沿用原生 TMDB 导航。
+- MetadataCommentsView 通过 bind(content, Runnable openAll) 绑定同一预览；仅放详情内容流，主题与焦点沿用当前上下文。
+
+## 验证计划
+- 先验证合并：URL 去重、来源限定人物身份、原有数据保留、空结果／策略关闭清理、旧 token/pin/resource 回调拒收。
+- ARM64 Mobile/Leanback 编译和针对 metadata 的单测；不扩展 ABI。
+- 独立测试应用核对顶栏、原图片／人物区、图片索引、人物点击与 TV 焦点；旧 Before 数据不同，不作为严格对照，验收采用 After 加限制说明。生产安装不在本任务授权范围。
+- 审查最终 diff 与证据后通过 task_guard 原子提交及本地恢复标签；无 push。回滚锚点为上面的基线提交。
+
+## 实施与风险处置
+- 三端接线完成：standalone 2/3、mobile 1/3、TV 2/3；来源分类适配器1/3，独立复核2/3，设备夹具3/3。Lead独立审查最终接线、分类及夹具改动；未发现待处理生产缺陷。
+- 角色文字误分：用 CreditKind CAST/CREW/UNKNOWN 保留明确来源分类，未知不猜；TMDB按cast/crew数组、豆瓣按profession token（不读character）、Bangumi按subject relation（不读career/eps）。保留同人跨演员/主创两个角色和来源限定ID，不按姓名合并。
+- 人物scope抢占：inline people与人物弹窗共用顺序执行器；弹窗开启时暂停inline，销毁scope后恢复。复核通过；运行中的取消抵抗任务先清理再获取人物scope已由并发回归验证。
+- 首次集成发现旧图库生命周期调用残留，owner修复；TV评论API名称修正。图库旧按钮测试改为各端真实viewer接线断言。
+- 设备首轮失败属于测试夹具：Mobile无Leanback类、TV不存在getAdapter、独立viewer不是ViewPager2、弹窗关闭后的评论异步重载需等待。全部按实际实现修正，断言未删减；错误提前ready信号后Lead取消旧包构建，按实际源文件SHA重建。生产逻辑未为测试放宽。
+
+## 最终验证（2026-12-05 18:03 CST）
+- 构建范围仅Mobile/Leanback ARM64隔离应用与AndroidTest，未动依赖或原生二进制。build-run4.log BUILD SUCCESSFUL（2m2s）；测试夹具最终SHA f375391aa0ac07d9d37ce20484ab6779ae11c6ce5f468a40d749b1282284232c，build-run6.log BUILD SUCCESSFUL（1m40s）。run5是提前ready被撤回后的取消构建，非通过证据。
+- Mobile run3：284项中283通过、1条新增图库静态断言误用viewer类；run4修正后该类5/5，未受影响279项保留先前通过证据。Leanback run4：284/284，0失败/错误/跳过。
+- 核心套件：MetadataDetailContent7、DetailMetadataSession26（含取消抵抗顺序）、TMDB17/豆瓣13/Bangumi22 provider、MetadataPeopleDialog7均通过。未声称新增生产回归经历完整先红后绿。
+- 设备：after-phone-corrected.log 为 OK (2 tests)，17.554s；after-tv-corrected.log 为 OK (2 tests)，20.023s。Lead已独立读取原始结果。两种场景均执行去除重复按钮、保留原生与来源cast/crew、图片列表/索引与前后导航、来源人物资料、关闭人物弹窗后无需再注入的数据恢复、评论预览与打开现有完整评论弹窗、关闭策略清理。TV执行DPAD及Back焦点断言。
+- 视觉：after-phone.tar、after-tv.tar包含各12张After；Lead查看了四种内容区及既有顶栏图，合并内容、来源标识与预览布局未见新增问题。1920×1080，沿用各端原生主题；手机density1.75、TV运行期density2.0。
+- 明示限制：旧Before使用不同数据，不能声称严格同场景A/B；TV独立详情名为inline-comments的图实际只拍到图片/演员区，评论在视口下方，层级预览文本与DPAD打开弹窗断言通过。完整评论门禁验证弹窗打开，未等待其异步条目加载完毕；不声称在线API或完整评论加载结果已经设备验证。复用弹窗的单测另已通过。
+- 安全：只安装com.silent.android.webhtv.meta3ephone/meta3etv及对应test包，无生产覆盖；测试finally恢复flags/providers/TMDB配置/detail mode/theme，隔离应用中保留测试VodConfig。PC另有非本任务改动，未触碰/纳入。本Session未记录子代理模型allowlist，不宣称逐任务路由授权。
+- 证据根目录：/home/maple/.cache/webhtv-inline-device；构建产物：/home/maple/.cache/webhtv-meta3e/device/build/app/outputs/apk；Lead截图检查副本：/home/maple/.cache/webhtv-inline-lead-review。git diff --check最终通过。
+
+## Recovery anchor
+- 目标已验收：只改Android，复用现有TMDB图片/演员/主创内容区并融合多来源、内联评论预览、移除重复按钮；匹配、播放、来源身份与导航契约保留。
+- 工作树dev2；基线7de8d4515fad745e3bfb3b03a989bc2e6fcaf3af；无初始受保护脏路径。guard META-3E-INLINE-ANDROID 管理唯一任务；用户批准增加MetadataPeople和三个来源适配器范围。
+- Lead验收通过；应用/聚焦单测/四个设备场景均有上列证据。无未路由已知生产缺陷；视觉和在线验证范围限制见上。最后代码更动只在设备夹具，已按实际SHA构建并复测。
+- 回滚：完成后反向还原本任务原子提交；恢复标签由guard生成 recovery/META-3E-INLINE-ANDROID/<timestamp>。不push、不覆盖生产安装。
+- 唯一下一步：task_guard finish原子提交并立即创建本地恢复标签，然后向用户交付提交/标签和范围说明；不再运行额外构建/设备检查。

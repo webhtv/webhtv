@@ -11,6 +11,8 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Query;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataAccess;
+import com.fongmi.android.tv.metadata.MetadataDetailContent;
+import com.fongmi.android.tv.bean.TmdbPerson;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataRepository;
 import com.fongmi.android.tv.ui.dialog.MetadataCommentsDialog;
@@ -61,6 +63,28 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         activity.getLifecycle().addObserver(this);
     }
 
+    public void setContentRenderer(Consumer<MetadataDetailContent> renderContent) {
+        engine.renderContent = renderContent == null ? null : content -> {
+            if (!closed && !activity.isFinishing() && !activity.isDestroyed()) renderContent.accept(content);
+        };
+    }
+
+    public boolean showPerson(TmdbPerson person) {
+        if (person == null || person.getMetadataRef() == null) return false;
+        if (person.getMetadataRef().source() == Source.TMDB
+                && person.getMetadataRef().kind() == com.fongmi.android.tv.metadata.MetadataPeople.EntityKind.PERSON
+                && person.getPersonId() > 0) return false;
+        if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return true;
+        dismissDialog();
+        engine.suspendPeopleContent();
+        Resource requested = resource;
+        peopleDialog = MetadataPeopleDialog.showPerson(activity, engine.repository, requested, query,
+                new com.fongmi.android.tv.metadata.MetadataPeople.Credit(person.getMetadataRef(), person.getName(), "", person.getProfileUrl()),
+                () -> engine.current.get(requested), engine.peopleWorker, engine.ui);
+        peopleDialog.setOnDismissAction(engine::resumePeopleContent);
+        return true;
+    }
+
     public void bind(Resource resource, Query query, DetailMetadata raw, DetailMetadata existingTmdb) {
         if (closed) return;
         dismissDialog();
@@ -100,9 +124,11 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return;
         if (peopleDialog != null && peopleDialog.isShowing()) return;
         dismissDialog();
+        engine.suspendPeopleContent();
         Resource requested = resource;
         peopleDialog = MetadataPeopleDialog.show(activity, engine.repository, requested, query,
-                () -> engine.current.get(requested), engine.worker, engine.ui);
+                () -> engine.current.get(requested), engine.peopleWorker, engine.ui);
+        peopleDialog.setOnDismissAction(engine::resumePeopleContent);
     }
 
     public void reset() {
@@ -145,11 +171,13 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         interface CurrentResource { Resource get(Resource requested); }
         interface Enabled { boolean get(); }
         private final MetadataRepository repository;
-        private final Executor worker, ui;
+        private final Executor worker, ui, peopleWorker;
+        private boolean peopleContentSuspended;
         private final CurrentResource current;
         private final Enabled enabled;
         private final Consumer<DetailMetadata> render;
         private final Consumer<List<String>> renderPhotos;
+        private Consumer<MetadataDetailContent> renderContent;
         private final LongSupplier revision;
         private FutureTask<Void> pending;
         private FutureTask<Void> pendingPhotos;
@@ -177,6 +205,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             this.revision = revision;
             this.repository = repository;
             this.worker = worker;
+            this.peopleWorker = com.google.common.util.concurrent.MoreExecutors.newSequentialExecutor(worker);
             this.ui = ui;
             this.current = current;
             this.enabled = enabled;
@@ -215,6 +244,18 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             clearPhotos(token);
             resolve(token);
         }
+        synchronized void suspendPeopleContent() {
+            peopleContentSuspended = true;
+            if (pendingPhotos != null) pendingPhotos.cancel(true);
+            pendingPhotos = null;
+        }
+
+        synchronized void resumePeopleContent() {
+            if (!peopleContentSuspended) return;
+            peopleContentSuspended = false;
+            refresh();
+        }
+
         synchronized void invalidate() {
             ++token;
             if (pending != null) pending.cancel(true);
@@ -246,6 +287,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
                     if (!closed && token == expected) {
                         render.accept(value);
                         if (renderPhotos != null) renderPhotos.accept(List.of());
+                        if (renderContent != null) renderContent.accept(MetadataDetailContent.EMPTY);
                     }
                 }
             });
@@ -263,6 +305,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
                         if (!closed && token == expected) {
                             render.accept(null);
                             if (renderPhotos != null) renderPhotos.accept(List.of());
+                            if (renderContent != null) renderContent.accept(MetadataDetailContent.EMPTY);
                         }
                     }
                 });
@@ -286,6 +329,7 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
                         if (!enabled.get() || !available.equals(availability(requested))) {
                             render.accept(null);
                             if (renderPhotos != null) renderPhotos.accept(List.of());
+                            if (renderContent != null) renderContent.accept(MetadataDetailContent.EMPTY);
                             return;
                         }
                         render.accept(result.equals(requestedRaw) ? null : result);
@@ -299,36 +343,43 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
 
         private void schedulePhotos(long expected, Resource requested, Query requestedQuery, DetailMetadata requestedTmdb,
                                    Identity pin, Map<Source, Availability> available, long policyRevision) {
-            if (renderPhotos == null || closed || token != expected || !isBound() || revision.getAsLong() != policyRevision
+            if (peopleContentSuspended || (renderPhotos == null && renderContent == null) || closed || token != expected || !isBound() || revision.getAsLong() != policyRevision
                     || !Objects.equals(pin, repository.pinned(requested))) return;
             pendingPhotos = new FutureTask<>(() -> {
                 synchronized (Engine.this) {
-                    if (closed || token != expected || !isBound() || revision.getAsLong() != policyRevision
+                    if (peopleContentSuspended || closed || token != expected || !isBound() || revision.getAsLong() != policyRevision
                             || Thread.currentThread().isInterrupted()) return null;
                 }
-                List<String> photos = repository.resolvePhotos(requested, requestedQuery, requestedTmdb);
+                MetadataDetailContent content = renderContent == null ? null
+                        : MetadataDetailContent.load(repository, requested, requestedQuery, requestedTmdb);
+                List<String> photos = content == null ? repository.resolvePhotos(requested, requestedQuery, requestedTmdb) : content.photos();
                 if (Thread.currentThread().isInterrupted()) return null;
                 ui.execute(() -> {
                     synchronized (Engine.this) {
-                        if (closed || token != expected || !requested.equals(resource) || !isBound()
+                        if (peopleContentSuspended || closed || token != expected || !requested.equals(resource) || !isBound()
                                 || revision.getAsLong() != policyRevision || !Objects.equals(pin, repository.pinned(requested))) return;
                         if (!enabled.get() || !available.equals(availability(requested))) {
                             if (renderPhotos != null) renderPhotos.accept(List.of());
+                            if (renderContent != null) renderContent.accept(MetadataDetailContent.EMPTY);
                             return;
                         }
-                        renderPhotos.accept(photos);
+                        if (renderPhotos != null) renderPhotos.accept(photos);
+                        if (renderContent != null && content != null) renderContent.accept(content);
                     }
                 });
                 return null;
             });
-            worker.execute(pendingPhotos);
+            peopleWorker.execute(pendingPhotos);
         }
 
         private void clearPhotos(long expected) {
-            if (renderPhotos == null) return;
+            if (renderPhotos == null && renderContent == null) return;
             ui.execute(() -> {
                 synchronized (Engine.this) {
-                    if (!closed && token == expected) renderPhotos.accept(List.of());
+                    if (!closed && token == expected) {
+                        if (renderPhotos != null) renderPhotos.accept(List.of());
+                        if (renderContent != null) renderContent.accept(MetadataDetailContent.EMPTY);
+                    }
                 }
             });
         }

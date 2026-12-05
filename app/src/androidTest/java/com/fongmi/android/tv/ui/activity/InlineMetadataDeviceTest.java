@@ -1,0 +1,345 @@
+package com.fongmi.android.tv.ui.activity;
+
+import static org.junit.Assert.*;
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
+import androidx.viewpager2.widget.ViewPager2;
+import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.bean.TmdbPerson;
+import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.metadata.DetailMetadata;
+import com.fongmi.android.tv.metadata.DetailMetadata.*;
+import com.fongmi.android.tv.metadata.MetadataAccess;
+import com.fongmi.android.tv.metadata.MetadataComments;
+import com.fongmi.android.tv.metadata.MetadataDetailContent;
+import com.fongmi.android.tv.metadata.MetadataPeople.*;
+import com.fongmi.android.tv.metadata.MetadataPreferences;
+import com.fongmi.android.tv.metadata.MetadataProvider;
+import com.fongmi.android.tv.metadata.MetadataRepository;
+import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.ui.custom.MetadataCommentsView;
+import com.fongmi.android.tv.ui.helper.DetailMetadataSession;
+import com.google.gson.JsonParser;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
+
+/** Opt-in loopback fixtures; never run on production packages. */
+@RunWith(AndroidJUnit4.class)
+public class InlineMetadataDeviceTest {
+    private static final String SITE = "inline-device-fixture", VOD = "inline-movie";
+    private static final Identity PIN = new Identity(Source.DOUBAN, MediaType.MOVIE, "301");
+    private static final Ref ACTOR = new Ref(Source.DOUBAN, "701", EntityKind.PERSON);
+    private static final Ref DIRECTOR = new Ref(Source.DOUBAN, "702", EntityKind.PERSON);
+    private static final String COMMENT = "Deterministic inline comment: no live API.";
+    private final Instrumentation ins = InstrumentationRegistry.getInstrumentation();
+    private final EnumMap<Source, Boolean> enabled = new EnumMap<>(Source.class);
+    private final StringBuilder evidence = new StringBuilder();
+    private Map<Source, MetadataProvider> original;
+    private Activity current;
+    private ServerSocket server;
+    private Thread serverThread;
+    private String base, oldTmdbConfig;
+    private boolean oldEnabled, oldWiki, oldImdb, oldTmdb;
+    private int oldMode, oldTheme;
+    private Resource resource;
+    private MetadataDetailContent content;
+
+    @Before public void prepare() throws Exception {
+        String pkg = ins.getTargetContext().getPackageName();
+        org.junit.Assume.assumeTrue("requires isolated fixture APK", pkg.equals("com.silent.android.webhtv.meta3ephone") || pkg.equals("com.silent.android.webhtv.meta3etv"));
+        org.junit.Assume.assumeTrue("requires explicit opt-in", "true".equals(InstrumentationRegistry.getArguments().getString("inlineFixture")));
+        oldEnabled = MetadataPreferences.isEnabled(); oldWiki = MetadataPreferences.isWikidataEnabled();
+        oldImdb = MetadataPreferences.isImdbEnabled(); oldTmdb = Setting.isTmdbEnabled();
+        oldTmdbConfig = Setting.getTmdbConfig(); oldMode = Setting.getDetailOpenMode(); oldTheme = Setting.getDetailThemeMode();
+        original = new EnumMap<>(providers());
+        for (Source source : Source.values()) {
+            enabled.put(source, MetadataPreferences.isSourceEnabled(source));
+            MetadataPreferences.setSourceEnabled(source, true);
+            providers().put(source, fixture(source));
+        }
+        MetadataPreferences.setEnabled(true); MetadataPreferences.setWikidataEnabled(false); MetadataPreferences.setImdbEnabled(false);
+        Setting.putTmdbEnabled(false); Setting.putTmdbConfig(""); MetadataAccess.repository().clearCache();
+        startServer();
+        content = new MetadataDetailContent(List.of(base + "/photo-one.png", base + "/photo-two.png"),
+                List.of(new Credit(ACTOR, "Fixture source actor", "Actor", base + "/actor.png", CreditKind.CAST),
+                        new Credit(DIRECTOR, "Fixture source director", "Director", base + "/director.png", CreditKind.CREW)), List.of(comment()), true);
+        CountDownLatch loaded = new CountDownLatch(1); String[] error = {null};
+        Config config = Config.find(base + "/config.json", 0).url(base + "/config.json").name("Inline offline fixture");
+        ins.runOnMainSync(() -> VodConfig.load(config, new Callback() {
+            public void success() { loaded.countDown(); }
+            public void error(String message) { error[0] = message; loaded.countDown(); }
+        }));
+        assertTrue("loopback config load", loaded.await(20, TimeUnit.SECONDS)); assertNull(error[0]);
+        assertFalse(VodConfig.get().getSite(SITE).isEmpty());
+        Intent home = new Intent().setClassName(ins.getTargetContext(), "com.fongmi.android.tv.ui.activity.HomeActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ins.startActivitySync(home); ins.waitForIdleSync();
+    }
+
+    @After public void restore() throws Exception {
+        if (original == null) return;
+        if (current != null) ins.runOnMainSync(() -> { if (!current.isFinishing()) current.finish(); });
+        ins.waitForIdleSync();
+        try (FileOutputStream out = new FileOutputStream(new File(evidenceDir(), "evidence.txt"), true)) {
+            out.write(evidence.toString().getBytes(StandardCharsets.UTF_8));
+        } finally {
+            if (server != null) server.close(); if (serverThread != null) serverThread.join(3000);
+            providers().clear(); providers().putAll(original); MetadataAccess.repository().clearCache();
+            if (resource != null) MetadataAccess.repository().clear(resource);
+            for (Source source : Source.values()) MetadataPreferences.setSourceEnabled(source, enabled.get(source));
+            MetadataPreferences.setEnabled(oldEnabled); MetadataPreferences.setWikidataEnabled(oldWiki); MetadataPreferences.setImdbEnabled(oldImdb);
+            Setting.putTmdbEnabled(oldTmdb); Setting.putTmdbConfig(oldTmdbConfig);
+            Setting.putDetailOpenMode(oldMode); Setting.putDetailThemeMode(oldTheme);
+        }
+    }
+
+    @Test public void standaloneMovieReusesRowsAndCleansDisabledContent() throws Exception { launch(true); verifyInline("standalone"); }
+    @Test public void nativeMovieReusesRowsAndCleansDisabledContent() throws Exception { launch(false); verifyInline("native"); }
+
+    private void launch(boolean standalone) {
+        Setting.putDetailOpenMode(standalone ? Setting.DETAIL_OPEN_ENHANCED : Setting.DETAIL_OPEN_ORIGINAL_ENHANCED);
+        Setting.putDetailThemeMode(Setting.DETAIL_STYLE_NATIVE);
+        String name = "com.fongmi.android.tv.ui.activity." + (standalone ? "TmdbDetailActivity" : "VideoActivity");
+        Intent intent = new Intent().setClassName(ins.getTargetContext(), name).putExtra("key", SITE).putExtra("id", VOD)
+                .putExtra("name", "Inline fixture movie").putExtra("detail_mode", standalone ? Setting.DETAIL_OPEN_ENHANCED : Setting.DETAIL_OPEN_ORIGINAL_ENHANCED)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        current = ins.startActivitySync(intent);
+        await(() -> onUi(() -> current == resumed() && !current.isFinishing()), "fixture detail resumed");
+        await(() -> onUi(() -> session() != null && session().isBound()), "real activity metadata session bound");
+        resource = MetadataAccess.currentResource(SITE, VOD);
+        assertTrue("pin source identity for person/comment dialogs", MetadataAccess.repository().pin(resource, PIN));
+        await(() -> onUi(() -> {
+            int nativePeople = 0;
+            for (RecyclerView list : lists()) for (Object item : adapterItems(list))
+                if (item instanceof TmdbPerson person && person.getMetadataRef() == null) nativePeople++;
+            return nativePeople >= 2;
+        }), "native fixture cast and crew bound before enrichment");
+        ins.runOnMainSync(() -> invoke(current, "applyMetadataContent", new Class<?>[]{MetadataDetailContent.class}, content));
+        await(() -> onUi(() -> sourceRow(ACTOR) != null && sourceRow(DIRECTOR) != null), "source actor and director merged into existing rows");
+    }
+
+    private void verifyInline(String scenario) throws Exception {
+        assertNoPrimaryMetadataActions();
+        RecyclerView cast = onUiValue(() -> sourceRow(ACTOR)), crew = onUiValue(() -> sourceRow(DIRECTOR)), photos = photoRow();
+        assertNotNull("source actor in existing cast row", cast); assertNotNull("source director in existing crew row", crew);
+        assertNotSame("cast and crew are separate existing rows", cast, crew);
+        assertTrue("existing cast remains populated", onUi(() -> cast.getAdapter().getItemCount() >= 2));
+        assertTrue("existing crew remains populated", onUi(() -> crew.getAdapter().getItemCount() >= 2));
+        assertNotNull("existing photo row", photos);
+        List<?> rowPhotos = onUiValue(() -> new ArrayList<>(adapterItems(photos)));
+        assertTrue("row includes both source images", rowPhotos.containsAll(content.photos()));
+        capture(scenario + "-top");
+        activate(adapterItem(photos, rowPhotos.indexOf(content.photos().get(0))));
+        if (current instanceof TmdbDetailActivity) {
+            assertEquals("standalone viewer and row share exact ordered list", rowPhotos, onUiValue(() -> field(current, "displayedMetadataPhotos")));
+            assertEquals("standalone fixture photo count", 2, rowPhotos.size());
+            await(() -> onUi(() -> galleryColor() == Color.rgb(35, 120, 160)), "standalone viewer selected first image");
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            await(() -> onUi(() -> galleryColor() == Color.rgb(180, 80, 40)), "standalone viewer next image order");
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+            await(() -> onUi(() -> galleryColor() == Color.rgb(35, 120, 160)), "standalone viewer previous image order");
+        } else {
+        await(() -> onUi(() -> any(v -> v instanceof ViewPager2 && ((ViewPager2) v).getAdapter() != null) != null), "photo viewer opens");
+        ins.runOnMainSync(() -> {
+            ViewPager2 pager = (ViewPager2) any(v -> v instanceof ViewPager2 && ((ViewPager2) v).getAdapter() != null);
+            assertEquals("viewer and row have identical ordered photos", rowPhotos, field(pager.getAdapter(), "urls"));
+            assertEquals("clicked position preserved", rowPhotos.indexOf(content.photos().get(0)), pager.getCurrentItem());
+        });
+        }
+        capture(scenario + "-photo-viewer"); backToDetail();
+        activate(adapterItem(cast, onUiValue(() -> personIndex(cast, ACTOR))));
+        await(() -> onUi(() -> any(v -> v instanceof TextView && ((TextView) v).getText().toString().contains("Fixture source biography")) != null), "source person dialog, not TMDB fetch");
+        capture(scenario + "-source-person"); backToDetail();
+        await(() -> onUi(() -> sourceRow(ACTOR) != null && sourceRow(DIRECTOR) != null
+                && any(v -> v instanceof MetadataCommentsView && v.isShown()) != null), "source dialog dismissal refresh restores rows and comments");
+        MetadataCommentsView comments = (MetadataCommentsView) onUiValue(() -> find(current.getWindow().getDecorView(), v -> v instanceof MetadataCommentsView && v.isShown()));
+        assertNotNull("inline comments attached", comments);
+        assertTrue("inline comment preview populated", onUi(() -> find(comments, v -> v instanceof TextView && ((TextView) v).getText().toString().contains(COMMENT)) != null));
+        reveal(comments); capture(scenario + "-inline-comments"); activate(comments);
+        await(() -> onUi(() -> any(v -> v.getId() == id("commentsClose") && v.isShown()) != null), "inline comments opens all comments");
+        capture(scenario + "-comments-dialog"); backToDetail();
+        MetadataPreferences.setEnabled(false); ins.runOnMainSync(() -> session().onStart((androidx.lifecycle.LifecycleOwner) current));
+        await(() -> onUi(() -> sourceRow(ACTOR) == null && sourceRow(DIRECTOR) == null && !comments.isShown()), "policy disable removes source rows/comments");
+        assertTrue("native cast preserved after disable", onUi(() -> cast.getAdapter().getItemCount() >= 1));
+        assertTrue("native crew preserved after disable", onUi(() -> crew.getAdapter().getItemCount() >= 1));
+        assertFalse("source gallery removed after disable", onUi(() -> adapterItems(photos).contains(content.photos().get(0))));
+        assertNoPrimaryMetadataActions(); capture(scenario + "-policy-disabled");
+        evidence.append("PASS ").append(scenario).append(" rows, identical photo list, source-person, comments, policy cleanup, ").append(phone() ? "touch" : "DPAD/back").append("\n");
+    }
+
+    private MetadataComments.Entry comment() {
+        return new MetadataComments.Entry(Source.DOUBAN, MetadataComments.Kind.SHORT, "inline-comment", "", COMMENT, "Fixture reviewer", 8, 10, "2026-01-01", 3, 0, "https://movie.douban.com/subject/301/comments");
+    }
+    private MetadataProvider fixture(Source source) {
+        return new MetadataProvider() {
+            public Source source() { return source; }
+            public List<Candidate> search(Resource r, Query q) { return List.of(new Candidate(new Identity(source, MediaType.MOVIE, "301"), q.title(), 2020, "")); }
+            public DetailMetadata detail(Resource r, Identity i, String language) { return new DetailMetadata("Inline fixture movie", "", "", "", 2020, "movie", "", "", "", null); }
+            public List<Credit> people(Resource r, Identity i, String language) { return source == Source.DOUBAN && content != null ? content.credits() : List.of(); }
+            public List<String> photos(Resource r, Identity i, String language) { return source == Source.DOUBAN && content != null ? content.photos() : List.of(); }
+            public Person person(Resource r, Ref ref, String language) { return new Person(ref, "Fixture source actor", "Fixture source biography", List.of(), ""); }
+            public MetadataComments.Page comments(Resource r, Identity i, MetadataComments.Kind kind, int offset, String language) { return new MetadataComments.Page(kind, offset == 0 ? List.of(comment()) : List.of(), 1, offset, offset == 0 ? 1 : 0); }
+        };
+    }
+
+    private byte[] fixturePng(int color) {
+        Bitmap image = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888); image.eraseColor(color);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(); image.compress(Bitmap.CompressFormat.PNG, 100, out); image.recycle(); return out.toByteArray();
+    }
+    private int galleryColor() {
+        View view = any(v -> v instanceof android.widget.ImageView image && image.isFocusable() && image.isShown()
+                && image.getScaleType() == android.widget.ImageView.ScaleType.FIT_CENTER
+                && image.getRootView() != current.getWindow().getDecorView());
+        if (!(view instanceof android.widget.ImageView image)
+                || !(image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable drawable)) return 0;
+        Bitmap bitmap = drawable.getBitmap(); return bitmap.getPixel(bitmap.getWidth() / 2, bitmap.getHeight() / 2);
+    }
+
+    private void startServer() throws Exception {
+        server = new ServerSocket(0, 20, InetAddress.getByName("127.0.0.1")); base = "http://127.0.0.1:" + server.getLocalPort();
+        byte[] png = fixturePng(Color.rgb(35, 120, 160)), secondPng = fixturePng(Color.rgb(180, 80, 40));
+        serverThread = new Thread(() -> {
+            while (!server.isClosed()) try (Socket client = server.accept()) {
+                client.setSoTimeout(3000);
+                BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
+                String request = reader.readLine(); if (request == null) continue;
+                String path = request.split(" ")[1]; String line;
+                while ((line = reader.readLine()) != null && !line.isEmpty()) { }
+                boolean imageRequest = path.endsWith(".png"), ok = imageRequest || path.startsWith("/config.json") || path.startsWith("/api");
+                byte[] body = imageRequest ? (path.equals("/photo-two.png") ? secondPng : png) : (path.startsWith("/config.json") ? configJson() : path.startsWith("/api") ? vodJson() : "unavailable").getBytes(StandardCharsets.UTF_8);
+                String headers = "HTTP/1.1 " + (ok ? "200 OK" : "404 Not Found") + "\r\nContent-Type: " + (imageRequest ? "image/png" : "application/json") + "\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
+                client.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII)); client.getOutputStream().write(body); client.getOutputStream().flush();
+            } catch (Exception error) { if (!server.isClosed()) synchronized (evidence) { evidence.append("fixture error: ").append(error).append("\n"); } }
+        }, "inline-loopback-fixture"); serverThread.setDaemon(true); serverThread.start();
+    }
+    private String configJson() {
+        return "{\"sites\":[{\"key\":\"" + SITE + "\",\"name\":\"Inline fixture\",\"type\":1,\"api\":\"" + base + "/api\",\"searchable\":1,\"quickSearch\":1,\"filterable\":0}]}";
+    }
+    private String vodJson() {
+        String detail = "{\"id\":301,\"title\":\"Inline fixture movie\",\"release_date\":\"2020-01-01\",\"overview\":\"Local deterministic fixture only.\",\"runtime\":90,\"credits\":{\"cast\":[{\"id\":601,\"name\":\"Native TMDB actor\",\"character\":\"Actor\"}],\"crew\":[{\"id\":602,\"name\":\"Native TMDB director\",\"job\":\"Director\",\"department\":\"Directing\"}]},\"images\":{\"backdrops\":[{\"file_path\":\"" + base + "/native.png\"}]}}";
+        var vod = JsonParser.parseString("{\"vod_id\":\"" + VOD + "\",\"vod_name\":\"Inline fixture movie\",\"vod_year\":\"2020\",\"vod_content\":\"Local deterministic fixture only.\",\"vod_play_from\":\"fixture\",\"vod_play_url\":\"Episode 1$" + base + "/unavailable.mp4\"}").getAsJsonObject();
+        var tmdb = JsonParser.parseString("{\"schema\":1,\"id\":301,\"media_type\":\"movie\",\"language\":\"en-US\",\"complete\":[\"core\",\"credits\",\"images\"]}").getAsJsonObject();
+        tmdb.add("detail", JsonParser.parseString(detail)); vod.add("tmdb", tmdb);
+        return "{\"class\":[],\"list\":[" + vod + "],\"page\":1,\"pagecount\":1,\"limit\":20,\"total\":1}";
+    }
+
+    private void assertNoPrimaryMetadataActions() {
+        ins.runOnMainSync(() -> { for (String tag : List.of("metadata_people_action", "metadata_gallery_action", "metadata_comments_action"))
+            assertNull("no duplicate primary action " + tag, find(current.getWindow().getDecorView(), v -> (tag.equals(v.getTag()) || v.getId() != 0 && (v.getId() == id("metadataGalleryAction") || v.getId() == id("metadataPeopleAction"))) && v.isShown())); });
+    }
+    private DetailMetadataSession session() { return (DetailMetadataSession) field(current, current instanceof TmdbDetailActivity ? "metadataSession" : "mMetadataSession"); }
+    private List<RecyclerView> lists() { List<RecyclerView> result = new ArrayList<>(); find(current.getWindow().getDecorView(), v -> { if (v instanceof RecyclerView list) result.add(list); return false; }); return result; }
+    private RecyclerView sourceRow(Ref ref) { for (RecyclerView list : lists()) if (personIndex(list, ref) >= 0) return list; return null; }
+    private int personIndex(RecyclerView list, Ref ref) {
+        if (list == null || list.getAdapter() == null) return -1;
+        List<?> people = adapterItems(list);
+        for (int i = 0; i < people.size(); i++) if (people.get(i) instanceof TmdbPerson person && ref.equals(person.getMetadataRef())) return i;
+        return -1;
+    }
+    private List<?> adapterItems(RecyclerView list) {
+        if (list.getAdapter() == null) return List.of();
+        Object adapter = list.getAdapter();
+        for (Class<?> type = adapter.getClass(); type != null; type = type.getSuperclass()) {
+            if (!type.getName().equals("androidx.leanback.widget.ItemBridgeAdapter")) continue;
+            try {
+                Object items = field(adapter, "mAdapter");
+                List<Object> result = new ArrayList<>();
+                if (items != null) {
+                    int size = (Integer) items.getClass().getMethod("size").invoke(items);
+                    var get = items.getClass().getMethod("get", int.class);
+                    for (int i = 0; i < size; i++) result.add(get.invoke(items, i));
+                }
+                return result;
+            } catch (ReflectiveOperationException error) { throw new AssertionError("leanback row contents", error); }
+        }
+        if (adapter.getClass().getSimpleName().matches("Tmdb(Person|Cast|Photo)Adapter")) return (List<?>) field(adapter, "items");
+        return List.of();
+    }
+    private RecyclerView photoRow() { return onUiValue(() -> { for (RecyclerView list : lists()) if (adapterItems(list).containsAll(content.photos())) return list; return null; }); }
+
+    private View adapterItem(RecyclerView list, int position) {
+        assertTrue("fixture item index", position >= 0); ins.runOnMainSync(() -> list.scrollToPosition(position)); reveal(list);
+        await(() -> onUi(() -> list.findViewHolderForAdapterPosition(position) != null), "row item rendered");
+        return onUiValue(() -> list.findViewHolderForAdapterPosition(position).itemView);
+    }
+    private void reveal(View view) { ins.runOnMainSync(() -> view.requestRectangleOnScreen(new Rect(0, 0, view.getWidth(), view.getHeight()), true)); ins.waitForIdleSync(); }
+    private void activate(View view) {
+        reveal(view);
+        if (phone()) ins.runOnMainSync(() -> assertTrue("real row click", view.performClick()));
+        else {
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            ins.runOnMainSync(() -> assertTrue("TV row accepts focus", view.requestFocus()));
+            assertTrue("TV row focused", onUi(view::hasFocus)); ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        }
+        ins.waitForIdleSync();
+    }
+    private void backToDetail() {
+        ins.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); ins.waitForIdleSync();
+        assertTrue("back preserves detail", onUi(() -> current == resumed() && !current.isFinishing()));
+        if (!phone()) assertNotNull("TV focus retained after back", onUiValue(() -> current.getWindow().getDecorView().findFocus()));
+    }
+    private boolean phone() { return ins.getTargetContext().getPackageName().endsWith("phone"); }
+    private int id(String name) { return ins.getTargetContext().getResources().getIdentifier(name, "id", ins.getTargetContext().getPackageName()); }
+    private Activity resumed() { var activities = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED); return activities.isEmpty() ? null : activities.iterator().next(); }
+    private boolean onUi(BooleanSupplier supplier) { boolean[] value = {false}; ins.runOnMainSync(() -> value[0] = supplier.getAsBoolean()); return value[0]; }
+    @SuppressWarnings("unchecked") private <T> T onUiValue(java.util.function.Supplier<T> supplier) { Object[] value = {null}; ins.runOnMainSync(() -> value[0] = supplier.get()); return (T) value[0]; }
+    private View find(View root, Predicate<View> predicate) { if (root == null) return null; if (predicate.test(root)) return root; if (root instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) { View result = find(group.getChildAt(i), predicate); if (result != null) return result; } return null; }
+    @SuppressWarnings("unchecked") private View any(Predicate<View> predicate) {
+        try {
+            Class<?> type = Class.forName("android.view.WindowManagerGlobal"); Object manager = type.getMethod("getInstance").invoke(null);
+            var member = type.getDeclaredField("mViews"); member.setAccessible(true);
+            for (View root : new ArrayList<>((List<View>) member.get(manager))) {
+                if (!root.isShown()) continue;
+                boolean owned = root == current.getWindow().getDecorView() || find(root, v -> { Context c = v.getContext(); while (c instanceof ContextWrapper && c != current) { Context next = ((ContextWrapper) c).getBaseContext(); if (next == c) break; c = next; } return c == current; }) != null;
+                if (owned) { View found = find(root, predicate); if (found != null) return found; }
+            }
+            return null;
+        } catch (Exception error) { throw new AssertionError(error); }
+    }
+    private Object field(Object object, String name) { try { Class<?> type = object.getClass(); while (type != null) { try { var field = type.getDeclaredField(name); field.setAccessible(true); return field.get(object); } catch (NoSuchFieldException ignored) { type = type.getSuperclass(); } } throw new NoSuchFieldException(name); } catch (Exception error) { throw new AssertionError(name, error); } }
+    private void invoke(Object object, String name, Class<?>[] types, Object... args) { try { var method = object.getClass().getDeclaredMethod(name, types); method.setAccessible(true); method.invoke(object, args); } catch (Exception error) { throw new AssertionError(name, error); } }
+    @SuppressWarnings("unchecked") private Map<Source, MetadataProvider> providers() { return (Map<Source, MetadataProvider>) field(MetadataAccess.repository(), "providers"); }
+    private void await(BooleanSupplier condition, String message) { long end = SystemClock.uptimeMillis() + 20000; while (SystemClock.uptimeMillis() < end) { if (condition.getAsBoolean()) return; ins.waitForIdleSync(); SystemClock.sleep(30); } throw new AssertionError("render timeout: " + message); }
+    private File evidenceDir() { File dir = new File(ins.getTargetContext().getExternalFilesDir(null), "inline-evidence"); assertTrue(dir.isDirectory() || dir.mkdirs()); return dir; }
+    private void capture(String name) throws Exception {
+        CountDownLatch frames = new CountDownLatch(1); ins.runOnMainSync(() -> current.getWindow().getDecorView().postOnAnimation(() -> current.getWindow().getDecorView().postOnAnimation(frames::countDown)));
+        assertTrue("two rendered frames", frames.await(3, TimeUnit.SECONDS)); ins.waitForIdleSync(); Bitmap bitmap = ins.getUiAutomation().takeScreenshot(); assertNotNull(bitmap);
+        try (FileOutputStream out = new FileOutputStream(new File(evidenceDir(), name + ".png"))) { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)); } finally { bitmap.recycle(); }
+        evidence.append("AFTER ").append(name).append(" package=").append(ins.getTargetContext().getPackageName()).append(" viewport=").append(ins.getTargetContext().getResources().getDisplayMetrics()).append(" theme=native\n");
+    }
+}

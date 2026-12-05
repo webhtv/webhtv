@@ -31,7 +31,31 @@ public class DoubanPeopleProviderTest {
         Service s = new Service(); s.credits = "{'subject_id':'123','items':[{'id':'7','type':'celebrity','name':'Person','roles':['演员','配音'],'character':'角色','avatar':{'large':'https://img.example/p.jpg'}}]}";
         List<Credit> rows = new DoubanMetadataProvider(s).people(RESOURCE, SUBJECT, "zh");
         assertEquals(1, rows.size()); Credit c = rows.get(0);
+        assertEquals(CreditKind.CAST, c.creditKind());
         assertEquals(PERSON, c.ref()); assertEquals("演员 / 配音 / 角色", c.role()); assertEquals("https://img.example/p.jpg", c.portrait());
+    }
+    @Test public void sourceProfessionsDetermineKindsWithoutGuessingFromCharacters() throws Exception {
+        Service s = new Service(); s.credits = """
+                {"subject_id":"123","items":[
+                {"id":"7","name":"Actor","roles":["演员"],"character":"The Director"},
+                {"id":"8","name":"Crew","roles":["录音","服装","动作指导"]},
+                {"id":"9","name":"Mixed","roles":["演员 (饰 小王)","导演"]},
+                {"id":"10","name":"Unknown","roles":[],"character":"演员 / 导演"},
+                {"id":"11","name":"Voice","roles":"配音（角色）"},
+                {"id":"12","name":"Assistant","roles":["演员副导演","配音导演"]},
+                {"id":"13","name":"Unspecified","roles":["未知"],"character":"配音"}]}
+                """;
+        List<Credit> rows = new DoubanMetadataProvider(s).people(RESOURCE, SUBJECT, "zh");
+        assertEquals(8, rows.size());
+        assertEquals(List.of(CreditKind.CAST, CreditKind.CREW, CreditKind.CAST, CreditKind.CREW,
+                CreditKind.UNKNOWN, CreditKind.CAST, CreditKind.CREW, CreditKind.UNKNOWN),
+                rows.stream().map(Credit::creditKind).toList());
+        assertEquals("演员 / The Director", rows.get(0).role());
+        assertEquals(rows.get(2).ref(), rows.get(3).ref());
+        assertEquals("演员 (饰 小王) / 导演", rows.get(2).role());
+        assertEquals(rows.get(2).role(), rows.get(3).role());
+        assertEquals("演员 / 导演", rows.get(4).role());
+        assertEquals("配音（角色）", rows.get(5).role());
     }
     @Test public void biographyAbsentIsEmptyAndExtraInfoAttributesPreserved() throws Exception {
         Service s = new Service(); s.profile = "{'id':'7','type':'celebrity','name':'Person','avatar':{'normal':'https://img.example/a.jpg'},'extra':{'info':[['性别','男'],['出生日期','1980-01-01'],['职业',['演员','导演']]]}}";

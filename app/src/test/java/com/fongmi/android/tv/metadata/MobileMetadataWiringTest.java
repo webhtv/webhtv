@@ -143,95 +143,80 @@ public class MobileMetadataWiringTest {
         }
     }
 
-    @Test public void galleryUsesIndependentPhotoCallbackWithoutRefreshingPlaybackOrLegacyRails() throws Exception {
-        String source = Files.readString(Files.exists(Path.of(VIDEO)) ? Path.of(VIDEO) : Path.of("../" + VIDEO));
-        assertTrue(source.contains("new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos)"));
-        String photos = block(source, "private void applyMetadataPhotos(List<String> photos)");
-        assertTrue(photos.contains("new ArrayList<>(photos)"));
-        assertTrue(photos.contains("metadataEligible()"));
-        assertTrue(photos.contains("mMetadataSession.isBound()"));
-        assertTrue(photos.contains("updateMetadataGalleryActions()"));
-        assertTrue(photos.contains("mMetadataGalleryDialog.setPhotos(mMetadataPhotos)"));
-        assertTrue(photos.contains("dismissMetadataGallery()"));
-        for (String forbidden : new String[]{"applyMetadataOverlay(", "setDetail(", "setText(", "updateVod(", "bindLoadedTmdbDetail(",
-                "mVod.set", "mHistory", "mEpisode", "mFlag", "setArtwork(", "setMetadata(", "setTmdb(", "getPhotos(", "tmdbPhotos", "tmdbPosters"}) {
-            assertFalse(forbidden, photos.contains(forbidden));
+
+    @Test public void inlineContentCallbackIsRegisteredBeforeBindingAndCannotMutatePlayback() throws Exception {
+        String source = source(VIDEO);
+        int session = source.indexOf("mMetadataSession = new DetailMetadataSession");
+        int callback = source.indexOf("mMetadataSession.setContentRenderer(this::applyMetadataContent)");
+        assertTrue(session >= 0 && callback > session);
+        assertEquals("", source.substring(source.indexOf(';', session) + 1, callback).trim());
+        String render = block(source, "private void applyMetadataContent(MetadataDetailContent content)");
+        assertTrue(render.contains("isMetadataSessionBound() && content != null ? content : MetadataDetailContent.EMPTY"));
+        assertTrue(render.contains("refreshMetadataContent()"));
+        String refresh = block(source, "private void refreshMetadataContent()");
+        for (String forbidden : new String[]{"mVod.set", "mHistory", "mEpisode", "mFlag", "setArtwork(", "setMetadata(", "setTmdb(", "requestFocus(", "bindPage("}) {
+            assertFalse(forbidden, render.contains(forbidden));
+            assertFalse(forbidden, refresh.contains(forbidden));
         }
-        String show = block(source, "private void showMetadataGallery()");
-        assertTrue(show.contains("metadataGalleryAvailable()"));
-        assertTrue(show.contains("MetadataGalleryDialog.show(this, mMetadataPhotos)"));
-        assertFalse(show.contains("mTmdbUIAdapter"));
+        assertTrue(refresh.contains("mTmdbHeaderView.setMetadataContent(mMetadataContent)"));
+        assertTrue(refresh.contains("inflateContentOnly(mBinding.contentLayout)"));
+        assertTrue(refresh.contains("mMetadataContentHeader.setMetadataContent(mMetadataContent)"));
+        assertTrue(refresh.contains("mMetadataSession.showPerson(person)"));
+        assertTrue(refresh.contains("mMetadataSession.showCommentsDialog()"));
+        for (String name : new String[]{"MetadataGallery", "metadataPeople", "initMetadataCommentsAction", "initMetadataHeaderCommentsAction", "mMetadataPhotos"}) {
+            assertFalse(name, source.contains(name));
+        }
+        assertTrue(block(source, "private void resetMetadata()").contains("clearMetadataContent()"));
+        assertTrue(block(source, "protected void onNewIntent(Intent intent)").contains("clearMetadataContent()"));
+        assertTrue(block(source, "protected void onDestroy()").contains("mMetadataContentHeader.onDestroy()"));
+        assertTrue(block(source, "private void clearMetadataContent()").contains("applyMetadataContent(MetadataDetailContent.EMPTY)"));
     }
 
-    @Test public void galleryActionUsesCurrentBoundPhotosAndVisibleHeaderHost() throws Exception {
-        String source = Files.readString(Files.exists(Path.of(VIDEO)) ? Path.of(VIDEO) : Path.of("../" + VIDEO));
-        String available = block(source, "private boolean metadataGalleryAvailable()");
-        assertTrue(available.contains("metadataEligible()"));
-        assertTrue(available.contains("mMetadataSession.isBound()"));
-        assertTrue(available.contains("!mMetadataPhotos.isEmpty()"));
-        assertFalse(available.contains("runtimeSourceOnly"));
-        assertFalse(available.contains("mTmdbUIAdapter"));
-        String actions = block(source, "private void updateMetadataGalleryActions()");
-        assertTrue(actions.contains("isMetadataGalleryHostVisible(mBinding.actionRow)"));
-        assertTrue(actions.contains("mMetadataGalleryButton.setVisibility"));
-        assertTrue(actions.contains("mMetadataHeaderGalleryButton.setVisibility"));
-        assertTrue(actions.contains("!nativeAction"));
-        assertTrue(actions.contains("headerActionHost"));
-        assertTrue(actions.contains("showNativeFallback"));
-        assertTrue(actions.contains("!headerActionHost"));
-        String init = block(source, "private void initMetadataGalleryAction()");
-        assertTrue(init.contains("R.string.metadata_gallery_action"));
-        assertTrue(init.contains("R.id.metadataGalleryAction"));
-        assertTrue(init.contains("mBinding.actionRow.addView(mMetadataGalleryButton"));
-        assertTrue("Gallery icon must fit the incumbent 48dp action height", init.contains("icon.setBounds(0, 0, ResUtil.dp2px(24), ResUtil.dp2px(24))"));
-        String header = block(source, "private void initMetadataHeaderGalleryAction()");
-        assertTrue(header.contains("R.id.tmdbActions"));
-        assertTrue(header.contains("R.id.metadataGalleryAction"));
-        assertTrue(header.contains("showMetadataGallery()"));
-        assertTrue(block(source, "private void applySourceOnlyActionVisibility()").contains("updateMetadataGalleryActions()"));
-        assertTrue(block(source, "private void setOriginalEnhancedActionVisibility(boolean hide)").contains("updateMetadataGalleryActions()"));
-        assertTrue(block(source, "private void applyAudioPageMode(boolean visible)").contains("updateMetadataGalleryActions()"));
+    @Test public void originalHeaderMergesFromNativeSnapshotsAndViewerUsesDisplayedList() throws Exception {
+        String header = source("app/src/main/java/com/fongmi/android/tv/ui/custom/TmdbHeaderView.java");
+        String render = block(header, "private void renderMetadataContent()");
+        assertTrue(render.contains("metadataContent.mergeCast(nativeCast)"));
+        assertTrue(render.contains("metadataContent.mergeCrew(nativeCrew)"));
+        assertTrue(render.contains("metadataContent.mergePhotos(nativePhotos)"));
+        assertTrue(render.contains("castAdapter.setItems(cast)"));
+        assertTrue(render.contains("crewAdapter.setItems(crew)"));
+        assertTrue(render.contains("photoAdapter.setItems(photos)"));
+        assertFalse(render.contains("boundAdapter.get"));
+        String bind = block(header, "public void bind(TmdbUIAdapter adapter)");
+        for (String snapshot : new String[]{"nativeCast = List.copyOf(adapter.getCast())", "nativeCrew = List.copyOf(adapter.getCreators())", "nativePhotos = List.copyOf(adapter.getPhotos())"}) {
+            assertTrue(snapshot, bind.contains(snapshot));
+            assertTrue(bind.indexOf(snapshot) < bind.indexOf("renderMetadataContent()"));
+        }
+        String photoClick = block(header, "private void onPhotoClick(String url, int position)");
+        assertTrue(photoClick.contains("photos = photoAdapter.getItems()"));
+        assertTrue(photoClick.contains("PhotoViewerDialog.show(activity, photos, position, null)"));
+        assertTrue(block(header, "public void setMetadataContent(MetadataDetailContent content)").contains("renderMetadataContent()"));
+        assertTrue(block(header, "public void remove()").contains("nativePhotos = List.of()"));
+        String click = block(header, "private void onPersonClick(");
+        assertTrue(click.indexOf("metadataPersonRouter.test(person)") < click.indexOf("TmdbPersonDialog.show"));
+        assertTrue(click.contains("if (metadataPersonRouter != null && metadataPersonRouter.test(person)) return"));
     }
 
-    @Test public void galleryFallbackEscapesHiddenActionRowWithoutShowingTwoControls() throws Exception {
-        String source = Files.readString(Files.exists(Path.of(VIDEO)) ? Path.of(VIDEO) : Path.of("../" + VIDEO));
-        String actions = block(source, "private void updateMetadataGalleryActions()");
-        assertTrue(actions.contains("moveNativeMetadataGalleryAction(showNativeFallback)"));
-        assertTrue(actions.contains("available && !nativeAction && headerActionHost"));
-        assertTrue(actions.contains("isMetadataGalleryHostVisible(mBinding.actionRow)"));
-        assertTrue(actions.contains("isMetadataGalleryHostVisible(headerActions)"));
-        assertTrue(actions.contains("isMetadataGalleryHostVisible(headerActionScroll)"));
-        assertFalse("Gallery must not depend on the legacy rematch action being visible", actions.contains("findViewById(R.id.tmdbRematch).getVisibility()"));
-        String move = block(source, "private void moveNativeMetadataGalleryAction(boolean fallback)");
-        assertTrue(move.contains("(ViewGroup) mBinding.scroll.getChildAt(0)"));
-        assertTrue(move.contains("mBinding.actionRow"));
-        assertTrue(move.contains("parent.removeView(mMetadataGalleryButton)"));
-        assertTrue(move.contains("target.addView(mMetadataGalleryButton"));
-        assertTrue(move.contains("mMetadataGalleryActionRowParams"));
-        assertFalse("Do not reveal unrelated actions", move.contains("setVisibility("));
-        String host = block(source, "private boolean isMetadataGalleryHostVisible(View host)");
-        assertTrue(host.contains("current.getVisibility() != View.VISIBLE"));
-        assertTrue(host.contains("current.getParent()"));
-        assertFalse("Do not move the metadata match control", move.contains("mMetadataMatchButton"));
-        assertTrue(block(source, "private void hideTmdbHeader()").contains("updateMetadataGalleryActions()"));
+    @Test public void genericOnlyContentAndCommentsUseOriginalBlocksWithoutRequiringTmdbLoad() throws Exception {
+        String header = source("app/src/main/java/com/fongmi/android/tv/ui/custom/TmdbHeaderView.java");
+        String mount = block(header, "public void inflateContentOnly(View after)");
+        assertTrue(mount.contains("contentOnly = true"));
+        assertTrue(mount.contains("inflate()"));
+        assertFalse(mount.contains("isLoaded()"));
+        String render = block(header, "private void renderMetadataContent()");
+        assertFalse(render.contains("isLoaded()"));
+        assertTrue(render.contains("comments.bind(metadataContent, metadataCommentsAction)"));
+        assertTrue(render.contains("comments.setTextColors("));
+        String layout = source("app/src/main/res/layout/view_tmdb_header.xml");
+        assertTrue(layout.contains("com.fongmi.android.tv.ui.custom.MetadataCommentsView"));
+        assertTrue(layout.indexOf("@+id/tmdbPhotos") < layout.indexOf("@+id/tmdbCommentsSection"));
+        assertTrue(layout.indexOf("@+id/tmdbCommentsSection") < layout.indexOf("@+id/tmdbRecommendations"));
+        assertFalse(layout.contains("@+id/metadataGalleryAction"));
+        assertFalse(layout.contains("@+id/metadataPeopleAction"));
     }
 
-    @Test public void galleryClearsImmediatelyOnResetAndNewIntentAndDismissesOnStopDestroy() throws Exception {
-        String source = Files.readString(Files.exists(Path.of(VIDEO)) ? Path.of(VIDEO) : Path.of("../" + VIDEO));
-        String reset = block(source, "private void resetMetadata()");
-        assertTrue(reset.contains("clearMetadataGallery()"));
-        String clear = block(source, "private void clearMetadataGallery()");
-        assertTrue(clear.contains("mMetadataPhotos = List.of()"));
-        assertTrue(clear.contains("dismissMetadataGallery()"));
-        assertTrue(clear.contains("updateMetadataGalleryActions()"));
-        String intent = block(source, "protected void onNewIntent(Intent intent)");
-        assertTrue(intent.indexOf("clearMetadataGallery()") >= 0);
-        assertTrue(intent.indexOf("clearMetadataGallery()") < intent.indexOf("return;"));
-        assertTrue(block(source, "protected void onStop()").contains("dismissMetadataGallery()"));
-        assertTrue(block(source, "protected void onDestroy()").contains("dismissMetadataGallery()"));
-        String dismiss = block(source, "private void dismissMetadataGallery()");
-        assertTrue(dismiss.contains("mMetadataGalleryDialog.dismiss()"));
-        assertTrue(dismiss.contains("mMetadataGalleryDialog = null"));
+    private static String source(String path) throws Exception {
+        return Files.readString(Files.exists(Path.of(path)) ? Path.of(path) : Path.of("../" + path));
     }
 
     private static String block(String source, String marker) {

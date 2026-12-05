@@ -32,27 +32,21 @@ public class MetadataGalleryDialogTest {
         assertEquals("1", content.getAttribute("android:layout_weight"));
     }
 
-    @Test public void galleryActionHasStableIdAndLocalizedNoCountLabel() throws Exception {
-        for (String locale : List.of("values", "values-zh-rCN")) {
-            var doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(
-                    root().resolve("main/res/" + locale + "/metadata_detail.xml").toFile());
-            var strings = doc.getElementsByTagName("string");
-            String action = "";
-            for (int i = 0; i < strings.getLength(); i++) {
-                Element item = (Element) strings.item(i);
-                if (item.getAttribute("name").equals("metadata_gallery_action")) action = item.getTextContent();
-            }
-            assertEquals(locale.equals("values") ? "Gallery" : "图集", action);
-            if (locale.equals("values")) {
-                var ids = doc.getElementsByTagName("item");
-                boolean found = false;
-                for (int i = 0; i < ids.getLength(); i++) {
-                    Element item = (Element) ids.item(i);
-                    found |= item.getAttribute("type").equals("id") && item.getAttribute("name").equals("metadataGalleryAction");
-                }
-                assertTrue("Missing shared action ID", found);
-            }
+    @Test public void allHostsUseNativeGalleryRowsWithoutDuplicateActions() throws Exception {
+        for (String host : List.of("main/java/com/fongmi/android/tv/ui/activity/TmdbDetailActivity.java",
+                "mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java",
+                "leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java")) {
+            String source = Files.readString(root().resolve(host));
+            assertFalse(host, source.contains("metadata_gallery_action"));
+            assertTrue(host, source.contains("setContentRenderer"));
         }
+        String standalone = Files.readString(root().resolve("main/java/com/fongmi/android/tv/ui/activity/TmdbDetailActivity.java"));
+        assertTrue(standalone.contains("showPhotoDialog(position, url, new ArrayList<>(displayedMetadataPhotos))"));
+        String mobileHeader = Files.readString(root().resolve("main/java/com/fongmi/android/tv/ui/custom/TmdbHeaderView.java"));
+        assertTrue(mobileHeader.contains("photoAdapter.getItems()"));
+        assertTrue(mobileHeader.contains("PhotoViewerDialog.show(activity, photos, position, null)"));
+        String tv = Files.readString(root().resolve("leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java"));
+        assertTrue(tv.contains("PhotoViewerDialog.show(this, photos, selected, null)"));
     }
 
     @Test public void actualLayoutKeepsCloseVisibleInPortraitLandscapeAndReducedHeight() {

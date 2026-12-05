@@ -10,6 +10,7 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Rating;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataProvider;
+import com.fongmi.android.tv.metadata.MetadataPeople;
 import com.fongmi.android.tv.metadata.MetadataPeople.*;
 import com.fongmi.android.tv.metadata.MetadataComments.Kind;
 import com.fongmi.android.tv.metadata.MetadataComments.Page;
@@ -111,8 +112,10 @@ public final class DoubanMetadataProvider implements MetadataProvider {
                 throw new IllegalArgumentException("Invalid celebrity credit");
             String roles = peopleText(row.get("roles"));
             String character = text(row, "character");
-            result.add(new Credit(new Ref(Source.DOUBAN, text(row, "id"), EntityKind.PERSON), text(row, "name"),
-                    roles.isEmpty() ? character : character.isEmpty() ? roles : roles + " / " + character, peoplePortrait(row)));
+            for (CreditKind kind : creditKinds(roles)) {
+                result.add(new Credit(new Ref(Source.DOUBAN, text(row, "id"), EntityKind.PERSON), text(row, "name"),
+                        roles.isEmpty() ? character : character.isEmpty() ? roles : roles + " / " + character, peoplePortrait(row), kind));
+            }
         }
         return List.copyOf(result);
     }
@@ -198,6 +201,20 @@ public final class DoubanMetadataProvider implements MetadataProvider {
             if (!part.getAsString().isBlank()) parts.add(part.getAsString());
         }
         return String.join(" / ", parts);
+    }
+
+    private static List<CreditKind> creditKinds(String roles) {
+        boolean cast = false, crew = false;
+        String professions = MetadataPeople.plainText(roles).replaceAll("\\([^)]*\\)|（[^）]*）", "");
+        for (String role : professions.split("/")) {
+            switch (role.trim().toLowerCase(Locale.ROOT)) {
+                case "演员", "配音", "actor", "actress", "voice actor" -> cast = true;
+                case "", "未知", "不详", "unknown" -> { }
+                default -> crew = true;
+            }
+        }
+        if (cast && crew) return List.of(CreditKind.CAST, CreditKind.CREW);
+        return List.of(cast ? CreditKind.CAST : crew ? CreditKind.CREW : CreditKind.UNKNOWN);
     }
 
     private static String peoplePortrait(JsonObject root) {

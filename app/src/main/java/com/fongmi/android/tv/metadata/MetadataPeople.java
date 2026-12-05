@@ -33,9 +33,16 @@ public final class MetadataPeople {
         }
     }
 
-    public record Credit(Ref ref, String name, String role, String portrait) {
+    public enum CreditKind { CAST, CREW, UNKNOWN }
+
+    public record Credit(Ref ref, String name, String role, String portrait, CreditKind creditKind) {
+        public Credit(Ref ref, String name, String role, String portrait) {
+            this(ref, name, role, portrait, CreditKind.UNKNOWN);
+        }
+
         public Credit {
             Objects.requireNonNull(ref);
+            creditKind = creditKind == null ? CreditKind.UNKNOWN : creditKind;
             name = plainText(name);
             role = plainText(role);
             portrait = image(portrait);

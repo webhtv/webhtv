@@ -58,6 +58,18 @@ public class TmdbPeopleProviderTest {
         List<Credit> credits = provider(f).people(RESOURCE, new Identity(Source.TMDB, MediaType.TV, "1399"), "en");
         assertEquals("One / Two", credits.get(0).role()); assertEquals("Director / Writer", credits.get(1).role());
         assertEquals("tv", f.type);
+        assertEquals(CreditKind.CAST, credits.get(0).creditKind());
+        assertEquals(CreditKind.CREW, credits.get(1).creditKind());
+    }
+    @Test public void creditKindsFollowSourceArraysRatherThanDisplayRoles() throws Exception {
+        Fixture f = new Fixture(); f.body = json("{'id':550,'cast':[{'id':287,'name':'Actor','character':'The Director'}],'crew':[{'id':287,'name':'Actor','job':'Sound'},{'id':2,'name':'Costumer','job':'Costume Design'},{'id':3,'name':'Stunt','job':'Stunts'}]}");
+        List<Credit> credits = provider(f).people(RESOURCE, MOVIE, "en");
+        assertEquals(4, credits.size());
+        assertEquals("The Director", credits.get(0).role());
+        assertEquals(CreditKind.CAST, credits.get(0).creditKind());
+        assertEquals(credits.get(0).ref(), credits.get(1).ref());
+        assertEquals(List.of("Sound", "Costume Design", "Stunts"), credits.subList(1, 4).stream().map(Credit::role).toList());
+        assertTrue(credits.subList(1, 4).stream().allMatch(c -> c.creditKind() == CreditKind.CREW));
     }
     @Test public void profileKeepsIdentitySanitizesBiographyAndDoesNotLoadSections() throws Exception {
         Fixture f = new Fixture(); f.body = json(personBody("'combined_credits':false,'images':{'error':'broken'}"));

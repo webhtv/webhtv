@@ -167,7 +167,8 @@ import com.fongmi.android.tv.ui.helper.TmdbMatchPolicy;
 import com.fongmi.android.tv.ui.helper.TmdbNavigation;
 import com.fongmi.android.tv.ui.helper.TmdbBundle;
 import com.fongmi.android.tv.ui.helper.DetailMetadataSession;
-import com.fongmi.android.tv.ui.dialog.MetadataGalleryDialog;
+import com.fongmi.android.tv.metadata.MetadataDetailContent;
+import com.fongmi.android.tv.ui.custom.MetadataCommentsView;
 import com.google.android.material.textview.MaterialTextView;
 import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.metadata.MetadataAccess;
@@ -586,13 +587,10 @@ private boolean runtimeHasSourceBundle;
     // TMDB 模式相关字段
     private DetailMetadataSession mMetadataSession;
     private DetailMetadata mDetailMetadataOverlay;
-    private List<String> mMetadataPhotos = List.of();
-    private TextView mMetadataGalleryAction;
-    private com.google.android.material.button.MaterialButton metadataPeople;
-    private com.google.android.material.button.MaterialButton mMetadataCommentsAction;
-    private LinearLayoutCompat mMetadataGalleryRow;
-    private int mMetadataGalleryNextFocusDownId = R.id.flag;
-    private MetadataGalleryDialog mMetadataGalleryDialog;
+    private MetadataDetailContent mMetadataContent = MetadataDetailContent.EMPTY;
+    private List<String> mDisplayedTmdbPhotos = List.of();
+    private boolean mNativeTmdbContentBound;
+    private MetadataCommentsView mMetadataCommentsView;
     private final Map<TextView, CharSequence> mLegacyMetadataText = new HashMap<>();
     private final Map<TextView, Integer> mLegacyMetadataVisibility = new HashMap<>();
     private Object mLegacyOverview;
@@ -1845,9 +1843,7 @@ private boolean runtimeHasSourceBundle;
     @Override
     @SuppressLint("ClickableViewAccessibility")
     protected void initEvent() {
-        initMetadataGalleryAction();
-        initMetadataCommentsAction();
-        initMetadataPeopleAction();
+        initMetadataCommentsView();
         mBinding.keep.setOnClickListener(view -> onKeep());
         mBinding.following.setOnClickListener(view -> onFollowing());
         mBinding.searchDetail.setOnClickListener(view -> onSearch());
@@ -2165,31 +2161,37 @@ private boolean runtimeHasSourceBundle;
      * 于是出现“第一张剧照下不去、第二张可以”这类与横向位置相关的不确定行为。
      */
     private void applyTmdbRowFocusChain() {
-        List<HorizontalGridView> candidates = tmdbMediaRows();
+        List<View> candidates = new ArrayList<>(tmdbMediaRows());
+        if (mMetadataCommentsView != null) candidates.add(candidates.indexOf(mBinding.tmdbCrew) + 1, mMetadataCommentsView);
         boolean[] present = new boolean[candidates.size()];
         for (int i = 0; i < candidates.size(); i++) {
-            HorizontalGridView row = candidates.get(i);
-            present[i] = row != null && row.getVisibility() == View.VISIBLE && row.getAdapter() != null && row.getAdapter().getItemCount() > 0;
+            View row = candidates.get(i);
+            present[i] = row != null && row.getVisibility() == View.VISIBLE;
+            if (row instanceof RecyclerView grid) present[i] &= grid.getAdapter() != null && grid.getAdapter().getItemCount() > 0;
         }
-        // 空行（没数据或标签与行一起隐藏）被直接跳过：剧照下面没有海报就落到相关视频，
-        // 相关视频也没有就落到主创团队——焦点永远交给一个真实存在的行。
         int[][] links = com.fongmi.android.tv.ui.helper.TmdbRowFocusChain.link(present);
         int ratingsId = 0;
         ViewGroup ratings = mBinding.getRoot().findViewById(R.id.tmdbOmdbRatings);
         if (ratings != null && isVisible(ratings)) ratingsId = R.id.tmdbOmdbRatings;
+        int firstRowId = View.NO_ID;
         for (int i = 0; i < candidates.size(); i++) {
-            HorizontalGridView row = candidates.get(i);
+            View row = candidates.get(i);
             if (row == null || !present[i]) continue;
+            if (firstRowId == View.NO_ID) firstRowId = row.getId();
             int upIndex = links[i][0];
             int downIndex = links[i][1];
             int upId = upIndex < 0 ? ratingsId : candidates.get(upIndex).getId();
+            if (upId == 0 && row == mMetadataCommentsView) upId = isVisible(mBinding.tmdbRematch) ? R.id.tmdbRematch : R.id.keep;
             int downId = downIndex < 0 ? R.id.flag : candidates.get(downIndex).getId();
             row.setNextFocusUpId(upId == 0 ? View.NO_ID : upId);
             row.setNextFocusDownId(downId);
-            for (int child = 0; child < row.getChildCount(); child++) {
-                applyCardFocusLinks(row, row.getChildAt(child));
+            if (row instanceof HorizontalGridView grid) {
+                for (int child = 0; child < grid.getChildCount(); child++) {
+                    applyCardFocusLinks(grid, grid.getChildAt(child));
+                }
             }
         }
+        setDetailButtonsNextFocus(ratingsId != 0 ? ratingsId : firstRowId);
     }
 
     private void setVideoView() {
@@ -3019,6 +3021,10 @@ private boolean runtimeHasSourceBundle;
     }
 
     private void clearTmdbDetailViews() {
+        mNativeTmdbContentBound = false;
+        mMetadataContent = MetadataDetailContent.EMPTY;
+        mDisplayedTmdbPhotos = List.of();
+        if (mMetadataCommentsView != null) mMetadataCommentsView.bind(mMetadataContent, null);
         clearTmdbGrid(mBinding.tmdbCast, R.id.tmdbCastLabel);
         clearTmdbGrid(mBinding.tmdbPhotos, R.id.tmdbPhotosLabel);
         clearTmdbGrid(mBinding.tmdbPosters, R.id.tmdbPostersLabel);
@@ -3356,213 +3362,63 @@ private boolean runtimeHasSourceBundle;
     private void updateRematchFocusChain() {
         boolean following = isVisible(mBinding.following);
         boolean visible = isVisible(mBinding.tmdbRematch);
-        boolean gallery = mMetadataGalleryAction != null && isVisible(mMetadataGalleryAction);
-        boolean comments = mMetadataCommentsAction != null && isVisible(mMetadataCommentsAction);
-        boolean people = metadataPeople != null && isVisible(metadataPeople);
-        int peopleId = people ? metadataPeople.getId() : View.NO_ID;
-        int commentsId = comments ? mMetadataCommentsAction.getId() : View.NO_ID;
-        int afterRematch = gallery ? R.id.metadataGalleryAction : View.NO_ID;
-        if (!gallery && comments) afterRematch = commentsId;
-        if (!gallery && !comments && people) afterRematch = peopleId;
-        int afterFollowing = visible ? R.id.tmdbRematch : afterRematch;
-        mBinding.searchDetail.setNextFocusRightId(R.id.keep);
-        mBinding.change1.setNextFocusRightId(R.id.keep);
-        mBinding.keep.setNextFocusRightId(following ? R.id.following : afterFollowing);
-        mBinding.following.setNextFocusRightId(afterFollowing);
+        mBinding.keep.setNextFocusRightId(following ? R.id.following : visible ? R.id.tmdbRematch : View.NO_ID);
+        mBinding.following.setNextFocusLeftId(R.id.keep);
+        mBinding.following.setNextFocusRightId(visible ? R.id.tmdbRematch : View.NO_ID);
         mBinding.tmdbRematch.setNextFocusLeftId(following ? R.id.following : R.id.keep);
-        mBinding.tmdbRematch.setNextFocusRightId(afterRematch);
-        int down = gallery ? R.id.metadataGalleryAction : mMetadataGalleryNextFocusDownId;
-        if (!gallery && comments) down = commentsId;
-        if (!gallery && !comments && people) down = peopleId;
-        mBinding.content.setNextFocusDownId(down);
-        mBinding.shortDisplay.setNextFocusDownId(down);
-        mBinding.searchDetail.setNextFocusDownId(down);
-        mBinding.keep.setNextFocusDownId(down);
-        mBinding.following.setNextFocusDownId(down);
-        mBinding.change1.setNextFocusDownId(down);
-        mBinding.tmdbRematch.setNextFocusDownId(down);
-        if (mMetadataGalleryAction != null) {
-            mMetadataGalleryAction.setNextFocusLeftId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
-            if (comments) mMetadataGalleryAction.setNextFocusRightId(commentsId);
-            else mMetadataGalleryAction.setNextFocusRightId(peopleId);
-            mMetadataGalleryAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
-            mMetadataGalleryAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
-        }
-        if (mMetadataCommentsAction != null) {
-            mMetadataCommentsAction.setNextFocusLeftId(gallery ? R.id.metadataGalleryAction : visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
-            if (people) mMetadataCommentsAction.setNextFocusRightId(peopleId);
-            else mMetadataCommentsAction.setNextFocusRightId(View.NO_ID);
-            mMetadataCommentsAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
-            mMetadataCommentsAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
-        }
-        if (metadataPeople != null) {
-            int previous = comments ? mMetadataCommentsAction.getId() : gallery ? R.id.metadataGalleryAction
-                    : visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep;
-            metadataPeople.setNextFocusLeftId(previous);
-            metadataPeople.setNextFocusRightId(View.NO_ID);
-            metadataPeople.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep);
-            metadataPeople.setNextFocusDownId(mMetadataGalleryNextFocusDownId);
-        }
+        mBinding.tmdbRematch.setNextFocusRightId(View.NO_ID);
     }
 
-    private void initMetadataGalleryAction() {
-        if (mMetadataGalleryAction != null) return;
-        ViewGroup parent = (ViewGroup) mBinding.scroll.getChildAt(0);
-        mMetadataGalleryRow = new LinearLayoutCompat(this);
-        mMetadataGalleryRow.setOrientation(LinearLayoutCompat.HORIZONTAL);
-        mMetadataGalleryRow.setGravity(Gravity.END);
-        mMetadataGalleryRow.setPaddingRelative(ResUtil.dp2px(24), ResUtil.dp2px(8), ResUtil.dp2px(24), 0);
-        mMetadataGalleryRow.setVisibility(View.GONE);
-        mMetadataGalleryAction = new MaterialTextView(this);
-        mMetadataGalleryAction.setId(R.id.metadataGalleryAction);
-        mMetadataGalleryAction.setText(R.string.metadata_gallery_action);
-        mMetadataGalleryAction.setTextColor(mBinding.tmdbRematch.getTextColors());
-        mMetadataGalleryAction.setTextSize(TypedValue.COMPLEX_UNIT_PX, mBinding.tmdbRematch.getTextSize());
-        mMetadataGalleryAction.setTypeface(mBinding.tmdbRematch.getTypeface());
-        mMetadataGalleryAction.setBackgroundResource(R.drawable.selector_video_item);
-        mMetadataGalleryAction.setPaddingRelative(mBinding.tmdbRematch.getPaddingStart(), mBinding.tmdbRematch.getPaddingTop(),
-                mBinding.tmdbRematch.getPaddingEnd(), mBinding.tmdbRematch.getPaddingBottom());
-        mMetadataGalleryAction.setMinWidth(mBinding.tmdbRematch.getMinWidth());
-        mMetadataGalleryAction.setMinHeight(Math.max(ResUtil.dp2px(48), mBinding.tmdbRematch.getMinHeight()));
-        mMetadataGalleryAction.setGravity(mBinding.tmdbRematch.getGravity());
-        mMetadataGalleryAction.setSingleLine(true);
-        mMetadataGalleryAction.setFocusable(true);
-        mMetadataGalleryAction.setFocusableInTouchMode(false);
-        mMetadataGalleryAction.setVisibility(View.GONE);
-        mMetadataGalleryAction.setOnClickListener(view -> showMetadataGallery());
-        mMetadataGalleryRow.addView(mMetadataGalleryAction, new LinearLayoutCompat.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        parent.addView(mMetadataGalleryRow, 0, new LinearLayoutCompat.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        updateMetadataGalleryAction();
-    }
-
-    private void initMetadataCommentsAction() {
-        if (mMetadataCommentsAction != null || mMetadataGalleryRow == null) return;
-        mMetadataCommentsAction = new com.google.android.material.button.MaterialButton(this, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        mMetadataCommentsAction.setId(View.generateViewId());
-        mMetadataCommentsAction.setTag("metadata_comments_action");
-        mMetadataCommentsAction.setText(R.string.metadata_comments_title);
-        mMetadataCommentsAction.setContentDescription(getString(R.string.metadata_comments_title));
-        mMetadataCommentsAction.setTextColor(mBinding.tmdbRematch.getTextColors());
-        mMetadataCommentsAction.setTextSize(TypedValue.COMPLEX_UNIT_PX, mBinding.tmdbRematch.getTextSize());
-        mMetadataCommentsAction.setTypeface(mBinding.tmdbRematch.getTypeface());
-        mMetadataCommentsAction.setBackgroundResource(R.drawable.selector_video_item);
-        mMetadataCommentsAction.setAllCaps(false);
-        mMetadataCommentsAction.setSingleLine(true);
-        mMetadataCommentsAction.setEllipsize(TextUtils.TruncateAt.END);
-        mMetadataCommentsAction.setMinWidth(0);
-        mMetadataCommentsAction.setMinimumWidth(0);
-        mMetadataCommentsAction.setMinHeight(ResUtil.dp2px(52));
-        mMetadataCommentsAction.setInsetTop(0);
-        mMetadataCommentsAction.setInsetBottom(0);
-        mMetadataCommentsAction.setPaddingRelative(ResUtil.dp2px(12), 0, ResUtil.dp2px(12), 0);
-        mMetadataCommentsAction.setFocusable(true);
-        mMetadataCommentsAction.setFocusableInTouchMode(false);
-        mMetadataCommentsAction.setOnClickListener(view -> showMetadataComments());
-        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(120), ResUtil.dp2px(52));
-        params.setMarginStart(ResUtil.dp2px(12));
-        mMetadataGalleryRow.addView(mMetadataCommentsAction, params);
-        updateMetadataCommentsActions();
-    }
-
-    private boolean metadataCommentsAvailable() {
-        return isMetadataSessionBound();
-    }
-
-    private void updateMetadataCommentsActions() {
-        updateMetadataPeopleActions();
-        if (mMetadataCommentsAction == null) return;
-        mMetadataCommentsAction.setVisibility(metadataCommentsAvailable() ? View.VISIBLE : View.GONE);
-        mMetadataGalleryRow.setVisibility(metadataCommentsAvailable() || metadataPeopleAvailable() || mMetadataGalleryAction.getVisibility() == View.VISIBLE
-                ? View.VISIBLE : View.GONE);
-        updateRematchFocusChain();
+    private void initMetadataCommentsView() {
+        ViewGroup parent = (ViewGroup) mBinding.tmdbCrew.getParent();
+        mMetadataCommentsView = new MetadataCommentsView(this);
+        mMetadataCommentsView.setId(View.generateViewId());
+        mMetadataCommentsView.setFocusableInTouchMode(false);
+        mMetadataCommentsView.setBackgroundResource(R.drawable.selector_video_item);
+        mMetadataCommentsView.setTextColors(mBinding.content.getCurrentTextColor(), mBinding.content.getCurrentTextColor());
+        ViewGroup.MarginLayoutParams params = new ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(ResUtil.dp2px(24), 0, ResUtil.dp2px(24), ResUtil.dp2px(16));
+        parent.addView(mMetadataCommentsView, parent.indexOfChild(mBinding.tmdbCrew) + 1, params);
     }
 
     private void showMetadataComments() {
-        if (!metadataCommentsAvailable() || isFinishing() || isDestroyed()) return;
-        mMetadataSession.showCommentsDialog();
+        if (isMetadataSessionBound()) mMetadataSession.showCommentsDialog();
     }
 
-    private void initMetadataPeopleAction() {
-        if (metadataPeople != null || mMetadataGalleryRow == null) return;
-        metadataPeople = new com.google.android.material.button.MaterialButton(this, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        metadataPeople.setId(View.generateViewId());
-        metadataPeople.setTag("metadata_people_action");
-        metadataPeople.setText(R.string.metadata_people);
-        metadataPeople.setContentDescription(getString(R.string.metadata_people));
-        metadataPeople.setTextColor(mBinding.tmdbRematch.getTextColors());
-        metadataPeople.setTextSize(TypedValue.COMPLEX_UNIT_PX, mBinding.tmdbRematch.getTextSize());
-        metadataPeople.setTypeface(mBinding.tmdbRematch.getTypeface());
-        metadataPeople.setBackgroundResource(R.drawable.selector_video_item);
-        metadataPeople.setSupportBackgroundTintList(null);
-        metadataPeople.setAllCaps(false);
-        metadataPeople.setSingleLine(true);
-        metadataPeople.setEllipsize(TextUtils.TruncateAt.END);
-        metadataPeople.setMinWidth(0);
-        metadataPeople.setMinimumWidth(0);
-        metadataPeople.setMinHeight(ResUtil.dp2px(52));
-        metadataPeople.setInsetTop(0);
-        metadataPeople.setInsetBottom(0);
-        metadataPeople.setPaddingRelative(ResUtil.dp2px(12), 0, ResUtil.dp2px(12), 0);
-        metadataPeople.setFocusable(true);
-        metadataPeople.setFocusableInTouchMode(false);
-        metadataPeople.setOnClickListener(view -> showMetadataPeople());
-        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(120), ResUtil.dp2px(52));
-        params.setMarginStart(ResUtil.dp2px(12));
-        mMetadataGalleryRow.addView(metadataPeople, params);
-        updateMetadataPeopleActions();
+    private void applyMetadataContent(MetadataDetailContent content) {
+        mMetadataContent = content == null ? MetadataDetailContent.EMPTY : content;
+        boolean nativeLoaded = mNativeTmdbContentBound && mTmdbUIAdapter != null && mTmdbUIAdapter.isLoaded();
+        mDisplayedTmdbPhotos = mMetadataContent.mergePhotos(nativeLoaded ? mTmdbUIAdapter.getPhotos() : List.of());
+        bindMetadataPeopleRow(mBinding.tmdbCast, R.id.tmdbCastLabel,
+                mMetadataContent.mergeCast(nativeLoaded ? mTmdbUIAdapter.getCast() : List.of()));
+        bindMetadataPeopleRow(mBinding.tmdbCrew, R.id.tmdbCrewLabel,
+                mMetadataContent.mergeCrew(nativeLoaded ? mTmdbUIAdapter.getCreators() : List.of()));
+        if (mDisplayedTmdbPhotos.isEmpty()) {
+            clearTmdbGrid(mBinding.tmdbPhotos, R.id.tmdbPhotosLabel);
+        } else {
+            ArrayObjectAdapter adapter = new ArrayObjectAdapter(new com.fongmi.android.tv.ui.presenter.TmdbPhotoPresenter(this::onTmdbPhotoClick));
+            adapter.addAll(0, mDisplayedTmdbPhotos);
+            mBinding.tmdbPhotos.setAdapter(new ItemBridgeAdapter(adapter));
+            mBinding.tmdbPhotos.setVisibility(View.VISIBLE);
+            View label = mBinding.getRoot().findViewById(R.id.tmdbPhotosLabel);
+            if (label != null) label.setVisibility(View.VISIBLE);
+        }
+        if (mMetadataCommentsView != null) mMetadataCommentsView.bind(mMetadataContent, this::showMetadataComments);
+        applyTmdbRowFocusChain();
+        updateRatingChipFocus();
     }
 
-    private boolean metadataPeopleAvailable() {
-        return isMetadataSessionBound();
-    }
-
-    private void updateMetadataPeopleActions() {
-        if (metadataPeople == null) return;
-        metadataPeople.setVisibility(metadataPeopleAvailable() ? View.VISIBLE : View.GONE);
-        mMetadataGalleryRow.setVisibility(metadataPeopleAvailable() || metadataCommentsAvailable() || mMetadataGalleryAction.getVisibility() == View.VISIBLE
-                ? View.VISIBLE : View.GONE);
-        updateRematchFocusChain();
-    }
-
-    private void showMetadataPeople() {
-        if (!metadataPeopleAvailable() || isFinishing() || isDestroyed()) return;
-        mMetadataSession.showPeopleDialog();
-    }
-
-    private void applyMetadataPhotos(List<String> photos) {
-        mMetadataPhotos = isMetadataSessionBound() && photos != null ? List.copyOf(photos) : List.of();
-        if (mMetadataPhotos.isEmpty()) dismissMetadataGallery();
-        else if (mMetadataGalleryDialog != null) mMetadataGalleryDialog.setPhotos(mMetadataPhotos);
-        updateMetadataGalleryAction();
-    }
-
-    private void updateMetadataGalleryAction() {
-        if (mMetadataGalleryAction == null) return;
-        mMetadataGalleryAction.setVisibility(isMetadataSessionBound() && !mMetadataPhotos.isEmpty() ? View.VISIBLE : View.GONE);
-        mMetadataGalleryRow.setVisibility(mMetadataGalleryAction.getVisibility());
-        updateMetadataCommentsActions();
-        updateRematchFocusChain();
-    }
-
-    private void showMetadataGallery() {
-        if (!isMetadataSessionBound() || mMetadataPhotos.isEmpty()) return;
-        dismissMetadataGallery();
-        mMetadataGalleryDialog = MetadataGalleryDialog.show(this, mMetadataPhotos);
-    }
-
-    private void dismissMetadataGallery() {
-        if (mMetadataGalleryDialog != null) mMetadataGalleryDialog.dismiss();
-        mMetadataGalleryDialog = null;
-    }
-
-    private void clearMetadataGallery() {
-        mMetadataPhotos = List.of();
-        dismissMetadataGallery();
-        updateMetadataGalleryAction();
+    private void bindMetadataPeopleRow(HorizontalGridView row, int labelId, List<com.fongmi.android.tv.bean.TmdbPerson> people) {
+        if (people.isEmpty()) {
+            clearTmdbGrid(row, labelId);
+            return;
+        }
+        ArrayObjectAdapter adapter = new ArrayObjectAdapter(new com.fongmi.android.tv.ui.presenter.TmdbCastPresenter(this::onTmdbPersonClick));
+        adapter.addAll(0, people);
+        row.setAdapter(new ItemBridgeAdapter(adapter));
+        row.setVisibility(View.VISIBLE);
+        View label = mBinding.getRoot().findViewById(labelId);
+        if (label != null) label.setVisibility(View.VISIBLE);
     }
 
     private boolean isMetadataSessionBound() {
@@ -3573,11 +3429,13 @@ private boolean runtimeHasSourceBundle;
         if (isCast() || SiteApi.PUSH.equals(getKey()) || AudioUtil.isAudioSiteEnabled(getKey())
                 || isShortDramaSiteEnabled(getKey()) || isIntentTmdbPlayback() || mAudioStageVisible) return;
         captureLegacyMetadataDisplay();
-        if (mMetadataSession == null) mMetadataSession = new DetailMetadataSession(this, this::applyDetailMetadataOverlay, this::applyMetadataPhotos);
+        if (mMetadataSession == null) {
+            mMetadataSession = new DetailMetadataSession(this, this::applyDetailMetadataOverlay);
+            mMetadataSession.setContentRenderer(this::applyMetadataContent);
+        }
         mMetadataSession.bind(MetadataAccess.currentResource(getKey(), getId()), query, raw,
                 sourceBundle == null ? null : TmdbMetadataProvider.fromBundle(sourceBundle));
         setTmdbRematchVisible(false);
-        updateMetadataCommentsActions();
     }
 
     private void updateMetadataTmdb() {
@@ -3590,7 +3448,7 @@ private boolean runtimeHasSourceBundle;
     }
 
     private void resetMetadataSession() {
-        clearMetadataGallery();
+        applyMetadataContent(MetadataDetailContent.EMPTY);
         if (mMetadataActionDialog != null) mMetadataActionDialog.dismiss();
         mMetadataActionDialog = null;
         restoreLegacyMetadataDisplay();
@@ -3598,11 +3456,12 @@ private boolean runtimeHasSourceBundle;
         mLegacyMetadataText.clear();
         mLegacyMetadataVisibility.clear();
         if (mMetadataSession != null) mMetadataSession.reset();
-        updateMetadataCommentsActions();
+        mNativeTmdbContentBound = false;
+        applyMetadataContent(MetadataDetailContent.EMPTY);
     }
 
     private void closeMetadataSession() {
-        clearMetadataGallery();
+        applyMetadataContent(MetadataDetailContent.EMPTY);
         if (mMetadataActionDialog != null) mMetadataActionDialog.dismiss();
         if (mMetadataSession != null) mMetadataSession.close();
     }
@@ -5275,6 +5134,7 @@ private boolean runtimeHasSourceBundle;
                 R.id.tmdbPosters,
                 R.id.tmdbRelatedVideos,
                 R.id.tmdbCrew,
+                mMetadataCommentsView == null ? View.NO_ID : mMetadataCommentsView.getId(),
                 R.id.tmdbRecommendations,
                 R.id.tmdbPersonalTmdbRecommendations,
                 R.id.tmdbPersonalDoubanRecommendations,
@@ -8375,7 +8235,6 @@ private boolean runtimeHasSourceBundle;
         mBinding.following.setNextFocusDownId(target);
         mBinding.change1.setNextFocusDownId(target);
         mBinding.tmdbRematch.setNextFocusDownId(target);
-        mMetadataGalleryNextFocusDownId = target;
         updateRematchFocusChain();
     }
 
@@ -8385,51 +8244,6 @@ private boolean runtimeHasSourceBundle;
 
         boolean hasTmdbContent = false;
         View lastVisibleGrid = null;
-
-        // 演员
-        java.util.List<com.fongmi.android.tv.bean.TmdbPerson> cast = mTmdbUIAdapter.getCast();
-        if (!cast.isEmpty()) {
-            androidx.leanback.widget.ArrayObjectAdapter castAdapter = new androidx.leanback.widget.ArrayObjectAdapter(
-                new com.fongmi.android.tv.ui.presenter.TmdbCastPresenter(this::onTmdbPersonClick)
-            );
-            castAdapter.addAll(0, cast);
-            mBinding.tmdbCast.setAdapter(new androidx.leanback.widget.ItemBridgeAdapter(castAdapter));
-            mBinding.tmdbCast.setVisibility(View.VISIBLE);
-            View castLabel = mBinding.getRoot().findViewById(R.id.tmdbCastLabel);
-            if (castLabel != null) castLabel.setVisibility(View.VISIBLE);
-            if (lastVisibleGrid == null) setDetailButtonsNextFocus(R.id.tmdbCast);
-            lastVisibleGrid = mBinding.tmdbCast;
-            hasTmdbContent = true;
-        } else {
-            mBinding.tmdbCast.setVisibility(View.GONE);
-            View castLabel = mBinding.getRoot().findViewById(R.id.tmdbCastLabel);
-            if (castLabel != null) castLabel.setVisibility(View.GONE);
-        }
-
-        // 剧照
-        java.util.List<String> photos = mTmdbUIAdapter.getPhotos();
-        if (!photos.isEmpty()) {
-            androidx.leanback.widget.ArrayObjectAdapter photosAdapter = new androidx.leanback.widget.ArrayObjectAdapter(
-                new com.fongmi.android.tv.ui.presenter.TmdbPhotoPresenter(this::onTmdbPhotoClick)
-            );
-            photosAdapter.addAll(0, photos);
-            mBinding.tmdbPhotos.setAdapter(new androidx.leanback.widget.ItemBridgeAdapter(photosAdapter));
-            mBinding.tmdbPhotos.setVisibility(View.VISIBLE);
-            View photosLabel = mBinding.getRoot().findViewById(R.id.tmdbPhotosLabel);
-            if (photosLabel != null) photosLabel.setVisibility(View.VISIBLE);
-            if (lastVisibleGrid == null) setDetailButtonsNextFocus(R.id.tmdbPhotos);
-
-            // 动态设置上一个Grid的nextFocusDown
-            if (lastVisibleGrid != null) {
-                lastVisibleGrid.setNextFocusDownId(R.id.tmdbPhotos);
-            }
-            lastVisibleGrid = mBinding.tmdbPhotos;
-            if (!hasTmdbContent) hasTmdbContent = true;
-        } else {
-            mBinding.tmdbPhotos.setVisibility(View.GONE);
-            View photosLabel = mBinding.getRoot().findViewById(R.id.tmdbPhotosLabel);
-            if (photosLabel != null) photosLabel.setVisibility(View.GONE);
-        }
 
         // 海报
         java.util.List<String> posters = mTmdbUIAdapter.getPosters();
@@ -8464,31 +8278,6 @@ private boolean runtimeHasSourceBundle;
             if (!hasTmdbContent) hasTmdbContent = true;
         }
 
-
-        // 主创团队
-        java.util.List<com.fongmi.android.tv.bean.TmdbPerson> creators = mTmdbUIAdapter.getCreators();
-        if (!creators.isEmpty()) {
-            androidx.leanback.widget.ArrayObjectAdapter crewAdapter = new androidx.leanback.widget.ArrayObjectAdapter(
-                new com.fongmi.android.tv.ui.presenter.TmdbCastPresenter(this::onTmdbPersonClick)
-            );
-            crewAdapter.addAll(0, creators);
-            mBinding.tmdbCrew.setAdapter(new androidx.leanback.widget.ItemBridgeAdapter(crewAdapter));
-            mBinding.tmdbCrew.setVisibility(View.VISIBLE);
-            View crewLabel = mBinding.getRoot().findViewById(R.id.tmdbCrewLabel);
-            if (crewLabel != null) crewLabel.setVisibility(View.VISIBLE);
-            if (lastVisibleGrid == null) setDetailButtonsNextFocus(R.id.tmdbCrew);
-
-            // 动态设置上一个Grid的nextFocusDown
-            if (lastVisibleGrid != null) {
-                lastVisibleGrid.setNextFocusDownId(R.id.tmdbCrew);
-            }
-            lastVisibleGrid = mBinding.tmdbCrew;
-            if (!hasTmdbContent) hasTmdbContent = true;
-        } else {
-            mBinding.tmdbCrew.setVisibility(View.GONE);
-            View crewLabel = mBinding.getRoot().findViewById(R.id.tmdbCrewLabel);
-            if (crewLabel != null) crewLabel.setVisibility(View.GONE);
-        }
 
         // 猜你喜欢
         java.util.List<com.fongmi.android.tv.bean.TmdbItem> recommendations = mTmdbUIAdapter.getRecommendations();
@@ -8537,11 +8326,10 @@ private boolean runtimeHasSourceBundle;
             mBinding.searchDetail.setNextFocusDownId(R.id.flag);
             mBinding.change1.setNextFocusDownId(R.id.flag);
             mBinding.tmdbRematch.setNextFocusDownId(R.id.flag);
-            mMetadataGalleryNextFocusDownId = R.id.flag;
             updateRematchFocusChain();
         }
 
-        SpiderDebug.log("tmdb-tv", "绑定完成: 演员=%d 剧照=%d 海报=%d 主创=%d 推荐=%d 个性TMDB=%d 个性豆瓣=%d 个性智能=%d", cast.size(), photos.size(), posters.size(), creators.size(), recommendations.size(), personalTmdbRecommendations.size(), personalDoubanRecommendations.size(), personalAiRecommendations.size());
+        SpiderDebug.log("tmdb-tv", "绑定完成: 演员=%d 剧照=%d 海报=%d 主创=%d 推荐=%d 个性TMDB=%d 个性豆瓣=%d 个性智能=%d", mTmdbUIAdapter.getCast().size(), mTmdbUIAdapter.getPhotos().size(), posters.size(), mTmdbUIAdapter.getCreators().size(), recommendations.size(), personalTmdbRecommendations.size(), personalDoubanRecommendations.size(), personalAiRecommendations.size());
         applyTmdbRowFocusChain();
         updateFocus();
 
@@ -8553,6 +8341,8 @@ private boolean runtimeHasSourceBundle;
 
         // TMDB 数据全部绑定完成，揭开遮罩并应用 TMDB 字段
         finishTmdbDetail();
+        mNativeTmdbContentBound = true;
+        applyMetadataContent(mMetadataContent);
         requestIntroSkipPlan();
     }
 
@@ -9378,12 +9168,13 @@ private boolean runtimeHasSourceBundle;
 
     private void onTmdbPersonClick(com.fongmi.android.tv.bean.TmdbPerson person) {
         if (person == null) return;
+        if (mMetadataSession != null && mMetadataSession.showPerson(person)) return;
         com.fongmi.android.tv.ui.dialog.TmdbPersonDialog.show(this, person, getSite());
     }
 
     private void onTmdbPhotoClick(String url, int position) {
         if (TextUtils.isEmpty(url)) return;
-        java.util.List<String> photos = mTmdbUIAdapter.getPhotos();
+        java.util.List<String> photos = mDisplayedTmdbPhotos;
         int selected = Math.max(0, photos.indexOf(url));
         com.fongmi.android.tv.ui.dialog.PhotoViewerDialog.show(this, photos, selected, null);
     }
@@ -10369,7 +10160,7 @@ private boolean runtimeHasSourceBundle;
 
     @Override
     protected void onStop() {
-        clearMetadataGallery();
+        applyMetadataContent(MetadataDetailContent.EMPTY);
         cancelTvTouch();
         mNextEpisodePreloadForeground = false;
         resetNextEpisodePreload();

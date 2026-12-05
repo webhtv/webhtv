@@ -87,6 +87,8 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
     private List<Credit> credits;
     private FutureTask<Void> pending;
     private boolean viewingPhoto;
+    private Credit initialPerson;
+    private Runnable onDismissAction;
     private volatile boolean closed;
 
     public static MetadataPeopleDialog show(FragmentActivity activity, MetadataRepository repository,
@@ -100,6 +102,15 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
                                             Executor worker, Executor ui) {
         MetadataPeopleDialog panel = new MetadataPeopleDialog(activity, repository, resource, query,
                 resourceCurrent, worker, ui);
+        panel.show();
+        return panel;
+    }
+
+    public static MetadataPeopleDialog showPerson(FragmentActivity activity, MetadataRepository repository,
+                                                  Resource resource, Query query, Credit person,
+                                                  Supplier<Resource> current, Executor worker, Executor ui) {
+        MetadataPeopleDialog panel = new MetadataPeopleDialog(activity, repository, resource, query, current, worker, ui);
+        panel.initialPerson = person;
         panel.show();
         return panel;
     }
@@ -171,14 +182,15 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
         sources = repository.peopleSources(resource);
         sourceButtons();
         configureWindow();
-        if (!sources.isEmpty()) switchSource(sources.get(0));
+        if (initialPerson != null && sources.contains(initialPerson.ref().source())) switchSource(initialPerson.ref().source());
+        else if (initialPerson == null && !sources.isEmpty()) switchSource(sources.get(0));
         else { requests.select("credits"); render(); }
     }
 
     private void sourceButtons() {
         for (Source value : List.of(Source.TMDB, Source.DOUBAN, Source.BANGUMI)) {
             TextView button = sourceButton(value);
-            button.setVisibility(sources.contains(value) ? View.VISIBLE : View.GONE);
+            button.setVisibility(initialPerson == null && sources.contains(value) ? View.VISIBLE : View.GONE);
             button.setSelected(source == value);
             button.setOnClickListener(view -> switchSource(value));
         }
@@ -230,7 +242,7 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
     private void back() {
         if (!current()) return;
         if (viewingPhoto) { hidePhoto(); render(); return; }
-        if (person == null) { dismiss(); return; }
+        if (person == null || initialPerson != null) { dismiss(); return; }
         cancel();
         person = null;
         personName = null;
@@ -304,8 +316,16 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
                 scope = resultScope;
                 if (resultFailure != null) requests.fail(token, resultFailure);
                 else {
-                    requests.complete(token, result, empty(result));
-                    if (section.equals("credits") && result instanceof List<?>) credits = (List<Credit>) result;
+                    requests.complete(token, result, initialPerson != null && section.equals("credits") || empty(result));
+                    if (section.equals("credits") && result instanceof List<?>) {
+                        credits = (List<Credit>) result;
+                        if (initialPerson != null) {
+                            for (Credit credit : credits) if (credit.ref().equals(initialPerson.ref())) {
+                                openPerson(credit);
+                                return;
+                            }
+                        }
+                    }
                 }
                 render();
             });
@@ -336,13 +356,13 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
         boolean biography = detail && "biography".equals(section);
         boolean photos = detail && "photos".equals(section);
         boolean loaded = "ready".equals(status) || "empty".equals(status);
-        binding.peopleTitle.setText(detail ? personName : activity.getString(R.string.metadata_people));
+        binding.peopleTitle.setText(detail ? personName : initialPerson != null ? initialPerson.name() : activity.getString(R.string.metadata_people));
         binding.peopleTabs.setVisibility(detail ? View.VISIBLE : View.GONE);
         binding.peopleBiography.setSelected(biography);
         binding.peoplePhotos.setSelected(photos);
         binding.peopleWorks.setSelected(detail && "works".equals(section));
         binding.peopleBiographyScroll.setVisibility(biography && loaded ? View.VISIBLE : View.GONE);
-        binding.peopleList.setVisibility(!biography && loaded && !viewingPhoto ? View.VISIBLE : View.GONE);
+        binding.peopleList.setVisibility((initialPerson == null || detail) && !biography && loaded && !viewingPhoto ? View.VISIBLE : View.GONE);
         binding.peopleRetry.setVisibility(!loaded && !"loading".equals(status) && source != null ? View.VISIBLE : View.GONE);
         binding.peopleClose.setVisibility(View.VISIBLE);
         binding.peopleBack.setVisibility(View.VISIBLE);
@@ -423,6 +443,11 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
         pending = null;
     }
 
+    public void setOnDismissAction(Runnable action) {
+        if (closed) { if (action != null) action.run(); }
+        else onDismissAction = action;
+    }
+
     public boolean isShowing() { return !closed && dialog.isShowing(); }
     public void dismiss() {
         release();
@@ -441,6 +466,9 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
         EventBus.getDefault().unregister(this);
         activity.getLifecycle().removeObserver(this);
         handler.removeCallbacksAndMessages(null);
+        Runnable action = onDismissAction;
+        onDismissAction = null;
+        if (action != null) action.run();
         activity.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(resize);
         if (dialog.getWindow() != null) dialog.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(resize);
     }

@@ -904,6 +904,12 @@
                             android:paddingEnd="8dp"
                             android:visibility="gone" />
 
+                        <com.fongmi.android.tv.ui.custom.MetadataCommentsView
+                            android:id="@+id/metadataCommentsSection"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:visibility="gone" />
+
                         <TextView
                             android:id="@+id/relatedTitle"
                             android:layout_width="match_parent"

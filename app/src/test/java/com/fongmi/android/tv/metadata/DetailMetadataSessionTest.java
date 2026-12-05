@@ -280,6 +280,42 @@ public class DetailMetadataSessionTest {
         assertTrue(photos.get(photos.size() - 1).isEmpty());
     }
 
+    private void observeContent(DetailMetadataSession.Engine engine, List<com.fongmi.android.tv.metadata.MetadataDetailContent> output) throws Exception {
+        var field = DetailMetadataSession.Engine.class.getDeclaredField("renderContent");
+        field.setAccessible(true);
+        field.set(engine, (java.util.function.Consumer<com.fongmi.android.tv.metadata.MetadataDetailContent>) output::add);
+    }
+
+    @Test public void inlineContentUsesSameResourceAndPolicyGuardAndClearsOnReset() throws Exception {
+        var content = new ArrayList<com.fongmi.android.tv.metadata.MetadataDetailContent>();
+        observeContent(session, content);
+        session.bind(ONE, QUERY, data("Raw"), null);
+        work.next(); ui.drain();
+        assertEquals(List.of(com.fongmi.android.tv.metadata.MetadataDetailContent.EMPTY), content);
+        work.next();
+        config = "changed";
+        ui.drain();
+        assertEquals("Wrong resource cannot receive inline content", 1, content.size());
+        session.reset(); ui.drain();
+        assertEquals(com.fongmi.android.tv.metadata.MetadataDetailContent.EMPTY, content.get(content.size() - 1));
+    }
+
+    @Test public void inlineContentRejectsQueuedPinAndRevisionChanges() throws Exception {
+        var content = new ArrayList<com.fongmi.android.tv.metadata.MetadataDetailContent>();
+        var revision = new java.util.concurrent.atomic.AtomicLong();
+        var engine = new DetailMetadataSession.Engine(repository, work, ui, r -> r, () -> enabled, revision::get, renders::add);
+        observeContent(engine, content);
+        engine.bind(ONE, QUERY, data("Raw"), null); work.next(); ui.drain(); work.next();
+        repository.pin(ONE, new Identity(Source.DOUBAN, MediaType.MOVIE, "99")); ui.drain();
+        assertEquals(1, content.size());
+        engine.refresh(); work.next(); ui.drain(); work.next();
+        revision.incrementAndGet(); ui.drain();
+        assertEquals("Only clears; stale content stays rejected", 2, content.size());
+        enabled = false; engine.refresh(); ui.drain();
+        assertTrue(content.stream().allMatch(c -> c.equals(com.fongmi.android.tv.metadata.MetadataDetailContent.EMPTY)));
+        assertTrue(work.tasks.isEmpty());
+    }
+
     @Test public void oldTwoCallbackEngineDoesNotScheduleUnobservedGalleryFetches() {
         session.bind(ONE, QUERY, data("Raw"), null);
         work.next(); ui.drain();
@@ -327,6 +363,56 @@ public class DetailMetadataSessionTest {
             }
         }
     }
+    @Test public void personScopeSuspendsQueuedInlineLoadAndNativeRebindUntilDismiss() throws Exception {
+        var content = new ArrayList<com.fongmi.android.tv.metadata.MetadataDetailContent>();
+        observeContent(session, content);
+        session.bind(ONE, QUERY, data("Raw"), null);
+        work.next(); ui.drain();
+        assertFalse(work.tasks.isEmpty());
+        session.suspendPeopleContent();
+        work.drain(); ui.drain();
+        assertEquals(1, content.size());
+        session.updateTmdb(data("Native later"));
+        work.drain(); ui.drain();
+        assertTrue("Native rebind cannot queue people while dialog owns scope", work.tasks.isEmpty());
+        assertEquals(2, content.size());
+        session.resumePeopleContent();
+        work.drain(); ui.drain();
+        assertFalse("Dismiss resumes content work", work.tasks.isEmpty());
+        work.drain(); ui.drain();
+        assertEquals(4, content.size());
+    }
+
+    @Test public void cancelledRunningInlineWorkDrainsBeforePersonScopeAcquisition() throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var person = new java.util.concurrent.CountDownLatch(1);
+        var order = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        try {
+            var engine = new DetailMetadataSession.Engine(repository, pool, Runnable::run, requested -> ONE, () -> true, ignored -> {});
+            var field = DetailMetadataSession.Engine.class.getDeclaredField("peopleWorker");
+            field.setAccessible(true);
+            Executor serial = (Executor) field.get(engine);
+            var running = new java.util.concurrent.FutureTask<Void>(() -> {
+                started.countDown();
+                boolean done = false;
+                while (!done) try { done = release.await(5, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+                order.add("inline-cleanup");
+                return null;
+            });
+            serial.execute(running);
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            running.cancel(true);
+            engine.suspendPeopleContent();
+            serial.execute(() -> { order.add("person-scope"); person.countDown(); });
+            assertEquals(1, person.getCount());
+            release.countDown();
+            assertTrue(person.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(List.of("inline-cleanup", "person-scope"), order);
+        } finally { release.countDown(); pool.shutdownNow(); }
+    }
+
     private DetailMetadata last() { return renders.get(renders.size() - 1); }
     private static DetailMetadata data(String title) { return new DetailMetadata(title, "", "", "", 0, "", "", "", "", null); }
     private static class Queue implements Executor {

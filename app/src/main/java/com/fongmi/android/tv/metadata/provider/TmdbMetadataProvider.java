@@ -147,7 +147,8 @@ public final class TmdbMetadataProvider implements MetadataProvider {
                 JsonObject row = peopleObject(element);
                 Ref ref = new Ref(Source.TMDB, peopleId(row), EntityKind.PERSON);
                 result.add(new Credit(ref, requiredPeopleText(row, "name"), peopleRole(row, "cast".equals(section)),
-                        peopleImage(detailString(row, "profile_path"), config.getImageBase())));
+                        peopleImage(detailString(row, "profile_path"), config.getImageBase()),
+                        "cast".equals(section) ? CreditKind.CAST : CreditKind.CREW));
             }
             return List.copyOf(result);
         });

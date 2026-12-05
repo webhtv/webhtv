@@ -93,6 +93,7 @@ import com.fongmi.android.tv.bean.TmdbConfig;
 import com.fongmi.android.tv.bean.TmdbSourcePayload;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.metadata.DetailMetadata;
+import com.fongmi.android.tv.metadata.MetadataDetailContent;
 import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.provider.TmdbMetadataProvider;
 import com.fongmi.android.tv.ui.helper.DetailMetadataSession;
@@ -172,7 +173,6 @@ import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeGridDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
 import com.fongmi.android.tv.ui.dialog.InfoDialog;
-import com.fongmi.android.tv.ui.dialog.MetadataGalleryDialog;
 import com.fongmi.android.tv.ui.dialog.LutPanelDialog;
 import com.fongmi.android.tv.ui.dialog.MultiThreadProxyDialog;
 import com.fongmi.android.tv.ui.dialog.QuickSearchDialog;
@@ -655,17 +655,8 @@ private int mAudioBackgroundRandomNonce;
     private boolean mTmdbTabletLayoutApplied = false;
     private MaterialButton mFusionThemeButton;
     private com.google.android.material.textview.MaterialTextView mMetadataMatchButton;
-    private com.google.android.material.textview.MaterialTextView mMetadataGalleryButton;
-    private ViewGroup.LayoutParams mMetadataGalleryActionRowParams;
-    private MaterialButton mMetadataHeaderGalleryButton;
-    private MaterialButton metadataPeople;
-    private MaterialButton metadataPeopleHeader;
-    private LinearLayoutCompat metadataPeopleRow;
-    private MaterialButton mMetadataCommentsButton;
-    private MaterialButton mMetadataHeaderCommentsButton;
-    private ViewGroup.LayoutParams mMetadataCommentsActionRowParams;
-    private MetadataGalleryDialog mMetadataGalleryDialog;
-    private List<String> mMetadataPhotos = List.of();
+    private MetadataDetailContent mMetadataContent = MetadataDetailContent.EMPTY;
+    private com.fongmi.android.tv.ui.custom.TmdbHeaderView mMetadataContentHeader;
     private DetailMetadata mMetadataOverlay;
     private final List<Runnable> mMetadataRestore = new ArrayList<>();
     private DetailMetadataSession mMetadataSession;
@@ -1518,7 +1509,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void applySourceOnlyActionVisibility() {
-        updateMetadataGalleryActions();
+        refreshMetadataContent();
         if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
         View rematch = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbRematch);
         boolean available = metadataEligible() && mMetadataSession != null && mMetadataSession.isBound();
@@ -1748,7 +1739,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     @Override
     protected void onNewIntent(Intent intent) {
-        clearMetadataGallery();
+        clearMetadataContent();
         if (mAudioMiniMode && (intent.getFlags() & Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0 && miniTrack() != null) {
             mAudioMiniExpanding = true;
             super.onNewIntent(intent);
@@ -1862,10 +1853,8 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setVideoView();
         setViewModel();
         initMetadataMatchAction();
-        initMetadataGalleryAction();
-        initMetadataCommentsAction();
-        initMetadataPeopleAction();
-        mMetadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay, this::applyMetadataPhotos);
+        mMetadataSession = new DetailMetadataSession(this, this::applyMetadataOverlay);
+        mMetadataSession.setContentRenderer(this::applyMetadataContent);
         initTmdbMode();
         setShortDisplay();
         if (hasInitialPreview()) showInitialPreview();
@@ -3140,347 +3129,38 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mMetadataMatchButton.setVisibility(View.GONE);
     }
 
-    private void initMetadataGalleryAction() {
-        if (mMetadataGalleryButton != null || mBinding.actionRow == null) return;
-        mMetadataGalleryButton = new com.google.android.material.textview.MaterialTextView(this);
-        mMetadataGalleryButton.setId(R.id.metadataGalleryAction);
-        mMetadataGalleryButton.setText(R.string.metadata_gallery_action);
-        mMetadataGalleryButton.setContentDescription(getString(R.string.metadata_gallery_action));
-        mMetadataGalleryButton.setAllCaps(false);
-        mMetadataGalleryButton.setFocusable(false);
-        mMetadataGalleryButton.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        mMetadataGalleryButton.setBackground(mBinding.search.getBackground().getConstantState().newDrawable());
-        mMetadataGalleryButton.setGravity(Gravity.CENTER);
-        mMetadataGalleryButton.setMaxLines(2);
-        Drawable icon = androidx.core.content.ContextCompat.getDrawable(this, android.R.drawable.ic_menu_gallery);
-        if (icon != null) {
-            icon = icon.mutate();
-            icon.setTint(Color.WHITE);
-            icon.setBounds(0, 0, ResUtil.dp2px(24), ResUtil.dp2px(24));
+    private void applyMetadataContent(MetadataDetailContent content) {
+        mMetadataContent = isMetadataSessionBound() && content != null ? content : MetadataDetailContent.EMPTY;
+        refreshMetadataContent();
+    }
+
+    private void refreshMetadataContent() {
+        if (mBinding == null) return;
+        if (mTmdbHeaderView != null) {
+            mTmdbHeaderView.setMetadataPersonRouter(person -> mMetadataSession != null && mMetadataSession.showPerson(person));
+            mTmdbHeaderView.setMetadataCommentsAction(() -> { if (mMetadataSession != null) mMetadataSession.showCommentsDialog(); });
+            mTmdbHeaderView.setMetadataContent(mMetadataContent);
         }
-        mMetadataGalleryButton.setCompoundDrawables(null, icon, null, null);
-        mMetadataGalleryButton.setTextColor(Color.WHITE);
-        mMetadataGalleryButton.setTextSize(12);
-        mMetadataGalleryButton.setOnClickListener(view -> showMetadataGallery());
-        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(0, ResUtil.dp2px(48), 1);
-        params.setMargins(ResUtil.dp2px(4), 0, 0, 0);
-        mMetadataGalleryActionRowParams = params;
-        mBinding.actionRow.addView(mMetadataGalleryButton, params);
-        mMetadataGalleryButton.setVisibility(View.GONE);
-    }
-
-    private void initMetadataCommentsAction() {
-        if (mMetadataCommentsButton != null || mBinding.actionRow == null) return;
-        mMetadataCommentsButton = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        mMetadataCommentsButton.setId(View.generateViewId());
-        mMetadataCommentsButton.setTag("metadata_comments_action");
-        mMetadataCommentsButton.setText(R.string.metadata_comments_title);
-        mMetadataCommentsButton.setContentDescription(getString(R.string.metadata_comments_title));
-        mMetadataCommentsButton.setAllCaps(false);
-        mMetadataCommentsButton.setFocusableInTouchMode(false);
-        mMetadataCommentsButton.setTextColor(Color.WHITE);
-        mMetadataCommentsButton.setTextSize(12);
-        mMetadataCommentsButton.setSingleLine(true);
-        mMetadataCommentsButton.setEllipsize(TextUtils.TruncateAt.END);
-        mMetadataCommentsButton.setMinWidth(0);
-        mMetadataCommentsButton.setMinimumWidth(0);
-        mMetadataCommentsButton.setMinHeight(ResUtil.dp2px(52));
-        mMetadataCommentsButton.setPaddingRelative(ResUtil.dp2px(4), 0, ResUtil.dp2px(4), 0);
-        mMetadataCommentsButton.setInsetTop(0);
-        mMetadataCommentsButton.setInsetBottom(0);
-        mMetadataCommentsButton.setBackground(mBinding.search.getBackground().getConstantState().newDrawable());
-        mMetadataCommentsButton.setBackgroundTintList(mBinding.search.getBackgroundTintList());
-        Drawable icon = androidx.core.content.ContextCompat.getDrawable(this, android.R.drawable.ic_menu_edit);
-        mMetadataCommentsButton.setIcon(icon);
-        mMetadataCommentsButton.setIconTint(android.content.res.ColorStateList.valueOf(Color.WHITE));
-        mMetadataCommentsButton.setIconSize(ResUtil.dp2px(24));
-        mMetadataCommentsButton.setIconPadding(0);
-        mMetadataCommentsButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_TOP);
-        mMetadataCommentsButton.setOnClickListener(view -> showMetadataComments());
-        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(0, ResUtil.dp2px(52), 1);
-        params.setMarginStart(ResUtil.dp2px(4));
-        mMetadataCommentsActionRowParams = params;
-        mBinding.actionRow.addView(mMetadataCommentsButton, params);
-        mMetadataCommentsButton.setVisibility(View.GONE);
-    }
-
-    private void initMetadataHeaderCommentsAction() {
-        if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
-        ViewGroup actions = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
-        if (actions == null || mMetadataHeaderCommentsButton != null && mMetadataHeaderCommentsButton.getParent() == actions) return;
-        mMetadataHeaderCommentsButton = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        mMetadataHeaderCommentsButton.setId(View.generateViewId());
-        mMetadataHeaderCommentsButton.setTag("metadata_comments_action");
-        mMetadataHeaderCommentsButton.setFocusableInTouchMode(false);
-        mMetadataHeaderCommentsButton.setText(R.string.metadata_comments_title);
-        mMetadataHeaderCommentsButton.setContentDescription(getString(R.string.metadata_comments_title));
-        mMetadataHeaderCommentsButton.setAllCaps(false);
-        mMetadataHeaderCommentsButton.setTextSize(13);
-        mMetadataHeaderCommentsButton.setMinWidth(ResUtil.dp2px(60));
-        mMetadataHeaderCommentsButton.setOnClickListener(view -> showMetadataComments());
-        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ResUtil.dp2px(52));
-        params.setMarginStart(ResUtil.dp2px(10));
-        actions.addView(mMetadataHeaderCommentsButton, params);
-        mMetadataHeaderCommentsButton.setVisibility(View.GONE);
-    }
-
-    private boolean metadataCommentsAvailable() {
-        return metadataEligible() && mMetadataSession != null && mMetadataSession.isBound();
-    }
-
-    private void updateMetadataCommentsActions() {
-        updateMetadataPeopleActions();
-        boolean available = metadataCommentsAvailable();
-        boolean nativeAction = isMetadataGalleryHostVisible(mBinding.actionRow);
-        View headerActions = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
-                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
-        View headerActionScroll = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
-                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActionsScroll);
-        boolean headerActionHost = isMetadataGalleryHostVisible(headerActions) && isMetadataGalleryHostVisible(headerActionScroll);
-        boolean showNativeFallback = available && !nativeAction && !headerActionHost;
-        moveNativeMetadataCommentsAction(showNativeFallback);
-        if (mMetadataCommentsButton != null) mMetadataCommentsButton.setVisibility(available && (nativeAction || showNativeFallback) ? View.VISIBLE : View.GONE);
-        if (mMetadataHeaderCommentsButton != null) {
-            mMetadataHeaderCommentsButton.setVisibility(available && !nativeAction && headerActionHost ? View.VISIBLE : View.GONE);
-            MaterialButton rematch = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbRematch);
-            if (rematch != null) {
-                mMetadataHeaderCommentsButton.setTextColor(rematch.getTextColors());
-                mMetadataHeaderCommentsButton.setBackgroundTintList(rematch.getBackgroundTintList());
-                mMetadataHeaderCommentsButton.setStrokeColor(rematch.getStrokeColor());
-                mMetadataHeaderCommentsButton.setStrokeWidth(rematch.getStrokeWidth());
-                mMetadataHeaderCommentsButton.setCornerRadius(rematch.getCornerRadius());
-                mMetadataHeaderCommentsButton.setRippleColor(rematch.getRippleColor());
-            }
+        boolean nativeHeader = mTmdbHeaderView != null && mTmdbHeaderView.getHeaderRoot() != null
+                && mTmdbHeaderView.getHeaderRoot().getVisibility() == View.VISIBLE;
+        boolean available = !mMetadataContent.photos().isEmpty() || !mMetadataContent.credits().isEmpty()
+                || mMetadataContent.commentsAvailable();
+        if (!nativeHeader && available && mMetadataContentHeader == null) {
+            ViewGroup flow = (ViewGroup) mBinding.scroll.getChildAt(0);
+            mMetadataContentHeader = new com.fongmi.android.tv.ui.custom.TmdbHeaderView(this, flow);
+            mMetadataContentHeader.inflateContentOnly(mBinding.contentLayout);
+        }
+        if (mMetadataContentHeader != null) {
+            mMetadataContentHeader.setMetadataPersonRouter(person -> mMetadataSession != null && mMetadataSession.showPerson(person));
+            mMetadataContentHeader.setMetadataCommentsAction(() -> { if (mMetadataSession != null) mMetadataSession.showCommentsDialog(); });
+            mMetadataContentHeader.refreshTheme();
+            mMetadataContentHeader.setMetadataContent(mMetadataContent);
+            mMetadataContentHeader.getHeaderRoot().setVisibility(!nativeHeader && available ? View.VISIBLE : View.GONE);
         }
     }
 
-    private void moveNativeMetadataCommentsAction(boolean fallback) {
-        if (mMetadataCommentsButton == null) return;
-        ViewGroup target = fallback ? (ViewGroup) mBinding.scroll.getChildAt(0) : mBinding.actionRow;
-        ViewGroup parent = (ViewGroup) mMetadataCommentsButton.getParent();
-        if (target == null || parent == target) return;
-        if (parent != null) parent.removeView(mMetadataCommentsButton);
-        if (fallback) {
-            LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(88), ResUtil.dp2px(52));
-            params.gravity = Gravity.END;
-            params.setMargins(ResUtil.dp2px(16), ResUtil.dp2px(10), ResUtil.dp2px(16), 0);
-            target.addView(mMetadataCommentsButton, 0, params);
-        } else {
-            target.addView(mMetadataCommentsButton, target.getChildCount(), mMetadataCommentsActionRowParams);
-        }
-    }
-
-    private void showMetadataComments() {
-        if (!metadataCommentsAvailable() || isFinishing() || isDestroyed()) return;
-        mMetadataSession.showCommentsDialog();
-    }
-
-    private void initMetadataPeopleAction() {
-        if (metadataPeople != null || mBinding.actionRow == null) return;
-        metadataPeople = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        metadataPeople.setId(View.generateViewId());
-        metadataPeople.setTag("metadata_people_action");
-        metadataPeople.setText(R.string.metadata_people);
-        metadataPeople.setContentDescription(getString(R.string.metadata_people));
-        metadataPeople.setAllCaps(false);
-        metadataPeople.setFocusableInTouchMode(false);
-        metadataPeople.setTextColor(Color.WHITE);
-        metadataPeople.setTextSize(12);
-        metadataPeople.setSingleLine(true);
-        metadataPeople.setEllipsize(TextUtils.TruncateAt.END);
-        metadataPeople.setMinWidth(0);
-        metadataPeople.setMinimumWidth(0);
-        metadataPeople.setMinHeight(ResUtil.dp2px(52));
-        metadataPeople.setPaddingRelative(ResUtil.dp2px(4), 0, ResUtil.dp2px(4), 0);
-        metadataPeople.setInsetTop(0);
-        metadataPeople.setInsetBottom(0);
-        metadataPeople.setBackground(mBinding.search.getBackground().getConstantState().newDrawable());
-        metadataPeople.setBackgroundTintList(mBinding.search.getBackgroundTintList());
-        Drawable icon = androidx.core.content.ContextCompat.getDrawable(this, android.R.drawable.ic_menu_myplaces);
-        metadataPeople.setIcon(icon);
-        metadataPeople.setIconTint(android.content.res.ColorStateList.valueOf(Color.WHITE));
-        metadataPeople.setIconSize(ResUtil.dp2px(24));
-        metadataPeople.setIconPadding(0);
-        metadataPeople.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_TOP);
-        metadataPeople.setOnClickListener(view -> showMetadataPeople());
-        metadataPeopleRow = new LinearLayoutCompat(this);
-        metadataPeopleRow.setGravity(Gravity.END);
-        ViewGroup parent = (ViewGroup) mBinding.actionRow.getParent();
-        parent.addView(metadataPeopleRow, parent.indexOfChild(mBinding.actionRow) + 1,
-                new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayoutCompat.LayoutParams peopleParams = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(120), ResUtil.dp2px(52));
-        peopleParams.setMargins(ResUtil.dp2px(16), ResUtil.dp2px(10), ResUtil.dp2px(16), 0);
-        metadataPeopleRow.addView(metadataPeople, peopleParams);
-        metadataPeople.setVisibility(View.GONE);
-    }
-
-    private void initMetadataHeaderPeopleAction() {
-        if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
-        ViewGroup actions = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
-        if (actions == null || metadataPeopleHeader != null && metadataPeopleHeader.getParent() == actions) return;
-        metadataPeopleHeader = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        metadataPeopleHeader.setId(View.generateViewId());
-        metadataPeopleHeader.setTag("metadata_people_action");
-        metadataPeopleHeader.setFocusableInTouchMode(false);
-        metadataPeopleHeader.setText(R.string.metadata_people);
-        metadataPeopleHeader.setContentDescription(getString(R.string.metadata_people));
-        metadataPeopleHeader.setAllCaps(false);
-        metadataPeopleHeader.setTextSize(13);
-        metadataPeopleHeader.setMinWidth(ResUtil.dp2px(60));
-        metadataPeopleHeader.setOnClickListener(view -> showMetadataPeople());
-        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ResUtil.dp2px(52));
-        params.setMarginStart(ResUtil.dp2px(10));
-        actions.addView(metadataPeopleHeader, params);
-        metadataPeopleHeader.setVisibility(View.GONE);
-    }
-
-    private boolean metadataPeopleAvailable() {
-        return metadataEligible() && mMetadataSession != null && mMetadataSession.isBound();
-    }
-
-    private void updateMetadataPeopleActions() {
-        boolean available = metadataPeopleAvailable();
-        boolean nativeAction = isMetadataGalleryHostVisible(mBinding.actionRow);
-        View headerActions = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
-                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
-        View headerActionScroll = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
-                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActionsScroll);
-        boolean headerActionHost = isMetadataGalleryHostVisible(headerActions) && isMetadataGalleryHostVisible(headerActionScroll);
-        boolean showNativeFallback = available && !nativeAction && !headerActionHost;
-        moveNativeMetadataPeopleAction(showNativeFallback);
-        if (metadataPeople != null) metadataPeople.setVisibility(available && (nativeAction || showNativeFallback) ? View.VISIBLE : View.GONE);
-        if (metadataPeopleRow != null) metadataPeopleRow.setVisibility(available && (nativeAction || showNativeFallback) ? View.VISIBLE : View.GONE);
-        if (metadataPeopleHeader != null) {
-            metadataPeopleHeader.setVisibility(available && !nativeAction && headerActionHost ? View.VISIBLE : View.GONE);
-            MaterialButton rematch = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbRematch);
-            if (rematch != null) {
-                metadataPeopleHeader.setTextColor(rematch.getTextColors());
-                metadataPeopleHeader.setBackgroundTintList(rematch.getBackgroundTintList());
-                metadataPeopleHeader.setStrokeColor(rematch.getStrokeColor());
-                metadataPeopleHeader.setStrokeWidth(rematch.getStrokeWidth());
-                metadataPeopleHeader.setCornerRadius(rematch.getCornerRadius());
-                metadataPeopleHeader.setRippleColor(rematch.getRippleColor());
-            }
-        }
-    }
-
-    private void moveNativeMetadataPeopleAction(boolean fallback) {
-        if (metadataPeopleRow == null) return;
-        ViewGroup target = fallback ? (ViewGroup) mBinding.scroll.getChildAt(0) : (ViewGroup) mBinding.actionRow.getParent();
-        ViewGroup parent = (ViewGroup) metadataPeopleRow.getParent();
-        if (target == null) return;
-        int currentIndex = parent == target ? target.indexOfChild(metadataPeopleRow) : -1;
-        int desiredIndex = fallback ? 0 : target.indexOfChild(mBinding.actionRow) + 1;
-        if (parent == target && currentIndex == desiredIndex) return;
-        if (parent != null) parent.removeView(metadataPeopleRow);
-        int index = fallback ? 0 : target.indexOfChild(mBinding.actionRow) + 1;
-        target.addView(metadataPeopleRow, index, new LinearLayoutCompat.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    }
-
-    private void showMetadataPeople() {
-        if (!metadataPeopleAvailable() || isFinishing() || isDestroyed()) return;
-        mMetadataSession.showPeopleDialog();
-    }
-
-    private void initMetadataHeaderGalleryAction() {
-        if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
-        ViewGroup actions = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
-        if (actions == null || mMetadataHeaderGalleryButton != null && mMetadataHeaderGalleryButton.getParent() == actions) return;
-        mMetadataHeaderGalleryButton = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        mMetadataHeaderGalleryButton.setId(R.id.metadataGalleryAction);
-        mMetadataHeaderGalleryButton.setText(R.string.metadata_gallery_action);
-        mMetadataHeaderGalleryButton.setContentDescription(getString(R.string.metadata_gallery_action));
-        mMetadataHeaderGalleryButton.setAllCaps(false);
-        mMetadataHeaderGalleryButton.setTextSize(13);
-        mMetadataHeaderGalleryButton.setMinWidth(ResUtil.dp2px(60));
-        mMetadataHeaderGalleryButton.setOnClickListener(view -> showMetadataGallery());
-        LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ResUtil.dp2px(40));
-        params.setMarginStart(ResUtil.dp2px(10));
-        actions.addView(mMetadataHeaderGalleryButton, params);
-        mMetadataHeaderGalleryButton.setVisibility(View.GONE);
-    }
-
-    private boolean metadataGalleryAvailable() {
-        return metadataEligible() && mMetadataSession != null && mMetadataSession.isBound() && !mMetadataPhotos.isEmpty();
-    }
-
-    private void updateMetadataGalleryActions() {
-        updateMetadataCommentsActions();
-        boolean available = metadataGalleryAvailable();
-        boolean nativeAction = isMetadataGalleryHostVisible(mBinding.actionRow);
-        View headerActions = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
-                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActions);
-        View headerActionScroll = mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null ? null
-                : mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbActionsScroll);
-        boolean headerActionHost = isMetadataGalleryHostVisible(headerActions) && isMetadataGalleryHostVisible(headerActionScroll);
-        boolean showNativeFallback = available && !nativeAction && !headerActionHost;
-        moveNativeMetadataGalleryAction(showNativeFallback);
-        if (mMetadataGalleryButton != null) mMetadataGalleryButton.setVisibility(available && (nativeAction || showNativeFallback) ? View.VISIBLE : View.GONE);
-        if (mMetadataHeaderGalleryButton != null) {
-            mMetadataHeaderGalleryButton.setVisibility(available && !nativeAction && headerActionHost ? View.VISIBLE : View.GONE);
-            MaterialButton rematch = mTmdbHeaderView.getHeaderRoot().findViewById(R.id.tmdbRematch);
-            if (rematch != null) {
-                mMetadataHeaderGalleryButton.setTextColor(rematch.getTextColors());
-                mMetadataHeaderGalleryButton.setBackgroundTintList(rematch.getBackgroundTintList());
-                mMetadataHeaderGalleryButton.setStrokeColor(rematch.getStrokeColor());
-                mMetadataHeaderGalleryButton.setStrokeWidth(rematch.getStrokeWidth());
-                mMetadataHeaderGalleryButton.setCornerRadius(rematch.getCornerRadius());
-                mMetadataHeaderGalleryButton.setRippleColor(rematch.getRippleColor());
-            }
-        }
-    }
-
-    private boolean isMetadataGalleryHostVisible(View host) {
-        if (host == null) return false;
-        View current = host;
-        while (current != null) {
-            if (current.getVisibility() != View.VISIBLE) return false;
-            ViewParent parent = current.getParent();
-            current = parent instanceof View view ? view : null;
-        }
-        return true;
-    }
-
-    private void moveNativeMetadataGalleryAction(boolean fallback) {
-        if (mMetadataGalleryButton == null) return;
-        ViewGroup target = fallback ? (ViewGroup) mBinding.scroll.getChildAt(0) : mBinding.actionRow;
-        ViewGroup parent = (ViewGroup) mMetadataGalleryButton.getParent();
-        if (target == null || parent == target) return;
-        if (parent != null) parent.removeView(mMetadataGalleryButton);
-        if (fallback) {
-            LinearLayoutCompat.LayoutParams params = new LinearLayoutCompat.LayoutParams(ResUtil.dp2px(72), ResUtil.dp2px(48));
-            params.gravity = Gravity.END;
-            params.setMargins(ResUtil.dp2px(16), ResUtil.dp2px(10), ResUtil.dp2px(16), 0);
-            target.addView(mMetadataGalleryButton, 0, params);
-        } else {
-            target.addView(mMetadataGalleryButton, target.getChildCount(), mMetadataGalleryActionRowParams);
-        }
-    }
-
-    private void applyMetadataPhotos(List<String> photos) {
-        mMetadataPhotos = metadataEligible() && mMetadataSession != null && mMetadataSession.isBound()
-                && photos != null ? new ArrayList<>(photos) : List.of();
-        updateMetadataGalleryActions();
-        if (mMetadataPhotos.isEmpty()) dismissMetadataGallery();
-        else if (mMetadataGalleryDialog != null) mMetadataGalleryDialog.setPhotos(mMetadataPhotos);
-    }
-
-    private void showMetadataGallery() {
-        if (!metadataGalleryAvailable() || isFinishing() || isDestroyed()) return;
-        dismissMetadataGallery();
-        mMetadataGalleryDialog = MetadataGalleryDialog.show(this, mMetadataPhotos);
-    }
-
-    private void dismissMetadataGallery() {
-        if (mMetadataGalleryDialog != null) mMetadataGalleryDialog.dismiss();
-        mMetadataGalleryDialog = null;
-    }
-
-    private void clearMetadataGallery() {
-        mMetadataPhotos = List.of();
-        dismissMetadataGallery();
-        updateMetadataGalleryActions();
+    private void clearMetadataContent() {
+        applyMetadataContent(MetadataDetailContent.EMPTY);
     }
 
     private boolean isMetadataSessionBound() {
@@ -3500,7 +3180,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (mMetadataSession == null) return;
         if (!metadataEligible()) { mMetadataSession.reset(); return; }
         mMetadataSession.bind(MetadataAccess.currentResource(getKey(), getId()), MetadataAccess.query(item), raw, null);
-        updateMetadataCommentsActions();
+        refreshMetadataContent();
     }
 
     private void showMetadataMatch() {
@@ -3518,9 +3198,9 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void resetMetadata() {
-        clearMetadataGallery();
+        clearMetadataContent();
         if (mMetadataSession != null) mMetadataSession.reset();
-        updateMetadataCommentsActions();
+        refreshMetadataContent();
         restoreMetadataViews();
         mMetadataOverlay = null;
         mRawDetailMetadata = DetailMetadata.EMPTY;
@@ -3645,6 +3325,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private void applyMetadataOverlay(DetailMetadata metadata) {
         restoreMetadataViews();
         mMetadataOverlay = metadata;
+        refreshMetadataContent();
         if (metadata == null || !metadataEligible()) return;
         DetailMetadata display = metadata;
         StringBuilder other = new StringBuilder();
@@ -3693,7 +3374,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private void setOriginalEnhancedActionVisibility(boolean hide) {
         mBinding.actionRow.setVisibility(hide ? View.GONE : View.VISIBLE);
-        updateMetadataGalleryActions();
+        refreshMetadataContent();
     }
 
     private void setText(TextView view, int resId, String text) {
@@ -8002,7 +7683,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mBinding.actor.setVisibility(visible ? View.GONE : mBinding.actor.getText().length() == 0 ? View.GONE : View.VISIBLE);
         mBinding.contentLayout.setVisibility(visible ? View.GONE : mBinding.content.getText().length() == 0 ? View.GONE : View.VISIBLE);
         mBinding.actionRow.setVisibility(visible ? View.GONE : View.VISIBLE);
-        updateMetadataGalleryActions();
+        refreshMetadataContent();
         mBinding.flag.setVisibility(visible || mFlagAdapter == null || mFlagAdapter.isEmpty() ? View.GONE : View.VISIBLE);
         boolean qualityVisible = mQualityAdapter != null && mQualityAdapter.getItemCount() > 1;
         boolean episodeGroupVisible = mEpisodeGroupAdapter != null && mEpisodeGroupAdapter.getItemCount() > 1;
@@ -9827,12 +9508,12 @@ private void checkOrientation() {
         // 注入 TMDB 风格头部面板
         ViewGroup scrollContainer = (ViewGroup) mBinding.scroll.getChildAt(0);
         mTmdbHeaderView = new com.fongmi.android.tv.ui.custom.TmdbHeaderView(this, scrollContainer);
+        mTmdbHeaderView.setMetadataPersonRouter(person -> mMetadataSession != null && mMetadataSession.showPerson(person));
+        mTmdbHeaderView.setMetadataCommentsAction(() -> { if (mMetadataSession != null) mMetadataSession.showCommentsDialog(); });
+        mTmdbHeaderView.setMetadataContent(mMetadataContent);
         mTmdbHeaderView.setMetadataRatingsOwned(this::isMetadataSessionBound);
         mTmdbHeaderView.setDetailThemeMode(getFusionDetailThemeMode());
         mTmdbHeaderView.inflate();
-        initMetadataHeaderGalleryAction();
-        initMetadataHeaderCommentsAction();
-        initMetadataHeaderPeopleAction();
         mTmdbHeaderView.setActionListener(new com.fongmi.android.tv.ui.custom.TmdbHeaderView.ActionListener() {
             @Override
             public void onChangeSource() {
@@ -10181,7 +9862,7 @@ private void checkOrientation() {
     private void hideTmdbHeader() {
         if (mTmdbHeaderView == null || mTmdbHeaderView.getHeaderRoot() == null) return;
         mTmdbHeaderView.getHeaderRoot().setVisibility(View.GONE);
-        updateMetadataGalleryActions();
+        refreshMetadataContent();
     }
 
     private void scheduleTmdbDetailFallback() {
@@ -11319,7 +11000,6 @@ private void checkOrientation() {
 
     @Override
     protected void onStop() {
-        dismissMetadataGallery();
         mNextEpisodePreloadForeground = false;
         resetNextEpisodePreload();
         if (mAudioMiniMode) setAudioOnly(true);
@@ -11372,7 +11052,7 @@ private void checkOrientation() {
 
     @Override
     protected void onDestroy() {
-        dismissMetadataGallery();
+        if (mMetadataContentHeader != null) mMetadataContentHeader.onDestroy();
         if (mMetadataSession != null) mMetadataSession.close();
         AudioMiniSession.INSTANCE.clear(this);
         resetNextEpisodePreload();

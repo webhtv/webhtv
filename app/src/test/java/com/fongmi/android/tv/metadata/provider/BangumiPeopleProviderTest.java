@@ -5,6 +5,8 @@ import com.fongmi.android.tv.metadata.DetailMetadata.MediaType;
 import com.fongmi.android.tv.metadata.DetailMetadata.Query;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
+import com.fongmi.android.tv.metadata.MetadataPeople.Credit;
+import com.fongmi.android.tv.metadata.MetadataPeople.CreditKind;
 import com.fongmi.android.tv.metadata.MetadataPeople.EntityKind;
 import com.fongmi.android.tv.metadata.MetadataPeople.Ref;
 import org.junit.Test;
@@ -56,6 +58,7 @@ public class BangumiPeopleProviderTest {
                 """;
         var result = provider.people(RESOURCE, SUBJECT, "zh-CN");
         assertEquals(3, result.size());
+        assertTrue(result.stream().allMatch(c -> c.creditKind() == CreditKind.CREW));
         assertEquals(PERSON, result.get(0).ref());
         assertEquals("作者", result.get(0).name());
         assertTrue(result.get(0).role().contains("原作"));
@@ -68,6 +71,28 @@ public class BangumiPeopleProviderTest {
         assertEquals("/v0/subjects/123/persons", http.requests.get(0).url().encodedPath());
         assertNull(http.requests.get(0).url().query());
         assertThrows(UnsupportedOperationException.class, () -> result.clear());
+    }
+
+    @Test public void subjectRelationOverridesGlobalCareerAndUnknownDoesNotGuess() throws Exception {
+        http.body = """
+                [{"id":7,"type":1,"name":"Director","relation":"导演","career":["actor"]},
+                {"id":8,"type":1,"name":"Voice","relation":"声优","career":["director"]},
+                {"id":9,"type":1,"name":"Episode director","relation":"演出","career":["actor"]},
+                {"id":10,"type":1,"name":"Animator","relation":"作画","career":["actor"]},
+                {"id":11,"type":1,"name":"Unknown","relation":"未知","career":["actor"]},
+                {"id":12,"type":1,"name":"No relation","career":["actor"],"eps":"演员"},
+                {"id":13,"type":2,"name":"Company","relation":"声优","career":["actor"]},
+                {"id":14,"type":3,"name":"Group","relation":"演员","career":["actor"]}]
+                """;
+        var result = provider.people(RESOURCE, SUBJECT, "zh");
+        assertEquals(List.of(CreditKind.CREW, CreditKind.CAST, CreditKind.CREW, CreditKind.CREW,
+                CreditKind.UNKNOWN, CreditKind.UNKNOWN, CreditKind.CREW, CreditKind.CREW),
+                result.stream().map(Credit::creditKind).toList());
+        assertEquals("导演 / actor", result.get(0).role());
+        assertEquals("声优 / director", result.get(1).role());
+        assertEquals("actor / 演员", result.get(5).role());
+        assertEquals(EntityKind.COMPANY, result.get(6).ref().kind());
+        assertEquals(EntityKind.GROUP, result.get(7).ref().kind());
     }
 
     @Test public void emptyRelationArraysAreCompleteSuccess() throws Exception {

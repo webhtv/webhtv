@@ -151,92 +151,90 @@ public class TvMetadataWiringTest {
         assertTrue(key.contains("source.name()"));
     }
 
-    @Test public void galleryUsesIndependentImmutablePhotosAndBoundSessionInsteadOfTmdbReadiness() throws Exception {
+    @Test public void inlineContentMergesNativeRowsWithoutRequiringTmdbAndRegistersBeforeBind() throws Exception {
         String source = readVideoActivity();
         String bind = extractMethod(source, "private void bindMetadataSession(");
-        assertTrue("Photos must use the separate session callback",
-                bind.contains("this::applyDetailMetadataOverlay, this::applyMetadataPhotos"));
-        String apply = extractMethod(source, "private void applyMetadataPhotos(List<String> photos)");
-        assertTrue("Keep a defensive immutable snapshot", apply.contains("List.copyOf(photos)"));
-        assertTrue(apply.contains("isMetadataSessionBound()") && apply.contains("List.of()"));
-        assertTrue(apply.contains("updateMetadataGalleryAction()"));
-        assertTrue(apply.contains("mMetadataGalleryDialog.setPhotos(mMetadataPhotos)"));
-        assertTrue(apply.contains("mMetadataPhotos.isEmpty()") && apply.contains("dismissMetadataGallery()"));
-        String action = extractMethod(source, "private void updateMetadataGalleryAction()");
-        assertTrue(action.contains("isMetadataSessionBound() && !mMetadataPhotos.isEmpty()"));
-        assertTrue(action.contains("View.VISIBLE : View.GONE"));
-        assertTrue(action.contains("updateRematchFocusChain()"));
-        String show = extractMethod(source, "private void showMetadataGallery()");
-        assertTrue(show.contains("!isMetadataSessionBound() || mMetadataPhotos.isEmpty()"));
-        assertTrue(show.contains("MetadataGalleryDialog.show(this, mMetadataPhotos)"));
-        for (String method : new String[]{apply, action, show}) {
-            for (String forbidden : new String[]{"mTmdbUIAdapter", "isLoaded()", "setDetail(", "updateVod(", "requestFocus(",
-                    "mVod.set", "mHistory", "mEpisodeAdapter", "mEpisodeGridAdapter", "mFlagAdapter", "tmdbPhotos", "tmdbPosters"})
-                assertFalse("Gallery must not touch " + forbidden, method.contains(forbidden));
-        }
+        int callback = bind.indexOf("setContentRenderer(this::applyMetadataContent)");
+        assertTrue(callback > bind.indexOf("new DetailMetadataSession("));
+        assertTrue(callback < bind.indexOf("mMetadataSession.bind("));
+        String apply = extractMethod(source, "private void applyMetadataContent(MetadataDetailContent content)");
+        assertTrue(apply.contains("content == null ? MetadataDetailContent.EMPTY : content"));
+        assertTrue(apply.contains("mNativeTmdbContentBound && mTmdbUIAdapter != null && mTmdbUIAdapter.isLoaded()"));
+        assertTrue(apply.contains("mMetadataContent.mergePhotos("));
+        assertTrue(apply.contains("mMetadataContent.mergeCast("));
+        assertTrue(apply.contains("mMetadataContent.mergeCrew("));
+        assertTrue(apply.contains("nativeLoaded ? mTmdbUIAdapter.getPhotos() : List.of()"));
+        assertTrue(apply.contains("mBinding.tmdbPhotos.setAdapter("));
+        assertTrue(apply.contains("mBinding.tmdbCast"));
+        assertTrue(apply.contains("mBinding.tmdbCrew"));
+        assertFalse("Generic metadata must render without native TMDB", apply.contains("!mTmdbUIAdapter.isLoaded()) return"));
+        for (String forbidden : new String[]{"setDetail(", "updateVod(", "requestFocus(", "mVod.set", "mHistory", "mEpisodeAdapter", "mEpisodeGridAdapter", "mFlagAdapter"})
+            assertFalse("Content renderer must not touch " + forbidden, apply.contains(forbidden));
+        String nativeBind = extractMethod(source, "private void bindTmdbData()");
+        assertTrue(nativeBind.contains("applyMetadataContent(mMetadataContent)"));
+        assertTrue(nativeBind.indexOf("applyMetadataContent(mMetadataContent)") > nativeBind.indexOf("finishTmdbDetail()"));
+        assertTrue(nativeBind.contains("mBinding.tmdbPosters.setAdapter("));
     }
 
-    @Test public void galleryUsesBoundedScrollRowWithVisibilityAwareDpadNeighbors() throws Exception {
+    @Test public void inlineContentClicksUseDisplayedPhotosAndPreserveNativePersonNavigation() throws Exception {
         String source = readVideoActivity();
-        String init = extractMethod(source, "private void initMetadataGalleryAction()");
-        assertTrue(init.contains("mBinding.scroll.getChildAt(0)"));
-        assertTrue(init.contains("parent.addView(mMetadataGalleryRow, 0,"));
-        assertTrue(init.contains("ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT"));
-        assertTrue(init.contains("mMetadataGalleryRow.setGravity(Gravity.END)"));
-        assertTrue(init.contains("mMetadataGalleryRow.setPaddingRelative(ResUtil.dp2px(24)"));
-        assertFalse("Gallery must not extend the clipped horizontal action strip", init.contains("tmdbRematch.getParent()"));
-        assertTrue(init.contains("setMinHeight(Math.max(ResUtil.dp2px(48)"));
+        String photo = extractMethod(source, "private void onTmdbPhotoClick(");
+        assertTrue(photo.contains("mDisplayedTmdbPhotos"));
+        assertFalse(photo.contains("mTmdbUIAdapter.getPhotos()"));
+        assertTrue(photo.contains("photos.indexOf(url)"));
+        assertTrue(photo.contains("PhotoViewerDialog.show(this, photos, selected, null)"));
+        String person = extractMethod(source, "private void onTmdbPersonClick(");
+        assertTrue(person.contains("mMetadataSession.showPerson(person)) return"));
+        assertTrue(person.indexOf("mMetadataSession.showPerson(person)") < person.indexOf("TmdbPersonDialog.show(this, person, getSite())"));
+        assertTrue(extractMethod(source, "private void onTmdbPosterClick(").contains("mTmdbUIAdapter.getPosters()"));
+    }
+
+    @Test public void inlineCommentsUseContentFlowAndVisibilityAwareDpadWithoutPrimaryActions() throws Exception {
+        String source = readVideoActivity();
+        String init = extractMethod(source, "private void initMetadataCommentsView()");
+        assertTrue(init.contains("mBinding.tmdbCrew.getParent()"));
+        assertTrue(init.contains("parent.indexOfChild(mBinding.tmdbCrew) + 1"));
+        assertTrue(init.contains("new MetadataCommentsView(this)"));
         assertTrue(init.contains("setFocusableInTouchMode(false)"));
-        assertTrue(init.contains("R.id.metadataGalleryAction"));
-        assertTrue(init.contains("R.string.metadata_gallery_action"));
         assertTrue(init.contains("R.drawable.selector_video_item"));
-        assertTrue(init.contains("mBinding.tmdbRematch.getTextColors()"));
-        assertTrue(init.contains("mMetadataGalleryRow.addView(mMetadataGalleryAction,"));
-        assertTrue(init.contains("setFocusable(true)"));
-        assertTrue(init.contains("setOnClickListener(view -> showMetadataGallery())"));
-        assertTrue(extractMethod(source, "protected void initEvent()").contains("initMetadataGalleryAction()"));
-        String chain = extractMethod(source, "private void updateRematchFocusChain()");
-        assertTrue("Focus refresh can run before the action is initialized",
-                chain.contains("boolean gallery = mMetadataGalleryAction != null && isVisible(mMetadataGalleryAction)"));
-        assertTrue(chain.contains("int afterRematch = gallery ? R.id.metadataGalleryAction : View.NO_ID"));
-        assertTrue(chain.contains("int afterFollowing = visible ? R.id.tmdbRematch : afterRematch"));
-        assertTrue(chain.contains("mBinding.keep.setNextFocusRightId(following ? R.id.following : afterFollowing)"));
-        assertTrue(chain.contains("mBinding.following.setNextFocusRightId(afterFollowing)"));
-        assertTrue(chain.contains("mBinding.tmdbRematch.setNextFocusRightId(afterRematch)"));
-        assertTrue(chain.contains("mMetadataGalleryAction.setNextFocusLeftId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep)"));
-        assertTrue(chain.contains("if (comments) mMetadataGalleryAction.setNextFocusRightId(commentsId)"));
-        assertTrue(chain.contains("else mMetadataGalleryAction.setNextFocusRightId(peopleId)"));
-        assertFalse("Late photo callbacks must not steal episode focus", chain.contains("requestFocus("));
-        assertTrue(chain.contains("mMetadataGalleryAction.setNextFocusUpId(visible ? R.id.tmdbRematch : following ? R.id.following : R.id.keep)"));
-        assertTrue(chain.contains("mMetadataGalleryAction.setNextFocusDownId(mMetadataGalleryNextFocusDownId)"));
-        assertTrue(chain.contains("int down = gallery ? R.id.metadataGalleryAction : mMetadataGalleryNextFocusDownId"));
-        assertTrue(chain.contains("mBinding.keep.setNextFocusDownId(down)"));
-        assertTrue(chain.contains("mBinding.tmdbRematch.setNextFocusDownId(down)"));
-        assertTrue(extractMethod(source, "private void setDetailButtonsNextFocus(int fallback)")
-                .contains("mMetadataGalleryNextFocusDownId = target"));
-        assertTrue(extractMethod(source, "private void updateMetadataGalleryAction()")
-                .contains("mMetadataGalleryRow.setVisibility(mMetadataGalleryAction.getVisibility())"));
+        assertTrue(init.contains("setTextColors("));
+        assertFalse(init.contains("tmdbRematch.getParent()"));
+        assertTrue(extractMethod(source, "private void showMetadataComments()")
+                .contains("if (isMetadataSessionBound()) mMetadataSession.showCommentsDialog();"));
+        assertFalse(source.contains("mMetadataSession.showComments()"));
+        String apply = extractMethod(source, "private void applyMetadataContent(");
+        assertTrue(apply.contains("mMetadataCommentsView.bind(mMetadataContent, this::showMetadataComments)"));
+        assertTrue(apply.contains("applyTmdbRowFocusChain()"));
+        String chain = extractMethod(source, "private void applyTmdbRowFocusChain()");
+        assertTrue(chain.contains("candidates.indexOf(mBinding.tmdbCrew) + 1, mMetadataCommentsView"));
+        assertTrue(chain.contains("row.getVisibility() == View.VISIBLE"));
+        assertTrue(chain.contains("applyCardFocusLinks(grid, grid.getChildAt(child))"));
+        assertTrue(chain.contains("setDetailButtonsNextFocus("));
+        assertFalse(chain.contains("requestFocus("));
+        assertTrue(extractMethod(source, "private List<Integer> getEpisodeFocusOrders()")
+                .contains("mMetadataCommentsView == null ? View.NO_ID : mMetadataCommentsView.getId()"));
+        String rematch = extractMethod(source, "private void updateRematchFocusChain()");
+        assertTrue(rematch.contains("mBinding.tmdbRematch.setNextFocusRightId(View.NO_ID)"));
+        for (String removed : new String[]{"mMetadataGalleryAction", "mMetadataCommentsAction", "metadataPeople", "MetadataGalleryDialog", "showPeopleDialog()"})
+            assertFalse("Remove obsolete standalone action: " + removed, source.contains(removed));
     }
 
-    @Test public void galleryRevokesSnapshotsAndDismissesOnResetStopAndDestroyWithoutChangingLegacyGalleries() throws Exception {
+    @Test public void inlineContentClearsOnResetStopDestroyAndPreservesExclusions() throws Exception {
         String source = readVideoActivity();
-        String clear = extractMethod(source, "private void clearMetadataGallery()");
-        assertTrue(clear.contains("mMetadataPhotos = List.of()"));
-        assertTrue(clear.contains("dismissMetadataGallery()"));
-        assertTrue(clear.contains("updateMetadataGalleryAction()"));
-        String dismiss = extractMethod(source, "private void dismissMetadataGallery()");
-        assertTrue(dismiss.contains("mMetadataGalleryDialog.dismiss()"));
-        assertTrue(dismiss.contains("mMetadataGalleryDialog = null"));
         for (String marker : new String[]{"private void resetMetadataSession()", "private void closeMetadataSession()", "protected void onStop()"})
-            assertTrue(marker, extractMethod(source, marker).contains("clearMetadataGallery()"));
+            assertTrue(marker, extractMethod(source, marker).contains("applyMetadataContent(MetadataDetailContent.EMPTY)"));
+        String clear = extractMethod(source, "private void clearTmdbDetailViews()");
+        assertTrue(clear.contains("mNativeTmdbContentBound = false"));
+        assertTrue(extractMethod(source, "private void resetMetadataSession()").contains("mNativeTmdbContentBound = false"));
+        assertTrue(extractMethod(source, "private void bindTmdbData()").contains("mNativeTmdbContentBound = true"));
+        assertTrue(clear.contains("mMetadataContent = MetadataDetailContent.EMPTY"));
+        assertTrue(clear.contains("mDisplayedTmdbPhotos = List.of()"));
+        assertTrue(clear.contains("mMetadataCommentsView.bind(mMetadataContent, null)"));
         assertTrue(extractMethod(source, "protected void onNewIntent(Intent intent)").contains("resetDetailForNewIntent()"));
         String bind = extractMethod(source, "private void bindMetadataSession(");
         for (String exclusion : new String[]{"isCast()", "SiteApi.PUSH.equals(getKey())", "AudioUtil.isAudioSiteEnabled(getKey())",
                 "isShortDramaSiteEnabled(getKey())", "isIntentTmdbPlayback()", "mAudioStageVisible"})
             assertTrue(exclusion, bind.contains(exclusion));
-        String legacy = extractMethod(source, "private void bindTmdbData()");
-        assertTrue(legacy.contains("mBinding.tmdbPhotos.setAdapter("));
-        assertTrue(legacy.contains("mBinding.tmdbPosters.setAdapter("));
     }
 
     private static String readVideoActivity() throws IOException {

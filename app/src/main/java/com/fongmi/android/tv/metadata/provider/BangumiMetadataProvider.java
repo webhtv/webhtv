@@ -223,9 +223,10 @@ public final class BangumiMetadataProvider implements MetadataProvider {
         for (JsonElement element : peopleArray(peopleJson("subjects", identity.id(), "persons"))) {
             JsonObject person = peopleObject(element);
             MetadataPeople.Ref ref = personRef(person);
+            String relation = peopleString(person, "relation");
             result.add(new MetadataPeople.Credit(ref, peopleName(person),
-                    peopleRole(peopleString(person, "relation"), careers(person), peopleString(person, "eps")),
-                    peoplePortrait(person)));
+                    peopleRole(relation, careers(person), peopleString(person, "eps")),
+                    peoplePortrait(person), creditKind(ref, relation)));
         }
         return List.copyOf(result);
     }
@@ -352,6 +353,17 @@ public final class BangumiMetadataProvider implements MetadataProvider {
             if (!career.getAsString().trim().isEmpty()) result.add(career.getAsString().trim());
         }
         return String.join(" / ", result);
+    }
+
+    private static MetadataPeople.CreditKind creditKind(MetadataPeople.Ref ref, String relation) {
+        if (ref.kind() == MetadataPeople.EntityKind.COMPANY || ref.kind() == MetadataPeople.EntityKind.GROUP) {
+            return MetadataPeople.CreditKind.CREW;
+        }
+        return switch (MetadataPeople.plainText(relation).toLowerCase(Locale.ROOT)) {
+            case "演员", "演員", "出演", "主演", "声优", "聲優", "配音", "声の出演", "actor", "voice actor" -> MetadataPeople.CreditKind.CAST;
+            case "", "未知", "不详", "unknown" -> MetadataPeople.CreditKind.UNKNOWN;
+            default -> MetadataPeople.CreditKind.CREW;
+        };
     }
 
     private static String peopleRole(String... values) {
