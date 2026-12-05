@@ -11,9 +11,11 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.exception.ExtractException;
+import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.player.karaoke.KaraokeResult;
 import com.fongmi.android.tv.setting.SiteHealthStore;
 import com.fongmi.android.tv.utils.Task;
+import com.github.catvod.net.OkHttp;
 import com.google.common.util.concurrent.FluentFuture;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
@@ -126,7 +128,16 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void detailContent(String key, String id) {
+        stopPlayer();
         execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id));
+    }
+
+    public void stopPlayer() {
+        AtomicInteger taskId = taskIds.get(TaskType.PLAYER);
+        if (taskId != null) taskId.incrementAndGet();
+        ListenableFuture<?> old = futures.remove(TaskType.PLAYER);
+        if (old != null) old.cancel(true);
+        Source.get().stop();
     }
 
     public void playerContent(String key, String flag, String id) {
@@ -152,7 +163,8 @@ public class SiteViewModel extends ViewModel {
         searchProgress.postValue(SearchProgress.start(total));
         for (Site site : tasks) {
             long start = System.currentTimeMillis();
-            FluentFuture<Result> future = FluentFuture.from(Task.largeExecutor().submit(SearchTask.create(site, keyword, quick))).withTimeout(Constant.TIMEOUT_SEARCH, TimeUnit.MILLISECONDS, Task.scheduler());
+            SearchTask task = SearchTask.create(site, keyword, quick, "1", () -> searchEpoch.get() != epoch || Thread.currentThread().isInterrupted());
+            FluentFuture<Result> future = FluentFuture.from(Task.largeExecutor().submit(task)).withTimeout(Constant.TIMEOUT_SEARCH, TimeUnit.MILLISECONDS, Task.scheduler());
             searchFuture.add(future);
             future.addCallback(Task.callback(
                     result -> {
@@ -216,6 +228,7 @@ public class SiteViewModel extends ViewModel {
         int epoch = searchEpoch.incrementAndGet();
         searchFuture.forEach(future -> future.cancel(true));
         searchFuture.clear();
+        OkHttp.cancel("search");
         return epoch;
     }
 

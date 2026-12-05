@@ -296,6 +296,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private long mInitialPlaybackPosition = C.TIME_UNSET;
     private boolean pendingLutImport;
     private boolean playerKernelSwitchRefreshing;
+    private float mSpeedBeforeBoost = -1f;
     private MpvPlayer mDiscMenuPlayer;
     private MpvPlayer mCustomButtonPlayer;
     private final Runnable mCustomButtonStateListener = this::updateCustomButtonStates;
@@ -1085,6 +1086,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private void getDetail(Vod item) {
         revealManualSearch = false;
+        mSpeedBeforeBoost = -1f;
+        mPendingDetail = null;
+        mPendingPlayer = null;
+        mViewModel.stopPlayer();
         if (!isAutoMode()) mViewModel.stopSearch();
         saveHistory();
         getIntent().putExtra("key", item.getSiteKey());
@@ -3651,6 +3656,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void checkHistory(Vod item) {
+        mSpeedBeforeBoost = -1f;
         mHistory = History.find(getHistoryKey());
         mHistory = mHistory == null ? createHistory(item) : mHistory;
         if (!TextUtils.isEmpty(getWallPic())) mHistory.setWallPic(getWallPic());
@@ -5705,7 +5711,8 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void setSearch(Result result) {
-        List<Vod> items = result.getList();
+        if (result == null || isFinishing() || isDestroyed()) return;
+        List<Vod> items = new ArrayList<>(result.getList());
         items.removeIf(this::mismatch);
         mQuickAdapter.addAll(items);
         mBinding.quick.setVisibility(View.GONE);
@@ -5754,11 +5761,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private boolean mismatch(Vod item) {
-        if (getId().equals(item.getId())) return true;
+        if (item == null || getId().equals(item.getId())) return true;
         if (mBroken.contains(item.getId())) return true;
         String keyword = Objects.toString(mBinding.part.getTag(), "");
-        if (isAutoMode()) return !item.getName().equals(keyword);
-        else return !item.getName().contains(keyword);
+        String name = Objects.toString(item.getName(), "");
+        if (isAutoMode()) return !name.equals(keyword);
+        String normName = com.github.catvod.utils.Trans.t2s(name).toLowerCase(Locale.ROOT);
+        String normKey = com.github.catvod.utils.Trans.t2s(keyword).toLowerCase(Locale.ROOT);
+        return !normName.contains(normKey);
     }
 
     private void nextParse(int position) {
@@ -6244,17 +6254,23 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     public void onSpeedUp() {
         if (!player().isPlaying()) return;
+        if (mSpeedBeforeBoost <= 0f) mSpeedBeforeBoost = player().getSpeed();
+        float boostSpeed = Math.max(PlayerSetting.getSpeed(), mSpeedBeforeBoost < 2.0f ? 2.0f : mSpeedBeforeBoost);
         mBinding.widget.speed.setVisibility(View.VISIBLE);
         mBinding.widget.speed.startAnimation(ResUtil.getAnim(R.anim.forward));
-        mBinding.control.action.speed.setText(player().setSpeed(PlayerSetting.getSpeed()));
-        saveDefaultSpeed();
+        mBinding.control.action.speed.setText(player().setSpeed(boostSpeed));
     }
 
     @Override
     public void onSpeedEnd() {
         mBinding.widget.speed.clearAnimation();
         mBinding.widget.speed.setVisibility(View.GONE);
-        mBinding.control.action.speed.setText(player().getSpeedText());
+        if (mSpeedBeforeBoost > 0f) {
+            mBinding.control.action.speed.setText(player().setSpeed(mSpeedBeforeBoost));
+            mSpeedBeforeBoost = -1f;
+        } else {
+            mBinding.control.action.speed.setText(player().getSpeedText());
+        }
         mHistory.setSpeed(player().getSpeed());
     }
 

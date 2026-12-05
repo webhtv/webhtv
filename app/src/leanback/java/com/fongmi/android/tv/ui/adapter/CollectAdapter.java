@@ -11,6 +11,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Collect;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.AdapterTypeBinding;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
@@ -20,10 +21,23 @@ public class CollectAdapter extends RecyclerView.Adapter<CollectAdapter.ViewHold
 
     private final OnClickListener listener;
     private final List<Collect> mItems;
+    private RecyclerView mRecyclerView;
 
     public CollectAdapter(OnClickListener listener) {
         this.listener = listener;
         mItems = new ArrayList<>();
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        if (mRecyclerView == recyclerView) mRecyclerView = null;
+        super.onDetachedFromRecyclerView(recyclerView);
     }
 
     public interface OnClickListener {
@@ -36,18 +50,23 @@ public class CollectAdapter extends RecyclerView.Adapter<CollectAdapter.ViewHold
     }
 
     public void add(Collect item) {
-        mItems.add(item);
-        notifyItemInserted(mItems.size() - 1);
+        if (item == null) return;
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.add(item);
+            notifyItemInserted(mItems.size() - 1);
+        });
     }
 
     public void add(List<Vod> items) {
-        if (mItems.isEmpty()) return;
+        if (mItems.isEmpty() || items == null) return;
         mItems.get(0).getList().addAll(items);
     }
 
     public void clear() {
-        mItems.clear();
-        notifyDataSetChanged();
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            notifyDataSetChanged();
+        });
     }
 
     public Collect get(int position) {
@@ -73,7 +92,7 @@ public class CollectAdapter extends RecyclerView.Adapter<CollectAdapter.ViewHold
 
     private void notifyChanged(int position) {
         if (position < 0 || position >= getItemCount()) return;
-        App.post(() -> {
+        RecyclerSafe.run(mRecyclerView, () -> {
             if (position >= 0 && position < getItemCount()) notifyItemChanged(position);
         });
     }

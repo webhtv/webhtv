@@ -46,6 +46,7 @@ import okhttp3.Response;
 public class SearchActivity extends BaseActivity implements WordAdapter.OnClickListener, RecordAdapter.OnClickListener, CustomKeyboard.Callback {
 
     private static final int HOT_LIMIT = 10;
+    private static final String TAG_SUGGEST = "search_suggest";
 
     private ActivitySearchBinding mBinding;
     private RecordAdapter mRecordAdapter;
@@ -55,6 +56,8 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     private HotWordAdapter mHotVarietyAdapter;
     private List<Word.Data> mIqiyiWords = new ArrayList<>();
     private List<Word.Data> mTencentWords = new ArrayList<>();
+    private Runnable mSuggestRunnable;
+    private boolean mHotFetched;
     private int mSuggestSeq;
 
     public static void start(Activity activity) {
@@ -177,8 +180,14 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     }
 
     private void getWord(String text) {
-        if (text.isEmpty()) getHot();
-        else getSuggest(text);
+        if (mSuggestRunnable != null) App.removeCallbacks(mSuggestRunnable);
+        OkHttp.cancel(TAG_SUGGEST);
+        if (text.isEmpty()) {
+            getHot();
+        } else {
+            mSuggestRunnable = () -> getSuggest(text);
+            App.post(mSuggestRunnable, 220);
+        }
     }
 
     private void getHot() {
@@ -187,6 +196,8 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
         mHotTvAdapter.setItems(hotItems(Setting.getHotTv()));
         mHotMovieAdapter.setItems(hotItems(Setting.getHotMovie()));
         mHotVarietyAdapter.setItems(hotItems(Setting.getHotVariety()));
+        if (mHotFetched) return;
+        mHotFetched = true;
         OkHttp.newCall(rankUrl(3), Map.of(HttpHeaders.REFERER, "https://www.360kan.com/rank/general")).enqueue(getHotCallback(mHotTvAdapter, Setting::putHotTv));
         OkHttp.newCall(rankUrl(2), Map.of(HttpHeaders.REFERER, "https://www.360kan.com/rank/general")).enqueue(getHotCallback(mHotMovieAdapter, Setting::putHotMovie));
         OkHttp.newCall(rankUrl(4), Map.of(HttpHeaders.REFERER, "https://www.360kan.com/rank/general")).enqueue(getHotCallback(mHotVarietyAdapter, Setting::putHotVariety));
@@ -199,8 +210,8 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
         mIqiyiWords = new ArrayList<>();
         mTencentWords = new ArrayList<>();
         String keyword = ZhuToPin.get(text);
-        OkHttp.newCall(SearchSuggest.iqiyiUrl(keyword)).enqueue(getSuggestCallback(seq, false));
-        OkHttp.newCall(SearchSuggest.tencentUrl(keyword)).enqueue(getSuggestCallback(seq, true));
+        OkHttp.newCall(SearchSuggest.iqiyiUrl(keyword), TAG_SUGGEST).enqueue(getSuggestCallback(seq, false));
+        OkHttp.newCall(SearchSuggest.tencentUrl(keyword), TAG_SUGGEST).enqueue(getSuggestCallback(seq, true));
     }
 
     private String rankUrl(int cat) {
@@ -479,6 +490,8 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
 
     @Override
     protected void onDestroy() {
+        if (mSuggestRunnable != null) App.removeCallbacks(mSuggestRunnable);
+        OkHttp.cancel(TAG_SUGGEST);
         super.onDestroy();
         mBinding.mic.destroy();
     }

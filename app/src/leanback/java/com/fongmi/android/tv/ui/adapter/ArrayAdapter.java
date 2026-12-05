@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.AdapterArrayBinding;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ public class ArrayAdapter extends RecyclerView.Adapter<ArrayAdapter.ViewHolder> 
     private final String backward;
     private final String forward;
     private final String reverse;
+    private RecyclerView mRecyclerView;
     private View.OnKeyListener keyListener;
     private int nextFocusDown;
     private int nextFocusUp;
@@ -38,15 +40,32 @@ public class ArrayAdapter extends RecyclerView.Adapter<ArrayAdapter.ViewHolder> 
         segmentSize = 40;
     }
 
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        if (mRecyclerView == recyclerView) mRecyclerView = null;
+        super.onDetachedFromRecyclerView(recyclerView);
+    }
+
     public void addAll(List<String> items) {
-        mItems.clear();
-        mItems.addAll(items);
-        notifyDataSetChanged();
+        List<String> copy = items == null ? new ArrayList<>() : new ArrayList<>(items);
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            mItems.addAll(copy);
+            notifyDataSetChanged();
+        });
     }
 
     public void clear() {
-        mItems.clear();
-        notifyDataSetChanged();
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            notifyDataSetChanged();
+        });
     }
 
     public int getStart(int position) {
@@ -71,12 +90,12 @@ public class ArrayAdapter extends RecyclerView.Adapter<ArrayAdapter.ViewHolder> 
         if (this.nextFocusUp == nextFocusUp && this.nextFocusDown == nextFocusDown) return;
         this.nextFocusUp = nextFocusUp;
         this.nextFocusDown = nextFocusDown;
-        notifyDataSetChanged();
+        RecyclerSafe.updateChildFocusIds(mRecyclerView, R.id.text, nextFocusUp, nextFocusDown);
     }
 
     public void setOnKeyListener(View.OnKeyListener keyListener) {
         this.keyListener = keyListener;
-        notifyDataSetChanged();
+        RecyclerSafe.run(mRecyclerView, this::notifyDataSetChanged);
     }
 
     @Override
