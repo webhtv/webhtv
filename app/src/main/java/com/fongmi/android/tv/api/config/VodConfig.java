@@ -15,13 +15,29 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.setting.CustomCspSetting;
+import com.fongmi.android.tv.utils.Download;
+import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.web.ext.WebHomeExtensionRegistry;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.bean.Header;
 import com.github.catvod.bean.Proxy;
+import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Json;
+import com.github.catvod.utils.Path;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -77,24 +93,33 @@ public class VodConfig extends BaseConfig {
     }
 
     public VodConfig config(Config config) {
-        this.config = config;
+        synchronized (stateLock) {
+            this.config = config;
+        }
         return this;
     }
 
     public VodConfig clear() {
-        ads = null;
-        doh = null;
-        home = null;
-        wall = null;
-        parse = null;
-        sites = null;
-        flags = null;
-        rules = null;
-        parses = null;
+        synchronized (stateLock) {
+            invalidateTasksLocked();
+            ads = null;
+            doh = null;
+            home = null;
+            wall = null;
+            parse = null;
+            sites = null;
+            flags = null;
+            rules = null;
+            parses = null;
+        }
+        clearExternalResources();
+        return this;
+    }
+
+    protected void clearExternalResources() {
         WebHomeExtensionRegistry.get().setGlobalSources(null, "");
         BaseLoader.get().clear();
         RuleConfig.get().invalidate();
-        return this;
     }
 
     @Override
@@ -114,9 +139,248 @@ public class VodConfig extends BaseConfig {
     }
 
     @Override
+    protected void load(int id, Config config) throws Throwable {
+        loadWithGeneration(id, config, true);
+    }
+
+    @Override
     protected void load(Config config) throws Throwable {
-        String json = Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
-        checkJson(config, Json.parse(json).getAsJsonObject());
+        loadWithGeneration(0, config, false);
+    }
+
+    private void loadWithGeneration(int id, Config config, boolean enforceGeneration) throws Throwable {
+        File cacheFile = configCacheFile(config.getUrl());
+        try {
+            String json = fetchRemoteJson(config);
+            if (enforceGeneration && !isActiveTask(id, config)) return;
+            JsonObject object = parseAndValidateVodObject(json);
+            boolean isDepot = object.has("urls");
+            synchronized (stateLock) {
+                if (enforceGeneration && !isActiveTask(id, config)) return;
+                applyValidatedConfigLocked(config, object);
+                if (!isDepot) writeCacheQuietly(cacheFile, json);
+            }
+        } catch (Throwable e) {
+            if (!isCanceled(e) && cacheFile != null && cacheFile.isFile() && cacheFile.length() > 0) {
+                if (enforceGeneration && !isActiveTask(id, config)) return;
+                try {
+                    String cached = readUtf8(cacheFile);
+                    JsonObject cachedObj = parseAndValidateVodObject(cached);
+                    if (!cachedObj.has("urls")) {
+                        synchronized (stateLock) {
+                            if (enforceGeneration && !isActiveTask(id, config)) return;
+                            applyValidatedConfigLocked(config, cachedObj);
+                        }
+                        return;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            throw e;
+        }
+    }
+
+    public void startupLoad(Callback callback) {
+        if (isLoaded()) {
+            postUi(callback::success);
+            return;
+        }
+        Config target = getConfig();
+        if (target == null || isEmptyText(target.getUrl())) {
+            load(callback);
+            return;
+        }
+        File cacheFile = configCacheFile(target.getUrl());
+        if (cacheFile == null || !cacheFile.isFile() || cacheFile.length() <= 0) {
+            load(callback);
+            return;
+        }
+        beforeLoad();
+        synchronized (stateLock) {
+            int id = nextTaskIdLocked();
+            submitManagedTaskLocked(() -> runStartupLoad(id, target, cacheFile, callback));
+        }
+        callback.start();
+    }
+
+    private void runStartupLoad(int id, Config target, File cacheFile, Callback callback) {
+        if (!isActiveTask(id, target)) return;
+        startServer();
+        String cached;
+        JsonObject cachedObj;
+        try {
+            cached = readUtf8(cacheFile);
+            cachedObj = parseAndValidateVodObject(cached);
+            if (cachedObj.has("urls")) throw new IllegalArgumentException("Depot json is not cacheable");
+        } catch (Throwable ignored) {
+            if (isActiveTask(id, target)) loadConfig(id, target, callback);
+            return;
+        }
+        boolean appliedCache = false;
+        try {
+            synchronized (stateLock) {
+                if (!isActiveTask(id, target)) return;
+                applyValidatedConfigLocked(target, cachedObj);
+                updateConfigRecord(target);
+                onLoadSuccess();
+                appliedCache = true;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!appliedCache) {
+            if (isActiveTask(id, target)) loadConfig(id, target, callback);
+            return;
+        }
+        postUi(() -> {
+            if (isActiveTask(id, target)) callback.success();
+        });
+        if (isActiveTask(id, target)) postEvent();
+
+        try {
+            if (!isActiveTask(id, target)) return;
+            String fresh = fetchRemoteJson(target);
+            if (!isActiveTask(id, target)) return;
+            if (!isEmptyText(fresh) && !md5String(fresh).equals(md5String(cached))) {
+                JsonObject freshObj = parseAndValidateVodObject(fresh);
+                if (freshObj.has("urls")) return;
+                boolean refreshed = false;
+                synchronized (stateLock) {
+                    if (!isActiveTask(id, target)) return;
+                    applyValidatedConfigLocked(target, freshObj);
+                    writeCacheQuietly(cacheFile, fresh);
+                    updateConfigRecord(target);
+                    onLoadSuccess();
+                    refreshed = true;
+                }
+                if (refreshed && isActiveTask(id, target)) postEvent();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    protected File configCacheDir() {
+        return Path.files("config_cache");
+    }
+
+    protected String fetchRemoteJson(Config config) throws Throwable {
+        return Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
+    }
+
+    protected void applyValidatedConfigLocked(Config config, JsonObject object) throws Throwable {
+        checkJson(config, object);
+    }
+
+    protected void writeCache(File file, String json) throws IOException {
+        writeConfigCacheAtomically(file, json);
+    }
+
+    File configCacheFile(String url) {
+        String key = isEmptyText(url) ? "empty" : md5String(url);
+        return new File(configCacheDir(), "vod_" + key + ".json");
+    }
+
+    private void writeCacheQuietly(File file, String json) {
+        if (file == null || isEmptyText(json)) return;
+        try {
+            writeCache(file, json);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static JsonObject parseAndValidateVodObject(String rawJson) throws Exception {
+        if (isEmptyText(rawJson) || rawJson.trim().isEmpty()) {
+            throw new IllegalArgumentException("Empty config json");
+        }
+        JsonElement element;
+        try (JsonReader reader = new JsonReader(new StringReader(rawJson))) {
+            reader.setLenient(false);
+            element = JsonParser.parseReader(reader);
+            if (reader.peek() != JsonToken.END_DOCUMENT) {
+                throw new IllegalArgumentException("Trailing content after JSON object");
+            }
+        }
+        if (element == null || !element.isJsonObject()) {
+            throw new IllegalArgumentException("Config is not a JSON object");
+        }
+        JsonObject object = element.getAsJsonObject();
+        if (object.has("msg")) {
+            JsonElement msg = object.get("msg");
+            throw new Exception(msg != null && !msg.isJsonNull() ? msg.getAsString() : "Config error");
+        }
+        if (object.has("urls")) {
+            JsonElement urls = object.get("urls");
+            if (urls == null || !urls.isJsonArray() || urls.getAsJsonArray().isEmpty()) {
+                throw new Exception("Depot urls is empty");
+            }
+            return object;
+        }
+        boolean hasKnownSection = object.has("sites")
+                || object.has("lives")
+                || object.has("parses")
+                || object.has("spider")
+                || object.has("wallpaper")
+                || object.has("rules")
+                || object.has("doh")
+                || object.has("hosts")
+                || object.has("headers")
+                || object.has("ads")
+                || object.has("flags");
+        if (!hasKnownSection) {
+            throw new IllegalArgumentException("Unrecognized VOD config payload");
+        }
+        if (object.has("sites")) {
+            JsonElement sitesEl = object.get("sites");
+            if (sitesEl == null || (!sitesEl.isJsonArray() && !sitesEl.isJsonObject())) {
+                throw new IllegalArgumentException("Invalid sites field");
+            }
+        }
+        return object;
+    }
+
+    static void writeConfigCacheAtomically(File cacheFile, String validatedJson) throws IOException {
+        if (cacheFile == null || isEmptyText(validatedJson)) return;
+        File parent = cacheFile.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory()) {
+            throw new IOException("Failed to create cache dir: " + parent);
+        }
+        byte[] bytes = validatedJson.getBytes(StandardCharsets.UTF_8);
+        File tmp = new File(parent, cacheFile.getName() + ".tmp." + Thread.currentThread().getId());
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            fos.write(bytes);
+            fos.flush();
+            fos.getFD().sync();
+        } catch (Throwable t) {
+            tmp.delete();
+            if (t instanceof IOException ioe) throw ioe;
+            throw new IOException("Failed writing temp cache", t);
+        }
+        try {
+            if (tmp.length() != bytes.length) {
+                throw new IOException("Temp cache size mismatch");
+            }
+            Download.moveAtomically(tmp, cacheFile);
+        } catch (Throwable t) {
+            tmp.delete();
+            if (t instanceof IOException ioe) throw ioe;
+            throw new IOException("Failed swapping config cache", t);
+        }
+    }
+
+    private static String readUtf8(File file) throws IOException {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+    }
+
+    static String md5String(String src) {
+        if (isEmptyText(src)) return "";
+        try {
+            MessageDigest digest = MessageDigest.getInstance("MD5");
+            byte[] bytes = digest.digest(src.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(32);
+            for (byte b : bytes) sb.append(Integer.toString((b & 0xff) + 0x100, 16).substring(1));
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     @Override
@@ -193,7 +457,10 @@ public class VodConfig extends BaseConfig {
 
     private void initSite(Config config, JsonObject object) {
         String spider = Json.safeString(object, "spider");
-        BaseLoader.get().parseJar(spider, true);
+        if (!TextUtils.isEmpty(spider)) {
+            BaseLoader.get().setRecentJar(spider);
+            Task.execute(() -> BaseLoader.get().parseJar(spider, true));
+        }
         setSites(Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new)));
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));

@@ -155,7 +155,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     private void initAfterFirstFrame() {
         SpiderDebug.log("startup", "home first frame cost=%sms", System.currentTimeMillis() - App.time());
-        App.post(this::initConfig, 80);
+        initConfig();
         App.post(() -> PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this)), 1800);
         App.post(() -> DLNARendererService.start(this), 2500);
     }
@@ -322,7 +322,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     private void initConfig() {
         SpiderDebug.log("startup", "config load start cost=%sms", System.currentTimeMillis() - App.time());
-        VodConfig.get().init().load(getCallback());
+        VodConfig.get().init().startupLoad(getCallback());
         LiveConfig.get().init().load();
         WallConfig.get().init();
     }
@@ -787,13 +787,14 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     @Override
     protected void onDestroy() {
         if (mWeb != null) mWeb.destroy();
-        DLNARendererService.stop(this);
-        LiveConfig.get().clear();
-        VodConfig.get().clear();
-        AppDatabase.backup();
-        OkHttp.get().clear();
-        Source.get().exit();
-        Server.get().stop();
+        if (mClock != null) mClock.release();
+        if (!isChangingConfigurations()) {
+            AppDatabase.backup();
+            if (!PlaybackService.isRunning() && (App.activity() == null || App.activity() == this)) {
+                DLNARendererService.stop(this);
+                Source.get().stop();
+            }
+        }
         super.onDestroy();
     }
 

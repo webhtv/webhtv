@@ -10,6 +10,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.concurrent.Future;
 
 import okhttp3.Response;
@@ -53,33 +56,54 @@ public class Download {
         canceled = true;
         if (future != null) future.cancel(true);
         OkHttp.cancel(tag);
-        Path.clear(file);
         future = null;
         return this;
     }
 
+    private File tempFile() {
+        File parent = file.getParentFile();
+        String name = file.getName() + ".tmp." + Thread.currentThread().getId();
+        return parent == null ? new File(name) : new File(parent, name);
+    }
+
+    public static void moveAtomically(File source, File target) throws IOException {
+        if (source == null || !source.exists()) throw new IOException("Source file missing: " + source);
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory()) {
+            throw new IOException("Failed to create parent directory: " + parent);
+        }
+        if (target.exists()) target.setWritable(true);
+        try {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
     private void doInBackground() {
+        File temp = tempFile();
         try (Response res = OkHttp.newCall(url, tag).execute()) {
             if (!res.isSuccessful()) throw new IOException("Download failed: HTTP " + res.code());
             if (res.body() == null) throw new IOException("Download failed: empty response");
-            boolean completed = download(res.body().byteStream(), getLength(res));
+            boolean completed = download(res.body().byteStream(), getLength(res), temp);
             if (!completed || canceled) {
-                Path.clear(file);
+                Path.clear(temp);
                 return;
             }
+            moveAtomically(temp, file);
             if (callback != null) App.post(() -> {
                 if (!canceled) callback.success(file);
             });
         } catch (Exception e) {
-            Path.clear(file);
+            Path.clear(temp);
             if (canceled || isCanceled(e)) return;
             if (callback != null) App.post(() -> callback.error(e.getMessage()));
             else throw new RuntimeException(e.getMessage(), e);
         }
     }
 
-    private boolean download(InputStream is, long length) throws IOException {
-        try (BufferedInputStream input = new BufferedInputStream(is); FileOutputStream os = new FileOutputStream(Path.create(file))) {
+    private boolean download(InputStream is, long length, File target) throws IOException {
+        try (BufferedInputStream input = new BufferedInputStream(is); FileOutputStream os = new FileOutputStream(Path.create(target))) {
             byte[] buffer = new byte[16384];
             int readBytes;
             int lastProgress = -1;

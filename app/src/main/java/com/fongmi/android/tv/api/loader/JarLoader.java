@@ -15,12 +15,16 @@ import com.github.catvod.utils.Util;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.lang.reflect.Method;
+import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 import dalvik.system.DexClassLoader;
 import okhttp3.OkHttpClient;
@@ -29,10 +33,17 @@ import okhttp3.Response;
 
 public class JarLoader {
 
+    static final long JAR_REFRESH_INTERVAL_MS = TimeUnit.HOURS.toMillis(12);
+
+    interface JarDownloader {
+        File download(String url, File target) throws Exception;
+    }
+
     private final ConcurrentHashMap<String, DexClassLoader> loaders;
     private final ConcurrentHashMap<String, ProxyMethod> methods;
     private final ConcurrentHashMap<String, Spider> spiders;
     private final ConcurrentHashMap<String, Object> locks;
+    private final ConcurrentHashMap<String, String> jarSpecs;
     private volatile String recent;
 
     public JarLoader() {
@@ -40,6 +51,7 @@ public class JarLoader {
         methods = new ConcurrentHashMap<>();
         spiders = new ConcurrentHashMap<>();
         locks = new ConcurrentHashMap<>();
+        jarSpecs = new ConcurrentHashMap<>();
     }
 
     public void clear() {
@@ -50,7 +62,12 @@ public class JarLoader {
         methods.clear();
         spiders.clear();
         locks.clear();
+        jarSpecs.clear();
         recent = null;
+    }
+
+    public void registerJar(String key, String jar) {
+        if (key != null && jar != null) jarSpecs.put(key, jar);
     }
 
     public void setRecent(String recent) {
@@ -102,18 +119,6 @@ public class JarLoader {
             Class<?> environment = loader.loadClass("com.github.catvod.parser.merge.j0.c");
             environment.getConstructor(okhttp3.OkHttpClient.class).newInstance(client);
             SpiderDebug.log("jar-loader", "network client injected key=%s", key);
-            try {
-                Class<?> provider = loader.loadClass("com.github.catvod.parser.merge.P1.P");
-                Object fetcher = provider.getMethod("b").invoke(null);
-                Object response = clz.getMethod("a", String.class).invoke(fetcher, "https://www.youtube.com/iframe_api");
-                String body = (String) response.getClass().getMethod("a").invoke(response);
-                SpiderDebug.log("youtube-iframe", "probe success chars=%s", body == null ? -1 : body.length());
-            } catch (Throwable e) {
-                Throwable cause = e;
-                while (cause.getCause() != null) cause = cause.getCause();
-                SpiderDebug.log("youtube-iframe", "probe failed error=%s", cause.getClass().getName() + ":" + cause.getMessage());
-                SpiderDebug.log("youtube-iframe", cause);
-            }
         } catch (ClassNotFoundException | NoSuchMethodException ignored) {
             // Optional compatibility hook used only by jars which expose it.
         } catch (Throwable e) {
@@ -160,6 +165,7 @@ public class JarLoader {
 
     public void parseJar(String key, String jar) {
         if (loaders.containsKey(key)) return;
+        jarSpecs.put(key, jar);
         if (jar.startsWith("assets")) jar = UrlUtil.convert(jar);
         Object lock = locks.computeIfAbsent(key, k -> new Object());
         synchronized (lock) {
@@ -169,14 +175,137 @@ public class JarLoader {
             if (md5.startsWith("http")) md5 = OkHttp.string(md5).trim();
             jar = texts[0];
             SpiderDebug.log("jar-loader", "parse start key=%s source=%s md5=%s", key, source(jar), !md5.isEmpty());
-            if (!md5.isEmpty() && Util.equals(jar, md5)) {
+            if (jar.startsWith("http")) {
+                File resolved = resolveHttpJar(jar, md5, Path.jar(jar), System.currentTimeMillis(), (u, t) -> Download.create(u, t).get(), com.fongmi.android.tv.utils.Task::execute);
+                if (resolved != null) load(key, resolved);
+                else SpiderDebug.log("jar-loader", "parse skip invalid or md5 mismatch key=%s md5=%s", key, !md5.isEmpty());
+            } else if (!md5.isEmpty() && Util.equals(jar, md5)) {
                 load(key, Path.jar(jar));
-            } else if (jar.startsWith("http")) {
-                load(key, Download.create(jar, Path.jar(jar)).get());
             } else if (jar.startsWith("file")) {
                 load(key, Path.local(jar));
             }
         }
+    }
+
+    static File resolveHttpJar(String jarUrl, String expectedMd5, File cached, long nowMs, JarDownloader downloader, Executor bgExecutor) {
+        if (cached == null) return null;
+        File next = new File(cached.getAbsolutePath() + ".next");
+        boolean hasMd5 = expectedMd5 != null && !expectedMd5.isEmpty();
+        if (hasMd5) {
+            if (isValidJarFile(cached, expectedMd5)) {
+                if (next.exists() && !isValidJarFile(next, expectedMd5)) deleteQuietly(next);
+                return cached;
+            }
+            if (next.exists()) {
+                if (isValidJarFile(next, expectedMd5)) {
+                    try {
+                        Download.moveAtomically(next, cached);
+                        return cached;
+                    } catch (Throwable ignored) {
+                        deleteQuietly(next);
+                    }
+                } else {
+                    deleteQuietly(next);
+                }
+            }
+            File candidate = candidateFile(cached, ".candidate.");
+            try {
+                File downloaded = downloader.download(jarUrl, candidate);
+                if (isValidJarFile(downloaded, expectedMd5)) {
+                    Download.moveAtomically(downloaded, cached);
+                    return cached;
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                deleteQuietly(candidate);
+            }
+            return null;
+        }
+        if (next.exists()) {
+            if (isValidJarFile(next, "")) {
+                try {
+                    Download.moveAtomically(next, cached);
+                } catch (Throwable ignored) {
+                    deleteQuietly(next);
+                }
+            } else {
+                deleteQuietly(next);
+            }
+        }
+        if (isValidJarFile(cached, "")) {
+            if (bgExecutor != null && nowMs - cached.lastModified() > JAR_REFRESH_INTERVAL_MS) {
+                bgExecutor.execute(() -> {
+                    File nextCandidate = candidateFile(next, ".tmp.");
+                    try {
+                        File downloaded = downloader.download(jarUrl, nextCandidate);
+                        if (isValidJarFile(downloaded, "")) {
+                            Download.moveAtomically(downloaded, next);
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        deleteQuietly(nextCandidate);
+                    }
+                });
+            }
+            return cached;
+        }
+        File candidate = candidateFile(cached, ".candidate.");
+        try {
+            File downloaded = downloader.download(jarUrl, candidate);
+            if (isValidJarFile(downloaded, "")) {
+                Download.moveAtomically(downloaded, cached);
+                return cached;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            deleteQuietly(candidate);
+        }
+        return null;
+    }
+
+    static boolean isValidJarFile(File file, String expectedMd5) {
+        if (file == null || !file.isFile() || file.length() <= 4) return false;
+        if (!hasZipMagic(file)) return false;
+        if (expectedMd5 != null && !expectedMd5.isEmpty()) {
+            return md5Hex(file).equalsIgnoreCase(expectedMd5);
+        }
+        return true;
+    }
+
+    private static boolean hasZipMagic(File file) {
+        byte[] header = new byte[4];
+        try (FileInputStream fis = new FileInputStream(file)) {
+            int read = fis.read(header);
+            return read == 4 && header[0] == 0x50 && header[1] == 0x4B && header[2] == 0x03 && header[3] == 0x04;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static String md5Hex(File file) {
+        try (FileInputStream fis = new FileInputStream(file)) {
+            MessageDigest digest = MessageDigest.getInstance("MD5");
+            byte[] buf = new byte[16384];
+            int count;
+            while ((count = fis.read(buf)) != -1) digest.update(buf, 0, count);
+            StringBuilder sb = new StringBuilder(32);
+            for (byte b : digest.digest()) sb.append(Integer.toString((b & 0xff) + 0x100, 16).substring(1));
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static File candidateFile(File base, String infix) {
+        File parent = base.getParentFile();
+        String name = base.getName() + infix + Thread.currentThread().getId();
+        return parent == null ? new File(name) : new File(parent, name);
+    }
+
+    private static void deleteQuietly(File file) {
+        if (file == null || !file.exists()) return;
+        file.setWritable(true);
+        file.delete();
     }
 
     public DexClassLoader dex(String jar) {
@@ -228,7 +357,16 @@ public class JarLoader {
         return cause.getClass().getSimpleName() + ":" + cause.getMessage();
     }
 
+    private void ensureRecentLoaded() {
+        String key = recent;
+        if (key != null && !loaders.containsKey(key)) {
+            String spec = jarSpecs.get(key);
+            if (spec != null) parseJar(key, spec);
+        }
+    }
+
     private DexClassLoader requireRecentLoader() {
+        ensureRecentLoaded();
         DexClassLoader loader = loaders.get(recent);
         if (loader == null) throw new IllegalStateException("No jar loaded for recent key: " + recent);
         return loader;
@@ -247,6 +385,7 @@ public class JarLoader {
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {
+        ensureRecentLoaded();
         ProxyMethod method = recent != null ? methods.get(recent) : null;
         Object[] result = proxyInvoke(method, params);
         if (result != null) return result;
