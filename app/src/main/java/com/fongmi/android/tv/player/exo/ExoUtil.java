@@ -85,6 +85,7 @@ import com.github.catvod.crawler.SpiderDebug;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -946,9 +947,17 @@ public class ExoUtil {
     }
 
     private static MediaItem.SubtitleConfiguration buildSubConfig(Sub sub, int index) {
-        MediaItem.SubtitleConfiguration.Builder builder = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(UrlUtil.convert(sub.getUrl())))
-                .setLabel(sub.getName()).setMimeType(sub.getFormat()).setSelectionFlags(sub.getFlag()).setLanguage(sub.getLang());
-        if (MimeTypes.TEXT_SSA.equals(sub.getFormat()))
+        Uri uri = Uri.parse(UrlUtil.convert(sub.getUrl()));
+        String mimeType = sub.getFormat();
+        if (mimeType.isEmpty() && uri.getPath() != null) {
+            String path = uri.getPath().toLowerCase(Locale.ROOT);
+            if (path.endsWith(".ass") || path.endsWith(".ssa") || path.endsWith(".srt") || path.endsWith(".vtt")
+                    || path.endsWith(".ttml") || path.endsWith(".xml") || path.endsWith(".dfxp"))
+                mimeType = PlayerHelper.getSubtitleMimeType(path);
+        }
+        MediaItem.SubtitleConfiguration.Builder builder = new MediaItem.SubtitleConfiguration.Builder(uri)
+                .setLabel(sub.getName()).setMimeType(mimeType).setSelectionFlags(sub.getFlag()).setLanguage(sub.getLang());
+        if (MimeTypes.TEXT_SSA.equals(mimeType))
             builder.setId(AssInput.EXTERNAL_ID_PREFIX + index);
         return builder.build();
     }
