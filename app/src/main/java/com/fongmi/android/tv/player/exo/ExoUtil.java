@@ -23,6 +23,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -222,13 +223,14 @@ public class ExoUtil {
                 schedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy, diagnostics), assSession);
         // Install the primary ASS observer before appending the independent secondary renderer.
         if (subtitleSession != null) renderersFactory = subtitleSession.wrapRenderersFactory(renderersFactory);
+        ShortTailListener shortTailListener = new ShortTailListener();
         ExoPlayer.Builder builder = new ExoPlayer.Builder(App.get())
                 .setTrackSelector(subtitleSession == null ? trackSelector : subtitleSession.wrapTrackSelector(trackSelector))
                 .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(buildMediaSourceFactory(
                         dolbyVisionPlaybackState, assSession))
                 .setVideoChangeFrameRateStrategy(ExoPerformanceSetting.getFrameRateStrategy());
-        if (PlaybackPerformanceSetting.isHighBufferEnabled()) builder.setLoadControl(buildEnhancedLoadControl());
+        if (PlaybackPerformanceSetting.isHighBufferEnabled()) builder.setLoadControl(buildEnhancedLoadControl(shortTailListener));
         else ExoPlaybackDiagnostics.logDefaultLoadControl(PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO));
         if (PlaybackPerformanceSetting.isBandwidthMeterEnabled()) {
             builder.setBandwidthMeter(automaticBandwidth
@@ -239,6 +241,7 @@ public class ExoUtil {
             builder.experimentalSetDynamicSchedulingEnabled(true);
         }
         ExoPlayer player = builder.build();
+        player.addListener(shortTailListener);
         diagnostics.attach(player);
         PlaybackAnalyticsListener.reset();
         PlaybackAnalyticsListener analyticsListener = new PlaybackAnalyticsListener();
@@ -626,7 +629,75 @@ public class ExoUtil {
         return profile;
     }
 
-    private static LoadControl buildEnhancedLoadControl() {
+    static final class ShortTailListener implements Player.Listener {
+        AutoTargetLoadControl loadControl;
+        private MediaItem item;
+        private boolean firstFrame;
+        private PlaybackAutoContext.SessionToken boundSession;
+        private Object boundPeriodUid;
+        private long boundResourceGeneration;
+
+        @Override
+        public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+            item = mediaItem;
+            boundSession = null;
+            invalidate();
+        }
+
+        @Override
+        public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
+                Player.PositionInfo newPosition, int reason) {
+            boundSession = null;
+            invalidate();
+        }
+
+        @Override
+        public void onRenderedFirstFrame() {
+            firstFrame = true;
+        }
+
+        private void invalidate() {
+            firstFrame = false;
+            if (loadControl != null) loadControl.updateShortTailSnapshot(null);
+        }
+
+        @Override
+        public void onEvents(Player player, Player.Events events) {
+            if (loadControl == null) return;
+            MediaItem current = player.getCurrentMediaItem();
+            Timeline timeline = player.getCurrentTimeline();
+            int index = player.getCurrentPeriodIndex();
+            Object periodUid = index >= 0 && index < timeline.getPeriodCount()
+                    ? timeline.getUidOfPeriod(index) : null;
+            var session = PlaybackAutoContextStore.process().snapshot().session();
+            long generation = PlaybackBytePositionDataSource.resourceSessionSequence();
+            boolean samePlayback = boundSession != null && boundSession.equals(session)
+                    && generation == boundResourceGeneration && periodUid != null
+                    && periodUid.equals(boundPeriodUid);
+            if (current != item) {
+                boolean metadataOnly = samePlayback && current != null && item != null
+                        && current.buildUpon().setMediaMetadata(item.mediaMetadata).build().equals(item);
+                item = current;
+                if (metadataOnly) loadControl.updateShortTailSnapshot(null);
+                else invalidate();
+            } else if (boundSession != null && !samePlayback) {
+                invalidate();
+            }
+            boundSession = session;
+            boundPeriodUid = periodUid;
+            boundResourceGeneration = generation;
+            if (current == null || periodUid == null
+                    || !player.isPlaying() || player.getPlaybackState() != Player.STATE_READY
+                    || player.isPlayingAd() || player.isCurrentMediaItemLive()) {
+                loadControl.updateShortTailSnapshot(null);
+                return;
+            }
+            loadControl.updateShortTailSnapshot(new AutoTargetLoadControl.ShortTailSnapshot(
+                    player, current, periodUid, session, generation, true, firstFrame));
+        }
+    }
+
+    private static LoadControl buildEnhancedLoadControl(ShortTailListener shortTailListener) {
         int profile = PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO);
         boolean auto = profile == PlaybackPerformanceSetting.PROFILE_AUTO;
         ExoBufferBudget.Budget budget = getBufferBudget();
@@ -692,6 +763,8 @@ public class ExoUtil {
                     budget,
                     automaticBufferBytes,
                     automaticBackBuffer);
+            loadControl.enableAutomaticTailTime(automaticBufferTime);
+            if (automaticBufferTime && automaticBufferBytes) shortTailListener.loadControl = loadControl;
             return new AutoLoadControl(
                     loadControl,
                     configuration,

@@ -1,5 +1,6 @@
 package androidx.media3.mpvplayer;
 
+import com.fongmi.android.tv.playback.vod.ShortVodTailBufferPolicy;
 import com.fongmi.android.tv.player.PlaybackAutoContext;
 
 /** Pure policy for extending MPV's forward cache during playback and allowed pauses. */
@@ -8,6 +9,25 @@ final class MpvPreloadCachePolicy {
     private static final int MAX_TARGET_SECONDS = 24 * 60 * 60;
 
     private MpvPreloadCachePolicy() {
+    }
+
+    static boolean freshTailPosition(long activeGeneration, long fileGeneration, long positionGeneration,
+            long seekAtNanos, long restartAtNanos, long positionAtNanos, boolean seekPending) {
+        return !seekPending && fileGeneration >= 0 && activeGeneration == fileGeneration
+                && fileGeneration == positionGeneration && restartAtNanos >= seekAtNanos
+                && positionAtNanos >= restartAtNanos;
+    }
+
+    static int shortTailSeconds(int baselineSeconds, PlaybackAutoContext.Protocol protocol,
+            PlaybackAutoContext.StreamKind streamKind, long durationMs, long positionMs,
+            PlaybackAutoContext.Fact<PlaybackAutoContext.MemoryPressure> memory, long nowMs, boolean permit) {
+        boolean eligible = permit && protocol == PlaybackAutoContext.Protocol.PROGRESSIVE_HTTP
+                && streamKind == PlaybackAutoContext.StreamKind.VOD
+                && memory != null && memory.value() == PlaybackAutoContext.MemoryPressure.NORMAL
+                && memory.expiryRule() == PlaybackAutoContext.ExpiryRule.TTL
+                && memory.sampledAtElapsedMs() <= nowMs && memory.isUsable(nowMs);
+        int seconds = ceilSeconds(ShortVodTailBufferPolicy.targetDurationMs(eligible, durationMs, positionMs));
+        return seconds > baselineSeconds ? seconds : 0;
     }
 
     static Decision resolve(Request request) {
