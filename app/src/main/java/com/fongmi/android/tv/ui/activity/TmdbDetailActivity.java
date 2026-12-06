@@ -4116,6 +4116,11 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         return buildSubtitle();
     }
 
+    private String displayYear() {
+        if (metadataOverlay != null && metadataOverlay.year() > 0) return String.valueOf(metadataOverlay.year());
+        return yearLabel();
+    }
+
     private String displayGenre() {
         if (metadataOverlay != null && !TextUtils.isEmpty(metadataOverlay.genre())) return metadataOverlay.genre();
         return firstGenre();
@@ -4894,11 +4899,13 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         overviewExpanded = false;
         binding.title.setText(displayTitle());
         binding.subtitle.setText(displayHeaderSubtitle());
+        binding.subtitle.setVisibility(matchedTmdbItem == null ? View.GONE : View.VISIBLE);
         binding.sourceValue.setText(getString(R.string.detail_source_current, getSiteName()));
     }
 
     private void bindMeta() {
         binding.metaContainer.removeAllViews();
+        if (matchedTmdbItem == null) addMetaChip(displayYear());
         addMetaChip(getMediaTypeLabel());
         TmdbEpisodeInfo episodeInfo = tmdbEpisodeInfo();
         addMetaChip(episodeInfo.detailText(this));
@@ -14375,7 +14382,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private String getMediaTypeLabel() {
-        if (matchedTmdbItem == null) return getString(R.string.detail_media_unknown);
+        if (matchedTmdbItem == null) return "";
         return "tv".equalsIgnoreCase(matchedTmdbItem.getMediaType()) ? getString(R.string.detail_media_tv) : getString(R.string.detail_media_movie);
     }
 

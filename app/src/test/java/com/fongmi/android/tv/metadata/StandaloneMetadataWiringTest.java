@@ -181,6 +181,31 @@ public class StandaloneMetadataWiringTest {
     }
 
     @Test
+    public void standaloneYearUsesMetadataChipAndHidesOnlyUnmatchedSubtitle() throws Exception {
+        String source = readActivity();
+        String header = method(source, "private void bindHeader()", "private void bindMeta()");
+        assertTrue(header.contains("binding.subtitle.setText(displayHeaderSubtitle());"));
+        assertTrue(header.contains("binding.subtitle.setVisibility(matchedTmdbItem == null ? View.GONE : View.VISIBLE);"));
+        String meta = method(source, "private void bindMeta()", "private void bindRatings()");
+        assertTrue(meta.contains("if (matchedTmdbItem == null) addMetaChip(displayYear());"));
+        assertTrue(meta.indexOf("addMetaChip(displayYear())") < meta.indexOf("addMetaChip(displayGenre())"));
+        String year = method(source, "private String displayYear()", "private String displayGenre()");
+        assertTrue(year.contains("metadataOverlay != null && metadataOverlay.year() > 0"));
+        assertTrue(year.contains("String.valueOf(metadataOverlay.year())"));
+        assertTrue(year.contains("return yearLabel();"));
+    }
+
+    @Test
+    public void unknownMediaTypeOmitsPlaceholderAndKeepsKnownTypes() throws Exception {
+        String source = readActivity();
+        String type = method(source, "private String getMediaTypeLabel()", "private String firstGenre()");
+        assertTrue(type.contains("if (matchedTmdbItem == null) return \"\";"));
+        assertFalse(type.contains("detail_media_unknown"));
+        assertTrue(type.contains("detail_media_tv"));
+        assertTrue(type.contains("detail_media_movie"));
+    }
+
+    @Test
     public void rematchActionUsesMetadataLabelAndOpensUnifiedMatcherWithNativeCorrection() throws Exception {
         String source = readActivity();
         String initPage = method(source, "private void initPage()", "private boolean isOriginSession()");
