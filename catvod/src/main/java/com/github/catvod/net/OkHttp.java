@@ -99,13 +99,14 @@ public class OkHttp {
 
     public static synchronized OkHttpClient client() {
         if (get().client != null) return get().client;
-        return get().client = getBuilder().build();
+        return get().client = getBuilder().addInterceptor(new ProxyRedirectInterceptor(selector())).build();
     }
 
     public static synchronized OkHttpClient player() {
         if (get().player != null) return get().player;
         return get().player = getBuilder()
                 .addInterceptor(new KuaishouMediaFallbackInterceptor())
+                .addInterceptor(new ProxyRedirectInterceptor(selector()))
                 .eventListenerFactory(call -> SpiderDebug.isEnabled() ? new DebugEventListener() : EventListener.NONE)
                 .build();
     }
@@ -119,7 +120,12 @@ public class OkHttp {
     }
 
     public static OkHttpClient noRedirect(long timeout) {
-        return client().newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS).followRedirects(false).followSslRedirects(false).build();
+        return withoutRedirects(client().newBuilder().connectTimeout(timeout, TimeUnit.MILLISECONDS).readTimeout(timeout, TimeUnit.MILLISECONDS).writeTimeout(timeout, TimeUnit.MILLISECONDS)).build();
+    }
+
+    public static OkHttpClient.Builder withoutRedirects(OkHttpClient.Builder builder) {
+        builder.interceptors().removeIf(item -> item instanceof ProxyRedirectInterceptor);
+        return builder.followRedirects(false).followSslRedirects(false);
     }
 
     public static OkHttpClient client(boolean redirect, long timeout) {
@@ -240,7 +246,7 @@ public class OkHttp {
         HttpLoggingInterceptor logging = new HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BODY);
         builder.proxyAuthenticator(authenticator());
         //builder.addNetworkInterceptor(logging);
-        builder.proxySelector(selector());
+        builder.proxySelector(selector()).followRedirects(false);
         return builder;
     }
 

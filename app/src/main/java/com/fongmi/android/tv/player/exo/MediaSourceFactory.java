@@ -426,7 +426,7 @@ public class MediaSourceFactory implements MediaSource.Factory {
     }
 
     static DataSource.Factory versionedContinuation(Map<String, String> headers, NextEpisodeRequest.Version version) {
-        var client = OkHttp.player().newBuilder().followRedirects(false).followSslRedirects(false)
+        var client = OkHttp.withoutRedirects(OkHttp.player().newBuilder())
                 // A natural switch can occur long after the speculative HTTP/1 connection went idle.
                 .connectionPool(new okhttp3.ConnectionPool(0, 1, java.util.concurrent.TimeUnit.SECONDS))
                 .retryOnConnectionFailure(false).connectTimeout(2, java.util.concurrent.TimeUnit.SECONDS);

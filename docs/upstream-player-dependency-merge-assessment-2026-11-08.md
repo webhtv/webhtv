@@ -153,6 +153,7 @@
 - 预计需要的验证 / 未完成门槛：同host不同port/source/HTTP→HTTPS、跨origin302、Basic/Digest/query token、HLS master/media/key、显式Authorization优先、切台/停止/预缓存取消、脱敏日志；各Exo/MPV路径单独结果。
 
 ### C-TV-REDIRECT-PROXY — 4. 重定向代理重新选路（common/网络）
+- 独立任务记录：[C-TV-REDIRECT-PROXY](C-TV-REDIRECT-PROXY-proxy-redirect-routing.md)。完整代理链及 WebHTV 禁跳转兼容接线已批准。
 - 所属审查分类：player（实际Exo/MPV/common按适配所有权分阶段）
 - 建议：实施窄适配；81仅新Net体系引入时伴随
 - 涉及仓库及完整 commit ID：
