@@ -31,7 +31,9 @@ public class MetadataCommentsWiringTest {
         String view = source("main/java/com/fongmi/android/tv/ui/custom/MetadataCommentsView.java");
         assertTrue(view.contains("MetadataCommentsState state"));
         assertTrue(view.contains("TV_PREVIEW_LIMIT = 3"));
-        assertTrue(view.contains("Math.min(TV_PREVIEW_LIMIT, list.size()) : list.size()"));
+        assertTrue(view.contains("PHONE_PREVIEW_LIMIT = 5"));
+        assertTrue(view.contains("int limit = tv ? TV_PREVIEW_LIMIT : more != null ? PHONE_PREVIEW_LIMIT : list.size()"));
+        assertTrue(view.contains("Math.min(limit, list.size())"));
         assertTrue(view.contains("selected = Kind.SHORT"));
         assertTrue(view.contains("!state.available() || (state.shortComments().entries().isEmpty() && state.reviews().entries().isEmpty())"));
         assertTrue(view.contains("entries.removeAllViews()"));

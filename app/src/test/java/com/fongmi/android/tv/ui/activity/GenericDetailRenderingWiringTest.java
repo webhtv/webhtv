@@ -60,11 +60,13 @@ public class GenericDetailRenderingWiringTest {
         String source = read("main", "activity/TmdbDetailActivity");
         assertTrue(block(source, "private String firstGenre()").contains("vod.getTypeName()"));
         assertTrue(block(source, "private String firstCountry()").contains("vod.getArea()"));
-        assertTrue(block(source, "private void bindMeta()").contains("vod.getActor()"));
+        assertFalse(block(source, "private void bindMeta()").contains("vod.getActor()"));
+        assertFalse(block(source, "private void bindMeta()").contains("vod.getDirector()"));
         assertTrue(block(source, "private String releaseDate()").contains("vod.getYear()"));
         assertTrue(block(source, "private String displayOverview()").contains("vod.getContent()"));
         assertTrue(block(source, "private String tmdbPosterUrl()").contains("vod.getPic()"));
-        assertTrue(block(source, "private void bindHeader()").contains("vod.getName()"));
+        assertTrue(block(source, "private void bindHeader()").contains("binding.title.setText(displayTitle())"));
+        assertTrue(block(source, "private String displayTitle()").contains("vod.getName()"));
         assertFalse(block(source, "private void bindTmdbSection()").contains("binding.tmdbSection.setVisibility(View.GONE);"));
         for (String method : new String[]{"private void bindMeta()", "private String firstGenre()", "private String firstCountry()", "private String displayOverview()"}) {
             String body = block(source, method);

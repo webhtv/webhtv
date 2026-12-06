@@ -4126,17 +4126,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         return firstCountry();
     }
 
-    private String displayActors() {
-        if (metadataOverlay != null && !TextUtils.isEmpty(metadataOverlay.actors())) return metadataOverlay.actors();
-        if (!TextUtils.isEmpty(castNames())) return "";
-        return vod == null ? "" : vod.getActor();
-    }
-
-    private String displayDirectors() {
-        if (metadataOverlay != null && !TextUtils.isEmpty(metadataOverlay.directors())) return metadataOverlay.directors();
-        return "";
-    }
-
     private String displayOverlayOverview() {
         if (metadataOverlay != null && !TextUtils.isEmpty(metadataOverlay.overview())) return metadataOverlay.overview();
         return displayOverview();
@@ -4919,8 +4908,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         addMetaChip(displayGenre());
         addMetaChip(displayRegion());
         addMetaChip(certificationLabel());
-        addMetaChip(displayDirectors());
-        addMetaChip(displayActors());
         applyOverlayRating(metadataOverlay);
     }
 

@@ -63,6 +63,81 @@ public class MetadataCommentsCoreTest {
         assertEquals(before,douban.searchCalls);
     }
 
+    @Test public void unknownRawTypeCanUseOnlyAnExactUniqueTypedDoubanResult() throws Exception {
+        Query unknown = new Query(QUERY.title(), QUERY.year(), MediaType.UNKNOWN, QUERY.language());
+        assertEquals(new Identity(Source.DOUBAN, MediaType.MOVIE, "301"), repository.resolveCommentsIdentity(RESOURCE, unknown));
+        assertEquals(1, douban.searchCalls);
+        assertEquals(unknown, douban.lastQuery);
+    }
+
+    @Test public void unknownRawTypeReusesOnlyFreshResourceAndPolicyScopedEvidence() throws Exception {
+        Query unknown = new Query(QUERY.title(), QUERY.year(), MediaType.UNKNOWN, QUERY.language());
+        Identity matched = repository.resolveCommentsIdentity(RESOURCE, unknown);
+        assertNotNull(matched);
+        assertEquals(matched, repository.resolveCommentsIdentity(RESOURCE, unknown));
+        assertEquals(1, douban.searchCalls);
+        revision.incrementAndGet();
+        assertEquals(matched, repository.resolveCommentsIdentity(RESOURCE, unknown));
+        assertEquals(2, douban.searchCalls);
+        assertEquals(matched, repository.resolveCommentsIdentity(new Resource("other", "site", "9"), unknown));
+        assertEquals(3, douban.searchCalls);
+        now.addAndGet(Duration.ofHours(2).toMillis());
+        douban.candidates = List.of();
+        assertNull(repository.resolveCommentsIdentity(RESOURCE, unknown));
+        assertNull(repository.comments(RESOURCE, matched, Kind.SHORT, 0, unknown.language()));
+    }
+
+    @Test public void unknownRawTypeRejectsAmbiguousWrongAndUntypedDoubanResults() throws Exception {
+        Query unknown = new Query(QUERY.title(), QUERY.year(), MediaType.UNKNOWN, QUERY.language());
+        Identity first = new Identity(Source.DOUBAN, MediaType.TV, "301");
+        Identity second = new Identity(Source.DOUBAN, MediaType.MOVIE, "302");
+        douban.candidates = List.of(new Candidate(first, unknown.title(), unknown.year() + 1, ""));
+        assertNull(repository.resolveCommentsIdentity(RESOURCE, unknown));
+        repository.clearCache();
+        douban.candidates = List.of(new Candidate(first, unknown.title() + "续", unknown.year(), ""));
+        assertNull(repository.resolveCommentsIdentity(RESOURCE, unknown));
+        repository.clearCache();
+        douban.candidates = List.of(new Candidate(new Identity(Source.DOUBAN, MediaType.UNKNOWN, "303"), unknown.title(), unknown.year(), ""));
+        assertNull(repository.resolveCommentsIdentity(RESOURCE, unknown));
+        repository.clearCache();
+        douban.candidates = List.of(new Candidate(first, unknown.title(), unknown.year(), ""),
+                new Candidate(second, unknown.title(), unknown.year(), ""));
+        assertNull(repository.resolveCommentsIdentity(RESOURCE, unknown));
+    }
+
+    @Test public void commentsOnlyLoadsPinnedNonDoubanSnapshotBeforeMatching() throws Exception {
+        for (Field field : Field.values()) {
+            rules = rules.withRule(field, field == Field.COMMENTS
+                    ? new Rule(Mode.AGGREGATE, List.of(Origin.DOUBAN))
+                    : new Rule(Mode.PRIORITY, List.of()));
+        }
+        pin = new Identity(Source.BANGUMI, MediaType.TV, "92");
+        bangumi.metadata = new DetailMetadata("Chosen show", "", "", "", 2026, "", "", "", "", null);
+        douban.candidates = List.of(new Candidate(new Identity(Source.DOUBAN, MediaType.TV, "301"), "Chosen show", 2026, ""));
+        Query unknown = new Query("untrusted raw title", 0, MediaType.UNKNOWN, QUERY.language());
+
+        assertEquals(new Identity(Source.DOUBAN, MediaType.TV, "301"), repository.resolveCommentsIdentity(RESOURCE, unknown));
+        assertEquals(1, bangumi.detailCalls);
+        assertEquals("Chosen show", douban.lastQuery.title());
+        assertEquals(2026, douban.lastQuery.year());
+        assertEquals(MediaType.TV, douban.lastQuery.type());
+        assertEquals(1, douban.searchCalls);
+    }
+
+    @Test public void commentsOnlySnapshotCannotSurviveBindingOrPolicyChangesWhileLoading() throws Exception {
+        pin = new Identity(Source.BANGUMI, MediaType.TV, "92");
+        bangumi.metadata = new DetailMetadata("Chosen show", "", "", "", 2026, "", "", "", "", null);
+        bangumi.onDetail = () -> pin = new Identity(Source.BANGUMI, MediaType.TV, "93");
+        assertNull(repository.resolveCommentsIdentity(RESOURCE, QUERY));
+        assertEquals(1, bangumi.detailCalls);
+        assertEquals(0, douban.searchCalls);
+        repository.clearCache();
+        bangumi.onDetail = revision::incrementAndGet;
+        assertNull(repository.resolveCommentsIdentity(RESOURCE, QUERY));
+        assertEquals(2, bangumi.detailCalls);
+        assertEquals(0, douban.searchCalls);
+    }
+
     @Test public void pagesDeduplicateIdentityAndUseRawCountForNextOffset() throws Exception {
         var first=page(List.of(entry("11","one"),entry("11","duplicate")),18,0,2);
         assertEquals(List.of("11"),first.entries().stream().map(Entry::id).toList());
@@ -184,7 +259,7 @@ public class MetadataCommentsCoreTest {
     }
 
     @Test public void strictMatchesAndVerifiedSelectedSnapshotNeverUseOldQuery() throws Exception {
-        assertNull(repository.resolveCommentsIdentity(RESOURCE,new Query(QUERY.title(),QUERY.year(),MediaType.UNKNOWN,"zh-CN")));
+        assertNull(repository.resolveCommentsIdentity(RESOURCE,new Query(QUERY.title(),0,MediaType.UNKNOWN,"zh-CN")));
         douban.candidates=List.of(new Candidate(new Identity(Source.DOUBAN,MediaType.TV,"301"),QUERY.title(),QUERY.year(),""));
         assertNull(repository.resolveCommentsIdentity(RESOURCE,QUERY));
         repository.clearCache();
@@ -197,9 +272,10 @@ public class MetadataCommentsCoreTest {
         assertEquals(new Identity(Source.DOUBAN,MediaType.MOVIE,"301"),repository.resolveCommentsIdentity(RESOURCE,QUERY));
         assertEquals("Confirmed title",douban.lastQuery.title()); assertEquals(2021,douban.lastQuery.year());
         int before=douban.searchCalls;
-        assertNull(repository.resolveCommentsIdentity(new Resource("another","site","9"),QUERY));
-        assertEquals(before,douban.searchCalls);
+        assertEquals(new Identity(Source.DOUBAN,MediaType.MOVIE,"301"),repository.resolveCommentsIdentity(new Resource("another","site","9"),QUERY));
+        assertEquals(before+1,douban.searchCalls);
         pin=new Identity(Source.BANGUMI,MediaType.MOVIE,"93");
+        bangumi.metadata=DetailMetadata.EMPTY;
         assertNull(repository.resolveCommentsIdentity(RESOURCE,QUERY));
     }
 
@@ -411,7 +487,7 @@ public class MetadataCommentsCoreTest {
         return new Entry(Source.DOUBAN,Kind.REVIEW,"1","Title","Abstract","Author",0,5,"",0,0,url);
     }
     private static final class CommentFixture implements MetadataProvider {
-        final Source source; int searchCalls,commentCalls; Identity result;
+        final Source source; int searchCalls,commentCalls,detailCalls; Identity result;
         Query lastQuery; List<Candidate> candidates; Page page; Exception failure,searchFailure;
         Availability available=Availability.AVAILABLE;
         DetailMetadata metadata=DetailMetadata.EMPTY;
@@ -420,7 +496,7 @@ public class MetadataCommentsCoreTest {
         public Source source(){return source;}
         public Availability availability(Resource r){return available;}
         public List<Candidate> search(Resource r,Query q) throws Exception {searchCalls++;if(searchFailure!=null)throw searchFailure;lastQuery=q;result=new Identity(source,MediaType.MOVIE,"301");afterSearch.run();return candidates==null?List.of(new Candidate(result,q.title(),q.year(),"")):candidates;}
-        public DetailMetadata detail(Resource r,Identity i,String l){onDetail.run();return metadata;}
+        public DetailMetadata detail(Resource r,Identity i,String l){detailCalls++;onDetail.run();return metadata;}
         public Page comments(Resource r,Identity i,Kind k,int offset,String lang) throws Exception {commentCalls++;afterComments.run();if(failure!=null)throw failure;return page==null?new Page(k,List.of(new Entry(Source.DOUBAN,k,"11","","body","",0,5,"",0,0,"")),offset+1,offset,1):page;}
     }
 }

@@ -37,6 +37,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -209,6 +210,16 @@ public class PersonalRecommendationService {
         return requestDoubanChecked(People.url(id, ""), "https://m.douban.com/", "people_person");
     }
 
+    public People.PersonProfile loadDoubanPersonProfile(String id, People.Migration migration) throws IOException, InterruptedException {
+        if (migration == null || !id.equals(migration.legacyId())) throw new IllegalArgumentException("Missing Douban person migration");
+        String body = requestDoubanChecked(People.url(id, ""), "https://m.douban.com/", "people_person", migration);
+        JsonObject root = People.validateProfile(body, id, migration);
+        if (!People.isMigratedProfile(root)) return new People.PersonProfile(root, People.profileText(root, "intro", "summary", "biography"));
+        HttpUrl pageUrl = People.personageUrl(migration);
+        String page = requestDoubanChecked(pageUrl, "https://m.douban.com/", "people_personage", migration);
+        return new People.PersonProfile(root, People.validatePersonagePage(page, migration));
+    }
+
     public String loadDoubanCelebrityWorks(String id) throws IOException, InterruptedException {
         return requestDoubanChecked(People.url(id, "works"), "https://m.douban.com/", "people_works");
     }
@@ -222,6 +233,109 @@ public class PersonalRecommendationService {
 
         private static void id(String id) {
             if (id == null || !id.matches("[1-9][0-9]{0,17}")) throw new IllegalArgumentException("Invalid Douban people ID");
+        }
+
+        public record Migration(String legacyId, String canonicalId, String expectedName, String portrait, String creditedUri) {
+            public Migration {
+                id(legacyId); id(canonicalId);
+                if (expectedName == null || expectedName.isBlank()) throw new IllegalArgumentException("Missing credited person name");
+                expectedName = expectedName.trim();
+                portrait = portrait == null ? "" : portrait.trim();
+                String expected = "douban://douban.com/celebrity/" + legacyId + "?subject_id=" + canonicalId;
+                if (!expected.equals(creditedUri)) throw new IllegalArgumentException("Unlinked Douban person migration");
+            }
+            public String canonicalUri() { return "douban://douban.com/subject/" + canonicalId + "?subtype=person"; }
+        }
+
+        public record PersonProfile(JsonObject payload, String biography) {}
+
+        public static Migration migration(String legacyId, String creditedUri, String expectedName, String portrait) {
+            if (creditedUri == null || creditedUri.isBlank()) return null;
+            String legacyUri = "douban://douban.com/celebrity/" + legacyId;
+            if (legacyUri.equals(creditedUri)) return null;
+            Matcher matcher = Pattern.compile("^douban://douban\\.com/celebrity/([1-9][0-9]{0,17})\\?subject_id=([1-9][0-9]{0,17})$").matcher(creditedUri);
+            if (!matcher.matches() || !matcher.group(1).equals(legacyId)) throw new IllegalArgumentException("Invalid credited Douban person link");
+            return new Migration(legacyId, matcher.group(2), expectedName, portrait, creditedUri);
+        }
+
+        public static HttpUrl personageUrl(Migration migration) {
+            if (migration == null) throw new IllegalArgumentException("Missing Douban person migration");
+            return HttpUrl.get("https://m.douban.com/personage/" + migration.canonicalId() + "/");
+        }
+
+        public static boolean isMigratedProfile(JsonObject root) {
+            return "subject".equals(Comments.text(root, "type")) && "person".equals(Comments.text(root, "subtype"));
+        }
+
+        private static String profileText(JsonObject root, String... keys) {
+            for (String key : keys) {
+                String value = Comments.text(root, key);
+                if (!value.isEmpty()) return value;
+            }
+            return "";
+        }
+
+        public static JsonObject validateProfile(String body, String legacyId, Migration migration) {
+            id(legacyId);
+            if (migration == null || !legacyId.equals(migration.legacyId())) throw new IllegalArgumentException("Missing Douban person migration");
+            try { return validate(body, legacyId, "celebrity", ""); }
+            catch (IllegalArgumentException legacyMismatch) {
+                JsonObject root = validate(body, migration.canonicalId(), "subject", "");
+                if (!migration.canonicalId().equals(Comments.text(root, "id"))
+                        || !"subject".equals(Comments.text(root, "type"))
+                        || !"person".equals(Comments.text(root, "subtype"))
+                        || !migration.expectedName().equals(Comments.text(root, "title"))
+                        || !migration.canonicalUri().equals(Comments.text(root, "uri"))
+                        || !("https://www.douban.com/personage/" + migration.canonicalId()).equals(Comments.text(root, "url")))
+                    throw new IllegalArgumentException("Unverified canonical Douban person");
+                return root;
+            }
+        }
+
+        public static String validatePersonagePage(String body, Migration migration) {
+            if (migration == null || body == null || body.isBlank() || Comments.isChallenge(body))
+                throw new IllegalArgumentException("Missing/challenged Douban personage page");
+            Map<String, String> metadata = new java.util.HashMap<>();
+            Matcher tags = Pattern.compile("(?is)<meta\\b[^>]*>").matcher(body);
+            Pattern attr = Pattern.compile("(?is)([a-z_:][a-z0-9_:.-]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))");
+            while (tags.find()) {
+                Map<String, String> values = new java.util.HashMap<>(); Matcher attrs = attr.matcher(tags.group());
+                while (attrs.find()) {
+                    String value = attrs.group(2) != null ? attrs.group(2) : attrs.group(3) != null ? attrs.group(3) : attrs.group(4);
+                    values.put(attrs.group(1).toLowerCase(Locale.ROOT), decodeHtml(value));
+                }
+                String name = values.getOrDefault("name", "").toLowerCase(Locale.ROOT);
+                String property = values.getOrDefault("property", "").toLowerCase(Locale.ROOT);
+                String itemprop = values.getOrDefault("itemprop", "").toLowerCase(Locale.ROOT);
+                if ("description".equals(name)) metadata.put("description", values.getOrDefault("content", ""));
+                if ("og:title".equals(property)) metadata.put("title", values.getOrDefault("content", ""));
+                if ("name".equals(itemprop)) metadata.put("item-name", values.getOrDefault("content", ""));
+                if ("og:url".equals(property)) metadata.put("url", values.getOrDefault("content", ""));
+            }
+            String title = migration.expectedName() + " - ";
+            if (!metadata.getOrDefault("title", "").startsWith(title)
+                    || !metadata.getOrDefault("item-name", "").startsWith(title)
+                    || !("https://m.douban.com/personage/" + migration.canonicalId() + "/").equals(metadata.get("url")))
+                throw new IllegalArgumentException("Unverified Douban personage page identity");
+            String prefix = migration.expectedName() + "简介：";
+            String description = metadata.getOrDefault("description", "");
+            if (!description.startsWith(prefix) || description.substring(prefix.length()).isBlank())
+                throw new IllegalArgumentException("Missing Douban person biography");
+            return description.substring(prefix.length()).trim();
+        }
+
+        private static String decodeHtml(String value) {
+            String decoded = value.replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+                    .replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&");
+            Matcher numeric = Pattern.compile("(?i)&#(x[0-9a-f]+|[0-9]+);").matcher(decoded); StringBuffer out = new StringBuffer();
+            while (numeric.find()) {
+                try {
+                    String code = numeric.group(1); int point = code.charAt(0) == 'x' || code.charAt(0) == 'X'
+                            ? Integer.parseInt(code.substring(1), 16) : Integer.parseInt(code);
+                    numeric.appendReplacement(out, Matcher.quoteReplacement(Character.isValidCodePoint(point) ? new String(Character.toChars(point)) : ""));
+                } catch (RuntimeException ignored) { numeric.appendReplacement(out, Matcher.quoteReplacement(numeric.group())); }
+            }
+            numeric.appendTail(out); return out.toString();
         }
 
         private static HttpUrl url(String id, String section) {
@@ -1266,6 +1380,10 @@ public class PersonalRecommendationService {
     }
 
     private String requestDoubanChecked(HttpUrl url, String referer, String cacheType) throws IOException, InterruptedException {
+        return requestDoubanChecked(url, referer, cacheType, null);
+    }
+
+    private String requestDoubanChecked(HttpUrl url, String referer, String cacheType, People.Migration migration) throws IOException, InterruptedException {
         boolean lookup = "comments_suggest".equals(cacheType);
         boolean comments = lookup || "interests".equals(cacheType) || "reviews".equals(cacheType);
         boolean people = cacheType.startsWith("people_");
@@ -1320,10 +1438,18 @@ public class PersonalRecommendationService {
                         if (people) {
                             List<String> path = url.pathSegments();
                             boolean person = "people_person".equals(cacheType);
-                            String id = path.get(path.size() - (person ? 1 : 2));
-                            String type = "people_credits".equals(cacheType) ? path.get(path.size() - 3) : "celebrity";
-                            String section = "people_credits".equals(cacheType) ? "items" : person ? "" : path.get(path.size() - 1);
-                            People.validate(body, id, type, section);
+                            boolean personage = "people_personage".equals(cacheType);
+                            if (personage) {
+                                if (migration == null || !url.equals(response.request().url())) throw new IllegalArgumentException("Untrusted personage redirect");
+                                People.validatePersonagePage(body, migration);
+                            } else if (person && migration != null) {
+                                People.validateProfile(body, migration.legacyId(), migration);
+                            } else {
+                                String id = path.get(path.size() - (person ? 1 : 2));
+                                String type = "people_credits".equals(cacheType) ? path.get(path.size() - 3) : "celebrity";
+                                String section = "people_credits".equals(cacheType) ? "items" : person ? "" : path.get(path.size() - 1);
+                                People.validate(body, id, type, section);
+                            }
                         } else if (lookup) {
                             JsonElement root = JsonParser.parseString(body);
                             if (!root.isJsonArray()) throw new IllegalArgumentException("Invalid comments suggestions array");

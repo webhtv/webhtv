@@ -28,8 +28,14 @@ import java.util.Map;
 
 public final class DoubanMetadataProvider implements MetadataProvider {
     private static final int MAX_CANDIDATE_SNAPSHOTS = 64;
+    private static final int MAX_PERSON_MIGRATIONS = 512;
 
     private final PersonalRecommendationService service;
+    private final Map<String, PersonalRecommendationService.People.Migration> personMigrations = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, PersonalRecommendationService.People.Migration> eldest) {
+            return size() > MAX_PERSON_MIGRATIONS;
+        }
+    };
     private final Map<String, Candidate> candidateSnapshots = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Candidate> eldest) {
@@ -43,6 +49,21 @@ public final class DoubanMetadataProvider implements MetadataProvider {
 
     DoubanMetadataProvider(PersonalRecommendationService service) {
         this.service = service;
+    }
+
+    private static String personMigrationKey(Resource resource, String legacyId) {
+        return resource.configKey() + "\u0000" + resource.siteKey() + "\u0000" + resource.vodId() + "\u0000" + legacyId;
+    }
+
+    private void rememberPersonMigrations(Resource resource, Map<String, PersonalRecommendationService.People.Migration> migrations) {
+        synchronized (personMigrations) {
+            for (Map.Entry<String, PersonalRecommendationService.People.Migration> entry : migrations.entrySet())
+                personMigrations.put(personMigrationKey(resource, entry.getKey()), entry.getValue());
+        }
+    }
+
+    private PersonalRecommendationService.People.Migration personMigration(Resource resource, String legacyId) {
+        synchronized (personMigrations) { return personMigrations.get(personMigrationKey(resource, legacyId)); }
     }
 
     @Override public Source source() { return Source.DOUBAN; }
@@ -105,11 +126,19 @@ public final class DoubanMetadataProvider implements MetadataProvider {
                 identity.id(), identity.type() == MediaType.TV ? "tv" : "movie", "items");
         checkPeopleInterrupted();
         List<Credit> result = new ArrayList<>();
+        Map<String, PersonalRecommendationService.People.Migration> migrations = new LinkedHashMap<>();
         for (JsonElement item : root.getAsJsonArray("items")) {
             JsonObject row = item.getAsJsonObject();
             if (!validId(text(row, "id")) || text(row, "name").isEmpty()
                     || row.has("type") && !"celebrity".equals(text(row, "type")))
                 throw new IllegalArgumentException("Invalid celebrity credit");
+            if (migrations.size() < 128 && row.has("uri")) {
+                try {
+                    PersonalRecommendationService.People.Migration migration = PersonalRecommendationService.People.migration(
+                            text(row, "id"), text(row, "uri"), text(row, "name"), peoplePortrait(row));
+                    if (migration != null) migrations.put(migration.legacyId(), migration);
+                } catch (IllegalArgumentException ignored) { }
+            }
             String category = text(row, "category");
             String character = text(row, "character");
             List<CreditKind> kinds = creditKinds(category);
@@ -124,12 +153,21 @@ public final class DoubanMetadataProvider implements MetadataProvider {
                         role, peoplePortrait(row), kind));
             }
         }
+        rememberPersonMigrations(resource, migrations);
         return List.copyOf(result);
     }
 
     @Override public Person person(Resource resource, Ref ref, String language) throws Exception {
         requirePerson(resource, ref);
-        JsonObject root = PersonalRecommendationService.People.validate(service.loadDoubanCelebrity(ref.id()), ref.id(), "celebrity", "");
+        PersonalRecommendationService.People.Migration migration = personMigration(resource, ref.id());
+        JsonObject root; String biography;
+        if (migration == null) {
+            root = PersonalRecommendationService.People.validate(service.loadDoubanCelebrity(ref.id()), ref.id(), "celebrity", "");
+            biography = text(root, "intro", "summary", "biography");
+        } else {
+            PersonalRecommendationService.People.PersonProfile profile = service.loadDoubanPersonProfile(ref.id(), migration);
+            root = profile.payload(); biography = profile.biography();
+        }
         checkPeopleInterrupted();
         List<Attribute> attributes = new ArrayList<>();
         JsonObject extra = peopleObject(root, "extra");
@@ -140,7 +178,9 @@ public final class DoubanMetadataProvider implements MetadataProvider {
             JsonArray pair = row.getAsJsonArray();
             attributes.add(new Attribute(peopleText(pair.get(0)), peopleText(pair.get(1))));
         }
-        return new Person(ref, text(root, "name", "title"), text(root, "intro", "summary", "biography"), attributes, peoplePortrait(root));
+        boolean migrated = PersonalRecommendationService.People.isMigratedProfile(root);
+        return new Person(ref, migrated ? migration.expectedName() : text(root, "name", "title"), biography,
+                attributes, migrated ? migration.portrait() : peoplePortrait(root));
     }
 
     @Override public Photos personPhotos(Resource resource, Ref ref, String language) throws Exception {

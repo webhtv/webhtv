@@ -523,6 +523,8 @@ public final class MetadataRepository {
             remember(commentsRequests, resource, request);
             commentsScopes.remove(resource);
         }
+        if (pin != null && pin.source() != Source.DOUBAN
+                && !ensureSelectedSnapshot(resource, pin, query.language(), policy, revision, generation, request)) return null;
         CommentsMatchKey matchKey = commentsMatchKey(resource, query, pin, policy, revision);
         Identity identity = knownCommentsIdentity(pin, matchKey);
         boolean searched = identity == null && matchKey != null;
@@ -578,6 +580,33 @@ public final class MetadataRepository {
         }
     }
 
+    private boolean ensureSelectedSnapshot(Resource resource, Identity pin, String language, MetadataFieldRules policy,
+                                           long revision, long generation, long request) {
+        if (pin.source() == Source.DOUBAN) return true;
+        if (pin.type() == MediaType.UNKNOWN || availability(resource, pin.source()) != Availability.AVAILABLE) return false;
+        PinnedKey key = new PinnedKey(resource, pin);
+        synchronized (this) {
+            if (!commentsResolutionCurrent(resource, pin, policy, revision, generation, request)) return false;
+            if (getFresh(selectedSnapshots, key, DETAIL_TTL) != null) return true;
+        }
+        DetailMetadata selected = load(resource, pin, language);
+        if (selected == null) return false;
+        synchronized (this) {
+            if (!commentsResolutionCurrent(resource, pin, policy, revision, generation, request)) return false;
+            rememberSelectedSnapshot(resource, pin, selected);
+            return true;
+        }
+    }
+
+    private boolean commentsResolutionCurrent(Resource resource, Identity pin, MetadataFieldRules policy, long revision,
+                                              long generation, long request) {
+        return !stopped() && revision == policyRevision.getAsLong() && generation == commentsGeneration
+                && Objects.equals(request, getFresh(commentsRequests, resource, SEARCH_TTL))
+                && Objects.equals(pin, pinned(resource)) && policy.equals(commentsPolicy())
+                && commentsAllowed(resource, policy)
+                && availability(resource, pin.source()) == Availability.AVAILABLE;
+    }
+
     private CommentsMatchKey commentsMatchKey(Resource resource, Query query, Identity pin, MetadataFieldRules policy, long revision) {
         if (pin != null) {
             if (pin.source() == Source.DOUBAN || pin.type() == MediaType.UNKNOWN
@@ -586,7 +615,7 @@ public final class MetadataRepository {
             if (selected == null) return null;
             query = new Query(selected.title(), selected.year(), pin.type(), query.language());
         }
-        return query.title().isEmpty() || query.year() == 0 || query.type() == MediaType.UNKNOWN
+        return query.title().isEmpty() || query.year() == 0
                 ? null : new CommentsMatchKey(resource, query, revision, policy);
     }
 
@@ -654,7 +683,7 @@ public final class MetadataRepository {
     }
 
     private Identity matchComments(Resource resource, Query query) throws Exception {
-        if (query.year() == 0 || query.type() == MediaType.UNKNOWN) return null;
+        if (query.year() == 0) return null;
         String title = normalizedTitle(query.title());
         if (title.isEmpty()) return null;
         List<Candidate> candidates;
@@ -669,7 +698,8 @@ public final class MetadataRepository {
         for (Candidate candidate : candidates) {
             if (candidate == null) continue;
             Identity identity = candidate.identity();
-            if (identity.source() != Source.DOUBAN || identity.type() != query.type()
+            if (identity.source() != Source.DOUBAN || identity.type() == MediaType.UNKNOWN
+                    || (query.type() != MediaType.UNKNOWN && identity.type() != query.type())
                     || candidate.year() != query.year() || !normalizedTitle(candidate.title()).equals(title)) continue;
             if (match != null && !match.equals(identity)) return null;
             match = identity;

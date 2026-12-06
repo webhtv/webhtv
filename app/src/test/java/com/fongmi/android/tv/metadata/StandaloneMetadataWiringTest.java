@@ -160,6 +160,27 @@ public class StandaloneMetadataWiringTest {
     }
 
     @Test
+    public void standaloneMetaOmitsPersonnelTextAndPreservesOtherMetadata() throws Exception {
+        String source = readActivity();
+        String meta = method(source, "private void bindMeta()", "private int currentSeasonContextNumber()");
+
+        assertFalse("standalone header must not render director text", source.contains("displayDirectors("));
+        assertFalse("standalone header must not render actor text", source.contains("displayActors("));
+
+        for (String retained : new String[]{
+                "binding.metaContainer.removeAllViews();",
+                "addMetaChip(getMediaTypeLabel());",
+                "addMetaChip(episodeInfo.detailText(this));",
+                "if (!episodeInfo.isSeasonScoped())",
+                "addMetaChip(currentSeasonContextLabel());",
+                "addMetaChip(displayGenre());",
+                "addMetaChip(displayRegion());",
+                "addMetaChip(certificationLabel());",
+                "applyOverlayRating(metadataOverlay);"
+        }) assertTrue("missing non-person metadata: " + retained, meta.contains(retained));
+    }
+
+    @Test
     public void rematchActionUsesMetadataLabelAndOpensUnifiedMatcherWithNativeCorrection() throws Exception {
         String source = readActivity();
         String initPage = method(source, "private void initPage()", "private boolean isOriginSession()");

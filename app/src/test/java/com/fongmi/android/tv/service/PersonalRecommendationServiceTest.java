@@ -688,6 +688,24 @@ public class PersonalRecommendationServiceTest {
         assertFalse(PersonalRecommendationService.shouldUseHistorySeed("mini", "荐片[APP]", true, classifier));
     }
 
+    @Test public void legacyCelebrityTransportStaysStrictWithoutCreditedMigrationProof() throws Exception {
+        resetDoubanRequestState();
+        try {
+            CommentsGateway service = new CommentsGateway();
+            service.body = "{'id':'1416752','type':'celebrity','name':'田曦薇','intro':'Legacy biography'}";
+            assertEquals("Legacy biography", JsonParser.parseString(service.loadDoubanCelebrity("1416752"))
+                    .getAsJsonObject().get("intro").getAsString());
+            for (String body : List.of("{'id':'999','type':'celebrity','name':'Other'}",
+                    "{'id':'33455049','type':'subject','subtype':'person','title':'田曦薇',"
+                            + "'uri':'douban://douban.com/subject/33455049?subtype=person',"
+                            + "'url':'https://www.douban.com/personage/33455049'}")) {
+                service.body = body;
+                assertThrows(java.io.IOException.class, () -> service.loadDoubanCelebrity("1416752"));
+            }
+            assertTrue(service.cache.isEmpty());
+        } finally { resetDoubanRequestState(); }
+    }
+
     private static TmdbItem item(int id, String title) {
         return item(id, title, 0.0, "", "", new ArrayList<>());
     }

@@ -53,11 +53,18 @@ public class DoubanMetadataProviderTest {
                 RESOURCE, new Query("两京十五日", 2026, MediaType.TV, "zh-CN")));
     }
 
+    @Test public void unknownTypeRequiresTheUniqueExactTypedProviderCandidate() throws Exception {
+        assertEquals(new Identity(Source.DOUBAN, MediaType.TV, "35235320"), repository(LIVE_SUGGESTIONS)
+                .resolveCommentsIdentity(RESOURCE, new Query("两京十五日", 2026, MediaType.UNKNOWN, "zh-CN")));
+        assertNull(repository(LIVE_SUGGESTIONS.replace("\"id\":\"26756260\",\"title\":\"武动乾坤\",\"year\":\"2018\"",
+                "\"id\":\"26756260\",\"title\":\"两京十五日\",\"year\":\"2026\""))
+                .resolveCommentsIdentity(RESOURCE, new Query("两京十五日", 2026, MediaType.UNKNOWN, "zh-CN")));
+    }
+
     @Test public void correctedCandidatesDoNotLoosenCommentsTitleYearOrTypeMatching() throws Exception {
         for (Query query : List.of(new Query("两京十五日", 2025, MediaType.TV, "zh-CN"),
                 new Query("两京十五日 第二季", 2026, MediaType.TV, "zh-CN"),
                 new Query("两京十五日", 2026, MediaType.MOVIE, "zh-CN"),
-                new Query("两京十五日", 2026, MediaType.UNKNOWN, "zh-CN"),
                 new Query("两京十五日", 0, MediaType.TV, "zh-CN"))) {
             assertNull(query.toString(), repository(LIVE_SUGGESTIONS).resolveCommentsIdentity(RESOURCE, query));
         }
