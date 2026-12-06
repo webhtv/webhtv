@@ -27,6 +27,7 @@ import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
+import com.fongmi.android.tv.ui.dialog.WebDavSyncDialog;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
 import com.fongmi.android.tv.ui.dialog.ShellProxyDialog;
 import com.fongmi.android.tv.ui.dialog.SiteHealthDialog;
@@ -92,6 +93,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         }));
         mBinding.loginState.setOnClickListener(view -> LoginStateLearnDialog.show(this, this::setText));
         mBinding.oneKeySync.setOnClickListener(v -> OneKeySyncDialog.create().show(this));
+        mBinding.webdavSync.setOnClickListener(v -> WebDavSyncDialog.create().show(this));
     }
 
     private void reorderItems() {
@@ -102,6 +104,7 @@ public class SettingEnhanceActivity extends BaseActivity {
                 mBinding.gitCloud,
                 mBinding.remoteTrust,
                 mBinding.oneKeySync,
+                mBinding.webdavSync,
                 mBinding.loginState,
                 mBinding.shellProxy,
                 mBinding.shellProxyConfig,

@@ -51,6 +51,28 @@ public class SyncFiles {
         return result;
     }
 
+    public static List<String> getUnionPathsStrict(String configured, boolean spider, boolean customCsp) throws IOException {
+        Set<String> result = new LinkedHashSet<>();
+        if (spider) {
+            for (String path : DEFAULT_PATHS.split("\n")) result.add(path);
+            if (configured != null) for (String line : configured.split("[\r\n]+")) {
+                String path = line.trim();
+                if (path.isEmpty()) continue;
+                if (path.startsWith("/") || path.indexOf('\\') >= 0 || path.indexOf(0) >= 0) throw new IOException("Invalid selected shared path");
+                for (String part : path.split("/", -1))
+                    if (part.isEmpty() || part.equals(".") || part.equals("..")) throw new IOException("Invalid selected shared path");
+                result.add(path);
+            }
+        }
+        if (customCsp) result.add(CUSTOM_CSP_PATH);
+        return new ArrayList<>(result);
+    }
+
+    public static boolean isExcludedFromStrictSync(String path) {
+        return skip(path) || path.equals("TV/lib") || path.equals("TV/log") || path.equals("TV/LogVar")
+                || path.equals("TV/.subtitle_proxy_cache") || path.equals("TV/.ai_subtitle_cache") || path.equals("TV/.online_subtitle_cache");
+    }
+
     public static boolean hasPaths(SyncOptions options) {
         return !getPaths(options).isEmpty();
     }
@@ -232,7 +254,14 @@ public class SyncFiles {
         return value;
     }
 
+    public static boolean isWebDavAtomicStage(String path) {
+        if (path == null) return false;
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        return name.startsWith(".webdav-") && name.endsWith(".stage") && name.length() > 14;
+    }
+
     private static boolean skip(String path) {
+        if (isWebDavAtomicStage(path)) return true;
         if ("WebHTV/RemoteTrust".equals(path) || path.startsWith("WebHTV/RemoteTrust/")) return true;
         if (path.startsWith("TV/lib/") || path.startsWith("TV/log/") || path.startsWith("TV/LogVar/")) return true;
         if (path.startsWith("TV/cache_") || path.startsWith("TV/.subtitle_proxy_cache/") || path.startsWith("TV/.ai_subtitle_cache/") || path.startsWith("TV/.online_subtitle_cache/")) return true;

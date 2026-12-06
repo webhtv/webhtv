@@ -43,6 +43,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     private volatile Activity activity;
     private Hook hook;
+    private int startedActivities;
 
     public App() {
         instance = this;
@@ -171,9 +172,11 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     @Override
     public void onActivityStarted(@NonNull Activity activity) {
+        if (startedActivities++ == 0) com.fongmi.android.tv.webdav.WebDavSyncManager.get().onForeground();
     }
 
     @Override
     public void onActivityStopped(@NonNull Activity activity) {
+        if (startedActivities > 0 && --startedActivities == 0) com.fongmi.android.tv.webdav.WebDavSyncManager.get().onBackground();
     }
 }

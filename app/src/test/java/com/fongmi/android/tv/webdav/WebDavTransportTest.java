@@ -1,0 +1,89 @@
+package com.fongmi.android.tv.webdav;
+
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import org.junit.Test;
+import java.io.IOException;
+import static org.junit.Assert.*;
+
+public class WebDavTransportTest {
+    @Test public void productionRejectsHttpAndCredentialUrls() {
+        assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("http://localhost/dav", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://user:secret@host/dav", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://host/%2e%2e/dav", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://host/dav?q=x", "", ""));
+    }
+
+    @Test public void rejectsRedirectAndWeakEtag() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", "http://wrong.invalid/"));
+            server.enqueue(new MockResponse().setBody("opaque").setHeader("ETag", "W/\"x\""));
+            WebDavTransport dav = transport(server);
+            assertThrows(IOException.class, () -> dav.fetch(() -> {}));
+            assertEquals(1, server.getRequestCount());
+            assertThrows(IOException.class, () -> dav.fetch(() -> {}));
+            assertEquals(2, server.getRequestCount());
+        }
+    }
+
+    @Test public void creationVerifiesTemporaryAndUsesNonOverwriteMove() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setBody("opaque").setHeader("ETag", "\"temp\""));
+            server.enqueue(new MockResponse().setResponseCode(412));
+            assertFalse(transport(server).publish(new byte[] {'o','p','a','q','u','e'}, null, () -> {}));
+            RecordedRequest put = server.takeRequest();
+            RecordedRequest get = server.takeRequest();
+            RecordedRequest move = server.takeRequest();
+            assertEquals("*", put.getHeader("If-None-Match"));
+            assertEquals(put.getPath(), get.getPath());
+            assertEquals(put.getPath(), move.getPath());
+            assertEquals("MOVE", move.getMethod());
+            assertEquals("F", move.getHeader("Overwrite"));
+            assertEquals("\"temp\"", move.getHeader("If-Match"));
+            assertTrue(move.getHeader("Destination").startsWith(server.url("/dav/你好/").toString()));
+        }
+    }
+
+    @Test public void updateDoesNotRetryOrLoseConditionalHeader() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(412));
+            WebDavTransport dav = transport(server);
+            assertFalse(dav.publish(new byte[] {1}, "\"before\"", () -> {}));
+            RecordedRequest put = server.takeRequest();
+            assertEquals("PUT", put.getMethod());
+            assertEquals("\"before\"", put.getHeader("If-Match"));
+            assertEquals(1, server.getRequestCount());
+        }
+    }
+
+    @Test public void requestGuardAndCancellationPreventNetworkCalls() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            WebDavTransport blocked = transport(server);
+            blocked.setRequestsAllowed(() -> false);
+            assertThrows(IOException.class, () -> blocked.fetch(() -> {}));
+            assertEquals(0, server.getRequestCount());
+            WebDavTransport canceled = transport(server);
+            canceled.cancel();
+            assertThrows(IOException.class, () -> canceled.fetch(() -> {}));
+            assertEquals(0, server.getRequestCount());
+        }
+    }
+
+    @Test public void mismatchedCreateReadbackNeverPublishesOrMoves() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setBody("different").setHeader("ETag", Character.toString((char) 34) + "tag" + (char) 34));
+            assertThrows(IOException.class, () -> transport(server).publish(new byte[] {1}, null, () -> {}));
+            assertEquals(2, server.getRequestCount());
+            assertEquals("PUT", server.takeRequest().getMethod());
+            assertEquals("GET", server.takeRequest().getMethod());
+        }
+    }
+
+    private static WebDavTransport transport(MockWebServer server) {
+        return new WebDavTransport(new OkHttpClient(), server.url("/dav/你好/").toString(), "test", "protected");
+    }
+}

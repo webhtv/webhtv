@@ -1,0 +1,364 @@
+package com.fongmi.android.tv.webdav;
+
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.*;
+import okio.Buffer;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import static org.junit.Assert.*;
+import static com.fongmi.android.tv.webdav.WebDavModule.*;
+
+public class WebDavEngineTest {
+    private static final Set<WebDavModule> SETTINGS_ONLY = Collections.singleton(SETTINGS);
+    private static final Set<WebDavModule> HISTORY_ONLY = Collections.singleton(HISTORY);
+    private static final Map<String, WebDavConflict.Choice> NONE = Collections.emptyMap();
+    private static final String PREF = "pref/secret-logical-key";
+    private static final String REC = "db/history/a";
+    @Rule public TemporaryFolder temp = new TemporaryFolder();
+
+    @Test public void peersRoundTripDeleteAndNeverExposePlaintext() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            a.put(PREF, SETTINGS, "secret-payload", 1);
+            assertTrue(ea.run(SETTINGS_ONLY, NONE).success);
+            assertTrue(eb.run(SETTINGS_ONLY, NONE).success);
+            assertEquals("secret-payload", b.value(PREF));
+            b.put(PREF, SETTINGS, "edited-on-b", 2);
+            assertTrue(eb.run(SETTINGS_ONLY, NONE).success);
+            assertTrue(ea.run(SETTINGS_ONLY, NONE).success);
+            assertEquals("edited-on-b", a.value(PREF));
+            a.items.remove(PREF);
+            assertTrue(ea.run(SETTINGS_ONLY, NONE).success);
+            assertEquals(1, eb.run(SETTINGS_ONLY, NONE).deleted);
+            assertNull(b.value(PREF));
+            for (byte[] ciphertext : cloud.content.values()) {
+                String raw = new String(ciphertext, StandardCharsets.ISO_8859_1);
+                assertFalse(raw.contains(PREF));
+                assertFalse(raw.contains("secret-payload"));
+                assertFalse(raw.contains("settings"));
+            }
+        }
+    }
+
+    @Test public void freshReenabledAndRecreatedSourceCannotInferDeletion() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            a.put(PREF, SETTINGS, "keep", 1);
+            assertTrue(ea.run(SETTINGS_ONLY, NONE).success);
+            assertTrue(eb.run(SETTINGS_ONLY, NONE).success);
+            assertEquals("keep", b.value(PREF));
+            eb.run(HISTORY_ONLY, NONE);
+            b.items.remove(PREF);
+            assertEquals(1, eb.run(SETTINGS_ONLY, NONE).downloaded);
+            assertEquals("keep", b.value(PREF));
+            b.items.remove(PREF);
+            b.binding = "recreated-source";
+            WebDavRunResult result = eb.run(SETTINGS_ONLY, NONE);
+            assertEquals(0, result.uploaded);
+            assertEquals("keep", b.value(PREF));
+            assertFalse(result.warnings.isEmpty());
+        }
+    }
+
+    @Test public void competingHistoryConvergesWithoutVariantLossForSettings() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            a.put(REC, HISTORY, "base", 1);
+            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE);
+            a.put(REC, HISTORY, "newest", 20); b.put(REC, HISTORY, "older", 10);
+            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE); ea.run(HISTORY_ONLY, NONE);
+            assertEquals("newest", a.value(REC)); assertEquals("newest", b.value(REC));
+            a.put(PREF, SETTINGS, "base", 1); ea.run(SETTINGS_ONLY, NONE); eb.run(SETTINGS_ONLY, NONE);
+            a.put(PREF, SETTINGS, "left", 20); b.put(PREF, SETTINGS, "right", 10);
+            ea.run(SETTINGS_ONLY, NONE);
+            WebDavRunResult right = eb.run(SETTINGS_ONLY, NONE);
+            assertFalse(right.success); assertEquals(1, right.conflicts.size());
+            assertEquals("right", b.value(PREF));
+            WebDavRunResult left = ea.run(SETTINGS_ONLY, NONE);
+            assertEquals(1, left.conflicts.size()); assertEquals("left", a.value(PREF));
+            assertTrue(ea.run(SETTINGS_ONLY, Collections.singletonMap(PREF, WebDavConflict.Choice.LOCAL)).success);
+            WebDavRunResult stale = eb.run(SETTINGS_ONLY, Collections.singletonMap(PREF, WebDavConflict.Choice.LOCAL));
+            assertFalse(stale.success); assertEquals("right", b.value(PREF));
+            assertTrue(eb.run(SETTINGS_ONLY, NONE).success); assertEquals("left", b.value(PREF));
+        }
+    }
+
+    @Test public void retryUsesFreshIndexAndTamperCannotPartiallyApply() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            a.put(PREF, SETTINGS, "one", 1);
+            a.put(PREF + "-second", SETTINGS, "two", 1);
+            ea.run(SETTINGS_ONLY, NONE);
+            cloud.failNextUpdate = true;
+            a.put(PREF, SETTINGS, "three", 2);
+            assertTrue(ea.run(SETTINGS_ONLY, NONE).success);
+            assertEquals(1, cloud.rejected);
+            cloud.tamperObjects = true;
+            assertThrows(Exception.class, () -> eb.run(SETTINGS_ONLY, NONE));
+            assertTrue(b.items.isEmpty());
+            assertEquals(0, b.applies);
+        }
+    }
+
+    @Test public void streamingFileRoundTripAndPostApplyRetry() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            File source = temp.newFile();
+            byte[] bytes = new byte[300000];
+            new Random(9).nextBytes(bytes);
+            java.nio.file.Files.write(source.toPath(), bytes);
+            a.items.put("file/test", new WebDavItem("file/test", SETTINGS, source, 1, a.binding));
+            assertTrue(ea.run(SETTINGS_ONLY, NONE).success);
+            b.skip = true;
+            assertFalse(eb.run(SETTINGS_ONLY, NONE).success);
+            assertTrue(b.items.isEmpty());
+            b.skip = false;
+            assertEquals(1, eb.run(SETTINGS_ONLY, NONE).downloaded);
+            assertArrayEquals(bytes, java.nio.file.Files.readAllBytes(b.items.get("file/test").file.toPath()));
+        }
+    }
+
+    @Test public void canceledWrongKeyAndLocalMutationCannotApply() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a);
+            a.put(PREF, SETTINGS, "secret", 1);
+            ea.run(SETTINGS_ONLY, NONE);
+            WebDavEngine wrong = new WebDavEngine(temp.newFolder(), b, cloud.transport(), "wrong".toCharArray(), "peer");
+            assertThrows(Exception.class, () -> wrong.run(SETTINGS_ONLY, NONE));
+            assertEquals(0, b.applies);
+            WebDavEngine eb = engine(cloud, b);
+            cloud.onObject = eb::cancel;
+            assertThrows(Exception.class, () -> eb.run(SETTINGS_ONLY, NONE));
+            assertEquals(0, b.applies);
+            cloud.onObject = null;
+            b.beforeApply = () -> b.put(PREF, SETTINGS, "concurrent-local", 2);
+            assertFalse(engine(cloud, b).run(SETTINGS_ONLY, NONE).success);
+            assertEquals("concurrent-local", b.value(PREF));
+        }
+    }
+
+    @Test public void tombstoneWinsConcurrentRecordEditButAcknowledgedRecreationWins() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            a.put(REC, HISTORY, "base", 1);
+            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE);
+            a.items.remove(REC); b.put(REC, HISTORY, "concurrent", Long.MAX_VALUE);
+            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE);
+            assertNull(b.value(REC));
+            b.put(REC, HISTORY, "explicit-recreation", 2);
+            eb.run(HISTORY_ONLY, NONE); ea.run(HISTORY_ONLY, NONE);
+            assertEquals("explicit-recreation", a.value(REC));
+        }
+    }
+
+    @Test public void emptyBindingNeverDeletesAndMissingCloudCannotResetJournal() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(); a.binding = "";
+            WebDavEngine ea = engine(cloud, a);
+            a.put(PREF, SETTINGS, "keep", 1); ea.run(SETTINGS_ONLY, NONE);
+            a.items.remove(PREF);
+            assertEquals(1, ea.run(SETTINGS_ONLY, NONE).downloaded);
+            assertEquals("keep", a.value(PREF));
+            cloud.content.remove("/test/dottyback-encrypted-v1");
+            assertThrows(Exception.class, () -> ea.run(SETTINGS_ONLY, NONE));
+        }
+    }
+
+    @Test public void canonicalAliasesSyncWithoutSelectingUnrelatedOwnerItems() throws Exception {
+        String hash = String.join("", Collections.nCopies(64, "a"));
+        String[] keys = {"file/shared/TV/CustomCsp/test", "pref/cache/" + hash, "pref/accounts/" + hash};
+        WebDavModule[] owners = {CONFIG, WEB_HOME, LOGIN_STATE};
+        WebDavModule[] aliases = {WEB_HOME, SPIDER, SETTINGS};
+        for (int i = 0; i < keys.length; i++) try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            Set<WebDavModule> primary = Collections.singleton(owners[i]), alias = Collections.singleton(aliases[i]);
+            a.put(keys[i], owners[i], "shared", 1);
+            a.put("ordinary/" + i, owners[i], "isolated", 1);
+            assertTrue(ea.run(primary, NONE).success);
+            assertTrue(eb.run(alias, NONE).success);
+            assertEquals("shared", b.value(keys[i]));
+            assertNull(b.value("ordinary/" + i));
+            b.put(keys[i], owners[i], "alias-edit", 2);
+            assertTrue(eb.run(alias, NONE).success);
+            assertTrue(ea.run(primary, NONE).success);
+            assertEquals("alias-edit", a.value(keys[i]));
+            b.items.remove(keys[i]);
+            assertTrue(eb.run(alias, NONE).success);
+            assertEquals(1, ea.run(primary, NONE).deleted);
+            assertEquals("isolated", a.value("ordinary/" + i));
+            assertFalse(WebDavModule.enables(keys[i], HISTORY, EnumSet.allOf(WebDavModule.class)));
+        }
+    }
+
+    @Test public void restartRetainsEncryptedBaselineAndTamperedJournalFailsClosed() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store();
+            File directory = temp.newFolder();
+            char[] password = "restart-passphrase".toCharArray();
+            WebDavEngine first = new WebDavEngine(directory, a, cloud.transport(), password, "same-device");
+            Arrays.fill(password, 'x');
+            a.put(PREF, SETTINGS, "journal-secret", 1);
+            assertTrue(first.run(SETTINGS_ONLY, NONE).success);
+            File[] journals = directory.listFiles((dir, name) -> name.startsWith("journal-"));
+            assertEquals(1, journals.length);
+            byte[] saved = java.nio.file.Files.readAllBytes(journals[0].toPath());
+            assertFalse(new String(saved, StandardCharsets.ISO_8859_1).contains(PREF));
+            a.items.remove(PREF);
+            WebDavEngine restarted = new WebDavEngine(directory, a, cloud.transport(), "restart-passphrase".toCharArray(), "same-device");
+            assertTrue(restarted.run(SETTINGS_ONLY, NONE).success);
+            assertNull(a.value(PREF));
+            byte[] corrupted = java.nio.file.Files.readAllBytes(journals[0].toPath());
+            corrupted[corrupted.length - 1] ^= 1;
+            java.nio.file.Files.write(journals[0].toPath(), corrupted);
+            assertThrows(Exception.class, () -> restarted.run(SETTINGS_ONLY, NONE));
+        }
+    }
+
+    @Test public void simultaneousFirstWritersConvergeThroughRealCreateCas() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                Store a = new Store(), b = new Store();
+                WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+                a.put(PREF, SETTINGS, "a", 1); b.put(PREF + "-other", SETTINGS, "b", 1);
+                java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+                java.util.concurrent.Future<WebDavRunResult> first = workers.submit(() -> { gate.await(); return ea.run(SETTINGS_ONLY, NONE); });
+                java.util.concurrent.Future<WebDavRunResult> second = workers.submit(() -> { gate.await(); return eb.run(SETTINGS_ONLY, NONE); });
+                gate.countDown();
+                assertTrue(first.get(30, java.util.concurrent.TimeUnit.SECONDS).success);
+                assertTrue(second.get(30, java.util.concurrent.TimeUnit.SECONDS).success);
+                ea.run(SETTINGS_ONLY, NONE); eb.run(SETTINGS_ONLY, NONE);
+                assertEquals("b", a.value(PREF + "-other"));
+                assertEquals("a", b.value(PREF));
+            } finally { workers.shutdownNow(); }
+        }
+    }
+
+    @Test public void emptyPeerChoosesRealRetainedCandidatesAndAdditionalVariantStalesTicket() throws Exception {
+        for (WebDavConflict.Choice choice : WebDavConflict.Choice.values()) try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store(), c = new Store(), empty = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b), ec = engine(cloud, c), ed = engine(cloud, empty);
+            a.put(PREF, SETTINGS, "base", 1);
+            ea.run(SETTINGS_ONLY, NONE); eb.run(SETTINGS_ONLY, NONE); ec.run(SETTINGS_ONLY, NONE);
+            a.put(PREF, SETTINGS, "left", 20); b.put(PREF, SETTINGS, "right", 30); c.put(PREF, SETTINGS, "third", 40);
+            ea.run(SETTINGS_ONLY, NONE); eb.run(SETTINGS_ONLY, NONE);
+            WebDavConflict pair = ed.run(SETTINGS_ONLY, NONE).conflicts.get(0);
+            assertFalse(pair.localMatches); assertFalse(pair.localDeleted); assertFalse(pair.remoteDeleted);
+            assertNull(empty.value(PREF));
+            long chosenTime = choice == WebDavConflict.Choice.LOCAL ? pair.localModifiedAt : pair.remoteModifiedAt;
+            if (choice == WebDavConflict.Choice.REMOTE) {
+                ec.run(SETTINGS_ONLY, NONE);
+                assertFalse(ed.run(SETTINGS_ONLY, Collections.singletonMap(PREF, choice)).success);
+                assertNull(empty.value(PREF));
+                WebDavConflict refreshed = ed.run(SETTINGS_ONLY, NONE).conflicts.get(0);
+                WebDavRunResult remaining = ed.run(SETTINGS_ONLY, Collections.singletonMap(PREF, choice));
+                assertEquals(1, remaining.conflicts.size());
+                assertNull(empty.value(PREF));
+                WebDavConflict finalPair = remaining.conflicts.get(0);
+                chosenTime = finalPair.remoteModifiedAt;
+            }
+            assertTrue(ed.run(SETTINGS_ONLY, Collections.singletonMap(PREF, choice)).success);
+            assertEquals(chosenTime == 20 ? "left" : chosenTime == 30 ? "right" : "third", empty.value(PREF));
+        }
+    }
+
+    private WebDavEngine engine(Cloud cloud, Store store) throws IOException {
+        return new WebDavEngine(temp.newFolder(), store, cloud.transport(), "test passphrase".toCharArray(), UUID.randomUUID().toString());
+    }
+
+    private static final class Store implements WebDavAdapter {
+        final Map<String, WebDavItem> items = new TreeMap<>();
+        String binding = "generation-1";
+        int applies;
+        boolean skip;
+        Runnable beforeApply;
+        void put(String key, WebDavModule module, String value, long time) {
+            items.put(key, new WebDavItem(key, module, value.getBytes(StandardCharsets.UTF_8), time, binding));
+        }
+        String value(String key) { return items.containsKey(key) ? new String(items.get(key).data, StandardCharsets.UTF_8) : null; }
+        @Override public WebDavSnapshot capture(Set<WebDavModule> selected) {
+            Map<String, WebDavItem> copied = new TreeMap<>();
+            for (WebDavItem item : items.values()) if (WebDavModule.enables(item.key, item.module, selected)) copied.put(item.key, item);
+            return new WebDavSnapshot(copied, selected, Collections.emptyList(), binding.isEmpty() ? Collections.emptySet() : Collections.singleton(binding));
+        }
+        @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) {
+            applies++;
+            if (beforeApply != null) beforeApply.run();
+            if (skip) return new WebDavApplyResult(Collections.emptySet(), Collections.singletonList("not applied"));
+            Set<String> applied = new HashSet<>();
+            for (WebDavItem item : upserts.values()) if (items.get(item.key) == expected.items.get(item.key)) {
+                if (item.file == null) put(item.key, item.module, new String(item.data, StandardCharsets.UTF_8), item.modifiedAt);
+                else try {
+                    File copy = File.createTempFile("dav-test-file-", ".bin");
+                    copy.deleteOnExit();
+                    java.nio.file.Files.copy(item.file.toPath(), copy.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    items.put(item.key, new WebDavItem(item.key, item.module, copy, item.modifiedAt, binding));
+                } catch (IOException error) { throw new IllegalStateException(error); }
+                applied.add(item.key);
+            }
+            for (String key : deletes) if (items.get(key) == expected.items.get(key)) { items.remove(key); applied.add(key); }
+            return new WebDavApplyResult(applied, Collections.emptyList());
+        }
+    }
+
+    private static final class Cloud implements AutoCloseable {
+        private final MockWebServer server = new MockWebServer();
+        final Map<String, byte[]> content = new HashMap<>();
+        private final Map<String, String> etags = new HashMap<>();
+        private long counter;
+        volatile boolean failNextUpdate, tamperObjects;
+        volatile int rejected;
+        volatile Runnable onObject;
+        Cloud() throws IOException {
+            server.setDispatcher(new Dispatcher() {
+                @Override public MockResponse dispatch(RecordedRequest request) { return exchange(request); }
+            });
+            server.start();
+        }
+        WebDavTransport transport() { return new WebDavTransport(new OkHttpClient(), server.url("/test/").toString(), "", ""); }
+        private synchronized MockResponse exchange(RecordedRequest request) {
+            String key = request.getRequestUrl().encodedPath();
+            String method = request.getMethod();
+            if ("GET".equals(method)) {
+                byte[] bytes = content.get(key);
+                if (bytes == null) return new MockResponse().setResponseCode(404);
+                if (onObject != null && WebDavProtocolState.isId(key.substring(key.lastIndexOf('/') + 1))) onObject.run();
+                if (tamperObjects && WebDavProtocolState.isId(key.substring(key.lastIndexOf('/') + 1))) {
+                    bytes = bytes.clone(); bytes[bytes.length - 1] ^= 1;
+                }
+                return new MockResponse().setHeader("ETag", etags.get(key)).setBody(new Buffer().write(bytes));
+            }
+            String match = request.getHeader("If-Match");
+            if ("PUT".equals(method)) {
+                if (match != null && failNextUpdate) { failNextUpdate = false; rejected++; return new MockResponse().setResponseCode(412); }
+                if (match != null && !match.equals(etags.get(key)) || "*".equals(request.getHeader("If-None-Match")) && content.containsKey(key))
+                    return new MockResponse().setResponseCode(412);
+                if (match == null && !"*".equals(request.getHeader("If-None-Match"))) return new MockResponse().setResponseCode(400);
+                put(key, request.getBody().readByteArray());
+                return new MockResponse().setResponseCode(match == null ? 201 : 204);
+            }
+            if ("MOVE".equals(method)) {
+                String destination = okhttp3.HttpUrl.get(request.getHeader("Destination")).encodedPath();
+                if (!"F".equals(request.getHeader("Overwrite")) || match == null || !match.equals(etags.get(key)) || content.containsKey(destination))
+                    return new MockResponse().setResponseCode(412);
+                put(destination, content.remove(key)); etags.remove(key);
+                return new MockResponse().setResponseCode(201);
+            }
+            return new MockResponse().setResponseCode(405);
+        }
+        private void put(String key, byte[] bytes) { content.put(key, bytes); etags.put(key, "\"" + (++counter) + "\""); }
+        @Override public void close() throws IOException { server.close(); }
+    }
+}
