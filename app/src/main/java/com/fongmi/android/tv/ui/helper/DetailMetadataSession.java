@@ -101,7 +101,8 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
 
     private void startComments() {
         if (!observingComments || renderComments == null || !isBound() || query == null) return;
-        if (comments != null && comments.isCurrent()) return;
+        if (comments != null && comments.isCurrent() && comments.hasCurrentIdentity()) return;
+        dismissComments();
         resetComments();
         comments = newComments();
         comments.observe(state -> {
@@ -157,8 +158,10 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
 
     public void bind(Resource resource, Query query, DetailMetadata raw, DetailMetadata existingTmdb) {
         if (closed) return;
-        dismissDialog();
-        resetComments();
+        boolean keepComments = Objects.equals(this.resource, resource) && Objects.equals(this.query, query)
+                && comments != null && comments.retainAfterMatch();
+        dismissDialog(keepComments);
+        if (!keepComments) resetComments();
         this.resource = resource;
         this.query = query;
         engine.bind(resource, query, raw, existingTmdb);
@@ -179,8 +182,10 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
         if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return;
         dismissDialog();
         dialog = MetadataMatchDialog.show(activity, engine.repository, resource, query, () -> {
-            dismissComments();
-            resetComments();
+            if (comments == null || !comments.retainAfterMatch()) {
+                dismissComments();
+                resetComments();
+            }
             engine.refresh();
         }, applyNativeMatch == null ? null : candidate -> {
             TmdbItem item = nativeTmdbMatch(candidate);
@@ -286,10 +291,12 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
     }
     public boolean isBound() { return !closed && engine.isBound(); }
 
-    private void dismissDialog() {
+    private void dismissDialog() { dismissDialog(false); }
+
+    private void dismissDialog(boolean keepComments) {
         if (dialog != null) dialog.dismiss();
         dialog = null;
-        dismissComments();
+        if (!keepComments) dismissComments();
         if (peopleDialog != null) peopleDialog.dismiss();
         peopleDialog = null;
     }

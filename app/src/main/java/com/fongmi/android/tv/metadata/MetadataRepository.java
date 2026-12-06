@@ -57,6 +57,7 @@ public final class MetadataRepository {
     private final Map<DetailKey, Cached<List<String>>> photoCache = new LinkedHashMap<>(16, .75f, true);
     private final Map<PinnedKey, Cached<DetailMetadata>> selectedSnapshots = new LinkedHashMap<>(16, .75f, true);
 
+    private final Map<CommentsMatchKey, Cached<Identity>> commentsMatches = new LinkedHashMap<>(16, .75f, true);
     private final Map<Resource, Cached<CommentsScope>> commentsScopes = new LinkedHashMap<>(16, .75f, true);
     private final Map<CommentsKey, Cached<Page>> commentsCache = new LinkedHashMap<>(16, .75f, true);
     private final Map<Resource, Cached<Long>> commentsRequests = new LinkedHashMap<>(16, .75f, true);
@@ -118,8 +119,18 @@ public final class MetadataRepository {
 
     public synchronized boolean pin(Resource resource, Identity identity) {
         if (identity == null || availability(resource, identity.source()) != Availability.AVAILABLE) return false;
-        commentsRequests.remove(resource);
-        commentsScopes.remove(resource);
+        if (!identity.equals(pinned(resource))) {
+            CommentsScope scope = getFresh(commentsScopes, resource, SEARCH_TTL);
+            CommentsMatchKey proof = scope == null ? null
+                    : commentsMatchKey(resource, scope.query(), identity, scope.policy(), scope.revision());
+            if (scope != null && commentsCurrent(resource, scope) && scope.identity().equals(knownCommentsIdentity(identity, proof))) {
+                Cached<CommentsScope> cached = commentsScopes.get(resource);
+                commentsScopes.put(resource, new Cached<>(scope.confirmed(identity, proof), cached.time()));
+            } else {
+                commentsRequests.remove(resource);
+                commentsScopes.remove(resource);
+            }
+        }
         peopleScopes.remove(resource);
         bindings.put(resource, identity);
         return true;
@@ -161,7 +172,7 @@ public final class MetadataRepository {
             DetailMetadata value = null;
             if (pin != null && pin.source() == source) {
                 value = load(resource, pin, query.language());
-                if (value != null && !stopped()) remember(selectedSnapshots, new PinnedKey(resource, pin), value);
+                if (value != null && !stopped()) rememberSelectedSnapshot(resource, pin, value);
             } else if (source != Source.TMDB && !stopped()) {
                 Identity match = autoMatch(resource, source, query);
                 if (match != null) { identities.put(source, match); value = load(resource, match, query.language()); }
@@ -501,37 +512,87 @@ public final class MetadataRepository {
     public Identity resolveCommentsIdentity(Resource resource, Query query) throws Exception {
         long revision = policyRevision.getAsLong();
         MetadataFieldRules policy = commentsPolicy();
-        if (query == null || !commentsAllowed(resource, policy)) return null;
-        Identity pin = pinned(resource);
+        if (query == null || stopped() || !commentsAllowed(resource, policy)) return null;
+        Identity pin;
         long generation;
         long request;
         synchronized (this) {
+            pin = pinned(resource);
             generation = commentsGeneration;
             request = ++commentsRequest;
             remember(commentsRequests, resource, request);
             commentsScopes.remove(resource);
         }
-        Identity identity;
-        if (pin != null && pin.source() == Source.DOUBAN) {
-            identity = pin.type() == MediaType.UNKNOWN ? null : pin;
-        } else {
-            Query trusted = query;
-            if (pin != null) {
-                DetailMetadata selected = getFresh(selectedSnapshots, new PinnedKey(resource, pin), DETAIL_TTL);
-                if (selected == null || selected.title().isEmpty() || selected.year() == 0 || pin.type() == MediaType.UNKNOWN)
-                    return null;
-                trusted = new Query(selected.title(), selected.year(), pin.type(), query.language());
-            }
-            identity = trusted.type() == MediaType.UNKNOWN ? null : matchComments(resource, trusted);
-        }
+        CommentsMatchKey matchKey = commentsMatchKey(resource, query, pin, policy, revision);
+        Identity identity = knownCommentsIdentity(pin, matchKey);
+        boolean searched = identity == null && matchKey != null;
+        if (searched) identity = matchComments(resource, matchKey.query());
         synchronized (this) {
-            if (identity == null || identity.source() != Source.DOUBAN || identity.type() == MediaType.UNKNOWN
-                    || revision != policyRevision.getAsLong() || generation != commentsGeneration || !Objects.equals(request, getFresh(commentsRequests, resource, SEARCH_TTL))
+            if (identity == null || stopped() || revision != policyRevision.getAsLong() || generation != commentsGeneration
+                    || !Objects.equals(request, getFresh(commentsRequests, resource, SEARCH_TTL))
                     || !Objects.equals(pin, pinned(resource))
                     || !policy.equals(commentsPolicy()) || !commentsAllowed(resource, policy)) return null;
-            remember(commentsScopes, resource, new CommentsScope(identity, pin, policy, generation, request, revision));
+            if (pin != null && matchKey != null && getFresh(selectedSnapshots, new PinnedKey(resource, pin), DETAIL_TTL) != null
+                    && !matchKey.equals(commentsMatchKey(resource, query, pin, policy, revision))) return null;
+            if (searched) remember(commentsMatches, matchKey, identity);
+            remember(commentsScopes, resource, new CommentsScope(identity, pin, pin, query, matchKey, policy, generation, request, revision));
             return identity;
         }
+    }
+
+    synchronized boolean matchesCommentsIdentity(Resource resource, Query query, Identity expected) {
+        Identity pin = pinned(resource);
+        return expected.equals(knownCommentsIdentity(pin,
+                commentsMatchKey(resource, query, pin, commentsPolicy(), policyRevision.getAsLong())));
+    }
+
+    synchronized boolean reuseComments(Resource resource, Query query, Identity expected, List<Kind> loaded) {
+        long revision = policyRevision.getAsLong();
+        MetadataFieldRules policy = commentsPolicy();
+        if (!commentsAllowed(resource, policy) || loaded.isEmpty()) return false;
+        Identity pin = pinned(resource);
+        CommentsScope scope = getFresh(commentsScopes, resource, SEARCH_TTL);
+        boolean current = scope != null && query.equals(scope.query())
+                && expected.equals(scope.identity()) && commentsCurrent(resource, scope);
+        CommentsMatchKey proof = commentsMatchKey(resource, query, pin, policy, revision);
+        if (!expected.equals(knownCommentsIdentity(pin, proof))) return false;
+        for (Kind kind : loaded) {
+            CommentsKey key = new CommentsKey(resource, expected, kind, 0, query.language(), revision, policy);
+            if (getFresh(commentsCache, key, SEARCH_TTL) == null) return false;
+        }
+        if (!current) {
+            long request = ++commentsRequest;
+            remember(commentsRequests, resource, request);
+            remember(commentsScopes, resource, new CommentsScope(expected, pin, pin, query, proof, policy, commentsGeneration, request, revision));
+        }
+        return true;
+    }
+
+    private synchronized void rememberSelectedSnapshot(Resource resource, Identity pin, DetailMetadata value) {
+        remember(selectedSnapshots, new PinnedKey(resource, pin), value);
+        CommentsScope scope = getFresh(commentsScopes, resource, SEARCH_TTL);
+        if (scope == null || !pin.equals(scope.binding()) || scope.proof() == null) return;
+        CommentsMatchKey latest = commentsMatchKey(resource, scope.query(), pin, scope.policy(), scope.revision());
+        if (!scope.proof().equals(latest) && !scope.identity().equals(knownCommentsIdentity(pin, latest))) {
+            commentsScopes.remove(resource);
+        }
+    }
+
+    private CommentsMatchKey commentsMatchKey(Resource resource, Query query, Identity pin, MetadataFieldRules policy, long revision) {
+        if (pin != null) {
+            if (pin.source() == Source.DOUBAN || pin.type() == MediaType.UNKNOWN
+                    || availability(resource, pin.source()) != Availability.AVAILABLE) return null;
+            DetailMetadata selected = getFresh(selectedSnapshots, new PinnedKey(resource, pin), DETAIL_TTL);
+            if (selected == null) return null;
+            query = new Query(selected.title(), selected.year(), pin.type(), query.language());
+        }
+        return query.title().isEmpty() || query.year() == 0 || query.type() == MediaType.UNKNOWN
+                ? null : new CommentsMatchKey(resource, query, revision, policy);
+    }
+
+    private Identity knownCommentsIdentity(Identity pin, CommentsMatchKey key) {
+        if (pin != null && pin.source() == Source.DOUBAN && pin.type() != MediaType.UNKNOWN) return pin;
+        return key == null ? null : getFresh(commentsMatches, key, SEARCH_TTL);
     }
 
     // Null is unavailable/cancelled/stale; a provider error remains an exception, not an empty page.
@@ -540,7 +601,7 @@ public final class MetadataRepository {
                 || kind == null || offset < 0 || !valid(resource)) return null;
         CommentsScope scope = getFresh(commentsScopes, resource, SEARCH_TTL);
         if (scope == null || !scope.identity().equals(identity) || !commentsCurrent(resource, scope)) return null;
-        CommentsKey key = new CommentsKey(resource, scope, kind, offset, DetailMetadata.text(language));
+        CommentsKey key = new CommentsKey(resource, identity, kind, offset, DetailMetadata.text(language), scope.revision(), scope.policy());
         Page cached = getFresh(commentsCache, key, SEARCH_TTL);
         if (cached != null) return commentsCurrent(resource, scope) ? cached : null;
         Page page;
@@ -574,12 +635,22 @@ public final class MetadataRepository {
                 && availability(resource, Source.DOUBAN) == Availability.AVAILABLE;
     }
 
+    synchronized boolean commentsScopeCurrent(Resource resource, Query query, Identity previousPin, Identity expected) {
+        CommentsScope scope = getFresh(commentsScopes, resource, SEARCH_TTL);
+        return scope != null && query.equals(scope.query())
+                && (expected == null ? Objects.equals(previousPin, scope.pin()) : expected.equals(scope.identity()))
+                && commentsCurrent(resource, scope);
+    }
+
     private synchronized boolean commentsCurrent(Resource resource, CommentsScope scope) {
+        CommentsScope active = getFresh(commentsScopes, resource, SEARCH_TTL);
+        if (active == null || active.request() != scope.request()) return false;
+        Identity binding = active.binding();
         return scope.revision() == policyRevision.getAsLong() && scope.generation() == commentsGeneration
                 && Objects.equals(scope.request(), getFresh(commentsRequests, resource, SEARCH_TTL))
-                && scope.equals(getFresh(commentsScopes, resource, SEARCH_TTL))
-                && Objects.equals(scope.pin(), pinned(resource)) && scope.policy().equals(commentsPolicy())
-                && commentsAllowed(resource, scope.policy());
+                && Objects.equals(binding, pinned(resource))
+                && (binding == null || binding.source() == Source.DOUBAN || availability(resource, binding.source()) == Availability.AVAILABLE)
+                && scope.policy().equals(commentsPolicy()) && commentsAllowed(resource, scope.policy());
     }
 
     private Identity matchComments(Resource resource, Query query) throws Exception {
@@ -674,6 +745,7 @@ public final class MetadataRepository {
         searches.clear();
         details.clear();
         photoCache.clear();
+        commentsMatches.clear();
         commentsCache.clear();
         commentsScopes.clear();
         commentsRequests.clear();
@@ -704,8 +776,14 @@ public final class MetadataRepository {
     }
 
     private record SearchKey(Source source, Query query) {}
-    private record CommentsScope(Identity identity, Identity pin, MetadataFieldRules policy, long generation, long request, long revision) {}
-    private record CommentsKey(Resource resource, CommentsScope scope, Kind kind, int offset, String language) {}
+    private record CommentsScope(Identity identity, Identity pin, Identity binding, Query query, CommentsMatchKey proof,
+                                 MetadataFieldRules policy, long generation, long request, long revision) {
+        CommentsScope confirmed(Identity selected, CommentsMatchKey evidence) {
+            return new CommentsScope(identity, pin, selected, query, evidence, policy, generation, request, revision);
+        }
+    }
+    private record CommentsMatchKey(Resource resource, Query query, long revision, MetadataFieldRules policy) {}
+    private record CommentsKey(Resource resource, Identity identity, Kind kind, int offset, String language, long revision, MetadataFieldRules policy) {}
     private record DetailKey(Identity identity, String language) {}
     private record PinnedKey(Resource resource, Identity identity) {}
     private record Cached<V>(V value, long time) {}

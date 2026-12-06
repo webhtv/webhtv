@@ -5,6 +5,10 @@ import com.fongmi.android.tv.metadata.MetadataComments.*;
 import com.fongmi.android.tv.metadata.MetadataFieldRules.*;
 import org.junit.Test;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.*;
@@ -17,13 +21,19 @@ public class MetadataCommentsCoreTest {
     private final CommentFixture douban = new CommentFixture(Source.DOUBAN);
     private final CommentFixture bangumi = new CommentFixture(Source.BANGUMI);
     private final AtomicLong revision = new AtomicLong();
+    private final AtomicLong now = new AtomicLong();
+    private final Clock clock = new Clock() {
+        public ZoneId getZone() { return ZoneOffset.UTC; }
+        public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+        public Instant instant() { return Instant.ofEpochMilli(now.get()); }
+    };
     private boolean enabled = true;
     private MetadataFieldRules rules = MetadataFieldRules.defaults();
     private final MetadataRepository repository = new MetadataRepository(List.of(douban,bangumi), new MetadataRepository.Bindings() {
         public Identity get(Resource resource) { return pin; }
         public void put(Resource resource, Identity identity) { pin=identity; }
         public void clear(Resource resource) { pin=null; }
-    }, ignored -> enabled, Clock.systemUTC(), () -> rules, revision::get);
+    }, ignored -> enabled, clock, () -> rules, revision::get);
 
     @Test public void commentsRuleDefaultsToDoubanOnlyAndEmptyMeansOff() throws Exception {
         var field=MetadataFieldRules.Field.COMMENTS;
@@ -316,6 +326,81 @@ public class MetadataCommentsCoreTest {
         }
     }
 
+    @Test public void verifiedSameQueryReusesUniqueMatchAndPagesAcrossBindings() throws Exception {
+        Identity resolved = repository.resolveCommentsIdentity(RESOURCE, QUERY);
+        assertNotNull(repository.comments(RESOURCE, resolved, Kind.SHORT, 0, QUERY.language()));
+        Identity selected = new Identity(Source.BANGUMI, MediaType.MOVIE, "91");
+        bangumi.metadata = new DetailMetadata(QUERY.title(), "", "", "", QUERY.year(), "", "", "", "", null);
+        assertTrue(repository.pin(RESOURCE, selected));
+        repository.resolve(RESOURCE, QUERY, DetailMetadata.EMPTY, null);
+        int before = douban.searchCalls;
+        assertEquals(resolved, repository.resolveCommentsIdentity(RESOURCE, QUERY));
+        assertEquals("identical verified tuple needs no new search", before, douban.searchCalls);
+        assertNotNull(repository.comments(RESOURCE, resolved, Kind.SHORT, 0, QUERY.language()));
+        assertEquals("a live page survives the new request scope", 1, douban.commentCalls);
+        revision.incrementAndGet();
+        assertEquals(resolved, repository.resolveCommentsIdentity(RESOURCE, QUERY));
+        assertEquals(before + 1, douban.searchCalls);
+        assertNotNull(repository.comments(RESOURCE, resolved, Kind.SHORT, 0, QUERY.language()));
+        assertEquals(2, douban.commentCalls);
+    }
+
+    @Test public void reconfirmingSamePinDoesNotInvalidateAnInFlightPage() throws Exception {
+        Identity selected = new Identity(Source.DOUBAN, MediaType.MOVIE, "301");
+        assertTrue(repository.pin(RESOURCE, selected));
+        assertEquals(selected, repository.resolveCommentsIdentity(RESOURCE, QUERY));
+        douban.afterComments = () -> assertTrue(repository.pin(RESOURCE, selected));
+        assertNotNull(repository.comments(RESOURCE, selected, Kind.SHORT, 0, QUERY.language()));
+    }
+
+    @Test public void automaticMatchCanBeConfirmedWithoutDroppingInFlightPage() throws Exception {
+        Identity matched = repository.resolveCommentsIdentity(RESOURCE, QUERY);
+        douban.afterComments = () -> assertTrue(repository.pin(RESOURCE, matched));
+        assertNotNull(repository.comments(RESOURCE, matched, Kind.SHORT, 0, QUERY.language()));
+        assertEquals(1, douban.commentCalls);
+    }
+
+    @Test public void changedTrustedTupleAndLanguageNeverReuseThePreviousMatch() throws Exception {
+        Identity selected = new Identity(Source.BANGUMI, MediaType.MOVIE, "91");
+        assertTrue(repository.pin(RESOURCE, selected));
+        bangumi.metadata = new DetailMetadata(QUERY.title(), "", "", "", QUERY.year(), "", "", "", "", null);
+        repository.resolve(RESOURCE, QUERY, DetailMetadata.EMPTY, null);
+        assertNotNull(repository.resolveCommentsIdentity(RESOURCE, QUERY));
+        int before = douban.searchCalls;
+        Query other = new Query(QUERY.title(), QUERY.year(), QUERY.type(), "en");
+        assertNotNull(repository.resolveCommentsIdentity(RESOURCE, other));
+        assertEquals(before + 1, douban.searchCalls);
+        repository.clearCache();
+        bangumi.metadata = new DetailMetadata("Changed", "", "", "", 2022, "", "", "", "", null);
+        repository.resolve(RESOURCE, QUERY, DetailMetadata.EMPTY, null);
+        assertNotNull(repository.resolveCommentsIdentity(RESOURCE, QUERY));
+        assertEquals("Changed", douban.lastQuery.title());
+        assertEquals(2022, douban.lastQuery.year());
+    }
+
+    @Test public void confirmedEvidenceProtectsInFlightPageUntilRefreshedEvidenceChanges() throws Exception {
+        Identity selected = new Identity(Source.BANGUMI, MediaType.MOVIE, "91");
+        bangumi.metadata = new DetailMetadata(QUERY.title(), "", "", "", QUERY.year(), "", "", "", "", null);
+        assertTrue(repository.pin(RESOURCE, selected));
+        repository.resolve(RESOURCE, QUERY, DetailMetadata.EMPTY, null);
+        now.set(Duration.ofDays(1).toMillis() - 1);
+        repository.resolve(RESOURCE, QUERY, DetailMetadata.EMPTY, null);
+        repository.clear(RESOURCE);
+        Identity matched = repository.resolveCommentsIdentity(RESOURCE, QUERY);
+        assertTrue(repository.pin(RESOURCE, selected));
+        now.incrementAndGet();
+        bangumi.onDetail = () -> {
+            try {
+                assertNotNull("verified scope must survive an ongoing detail refresh",
+                        repository.comments(RESOURCE, matched, Kind.REVIEW, 0, QUERY.language()));
+            } catch (Exception e) { throw new AssertionError(e); }
+        };
+        bangumi.metadata = new DetailMetadata("New title", "", "", "", QUERY.year(), "", "", "", "", null);
+        repository.resolve(RESOURCE, QUERY, DetailMetadata.EMPTY, null);
+        assertNull("refreshed evidence revoked authorization for the old title",
+                repository.comments(RESOURCE, matched, Kind.REVIEW, 0, QUERY.language()));
+    }
+
     private static Page page(List<Entry> entries,int total,int offset,int rawCount) {
         return new Page(Kind.SHORT,entries,total,offset,rawCount);
     }
@@ -330,12 +415,12 @@ public class MetadataCommentsCoreTest {
         Query lastQuery; List<Candidate> candidates; Page page; Exception failure,searchFailure;
         Availability available=Availability.AVAILABLE;
         DetailMetadata metadata=DetailMetadata.EMPTY;
-        Runnable afterComments=()->{},afterSearch=()->{};
+        Runnable afterComments=()->{},afterSearch=()->{},onDetail=()->{};
         CommentFixture(Source source){this.source=source;}
         public Source source(){return source;}
         public Availability availability(Resource r){return available;}
         public List<Candidate> search(Resource r,Query q) throws Exception {searchCalls++;if(searchFailure!=null)throw searchFailure;lastQuery=q;result=new Identity(source,MediaType.MOVIE,"301");afterSearch.run();return candidates==null?List.of(new Candidate(result,q.title(),q.year(),"")):candidates;}
-        public DetailMetadata detail(Resource r,Identity i,String l){return metadata;}
+        public DetailMetadata detail(Resource r,Identity i,String l){onDetail.run();return metadata;}
         public Page comments(Resource r,Identity i,Kind k,int offset,String lang) throws Exception {commentCalls++;afterComments.run();if(failure!=null)throw failure;return page==null?new Page(k,List.of(new Entry(Source.DOUBAN,k,"11","","body","",0,5,"",0,0,"")),offset+1,offset,1):page;}
     }
 }

@@ -198,6 +198,143 @@ public class MetadataCommentsSessionTest {
         }
     }
 
+    @Test public void confirmedSameDoubanIdentityKeepsRowsWithoutReadOrRender() throws Exception {
+        for (boolean automatic : List.of(false, true)) {
+            try (Fixture f = new Fixture()) {
+                if (automatic) f.pin = null;
+                f.registerComments();
+                f.bind("1");
+                f.drain();
+                f.session.selectComments(Kind.REVIEW);
+                f.drain();
+                int count = f.states.size();
+                f.confirm(new Identity(Source.DOUBAN, MediaType.MOVIE, "301"));
+                f.drain();
+                assertEquals("no comment renderer callback after equivalent confirmation", count, f.states.size());
+                assertEquals(List.of(Kind.SHORT, Kind.REVIEW), f.commentCalls);
+            }
+        }
+    }
+
+    @Test public void confirmingSamePinKeepsAnInFlightLongReview() throws Exception {
+        for (boolean automatic : List.of(false, true)) try (Fixture f = new Fixture()) {
+            if (automatic) f.pin = null;
+            f.registerComments();
+            f.bind("1");
+            f.drain();
+            f.blockReviews = true;
+            f.session.selectComments(Kind.REVIEW);
+            assertTrue(f.reviewStarted.await(5, TimeUnit.SECONDS));
+            Future<?> pending = f.pending();
+            int count = f.states.size();
+            f.confirm(new Identity(Source.DOUBAN, MediaType.MOVIE, "301"));
+            assertSame(pending, f.pending());
+            assertFalse(pending.isCancelled());
+            assertEquals(count, f.states.size());
+            f.release.countDown();
+            f.drain();
+            assertEquals(Status.READY, f.latest().reviews().status());
+        }
+    }
+
+    @Test public void verifiedEquivalentProviderKeepsAnInFlightReview() throws Exception {
+        try (Fixture f = new Fixture()) {
+            Identity selected = new Identity(Source.BANGUMI, MediaType.MOVIE, "7");
+            f.pin = selected;
+            f.selectedTitle = "Fixture";
+            f.selectedYear = 2024;
+            f.bind("1"); f.drain();
+            assertTrue(f.selectedDetailCalls > 0);
+            f.repository.clear(f.active);
+            f.registerComments(); f.bind("1"); f.drain();
+            f.blockReviews = true;
+            f.session.selectComments(Kind.REVIEW);
+            assertTrue(f.reviewStarted.await(5, TimeUnit.SECONDS));
+            Future<?> pending = f.pending();
+            int renders = f.states.size();
+            f.confirm(selected);
+            assertSame(pending, f.pending());
+            assertFalse(pending.isCancelled());
+            assertEquals(renders, f.states.size());
+            f.release.countDown();
+            f.drain();
+            assertEquals(Status.READY, f.latest().reviews().status());
+            assertEquals(1, f.commentQueries.size());
+            assertEquals(List.of(Kind.SHORT, Kind.REVIEW), f.commentCalls);
+        }
+    }
+
+    @Test public void equivalentHostRebindKeepsCommentControllerAndPagination() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.total = 3;
+            f.registerComments(); f.bind("1"); f.drain();
+            f.session.requestComments(Kind.SHORT); f.drain();
+            assertEquals(2, f.latest().shortComments().entries().size());
+            Object controller = ReflectionHelpers.getField(f.session, "comments");
+            int count = f.states.size();
+            f.confirm(f.pin); f.drain();
+            assertEquals(count, f.states.size());
+            f.session.showCommentsDialog(Kind.SHORT);
+            Object dialog = ReflectionHelpers.getField(f.session, "commentsDialog");
+            assertNotNull(dialog);
+            count = f.states.size();
+            f.bind("1"); f.drain();
+            assertSame(controller, ReflectionHelpers.getField(f.session, "comments"));
+            assertSame(dialog, ReflectionHelpers.getField(f.session, "commentsDialog"));
+            assertEquals(count, f.states.size());
+            f.session.requestComments(Kind.SHORT); f.drain();
+            assertEquals(List.of(0, 1, 2), f.offsets);
+        }
+    }
+
+    @Test public void changedDoubanIdAndFailedOrExplicitlyClearedCommentsReload() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.registerComments(); f.bind("1"); f.drain();
+            f.confirm(new Identity(Source.DOUBAN, MediaType.MOVIE, "999")); f.drain();
+            assertEquals("999", f.identities.get(f.identities.size() - 1));
+            assertEquals(2, f.commentCalls.size());
+            f.repository.clearCache();
+            f.failComments = true;
+            f.confirm(f.pin); f.drain();
+            assertEquals(Status.ERROR, f.latest().shortComments().status());
+            f.failComments = false;
+            f.confirm(f.pin); f.drain();
+            assertEquals(Status.READY, f.latest().shortComments().status());
+            assertEquals(4, f.commentCalls.size());
+        }
+    }
+
+    @Test public void aNewProviderWithIdenticalVerifiedEvidenceDoesNotRepeatDoubanRequests() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.pin = null;
+            f.selectedTitle = "Fixture";
+            f.selectedYear = 2024;
+            f.registerComments(); f.bind("1"); f.drain();
+            f.confirm(new Identity(Source.BANGUMI, MediaType.MOVIE, "7")); f.drain();
+            assertTrue(f.selectedDetailCalls > 0);
+            assertEquals(1, f.commentQueries.size());
+            assertEquals(List.of(Kind.SHORT), f.commentCalls);
+            assertEquals(Status.READY, f.latest().shortComments().status());
+        }
+    }
+
+    @Test public void nonDoubanChangedTrustedEvidenceRevalidatesWithoutServingWrongIdentity() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.pin = new Identity(Source.BANGUMI, MediaType.MOVIE, "7");
+            f.registerComments(); f.bind("1"); f.drain();
+            int count = f.states.size();
+            f.confirm(f.pin); f.drain();
+            assertEquals(count, f.states.size());
+            assertEquals(1, f.commentQueries.size());
+            f.selectedTitle = "Different verified title";
+            f.now.set(TimeUnit.DAYS.toMillis(2));
+            f.matchId = "999";
+            f.confirm(f.pin); f.drain();
+            assertEquals("Different verified title", f.commentQueries.get(1).title());
+            assertEquals("999", f.identities.get(f.identities.size() - 1));
+        }
+    }
+
     private static final class Fixture implements AutoCloseable {
         private final boolean enabled;
         private final com.fongmi.android.tv.bean.Config previousConfig;
@@ -214,7 +351,19 @@ public class MetadataCommentsSessionTest {
         private final CountDownLatch reviewStarted = new CountDownLatch(1), reviewInterrupted = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
         private boolean blockReviews;
-        private int photoCalls;
+        private int photoCalls, total = 1;
+        private final List<Integer> offsets = new ArrayList<>();
+        private final List<String> identities = new ArrayList<>();
+        private boolean failComments;
+        private String selectedTitle = "Verified title", matchId = "301";
+        private int selectedYear = 2021;
+        private final java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong();
+        private final Clock clock = new Clock() {
+            public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+            public Clock withZone(java.time.ZoneId zone) { return this; }
+            public java.time.Instant instant() { return java.time.Instant.ofEpochMilli(now.get()); }
+            public long millis() { return now.get(); }
+        };
         private Resource active;
 
         Fixture() {
@@ -229,7 +378,7 @@ public class MetadataCommentsSessionTest {
                 public List<Candidate> search(Resource resource, Query query) { return List.of(); }
                 public List<Candidate> searchComments(Resource resource, Query query) {
                     commentQueries.add(query);
-                    return List.of(new Candidate(new Identity(Source.DOUBAN, MediaType.MOVIE, "301"), query.title(), query.year(), ""));
+                    return List.of(new Candidate(new Identity(Source.DOUBAN, MediaType.MOVIE, matchId), query.title(), query.year(), ""));
                 }
                 public DetailMetadata detail(Resource resource, Identity identity, String language) { return DetailMetadata.EMPTY; }
                 public List<String> photos(Resource resource, Identity identity, String language) {
@@ -237,18 +386,19 @@ public class MetadataCommentsSessionTest {
                     return List.of("https://example.org/photo.jpg");
                 }
                 public Page comments(Resource resource, Identity identity, Kind kind, int offset, String language) throws InterruptedException {
-                    assertEquals("301", identity.id());
-                    assertEquals(0, offset);
                     commentCalls.add(kind);
+                    offsets.add(offset);
+                    identities.add(identity.id());
+                    if (failComments) throw new IllegalStateException("fixture comments failure");
                     if (kind == Kind.REVIEW && blockReviews) {
                         reviewStarted.countDown();
                         try { release.await(); }
                         catch (InterruptedException error) { reviewInterrupted.countDown(); throw error; }
                     }
-                    Entry entry = new Entry(Source.DOUBAN, kind, resource.vodId() + kind, "Fixture review",
+                    Entry entry = new Entry(Source.DOUBAN, kind, resource.vodId() + kind + offset, "Fixture review",
                             resource.vodId() + "-" + kind, "Fixture author", 4, 5, "2026-08-20", 0, 0,
                             "https://movie.douban.com/subject/301/");
-                    return new Page(kind, List.of(entry), 1, offset, 1);
+                    return new Page(kind, List.of(entry), total, offset, 1);
                 }
             };
             MetadataProvider selected = new MetadataProvider() {
@@ -257,14 +407,14 @@ public class MetadataCommentsSessionTest {
                 public List<Candidate> search(Resource resource, Query query) { return List.of(); }
                 public DetailMetadata detail(Resource resource, Identity identity, String language) {
                     selectedDetailCalls++;
-                    return new DetailMetadata("Verified title", "", "", "", 2021, "", "", "", "", null);
+                    return new DetailMetadata(selectedTitle, "", "", "", selectedYear, "", "", "", "", null);
                 }
             };
             repository = new MetadataRepository(List.of(provider, selected), new MetadataRepository.Bindings() {
                 public Identity get(Resource resource) { return pin; }
-                public void put(Resource resource, Identity identity) {}
-                public void clear(Resource resource) {}
-            }, source -> true, Clock.systemUTC());
+                public void put(Resource resource, Identity identity) { pin = identity; }
+                public void clear(Resource resource) { pin = null; }
+            }, source -> true, clock);
             activityController = Robolectric.buildActivity(FragmentActivity.class).setup();
             activity = activityController.get();
             session = new DetailMetadataSession(activity, ignored -> {}, ignored -> {}, repository, work::add, requested -> active);
@@ -284,6 +434,14 @@ public class MetadataCommentsSessionTest {
             assertEquals(0, photoCalls);
             drain();
             assertEquals("generic completion must not fetch comments twice", List.of(Kind.SHORT), commentCalls);
+        }
+        void confirm(Identity identity) {
+            session.showMatchDialog(null);
+            Object dialog = ReflectionHelpers.getField(session, "dialog");
+            assertTrue(repository.pin(active, identity));
+            Runnable changed = ReflectionHelpers.getField(dialog, "changed");
+            ReflectionHelpers.callInstanceMethod(dialog, "dismiss");
+            changed.run();
         }
         void registerComments() { session.setCommentsRenderer(states::add); }
         MetadataCommentsState latest() { return states.get(states.size() - 1); }

@@ -30,13 +30,13 @@ public final class MetadataCommentsController {
     private final BooleanSupplier currentResource;
     private final LongSupplier revision;
     private final long boundRevision;
-    private final Identity pin;
+    private volatile Identity pin;
     private final boolean available;
     private final EnumMap<Kind, Slot> slots = new EnumMap<>(Kind.class);
     private final List<Consumer<MetadataCommentsState>> observers = new ArrayList<>();
     private FutureTask<Void> pending;
     private Kind pendingKind;
-    private Identity identity;
+    private volatile Identity identity;
     private boolean resolveAgain, reviewProbed, closed;
     private volatile long generation;
 
@@ -59,9 +59,29 @@ public final class MetadataCommentsController {
         return !closed && scopeCurrent();
     }
 
+    public boolean hasCurrentIdentity() {
+        return identity == null || repository.matchesCommentsIdentity(resource, query, identity);
+    }
+
+    public boolean retainAfterMatch() {
+        if (closed || !available || !currentResource.getAsBoolean() || revision.getAsLong() != boundRevision) return false;
+        Identity selected = repository.pinned(resource);
+        if (pending != null) return isCurrent();
+        if (identity == null || resolveAgain) return false;
+        List<Kind> loaded = new ArrayList<>();
+        for (Kind kind : Kind.values()) {
+            Status status = slots.get(kind).status;
+            if (status == Status.READY) loaded.add(kind);
+            else if (status != Status.IDLE) return false;
+        }
+        if (!repository.reuseComments(resource, query, identity, loaded)) return false;
+        pin = selected;
+        return isCurrent();
+    }
+
     private boolean scopeCurrent() {
         return currentResource.getAsBoolean() && revision.getAsLong() == boundRevision
-                && Objects.equals(pin, repository.pinned(resource))
+                && (Objects.equals(pin, repository.pinned(resource)) || repository.commentsScopeCurrent(resource, query, pin, identity))
                 && available == (query != null && repository.commentsAvailable(resource));
     }
 
@@ -146,6 +166,7 @@ public final class MetadataCommentsController {
             return;
         }
         if (answer != null) identity = answer;
+        if (page != null && !repository.commentsScopeCurrent(resource, query, pin, answer)) page = null;
         if (error != null) {
             slot.status = error instanceof DoubanRateLimitException ? Status.RATE_LIMITED
                     : error instanceof InterruptedException ? Status.UNAVAILABLE : Status.ERROR;
