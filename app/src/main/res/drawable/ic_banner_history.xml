@@ -10,7 +10,7 @@
         android:scaleX="0.236"
         android:scaleY="0.236"
         android:translateX="100"
-        android:translateY="-20">
+        android:translateY="29.584">
         <path android:fillColor="#2DD4AA" android:pathData="M470.63,132.08l-32.68,73.34l-214.63,-126.83l32.68,-70.42z" />
         <path android:fillColor="#4CF5CB" android:pathData="M256,8.17l0,70.42l-32.68,-51.55z" />
         <path android:fillColor="#4CF5CB" android:pathData="M437.95,150.95l-181.95,170.41l-65.36,-137.73l65.36,-137.73z" />
