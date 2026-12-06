@@ -1122,6 +1122,7 @@ public class ExoUtil {
                 if (dv5Renderer != null) out.add(dv5Renderer);
             } catch (Throwable ignored) {
             }
+            int platformRendererIndex = out.size();
             if (decoderRuntimeSession != null
                     && videoRenderMode == EXTENSION_RENDERER_MODE_OFF) {
                 out.add(new ExoRuntimeAwareVideoRenderer(
@@ -1165,7 +1166,9 @@ public class ExoUtil {
             // Audio has its own policy.
             if (videoRenderMode == EXTENSION_RENDERER_MODE_OFF) return;
             try {
-                out.add(getExtensionRendererIndex(videoRenderMode, videoPrefer, out), buildFfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener));
+                int index = videoRenderMode == EXTENSION_RENDERER_MODE_PREFER || videoPrefer
+                        ? platformRendererIndex : out.size();
+                out.add(index, buildFfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener));
             } catch (Throwable ignored) {
             }
         }
