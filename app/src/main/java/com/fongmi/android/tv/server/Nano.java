@@ -22,6 +22,7 @@ import com.fongmi.android.tv.server.process.SpiderApi;
 import com.fongmi.android.tv.server.process.VodApi;
 import com.fongmi.android.tv.server.process.Voice;
 import com.fongmi.android.tv.server.process.WebResourceGateway;
+import com.fongmi.android.tv.server.webplayer.WebPlayerApi;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Asset;
 
@@ -64,6 +65,7 @@ public class Nano extends NanoHTTPD {
         process.add(new VodApi());
         process.add(new Voice());
         process.add(new WebResourceGateway());
+        process.add(new WebPlayerApi());
     }
 
     public static Response ok() {

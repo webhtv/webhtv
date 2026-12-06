@@ -27,7 +27,7 @@ import okhttp3.ResponseBody;
 /**
  * 多仓仓库网络请求工具：支持带缓存标识的增量更新，解析 json / text 格式。
  */
-final class MultiRepoFetcher {
+public final class MultiRepoFetcher {
  
     private MultiRepoFetcher() {
     }
@@ -109,7 +109,7 @@ final class MultiRepoFetcher {
      * 解析仓库内容为接口 Depot 列表。支持 json 和 text 两种格式。
      */
     @NonNull
-    static List<Depot> parseRepoContent(@Nullable String content) {
+    public static List<Depot> parseRepoContent(@Nullable String content) {
         List<Depot> result = new ArrayList<>();
         if (TextUtils.isEmpty(content)) return result;
         try {

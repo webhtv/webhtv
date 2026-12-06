@@ -203,6 +203,11 @@ public class PlaybackSettingDialog extends BaseBottomSheetDialog implements UaLi
         mBinding.backBuffer.setOnClickListener(this::setBackBuffer);
         mBinding.playCache.setOnClickListener(this::setPlayCache);
         mBinding.preload.setOnClickListener(this::setPreload);
+        // 弹窗里这行此前既没绑点击也没刷文案：焦点能停上去，状态一直空白、按了也没反应。
+        mBinding.nextEpisodePreload.setOnClickListener(view -> {
+            PreloadSetting.putNextEpisodePreload(!PreloadSetting.isNextEpisodePreload());
+            setNextEpisodePreloadText();
+        });
         mBinding.preloadThread.setOnClickListener(this::setPreloadThread);
         mBinding.preloadSize.setOnClickListener(this::setPreloadSize);
         mBinding.preloadTime.setOnClickListener(this::setPreloadTime);
@@ -256,6 +261,7 @@ public class PlaybackSettingDialog extends BaseBottomSheetDialog implements UaLi
             PlayerSetting.putPlayer(index);
             setMpvRows();
             setPerformanceText();
+            setNextEpisodePreloadText();
         });
     }
 
@@ -429,7 +435,14 @@ public class PlaybackSettingDialog extends BaseBottomSheetDialog implements UaLi
         setPerformanceText();
     }
 
+    private void setNextEpisodePreloadText() {
+        int kernel = PlayerSetting.getPlayer();
+        mBinding.nextEpisodePreload.setVisibility(kernel == PlayerSetting.EXO || kernel == PlayerSetting.MPV ? View.VISIBLE : View.GONE);
+        mBinding.nextEpisodePreloadText.setText(getSwitch(PreloadSetting.isNextEpisodePreload()));
+    }
+
     private void setPreloadText() {
+        setNextEpisodePreloadText();
         boolean preload = PreloadSetting.isPreload();
         mBinding.preloadText.setText(getSwitch(preload));
         mBinding.preloadThread.setVisibility(preload ? View.VISIBLE : View.GONE);

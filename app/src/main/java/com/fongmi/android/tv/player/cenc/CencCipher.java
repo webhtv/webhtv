@@ -16,11 +16,11 @@ import javax.crypto.spec.SecretKeySpec;
  * 改成只用一个 ECB 实例、按请求 init 一次，自己拼 counter 块做密钥流再异或；
  * 剩下的耗时才是 AES 本身。
  */
-final class CencCipher {
+public final class CencCipher {
 
     private final Cipher ecb;
 
-    CencCipher(byte[] key) throws GeneralSecurityException {
+    public CencCipher(byte[] key) throws GeneralSecurityException {
         ecb = Cipher.getInstance("AES/ECB/NoPadding");
         ecb.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"));
     }
@@ -28,7 +28,7 @@ final class CencCipher {
     /**
      * 原地解密 {@code buffer[offset, offset+length)}，{@code keystreamOffset} 是这段数据在样本内的偏移。
      */
-    void decrypt(byte[] iv, int ivSize, long keystreamOffset, byte[] buffer, int offset, int length) throws GeneralSecurityException {
+    public void decrypt(byte[] iv, int ivSize, long keystreamOffset, byte[] buffer, int offset, int length) throws GeneralSecurityException {
         if (length <= 0 || iv == null) return;
         int skip = (int) (keystreamOffset % 16);
         int blocks = (skip + length + 15) / 16;

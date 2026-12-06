@@ -58,7 +58,7 @@ target_link_libraries(exo_dovi_renderer PRIVATE
 set(FFMPEG_HEADER_DIR
         "${CMAKE_CURRENT_LIST_DIR}/../../../../third_party/ffmpeg-7.1.4/include")
 
-add_library(trickplay_extractor SHARED trickplay_extractor.cpp)
+add_library(trickplay_extractor SHARED trickplay_extractor.cpp live_remux.cpp)
 target_compile_features(trickplay_extractor PRIVATE cxx_std_17)
 target_include_directories(trickplay_extractor PRIVATE "${FFMPEG_HEADER_DIR}")
 target_compile_options(trickplay_extractor PRIVATE -O2)

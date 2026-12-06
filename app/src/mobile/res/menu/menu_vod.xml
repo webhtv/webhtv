@@ -73,6 +73,17 @@
                 android:title="@string/setting_enhance" />
 
             <item
+                android:id="@+id/web_player"
+                android:icon="@drawable/ic_popup_webplayer"
+                android:title="@string/menu_web_player" />
+
+            <item
+                android:id="@+id/smb_service"
+                android:icon="@drawable/ic_home_smb"
+                android:title="@string/menu_smb_service"
+                app:iconTint="#2D4C55" />
+
+            <item
                 android:id="@+id/download_manager"
                 android:icon="@drawable/ic_control_download_shadow"
                 android:title="@string/download_manager_title"

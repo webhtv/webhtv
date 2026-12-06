@@ -25,7 +25,7 @@ import java.io.File;
 public class SmbShareService extends Service {
 
     private static final String CHANNEL = "smb_share";
-    private static final int NOTIFY_ID = 0x5B11;
+    static final int NOTIFY_ID = 0x5B11;
 
     private PowerManager.WakeLock wakeLock;
 
@@ -92,7 +92,14 @@ public class SmbShareService extends Service {
                 .setShowWhen(false)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setContentIntent(pending)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止分享", stopPending())
                 .build();
+    }
+
+    private PendingIntent stopPending() {
+        Intent stop = new Intent(this, SmbShareStopReceiver.class).setAction(SmbShareStopReceiver.ACTION_STOP);
+        return PendingIntent.getBroadcast(this, 1, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private void createChannel() {

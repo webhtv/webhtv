@@ -95,6 +95,28 @@ public final class SmbNetworkScanner {
         }
     }
 
+    /**
+     * 单台主机探活：保存过的主机在列表里是否还该显示，用与扫描一致的 445/4450 探测。
+     * 地址可以带端口（ip:4450）——带了就只认这个端口，失败再看标准端口，
+     * 这样自定义端口的分享主机不会被误判成离线。
+     */
+    public static boolean reachable(String value) {
+        if (value == null || value.trim().isEmpty()) return false;
+        String text = value.trim();
+        int port = 445;
+        int cut = text.lastIndexOf(':');
+        if (cut > 0) {
+            String suffix = text.substring(cut + 1);
+            if (suffix.matches("\\d{1,5}")) {
+                port = Integer.parseInt(suffix);
+                text = text.substring(0, cut);
+            }
+        }
+        if (port != 445 && probe(text, port)) return true;
+        if (probe(text, 445)) return true;
+        return port != 4450 && probe(text, 4450);
+    }
+
     private static boolean probe(String host, int port) {
         try (Socket socket = new Socket()) {
             socket.setTcpNoDelay(true);

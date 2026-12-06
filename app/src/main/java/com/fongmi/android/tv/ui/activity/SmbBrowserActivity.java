@@ -98,6 +98,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private static final int REQUEST_INSTALL_APK_PERMISSION = 7302;
     private static final String LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
     private static final String PREF_HIDDEN_PASSWORD = "hidden_password";
+    private static final String EXTRA_OPEN_SHARE = "open_share";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final List<String> hosts = new ArrayList<>();
@@ -151,6 +152,13 @@ public class SmbBrowserActivity extends AppCompatActivity {
         activity.startActivity(new android.content.Intent(activity, SmbBrowserActivity.class));
     }
 
+    /** 首页折叠菜单「SMB 服务」：直接进来弹分享本机设置，不受个性设置里的底栏开关影响。 */
+    public static void startShare(Activity activity) {
+        android.content.Intent intent = new android.content.Intent(activity, SmbBrowserActivity.class);
+        intent.putExtra(EXTRA_OPEN_SHARE, true);
+        activity.startActivity(intent);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -162,6 +170,7 @@ public class SmbBrowserActivity extends AppCompatActivity {
                 handleBack();
             }
         });
+        if (getIntent().getBooleanExtra(EXTRA_OPEN_SHARE, false)) root.post(this::showShareSettings);
         scanNetwork();
     }
 
@@ -946,11 +955,11 @@ public class SmbBrowserActivity extends AppCompatActivity {
         worker.execute(() -> {
             try {
                 List<String> found = SmbNetworkScanner.scan();
+                List<String> onlineSaved = onlineSavedHosts(found);
                 runOnUiThread(() -> {
                     hosts.clear();
                     for (String item : found) if (!isHiddenHost(item)) hosts.add(item);
-                    for (String saved : savedHosts.keySet())
-                        if (!isHiddenHost(saved) && !hosts.contains(saved)) hosts.add(saved);
+                    for (String saved : onlineSaved) hosts.add(saved);
                     if (mode == Mode.HOSTS) setItems(hostLabels());
                 });
             } catch (Exception ignored) { }
@@ -1262,28 +1271,59 @@ public class SmbBrowserActivity extends AppCompatActivity {
         worker.execute(() -> {
             try {
                 List<String> found = SmbNetworkScanner.scan();
+                List<String> onlineSaved = onlineSavedHosts(found);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     hosts.clear();
                     for (String value : found) if (!isHiddenHost(value)) hosts.add(value);
-                    for (String saved : savedHosts.keySet()) {
-                        if (!isHiddenHost(saved) && !hosts.contains(saved)) hosts.add(saved);
-                    }
+                    for (String saved : onlineSaved) hosts.add(saved);
                     setItems(hostLabels());
                     setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers)
                             : getString(R.string.smb_server_count, hosts.size()));
                     focusFirstHost();
                 });
             } catch (Exception e) {
+                List<String> onlineSaved = onlineSavedHosts(java.util.Collections.emptyList());
                 runOnUiThread(() -> {
                     hosts.clear();
-                    for (String saved : savedHosts.keySet()) if (!isHiddenHost(saved)) hosts.add(saved);
+                    for (String saved : onlineSaved) hosts.add(saved);
                     setItems(hostLabels());
                     setStatus(hosts.isEmpty() ? getString(R.string.smb_no_servers) : getString(R.string.smb_server_count, hosts.size()));
                     focusFirstHost();
                 });
             }
         });
+    }
+
+    /**
+     * 保存过但这次没扫到的主机要先探活：离线的直接不显示（手机、电视共用这一页）。
+     * 扫描已发现的主机不再重复探测；隐藏的主机也不参与。并行探测，避免多台离线主机把列表拖慢。
+     */
+    private List<String> onlineSavedHosts(List<String> found) {
+        List<String> candidates = new ArrayList<>();
+        for (String saved : savedHosts.keySet()) {
+            if (isHiddenHost(saved) || (found != null && found.contains(saved))) continue;
+            candidates.add(saved);
+        }
+        if (candidates.isEmpty()) return candidates;
+        int threads = Math.min(4, candidates.size());
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        try {
+            List<java.util.concurrent.Future<Boolean>> futures = new ArrayList<>();
+            for (String candidate : candidates) {
+                futures.add(pool.submit(() -> SmbNetworkScanner.reachable(candidate)));
+            }
+            List<String> online = new ArrayList<>();
+            for (int i = 0; i < futures.size(); i++) {
+                try {
+                    if (futures.get(i).get(1200, java.util.concurrent.TimeUnit.MILLISECONDS)) online.add(candidates.get(i));
+                } catch (Exception ignored) {
+                }
+            }
+            return online;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private void onItemClick(int position) {

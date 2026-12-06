@@ -126,7 +126,9 @@ public final class VodSiteCatalog {
                     Entry entry = CACHE.get(id);
                     if (entry != null && System.currentTimeMillis() - entry.at < CACHE_TTL) return entry.catalog;
                 }
-                Catalog catalog = catalogOf(findConfig(id), id);
+                // 网页端从多仓里直接选接口时给的是配置地址本身，库里没有这一行：
+                // 按地址现拉现解析，仍然不写库、不碰当前激活配置。
+                Catalog catalog = isConfigUrl(id) ? catalogOf(objectOf(id, 0), id) : catalogOf(findConfig(id), id);
                 // 时间戳取解析<b>之后</b>：解析慢的配置若沿用开始时间，写进缓存时可能已经接近
                 // 甚至超过 TTL，表现为"出生即过期"，每次请求都重新拉一遍订阅。
                 synchronized (CACHE) {
@@ -226,6 +228,12 @@ public final class VodSiteCatalog {
     }
 
     /** 由已解析的配置对象抽取站源；CustomCspSetting 只合并进传入对象。 */
+    /** 按配置标识取原始配置对象：支持数据库里的配置行，也支持网页端直接给的多仓接口地址。 */
+    public static JsonObject configObject(String key) throws Exception {
+        if (isConfigUrl(key)) return objectOf(key, 0);
+        return objectOf(findConfig(key).getUrl(), 0);
+    }
+
     public static Catalog catalogOf(JsonObject object) {
         return catalogOf(object, "");
     }
@@ -283,6 +291,11 @@ public final class VodSiteCatalog {
     private static List<Rule> rulesOf(JsonObject object) {
         if (!object.has("rules") || !object.get("rules").isJsonArray()) return Collections.emptyList();
         return Rule.arrayFrom(object.get("rules"));
+    }
+
+    /** 配置标识是订阅地址（网页端多仓选出来的接口）而不是数据库里的配置行。 */
+    private static boolean isConfigUrl(String value) {
+        return value.startsWith("http://") || value.startsWith("https://");
     }
 
     private static boolean isBlank(String value) {
