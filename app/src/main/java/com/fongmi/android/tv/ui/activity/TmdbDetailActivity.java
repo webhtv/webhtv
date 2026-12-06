@@ -941,7 +941,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         personalAiAdapter.setItems(new ArrayList<>());
         showAiRecommendationReason(null, false);
         clearExternalLinks();
-        binding.tmdbStatus.setVisibility(View.GONE);
         bindInitialArtwork();
     }
 
@@ -2167,7 +2166,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         binding.overview.setTextColor(colors.body);
         binding.overviewToggle.setTextColor(colors.accent);
         binding.episodeEmpty.setTextColor(colors.secondary);
-        binding.tmdbStatus.setTextColor(colors.secondary);
         boolean lightCinemaText = modeController.isCinemaStyle() && !lightTheme;
         binding.personalAiReason.setTextColor(lightCinemaText ? 0xE6FFFFFF : colors.secondary);
         if (lightCinemaText) binding.personalAiReason.setShadowLayer(3f, 0f, 1.5f, 0xCC000000);
@@ -7191,14 +7189,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
 
     private void updateTmdbSectionVisibility() {
         boolean hasMetadataComments = binding.metadataCommentsSection.getVisibility() == View.VISIBLE;
-        boolean tmdbSectionData = hasMetadataComments || tmdbSectionHasMedia;
-        binding.tmdbSection.setVisibility(tmdbSectionData || canMatchTmdb() || (!isTmdbSourceOnly() && matchedTmdbDetail != null) ? View.VISIBLE : View.GONE);
-        if (isTmdbSourceOnly() || tmdbSectionData) {
-            binding.tmdbStatus.setVisibility(View.GONE);
-        } else {
-            binding.tmdbStatus.setVisibility(View.VISIBLE);
-            binding.tmdbStatus.setText(R.string.detail_metadata_empty);
-        }
+        binding.tmdbSection.setVisibility(hasMetadataComments || tmdbSectionHasMedia ? View.VISIBLE : View.GONE);
     }
 
 
@@ -11564,9 +11555,16 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         if (Util.isMobile() || !binding.metadataCommentsSection.isShown()) return false;
         boolean up = KeyUtil.isUpKey(event);
         if (!up && !KeyUtil.isDownKey(event)) return false;
+        if (!KeyUtil.isActionDown(event)) return false;
         if (isFocusInside(focus, binding.metadataCommentsSection)) {
             int next = up ? focus.getNextFocusUpId() : focus.getNextFocusDownId();
-            return next == View.NO_ID && focusTmdbRecycler(adjacentMetadataCommentsRow(up));
+            if (next != View.NO_ID) {
+                View target = binding.metadataCommentsSection.findViewById(next);
+                if (target == null || !target.isShown()) return false;
+                scrollDetailChildIntoViewNow(target, 12);
+                return target.requestFocus();
+            }
+            return focusTmdbRecycler(adjacentMetadataCommentsRow(up));
         }
         RecyclerView neighbor = adjacentMetadataCommentsRow(!up);
         return neighbor != null && isFocusInside(focus, neighbor) && focusMetadataComments();

@@ -214,6 +214,17 @@ public class StandaloneMetadataWiringTest {
     }
 
     @Test
+    public void tvCommentNavigationUsesExplicitTargetsEvenWhenBelowViewport() throws Exception {
+        String navigation = method(readActivity(), "private boolean navigateMetadataComments(", "private RecyclerView adjacentMetadataCommentsRow(");
+        assertTrue(navigation.contains("if (next != View.NO_ID)"));
+        assertTrue(navigation.contains("binding.metadataCommentsSection.findViewById(next)"));
+        assertTrue(navigation.contains("if (!KeyUtil.isActionDown(event)) return false;"));
+        assertTrue(navigation.contains("scrollDetailChildIntoViewNow(target, 12)"));
+        assertTrue(navigation.contains("return target.requestFocus();"));
+        assertTrue(navigation.contains("focusTmdbRecycler(adjacentMetadataCommentsRow(up))"));
+    }
+
+    @Test
     public void originalGalleryAndPersonNavigationUseDisplayedSourceAwareContent() throws Exception {
         String source = readActivity();
         String photo = method(source, "private void showPhotoDialog(int position, String url)", "private void showPhotoDialog(int position, String url, List<String> sourcePhotos)");
@@ -223,6 +234,21 @@ public class StandaloneMetadataWiringTest {
         assertTrue(person.indexOf("metadataSession.showPerson(person)") >= 0);
         assertTrue(person.indexOf("metadataSession.showPerson(person)") < person.indexOf("canMatchTmdb()"));
         assertTrue(person.contains("TmdbPersonActivity.start(this, person, getKeyText(), getDetailMode())"));
+    }
+
+    @Test
+    public void supplementalCardRequiresContentAndRematchRemainsIndependent() throws Exception {
+        String source = readActivity();
+        String visibility = method(source, "private void updateTmdbSectionVisibility()", "private void showAiRecommendationReason");
+        assertTrue(visibility.contains("binding.tmdbSection.setVisibility("));
+        assertTrue(visibility.contains("metadataCommentsSection.getVisibility() == View.VISIBLE"));
+        assertTrue(visibility.contains("tmdbSectionHasMedia"));
+        assertFalse(visibility.contains("canMatchTmdb()"));
+        assertFalse(visibility.contains("matchedTmdbDetail"));
+        assertFalse(source.contains("R.string.detail_metadata_empty"));
+        assertTrue(source.contains("binding.rematch.setOnClickListener(view -> onRematchActionClicked())"));
+        assertTrue(source.contains("binding.rematchTop.setOnClickListener(view -> onRematchActionClicked())"));
+        assertTrue(source.contains("binding.rematchFusion.setOnClickListener(view -> onRematchActionClicked())"));
     }
 
     @Test

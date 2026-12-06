@@ -20,27 +20,24 @@ public class MetadataKeylessDetailWiringTest {
                 .contains("@string/detail_tmdb_loading_detail"));
     }
 
-    @Test public void mergedContentSuppressesStatusBeforeAnyProviderRequirement() throws Exception {
+    @Test public void supplementalCardVisibilityDependsOnlyOnMergedContent() throws Exception {
         String section = block(activity(), "private void updateTmdbSectionVisibility()");
-        assertTrue(section.contains("boolean tmdbSectionData = hasMetadataComments || tmdbSectionHasMedia"));
-        assertTrue(section.contains("binding.tmdbSection.setVisibility(tmdbSectionData || canMatchTmdb()"));
-        assertTrue(section.contains("if (isTmdbSourceOnly() || tmdbSectionData) {\n            binding.tmdbStatus.setVisibility(View.GONE);"));
+        assertTrue(section.contains("boolean hasMetadataComments = binding.metadataCommentsSection.getVisibility() == View.VISIBLE"));
+        assertTrue(section.contains("binding.tmdbSection.setVisibility(hasMetadataComments || tmdbSectionHasMedia ? View.VISIBLE : View.GONE)"));
+        assertFalse(section.contains("canMatchTmdb()"));
+        assertFalse(section.contains("matchedTmdbDetail"));
         assertFalse(section.contains("tmdbConfig.isReady()"));
         assertFalse(section.contains("R.string.detail_tmdb_need_key"));
         assertFalse(section.contains("R.string.detail_tmdb_site_disabled"));
     }
 
-    @Test public void emptyGenericDetailsDoNotDemandTmdbOrClaimOngoingLoading() throws Exception {
-        String section = block(activity(), "private void updateTmdbSectionVisibility()");
-        assertTrue(section.contains("} else {\n            binding.tmdbStatus.setVisibility(View.VISIBLE);\n            binding.tmdbStatus.setText(R.string.detail_metadata_empty);"));
+    @Test public void emptySupplementalCardDoesNotShowAPlaceholderOrLoadingCopy() throws Exception {
+        String activity = activity();
+        String section = block(activity, "private void updateTmdbSectionVisibility()");
+        assertFalse(activity.contains("R.string.detail_metadata_empty"));
+        assertFalse(section.contains("binding.tmdbStatus"));
         assertFalse(section.contains("R.string.detail_tmdb_empty"));
         assertFalse(section.contains("R.string.detail_tmdb_loading_detail"));
-        String[] locales = {"values", "values-zh-rCN", "values-zh-rTW"};
-        String[] copy = {"No additional details", "暂无补充详情", "暫無補充詳情"};
-        for (int i = 0; i < locales.length; i++) {
-            assertTrue(locales[i], source("main/res/" + locales[i] + "/strings.xml").contains(
-                    "<string name=\"detail_metadata_empty\">" + copy[i] + "</string>"));
-        }
     }
 
     @Test public void genericPhotosPeopleAndCommentsRemainBound() throws Exception {

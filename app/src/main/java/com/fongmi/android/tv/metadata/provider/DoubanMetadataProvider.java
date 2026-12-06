@@ -423,6 +423,10 @@ public final class DoubanMetadataProvider implements MetadataProvider {
     }
 
     private static MediaType mediaType(JsonObject object) {
+        try {
+            if (Integer.parseInt(text(object, "episode")) > 0) return MediaType.TV;
+        } catch (NumberFormatException ignored) {
+        }
         String type = text(object, "type", "subtype").toLowerCase(Locale.ROOT);
         if (type.equals("tv") || type.contains("series") || type.contains("电视剧") || type.contains("剧集") || type.equals("tv_show")) return MediaType.TV;
         if (type.equals("movie") || type.contains("电影") || type.equals("film")) return MediaType.MOVIE;

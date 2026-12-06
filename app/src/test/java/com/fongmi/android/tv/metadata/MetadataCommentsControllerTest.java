@@ -96,6 +96,33 @@ public class MetadataCommentsControllerTest {
         assertEquals("exhausted page is not requested twice", 3, f.requests.size());
     }
 
+    @Test public void initialNetworkFailuresDoNotProbeReviews() {
+        Fixture f = new Fixture();
+        f.pages = (resource, kind, offset) -> {
+            if (resource.equals(ONE)) throw new java.io.IOException("offline");
+            throw new com.fongmi.android.tv.service.PersonalRecommendationService.DoubanRateLimitException();
+        };
+        f.bind(ONE);
+        f.drain();
+        assertEquals(Status.ERROR, f.controller.state().shortComments().status());
+        assertEquals(Status.IDLE, f.controller.state().reviews().status());
+        f.bind(TWO);
+        f.drain();
+        assertEquals(Status.RATE_LIMITED, f.controller.state().shortComments().status());
+        assertEquals(Status.IDLE, f.controller.state().reviews().status());
+        assertEquals(List.of(new Request(ONE, Kind.SHORT, 0), new Request(TWO, Kind.SHORT, 0)), f.requests);
+    }
+
+    @Test public void unmatchedIdentityDoesNotProbeReviews() {
+        Fixture f = new Fixture();
+        f.start(ONE);
+        f.drain();
+        assertEquals(Status.NO_MATCH, f.controller.state().shortComments().status());
+        assertEquals(Status.NO_MATCH, f.controller.state().reviews().status());
+        assertTrue(f.requests.isEmpty());
+        assertEquals(1, f.renders.stream().filter(state -> state.reviews().status() == Status.NO_MATCH).count());
+    }
+
     @Test public void positiveTotalWithoutRawRowsIsRetryableNotEmpty() {
         Fixture f = new Fixture();
         f.pages = (resource, kind, offset) -> f.requests.size() == 1
@@ -111,17 +138,16 @@ public class MetadataCommentsControllerTest {
         assertEquals(Status.READY, f.controller.state().shortComments().status());
     }
 
-    @Test public void emptyShortCommentsStillLazyLoadReviews() {
+    @Test public void emptyShortCommentsProbeTheFirstReviewPageAutomatically() {
         Fixture f = new Fixture();
         f.pages = (resource, kind, offset) -> kind == Kind.SHORT ? page(kind, 0, offset, 0)
-                : page(kind, 1, offset, 1, entry(kind, "review-only"));
+                : page(kind, 3, offset, 1, entry(kind, "review-only"));
         f.bind(ONE);
         assertEquals(Status.IDLE, f.controller.state().reviews().status());
         assertEquals(1, f.work.size());
-        f.drain();
-        assertEquals(List.of(new Request(ONE, Kind.SHORT, 0)), f.requests);
-        assertEquals(Status.IDLE, f.controller.state().reviews().status());
-        f.controller.select(Kind.REVIEW);
+        f.work.runAll();
+        f.ui.runAll();
+        assertEquals(Status.LOADING, f.controller.state().reviews().status());
         f.drain();
         assertEquals(List.of(new Request(ONE, Kind.SHORT, 0), new Request(ONE, Kind.REVIEW, 0)), f.requests);
         assertEquals(Status.EMPTY, f.controller.state().shortComments().status());
@@ -135,6 +161,7 @@ public class MetadataCommentsControllerTest {
                 : offset == 0 ? page(kind, 4, offset, 2) : page(kind, 4, offset, 2, entry(kind, "safe"));
         f.bind(ONE);
         f.drain();
+        assertEquals(List.of(new Request(ONE, Kind.SHORT, 0), new Request(ONE, Kind.REVIEW, 0)), f.requests);
         assertEquals(Status.FILTERED, f.controller.state().shortComments().status());
         assertTrue(f.controller.state().shortComments().hasMore());
         f.controller.request(Kind.SHORT);
@@ -222,9 +249,13 @@ public class MetadataCommentsControllerTest {
         Resource active;
 
         void bind(Resource resource) {
+            assertTrue(repository.pin(resource, PIN));
+            start(resource);
+        }
+
+        void start(Resource resource) {
             active = resource;
             if (controller != null) controller.close();
-            assertTrue(repository.pin(resource, PIN));
             controller = new MetadataCommentsController(repository, resource, QUERY, work, ui,
                     () -> resource.equals(active), () -> revision);
             controller.observe(renders::add);

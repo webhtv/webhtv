@@ -37,7 +37,7 @@ public final class MetadataCommentsController {
     private FutureTask<Void> pending;
     private Kind pendingKind;
     private Identity identity;
-    private boolean resolveAgain, closed;
+    private boolean resolveAgain, reviewProbed, closed;
     private volatile long generation;
 
     public MetadataCommentsController(MetadataRepository repository, Resource resource, Query query,
@@ -167,6 +167,12 @@ public final class MetadataCommentsController {
             slot.offset = page.nextOffset();
             slot.status = !rows.isEmpty() ? Status.READY : page.total() == 0 && page.rawCount() == 0 && offset == 0
                     ? Status.EMPTY : Status.FILTERED;
+            if (kind == Kind.SHORT && offset == 0 && rows.isEmpty() && !reviewProbed
+                    && slots.get(Kind.REVIEW).status == Status.IDLE) {
+                reviewProbed = true;
+                request(Kind.REVIEW);
+                return;
+            }
         }
         publish();
     }

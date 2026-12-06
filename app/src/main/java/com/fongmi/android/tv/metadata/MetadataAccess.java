@@ -51,7 +51,9 @@ public final class MetadataAccess {
     private static MediaType mediaType(String label) {
         String value = label.toLowerCase(Locale.ROOT);
         if (value.contains("电影") || value.contains("電影") || value.equals("movie")) return MediaType.MOVIE;
-        if (value.contains("电视剧") || value.contains("電視劇") || value.equals("tv")) return MediaType.TV;
+        if (value.contains("电视剧") || value.contains("電視劇") || value.contains("剧集") || value.contains("劇集")
+                || value.contains("国产剧") || value.contains("欧美剧") || value.contains("日剧") || value.contains("韩剧")
+                || value.contains("台剧") || value.contains("港剧") || value.equals("tv")) return MediaType.TV;
         return MediaType.UNKNOWN;
     }
 }

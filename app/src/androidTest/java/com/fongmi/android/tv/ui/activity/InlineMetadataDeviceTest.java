@@ -23,13 +23,15 @@ import androidx.viewpager2.widget.ViewPager2;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.TmdbPerson;
-import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.metadata.DetailMetadata.*;
 import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.MetadataComments;
+import com.fongmi.android.tv.metadata.MetadataCommentsController;
+import com.fongmi.android.tv.metadata.MetadataCommentsState.Status;
 import com.fongmi.android.tv.metadata.MetadataDetailContent;
 import com.fongmi.android.tv.metadata.MetadataFieldRules;
 import com.fongmi.android.tv.metadata.MetadataFieldRules.Field;
@@ -89,7 +91,13 @@ public class InlineMetadataDeviceTest {
     private boolean oldEnabled, oldWiki, oldTmdb;
     private MetadataFieldRules oldRules;
     private int oldMode, oldTheme;
+    private enum Scenario { POPULATED, EMPTY, REVIEW_ONLY }
+
     private Resource resource;
+    private Identity oldPin;
+    private Object oldConfig, oldSites, oldHome;
+    private boolean sourceSwapped;
+    private volatile Scenario scenario = Scenario.POPULATED;
     private MetadataDetailContent content;
 
     @Before public void prepare() throws Exception {
@@ -109,37 +117,150 @@ public class InlineMetadataDeviceTest {
         content = new MetadataDetailContent(List.of(base + "/photo-one.png", base + "/photo-two.png"),
                 List.of(new Credit(ACTOR, "Fixture source actor", "Actor", base + "/actor.png", CreditKind.CAST),
                         new Credit(DIRECTOR, "Fixture source director", "Director", base + "/director.png", CreditKind.CREW)));
-        CountDownLatch loaded = new CountDownLatch(1); String[] error = {null};
-        Config config = Config.find(base + "/config.json", 0).url(base + "/config.json").name("Inline offline fixture");
-        ins.runOnMainSync(() -> VodConfig.load(config, new Callback() {
-            public void success() { loaded.countDown(); }
-            public void error(String message) { error[0] = message; loaded.countDown(); }
-        }));
-        assertTrue("loopback config load", loaded.await(20, TimeUnit.SECONDS)); assertNull(error[0]);
+        ins.runOnMainSync(() -> {
+            VodConfig vodConfig = VodConfig.get();
+            oldConfig = field(vodConfig, "config");
+            oldSites = field(vodConfig, "sites");
+            oldHome = field(vodConfig, "home");
+            var siteJson = new com.google.gson.JsonObject();
+            siteJson.addProperty("key", SITE);
+            siteJson.addProperty("name", "Inline fixture");
+            siteJson.addProperty("type", 1);
+            siteJson.addProperty("api", base + "/api");
+            Site site = Site.objectFrom(siteJson, "");
+            Config config = new Config().url(base + "/config.json");
+            config.setInterfaceKey("meta3i-inline-fixture");
+            sourceSwapped = true;
+            // The runtime setter also starts the credential scope required by detail loading.
+            vodConfig.config(config);
+            setField(vodConfig, "sites", List.of(site));
+            setField(vodConfig, "home", site);
+        });
         assertFalse(VodConfig.get().getSite(SITE).isEmpty());
-        Intent home = new Intent().setClassName(ins.getTargetContext(), "com.fongmi.android.tv.ui.activity.HomeActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ins.startActivitySync(home); ins.waitForIdleSync();
     }
 
     @After public void restore() throws Exception {
         if (original == null) return;
-        if (current != null) ins.runOnMainSync(() -> { if (!current.isFinishing()) current.finish(); });
-        ins.waitForIdleSync();
-        try (FileOutputStream out = new FileOutputStream(new File(evidenceDir(), "evidence.txt"), true)) {
-            out.write(evidence.toString().getBytes(StandardCharsets.UTF_8));
+        try {
+            if (current != null) ins.runOnMainSync(() -> { if (!current.isFinishing()) current.finish(); });
+            ins.waitForIdleSync();
+            try (FileOutputStream out = new FileOutputStream(new File(evidenceDir(), "evidence.txt"), true)) {
+                out.write(evidence.toString().getBytes(StandardCharsets.UTF_8));
+            }
         } finally {
-            if (server != null) server.close(); if (serverThread != null) serverThread.join(3000);
-            providers().clear(); providers().putAll(original); MetadataAccess.repository().clearCache();
-            if (resource != null) MetadataAccess.repository().clear(resource);
-            MetadataPreferences.setFieldRules(oldRules);
-            MetadataPreferences.setEnabled(oldEnabled); MetadataPreferences.setWikidataEnabled(oldWiki);
-            Setting.putTmdbEnabled(oldTmdb); Setting.putTmdbConfig(oldTmdbConfig);
-            Setting.putDetailOpenMode(oldMode); Setting.putDetailThemeMode(oldTheme);
+            try {
+                if (server != null) server.close();
+                if (serverThread != null) serverThread.join(3000);
+            } finally {
+                if (resource != null) {
+                    MetadataAccess.repository().clear(resource);
+                    if (oldPin != null) new MetadataPreferences().put(resource, oldPin);
+                }
+                providers().clear(); providers().putAll(original); MetadataAccess.repository().clearCache();
+                MetadataPreferences.setFieldRules(oldRules);
+                MetadataPreferences.setEnabled(oldEnabled); MetadataPreferences.setWikidataEnabled(oldWiki);
+                Setting.putTmdbEnabled(oldTmdb); Setting.putTmdbConfig(oldTmdbConfig);
+                Setting.putDetailOpenMode(oldMode); Setting.putDetailThemeMode(oldTheme);
+                if (sourceSwapped) ins.runOnMainSync(() -> {
+                    VodConfig vodConfig = VodConfig.get();
+                    setField(vodConfig, "home", oldHome);
+                    setField(vodConfig, "sites", oldSites);
+                    vodConfig.config((Config) oldConfig);
+                });
+            }
         }
     }
 
     @Test public void standaloneMovieReusesRowsAndCleansDisabledContent() throws Exception { launch(true); verifyInline("standalone"); }
     @Test public void nativeMovieReusesRowsAndCleansDisabledContent() throws Exception { launch(false); verifyInline("native"); }
+
+    @Test public void standaloneHidesEmptyCommentsAndBlankSupplementalCard() throws Exception { verifyEmpty(true); }
+    @Test public void nativeHidesEmptyComments() throws Exception { verifyEmpty(false); }
+    @Test public void standaloneDiscoversReviewOnlyComments() throws Exception { verifyReviewOnly(true); }
+    @Test public void nativeDiscoversReviewOnlyComments() throws Exception { verifyReviewOnly(false); }
+
+    private void verifyEmpty(boolean standalone) throws Exception {
+        scenario = Scenario.EMPTY;
+        launch(standalone);
+        awaitCommentStatuses(Status.EMPTY, Status.EMPTY);
+        assertDiscoveryRequests();
+        ins.runOnMainSync(() -> {
+            View root = current.getWindow().getDecorView();
+            MetadataCommentsView view = findComments(root);
+            assertNotNull("attached comments view", view);
+            assertEquals("neither empty category occupies space", View.GONE, view.getVisibility());
+            assertNull("no alternate comment section is shown", findShownComments(root));
+            assertFalse("no empty supplemental status", containsText(root, current.getString(R.string.detail_metadata_empty)));
+            if (standalone) {
+                assertNotNull("embedded core matched despite the empty supplemental results", field(current, "matchedTmdbDetail"));
+                View section = root.findViewById(R.id.tmdbSection);
+                assertNotNull(section);
+                ViewGroup links = root.findViewById(R.id.externalLinksContainer);
+                if (links.getChildCount() > 0) {
+                    assertEquals("real external links keep the supplemental card", View.VISIBLE, section.getVisibility());
+                    links.removeAllViews();
+                    invoke(current, "bindTmdbSection", new Class<?>[]{});
+                }
+                for (String name : List.of("personalTmdbItems", "personalDoubanItems", "personalAiItems")) {
+                    List<?> recommendations = (List<?>) field(current, name);
+                    if (!recommendations.isEmpty()) {
+                        assertEquals("real recommendations keep the supplemental card", View.VISIBLE, section.getVisibility());
+                        recommendations.clear();
+                    }
+                }
+                invoke(current, "bindTmdbSection", new Class<?>[]{});
+                assertEquals("no blank supplemental card after all content is absent", View.GONE, section.getVisibility());
+            }
+        });
+        capture((standalone ? "standalone" : "native") + "-all-empty");
+        evidence.append("PASS all-empty requests=").append(commentRequests).append('\n');
+    }
+
+    private void verifyReviewOnly(boolean standalone) throws Exception {
+        scenario = Scenario.REVIEW_ONLY;
+        launch(standalone);
+        awaitCommentStatuses(Status.EMPTY, Status.READY);
+        assertDiscoveryRequests();
+        await(() -> onUi(() -> {
+            MetadataCommentsView view = findShownComments(current.getWindow().getDecorView());
+            return view != null && view.getHeight() > 0;
+        }), "review-only rows reveal the section");
+        ins.runOnMainSync(() -> {
+            MetadataCommentsView view = findShownComments(current.getWindow().getDecorView());
+            assertNotNull(view);
+            View reviewTab = textControl(view, R.string.metadata_comments_review);
+            assertNotNull(reviewTab);
+            assertTrue("discovered review tab is selected", reviewTab.isSelected());
+            assertTrue("review shown without user selection", containsText(view, REVIEW + " #0"));
+            assertNull("background discovery does not steal focus", find(view, View::isFocused));
+            if (standalone) assertEquals(View.VISIBLE, current.findViewById(R.id.tmdbSection).getVisibility());
+            scrollToComments(view);
+        });
+        capture((standalone ? "standalone" : "native") + "-review-only");
+        evidence.append("PASS review-only requests=").append(commentRequests).append('\n');
+    }
+
+    private void awaitCommentStatuses(Status shortStatus, Status reviewStatus) {
+        await(() -> onUi(() -> {
+            DetailMetadataSession session = session();
+            if (session == null) return false;
+            MetadataCommentsController controller = (MetadataCommentsController) field(session, "comments");
+            return controller != null && controller.state().shortComments().status() == shortStatus
+                    && controller.state().reviews().status() == reviewStatus;
+        }), "SHORT " + shortStatus + ", REVIEW " + reviewStatus);
+    }
+
+    private void assertDiscoveryRequests() {
+        assertEquals("only the first page of each category is probed", List.of(VOD + ":SHORT:0", VOD + ":REVIEW:0"), commentRequests);
+    }
+
+    private MetadataCommentsView findComments(View root) {
+        return (MetadataCommentsView) find(root, view -> view instanceof MetadataCommentsView);
+    }
+
+    private MetadataCommentsView findShownComments(View root) {
+        return (MetadataCommentsView) find(root, view -> view instanceof MetadataCommentsView && view.isShown());
+    }
 
     private void launch(boolean standalone) {
         Setting.putDetailOpenMode(standalone ? Setting.DETAIL_OPEN_ENHANCED : Setting.DETAIL_OPEN_ORIGINAL_ENHANCED);
@@ -149,10 +270,12 @@ public class InlineMetadataDeviceTest {
                 .putExtra("name", "Inline fixture movie").putExtra("detail_mode", standalone ? Setting.DETAIL_OPEN_ENHANCED : Setting.DETAIL_OPEN_ORIGINAL_ENHANCED)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         resource = MetadataAccess.currentResource(SITE, VOD);
+        oldPin = MetadataAccess.repository().pinned(resource);
         assertTrue("pin controlled Douban identity before session binds", MetadataAccess.repository().pin(resource, PIN));
         current = ins.startActivitySync(intent);
         await(() -> onUi(() -> current == resumed() && !current.isFinishing()), "fixture detail resumed");
         await(() -> onUi(() -> session() != null && session().isBound()), "real activity metadata session bound");
+        if (scenario != Scenario.POPULATED) return;
         await(() -> onUi(() -> {
             int nativePeople = 0;
             for (RecyclerView list : lists()) for (Object item : adapterItems(list))
@@ -197,7 +320,7 @@ public class InlineMetadataDeviceTest {
         capture(scenario + "-source-person"); backToDetail();
         await(() -> onUi(() -> sourceRow(ACTOR) != null && sourceRow(DIRECTOR) != null
                 && any(v -> v instanceof MetadataCommentsView && v.isShown()) != null), "source dialog dismissal refresh restores rows and comments");
-        MetadataCommentsView comments = (MetadataCommentsView) onUiValue(() -> find(current.getWindow().getDecorView(), v -> v instanceof MetadataCommentsView && v.isShown()));
+        MetadataCommentsView comments = onUiValue(() -> findShownComments(current.getWindow().getDecorView()));
         assertNotNull("inline comments attached", comments);
         verifyComments(comments, scenario);
         MetadataPreferences.setEnabled(false); ins.runOnMainSync(() -> session().onStart((androidx.lifecycle.LifecycleOwner) current));
@@ -222,18 +345,7 @@ public class InlineMetadataDeviceTest {
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
             await(() -> onUi(() -> current.getCurrentFocus() == shortTab), "DOWN enters comments from crew row");
         }
-        ins.runOnMainSync(() -> {
-            View parent = comments;
-            while (parent.getParent() instanceof View ancestor) {
-                parent = ancestor;
-                if (parent instanceof androidx.core.widget.NestedScrollView scroll) {
-                    Rect rect = new Rect(0, 0, comments.getWidth(), 1);
-                    scroll.offsetDescendantRectToMyCoords(comments, rect);
-                    scroll.scrollTo(0, Math.max(0, rect.top - 12));
-                    break;
-                }
-            }
-        });
+        ins.runOnMainSync(() -> scrollToComments(comments));
         await(() -> onUi(() -> {
             Rect visible = new Rect();
             return shortTab.getGlobalVisibleRect(visible) && visible.height() == shortTab.getHeight();
@@ -285,6 +397,19 @@ public class InlineMetadataDeviceTest {
         evidence.append("PASS shared comments ").append(commentRequests).append("; retry preserved offset=5\n");
     }
 
+    private void scrollToComments(View comments) {
+        View parent = comments;
+        while (parent.getParent() instanceof View ancestor) {
+            parent = ancestor;
+            if (parent instanceof androidx.core.widget.NestedScrollView scroll) {
+                Rect rect = new Rect(0, 0, comments.getWidth(), 1);
+                scroll.offsetDescendantRectToMyCoords(comments, rect);
+                scroll.scrollTo(0, Math.max(0, rect.top - 12));
+                break;
+            }
+        }
+    }
+
     private int requestCount(MetadataComments.Kind kind, int offset) {
         String expected = resource.vodId() + ":" + kind + ":" + offset;
         return (int) commentRequests.stream().filter(expected::equals).count();
@@ -297,11 +422,21 @@ public class InlineMetadataDeviceTest {
     }
     private void downTo(View target) throws Exception {
         assertNotNull("inline more action", target);
+        StringBuilder trace = new StringBuilder();
         for (int step = 0; step < 5 && !onUi(() -> current.getCurrentFocus() == target); step++) {
+            trace.append(onUiValue(() -> {
+                View focus = current.getCurrentFocus();
+                Rect rect = new Rect();
+                target.getGlobalVisibleRect(rect);
+                return "focus=" + (focus instanceof TextView text ? text.getText() : focus)
+                        + " next=" + (focus == null ? 0 : focus.getNextFocusDownId())
+                        + " target=" + target.getId() + " visible=" + rect + "; ";
+            }));
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
             ins.waitForIdleSync();
         }
-        assertTrue("real DPAD_DOWN reaches inline more action", onUi(() -> current.getCurrentFocus() == target));
+        if (!onUi(() -> current.getCurrentFocus() == target)) capture("focus-failure");
+        assertTrue("real DPAD_DOWN reaches inline more action: " + trace, onUi(() -> current.getCurrentFocus() == target));
     }
 
     private MetadataComments.Entry comment(MetadataComments.Kind kind, int index) {
@@ -315,13 +450,15 @@ public class InlineMetadataDeviceTest {
             public Source source() { return source; }
             public List<Candidate> search(Resource r, Query q) { return List.of(new Candidate(new Identity(source, MediaType.MOVIE, "301"), q.title(), 2020, "")); }
             public DetailMetadata detail(Resource r, Identity i, String language) { return new DetailMetadata("Inline fixture movie", "", "", "", 2020, "movie", "", "", "", null); }
-            public List<Credit> people(Resource r, Identity i, String language) { return source == Source.DOUBAN && content != null ? content.credits() : List.of(); }
-            public List<String> photos(Resource r, Identity i, String language) { return source == Source.DOUBAN && content != null ? content.photos() : List.of(); }
+            public List<Credit> people(Resource r, Identity i, String language) { return scenario == Scenario.POPULATED && source == Source.DOUBAN && content != null ? content.credits() : List.of(); }
+            public List<String> photos(Resource r, Identity i, String language) { return scenario == Scenario.POPULATED && source == Source.DOUBAN && content != null ? content.photos() : List.of(); }
             public Person person(Resource r, Ref ref, String language) { return new Person(ref, "Fixture source actor", "Fixture source biography", List.of(), ""); }
             public MetadataComments.Page comments(Resource r, Identity i, MetadataComments.Kind kind, int offset, String language) {
                 assertEquals(Source.DOUBAN, source);
                 assertEquals("session must use the controlled Douban pin", PIN, i);
                 commentRequests.add(r.vodId() + ":" + kind + ":" + offset);
+                if (scenario == Scenario.EMPTY || (scenario == Scenario.REVIEW_ONLY && kind == MetadataComments.Kind.SHORT))
+                    return new MetadataComments.Page(kind, List.of(), 0, offset, 0);
                 if (kind == MetadataComments.Kind.SHORT && offset == 5 && shortPageAttempts.getAndIncrement() == 0)
                     throw new IllegalStateException("offline fixture: retry the same short-comment page");
                 int total = kind == MetadataComments.Kind.SHORT ? 6 : 4;
@@ -356,21 +493,23 @@ public class InlineMetadataDeviceTest {
                 String request = reader.readLine(); if (request == null) continue;
                 String path = request.split(" ")[1]; String line;
                 while ((line = reader.readLine()) != null && !line.isEmpty()) { }
-                boolean imageRequest = path.endsWith(".png"), ok = imageRequest || path.startsWith("/config.json") || path.startsWith("/api");
-                byte[] body = imageRequest ? (path.equals("/photo-two.png") ? secondPng : png) : (path.startsWith("/config.json") ? configJson() : path.startsWith("/api") ? vodJson() : "unavailable").getBytes(StandardCharsets.UTF_8);
+                boolean imageRequest = path.endsWith(".png"), ok = imageRequest || path.startsWith("/api");
+                byte[] body = imageRequest ? (path.equals("/photo-two.png") ? secondPng : png) : (path.startsWith("/api") ? vodJson() : "unavailable").getBytes(StandardCharsets.UTF_8);
                 String headers = "HTTP/1.1 " + (ok ? "200 OK" : "404 Not Found") + "\r\nContent-Type: " + (imageRequest ? "image/png" : "application/json") + "\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
                 client.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII)); client.getOutputStream().write(body); client.getOutputStream().flush();
             } catch (Exception error) { if (!server.isClosed()) synchronized (evidence) { evidence.append("fixture error: ").append(error).append("\n"); } }
         }, "inline-loopback-fixture"); serverThread.setDaemon(true); serverThread.start();
     }
-    private String configJson() {
-        return "{\"sites\":[{\"key\":\"" + SITE + "\",\"name\":\"Inline fixture\",\"type\":1,\"api\":\"" + base + "/api\",\"searchable\":1,\"quickSearch\":1,\"filterable\":0}]}";
-    }
     private String vodJson() {
         String detail = "{\"id\":301,\"title\":\"Inline fixture movie\",\"release_date\":\"2020-01-01\",\"overview\":\"Local deterministic fixture only.\",\"runtime\":90,\"credits\":{\"cast\":[{\"id\":601,\"name\":\"Native TMDB actor\",\"character\":\"Actor\"}],\"crew\":[{\"id\":602,\"name\":\"Native TMDB director\",\"job\":\"Director\",\"department\":\"Directing\"}]},\"images\":{\"backdrops\":[{\"file_path\":\"" + base + "/native.png\"}]}}";
         var vod = JsonParser.parseString("{\"vod_id\":\"" + VOD + "\",\"vod_name\":\"Inline fixture movie\",\"vod_year\":\"2020\",\"vod_content\":\"Local deterministic fixture only.\",\"vod_play_from\":\"fixture\",\"vod_play_url\":\"Episode 1$" + base + "/unavailable.mp4\"}").getAsJsonObject();
         var tmdb = JsonParser.parseString("{\"schema\":1,\"id\":301,\"media_type\":\"movie\",\"language\":\"en-US\",\"complete\":[\"core\",\"credits\",\"images\"]}").getAsJsonObject();
-        tmdb.add("detail", JsonParser.parseString(detail)); vod.add("tmdb", tmdb);
+        var metadata = JsonParser.parseString(detail).getAsJsonObject();
+        if (scenario != Scenario.POPULATED) {
+            metadata.remove("credits");
+            metadata.remove("images");
+        }
+        tmdb.add("detail", metadata); vod.add("tmdb", tmdb);
         return "{\"class\":[],\"list\":[" + vod + "],\"page\":1,\"pagecount\":1,\"limit\":20,\"total\":1}";
     }
 
@@ -447,7 +586,9 @@ public class InlineMetadataDeviceTest {
             return null;
         } catch (Exception error) { throw new AssertionError(error); }
     }
-    private Object field(Object object, String name) { try { Class<?> type = object.getClass(); while (type != null) { try { var field = type.getDeclaredField(name); field.setAccessible(true); return field.get(object); } catch (NoSuchFieldException ignored) { type = type.getSuperclass(); } } throw new NoSuchFieldException(name); } catch (Exception error) { throw new AssertionError(name, error); } }
+    private java.lang.reflect.Field declaredField(Object object, String name) throws NoSuchFieldException { Class<?> type = object.getClass(); while (type != null) { try { var field = type.getDeclaredField(name); field.setAccessible(true); return field; } catch (NoSuchFieldException ignored) { type = type.getSuperclass(); } } throw new NoSuchFieldException(name); }
+    private Object field(Object object, String name) { try { return declaredField(object, name).get(object); } catch (Exception error) { throw new AssertionError(name, error); } }
+    private void setField(Object object, String name, Object value) { try { declaredField(object, name).set(object, value); } catch (Exception error) { throw new AssertionError(name, error); } }
     private void invoke(Object object, String name, Class<?>[] types, Object... args) { try { var method = object.getClass().getDeclaredMethod(name, types); method.setAccessible(true); method.invoke(object, args); } catch (Exception error) { throw new AssertionError(name, error); } }
     @SuppressWarnings("unchecked") private Map<Source, MetadataProvider> providers() { return (Map<Source, MetadataProvider>) field(MetadataAccess.repository(), "providers"); }
     private void await(BooleanSupplier condition, String message) { long end = SystemClock.uptimeMillis() + 20000; while (SystemClock.uptimeMillis() < end) { if (condition.getAsBoolean()) return; ins.waitForIdleSync(); SystemClock.sleep(30); } throw new AssertionError("render timeout: " + message); }

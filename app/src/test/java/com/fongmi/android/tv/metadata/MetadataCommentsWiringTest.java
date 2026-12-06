@@ -33,7 +33,7 @@ public class MetadataCommentsWiringTest {
         assertTrue(view.contains("TV_PREVIEW_LIMIT = 3"));
         assertTrue(view.contains("Math.min(TV_PREVIEW_LIMIT, list.size()) : list.size()"));
         assertTrue(view.contains("selected = Kind.SHORT"));
-        assertTrue(view.contains("if (!state.available())"));
+        assertTrue(view.contains("!state.available() || (state.shortComments().entries().isEmpty() && state.reviews().entries().isEmpty())"));
         assertTrue(view.contains("entries.removeAllViews()"));
         assertTrue(view.contains("more.accept(selected)"));
         assertTrue(view.contains("page.accept(selected)"));

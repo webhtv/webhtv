@@ -29,31 +29,43 @@ import static org.junit.Assert.*;
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @Config(sdk = 28, application = Application.class)
 public class MetadataCommentsViewTest {
-    @Test public void mobileEmptyShortTabStillSelectsAndRendersLazyReviews() {
-        try (Fixture f = new Fixture(false)) {
-            f.bind(state(tab(Status.EMPTY, false), tab(Status.IDLE, false)));
-            assertNotNull(f.control(R.string.metadata_comments_short));
-            assertNotNull(f.control(R.string.metadata_comments_review));
-            assertNotNull(f.control(R.string.metadata_comments_empty));
-            f.control(R.string.metadata_comments_review).performClick();
-            assertEquals(List.of(Kind.REVIEW), f.selections);
+    @Test public void reviewOnlyContentAppearsOnReviewTabWithoutStealingFocus() {
+        for (boolean tv : new boolean[] { false, true }) try (Fixture f = new Fixture(tv)) {
+            assertTrue(f.before.requestFocus());
+            f.bind(state(tab(Status.EMPTY, false), tab(Status.LOADING, false)));
             f.bind(state(tab(Status.EMPTY, false), tab(Status.READY, false, entry(Kind.REVIEW, "review-body"))));
             assertNotNull(f.text("review-body"));
-            assertNotNull(f.control(R.string.metadata_comments_short));
-            assertNotNull(f.control(R.string.metadata_comments_review));
+            assertTrue(f.control(R.string.metadata_comments_review).isSelected());
+            assertEquals(f.control(R.string.metadata_comments_review).getId(), f.view.getEntryFocusId());
+            assertSame(f.before, f.root.findFocus());
+            assertTrue(f.selections.isEmpty());
         }
     }
 
-    @Test public void mobilePaginationFailureRetainsEntriesAndRetryTargetsSameKind() {
-        try (Fixture f = new Fixture(false)) {
+    @Test public void allNoRowsStatesHideTheEntireSection() {
+        for (boolean tv : new boolean[] { false, true }) try (Fixture f = new Fixture(tv)) {
+            for (Status status : Status.values()) {
+                f.bind(state(tab(status, status == Status.FILTERED), tab(Status.IDLE, false)));
+                assertEquals(status.name(), View.GONE, f.view.getVisibility());
+                assertNull(f.control(R.string.metadata_comments_title));
+            }
+        }
+    }
+
+    @Test public void paginationFailureRetainsRowsAndFocusAndRetriesSameKind() {
+        for (boolean tv : new boolean[] { false, true }) try (Fixture f = new Fixture(tv)) {
             Entry first = entry(Kind.SHORT, "first-body");
             f.bind(state(tab(Status.READY, true, first), tab(Status.IDLE, false)));
-            f.control(R.string.metadata_comments_more).performClick();
+            TextView action = f.control(tv ? R.string.metadata_comments_view_more : R.string.metadata_comments_more);
+            assertTrue(action.requestFocus());
+            action.performClick();
             f.bind(state(tab(Status.ERROR, true, first), tab(Status.IDLE, false)));
             assertNotNull(f.text("first-body"));
             assertNotNull(f.control(R.string.metadata_comments_error));
-            f.control(R.string.metadata_comments_retry).performClick();
-            assertEquals(List.of(Kind.SHORT, Kind.SHORT), f.pages);
+            assertSame(action, f.control(R.string.metadata_comments_retry));
+            assertSame(action, f.root.findFocus());
+            action.performClick();
+            assertEquals(tv ? List.of(Kind.SHORT) : List.of(Kind.SHORT, Kind.SHORT), f.pages);
             f.bind(state(tab(Status.READY, false, first, entry(Kind.SHORT, "recovered-body")), tab(Status.IDLE, false)));
             assertNotNull(f.text("first-body"));
             assertNotNull(f.text("recovered-body"));
@@ -98,13 +110,12 @@ public class MetadataCommentsViewTest {
         }
     }
 
-    @Test public void unmatchedIdentityOffersMatchAndDisabledStateRemovesEntries() {
+    @Test public void unmatchedAndDisabledStatesHideTheSectionAndRemovePriorRows() {
         try (Fixture f = new Fixture(false)) {
-            f.bind(state(tab(Status.NO_MATCH, false), tab(Status.IDLE, false)));
-            f.control(R.string.metadata_comments_match).performClick();
-            assertEquals(1, f.matches);
-            assertTrue(f.pages.isEmpty());
             f.bind(state(tab(Status.READY, false, entry(Kind.SHORT, "private-body")), tab(Status.IDLE, false)));
+            f.bind(state(tab(Status.NO_MATCH, false), tab(Status.NO_MATCH, false)));
+            assertEquals(View.GONE, f.view.getVisibility());
+            assertNull(f.control(R.string.metadata_comments_match));
             f.bind(MetadataCommentsState.INACTIVE);
             assertEquals(View.GONE, f.view.getVisibility());
             assertNull(f.text("private-body"));

@@ -277,7 +277,10 @@ public class TmdbHeaderView {
         if (headerRoot == null || castAdapter == null) return;
         if (contentOnly) {
             ViewGroup root = (ViewGroup) headerRoot;
-            for (int i = 0; i < root.getChildCount(); i++) root.getChildAt(i).setVisibility(View.GONE);
+            for (int i = 0; i < root.getChildCount(); i++) {
+                View child = root.getChildAt(i);
+                if (child.getId() != R.id.tmdbCommentsSection) child.setVisibility(View.GONE);
+            }
             headerRoot.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         }
         List<TmdbPerson> cast = metadataContent.mergeCast(nativeCast);

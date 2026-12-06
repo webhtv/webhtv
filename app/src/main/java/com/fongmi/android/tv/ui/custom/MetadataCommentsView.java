@@ -97,13 +97,14 @@ public final class MetadataCommentsView extends LinearLayout {
         this.page = page;
         this.more = more;
         this.match = match;
-        if (!state.available()) {
+        if (!state.available() || (state.shortComments().entries().isEmpty() && state.reviews().entries().isEmpty())) {
             setVisibility(GONE);
             selected = Kind.SHORT;
             actionLabel = 0;
             entries.removeAllViews();
             return;
         }
+        if (getVisibility() != VISIBLE && state.shortComments().entries().isEmpty()) selected = Kind.REVIEW;
         setVisibility(VISIBLE);
         render();
     }
@@ -202,8 +203,8 @@ public final class MetadataCommentsView extends LinearLayout {
         if (tab.status() == Status.NO_MATCH) return match == null ? 0 : R.string.metadata_comments_match;
         if (tab.status() == Status.DISABLED) return 0;
         if (tab.status() == Status.LOADING && actionLabel != 0) return actionLabel;
-        if (tv && more != null && (tab.hasMore() || !tab.entries().isEmpty())) return R.string.metadata_comments_view_more;
         if (tab.canRetry() && page != null) return R.string.metadata_comments_retry;
+        if (tv && more != null && (tab.hasMore() || !tab.entries().isEmpty())) return R.string.metadata_comments_view_more;
         return !tv && page != null && tab.hasMore() ? R.string.metadata_comments_more : 0;
     }
 
