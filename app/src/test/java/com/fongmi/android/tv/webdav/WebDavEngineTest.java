@@ -15,8 +15,10 @@ import static com.fongmi.android.tv.webdav.WebDavModule.*;
 public class WebDavEngineTest {
     private static final Set<WebDavModule> SETTINGS_ONLY = Collections.singleton(SETTINGS);
     private static final Set<WebDavModule> HISTORY_ONLY = Collections.singleton(HISTORY);
+    private static final Set<WebDavModule> WEB_HOME_ONLY = Collections.singleton(WEB_HOME);
     private static final Map<String, WebDavConflict.Choice> NONE = Collections.emptyMap();
     private static final String PREF = "pref/secret-logical-key";
+    private static final String CACHE = "pref/cache/" + String.join("", Collections.nCopies(64, "a"));
     private static final String REC = "db/history/a";
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
@@ -87,6 +89,28 @@ public class WebDavEngineTest {
             WebDavRunResult stale = eb.run(SETTINGS_ONLY, Collections.singletonMap(PREF, WebDavConflict.Choice.LOCAL));
             assertFalse(stale.success); assertEquals("right", b.value(PREF));
             assertTrue(eb.run(SETTINGS_ONLY, NONE).success); assertEquals("left", b.value(PREF));
+        }
+    }
+
+    @Test public void publishedButUnacknowledgedWebHomeVersionsConverge() throws Exception {
+        for (boolean firstPublish : new boolean[]{true, false}) try (Cloud cloud = new Cloud()) {
+            Store local = new Store(); File directory = temp.newFolder(); String actor = UUID.randomUUID().toString();
+            WebDavEngine engine = engine(directory, cloud, local, actor);
+            local.put(CACHE, WEB_HOME, "A", 1);
+            if (!firstPublish) assertTrue(engine.run(WEB_HOME_ONLY, NONE).success);
+            local.put(CACHE, WEB_HOME, firstPublish ? "A" : "B", 2);
+            cloud.afterPublish = engine::cancel;
+            assertThrows(Exception.class, () -> engine.run(WEB_HOME_ONLY, NONE));
+
+            local.put(CACHE, WEB_HOME, "C", 3);
+            WebDavEngine retry = engine(directory, cloud, local, actor);
+            WebDavRunResult result = retry.run(WEB_HOME_ONLY, NONE);
+            assertTrue("firstPublish=" + firstPublish + ": " + result.message, result.success);
+            assertTrue(result.conflicts.toString(), result.conflicts.isEmpty());
+            assertEquals("C", local.value(CACHE));
+            WebDavRunResult repeat = retry.run(WEB_HOME_ONLY, NONE);
+            assertTrue(repeat.success); assertTrue(repeat.conflicts.isEmpty());
+            assertEquals(0, repeat.uploaded); assertEquals(0, repeat.downloaded); assertEquals(0, repeat.deleted);
         }
     }
 
@@ -275,7 +299,11 @@ public class WebDavEngineTest {
     }
 
     private WebDavEngine engine(Cloud cloud, Store store) throws IOException {
-        return new WebDavEngine(temp.newFolder(), store, cloud.transport(), "test passphrase".toCharArray(), UUID.randomUUID().toString());
+        return engine(temp.newFolder(), cloud, store, UUID.randomUUID().toString());
+    }
+
+    private WebDavEngine engine(File directory, Cloud cloud, Store store, String actor) throws IOException {
+        return new WebDavEngine(directory, store, cloud.transport(), "test passphrase".toCharArray(), actor);
     }
 
     private static final class Store implements WebDavAdapter {
@@ -320,7 +348,7 @@ public class WebDavEngineTest {
         private long counter;
         volatile boolean failNextUpdate, tamperObjects;
         volatile int rejected;
-        volatile Runnable onObject;
+        volatile Runnable onObject, afterPublish;
         Cloud() throws IOException {
             server.setDispatcher(new Dispatcher() {
                 @Override public MockResponse dispatch(RecordedRequest request) { return exchange(request); }
@@ -347,6 +375,7 @@ public class WebDavEngineTest {
                     return new MockResponse().setResponseCode(412);
                 if (match == null && !"*".equals(request.getHeader("If-None-Match"))) return new MockResponse().setResponseCode(400);
                 put(key, request.getBody().readByteArray());
+                if (match != null) published(key);
                 return new MockResponse().setResponseCode(match == null ? 201 : 204);
             }
             if ("MOVE".equals(method)) {
@@ -354,9 +383,14 @@ public class WebDavEngineTest {
                 if (!"F".equals(request.getHeader("Overwrite")) || match == null || !match.equals(etags.get(key)) || content.containsKey(destination))
                     return new MockResponse().setResponseCode(412);
                 put(destination, content.remove(key)); etags.remove(key);
+                published(destination);
                 return new MockResponse().setResponseCode(201);
             }
             return new MockResponse().setResponseCode(405);
+        }
+        private void published(String key) {
+            if (!key.endsWith("/dottyback-encrypted-v1") || afterPublish == null) return;
+            Runnable callback = afterPublish; afterPublish = null; callback.run();
         }
         private void put(String key, byte[] bytes) { content.put(key, bytes); etags.put(key, "\"" + (++counter) + "\""); }
         @Override public void close() throws IOException { server.close(); }

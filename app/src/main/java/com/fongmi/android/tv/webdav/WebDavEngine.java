@@ -311,6 +311,7 @@ public final class WebDavEngine {
                 Version winner = Collections.max(frontier, WebDavEngine::compareRecords);
                 versions = new ArrayList<>(Collections.singletonList(frontier.size() == 1 ? winner : winner.withClock(join(frontier))));
             } else if (versions.size() > 1) {
+                versions = causalFrontier(versions);
                 variantsWithEqualContent(versions);
             }
             versions.sort(Comparator.comparing(v -> v.id));
@@ -359,6 +360,20 @@ public final class WebDavEngine {
     private static boolean matchesAny(Local local, List<Version> versions) {
         for (Version version : versions) if (local.matches(version)) return true;
         return false;
+    }
+
+    private static List<Version> causalFrontier(List<Version> versions) {
+        List<Version> frontier = new ArrayList<>();
+        for (Version version : versions) {
+            boolean dominated = false;
+            for (Version other : versions) {
+                if (other != version && WebDavProtocolState.dominates(other.clock, version.clock)) {
+                    dominated = true; break;
+                }
+            }
+            if (!dominated) frontier.add(version);
+        }
+        return frontier;
     }
 
     private static boolean allDeleted(List<Version> versions) {
