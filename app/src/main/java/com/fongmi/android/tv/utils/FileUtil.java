@@ -7,9 +7,12 @@ import android.text.TextUtils;
 
 import androidx.core.content.FileProvider;
 
+import com.bumptech.glide.Glide;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.loader.BaseLoader;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.service.PlaybackService;
 import com.github.catvod.utils.Path;
 
 import java.io.BufferedInputStream;
@@ -20,7 +23,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.URLConnection;
 import java.text.DecimalFormat;
+import java.util.Arrays;
 import java.util.Enumeration;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
@@ -80,18 +87,88 @@ public class FileUtil {
         }
     }
 
+    private static final Set<String> SAFE_CACHE_DIRS = new LinkedHashSet<>(Arrays.asList(
+            "exo", "mpv_hls", "mpv-demuxer-cache", "mpv_lut_shaders", "fontconfig",
+            "image_manager_disk_cache", "epg", "lyrics", "karaoke_tracks",
+            "webhome_ext", "webhome_raw", "jpa", "thunder", "login-state-learning"
+    ));
+    private static final Set<String> PLAYBACK_CACHE_DIRS = Set.of("exo", "mpv_hls", "mpv-demuxer-cache");
+    private static final Set<String> PLUGIN_CACHE_DIRS = Set.of("jar", "js", "py");
+    private static final Set<String> SAFE_TEMP_SUFFIXES = Set.of(".apk", ".zip", ".tmp", ".log");
+
     public static void clearCache(Callback callback) {
+        clearCache(false, callback);
+    }
+
+    public static void clearCache(boolean includePlugins, Callback callback) {
+        try {
+            Glide.get(App.get()).clearMemory();
+        } catch (Throwable ignored) {
+        }
         Task.execute(() -> {
-            Path.clear(Path.cache());
+            clearSafeCache(Path.cache(), PlaybackService.isRunning(), includePlugins);
+            if (includePlugins) {
+                BaseLoader.get().clear();
+            }
             App.post(callback::success);
         });
     }
 
+    public static void clearSafeCache(File cacheRoot, boolean playbackRunning, boolean includePlugins) {
+        if (cacheRoot == null || !cacheRoot.exists()) return;
+        for (String dirName : SAFE_CACHE_DIRS) {
+            if (playbackRunning && PLAYBACK_CACHE_DIRS.contains(dirName)) continue;
+            if ("image_manager_disk_cache".equals(dirName)) {
+                try {
+                    Glide.get(App.get()).clearDiskCache();
+                } catch (Throwable ignored) {
+                }
+            }
+            Path.clear(new File(cacheRoot, dirName));
+        }
+        if (includePlugins) {
+            for (String pluginDir : PLUGIN_CACHE_DIRS) {
+                Path.clear(new File(cacheRoot, pluginDir));
+            }
+        }
+        File[] children = cacheRoot.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if (child == null || !child.isFile()) continue;
+            if (isSafeTempFile(child.getName())) Path.clear(child);
+        }
+    }
+
     public static void getCacheSize(Callback callback) {
         Task.execute(() -> {
-            String usage = byteCountToDisplaySize(getDirectorySize(Path.cache()));
+            String usage = byteCountToDisplaySize(getSafeCacheSize(Path.cache()));
             App.post(() -> callback.success(usage));
         });
+    }
+
+    public static long getSafeCacheSize(File cacheRoot) {
+        if (cacheRoot == null || !cacheRoot.exists()) return 0;
+        long total = 0;
+        for (String dirName : SAFE_CACHE_DIRS) {
+            total += getDirectorySize(new File(cacheRoot, dirName));
+        }
+        File[] children = cacheRoot.listFiles();
+        if (children == null) return total;
+        for (File child : children) {
+            if (child != null && child.isFile() && isSafeTempFile(child.getName())) {
+                total += child.length();
+            }
+        }
+        return total;
+    }
+
+    private static boolean isSafeTempFile(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (String suffix : SAFE_TEMP_SUFFIXES) {
+            if (lower.endsWith(suffix)) return true;
+        }
+        return false;
     }
 
     public static long getDirectorySize(File dir) {

@@ -26,6 +26,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Product;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
@@ -78,6 +79,7 @@ import com.fongmi.android.tv.web.WebHomeViewport;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Json;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.common.collect.Lists;
 import com.google.gson.JsonObject;
 
@@ -627,6 +629,10 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Override
     public void onItemClick(History item) {
+        if (!SiteApi.PUSH.equals(item.getSiteKey()) && VodConfig.get().getSite(item.getSiteKey()).isEmpty()) {
+            CollectActivity.start(this, item.getVodName());
+            return;
+        }
         VideoActivity.start(this, item.getSiteKey(), item.getVodId(), item.getVodName(), item.getVodPic(), null, item.getWallPic());
     }
 
@@ -640,9 +646,21 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     @Override
     public boolean onLongClick() {
-        if (mPresenter.isDelete()) clearHistory();
-        else setHistoryDelete(true);
+        if (mPresenter.isDelete()) confirmClearHistory();
+        else {
+            setHistoryDelete(true);
+            Notify.show("单按删除单条，再次长按可清空全部，按返回退出");
+        }
         return true;
+    }
+
+    private void confirmClearHistory() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("清空观看记录")
+                .setMessage("确定要清空全部最近观看记录吗？")
+                .setNegativeButton(android.R.string.cancel, (d, w) -> setHistoryDelete(false))
+                .setPositiveButton(android.R.string.ok, (d, w) -> clearHistory())
+                .show();
     }
 
     @Override
