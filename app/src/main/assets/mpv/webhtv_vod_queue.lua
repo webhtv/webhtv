@@ -1,3 +1,4 @@
+local utils = require "mp.utils"
 local property = "user-data/webhtv-vod-queue"
 local prefetch = "options/prefetch-playlist"
 local hex = "[0-9a-f]"
@@ -92,12 +93,41 @@ local function finish(q, event, reason)
     relay(q, event, reason)
 end
 
-local function arm(epoch, uri)
+local decoder_options = {
+    hwdec = true, ["hwdec-software-fallback"] = true, ["vd-lavc-fast"] = true,
+    ["vd-lavc-threads"] = true, ["vd-lavc-skiploopfilter"] = true,
+}
+
+local function parse_options(payload)
+    if payload == nil or payload == "" then return true end
+    if type(payload) ~= "string" or #payload > 2048 or not payload:match("^%s*{.*}%s*$") then return false end
+    -- Reject null/scalar tokens even if the JSON decoder drops null-valued keys.
+    local quoted, escaped = false, false
+    for i = 1, #payload do
+        local c = payload:sub(i, i)
+        if quoted then
+            if escaped then escaped = false
+            elseif c == "\\" then escaped = true
+            elseif c == '"' then quoted = false end
+        elseif c == '"' then quoted = true
+        elseif not c:match("[%s{},:]") then return false end
+    end
+    local ok, options = pcall(utils.parse_json, payload)
+    if not ok or type(options) ~= "table" then return false end
+    for key, value in pairs(options) do
+        if not decoder_options[key] or type(value) ~= "string" or #value > 128 then return false end
+    end
+    return true, next(options) and options or nil
+end
+
+local function arm(epoch, uri, options_json)
     if not valid_epoch(epoch) or (latest and not newer(epoch, latest)) then return end
     if scope then cleanup(scope) end
     local q = {epoch = epoch, seq = 0, base = 0, next = 0, packets = {}}
     latest, scope = epoch, q
     if not valid_uri(uri) then return finish(q, "FAILED", "INVALID_URI") end
+    local valid, options = parse_options(options_json)
+    if not valid then return finish(q, "FAILED", "INVALID_OPTIONS") end
 
     local entries = playlist()
     if not loaded_id or #entries ~= 1 or not is_current(entries[1], loaded_id)
@@ -111,7 +141,8 @@ local function arm(epoch, uri)
     end
     q.restore_prefetch = not previous
 
-    local result = mp.command_native({"loadfile", uri, "append"})
+    local command = options and {"loadfile", uri, "append", -1, options} or {"loadfile", uri, "append"}
+    local result = mp.command_native(command)
     local id = type(result) == "table" and native_id(result.playlist_entry_id)
     entries = playlist()
     if not id or id == q.base then

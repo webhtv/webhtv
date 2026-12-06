@@ -317,6 +317,14 @@ public class VideoDanmakuOwnershipTest {
     }
 
     @Test public void mobileAcceptedFreshDecodeQueriesAndAppliesItsNewSessionOnce() throws Exception {
+        assertMobileFreshDecodeAppliesOnce(false);
+    }
+
+    @Test public void mobileAlreadyAppliedFreshDecodeDoesNotRequireQueuedCallback() throws Exception {
+        assertMobileFreshDecodeAppliesOnce(true);
+    }
+
+    private void assertMobileFreshDecodeAppliesOnce(boolean consumeCallbackBeforeWaiting) throws Exception {
         TestVideo host = host(); Object mobile = mobileSeam(host);
         DanmakuSetting.putSpiderFirst(false);
         response("old.xml"); acceptedMobile(host, mobile, result()); awaitPosted();
@@ -326,7 +334,13 @@ public class VideoDanmakuOwnershipTest {
         assertTrue(MobileSiteIsolation.entered.await(5, TimeUnit.SECONDS));
         MobileSiteIsolation.result = result();
         response("fresh.xml"); MobileSiteIsolation.release.countDown(); awaitMobilePosted(); drain();
-        pollDanmakuPosted(); drain();
+        if (consumeCallbackBeforeWaiting) {
+            assertTrue("fresh HTTP response finished", completed.await(5, TimeUnit.SECONDS));
+            drain();
+            assertEquals(Collections.singletonList(server.url("/fresh.xml").toString()), host.manager.applied);
+        }
+        assertTrue("fresh HTTP response finished", completed.await(5, TimeUnit.SECONDS));
+        drain();
         assertNotEquals(old, host.manager.getPlaybackTraceId());
         assertEquals(Collections.singletonList(server.url("/fresh.xml").toString()), host.manager.applied);
         ReflectionHelpers.callInstanceMethod(mobile, "renewAutoDanmaku");

@@ -285,7 +285,7 @@ public class PyLoaderLifecycleTest {
         }
 
         @Implementation
-        protected com.fongmi.chaquo.Spider spider(String api) {
+        protected com.fongmi.chaquo.Spider spider(String api, boolean trackVersion) {
             return spiders.get(api);
         }
     }
