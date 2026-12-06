@@ -214,12 +214,12 @@ public class StandaloneMetadataWiringTest {
     }
 
     @Test
-    public void focusMarginIgnoresStaleFocusAndPreservesMoreContext() throws Exception {
+    public void focusMarginIgnoresStaleFocusAndPreservesCommentActionContext() throws Exception {
         String correction = method(readActivity(), "private void ensureFocusVisibleWithMargin(", "private boolean isInsideDetailScroll(");
         assertTrue("queued tab callbacks must not scroll after focus advances", correction.contains("!focused.isFocused()"));
-        assertTrue("More owns its summary-aware rectangle", correction.contains("binding.metadataCommentsSection.isViewMoreAction(focused)"));
+        assertTrue("Comment actions own their summary-aware rectangle", correction.contains("binding.metadataCommentsSection.handlesContextualFocus(focused)"));
         assertTrue(correction.indexOf("!focused.isFocused()") < correction.indexOf("ensureButtonVisibleWithMargin(focused)"));
-        assertTrue(correction.indexOf("isViewMoreAction(focused)") < correction.indexOf("ensureButtonVisibleWithMargin(focused)"));
+        assertTrue(correction.indexOf("handlesContextualFocus(focused)") < correction.indexOf("ensureButtonVisibleWithMargin(focused)"));
     }
 
     @Test
@@ -241,8 +241,8 @@ public class StandaloneMetadataWiringTest {
         assertTrue(navigation.contains("if (next != View.NO_ID)"));
         assertTrue(navigation.contains("binding.metadataCommentsSection.findViewById(next)"));
         assertTrue(navigation.contains("if (!KeyUtil.isActionDown(event)) return false;"));
-        assertTrue("More must use the shared summary-aware focus scroll, not button top alignment",
-                navigation.contains("if (!binding.metadataCommentsSection.isViewMoreAction(target)) scrollDetailChildIntoViewNow(target, 12);"));
+        assertTrue("Comment actions with context must bypass button top alignment",
+                navigation.contains("if (!binding.metadataCommentsSection.handlesContextualFocus(target)) scrollDetailChildIntoViewNow(target, 12);"));
         assertTrue(navigation.contains("return target.requestFocus();"));
         assertTrue(navigation.contains("focusTmdbRecycler(adjacentMetadataCommentsRow(up))"));
     }

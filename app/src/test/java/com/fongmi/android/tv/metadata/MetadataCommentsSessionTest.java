@@ -71,6 +71,68 @@ public class MetadataCommentsSessionTest {
         }
     }
 
+    @Test public void typedDoubanPinLoadsCommentsWhileGenericMetadataRemainsQueued() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.assertCommentsBeforeGenericMetadata();
+            assertTrue(f.commentQueries.isEmpty());
+        }
+    }
+
+    @Test public void unpinnedExactMatchLoadsCommentsWhileGenericMetadataRemainsQueued() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.pin = null;
+            f.assertCommentsBeforeGenericMetadata();
+            assertEquals(List.of(new Query("Fixture", 2024, MediaType.MOVIE, "en")), f.commentQueries);
+        }
+    }
+
+    @Test public void nonDoubanPinWaitsForVerifiedSelectedSnapshot() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.pin = new Identity(Source.BANGUMI, MediaType.MOVIE, "92");
+            f.registerComments();
+            f.bind("1");
+            ShadowLooper.idleMainLooper();
+            assertNull(f.pending());
+            assertTrue(f.commentCalls.isEmpty());
+            assertTrue(f.commentQueries.isEmpty());
+            assertEquals(0, f.selectedDetailCalls);
+            f.drain();
+            assertEquals(Status.READY, f.latest().shortComments().status());
+            assertEquals(List.of(Kind.SHORT), f.commentCalls);
+            assertEquals(List.of(new Query("Verified title", 2021, MediaType.MOVIE, "en")), f.commentQueries);
+            assertTrue(f.selectedDetailCalls > 0);
+        }
+    }
+
+    @Test public void staleEarlyCallbackDoesNotStartComments() throws Exception {
+        for (String action : List.of("invalidate", "reset", "close", "resource", "revision", "pin", "disabled")) {
+            try (Fixture f = new Fixture()) {
+                ArrayDeque<Runnable> ui = new ArrayDeque<>();
+                long[] revision = {0};
+                boolean[] enabled = {true};
+                List<String> starts = new ArrayList<>();
+                DetailMetadataSession.Engine engine = new DetailMetadataSession.Engine(f.repository, f.work::add, ui::add,
+                        requested -> f.active, () -> enabled[0], () -> revision[0], ignored -> {});
+                ReflectionHelpers.setField(engine, "onResolved", (Runnable) () -> starts.add("started"));
+                f.active = new Resource("config", "site", "1");
+                engine.bind(f.active, new Query("Fixture", 2024, MediaType.MOVIE, "en"), DetailMetadata.EMPTY, null);
+                assertFalse("early callback must be queued: " + action, ui.isEmpty());
+                switch (action) {
+                    case "invalidate" -> engine.invalidate();
+                    case "reset" -> engine.reset();
+                    case "close" -> engine.close();
+                    case "resource" -> f.active = new Resource("config", "site", "2");
+                    case "revision" -> revision[0]++;
+                    case "pin" -> f.pin = new Identity(Source.DOUBAN, MediaType.MOVIE, "302");
+                    case "disabled" -> enabled[0] = false;
+                }
+                while (!ui.isEmpty()) ui.removeFirst().run();
+                assertTrue(action + " must discard the stale start", starts.isEmpty());
+                engine.close();
+            }
+        }
+    }
+
     @Test public void inlineAndDialogSharePagesAndReviewsRemainLazyUntilSelected() throws Exception {
         try (Fixture f = new Fixture()) {
             f.registerComments();
@@ -144,6 +206,10 @@ public class MetadataCommentsSessionTest {
         private final DetailMetadataSession session;
         private final ArrayDeque<Runnable> work = new ArrayDeque<>();
         private final List<Kind> commentCalls = new ArrayList<>();
+        private final List<Query> commentQueries = new ArrayList<>();
+        private final MetadataRepository repository;
+        private Identity pin = new Identity(Source.DOUBAN, MediaType.MOVIE, "301");
+        private int selectedDetailCalls;
         private final List<MetadataCommentsState> states = new ArrayList<>();
         private final CountDownLatch reviewStarted = new CountDownLatch(1), reviewInterrupted = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
@@ -161,6 +227,10 @@ public class MetadataCommentsSessionTest {
                 public Source source() { return Source.DOUBAN; }
                 public Availability availability(Resource resource) { return Availability.AVAILABLE; }
                 public List<Candidate> search(Resource resource, Query query) { return List.of(); }
+                public List<Candidate> searchComments(Resource resource, Query query) {
+                    commentQueries.add(query);
+                    return List.of(new Candidate(new Identity(Source.DOUBAN, MediaType.MOVIE, "301"), query.title(), query.year(), ""));
+                }
                 public DetailMetadata detail(Resource resource, Identity identity, String language) { return DetailMetadata.EMPTY; }
                 public List<String> photos(Resource resource, Identity identity, String language) {
                     photoCalls++;
@@ -181,8 +251,17 @@ public class MetadataCommentsSessionTest {
                     return new Page(kind, List.of(entry), 1, offset, 1);
                 }
             };
-            MetadataRepository repository = new MetadataRepository(List.of(provider), new MetadataRepository.Bindings() {
-                public Identity get(Resource resource) { return new Identity(Source.DOUBAN, MediaType.MOVIE, "301"); }
+            MetadataProvider selected = new MetadataProvider() {
+                public Source source() { return Source.BANGUMI; }
+                public Availability availability(Resource resource) { return Availability.AVAILABLE; }
+                public List<Candidate> search(Resource resource, Query query) { return List.of(); }
+                public DetailMetadata detail(Resource resource, Identity identity, String language) {
+                    selectedDetailCalls++;
+                    return new DetailMetadata("Verified title", "", "", "", 2021, "", "", "", "", null);
+                }
+            };
+            repository = new MetadataRepository(List.of(provider, selected), new MetadataRepository.Bindings() {
+                public Identity get(Resource resource) { return pin; }
                 public void put(Resource resource, Identity identity) {}
                 public void clear(Resource resource) {}
             }, source -> true, Clock.systemUTC());
@@ -191,6 +270,21 @@ public class MetadataCommentsSessionTest {
             session = new DetailMetadataSession(activity, ignored -> {}, ignored -> {}, repository, work::add, requested -> active);
         }
 
+        void assertCommentsBeforeGenericMetadata() throws Exception {
+            registerComments();
+            bind("1");
+            assertNotNull("comments must start without running generic work", pending());
+            awaitPending();
+            ShadowLooper.idleMainLooper();
+            assertEquals(Status.READY, latest().shortComments().status());
+            assertEquals(Status.IDLE, latest().reviews().status());
+            assertEquals("1-SHORT", latest().shortComments().entries().get(0).text());
+            assertEquals(List.of(Kind.SHORT), commentCalls);
+            assertEquals("generic metadata is still queued", 1, work.size());
+            assertEquals(0, photoCalls);
+            drain();
+            assertEquals("generic completion must not fetch comments twice", List.of(Kind.SHORT), commentCalls);
+        }
         void registerComments() { session.setCommentsRenderer(states::add); }
         MetadataCommentsState latest() { return states.get(states.size() - 1); }
         Future<?> pending() {

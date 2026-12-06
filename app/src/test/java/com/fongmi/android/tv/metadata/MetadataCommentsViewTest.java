@@ -222,6 +222,34 @@ public class MetadataCommentsViewTest {
         }
     }
 
+    @Test public void focusingOriginalRestoresItsOwnSummaryAboveButton() {
+        try (Fixture f = new Fixture(true)) {
+            NestedScrollView scroll = new NestedScrollView(f.activity.get());
+            scroll.setPadding(0, 8, 0, 8);
+            scroll.setClipToPadding(true);
+            ((ViewGroup) f.root.getParent()).removeView(f.root);
+            f.activity.get().setContentView(scroll);
+            scroll.addView(f.root);
+            f.root.addView(new View(f.activity.get()), new LinearLayout.LayoutParams(1, 720));
+            f.bind(state(tab(Status.EMPTY, false), tab(Status.READY, true,
+                    entry(Kind.REVIEW, "own review"), entry(Kind.REVIEW, "next review"))));
+            TextView own = f.text("own review"), open = f.control(R.string.metadata_comments_open);
+            assertSame(own.getParent(), open.getParent());
+            Rect summary = rectIn(scroll, own), action = rectIn(scroll, open);
+            int height = action.bottom - summary.top + scroll.getPaddingTop() + scroll.getPaddingBottom() + 24;
+            scroll.layout(0, 0, 1280, height);
+            assertTrue(f.control(R.string.metadata_comments_review).requestFocus());
+            scroll.scrollTo(0, action.top - scroll.getPaddingTop());
+            assertTrue("fixture starts with own summary clipped", summary.top < scroll.getScrollY() + scroll.getPaddingTop());
+
+            assertTrue(open.requestFocus());
+            assertTrue("original link restores its own entire summary: " + summary + ", scrollY=" + scroll.getScrollY(),
+                    summary.top >= scroll.getScrollY() + scroll.getPaddingTop());
+            assertTrue("original link stays above clipped bottom padding: " + action + ", scrollY=" + scroll.getScrollY(),
+                    action.bottom <= scroll.getScrollY() + scroll.getHeight() - scroll.getPaddingBottom());
+        }
+    }
+
     @Test public void focusingMoreRevealsEntireReviewAboveClippedBottomPadding() {
         try (Fixture f = new Fixture(true)) {
             NestedScrollView scroll = new NestedScrollView(f.activity.get());

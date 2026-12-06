@@ -447,6 +447,17 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
             Map<Source, Availability> available = availability(requested);
             Identity pin = repository.pinned(requested);
             long policyRevision = revision.getAsLong();
+            if (pin == null || (pin.source() == Source.DOUBAN && pin.type() != DetailMetadata.MediaType.UNKNOWN)) {
+                ui.execute(() -> {
+                    synchronized (Engine.this) {
+                        if (closed || token != expected || !requested.equals(resource) || !isBound()
+                                || revision.getAsLong() != policyRevision || !enabled.get()) return;
+                        if (!Objects.equals(pin, repository.pinned(requested))
+                                || !available.equals(availability(requested))) return;
+                        if (onResolved != null) onResolved.run();
+                    }
+                });
+            }
             pending = new FutureTask<>(() -> {
                 synchronized (Engine.this) {
                     if (closed || token != expected || !isBound() || revision.getAsLong() != policyRevision

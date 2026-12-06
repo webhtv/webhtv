@@ -139,31 +139,39 @@ public final class MetadataCommentsView extends LinearLayout {
         return tv && target == action && actionLabel == R.string.metadata_comments_view_more;
     }
 
+    public boolean handlesContextualFocus(View target) {
+        return isViewMoreAction(target) || (tv && target != null && target.getParent() instanceof EntryRow row
+                && row.getParent() == entries && target == row.open);
+    }
+
     private void requestMoreContextOnScreen() {
         for (int i = entries.getChildCount() - 1; i >= 0; i--) {
             EntryRow row = (EntryRow) entries.getChildAt(i);
             if (row.getVisibility() != VISIBLE) continue;
-            Rect context = boundsOf(action);
-            Rect rowBounds = boundsOf(row);
-            ViewGroup viewport = scrollViewport();
-            if (viewport == null) return;
-            boolean clipsPadding = viewport.getClipToPadding();
-            int topPadding = clipsPadding ? viewport.getPaddingTop() : 0;
-            int bottomPadding = clipsPadding ? viewport.getPaddingBottom() : 0;
-            int viewportHeight = viewport.getHeight() - topPadding - bottomPadding;
-            if (viewportHeight <= 0) return;
-            // Keep the whole row if possible; otherwise keep the body before clipping its top.
-            if (context.bottom - rowBounds.top > viewportHeight && row.body.getVisibility() == VISIBLE) {
-                rowBounds = boundsOf(row.body);
-            }
-            context.left = Math.min(context.left, rowBounds.left);
-            context.right = Math.max(context.right, rowBounds.right);
-            // ScrollView checks the full height even when it clips children to padding.
-            context.top = Math.max(rowBounds.top, context.bottom - viewportHeight) - topPadding;
-            context.bottom += bottomPadding;
-            requestRectangleOnScreen(context, true);
+            requestContextOnScreen(row, action);
             return;
         }
+    }
+
+    private void requestContextOnScreen(EntryRow row, View target) {
+        ViewGroup viewport = scrollViewport();
+        if (viewport == null) return;
+        boolean clipsPadding = viewport.getClipToPadding();
+        int topPadding = clipsPadding ? viewport.getPaddingTop() : 0;
+        int bottomPadding = clipsPadding ? viewport.getPaddingBottom() : 0;
+        int viewportHeight = viewport.getHeight() - topPadding - bottomPadding;
+        if (viewportHeight <= 0) return;
+        Rect context = boundsOf(target);
+        Rect rowBounds = boundsOf(row);
+        if (context.bottom - rowBounds.top > viewportHeight && row.body.getVisibility() == VISIBLE) {
+            rowBounds = boundsOf(row.body);
+        }
+        context.left = Math.min(context.left, rowBounds.left);
+        context.right = Math.max(context.right, rowBounds.right);
+        // ScrollView checks the full height even when it clips children to padding.
+        context.top = Math.max(rowBounds.top, context.bottom - viewportHeight) - topPadding;
+        context.bottom += bottomPadding;
+        requestRectangleOnScreen(context, true);
     }
 
     private Rect boundsOf(View child) {
@@ -354,6 +362,9 @@ public final class MetadataCommentsView extends LinearLayout {
             addView(open, openParams);
             updateColors();
             open.setOnClickListener(view -> openOriginal());
+            open.setOnFocusChangeListener((view, focused) -> {
+                if (focused && tv) requestContextOnScreen(this, view);
+            });
         }
 
         void updateColors() {

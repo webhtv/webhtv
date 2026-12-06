@@ -401,10 +401,22 @@ public class InlineMetadataDeviceTest {
             await(() -> onUi(() -> current.getCurrentFocus() == shortTab && containsText(comments, COMMENT + " #0")), "LEFT restores short tab and its page");
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
             await(() -> onUi(() -> current.getCurrentFocus() == reviewTab), "RIGHT returns to loaded review tab");
+            for (int index = 0; index < 3; index++) {
+                String marker = REVIEW + " #" + index;
+                View original = onUiValue(() -> reviewOriginal(comments, marker));
+                downTo(original);
+                if (index == 0) capture(scenario + "-review-original-down-focus");
+                assertSummaryAboveAction(comments, marker, original);
+            }
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+            View previousOriginal = onUiValue(() -> reviewOriginal(comments, REVIEW + " #1"));
+            await(() -> onUi(() -> current.getCurrentFocus() == previousOriginal), "UP returns to previous original link");
+            capture(scenario + "-review-original-up-focus");
+            assertSummaryAboveAction(comments, REVIEW + " #1", previousOriginal);
             View more = onUiValue(() -> textControl(comments, R.string.metadata_comments_view_more));
             downTo(more);
             capture(scenario + "-review-more-focus");
-            assertSummaryAboveMore(comments, REVIEW + " #2", more);
+            assertSummaryAboveAction(comments, REVIEW + " #2", more);
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
             await(() -> onUi(() -> any(v -> v.getId() == id("commentsReview") && v.isSelected() && v.isShown()) != null), "full panel opens at reviews");
             assertCommentPresentation(commentList(), true);
@@ -425,7 +437,7 @@ public class InlineMetadataDeviceTest {
             View more = onUiValue(() -> textControl(comments, R.string.metadata_comments_view_more));
             downTo(more);
             capture(scenario + "-short-more-focus");
-            assertSummaryAboveMore(comments, COMMENT + " #2", more);
+            assertSummaryAboveAction(comments, COMMENT + " #2", more);
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
         }
         await(() -> onUi(() -> any(v -> v.getId() == id("commentsShort") && v.isSelected() && v.isShown()) != null), "full panel opens at short comments");
@@ -459,18 +471,18 @@ public class InlineMetadataDeviceTest {
                         && !v.isFocusable()) != null));
     }
 
-    private void assertSummaryAboveMore(MetadataCommentsView comments, String marker, View more) {
+    private void assertSummaryAboveAction(MetadataCommentsView comments, String marker, View target) {
         String failure = onUiValue(() -> {
             View body = find(comments, v -> v instanceof TextView label && label.isShown()
                     && label.getText().toString().contains(marker));
             Rect summary = new Rect(), action = new Rect();
             boolean bodyVisible = body != null && body.getGlobalVisibleRect(summary);
-            boolean actionVisible = more.getGlobalVisibleRect(action);
+            boolean actionVisible = target.getGlobalVisibleRect(action);
             boolean visible = bodyVisible && actionVisible;
-            if (current.getCurrentFocus() == more && visible && summary.height() == body.getHeight()
-                    && action.height() == more.getHeight() && summary.bottom <= action.top) return null;
+            if (current.getCurrentFocus() == target && visible && summary.height() == body.getHeight()
+                    && action.height() == target.getHeight() && summary.bottom <= action.top) return null;
             StringBuilder ancestors = new StringBuilder();
-            View node = more;
+            View node = target;
             for (int depth = 0; node != null && depth < 8; depth++) {
                 Rect bounds = new Rect();
                 boolean shown = node.getGlobalVisibleRect(bounds);
@@ -480,10 +492,10 @@ public class InlineMetadataDeviceTest {
                 node = node.getParent() instanceof View parent ? parent : null;
             }
             return "summary=" + summary + " visible=" + bodyVisible + " full=" + (body == null ? -1 : body.getHeight())
-                    + " action=" + action + " visible=" + actionVisible + " full=" + more.getHeight()
-                    + " focused=" + (current.getCurrentFocus() == more) + ancestors;
+                    + " action=" + action + " visible=" + actionVisible + " full=" + target.getHeight()
+                    + " focused=" + (current.getCurrentFocus() == target) + ancestors;
         });
-        assertNull("focused More leaves the last summary fully above it: " + marker + " " + failure, failure);
+        assertNull("focused action leaves its summary fully above it: " + marker + " " + failure, failure);
     }
 
     private void scrollToComments(View comments) {
@@ -509,8 +521,15 @@ public class InlineMetadataDeviceTest {
     private View textControl(View root, int string) {
         return find(root, v -> v instanceof TextView label && label.isShown() && label.getText().toString().equals(current.getString(string)));
     }
+    private View reviewOriginal(View comments, String marker) {
+        View summary = find(comments, v -> v instanceof TextView text && text.isShown()
+                && text.getText().toString().contains(marker));
+        assertNotNull("review summary " + marker, summary);
+        return textControl((View) summary.getParent(), R.string.metadata_comments_open);
+    }
+
     private void downTo(View target) throws Exception {
-        assertNotNull("inline more action", target);
+        assertNotNull("inline comment focus target", target);
         StringBuilder trace = new StringBuilder();
         for (int step = 0; step < 5 && !onUi(() -> current.getCurrentFocus() == target); step++) {
             trace.append(onUiValue(() -> {
@@ -525,7 +544,7 @@ public class InlineMetadataDeviceTest {
             ins.waitForIdleSync();
         }
         if (!onUi(() -> current.getCurrentFocus() == target)) capture("focus-failure");
-        assertTrue("real DPAD_DOWN reaches inline more action: " + trace, onUi(() -> current.getCurrentFocus() == target));
+        assertTrue("real DPAD_DOWN reaches inline comment target: " + trace, onUi(() -> current.getCurrentFocus() == target));
     }
 
     private MetadataComments.Entry comment(MetadataComments.Kind kind, int index) {

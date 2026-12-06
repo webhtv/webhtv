@@ -6077,7 +6077,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     /** 焦点变化后的统一校正入口：卡片行走专用逻辑，其余按钮/控件走通用留白。 */
     private void ensureFocusVisibleWithMargin(View focused) {
         if (binding == null || focused == null || !focused.isFocused() || !focused.isShown()) return;
-        if (binding.metadataCommentsSection.isViewMoreAction(focused)) return;
+        if (binding.metadataCommentsSection.handlesContextualFocus(focused)) return;
         if (focusedCardRowIndex(focused) >= 0) {
             ensureCardRowVisibleWithMargin(focused);
             return;
@@ -11562,7 +11562,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             if (next != View.NO_ID) {
                 View target = binding.metadataCommentsSection.findViewById(next);
                 if (target == null || !target.isShown()) return false;
-                if (!binding.metadataCommentsSection.isViewMoreAction(target)) scrollDetailChildIntoViewNow(target, 12);
+                if (!binding.metadataCommentsSection.handlesContextualFocus(target)) scrollDetailChildIntoViewNow(target, 12);
                 return target.requestFocus();
             }
             return focusTmdbRecycler(adjacentMetadataCommentsRow(up));
