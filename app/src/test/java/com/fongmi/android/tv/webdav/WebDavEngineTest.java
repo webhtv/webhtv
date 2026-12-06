@@ -114,6 +114,60 @@ public class WebDavEngineTest {
         }
     }
 
+    @Test public void conditionalIndex201ConfirmsUpdateThenRepeatsWithoutTransfers() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store local = new Store();
+            WebDavEngine engine = engine(cloud, local);
+            local.put(CACHE, WEB_HOME, "A", 1);
+            assertTrue(engine.run(WEB_HOME_ONLY, NONE).success);
+            cloud.conditionalIndex201 = true;
+            local.put(CACHE, WEB_HOME, "B", 2);
+            WebDavRunResult update = engine.run(WEB_HOME_ONLY, NONE);
+            assertTrue(update.message, update.success);
+            assertEquals(1, update.uploaded);
+            assertEquals(1, cloud.createdIndexUpdates);
+            assertEquals(1, cloud.indexReadbacks);
+            WebDavRunResult repeat = engine.run(WEB_HOME_ONLY, NONE);
+            assertTrue(repeat.message, repeat.success);
+            assertTrue(repeat.conflicts.isEmpty());
+            assertEquals(0, repeat.uploaded); assertEquals(0, repeat.downloaded); assertEquals(0, repeat.deleted);
+            assertEquals(1, cloud.createdIndexUpdates);
+        }
+    }
+
+    @Test public void conditionalIndex201CannotAcknowledgeMismatchedOrMissingReadback() throws Exception {
+        for (String mode : new String[]{"mismatch", "missing-index"}) assertRejected201Readback(mode);
+    }
+
+    @Test public void conditionalIndex201CannotAcknowledgeWeakOrMissingReadbackEtag() throws Exception {
+        for (String mode : new String[]{"weak-etag", "missing-etag"}) assertRejected201Readback(mode);
+    }
+
+    private void assertRejected201Readback(String mode) throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store local = new Store();
+            File directory = temp.newFolder(); String actor = UUID.randomUUID().toString();
+            WebDavEngine engine = engine(directory, cloud, local, actor);
+            local.put(CACHE, WEB_HOME, "A", 1);
+            assertTrue(engine.run(WEB_HOME_ONLY, NONE).success);
+            int applies = local.applies;
+            cloud.conditionalIndex201 = true;
+            cloud.readbackMode = mode;
+            local.put(CACHE, WEB_HOME, "B", 2);
+            assertThrows(mode, Exception.class, () -> engine.run(WEB_HOME_ONLY, NONE));
+            assertTrue(mode, cloud.createdIndexUpdates > 0);
+            assertTrue(mode + " must reach final readback", cloud.indexReadbacks > 0);
+            assertEquals(mode + " must not apply or acknowledge", applies, local.applies);
+            assertEquals("B", local.value(CACHE));
+            cloud.readbackMode = null;
+            local.put(CACHE, WEB_HOME, "C", 3);
+            WebDavRunResult retry = engine(directory, cloud, local, actor).run(WEB_HOME_ONLY, NONE);
+            assertTrue(mode + ": " + retry.message, retry.success);
+            assertTrue(mode, retry.conflicts.isEmpty());
+            assertEquals("C", local.value(CACHE));
+        }
+    }
+
     @Test public void retryUsesFreshIndexAndTamperCannotPartiallyApply() throws Exception {
         try (Cloud cloud = new Cloud()) {
             Store a = new Store(), b = new Store();
@@ -348,6 +402,9 @@ public class WebDavEngineTest {
         private long counter;
         volatile boolean failNextUpdate, tamperObjects;
         volatile int rejected;
+        volatile boolean conditionalIndex201;
+        volatile String readbackMode;
+        volatile int createdIndexUpdates, indexReadbacks;
         volatile Runnable onObject, afterPublish;
         Cloud() throws IOException {
             server.setDispatcher(new Dispatcher() {
@@ -366,6 +423,15 @@ public class WebDavEngineTest {
                 if (tamperObjects && WebDavProtocolState.isId(key.substring(key.lastIndexOf('/') + 1))) {
                     bytes = bytes.clone(); bytes[bytes.length - 1] ^= 1;
                 }
+                if (conditionalIndex201 && createdIndexUpdates > 0 && key.endsWith("/dottyback-encrypted-v1")) {
+                    indexReadbacks++;
+                    if ("missing-index".equals(readbackMode)) return new MockResponse().setResponseCode(404);
+                    if ("mismatch".equals(readbackMode)) { bytes = bytes.clone(); bytes[bytes.length - 1] ^= 1; }
+                    MockResponse response = new MockResponse().setBody(new Buffer().write(bytes));
+                    if (!"missing-etag".equals(readbackMode)) response.setHeader("ETag",
+                            ("weak-etag".equals(readbackMode) ? "W/" : "") + etags.get(key));
+                    return response;
+                }
                 return new MockResponse().setHeader("ETag", etags.get(key)).setBody(new Buffer().write(bytes));
             }
             String match = request.getHeader("If-Match");
@@ -376,6 +442,10 @@ public class WebDavEngineTest {
                 if (match == null && !"*".equals(request.getHeader("If-None-Match"))) return new MockResponse().setResponseCode(400);
                 put(key, request.getBody().readByteArray());
                 if (match != null) published(key);
+                if (match != null && conditionalIndex201 && key.endsWith("/dottyback-encrypted-v1")) {
+                    createdIndexUpdates++;
+                    return new MockResponse().setResponseCode(201);
+                }
                 return new MockResponse().setResponseCode(match == null ? 201 : 204);
             }
             if ("MOVE".equals(method)) {

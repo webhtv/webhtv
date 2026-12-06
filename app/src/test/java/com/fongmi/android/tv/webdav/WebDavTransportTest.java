@@ -60,6 +60,43 @@ public class WebDavTransportTest {
         }
     }
 
+    @Test public void updateAcceptsOnlyCompletedPutStatusesWithExactConditionalRequest() throws Exception {
+        byte[] cipher = {0, 1, (byte) 255};
+        for (int code : new int[] {200, 201, 204}) {
+            try (MockWebServer server = new MockWebServer()) {
+                server.enqueue(new MockResponse().setResponseCode(code));
+                assertTrue("HTTP " + code, transport(server).publish(cipher, "\"before\"", () -> {}));
+                RecordedRequest put = server.takeRequest();
+                assertEquals("PUT", put.getMethod());
+                assertEquals("/dav/%E4%BD%A0%E5%A5%BD/dottyback-encrypted-v1", put.getPath());
+                assertEquals("\"before\"", put.getHeader("If-Match"));
+                assertNull(put.getHeader("If-None-Match"));
+                assertArrayEquals(cipher, put.getBody().readByteArray());
+                assertEquals(1, server.getRequestCount());
+            }
+        }
+    }
+
+    @Test public void updateRejectsOtherStatusesWithoutRetry() throws Exception {
+        for (int code : new int[] {202, 207, 301, 302, 307, 308, 401, 403, 500, 503}) {
+            try (MockWebServer server = new MockWebServer()) {
+                server.enqueue(new MockResponse().setResponseCode(code).setHeader("Location", server.url("/redirect")));
+                IOException error = assertThrows(IOException.class, () -> transport(server).publish(new byte[] {1}, "\"before\"", () -> {}));
+                WebDavDiagnostic diagnostic = WebDavDiagnostic.from(error);
+                assertNotNull(diagnostic);
+                assertEquals(WebDavDiagnostic.Stage.PUBLISH_INDEX, diagnostic.stage);
+                assertEquals(WebDavDiagnostic.Reason.HTTP, diagnostic.reason);
+                assertEquals(code, diagnostic.httpStatus);
+                assertEquals(WebDavDiagnostic.Etag.NOT_CHECKED, diagnostic.etag);
+                RecordedRequest put = server.takeRequest();
+                assertEquals("PUT", put.getMethod());
+                assertEquals("\"before\"", put.getHeader("If-Match"));
+                assertArrayEquals(new byte[] {1}, put.getBody().readByteArray());
+                assertEquals(1, server.getRequestCount());
+            }
+        }
+    }
+
     @Test public void updateDoesNotRetryOrLoseConditionalHeader() throws Exception {
         try (MockWebServer server = new MockWebServer()) {
             server.enqueue(new MockResponse().setResponseCode(412));

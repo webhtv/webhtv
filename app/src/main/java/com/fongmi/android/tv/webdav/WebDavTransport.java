@@ -113,7 +113,7 @@ public final class WebDavTransport {
             return exchange(Stage.PUBLISH_INDEX, request(MANIFEST).header("If-Match", previous).put(payload).build(), check, response -> {
                 int code = response.code();
                 if (code == 412) return false;
-                if (code != 200 && code != 204) throw http(Stage.PUBLISH_INDEX, code);
+                if (code != 200 && code != 201 && code != 204) throw http(Stage.PUBLISH_INDEX, code);
                 return true;
             });
         }
