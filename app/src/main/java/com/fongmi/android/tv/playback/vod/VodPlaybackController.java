@@ -2,6 +2,7 @@ package com.fongmi.android.tv.playback.vod;
 
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.playback.PlaybackResult;
 
 import java.util.List;
@@ -38,6 +39,11 @@ public final class VodPlaybackController {
         pending = null;
         apply.accept(playback.result());
         return true;
+    }
+
+    public static void applyPlaybackDetails(Result result, Consumer<Vod> apply) {
+        if (result == null || result.getList().isEmpty() || result.getList().get(0) == null) return;
+        apply.accept(result.getList().get(0));
     }
 
     public void invalidate() {

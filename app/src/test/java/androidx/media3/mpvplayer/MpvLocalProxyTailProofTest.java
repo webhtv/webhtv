@@ -87,6 +87,45 @@ public class MpvLocalProxyTailProofTest {
         assertFalse("reader position reset invalidates the proof", proof.covers(3, uri, 8101, 74_267, 75_697, false));
     }
 
+    @Test public void displayClockBetweenReadEndAndLastSeekRangeKeepsProvedTail() {
+        var proof = new MpvLocalProxyTailProof();
+        String uri = "http://127.0.0.1:5000/proxy/current";
+        String earlier = "{\"eof\":true,\"eof-cached\":true,\"underrun\":false,\"reader-pts\":114.76666666666667,\"cache-end\":115.03333333333333,\"cache-duration\":0.2666666666666657,\"seekable-ranges\":[{\"start\":114.9619954648526,\"end\":115.24063492063492}]}";
+        String later = "{\"eof\":true,\"eof-cached\":true,\"underrun\":false,\"reader-pts\":115,\"cache-end\":115.03333333333333,\"cache-duration\":0.03333333333333144,\"seekable-ranges\":[{\"start\":115.21741496598639,\"end\":115.24063492063492}]}";
+        proof.update(1, uri, earlier, 1000);
+        assertTrue(proof.covers(1, uri, 1000, 114_500, 115_264, false));
+        proof.update(1, uri, later, 1250);
+        assertTrue("current display passes demux read end before the next seek point",
+                proof.covers(1, uri, 1518, 115_133, 115_264, false));
+        assertFalse("gap acceptance cannot renew the full proof's lifetime",
+                proof.covers(1, uri, 6001, 115_133, 115_264, false));
+        assertFalse(proof.covers(1, uri, 1519, 115_132, 115_264, false));
+        assertFalse(proof.covers(1, uri, 1519, 115_133, 115_265, false));
+        assertFalse(proof.covers(2, uri, 1519, 115_133, 115_264, false));
+        assertFalse(proof.covers(1, uri + "other", 1519, 115_133, 115_264, false));
+        assertFalse(proof.covers(1, uri, 1519, 115_133, 115_264, true));
+    }
+
+    @Test public void aTailGapDoesNotInventCoverageAfterDiscontinuousEvidence() {
+        var proof = new MpvLocalProxyTailProof();
+        String uri = "http://127.0.0.1:5000/proxy/current";
+        String node = "{\"eof\":true,\"eof-cached\":true,\"underrun\":false,\"reader-pts\":115,\"cache-end\":115.03333333333333,\"cache-duration\":0.03333333333333144,\"seekable-ranges\":[{\"start\":115.21741496598639,\"end\":115.24063492063492}]}";
+        proof.update(1, uri, node, 1000);
+        assertFalse(proof.covers(1, uri, 1000, 115_133, 115_264, false));
+        for (String changed : new String[]{
+                node.replace("115.24063492063492", "115.5"),
+                node.replace("\"reader-pts\":115", "\"reader-pts\":114"),
+                node.replace("\"underrun\":false", "\"underrun\":true"),
+                node.replace("\"eof\":true", "\"eof\":false"),
+                node.replace("[{", "[{\"start\":0,\"end\":1}, {")}) {
+            proof.clear();
+            proof.update(1, uri, node, 1200);
+            assertTrue(proof.covers(1, uri, 1200, 114_800, 115_264, false));
+            proof.update(1, uri, changed, 1450);
+            assertFalse(changed, proof.covers(1, uri, 1518, 115_133, 115_264, false));
+        }
+    }
+
     @Test public void generationUriAgeAndSeekingFenceEveryProof() {
         var proof = new MpvLocalProxyTailProof();
         String uri = "http://127.0.0.1:5000/cenc/owned/video.mp4";
