@@ -16,6 +16,7 @@ public final class MpvLocalProxyTailProof {
     private boolean readerEof;
     private double reader = -1, forwardEnd = -1, forwardDuration = -1;
     private long certifiedPosition = -1, certifiedDuration = -1, certifiedAt = -1;
+    private double certifiedEnd = -1;
     private boolean consumed;
 
     public synchronized void update(long generation, String uri, String json, long now) {
@@ -26,7 +27,7 @@ public final class MpvLocalProxyTailProof {
             boolean sameCertificate = this.generation == generation && java.util.Objects.equals(this.uri, uri)
                     && certifiedAt >= 0 && now >= certifiedAt && now - certifiedAt <= 5_000;
             long previousPosition = certifiedPosition, previousDuration = certifiedDuration, previousAt = certifiedAt;
-            double previousReader = reader;
+            double previousReader = reader, previousEnd = forwardEnd, previousCertifiedEnd = certifiedEnd;
             if (sameCertificate
                     && node.has("eof") && node.get("eof").getAsBoolean()
                     && node.has("underrun") && !node.get("underrun").getAsBoolean()
@@ -67,12 +68,14 @@ public final class MpvLocalProxyTailProof {
                 forwardEnd = node.get("cache-end").getAsDouble();
                 forwardDuration = node.get("cache-duration").getAsDouble();
                 if (sameCertificate && ranges.size() == 1 && Double.isFinite(reader) && reader >= previousReader
-                        && Double.isFinite(forwardEnd) && forwardEnd >= reader
+                        && Double.isFinite(forwardEnd) && forwardEnd >= reader && forwardEnd >= previousEnd
+                        && ranges.get(0).end() == previousCertifiedEnd
                         && Double.isFinite(forwardDuration) && forwardDuration > 0
                         && forwardDuration >= forwardEnd - reader) {
                     certifiedPosition = previousPosition;
                     certifiedDuration = previousDuration;
                     certifiedAt = previousAt;
+                    certifiedEnd = previousCertifiedEnd;
                 }
             }
         } catch (RuntimeException invalid) { clear(); }
@@ -115,10 +118,19 @@ public final class MpvLocalProxyTailProof {
                 && Double.isFinite(forwardEnd) && forwardEnd > position && forwardEnd >= reader
                 && Double.isFinite(forwardDuration) && forwardDuration > 0
                 && forwardDuration >= forwardEnd - reader;
+        // The display clock can pass the demux common end before the last audio seek point.
+        if (!covered && readerEof && ranges.size() == 1 && certifiedAt >= 0
+                && now >= certifiedAt && now - certifiedAt <= 5_000
+                && durationMs == certifiedDuration && positionMs >= certifiedPosition
+                && position >= forwardEnd && position < ranges.get(0).start() && terminal == certifiedEnd) {
+            certifiedPosition = positionMs;
+            return true;
+        }
         if (covered && readerEof) {
             certifiedPosition = positionMs;
             certifiedDuration = durationMs;
             certifiedAt = observedAt;
+            certifiedEnd = terminal;
         }
         return covered;
     }
@@ -132,6 +144,7 @@ public final class MpvLocalProxyTailProof {
         readerEof = false;
         reader = forwardEnd = forwardDuration = -1;
         certifiedPosition = certifiedDuration = certifiedAt = -1;
+        certifiedEnd = -1;
         consumed = false;
     }
 }

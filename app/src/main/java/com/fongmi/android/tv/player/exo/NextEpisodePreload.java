@@ -24,6 +24,7 @@ import com.fongmi.android.tv.playback.vod.NextEpisodeResolution;
 import com.fongmi.android.tv.playback.vod.isolation.VodResolveClient;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.PreloadSetting;
+import com.fongmi.android.tv.playback.vod.ShortVodTailBufferPolicy;
 import com.fongmi.android.tv.web.WebHomeInlineVodStore;
 import com.github.catvod.net.OkHttp;
 
@@ -47,6 +48,14 @@ public final class NextEpisodePreload {
     private static final long BUFFER_MS = 6_000;
     private static final Executor WORKER = Executors.newSingleThreadExecutor();
     private static Job active;
+    private static volatile ShortVodTailBufferPolicy.Permit shortVodTailPermit;
+
+    public static boolean isShortVodTailBufferAllowed(Player owner, MediaItem item,
+            PlaybackAutoContext.SessionToken session, long nowMs) {
+        var permit = shortVodTailPermit;
+        return PreloadSetting.isNextEpisodePreload() && permit != null
+                && permit.matches(owner, item, session, nowMs);
+    }
 
     public record Target(String content, String site, String line, String current, String flag, String next) {}
 
@@ -128,6 +137,7 @@ public final class NextEpisodePreload {
                 PlaybackBytePositionDataSource.snapshot(), progressive,
                 exo.isCurrentMediaItemLive(), exo.isPlayingAd(), seekPending);
         boolean proxyCacheComplete = coverage != null;
+        boolean renderedFirstFrame = firstFrame;
         if (proxyCacheComplete && exo instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv
                 && nativeMpv.hasCurrentLocalProxyReadEvidence(item, uri)) firstFrame = true;
         localProxyOrigin = proxyOrigin == null ? null : uri;
@@ -147,6 +157,11 @@ public final class NextEpisodePreload {
         long policyBuffer = tail && !seekPending ? Long.MAX_VALUE
                 : Double.isFinite(bufferedWall) ? (long) bufferedWall : 0;
         String denial = systemBlock(session);
+        boolean tailBufferAllowed = proxyOrigin != null && playing && ready && renderedFirstFrame
+                && !seekPending && !exo.isPlayingAd() && denial == null
+                && Float.isFinite(speed) && speed > 0;
+        shortVodTailPermit = ShortVodTailBufferPolicy.targetDurationMs(tailBufferAllowed, duration, position) > 0
+                ? new ShortVodTailBufferPolicy.Permit(exo, item, session, now) : null;
         boolean proxySerialResolveAllowed = LocalProxyPreloadPolicy.mayResolveSerial(uri, python,
                 proxyCacheComplete, duration > 0 && !exo.isCurrentMediaItemLive(), playing, ready, firstFrame,
                 speed, exo.isPlayingAd(), seekPending, denial == null, memory == null || !memory.preloadPaused());
@@ -569,6 +584,8 @@ public final class NextEpisodePreload {
     }
 
     public void reset() {
+        var permit = shortVodTailPermit;
+        if (permit != null && permit.owner() == player) shortVodTailPermit = null;
         cancelOwned();
         clearDraft();
         clearResolved();

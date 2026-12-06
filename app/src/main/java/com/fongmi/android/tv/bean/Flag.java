@@ -269,6 +269,7 @@ public class Flag implements Parcelable, Diffable<Flag> {
     public void mergeEpisodes(List<Episode> items, boolean rev) {
         if (items == null || items.isEmpty()) return;
         if (items == getEpisodes()) return;
+        Episode selected = isPositionValid() ? getEpisodes().get(getPosition()) : null;
         IdentityHashMap<Episode, Episode> byIdentity = new IdentityHashMap<>();
         Map<String, Episode> byUrl = new HashMap<>();
         Map<Episode, Episode> byValue = new HashMap<>();
@@ -290,7 +291,9 @@ public class Flag implements Parcelable, Diffable<Flag> {
                 mergeEpisode(target, item);
                 continue;
             }
+            if (byValue.containsKey(item)) continue;
             toAdd.add(item);
+            byValue.put(item, item);
         }
         if (!toAdd.isEmpty()) {
             if (rev) {
@@ -299,6 +302,8 @@ public class Flag implements Parcelable, Diffable<Flag> {
             } else {
                 getEpisodes().addAll(toAdd);
             }
+            if (selected != null) setPosition(indexOf(selected));
+            else if (isPositionValid()) setPosition(-1);
         }
     }
 

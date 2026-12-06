@@ -104,6 +104,7 @@ import com.fongmi.android.tv.following.FollowingSettings;
 import com.fongmi.android.tv.following.FollowingSource;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
+import com.fongmi.android.tv.playback.vod.VodArtworkState;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.player.exo.NextEpisodePreload;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
@@ -444,6 +445,10 @@ private int mAudioBackgroundRandomNonce;
     private PersonalRecommendationService.RecommendationPage mNativePersonalTmdbPage;
     private PersonalRecommendationService.RecommendationPage mNativePersonalDoubanPage;
     private PersonalRecommendationService.RecommendationPage mNativePersonalAiPage;
+    private String mDetailYear;
+    private String mDetailArea;
+    private String mDetailTypeName;
+    private final VodArtworkState mPlaybackArtwork = new VodArtworkState();
     private Map<String, View> mActionButtons;
     private final List<View> mCustomActionViews = new ArrayList<>();
     private HorizontalScrollView mCustomLeftButtons;
@@ -2805,6 +2810,9 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void invalidateVodRequests() {
+        mPlaybackArtwork.clear();
+        mArtworkRequestUrl = null;
+        mArtworkRequestOwner = null;
         resetNextEpisodePreload();
         mPendingDetailVod = null;
         mPendingPlayerResult = null;
@@ -2975,7 +2983,18 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void setText(Vod item) {
-        setDetailLyrics(item.getContent());
+        setText(item, false);
+    }
+
+    private void setText(Vod item, boolean partial) {
+        if (!partial) setDetailLyrics(item.getContent());
+        else {
+            String lyrics = getTimedLyrics(item.getContent());
+            if (!TextUtils.isEmpty(lyrics)) {
+                mDetailLyrics = lyrics;
+                if (!isAudioQueueEpisode(getPlaybackEpisode())) mInlineLyrics = lyrics;
+            }
+        }
         // 富集仍在进行时不填充会被 TMDB 覆盖的站源文本：骨架可以先揭开，
         // 但文本要等 TMDB 落定再写，避免揭开后再跳一次。
         if (isTmdbDetailEnrichmentPending()) {
@@ -2988,16 +3007,20 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         // 基于 TMDB 开关和配置是否就绪
         boolean tmdbMode = shouldUseTmdbDetailLayout();
         if (!tmdbMode) {
-            restoreDefaultVideoLayout();
-            setNativeDetailInfoVisible(true);
-            setText(mBinding.director, R.string.detail_director, item.getDirector());
-            setText(mBinding.actor, R.string.detail_actor, item.getActor());
-            setText(mBinding.remark, 0, item.getRemarks());
-            setOther(mBinding.other, item);
-            setText(mBinding.content, 0, item.getContent());
+            if (!partial) restoreDefaultVideoLayout();
+            if (!partial) setNativeDetailInfoVisible(true);
+            if (!partial || !item.getDirector().isEmpty()) setText(mBinding.director, R.string.detail_director, item.getDirector());
+            if (!partial || !item.getActor().isEmpty()) setText(mBinding.actor, R.string.detail_actor, item.getActor());
+            if (!partial || !item.getRemarks().isEmpty()) setText(mBinding.remark, 0, item.getRemarks());
+            setOther(mBinding.other, item, partial);
+            if (!partial || !item.getContent().isEmpty()) setText(mBinding.content, 0, item.getContent());
         } else {
-            applyTmdbTabletVideoLayoutIfNeeded();
-            bindTmdbTabletTopSummary(item);
+            if (!partial) applyTmdbTabletVideoLayoutIfNeeded();
+            if (!partial) bindTmdbTabletTopSummary(item);
+            else if (shouldUseTmdbTabletWideLayout()) {
+                if (!item.getRemarks().isEmpty()) setPlainText(mBinding.remark, item.getRemarks());
+                setOther(mBinding.other, item, true);
+            }
         }
         applyFusionNativeTextColors();
         updateAudioStageText();
@@ -3072,7 +3095,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setPlainText(mBinding.name, item.getName());
         setPlainText(mBinding.remark, item.getRemarks());
         setPlainText(mBinding.site, getString(R.string.detail_site, getSite().getDisplayName()));
-        setOther(mBinding.other, item);
+        setOther(mBinding.other, item, false);
         mBinding.director.setVisibility(View.GONE);
         mBinding.actor.setVisibility(View.GONE);
         mBinding.contentLayout.setVisibility(View.GONE);
@@ -3129,11 +3152,14 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         };
     }
 
-    private void setOther(TextView view, Vod item) {
+    private void setOther(TextView view, Vod item, boolean partial) {
+        if (!partial || !item.getYear().isEmpty()) mDetailYear = item.getYear();
+        if (!partial || !item.getArea().isEmpty()) mDetailArea = item.getArea();
+        if (!partial || !item.getTypeName().isEmpty()) mDetailTypeName = item.getTypeName();
         StringBuilder sb = new StringBuilder();
-        if (!item.getYear().isEmpty()) sb.append(getString(R.string.detail_year, item.getYear())).append("  ");
-        if (!item.getArea().isEmpty()) sb.append(getString(R.string.detail_area, item.getArea())).append("  ");
-        if (!item.getTypeName().isEmpty()) sb.append(getString(R.string.detail_type, item.getTypeName())).append("  ");
+        if (!TextUtils.isEmpty(mDetailYear)) sb.append(getString(R.string.detail_year, mDetailYear)).append("  ");
+        if (!TextUtils.isEmpty(mDetailArea)) sb.append(getString(R.string.detail_area, mDetailArea)).append("  ");
+        if (!TextUtils.isEmpty(mDetailTypeName)) sb.append(getString(R.string.detail_type, mDetailTypeName)).append("  ");
         view.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
         view.setText(Util.substring(sb.toString(), 2));
     }
@@ -3216,6 +3242,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         String playFlag = getEpisodePlayFlag(flag, episode);
         String previousEpisodeKey = Objects.toString(mPlaybackEpisodeKey, "");
         mPlaybackEpisodeKey = audioQueueEpisodeKey(episode);
+        mPlaybackArtwork.clear();
         mSkipKaraokeTrackAutoLoad = isMusicLike() && !TextUtils.isEmpty(previousEpisodeKey) && !TextUtils.equals(previousEpisodeKey, mPlaybackEpisodeKey);
         mInlineLyrics = getEpisodeInlineLyrics(episode);
         applyPlaybackArtwork(episode);
@@ -3644,13 +3671,15 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         SpiderDebug.log("video-flow", "player finish cost=%dms useParse=%s multi=%s msg=%s", System.currentTimeMillis() - playerStartTime, result.shouldUseParse(), result.getUrl().isMulti(), result.getMsg());
         if (result == mAppliedPlayerResult && !player().isEmpty()) return;
         mAppliedPlayerResult = result;
+        VodPlaybackController.applyPlaybackDetails(result, this::updatePlaybackDetails);
         mQualityAdapter.addAll(result);
         mQualityAdapter.setPosition(mQualityAdapter.getPosition());
         setUseParse(result.shouldUseParse());
         mBinding.swipeLayout.setRefreshing(false);
         setQualityVisible(result.getUrl().isMulti());
-        if (result.hasArtwork() && !shouldKeepPushArtwork()) setArtwork(result.getArtwork());
-        else applyPlaybackArtwork(getPlaybackEpisode());
+        if (!shouldKeepPushArtwork()) mPlaybackArtwork.set(mPlaybackEpisodeKey, result.getArtwork());
+        applyPlaybackArtwork(getPlaybackEpisode());
+        if (result.hasArtwork() && !shouldKeepPushArtwork()) setContextWall(getContextWall());
         if (result.hasPosition()) mHistory.setPosition(result.getPosition());
         if (result.hasDesc()) {
             setText(mBinding.content, 0, result.getDesc());
@@ -6350,7 +6379,8 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private void setArtwork(String url) {
         if (mHistory != null) mHistory.setVodPic(url);
-        loadArtwork(url);
+        if (mHistory == null || TextUtils.isEmpty(mPlaybackEpisodeKey)) loadArtwork(url, mPlaybackEpisodeKey);
+        else applyPlaybackArtwork(getPlaybackEpisode());
         setContextWall(getContextWall());
         updateEpisodeFallbackStillUrl();
     }
@@ -6955,11 +6985,21 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         }
     }
 
+    private void updatePlaybackDetails(Vod item) {
+        if (mHistory != null) updateVod(item, true);
+    }
+
     private void updateVod(Vod item) {
-        if (mVod != item) mSourceEpisodeSeasonCache.clear();
-        mVod = item;
-        boolean id = !item.getId().isEmpty();
-        boolean pic = !item.getPic().isEmpty();
+        updateVod(item, false);
+    }
+
+    private void updateVod(Vod item, boolean partial) {
+        if (!partial) {
+            if (mVod != item) mSourceEpisodeSeasonCache.clear();
+            mVod = item;
+        }
+        boolean id = !partial && !item.getId().isEmpty();
+        boolean pic = !item.getPic().isEmpty() && (!partial || !shouldKeepPushArtwork());
         boolean name = !item.getName().isEmpty();
         boolean keyChanged = false;
         if (id) {
@@ -6970,7 +7010,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
                 if (keyChanged) mHistory.replace(nextKey);
             }
         }
-        boolean historyReloaded = reloadHistoryAfterTmdbMatch();
+        boolean historyReloaded = !partial && reloadHistoryAfterTmdbMatch();
         if (name) mHistory.setVodName(historyVodName(item));
         if (name) mBinding.name.setText(item.getName());
         // 原生增强：TMDB 富集完成后回写题材/地区/演员/主创到 History（enrichVod 已填充 item，仅补空字段）
@@ -6978,7 +7018,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             mHistory.enrichMeta(item.getTypeName(), item.getArea(), item.getActor(), item.getDirector(), item.getYear());
         }
         // 跨源聚合：TMDB 匹配完成后把 tmdbId 盖章到 History，供列表去重与跨源续播使用（不依赖脆弱的名称回查缓存）
-        boolean tmdbIdStamped = stampHistoryTmdbId();
+        boolean tmdbIdStamped = !partial && stampHistoryTmdbId();
         updateFlag(getFlag(), item.getFlags());
         if (historyReloaded) resumeHistoryAfterTmdbMatch();
         boolean episodeTitleChanged = refreshCurrentHistoryEpisodeTitle();
@@ -6990,10 +7030,10 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (pic || name) updateKeep();
         if (id) updateNavigationKey();
         PlaybackEventCollector.get().updateHistory(mHistory);
-        setText(item);
+        setText(item, partial);
 
         // TMDB 模式：数据加载完成后填充头部面板
-        if (mTmdbHeaderView != null) {
+        if (!partial && mTmdbHeaderView != null) {
             boolean loaded = mTmdbUIAdapter != null && mTmdbUIAdapter.isLoaded();
             android.util.Log.d("VideoActivity", "updateVod - TMDB isLoaded=" + loaded);
             if (loaded) {
@@ -7695,7 +7735,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private String getEpisodeArtwork(Episode episode) {
         String queuedPic = mAudioQueuePics.get(audioQueueEpisodeKey(episode));
         if (!TextUtils.isEmpty(queuedPic)) return queuedPic;
-        return mHistory == null ? "" : mHistory.getVodPic();
+        return mPlaybackArtwork.get(audioQueueEpisodeKey(episode), mHistory == null ? "" : mHistory.getVodPic());
     }
 
     private Episode getPlaybackEpisode() {
@@ -9021,10 +9061,10 @@ private void checkOrientation() {
 
     private MediaMetadata buildMetadata() {
         String title = mHistory.getVodName();
-        String episode = getEpisode().getName();
+        String episode = getPlaybackEpisode().getName();
         boolean empty = episode.isEmpty() || title.equals(episode);
         String artist = empty ? "" : episode;
-        return PlayerManager.buildMetadata(title, artist, mHistory.getVodPic());
+        return PlayerManager.buildMetadata(title, artist, getEpisodeArtwork(getPlaybackEpisode()));
     }
 
     private void setMetadata() {

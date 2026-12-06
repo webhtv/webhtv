@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.playback.PlaybackResult;
 
 import org.junit.Test;
@@ -93,6 +94,61 @@ public class VodPlaybackControllerTest {
         third.setSelected(true);
         assertEquals(1, VodPlaybackController.selectedEpisodePosition(list));
         assertSame(first, VodPlaybackController.relativeEpisode(list, -1));
+    }
+
+    @Test
+    public void playbackDetailsIgnoreNullAndEmptyResults() {
+        var applied = new ArrayList<Vod>();
+        VodPlaybackController.applyPlaybackDetails(null, applied::add);
+        VodPlaybackController.applyPlaybackDetails(new Result(), applied::add);
+        var result = new Result();
+        result.setList(List.of());
+        VodPlaybackController.applyPlaybackDetails(result, applied::add);
+        assertTrue(applied.isEmpty());
+    }
+
+    @Test
+    public void nullFirstDetailDoesNotApplyOrScanAhead() {
+        var result = new Result();
+        result.setList(java.util.Arrays.asList(null, new Vod()));
+        var applied = new ArrayList<Vod>();
+        VodPlaybackController.applyPlaybackDetails(result, applied::add);
+        assertTrue(applied.isEmpty());
+    }
+
+    @Test
+    public void playbackDetailsApplyOnlyTheFirstReturnedObject() {
+        var first = new Vod();
+        var second = new Vod();
+        var result = new Result();
+        result.setList(List.of(first, second));
+        var applied = new ArrayList<Vod>();
+        VodPlaybackController.applyPlaybackDetails(result, applied::add);
+        assertEquals(1, applied.size());
+        assertSame(first, applied.get(0));
+    }
+
+    @Test
+    public void staleDuplicateAndInvalidatedRequestsCannotApplyDetails() {
+        var controller = new VodPlaybackController();
+        var first = VodPlayRequest.create("site", "line", "episode");
+        var latest = VodPlayRequest.create("site", "line", "episode");
+        var detail = new Vod();
+        var result = new Result();
+        result.setList(List.of(detail));
+        var applied = new ArrayList<Vod>();
+        java.util.function.Consumer<Result> apply = accepted -> VodPlaybackController.applyPlaybackDetails(accepted, applied::add);
+        controller.requestPlayer(first);
+        controller.requestPlayer(latest);
+        assertFalse(controller.applyPlayback(new PlaybackResult<>(first, result), apply));
+        assertTrue(applied.isEmpty());
+        assertTrue(controller.applyPlayback(new PlaybackResult<>(latest, result), apply));
+        assertFalse(controller.applyPlayback(new PlaybackResult<>(latest, result), apply));
+        controller.requestPlayer(first);
+        controller.invalidate();
+        assertFalse(controller.applyPlayback(new PlaybackResult<>(first, result), apply));
+        assertEquals(1, applied.size());
+        assertSame(detail, applied.get(0));
     }
 
     private static Episode selectedEpisode() {
