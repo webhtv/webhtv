@@ -173,3 +173,19 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 - 审阅差异确认只改 8 个授权文件；底部弹窗、布局和 Manifest 均无变更。云端加密、强 ETag/CAS、安全证书验证、URL 用户信息/路径拒绝与不跟随跳转保持不变。UI 仅更新中英文提示，无布局/样式回归风险，不要求新截图。
 - 已路由风险：HTTP 凭据暴露由用户明确选定，页面新增可信内网提示；滑动关闭用户明确保留。未发现新的未路由缺陷。没有改全局 HTTP/证书策略，也没有自动从 HTTPS 降级。
 当前唯一下一步：需要实际使用时安装最新 APK，并提供真实 WebDAV 服务做兼容性验证。
+
+## 2026-12-07 · C-WEBDAV-ENTRY-FOCUS（quick-fix）
+- 目标：从增强功能的真实 WebDAV 入口打开时，电视端自动聚焦地址输入框；第一次方向下键不关闭弹窗。范围限定 WebDAV 对话框、现有焦点测试与本文，不改公共弹窗/布局/关闭策略。
+- 原因与修复：原测试主动 requestFocus 掩盖了首次打开无输入焦点的问题；现在只聚焦设置入口，以遥控确认打开弹窗。生产代码在 WebDavSyncDialog.setBehavior 中先执行公共行为，再仅对 Leanback 请求 endpoint 焦点。
+- 红灯：/tmp/webdav-entry-red.log 记录初始焦点为 no-id，endpoint 断言失败；同次第一次下键进入 endpoint，未直接复现用户报告的下键关闭。
+- 绿灯：/tmp/webdav-entry-accepted.log，真实设置入口打开后 endpoint 自动聚焦，第一次下键到 username 且弹窗保持显示；完整上下导航、左右编辑光标、匿名复选框及禁用字段跳过均通过，OK (1 test)，18.498s。
+- 重开时紧接确认发送下键，验证弹窗仍在且焦点为 endpoint 或 passphrase；若按键早于窗口完成显示而仍在 endpoint，随后一次下键必须进入匿名模式下的 passphrase。测试不把未显示时注入的事件当成已由弹窗消费。
+- 测试修正：撤回与本需求无关、未证实的单次 Back 必须关闭假设，使用 dismiss 清理首个弹窗；未修改生产关闭行为。匿名模式的下一可用字段为 passphrase，不是已禁用的 username。
+- 构建与单测：/tmp/webdav-entry-accepted-build.log，离线定向 AndroidTest 构建 BUILD SUCCESSFUL in 6s；仅排除未改动 CMake tasks。现有 WebDavRuntimeDialogTest 结果为 15 tests / 0 failures / 0 errors / 0 skipped。
+- 视觉证据：同一 1920×1080 设备、主题、合成场景；Before /tmp/webdav-entry-captures/webdav-entry-before-entry.png，After /tmp/webdav-entry-captures/webdav-entry-accepted-entry.png；地址栏获得焦点下划线，无布局改动。
+- 安全与审阅：仅操控 192.168.50.3:5561；使用合成缓存配置并在 finally 恢复，不读取凭据、不清应用数据、不保存或同步；35 个原有 app/.cxx/ 脏路径不纳入修改。下键关闭现象未直接复现，已如实保留证据边界；未发现新的未路由缺陷。
+
+### Recovery anchor · C-WEBDAV-ENTRY-FOCUS
+- 验收完成：自然入口首焦点/第一次下键、双向导航和匿名重开均已有设备证据；生产仅 WebDavSyncDialog.java，回归 WebDavFocusInstrumentedTest.java，记录本文。
+- 回退锚点：父提交 d5fbcdc14289195a6cc80a8f69bcfd42f3c675c0；本次提交及唯一 recovery/C-WEBDAV-ENTRY-FOCUS/* 标签由 task_guard finish 原子收尾输出定位，不重复创建闭环文档提交。
+- 无待验代码或未解决的已确认缺陷；下一步仅完成本地提交/恢复标签并交付，不推送。

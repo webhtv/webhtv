@@ -13,7 +13,6 @@ import android.view.View;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 
-import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.dialog.WebDavSyncDialog;
 
 import org.junit.Test;
@@ -41,15 +40,18 @@ public class WebDavFocusInstrumentedTest {
                 try { cached.set(null, synthetic); }
                 catch (IllegalAccessException error) { throw new AssertionError(error); }
             });
-            Intent intent = new Intent(instrumentation.getTargetContext(), HomeActivity.class)
+            Intent intent = new Intent(instrumentation.getTargetContext(), Class.forName("com.fongmi.android.tv.ui.activity.SettingEnhanceActivity"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             activity = instrumentation.startActivitySync(intent);
             assertTrue("TV build required", com.fongmi.android.tv.utils.Util.isLeanback());
             Activity host = activity;
-            dialog = WebDavSyncDialog.create();
-            WebDavSyncDialog shown = dialog;
-            instrumentation.runOnMainSync(() -> shown.show(host));
+            instrumentation.runOnMainSync(() -> assertTrue(host.findViewById(com.fongmi.android.tv.R.id.webdavSync).requestFocus()));
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
             instrumentation.waitForIdleSync();
+            dialog = (WebDavSyncDialog) ((androidx.fragment.app.FragmentActivity) host)
+                    .getSupportFragmentManager().findFragmentByTag("webdav_sync");
+            assertNotNull("settings entry must open the WebDAV dialog", dialog);
+            WebDavSyncDialog shown = dialog;
 
             int[] path = {com.fongmi.android.tv.R.id.endpoint, com.fongmi.android.tv.R.id.username,
                     com.fongmi.android.tv.R.id.password, com.fongmi.android.tv.R.id.passphrase,
@@ -65,8 +67,18 @@ public class WebDavFocusInstrumentedTest {
                     com.fongmi.android.tv.R.id.close};
             View root = shown.getDialog().getWindow().getDecorView();
             instrumentation.runOnMainSync(() -> assertNotNull(root.findViewById(path[0])));
-            View endpoint = root.findViewById(path[0]);
-            instrumentation.runOnMainSync(() -> assertTrue("first editable control must take focus", endpoint.requestFocus()));
+            instrumentation.getUiAutomation().waitForIdle(150, 3000);
+            View initialFocus = root.findFocus();
+            capture(root, "entry");
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            instrumentation.waitForIdleSync();
+            instrumentation.getUiAutomation().waitForIdle(150, 3000);
+            capture(root, "first-down");
+            assertTrue("first Down must not dismiss the WebDAV dialog", shown.getDialog() != null && shown.getDialog().isShowing());
+            assertNotNull("opening WebDAV must focus the address field", initialFocus);
+            assertEquals("initial focus must be endpoint, not " + name(initialFocus), path[0], initialFocus.getId());
+            assertFocus(root, path[1]);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
             assertFocus(root, path[0]);
             capture(root, "endpoint");
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
@@ -129,6 +141,34 @@ public class WebDavFocusInstrumentedTest {
             assertFalse("A second Center restores anonymous without double-toggle", anonymous.isChecked());
             assertTrue(root.findViewById(path[1]).isEnabled());
             assertTrue(root.findViewById(path[2]).isEnabled());
+            instrumentation.runOnMainSync(shown::dismiss);
+            instrumentation.waitForIdleSync();
+            instrumentation.getUiAutomation().waitForIdle(150, 3000);
+            assertFalse("test cleanup must dismiss the first dialog", shown.getDialog() != null && shown.getDialog().isShowing());
+            instrumentation.runOnMainSync(() -> {
+                try { cached.set(null, new WebDavSettings.Options(synthetic.url, synthetic.username, synthetic.password,
+                        synthetic.passphrase, true, false, synthetic.modules)); }
+                catch (IllegalAccessException error) { throw new AssertionError(error); }
+                assertTrue(host.findViewById(com.fongmi.android.tv.R.id.webdavSync).requestFocus());
+            });
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            instrumentation.waitForIdleSync();
+            instrumentation.getUiAutomation().waitForIdle(150, 3000);
+            dialog = (WebDavSyncDialog) ((androidx.fragment.app.FragmentActivity) host)
+                    .getSupportFragmentManager().findFragmentByTag("webdav_sync");
+            assertNotNull("immediate Down after reopening must not dismiss", dialog);
+            assertTrue(dialog.getDialog().isShowing());
+            View reopened = dialog.getDialog().getWindow().getDecorView();
+            assertFalse("anonymous mode skips disabled username", reopened.findViewById(path[1]).isEnabled());
+            assertFalse("anonymous mode skips disabled password", reopened.findViewById(path[2]).isEnabled());
+            int focusAfterImmediateDown = reopened.findFocus() == null ? View.NO_ID : reopened.findFocus().getId();
+            assertTrue("immediate Down must retain valid focus", focusAfterImmediateDown == path[0] || focusAfterImmediateDown == path[3]);
+            if (focusAfterImmediateDown == path[0]) {
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+                assertFocus(reopened, path[3]);
+            }
+            capture(reopened, "reopen-immediate-down");
         } catch (AssertionError failure) {
             if (dialog != null && dialog.getDialog() != null && dialog.getDialog().getWindow() != null) {
                 try { capture(dialog.getDialog().getWindow().getDecorView(), "failure"); }
@@ -185,6 +225,7 @@ public class WebDavFocusInstrumentedTest {
         }
         Bundle status = new Bundle();
         status.putString("focus", name(root.findFocus()));
+        status.putString("focusClass", root.findFocus() == null ? "none" : root.findFocus().getClass().getName());
         status.putString("screenshot", file.getAbsolutePath());
         instrumentation.sendStatus(0, status);
     }
