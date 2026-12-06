@@ -176,21 +176,66 @@ public class MetadataCommentsViewTest {
         }
     }
 
-    @Test public void tvShortSummariesAreLinkedBeforeMoreWithoutOriginalLinks() {
+    @Test public void tvWholeShortRowsAreLinkedBeforeMoreWithoutOriginalLinks() {
         try (Fixture f = new Fixture(true)) {
             f.bind(state(tab(Status.READY, true, entry(Kind.SHORT, "first"), entry(Kind.SHORT, "last")),
                     tab(Status.READY, false, entry(Kind.REVIEW, "review"))));
             TextView shortTab = f.control(R.string.metadata_comments_short);
             TextView first = f.text("first"), last = f.text("last"), more = f.control(R.string.metadata_comments_view_more);
             assertNull(f.control(R.string.metadata_comments_open));
-            assertTrue(first.isFocusable());
-            assertTrue(last.isFocusable());
-            assertEquals(first.getId(), shortTab.getNextFocusDownId());
-            assertEquals(last.getId(), first.getNextFocusDownId());
-            assertEquals(more.getId(), last.getNextFocusDownId());
-            assertEquals(last.getId(), more.getNextFocusUpId());
+            View firstRow = (View) first.getParent(), lastRow = (View) last.getParent();
+            assertTrue("the whole comment owns focus", firstRow.isFocusable());
+            assertTrue(lastRow.isFocusable());
+            assertFalse("body must not remain a separate focus target", first.isFocusable());
+            assertFalse(last.isFocusable());
+            assertEquals(firstRow.getId(), shortTab.getNextFocusDownId());
+            assertEquals(lastRow.getId(), firstRow.getNextFocusDownId());
+            assertEquals(more.getId(), lastRow.getNextFocusDownId());
+            assertEquals(lastRow.getId(), more.getNextFocusUpId());
+            assertTrue(firstRow.requestFocus());
+            assertSame(firstRow, f.root.findFocus());
+            assertTrue(f.view.handlesContextualFocus(firstRow));
             f.control(R.string.metadata_comments_review).performClick();
+            assertFalse("reused review row must not keep short-row focus", firstRow.isFocusable());
+            assertFalse(f.view.handlesContextualFocus(firstRow));
             assertNotNull(f.control(R.string.metadata_comments_open));
+            assertFalse(f.text("review").isFocusable());
+        }
+    }
+
+    @Test public void phoneShortRowDoesNotAddKeyboardFocus() {
+        try (Fixture f = new Fixture(false)) {
+            f.bind(state(tab(Status.READY, true, entry(Kind.SHORT, "phone body")), tab(Status.IDLE, false)));
+            TextView body = f.text("phone body");
+            assertFalse(body.isFocusable());
+            assertFalse(((View) body.getParent()).isFocusable());
+            assertFalse(f.view.handlesContextualFocus((View) body.getParent()));
+        }
+    }
+
+    @Test public void focusingShortRowRestoresAuthorRatingAndBodyTogether() {
+        try (Fixture f = new Fixture(true)) {
+            NestedScrollView scroll = new NestedScrollView(f.activity.get());
+            scroll.setPadding(0, 8, 0, 8);
+            scroll.setClipToPadding(true);
+            ((ViewGroup) f.root.getParent()).removeView(f.root);
+            f.activity.get().setContentView(scroll);
+            scroll.addView(f.root);
+            f.root.addView(new View(f.activity.get()), new LinearLayout.LayoutParams(1, 1600));
+            f.bind(state(tab(Status.READY, true, entry(Kind.SHORT, "first"), entry(Kind.SHORT, "last")),
+                    tab(Status.IDLE, false)));
+            View row = (View) f.text("first").getParent();
+            Rect context = rectIn(scroll, row), body = rectIn(scroll, f.text("first"));
+            int height = context.height() + scroll.getPaddingTop() + scroll.getPaddingBottom() + 24;
+            scroll.layout(0, 0, 1280, height);
+            assertTrue(f.control(R.string.metadata_comments_short).requestFocus());
+            scroll.scrollTo(0, body.top - scroll.getPaddingTop());
+            assertTrue("fixture clips comment metadata", context.top < scroll.getScrollY() + scroll.getPaddingTop());
+            assertTrue(row.requestFocus());
+            assertSame(row, f.root.findFocus());
+            assertTrue("author and rating stay above body", context.top >= scroll.getScrollY() + scroll.getPaddingTop());
+            assertTrue("entire short row remains in viewport", context.bottom <=
+                    scroll.getScrollY() + scroll.getHeight() - scroll.getPaddingBottom());
         }
     }
 
@@ -204,14 +249,14 @@ public class MetadataCommentsViewTest {
                     tab(Status.IDLE, false)));
             TextView last = f.text("last"), more = f.control(R.string.metadata_comments_view_more);
             Rect lastRect = rectIn(f.root, last), actionRect = rectIn(f.root, more);
-            assertTrue(last.requestFocus());
+            assertTrue(((View) last.getParent()).requestFocus());
             assertTrue(more.requestFocus());
             assertNotNull("More must request context, not only its focused button", scroll.requested);
             assertTrue(scroll.requested.top <= lastRect.top);
             assertTrue(scroll.requested.bottom >= actionRect.bottom);
             assertTrue(scroll.requested.height() <= scroll.getHeight());
 
-            assertTrue(last.requestFocus());
+            assertTrue(((View) last.getParent()).requestFocus());
             scroll.layout(0, 0, 1280, actionRect.height() + 8);
             scroll.requested = null;
             assertTrue(more.requestFocus());

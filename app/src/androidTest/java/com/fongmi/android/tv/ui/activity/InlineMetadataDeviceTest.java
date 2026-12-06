@@ -378,7 +378,18 @@ public class InlineMetadataDeviceTest {
         else {
             ins.runOnMainSync(() -> assertTrue(shortTab.requestFocus()));
             ins.waitForIdleSync();
-            assertTrue("short category owns input before RIGHT", onUi(() -> current.getCurrentFocus() == shortTab));
+            assertTrue("short category owns input before DOWN", onUi(() -> current.getCurrentFocus() == shortTab));
+            for (int index = 0; index < 3; index++) {
+                ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+                ins.waitForIdleSync();
+                if (index == 0) capture(scenario + "-short-row-focus");
+                assertWholeShortRowFocused(comments, COMMENT + " #" + index);
+            }
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+            ins.waitForIdleSync();
+            assertWholeShortRowFocused(comments, COMMENT + " #1");
+            ins.runOnMainSync(() -> assertTrue(shortTab.requestFocus()));
+            ins.waitForIdleSync();
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
             try {
                 await(() -> onUi(() -> current.getCurrentFocus() == reviewTab), "RIGHT focuses the actual review tab");
@@ -469,6 +480,32 @@ public class InlineMetadataDeviceTest {
         assertTrue("shared non-focusable star rating in " + (review ? "reviews" : "short comments"),
                 onUi(() -> find(root, v -> v.isShown() && v.getClass().getSimpleName().equals("MetadataCommentRatingView")
                         && !v.isFocusable()) != null));
+    }
+
+    private void assertWholeShortRowFocused(MetadataCommentsView comments, String marker) {
+        ins.runOnMainSync(() -> {
+            View body = find(comments, v -> v instanceof TextView text && text.isShown()
+                    && text.getText().toString().contains(marker));
+            assertNotNull("short body " + marker, body);
+            ViewGroup row = (ViewGroup) body.getParent();
+            assertSame("whole short comment owns focus", row, current.getCurrentFocus());
+            assertFalse("body is not a separate focus target", body.isFocusable());
+            Rect bounds = new Rect();
+            assertTrue("focused row is visible", row.getGlobalVisibleRect(bounds));
+            assertEquals("entire focused row is visible", row.getHeight(), bounds.height());
+            int visibleParts = 0;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                View part = row.getChildAt(i);
+                if (!part.isShown()) continue;
+                Rect child = new Rect();
+                assertTrue("comment metadata is visible", part.getGlobalVisibleRect(child));
+                assertEquals("comment metadata is not clipped", part.getHeight(), child.height());
+                assertTrue("focus includes all comment content", bounds.contains(child));
+                assertFalse("comment metadata is not a separate focus target", part.isFocusable());
+                visibleParts++;
+            }
+            assertEquals("author/date, rating, and body share the focus row", 3, visibleParts);
+        });
     }
 
     private void assertSummaryAboveAction(MetadataCommentsView comments, String marker, View target) {

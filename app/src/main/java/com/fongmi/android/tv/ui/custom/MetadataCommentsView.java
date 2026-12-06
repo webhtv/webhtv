@@ -140,7 +140,9 @@ public final class MetadataCommentsView extends LinearLayout {
     }
 
     public boolean handlesContextualFocus(View target) {
-        return isViewMoreAction(target) || (tv && target != null && target.getParent() instanceof EntryRow row
+        return isViewMoreAction(target)
+                || (tv && target instanceof EntryRow row && row.getParent() == entries && row.isFocusable())
+                || (tv && target != null && target.getParent() instanceof EntryRow row
                 && row.getParent() == entries && target == row.open);
     }
 
@@ -285,7 +287,7 @@ public final class MetadataCommentsView extends LinearLayout {
         for (int i = 0; i < entries.getChildCount(); i++) {
             EntryRow row = (EntryRow) entries.getChildAt(i);
             if (row.getVisibility() != VISIBLE) continue;
-            if (row.body.isFocusable() && row.body.getVisibility() == VISIBLE) previous = linkAfter(previous, row.body);
+            if (row.isFocusable()) previous = linkAfter(previous, row);
             if (row.open.getVisibility() == VISIBLE) previous = linkAfter(previous, row.open);
         }
         if (action.getVisibility() == VISIBLE) previous = linkAfter(previous, action);
@@ -343,13 +345,16 @@ public final class MetadataCommentsView extends LinearLayout {
 
         EntryRow() {
             super(MetadataCommentsView.this.getContext());
+            setId(View.generateViewId());
             setOrientation(VERTICAL);
+            setOnFocusChangeListener((view, focused) -> {
+                if (focused && tv) requestContextOnScreen(this, view);
+            });
             reviewTitle = text(16, true);
             facts = text(13, false);
             rating = new MetadataCommentRatingView(getContext());
             body = text(16, false);
             body.setId(View.generateViewId());
-            MetadataCommentsStyle.row(body);
             body.setPadding(dp(6), dp(4), dp(6), dp(4));
             open = control(R.string.metadata_comments_open);
             MetadataCommentsStyle.action(open);
@@ -397,7 +402,13 @@ public final class MetadataCommentsView extends LinearLayout {
             body.setText(value.text());
             body.setVisibility(value.text().isEmpty() ? GONE : VISIBLE);
             body.setTextSize(tv ? 18 : 16);
-            body.setFocusable(tv && value.kind() == Kind.SHORT && !value.text().isEmpty());
+            boolean shortRow = tv && value.kind() == Kind.SHORT;
+            setFocusable(shortRow);
+            body.setFocusable(false);
+            setPadding(shortRow ? dp(6) : 0, shortRow ? dp(4) : 0, shortRow ? dp(6) : 0, shortRow ? dp(4) : 0);
+            body.setPadding(shortRow ? 0 : dp(6), shortRow ? 0 : dp(4), shortRow ? 0 : dp(6), shortRow ? 0 : dp(4));
+            if (shortRow) MetadataCommentsStyle.row(this);
+            else setBackground(null);
             body.setMaxLines(tv ? 3 : Integer.MAX_VALUE);
             body.setEllipsize(tv ? TextUtils.TruncateAt.END : null);
             original = value.kind() == Kind.REVIEW ? value.safeExternalUri() : null;
