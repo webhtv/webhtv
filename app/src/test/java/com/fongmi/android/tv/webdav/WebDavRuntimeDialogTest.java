@@ -87,4 +87,63 @@ public class WebDavRuntimeDialogTest {
         assertEquals(InputType.TYPE_TEXT_VARIATION_PASSWORD, view.password.getInputType() & InputType.TYPE_MASK_VARIATION);
         assertEquals(InputType.TYPE_TEXT_VARIATION_PASSWORD, view.passphrase.getInputType() & InputType.TYPE_MASK_VARIATION);
     }
+
+    @Test public void completedWarningsAndConflictsAreNotOutrightFailure() throws Exception {
+        java.lang.reflect.Method text=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("errorText",String.class); text.setAccessible(true);
+        assertNotEquals(R.string.webdav_failed,text.invoke(null,"WebDAV sync completed with warnings"));
+        assertNotEquals(R.string.webdav_failed,text.invoke(null,"WebDAV sync has conflicts"));
+    }
+    @Test public void permissionRequirementUsesSelectedModulesAndLearnedSharedRoots() throws Exception {
+        java.lang.reflect.Method method=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("needsFilePermission",java.util.Set.class,java.util.List.class,boolean.class); method.setAccessible(true);
+        for(WebDavModule module:WebDavModule.values()) {
+            boolean shared=module==WebDavModule.CONFIG || module==WebDavModule.WEB_HOME || module==WebDavModule.SPIDER;
+            assertEquals(module.name(),shared,method.invoke(null,java.util.EnumSet.of(module),java.util.Arrays.asList("app/files/login"),false));
+            assertEquals(false,method.invoke(null,java.util.EnumSet.of(module),java.util.Arrays.asList("sdcard/login"),true));
+        }
+        assertEquals(true,method.invoke(null,java.util.EnumSet.of(WebDavModule.LOGIN_STATE),java.util.Arrays.asList("sdcard/login"),false));
+    }
+    @Test public void detailedWarningsAreSafeLocalizedAndDeduplicated() throws Exception {
+        java.lang.reflect.Method method=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("warningDetails",Context.class,java.util.List.class); method.setAccessible(true);
+        String text=(String)method.invoke(null,inflate().getRoot().getContext(),java.util.Arrays.asList("spider: absent source; deletion inference disabled","spider: absent source; deletion inference disabled","password=secret /private/path"));
+        assertTrue(text,text.contains("missing or unmounted")); assertTrue(text,text.contains("not inferred")); assertTrue(text,text.contains("×2"));
+        assertFalse(text,text.contains("secret")); assertFalse(text,text.contains("/private/path")); assertFalse(text,text.contains("permission denied"));
+    }
+    @Test @Config(qualifiers="zh-rCN") public void warningReasonsAreTranslated() throws Exception {
+        java.lang.reflect.Method method=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("warningDetails",Context.class,java.util.List.class); method.setAccessible(true);
+        String text=(String)method.invoke(null,inflate().getRoot().getContext(),java.util.Arrays.asList("History capture incomplete; deletion disabled","File/secret apply failed: secret","Some local changes were not acknowledged; retry after reviewing the local data"));
+        assertTrue(text,text.contains("读取不完整")); assertTrue(text,text.contains("写入")); assertTrue(text,text.contains("本地数据")); assertFalse(text,text.contains("secret"));
+    }
+    @Test public void deniedAndStalePermissionCallbacksNeverStartAndPreserveForm() throws Exception {
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        DialogWebdavSyncBinding binding=inflate(); binding.endpoint.setText("draft endpoint");
+        java.lang.reflect.Field view=dialog.getClass().getDeclaredField("binding"); view.setAccessible(true); view.set(dialog,binding);
+        java.lang.reflect.Field pending=dialog.getClass().getDeclaredField("permissionPending"); pending.setAccessible(true); pending.set(dialog,true);
+        java.lang.reflect.Method callback=dialog.getClass().getDeclaredMethod("onFilePermission",int.class,WebDavSettings.Options.class,String[].class,boolean.class,boolean.class); callback.setAccessible(true);
+        callback.invoke(dialog,1,null,null,true,false);
+        assertTrue((Boolean)pending.get(dialog));
+        java.lang.reflect.Field added=androidx.fragment.app.Fragment.class.getDeclaredField("mAdded"); added.setAccessible(true); added.set(dialog,true);
+        java.lang.reflect.Field host=androidx.fragment.app.Fragment.class.getDeclaredField("mHost"); host.setAccessible(true);
+        host.set(dialog,new androidx.fragment.app.FragmentHostCallback<Object>(binding.getRoot().getContext(),new android.os.Handler(android.os.Looper.getMainLooper()),0) {
+            @Override public Object onGetHost() { return this; }
+        });
+        callback.invoke(dialog,0,null,null,false,false);
+        assertFalse((Boolean)pending.get(dialog));
+        assertEquals("draft endpoint",binding.endpoint.getText().toString());
+        assertEquals(binding.getRoot().getContext().getString(R.string.webdav_permission_denied),binding.status.getText().toString());
+        callback.invoke(dialog,0,null,null,true,false);
+        assertEquals(binding.getRoot().getContext().getString(R.string.webdav_permission_denied),binding.status.getText().toString());
+        java.lang.reflect.Field cached=WebDavSettings.class.getDeclaredField("cached"); cached.setAccessible(true); Object previous=cached.get(null);
+        try {
+            cached.set(null,WebDavSettings.defaults()); pending.set(dialog,true);
+            callback.invoke(dialog,0,null,null,true,false);
+            assertEquals(binding.getRoot().getContext().getString(R.string.webdav_selection_changed),binding.status.getText().toString());
+        } finally { cached.set(null,previous); }
+        java.lang.reflect.Method render=dialog.getClass().getDeclaredMethod("render",WebDavRunResult.class); render.setAccessible(true);
+        render.invoke(dialog,new WebDavRunResult(false,421,0,0,java.util.Collections.emptyList(),java.util.Arrays.asList("spider: absent source; deletion inference disabled"),"WebDAV sync completed with warnings"));
+        assertTrue(binding.status.getText().toString().contains("Partially completed"));
+        assertTrue(((android.widget.TextView)binding.conflicts.getChildAt(0)).getText().toString().contains("missing or unmounted"));
+        view.set(dialog,null); pending.set(dialog,true);
+        callback.invoke(dialog,0,null,null,true,false);
+        assertTrue((Boolean)pending.get(dialog));
+    }
 }

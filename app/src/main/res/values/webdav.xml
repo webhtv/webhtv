@@ -62,4 +62,19 @@
     <string name="webdav_error_network">Connection failed or timed out. Check connectivity, server availability and the certificate if using HTTPS, then retry.</string>
     <string name="webdav_error_server">Use a pre-created WebDAV collection supporting strong ETags, conditional PUT and MOVE. Incompatible servers are rejected without replacing local data.</string>
     <string name="webdav_error_refresh">Conflict versions changed or the run was cancelled. Sync again to refresh conflicts before choosing.</string>
+    <string name="webdav_partial">Partially completed — review the items below.</string>
+    <string name="webdav_conflicts_pending">Sync needs conflict choices; review the versions below.</string>
+    <string name="webdav_permission_needed">Selected shared files require storage access. Please respond to the permission request.</string>
+    <string name="webdav_permission_denied">Storage access was not granted. Allow file access in Android app settings, then tap Sync again. Your entries are preserved.</string>
+    <string name="webdav_selection_changed">Options changed while requesting access. Review and tap Sync again.</string>
+    <string name="webdav_source_check_failed">Could not check selected local sources. Review shared-file and login-state paths, then retry.</string>
+    <string name="webdav_warning_scope">Selected data</string>
+    <string name="webdav_warning_count"> (×%1$d)</string>
+    <string name="webdav_warning_missing">Local source is missing or unmounted. Check that the source exists and storage is mounted, then retry. Cloud deletion was not inferred; this does not prove a permission denial.</string>
+    <string name="webdav_warning_capture">Local capture is incomplete. Check the source and local data, then retry; incomplete capture does not infer deletion.</string>
+    <string name="webdav_warning_apply">Some local writes could not be confirmed. Check available storage and local data, then retry.</string>
+    <string name="webdav_warning_changed">Local data changed or could not be confirmed. Stop editing it, review the local data, then retry.</string>
+    <string name="webdav_warning_recovery">Local data changed during writing; the original was retained in private recovery storage. Review local data before retrying.</string>
+    <string name="webdav_warning_privacy">History sync is disabled by privacy settings. Enable viewing-record sync if intended, then retry.</string>
+    <string name="webdav_warning_unknown">Some items need review. Check selected sources and local data, then retry; if this persists, seek support without sharing credentials.</string>
 </resources>

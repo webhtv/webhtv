@@ -62,4 +62,19 @@
     <string name="webdav_error_network">连接失败或超时。请检查网络、服务器状态及 HTTPS 证书（如使用 HTTPS），然后重试。</string>
     <string name="webdav_error_server">请使用预先创建的 WebDAV 集合，需支持强 ETag、条件 PUT 与 MOVE。不兼容服务器会被拒绝，不替换本地数据。</string>
     <string name="webdav_error_refresh">冲突版本已变化或本轮已取消。请重新同步刷新冲突后再选择。</string>
+    <string name="webdav_partial">部分完成，请查看下方待处理事项。</string>
+    <string name="webdav_conflicts_pending">同步存在冲突，请查看下方版本并选择。</string>
+    <string name="webdav_permission_needed">所选共享文件需要存储权限，请处理授权请求。</string>
+    <string name="webdav_permission_denied">尚未获得存储权限。请在 Android 应用设置中允许文件访问后再次同步，当前填写内容已保留。</string>
+    <string name="webdav_selection_changed">授权期间选项已更改，请检查后再次点击同步。</string>
+    <string name="webdav_source_check_failed">无法检查所选本地来源，请检查共享文件和登录态路径后重试。</string>
+    <string name="webdav_warning_scope">所选数据</string>
+    <string name="webdav_warning_count">（×%1$d）</string>
+    <string name="webdav_warning_missing">本地来源缺失、未挂载或不可用。请确认来源存在且存储已挂载后重试。不会据此推断云端删除，也不能据此判断权限被拒绝。</string>
+    <string name="webdav_warning_capture">本地读取不完整。请检查来源和本地数据后重试；不会因读取不完整推断删除。</string>
+    <string name="webdav_warning_apply">部分本地写入未能确认。请检查可用存储空间和本地数据后重试。</string>
+    <string name="webdav_warning_changed">本地数据已变化或未能确认。请停止修改并检查本地数据后重试。</string>
+    <string name="webdav_warning_recovery">写入期间本地数据发生变化，原内容已保留在应用私有恢复区。请检查本地数据后重试。</string>
+    <string name="webdav_warning_privacy">隐私设置已停用历史同步。如需同步，请启用观看记录同步后重试。</string>
+    <string name="webdav_warning_unknown">部分项目需要检查。请检查所选来源和本地数据后重试；若仍出现，请寻求支持，勿提供凭据。</string>
 </resources>
