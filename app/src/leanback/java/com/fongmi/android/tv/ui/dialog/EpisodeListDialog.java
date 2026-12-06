@@ -24,9 +24,11 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.databinding.DialogEpisodeListBinding;
+import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.ui.adapter.ArrayAdapter;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
 import com.fongmi.android.tv.ui.adapter.FlagAdapter;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -83,9 +85,12 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
     protected void initView() {
         panelWidth = getPanelWidth();
         setRecyclerView();
-        flagAdapter.addAll(flags == null ? new ArrayList<>() : flags);
-        setEpisodes(getSelectedFlag());
-        binding.flag.setSelectedPosition(flagAdapter.getPosition());
+        RecyclerSafe.runAll(() -> {
+            if (binding == null) return;
+            flagAdapter.addAll(flags == null ? new ArrayList<>() : flags);
+            setEpisodes(getSelectedFlag());
+            binding.flag.setSelectedPosition(flagAdapter.getPosition());
+        }, binding.flag, binding.episode, binding.array);
     }
 
     private void setRecyclerView() {
@@ -128,14 +133,17 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
     }
 
     private void setEpisodes(Flag flag) {
-        if (flag == null) return;
-        List<Episode> episodes = flag.getEpisodes();
-        int column = EpisodeAdapter.getColumn(episodes, getEpisodeContentWidth());
-        binding.episode.setNumColumns(column);
-        episodeAdapter.setColumn(column);
-        episodeAdapter.addAll(episodes);
-        setSegments(episodes.size());
-        scrollToSelectedEpisode();
+        if (binding == null || flag == null) return;
+        RecyclerSafe.runAll(() -> {
+            if (binding == null) return;
+            List<Episode> episodes = flag.getEpisodes();
+            int column = EpisodeAdapter.getColumn(episodes, getEpisodeContentWidth());
+            binding.episode.setNumColumns(column);
+            episodeAdapter.setColumn(column);
+            episodeAdapter.addAll(episodes);
+            setSegments(episodes.size());
+            scrollToSelectedEpisode();
+        }, binding.flag, binding.episode, binding.array);
     }
 
     private void setSegments(int size) {
@@ -258,9 +266,23 @@ public class EpisodeListDialog extends BaseAlertDialog implements FlagAdapter.On
 
     @Override
     public void onItemClick(Flag item) {
+        if (getActivity() instanceof VideoActivity videoActivity) {
+            videoActivity.onItemClick(item, () -> refreshAfterFlagClick(item));
+            return;
+        }
         ((FlagAdapter.OnClickListener) requireActivity()).onItemClick(item);
-        flagAdapter.notifyItemRangeChanged(0, flagAdapter.getItemCount());
-        setEpisodes(item);
+        refreshAfterFlagClick(item);
+    }
+
+    private void refreshAfterFlagClick(Flag item) {
+        if (binding == null || !isAdded()) return;
+        RecyclerSafe.runAll(() -> {
+            if (binding == null || !isAdded()) return;
+            if (flagAdapter != null && flagAdapter.getItemCount() > 0) {
+                flagAdapter.notifyItemRangeChanged(0, flagAdapter.getItemCount());
+            }
+            setEpisodes(item);
+        }, binding.flag, binding.episode, binding.array);
     }
 
     @Override
