@@ -29,7 +29,6 @@ html, body {
 
 .bar {
     --bar-gap: 6px;
-    --bar-unit: calc((100vw - 51px) / 6);
     position: sticky;
     top: 0;
     z-index: 5;
@@ -42,20 +41,17 @@ html, body {
     flex-wrap: wrap;
 }
 
-/* 第一行 6 个按钮各占一等分；第二行：选站两等分+1间隔，搜索输入两等分+1间隔，
-   搜索按钮和设置各一等分，合计同样 6 个按钮+5 个间隔，右边缘自然对齐。 */
+/* 按钮按文字实际宽度排列，宽度够就一行，不够就自动换行；不再按固定等分拉伸。 */
 .bar > .ghost {
-    flex: 0 0 var(--bar-unit);
-    padding-left: 4px;
-    padding-right: 4px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: 0 0 auto;
+    padding-left: 10px;
+    padding-right: 10px;
 }
 
 .site-pick {
     position: relative;
-    flex: 0 0 calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
-    width: calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
+    flex: 0 0 auto;
+    max-width: 180px;
 }
 
 .site-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 100%; max-width: none; padding-left: 6px; padding-right: 6px; }
@@ -107,18 +103,19 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .search {
     display: flex;
     gap: var(--bar-gap);
-    flex: 0 0 calc(var(--bar-unit) + var(--bar-unit) + var(--bar-unit) + var(--bar-gap) + var(--bar-gap));
-    width: calc(var(--bar-unit) + var(--bar-unit) + var(--bar-unit) + var(--bar-gap) + var(--bar-gap));
-    min-width: 0;
+    flex: 1 1 150px;
+    width: auto;
+    min-width: 150px;
+    max-width: 560px;
 }
 .search input {
-    flex: 0 0 calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
-    width: calc(var(--bar-unit) + var(--bar-unit) + var(--bar-gap));
+    flex: 1 1 auto;
+    width: auto;
     min-width: 0;
     padding-left: 8px;
     padding-right: 8px;
 }
-.search .ghost { flex: 1 1 0; min-width: 0; padding-left: 0; padding-right: 0; overflow: hidden; text-overflow: ellipsis; }
+.search .ghost { flex: 0 0 auto; padding-left: 10px; padding-right: 10px; }
 
 .ghost {
     background: transparent;

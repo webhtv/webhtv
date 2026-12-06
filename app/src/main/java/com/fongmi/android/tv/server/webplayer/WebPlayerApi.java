@@ -69,12 +69,21 @@ public class WebPlayerApi implements Process {
     private static final String LIVELINK = PATH + "/livelink";
     /** 前端诊断日志：浏览器控制台用户看不到，转发到 App 日志里才拿得到。 */
     private static final String LOG = PATH + "/log";
+    /** 网页端历史/收藏：存手机端，按令牌隔离，换浏览器或换访问 IP 不会丢。 */
+    private static final String LIBRARY = PATH + "/library";
+    /** 网页端设置/站点/倍速等：同样按令牌隔离。 */
+    private static final String STORE = PATH + "/store";
+    private static final String STORE_PREF = "webplayer_store_";
+    private static final String LEGACY_LIBRARY_PREF = "webplayer_library";
+    private static final String[] STORE_KEYS = {"settings", "site", "speed", "handoff", "configKey", "configName"};
     /** 探测结果按 URL 缓存 3 分钟，避免每次起播都去读上游头部。 */
     private static final long PROBE_TTL = 3 * 60 * 1000L;
     private static final java.util.Map<String, Object[]> PROBE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
     private static final String MIME_M3U8 = "application/vnd.apple.mpegurl; charset=utf-8";
+    /** 当前请求使用的令牌；生成播放链接和写 Cookie 时都沿用它，避免多令牌时串到别的身份。 */
+    private static final ThreadLocal<String> REQUEST_TOKEN = new ThreadLocal<>();
 
     @Override
     public boolean isRequest(IHTTPSession session, String url) {
@@ -95,9 +104,12 @@ public class WebPlayerApi implements Process {
             if (url.startsWith(ASSETS)) return asset(url.substring(ASSETS.length()));
             String token = tokenOf(session);
             if (!WebPlayerToken.check(token)) return unauthorized();
+            REQUEST_TOKEN.set(token);
             if (PATH.equals(url) || (PATH + "/").equals(url)) return page();
             if (API.equals(url)) return api(session);
             if (LOG.equals(url)) return clientLog(session);
+            if (LIBRARY.equals(url)) return library(session, files, token);
+            if (STORE.equals(url)) return store(session, files, token);
             if (STREAM.equals(url)) return stream(session);
             if (CENC.equals(url)) return cenc(session);
             if (PROBE.equals(url)) return probe(session);
@@ -113,7 +125,99 @@ public class WebPlayerApi implements Process {
         } catch (Throwable e) {
             SpiderDebug.log(TAG, "doResponse error url=%s: %s", url, e.getMessage());
             return Nano.error(Response.Status.INTERNAL_ERROR, "Web player error");
+        } finally {
+            REQUEST_TOKEN.remove();
         }
+    }
+
+    /**
+     * 网页端播放历史/收藏的读写。数据存手机端偏好，局域网内任一浏览器都能读到同一份；
+     * 前端仍保留 localStorage 作断网缓存，真正写入时以这里为准。
+     */
+    private Response library(IHTTPSession session, Map<String, String> files, String token) throws Exception {
+        String kind = session.getParms().get("kind");
+        if (!"history".equals(kind) && !"favorites".equals(kind)) {
+            return Nano.error(Response.Status.BAD_REQUEST, "kind must be history or favorites");
+        }
+        android.content.SharedPreferences prefs = storePrefs(token);
+        String method = session.getMethod() == null ? "" : session.getMethod().name();
+        if ("GET".equals(method)) {
+            String list = prefs.getString(kind, "[]");
+            // 旧版把历史写在全局偏好里，只迁一次；否则用户清空后下次读取又会把旧数据带回来。
+            String migratedKey = "legacy_migrated_" + kind;
+            if (!prefs.getBoolean(migratedKey, false)) {
+                String legacy = App.get().getSharedPreferences(LEGACY_LIBRARY_PREF, 0).getString(kind, "[]");
+                if (!TextUtils.isEmpty(legacy) && !"[]".equals(legacy)) {
+                    list = legacy;
+                    prefs.edit().putString(kind, legacy).apply();
+                }
+                prefs.edit().putBoolean(migratedKey, true).apply();
+            }
+            return json("{\"list\":" + list + "}");
+        }
+        if (!"POST".equals(method)) return Nano.error(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed");
+        String body = files.get("postData");
+        if (TextUtils.isEmpty(body) || body.length() > 2 * 1024 * 1024) {
+            return Nano.error(Response.Status.BAD_REQUEST, "Invalid library body");
+        }
+        com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(body).getAsJsonObject();
+        com.google.gson.JsonArray list = root.getAsJsonArray("list");
+        if (list == null) return Nano.error(Response.Status.BAD_REQUEST, "Missing list");
+        if (list.size() > 200) {
+            com.google.gson.JsonArray trimmed = new com.google.gson.JsonArray();
+            for (int i = 0; i < 200; i++) trimmed.add(list.get(i));
+            list = trimmed;
+        }
+        prefs.edit().putString(kind, list.toString()).apply();
+        SpiderDebug.log(TAG, "library saved kind=%s size=%s", kind, list.size());
+        return json("{\"ok\":true}");
+    }
+
+    /**
+     * 网页端设置/站点/倍速等键值存储。按令牌哈希分区：同一个令牌共享一份，
+     * 换令牌就是另一份；令牌本身不落库，只存哈希。
+     */
+    private Response store(IHTTPSession session, Map<String, String> files, String token) throws Exception {
+        android.content.SharedPreferences prefs = storePrefs(token);
+        String method = session.getMethod() == null ? "" : session.getMethod().name();
+        if ("GET".equals(method)) {
+            com.google.gson.JsonObject data = new com.google.gson.JsonObject();
+            for (String key : STORE_KEYS) {
+                String value = prefs.getString(key, null);
+                if (TextUtils.isEmpty(value)) continue;
+                try {
+                    data.add(key, com.google.gson.JsonParser.parseString(value));
+                } catch (Throwable ignored) {
+                }
+            }
+            com.google.gson.JsonObject root = new com.google.gson.JsonObject();
+            root.add("data", data);
+            return json(root.toString());
+        }
+        if (!"POST".equals(method)) return Nano.error(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed");
+        String body = files.get("postData");
+        if (TextUtils.isEmpty(body) || body.length() > 512 * 1024) {
+            return Nano.error(Response.Status.BAD_REQUEST, "Invalid store body");
+        }
+        com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(body).getAsJsonObject();
+        String key = root.has("key") ? root.get("key").getAsString() : "";
+        boolean allowed = false;
+        for (String one : STORE_KEYS) if (one.equals(key)) allowed = true;
+        if (!allowed || !root.has("value")) return Nano.error(Response.Status.BAD_REQUEST, "Invalid store key");
+        String value = root.get("value").toString();
+        if (value.length() > 256 * 1024) return Nano.error(Response.Status.BAD_REQUEST, "Store value too large");
+        prefs.edit().putString(key, value).apply();
+        SpiderDebug.log(TAG, "store saved key=%s bytes=%s", key, value.length());
+        return json("{\"ok\":true}");
+    }
+
+    /** 令牌哈希只用来给偏好文件命名，不能反推出令牌。 */
+    private android.content.SharedPreferences storePrefs(String token) throws Exception {
+        java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+        byte[] bytes = digest.digest(token.getBytes(StandardCharsets.UTF_8));
+        StringBuilder id = new StringBuilder(32);
+        for (int i = 0; i < 16; i++) id.append(String.format(Locale.US, "%02x", bytes[i]));
+        return App.get().getSharedPreferences(STORE_PREF + id, 0);
     }
 
     /** 令牌来源：query 的 k，或上一轮下发的 Cookie。 */
@@ -127,6 +231,12 @@ public class WebPlayerApi implements Process {
             if (pair.length == 2 && COOKIE.equals(pair[0])) return pair[1].trim();
         }
         return "";
+    }
+
+    /** 当前请求令牌；静态资源等早于鉴权的路径回落到首选令牌。 */
+    private String currentToken() {
+        String token = REQUEST_TOKEN.get();
+        return TextUtils.isEmpty(token) ? WebPlayerToken.get() : token;
     }
 
     private Response unauthorized() {
@@ -168,7 +278,7 @@ public class WebPlayerApi implements Process {
             if (input == null) throw new IOException("asset missing: " + path);
             Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, mime, input, -1);
             response.addHeader("Cache-Control", "no-store");
-            if (withCookie) response.addHeader("Set-Cookie", COOKIE + "=" + WebPlayerToken.get() + "; Path=" + PATH + "; HttpOnly; SameSite=Lax");
+            if (withCookie) response.addHeader("Set-Cookie", COOKIE + "=" + currentToken() + "; Path=" + PATH + "; HttpOnly; SameSite=Lax");
             return response;
         } catch (Throwable e) {
             SpiderDebug.log(TAG, "serve %s failed: %s", path, e.getMessage());
@@ -872,7 +982,7 @@ public class WebPlayerApi implements Process {
         if (TextUtils.isEmpty(base)) return "";
         return base.replaceAll("/+$", "") + SMBFILE + "/" + encodeSegment(name)
                 + "?host=" + encode(host) + "&share=" + encode(share) + "&path=" + encode(path)
-                + "&k=" + WebPlayerToken.get();
+                + "&k=" + currentToken();
     }
 
     /**
@@ -1172,7 +1282,7 @@ public class WebPlayerApi implements Process {
                 url.append(STREAM).append("?u=").append(encode(target));
             }
             if (!TextUtils.isEmpty(headers)) url.append("&h=").append(encode(headers));
-            url.append("&k=").append(WebPlayerToken.get());
+            url.append("&k=").append(currentToken());
             body.append(url).append('\n');
             where = "proxy";
         }
@@ -1403,7 +1513,7 @@ public class WebPlayerApi implements Process {
         StringBuilder builder = new StringBuilder(STREAM).append("?u=").append(encode(absolute));
         if (!TextUtils.isEmpty(headers)) builder.append("&h=").append(encode(headers));
         // 改写出来的子播放列表/分片也要带令牌，否则 hls.js 拿到的全是 401，表现为黑屏。
-        builder.append("&k=").append(encode(WebPlayerToken.get()));
+        builder.append("&k=").append(encode(currentToken()));
         return builder.toString();
     }
 

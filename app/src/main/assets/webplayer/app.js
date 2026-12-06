@@ -5,12 +5,18 @@
     var TOKEN = new URLSearchParams(location.search).get('k') || '';
     var API = '/webplayer/api';
     var STREAM = '/webplayer/stream';
+    var STORE = '/webplayer/store';
+    var STORE_KEYS = {
+        settings: 'webplayer.settings', site: 'webplayer.site', speed: 'webplayer.speed',
+        handoff: 'webplayer.handoff', configKey: 'webplayer.configKey', configName: 'webplayer.configName'
+    };
 
     var state = {
         sites: [], site: '', style: null, page: 1, tid: '', mode: 'list', keyword: '',
         engine: null, group: null, index: 0, item: null, liveCtx: null, autoMuted: false,
         unmuteTried: false, bannerKind: '', progressTimer: null, progressMark: null,
         pendingSeek: 0, wantFullscreen: false, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null, hlsNativeTried: false,
+        webPageProbe: null,
         configKey: localStorage.getItem('webplayer.configKey') || '',
         configName: localStorage.getItem('webplayer.configName') || '',
         panelMode: 'site',
@@ -153,9 +159,9 @@
             osd: { res: true, time: true, progress: true },
             playOrder: ['play', 'episodes', 'prev', 'next', 'speed', 'full', 'link', 'rotate'],
             playHidden: [],
-            homeOrder: ['site', 'search', 'settings', 'home', 'live', 'file', 'smb', 'history', 'favorites'],
+            homeOrder: ['site', 'search', 'home', 'live', 'file', 'smb', 'history', 'favorites', 'settings'],
             homeHidden: [],
-            homeOrderVersion: 2
+            homeOrderVersion: 3
         };
     }
 
@@ -179,12 +185,16 @@
         if (settings.homeOrder.indexOf('search') < 0) settings.homeOrder.splice(1, 0, 'search');
         if (settings.homeOrder.indexOf('settings') < 0) settings.homeOrder.push('settings');
         // 只迁移仍保持旧默认顺序的用户；用户自己拖过的顺序原样保留。
-        if (saved.homeOrderVersion === undefined) {
-            var oldHomeOrder = ['home', 'search', 'live', 'file', 'smb', 'history', 'favorites', 'site', 'settings'];
-            var usesOldDefault = settings.homeOrder.length === oldHomeOrder.length
-                    && oldHomeOrder.every(function (key, i) { return settings.homeOrder[i] === key; });
-            if (usesOldDefault) settings.homeOrder = defaultSettings().homeOrder;
-            settings.homeOrderVersion = 2;
+        if ((Number(saved.homeOrderVersion) || 0) < 3) {
+            var legacyOrder = ['home', 'search', 'live', 'file', 'smb', 'history', 'favorites', 'site', 'settings'];
+            var v2Order = ['site', 'search', 'settings', 'home', 'live', 'file', 'smb', 'history', 'favorites'];
+            var sameOrder = function (order) {
+                return settings.homeOrder.length === order.length
+                        && order.every(function (key, i) { return settings.homeOrder[i] === key; });
+            };
+            // 只迁移仍保持旧默认顺序的用户；自己拖过的顺序保留。
+            if (sameOrder(legacyOrder) || sameOrder(v2Order)) settings.homeOrder = defaultSettings().homeOrder;
+            settings.homeOrderVersion = 3;
         }
         // 设置永远允许排序但禁止隐藏。
         settings.homeHidden = (settings.homeHidden || []).filter(function (key) { return key !== 'settings'; });
@@ -193,21 +203,12 @@
 
     function saveSettings() {
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { }
+        pushStore('settings', settings);
         applyLayout();
     }
 
     var HOME_BUTTONS = { home: 'btnHome', search: 'searchForm', live: 'btnLive', file: 'btnFile', smb: 'btnSmb', history: 'btnHistory', favorites: 'btnFavorites', site: 'sitePick', settings: 'btnSettings' };
     var PLAY_BUTTONS = { play: 'btnPlay', episodes: 'btnEpisodes', prev: 'btnPrev', next: 'btnNext', speed: 'speedSelect', full: 'btnFull', link: 'btnLink', rotate: 'btnRotate' };
-
-    /** 用实际栏宽算按钮等分，避免嵌套搜索框里的百分比各自按父宽度计算导致宽度错位。 */
-    function syncBarUnit() {
-        var bar = document.querySelector('.bar');
-        if (!bar) return;
-        var style = window.getComputedStyle(bar);
-        var inner = bar.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
-        var unit = Math.max(36, (inner - 31) / 6);
-        bar.style.setProperty('--bar-unit', unit.toFixed(2) + 'px');
-    }
 
     function applyLayout() {
         var i, key, node;
@@ -287,8 +288,99 @@
     }
 
     function saveLibrary(kind, list, callback) {
-        try { localStorage.setItem('webplayer.' + kind, JSON.stringify(list || [])); } catch (e) { }
+        var data = list || [];
+        try { localStorage.setItem('webplayer.' + kind, JSON.stringify(data)); } catch (e) { }
+        // 本机缓存保证页面秒开；真正的主存储在手机端，换浏览器/换访问 IP 也能读到。
+        pushLibrary(kind, data);
         if (callback) callback();
+    }
+
+    /** 历史/收藏写回手机端；失败不影响当前页面，下一次播放还会再写。 */
+    function pushLibrary(kind, list) {
+        try {
+            fetch(withToken('/webplayer/library?kind=' + encodeURIComponent(kind)), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                body: JSON.stringify({ list: list || [] }),
+                keepalive: true
+            }).catch(function () { });
+        } catch (e) { }
+    }
+
+    /** 设置/站点/倍速等键值写回手机端；令牌就是身份，换令牌就是另一份数据。 */
+    function pushStore(key, value) {
+        if (!STORE_KEYS[key]) return;
+        try {
+            fetch(withToken(STORE), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                body: JSON.stringify({ key: key, value: value }),
+                keepalive: true
+            }).catch(function () { });
+        } catch (e) { }
+    }
+
+    function localStoreValue(key) {
+        var raw = localStorage.getItem(STORE_KEYS[key]);
+        if (raw === null) return undefined;
+        try { return JSON.parse(raw); } catch (e) { return raw; }
+    }
+
+    /** 启动时拉取手机端设置；拉不到就完全沿用本地缓存，不阻塞进入页面。 */
+    function hydrateStore() {
+        var request = fetch(withToken(STORE), { cache: 'no-store' })
+                .then(function (res) { return res.ok ? res.json() : null; })
+                .then(function (data) {
+                    var remote = data && data.data;
+                    var hasRemote = false;
+                    if (remote && typeof remote === 'object') {
+                        Object.keys(STORE_KEYS).forEach(function (key) {
+                            if (remote[key] === undefined || remote[key] === null) return;
+                            hasRemote = true;
+                            var value = remote[key];
+                            var text = typeof value === 'string' ? value : JSON.stringify(value);
+                            try { localStorage.setItem(STORE_KEYS[key], text); } catch (e) { }
+                        });
+                    }
+                    if (!hasRemote) {
+                        // 手机端还没有这个令牌的数据：把浏览器现有设置迁上去。
+                        Object.keys(STORE_KEYS).forEach(function (key) {
+                            var value = localStoreValue(key);
+                            if (value !== undefined) pushStore(key, value);
+                        });
+                    }
+                })
+                .catch(function () { });
+        return Promise.race([request, new Promise(function (resolve) { setTimeout(resolve, 1600); })]);
+    }
+
+    function libraryHasBadText(list) {
+        return (list || []).some(function (one) {
+            try { return /\uFFFD/.test(JSON.stringify(one)); } catch (e) { return false; }
+        });
+    }
+
+    /** 从手机端拉取历史/收藏；手机端为空时把浏览器里的旧记录迁过去。 */
+    function pullLibrary(kind) {
+        return fetch(withToken('/webplayer/library?kind=' + encodeURIComponent(kind)), { cache: 'no-store' })
+                .then(function (res) { return res.ok ? res.json() : null; })
+                .then(function (data) {
+                    var local = libraryItems(kind);
+                    if (!data || !Array.isArray(data.list)) return local;
+                    // 修复前的旧版本把中文按 ASCII 解码，服务端可能已经是乱码；
+                    // 浏览器里如果还有正常记录，以本地为准并写回去，避免坏数据覆盖好数据。
+                    if (data.list.length && libraryHasBadText(data.list) && local.length && !libraryHasBadText(local)) {
+                        pushLibrary(kind, local);
+                        return local;
+                    }
+                    if (data.list.length) {
+                        try { localStorage.setItem('webplayer.' + kind, JSON.stringify(data.list)); } catch (e) { }
+                        return data.list;
+                    }
+                    if (local.length) pushLibrary(kind, local);
+                    return local;
+                })
+                .catch(function () { return libraryItems(kind); });
     }
 
     function itemRecord(item, extra) {
@@ -358,10 +450,13 @@
     }
 
     function openLibrary(kind) {
-        var list = libraryItems(kind);
-        if (!list.length) { showBanner(kind === 'history' ? '还没有播放历史' : '还没有收藏'); return; }
-        pushView({ view: 'library', kind: kind, items: list });
-        applyView();
+        busy(true);
+        pullLibrary(kind).then(function (list) {
+            busy(false);
+            if (!list.length) { showBanner(kind === 'history' ? '还没有播放历史' : '还没有收藏'); return; }
+            pushView({ view: 'library', kind: kind, items: list });
+            applyView();
+        }).catch(function () { busy(false); });
     }
 
     function renderLibrary(view) {
@@ -594,6 +689,11 @@
 
     /* ---------------- 站点与样式 ---------------- */
 
+    function rememberSite(key) {
+        localStorage.setItem('webplayer.site', key);
+        pushStore('site', key);
+    }
+
     function loadConfig() {
         busy(true);
         var localSite = localStorage.getItem('webplayer.site') || '';
@@ -774,7 +874,7 @@
             state.site = siteKey;
             state.style = siteOf(siteKey).style || null;
             updateSiteLabel();
-            localStorage.setItem('webplayer.site', siteKey);
+            rememberSite(siteKey);
             applyStyle();
         }
         var tid = String(item.vod_id || item.type_id || '');
@@ -1133,7 +1233,7 @@
                 group: { flag: '', episodes: [{ name: channel.name, url: data.target }] },
                 ep: { name: channel.name, url: data.target },
                 target: data.target, headers: data.headers || {}, drm: null, title: channel.name,
-                webChannel: true,
+                webChannel: true, webPage: real,
                 liveCtx: liveCtx ? { liveIndex: liveCtx.liveIndex, groupIndex: liveCtx.groupIndex, channelIndex: liveCtx.channelIndex } : null
             };
             hideBanner();
@@ -1144,14 +1244,27 @@
     }
 
     function openWebUrl(channel, real, reason) {
+        // 原网页里的播放器/解密由站点自己的 JS 负责；我们只能把页面交给浏览器。
+        // 自动播放和全屏受跨域与浏览器策略限制，这里用窗口特性尽力请求，不能保证。
+        var full = !!(settings && settings.autoFullscreen);
+        var features = 'popup=yes,width=' + (screen.availWidth || 360)
+                + ',height=' + (screen.availHeight || 640) + ',left=0,top=0';
+        if (full) features += ',fullscreen=yes';
         var win = null;
-        try { win = window.open(real, '_blank', 'noopener'); } catch (e) { }
+        try { win = window.open(real, '_blank', features); } catch (e) { }
         if (!win) {
             // 被浏览器拦了弹窗：退回当前窗口打开，浏览器返回键还能回来。
+            log('web page popup blocked, navigate current tab', shortUrl(real));
             location.href = real;
             return;
         }
-        showBanner('已在浏览器窗口打开网页频道：' + (channel.name || '') + (reason ? '（' + reason + '）' : ''));
+        // 这是频道配置里的可信页面；断开 opener，避免网页反过来改网播页地址。
+        try { win.opener = null; } catch (e) { }
+        if (full) {
+            // Chrome 通常忽略 fullscreen 特性；桌面窗口能靠 resizeTo 铺满，手机浏览器不保证。
+            try { win.focus(); win.moveTo(0, 0); win.resizeTo(screen.availWidth || 360, screen.availHeight || 640); } catch (e) { }
+        }
+        log('web page opened', channel.name || '', reason || '');
     }
 
     function renderLive(view) {
@@ -1462,6 +1575,7 @@
 
     function destroyEngine() {
         clearProgressWatch();
+        clearWebPageProbe();
         if (state.engine) {
             try { state.engine.destroy(); } catch (e) { }
             state.engine = null;
@@ -1494,6 +1608,103 @@
             clearTimeout(state.watchdog);
             state.watchdog = null;
         }
+    }
+
+    function clearWebPageProbe() {
+        if (state.webPageProbe) {
+            clearInterval(state.webPageProbe.timer);
+            state.webPageProbe = null;
+        }
+    }
+
+    /**
+     * 网页直播的画面体检：代理流是本站同源，才能用 canvas 读像素。
+     * 绿屏/全黑通常不是没收到数据，currentTime 会继续走，原来的“时间不前进”看门狗抓不到。
+     * 只在前 20 秒做 3~6 次连续采样，正常暗场景不因单帧误判。
+     */
+    function startWebPageProbe() {
+        var view = state.fallbackView;
+        if (!view || !view.webChannel || view.webPageOpened || state.webPageProbe) return;
+        var probe = {
+            started: Date.now(), green: 0, black: 0, noVideo: 0,
+            canvas: null, ctx: null, timer: null
+        };
+        state.webPageProbe = probe;
+        probe.timer = setInterval(function () { checkWebPageQuality(view, probe); }, 1200);
+    }
+
+    function checkWebPageQuality(view, probe) {
+        if (state.webPageProbe !== probe) return;
+        if (!state.fallbackView || state.fallbackView !== view || view.webPageOpened) return clearWebPageProbe();
+        // 只体检开头 20 秒：正常出画后不再持续读像素，避免长时间占用 CPU。
+        if (Date.now() - probe.started > 20000) return clearWebPageProbe();
+        if (el.player.hidden || el.video.paused || el.video.readyState < 2 || el.video.currentTime <= 0.5) return;
+        // 有声音、时间在走，但没有视频尺寸：只有音频轨或视频轨根本没解出来。
+        if (!el.video.videoWidth || !el.video.videoHeight) {
+            probe.noVideo++;
+            if (probe.noVideo >= 4) {
+                log('web page quality', 'no video track', 'ready=' + el.video.readyState);
+                failPlay('网页直播只有声音没有视频画面');
+            }
+            return;
+        }
+        probe.noVideo = 0;
+        if (!probe.ctx) {
+            probe.canvas = document.createElement('canvas');
+            probe.canvas.width = 160;
+            probe.canvas.height = 90;
+            probe.ctx = probe.canvas.getContext('2d', { willReadFrequently: true });
+        }
+        var data;
+        try {
+            probe.ctx.drawImage(el.video, 0, 0, probe.canvas.width, probe.canvas.height);
+            data = probe.ctx.getImageData(0, 0, probe.canvas.width, probe.canvas.height).data;
+        } catch (e) {
+            // 视频被跨域污染时读不了像素，直接停掉体检，别影响播放。
+            log('web page quality probe disabled', e && e.name);
+            clearWebPageProbe();
+            return;
+        }
+        var green = 0, black = 0, count = 0;
+        for (var i = 0; i < data.length; i += 16) {
+            var r = data[i], g = data[i + 1], b = data[i + 2];
+            count++;
+            if (g > 60 && g > r * 1.35 && g > b * 1.35) green++;
+            if (r < 18 && g < 18 && b < 18) black++;
+        }
+        var greenRatio = count ? green / count : 0;
+        var blackRatio = count ? black / count : 0;
+        if (greenRatio > 0.82) {
+            probe.green++;
+            if (probe.green >= 3) {
+                log('web page quality', 'green screen', 'ratio=' + greenRatio.toFixed(2));
+                failPlay('检测到网页直播绿屏（视频轨编码异常）');
+            }
+        } else {
+            probe.green = 0;
+        }
+        // 纯黑只在前 15 秒且连续 6 次（约 7 秒）才判；避免正常暗场误伤。
+        if (blackRatio > 0.995 && Date.now() - probe.started < 15000) {
+            probe.black++;
+            if (probe.black >= 6) {
+                log('web page quality', 'black screen', 'ratio=' + blackRatio.toFixed(2));
+                failPlay('检测到网页直播画面全黑');
+            }
+        } else {
+            probe.black = 0;
+        }
+    }
+
+    /** 网页直播流不可用时，直接切原网页；页面自己跑 JS/WASM，加密流也能解。 */
+    function webPageFallback(view, reason) {
+        if (!view || !view.webPage || view.webPageOpened) return false;
+        view.webPageOpened = true;
+        log('web page fallback', reason, shortUrl(view.webPage));
+        clearWebPageProbe();
+        clearProgressWatch();
+        destroyEngine();
+        openWebUrl({ name: view.title }, view.webPage, reason);
+        return true;
     }
 
     function clearProgressWatch() {
@@ -1533,6 +1744,7 @@
         state.engineStarted = true;
         clearWatchdog();
         startProgressWatch();
+        startWebPageProbe();
         if (state.retrying) {
             state.retrying = false;
             hideBanner();
@@ -1970,6 +2182,8 @@
         state.lastError = text || '';
         var view = state.fallbackView;
         // 直播频道的多条线路：当前线路失败就自动换下一条，最后一条才进兜底。
+        // 网页直播：能正常出画面的继续直连；绿屏、只有声音、解码失败或卡死都改走原网页。
+        if (view && view.webChannel && view.webPage && webPageFallback(view, text)) return;
         if (view && view.liveLines && retryLiveLine(view, text)) return;
         // 用"当前真正在播的地址"判断是不是代理，而不是重新算一遍 sourceUrl：
         // flv 现在默认直链，重算会永远得到直链，代理失败时就会漏掉回退。
@@ -2204,6 +2418,7 @@
     el.speedSelect.onchange = function () {
         applySpeed(el.speedSelect.value);
         localStorage.setItem('webplayer.speed', String(state.speed));
+        pushStore('speed', state.speed);
     };
 
     el.btnPlay.onclick = function () {
@@ -2563,6 +2778,7 @@
     el.fbRemember.onchange = function () {
         state.handoff = el.fbRemember.checked ? 'always' : 'ask';
         localStorage.setItem('webplayer.handoff', state.handoff);
+        pushStore('handoff', state.handoff);
         log('handoff mode', state.handoff);
     };
 
@@ -2745,6 +2961,8 @@
         state.configName = url ? (name || url) : '';
         localStorage.setItem('webplayer.configKey', state.configKey);
         localStorage.setItem('webplayer.configName', state.configName);
+        pushStore('configKey', state.configKey);
+        pushStore('configName', state.configName);
         closeSitePanel();
         state.panelMode = 'site';
         busy(true);
@@ -2788,7 +3006,7 @@
         var changed = state.site !== key;
         state.site = key;
         state.style = siteOf(key).style || null;
-        localStorage.setItem('webplayer.site', key);
+        rememberSite(key);
         api({ ac: 'site', site: key }).catch(function () { });
         updateSiteLabel();
         applyStyle();
@@ -3080,20 +3298,33 @@
         log('unhandled rejection', event.reason && event.reason.message);
     });
 
-    loadSettings();
-    applyOsdItems();
-    syncBarUnit();
-    window.addEventListener('resize', syncBarUnit);
-    state.handoff = localStorage.getItem('webplayer.handoff') === 'always' ? 'always' : 'ask';
-    updatePlayButton();
-    try { history.replaceState({ i: 0 }, ''); } catch (e) { }
-
-    try {
-        loadConfig().then(function () { return loadList(true); }).catch(function (e) {
-            showBanner(e.message || '连接手机端失败');
-            log('boot failed', e && e.message);
-        });
-    } catch (e) {
-        showFatal((e && (e.stack || e.message)) || String(e));
+    /** 手机端拉回来的设置要覆盖内存里的初始值，否则启动后仍然按旧缓存走。 */
+    function applyStoredState() {
+        state.configKey = localStorage.getItem('webplayer.configKey') || '';
+        state.configName = localStorage.getItem('webplayer.configName') || '';
+        state.speed = Number(localStorage.getItem('webplayer.speed')) || 1;
+        state.handoff = localStorage.getItem('webplayer.handoff') === 'always' ? 'always' : 'ask';
+        try { el.speedSelect.value = String(state.speed); } catch (e) { }
     }
+
+    function startWebPlayer() {
+        loadSettings();
+        applyOsdItems();
+        updatePlayButton();
+        try { history.replaceState({ i: 0 }, ''); } catch (e) { }
+        try {
+            loadConfig().then(function () { return loadList(true); }).catch(function (e) {
+                showBanner(e.message || '连接手机端失败');
+                log('boot failed', e && e.message);
+            });
+        } catch (e) {
+            showFatal((e && (e.stack || e.message)) || String(e));
+        }
+    }
+
+    // 先拉手机端同一令牌下的持久化数据，再初始化；拉取失败或超时就退回本地缓存。
+    hydrateStore().finally(function () {
+        applyStoredState();
+        startWebPlayer();
+    });
 })();

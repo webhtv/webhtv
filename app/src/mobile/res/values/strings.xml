@@ -25,6 +25,14 @@
     <string name="web_player_desc">Open this link in a browser on the same LAN. The token is required and stays in the link.</string>
     <string name="web_player_copy">Copy link</string>
     <string name="web_player_copy_done">Link copied</string>
+    <string name="web_player_token_added">Token added. Existing links still work.</string>
+    <string name="web_player_token_limit">Token limit reached</string>
+    <string name="web_player_multi_hint">Each token can connect at the same time. Adding or removing one takes effect immediately; no restart needed.</string>
+    <string name="web_player_token_label">Token %1$d</string>
+    <string name="web_player_token_delete">Delete</string>
+    <string name="web_player_token_delete_title">Delete this token?</string>
+    <string name="web_player_token_delete_message">This link stops working immediately. Other tokens are not affected.</string>
+    <string name="web_player_token_delete_done">Token deleted</string>
     <string name="web_player_regen">New token</string>
     <string name="web_player_token_custom">Custom token</string>
     <string name="web_player_token_auto">Auto token</string>
@@ -40,7 +48,7 @@
     <string name="web_player_enable">Start service</string>
     <string name="web_player_disable">Stop service</string>
     <string name="web_player_keep_hint">A notification stays while it runs and the network stays awake in the background.</string>
-    <string name="web_player_off_hint">Start the service so browsers on this LAN can open the link.</string>
+    <string name="web_player_off_hint">Start the service so browsers on this LAN can open these links.</string>
     <string name="config_download_start">Downloading config…</string>
     <string name="config_download_success">Config downloaded to tvbox/api/%1$s/</string>
     <string name="config_download_failed">Config download failed: %1$s</string>

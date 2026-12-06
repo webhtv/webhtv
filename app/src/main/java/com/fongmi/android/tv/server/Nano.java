@@ -165,7 +165,16 @@ public class Nano extends NanoHTTPD {
     private void parse(IHTTPSession session, Map<String, String> files) {
         try {
             String ct = session.getHeaders().get("content-type");
-            if (ct != null) session.getHeaders().put("content-type", ct.replace("multipart/form-data", "multipart/form-data; charset=utf-8"));
+            if (ct != null) {
+                ct = ct.replace("multipart/form-data", "multipart/form-data; charset=utf-8");
+                // NanoHTTPD 对没有 charset 的请求体默认按 ASCII 解码，中文会变成 U+FFFD。
+                // JSON 统一按 UTF-8：网页端历史/收藏里含中文站点名，按 ASCII 解码会直接破坏站点键。
+                if (ct.toLowerCase(java.util.Locale.US).startsWith("application/json")
+                        && !ct.toLowerCase(java.util.Locale.US).contains("charset=")) {
+                    ct += "; charset=utf-8";
+                }
+                session.getHeaders().put("content-type", ct);
+            }
             session.parseBody(files);
         } catch (Throwable ignored) {
         }

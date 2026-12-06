@@ -25,6 +25,14 @@
     <string name="web_player_desc">同一局域网内的浏览器打开下面的链接即可观看；链接里带令牌，不要转发给他人。</string>
     <string name="web_player_copy">复制链接</string>
     <string name="web_player_copy_done">链接已复制</string>
+    <string name="web_player_token_added">令牌已添加，旧链接仍然有效</string>
+    <string name="web_player_token_limit">令牌数量已到上限</string>
+    <string name="web_player_multi_hint">每个令牌都能同时访问；新增或删除令牌立即生效，无需重启服务。</string>
+    <string name="web_player_token_label">令牌 %1$d</string>
+    <string name="web_player_token_delete">删除</string>
+    <string name="web_player_token_delete_title">删除这个令牌？</string>
+    <string name="web_player_token_delete_message">删除后这个令牌对应的链接会立即失效，其他令牌不受影响。</string>
+    <string name="web_player_token_delete_done">令牌已删除</string>
     <string name="web_player_regen">重新生成</string>
     <string name="web_player_token_custom">自定义令牌</string>
     <string name="web_player_token_auto">自动生成</string>
@@ -40,7 +48,7 @@
     <string name="web_player_enable">开启服务</string>
     <string name="web_player_disable">停止服务</string>
     <string name="web_player_keep_hint">开启期间状态栏常驻一条通知，并保持网络唤醒，切到后台也不会断。</string>
-    <string name="web_player_off_hint">先开启服务，同一局域网内的浏览器才能打开这个链接。</string>
+    <string name="web_player_off_hint">先开启服务，同一局域网内的浏览器才能打开这些链接。</string>
     <string name="config_download_start">开始下载接口…</string>
     <string name="config_download_success">接口已下载到 tvbox/api/%1$s/</string>
     <string name="config_download_failed">接口下载失败：%1$s</string>

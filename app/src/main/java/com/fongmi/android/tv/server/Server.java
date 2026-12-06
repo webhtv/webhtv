@@ -158,9 +158,10 @@ public class Server {
      * <p>不能直接用 catvod 的 Util.getIp()：它按接口名取第一个 IPv4，既不过滤链路本地地址，
      * 也不管接口是否真的连通。电视上有线/无线并存或存在虚拟接口时，会把 169.254.x.x 或
      * 手机访问不到的地址上报出去——对端因此连不上接收端，表现就是“只有重试”而接收端
-     * 一条请求都收不到。这里优先取私有网段、排除回环与链路本地，wlan 优先。
+     * 一条请求都收不到。这里优先 192.168.*，其次 wlan 私有地址，排除回环与链路本地。
      */
     private static String hostAddress() {
+        String ip192 = null;
         String wlan = null;
         String other = null;
         try {
@@ -172,7 +173,11 @@ public class Server {
                     if (ip == null || ip.startsWith("169.254.")) continue;
                     boolean privateNet = ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.");
                     String name = nif.getName() == null ? "" : nif.getName();
-                    if (privateNet && name.startsWith("wlan")) {
+                    // 手机同时连着 Wi-Fi 和运营商网络时会有两个 IPv4，优先 192.168.*：
+                    // 浏览器的网段通常能到 192，运营商下发的 10.* 往往只在本机可用。
+                    if (ip.startsWith("192.168.")) {
+                        if (ip192 == null) ip192 = ip;
+                    } else if (privateNet && name.startsWith("wlan")) {
                         if (wlan == null) wlan = ip;
                     } else if (privateNet) {
                         if (other == null) other = ip;
@@ -184,6 +189,7 @@ public class Server {
         } catch (SocketException ignored) {
             // 枚举失败退回旧实现，不阻塞投屏
         }
+        if (ip192 != null) return ip192;
         if (wlan != null) return wlan;
         if (other != null) return other;
         return Util.getIp();
