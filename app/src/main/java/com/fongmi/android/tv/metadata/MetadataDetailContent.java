@@ -7,14 +7,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 
-public record MetadataDetailContent(List<String> photos, List<MetadataPeople.Credit> credits,
-                                    List<MetadataComments.Entry> comments, boolean commentsAvailable) {
-    public static final MetadataDetailContent EMPTY = new MetadataDetailContent(List.of(), List.of(), List.of(), false);
+public record MetadataDetailContent(List<String> photos, List<MetadataPeople.Credit> credits) {
+    public static final MetadataDetailContent EMPTY = new MetadataDetailContent(List.of(), List.of());
 
     public MetadataDetailContent {
         photos = photos == null ? List.of() : List.copyOf(photos);
         credits = credits == null ? List.of() : List.copyOf(credits);
-        comments = comments == null ? List.of() : List.copyOf(comments);
     }
 
     public List<String> mergePhotos(List<String> nativePhotos) {
@@ -68,21 +66,6 @@ public record MetadataDetailContent(List<String> photos, List<MetadataPeople.Cre
                 if (scope != null) repository.invalidatePeople(scope);
             }
         }
-        if (Thread.currentThread().isInterrupted()) return EMPTY;
-        boolean available = repository.commentsAvailable(resource);
-        List<MetadataComments.Entry> comments = List.of();
-        if (available) try {
-            var identity = repository.resolveCommentsIdentity(resource, query);
-            if (identity != null) {
-                var page = repository.comments(resource, identity, MetadataComments.Kind.SHORT, 0, query.language());
-                if (page != null) comments = page.entries();
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            return EMPTY;
-        } catch (Exception unavailable) {
-            // The inline link still offers the existing retry/pagination UI.
-        }
-        return new MetadataDetailContent(photos, credits, comments, available);
+        return Thread.currentThread().isInterrupted() ? EMPTY : new MetadataDetailContent(photos, credits);
     }
 }

@@ -20,30 +20,41 @@ public class MetadataCommentsWiringTest {
             assertFalse(host, text.contains("setTag(\"metadata_comments_action\")"));
             assertFalse(host, text.contains("setTag(\"metadata_gallery_action\")"));
             assertTrue(host, text.contains("setContentRenderer(this::applyMetadataContent)"));
-            assertTrue(host, text.contains(".showCommentsDialog()"));
+            assertTrue(host, text.contains("setCommentsRenderer(this::applyMetadataComments)"));
+            if (!host.startsWith("mobile/")) assertTrue(host, text.contains("::showCommentsDialog"));
+            assertTrue(host, text.contains("selectComments") && text.contains("requestComments"));
             assertFalse(host, text.contains("resolveCommentsIdentity("));
         }
     }
 
-    @Test public void previewIsBoundedClickableFocusableAndClearsOnDisable() throws Exception {
+    @Test public void inlineCategoriesKeepBoundedTvPreviewAndExplicitActions() throws Exception {
         String view = source("main/java/com/fongmi/android/tv/ui/custom/MetadataCommentsView.java");
-        assertTrue(view.contains("setFocusable(true)"));
-        assertFalse(view.contains("setFocusableInTouchMode(true)"));
-        assertTrue(view.contains("limit(2)"));
-        assertTrue(view.contains("setMaxLines(5)"));
-        assertTrue(view.contains("content.commentsAvailable() ? VISIBLE : GONE"));
-        assertTrue(view.contains("setOnClickListener(null)"));
-        assertFalse(view.contains("requestFocus("));
+        assertTrue(view.contains("MetadataCommentsState state"));
+        assertTrue(view.contains("TV_PREVIEW_LIMIT = 3"));
+        assertTrue(view.contains("Math.min(TV_PREVIEW_LIMIT, list.size()) : list.size()"));
+        assertTrue(view.contains("selected = Kind.SHORT"));
+        assertTrue(view.contains("if (!state.available())"));
+        assertTrue(view.contains("entries.removeAllViews()"));
+        assertTrue(view.contains("more.accept(selected)"));
+        assertTrue(view.contains("page.accept(selected)"));
+        assertTrue(view.contains("setNextFocusRightId(reviewTab.getId())"));
+        assertTrue(view.contains("safeExternalUri()"));
+        assertFalse(view.contains("NestedScrollView"));
     }
 
     @Test public void fullListRetainsScopeAndLifecycleProtections() throws Exception {
         String session = source("main/java/com/fongmi/android/tv/ui/helper/DetailMetadataSession.java");
-        assertTrue(session.contains("MetadataCommentsDialog.show(activity, engine.repository, resource, query)"));
+        assertTrue(session.contains("MetadataCommentsDialog.show(activity, comments, kind)"));
         String dialog = source("main/java/com/fongmi/android/tv/ui/dialog/MetadataCommentsDialog.java");
         assertTrue(dialog.contains("dialog.setOnDismissListener(ignored -> dispose())"));
         assertTrue(dialog.contains("unregisterOnSharedPreferenceChangeListener(preferencesChanged)"));
         assertTrue(dialog.contains("EventBus.getDefault().unregister(this)"));
         assertTrue(dialog.contains("isFinishing()") && dialog.contains("isDestroyed()"));
-        assertTrue(dialog.contains("repository.pinned(resource)"));
+        assertTrue(dialog.contains("controller.isCurrent()"));
+        assertTrue(dialog.contains("controller.observe(this::render)"));
+        String controller = source("main/java/com/fongmi/android/tv/metadata/MetadataCommentsController.java");
+        assertTrue(controller.contains("repository.pinned(resource)"));
+        assertTrue(controller.contains("revision.getAsLong() == boundRevision"));
+        assertTrue(controller.contains("expected != generation"));
     }
 }

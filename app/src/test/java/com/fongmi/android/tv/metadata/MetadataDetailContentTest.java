@@ -14,12 +14,12 @@ public class MetadataDetailContentTest {
         return new MetadataPeople.Credit(new MetadataPeople.Ref(source, id, MetadataPeople.EntityKind.PERSON), name, role, "https://example.com/face.jpg", MetadataPeople.CreditKind.CAST);
     }
     @Test public void photosKeepNativeAndAppendDistinctUrls() {
-        var content = new MetadataDetailContent(List.of("https://a/1", "https://a/2", "https://a/2"), List.of(), List.of(), false);
+        var content = new MetadataDetailContent(List.of("https://a/1", "https://a/2", "https://a/2"), List.of());
         assertEquals(List.of("https://a/1", "https://a/2"), content.mergePhotos(List.of("https://a/1")));
     }
     @Test public void identicalNamesDoNotMergeDifferentSourceIdentities() {
         var nativePerson = new TmdbPerson(42, "Same", "Actor", "", "Acting", "");
-        var content = new MetadataDetailContent(List.of(), List.of(credit(Source.TMDB, "42", "Same", "Actor"), credit(Source.DOUBAN, "42", "Same", "Actor"), credit(Source.BANGUMI, "42", "Same", "Actor")), List.of(), false);
+        var content = new MetadataDetailContent(List.of(), List.of(credit(Source.TMDB, "42", "Same", "Actor"), credit(Source.DOUBAN, "42", "Same", "Actor"), credit(Source.BANGUMI, "42", "Same", "Actor")));
         var cast = content.mergeCast(List.of(nativePerson));
         assertEquals(3, cast.size());
         assertSame(nativePerson, cast.get(0));
@@ -66,7 +66,7 @@ public class MetadataDetailContentTest {
         var actor = credit(Source.TMDB, "11", "Actor", "The Director");
         var crew = new MetadataPeople.Credit(new MetadataPeople.Ref(Source.TMDB, "12", MetadataPeople.EntityKind.PERSON), "Crew", "Stunts", "", MetadataPeople.CreditKind.CREW);
         var unknown = new MetadataPeople.Credit(new MetadataPeople.Ref(Source.DOUBAN, "13", MetadataPeople.EntityKind.PERSON), "Unknown", "Actor", "");
-        var content = new MetadataDetailContent(List.of(), List.of(actor, crew, unknown), List.of(), false);
+        var content = new MetadataDetailContent(List.of(), List.of(actor, crew, unknown));
         assertEquals(List.of("11"), content.mergeCast(List.of()).stream().map(p -> p.getMetadataRef().id()).toList());
         assertEquals(List.of("12"), content.mergeCrew(List.of()).stream().map(p -> p.getMetadataRef().id()).toList());
     }
@@ -79,7 +79,7 @@ public class MetadataDetailContentTest {
     @Test public void crewIsNotMisrepresentedAsCastAndDuplicatesAreStable() {
         var director = new MetadataPeople.Credit(new MetadataPeople.Ref(Source.DOUBAN, "33", MetadataPeople.EntityKind.PERSON), "Director", "Sound", "", MetadataPeople.CreditKind.CREW);
         var actor = credit(Source.DOUBAN, "44", "Actor", "饰 本人");
-        var content = new MetadataDetailContent(List.of(), List.of(director, director, actor), List.of(), false);
+        var content = new MetadataDetailContent(List.of(), List.of(director, director, actor));
         assertEquals(1, content.mergeCrew(List.of()).size());
         assertEquals(1, content.mergeCast(List.of()).size());
         assertEquals("33", content.mergeCrew(List.of()).get(0).getMetadataRef().id());

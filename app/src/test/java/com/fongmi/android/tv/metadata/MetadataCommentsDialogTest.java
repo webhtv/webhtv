@@ -19,6 +19,8 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.metadata.DetailMetadata.*;
 import com.fongmi.android.tv.metadata.MetadataComments.*;
+import com.fongmi.android.tv.metadata.MetadataCommentsController;
+import com.fongmi.android.tv.metadata.MetadataCommentsState.Status;
 import com.fongmi.android.tv.metadata.MetadataFieldRules;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataProvider;
@@ -86,6 +88,66 @@ public class MetadataCommentsDialogTest {
         }
     }
 
+    @Test public void sharedInFlightPageSurvivesDismissAndReopensFromTheSameCache() {
+        try (Fixture f = new Fixture(Kind.REVIEW)) {
+            assertTrue(f.binding.commentsReview.isSelected());
+            assertEquals(1, f.work.size());
+            assertFalse(((Future<?>) f.work.element()).isCancelled());
+            assertEquals(Status.LOADING, f.comments.state().tab(Kind.REVIEW).status());
+            f.runNext();
+            assertEquals(List.of("REVIEW:0"), f.calls);
+            assertEquals(1, f.count());
+            f.binding.commentsPage.performClick();
+            f.binding.commentsPage.performClick();
+            assertEquals(1, f.work.size());
+            Future<?> page = (Future<?>) f.work.element();
+            f.dialog.dismiss();
+            assertTrue(f.comments.isCurrent());
+            assertFalse(page.isCancelled());
+            f.runNext();
+            assertEquals(List.of("REVIEW:0", "REVIEW:2"), f.calls);
+            assertEquals(2, f.comments.state().tab(Kind.REVIEW).entries().size());
+            assertEquals(Status.READY, f.comments.state().tab(Kind.REVIEW).status());
+            assertEquals("Dismissed panel must stop observing", 1, f.count());
+            f.showShared(Kind.REVIEW);
+            assertTrue(f.work.isEmpty());
+            assertTrue(f.binding.commentsReview.isSelected());
+            assertEquals(2, f.count());
+        }
+    }
+
+    @Test public void activityStopDismissesAndDetachesSharedPanelWithoutClosingController() {
+        try (Fixture f = new Fixture(Kind.SHORT)) {
+            Future<?> pending = (Future<?>) f.work.element();
+            f.controller.pause().stop();
+            assertFalse(f.dialog.isShowing());
+            assertFalse(org.greenrobot.eventbus.EventBus.getDefault().isRegistered(f.dialog));
+            assertTrue(f.comments.isCurrent());
+            assertFalse(pending.isCancelled());
+            f.runNext();
+            assertEquals(1, f.comments.state().tab(Kind.SHORT).entries().size());
+            assertEquals(0, f.count());
+        }
+    }
+
+    @Test public void sharedDismissRestartsAnInitialTabCancelledBySwitching() {
+        try (Fixture f = new Fixture(Kind.SHORT)) {
+            Future<?> initial = (Future<?>) f.work.element();
+            f.binding.commentsReview.performClick();
+            assertTrue(initial.isCancelled());
+            f.runNext();
+            f.runNext();
+            assertEquals(Status.IDLE, f.comments.state().tab(Kind.SHORT).status());
+            f.dialog.dismiss();
+            assertTrue(f.comments.isCurrent());
+            assertEquals(1, f.work.size());
+            f.runNext();
+            assertEquals(List.of("REVIEW:0", "SHORT:0"), f.calls);
+            assertEquals(1, f.comments.state().tab(Kind.SHORT).entries().size());
+            assertEquals(1, f.comments.state().tab(Kind.REVIEW).entries().size());
+        }
+    }
+
     @Test public void leavingTabCancelsItsQueuedFutureAndDoesNotLoadOnRepeatedTabClick() {
         try (Fixture f = new Fixture()) {
             Future<?> shortTask = (Future<?>) f.work.element();
@@ -144,6 +206,18 @@ public class MetadataCommentsDialogTest {
         }
     }
 
+    @Test public void contradictoryEmptyPageIsRetryableNotNoComments() {
+        try (Fixture f = new Fixture()) {
+            f.contradictoryPage = true;
+            f.runNext();
+            assertEquals(f.activity.getString(R.string.metadata_comments_error), f.binding.commentsStatus.getText());
+            assertTrue(f.binding.commentsPage.performClick());
+            f.runNext();
+            assertEquals(List.of("SHORT:0", "SHORT:0"), f.calls);
+            assertEquals(1, f.count());
+        }
+    }
+
     @Test public void vodConfigEventCancelsBeforeProviderCall() {
         try (Fixture f = new Fixture()) {
             Future<?> request = (Future<?>) f.work.element();
@@ -196,6 +270,8 @@ public class MetadataCommentsDialogTest {
             assertEquals(View.VISIBLE, f.binding.commentsPage.getVisibility());
             assertEquals(f.activity.getString(R.string.metadata_comments_retry), f.binding.commentsPage.getText());
             assertTrue(f.binding.commentsPage.performClick());
+            assertEquals(View.VISIBLE, f.binding.commentsPage.getVisibility());
+            assertEquals(f.activity.getString(R.string.metadata_comments_retry), f.binding.commentsPage.getText());
             f.runNext();
             assertEquals(2, f.searchCalls);
             assertEquals(List.of("SHORT:0"), f.calls);
@@ -307,12 +383,13 @@ public class MetadataCommentsDialogTest {
         final org.robolectric.android.controller.ActivityController<FragmentActivity> controller;
         final FragmentActivity activity;
         final MetadataRepository repository;
-        final MetadataCommentsDialog dialog;
-        final DialogMetadataCommentsBinding binding;
+        final MetadataCommentsController comments;
+        MetadataCommentsDialog dialog;
+        DialogMetadataCommentsBinding binding;
         final ArrayDeque<Runnable> work = new ArrayDeque<>();
         final List<String> calls = new ArrayList<>();
         final AtomicBoolean current = new AtomicBoolean(true);
-        boolean failNext, nullNext;
+        boolean failNext, nullNext, contradictoryPage;
         IOException failure;
         Exception searchFailure;
         boolean searchMatch;
@@ -320,7 +397,11 @@ public class MetadataCommentsDialogTest {
 
         Fixture() { this(true, true, false); }
 
-        Fixture(boolean enabled, boolean pinned, boolean emptyPage) {
+        Fixture(Kind initialKind) { this(true, true, false, initialKind); }
+
+        Fixture(boolean enabled, boolean pinned, boolean emptyPage) { this(enabled, pinned, emptyPage, null); }
+
+        Fixture(boolean enabled, boolean pinned, boolean emptyPage, Kind initialKind) {
             Init.set(RuntimeEnvironment.getApplication());
             MetadataPreferences.setEnabled(enabled);
             MetadataPreferences.setWikidataEnabled(true);
@@ -344,6 +425,7 @@ public class MetadataCommentsDialogTest {
                     if (failNext) { failNext = false; throw new IOException("fixture"); }
                     if (failure != null) { var error = failure; failure = null; throw error; }
                     if (nullNext) { nullNext = false; return null; }
+                    if (contradictoryPage) { contradictoryPage = false; return new Page(kind, List.of(), 20, offset, 0); }
                     if (emptyPage) return new Page(kind, List.of(), 0, offset, 0);
                     boolean review = kind == Kind.REVIEW;
                     return new Page(kind, List.of(new Entry(Source.DOUBAN, kind, offset == 0 ? "1" : "2", "Title",
@@ -353,7 +435,20 @@ public class MetadataCommentsDialogTest {
             }), new MetadataPreferences(), source -> MetadataPreferences.isEnabled() && MetadataPreferences.isSourceEnabled(source),
                     Clock.systemUTC(), MetadataPreferences::fieldRules, MetadataPreferences::policyRevision);
             if (enabled && pinned) assertTrue(repository.pin(RESOURCE, ID));
-            dialog = MetadataCommentsDialog.show(activity, repository, RESOURCE, QUERY, work::add, current::get);
+            if (initialKind == null) {
+                comments = null;
+                dialog = MetadataCommentsDialog.show(activity, repository, RESOURCE, QUERY, work::add, current::get);
+                binding = ReflectionHelpers.getField(dialog, "binding");
+            } else {
+                comments = new MetadataCommentsController(repository, RESOURCE, QUERY, work::add,
+                        new android.os.Handler(Looper.getMainLooper())::post, current::get, MetadataPreferences::policyRevision);
+                comments.select(initialKind);
+                showShared(initialKind);
+            }
+        }
+
+        void showShared(Kind kind) {
+            dialog = MetadataCommentsDialog.show(activity, comments, kind);
             binding = ReflectionHelpers.getField(dialog, "binding");
         }
 
@@ -368,11 +463,13 @@ public class MetadataCommentsDialogTest {
         }
         @Override public void close() {
             dialog.dismiss();
+            if (comments != null) comments.close();
             repository.clear(RESOURCE);
             MetadataPreferences.setEnabled(true);
             MetadataPreferences.setWikidataEnabled(true);
             MetadataPreferences.resetFieldRules();
-            controller.pause().stop().destroy();
+            if (activity.getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) controller.pause().stop();
+            controller.destroy();
             Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idle();
         }
     }

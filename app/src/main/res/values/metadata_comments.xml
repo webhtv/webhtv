@@ -4,6 +4,8 @@
     <string name="metadata_comments_short">Short comments</string>
     <string name="metadata_comments_review">Review summaries</string>
     <string name="metadata_comments_more">Load more</string>
+    <string name="metadata_comments_view_more">See more</string>
+    <string name="metadata_comments_match">Match Douban</string>
     <string name="metadata_comments_retry">Retry</string>
     <string name="metadata_comments_close">Close</string>
     <string name="metadata_comments_open">Open original</string>

@@ -24,11 +24,18 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.TmdbPerson;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.metadata.DetailMetadata.*;
 import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.MetadataComments;
 import com.fongmi.android.tv.metadata.MetadataDetailContent;
+import com.fongmi.android.tv.metadata.MetadataFieldRules;
+import com.fongmi.android.tv.metadata.MetadataFieldRules.Field;
+import com.fongmi.android.tv.metadata.MetadataFieldRules.Mode;
+import com.fongmi.android.tv.metadata.MetadataFieldRules.Origin;
+import com.fongmi.android.tv.metadata.MetadataFieldRules.Rule;
 import com.fongmi.android.tv.metadata.MetadataPeople.*;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataProvider;
@@ -56,6 +63,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
@@ -67,15 +76,18 @@ public class InlineMetadataDeviceTest {
     private static final Ref ACTOR = new Ref(Source.DOUBAN, "701", EntityKind.PERSON);
     private static final Ref DIRECTOR = new Ref(Source.DOUBAN, "702", EntityKind.PERSON);
     private static final String COMMENT = "Deterministic inline comment: no live API.";
+    private static final String REVIEW = "Deterministic inline review: no live API.";
     private final Instrumentation ins = InstrumentationRegistry.getInstrumentation();
-    private final EnumMap<Source, Boolean> enabled = new EnumMap<>(Source.class);
     private final StringBuilder evidence = new StringBuilder();
+    private final List<String> commentRequests = new CopyOnWriteArrayList<>();
+    private final AtomicInteger shortPageAttempts = new AtomicInteger();
     private Map<Source, MetadataProvider> original;
     private Activity current;
     private ServerSocket server;
     private Thread serverThread;
     private String base, oldTmdbConfig;
-    private boolean oldEnabled, oldWiki, oldImdb, oldTmdb;
+    private boolean oldEnabled, oldWiki, oldTmdb;
+    private MetadataFieldRules oldRules;
     private int oldMode, oldTheme;
     private Resource resource;
     private MetadataDetailContent content;
@@ -85,20 +97,18 @@ public class InlineMetadataDeviceTest {
         org.junit.Assume.assumeTrue("requires isolated fixture APK", pkg.equals("com.silent.android.webhtv.meta3ephone") || pkg.equals("com.silent.android.webhtv.meta3etv"));
         org.junit.Assume.assumeTrue("requires explicit opt-in", "true".equals(InstrumentationRegistry.getArguments().getString("inlineFixture")));
         oldEnabled = MetadataPreferences.isEnabled(); oldWiki = MetadataPreferences.isWikidataEnabled();
-        oldImdb = MetadataPreferences.isImdbEnabled(); oldTmdb = Setting.isTmdbEnabled();
+        oldRules = MetadataPreferences.fieldRules(); oldTmdb = Setting.isTmdbEnabled();
         oldTmdbConfig = Setting.getTmdbConfig(); oldMode = Setting.getDetailOpenMode(); oldTheme = Setting.getDetailThemeMode();
         original = new EnumMap<>(providers());
-        for (Source source : Source.values()) {
-            enabled.put(source, MetadataPreferences.isSourceEnabled(source));
-            MetadataPreferences.setSourceEnabled(source, true);
-            providers().put(source, fixture(source));
-        }
-        MetadataPreferences.setEnabled(true); MetadataPreferences.setWikidataEnabled(false); MetadataPreferences.setImdbEnabled(false);
+        for (Source source : Source.values()) providers().put(source, fixture(source));
+        MetadataPreferences.setFieldRules(MetadataFieldRules.defaults().withRule(Field.RATING,
+                new Rule(Mode.AGGREGATE, List.of(Origin.TMDB, Origin.DOUBAN, Origin.BANGUMI))));
+        MetadataPreferences.setEnabled(true); MetadataPreferences.setWikidataEnabled(false);
         Setting.putTmdbEnabled(false); Setting.putTmdbConfig(""); MetadataAccess.repository().clearCache();
         startServer();
         content = new MetadataDetailContent(List.of(base + "/photo-one.png", base + "/photo-two.png"),
                 List.of(new Credit(ACTOR, "Fixture source actor", "Actor", base + "/actor.png", CreditKind.CAST),
-                        new Credit(DIRECTOR, "Fixture source director", "Director", base + "/director.png", CreditKind.CREW)), List.of(comment()), true);
+                        new Credit(DIRECTOR, "Fixture source director", "Director", base + "/director.png", CreditKind.CREW)));
         CountDownLatch loaded = new CountDownLatch(1); String[] error = {null};
         Config config = Config.find(base + "/config.json", 0).url(base + "/config.json").name("Inline offline fixture");
         ins.runOnMainSync(() -> VodConfig.load(config, new Callback() {
@@ -121,8 +131,8 @@ public class InlineMetadataDeviceTest {
             if (server != null) server.close(); if (serverThread != null) serverThread.join(3000);
             providers().clear(); providers().putAll(original); MetadataAccess.repository().clearCache();
             if (resource != null) MetadataAccess.repository().clear(resource);
-            for (Source source : Source.values()) MetadataPreferences.setSourceEnabled(source, enabled.get(source));
-            MetadataPreferences.setEnabled(oldEnabled); MetadataPreferences.setWikidataEnabled(oldWiki); MetadataPreferences.setImdbEnabled(oldImdb);
+            MetadataPreferences.setFieldRules(oldRules);
+            MetadataPreferences.setEnabled(oldEnabled); MetadataPreferences.setWikidataEnabled(oldWiki);
             Setting.putTmdbEnabled(oldTmdb); Setting.putTmdbConfig(oldTmdbConfig);
             Setting.putDetailOpenMode(oldMode); Setting.putDetailThemeMode(oldTheme);
         }
@@ -138,11 +148,11 @@ public class InlineMetadataDeviceTest {
         Intent intent = new Intent().setClassName(ins.getTargetContext(), name).putExtra("key", SITE).putExtra("id", VOD)
                 .putExtra("name", "Inline fixture movie").putExtra("detail_mode", standalone ? Setting.DETAIL_OPEN_ENHANCED : Setting.DETAIL_OPEN_ORIGINAL_ENHANCED)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        resource = MetadataAccess.currentResource(SITE, VOD);
+        assertTrue("pin controlled Douban identity before session binds", MetadataAccess.repository().pin(resource, PIN));
         current = ins.startActivitySync(intent);
         await(() -> onUi(() -> current == resumed() && !current.isFinishing()), "fixture detail resumed");
         await(() -> onUi(() -> session() != null && session().isBound()), "real activity metadata session bound");
-        resource = MetadataAccess.currentResource(SITE, VOD);
-        assertTrue("pin source identity for person/comment dialogs", MetadataAccess.repository().pin(resource, PIN));
         await(() -> onUi(() -> {
             int nativePeople = 0;
             for (RecyclerView list : lists()) for (Object item : adapterItems(list))
@@ -189,10 +199,7 @@ public class InlineMetadataDeviceTest {
                 && any(v -> v instanceof MetadataCommentsView && v.isShown()) != null), "source dialog dismissal refresh restores rows and comments");
         MetadataCommentsView comments = (MetadataCommentsView) onUiValue(() -> find(current.getWindow().getDecorView(), v -> v instanceof MetadataCommentsView && v.isShown()));
         assertNotNull("inline comments attached", comments);
-        assertTrue("inline comment preview populated", onUi(() -> find(comments, v -> v instanceof TextView && ((TextView) v).getText().toString().contains(COMMENT)) != null));
-        reveal(comments); capture(scenario + "-inline-comments"); activate(comments);
-        await(() -> onUi(() -> any(v -> v.getId() == id("commentsClose") && v.isShown()) != null), "inline comments opens all comments");
-        capture(scenario + "-comments-dialog"); backToDetail();
+        verifyComments(comments, scenario);
         MetadataPreferences.setEnabled(false); ins.runOnMainSync(() -> session().onStart((androidx.lifecycle.LifecycleOwner) current));
         await(() -> onUi(() -> sourceRow(ACTOR) == null && sourceRow(DIRECTOR) == null && !comments.isShown()), "policy disable removes source rows/comments");
         assertTrue("native cast preserved after disable", onUi(() -> cast.getAdapter().getItemCount() >= 1));
@@ -202,8 +209,106 @@ public class InlineMetadataDeviceTest {
         evidence.append("PASS ").append(scenario).append(" rows, identical photo list, source-person, comments, policy cleanup, ").append(phone() ? "touch" : "DPAD/back").append("\n");
     }
 
-    private MetadataComments.Entry comment() {
-        return new MetadataComments.Entry(Source.DOUBAN, MetadataComments.Kind.SHORT, "inline-comment", "", COMMENT, "Fixture reviewer", 8, 10, "2026-01-01", 3, 0, "https://movie.douban.com/subject/301/comments");
+    private void verifyComments(MetadataCommentsView comments, String scenario) throws Exception {
+        await(() -> onUi(() -> containsText(comments, COMMENT + " #0")), "real session automatically loads pinned short comments");
+        assertEquals("short page loaded once", 1, requestCount(MetadataComments.Kind.SHORT, 0));
+        assertEquals("reviews remain lazy", 0, requestCount(MetadataComments.Kind.REVIEW, 0));
+        View shortTab = onUiValue(() -> textControl(comments, R.string.metadata_comments_short));
+        View reviewTab = onUiValue(() -> textControl(comments, R.string.metadata_comments_review));
+        assertNotNull(shortTab); assertNotNull(reviewTab);
+        await(() -> onUi(() -> shortTab.getWidth() > 0 && shortTab.getHeight() > 0), "comment controls laid out");
+        if (!phone()) {
+            ins.runOnMainSync(() -> assertTrue(sourceRow(DIRECTOR).requestFocus()));
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            await(() -> onUi(() -> current.getCurrentFocus() == shortTab), "DOWN enters comments from crew row");
+        }
+        ins.runOnMainSync(() -> {
+            View parent = comments;
+            while (parent.getParent() instanceof View ancestor) {
+                parent = ancestor;
+                if (parent instanceof androidx.core.widget.NestedScrollView scroll) {
+                    Rect rect = new Rect(0, 0, comments.getWidth(), 1);
+                    scroll.offsetDescendantRectToMyCoords(comments, rect);
+                    scroll.scrollTo(0, Math.max(0, rect.top - 12));
+                    break;
+                }
+            }
+        });
+        await(() -> onUi(() -> {
+            Rect visible = new Rect();
+            return shortTab.getGlobalVisibleRect(visible) && visible.height() == shortTab.getHeight();
+        }), "comment category visible before evidence capture");
+        capture(scenario + "-inline-comments");
+        if (phone()) activate(reviewTab);
+        else {
+            ins.runOnMainSync(() -> assertTrue(shortTab.requestFocus()));
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            await(() -> onUi(() -> current.getCurrentFocus() == reviewTab), "RIGHT focuses the actual review tab");
+        }
+        await(() -> onUi(() -> containsText(comments, REVIEW + " #0")), "review tab lazily loads offline review page");
+        if (!phone()) {
+            assertTrue("async review result preserves focused tab", onUi(() -> current.getCurrentFocus() == reviewTab));
+            assertFalse("TV review preview caps at three", onUi(() -> containsText(comments, REVIEW + " #3")));
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+            await(() -> onUi(() -> current.getCurrentFocus() == shortTab && containsText(comments, COMMENT + " #0")), "LEFT restores short tab and its page");
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            await(() -> onUi(() -> current.getCurrentFocus() == reviewTab), "RIGHT returns to loaded review tab");
+            View more = onUiValue(() -> textControl(comments, R.string.metadata_comments_view_more));
+            downTo(more);
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            await(() -> onUi(() -> any(v -> v.getId() == id("commentsReview") && v.isSelected() && v.isShown()) != null), "full panel opens at reviews");
+            capture(scenario + "-comments-dialog"); backToDetail();
+            await(() -> onUi(() -> current.getCurrentFocus() == more), "Back returns to the real inline source focus");
+        }
+        assertEquals("review page shared across tab and panel", 1, requestCount(MetadataComments.Kind.REVIEW, 0));
+        activate(shortTab);
+        await(() -> onUi(() -> containsText(comments, COMMENT + " #0")), "return to cached short comments");
+        View page;
+        if (phone()) page = onUiValue(() -> textControl(comments, R.string.metadata_comments_more));
+        else {
+            View more = onUiValue(() -> textControl(comments, R.string.metadata_comments_view_more));
+            downTo(more);
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            await(() -> onUi(() -> any(v -> v.getId() == id("commentsShort") && v.isSelected() && v.isShown()) != null), "full panel opens at short comments");
+            page = onUiValue(() -> any(v -> v.getId() == id("commentsPage") && v.isShown()));
+        }
+        assertNotNull(page); activate(page);
+        await(() -> onUi(() -> page instanceof TextView text && text.getText().toString().equals(current.getString(R.string.metadata_comments_retry))), "failed second page exposes retry");
+        assertTrue("error preserves already read entries", onUi(() -> containsText(comments, COMMENT + " #0")));
+        capture(scenario + "-comments-page-error"); activate(page);
+        await(() -> requestCount(MetadataComments.Kind.SHORT, 5) == 2, "retry uses original offset");
+        await(() -> onUi(() -> phone() ? containsText(comments, COMMENT + " #5") :
+                any(v -> v.getId() == id("commentsList") && v instanceof RecyclerView list && list.getAdapter().getItemCount() == 6) != null), "second page recovers without losing first page");
+        capture(scenario + "-comments-page-recovered");
+        if (!phone()) backToDetail();
+        assertEquals("no duplicate first-page fetch after opening panels", 1, requestCount(MetadataComments.Kind.SHORT, 0));
+        evidence.append("PASS shared comments ").append(commentRequests).append("; retry preserved offset=5\n");
+    }
+
+    private int requestCount(MetadataComments.Kind kind, int offset) {
+        String expected = resource.vodId() + ":" + kind + ":" + offset;
+        return (int) commentRequests.stream().filter(expected::equals).count();
+    }
+    private boolean containsText(View root, String text) {
+        return find(root, v -> v instanceof TextView label && label.isShown() && label.getText().toString().contains(text)) != null;
+    }
+    private View textControl(View root, int string) {
+        return find(root, v -> v instanceof TextView label && label.isShown() && label.getText().toString().equals(current.getString(string)));
+    }
+    private void downTo(View target) throws Exception {
+        assertNotNull("inline more action", target);
+        for (int step = 0; step < 5 && !onUi(() -> current.getCurrentFocus() == target); step++) {
+            ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            ins.waitForIdleSync();
+        }
+        assertTrue("real DPAD_DOWN reaches inline more action", onUi(() -> current.getCurrentFocus() == target));
+    }
+
+    private MetadataComments.Entry comment(MetadataComments.Kind kind, int index) {
+        String marker = kind == MetadataComments.Kind.SHORT ? COMMENT : REVIEW;
+        return new MetadataComments.Entry(Source.DOUBAN, kind, kind + "-" + index,
+                kind == MetadataComments.Kind.REVIEW ? "Fixture review " + index : "", marker + " #" + index,
+                "Fixture reviewer " + index, 8, 10, "2026-01-01", 3, 0, "https://movie.douban.com/subject/301/comments");
     }
     private MetadataProvider fixture(Source source) {
         return new MetadataProvider() {
@@ -213,7 +318,18 @@ public class InlineMetadataDeviceTest {
             public List<Credit> people(Resource r, Identity i, String language) { return source == Source.DOUBAN && content != null ? content.credits() : List.of(); }
             public List<String> photos(Resource r, Identity i, String language) { return source == Source.DOUBAN && content != null ? content.photos() : List.of(); }
             public Person person(Resource r, Ref ref, String language) { return new Person(ref, "Fixture source actor", "Fixture source biography", List.of(), ""); }
-            public MetadataComments.Page comments(Resource r, Identity i, MetadataComments.Kind kind, int offset, String language) { return new MetadataComments.Page(kind, offset == 0 ? List.of(comment()) : List.of(), 1, offset, offset == 0 ? 1 : 0); }
+            public MetadataComments.Page comments(Resource r, Identity i, MetadataComments.Kind kind, int offset, String language) {
+                assertEquals(Source.DOUBAN, source);
+                assertEquals("session must use the controlled Douban pin", PIN, i);
+                commentRequests.add(r.vodId() + ":" + kind + ":" + offset);
+                if (kind == MetadataComments.Kind.SHORT && offset == 5 && shortPageAttempts.getAndIncrement() == 0)
+                    throw new IllegalStateException("offline fixture: retry the same short-comment page");
+                int total = kind == MetadataComments.Kind.SHORT ? 6 : 4;
+                int count = Math.max(0, Math.min(MetadataComments.PAGE_SIZE, total - offset));
+                List<MetadataComments.Entry> entries = new ArrayList<>();
+                for (int index = offset; index < offset + count; index++) entries.add(comment(kind, index));
+                return new MetadataComments.Page(kind, entries, total, offset, count);
+            }
         };
     }
 
@@ -313,7 +429,7 @@ public class InlineMetadataDeviceTest {
         assertTrue("back preserves detail", onUi(() -> current == resumed() && !current.isFinishing()));
         if (!phone()) assertNotNull("TV focus retained after back", onUiValue(() -> current.getWindow().getDecorView().findFocus()));
     }
-    private boolean phone() { return ins.getTargetContext().getPackageName().endsWith("phone"); }
+    private boolean phone() { return BuildConfig.FLAVOR.contains("mobile"); }
     private int id(String name) { return ins.getTargetContext().getResources().getIdentifier(name, "id", ins.getTargetContext().getPackageName()); }
     private Activity resumed() { var activities = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED); return activities.isEmpty() ? null : activities.iterator().next(); }
     private boolean onUi(BooleanSupplier supplier) { boolean[] value = {false}; ins.runOnMainSync(() -> value[0] = supplier.getAsBoolean()); return value[0]; }

@@ -163,7 +163,17 @@ public class MobileMetadataWiringTest {
         assertTrue(refresh.contains("inflateContentOnly(mBinding.contentLayout)"));
         assertTrue(refresh.contains("mMetadataContentHeader.setMetadataContent(mMetadataContent)"));
         assertTrue(refresh.contains("mMetadataSession.showPerson(person)"));
-        assertTrue(refresh.contains("mMetadataSession.showCommentsDialog()"));
+        assertTrue(source.indexOf("mMetadataSession.setCommentsRenderer(this::applyMetadataComments)") > callback);
+        assertTrue(refresh.contains("mMetadataCommentsState.available()"));
+        String comments = block(source, "private void applyMetadataComments(MetadataCommentsState state)");
+        assertTrue(comments.contains("isMetadataSessionBound()"));
+        assertTrue(comments.contains("bindMetadataComments(mTmdbHeaderView)"));
+        assertTrue(comments.contains("bindMetadataComments(mMetadataContentHeader)"));
+        String bindComments = block(source, "private void bindMetadataComments(");
+        assertTrue(bindComments.contains("mMetadataSession::selectComments"));
+        assertTrue(bindComments.contains("mMetadataSession::requestComments"));
+        assertTrue(bindComments.contains("this::showMetadataMatch"));
+        assertFalse(bindComments.contains("showCommentsDialog"));
         for (String name : new String[]{"MetadataGallery", "metadataPeople", "initMetadataCommentsAction", "initMetadataHeaderCommentsAction", "mMetadataPhotos"}) {
             assertFalse(name, source.contains(name));
         }
@@ -206,8 +216,11 @@ public class MobileMetadataWiringTest {
         assertFalse(mount.contains("isLoaded()"));
         String render = block(header, "private void renderMetadataContent()");
         assertFalse(render.contains("isLoaded()"));
-        assertTrue(render.contains("comments.bind(metadataContent, metadataCommentsAction)"));
-        assertTrue(render.contains("comments.setTextColors("));
+        assertTrue(render.contains("renderMetadataComments()"));
+        String comments = block(header, "private void renderMetadataComments()");
+        assertFalse(comments.contains("isLoaded()"));
+        assertTrue(comments.contains("comments.bind(metadataCommentsState, false,"));
+        assertTrue(comments.contains("comments.setTextColors("));
         String layout = source("app/src/main/res/layout/view_tmdb_header.xml");
         assertTrue(layout.contains("com.fongmi.android.tv.ui.custom.MetadataCommentsView"));
         assertTrue(layout.indexOf("@+id/tmdbPhotos") < layout.indexOf("@+id/tmdbCommentsSection"));

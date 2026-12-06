@@ -3,11 +3,14 @@ package com.fongmi.android.tv.ui.helper;
 import android.app.Application;
 import androidx.fragment.app.FragmentActivity;
 import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.DetailMetadata;
 import com.fongmi.android.tv.metadata.DetailMetadata.*;
+import com.fongmi.android.tv.metadata.MetadataComments.Entry;
 import com.fongmi.android.tv.metadata.MetadataComments.Kind;
 import com.fongmi.android.tv.metadata.MetadataComments.Page;
+import com.fongmi.android.tv.metadata.MetadataCommentsState;
+import com.fongmi.android.tv.metadata.MetadataCommentsState.Status;
+import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataProvider;
 import com.fongmi.android.tv.metadata.MetadataRepository;
 import com.github.catvod.Init;
@@ -16,113 +19,203 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.util.ReflectionHelpers;
 import java.time.Clock;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Future;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @Config(sdk = 28, application = Application.class)
+@LooperMode(LooperMode.Mode.PAUSED)
 public class MetadataCommentsSessionTest {
-    @Test public void bindUpdateAndPhotosNeverScheduleComments() {
+    @Test public void withoutCommentsRendererBindUpdateAndPhotosNeverScheduleComments() throws Exception {
         try (Fixture f = new Fixture()) {
             f.bind("1");
             f.drain();
             f.session.updateTmdb(DetailMetadata.EMPTY);
             f.drain();
             assertTrue(f.photoCalls > 0);
-            assertEquals(0, f.commentCalls);
+            assertTrue(f.commentCalls.isEmpty());
             assertNull(ReflectionHelpers.getField(f.session, "commentsDialog"));
         }
     }
 
-    @Test public void bindResetStopAndCloseCancelTheOpenPanelFuture() throws InterruptedException {
+    @Test public void registeredRendererAutomaticallyLoadsShortCommentsBeforePhotosFinish() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.registerComments();
+            f.bind("1");
+            f.work.removeFirst().run();
+            assertEquals(Status.LOADING, f.latest().shortComments().status());
+            assertEquals(Status.IDLE, f.latest().reviews().status());
+            f.awaitPending();
+            ShadowLooper.idleMainLooper();
+            assertEquals(List.of(Kind.SHORT), f.commentCalls);
+            assertEquals(Status.READY, f.latest().shortComments().status());
+            assertEquals("1-SHORT", f.latest().shortComments().entries().get(0).text());
+            assertEquals("comments must not await the photo job", 0, f.photoCalls);
+            assertFalse("photo job remains independently queued", f.work.isEmpty());
+            f.drain();
+            assertTrue(f.photoCalls > 0);
+            assertEquals(List.of(Kind.SHORT), f.commentCalls);
+        }
+    }
+
+    @Test public void inlineAndDialogSharePagesAndReviewsRemainLazyUntilSelected() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.registerComments();
+            f.bind("1");
+            f.drain();
+            assertEquals(List.of(Kind.SHORT), f.commentCalls);
+            f.session.showCommentsDialog(Kind.SHORT);
+            f.drain();
+            assertNotNull(ReflectionHelpers.getField(f.session, "commentsDialog"));
+            assertEquals("opening loaded short tab must not reload", List.of(Kind.SHORT), f.commentCalls);
+            f.session.selectComments(Kind.REVIEW);
+            f.drain();
+            assertEquals(List.of(Kind.SHORT, Kind.REVIEW), f.commentCalls);
+            assertEquals(Status.READY, f.latest().reviews().status());
+            f.session.requestComments(Kind.REVIEW);
+            f.drain();
+            assertEquals("exhausted shared page is retained", 2, f.commentCalls.size());
+        }
+    }
+
+    @Test public void bindResetStopAndCloseCancelSharedCommentsAndDismissPanel() throws Exception {
         for (String action : List.of("bind", "reset", "stop", "close")) {
             try (Fixture f = new Fixture()) {
+                f.registerComments();
                 f.bind("1");
                 f.drain();
-                f.session.showCommentsDialog();
-                var panel = ReflectionHelpers.getField(f.session, "commentsDialog");
-                assertNotNull(action, panel);
-                Future<?> pending = ReflectionHelpers.getField(panel, "pending");
-                assertNotNull(action, pending);
-                assertTrue(action, f.started.await(5, TimeUnit.SECONDS));
+                f.session.showCommentsDialog(Kind.SHORT);
+                f.blockReviews = true;
+                f.session.selectComments(Kind.REVIEW);
+                assertTrue(action + " starts review request", f.reviewStarted.await(5, TimeUnit.SECONDS));
+                Future<?> pending = f.pending();
+                assertNotNull(pending);
                 switch (action) {
                     case "bind" -> f.bind("2");
                     case "reset" -> f.session.reset();
                     case "stop" -> f.session.onStop(f.activity);
                     case "close" -> f.session.close();
                 }
-                assertTrue(action, pending.isCancelled());
-                assertNull(ReflectionHelpers.getField(f.session, "commentsDialog"));
-                assertTrue(action, f.interrupted.await(5, TimeUnit.SECONDS));
+                assertTrue(action + " cancels shared request", pending.isCancelled());
+                assertTrue(action + " interrupts provider", f.reviewInterrupted.await(5, TimeUnit.SECONDS));
+                assertNull(action + " clears open panel", ReflectionHelpers.getField(f.session, "commentsDialog"));
                 f.drain();
-                assertEquals(action, 1, f.commentCalls);
+                assertTrue(action + " drops the old review", f.states.stream()
+                        .flatMap(state -> state.reviews().entries().stream())
+                        .noneMatch(entry -> entry.text().equals("1-REVIEW")));
+                if (action.equals("bind")) assertEquals("2-SHORT", f.latest().shortComments().entries().get(0).text());
             }
         }
     }
 
+    @Test public void rebindDiscardsCompletedPageWaitingForUiDelivery() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.registerComments();
+            f.bind("1");
+            f.work.removeFirst().run();
+            f.awaitPending();
+            assertEquals(Status.LOADING, f.latest().shortComments().status());
+            f.bind("2");
+            f.drain();
+            assertEquals("2-SHORT", f.latest().shortComments().entries().get(0).text());
+            assertTrue(f.states.stream().flatMap(state -> state.shortComments().entries().stream())
+                    .noneMatch(entry -> entry.text().equals("1-SHORT")));
+        }
+    }
+
     private static final class Fixture implements AutoCloseable {
-        private static final Query QUERY = new Query("Film", 2024, MediaType.MOVIE, "en");
-        final org.robolectric.android.controller.ActivityController<FragmentActivity> controller;
-        final FragmentActivity activity;
-        final DetailMetadataSession session;
-        final ArrayDeque<Runnable> work = new ArrayDeque<>();
+        private final boolean enabled;
         private final com.fongmi.android.tv.bean.Config previousConfig;
-        final CountDownLatch started = new CountDownLatch(1), interrupted = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
-        int photoCalls, commentCalls;
+        private final ActivityController<FragmentActivity> activityController;
+        private final FragmentActivity activity;
+        private final DetailMetadataSession session;
+        private final ArrayDeque<Runnable> work = new ArrayDeque<>();
+        private final List<Kind> commentCalls = new ArrayList<>();
+        private final List<MetadataCommentsState> states = new ArrayList<>();
+        private final CountDownLatch reviewStarted = new CountDownLatch(1), reviewInterrupted = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+        private boolean blockReviews;
+        private int photoCalls;
+        private Resource active;
 
         Fixture() {
             Init.set(RuntimeEnvironment.getApplication());
+            enabled = MetadataPreferences.isEnabled();
             MetadataPreferences.setEnabled(true);
             previousConfig = ReflectionHelpers.getField(VodConfig.get(), "config");
             ReflectionHelpers.setField(VodConfig.get(), "config", new com.fongmi.android.tv.bean.Config().interfaceKey("config"));
-            controller = Robolectric.buildActivity(FragmentActivity.class).setup();
-            activity = controller.get();
-            var repository = new MetadataRepository(List.of(new MetadataProvider() {
-                @Override public Source source() { return Source.DOUBAN; }
-                @Override public Availability availability(Resource ignored) { return Availability.AVAILABLE; }
-                @Override public List<Candidate> search(Resource resource, Query query) { return List.of(); }
-                @Override public DetailMetadata detail(Resource resource, Identity id, String language) { return DetailMetadata.EMPTY; }
-                @Override public List<String> photos(Resource resource, Identity id, String language) {
+            MetadataProvider provider = new MetadataProvider() {
+                public Source source() { return Source.DOUBAN; }
+                public Availability availability(Resource resource) { return Availability.AVAILABLE; }
+                public List<Candidate> search(Resource resource, Query query) { return List.of(); }
+                public DetailMetadata detail(Resource resource, Identity identity, String language) { return DetailMetadata.EMPTY; }
+                public List<String> photos(Resource resource, Identity identity, String language) {
                     photoCalls++;
                     return List.of("https://example.org/photo.jpg");
                 }
-                @Override public Page comments(Resource resource, Identity id, Kind kind, int offset, String language)
-                        throws InterruptedException {
-                    commentCalls++;
-                    started.countDown();
-                    try {
-                        release.await();
-                    } catch (InterruptedException error) {
-                        interrupted.countDown();
-                        throw error;
+                public Page comments(Resource resource, Identity identity, Kind kind, int offset, String language) throws InterruptedException {
+                    assertEquals("301", identity.id());
+                    assertEquals(0, offset);
+                    commentCalls.add(kind);
+                    if (kind == Kind.REVIEW && blockReviews) {
+                        reviewStarted.countDown();
+                        try { release.await(); }
+                        catch (InterruptedException error) { reviewInterrupted.countDown(); throw error; }
                     }
-                    return new Page(kind, List.of(), 0, offset, 0);
+                    Entry entry = new Entry(Source.DOUBAN, kind, resource.vodId() + kind, "Fixture review",
+                            resource.vodId() + "-" + kind, "Fixture author", 4, 5, "2026-08-20", 0, 0,
+                            "https://movie.douban.com/subject/301/");
+                    return new Page(kind, List.of(entry), 1, offset, 1);
                 }
-            }), new MetadataRepository.Bindings() {
-                @Override public Identity get(Resource resource) { return new Identity(Source.DOUBAN, MediaType.MOVIE, "9"); }
-                @Override public void put(Resource resource, Identity identity) { }
-                @Override public void clear(Resource resource) { }
+            };
+            MetadataRepository repository = new MetadataRepository(List.of(provider), new MetadataRepository.Bindings() {
+                public Identity get(Resource resource) { return new Identity(Source.DOUBAN, MediaType.MOVIE, "301"); }
+                public void put(Resource resource, Identity identity) {}
+                public void clear(Resource resource) {}
             }, source -> true, Clock.systemUTC());
-            session = new DetailMetadataSession(activity, ignored -> {}, ignored -> {}, repository, work::add, value -> value);
+            activityController = Robolectric.buildActivity(FragmentActivity.class).setup();
+            activity = activityController.get();
+            session = new DetailMetadataSession(activity, ignored -> {}, ignored -> {}, repository, work::add, requested -> active);
         }
 
-        void bind(String id) { session.bind(new Resource("config", "site", id), QUERY, DetailMetadata.EMPTY, null); }
-        void drain() { while (!work.isEmpty()) work.remove().run(); }
+        void registerComments() { session.setCommentsRenderer(states::add); }
+        MetadataCommentsState latest() { return states.get(states.size() - 1); }
+        Future<?> pending() {
+            Object comments = ReflectionHelpers.getField(session, "comments");
+            return comments == null ? null : ReflectionHelpers.getField(comments, "pending");
+        }
+        void awaitPending() throws Exception {
+            Future<?> pending = pending();
+            if (pending != null) pending.get(5, TimeUnit.SECONDS);
+        }
+        void bind(String id) {
+            active = new Resource("config", "site", id);
+            session.bind(active, new Query("Fixture", 2024, MediaType.MOVIE, "en"), DetailMetadata.EMPTY, null);
+        }
+        void drain() throws Exception {
+            while (!work.isEmpty()) work.removeFirst().run();
+            awaitPending();
+            ShadowLooper.idleMainLooper();
+        }
         @Override public void close() {
             session.close();
             release.countDown();
-            controller.pause().stop().destroy();
+            activityController.pause().stop().destroy();
             ReflectionHelpers.setField(VodConfig.get(), "config", previousConfig);
+            MetadataPreferences.setEnabled(enabled);
         }
     }
 }

@@ -167,6 +167,8 @@ import com.fongmi.android.tv.ui.helper.TmdbMatchPolicy;
 import com.fongmi.android.tv.ui.helper.TmdbNavigation;
 import com.fongmi.android.tv.ui.helper.TmdbBundle;
 import com.fongmi.android.tv.ui.helper.DetailMetadataSession;
+import com.fongmi.android.tv.metadata.MetadataComments.Kind;
+import com.fongmi.android.tv.metadata.MetadataCommentsState;
 import com.fongmi.android.tv.metadata.MetadataDetailContent;
 import com.fongmi.android.tv.ui.custom.MetadataCommentsView;
 import com.google.android.material.textview.MaterialTextView;
@@ -2176,12 +2178,16 @@ private boolean runtimeHasSourceBundle;
         for (int i = 0; i < candidates.size(); i++) {
             View row = candidates.get(i);
             if (row == null || !present[i]) continue;
-            if (firstRowId == View.NO_ID) firstRowId = row.getId();
+            if (firstRowId == View.NO_ID) firstRowId = tmdbRowFocusId(row);
             int upIndex = links[i][0];
             int downIndex = links[i][1];
-            int upId = upIndex < 0 ? ratingsId : candidates.get(upIndex).getId();
-            if (upId == 0 && row == mMetadataCommentsView) upId = isVisible(mBinding.tmdbRematch) ? R.id.tmdbRematch : R.id.keep;
-            int downId = downIndex < 0 ? R.id.flag : candidates.get(downIndex).getId();
+            int upId = upIndex < 0 ? ratingsId : tmdbRowFocusId(candidates.get(upIndex));
+            int downId = downIndex < 0 ? R.id.flag : tmdbRowFocusId(candidates.get(downIndex));
+            if (row instanceof MetadataCommentsView comments) {
+                if (upId == 0) upId = isVisible(mBinding.tmdbRematch) ? R.id.tmdbRematch : R.id.keep;
+                comments.setVerticalFocusLinks(upId, downId);
+                continue;
+            }
             row.setNextFocusUpId(upId == 0 ? View.NO_ID : upId);
             row.setNextFocusDownId(downId);
             if (row instanceof HorizontalGridView grid) {
@@ -2191,6 +2197,10 @@ private boolean runtimeHasSourceBundle;
             }
         }
         setDetailButtonsNextFocus(ratingsId != 0 ? ratingsId : firstRowId);
+    }
+
+    private int tmdbRowFocusId(View row) {
+        return row instanceof MetadataCommentsView comments ? comments.getEntryFocusId() : row.getId();
     }
 
     private void setVideoView() {
@@ -3023,7 +3033,6 @@ private boolean runtimeHasSourceBundle;
         mNativeTmdbContentBound = false;
         mMetadataContent = MetadataDetailContent.EMPTY;
         mDisplayedTmdbPhotos = List.of();
-        if (mMetadataCommentsView != null) mMetadataCommentsView.bind(mMetadataContent, null);
         clearTmdbGrid(mBinding.tmdbCast, R.id.tmdbCastLabel);
         clearTmdbGrid(mBinding.tmdbPhotos, R.id.tmdbPhotosLabel);
         clearTmdbGrid(mBinding.tmdbPosters, R.id.tmdbPostersLabel);
@@ -3371,17 +3380,28 @@ private boolean runtimeHasSourceBundle;
     private void initMetadataCommentsView() {
         ViewGroup parent = (ViewGroup) mBinding.tmdbCrew.getParent();
         mMetadataCommentsView = new MetadataCommentsView(this);
-        mMetadataCommentsView.setId(View.generateViewId());
-        mMetadataCommentsView.setFocusableInTouchMode(false);
-        mMetadataCommentsView.setBackgroundResource(R.drawable.selector_video_item);
         mMetadataCommentsView.setTextColors(mBinding.content.getCurrentTextColor(), mBinding.content.getCurrentTextColor());
         ViewGroup.MarginLayoutParams params = new ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(ResUtil.dp2px(24), 0, ResUtil.dp2px(24), ResUtil.dp2px(16));
         parent.addView(mMetadataCommentsView, parent.indexOfChild(mBinding.tmdbCrew) + 1, params);
     }
 
-    private void showMetadataComments() {
-        if (isMetadataSessionBound()) mMetadataSession.showCommentsDialog();
+    private void applyMetadataComments(MetadataCommentsState state) {
+        if (mMetadataCommentsView == null || mMetadataSession == null) return;
+        int previousVisibility = mMetadataCommentsView.getVisibility();
+        mMetadataCommentsView.bind(isMetadataSessionBound() ? state : MetadataCommentsState.INACTIVE, true,
+                this::selectMetadataComments, mMetadataSession::requestComments,
+                mMetadataSession::showCommentsDialog, this::onMetadataMatchAction);
+        if (previousVisibility != mMetadataCommentsView.getVisibility()) {
+            applyTmdbRowFocusChain();
+            updateRatingChipFocus();
+        }
+    }
+
+    private void selectMetadataComments(Kind kind) {
+        mMetadataSession.selectComments(kind);
+        applyTmdbRowFocusChain();
+        updateRatingChipFocus();
     }
 
     private void applyMetadataContent(MetadataDetailContent content) {
@@ -3402,7 +3422,6 @@ private boolean runtimeHasSourceBundle;
             View label = mBinding.getRoot().findViewById(R.id.tmdbPhotosLabel);
             if (label != null) label.setVisibility(View.VISIBLE);
         }
-        if (mMetadataCommentsView != null) mMetadataCommentsView.bind(mMetadataContent, this::showMetadataComments);
         applyTmdbRowFocusChain();
         updateRatingChipFocus();
     }
@@ -3431,6 +3450,7 @@ private boolean runtimeHasSourceBundle;
         if (mMetadataSession == null) {
             mMetadataSession = new DetailMetadataSession(this, this::applyDetailMetadataOverlay);
             mMetadataSession.setContentRenderer(this::applyMetadataContent);
+            mMetadataSession.setCommentsRenderer(this::applyMetadataComments);
         }
         mMetadataSession.bind(MetadataAccess.currentResource(getKey(), getId()), query, raw,
                 sourceBundle == null ? null : TmdbMetadataProvider.fromBundle(sourceBundle));
@@ -5123,7 +5143,7 @@ private boolean runtimeHasSourceBundle;
                 R.id.tmdbPosters,
                 R.id.tmdbRelatedVideos,
                 R.id.tmdbCrew,
-                mMetadataCommentsView == null ? View.NO_ID : mMetadataCommentsView.getId(),
+                mMetadataCommentsView == null ? View.NO_ID : mMetadataCommentsView.getEntryFocusId(),
                 R.id.tmdbRecommendations,
                 R.id.tmdbPersonalTmdbRecommendations,
                 R.id.tmdbPersonalDoubanRecommendations,

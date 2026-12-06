@@ -195,24 +195,35 @@ public class TvMetadataWiringTest {
         assertTrue(init.contains("mBinding.tmdbCrew.getParent()"));
         assertTrue(init.contains("parent.indexOfChild(mBinding.tmdbCrew) + 1"));
         assertTrue(init.contains("new MetadataCommentsView(this)"));
-        assertTrue(init.contains("setFocusableInTouchMode(false)"));
-        assertTrue(init.contains("R.drawable.selector_video_item"));
         assertTrue(init.contains("setTextColors("));
         assertFalse(init.contains("tmdbRematch.getParent()"));
-        assertTrue(extractMethod(source, "private void showMetadataComments()")
-                .contains("if (isMetadataSessionBound()) mMetadataSession.showCommentsDialog();"));
-        assertFalse(source.contains("mMetadataSession.showComments()"));
-        String apply = extractMethod(source, "private void applyMetadataContent(");
-        assertTrue(apply.contains("mMetadataCommentsView.bind(mMetadataContent, this::showMetadataComments)"));
-        assertTrue(apply.contains("applyTmdbRowFocusChain()"));
+        String bind = extractMethod(source, "private void bindMetadataSession(");
+        assertTrue(bind.indexOf("setCommentsRenderer(this::applyMetadataComments)") > bind.indexOf("new DetailMetadataSession"));
+        assertTrue(bind.indexOf("setCommentsRenderer(this::applyMetadataComments)") < bind.indexOf("mMetadataSession.bind("));
+        String comments = extractMethod(source, "private void applyMetadataComments(");
+        assertTrue(comments.contains("isMetadataSessionBound() ? state : MetadataCommentsState.INACTIVE"));
+        assertTrue(comments.contains("this::selectMetadataComments"));
+        assertTrue(comments.contains("mMetadataSession::requestComments"));
+        assertTrue(comments.contains("mMetadataSession::showCommentsDialog"));
+        assertTrue(comments.contains("this::onMetadataMatchAction"));
+        assertFalse(comments.contains("applyMetadataContent("));
+        assertFalse(comments.contains("requestFocus("));
+        String select = extractMethod(source, "private void selectMetadataComments(");
+        assertTrue(select.contains("mMetadataSession.selectComments(kind)"));
+        assertTrue(select.contains("applyTmdbRowFocusChain()"));
         String chain = extractMethod(source, "private void applyTmdbRowFocusChain()");
         assertTrue(chain.contains("candidates.indexOf(mBinding.tmdbCrew) + 1, mMetadataCommentsView"));
         assertTrue(chain.contains("row.getVisibility() == View.VISIBLE"));
+        assertTrue(chain.contains("tmdbRowFocusId(candidates.get(upIndex))"));
+        assertTrue(chain.contains("tmdbRowFocusId(candidates.get(downIndex))"));
+        assertTrue(chain.contains("comments.setVerticalFocusLinks("));
         assertTrue(chain.contains("applyCardFocusLinks(grid, grid.getChildAt(child))"));
         assertTrue(chain.contains("setDetailButtonsNextFocus("));
         assertFalse(chain.contains("requestFocus("));
+        assertTrue(extractMethod(source, "private int tmdbRowFocusId(")
+                .contains("comments.getEntryFocusId()"));
         assertTrue(extractMethod(source, "private List<Integer> getEpisodeFocusOrders()")
-                .contains("mMetadataCommentsView == null ? View.NO_ID : mMetadataCommentsView.getId()"));
+                .contains("mMetadataCommentsView == null ? View.NO_ID : mMetadataCommentsView.getEntryFocusId()"));
         String rematch = extractMethod(source, "private void updateRematchFocusChain()");
         assertTrue(rematch.contains("mBinding.tmdbRematch.setNextFocusRightId(View.NO_ID)"));
         for (String removed : new String[]{"mMetadataGalleryAction", "mMetadataCommentsAction", "metadataPeople", "MetadataGalleryDialog", "showPeopleDialog()"})
@@ -229,7 +240,10 @@ public class TvMetadataWiringTest {
         assertTrue(extractMethod(source, "private void bindTmdbData()").contains("mNativeTmdbContentBound = true"));
         assertTrue(clear.contains("mMetadataContent = MetadataDetailContent.EMPTY"));
         assertTrue(clear.contains("mDisplayedTmdbPhotos = List.of()"));
-        assertTrue(clear.contains("mMetadataCommentsView.bind(mMetadataContent, null)"));
+        assertFalse(clear.contains("mMetadataCommentsView.bind("));
+        assertTrue(extractMethod(source, "private void resetDetailForNewIntent()").contains("resetMetadataSession()"));
+        assertTrue(extractMethod(source, "private void resetMetadataSession()").contains("mMetadataSession.reset()"));
+        assertTrue(extractMethod(source, "private void closeMetadataSession()").contains("mMetadataSession.close()"));
         assertTrue(extractMethod(source, "protected void onNewIntent(Intent intent)").contains("resetDetailForNewIntent()"));
         String bind = extractMethod(source, "private void bindMetadataSession(");
         for (String exclusion : new String[]{"isCast()", "SiteApi.PUSH.equals(getKey())", "AudioUtil.isAudioSiteEnabled(getKey())",

@@ -20,23 +20,25 @@ import android.widget.Toast;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.AdapterMetadataCommentBinding;
 import com.fongmi.android.tv.databinding.DialogMetadataCommentsBinding;
 import com.fongmi.android.tv.event.ConfigEvent;
-import com.fongmi.android.tv.metadata.DetailMetadata.Identity;
 import com.fongmi.android.tv.metadata.DetailMetadata.Query;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
-import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataAccess;
 import com.fongmi.android.tv.metadata.MetadataComments.Entry;
 import com.fongmi.android.tv.metadata.MetadataComments.Kind;
-import com.fongmi.android.tv.metadata.MetadataComments.Page;
+import com.fongmi.android.tv.metadata.MetadataCommentsController;
+import com.fongmi.android.tv.metadata.MetadataCommentsState;
+import com.fongmi.android.tv.metadata.MetadataCommentsState.Status;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataRepository;
-import com.fongmi.android.tv.service.PersonalRecommendationService.DoubanRateLimitException;
 import com.fongmi.android.tv.theme.ThemeController;
 import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.utils.Prefers;
@@ -44,28 +46,19 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.Executor;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BooleanSupplier;
 import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
 /** One modal panel for an immutable resource/query snapshot. Mutable UI state belongs to the main thread. */
-public final class MetadataCommentsDialog {
+public final class MetadataCommentsDialog implements DefaultLifecycleObserver {
     private final FragmentActivity activity;
-    private final MetadataRepository repository;
-    private final Resource resource;
-    private final Query query;
-    private final Executor worker;
-    private final BooleanSupplier resourceCurrent;
-    private final Identity pin;
-    private final long revision;
+    private final MetadataCommentsController controller;
+    private final Kind initialKind;
+    private final boolean owned;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final DialogMetadataCommentsBinding binding;
     private final LinearLayoutManager listLayout;
@@ -74,14 +67,10 @@ public final class MetadataCommentsDialog {
     // Preference apply can notify synchronously before MetadataPreferences increments its revision.
     private final SharedPreferences.OnSharedPreferenceChangeListener preferencesChanged = (prefs, key) -> ui.post(this::checkScope);
     private final Dialog dialog;
-    private Kind kind = Kind.SHORT;
-    private Identity identity;
-    private boolean resolveAgain;
-    private FutureTask<Void> pending;
-    private long token;
+    private Kind kind;
+    private Runnable unsubscribe;
     private boolean observing;
     private boolean closed;
-    private boolean available;
     private Boolean compactMode;
 
     public static MetadataCommentsDialog show(FragmentActivity activity, MetadataRepository repository,
@@ -91,21 +80,25 @@ public final class MetadataCommentsDialog {
 
     static MetadataCommentsDialog show(FragmentActivity activity, MetadataRepository repository, Resource resource,
                                        Query query, Executor worker, BooleanSupplier resourceCurrent) {
-        MetadataCommentsDialog panel = new MetadataCommentsDialog(activity, repository, resource, query, worker, resourceCurrent);
+        MetadataCommentsController controller = new MetadataCommentsController(repository, resource, query, worker,
+                new Handler(Looper.getMainLooper())::post, resourceCurrent, MetadataPreferences::policyRevision);
+        MetadataCommentsDialog panel = new MetadataCommentsDialog(activity, controller, Kind.SHORT, true);
         panel.open();
         return panel;
     }
 
-    private MetadataCommentsDialog(FragmentActivity activity, MetadataRepository repository, Resource resource,
-                                   Query query, Executor worker, BooleanSupplier resourceCurrent) {
+    public static MetadataCommentsDialog show(FragmentActivity activity, MetadataCommentsController controller, Kind initialKind) {
+        MetadataCommentsDialog panel = new MetadataCommentsDialog(activity, controller, initialKind, false);
+        panel.open();
+        return panel;
+    }
+
+    private MetadataCommentsDialog(FragmentActivity activity, MetadataCommentsController controller, Kind initialKind, boolean owned) {
         this.activity = activity;
-        this.repository = repository;
-        this.resource = resource;
-        this.query = query;
-        this.worker = worker;
-        this.resourceCurrent = resourceCurrent;
-        pin = repository.pinned(resource);
-        revision = MetadataPreferences.policyRevision();
+        this.controller = controller;
+        this.initialKind = initialKind;
+        this.owned = owned;
+        kind = initialKind;
         var context = new ContextThemeWrapper(activity, R.style.Theme_WebHTV_Dialog);
         binding = DialogMetadataCommentsBinding.inflate(LayoutInflater.from(context));
         ViewCompat.setAccessibilityPaneTitle(binding.getRoot(), activity.getString(R.string.metadata_comments_title));
@@ -126,9 +119,15 @@ public final class MetadataCommentsDialog {
     }
 
     private void open() {
-        if (activity.isFinishing() || activity.isDestroyed() || !scopeCurrent()) return;
+        if (!scopeCurrent()) {
+            dispose();
+            return;
+        }
         Window window = dialog.getWindow();
-        if (window == null) return;
+        if (window == null) {
+            dispose();
+            return;
+        }
         var shell = LightDialog.shell(dialog.getContext());
         window.setBackgroundDrawable(shell);
         window.getDecorView().setPadding(0, 0, 0, 0);
@@ -144,10 +143,17 @@ public final class MetadataCommentsDialog {
         Prefers.getPrefers().registerOnSharedPreferenceChangeListener(preferencesChanged);
         EventBus.getDefault().register(this);
         observing = true;
-        available = repository.commentsAvailable(resource);
-        render();
-        if (!binding.getRoot().isInTouchMode()) binding.commentsShort.requestFocus();
-        if (available) request();
+        activity.getLifecycle().addObserver(this);
+        Runnable removeObserver = controller.observe(this::render);
+        if (closed) {
+            removeObserver.run();
+            return;
+        }
+        unsubscribe = removeObserver;
+        if (!binding.getRoot().isInTouchMode()) {
+            (kind == Kind.SHORT ? binding.commentsShort : binding.commentsReview).requestFocus();
+        }
+        controller.select(kind);
     }
 
     public boolean isShowing() { return !closed && dialog.isShowing(); }
@@ -160,15 +166,27 @@ public final class MetadataCommentsDialog {
     private void dispose() {
         if (closed) return;
         closed = true;
-        cancelRequest();
+        if (unsubscribe != null) {
+            unsubscribe.run();
+            unsubscribe = null;
+        }
         ui.removeCallbacksAndMessages(null);
-        if (!observing) return;
-        observing = false;
-        Prefers.getPrefers().unregisterOnSharedPreferenceChangeListener(preferencesChanged);
-        EventBus.getDefault().unregister(this);
-        activity.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(resize);
-        if (dialog.getWindow() != null) dialog.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(resize);
+        activity.getLifecycle().removeObserver(this);
+        if (observing) {
+            observing = false;
+            Prefers.getPrefers().unregisterOnSharedPreferenceChangeListener(preferencesChanged);
+            EventBus.getDefault().unregister(this);
+            activity.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(resize);
+            if (dialog.getWindow() != null) dialog.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(resize);
+        }
+        if (owned) controller.close();
+        else if (scopeCurrent() && activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)
+                && controller.state().tab(initialKind).status() == Status.IDLE) controller.select(initialKind);
     }
+
+    @Override public void onStop(LifecycleOwner owner) { dismiss(); }
+
+    @Override public void onDestroy(LifecycleOwner owner) { dismiss(); }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onConfigEvent(ConfigEvent event) {
@@ -176,128 +194,58 @@ public final class MetadataCommentsDialog {
     }
 
     private boolean scopeCurrent() {
-        return resourceCurrent.getAsBoolean() && revision == MetadataPreferences.policyRevision()
-                && Objects.equals(pin, repository.pinned(resource));
+        return !activity.isFinishing() && !activity.isDestroyed() && controller.isCurrent();
     }
 
     private boolean checkScope() {
         if (!isShowing()) return false;
-        if (scopeCurrent() && available == repository.commentsAvailable(resource)) return true;
+        if (scopeCurrent()) return true;
         dismiss();
         return false;
     }
 
     private void select(Kind next) {
         if (!checkScope() || kind == next) return;
-        cancelRequest();
         tabs.get(kind).scroll = listLayout.onSaveInstanceState();
         kind = next;
         Tab tab = tabs.get(next);
         binding.commentsList.setAdapter(tab.adapter);
         if (tab.scroll == null) listLayout.scrollToPosition(0);
         else listLayout.onRestoreInstanceState(tab.scroll);
-        render();
-        if (!tab.loaded && tab.status == 0) request();
-    }
-
-    private void cancelRequest() {
-        ++token;
-        if (pending != null) pending.cancel(true);
-        pending = null;
+        controller.select(next);
+        render(controller.state());
     }
 
     private void request() {
-        if (!checkScope() || pending != null || !available) return;
-        Tab tab = tabs.get(kind);
-        if (tab.loaded && !tab.more && !tab.retry) return;
-        Kind requestedKind = kind;
-        int offset = tab.offset;
-        long expected = ++token;
-        Identity lockedIdentity = identity;
-        Identity alreadyResolved = resolveAgain ? null : lockedIdentity;
-        pending = new FutureTask<>(() -> {
-            Identity resolved = alreadyResolved;
-            Page page = null;
-            Exception failure = null;
-            try {
-                if (workerCurrent()) {
-                    if (resolved == null) resolved = repository.resolveCommentsIdentity(resource, query);
-                    if (resolved != null && (lockedIdentity == null || lockedIdentity.equals(resolved)) && workerCurrent()) {
-                        page = repository.comments(resource, resolved, requestedKind, offset, query.language());
-                    }
-                }
-            } catch (Exception e) {
-                failure = e;
-            }
-            Identity answer = resolved;
-            Page result = page;
-            Exception error = failure;
-            ui.post(() -> complete(expected, requestedKind, offset, answer, result, error));
-            return null;
-        });
-        render();
-        try {
-            worker.execute(pending);
-        } catch (RejectedExecutionException e) {
-            complete(expected, requestedKind, offset, alreadyResolved, null, e);
+        if (checkScope()) controller.request(kind);
+    }
+
+    private void render(MetadataCommentsState state) {
+        if (!checkScope()) return;
+        for (Kind tabKind : Kind.values()) {
+            MetadataCommentsState.Tab snapshot = state.tab(tabKind);
+            Tab panelTab = tabs.get(tabKind);
+            panelTab.adapter.submit(snapshot.entries());
+            if (snapshot.status() != Status.LOADING) panelTab.retryAction = snapshot.canRetry();
         }
-    }
-
-    private boolean workerCurrent() {
-        return !Thread.currentThread().isInterrupted() && scopeCurrent() && repository.commentsAvailable(resource);
-    }
-
-    private void complete(long expected, Kind requestedKind, int offset, Identity answer, Page page, Exception error) {
-        if (expected != token || requestedKind != kind || !checkScope()) return;
-        pending = null;
-        Tab tab = tabs.get(kind);
-        if (identity != null && answer != null && !identity.equals(answer)) {
-            dismiss();
-            return;
-        }
-        if (answer != null) identity = answer;
-        tab.retry = false;
-        if (error != null) {
-            tab.status = failureStatus(error);
-            tab.retry = true;
-        } else if (answer == null && identity == null) {
-            tab.loaded = true;
-            tab.more = false;
-            tab.status = R.string.metadata_comments_no_match;
-        } else if (page == null) {
-            resolveAgain = true;
-            tab.status = R.string.metadata_comments_unavailable;
-            tab.retry = true;
-        } else if (page.kind() != requestedKind || page.offset() != offset) {
-            tab.status = R.string.metadata_comments_error;
-            tab.retry = true;
-        } else {
-            resolveAgain = false;
-            int appended = tab.adapter.append(page.entries(), requestedKind);
-            tab.loaded = true;
-            tab.offset = page.nextOffset();
-            tab.more = page.hasMore() && (appended > 0 || (offset == 0 && page.entries().isEmpty()));
-            tab.status = tab.adapter.getItemCount() > 0 ? 0 : page.rawCount() == 0
-                    ? R.string.metadata_comments_empty : R.string.metadata_comments_filtered;
-        }
-        render();
-    }
-
-    private int failureStatus(Exception error) {
-        if (error instanceof DoubanRateLimitException) return R.string.metadata_comments_rate_limited;
-        if (error instanceof InterruptedException) return R.string.metadata_comments_unavailable;
-        return R.string.metadata_comments_error;
-    }
-
-    private void render() {
-        Tab tab = tabs.get(kind);
-        boolean loading = pending != null;
+        MetadataCommentsState.Tab tab = state.tab(kind);
         binding.commentsShort.setSelected(kind == Kind.SHORT);
         binding.commentsReview.setSelected(kind == Kind.REVIEW);
-        int message = !available ? R.string.metadata_comments_disabled : loading ? R.string.metadata_comments_loading : tab.status;
+        int message = switch (tab.status()) {
+            case IDLE, LOADING -> R.string.metadata_comments_loading;
+            case READY -> 0;
+            case DISABLED -> R.string.metadata_comments_disabled;
+            case NO_MATCH -> R.string.metadata_comments_no_match;
+            case EMPTY -> R.string.metadata_comments_empty;
+            case FILTERED -> R.string.metadata_comments_filtered;
+            case ERROR -> R.string.metadata_comments_error;
+            case RATE_LIMITED -> R.string.metadata_comments_rate_limited;
+            case UNAVAILABLE -> R.string.metadata_comments_unavailable;
+        };
         binding.commentsStatus.setText(message == 0 ? "" : activity.getString(message));
-        boolean showPage = available && (tab.more || tab.retry);
-        boolean hasRows = tab.adapter.getItemCount() > 0;
+        boolean retryAction = tabs.get(kind).retryAction;
+        boolean showPage = state.available() && (tab.hasMore() || retryAction);
+        boolean hasRows = !tab.entries().isEmpty();
         int selected = kind == Kind.SHORT ? R.id.commentsShort : R.id.commentsReview;
         int footer = showPage ? R.id.commentsPage : R.id.commentsClose;
         binding.commentsList.setVisibility(hasRows ? View.VISIBLE : View.INVISIBLE);
@@ -306,13 +254,13 @@ public final class MetadataCommentsDialog {
         binding.commentsPage.setNextFocusUpId(hasRows ? R.id.commentsList : selected);
         binding.commentsClose.setNextFocusUpId(hasRows ? R.id.commentsList : selected);
         binding.commentsClose.setNextFocusLeftId(showPage ? R.id.commentsPage : View.NO_ID);
-        binding.commentsPage.setText(tab.retry ? R.string.metadata_comments_retry : R.string.metadata_comments_more);
+        binding.commentsPage.setText(retryAction ? R.string.metadata_comments_retry : R.string.metadata_comments_more);
         if (!showPage && binding.commentsPage.hasFocus()) binding.commentsClose.requestFocus();
         binding.commentsPage.setVisibility(showPage ? View.VISIBLE : View.GONE);
     }
 
     private void configureWindow() {
-        if (closed || dialog.getWindow() == null) return;
+        if (closed || dialog.getWindow() == null || (isShowing() && !checkScope())) return;
         Window window = dialog.getWindow();
         Rect visible = new Rect();
         activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
@@ -350,22 +298,19 @@ public final class MetadataCommentsDialog {
     private final class Tab {
         final CommentAdapter adapter = new CommentAdapter();
         Parcelable scroll;
-        int offset, status;
-        boolean loaded, more, retry;
+        boolean retryAction;
     }
 
     private final class CommentAdapter extends RecyclerView.Adapter<CommentHolder> {
-        private final List<Entry> rows = new ArrayList<>();
-        private final Set<String> ids = new HashSet<>();
+        private List<Entry> rows = List.of();
 
-        int append(List<Entry> entries, Kind requestedKind) {
+        void submit(List<Entry> entries) {
+            if (rows.equals(entries)) return;
             int start = rows.size();
-            for (Entry entry : entries) {
-                if (entry.source() == Source.DOUBAN && entry.kind() == requestedKind && ids.add(entry.id())) rows.add(entry);
-            }
-            int added = rows.size() - start;
-            if (added > 0) notifyItemRangeInserted(start, added);
-            return added;
+            boolean appended = entries.size() >= start && entries.subList(0, start).equals(rows);
+            rows = entries;
+            if (appended) notifyItemRangeInserted(start, rows.size() - start);
+            else notifyDataSetChanged();
         }
 
         @Override public int getItemCount() { return rows.size(); }

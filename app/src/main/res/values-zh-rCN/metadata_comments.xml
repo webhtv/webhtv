@@ -4,6 +4,8 @@
     <string name="metadata_comments_short">短评</string>
     <string name="metadata_comments_review">长评摘要</string>
     <string name="metadata_comments_more">加载更多</string>
+    <string name="metadata_comments_view_more">查看更多</string>
+    <string name="metadata_comments_match">匹配豆瓣</string>
     <string name="metadata_comments_retry">重试</string>
     <string name="metadata_comments_close">关闭</string>
     <string name="metadata_comments_open">查看原文</string>

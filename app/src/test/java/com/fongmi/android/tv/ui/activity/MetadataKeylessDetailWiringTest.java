@@ -21,8 +21,8 @@ public class MetadataKeylessDetailWiringTest {
     }
 
     @Test public void mergedContentSuppressesStatusBeforeAnyProviderRequirement() throws Exception {
-        String section = block(activity(), "private void bindTmdbSection()");
-        assertTrue(section.contains("boolean tmdbSectionData = hasMetadataComments || hasPhotos || hasPosters || hasCast || hasCreators"));
+        String section = block(activity(), "private void updateTmdbSectionVisibility()");
+        assertTrue(section.contains("boolean tmdbSectionData = hasMetadataComments || tmdbSectionHasMedia"));
         assertTrue(section.contains("binding.tmdbSection.setVisibility(tmdbSectionData || canMatchTmdb()"));
         assertTrue(section.contains("if (isTmdbSourceOnly() || tmdbSectionData) {\n            binding.tmdbStatus.setVisibility(View.GONE);"));
         assertFalse(section.contains("tmdbConfig.isReady()"));
@@ -31,7 +31,7 @@ public class MetadataKeylessDetailWiringTest {
     }
 
     @Test public void emptyGenericDetailsDoNotDemandTmdbOrClaimOngoingLoading() throws Exception {
-        String section = block(activity(), "private void bindTmdbSection()");
+        String section = block(activity(), "private void updateTmdbSectionVisibility()");
         assertTrue(section.contains("} else {\n            binding.tmdbStatus.setVisibility(View.VISIBLE);\n            binding.tmdbStatus.setText(R.string.detail_metadata_empty);"));
         assertFalse(section.contains("R.string.detail_tmdb_empty"));
         assertFalse(section.contains("R.string.detail_tmdb_loading_detail"));
@@ -48,12 +48,14 @@ public class MetadataKeylessDetailWiringTest {
         for (String wiring : new String[]{"metadataContent.mergePhotos(tmdbEpisodePhotos)",
                 "metadataContent.mergeCast(castItems)", "metadataContent.mergeCrew(creatorItems)",
                 "episodePhotoAdapter.setItems(displayedMetadataPhotos)", "castAdapter.setItems(displayedCast)",
-                "creatorAdapter.setItems(displayedCreators)",
-                "metadataContent.commentsAvailable() && !shouldSkipGenericMetadata()",
-                "binding.metadataCommentsSection.bind(metadataContent, this::showMetadataComments)",
-                "binding.metadataCommentsSection.setVisibility(hasMetadataComments ? View.VISIBLE : View.GONE)"}) {
+                "creatorAdapter.setItems(displayedCreators)", "bindMetadataComments()"}) {
             assertTrue(wiring, section.contains(wiring));
         }
+        String comments = block(activity(), "private void bindMetadataComments()");
+        assertTrue(comments.contains("metadataSession.isBound() && !shouldSkipGenericMetadata()"));
+        assertTrue(comments.contains("binding.metadataCommentsSection.bind("));
+        assertFalse(comments.contains("tmdbConfig"));
+        assertFalse(comments.contains("canMatchTmdb()"));
     }
 
     @Test public void manualTmdbMatchRetainsCredentialAndSiteGuards() throws Exception {
