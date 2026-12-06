@@ -2,6 +2,8 @@ package com.github.catvod.net;
 
 import androidx.annotation.NonNull;
 
+import com.github.catvod.utils.Auth;
+
 import java.io.IOException;
 import java.net.ProtocolException;
 
@@ -27,14 +29,26 @@ final class ProxyRedirectInterceptor implements Interceptor {
     public Response intercept(@NonNull Chain chain) throws IOException {
         if (chain.getFollowRedirects()) return chain.proceed(chain.request());
         Request request = chain.request();
+        Auth.Context auth = request.tag(Auth.Context.class);
         OkProxySelector.Policy previousPolicy = null;
         Response previousResponse = null;
         int followUpCount = 0;
         while (true) {
             OkProxySelector.Policy policy = selectPolicy(chain, request, previousPolicy);
             Chain routed = policy == null ? chain : chain.withProxySelector(policy);
-            Response response = routed.proceed(request);
+            Response response = routed.proceed(auth == null ? request : auth.prepare(request));
             followUpCount += countFollowUps(response);
+            if (auth != null) {
+                Request retry = auth.challenge(response);
+                if (retry != null) {
+                    checkFollowUps(response, ++followUpCount);
+                    Response challenged = response.newBuilder().body(ResponseBody.EMPTY).build();
+                    response.close();
+                    response = routed.proceed(retry);
+                    followUpCount += countFollowUps(response);
+                    response = withPriorResponse(response, challenged);
+                }
+            }
             response = withPriorResponse(response, previousResponse);
             checkFollowUps(response, followUpCount);
             Request followUp = redirect(response, chain.getFollowSslRedirects());
@@ -45,7 +59,7 @@ final class ProxyRedirectInterceptor implements Interceptor {
             if (++followUpCount > MAX_FOLLOW_UPS) throw new ProtocolException("Too many follow-up requests: " + followUpCount);
             previousResponse = response.newBuilder().body(ResponseBody.EMPTY).build();
             previousPolicy = policy;
-            request = followUp;
+            request = auth == null ? followUp : auth.redirect(followUp);
         }
     }
 

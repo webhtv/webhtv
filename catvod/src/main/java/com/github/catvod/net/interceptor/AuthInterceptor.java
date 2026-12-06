@@ -28,6 +28,7 @@ public class AuthInterceptor implements Interceptor {
     @NonNull
     @Override
     public Response intercept(Chain chain) throws IOException {
+        if (chain.request().tag(Auth.Context.class) != null) return chain.proceed(chain.request());
         Request request = check(chain.request());
         Response response = chain.proceed(request);
         if (response.code() != 401) return response;

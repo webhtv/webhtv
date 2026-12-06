@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 
 import androidx.collection.ArrayMap;
 import androidx.annotation.NonNull;
+
+import com.github.catvod.utils.Auth;
 import androidx.annotation.Nullable;
 
 import com.github.catvod.net.interceptor.AuthInterceptor;
@@ -48,6 +50,11 @@ public class OkHttp {
     private OkHttpClient client;
     private OkHttpClient player;
     private OkDns dns;
+
+    public static Call.Factory withAuth(Call.Factory client, Auth.Context auth) {
+        if (auth == null) return client;
+        return request -> client.newCall(request.newBuilder().tag(Auth.Context.class, auth).build());
+    }
 
     public static OkHttp get() {
         return Loader.INSTANCE;

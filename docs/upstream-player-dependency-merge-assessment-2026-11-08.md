@@ -142,6 +142,8 @@
 - 预计需要的验证 / 未完成门槛：mock HTTP：无Content-Disposition、BOM、CRLF、空白、64KiB边界、HTML/MP4、非2xx、重定向、认证、超时取消；验证原媒体URL不误解析。
 
 ### C-TV-LIVE-AUTH — 3. 来源限定的HLS认证上下文（Exo→MPV适配）
+
+任务实施、证据与回滚：[C-TV-LIVE-AUTH](C-TV-LIVE-AUTH-live-hls-auth.md)。 2026-12-06：公共契约 + Exo 适配已完成本地验收（CatVod 66、Leanback 75 项通过，双端 ARM64 Debug Java 编译通过）；收藏克隆认证遗漏已修复。隔离分支保留，未合入/推送，MPV/时移与真机验收不在本单元。
 - 所属审查分类：player（实际Exo/MPV/common按适配所有权分阶段）
 - 建议：实施设计/先Exo窄适配，MPV并行证明后分阶段启用
 - 涉及仓库及完整 commit ID：

@@ -108,6 +108,11 @@ public class PreCache implements Player.Listener {
     private ExoPreloadTrafficCoordinator.Registration preloadTrafficRegistration;
 
     public void start(Player player, MediaItem mediaItem, String playbackTraceId, PlaybackRoute.Resolution routeResolution) {
+        start(player, mediaItem, playbackTraceId, routeResolution, null);
+    }
+
+    public void start(Player player, MediaItem mediaItem, String playbackTraceId, PlaybackRoute.Resolution routeResolution,
+                      MediaSourceFactory.LiveSession live) {
         stop("replace-media");
         this.playbackTraceId = PlaybackTrace.normalize(playbackTraceId);
         PriorityTaskDataSource.resetDiagnostics();
@@ -162,7 +167,7 @@ public class PreCache implements Player.Listener {
         // direct-media URLs are commonly classified as HLS while returning a
         // media segment/stream, which makes Exo hand them to HlsMediaSource
         // and repeatedly fail with "Input does not start with #EXTM3U".
-        this.helper = createHelper(mediaItem);
+        this.helper = createHelper(mediaItem, live);
         if (BuildConfig.DEBUG) {
             Log.i(TAG, "session active automatic=" + automatic
                     + " experimentAllowed=" + experimentAllowed
@@ -699,9 +704,10 @@ public class PreCache implements Player.Listener {
         transition(PreloadLifecycleTracker.State.PAUSED_STORAGE, reason, "generation=%d actualCapacityBytes=%d safeCapacityBytes=%d cacheSizeBytes=%d availableBytes=%d reserveBytes=%d reclaimBytes=%d", generation, decision.actualCapacityBytes(), decision.effectiveCapacityBytes(), decision.existingCacheBytes(), decision.availableStorageBytes(), decision.reserveBytes(), decision.reclaimBytes());
     }
 
-    private PreCacheHelper createHelper(MediaItem mediaItem) {
-        DataSource.Factory upstreamFactory = MediaSourceFactory.createUpstreamDataSourceFactory(ExoUtil.extractHeaders(mediaItem));
-        return new PreCacheHelper.Factory(MediaSourceFactory.getCache(), upstreamFactory, ExoUtil.buildRenderersFactory(), getWorker().getLooper())
+    private PreCacheHelper createHelper(MediaItem mediaItem, MediaSourceFactory.LiveSession live) {
+        var headers = ExoUtil.extractHeaders(mediaItem);
+        var upstreamFactory = live == null ? MediaSourceFactory.createUpstreamDataSourceFactory(headers) : live.upstream(headers);
+        return new PreCacheHelper.Factory(live == null ? MediaSourceFactory.getCache() : live.cache, upstreamFactory, ExoUtil.buildRenderersFactory(), getWorker().getLooper())
                 .setDownloadExecutor(getExecutor())
                 .setListener(preCacheListener)
                 .create(mediaItem);

@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.bean;
 
+import com.github.catvod.utils.Auth;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.text.TextUtils;
@@ -35,6 +36,16 @@ import java.util.Map;
 
 @Root(name = "rss", strict = false)
 public class Result implements Parcelable {
+
+    private transient Auth.Context auth;
+
+    public Auth.Context getAuth() {
+        return auth;
+    }
+
+    public void setAuth(Auth.Context auth) {
+        this.auth = auth;
+    }
 
     private transient com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata inputDiagnostics;
 

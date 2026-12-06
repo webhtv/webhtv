@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.player.engine;
 
+import com.github.catvod.utils.Auth;
 import android.net.Uri;
 
 import androidx.media3.common.MediaMetadata;
@@ -23,6 +24,12 @@ import java.util.Objects;
 
 public class PlaySpec {
 
+    private transient Auth.Context auth;
+
+    public Auth.Context getAuth() {
+        return auth;
+    }
+
     private Map<String, String> headers;
     private List<Danmaku> danmakus;
     private MediaMetadata metadata;
@@ -45,6 +52,7 @@ public class PlaySpec {
     public static PlaySpec from(Result result, String key, MediaMetadata metadata) {
         String url = result.getRealUrl();
         PlaySpec spec = new PlaySpec(key, url, result.getHeader(), result.getFormat(), result.getDrm(), validSubtitles(result), result.getDanmaku(), metadata).setSource(result, false, false);
+        spec.auth = result.getAuth();
         spec.exoLocalSubtitles = result.getExoLocalSubtitles(url);
         return spec;
     }
@@ -113,7 +121,16 @@ public class PlaySpec {
     }
 
     public PlaySpec copyWithFormat(String format) {
+        return copyWithFormat(format, headers);
+    }
+
+    PlaySpec forExo(String format) {
+        return copyWithFormat(format, auth == null ? headers : Auth.withoutAuthorization(headers));
+    }
+
+    private PlaySpec copyWithFormat(String format, Map<String, String> headers) {
         PlaySpec copy = new PlaySpec(key, url, headers, format, drm, subs, danmakus, metadata).setSource(parseResult, parseSource, parseUseParse);
+        copy.auth = auth;
         copy.exoLocalSubtitles = exoLocalSubtitles;
         copy.playbackRoute = playbackRoute;
         copy.playbackTraceId = playbackTraceId;
