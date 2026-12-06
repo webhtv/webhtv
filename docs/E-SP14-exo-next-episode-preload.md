@@ -862,3 +862,18 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - MPV 真实同源第3→4集未通过（145.875s，`priority-live-mpv.log`及私有App日志）：候选已入队，随后读请求记录`proxy_permission_lost reason=native_read_evidence`和`proxy_queue_read_refused reason=PERMISSION_REVOKED`，初次交接`fallback_commit_rejected`，未继承已准备的typed lease。确定性MPV夹具通过不能替代该链路验收。撤销权限的具体触发条件尚未确定；故障范围可能涉及共享`NextEpisodePreload`/`LocalProxyPreloadTask`与`VodEpisodeQueue`，不在当前guard的申报范围。
 
 **Recovery anchor（软解优先级，独立验收）**：guard E-SP14-soft-renderer-priority，base98f72c1e757d5eafe50077a9ac5298ce759fa106，Silent1566；保护原app/.cxx/下35路径，scope仅ExoUtil.java、新ExoVideoRendererPriorityDeviceTest.java、本文。生产4增1删；ARM64正式包+AndroidTest+Mobile编译19s成功，02:15:46原地安装5561（UID10148、firstInstall2026-12-02 21:11:09保持）。真实renderer3项及EXO/MPV自然切集字幕弹幕夹具2项，共5项56.091s全通过；DV fallback2+mapping9+renderer8共19项JVM通过。APK SHA256 15051264b07398c7102e3cb83bb908c9814001714b0dedc8d359567e669a5e00。证据/tmp/webhtv-5561-advance.qbKEcX。EXO真实源验收已通过；本提交只包含验证过的renderer纠错及3个选择测试。用户已确认继续修复MPV；因独立于EXO修复，MPV的失败验收及live harness不纳入本guard，单独进入E-SP14-mpv-terminal-coverage继续完成双引擎总验收。
+
+### 5561 MPV 已证片尾窗口续接（2026-12-06，验证中）
+
+- 范围与基线：用户确认继续修复MPV；guard E-SP14-mpv-terminal-coverage，Silent1566，base 61316d09b92d380de33e4fc4f4222b2414fff745（EXO已独立提交）；仅本文件、MpvLocalProxyTailProof.java、对应JVM测试及原有设备测试的live方法。保留35个原app/.cxx/改动；不改共享权限门、MPV native、缓存预算、队列责任或EXO代码。
+- 现场与复现：MPV第3集长度115264ms，当前reader EOF且无underrun，MPV末段样本cache-end=115.033333s、last seekable range=[115.21741496598639,115.24063492063492]。同一真实样本纯JVM回放在114500、114800ms通过，115133ms失败（/tmp/esp14-mpv-proof-red.zejCn6/replay.log）。MPV读许可在结束事件前撤销。原因在MpvLocalProxyTailProof.covers：显示位置越过demux公共forward端但还没到最后seek起点，两个正向分支都不成立，现有“previously certified EOF”仅在空区间场景能续接。
+- 采用既有设计的局部纠错：只在同URI/代次、已证明真实当前EOF、未seek/underrun、时钟单调且时长不变、单一末尾范围与已证明终点连续，且仍在原证书窗口内时，桥接实测末端间隙。不以单一EOF标志、位置宽容或任意延长期限代替证明。回退为整体revert本guard，不改数据或旧标签。
+
+- 102项定向JVM测试通过（片尾证明、代理预加载策略/任务、MPV队列传输）。5561第一轮MPV自然切换保留同一引擎、Player与typed lease，无额外load/seek或权限撤销，位置3000→5391ms；只读复核指出“首帧标志+进度”还不能证明期间视频继续更新，测试增加同一视频Surface/Texture的前后采样和MPV video-pts检查，EXO保留渲染计数检查。
+
+- 同包EXO真实源已通过：新输出1779→1812，位置3064→5323ms。加强版MPV首次接管也通过，但额外的video-pts断言并非可用的输出探针：锁定的 [FongMi/mpv cca559b41ceb0bb7731cf6ef2e1f33276cd30c42 player/command.c:4686–4693, 4762, 4905–4911](https://github.com/FongMi/mpv/blob/cca559b41ceb0bb7731cf6ef2e1f33276cd30c42/player/command.c#L4686)（2026-12-06直接核对，锁定源代码，A级）未注册该诊断属性。仅纠正测试取证为比较同一视频Surface/Texture内的中心画面，排除普通UI叠层和底部字幕边缘；不改生产许可或既有接管断言。
+
+- 最终验收：同一 ARM64 生产包原地安装到 192.168.50.3:5561，《持械入宋：第一季》第3集→第4集，EXO 和 MPV 的真实源测试各通过1项。EXO输出1779→1812，播放3064→5323ms；MPV同一视频Surface中心画面有变化，播放3133→5593ms，保留同一player、engine和typed lease，无额外load/seek、权限撤销或冷回退。主APK校验一致；两次引擎切换后原播放设置一致，仅运行期cache inventory耗时与site health记录变化。原始404媒体未重播。
+- 证据：/tmp/webhtv-5561-advance.qbKEcX/ 下的 mpv-terminal-red.log、mpv-terminal-green.log、mpv-terminal-device-build.log、mpv-terminal-live-exo.log、mpv-terminal-picture-mpv.log。只读复核指出的首帧不足由直接视频画面对比关闭；无未处理的验收缺陷。
+
+**Recovery anchor（MPV 末尾续接，验收完成）**：Silent1566；EXO独立提交61316d09b92d380de33e4fc4f4222b2414fff745。MPV修复红绿及102项定向JVM测试、ARM64与mobile构建、5561同包双引擎真实切集均通过。保持预加载、缓存预算、ABI和用户数据；保护35个原app/.cxx/路径。通过本任务唯一的本地recovery/E-SP14-mpv-terminal-coverage/标签定位提交；如需回退，独立revert该MPV提交。无后续任务。

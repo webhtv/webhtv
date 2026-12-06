@@ -3,7 +3,15 @@ package com.fongmi.android.tv.player.exo;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import android.app.Instrumentation;
+import android.graphics.Bitmap;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Base64;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.TextureView;
+import android.view.View;
 
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
@@ -15,12 +23,17 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.RendererCapabilities;
 import androidx.media3.exoplayer.trackselection.MappingTrackSelector;
 import androidx.media3.extractor.HevcConfig;
+import androidx.media3.ui.PlayerView;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class ExoVideoRendererPriorityDeviceTest {
@@ -37,6 +50,104 @@ public class ExoVideoRendererPriorityDeviceTest {
 
     @Test public void hardModeKeepsPlatformAndDolbyVisionFallback() throws Exception {
         checkSelection(PlayerEngine.HARD, "hvc1.1.6.L150", false);
+    }
+
+    @Test public void optInRealSourceNaturalNextRendersAndAdvances() throws Exception {
+        var originalArgs = InstrumentationRegistry.getArguments();
+        var args = new android.os.Bundle(originalArgs);
+        org.junit.Assume.assumeTrue("live source requires explicit opt-in",
+                "true".equals(args.getString("esp14LocalProxyLive")));
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        int previousPlayer = com.fongmi.android.tv.setting.PlayerSetting.getPlayer();
+        boolean mpv = "true".equals(args.getString("esp14MpvProxy"));
+        String title = args.getString("esp14HistoryTitle");
+        if (title != null) args.putString("esp14HistorySiteKey",
+                com.fongmi.android.tv.bean.History.get().stream()
+                        .filter(history -> title.equals(history.getVodName())).findFirst().orElseThrow().getSiteKey());
+        var monitor = new android.app.Instrumentation.ActivityMonitor(
+                com.fongmi.android.tv.ui.activity.VideoActivity.class.getName(), null, false);
+        instrumentation.addMonitor(monitor);
+        try {
+            InstrumentationRegistry.registerInstance(instrumentation, args);
+            instrumentation.runOnMainSync(() -> com.fongmi.android.tv.setting.PlayerSetting.putPlayer(mpv
+                    ? com.fongmi.android.tv.setting.PlayerSetting.MPV : com.fongmi.android.tv.setting.PlayerSetting.EXO));
+            new NextEpisodeMediaSourceDeviceTest().optInSameSourceLocalProxySerialPreload();
+            var page = (com.fongmi.android.tv.ui.activity.VideoActivity) monitor.getLastActivity();
+            org.junit.Assert.assertNotNull(page);
+            var method = com.fongmi.android.tv.ui.activity.PlaybackActivity.class.getDeclaredMethod("player");
+            method.setAccessible(true);
+            var owner = (com.fongmi.android.tv.player.PlayerManager) method.invoke(page);
+            long[] positions = new long[2];
+            int[] rendered = new int[2];
+            var item = new AtomicReference<String>();
+            var surface = new AtomicReference<View>();
+            if (mpv) instrumentation.runOnMainSync(() -> {
+                PlayerView view = page.findViewById(R.id.exo);
+                surface.set(view.getVideoSurfaceView());
+            });
+            var pictureBefore = mpv ? captureMpvPicture(instrumentation, surface.get()) : null;
+            instrumentation.runOnMainSync(() -> {
+                positions[0] = owner.getPlayer().getCurrentPosition();
+                item.set(owner.getPlayer().getCurrentMediaItem().mediaId);
+                if (!mpv) rendered[0] = ((ExoPlayer) owner.getPlayer()).getVideoDecoderCounters().renderedOutputBufferCount;
+                owner.getPlayer().play();
+            });
+            android.os.SystemClock.sleep(2_200);
+            var pictureAfter = mpv ? captureMpvPicture(instrumentation, surface.get()) : null;
+            instrumentation.runOnMainSync(() -> {
+                positions[1] = owner.getPlayer().getCurrentPosition();
+                assertEquals("progress must belong to the same successor", item.get(), owner.getPlayer().getCurrentMediaItem().mediaId);
+                assertTrue("successor keeps playing", owner.getPlayer().isPlaying());
+                assertTrue("successor advances after actual output", positions[1] >= positions[0] + 1_500);
+                if (mpv) {
+                    assertTrue("MPV successor submits a video frame", owner.hasRenderedVodFrame());
+                    assertTrue("MPV successor picture changes on the video surface", !Arrays.equals(pictureBefore, pictureAfter));
+                } else {
+                    rendered[1] = ((ExoPlayer) owner.getPlayer()).getVideoDecoderCounters().renderedOutputBufferCount;
+                    assertTrue("EXO successor submits new output buffers, not just advancing audio", rendered[1] > rendered[0]);
+                }
+                owner.getPlayer().pause();
+            });
+            var report = new android.os.Bundle();
+            report.putString("stream", "ESP14_PRIORITY_LIVE engine=" + (mpv ? "MPV" : "EXO")
+                    + " outputVerified=true" + (mpv
+                    ? " pictureChanged=true"
+                    : " renderedBefore=" + rendered[0] + " renderedAfter=" + rendered[1])
+                    + " positionBefore=" + positions[0] + " positionAfter=" + positions[1] + "\n");
+            instrumentation.sendStatus(2, report);
+        } finally {
+            instrumentation.runOnMainSync(() -> {
+                com.fongmi.android.tv.setting.PlayerSetting.putPlayer(previousPlayer);
+                if (monitor.getLastActivity() != null) monitor.getLastActivity().finish();
+            });
+            instrumentation.removeMonitor(monitor);
+            InstrumentationRegistry.registerInstance(instrumentation, originalArgs);
+        }
+    }
+
+    private static int[] captureMpvPicture(Instrumentation instrumentation, View view) throws InterruptedException {
+        int size = 64;
+        var bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        if (view instanceof SurfaceView surface) {
+            var ready = new CountDownLatch(1);
+            var result = new int[1];
+            PixelCopy.request(surface, bitmap, status -> {
+                result[0] = status;
+                ready.countDown();
+            }, new Handler(Looper.getMainLooper()));
+            assertTrue("MPV video surface copy completed", ready.await(3, TimeUnit.SECONDS));
+            assertEquals("MPV video surface has a submitted buffer", PixelCopy.SUCCESS, result[0]);
+        } else if (view instanceof TextureView texture) {
+            instrumentation.runOnMainSync(() -> assertTrue("MPV video texture has a submitted buffer",
+                    texture.isAvailable() && texture.getBitmap(bitmap) != null));
+        } else {
+            throw new AssertionError("MPV picture test requires a video surface");
+        }
+        int center = size / 2;
+        int[] pixels = new int[center * center];
+        bitmap.getPixels(pixels, 0, center, size / 4, size / 4, center, center);
+        bitmap.recycle();
+        return pixels;
     }
 
     private void checkSelection(int decode, String codecs, boolean expectFfmpeg) throws Exception {
