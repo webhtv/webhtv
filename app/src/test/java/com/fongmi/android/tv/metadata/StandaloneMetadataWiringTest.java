@@ -214,12 +214,35 @@ public class StandaloneMetadataWiringTest {
     }
 
     @Test
+    public void focusMarginIgnoresStaleFocusAndPreservesMoreContext() throws Exception {
+        String correction = method(readActivity(), "private void ensureFocusVisibleWithMargin(", "private boolean isInsideDetailScroll(");
+        assertTrue("queued tab callbacks must not scroll after focus advances", correction.contains("!focused.isFocused()"));
+        assertTrue("More owns its summary-aware rectangle", correction.contains("binding.metadataCommentsSection.isViewMoreAction(focused)"));
+        assertTrue(correction.indexOf("!focused.isFocused()") < correction.indexOf("ensureButtonVisibleWithMargin(focused)"));
+        assertTrue(correction.indexOf("isViewMoreAction(focused)") < correction.indexOf("ensureButtonVisibleWithMargin(focused)"));
+    }
+
+    @Test
+    public void mobileNativeHeaderForwardsReaderAndClearsItOnReset() throws Exception {
+        Path root = Path.of("");
+        if (!Files.exists(root.resolve("app/src"))) root = root.resolve("..");
+        String header = Files.readString(root.resolve("app/src/main/java/com/fongmi/android/tv/ui/custom/TmdbHeaderView.java"));
+        String mobile = Files.readString(root.resolve("app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java"));
+        assertTrue(header.contains("Consumer<Kind> page, Consumer<Kind> more, Runnable match"));
+        assertTrue(header.contains("moreComments = more;"));
+        assertTrue(header.contains("comments.bind(metadataCommentsState, false, selectComments, requestComments, moreComments, matchComments)"));
+        assertTrue(header.contains("setMetadataComments(MetadataCommentsState.INACTIVE, null, null, null, null)"));
+        assertTrue(mobile.contains("mMetadataSession::requestComments, mMetadataSession::showCommentsDialog, this::showMetadataMatch"));
+    }
+
+    @Test
     public void tvCommentNavigationUsesExplicitTargetsEvenWhenBelowViewport() throws Exception {
         String navigation = method(readActivity(), "private boolean navigateMetadataComments(", "private RecyclerView adjacentMetadataCommentsRow(");
         assertTrue(navigation.contains("if (next != View.NO_ID)"));
         assertTrue(navigation.contains("binding.metadataCommentsSection.findViewById(next)"));
         assertTrue(navigation.contains("if (!KeyUtil.isActionDown(event)) return false;"));
-        assertTrue(navigation.contains("scrollDetailChildIntoViewNow(target, 12)"));
+        assertTrue("More must use the shared summary-aware focus scroll, not button top alignment",
+                navigation.contains("if (!binding.metadataCommentsSection.isViewMoreAction(target)) scrollDetailChildIntoViewNow(target, 12);"));
         assertTrue(navigation.contains("return target.requestFocus();"));
         assertTrue(navigation.contains("focusTmdbRecycler(adjacentMetadataCommentsRow(up))"));
     }

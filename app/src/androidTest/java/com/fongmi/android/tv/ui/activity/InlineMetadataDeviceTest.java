@@ -334,6 +334,7 @@ public class InlineMetadataDeviceTest {
 
     private void verifyComments(MetadataCommentsView comments, String scenario) throws Exception {
         await(() -> onUi(() -> containsText(comments, COMMENT + " #0")), "real session automatically loads pinned short comments");
+        assertCommentPresentation(comments, false);
         assertEquals("short page loaded once", 1, requestCount(MetadataComments.Kind.SHORT, 0));
         assertEquals("reviews remain lazy", 0, requestCount(MetadataComments.Kind.REVIEW, 0));
         View shortTab = onUiValue(() -> textControl(comments, R.string.metadata_comments_short));
@@ -345,19 +346,54 @@ public class InlineMetadataDeviceTest {
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
             await(() -> onUi(() -> current.getCurrentFocus() == shortTab), "DOWN enters comments from crew row");
         }
+        if (phone()) ins.runOnMainSync(() -> assertTrue(shortTab.requestFocusFromTouch()));
         ins.runOnMainSync(() -> scrollToComments(comments));
         await(() -> onUi(() -> {
             Rect visible = new Rect();
             return shortTab.getGlobalVisibleRect(visible) && visible.height() == shortTab.getHeight();
         }), "comment category visible before evidence capture");
         capture(scenario + "-inline-comments");
-        if (phone()) activate(reviewTab);
+        assertTrue("comment category stays visible in evidence", onUi(() -> {
+            Rect visible = new Rect();
+            return shortTab.getGlobalVisibleRect(visible) && visible.height() == shortTab.getHeight();
+        }));
+        ins.runOnMainSync(() -> {
+            TextView expected = new TextView(comments.getContext());
+            com.fongmi.android.tv.ui.custom.MetadataCommentsStyle.action(expected);
+            for (int label : new int[] { R.string.metadata_comments_short, R.string.metadata_comments_review, R.string.metadata_comments_view_more }) {
+                TextView control = (TextView) textControl(comments, label);
+                assertNotNull(control);
+                assertEquals("host palette preserves control contrast", expected.getCurrentTextColor(), control.getCurrentTextColor());
+            }
+        });
+        if (phone()) {
+            ins.runOnMainSync(() -> {
+                View more = textControl(comments, R.string.metadata_comments_view_more);
+                assertTrue(more.requestFocusFromTouch());
+                more.requestRectangleOnScreen(new Rect(0, 0, more.getWidth(), more.getHeight()), true);
+            });
+            capture(scenario + "-short-more-control");
+            activate(reviewTab);
+        }
         else {
             ins.runOnMainSync(() -> assertTrue(shortTab.requestFocus()));
+            ins.waitForIdleSync();
+            assertTrue("short category owns input before RIGHT", onUi(() -> current.getCurrentFocus() == shortTab));
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
-            await(() -> onUi(() -> current.getCurrentFocus() == reviewTab), "RIGHT focuses the actual review tab");
+            try {
+                await(() -> onUi(() -> current.getCurrentFocus() == reviewTab), "RIGHT focuses the actual review tab");
+            } catch (AssertionError error) {
+                capture(scenario + "-review-focus-failure");
+                String[] description = new String[1];
+                ins.runOnMainSync(() -> {
+                    View focused = current.getCurrentFocus();
+                    description[0] = focused instanceof TextView text ? text.getText().toString() : String.valueOf(focused);
+                });
+                throw new AssertionError("focus after RIGHT: " + description[0], error);
+            }
         }
         await(() -> onUi(() -> containsText(comments, REVIEW + " #0")), "review tab lazily loads offline review page");
+        assertCommentPresentation(comments, true);
         if (!phone()) {
             assertTrue("async review result preserves focused tab", onUi(() -> current.getCurrentFocus() == reviewTab));
             assertFalse("TV review preview caps at three", onUi(() -> containsText(comments, REVIEW + " #3")));
@@ -367,34 +403,87 @@ public class InlineMetadataDeviceTest {
             await(() -> onUi(() -> current.getCurrentFocus() == reviewTab), "RIGHT returns to loaded review tab");
             View more = onUiValue(() -> textControl(comments, R.string.metadata_comments_view_more));
             downTo(more);
+            capture(scenario + "-review-more-focus");
+            assertSummaryAboveMore(comments, REVIEW + " #2", more);
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
             await(() -> onUi(() -> any(v -> v.getId() == id("commentsReview") && v.isSelected() && v.isShown()) != null), "full panel opens at reviews");
+            assertCommentPresentation(commentList(), true);
             capture(scenario + "-comments-dialog"); backToDetail();
             await(() -> onUi(() -> current.getCurrentFocus() == more), "Back returns to the real inline source focus");
+        }
+        if (phone()) {
+            activate(onUiValue(() -> textControl(comments, R.string.metadata_comments_view_more)));
+            await(() -> onUi(() -> any(v -> v.getId() == id("commentsReview") && v.isSelected() && v.isShown()) != null), "phone reader opens at reviews");
+            assertCommentPresentation(commentList(), true);
+            capture(scenario + "-comments-dialog"); backToDetail();
         }
         assertEquals("review page shared across tab and panel", 1, requestCount(MetadataComments.Kind.REVIEW, 0));
         activate(shortTab);
         await(() -> onUi(() -> containsText(comments, COMMENT + " #0")), "return to cached short comments");
-        View page;
-        if (phone()) page = onUiValue(() -> textControl(comments, R.string.metadata_comments_more));
+        if (phone()) activate(onUiValue(() -> textControl(comments, R.string.metadata_comments_view_more)));
         else {
             View more = onUiValue(() -> textControl(comments, R.string.metadata_comments_view_more));
             downTo(more);
+            capture(scenario + "-short-more-focus");
+            assertSummaryAboveMore(comments, COMMENT + " #2", more);
             ins.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
-            await(() -> onUi(() -> any(v -> v.getId() == id("commentsShort") && v.isSelected() && v.isShown()) != null), "full panel opens at short comments");
-            page = onUiValue(() -> any(v -> v.getId() == id("commentsPage") && v.isShown()));
         }
+        await(() -> onUi(() -> any(v -> v.getId() == id("commentsShort") && v.isSelected() && v.isShown()) != null), "full panel opens at short comments");
+        assertCommentPresentation(commentList(), false);
+        View page = onUiValue(() -> any(v -> v.getId() == id("commentsPage") && v.isShown()));
         assertNotNull(page); activate(page);
         await(() -> onUi(() -> page instanceof TextView text && text.getText().toString().equals(current.getString(R.string.metadata_comments_retry))), "failed second page exposes retry");
         assertTrue("error preserves already read entries", onUi(() -> containsText(comments, COMMENT + " #0")));
         capture(scenario + "-comments-page-error"); activate(page);
         await(() -> requestCount(MetadataComments.Kind.SHORT, 5) == 2, "retry uses original offset");
-        await(() -> onUi(() -> phone() ? containsText(comments, COMMENT + " #5") :
-                any(v -> v.getId() == id("commentsList") && v instanceof RecyclerView list && list.getAdapter().getItemCount() == 6) != null), "second page recovers without losing first page");
+        await(() -> onUi(() -> any(v -> v.getId() == id("commentsList") && v instanceof RecyclerView list && list.getAdapter().getItemCount() == 6) != null), "second page recovers without losing first page");
         capture(scenario + "-comments-page-recovered");
-        if (!phone()) backToDetail();
+        backToDetail();
+        if (phone()) assertFalse("phone inline preview stays capped after reader paging", onUi(() -> containsText(comments, COMMENT + " #5")));
         assertEquals("no duplicate first-page fetch after opening panels", 1, requestCount(MetadataComments.Kind.SHORT, 0));
         evidence.append("PASS shared comments ").append(commentRequests).append("; retry preserved offset=5\n");
+    }
+
+    private View commentList() {
+        View list = onUiValue(() -> any(v -> v.getId() == id("commentsList") && v.isShown()));
+        assertNotNull("full reading list", list);
+        await(() -> onUi(() -> list instanceof ViewGroup group && group.getChildCount() > 0), "panel rows attached");
+        return list;
+    }
+
+    private void assertCommentPresentation(View root, boolean review) {
+        assertEquals("only reviews show an original link", review,
+                onUi(() -> textControl(root, R.string.metadata_comments_open) != null));
+        assertTrue("shared non-focusable star rating in " + (review ? "reviews" : "short comments"),
+                onUi(() -> find(root, v -> v.isShown() && v.getClass().getSimpleName().equals("MetadataCommentRatingView")
+                        && !v.isFocusable()) != null));
+    }
+
+    private void assertSummaryAboveMore(MetadataCommentsView comments, String marker, View more) {
+        String failure = onUiValue(() -> {
+            View body = find(comments, v -> v instanceof TextView label && label.isShown()
+                    && label.getText().toString().contains(marker));
+            Rect summary = new Rect(), action = new Rect();
+            boolean bodyVisible = body != null && body.getGlobalVisibleRect(summary);
+            boolean actionVisible = more.getGlobalVisibleRect(action);
+            boolean visible = bodyVisible && actionVisible;
+            if (current.getCurrentFocus() == more && visible && summary.height() == body.getHeight()
+                    && action.height() == more.getHeight() && summary.bottom <= action.top) return null;
+            StringBuilder ancestors = new StringBuilder();
+            View node = more;
+            for (int depth = 0; node != null && depth < 8; depth++) {
+                Rect bounds = new Rect();
+                boolean shown = node.getGlobalVisibleRect(bounds);
+                ancestors.append(" <- ").append(node.getClass().getSimpleName()).append(" height=").append(node.getHeight())
+                        .append(" visible=").append(shown).append(bounds).append(" scrollY=").append(node.getScrollY())
+                        .append(" layoutRequested=").append(node.isLayoutRequested());
+                node = node.getParent() instanceof View parent ? parent : null;
+            }
+            return "summary=" + summary + " visible=" + bodyVisible + " full=" + (body == null ? -1 : body.getHeight())
+                    + " action=" + action + " visible=" + actionVisible + " full=" + more.getHeight()
+                    + " focused=" + (current.getCurrentFocus() == more) + ancestors;
+        });
+        assertNull("focused More leaves the last summary fully above it: " + marker + " " + failure, failure);
     }
 
     private void scrollToComments(View comments) {

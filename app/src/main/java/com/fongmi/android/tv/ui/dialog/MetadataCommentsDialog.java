@@ -4,12 +4,14 @@ import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
 import android.view.ContextThemeWrapper;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -40,9 +42,9 @@ import com.fongmi.android.tv.metadata.MetadataCommentsState.Status;
 import com.fongmi.android.tv.metadata.MetadataPreferences;
 import com.fongmi.android.tv.metadata.MetadataRepository;
 import com.fongmi.android.tv.theme.ThemeController;
+import com.fongmi.android.tv.ui.custom.MetadataCommentsStyle;
 import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.utils.Prefers;
-import java.math.BigDecimal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -137,7 +139,9 @@ public final class MetadataCommentsDialog implements DefaultLifecycleObserver {
         dialog.show();
         configureWindow();
         ThemeController.bindDialog(dialog);
-        ThemeController.bindWindowBackground(shell);
+        shell.setTint(ThemeController.current().colorSurface() | Color.BLACK);
+        MetadataCommentsStyle.action(binding.commentsPage);
+        MetadataCommentsStyle.action(binding.commentsClose);
         activity.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(resize);
         window.getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(resize);
         Prefers.getPrefers().registerOnSharedPreferenceChangeListener(preferencesChanged);
@@ -229,8 +233,8 @@ public final class MetadataCommentsDialog implements DefaultLifecycleObserver {
             if (snapshot.status() != Status.LOADING) panelTab.retryAction = snapshot.canRetry();
         }
         MetadataCommentsState.Tab tab = state.tab(kind);
-        binding.commentsShort.setSelected(kind == Kind.SHORT);
-        binding.commentsReview.setSelected(kind == Kind.REVIEW);
+        MetadataCommentsStyle.tab(binding.commentsShort, kind == Kind.SHORT);
+        MetadataCommentsStyle.tab(binding.commentsReview, kind == Kind.REVIEW);
         int message = switch (tab.status()) {
             case IDLE, LOADING -> R.string.metadata_comments_loading;
             case READY -> 0;
@@ -243,6 +247,7 @@ public final class MetadataCommentsDialog implements DefaultLifecycleObserver {
             case UNAVAILABLE -> R.string.metadata_comments_unavailable;
         };
         binding.commentsStatus.setText(message == 0 ? "" : activity.getString(message));
+        binding.commentsStatus.setVisibility(message == 0 ? View.GONE : View.VISIBLE);
         boolean retryAction = tabs.get(kind).retryAction;
         boolean showPage = state.available() && (tab.hasMore() || retryAction);
         boolean hasRows = !tab.entries().isEmpty();
@@ -272,16 +277,29 @@ public final class MetadataCommentsDialog implements DefaultLifecycleObserver {
             int aboveIme = metrics.heightPixels - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
             if (aboveIme > 0) availableHeight = Math.min(availableHeight, aboveIme);
         }
-        boolean compact = availableHeight < dp(210);
+        float fontScale = activity.getResources().getConfiguration().fontScale;
+        boolean compact = availableHeight < dp(210) * Math.max(1f, fontScale);
         int width = Math.max(1, Math.min(dp(760), availableWidth - dp(24)));
         int height = Math.max(1, Math.min(dp(520), availableHeight - dp(compact ? 0 : 24)));
         if (compactMode == null || compactMode != compact) {
             compactMode = compact;
             binding.commentsTitle.setVisibility(compact ? View.GONE : View.VISIBLE);
             binding.commentsStatus.setMaxLines(compact ? 1 : 2);
-            binding.commentsStatus.setHeight(dp(compact ? 24 : 38));
         }
         if (window.getAttributes().width != width || window.getAttributes().height != height) window.setLayout(width, height);
+    }
+
+    private boolean scrollReadingRow(View view, int keyCode, KeyEvent event) {
+        if (event.getAction() != KeyEvent.ACTION_DOWN || (keyCode != KeyEvent.KEYCODE_DPAD_UP && keyCode != KeyEvent.KEYCODE_DPAD_DOWN)) return false;
+        RecyclerView list = binding.commentsList;
+        int viewport = list.getHeight() - list.getPaddingTop() - list.getPaddingBottom();
+        if (viewport <= 0 || view.getHeight() <= viewport) return false;
+        boolean down = keyCode == KeyEvent.KEYCODE_DPAD_DOWN;
+        int hidden = down ? view.getBottom() - (list.getHeight() - list.getPaddingBottom()) : list.getPaddingTop() - view.getTop();
+        if (hidden <= 0 || !list.canScrollVertically(down ? 1 : -1)) return false;
+        int step = Math.min(hidden, Math.max(1, viewport * 2 / 3));
+        binding.commentsList.scrollBy(0, down ? step : -step);
+        return true;
     }
 
     private int dp(int value) { return Math.round(value * activity.getResources().getDisplayMetrics().density); }
@@ -316,28 +334,38 @@ public final class MetadataCommentsDialog implements DefaultLifecycleObserver {
         @Override public int getItemCount() { return rows.size(); }
 
         @Override public CommentHolder onCreateViewHolder(ViewGroup parent, int viewType) {
-            return new CommentHolder(AdapterMetadataCommentBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
+            var binding = AdapterMetadataCommentBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false);
+            MetadataCommentsStyle.row(binding.getRoot());
+            MetadataCommentsStyle.action(binding.commentOpen);
+            binding.getRoot().setOnKeyListener((view, keyCode, event) -> scrollReadingRow(view, keyCode, event)
+                    || (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    && binding.commentOpen.getVisibility() == View.VISIBLE && binding.commentOpen.requestFocus()));
+            binding.commentOpen.setOnKeyListener((view, keyCode, event) -> event.getAction() == KeyEvent.ACTION_DOWN
+                    && keyCode == KeyEvent.KEYCODE_DPAD_UP && binding.getRoot().requestFocus());
+            return new CommentHolder(binding);
         }
 
         @Override public void onBindViewHolder(CommentHolder holder, int position) {
             Entry entry = rows.get(position);
             var row = holder.binding;
-            row.commentKind.setText(entry.kind() == Kind.REVIEW ? R.string.metadata_comments_review : R.string.metadata_comments_short);
             row.commentTitle.setText(entry.title());
             row.commentTitle.setVisibility(entry.title().isEmpty() ? View.GONE : View.VISIBLE);
             row.commentText.setText(entry.text());
             List<String> facts = new ArrayList<>();
             facts.add(entry.author().isEmpty() ? activity.getString(R.string.metadata_comments_unknown_author) : entry.author());
-            facts.add(activity.getString(R.string.metadata_match_source_douban));
             if (!entry.date().isEmpty()) facts.add(entry.date());
-            facts.add(entry.ratingScale() > 0 ? activity.getString(R.string.metadata_comments_rating,
-                    BigDecimal.valueOf(entry.rating()).stripTrailingZeros().toPlainString(), Integer.toString(entry.ratingScale()))
-                    : activity.getString(R.string.metadata_comments_unrated));
+            var palette = ThemeController.current();
+            row.commentTitle.setTextColor(palette.colorOnSurface());
+            row.commentText.setTextColor(palette.colorOnSurface());
+            row.commentFacts.setTextColor(palette.colorOnSurfaceVariant());
+            row.commentRating.setTextColors(palette.colorOnSurface(), palette.colorOnSurfaceVariant());
+            row.commentRating.bind(entry.rating(), entry.ratingScale(), activity.getString(R.string.metadata_match_source_douban));
             facts.add(activity.getString(R.string.metadata_comments_votes, entry.votes()));
             if (entry.kind() == Kind.REVIEW || entry.replies() > 0) facts.add(activity.getString(R.string.metadata_comments_replies, entry.replies()));
             row.commentFacts.setText(String.join(" · ", facts));
-            URI uri = entry.safeExternalUri();
+            URI uri = entry.kind() == Kind.REVIEW ? entry.safeExternalUri() : null;
             row.commentOpen.setVisibility(uri == null ? View.GONE : View.VISIBLE);
+            row.commentOpen.setFocusable(uri != null);
             row.commentOpen.setOnClickListener(uri == null ? null : view -> openExternal(uri));
         }
     }

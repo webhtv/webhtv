@@ -23,4 +23,6 @@
     <string name="metadata_comments_unrated">Unrated</string>
     <string name="metadata_comments_votes">Helpful %1$d</string>
     <string name="metadata_comments_replies">Replies %1$d</string>
+    <string name="metadata_comments_score_ten">%1$s /10</string>
+    <string name="metadata_comments_rating_description">Rating %1$s out of 10</string>
 </resources>

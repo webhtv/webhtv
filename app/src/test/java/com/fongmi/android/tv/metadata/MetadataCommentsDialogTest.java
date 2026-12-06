@@ -6,6 +6,7 @@ import android.graphics.Rect;
 import android.os.Looper;
 import android.view.ContextThemeWrapper;
 import android.view.FocusFinder;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.os.SystemClock;
@@ -299,19 +300,26 @@ public class MetadataCommentsDialogTest {
         }
     }
 
-    @Test public void plainRowsKeepRawRatingsAndOnlySafeLinksLaunchActionView() {
+    @Test public void plainRowsShareRatingAndOnlyReviewsLaunchSafeActionView() {
         try (Fixture f = new Fixture()) {
             f.runNext();
             var shortRow = f.row(0);
-            assertTrue(shortRow.commentFacts.getText().toString().contains("4/5"));
+            assertFalse(shortRow.commentFacts.getText().toString().contains("4/5"));
+            assertEquals(View.VISIBLE, shortRow.commentRating.getVisibility());
+            assertEquals(View.GONE, shortRow.commentKind.getVisibility());
+            assertTrue(shortRow.commentFacts.getText().toString().contains("Author"));
             assertTrue(shortRow.commentFacts.getText().toString().contains("2024-01-02"));
             assertEquals("plain <text>", shortRow.commentText.getText().toString());
             assertEquals(View.GONE, shortRow.commentOpen.getVisibility());
+            assertFalse(shortRow.commentOpen.isFocusable());
             assertNull(Shadow.<ShadowActivity>extract(f.activity).getNextStartedActivity());
             f.binding.commentsReview.performClick();
             f.runNext();
             var reviewRow = f.row(0);
-            assertEquals(f.activity.getString(R.string.metadata_comments_review), reviewRow.commentKind.getText());
+            assertEquals(View.GONE, reviewRow.commentKind.getVisibility());
+            assertEquals(View.VISIBLE, reviewRow.commentRating.getVisibility());
+            assertEquals("Title", reviewRow.commentTitle.getText());
+            assertEquals(View.VISIBLE, reviewRow.commentOpen.getVisibility());
             assertTrue(reviewRow.commentOpen.isFocusable());
             assertFalse(reviewRow.commentOpen.isFocusableInTouchMode());
             reviewRow.commentOpen.performClick();
@@ -329,18 +337,21 @@ public class MetadataCommentsDialogTest {
         var b = DialogMetadataCommentsBinding.inflate(inflater);
         ViewGroup root = b.getRoot();
         assertSame(root, b.commentsFooter.getParent());
-        assertNotSame(b.commentsFooter, b.commentsList.getParent());
+        assertSame(root, b.commentsList.getParent().getParent());
+        assertSame(root, b.commentsShort.getParent().getParent());
         for (int[] viewport : new int[][]{{360, 640}, {640, 320}, {900, 420}, {640, 150}}) {
+            b.commentsTitle.setVisibility(viewport[1] < 210 ? View.GONE : View.VISIBLE);
             float density = app.getResources().getDisplayMetrics().density;
             int width = Math.round(viewport[0] * density), height = Math.round(viewport[1] * density);
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
             root.layout(0, 0, width, height);
+            assertTrue(b.commentsList.getHeight() > 0);
             for (View button : List.of(b.commentsShort, b.commentsReview, b.commentsPage, b.commentsClose)) {
                 Rect bounds = new Rect(0, 0, button.getWidth(), button.getHeight());
                 root.offsetDescendantRectToMyCoords(button, bounds);
                 assertTrue(bounds.toString(), bounds.top >= 0 && bounds.bottom <= height && bounds.left >= 0 && bounds.right <= width);
-                assertTrue(button.getHeight() >= Math.round(52 * density));
+                assertTrue(button.getHeight() >= Math.round(48 * density));
                 assertTrue(button.isFocusable());
                 assertFalse(button.isFocusableInTouchMode());
             }
@@ -369,6 +380,35 @@ public class MetadataCommentsDialogTest {
         }
     }
 
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test public void longReviewRetainsFullTextAndDpadScrollsWithinTheRow() {
+        try (Fixture f = new Fixture()) {
+            f.runNext();
+            f.reviewText = "A complete review paragraph. ".repeat(200).trim();
+            f.binding.commentsReview.performClick();
+            f.runNext();
+            var list = f.binding.commentsList;
+            list.measure(View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY));
+            list.layout(0, 0, 500, 300);
+            var holder = list.findViewHolderForAdapterPosition(0);
+            assertNotNull(holder);
+            var row = AdapterMetadataCommentBinding.bind(holder.itemView);
+            assertEquals(f.reviewText, row.commentText.getText().toString());
+            assertEquals(Integer.MAX_VALUE, row.commentText.getMaxLines());
+            assertNull(row.commentText.getEllipsize());
+            assertTrue(holder.itemView.getHeight() > list.getHeight());
+            assertTrue(holder.itemView.requestFocusFromTouch());
+            assertFalse(holder.itemView.isInTouchMode());
+            assertTrue(holder.itemView.isFocused());
+            int start = holder.itemView.getTop();
+            assertTrue(list.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)));
+            assertTrue(holder.itemView.getTop() < start);
+            assertTrue(list.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)));
+            assertEquals(start, holder.itemView.getTop());
+        }
+    }
+
     private static MetadataFieldRules withoutDouban(MetadataFieldRules rules) {
         for (var field : MetadataFieldRules.Field.values()) {
             var rule = rules.rule(field);
@@ -388,6 +428,7 @@ public class MetadataCommentsDialogTest {
         DialogMetadataCommentsBinding binding;
         final ArrayDeque<Runnable> work = new ArrayDeque<>();
         final List<String> calls = new ArrayList<>();
+        String reviewText = "plain &lt;text&gt;";
         final AtomicBoolean current = new AtomicBoolean(true);
         boolean failNext, nullNext, contradictoryPage;
         IOException failure;
@@ -429,8 +470,8 @@ public class MetadataCommentsDialogTest {
                     if (emptyPage) return new Page(kind, List.of(), 0, offset, 0);
                     boolean review = kind == Kind.REVIEW;
                     return new Page(kind, List.of(new Entry(Source.DOUBAN, kind, offset == 0 ? "1" : "2", "Title",
-                            "plain &lt;text&gt;", "Author", 4, 5, "2024-01-02", 7, 3,
-                            review ? "https://movie.douban.com/review/1/" : "javascript:bad")), 20, offset, 2);
+                            review ? reviewText : "plain &lt;text&gt;", "Author", 4, 5, "2024-01-02", 7, 3,
+                            review ? "https://movie.douban.com/review/1/" : "https://movie.douban.com/subject/99/comments?comment_id=1")), 20, offset, 2);
                 }
             }), new MetadataPreferences(), source -> MetadataPreferences.isEnabled() && MetadataPreferences.isSourceEnabled(source),
                     Clock.systemUTC(), MetadataPreferences::fieldRules, MetadataPreferences::policyRevision);

@@ -1,11 +1,14 @@
 package com.fongmi.android.tv.metadata;
 
 import android.app.Application;
+import android.content.Context;
+import android.graphics.Rect;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.FragmentActivity;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
@@ -29,6 +32,29 @@ import static org.junit.Assert.*;
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @Config(sdk = 28, application = Application.class)
 public class MetadataCommentsViewTest {
+    @Test public void hostContentColorsDoNotOverrideThemedControlContrast() {
+        for (boolean tv : new boolean[] { false, true }) try (Fixture f = new Fixture(tv, true)) {
+            TextView reference = new TextView(f.activity.get());
+            com.fongmi.android.tv.ui.custom.MetadataCommentsStyle.action(reference);
+            for (int hostColor : new int[] { 0xffffffff, 0xff000000 }) {
+                f.view.setTextColors(hostColor, hostColor);
+                f.bind(state(tab(Status.EMPTY, false), tab(Status.READY, true, entry(Kind.REVIEW, "review-body"))));
+                for (int label : new int[] { R.string.metadata_comments_short, R.string.metadata_comments_review,
+                        R.string.metadata_comments_view_more, R.string.metadata_comments_open }) {
+                    f.control(label).setTextColor(hostColor);
+                }
+                f.view.setTextColors(hostColor, hostColor);
+                for (int label : new int[] { R.string.metadata_comments_short, R.string.metadata_comments_review,
+                        R.string.metadata_comments_view_more, R.string.metadata_comments_open }) {
+                    assertEquals("control must retain its paired theme foreground",
+                            reference.getTextColors().getDefaultColor(), f.control(label).getTextColors().getDefaultColor());
+                    assertTrue("disabled foreground remains stateful", f.control(label).getTextColors().isStateful());
+                }
+                assertEquals(hostColor, f.text("review-body").getCurrentTextColor());
+            }
+        }
+    }
+
     @Test public void reviewOnlyContentAppearsOnReviewTabWithoutStealingFocus() {
         for (boolean tv : new boolean[] { false, true }) try (Fixture f = new Fixture(tv)) {
             assertTrue(f.before.requestFocus());
@@ -73,6 +99,46 @@ public class MetadataCommentsViewTest {
         }
     }
 
+    @Test public void phoneReaderCapsPreviewAtFiveAndOpensSelectedKind() {
+        try (Fixture f = new Fixture(false, true)) {
+            f.bind(state(tab(Status.READY, true, entry(Kind.SHORT, "short-1"), entry(Kind.SHORT, "short-2"),
+                    entry(Kind.SHORT, "short-3"), entry(Kind.SHORT, "short-4"), entry(Kind.SHORT, "short-5"), entry(Kind.SHORT, "short-6")),
+                    tab(Status.READY, false, entry(Kind.REVIEW, "review-reader"))));
+            assertNotNull(f.text("short-5"));
+            assertNull(f.text("short-6"));
+            f.control(R.string.metadata_comments_view_more).performClick();
+            f.control(R.string.metadata_comments_review).performClick();
+            f.control(R.string.metadata_comments_view_more).performClick();
+            assertEquals(List.of(Kind.SHORT, Kind.REVIEW), f.more);
+            assertEquals(List.of(Kind.REVIEW), f.selections);
+            assertTrue(f.pages.isEmpty());
+        }
+    }
+
+    @Test public void phoneWithoutReaderKeepsAllLoadedRowsAndInlinePaging() {
+        try (Fixture f = new Fixture(false)) {
+            f.bind(state(tab(Status.READY, true, entry(Kind.SHORT, "one"), entry(Kind.SHORT, "two"),
+                    entry(Kind.SHORT, "three"), entry(Kind.SHORT, "four"), entry(Kind.SHORT, "five"), entry(Kind.SHORT, "six")),
+                    tab(Status.IDLE, false)));
+            assertNotNull(f.text("six"));
+            assertNull(f.control(R.string.metadata_comments_view_more));
+            f.control(R.string.metadata_comments_more).performClick();
+            assertEquals(List.of(Kind.SHORT), f.pages);
+        }
+    }
+
+    @Test public void phoneReaderPreservesRetryBeforeReturningToReader() {
+        try (Fixture f = new Fixture(false, true)) {
+            f.bind(state(tab(Status.ERROR, true, entry(Kind.SHORT, "retained")), tab(Status.IDLE, false)));
+            f.control(R.string.metadata_comments_retry).performClick();
+            assertEquals(List.of(Kind.SHORT), f.pages);
+            assertTrue(f.more.isEmpty());
+            f.bind(state(tab(Status.READY, false, entry(Kind.SHORT, "retained")), tab(Status.IDLE, false)));
+            f.control(R.string.metadata_comments_view_more).performClick();
+            assertEquals(List.of(Kind.SHORT), f.more);
+        }
+    }
+
     @Test public void tvCapsEachPreviewAtThreeAndDpadChangesActualFocusAndMoreKind() {
         try (Fixture f = new Fixture(true)) {
             MetadataCommentsState state = state(tab(Status.READY, true,
@@ -110,6 +176,78 @@ public class MetadataCommentsViewTest {
         }
     }
 
+    @Test public void tvShortSummariesAreLinkedBeforeMoreWithoutOriginalLinks() {
+        try (Fixture f = new Fixture(true)) {
+            f.bind(state(tab(Status.READY, true, entry(Kind.SHORT, "first"), entry(Kind.SHORT, "last")),
+                    tab(Status.READY, false, entry(Kind.REVIEW, "review"))));
+            TextView shortTab = f.control(R.string.metadata_comments_short);
+            TextView first = f.text("first"), last = f.text("last"), more = f.control(R.string.metadata_comments_view_more);
+            assertNull(f.control(R.string.metadata_comments_open));
+            assertTrue(first.isFocusable());
+            assertTrue(last.isFocusable());
+            assertEquals(first.getId(), shortTab.getNextFocusDownId());
+            assertEquals(last.getId(), first.getNextFocusDownId());
+            assertEquals(more.getId(), last.getNextFocusDownId());
+            assertEquals(last.getId(), more.getNextFocusUpId());
+            f.control(R.string.metadata_comments_review).performClick();
+            assertNotNull(f.control(R.string.metadata_comments_open));
+        }
+    }
+
+    @Test public void focusingMoreRequestsLastSummaryAndActionTogetherWithinViewport() {
+        try (Fixture f = new Fixture(true)) {
+            RecordingScrollView scroll = new RecordingScrollView(f.activity.get());
+            ((ViewGroup) f.root.getParent()).removeView(f.root);
+            f.activity.get().setContentView(scroll);
+            scroll.addView(f.root);
+            f.bind(state(tab(Status.READY, true, entry(Kind.SHORT, "first"), entry(Kind.SHORT, "last")),
+                    tab(Status.IDLE, false)));
+            TextView last = f.text("last"), more = f.control(R.string.metadata_comments_view_more);
+            Rect lastRect = rectIn(f.root, last), actionRect = rectIn(f.root, more);
+            assertTrue(last.requestFocus());
+            assertTrue(more.requestFocus());
+            assertNotNull("More must request context, not only its focused button", scroll.requested);
+            assertTrue(scroll.requested.top <= lastRect.top);
+            assertTrue(scroll.requested.bottom >= actionRect.bottom);
+            assertTrue(scroll.requested.height() <= scroll.getHeight());
+
+            assertTrue(last.requestFocus());
+            scroll.layout(0, 0, 1280, actionRect.height() + 8);
+            scroll.requested = null;
+            assertTrue(more.requestFocus());
+            assertNotNull(scroll.requested);
+            assertTrue(scroll.requested.height() <= scroll.getHeight());
+            assertTrue(scroll.requested.top <= actionRect.top);
+            assertTrue(scroll.requested.bottom >= actionRect.bottom);
+        }
+    }
+
+    @Test public void focusingMoreRevealsEntireReviewAboveClippedBottomPadding() {
+        try (Fixture f = new Fixture(true)) {
+            NestedScrollView scroll = new NestedScrollView(f.activity.get());
+            scroll.setPadding(0, 0, 0, 8);
+            scroll.setClipToPadding(true);
+            ((ViewGroup) f.root.getParent()).removeView(f.root);
+            f.activity.get().setContentView(scroll);
+            scroll.addView(f.root);
+            f.root.addView(new View(f.activity.get()), new LinearLayout.LayoutParams(1, 720));
+            f.bind(state(tab(Status.EMPTY, false), tab(Status.READY, true,
+                    entry(Kind.REVIEW, "earlier"), entry(Kind.REVIEW, "last review"))));
+            TextView last = f.text("last review"), more = f.control(R.string.metadata_comments_view_more);
+            Rect summary = rectIn(f.root, last), action = rectIn(f.root, more);
+            int height = action.bottom - summary.top + scroll.getPaddingBottom() + 24;
+            scroll.layout(0, 0, 1280, height);
+            assertTrue(f.control(R.string.metadata_comments_open).requestFocus());
+            scroll.scrollTo(0, action.bottom - height);
+            assertEquals(action.bottom, scroll.getScrollY() + scroll.getHeight());
+
+            assertTrue(more.requestFocus());
+            assertTrue("review remains entirely above More", summary.top >= scroll.getScrollY());
+            assertTrue("More must clear native scroll padding", action.bottom <=
+                    scroll.getScrollY() + scroll.getHeight() - scroll.getPaddingBottom());
+        }
+    }
+
     @Test public void unmatchedAndDisabledStatesHideTheSectionAndRemovePriorRows() {
         try (Fixture f = new Fixture(false)) {
             f.bind(state(tab(Status.READY, false, entry(Kind.SHORT, "private-body")), tab(Status.IDLE, false)));
@@ -125,7 +263,26 @@ public class MetadataCommentsViewTest {
     private static MetadataCommentsState state(Tab shorts, Tab reviews) { return new MetadataCommentsState(true, shorts, reviews); }
     private static Tab tab(Status status, boolean more, Entry... entries) { return new Tab(List.of(entries), status, more); }
     private static Entry entry(Kind kind, String text) {
-        return new Entry(Source.DOUBAN, kind, text, "", text, "Fixture author", 8, 10, "2026-01-01", 3, 0, "");
+        return new Entry(Source.DOUBAN, kind, text, "", text, "Fixture author", 8, 10, "2026-01-01", 3, 0,
+                "https://movie.douban.com/review/123/");
+    }
+
+    private static Rect rectIn(ViewGroup parent, View child) {
+        Rect rect = new Rect();
+        child.getDrawingRect(rect);
+        parent.offsetDescendantRectToMyCoords(child, rect);
+        return rect;
+    }
+
+    private static final class RecordingScrollView extends NestedScrollView {
+        Rect requested;
+
+        RecordingScrollView(Context context) { super(context); }
+
+        @Override public boolean requestChildRectangleOnScreen(View child, Rect rect, boolean immediate) {
+            requested = new Rect(rect);
+            return true;
+        }
     }
 
     private static final class Fixture implements AutoCloseable {
@@ -135,10 +292,13 @@ public class MetadataCommentsViewTest {
         final MetadataCommentsView view = new MetadataCommentsView(activity.get());
         final List<Kind> selections = new ArrayList<>(), pages = new ArrayList<>(), more = new ArrayList<>();
         final boolean tv;
+        final boolean reader;
         int matches;
 
-        Fixture(boolean tv) {
+        Fixture(boolean tv) { this(tv, tv); }
+        Fixture(boolean tv, boolean reader) {
             this.tv = tv;
+            this.reader = reader;
             root.setOrientation(LinearLayout.VERTICAL);
             before.setText("Outside comments");
             before.setFocusable(true);
@@ -147,10 +307,11 @@ public class MetadataCommentsViewTest {
             activity.get().setContentView(root);
         }
         void bind(MetadataCommentsState state) {
-            view.bind(state, tv, selections::add, pages::add, more::add, () -> matches++);
-            root.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
+            view.bind(state, tv, selections::add, pages::add, reader ? more::add : null, () -> matches++);
+            View layout = root.getParent() instanceof NestedScrollView scroll ? scroll : root;
+            layout.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY));
-            root.layout(0, 0, 1280, 720);
+            layout.layout(0, 0, 1280, 720);
         }
         void key(int code) {
             root.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));

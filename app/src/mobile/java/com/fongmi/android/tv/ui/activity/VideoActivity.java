@@ -3148,7 +3148,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private void bindMetadataComments(com.fongmi.android.tv.ui.custom.TmdbHeaderView header) {
         if (mMetadataSession == null) return;
         header.setMetadataComments(mMetadataCommentsState, mMetadataSession::selectComments,
-                mMetadataSession::requestComments, this::showMetadataMatch);
+                mMetadataSession::requestComments, mMetadataSession::showCommentsDialog, this::showMetadataMatch);
     }
 
     private void refreshMetadataContent() {

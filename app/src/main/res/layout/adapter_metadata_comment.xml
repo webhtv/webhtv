@@ -2,28 +2,25 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/selector_tmdb_search_item"
     android:focusable="true"
     android:focusableInTouchMode="false"
+    android:descendantFocusability="beforeDescendants"
     android:orientation="vertical"
     android:paddingStart="12dp"
     android:paddingEnd="12dp"
-    android:paddingTop="8dp"
-    android:paddingBottom="8dp">
+    android:paddingTop="10dp"
+    android:paddingBottom="10dp">
 
     <TextView
         android:id="@+id/commentKind"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textColor="?attr/colorPrimary"
-        android:textSize="13sp" />
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/commentTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="2"
         android:textColor="?attr/colorOnSurface"
         android:textSize="17sp"
         android:textStyle="bold" />
@@ -35,26 +32,37 @@
         android:textColor="?attr/colorOnSurfaceVariant"
         android:textSize="13sp" />
 
+    <com.fongmi.android.tv.ui.custom.MetadataCommentRatingView
+        android:id="@+id/commentRating"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp" />
+
     <TextView
         android:id="@+id/commentText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="12"
+        android:layout_marginTop="6dp"
+        android:lineSpacingExtra="2dp"
         android:textColor="?attr/colorOnSurface"
         android:textSize="16sp" />
 
     <TextView
         android:id="@+id/commentOpen"
         android:layout_width="wrap_content"
-        android:layout_height="52dp"
-        android:background="@drawable/selector_tmdb_search_item"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:minHeight="48dp"
+        android:minWidth="48dp"
         android:focusable="true"
         android:focusableInTouchMode="false"
         android:gravity="center"
         android:paddingStart="12dp"
         android:paddingEnd="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
         android:text="@string/metadata_comments_open"
-        android:textColor="?attr/colorPrimary" />
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="14sp"
+        android:visibility="gone" />
 </LinearLayout>

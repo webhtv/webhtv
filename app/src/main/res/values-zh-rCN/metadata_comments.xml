@@ -23,4 +23,6 @@
     <string name="metadata_comments_unrated">未评分</string>
     <string name="metadata_comments_votes">有用 %1$d</string>
     <string name="metadata_comments_replies">回复 %1$d</string>
+    <string name="metadata_comments_score_ten">%1$s /10</string>
+    <string name="metadata_comments_rating_description">评分 %1$s 分（满分 10）</string>
 </resources>

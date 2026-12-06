@@ -3,17 +3,21 @@ package com.fongmi.android.tv.ui.custom;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.util.AttributeSet;
-import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.widget.NestedScrollView;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.metadata.MetadataComments.Entry;
@@ -28,6 +32,7 @@ import java.util.function.Consumer;
 
 public final class MetadataCommentsView extends LinearLayout {
     private static final int TV_PREVIEW_LIMIT = 3;
+    private static final int PHONE_PREVIEW_LIMIT = 5;
 
     private final TextView title;
     private final TextView shortTab;
@@ -82,10 +87,14 @@ public final class MetadataCommentsView extends LinearLayout {
         entries.setOrientation(VERTICAL);
         addView(entries, row(0));
         action = control(R.string.metadata_comments_more);
+        MetadataCommentsStyle.action(action);
         LayoutParams actionParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         actionParams.topMargin = dp(8);
         addView(action, actionParams);
         action.setOnClickListener(view -> runAction());
+        action.setOnFocusChangeListener((view, focused) -> {
+            if (focused && isViewMoreAction(view)) requestMoreContextOnScreen();
+        });
         setTextColors(title.getCurrentTextColor(), status.getCurrentTextColor());
     }
 
@@ -113,9 +122,9 @@ public final class MetadataCommentsView extends LinearLayout {
         primaryColor = primary;
         secondaryColor = secondary;
         title.setTextColor(primary);
-        shortTab.setTextColor(primary);
-        reviewTab.setTextColor(primary);
-        action.setTextColor(primary);
+        MetadataCommentsStyle.tab(shortTab, shortTab.isSelected());
+        MetadataCommentsStyle.tab(reviewTab, reviewTab.isSelected());
+        MetadataCommentsStyle.action(action);
         status.setTextColor(secondary);
         for (int i = 0; i < entries.getChildCount(); i++) {
             ((EntryRow) entries.getChildAt(i)).updateColors();
@@ -124,6 +133,53 @@ public final class MetadataCommentsView extends LinearLayout {
 
     public int getEntryFocusId() {
         return (selected == Kind.SHORT ? shortTab : reviewTab).getId();
+    }
+
+    public boolean isViewMoreAction(View target) {
+        return tv && target == action && actionLabel == R.string.metadata_comments_view_more;
+    }
+
+    private void requestMoreContextOnScreen() {
+        for (int i = entries.getChildCount() - 1; i >= 0; i--) {
+            EntryRow row = (EntryRow) entries.getChildAt(i);
+            if (row.getVisibility() != VISIBLE) continue;
+            Rect context = boundsOf(action);
+            Rect rowBounds = boundsOf(row);
+            ViewGroup viewport = scrollViewport();
+            if (viewport == null) return;
+            boolean clipsPadding = viewport.getClipToPadding();
+            int topPadding = clipsPadding ? viewport.getPaddingTop() : 0;
+            int bottomPadding = clipsPadding ? viewport.getPaddingBottom() : 0;
+            int viewportHeight = viewport.getHeight() - topPadding - bottomPadding;
+            if (viewportHeight <= 0) return;
+            // Keep the whole row if possible; otherwise keep the body before clipping its top.
+            if (context.bottom - rowBounds.top > viewportHeight && row.body.getVisibility() == VISIBLE) {
+                rowBounds = boundsOf(row.body);
+            }
+            context.left = Math.min(context.left, rowBounds.left);
+            context.right = Math.max(context.right, rowBounds.right);
+            // ScrollView checks the full height even when it clips children to padding.
+            context.top = Math.max(rowBounds.top, context.bottom - viewportHeight) - topPadding;
+            context.bottom += bottomPadding;
+            requestRectangleOnScreen(context, true);
+            return;
+        }
+    }
+
+    private Rect boundsOf(View child) {
+        Rect bounds = new Rect();
+        child.getDrawingRect(bounds);
+        offsetDescendantRectToMyCoords(child, bounds);
+        return bounds;
+    }
+
+    private ViewGroup scrollViewport() {
+        ViewParent parent = getParent();
+        while (parent instanceof View view) {
+            if (view instanceof NestedScrollView || view instanceof ScrollView) return (ViewGroup) view;
+            parent = view.getParent();
+        }
+        return null;
     }
 
     public void setVerticalFocusLinks(int upId, int downId) {
@@ -179,13 +235,12 @@ public final class MetadataCommentsView extends LinearLayout {
 
     private void updateTab(TextView tab, boolean active) {
         tab.setTextSize(tv ? 16 : 14);
-        tab.setSelected(active);
-        tab.setActivated(active);
-        tab.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+        MetadataCommentsStyle.tab(tab, active);
     }
 
     private void renderEntries(List<Entry> list) {
-        int count = tv ? Math.min(TV_PREVIEW_LIMIT, list.size()) : list.size();
+        int limit = tv ? TV_PREVIEW_LIMIT : more != null ? PHONE_PREVIEW_LIMIT : list.size();
+        int count = Math.min(limit, list.size());
         for (int i = 0; i < count; i++) {
             EntryRow row;
             if (i < entries.getChildCount()) row = (EntryRow) entries.getChildAt(i);
@@ -204,7 +259,7 @@ public final class MetadataCommentsView extends LinearLayout {
         if (tab.status() == Status.DISABLED) return 0;
         if (tab.status() == Status.LOADING && actionLabel != 0) return actionLabel;
         if (tab.canRetry() && page != null) return R.string.metadata_comments_retry;
-        if (tv && more != null && (tab.hasMore() || !tab.entries().isEmpty())) return R.string.metadata_comments_view_more;
+        if (more != null && (tab.hasMore() || !tab.entries().isEmpty())) return R.string.metadata_comments_view_more;
         return !tv && page != null && tab.hasMore() ? R.string.metadata_comments_more : 0;
     }
 
@@ -221,8 +276,9 @@ public final class MetadataCommentsView extends LinearLayout {
         View previous = null;
         for (int i = 0; i < entries.getChildCount(); i++) {
             EntryRow row = (EntryRow) entries.getChildAt(i);
-            if (row.getVisibility() != VISIBLE || row.open.getVisibility() != VISIBLE) continue;
-            previous = linkAfter(previous, row.open);
+            if (row.getVisibility() != VISIBLE) continue;
+            if (row.body.isFocusable() && row.body.getVisibility() == VISIBLE) previous = linkAfter(previous, row.body);
+            if (row.open.getVisibility() == VISIBLE) previous = linkAfter(previous, row.open);
         }
         if (action.getVisibility() == VISIBLE) previous = linkAfter(previous, action);
         if (previous == null) {
@@ -255,14 +311,7 @@ public final class MetadataCommentsView extends LinearLayout {
         TextView view = text(14, false);
         view.setText(label);
         view.setId(View.generateViewId());
-        view.setGravity(Gravity.CENTER);
-        view.setMinimumHeight(dp(48));
-        view.setPadding(dp(12), 0, dp(12), 0);
         view.setFocusable(true);
-        TypedValue background = new TypedValue();
-        if (getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackground, background, true)
-                && background.resourceId != 0) view.setBackgroundResource(background.resourceId);
-        view.setForeground(getContext().getDrawable(R.drawable.selector_tmdb_media_focus));
         return view;
     }
 
@@ -277,6 +326,7 @@ public final class MetadataCommentsView extends LinearLayout {
     private final class EntryRow extends LinearLayout {
         private final TextView reviewTitle;
         private final TextView facts;
+        private final MetadataCommentRatingView rating;
         private final TextView body;
         private final TextView open;
         private Entry entry;
@@ -288,12 +338,20 @@ public final class MetadataCommentsView extends LinearLayout {
             setOrientation(VERTICAL);
             reviewTitle = text(16, true);
             facts = text(13, false);
+            rating = new MetadataCommentRatingView(getContext());
             body = text(16, false);
+            body.setId(View.generateViewId());
+            MetadataCommentsStyle.row(body);
+            body.setPadding(dp(6), dp(4), dp(6), dp(4));
             open = control(R.string.metadata_comments_open);
+            MetadataCommentsStyle.action(open);
             addView(reviewTitle, row(0));
-            addView(facts, row(0));
-            addView(body, row(4));
-            addView(open, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+            addView(facts, row(6));
+            addView(rating, row(6));
+            addView(body, row(6));
+            LayoutParams openParams = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            openParams.topMargin = dp(6);
+            addView(open, openParams);
             updateColors();
             open.setOnClickListener(view -> openOriginal());
         }
@@ -301,8 +359,9 @@ public final class MetadataCommentsView extends LinearLayout {
         void updateColors() {
             reviewTitle.setTextColor(primaryColor);
             facts.setTextColor(secondaryColor);
+            rating.setTextColors(primaryColor, secondaryColor);
             body.setTextColor(primaryColor);
-            open.setTextColor(primaryColor);
+            MetadataCommentsStyle.action(open);
         }
 
         void bind(Entry value) {
@@ -317,14 +376,20 @@ public final class MetadataCommentsView extends LinearLayout {
             facts.setTextSize(tv ? 15 : 13);
             String byline = value.author().isEmpty() ? getContext().getString(R.string.metadata_comments_unknown_author) : value.author();
             if (!value.date().isEmpty()) byline += " · " + value.date();
-            if (value.rating() > 0) byline += " · " + getContext().getString(R.string.metadata_comments_rating, value.rating(), value.ratingScale());
             facts.setText(byline);
+            int sourceLabel = switch (value.source()) {
+                case DOUBAN -> R.string.metadata_match_source_douban;
+                case TMDB -> R.string.metadata_match_source_tmdb;
+                case BANGUMI -> R.string.metadata_match_source_bangumi;
+            };
+            rating.bind(value.rating(), value.ratingScale(), getContext().getString(sourceLabel));
             body.setText(value.text());
             body.setVisibility(value.text().isEmpty() ? GONE : VISIBLE);
-            body.setTextSize(tv ? 17 : 16);
+            body.setTextSize(tv ? 18 : 16);
+            body.setFocusable(tv && value.kind() == Kind.SHORT && !value.text().isEmpty());
             body.setMaxLines(tv ? 3 : Integer.MAX_VALUE);
             body.setEllipsize(tv ? TextUtils.TruncateAt.END : null);
-            original = value.safeExternalUri();
+            original = value.kind() == Kind.REVIEW ? value.safeExternalUri() : null;
             open.setTextSize(tv ? 16 : 14);
             open.setVisibility(original == null ? GONE : VISIBLE);
         }

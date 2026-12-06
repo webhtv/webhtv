@@ -39,7 +39,26 @@ public class MetadataCommentsWiringTest {
         assertTrue(view.contains("page.accept(selected)"));
         assertTrue(view.contains("setNextFocusRightId(reviewTab.getId())"));
         assertTrue(view.contains("safeExternalUri()"));
-        assertFalse(view.contains("NestedScrollView"));
+        assertTrue(view.contains("extends LinearLayout"));
+        assertFalse(view.contains("new NestedScrollView("));
+        assertFalse(view.contains("new ScrollView("));
+    }
+
+    @Test public void readingPanelUsesSharedRatingAndQuietStylesWithoutShortLinks() throws Exception {
+        String dialog = source("main/java/com/fongmi/android/tv/ui/dialog/MetadataCommentsDialog.java");
+        String row = source("main/res/layout/adapter_metadata_comment.xml");
+        String panel = source("main/res/layout/dialog_metadata_comments.xml");
+        assertTrue(dialog.contains("row.commentRating.bind(entry.rating(), entry.ratingScale(),"));
+        assertTrue(dialog.contains("entry.kind() == Kind.REVIEW ? entry.safeExternalUri() : null"));
+        assertTrue(dialog.contains("MetadataCommentsStyle.tab(binding.commentsShort, kind == Kind.SHORT)"));
+        assertTrue(dialog.contains("MetadataCommentsStyle.action(binding.commentsClose)"));
+        assertTrue(dialog.contains("MetadataCommentsStyle.row(binding.getRoot())"));
+        assertTrue(row.contains("com.fongmi.android.tv.ui.custom.MetadataCommentRatingView"));
+        assertTrue(row.contains("@+id/commentRating"));
+        assertFalse(row.contains("selector_tmdb_search_item"));
+        assertFalse(panel.contains("selector_tmdb_search_item"));
+        assertTrue(dialog.contains("scrollReadingRow(view, keyCode, event)"));
+        assertTrue(dialog.contains("binding.commentsList.scrollBy(0,"));
     }
 
     @Test public void fullListRetainsScopeAndLifecycleProtections() throws Exception {
