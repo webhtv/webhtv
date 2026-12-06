@@ -281,8 +281,17 @@ public class ExoUtil {
     }
 
     public static MediaItem getMediaItem(PlaySpec spec, int decode) {
+        return getMediaItem(spec, decode, spec.getSubs(), false);
+    }
+
+    public static MediaItem getExoMediaItem(PlaySpec spec, int decode) {
+        List<Sub> local = spec.getExoLocalSubtitles();
+        return local.isEmpty() ? getMediaItem(spec, decode) : getMediaItem(spec, decode, local, true);
+    }
+
+    private static MediaItem getMediaItem(PlaySpec spec, int decode, List<Sub> subs, boolean exoLocal) {
         MediaItem.Builder builder = new MediaItem.Builder().setUri(spec.getUri());
-        builder.setSubtitleConfigurations(buildSubtitleConfigs(spec.getSubs()));
+        builder.setSubtitleConfigurations(buildSubtitleConfigs(subs, exoLocal));
         builder.setDrmConfiguration(buildDrmConfig(spec.getDrm()));
         builder.setRequestMetadata(buildRequestMetadata(spec));
         builder.setMediaMetadata(spec.getMetadata());
@@ -1013,14 +1022,14 @@ public class ExoUtil {
         return new MediaItem.RequestMetadata.Builder().setMediaUri(spec.getUri()).setExtras(extras).build();
     }
 
-    private static List<MediaItem.SubtitleConfiguration> buildSubtitleConfigs(List<Sub> subs) {
+    private static List<MediaItem.SubtitleConfiguration> buildSubtitleConfigs(List<Sub> subs, boolean exoLocal) {
         List<MediaItem.SubtitleConfiguration> configs = new ArrayList<>();
-        if (subs != null) for (Sub sub : subs) configs.add(buildSubConfig(sub, configs.size()));
+        if (subs != null) for (Sub sub : subs) configs.add(buildSubConfig(sub, configs.size(), exoLocal));
         return configs;
     }
 
-    private static MediaItem.SubtitleConfiguration buildSubConfig(Sub sub, int index) {
-        Uri uri = Uri.parse(UrlUtil.convert(sub.getUrl()));
+    private static MediaItem.SubtitleConfiguration buildSubConfig(Sub sub, int index, boolean exoLocal) {
+        Uri uri = Uri.parse(exoLocal ? sub.getUrl() : UrlUtil.convert(sub.getUrl()));
         String mimeType = sub.getFormat();
         if (mimeType.isEmpty() && uri.getPath() != null) {
             String path = uri.getPath().toLowerCase(Locale.ROOT);
@@ -1029,7 +1038,7 @@ public class ExoUtil {
                 mimeType = PlayerHelper.getSubtitleMimeType(path);
         }
         MediaItem.SubtitleConfiguration.Builder builder = new MediaItem.SubtitleConfiguration.Builder(uri)
-                .setLabel(sub.getName()).setMimeType(mimeType).setSelectionFlags(sub.getFlag()).setLanguage(sub.getLang());
+                .setLabel(sub.getName()).setMimeType(mimeType).setSelectionFlags(exoLocal ? 0 : sub.getFlag()).setLanguage(sub.getLang());
         if (MimeTypes.TEXT_SSA.equals(mimeType))
             builder.setId(AssInput.EXTERNAL_ID_PREFIX + index);
         return builder.build();

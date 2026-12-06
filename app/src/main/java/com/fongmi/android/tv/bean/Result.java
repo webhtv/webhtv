@@ -78,6 +78,7 @@ public class Result implements Parcelable {
 
     @SerializedName("subs")
     private List<Sub> subs;
+    private transient ExoLocalSubtitles exoLocalSubtitles;
     @SerializedName("playUrl")
     private String playUrl;
     @SerializedName("artwork")
@@ -341,6 +342,17 @@ public class Result implements Parcelable {
         if (!VodConfig.hasParse()) return false;
         return (getPlayUrl().isEmpty() && VodConfig.get().getFlags().contains(getFlag())) || getJx() == 1;
     }
+
+    public void setExoLocalSubtitles(String url, List<Sub> subs) {
+        exoLocalSubtitles = subs.isEmpty() ? null : new ExoLocalSubtitles(url, List.copyOf(subs));
+    }
+
+    public List<Sub> getExoLocalSubtitles(String url) {
+        ExoLocalSubtitles local = exoLocalSubtitles;
+        return local != null && local.url().equals(url) ? local.subs() : List.of();
+    }
+
+    private record ExoLocalSubtitles(String url, List<Sub> subs) { }
 
     public boolean needParse() {
         return getParse() == 1 || getJx() == 1;
