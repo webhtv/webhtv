@@ -8,7 +8,8 @@
 - Verification: combined 115 tests passed (0 failures/errors/skips), mobile/TV Java compile and leanback ARM64 assemble passed in /tmp/webhtv-webdav-final-gradle.log. After device fixes, 10 manager and 6 dialog tests passed in targeted runs (/tmp/webhtv-webdav-focus-final.log, /tmp/webhtv-webdav-palette-final.log). Only unchanged native CMake tasks excluded. Device 5561: verified com.fongmi.android.tv 5.6.0 ARM64, install -r preserved data, same 1920×1080 settings theme showed WebDAV directly after one-key sync; DPAD reached actions and empty form rejected without starting sync. Before/After: /tmp/webhtv-webdav-current-before.png, /tmp/webhtv-webdav-current-after.png; final action evidence /tmp/webhtv-webdav-dialog-final-actions.png. No real service credentials; interoperability verified only against MockWebServer.
 - Risks: destructive old restore, cid remapping, loss of StringSet, partial file/token export, concurrent devices, local TLS bypass. All routed to new isolated engine/adapters/tests; no global client or old restore rewrite.
 - Rollback: atomic guarded commit/recovery tag at closure; prior base above. Do not revert/uninstall downstream or clear device data.
-- Next action: no further repository work; verify provider interoperability when a real HTTPS WebDAV collection is available.
+- HTTP follow-up: C-WEBDAV-HTTP accepted; explicitly configured HTTP allowed, HTTPS defaults/security otherwise unchanged; 26 targeted tests and fresh TV ARM64 package passed. User chose to keep existing scroll/dismiss behavior. Detailed approved exception and evidence below.
+- Next action: no further repository work; install the updated APK and verify provider interoperability when a real HTTP/HTTPS WebDAV collection is available.
 
 ## 1. Settled scope and assumptions
 - Settled (user 2026-12-06): correct current repository; independent WebDAV adjacent to one-key sync in mobile/leanback enhance settings; union of existing sync and backup modules/fields; Android only.
@@ -116,3 +117,25 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 - Final device APK SHA-256: c5352c08a1116afa5aaa8377098dd82a3666fe6b45ca1e40dffef23021df6f25. Package identity checked before install on 5561 only.
 - TV smoke caught credential field DPAD trapping and invisible theme-derived actions. Added explicit leanback field navigation and reused existing dialog action colors; verified both on the final APK. The isolated scheduler fixture now injects and restores cached options without a production Android Keystore dependency.
 - Full restore advances a persistent DB binding epoch. Preferences and relay verify expected values and the current run gate immediately before nontransactional effects; arbitrary outside writers are not serialized. Successful file stages are cleaned only after verified apply; failure/race recoveries stay local, excluded from legacy export.
+
+## C-WEBDAV-HTTP — 显式 HTTP 兼容实施计划（2026-12-06 CST）
+
+目标与授权：用户确认像 PC 的使用方式一样允许手填 http://，不限制内网域名/IP/自定义端口，但提示仅用于可信内网；保留现有弹窗拖动/关闭行为。仅 Android；不承诺 PC 密文仓库互通。基线 3481716b11b06cd2bf565873ade7160802e3ea7c；app/.cxx 的 35 个预存路径受保护。Lead-Core，验收通过，独立原子提交与恢复标签收口。
+
+| 证据（2026-12-06 实读） | 作用与局限 |
+| --- | --- |
+| [RFC 4918 §20.1](https://www.rfc-editor.org/rfc/rfc4918#section-20.1)、[RFC 7617 §4](https://www.rfc-editor.org/rfc/rfc7617#section-4)，A级规范 | 明文连接中 Basic 口令可被截取；RFC 4918 不允许用不安全连接发送 Basic。此处是用户选择的显式内网兼容例外，不声称该用法合规。推荐 HTTPS。 |
+| [rclone v1.70.3 WebDAV](https://github.com/rclone/rclone/blob/v1.70.3/backend/webdav/webdav.go#L453-L516)，B级成熟客户端源码 | 采用调用者配置的 URL 和独立账号，不硬编码源 URL scheme；本项目不照搬其全量认证、重定向或后端语义。未找到可读的 PC 源码，PC 使用要求以用户为准。 |
+| 本地 AndroidManifest.xml:71、WebDavSettings.validate、WebDavSyncManager 的传输创建、WebDavTransport 和 BaseBottomSheetDialog.setBehavior，A级当前源码 | Android 已允许应用内其他功能使用明文网络；只需放开 WebDAV 校验，无需改 manifest。WebDAV 并无独有滑动关闭实现；保持已确认的底部弹窗行为。 |
+
+比较：不改保留仅 HTTPS 的安全边界，但无法连接纯 HTTP 内网服务；全量复制其它客户端的认证/重定向不可验证且会扩张范围。采用显式 scheme 的窄改动，不做 IP 猜测、自动降级、重定向或放宽 TLS 证书校验。HTTP 不提供 TLS 的服务器认证、凭据/请求保密性或抗篡改；密文和完整性检查仍由现有同步协议提供。无依赖升级或特定服务端 workaround，相关 PR/revert、性能论文、ABI 和播放器实测不构成这一 URL 兼容变更的决策证据。
+
+执行和验收：在测试先复现显式 HTTP 被拒，验证 http://nas.local:5005 规范化并在切换 scheme 时轮换基线；生产构造器对 HTTP MockWebServer 发出请求，拒绝任何跳转且不将请求发到跳转目标。仅修改 Settings/Transport 两处校验、测试和中英文提示；保留路径限制、协议 CAS 与加密。回归运行设置、传输和端到端引擎测试，重新打包 leanback ARM64（复用未变更 native 产物）；无需真服务器或改动设备。回退：单独 revert HTTP 提交或使用上述 HTTPS-only 基线；旧版无法使用新填入的 HTTP 地址，需改回 HTTPS。
+
+验收结果：
+- 红灯 /tmp/webhtv-webdav-http-red.log：两个新增测试均因现有 HTTPS-only 校验抛异常，确认复现要求。
+- 绿灯 /tmp/webhtv-webdav-http-green.log：Settings 7、Transport 7、Engine 12，共 26 项，失败/错误/跳过均 0；正式构造器实际请求 HTTP MockWebServer，302 不跟随，目标服务请求数为 0。
+- 同一次 Gradle 运行完成 mobile 单元测试、leanback ARM64 打包，BUILD SUCCESSFUL in 1m16s；只排除未修改的 native CMake tasks。包身份 com.fongmi.android.tv / TV / 5.6.0 / arm64-v8a。此轮未更新 5561 设备，未实际连接用户内网服务器。
+- 审阅差异确认只改 8 个授权文件；底部弹窗、布局和 Manifest 均无变更。云端加密、强 ETag/CAS、安全证书验证、URL 用户信息/路径拒绝与不跟随跳转保持不变。UI 仅更新中英文提示，无布局/样式回归风险，不要求新截图。
+- 已路由风险：HTTP 凭据暴露由用户明确选定，页面新增可信内网提示；滑动关闭用户明确保留。未发现新的未路由缺陷。没有改全局 HTTP/证书策略，也没有自动从 HTTPS 降级。
+当前唯一下一步：需要实际使用时安装最新 APK，并提供真实 WebDAV 服务做兼容性验证。

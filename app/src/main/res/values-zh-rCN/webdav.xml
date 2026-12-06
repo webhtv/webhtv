@@ -2,20 +2,20 @@
 <resources>
     <string name="webdav_title">WebDAV 加密同步</string>
     <string name="webdav_summary">双向同步 · 端到端加密</string>
-    <string name="webdav_url">HTTPS 集合地址</string>
+    <string name="webdav_url">HTTP 或 HTTPS 集合地址</string>
     <string name="webdav_username">用户名</string>
     <string name="webdav_password">WebDAV 密码</string>
     <string name="webdav_passphrase">设备间共享的加密口令</string>
     <string name="webdav_anonymous">使用匿名访问（不发送服务器凭据）</string>
     <string name="webdav_automatic">仅在应用前台时自动同步</string>
-    <string name="webdav_warning">所有设备须使用相同加密口令，遗失后无法恢复。登录态和脚本可能含敏感凭据或可执行内容，请仅与可信设备同步。部分绑定设备的登录态无法迁移。</string>
+    <string name="webdav_warning">优先使用 HTTPS。HTTP 仅用于可信内网：WebDAV 账号密码和请求没有 TLS 保护，但同步数据仍会先加密再上传。\n\n所有设备须使用相同加密口令，遗失后无法恢复。登录态和脚本可能含敏感凭据或可执行内容，请仅与可信设备同步。部分绑定设备的登录态无法迁移。</string>
     <string name="webdav_select_all">选择全部模块</string>
     <string name="webdav_save">保存设置</string>
     <string name="webdav_sync">保存并同步</string>
     <string name="webdav_cancel">取消本次同步</string>
     <string name="webdav_close">关闭</string>
     <string name="webdav_saved">设置已安全保存在此设备。</string>
-    <string name="webdav_save_failed">保存失败。请检查 HTTPS 地址、用户名或匿名选项、加密口令及所选模块，并确保安全存储可用。填写内容已保留。</string>
+    <string name="webdav_save_failed">保存失败。请检查 HTTP 或 HTTPS 地址、用户名或匿名选项、加密口令及所选模块，并确保安全存储可用。填写内容已保留。</string>
     <string name="webdav_load_failed">无法读取加密设置；不会使用明文备用存储。</string>
     <string name="webdav_running">正在同步…</string>
     <string name="webdav_busy">已有同步正在运行，此对话框不会取消它。</string>
@@ -59,7 +59,7 @@
     <string name="webdav_more_versions">如保留了更多版本，本次选择后将继续显示剩余版本组合。</string>
     <string name="webdav_error_credentials">身份验证失败。请检查账号与密码；仅在服务器允许时启用匿名访问。</string>
     <string name="webdav_error_passphrase">无法验证加密数据。请检查共享口令，云端数据也可能已损坏。本地数据未被替换。</string>
-    <string name="webdav_error_network">连接失败或超时。请检查网络、HTTPS 证书及服务器状态，然后重试。</string>
-    <string name="webdav_error_server">请使用预先创建的 HTTPS WebDAV 集合，需支持强 ETag、条件 PUT 与 MOVE。不兼容服务器会被拒绝，不替换本地数据。</string>
+    <string name="webdav_error_network">连接失败或超时。请检查网络、服务器状态及 HTTPS 证书（如使用 HTTPS），然后重试。</string>
+    <string name="webdav_error_server">请使用预先创建的 WebDAV 集合，需支持强 ETag、条件 PUT 与 MOVE。不兼容服务器会被拒绝，不替换本地数据。</string>
     <string name="webdav_error_refresh">冲突版本已变化或本轮已取消。请重新同步刷新冲突后再选择。</string>
 </resources>

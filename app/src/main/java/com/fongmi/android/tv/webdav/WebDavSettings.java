@@ -70,9 +70,11 @@ public final class WebDavSettings {
     }
     static Options validate(Options value) throws Exception {
         URI uri = new URI(value.url.trim()).normalize();
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null
+        String scheme = uri.getScheme();
+        if ((!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme))
+                || uri.getHost() == null || uri.getRawUserInfo() != null
                 || uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getPort() == 0 || uri.getPort() > 65535)
-            throw new IllegalArgumentException("Use an HTTPS collection without URL credentials, query or fragment");
+            throw new IllegalArgumentException("Use an HTTP or HTTPS collection without URL credentials, query or fragment");
         if (value.passphrase.trim().isEmpty()) throw new IllegalArgumentException("Encryption passphrase is required");
         if (!value.anonymous && value.username.trim().isEmpty()) throw new IllegalArgumentException("Enter a username or explicitly select anonymous access");
         if (value.modules.isEmpty()) throw new IllegalArgumentException("Select at least one module");

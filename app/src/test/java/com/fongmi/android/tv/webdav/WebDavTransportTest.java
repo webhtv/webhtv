@@ -9,11 +9,24 @@ import java.io.IOException;
 import static org.junit.Assert.*;
 
 public class WebDavTransportTest {
-    @Test public void productionRejectsHttpAndCredentialUrls() {
-        assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("http://localhost/dav", "", ""));
+    @Test public void productionRejectsUnsafeAndCredentialUrls() {
+        assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("ftp://host/dav", "", ""));
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://user:secret@host/dav", "", ""));
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://host/%2e%2e/dav", "", ""));
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://host/dav?q=x", "", ""));
+    }
+
+    @Test public void productionUsesExplicitHttpWithoutFollowingRedirects() throws Exception {
+        try (MockWebServer server = new MockWebServer(); MockWebServer redirect = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("opaque").setHeader("ETag", "\"v1\""));
+            server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", redirect.url("/other/").toString()));
+            WebDavTransport dav = new WebDavTransport(server.url("/dav/").toString(), "test", "protected");
+            dav.fetch(() -> {});
+            assertEquals(okhttp3.Credentials.basic("test", "protected"), server.takeRequest().getHeader("Authorization"));
+            assertThrows(IOException.class, () -> dav.fetch(() -> {}));
+            assertEquals(2, server.getRequestCount());
+            assertEquals(0, redirect.getRequestCount());
+        }
     }
 
     @Test public void rejectsRedirectAndWeakEtag() throws Exception {

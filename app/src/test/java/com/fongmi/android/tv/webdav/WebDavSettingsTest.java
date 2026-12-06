@@ -33,8 +33,14 @@ public class WebDavSettingsTest {
         original.clear(); assertTrue(value.modules.contains(WebDavModule.CONFIG));
         assertThrows(UnsupportedOperationException.class,()->value.modules.clear());
     }
+    @Test public void acceptsExplicitHttpCollectionAndResetsBindingOnSchemeChange() throws Exception {
+        WebDavSettings.Options plain=WebDavSettings.validate(options(" http://nas.local:5005/dav ","alice",false));
+        assertEquals("http://nas.local:5005/dav/",plain.url);
+        WebDavSettings.Options secure=WebDavSettings.validate(options("https://nas.local:5005/dav/","alice",false));
+        assertTrue(WebDavSettings.resetsBaseline(secure,plain));
+    }
     @Test public void rejectsUnsafeEndpointForms() {
-        for(String url:new String[]{"http://example.test/dav","https://u:p@example.test/dav","https://example.test/dav?q=secret","https://example.test/dav#secret","file:///tmp/a","https://example.test:0/","https://example.test:70000/"})
+        for(String url:new String[]{"nas.local:5005/dav","ftp://example.test/dav","https://u:p@example.test/dav","https://example.test/dav?q=secret","https://example.test/dav#secret","file:///tmp/a","https://example.test:0/","https://example.test:70000/"})
             assertThrows(url,Exception.class,()->WebDavSettings.validate(options(url,"alice",false)));
     }
     @Test public void explicitAnonymousClearsUnusedCredentials() throws Exception {

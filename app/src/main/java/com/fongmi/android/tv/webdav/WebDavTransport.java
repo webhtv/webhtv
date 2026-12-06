@@ -34,15 +34,11 @@ public final class WebDavTransport {
     public WebDavTransport(String baseUrl, String username, String password) {
         this(new OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(25, TimeUnit.SECONDS).writeTimeout(25, TimeUnit.SECONDS).build(),
-                baseUrl, username, password, false);
+                baseUrl, username, password);
     }
 
     WebDavTransport(OkHttpClient client, String baseUrl, String username, String password) {
-        this(client, baseUrl, username, password, true);
-    }
-
-    private WebDavTransport(OkHttpClient client, String baseUrl, String username, String password, boolean loopback) {
-        base = endpoint(baseUrl, loopback);
+        base = endpoint(baseUrl);
         if (username == null || password == null || username.length() > 1024 || password.length() > 8192
                 || username.indexOf(':') >= 0 || hasControl(username) || hasControl(password)
                 || username.isEmpty() && !password.isEmpty()) throw new IllegalArgumentException("Invalid WebDAV credentials");
@@ -55,7 +51,7 @@ public final class WebDavTransport {
                 .callTimeout(timeout == 0 ? 300_000 : Math.min(timeout, 300_000), TimeUnit.MILLISECONDS).build();
     }
 
-    private static HttpUrl endpoint(String value, boolean loopback) {
+    private static HttpUrl endpoint(String value) {
         if (value == null || value.length() > 8192 || hasControl(value) || value.indexOf(0x5c) >= 0) throw urlError();
         String input = value.trim();
         URI raw;
@@ -69,8 +65,7 @@ public final class WebDavTransport {
             if (name.equals(".") || name.equals("..")) throw urlError();
         }
         HttpUrl url = HttpUrl.parse(input);
-        if (url == null || !url.isHttps() && !(loopback && (url.host().equals("localhost")
-                || url.host().equals("127.0.0.1") || url.host().equals("::1")))) throw urlError();
+        if (url == null) throw urlError();
         return url.encodedPath().endsWith("/") ? url : url.newBuilder().addPathSegment("").build();
     }
 
@@ -80,7 +75,7 @@ public final class WebDavTransport {
     }
 
     private static IllegalArgumentException urlError() {
-        return new IllegalArgumentException("A valid HTTPS WebDAV collection URL is required");
+        return new IllegalArgumentException("A valid HTTP or HTTPS WebDAV collection URL is required");
     }
 
     byte[] namespace() throws Exception {

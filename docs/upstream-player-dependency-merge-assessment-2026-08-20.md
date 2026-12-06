@@ -4,6 +4,8 @@
 
 - `C-WEBDAV-FULL`：[当前项目全模块加密 WebDAV 同步](C-WEBDAV-FULL-encrypted-sync.md)。2026-12-06 用户明确当前项目、同级独立入口、全模块、冲突保护、端到端加密和仅前台自动；已完成组合回归与 TV 实机验证，不涉及播放器依赖或二进制更新。
 
+- C-WEBDAV-HTTP：已完成显式 HTTP 兼容，26 项定向回归与 TV ARM64 打包通过；记录见同一 WebDAV 任务文档。用户选择保留弹窗手势，不涉及播放器。
+
 ## Recovery anchor
 
 - 2026-12-02 `P13` [MPV Vulkan 能力分层与 OpenGL 回退](P13-mpv-vulkan-capabilities.md)：已批准当前依赖＋真实能力检测；普通1.2限显式选择，旧系统回退OpenGL，现有DV严格1.3门槛保持。guard `P13-mpv-vulkan-capabilities`，实施中；不改既有MPV/FFmpeg/libplacebo资产。
