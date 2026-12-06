@@ -1,5 +1,18 @@
 # C137 · dev1 合并 Silent1566 最新点播与播放器修复
 
+## 2026-12-06 MPV 续集诊断补点
+
+- 用户复测仍失败，授权在日志不足时补齐诊断；只改可观测性，不调整播放、缓存、准入或交接策略。
+- 13:07 留存路径见本机 /tmp/webhtv-5561-mpv-retest.6YrI14/logcat.txt；trace p-4hqzxt-9，durationMs=75697，positionMs=1100，13:07:02–32；没有续集阶段记录，不能以 not-hls 或 UI 缓存满认定续集失败原因。
+- 已核实 Debug=true、debug_log=true、exo_next_episode_preload=true、player_auto_play=true。现有 trace 去重会永久抑制相同状态，部分早退和活动 worker 等待没有阶段日志。
+- 采用现有 SpiderDebug + Debug Logcat 约定：同状态每 5 秒重报、状态变化立即报；记录 scheduler、准入实测输入/决策及 queue 结果，不记录 Target、片名、URI、Headers、异常消息或令牌。
+- 对比：不变更无法解释再现；删除准入门槛会改行为且无根因证据；选择窄日志补点，无依赖/native/架构变更，不需拓展设计研究。
+- 范围：NextEpisodePreload、VodEpisodeQueue、Leanback VideoActivity、NextEpisodeDiagnosticTest 与本记录；guard C137-mpv-next-diagnostics-20261206，基线 65d7a425cf2ac18b5af2f00ebb193623290d1b17，保护原有 373 个脏路径。
+- 验证：限频反例 RED 3/3 按预期失败；最终 Leanback ARM64 定向 JVM 33/33 通过（诊断 3、策略 7、解析 7、队列 16）。审查发现服务未连接时播放器可空，已补空值判断并以最终代码重新验证。未修改预载策略、播放器引擎及队列决策表达式。
+- 产物：2026-12-06 13:34:19 CST 生成 Leanback ARM64 Debug；验签通过，DEX 包含 scheduler、admission、resolver 与 queue 诊断。宿主重启后临时日志已不在，使用磁盘测试 XML、APK 和模拟器实际状态核实，未重复构建。5561 在 13:37:10 CST 覆盖安装成功；本地与设备 APK SHA-256 一致：`16e066c222490c099bfcf052f3b6d530826a669fe7eba26122ea8910400f2cb0`；MPV、调试日志、续集预载和自动播放设置保留。
+- Recovery anchor：补点、定向测试、验签和安装已完成。回退基线 `65d7a425cf2ac18b5af2f00ebb193623290d1b17`。续集成败仍待真实复测，不宣称已修复。下一步：同源同集使用 MPV 自然切集，按 `E-SP14-RESOLVE`、`E-SP8-QUEUE`、`P12-MPV-QUEUE` 定位首次阻塞。
+
+
 ## Recovery anchor
 - 目标：按用户明确的“合并最新改动”请求，把 `webhtv/webhtv:Silent1566@3611171d6c5204014d32e6464a7d1452b21dac9e` 完整合并到 dev1，保留本地后续修复；不推送。
 - 基线 `5cdd88cc547d1c0b05cdee793a8aadb37581b44a`；共同祖先 `851db96e865d763d48df7f00b3690d9c440c8666`。36 个上游路径加本记录；11 个冲突路径。guard `C137-upstream-sync-silent1566-20261206`。

@@ -71,6 +71,7 @@ public final class VodEpisodeQueue implements Player.Listener {
     private long predecessorDuration;
     private NextEpisodePreload.Target tracedTarget;
     private String queuePhase;
+    private long queueTracedAt = -1;
 
     public VodEpisodeQueue(Predicate<NextEpisodePreload.Target> stillSelected, Consumer<Cutover> beforeCommit,
                            Consumer<Cutover> onCommit, BiConsumer<Cutover, Boolean> onFallback) {
@@ -466,11 +467,17 @@ public final class VodEpisodeQueue implements Player.Listener {
     }
 
     private void trace(NextEpisodePreload.Target target, String phase) {
-        if (java.util.Objects.equals(tracedTarget, target) && phase.equals(queuePhase)) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (java.util.Objects.equals(tracedTarget, target) && phase.equals(queuePhase)
+                && now >= queueTracedAt && now - queueTracedAt < 5_000) return;
         tracedTarget = target;
         queuePhase = phase;
-        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=queue phase=%s", phase);
-        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE", "phase=" + phase);
+        queueTracedAt = now;
+        String message = "actor=queue phase=" + phase + " session="
+                + com.fongmi.android.tv.player.PlaybackAutoContextStore.process().snapshot().session().generation()
+                + " pending=" + (pending != null) + " explicit=" + hasExplicitRequest();
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "%s", message);
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE", message);
     }
 
     private void samplePredecessor(Player player) {
@@ -593,6 +600,8 @@ public final class VodEpisodeQueue implements Player.Listener {
             onCommit.accept(cutover.committed());
             com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "actor=queue phase=native_transition engine=%s",
                     entry.draft().mpv() ? "mpv" : "exo");
+            if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP8-QUEUE",
+                    "actor=queue phase=native_transition engine=" + (entry.draft().mpv() ? "mpv" : "exo"));
         } finally { applying = null; }
     }
 

@@ -77,6 +77,21 @@ public final class NextEpisodePreload {
     private Player player;
     private MediaItem current;
     private PlaybackAutoContext.SessionToken currentSession;
+    static final class DiagnosticThrottle {
+        private String previous;
+        private long emittedAt = -1;
+
+        boolean allow(String key, long now) {
+            if (java.util.Objects.equals(previous, key) && now >= emittedAt && now - emittedAt < 5_000) return false;
+            previous = key;
+            emittedAt = now;
+            return true;
+        }
+    }
+
+    private final DiagnosticThrottle phaseDiagnostics = new DiagnosticThrottle();
+    private final DiagnosticThrottle sampleDiagnostics = new DiagnosticThrottle();
+    private final DiagnosticThrottle schedulerDiagnostics = new DiagnosticThrottle();
     private String lastPhase;
     private String lastMpvForegroundReason;
     private String lastLocalQueueRefusal;
@@ -97,7 +112,11 @@ public final class NextEpisodePreload {
                      boolean firstFrame, boolean seekPending) {
         MediaItem item = exo == null ? null : exo.getCurrentMediaItem();
         if (item == null || target == null || WebHomeInlineVodStore.KEY.equals(target.site())
-                || !PreloadSetting.isNextEpisodePreload()) { reset(); return; }
+                || !PreloadSetting.isNextEpisodePreload()) {
+            reportBlocked(item == null ? "no_media_item" : target == null ? "no_target"
+                    : WebHomeInlineVodStore.KEY.equals(target.site()) ? "inline_source" : "preload_disabled");
+            return;
+        }
         if (mpv && !queueAllowed) {
             rejectMpvQueue(PlayerSetting.isAutoPlay() ? "mpv_ending_skip" : "mpv_auto_advance_disabled");
             return;
@@ -204,6 +223,27 @@ public final class NextEpisodePreload {
         diagnosticSample = sample;
         diagnosticCreated = usable ? saved.payload().created() : -1;
         var decision = policy.evaluate(sample, owned != null && !owned.cancelled, deadline, draft != null, mpv);
+        String sampleKey = session.generation() + ":" + decision.action() + ":" + decision.reason()
+                + ":" + auto.reason() + ":" + denial + ":" + routeAllowed + ":" + proxyCacheComplete
+                + ":" + playing + ":" + ready + ":" + firstFrame + ":" + seekPending + ":" + tail;
+        if (sampleDiagnostics.allow(sampleKey, now)) {
+            emitDiagnostic("actor=admission phase=" + decision.action() + " reason=" + decision.reason()
+                    + " session=" + session.generation() + " engine=" + (mpv ? "mpv" : "exo")
+                    + " sourceType=" + (python ? "python" : typeFour ? "type_four" : "other")
+                    + " positionMs=" + position + " durationMs=" + duration + " bufferedMs=" + buffered
+                    + " speed=" + speed + " playing=" + playing + " ready=" + ready + " firstFrame=" + firstFrame
+                    + " renderedFirstFrame=" + renderedFirstFrame + " seekPending=" + seekPending + " fullTail=" + tail
+                    + " queueAllowed=" + queueAllowed + " protectedQueueAllowed=" + protectedQueueAllowed
+                    + " routeAllowed=" + routeAllowed + " proxy=" + (proxyOrigin != null)
+                    + " proxyCacheComplete=" + proxyCacheComplete + " proxySerial=" + proxySerialResolveAllowed
+                    + " systemBlock=" + (denial == null ? "none" : denial) + " autoEnabled=" + auto.enabled()
+                    + " autoReason=" + auto.reason() + " workerActive=" + (active != null)
+                    + " workerOwned=" + (owned != null) + " workerCancelled=" + (active != null && active.cancelled)
+                    + " draftReady=" + (draft != null)
+                    + (nativeSample == null ? "" : " nativeBufferedPositionMs=" + nativeSample.bufferedPositionMs()
+                    + " cacheEof=" + nativeSample.cacheEof() + " nativeFullyBuffered=" + nativeSample.nativeFullyBuffered()
+                    + " nativeBlock=" + (mpvBufferBlockReason(nativeSample) == null ? "none" : mpvBufferBlockReason(nativeSample))));
+        }
         if (owned != null) owned.updatePlaybackWindow(now, duration, position, speed);
         sampledAt = now;
         foregroundAdmitted = routeAllowed && denial == null && auto.enabled() && playing && ready && firstFrame && !seekPending
@@ -213,7 +253,10 @@ public final class NextEpisodePreload {
             trace(denial != null ? denial : !auto.enabled() ? "auto_" + auto.reason() : decision.reason());
             return;
         }
-        if (active != null) return; // A cancelled worker retains its slot/traffic registration until I/O exits.
+        if (active != null) {
+            trace(active.cancelled ? "waiting_cancelled_worker" : owned == null ? "waiting_worker_slot" : "resolving");
+            return;
+        }
         if (decision.action() == NextEpisodePolicy.Action.WAIT) {
             trace(proxyOrigin != null && !proxyCacheComplete ? "proxy_waiting_current_disk_cache"
                     : !routeAllowed ? "unsupported_current_route" : denial != null ? denial
@@ -221,7 +264,7 @@ public final class NextEpisodePreload {
             return;
         }
         boolean projection = decision.action() == NextEpisodePolicy.Action.PROJECT;
-        if (projection && !(python || typeFour)) return;
+        if (projection && !(python || typeFour)) { trace("projection_source_unsupported"); return; }
         if (decision.action() == NextEpisodePolicy.Action.REFRESH) { clearDraft(); clearResolved(); }
         var registration = mpv ? null : traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
         if (!mpv && !registration.active()) { trace("waiting_system_or_traffic"); return; }
@@ -289,8 +332,22 @@ public final class NextEpisodePreload {
                 "phase=waiting_foreground_buffer bufferedMs=" + buffered + " tail=" + tail);
     }
 
+    public void traceScheduler(String phase, boolean mpv) {
+        long session = PlaybackAutoContextStore.process().snapshot().session().generation();
+        if (schedulerDiagnostics.allow(session + ":" + phase + ":" + mpv, android.os.SystemClock.elapsedRealtime())) {
+            emitDiagnostic("actor=scheduler phase=" + phase + " session=" + session
+                    + " engine=" + (mpv ? "mpv" : "other"));
+        }
+    }
+
+    private static void emitDiagnostic(String message) {
+        com.github.catvod.crawler.SpiderDebug.log("exo-next-episode", "%s", message);
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", message);
+    }
+
     private void trace(String phase) {
-        if (phase.equals(lastPhase)) return;
+        long session = currentSession == null ? 0 : currentSession.generation();
+        if (!phaseDiagnostics.allow(session + ":" + phase, android.os.SystemClock.elapsedRealtime())) return;
         String previous = lastPhase;
         lastPhase = phase;
         var sample = diagnosticSample;
@@ -302,7 +359,8 @@ public final class NextEpisodePreload {
                 "actor=prepare phase=%s previous=%s session=%d actualPlayMs=%d runwayWallMs=%.0f remainingWallMs=%.0f rawAgeMs=%d attempts=%d",
                 phase, previous == null ? "unobserved" : previous, currentSession == null ? 0 : currentSession.generation(),
                 policy.playedMs(), runway, remaining, age, policy.attempts());
-        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "phase=" + phase);
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE",
+                "actor=prepare phase=" + phase + " session=" + session + " actualPlayMs=" + policy.playedMs());
     }
 
 
@@ -992,6 +1050,9 @@ public final class NextEpisodePreload {
                     mediaBusy = false;
                 }
             } catch (Exception blocked) {
+                emitDiagnostic("actor=resolver phase=failed session=" + session.generation()
+                        + " engine=" + (mpv ? "mpv" : "exo") + " cancelled=" + cancelled
+                        + " errorType=" + blocked.getClass().getSimpleName());
                 if (localProxyOrigin != null && !cancelled) com.github.catvod.crawler.SpiderDebug.log("exo-next-episode",
                         "actor=prepare phase=proxy_preparation_declined stage=%s reason=%s",
                         localProxyStage, LocalProxyPreloadTask.refusalReason(blocked));

@@ -3083,17 +3083,26 @@ private boolean runtimeSourceOnly;
         if (target == null) {
             mVodEpisodeQueue.cancel();
             String reason = nextEpisodePreloadBlockReason();
-            mNextEpisodePreload.reportBlocked(reason == null ? "no_adjacent" : reason);
+            if (reason == null) reason = "no_adjacent";
+            var owner = player();
+            mNextEpisodePreload.traceScheduler(reason, owner != null && owner.isMpv());
+            mNextEpisodePreload.reportBlocked(reason);
             return;
         }
         var owner = player();
         var nativePlayer = owner.getPlayer();
         long now = android.os.SystemClock.elapsedRealtime();
-        if (mVodEpisodeQueue.isRefused(target)) { resetNextEpisodePreload(); return; }
+        if (mVodEpisodeQueue.isRefused(target)) {
+            mNextEpisodePreload.traceScheduler("queue_previously_refused", owner.isMpv());
+            resetNextEpisodePreload();
+            return;
+        }
         if (mVodEpisodeQueue.hasExplicitRequest()) {
+            mNextEpisodePreload.traceScheduler("explicit_request", owner.isMpv());
             mVodEpisodeQueue.offer(owner, target, null, null);
             return;
         }
+        mNextEpisodePreload.traceScheduler("tick", owner.isMpv());
         boolean queueAllowed = mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay();
         mNextEpisodePreload.tick(nativePlayer, target, now, queueAllowed, owner.isMpv(),
                 owner.hasRenderedVodFrame(), owner.takeNextEpisodeSeekPending());
