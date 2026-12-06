@@ -528,6 +528,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private int statusBarInsetTop;
     private int detailThemeMode;
     private int loadGeneration;
+    private int personalRecommendationGeneration;
+    private int personalRecommendationLoadGeneration = -1;
     private SubscriptionTmdbCredentialStore.Scope tmdbCredentialScope;
     /** 本次取详情的起始时刻，用来认出「猫源开内嵌页」是不是自己这次导航触发的。volatile：加载在后台线程发起，事件在主线程读。 */
     private volatile long detailLoadStart;
@@ -3056,6 +3058,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         }
         brokenSources.clear();
         sourceVodName = loadedVod.getName();
+        personalDoubanItems.clear();
+        personalAiItems.clear();
         TmdbEpisodeSorter.sort(vod);
         clearEpisodeRenderCaches();
         applyTmdbBundle(bundle);
@@ -3164,6 +3168,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
 
     private void applyTmdbResultNow(TmdbLoadResult result) {
         long start = System.currentTimeMillis();
+        TmdbItem previousItem = matchedTmdbItem;
+        String previousTitle = vod == null ? "" : vod.getName();
         clearRenderChunks();
         TmdbBundle bundle = result == null ? null : result.bundle();
         applyTmdbBundle(bundle);
@@ -3171,6 +3177,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         applyReloadedHistorySelection();
         if (bundle != null) saveTmdbMatch(bundle.item());
         enrichVod();
+        reloadPersonalRecommendationsAfterMatch(previousItem, previousTitle);
         updateMetadataSessionTmdb(bundle);
         final int generation = loadGeneration;
         enqueueRenderChunk(() -> {
@@ -3295,7 +3302,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         Vod currentVod = vod;
         tmdbMediaLoading = true;
         bindTmdbSection();
-        loadTmdbPersonalAiCache(bundle, currentVod, generation);
         detailTasks.submit(Task.recommendationExecutor(), () -> {
             List<TmdbPerson> cast = new ArrayList<>();
             List<TmdbPerson> creators = new ArrayList<>();
@@ -3304,7 +3310,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             List<String> backgroundSlides = new ArrayList<>();
             List<TmdbItem> related = new ArrayList<>();
             List<TmdbItem> personalTmdb = new ArrayList<>();
-            List<TmdbItem> personalDouban = new ArrayList<>();
             PersonalRecommendationService recommendationService = new PersonalRecommendationService(tmdbService, tmdbConfig);
             if (bundle.cast().isEmpty()) {
                 try {
@@ -3342,9 +3347,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             }
             try {
                 if (Setting.isPersonalRecommendation()) {
-                    PersonalRecommendationService.RecommendationPages pages = recommendationService.loadPage(currentVod, bundle.item(), bundle.detail(), 0, PersonalRecommendationService.DEFAULT_PAGE_SIZE);
-                    personalTmdb = TmdbRecommendationRows.personalTmdb(pages.getTmdb().getItems(), related);
-                    personalDouban = TmdbRecommendationRows.personalDouban(pages.getDouban().getItems(), related, personalTmdb);
+                    PersonalRecommendationService.RecommendationPage page = recommendationService.loadTmdbPage(currentVod, bundle.item(), bundle.detail(), 0, PersonalRecommendationService.DEFAULT_PAGE_SIZE);
+                    personalTmdb = TmdbRecommendationRows.personalTmdb(page.getItems(), related);
                 }
             } catch (Throwable ignored) {
             }
@@ -3355,7 +3359,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             List<String> finalBackgroundSlides = backgroundSlides;
             List<TmdbItem> finalRelated = related;
             List<TmdbItem> finalPersonalTmdb = personalTmdb;
-            List<TmdbItem> finalPersonalDouban = personalDouban;
             runOnAliveUi(() -> {
                 if (generation != loadGeneration || bundle.item() != matchedTmdbItem) return;
                 tmdbMediaLoading = false;
@@ -3367,8 +3370,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 relatedItems.addAll(finalRelated);
                 personalTmdbItems.clear();
                 personalTmdbItems.addAll(finalPersonalTmdb);
-                personalDoubanItems.clear();
-                personalDoubanItems.addAll(finalPersonalDouban);
                 setRailPhotos(finalBackdrops);
                 setRailPosters(finalPosters);
                 detailBackdropSlides.clear();
@@ -3377,7 +3378,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 bindSeasonTmdbMedia(tmdbEpisodeDataSeason(selectedFlag == null ? null : selectedFlag.getEpisodes()));
                 bindTmdbSection();
                 updateMetadataSessionTmdb(bundle);
-                loadTmdbPersonalAi(bundle, currentVod, finalRelated, finalPersonalTmdb, finalPersonalDouban, generation);
             });
             recommendationService.enrichTmdbRatingsAsync(finalRelated,
                     enriched -> applyTmdbRatingEnrichment(bundle, relatedItems, enriched, generation));
@@ -3386,60 +3386,73 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         });
     }
 
-    private void loadTmdbPersonalAiCache(TmdbBundle bundle, Vod currentVod, int generation) {
-        if (!Setting.isPersonalRecommendation() || bundle == null || bundle.item() == null) return;
+    private PersonalRecommendationService personalRecommendationService() {
+        return new PersonalRecommendationService(tmdbService, canMatchTmdb() ? tmdbConfig : new TmdbConfig());
+    }
+
+    private void reloadPersonalRecommendationsAfterMatch(TmdbItem previousItem, String previousTitle) {
+        if (personalRecommendationLoadGeneration == loadGeneration && isSameTmdbItem(previousItem, matchedTmdbItem)
+                && TextUtils.equals(previousTitle, vod == null ? "" : vod.getName())) return;
+        personalDoubanItems.clear();
+        personalAiItems.clear();
+        loadPersonalRecommendations();
+    }
+
+    private void loadPersonalRecommendations() {
+        personalRecommendationLoadGeneration = loadGeneration;
+        int request = ++personalRecommendationGeneration;
+        Vod currentVod = vod;
+        if (!Setting.isPersonalRecommendation() || currentVod == null) return;
+        int generation = loadGeneration;
+        boolean allowTmdb = canMatchTmdb();
+        TmdbItem currentItem = allowTmdb ? matchedTmdbItem : null;
+        PersonalRecommendationService service = personalRecommendationService();
         detailTasks.submit(Task.recommendationExecutor(), () -> {
             try {
-                long start = System.currentTimeMillis();
-                PersonalRecommendationService service = new PersonalRecommendationService(tmdbService, tmdbConfig);
-                AiRecommendationService.CachedPage cached = service.loadCachedAiPage(currentVod, bundle.item(), PersonalRecommendationService.DEFAULT_PAGE_SIZE);
-                if (!cached.hasItems()) return;
-                List<TmdbItem> cachedAi = TmdbRecommendationRows.personalAi(cached.getPage().getItems(), List.of(), List.of(), List.of());
-                SpiderDebug.log("tmdb", "detail personal ai early cache hit exact=%s resolved=%s cost=%dms count=%d title=%s", cached.isExact(), cached.isResolved(), System.currentTimeMillis() - start, cachedAi.size(), bundle.item().getTitle());
-                applyTmdbPersonalAi(bundle, cachedAi, generation, false);
-
-                service.enrichTmdbPageRatingsAsync(cached.getPage(), enrichedPage -> {
-                    List<TmdbItem> enrichedAi = TmdbRecommendationRows.personalAi(enrichedPage.getItems(), List.of(), List.of(), List.of());
-                    SpiderDebug.log("tmdb", "detail personal ai early ratings cost=%dms count=%d title=%s", System.currentTimeMillis() - start, enrichedAi.size(), bundle.item().getTitle());
-                    applyTmdbRatingEnrichment(bundle, personalAiItems, enrichedAi, generation);
-                });
-            } catch (Throwable e) {
-                SpiderDebug.log("tmdb", "detail personal ai early cache failed error=%s", e.getMessage());
+                List<TmdbItem> items = service.loadDoubanPage(currentVod, 0, PersonalRecommendationService.DEFAULT_PAGE_SIZE).getItems();
+                applyPersonalRecommendations(currentVod, generation, request, personalDoubanItems, items);
+            } catch (Exception ignored) {
+            }
+        });
+        if (!Setting.isAiConfigReady()) return;
+        detailTasks.submit(Task.recommendationExecutor(), () -> {
+            try {
+                int pageSize = PersonalRecommendationService.DEFAULT_PAGE_SIZE;
+                AiRecommendationService.CachedPage cached = service.loadCachedAiPage(currentVod, currentItem, pageSize);
+                boolean exact = cached.isExact() && cached.hasItems();
+                PersonalRecommendationService.RecommendationPage page = cached.getPage();
+                if (cached.hasItems()) applyPersonalRecommendations(currentVod, generation, request, personalAiItems, page.getItems());
+                if (!exact || !cached.isResolved()) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    page = exact ? service.resolveCachedAiPage(currentVod, currentItem, pageSize)
+                            : service.refreshAiPage(currentVod, currentItem, pageSize);
+                    if (page.getItems().isEmpty()) return;
+                    applyPersonalRecommendations(currentVod, generation, request, personalAiItems, page.getItems());
+                }
+                if (allowTmdb) service.enrichTmdbPageRatingsAsync(page, enriched -> runOnAliveUi(() -> {
+                    if (isCurrentPersonalRecommendation(currentVod, generation, request)
+                            && mergeRecommendationRatings(personalAiItems, enriched.getItems())) bindTmdbSection();
+                }));
+            } catch (Exception ignored) {
             }
         });
     }
 
-    private void loadTmdbPersonalAi(TmdbBundle bundle, Vod currentVod, List<TmdbItem> related, List<TmdbItem> personalTmdb, List<TmdbItem> personalDouban, int generation) {
-        if (!Setting.isPersonalRecommendation() || bundle == null || bundle.item() == null) return;
-        detailTasks.submit(Task.recommendationExecutor(), () -> {
-            long start = System.currentTimeMillis();
-            PersonalRecommendationService service = new PersonalRecommendationService(tmdbService, tmdbConfig);
-            AiRecommendationService.CachedPage cached = service.loadCachedAiPage(currentVod, bundle.item(), PersonalRecommendationService.DEFAULT_PAGE_SIZE);
-            if (cached.hasItems()) {
-                List<TmdbItem> cachedAi = TmdbRecommendationRows.personalAi(cached.getPage().getItems(), related, personalTmdb, personalDouban);
-                SpiderDebug.log("tmdb", "detail personal ai cache hit exact=%s resolved=%s count=%d title=%s", cached.isExact(), cached.isResolved(), cachedAi.size(), bundle.item().getTitle());
-                applyTmdbPersonalAi(bundle, cachedAi, generation, false);
-            }
-            PersonalRecommendationService.RecommendationPage page = cached.getPage();
-            String mode = "cache";
-            try {
-                if (!cached.hasItems() || !cached.isExact() || !cached.isResolved()) {
-                    mode = cached.isExact() ? "resolve-cache" : "refresh";
-                    page = cached.isExact()
-                            ? service.resolveCachedAiPage(currentVod, bundle.item(), PersonalRecommendationService.DEFAULT_PAGE_SIZE)
-                            : service.refreshAiPage(currentVod, bundle.item(), PersonalRecommendationService.DEFAULT_PAGE_SIZE);
-                }
-            } catch (Throwable e) {
-                SpiderDebug.log("tmdb", "detail personal ai failed error=%s", e.getMessage());
-            }
-            PersonalRecommendationService.RecommendationPage loadedPage = page;
-            List<TmdbItem> personalAi = TmdbRecommendationRows.personalAi(loadedPage.getItems(), related, personalTmdb, personalDouban);
-            SpiderDebug.log("tmdb", "detail personal ai async mode=%s cost=%dms count=%d title=%s", mode, System.currentTimeMillis() - start, personalAi.size(), bundle.item().getTitle());
-            applyTmdbPersonalAi(bundle, personalAi, generation, !cached.hasItems());
-            service.enrichTmdbPageRatingsAsync(loadedPage, enrichedPage -> {
-                List<TmdbItem> enrichedAi = TmdbRecommendationRows.personalAi(enrichedPage.getItems(), related, personalTmdb, personalDouban);
-                applyTmdbRatingEnrichment(bundle, personalAiItems, enrichedAi, generation);
-            });
+    private boolean isCurrentPersonalRecommendation(Vod currentVod, int generation, int request) {
+        return currentVod == vod && generation == loadGeneration && request == personalRecommendationGeneration
+                && Setting.isPersonalRecommendation();
+    }
+
+    private void applyPersonalRecommendations(Vod currentVod, int generation, int request, List<TmdbItem> target, List<TmdbItem> items) {
+        runOnAliveUi(() -> {
+            if (!isCurrentPersonalRecommendation(currentVod, generation, request)) return;
+            List<TmdbItem> display = target == personalAiItems
+                    ? TmdbRecommendationRows.personalAi(items, List.of(), List.of(), List.of())
+                    : TmdbRecommendationRows.personalDouban(items, List.of(), List.of());
+            if (TmdbRecommendationRows.sameDisplayList(target, display)) return;
+            target.clear();
+            target.addAll(display);
+            bindTmdbSection();
         });
     }
 
@@ -3447,17 +3460,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         runOnAliveUi(() -> {
             if (generation != loadGeneration || bundle == null || bundle.item() != matchedTmdbItem) return;
             if (mergeRecommendationRatings(target, enriched)) bindTmdbSection();
-        });
-    }
-
-    private void applyTmdbPersonalAi(TmdbBundle bundle, List<TmdbItem> items, int generation, boolean allowEmpty) {
-        runOnAliveUi(() -> {
-            if (generation != loadGeneration || bundle == null || bundle.item() != matchedTmdbItem) return;
-            if (!allowEmpty && (items == null || items.isEmpty())) return;
-            if (TmdbRecommendationRows.sameDisplayList(personalAiItems, items)) return;
-            personalAiItems.clear();
-            if (items != null) personalAiItems.addAll(items);
-            bindTmdbSection();
         });
     }
 
@@ -3491,8 +3493,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         relatedItems.clear();
         if (bundle != null) relatedItems.addAll(bundle.related());
         personalTmdbItems.clear();
-        personalDoubanItems.clear();
-        personalAiItems.clear();
         tmdbEpisodes.clear();
         seasonNumbers.clear();
         if (bundle != null) seasonNumbers.addAll(bundle.seasons());
@@ -4528,6 +4528,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         bindFlags();
         loadRelatedVideosForCurrentContext();
         bindTmdbSection();
+        loadPersonalRecommendations();
         updateKeepState();
         updateFollowingState();
         requestDetailPlayFocus();
@@ -4957,7 +4958,6 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
 
     private void bindExternalLinks() {
         clearExternalLinks();
-        if (matchedTmdbDetail == null) return;
         int count = 0;
         String mediaType = matchedTmdbItem != null && "tv".equalsIgnoreCase(matchedTmdbItem.getMediaType()) ? "tv" : "movie";
         int tmdbId = matchedTmdbItem == null ? 0 : matchedTmdbItem.getTmdbId();
