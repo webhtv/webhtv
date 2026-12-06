@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
@@ -29,7 +30,7 @@ import com.github.catvod.utils.Json;
 import com.google.common.net.HttpHeaders;
 
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -37,7 +38,17 @@ import jahirfiquitiva.libs.textdrawable.TextDrawable;
 
 public class ImgUtil {
 
-    private static final Set<String> failed = Collections.synchronizedSet(new HashSet<>());
+    private static final int MAX_FAILED_CACHE = 512;
+    private static final Set<String> failed = Collections.newSetFromMap(Collections.synchronizedMap(new LinkedHashMap<>(MAX_FAILED_CACHE, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+            return size() > MAX_FAILED_CACHE;
+        }
+    }));
+
+    public static void clearFailed() {
+        failed.clear();
+    }
 
     public static void logo(ImageView view) {
         try {
@@ -98,6 +109,13 @@ public class ImgUtil {
         if (TextUtils.isEmpty(url) || failed.contains(url)) view.setImageDrawable(getTextDrawable(text, vod));
         else try {
             RequestBuilder<Drawable> builder = Glide.with(view).load(getUrl(url)).listener(getListener(text, url, view, vod));
+            if (width <= 0 || height <= 0) {
+                ViewGroup.LayoutParams lp = view.getLayoutParams();
+                if (lp != null && lp.width > 0 && lp.height > 0) {
+                    width = lp.width;
+                    height = lp.height;
+                }
+            }
             if (width > 0 && height > 0) builder.override(width, height);
             if (vod) builder.centerCrop().into(view);
             else builder.fitCenter().into(view);

@@ -10,25 +10,43 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Cache;
 import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.databinding.AdapterTypeBinding;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
 
     private final OnClickListener mListener;
     private final List<Class> mItems;
+    private RecyclerView mRecyclerView;
 
     public TypeAdapter(OnClickListener listener) {
         mListener = listener;
         mItems = new ArrayList<>();
     }
 
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        if (mRecyclerView == recyclerView) mRecyclerView = null;
+        super.onDetachedFromRecyclerView(recyclerView);
+    }
+
     public void addAll(List<Class> items) {
-        mItems.clear();
-        mItems.addAll(items);
-        notifyDataSetChanged();
+        List<Class> copy = items == null ? Collections.emptyList() : new ArrayList<>(items);
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            mItems.addAll(copy);
+            notifyDataSetChanged();
+        });
     }
 
     public Class get(int position) {
