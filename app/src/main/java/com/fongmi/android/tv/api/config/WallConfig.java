@@ -46,9 +46,12 @@ public class WallConfig extends BaseConfig {
     }
 
     public WallConfig config(Config config) {
-        this.config = config;
-        if (config.isEmpty()) return this;
-        this.sync = config.getUrl().equals(VodConfig.get().getWall());
+        synchronized (stateLock) {
+            invalidateTasksLocked();
+            this.config = config;
+            if (config.isEmpty()) return this;
+            this.sync = config.getUrl().equals(VodConfig.get().getWall());
+        }
         return this;
     }
 
@@ -74,11 +77,23 @@ public class WallConfig extends BaseConfig {
     }
 
     @Override
+    protected void load(int id, Config config) throws Throwable {
+        loadWithGeneration(id, config, true);
+    }
+
+    @Override
     protected void load(Config config) throws Throwable {
+        loadWithGeneration(0, config, false);
+    }
+
+    private void loadWithGeneration(int id, Config config, boolean enforceGeneration) throws Throwable {
+        if (enforceGeneration && !isActiveTask(id, config)) return;
         File file = FileUtil.getWall(0);
-        checkUrl(config.getUrl(), file);
+        checkUrl(config.getUrl(), file, taskHttpTag(id));
+        if (enforceGeneration && !isActiveTask(id, config)) return;
         int type = wallType(file);
         setSnapshot(file);
+        if (enforceGeneration && !isActiveTask(id, config)) return;
         Setting.putWall(0);
         Setting.putWallType(type);
     }
@@ -88,9 +103,9 @@ public class WallConfig extends BaseConfig {
         return false;
     }
 
-    private void checkUrl(String url, File file) throws Throwable {
+    private void checkUrl(String url, File file, String httpTag) throws Throwable {
         if (url.startsWith("file")) Path.copy(Path.local(url), file);
-        else Download.create(UrlUtil.convert(url), file).tag(TAG).get();
+        else Download.create(UrlUtil.convert(url), file).tag(httpTag).get();
         if (!Path.exists(file)) throw new FileNotFoundException();
     }
 
