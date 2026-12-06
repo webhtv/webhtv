@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
+import static com.fongmi.android.tv.webdav.WebDavDiagnostic.*;
+
 public final class WebDavTransport {
     private static final MediaType BINARY = MediaType.get("application/octet-stream");
     private static final Pattern INVALID_PATH = Pattern.compile("%(?:2f|5c|25|[01][0-9a-f]|7f)");
@@ -89,52 +91,52 @@ public final class WebDavTransport {
     }
 
     Fetched fetch(WebDavCrypto.Check check) throws IOException {
-        return getManifest(MANIFEST, true, check);
+        return getManifest(MANIFEST, true, Stage.READ_INDEX, check);
     }
 
-    private Fetched getManifest(String name, boolean allowMissing, WebDavCrypto.Check check) throws IOException {
-        return exchange(request(name).get().build(), check, response -> {
+    private Fetched getManifest(String name, boolean allowMissing, Stage stage, WebDavCrypto.Check check) throws IOException {
+        return exchange(stage, request(name).get().build(), check, response -> {
             if (allowMissing && response.code() == 404) return new Fetched(null, null);
-            if (response.code() != 200) throw http(response.code());
-            String tag = strongEtag(response);
+            if (response.code() != 200) throw http(stage, response.code());
+            String tag = strongEtag(response, stage);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            readBody(response, bytes, WebDavCrypto.maxSealed(MAX_MANIFEST), check);
+            readBody(response, bytes, WebDavCrypto.maxSealed(MAX_MANIFEST), stage, Etag.STRONG, check);
             return new Fetched(bytes.toByteArray(), tag);
         });
     }
 
     boolean publish(byte[] cipher, String previous, WebDavCrypto.Check check) throws IOException {
-        if (cipher.length > WebDavCrypto.maxSealed(MAX_MANIFEST)) throw new IOException("Sync index exceeds size limit");
+        if (cipher.length > WebDavCrypto.maxSealed(MAX_MANIFEST)) throw failure(Stage.PUBLISH_INDEX, Reason.FORMAT, 0, Etag.NOT_CHECKED);
         RequestBody payload = RequestBody.create(cipher, BINARY);
         if (previous != null) {
-            if (!isStrong(previous)) throw new IOException("WebDAV requires a strong ETag");
-            return exchange(request(MANIFEST).header("If-Match", previous).put(payload).build(), check, response -> {
+            if (!isStrong(previous)) throw failure(Stage.PUBLISH_INDEX, Reason.ETAG, 0, etag(previous));
+            return exchange(Stage.PUBLISH_INDEX, request(MANIFEST).header("If-Match", previous).put(payload).build(), check, response -> {
                 int code = response.code();
                 if (code == 412) return false;
-                if (code != 200 && code != 204) throw http(code);
+                if (code != 200 && code != 204) throw http(Stage.PUBLISH_INDEX, code);
                 return true;
             });
         }
         String temporary = UUID.randomUUID().toString();
-        boolean created = exchange(request(temporary).header("If-None-Match", "*").put(payload).build(), check, response -> {
+        boolean created = exchange(Stage.WRITE_TEMP_INDEX, request(temporary).header("If-None-Match", "*").put(payload).build(), check, response -> {
             if (response.code() == 412) return false;
-            if (response.code() != 201) throw http(response.code());
+            if (response.code() != 201) throw http(Stage.WRITE_TEMP_INDEX, response.code());
             return true;
         });
         if (!created) return false;
-        Fetched verified = getManifest(temporary, false, check);
-        if (!Arrays.equals(verified.bytes, cipher)) throw new IOException("Temporary sync index did not verify");
+        Fetched verified = getManifest(temporary, false, Stage.VERIFY_TEMP_INDEX, check);
+        if (!Arrays.equals(verified.bytes, cipher)) throw failure(Stage.VERIFY_TEMP_INDEX, Reason.VERIFY_MISMATCH, 200, Etag.STRONG);
         Request move = request(temporary).method("MOVE", null).header("Destination", resource(MANIFEST).toString())
                 .header("Overwrite", "F").header("If-Match", verified.etag).build();
-        return exchange(move, check, response -> {
+        return exchange(Stage.PUBLISH_INDEX, move, check, response -> {
             if (response.code() == 412) return false;
-            if (response.code() != 201) throw http(response.code());
+            if (response.code() != 201) throw http(Stage.PUBLISH_INDEX, response.code());
             return true;
         });
     }
 
     void putObject(String id, File ciphertext, WebDavCrypto.Check check) throws IOException {
-        checkId(id);
+        checkId(id, Stage.UPLOAD_DATA);
         final long size = ciphertext.length();
         RequestBody body = new RequestBody() {
             @Override public MediaType contentType() { return BINARY; }
@@ -142,61 +144,84 @@ public final class WebDavTransport {
             @Override public boolean isOneShot() { return true; }
             @Override public void writeTo(BufferedSink sink) throws IOException {
                 try (InputStream in = new FileInputStream(ciphertext)) {
-                    copy(in, sink.outputStream(), size, check);
+                    copy(in, sink.outputStream(), size, Stage.UPLOAD_DATA, 0, Etag.NOT_CHECKED, check);
                 }
             }
         };
-        exchange(request(id).header("If-None-Match", "*").put(body).build(), check, response -> {
-            if (response.code() != 201) throw http(response.code());
+        exchange(Stage.UPLOAD_DATA, request(id).header("If-None-Match", "*").put(body).build(), check, response -> {
+            if (response.code() != 201) throw http(Stage.UPLOAD_DATA, response.code());
             return null;
         });
     }
 
     void getObject(String id, File ciphertext, long limit, WebDavCrypto.Check check) throws IOException {
-        checkId(id);
-        exchange(request(id).get().build(), check, response -> {
-            if (response.code() != 200) throw http(response.code());
-            try (OutputStream out = new FileOutputStream(ciphertext)) { readBody(response, out, limit, check); }
+        checkId(id, Stage.DOWNLOAD_DATA);
+        exchange(Stage.DOWNLOAD_DATA, request(id).get().build(), check, response -> {
+            if (response.code() != 200) throw http(Stage.DOWNLOAD_DATA, response.code());
+            try (OutputStream out = new FileOutputStream(ciphertext)) { readBody(response, out, limit, Stage.DOWNLOAD_DATA, Etag.NOT_CHECKED, check); }
             return null;
         });
     }
 
-    private static void readBody(Response response, OutputStream out, long limit, WebDavCrypto.Check check) throws IOException {
+    private void readBody(Response response, OutputStream out, long limit, Stage stage, Etag etag, WebDavCrypto.Check check) throws IOException {
         ResponseBody body = response.body();
         String encoding = response.header("Content-Encoding");
         if (body == null || body.contentLength() > limit || encoding != null && !encoding.equalsIgnoreCase("identity"))
-            throw new IOException("Invalid WebDAV response size or encoding");
-        try (InputStream in = body.byteStream()) { copy(in, out, limit, check); }
+            throw failure(stage, Reason.FORMAT, response.code(), etag);
+        try (InputStream in = body.byteStream()) {
+            copy(in, out, limit, stage, response.code(), etag, check);
+        } catch (Failure e) {
+            throw e;
+        } catch (IOException e) {
+            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : Reason.NETWORK, response.code(), etag);
+        }
     }
 
-    private static void copy(InputStream in, OutputStream out, long limit, WebDavCrypto.Check check) throws IOException {
+    private static void copy(InputStream in, OutputStream out, long limit, Stage stage, int status, Etag etag, WebDavCrypto.Check check) throws IOException {
         byte[] buffer = new byte[64 * 1024];
         long size = 0;
         for (;;) {
-            check.run();
+            checked(stage, status, etag, check);
             int n = in.read(buffer);
             if (n < 0) return;
-            if (n == 0 || (size += n) > limit) throw new IOException("WebDAV transfer exceeds size limit");
+            if (n == 0 || (size += n) > limit) throw failure(stage, Reason.FORMAT, status, etag);
             out.write(buffer, 0, n);
         }
     }
 
     private interface ResponseReader<T> { T read(Response response) throws IOException; }
 
-    private <T> T exchange(Request request, WebDavCrypto.Check check, ResponseReader<T> reader) throws IOException {
-        check.run();
-        checkAllowed();
-        Call call = client.newCall(request);
-        if (!active.compareAndSet(null, call)) throw new IOException("Concurrent WebDAV transport use");
+    private <T> T exchange(Stage stage, Request request, WebDavCrypto.Check check, ResponseReader<T> reader) throws IOException {
+        Call call = null;
+        int status = 0;
         try {
+            checked(stage, status, Etag.NOT_CHECKED, check);
+            checkAllowed();
+            call = client.newCall(request);
+            if (!active.compareAndSet(null, call)) throw failure(stage, Reason.UNKNOWN, 0, Etag.NOT_CHECKED);
             checkAllowed();
             try (Response response = call.execute()) {
-                check.run();
+                status = response.code();
+                checked(stage, status, Etag.NOT_CHECKED, check);
                 T value = reader.read(response);
-                check.run();
+                checked(stage, status, Etag.NOT_CHECKED, check);
                 return value;
             }
-        } finally { active.compareAndSet(call, null); }
+        } catch (Failure e) {
+            throw e;
+        } catch (IOException e) {
+            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : Reason.NETWORK, status, Etag.NOT_CHECKED);
+        } finally {
+            if (call != null) active.compareAndSet(call, null);
+        }
+    }
+
+    private boolean cancellationRequested() { return canceled || !requestsAllowed.getAsBoolean(); }
+
+    private static void checked(Stage stage, int status, Etag etag, WebDavCrypto.Check check) throws IOException {
+        try { check.run(); }
+        catch (Failure e) { throw e; }
+        catch (IOException e) { throw failure(stage, Reason.CANCELLED, status, etag); }
     }
 
     void cancel() {
@@ -213,14 +238,22 @@ public final class WebDavTransport {
 
     private HttpUrl resource(String name) { return base.newBuilder().addPathSegment(name).build(); }
 
-    private static void checkId(String value) throws IOException {
-        if (!WebDavProtocolState.isId(value)) throw new IOException("Invalid sync object identifier");
+    private static void checkId(String value, Stage stage) throws IOException {
+        if (!WebDavProtocolState.isId(value)) throw failure(stage, Reason.FORMAT, 0, Etag.NOT_CHECKED);
     }
 
-    private static String strongEtag(Response response) throws IOException {
+    private static String strongEtag(Response response, Stage stage) throws IOException {
         List<String> values = response.headers("ETag");
-        if (values.size() != 1 || !isStrong(values.get(0))) throw new IOException("WebDAV requires a strong ETag");
+        Etag category = values.isEmpty() ? Etag.MISSING : values.size() != 1 ? Etag.INVALID : etag(values.get(0));
+        if (category != Etag.STRONG) throw failure(stage, Reason.ETAG, response.code(), category);
         return values.get(0);
+    }
+
+    private static Etag etag(String tag) {
+        if (tag == null) return Etag.MISSING;
+        if (isStrong(tag)) return Etag.STRONG;
+        if (tag.startsWith("W/") && isStrong(tag.substring(2))) return Etag.WEAK;
+        return Etag.INVALID;
     }
 
     private static boolean isStrong(String tag) {
@@ -233,5 +266,9 @@ public final class WebDavTransport {
         return true;
     }
 
-    private static IOException http(int code) { return new IOException("Unsupported or failed WebDAV response (HTTP " + code + ")"); }
+    private static Failure http(Stage stage, int code) { return failure(stage, Reason.HTTP, code, Etag.NOT_CHECKED); }
+
+    private static Failure failure(Stage stage, Reason reason, int status, Etag etag) {
+        return new Failure(new WebDavDiagnostic(stage, reason, status, etag));
+    }
 }

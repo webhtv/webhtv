@@ -169,7 +169,7 @@ public final class WebDavSyncManager {
             used.guard();
             if (result.success && result.conflicts.isEmpty() && result.warnings.isEmpty()) WebDavSettings.markSuccess(options);
         } catch (Exception failure) {
-            result = failure(WebDavRuntimePolicy.errorCode(failure));
+            result = failure(failure);
         }
         Aggregate completed = used;
         if (completed != null) {
@@ -177,24 +177,31 @@ public final class WebDavSyncManager {
             finally { completed.files.close(); }
         }
         WebDavRunResult delivered = result;
-        main.post(() -> finish(token, callback, completed != null && !completed.allowed() ? failure("cancelled") : delivered));
+        main.post(() -> finish(token, callback, completed != null && !completed.allowed() ? interrupted() : delivered));
     }
     private void finish(long token, Callback callback, WebDavRunResult result) {
         boolean current = token == generation && foreground && !Setting.isIncognito();
         running = false;
         pendingConflicts = current && !result.conflicts.isEmpty();
-        if (callback != null) callback.onComplete(current ? result : failure("cancelled"));
+        if (callback != null) callback.onComplete(current ? result : interrupted());
         if (pendingDirty.getAndSet(false)) schedule();
     }
     private void complete(Callback callback, WebDavRunResult result) {
         long token = generation;
-        if (callback != null) main.post(() -> callback.onComplete(token == generation && foreground ? result : failure("cancelled")));
+        if (callback != null) main.post(() -> callback.onComplete(token == generation && foreground ? result : interrupted()));
     }
     private void check(long token) throws java.io.InterruptedIOException {
         if (token != generation || !foreground || Setting.isIncognito()) throw new java.io.InterruptedIOException("cancelled");
     }
     private static WebDavRunResult failure(String text) {
         return new WebDavRunResult(false, 0, 0, 0, Collections.emptyList(), Collections.emptyList(), text);
+    }
+    private static WebDavRunResult interrupted() {
+        return WebDavRunResult.failed("cancelled", new WebDavDiagnostic(WebDavDiagnostic.Stage.UNKNOWN,
+                WebDavDiagnostic.Reason.CANCELLED, 0, WebDavDiagnostic.Etag.NOT_CHECKED));
+    }
+    private static WebDavRunResult failure(Exception failure) {
+        return WebDavRunResult.failed(WebDavRuntimePolicy.errorCode(failure), WebDavDiagnostic.from(failure));
     }
     private final class Aggregate implements WebDavAdapter {
         private final long token;

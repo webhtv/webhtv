@@ -34,6 +34,14 @@ public class WebDavRuntimePolicyTest {
         assertEquals("cancelled",call("errorCode",signature,new java.io.InterruptedIOException("sensitive URL")));
         assertEquals("unknown",call("errorCode",signature,new IllegalArgumentException("sensitive body")));
     }
+    @Test public void typedFailureKeepsHttpReasonWithoutDisclosingCause() throws Exception {
+        WebDavDiagnostic diagnostic=new WebDavDiagnostic(WebDavDiagnostic.Stage.PUBLISH_INDEX,WebDavDiagnostic.Reason.HTTP,405,WebDavDiagnostic.Etag.NOT_CHECKED);
+        WebDavDiagnostic.Failure failure=new WebDavDiagnostic.Failure(diagnostic);
+        assertEquals("http",call("errorCode",new Class<?>[]{Exception.class},failure));
+        assertFalse(failure.getMessage().contains("example.test"));
+        assertFalse(failure.getMessage().contains("private"));
+        assertNull(failure.getCause());
+    }
     @Test public void namespaceChangesForAccountAndVaultWithoutDisclosingSecrets() throws Exception {
         Class<?>[] types = {String.class, String.class, String.class};
         String first=(String)call("namespace",types,"https://example.test/dav/","alice","secret one");

@@ -78,6 +78,43 @@ public class WebDavRuntimeDialogTest {
         assertEquals(com.fongmi.android.tv.R.string.webdav_cancelled,text.invoke(null,"cancelled"));
         assertEquals(com.fongmi.android.tv.R.string.webdav_failed,text.invoke(null,"credential=secret"));
     }
+    @Test public void interruptedDiagnosticShowsStageStatusAndUnknownCounts() throws Exception {
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        DialogWebdavSyncBinding binding=inflate();
+        java.lang.reflect.Field view=dialog.getClass().getDeclaredField("binding"); view.setAccessible(true); view.set(dialog,binding);
+        java.lang.reflect.Method render=dialog.getClass().getDeclaredMethod("render",WebDavRunResult.class); render.setAccessible(true);
+        WebDavDiagnostic diagnostic=new WebDavDiagnostic(WebDavDiagnostic.Stage.PUBLISH_INDEX,WebDavDiagnostic.Reason.HTTP,405,WebDavDiagnostic.Etag.NOT_CHECKED);
+        render.invoke(dialog,WebDavRunResult.failed("http",diagnostic));
+        String status=binding.status.getText().toString();
+        assertTrue(status.contains("405"));
+        assertFalse(status.contains("Uploaded 0"));
+        assertTrue(status.contains("—"));
+    }
+    @Test @Config(qualifiers="zh-rCN") public void chineseFailureShowsStepEtagAndUnknownTotals() throws Exception {
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        DialogWebdavSyncBinding binding=inflate();
+        java.lang.reflect.Field view=dialog.getClass().getDeclaredField("binding"); view.setAccessible(true); view.set(dialog,binding);
+        java.lang.reflect.Method render=dialog.getClass().getDeclaredMethod("render",WebDavRunResult.class); render.setAccessible(true);
+        WebDavDiagnostic diagnostic=new WebDavDiagnostic(WebDavDiagnostic.Stage.VERIFY_TEMP_INDEX,WebDavDiagnostic.Reason.ETAG,200,WebDavDiagnostic.Etag.WEAK);
+        render.invoke(dialog,WebDavRunResult.failed("server",diagnostic));
+        String status=binding.status.getText().toString();
+        assertTrue(status.contains("校验临时同步索引")); assertTrue(status.contains("弱 ETag"));
+        assertTrue(status.contains("HTTP 200")); assertTrue(status.contains("数量未确认"));
+        assertFalse(status.contains("已上传 0")); assertFalse(status.contains("待处理冲突 0"));
+    }
+    @Test public void completedResultsRetainConfirmedCounts() throws Exception {
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        DialogWebdavSyncBinding binding=inflate();
+        java.lang.reflect.Field view=dialog.getClass().getDeclaredField("binding"); view.setAccessible(true); view.set(dialog,binding);
+        java.lang.reflect.Method render=dialog.getClass().getDeclaredMethod("render",WebDavRunResult.class); render.setAccessible(true);
+        render.invoke(dialog,new WebDavRunResult(false,7,2,1,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"WebDAV sync completed with warnings"));
+        assertTrue(binding.status.getText().toString().contains("Uploaded 7 · Downloaded 2 · Deleted 1"));
+    }
+    @Test public void noCompleteRecordDoesNotImplyNoEarlierTransfer() {
+        String copy=RuntimeEnvironment.getApplication().getString(R.string.webdav_never);
+        assertTrue(copy.contains("transfer"));
+        assertTrue(copy.contains("complete"));
+    }
     @Test public void credentialFieldsDisableStateAutofillAndPersonalizedLearning() {
         DialogWebdavSyncBinding view=inflate();
         for(EditText field:new EditText[]{view.endpoint,view.username,view.password,view.passphrase}) {

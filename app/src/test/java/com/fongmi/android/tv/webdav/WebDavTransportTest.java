@@ -96,6 +96,75 @@ public class WebDavTransportTest {
         }
     }
 
+
+    @Test public void objectUploadThenIndexPublicationFailureReportsSafePublishDiagnostic() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(201).setHeader("X-Fixture-Secret", "header-private-value"));
+            server.enqueue(new MockResponse().setResponseCode(503).setHeader("X-Fixture-Secret", "header-private-value"));
+            WebDavTransport dav = transport(server);
+            java.io.File object = java.io.File.createTempFile("dav-cipher-", ".bin");
+            try {
+                java.nio.file.Files.write(object.toPath(), new byte[] {1, 2, 3});
+                String id = WebDavProtocolState.newId();
+                dav.putObject(id, object, () -> {});
+                IOException error = assertThrows(IOException.class, () -> dav.publish(new byte[] {4, 5}, "\"etag-private-value\"", () -> {}));
+                WebDavDiagnostic diagnostic = WebDavDiagnostic.from(error);
+                assertNotNull(diagnostic);
+                assertEquals(WebDavDiagnostic.Stage.PUBLISH_INDEX, diagnostic.stage);
+                assertEquals(WebDavDiagnostic.Reason.HTTP, diagnostic.reason);
+                assertEquals(503, diagnostic.httpStatus);
+                assertEquals(WebDavDiagnostic.Etag.NOT_CHECKED, diagnostic.etag);
+                RecordedRequest put = server.takeRequest();
+                RecordedRequest publish = server.takeRequest();
+                assertEquals("PUT", put.getMethod());
+                assertEquals("*", put.getHeader("If-None-Match"));
+                assertEquals("PUT", publish.getMethod());
+                assertEquals("\"etag-private-value\"", publish.getHeader("If-Match"));
+                String rendered = error.toString() + " " + error.getMessage();
+                assertFalse(rendered.contains(server.url("/dav/").toString()));
+                assertFalse(rendered.contains("header-private-value"));
+                assertFalse(rendered.contains("etag-private-value"));
+            } finally { object.delete(); }
+        }
+    }
+
+    @Test public void fetchDiagnosesMissingWeakAndMalformedEtagsWithoutEchoingValues() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("opaque").addHeader("X-Fixture-Secret", "fixture-secret"));
+            server.enqueue(new MockResponse().setBody("opaque").setHeader("ETag", "W/\"weak-private\"").addHeader("X-Fixture-Secret", "fixture-secret"));
+            server.enqueue(new MockResponse().setBody("opaque").setHeader("ETag", "malformed-private-value").addHeader("X-Fixture-Secret", "fixture-secret"));
+            WebDavTransport dav = transport(server);
+            WebDavDiagnostic.Etag[] expected = {WebDavDiagnostic.Etag.MISSING, WebDavDiagnostic.Etag.WEAK, WebDavDiagnostic.Etag.INVALID};
+            for (WebDavDiagnostic.Etag category : expected) {
+                IOException error = assertThrows(IOException.class, () -> dav.fetch(() -> {}));
+                WebDavDiagnostic diagnostic = WebDavDiagnostic.from(error);
+                assertNotNull(diagnostic);
+                assertEquals(WebDavDiagnostic.Stage.READ_INDEX, diagnostic.stage);
+                assertEquals(WebDavDiagnostic.Reason.ETAG, diagnostic.reason);
+                assertEquals(200, diagnostic.httpStatus);
+                assertEquals(category, diagnostic.etag);
+                assertFalse(error.toString().contains(server.url("/dav/").toString()));
+                assertFalse(error.toString().contains("fixture-secret"));
+                assertFalse(error.toString().contains("weak-private"));
+                assertFalse(error.toString().contains("malformed-private-value"));
+            }
+        }
+    }
+
+    @Test public void transportIoFailureReportsNetworkWithoutExceptionText() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START));
+            WebDavTransport dav = transport(server);
+            IOException error = assertThrows(IOException.class, () -> dav.fetch(() -> {}));
+            WebDavDiagnostic diagnostic = WebDavDiagnostic.from(error);
+            assertNotNull(diagnostic);
+            assertEquals(WebDavDiagnostic.Stage.READ_INDEX, diagnostic.stage);
+            assertEquals(WebDavDiagnostic.Reason.NETWORK, diagnostic.reason);
+            assertEquals(0, diagnostic.httpStatus);
+            assertFalse(error.toString().contains(server.url("/dav/").toString()));
+        }
+    }
+
     private static WebDavTransport transport(MockWebServer server) {
         return new WebDavTransport(new OkHttpClient(), server.url("/dav/你好/").toString(), "test", "protected");
     }
