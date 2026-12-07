@@ -1,6 +1,8 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.util.DisplayMetrics;
 import android.view.ContextThemeWrapper;
@@ -12,6 +14,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.FragmentActivity;
@@ -29,7 +32,9 @@ import com.fongmi.android.tv.metadata.DetailMetadata.Query;
 import com.fongmi.android.tv.metadata.DetailMetadata.Resource;
 import com.fongmi.android.tv.metadata.DetailMetadata.Source;
 import com.fongmi.android.tv.metadata.MetadataRepository;
+import com.fongmi.android.tv.theme.ThemeController;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.google.android.material.button.MaterialButton;
 import com.fongmi.android.tv.ui.helper.MetadataCandidateRanker;
 import com.fongmi.android.tv.ui.helper.MetadataMatchState;
 import com.fongmi.android.tv.utils.ImgUtil;
@@ -87,7 +92,7 @@ public final class MetadataMatchDialog {
             activity.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(resizeListener);
             if (dialog.getWindow() != null) dialog.getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(resizeListener);
         });
-        dialog.show(); LightDialog.apply(dialog); configureWindow();
+        dialog.show(); LightDialog.apply(dialog); configureMobileLayout(); configureWindow();
         activity.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(resizeListener);
         if (dialog.getWindow() != null) dialog.getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(resizeListener);
         binding.recycler.setLayoutManager(new LinearLayoutManager(activity));
@@ -134,6 +139,43 @@ public final class MetadataMatchDialog {
         if (task != null) task.cancel(true);
     }
 
+    private void configureMobileLayout() {
+        if (Util.isLeanback()) return;
+        binding.getRoot().setPadding(dp(20), dp(20), dp(20), dp(16));
+        LinearLayout heading = (LinearLayout) binding.title.getParent();
+        heading.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams titleParams = (LinearLayout.LayoutParams) binding.title.getLayoutParams();
+        titleParams.width = ViewGroup.LayoutParams.MATCH_PARENT;
+        titleParams.weight = 0;
+        binding.title.setTextSize(20);
+        binding.pinnedBadge.setTextSize(12);
+        LinearLayout.LayoutParams badgeParams = (LinearLayout.LayoutParams) binding.pinnedBadge.getLayoutParams();
+        badgeParams.setMarginStart(0);
+        badgeParams.topMargin = dp(8);
+        binding.sourceStatuses.setVisibility(View.VISIBLE);
+        binding.contentScroll.setFillViewport(false);
+        binding.contentScroll.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        for (Source value : Source.values()) {
+            MaterialButton view = (MaterialButton) button(value);
+            view.setSingleLine(true);
+            view.setTextSize(14);
+            view.setMinimumWidth(0);
+            view.setMinWidth(0);
+            view.setMinHeight(dp(48));
+            view.setPaddingRelative(dp(8), 0, dp(8), 0);
+        }
+        binding.query.setTextSize(16);
+        binding.querySearch.setTextSize(14);
+        binding.querySearch.setMinimumWidth(0);
+        binding.querySearch.setMinWidth(0);
+        binding.querySearch.setMinHeight(dp(48));
+        binding.querySearch.setPaddingRelative(dp(16), 0, dp(16), 0);
+        for (TextView action : new TextView[]{binding.reset, binding.cancel}) {
+            action.setTextSize(14);
+            action.setMinHeight(dp(48));
+        }
+    }
+
     private void configureWindow() {
         if (dialog == null || !dialog.isShowing()) return;
         DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
@@ -145,6 +187,17 @@ public final class MetadataMatchDialog {
         int height = Math.max(1, Math.min(availableHeight - dp(32), dp(640)));
         Window window = dialog.getWindow();
         if (window != null) {
+            if (!Util.isLeanback()) {
+                Rect dialogVisible = new Rect();
+                window.getDecorView().getWindowVisibleDisplayFrame(dialogVisible);
+                if (dialogVisible.height() > 0) height = Math.min(height, Math.max(1, dialogVisible.height() - dp(32)));
+                Rect shellPadding = new Rect();
+                if (window.getDecorView().getBackground() != null) window.getDecorView().getBackground().getPadding(shellPadding);
+                int shellHeight = shellPadding.top + shellPadding.bottom;
+                binding.getRoot().measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, width - shellPadding.left - shellPadding.right), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(Math.max(1, height - shellHeight), View.MeasureSpec.AT_MOST));
+                height = Math.min(height, binding.getRoot().getMeasuredHeight() + shellHeight);
+            }
             window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             window.setDimAmount(0);
@@ -245,10 +298,26 @@ public final class MetadataMatchDialog {
         for (Source value : Source.values()) {
             TextView view = button(value);
             Availability availability = repository.availability(resource, value);
-            view.setText(sourceName(value) + " · " + status(availability));
+            view.setText(Util.isLeanback() ? sourceName(value) + " · " + status(availability) : sourceName(value));
+            if (!Util.isLeanback()) {
+                sourceStatus(value).setText(status(availability));
+                MaterialButton button = (MaterialButton) view;
+                button.setBackgroundTintList(ColorStateList.valueOf(value == source
+                        ? ThemeController.current().colorPrimaryContainer() : Color.TRANSPARENT));
+                button.setTextColor(value == source ? ThemeController.current().colorOnPrimaryContainer()
+                        : ThemeController.current().colorOnSurfaceVariant());
+            }
             view.setSelected(value == source);
             view.setContentDescription(sourceName(value) + ", " + status(availability));
         }
+    }
+
+    private TextView sourceStatus(Source value) {
+        return switch (value) {
+            case TMDB -> binding.statusTmdb;
+            case DOUBAN -> binding.statusDouban;
+            case BANGUMI -> binding.statusBangumi;
+        };
     }
 
     private int sourceLabel(Source value) {

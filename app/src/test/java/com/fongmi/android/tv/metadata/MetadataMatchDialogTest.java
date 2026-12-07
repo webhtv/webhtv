@@ -74,4 +74,35 @@ public class MetadataMatchDialogTest {
         assertTrue(search.contains("!current()"));
         assertTrue(search.contains("!dialog.isShowing()"));
     }
+
+    @Test public void phonePresentationIsIsolatedAndUsesContentHeight() throws Exception {
+        String code = dialog();
+        String mobile = section(code, "private void configureMobileLayout()", "private void configureWindow()");
+        assertTrue(mobile.contains("if (Util.isLeanback()) return;"));
+        assertTrue(mobile.contains("setSingleLine(true)"));
+        assertTrue(mobile.contains("setMinimumWidth(0)"));
+        assertTrue(mobile.contains("setMinHeight(dp(48))"));
+        String window = section(code, "private void configureWindow()", "private void select(");
+        assertTrue(window.contains("if (!Util.isLeanback())"));
+        assertTrue(window.contains("View.MeasureSpec.AT_MOST"));
+        assertTrue(window.contains("getMeasuredHeight()"));
+        assertTrue(window.contains("getPadding(shellPadding)"));
+        assertTrue(window.contains("height - shellHeight"));
+        assertTrue(window.contains("getMeasuredHeight() + shellHeight"));
+        assertTrue(window.contains("SOFT_INPUT_ADJUST_RESIZE"));
+    }
+
+    @Test public void phoneSourceStatusDoesNotBreakProviderNames() throws Exception {
+        String sources = section(dialog(), "private void refreshSources()", "private int sourceLabel(");
+        assertTrue(sources.contains("Util.isLeanback() ? sourceName(value) +"));
+        assertTrue(sources.contains(": sourceName(value)"));
+        assertTrue(sources.contains("sourceStatus(value).setText(status(availability))"));
+        assertTrue(sources.contains("view.setContentDescription(sourceName(value) +"));
+        Path root = Files.isDirectory(Path.of("app/src")) ? Path.of("app/src") : Path.of("src");
+        String xml = Files.readString(root.resolve("main/res/layout/dialog_metadata_match.xml"));
+        for (String id : new String[]{"sourceStatuses", "statusTmdb", "statusDouban", "statusBangumi"})
+            assertTrue(xml.contains("@+id/" + id));
+        assertTrue(xml.contains("android:visibility=\"gone\""));
+    }
+
 }
