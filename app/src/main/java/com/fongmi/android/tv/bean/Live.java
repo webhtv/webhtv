@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.bean;
 
+import com.github.catvod.utils.Auth;
 import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
@@ -31,6 +32,16 @@ import java.util.concurrent.TimeUnit;
 
 @Entity
 public class Live {
+
+    private transient Auth.Context auth;
+
+    public Auth.Context getAuth() {
+        return auth;
+    }
+
+    public void setAuth(Auth.Context auth) {
+        this.auth = auth;
+    }
 
     @NonNull
     @PrimaryKey

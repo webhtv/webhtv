@@ -17,6 +17,27 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Real font bytes and production JNI/provider selection; no guessed substitute typeface. */
 public class AssAttachmentTest extends TestCase {
+    public void testProductionFactoryIsLazyAndReleasesMediaForBothArmFlavors() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        for (boolean tunneling : new boolean[]{false, true}) {
+            ExoAssSession session = ExoAssSession.createIfEnabled(
+                    instrumentation.getTargetContext(), tunneling);
+            assertNotNull("The production factory must also create sessions in a 32-bit process", session);
+            try (var source = new FontSource(session, 1)) {
+                assertNotNull(source.fonts);
+                assertTrue(source.fonts.canRead(1));
+                assertFalse(session.diagnostics().nativeAlive());
+                assertEquals(0L, session.diagnostics().frames());
+                instrumentation.runOnMainSync(session::release);
+                assertFalse(source.fonts.canRead(1));
+                assertTrue(session.diagnostics().releaseComplete());
+                assertNull(session.createMediaFonts());
+            } finally {
+                instrumentation.runOnMainSync(session::release);
+            }
+        }
+    }
+
     private byte[] font() throws Exception {
         try (InputStream input = InstrumentationRegistry.getInstrumentation().getContext()
                 .getAssets().open("exo-ass/official/Aileron-Regular.otf");

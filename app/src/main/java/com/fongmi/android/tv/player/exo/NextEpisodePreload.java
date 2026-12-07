@@ -1029,7 +1029,7 @@ public final class NextEpisodePreload {
                     if (!MediaSourceFactory.getCacheWriteDecision().writeAllowed() || !available()) return;
                     Map<String, String> headers = Map.copyOf(spec.getHeaders());
                     var policy = new NextEpisodeRequest(hls ? null : spec.getUrl());
-                    var clientBuilder = OkHttp.player().newBuilder().followRedirects(false).followSslRedirects(false)
+                    var clientBuilder = OkHttp.withoutRedirects(OkHttp.player().newBuilder())
                             .callTimeout(5, TimeUnit.SECONDS).retryOnConnectionFailure(false).eventListener(transfer);
                     clientBuilder.interceptors().remove(OkHttp.authInterceptor());
                     clientBuilder.interceptors().remove(OkHttp.requestInterceptor());

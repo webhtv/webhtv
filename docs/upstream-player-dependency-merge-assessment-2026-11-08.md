@@ -143,6 +143,9 @@
 
 ### C-TV-LIVE-AUTH — 3. 来源限定的HLS认证上下文（Exo→MPV适配）
 - 唯一任务记录：[C-TV-LIVE-AUTH-exo-origin-scope.md](C-TV-LIVE-AUTH-exo-origin-scope.md)（本轮仅 Exo 窄单元）
+
+
+来源分支任务记录（来源结论不代表本机验收）：[C-TV-LIVE-AUTH](C-TV-LIVE-AUTH-live-hls-auth.md)。 2026-12-06：公共契约 + Exo 适配已完成本地验收（CatVod 66、Leanback 75 项通过，双端 ARM64 Debug Java 编译通过）；收藏克隆认证遗漏已修复。隔离分支保留，未合入/推送，MPV/时移与真机验收不在本单元。
 - 所属审查分类：player（实际Exo/MPV/common按适配所有权分阶段）
 - 建议：实施设计/先Exo窄适配，MPV并行证明后分阶段启用
 - 涉及仓库及完整 commit ID：
@@ -154,6 +157,7 @@
 - 预计需要的验证 / 未完成门槛：同host不同port/source/HTTP→HTTPS、跨origin302、Basic/Digest/query token、HLS master/media/key、显式Authorization优先、切台/停止/预缓存取消、脱敏日志；各Exo/MPV路径单独结果。
 
 ### C-TV-REDIRECT-PROXY — 4. 重定向代理重新选路（common/网络）
+- 独立任务记录：[C-TV-REDIRECT-PROXY](C-TV-REDIRECT-PROXY-proxy-redirect-routing.md)。完整代理链及 WebHTV 禁跳转兼容接线已批准。
 - 所属审查分类：player（实际Exo/MPV/common按适配所有权分阶段）
 - 建议：实施窄适配；81仅新Net体系引入时伴随
 - 涉及仓库及完整 commit ID：

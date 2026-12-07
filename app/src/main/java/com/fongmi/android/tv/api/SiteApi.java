@@ -666,6 +666,7 @@ public class SiteApi {
                     .callTimeout(3, TimeUnit.SECONDS).dns(host -> preparedMediaAddresses(dns.lookup(host), null));
             // Match playback's request rules without inheriting its TLS or connection pool.
             builder.interceptors().addAll(player.interceptors());
+            OkHttp.withoutRedirects(builder);
             builder.networkInterceptors().addAll(player.networkInterceptors());
             isolatePreparedInterceptors(builder, url);
             var client = builder.addInterceptor(chain -> followPreparedRedirects(chain, null, true)).addNetworkInterceptor(chain -> {
@@ -1230,8 +1231,7 @@ public class SiteApi {
     public static okhttp3.OkHttpClient preparedMediaClient(okhttp3.OkHttpClient player, HttpUrl episode,
                                                             @Nullable String mediaId) {
         var dns = player.dns();
-        var builder = player.newBuilder().proxy(java.net.Proxy.NO_PROXY).connectionPool(new okhttp3.ConnectionPool())
-                .followRedirects(false).followSslRedirects(false)
+        var builder = OkHttp.withoutRedirects(player.newBuilder()).proxy(java.net.Proxy.NO_PROXY).connectionPool(new okhttp3.ConnectionPool())
                 .dns(host -> preparedMediaAddresses(dns.lookup(host), mediaId));
         isolatePreparedInterceptors(builder, episode);
         builder.interceptors().add(0, chain -> chain.proceed(scopeEpisodeHeaders(chain.request(), episode)));
