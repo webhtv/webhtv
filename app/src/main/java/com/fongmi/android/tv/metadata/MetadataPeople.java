@@ -97,7 +97,12 @@ public final class MetadataPeople {
     }
 
     public record Work(Source source, String id, String nativeType, String title, String originalTitle,
-                       int year, String poster, String role) {
+                       int year, String poster, String role, String participation) {
+        public Work(Source source, String id, String nativeType, String title, String originalTitle,
+                    int year, String poster, String role) {
+            this(source, id, nativeType, title, originalTitle, year, poster, role, source == Source.DOUBAN ? role : "");
+        }
+
         public Work {
             Objects.requireNonNull(source);
             id = validId(id);
@@ -107,6 +112,7 @@ public final class MetadataPeople {
             year = year >= 1800 && year <= 2200 ? year : 0;
             poster = image(poster);
             role = plainText(role);
+            participation = plainText(participation);
         }
     }
 

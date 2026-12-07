@@ -147,12 +147,8 @@ public final class DetailMetadataSession implements DefaultLifecycleObserver {
                 && person.getPersonId() > 0) return false;
         if (!isBound() || query == null || activity.isFinishing() || activity.isDestroyed()) return true;
         dismissDialog();
-        engine.suspendPeopleContent();
-        Resource requested = resource;
-        peopleDialog = MetadataPeopleDialog.showPerson(activity, engine.repository, requested, query,
-                new com.fongmi.android.tv.metadata.MetadataPeople.Credit(person.getMetadataRef(), person.getName(), "", person.getProfileUrl()),
-                () -> engine.current.get(requested), engine.peopleWorker, engine.ui);
-        peopleDialog.setOnDismissAction(engine::resumePeopleContent);
+        com.fongmi.android.tv.ui.activity.TmdbPersonActivity.start(activity, person.getMetadataRef(), resource, query,
+                resource.siteKey(), activity.getIntent().getIntExtra("detail_mode", com.fongmi.android.tv.setting.Setting.getDetailOpenMode()));
         return true;
     }
 
