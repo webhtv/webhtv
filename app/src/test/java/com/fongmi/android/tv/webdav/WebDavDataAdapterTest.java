@@ -8,6 +8,32 @@ import static org.junit.Assert.*;
 import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 
 public class WebDavDataAdapterTest {
+    @Test public void orphanHistoryReportsSourceWithoutMakingModuleComplete() throws Exception {
+        Store store = new Store();
+        config(store, 1, "https://example.invalid/source", 0);
+        history(store, 1);
+        history(store, 2);
+        WebDavSnapshot snapshot = capture(store, WebDavModule.HISTORY);
+        assertFalse(snapshot.completeModules.contains(WebDavModule.HISTORY));
+        assertEquals(2, store.tables.get("History").size());
+        assertTrue(snapshot.warnings.toString(), snapshot.warnings.contains("history: local history source unavailable"));
+    }
+
+    @Test public void captureLogsUseOnlyAllowlistedReasonsWithoutSensitiveDetails() {
+        Set<String> lines = WebDavDiagnostic.localCaptureLogLines(Arrays.asList(
+                WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE,
+                "spider: absent source; deletion inference disabled",
+                "spider: absent source; deletion inference disabled",
+                "History capture incomplete; deletion disabled",
+                "spider: absent source; deletion inference disabled /private/fixture-path",
+                "https://example.invalid /private/fixture-path fixture-title api-key-fixture",
+                null));
+        assertEquals(Arrays.asList(
+                "stage=local_capture module=history reason=source_unavailable",
+                "stage=local_capture module=spider reason=source_missing",
+                "stage=local_capture module=history reason=read_incomplete"), new ArrayList<>(lines));
+    }
+
     static class Store implements WebDavDataStore {
         final Map<String,List<JsonObject>> tables = new LinkedHashMap<>();
         final Map<String,Object> prefs = new LinkedHashMap<>();

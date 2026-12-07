@@ -52,7 +52,12 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                     if (table.equals("Config") || table.equals("Track") || table.equals("Device")) row.remove("id");
                     if (table.equals("History") || table.equals("Keep") && integer(row, "type") == 0) {
                         JsonObject config = configs.get(integer(row, "cid"));
-                        if (config == null || text(config, "url").isEmpty()) throw new IllegalStateException("Missing source");
+                        if (config == null || text(config, "url").isEmpty()) {
+                            if (module != WebDavModule.HISTORY) throw new IllegalStateException("Missing source");
+                            complete.remove(module);
+                            warnings.add(WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE);
+                            break;
+                        }
                         source = source(config); binding = sourceBinding(generation, config);
                         suffix = stripSuffix(row, integer(original, "cid"));
                         row.remove("cid");

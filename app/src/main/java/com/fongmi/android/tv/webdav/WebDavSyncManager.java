@@ -4,6 +4,7 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.room.InvalidationTracker;
 import com.fongmi.android.tv.App;
@@ -183,6 +184,7 @@ public final class WebDavSyncManager {
         boolean current = token == generation && foreground && !Setting.isIncognito();
         running = false;
         pendingConflicts = current && !result.conflicts.isEmpty();
+        if (current) for (String line : WebDavDiagnostic.localCaptureLogLines(result.warnings)) Log.w("WebDAV", line);
         if (callback != null) callback.onComplete(current ? result : interrupted());
         if (pendingDirty.getAndSet(false)) schedule();
     }

@@ -100,5 +100,7 @@
     <string name="webdav_warning_changed">本地数据已变化或未能确认。请停止修改并检查本地数据后重试。</string>
     <string name="webdav_warning_recovery">写入期间本地数据发生变化，原内容已保留在应用私有恢复区。请检查本地数据后重试。</string>
     <string name="webdav_warning_privacy">隐私设置已停用历史同步。如需同步，请启用观看记录同步后重试。</string>
+    <string name="webdav_warning_history_source">至少一条观影记录关联的点播源已不存在或缺少地址。请在点播源列表中核对原来源。本次跳过观影记录模块，不会据此推断删除。</string>
+    <string name="webdav_warning_selected_incomplete">至少一个所选模块未能完整读取，相关模块已跳过。请查看具体模块的告警。</string>
     <string name="webdav_warning_unknown">部分项目需要检查。请检查所选来源和本地数据后重试；若仍出现，请寻求支持，勿提供凭据。</string>
 </resources>

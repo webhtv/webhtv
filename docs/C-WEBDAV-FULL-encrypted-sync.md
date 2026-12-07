@@ -209,3 +209,9 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 - 修复：仅 WebDavSyncDialog 的 Leanback 分支，在进入触摸模式前暂存当前焦点；本次手势落到不执行关闭的遮罩且焦点被清空时恢复。快照不供后续手势使用，监听在视图销毁时清理。不改表单内触摸、滑动、关闭、其他弹窗或手机端，不改布局。
 - 绿灯：/tmp/webdav-row-focus-final.log（5561），重放相同输入后仍聚焦 automatic，继续下键到 selectAll，双向导航、关闭按钮及匿名模式回归通过，OK (1 test)，19.061s。截图 /tmp/webdav-row-before.png 与 /tmp/webdav-row-after.png 为同一模拟器、主题和尺寸（1920×1080）的合成设置场景。未保存或同步，已安装修复 APK。
 - 回退基线：Silent1566 / b696e9accbd088bbe5341eb3112e82dc1158ed23。独立本地提交和恢复标签由 task_guard finish 生成；保留原 35 个 .cxx 脏路径，不推送。
+
+## 2026-12-07 · C-WEBDAV-LOCAL-DIAGNOSTICS（quick-fix）
+- 5561 只读排查：现有 logcat 未找到对应 WebDAV 捕获原因。应用身份使用只读 SQLite 查询（仅输出计数），59 条观影记录中 1 条缺少关联 Config、0 条关联 Config 为空地址；应用身份检查内置共享目录发现 TV、TVBox 存在而 TVData 不存在。未访问云端、未再次同步或清理，也未输出数据内容。
+- 用户选择仅改善日志和提示。新增观影来源缺失/无地址的专项提示，明确本次跳过该模块；所选模块未完整读取的汇总提示与模块原因分开。活跃结果在 WebDAV tag 下以预定义的阶段、模块、原因码记录观影来源不可用、观影读取不完整或本地来源缺失，同次相同日志去重；不记录原始告警、路径、片名、地址或凭据。
+- 保留原有模块完整性、同步结果和删除推断；引擎、共享文件适配器和布局均未改动。合成孤立记录测试先在旧实现失败（/tmp/webdav-local-diagnostic-red.log，仍收到通用捕获警告），修改后通过并验证模块保持不完整、本地记录未改动。诊断白名单与对话框告警测试通过；WebDavDataAdapterTest 15 项、WebDavRuntimeDialogTest 16 项、WebDavEngineTest 16 项，全部通过（/tmp/webdav-local-diagnostic-green.log）。本轮未将新补丁安装到设备。
+- 回退基线：Silent1566 / 2e65cb3421c0499b8db8aabb08160cf2934b2523；独立本地提交和恢复标签由 task_guard finish 生成；保留原 35 个 .cxx 脏路径，不推送。

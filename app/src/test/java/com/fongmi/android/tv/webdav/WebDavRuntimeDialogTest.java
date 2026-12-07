@@ -18,6 +18,19 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28, application=Application.class)
 public class WebDavRuntimeDialogTest {
+    @Test public void partialLocalReadExplainsModuleWarningsAndSummarySeparately() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        java.lang.reflect.Method details = com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("warningDetails", Context.class, java.util.List.class);
+        details.setAccessible(true);
+        String text = (String) details.invoke(null, context, java.util.Arrays.asList(
+                WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE,
+                "spider: absent source; deletion inference disabled",
+                "Some selected modules were incomplete and were left unchanged"));
+        assertTrue(text, text.contains(context.getString(R.string.webdav_history) + ": " + context.getString(R.string.webdav_warning_history_source)));
+        assertTrue(text, text.contains(context.getString(R.string.webdav_spider) + ": " + context.getString(R.string.webdav_warning_missing)));
+        assertTrue(text, text.contains(context.getString(R.string.webdav_warning_scope) + ": " + context.getString(R.string.webdav_warning_selected_incomplete)));
+    }
+
     private DialogWebdavSyncBinding inflate() {
         Context context=new ContextThemeWrapper(RuntimeEnvironment.getApplication(),com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
         return DialogWebdavSyncBinding.inflate(LayoutInflater.from(context));
