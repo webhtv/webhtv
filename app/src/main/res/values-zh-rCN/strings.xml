@@ -1656,6 +1656,10 @@
     <string name="danmaku_spider_first">爬虫优先</string>
     <string name="danmaku_search_title">弹幕搜索</string>
     <string name="danmaku_search_empty">没有找到匹配的弹幕</string>
+    <string name="danmaku_search_busy">搜索中…</string>
+    <string name="danmaku_search_waiting">正在搜索弹幕…</string>
+    <string name="danmaku_search_keyword_required">请输入片名或关键词</string>
+    <string name="danmaku_search_failed">搜索失败，请重试。</string>
     <string name="danmaku_source_default">弹幕</string>
     <string name="danmaku_source_count">%1$d 条</string>
 
