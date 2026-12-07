@@ -22,13 +22,33 @@ import dalvik.system.DexClassLoader;
 public class BaseLoader {
 
     private final JarLoader jarLoader;
-    private final PyLoader pyLoader;
-    private final JsLoader jsLoader;
+    private volatile PyLoader pyLoader;
+    private volatile JsLoader jsLoader;
 
     private BaseLoader() {
         jarLoader = new JarLoader();
-        pyLoader = new PyLoader();
-        jsLoader = new JsLoader();
+    }
+
+    private PyLoader pyLoader() {
+        PyLoader local = pyLoader;
+        if (local == null) {
+            synchronized (this) {
+                local = pyLoader;
+                if (local == null) pyLoader = local = new PyLoader();
+            }
+        }
+        return local;
+    }
+
+    private JsLoader jsLoader() {
+        JsLoader local = jsLoader;
+        if (local == null) {
+            synchronized (this) {
+                local = jsLoader;
+                if (local == null) jsLoader = local = new JsLoader();
+            }
+        }
+        return local;
     }
 
     public static BaseLoader get() {
@@ -48,16 +68,25 @@ public class BaseLoader {
     }
 
     public void clear() {
+        Runnable jarCleanup = jarLoader.clearNowAndReturnCleanup();
+        PyLoader py;
+        JsLoader js;
+        synchronized (this) {
+            py = pyLoader;
+            js = jsLoader;
+        }
+        Runnable pyCleanup = py != null ? py.clearNowAndReturnCleanup() : null;
+        Runnable jsCleanup = js != null ? js.clearNowAndReturnCleanup() : null;
         Task.execute(() -> {
-            jarLoader.clear();
-            pyLoader.clear();
-            jsLoader.clear();
+            jarCleanup.run();
+            if (pyCleanup != null) pyCleanup.run();
+            if (jsCleanup != null) jsCleanup.run();
         });
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
-        if (isPy(api)) return pyLoader.getSpider(key, api, ext);
-        else if (isJs(api)) return jsLoader.getSpider(key, api, ext, jar);
+        if (isPy(api)) return pyLoader().getSpider(key, api, ext);
+        else if (isJs(api)) return jsLoader().getSpider(key, api, ext, jar);
         else if (isCsp(api)) return jarLoader.getSpider(key, api, ext, jar);
         else return new SpiderNull();
     }
@@ -71,23 +100,65 @@ public class BaseLoader {
     }
 
     public void setRecent(String key, String api, String jar) {
-        if (isJs(api)) jsLoader.setRecent(key);
-        else if (isPy(api)) pyLoader.setRecent(key);
+        if (isJs(api)) jsLoader().setRecent(key);
+        else if (isPy(api)) pyLoader().setRecent(key);
         else if (isCsp(api)) jarLoader.setRecent(Util.md5(jar));
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {
         if (params.containsKey("siteKey")) return getSpider(params.get("siteKey")).proxy(params);
-        if ("js".equals(params.get("do"))) return jsLoader.proxy(params);
-        if ("py".equals(params.get("do"))) return pyLoader.proxy(params);
+        if ("js".equals(params.get("do"))) return jsLoader().proxy(params);
+        if ("py".equals(params.get("do"))) return pyLoader().proxy(params);
         return jarLoader.proxy(params);
+    }
+
+    public int currentClearEpoch() {
+        return jarLoader.currentClearEpoch();
+    }
+
+    public int currentJarEpoch() {
+        return jarLoader.currentEpoch();
+    }
+
+    public int prepareRecentJar(String jar) {
+        if (jar == null || jar.isEmpty()) {
+            return jarLoader.clearRecent();
+        }
+        String key = Util.md5(jar);
+        return jarLoader.prepareRecent(key, jar);
+    }
+
+    public void prewarmJar(int expectedRecentEpoch, String jar) {
+        if (jar == null || jar.isEmpty()) return;
+        String key = Util.md5(jar);
+        jarLoader.parseJarRecent(expectedRecentEpoch, key, jar);
+    }
+
+    public void prewarmSharedJar(int expectedClearEpoch, String jar) {
+        if (jar == null || jar.isEmpty()) return;
+        String key = Util.md5(jar);
+        jarLoader.parseJarShared(expectedClearEpoch, key, jar);
+    }
+
+    public void setRecentJar(String jar) {
+        prepareRecentJar(jar);
     }
 
     public void parseJar(String jar, boolean recent) {
         if (TextUtils.isEmpty(jar)) return;
         String key = Util.md5(jar);
-        jarLoader.parseJar(key, jar);
-        if (recent) jarLoader.setRecent(key);
+        if (recent) {
+            int epoch = jarLoader.prepareRecent(key, jar);
+            jarLoader.parseJarRecent(epoch, key, jar);
+        } else {
+            int clearEpoch = jarLoader.currentClearEpoch();
+            jarLoader.registerJar(key, jar);
+            jarLoader.parseJarShared(clearEpoch, key, jar);
+        }
+    }
+
+    public String getRecentJarKey() {
+        return jarLoader.getRecentKey();
     }
 
     public DexClassLoader dex(String jar) {
