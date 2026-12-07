@@ -95,6 +95,14 @@ public class WebDavFocusInstrumentedTest {
                 assertFocus(root, path[i]);
                 assertVisible(root.findViewById(path[i]));
                 if (root.findViewById(path[i]) instanceof CompoundButton) assertFocusedRowHighlight(root.findViewById(path[i]));
+                if (path[i] == com.fongmi.android.tv.R.id.automatic) {
+                    capture(root, "automatic-before-scrim");
+                    sendScrimGesture(root, instrumentation);
+                    instrumentation.waitForIdleSync();
+                    instrumentation.getUiAutomation().waitForIdle(150, 3000);
+                    capture(root, "automatic-after-scrim");
+                    assertFocus(root, path[i]);
+                }
                 if (path[i] == com.fongmi.android.tv.R.id.anonymous || path[i] == com.fongmi.android.tv.R.id.wallpaper
                         || path[i] == com.fongmi.android.tv.R.id.close) capture(root, name(root.findViewById(path[i])));
             }

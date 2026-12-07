@@ -4,8 +4,10 @@ import android.app.Activity;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.TextView;
@@ -34,6 +36,7 @@ import java.util.Map;
 public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     private static final String TAG = "webdav_sync";
     private DialogWebdavSyncBinding binding;
+    private ViewTreeObserver.OnTouchModeChangeListener scrimFocusListener;
     private final Map<WebDavModule, MaterialCheckBox> modules = new EnumMap<>(WebDavModule.class);
     private final Map<String, WebDavConflict.Choice> choices = new HashMap<>();
     private final Map<String, String> conflictVersions = new HashMap<>();
@@ -50,8 +53,29 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         super.setBehavior(dialog);
         if (com.fongmi.android.tv.utils.Util.isLeanback()) {
             dialog.setCanceledOnTouchOutside(false);
-            if (binding != null) binding.endpoint.requestFocus();
+            if (binding != null) {
+                preserveTvFocusOnScrim(dialog, binding.getRoot());
+                binding.endpoint.requestFocus();
+            }
         }
+    }
+    private void preserveTvFocusOnScrim(com.google.android.material.bottomsheet.BottomSheetDialog dialog, View content) {
+        View scrim = dialog.findViewById(com.google.android.material.R.id.touch_outside);
+        if (scrim == null || scrimFocusListener != null) return;
+        View[] focusBeforeTouch = new View[1];
+        scrimFocusListener = touchMode -> {
+            focusBeforeTouch[0] = touchMode ? content.findFocus() : null;
+            // Keep the snapshot only for the gesture that entered touch mode.
+            if (focusBeforeTouch[0] != null) content.post(() -> focusBeforeTouch[0] = null);
+        };
+        content.getViewTreeObserver().addOnTouchModeChangeListener(scrimFocusListener);
+        scrim.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && content.findFocus() == null) {
+                View focused = focusBeforeTouch[0];
+                if (focused != null && focused.isShown() && focused.isEnabled()) focused.requestFocusFromTouch();
+            }
+            return false;
+        });
     }
     @Override protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
         return binding = DialogWebdavSyncBinding.inflate(inflater, container, false);
@@ -399,6 +423,10 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         viewGeneration++;
         permissionPending = false;
         ownsOperation = false;
+        if (scrimFocusListener != null && binding != null) {
+            binding.getRoot().getViewTreeObserver().removeOnTouchModeChangeListener(scrimFocusListener);
+        }
+        scrimFocusListener = null;
         modules.clear(); choices.clear(); conflictVersions.clear(); binding = null;
         super.onDestroyView();
     }

@@ -202,3 +202,10 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 ### Recovery anchor · C-WEBDAV-DOWN-DISMISS
 - 红绿回归已完成，范围仅 WebDavSyncDialog.java、WebDavFocusInstrumentedTest.java、本文；原有 35 个 app/.cxx/ 脏路径保护不动。
 - 回退基线：Silent1566 / 810c526a05c85e15f46663721b488135fa9fd886。本轮提交及唯一 recovery/C-WEBDAV-DOWN-DISMISS/* 标签由 task_guard finish 输出；不推送。
+
+## 2026-12-07 · C-WEBDAV-ROW-FOCUS（quick-fix）
+- 现象：电视版从真实设置入口打开 WebDAV，按遥控下键到「仅在应用前台时自动同步」时焦点消失。上轮不再因遮罩误触退出，但触摸模式仍可能清掉复选框焦点。
+- 红灯：/tmp/webdav-row-focus-red.log（5561），方向键先聚焦 automatic；同一手势落到遮罩后 focus=none，断言失败。
+- 修复：仅 WebDavSyncDialog 的 Leanback 分支，在进入触摸模式前暂存当前焦点；本次手势落到不执行关闭的遮罩且焦点被清空时恢复。快照不供后续手势使用，监听在视图销毁时清理。不改表单内触摸、滑动、关闭、其他弹窗或手机端，不改布局。
+- 绿灯：/tmp/webdav-row-focus-final.log（5561），重放相同输入后仍聚焦 automatic，继续下键到 selectAll，双向导航、关闭按钮及匿名模式回归通过，OK (1 test)，19.061s。截图 /tmp/webdav-row-before.png 与 /tmp/webdav-row-after.png 为同一模拟器、主题和尺寸（1920×1080）的合成设置场景。未保存或同步，已安装修复 APK。
+- 回退基线：Silent1566 / b696e9accbd088bbe5341eb3112e82dc1158ed23。独立本地提交和恢复标签由 task_guard finish 生成；保留原 35 个 .cxx 脏路径，不推送。
