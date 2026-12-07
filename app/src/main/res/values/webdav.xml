@@ -125,4 +125,5 @@
     <string name="webdav_action_apply_local">Could not apply local changes. Check storage access and free space, then review both copies before retrying.</string>
     <string name="webdav_action_local_storage">Could not read or write app-private sync state. Check device storage and free space; do not clear app data to retry.</string>
     <string name="webdav_action_index_changed">The cloud index changed during sync or no longer matches this device’s sync history. Check that all devices use the same collection before retrying. Do not reset or replace either copy.</string>
+    <string name="webdav_action_module_ownership">The same item has a different sync module in this app than in the cloud index or this device’s sync history. Check the collection and the app version that wrote the index. Do not reset or replace either copy.</string>
 </resources>

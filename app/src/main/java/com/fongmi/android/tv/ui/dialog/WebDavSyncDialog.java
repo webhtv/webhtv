@@ -379,6 +379,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
             case PASSPHRASE: action = R.string.webdav_error_passphrase; break;
             case BUSY: action = R.string.webdav_busy; break;
             case INDEX_CHANGED: action = R.string.webdav_action_index_changed; break;
+            case MODULE_OWNERSHIP: action = R.string.webdav_action_module_ownership; break;
             case LOCAL_IO:
                 switch (diagnostic.stage) {
                     case CAPTURE_LOCAL: action = R.string.webdav_action_capture_local; break;

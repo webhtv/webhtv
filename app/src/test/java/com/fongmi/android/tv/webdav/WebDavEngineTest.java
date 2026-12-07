@@ -443,6 +443,108 @@ public class WebDavEngineTest {
         }
     }
 
+    @Test public void legacySpiderPreferenceSyncsAsSettingsWithoutRelabelingTheIndex() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            String key = preferenceKey("site_names");
+            cloud.seedPreference(key, SPIDER, "old");
+            byte[] originalIndex = cloud.content.get(Cloud.INDEX).clone();
+            Store a = new Store(), b = new Store();
+            WebDavEngine first = engine(cloud, a), second = engine(cloud, b);
+            a.put(key, SETTINGS, "old", 1);
+            assertTrue(first.run(SETTINGS_ONLY, NONE).success);
+            assertArrayEquals(originalIndex, cloud.content.get(Cloud.INDEX));
+            assertTrue(second.run(Collections.singleton(SPIDER), NONE).success);
+            assertNull(b.value(key));
+            assertEquals(1, second.run(SETTINGS_ONLY, NONE).downloaded);
+            assertEquals("old", b.value(key));
+            assertEquals(SETTINGS, b.items.get(key).module);
+            a.put(key, SETTINGS, "updated", 2);
+            assertEquals(1, first.run(SETTINGS_ONLY, NONE).uploaded);
+            assertEquals(SPIDER, cloud.index().entries.get(key).module);
+            assertEquals(1, second.run(SETTINGS_ONLY, NONE).downloaded);
+            assertEquals("updated", b.value(key));
+        }
+    }
+
+    @Test public void legacyPreferenceConflictCanBeResolvedWithSettingsSelected() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            String key = preferenceKey("site_names");
+            cloud.seedPreference(key, SPIDER, "remote");
+            Store store = new Store();
+            store.put(key, SETTINGS, "local", 1);
+            WebDavEngine engine = engine(cloud, store);
+            assertEquals(1, engine.run(SETTINGS_ONLY, NONE).conflicts.size());
+            assertEquals("local", store.value(key));
+            assertTrue(engine.run(SETTINGS_ONLY, Collections.singletonMap(key, WebDavConflict.Choice.REMOTE)).success);
+            assertEquals("remote", store.value(key));
+            assertEquals(SPIDER, cloud.index().entries.get(key).module);
+        }
+    }
+
+    @Test public void oldSpiderBaselineDoesNotInferSettingsDeletion() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            String key = preferenceKey("site_names");
+            cloud.seedPreference(key, SPIDER, "remote");
+            byte[] index = cloud.content.get(Cloud.INDEX).clone();
+            WebDavProtocolState state = cloud.index();
+            File directory = temp.newFolder();
+            String actor = WebDavProtocolState.newId();
+            Store store = new Store();
+            byte[] salt = WebDavCrypto.readSalt(new ByteArrayInputStream(index));
+            WebDavJournal journal = new WebDavJournal(directory, cloud.transport().namespace(), salt, actor);
+            journal.observed(state.generation, java.security.MessageDigest.getInstance("SHA-256").digest(index));
+            journal.baselines.put(key, new WebDavJournal.Baseline(SPIDER, state.entries.get(key).versions.get(0), store.binding));
+            journal.complete.addAll(EnumSet.of(SPIDER, SETTINGS));
+            WebDavCrypto crypto = WebDavCrypto.derive("test passphrase".toCharArray(), salt, () -> {});
+            try { journal.save(crypto, () -> {}); }
+            finally { crypto.clear(); }
+            WebDavRunResult result = engine(directory, cloud, store, actor).run(SETTINGS_ONLY, NONE);
+            assertTrue(result.conflicts.isEmpty());
+            assertTrue(result.warnings.contains("A missing item had no continuous verified source; no deletion was inferred"));
+            assertEquals(0, result.deleted);
+            assertEquals(1, result.downloaded);
+            assertEquals("remote", store.value(key));
+            assertArrayEquals(index, cloud.content.get(Cloud.INDEX));
+        }
+    }
+
+    @Test public void newLegacySettingUsesTheUpstreamIndexOwner() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            String legacy = preferenceKey("site_names"), ordinary = preferenceKey("wall");
+            Store store = new Store();
+            store.put(legacy, SETTINGS, "legacy", 1);
+            store.put(ordinary, SETTINGS, "ordinary", 1);
+            assertEquals(2, engine(cloud, store).run(SETTINGS_ONLY, NONE).uploaded);
+            WebDavProtocolState state = cloud.index();
+            assertEquals(SPIDER, state.entries.get(legacy).module);
+            assertEquals(SETTINGS, state.entries.get(ordinary).module);
+        }
+    }
+
+    @Test public void unrecognizedOwnershipConflictStopsWithoutMutatingEitherSide() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            String key = preferenceKey("unrelated_fixture_key");
+            cloud.seedPreference(key, SPIDER, "remote");
+            byte[] index = cloud.content.get(Cloud.INDEX).clone();
+            Store store = new Store();
+            store.put(key, SETTINGS, "local", 1);
+            WebDavDiagnostic.Failure failure = assertThrows(WebDavDiagnostic.Failure.class,
+                    () -> engine(cloud, store).run(SETTINGS_ONLY, NONE));
+            assertEquals(WebDavDiagnostic.Stage.PREPARE_SYNC, failure.diagnostic.stage);
+            assertEquals(WebDavDiagnostic.Reason.MODULE_OWNERSHIP, failure.diagnostic.reason);
+            assertFalse(failure.getMessage().contains(key));
+            assertEquals(1, cloud.server.getRequestCount());
+            assertEquals(0, store.applies);
+            assertArrayEquals(index, cloud.content.get(Cloud.INDEX));
+        }
+    }
+
+    private static String preferenceKey(String name) {
+        com.google.gson.JsonObject row = new com.google.gson.JsonObject();
+        row.addProperty("name", name);
+        return WebDavDataCodec.identity("pref", row, null);
+    }
+
     @Test public void canonicalAliasesSyncWithoutSelectingUnrelatedOwnerItems() throws Exception {
         String hash = String.join("", Collections.nCopies(64, "a"));
         String[] keys = {"file/shared/TV/CustomCsp/test", "pref/cache/" + hash, "pref/accounts/" + hash};
@@ -597,6 +699,39 @@ public class WebDavEngineTest {
     }
 
     private static final class Cloud implements AutoCloseable {
+        static final String INDEX = "/test/dottyback-encrypted-v1";
+        void seedPreference(String key, WebDavModule owner, String value) throws Exception {
+            WebDavProtocolState state = new WebDavProtocolState();
+            state.generation = 1;
+            byte[] data = value.getBytes(StandardCharsets.UTF_8);
+            String object = WebDavProtocolState.newId();
+            SortedMap<String, Long> clock = new TreeMap<>();
+            clock.put(WebDavProtocolState.newId(), 1L);
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(data);
+            WebDavProtocolState.Version version = new WebDavProtocolState.Version(WebDavProtocolState.newId(), clock, object, hash, data.length, 1, false);
+            state.entries.put(key, new WebDavProtocolState.Entry(owner, Collections.singletonList(version)));
+            WebDavCrypto crypto = WebDavCrypto.derive("test passphrase".toCharArray(), WebDavCrypto.salt(), () -> {});
+            try {
+                ByteArrayOutputStream plaintext = new ByteArrayOutputStream();
+                state.write(plaintext, () -> {});
+                put(INDEX, seal(crypto, "manifest-v1", plaintext.toByteArray()));
+                put("/test/" + object, seal(crypto, "object-v1:" + object, data));
+            } finally { crypto.clear(); }
+        }
+        WebDavProtocolState index() throws Exception {
+            byte[] bytes = content.get(INDEX);
+            WebDavCrypto crypto = WebDavCrypto.derive("test passphrase".toCharArray(), WebDavCrypto.readSalt(new ByteArrayInputStream(bytes)), () -> {});
+            try {
+                ByteArrayOutputStream plain = new ByteArrayOutputStream();
+                crypto.open("manifest-v1", new ByteArrayInputStream(bytes), plain, WebDavTransport.MAX_MANIFEST, () -> {});
+                return WebDavProtocolState.read(new ByteArrayInputStream(plain.toByteArray()), () -> {});
+            } finally { crypto.clear(); }
+        }
+        private static byte[] seal(WebDavCrypto crypto, String context, byte[] data) throws Exception {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            crypto.seal(context, new ByteArrayInputStream(data), out, WebDavTransport.MAX_MANIFEST, () -> {});
+            return out.toByteArray();
+        }
         private final MockWebServer server = new MockWebServer();
         final Map<String, byte[]> content = new HashMap<>();
         private final Map<String, String> etags = new HashMap<>();

@@ -125,4 +125,5 @@
     <string name="webdav_action_apply_local">无法应用本机变更。请检查存储权限和可用空间，核对本机与云端内容后再重试。</string>
     <string name="webdav_action_local_storage">无法读写应用私有同步记录。请检查设备存储及剩余空间，不要为重试而清除应用数据。</string>
     <string name="webdav_action_index_changed">云端索引在同步中发生变化，或与本机记录不一致。请确认各设备使用的是同一个集合，核对后再重试，不要重置或覆盖数据。</string>
+    <string name="webdav_action_module_ownership">同一项数据在当前应用中的模块归属，与云端索引或本机同步历史不一致。请核对同步集合及写入索引的应用版本，不要重置或覆盖数据。</string>
 </resources>

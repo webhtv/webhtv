@@ -351,18 +351,20 @@ public final class WebDavEngine {
             Local here = local.get(key);
             Entry there = remote.entries.get(key);
             Baseline previous = journal.baselines.get(key);
-            WebDavModule module = here != null ? here.item.module : there != null ? there.module : previous.module;
+            WebDavModule module = WebDavModule.syncOwner(key, here != null ? here.item.module : there != null ? there.module : previous.module);
             boolean partial = initial.partialHistory.contains(key);
             if (!initial.canRead(key, module)) continue;
-            if (there != null && there.module != module || previous != null && previous.module != module)
-                throw new IOException("A sync item changed module ownership");
+            if (there != null && WebDavModule.syncOwner(key, there.module) != module
+                    || previous != null && WebDavModule.syncOwner(key, previous.module) != module)
+                throw WebDavDiagnostic.failure(Stage.PREPARE_SYNC, Reason.MODULE_OWNERSHIP);
             List<Version> versions = there == null ? new ArrayList<>() : new ArrayList<>(there.versions);
             if (partial && (here == null || there != null && (versions.size() != 1 || versions.get(0).deleted()))) continue;
             Version base = previous == null ? null : previous.version;
             boolean localEdit = here != null && (base == null || !here.matches(base));
             if (here != null && matchesAny(here, versions)) localEdit = false;
             boolean localDelete = here == null && base != null && !base.deleted()
-                    && WebDavModule.enables(key, module, journal.complete) && !previous.binding.isEmpty() && initial.activeBindings.contains(previous.binding);
+                    && previous.module == module && WebDavModule.enables(key, module, journal.complete)
+                    && !previous.binding.isEmpty() && initial.activeBindings.contains(previous.binding);
             if (here == null && base != null && !base.deleted() && !localDelete && there != null && !allDeleted(versions))
                 plan.warnings.add("A missing item had no continuous verified source; no deletion was inferred");
             Version candidate = null;
@@ -393,7 +395,8 @@ public final class WebDavEngine {
             bound(versions.size(), MAX_VARIANTS, "conflict variants");
             if (there == null || !ids(there.versions).equals(ids(versions))) {
                 plan.changed = true;
-                plan.state.entries.put(key, new Entry(module, versions));
+                WebDavModule wireOwner = there == null ? WebDavModule.newEntryOwner(key, module) : there.module;
+                plan.state.entries.put(key, new Entry(wireOwner, versions));
                 if (module == WebDavModule.HISTORY) plan.historyChanges.add(key);
                 if (candidate != null && containsObject(versions, candidate.object)) {
                     plan.published++;
