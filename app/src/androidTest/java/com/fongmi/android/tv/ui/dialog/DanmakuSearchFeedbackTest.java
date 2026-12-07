@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.recyclerview.widget.RecyclerView;
@@ -18,6 +19,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.DanmakuApi;
+import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.ui.activity.AppBrandingActivity;
 import com.github.catvod.utils.Prefers;
@@ -30,6 +32,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -182,6 +185,75 @@ public class DanmakuSearchFeedbackTest {
                 assertTrue(recycler.getAdapter().getItemCount() > 0);
             });
         }
+    }
+
+    @Test public void oneTouchSwitchesSourceAndUpdatesEpisodes() throws Exception {
+        try (Endpoint endpoint = new Endpoint(); ActivityScenario<AppBrandingActivity> scenario = launch()) {
+            DanmakuSearchInputDialog dialog = open(scenario, false);
+            submitResults(scenario, endpoint, dialog, "[{\"name\":\"Alpha\",\"url\":\"/comment/1\",\"source\":\"first\"},"
+                    + "{\"name\":\"Beta\",\"url\":\"/comment/2\",\"source\":\"second\"}]");
+            LinearLayout tabs = field(dialog, "sourceTabs");
+            View[] target = new View[1];
+            scenario.onActivity(activity -> {
+                assertEquals(2, tabs.getChildCount());
+                target[0] = tabs.getChildAt(tabs.getChildAt(0).isSelected() ? 1 : 0);
+                assertFalse(target[0].isSelected());
+            });
+            tap(scenario, target[0]);
+            drawn(scenario, dialog);
+            scenario.onActivity(activity -> {
+                String label = ((TextView) target[0]).getText().toString();
+                View selected = tabs.getChildAt(tabs.getChildAt(0).isSelected() ? 0 : 1);
+                assertTrue(selected.isSelected());
+                assertEquals("One touch must switch sources, not just move focus", label, ((TextView) selected).getText().toString());
+                RecyclerView recycler = field(dialog, "recycler");
+                assertEquals(label.startsWith("first") ? "Alpha" : "Beta", ((TextView) recycler.getChildAt(0)).getText().toString());
+            });
+        }
+    }
+
+    @Test public void oneTouchSelectsEpisode() throws Exception {
+        try (Endpoint endpoint = new Endpoint(); ActivityScenario<AppBrandingActivity> scenario = launch()) {
+            DanmakuSearchInputDialog dialog = open(scenario, false);
+            Danmaku[] picked = new Danmaku[1];
+            scenario.onActivity(activity -> recordEpisodeSelection(dialog, picked));
+            submitResults(scenario, endpoint, dialog, "[{\"name\":\"Alpha\",\"url\":\"/comment/1\"},"
+                    + "{\"name\":\"Beta\",\"url\":\"/comment/2\"}]");
+            RecyclerView recycler = field(dialog, "recycler");
+            View[] target = new View[1];
+            scenario.onActivity(activity -> {
+                assertEquals(2, recycler.getChildCount());
+                target[0] = recycler.getChildAt(1);
+                assertFalse(target[0].isFocused());
+            });
+            tap(scenario, target[0]);
+            scenario.onActivity(activity -> {
+                assertNotNull("One touch must select the episode, not just move focus", picked[0]);
+                assertEquals(((TextView) target[0]).getText().toString(), picked[0].getName());
+            });
+        }
+    }
+
+    private static void recordEpisodeSelection(DanmakuSearchInputDialog dialog, Danmaku[] picked) {
+        Object adapter = field(dialog, "adapter");
+        try {
+            Field listener = adapter.getClass().getDeclaredField("listener");
+            listener.setAccessible(true);
+            Class<?> type = listener.getType();
+            listener.set(adapter, Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> {
+                picked[0] = (Danmaku) args[0];
+                return null;
+            }));
+        } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+    }
+
+    private static void submitResults(ActivityScenario<AppBrandingActivity> scenario, Endpoint endpoint, DanmakuSearchInputDialog dialog, String body) throws Exception {
+        tap(scenario, field(dialog, "search"));
+        try (Socket request = endpoint.acceptSearch()) {
+            respond(request, 200, body);
+        }
+        awaitEnabled(scenario, dialog);
+        drawn(scenario, dialog);
     }
 
     @Test public void blankInputAndInvalidConfigurationDoNotEnqueue() throws Exception {

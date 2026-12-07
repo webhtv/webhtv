@@ -315,7 +315,6 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
         inputBox.addView(input, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
 
         search = actionButton(getString(R.string.play_search), true);
-        if (Util.isMobile()) search.setFocusableInTouchMode(false);
         search.setId(View.generateViewId());
         input.setNextFocusRightId(search.getId());
         search.setNextFocusLeftId(input.getId());
@@ -579,7 +578,7 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
         button.setPadding(dp(10), 0, dp(10), 0);
         button.setCornerRadius(dp(8));
         button.setFocusable(true);
-        button.setFocusableInTouchMode(true);
+        button.setFocusableInTouchMode(!Util.isMobile());
         if (primary) {
             button.setBackgroundTintList(buttonBackground("#C7DBFF", "#DCEAFF", "#EDF4FF", "#F3F6FA"));
             button.setTextColor(buttonText("#0B57D0", "#174EA6", "#8AA8D8"));
@@ -831,7 +830,7 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
                 this.button.setTextSize(14);
                 this.button.setClickable(true);
                 this.button.setFocusable(true);
-                this.button.setFocusableInTouchMode(true);
+                this.button.setFocusableInTouchMode(!Util.isMobile());
                 this.button.setOnClickListener(this);
             }
 
