@@ -1661,6 +1661,10 @@
     <string name="danmaku_spider_first">Spider first</string>
     <string name="danmaku_search_title">Danmaku search</string>
     <string name="danmaku_search_empty">No matching danmaku found</string>
+    <string name="danmaku_search_busy">Searching…</string>
+    <string name="danmaku_search_waiting">Searching for danmaku…</string>
+    <string name="danmaku_search_keyword_required">Enter a title or keyword</string>
+    <string name="danmaku_search_failed">Couldn’t complete the search. Try again.</string>
     <string name="danmaku_source_default">Danmaku</string>
     <string name="danmaku_source_count">%1$d items</string>
 
