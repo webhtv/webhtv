@@ -1,7 +1,6 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Activity;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -403,14 +402,16 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         return getString(R.string.webdav_version_details, time, fingerprint, getString(deleted ? R.string.webdav_deleted : R.string.webdav_present));
     }
     private RadioButton choice(int label) {
-        RadioButton button = new RadioButton(requireContext());
-        button.setId(View.generateViewId()); button.setText(label); button.setTextColor(Color.rgb(32,33,36));
-        button.setMinHeight((int)(48 * getResources().getDisplayMetrics().density)); button.setSaveEnabled(false);
-        button.setButtonTintList(androidx.core.content.ContextCompat.getColorStateList(requireContext(), R.color.dialog_checkbox_tint));
+        RadioButton button = new RadioButton(binding.getRoot().getContext());
+        button.setId(View.generateViewId()); button.setText(label);
+        button.setTextColor(com.google.android.material.color.MaterialColors.getColor(button, com.google.android.material.R.attr.colorOnSurface));
+        button.setMinHeight((int)(48 * button.getResources().getDisplayMetrics().density)); button.setSaveEnabled(false);
+        button.setButtonTintList(androidx.core.content.ContextCompat.getColorStateList(button.getContext(), R.color.dialog_checkbox_tint));
         return button;
     }
     private void addLabel(String text) {
-        TextView label = new TextView(requireContext()); label.setText(text); label.setTextColor(Color.rgb(32,33,36));
+        TextView label = new TextView(binding.getRoot().getContext()); label.setText(text);
+        label.setTextColor(com.google.android.material.color.MaterialColors.getColor(label, com.google.android.material.R.attr.colorOnSurface));
         label.setTextSize(16); label.setPadding(0,16,0,8); binding.conflicts.addView(label);
     }
     @Override public void onSaveInstanceState(@NonNull Bundle state) {

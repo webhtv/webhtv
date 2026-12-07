@@ -42,7 +42,7 @@ public class WebDavRuntimeDialogTest {
     }
 
     private DialogWebdavSyncBinding inflate() {
-        Context context=new ContextThemeWrapper(RuntimeEnvironment.getApplication(),com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
+        Context context=new ContextThemeWrapper(RuntimeEnvironment.getApplication(),R.style.Theme_App);
         return DialogWebdavSyncBinding.inflate(LayoutInflater.from(context));
     }
     @Test public void allThirteenModulesAndActionsAreFocusable() {
@@ -51,6 +51,44 @@ public class WebDavRuntimeDialogTest {
         assertEquals(WebDavModule.values().length,modules.length);
         for(MaterialCheckBox box:modules) { assertTrue(box.isFocusable()); assertFalse(box.isSaveEnabled()); }
         for(View button:new View[]{view.save,view.sync,view.cancel,view.close,view.resolve,view.selectAll}) assertTrue(button.isFocusable());
+    }
+    @Test @Config(qualifiers="notnight") public void allDialogTextUsesReadableDaySurfaceRoles() throws Exception {
+        assertReadableSurfaceText();
+    }
+    @Test @Config(qualifiers="night") public void allDialogTextUsesReadableNightSurfaceRoles() throws Exception {
+        assertReadableSurfaceText();
+    }
+    private void assertReadableSurfaceText() throws Exception {
+        Context context=new ContextThemeWrapper(RuntimeEnvironment.getApplication(),R.style.Theme_App);
+        DialogWebdavSyncBinding view=DialogWebdavSyncBinding.inflate(LayoutInflater.from(context));
+        int foreground=context.getColor(R.color.webhtv_color_on_surface);
+        int hint=context.getColor(R.color.webhtv_color_on_surface_variant);
+        int surface=context.getColor(R.color.webhtv_color_surface_container_high);
+        android.graphics.drawable.GradientDrawable background=(android.graphics.drawable.GradientDrawable)view.getRoot().getBackground();
+        assertEquals(surface,background.getColor().getDefaultColor());
+        assertTrue("Body text contrast",androidx.core.graphics.ColorUtils.calculateContrast(foreground,surface)>=4.5);
+        assertTrue("Hint text contrast",androidx.core.graphics.ColorUtils.calculateContrast(hint,surface)>=4.5);
+        assertSurfaceText(view.getRoot(),foreground,hint);
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        java.lang.reflect.Field binding=dialog.getClass().getDeclaredField("binding");
+        binding.setAccessible(true); binding.set(dialog,view);
+        java.lang.reflect.Method addLabel=dialog.getClass().getDeclaredMethod("addLabel",String.class);
+        addLabel.setAccessible(true); addLabel.invoke(dialog,"Connection warning and conflict details");
+        assertEquals(foreground,((android.widget.TextView)view.conflicts.getChildAt(0)).getCurrentTextColor());
+        java.lang.reflect.Method choice=dialog.getClass().getDeclaredMethod("choice",int.class);
+        choice.setAccessible(true);
+        android.widget.RadioButton radio=(android.widget.RadioButton)choice.invoke(dialog,R.string.webdav_this_device);
+        assertEquals(foreground,radio.getCurrentTextColor());
+    }
+    private void assertSurfaceText(View view,int foreground,int hint) {
+        if(view instanceof android.widget.TextView && !(view instanceof com.google.android.material.button.MaterialButton)) {
+            assertEquals("Text color for view "+view.getId(),foreground,((android.widget.TextView)view).getCurrentTextColor());
+            if(view instanceof EditText) assertEquals(hint,((EditText)view).getCurrentHintTextColor());
+        }
+        if(view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++) assertSurfaceText(group.getChildAt(i),foreground,hint);
+        }
     }
     @Test public void actionButtonsUseExistingReadableFocusedPalette() {
         DialogWebdavSyncBinding view=inflate();

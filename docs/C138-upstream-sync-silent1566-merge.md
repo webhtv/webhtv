@@ -78,3 +78,10 @@
 - 风险与处理：缺失Nullable导入已补；旧DebugLogStoreTest获用户授权后适配实际实现且保持等价断言；/tmp耗尽改用ignored build内临时目录；宿主Robolectric Conscrypt JNI缺失用既有受支持OFF模式运行非JNI断言。完整androidTest的既有无关fixture编译问题未扩展处理，本次不把设备门禁算作通过。
 - 闭合调用适配：上游新增 `plans/REALTIME-VOICE-REPLACEMENT-RESEARCH.md` 已列入批准scope且工作树/索引/来源blob一致（9b4ba17ef7acc1561019ea27346cca366f69b800），但本地保留的 `plans/` ignore规则使guard普通add被拒。仅对guard此次该精确路径的add显式追加force；不改ignore、guard代码或范围/保护检查，其他Git操作原样执行。
 - 最终范围审查：无unmerged、冲突标记、范围外tracked变更或历史文档删除；373个初始保护文件SHA-256一致且未暂存；guard finish负责最终暂存范围/空白检查、merge提交和紧随的本地annotated恢复标签。未push。
+
+## 5555 实机补查：WebDAV 状态对比度与连接失败（2026-12-07）
+- 设备 192.168.50.3:5555、用户 0；合并版 ARM64 电视 APK 安装成功。增强设置的 WebDAV 对话框：深色面板 #2A2F34 上固定深色字 #202124，在故障状态区域几乎不可读。Before: app/build/c138-webdav-device/before-status.png（1920×1080 原图在同目录，仅供本地核验）。
+- 仅对已配置的 WebDAV 索引发起无凭据、禁止重定向的只读 GET，设备收到 HTTP 401，证明当时可以连到服务端。配置为内网 IPv4 HTTP（不涉及 DNS 或 HTTPS 握手）；401 只对应匿名探测，不能推断用户凭据有误。既有结果只显示通用网络错误，未保留原始异常，无法追溯当次失败；未重试同步、上传、删除或清理数据。
+- 回退基线为合并提交 b7e3ccf7fbac4ccc4b071800fda6f64fd07745fa；保护 task guard 记录的 373 个初始脏路径。没有定位到传输代码根因，不修改传输。
+- 状态、表单正文、提示和动态冲突文字改用与面板配对的 Material 明暗主题色；未改布局、焦点配置、按钮配色或同步逻辑。首轮 Robolectric 失败系通用测试主题缺少提示色属性；改用生产主题后，19 项对话框定向测试（含明暗对比度）全部通过，ARM64 电视 APK 构建成功（app/build/c138-webdav-device/lead-final.log）。
+- 按用户批准在原设备先关闭自动同步并仅保存设置，再保留数据覆盖安装、启动；重启后确认自动同步仍为关闭。未更改地址、凭据和模块选择。同设备、同一深色主题及 1920×1080 视口下，以本地保存状态作对照，避免触发云端同步；文字对比度由 1.19:1 提升为 10.48:1。对照裁图：app/build/c138-webdav-device/{before,after}-saved-status.png。
