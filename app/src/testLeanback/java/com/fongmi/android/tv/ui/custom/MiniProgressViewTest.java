@@ -15,6 +15,10 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.annotation.GraphicsMode;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -67,7 +71,7 @@ public class MiniProgressViewTest {
         view.setProgress(99, -1);
         assertEquals(0, view.invalidations);
         Bitmap bitmap = render(view, 100);
-        assertEquals(0, bitmap.getPixel(10, 2));
+        assertEquals(0, bitmap.getPixel(10, bitmap.getHeight() - 1));
         bitmap.recycle();
     }
 
@@ -96,7 +100,7 @@ public class MiniProgressViewTest {
         fullProgress.recycle();
         view.setProgress(200, 0);
         Bitmap noDuration = render(view, 100);
-        assertEquals(0, noDuration.getPixel(90, 2));
+        assertEquals(0, noDuration.getPixel(90, noDuration.getHeight() - 1));
         noDuration.recycle();
     }
 
@@ -118,6 +122,57 @@ public class MiniProgressViewTest {
         resized.recycle();
     }
 
+    @Test
+    @Config(qualifiers = "mdpi")
+    public void mdpiRendersHalfCoveredTopPixelInsteadOfRoundingBackToTwoPixels() throws IOException {
+        assertThinTrack("mdpi", 2, 36);
+    }
+
+    @Test
+    @Config(qualifiers = "hdpi")
+    public void hdpiRendersQuarterCoveredTopPixelAndPreservesBottomEdge() throws IOException {
+        assertThinTrack("hdpi", 3, 18);
+    }
+
+    @Test
+    @Config(qualifiers = "xhdpi")
+    public void xhdpiLeavesTopPixelClearForThreePixelTrack() throws IOException {
+        assertThinTrack("xhdpi", 4, 0);
+    }
+
+    private static void assertThinTrack(String density, int height, int topAlpha) throws IOException {
+        CountingView view = view();
+        view.setProgress(50, 100);
+        Bitmap bitmap = render(view, 640);
+        capturePreview(bitmap, density);
+        assertEquals(height, bitmap.getHeight());
+        assertEquals("fractional track coverage must survive density rounding", topAlpha,
+                (bitmap.getPixel(480, 0) >>> 24), 1);
+        assertBluePixel(bitmap, 160, 244);
+        assertBluePixel(bitmap, 480, 72);
+        assertTrue("played edge must become thinner along with the track",
+                (bitmap.getPixel(160, 0) >>> 24) < (bitmap.getPixel(160, height - 1) >>> 24));
+        bitmap.recycle();
+    }
+
+    private static void capturePreview(Bitmap bar, String density) throws IOException {
+        String directory = System.getenv("MINI_PROGRESS_CAPTURE_DIR");
+        if (directory == null) return;
+        File output = new File(directory);
+        if (!output.isDirectory() && !output.mkdirs()) throw new IOException("Cannot create " + output);
+        for (int background : new int[]{0xFF151515, 0xFFE6E6E6}) {
+            Bitmap preview = Bitmap.createBitmap(bar.getWidth(), 120, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(preview);
+            canvas.drawColor(background);
+            canvas.drawBitmap(bar, 0, preview.getHeight() - bar.getHeight(), null);
+            String theme = background == 0xFF151515 ? "dark" : "light";
+            try (FileOutputStream stream = new FileOutputStream(new File(output, density + "-" + theme + ".png"))) {
+                if (!preview.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw new IOException("PNG capture failed");
+            }
+            preview.recycle();
+        }
+    }
+
     private static CountingView view() {
         CountingView view = new CountingView(RuntimeEnvironment.getApplication());
         view.invalidations = 0;
@@ -125,16 +180,17 @@ public class MiniProgressViewTest {
     }
 
     private static Bitmap render(MiniProgressView view, int width) {
+        int height = Math.max(1, Math.round(2 * view.getResources().getDisplayMetrics().density));
         view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(4, View.MeasureSpec.EXACTLY));
-        view.layout(0, 0, width, 4);
-        Bitmap bitmap = Bitmap.createBitmap(width, 4, Bitmap.Config.ARGB_8888);
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, width, height);
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         view.draw(new Canvas(bitmap));
         return bitmap;
     }
 
     private static void assertBluePixel(Bitmap bitmap, int x, int alpha) {
-        int color = bitmap.getPixel(x, 2);
+        int color = bitmap.getPixel(x, bitmap.getHeight() - 1);
         assertEquals("track and played source-over alpha", alpha, (color >>> 24));
         assertTrue("red channel within premultiplied round-trip precision", Math.abs(((color >>> 16) & 0xFF) - 33) <= 2);
         assertTrue("green channel within premultiplied round-trip precision", Math.abs(((color >>> 8) & 0xFF) - 150) <= 2);
