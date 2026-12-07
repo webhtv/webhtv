@@ -21,4 +21,10 @@
     <string name="metadata_people_photo">照片 %1$d / %2$d</string>
     <string name="metadata_people_attribution">%1$s · %2$s</string>
     <string name="metadata_people_unsupported">此来源不支持此部分。</string>
+    <string name="metadata_people_filter_book">书籍</string>
+    <string name="metadata_people_filter_anime">动画</string>
+    <string name="metadata_people_filter_music">音乐</string>
+    <string name="metadata_people_filter_game">游戏</string>
+    <string name="metadata_people_filter_live_action">真人影视</string>
+    <string name="metadata_people_filter_original_creator">原作</string>
 </resources>

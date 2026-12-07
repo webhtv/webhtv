@@ -759,12 +759,12 @@ public class TmdbHeaderView {
     }
 
     /**
-     * 点击演员/主创：显示简介弹窗。
+     * 点击演员/主创：打开统一人物页。
      */
     private void onPersonClick(com.fongmi.android.tv.bean.TmdbPerson person) {
         if (person == null) return;
         if (metadataPersonRouter != null && metadataPersonRouter.test(person)) return;
-        com.fongmi.android.tv.ui.dialog.TmdbPersonDialog.show(activity, person, currentSite());
+        com.fongmi.android.tv.ui.activity.TmdbPersonActivity.start(activity, person, currentSite());
     }
 
     /**

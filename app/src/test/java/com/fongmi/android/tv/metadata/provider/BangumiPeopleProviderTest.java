@@ -182,6 +182,7 @@ public class BangumiPeopleProviderTest {
         assertEquals("https://img.bgm.tv/work.jpg", work.poster());
         assertTrue(work.role().contains("原作"));
         assertTrue(work.role().contains("1-3, 5"));
+        assertEquals("原作", work.participation());
         assertEquals("1", works.items().get(1).nativeType());
         assertTrue(works.items().get(1).role().contains("全卷"));
         assertEquals("/v0/persons/7/subjects", http.requests.get(0).url().encodedPath());

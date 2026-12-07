@@ -283,8 +283,9 @@ public final class BangumiMetadataProvider implements MetadataProvider {
             String original = peopleString(work, "name");
             String title = firstNonEmpty(peopleString(work, "name_cn"), original);
             if (MetadataPeople.plainText(title).isEmpty()) throw new IOException("Bangumi work missing name");
+            String staff = peopleString(work, "staff");
             result.add(new MetadataPeople.Work(Source.BANGUMI, id, type, title, original, 0,
-                    peopleString(work, "image"), peopleRole(peopleString(work, "staff"), peopleString(work, "eps"))));
+                    peopleString(work, "image"), peopleRole(staff, peopleString(work, "eps")), staff));
         }
         return new MetadataPeople.Works(result, true);
     }

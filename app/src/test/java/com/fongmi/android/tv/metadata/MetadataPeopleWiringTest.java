@@ -75,11 +75,36 @@ public class MetadataPeopleWiringTest {
         assertTrue(dialog.contains("if (person == null || initialPerson != null) { dismiss(); return; }"));
     }
 
+    @Test public void canonicalPageRejectsStoppedPolicyPostsAndDoesNotInventEmptyCounts() throws Exception {
+        String page = source("main/java/com/fongmi/android/tv/ui/activity/TmdbPersonActivity.java");
+        assertTrue(page.contains("private boolean metadataStarted;"));
+        int begin = page.indexOf("@Override protected void onStart()");
+        String starting = page.substring(begin, page.indexOf("@Override protected void onStop()", begin));
+        assertTrue(starting.contains("MetadataPreferences.isEnabled()") && starting.contains("MetadataPreferences.isSourceEnabled(metadataRef.source())"));
+        assertTrue(starting.contains("binding.empty.setText(R.string.metadata_people_disabled)"));
+        int stop = page.indexOf("@Override protected void onStop()");
+        String stopping = page.substring(stop, page.indexOf("@Override protected void onDestroy()", stop));
+        assertTrue(stopping.indexOf("metadataStarted = false") < stopping.indexOf("metadataLoader.stop()"));
+        assertTrue(stopping.contains("removeCallbacks(metadataPolicyCheck)"));
+        int policy = page.indexOf("private void checkMetadataPolicy()");
+        assertTrue(page.substring(policy, page.indexOf("private void clearMetadataPerson()", policy)).contains("!metadataStarted"));
+        int bind = page.indexOf("private void bindMetadataPerson(");
+        assertTrue(page.substring(bind, page.indexOf("private void loadPerson()", bind)).contains("!metadataStarted"));
+        assertTrue(page.contains("metadataLoader.navigationGuard()"));
+        assertTrue(page.contains("result.works() == null ? View.GONE : View.VISIBLE"));
+        assertTrue(page.contains("R.string.metadata_people_retry"));
+        assertTrue(page.contains("tint(binding.metadataNotice, secondary)"));
+    }
+
     @Test public void sourcePersonsNeverBecomeNativeTmdbIds() throws Exception {
         String session = source("main/java/com/fongmi/android/tv/ui/helper/DetailMetadataSession.java");
         assertTrue(session.contains("person.getMetadataRef().source() == Source.TMDB"));
         assertTrue(session.contains("MetadataPeople.EntityKind.PERSON"));
-        assertTrue(session.contains("MetadataPeopleDialog.showPerson"));
+        assertTrue(session.contains("TmdbPersonActivity.start"));
+        assertFalse(session.contains("peopleDialog = MetadataPeopleDialog.showPerson"));
+        String header = source("main/java/com/fongmi/android/tv/ui/custom/TmdbHeaderView.java");
+        assertTrue(header.contains("TmdbPersonActivity.start(activity, person, currentSite())"));
+        assertFalse(header.contains("TmdbPersonDialog.show"));
         assertTrue(session.contains("isFinishing()") && session.contains("isDestroyed()"));
         String adapter = source("main/java/com/fongmi/android/tv/ui/adapter/TmdbCastAdapter.java");
         assertTrue(adapter.contains("Objects.equals(first.getMetadataRef(), second.getMetadataRef())"));

@@ -21,4 +21,10 @@
     <string name="metadata_people_photo">Photo %1$d of %2$d</string>
     <string name="metadata_people_attribution">%1$s · %2$s</string>
     <string name="metadata_people_unsupported">This source does not support this section.</string>
+    <string name="metadata_people_filter_book">Books</string>
+    <string name="metadata_people_filter_anime">Anime</string>
+    <string name="metadata_people_filter_music">Music</string>
+    <string name="metadata_people_filter_game">Games</string>
+    <string name="metadata_people_filter_live_action">Live action</string>
+    <string name="metadata_people_filter_original_creator">Original work</string>
 </resources>

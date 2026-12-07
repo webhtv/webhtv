@@ -222,13 +222,11 @@ public final class MetadataPeopleDialog implements DefaultLifecycleObserver {
 
     private void openPerson(Credit credit) {
         if (!current() || credit == null || credit.ref() == null || scope == null
-                || credit.ref().source() != source) return;
-        cancel();
-        person = credit.ref();
-        personName = credit.name();
-        requests.reset("biography");
-        hidePhoto();
-        load();
+                || credit.ref().source() != source || credits == null
+                || credits.stream().noneMatch(item -> item.ref().equals(credit.ref()))) return;
+        int detailMode = activity.getIntent().getIntExtra("detail_mode", com.fongmi.android.tv.setting.Setting.getDetailOpenMode());
+        dismiss();
+        com.fongmi.android.tv.ui.activity.TmdbPersonActivity.start(activity, credit.ref(), resource, query, resource.siteKey(), detailMode);
     }
 
     private void section(String section) {

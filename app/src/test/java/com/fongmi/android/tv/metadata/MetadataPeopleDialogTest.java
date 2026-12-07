@@ -26,6 +26,21 @@ public class MetadataPeopleDialogTest {
         }
         throw new AssertionError("Missing request operation: " + name);
     }
+    @Test public void creditsSelectorReleasesOwnScopeThenOpensCanonicalPersonPage() throws Exception {
+        java.nio.file.Path root = java.nio.file.Path.of("app/src/main/java");
+        if (!java.nio.file.Files.exists(root)) root = java.nio.file.Path.of("src/main/java");
+        String dialog = java.nio.file.Files.readString(root.resolve("com/fongmi/android/tv/ui/dialog/MetadataPeopleDialog.java"));
+        int start = dialog.indexOf("private void openPerson(Credit credit)");
+        String open = dialog.substring(start, dialog.indexOf("private void section(", start));
+        assertTrue(open.contains("if (!current()"));
+        assertTrue(open.contains("credit.ref().source() != source"));
+        assertTrue(open.contains("credits == null") && open.contains("item.ref().equals(credit.ref())"));
+        assertTrue(open.contains("TmdbPersonActivity.start(activity, credit.ref(), resource, query, resource.siteKey(), detailMode)"));
+        assertTrue(open.indexOf("dismiss();") < open.indexOf("TmdbPersonActivity.start"));
+        assertFalse(open.contains("requests.reset(\"biography\")"));
+        assertFalse(open.contains("load();"));
+    }
+
     private long begin(Object s) throws Exception { return (long) call(s, "begin"); }
 
     @Test public void sectionsAreLazyAndSuccessfulSectionsDoNotRefetch() throws Exception {
