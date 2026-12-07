@@ -9,6 +9,7 @@ import android.widget.CompoundButton;
 import java.io.File;
 import java.io.FileOutputStream;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -71,10 +72,12 @@ public class WebDavFocusInstrumentedTest {
             View initialFocus = root.findFocus();
             capture(root, "entry");
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+            sendScrimGesture(root, instrumentation);
             instrumentation.waitForIdleSync();
             instrumentation.getUiAutomation().waitForIdle(150, 3000);
+            assertTrue("Down followed by a touchscreen gesture on the scrim must not dismiss WebDAV",
+                    shown.getDialog() != null && shown.getDialog().isShowing());
             capture(root, "first-down");
-            assertTrue("first Down must not dismiss the WebDAV dialog", shown.getDialog() != null && shown.getDialog().isShowing());
             assertNotNull("opening WebDAV must focus the address field", initialFocus);
             assertEquals("initial focus must be endpoint, not " + name(initialFocus), path[0], initialFocus.getId());
             assertFocus(root, path[1]);
@@ -141,10 +144,10 @@ public class WebDavFocusInstrumentedTest {
             assertFalse("A second Center restores anonymous without double-toggle", anonymous.isChecked());
             assertTrue(root.findViewById(path[1]).isEnabled());
             assertTrue(root.findViewById(path[2]).isEnabled());
-            instrumentation.runOnMainSync(shown::dismiss);
+            instrumentation.runOnMainSync(() -> assertTrue(root.findViewById(path[path.length - 1]).performClick()));
             instrumentation.waitForIdleSync();
             instrumentation.getUiAutomation().waitForIdle(150, 3000);
-            assertFalse("test cleanup must dismiss the first dialog", shown.getDialog() != null && shown.getDialog().isShowing());
+            assertFalse("Close button must still dismiss the dialog", shown.getDialog() != null && shown.getDialog().isShowing());
             instrumentation.runOnMainSync(() -> {
                 try { cached.set(null, new WebDavSettings.Options(synthetic.url, synthetic.username, synthetic.password,
                         synthetic.passphrase, true, false, synthetic.modules)); }
@@ -169,6 +172,14 @@ public class WebDavFocusInstrumentedTest {
                 assertFocus(reopened, path[3]);
             }
             capture(reopened, "reopen-immediate-down");
+            WebDavSyncDialog reopenedDialog = dialog;
+            instrumentation.runOnMainSync(() -> {
+                android.app.Dialog window = reopenedDialog.requireDialog();
+                window.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
+                window.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK));
+            });
+            instrumentation.waitForIdleSync();
+            assertFalse("Back handled by the dialog must still dismiss it", dialog.getDialog() != null && dialog.getDialog().isShowing());
         } catch (AssertionError failure) {
             if (dialog != null && dialog.getDialog() != null && dialog.getDialog().getWindow() != null) {
                 try { capture(dialog.getDialog().getWindow().getDecorView(), "failure"); }
@@ -189,6 +200,33 @@ public class WebDavFocusInstrumentedTest {
                 try { cached.set(null, previous); }
                 catch (IllegalAccessException error) { throw new AssertionError(error); }
             });
+        }
+    }
+
+    private static void sendScrimGesture(View root, android.app.Instrumentation instrumentation) {
+        Rect sheet = new Rect(), scrim = new Rect();
+        instrumentation.runOnMainSync(() -> {
+            View bottomSheet = root.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            assertTrue(bottomSheet.getLocalVisibleRect(sheet));
+            View outside = root.findViewById(com.google.android.material.R.id.touch_outside);
+            assertTrue(outside.getLocalVisibleRect(scrim));
+            int[] location = new int[2];
+            bottomSheet.getLocationOnScreen(location);
+            sheet.offset(location[0], location[1]);
+            outside.getLocationOnScreen(location);
+            scrim.offset(location[0], location[1]);
+        });
+        int x = (scrim.left + sheet.left) / 2;
+        int y = scrim.centerY();
+        assertTrue("gesture must hit the outside scrim", scrim.contains(x, y) && !sheet.contains(x, y));
+        long down = android.os.SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE,
+                MotionEvent.ACTION_UP}) {
+            int offset = action == MotionEvent.ACTION_DOWN ? 0 : 2;
+            MotionEvent event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(),
+                    action, x, y + offset, 0);
+            try { instrumentation.sendPointerSync(event); }
+            finally { event.recycle(); }
         }
     }
 

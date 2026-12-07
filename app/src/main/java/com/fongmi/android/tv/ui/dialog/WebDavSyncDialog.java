@@ -48,7 +48,10 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     }
     @Override protected void setBehavior(com.google.android.material.bottomsheet.BottomSheetDialog dialog) {
         super.setBehavior(dialog);
-        if (com.fongmi.android.tv.utils.Util.isLeanback() && binding != null) binding.endpoint.requestFocus();
+        if (com.fongmi.android.tv.utils.Util.isLeanback()) {
+            dialog.setCanceledOnTouchOutside(false);
+            if (binding != null) binding.endpoint.requestFocus();
+        }
     }
     @Override protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
         return binding = DialogWebdavSyncBinding.inflate(inflater, container, false);

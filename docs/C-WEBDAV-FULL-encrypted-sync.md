@@ -188,4 +188,17 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 ### Recovery anchor · C-WEBDAV-ENTRY-FOCUS
 - 验收完成：自然入口首焦点/第一次下键、双向导航和匿名重开均已有设备证据；生产仅 WebDavSyncDialog.java，回归 WebDavFocusInstrumentedTest.java，记录本文。
 - 回退锚点：父提交 d5fbcdc14289195a6cc80a8f69bcfd42f3c675c0；本次提交及唯一 recovery/C-WEBDAV-ENTRY-FOCUS/* 标签由 task_guard finish 原子收尾输出定位，不重复创建闭环文档提交。
-- 无待验代码或未解决的已确认缺陷；下一步仅完成本地提交/恢复标签并交付，不推送。
+- 本轮已闭环：810c526a05c85e15f46663721b488135fa9fd886；恢复标签 recovery/C-WEBDAV-ENTRY-FOCUS/20261207011832-810c526a05c8；未推送。
+
+## 2026-12-07 · C-WEBDAV-DOWN-DISMISS（quick-fix）
+- 目标：从电视版真实设置入口打开 WebDAV 时，仍默认聚焦地址；按下方向下键并伴随遮罩触摸时，移动焦点而不关闭。用户批准只禁用电视版 WebDAV 的遮罩关闭，不改返回、关闭按钮、滑动及手机版行为。
+- 现场定因：/tmp/webdav-remote-5561-touch.dialog.log（11:02:42 CST），方向下键先将焦点从 endpoint 移到 username，随后同设备投递的触屏 ACTION_DOWN/MOVE/UP 落到 Material 的 touch_outside 遮罩。遮罩 UP 后 29ms 销毁弹窗视图，没有进入隐藏状态；宿主在测试清理阶段才结束。仅合成方向键不能复现。
+- 实现：WebDavSyncDialog.setBehavior 仅在 Leanback 调用 setCanceledOnTouchOutside(false)，保留首焦点和原有可取消/可隐藏设置。Material 1.14.0 的该方法传入 false 不会改动 cancelable、hideable 或 Back 注册状态。未改公共弹窗、布局或样式。
+- 红灯：/tmp/webdav-scrim-red.log（5561）从真实入口打开、首焦点 endpoint，重放方向下键及遮罩触屏手势后，弹窗保持显示的断言失败。
+- 绿灯：/tmp/webdav-scrim-final.log（5561），同一输入后弹窗仍显示且聚焦 username；双向导航、关闭按钮、匿名重开跳过禁用项并聚焦 passphrase、弹窗收到 Back 后关闭均通过，OK (1 test)，17.886s。已移除临时按键及触摸探针，保留确定性的组合输入回归。
+- 验证边界：仿真器输入层的单次 Back 注入在旧版已有相同失败（/tmp/webdav-entry-green2.log）；本轮直接验证弹窗收到 Back 后依然关闭，不改设备转发。滑动和手机端由代码分支确认未改，未做额外设备测试。无布局/样式变更。
+- 离线定向构建日志：/tmp/webdav-scrim-green-build.log、/tmp/webdav-scrim-final-build.log；只排除未变更的 CMake tasks。仿真器 192.168.50.3:5561 已装修复 APK；所有用例采用合成设置，未读取真实凭据、清数据、保存或同步。
+
+### Recovery anchor · C-WEBDAV-DOWN-DISMISS
+- 红绿回归已完成，范围仅 WebDavSyncDialog.java、WebDavFocusInstrumentedTest.java、本文；原有 35 个 app/.cxx/ 脏路径保护不动。
+- 回退基线：Silent1566 / 810c526a05c85e15f46663721b488135fa9fd886。本轮提交及唯一 recovery/C-WEBDAV-DOWN-DISMISS/* 标签由 task_guard finish 输出；不推送。
