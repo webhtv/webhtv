@@ -4,11 +4,11 @@
 
 ## 一、模式总览
 
-设置项位于：**设置 → 增强 → 详情页模式**（`SettingEnhanceActivity`）
+设置项位于：**设置 → 详情页 → 详情页模式**（TV：`SettingDetailActivity`；手机：`SettingDetailFragment`）。主题、背景图轮播与分集文件大小同属此页；TMDB 页面仅保留数据源配置、匹配模式与 TMDB 历史聚合。
 
 字符串定义：`app/src/main/res/values-zh-rCN/strings.xml`
 
-模式常量定义：`app/src/main/java/com/fongmi/android/tv/setting/Setting.java`（第37-42行）
+模式常量定义：`app/src/main/java/com/fongmi/android/tv/setting/Setting.java`（`DETAIL_OPEN_*` 常量）
 
 | 设置项名称（中文） | 常量 | 值 | 承载 Activity | 说明 |
 |---|---|---|---|---|
@@ -18,7 +18,7 @@
 | 详情直放 | `DETAIL_OPEN_PLAYER` | 4 | `TmdbDetailActivity` | TMDB 独立详情页，播放器优先 |
 | 影视原生 | `DETAIL_OPEN_DIRECT` | 2 | `VideoActivity` | 上游原生详情页，无 TMDB |
 
-> 设置界面可选模式（`SettingEnhanceActivity.DETAIL_OPEN_MODES`，第55行）共5项，顺序为：原生增强、沉浸融合、炫彩详情、详情直放、影视原生。
+> 设置界面可选模式（`SettingDetailActivity.DETAIL_OPEN_MODES`）共5项，顺序为：原生增强、沉浸融合、炫彩详情、详情直放、影视原生。
 >
 > 另有 `DETAIL_OPEN_CINEMA`（光影剧幕，值3）和 `DETAIL_OPEN_ORIGINAL`（原始详情，已废弃）为代码内保留模式，不在设置项中展示。
 
@@ -29,11 +29,11 @@
 - **`app/src/main/java/com/fongmi/android/tv/ui/activity/TmdbDetailActivity.java`** — 沉浸融合 / 炫彩详情 / 详情直放
 
 ### 路由入口
-`VideoActivity.start(...)`（第372行附近）负责决定打开哪个 Activity：
+`VideoActivity.start(...)`负责决定打开哪个 Activity：
 
 ```java
 // 简化逻辑
-if (tmdbItem == null && shouldOpenLegacyTmdbDetail(key, cast)) {
+if (tmdbItem == null && shouldOpenLegacyTmdbDetail(key, id, cast)) {
     // 满足 TMDB 独立详情页条件 → 跳转 TmdbDetailActivity
     TmdbDetailActivity.start(activity, key, id, name, pic, mark, null, Setting.getDetailOpenMode());
     return;
@@ -45,10 +45,10 @@ Intent intent = new Intent(activity, VideoActivity.class);
 
 ### 路由判断条件
 
-**`shouldOpenLegacyTmdbDetail(key, cast)`**（`VideoActivity.java:311`）：
+**`shouldOpenLegacyTmdbDetail(key, id, cast)`**：
 ```java
-return canOpenLegacyTmdbDetail(key, cast)
-    && Setting.isTmdbDetailPage()                          // TMDB 原生模式且配置就绪
+return canOpenLegacyTmdbDetail(key, id, cast)
+    && Setting.isTmdbDetailModeConfigured()                // 只检查所选展示模式，不要求 Key
     && Setting.isStandaloneTmdbDetailMode(mode);           // mode ∈ {FUSION, ENHANCED, PLAYER}
 ```
 
@@ -59,7 +59,9 @@ return mode == DETAIL_OPEN_FUSION
     || mode == DETAIL_OPEN_PLAYER;
 ```
 
-> 结论：**沉浸融合 / 炫彩详情 / 详情直放** 走 `TmdbDetailActivity`；**原生增强 / 影视原生** 走 `VideoActivity`。
+> 结论：**沉浸融合 / 炫彩详情 / 详情直放** 走 `TmdbDetailActivity`；**原生增强 / 影视原生** 走 `VideoActivity`。普通站源不再因为无 Key、无内嵌 `Vod.tmdb` 或禁用站点 TMDB 而切换皮肤；音频、短剧、投屏和推送等特殊入口保留既有路由限制。
+
+`DetailRuntimeModePolicy` 将展示模式与在线能力分开：所选模式保持不变，只有有效凭据且站点允许时才允许 TMDB 在线请求。没有在线能力时直接显示站源字段；合法内嵌 payload 继续按原身份契约展示。选择皮肤不再改变旧 `tmdb_enabled` 值，也不改播放线路、URL、原始集索引和历史。
 
 ## 三、VideoActivity 内部模式分支
 
@@ -217,7 +219,8 @@ adb install -r app/build/outputs/apk/leanbackArm64_v8a/debug/app-leanback-arm64_
 | 方法 | 判断内容 |
 |---|---|
 | `getDetailOpenMode()` | 当前详情页模式（0~5） |
-| `isTmdbDetailPage()` | 是否为 TMDB 原生模式且配置就绪 |
+| `isTmdbDetailPage()` | 旧在线 TMDB 配置判断，不再作为皮肤路由门槛 |
+| `isTmdbDetailModeConfigured()` | 是否选择现有增强详情模式，不要求凭据 |
 | `isStandaloneTmdbDetailMode(mode)` | mode ∈ {FUSION, ENHANCED, PLAYER} |
 | `isFusionDetailPage()` | 沉浸融合 |
 | `isSearchDetailPage()` | 炫彩详情（ENHANCED） |

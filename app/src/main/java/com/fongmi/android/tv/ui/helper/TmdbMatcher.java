@@ -201,7 +201,7 @@ public class TmdbMatcher {
         sortSearchResults(items, keyword, sourceYear(keyword, null));
     }
 
-    private void sortSearchResults(List<TmdbItem> items, String keyword, int sourceYear) {
+    void sortSearchResults(List<TmdbItem> items, String keyword, int sourceYear) {
         if (items == null || items.size() < 2) return;
         // 相似度里要做简繁归一，属于 O(n) 逐字转换；先在比较器外算一次，别在每次比较里重复转。
         Map<TmdbItem, Integer> scores = new IdentityHashMap<>();

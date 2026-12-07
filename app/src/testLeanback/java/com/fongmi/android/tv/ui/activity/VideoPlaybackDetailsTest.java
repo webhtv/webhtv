@@ -38,6 +38,8 @@ public class VideoPlaybackDetailsTest {
                 "private void setPlayer(Result result)", "private void updateVod(Vod item)",
                 "private void updatePlaybackDetails(Vod item)", "private void updateVod(Vod item, boolean partial)",
                 "private void setText(Vod item)", "private void setText(Vod item, boolean partial)",
+                "private void restoreLegacyMetadataDisplay()", "private void captureLegacyMetadataDisplay()",
+                "private void applyDetailMetadataOverlay(DetailMetadata metadata)",
                 "private void updateFlag(Flag activated, List<Flag> items)",
                 "private void applyAudioQueueMetadata(Episode item)", "private void setDetailLyrics(String text)", "private void setPlaybackLyrics(String text)"}) {
             if (source.contains(signature)) methods.append(method(source, signature));
@@ -151,6 +153,14 @@ public class VideoPlaybackDetailsTest {
         assertEquals("new-id|1|1|1|1|false|true", run("id-legacy-change"));
     }
 
+    @Test public void externalOverlayIsRestoredBeforeNativeRefreshAndReappliedAfter() throws Exception {
+        assertEquals("new|2025|US|drama / provider title|2024 / new|2025|US|drama / new|2025|US|drama", run("external-overlay"));
+    }
+
+    @Test public void topLevelDescriptionSurvivesLaterSparseDetails() throws Exception {
+        assertEquals("[00]result|[00]result|provider overview|[00]result|new|[00]result", run("sparse-after-desc"));
+    }
+
     private static final String FIXTURE = """
             import java.util.*;
             import com.fongmi.android.tv.playback.vod.VodArtworkState;
@@ -208,22 +218,67 @@ public class VideoPlaybackDetailsTest {
                 boolean canApplyPlayerResult() { return available; }
                 boolean redirectToContentHandler(Result r) { return false; }
                 boolean isTmdbSourceEnabled() { return false; }
+                boolean shouldLoadTmdbDetail() { return false; }
                 boolean shouldUseTmdbLayout() { return false; }
                 void suppressTmdbNativeTextFields() {}
                 void persistOriginProgress(boolean exit) {}
                 void updateFollowingState() {}
                 void updateOverviewPreview() {}
                 void onError(String message) { throw new AssertionError(message); }
+                final Map<TextView, CharSequence> mLegacyMetadataText = new HashMap<>();
+                final Map<TextView, Integer> mLegacyMetadataVisibility = new HashMap<>();
+                Object mLegacyOverview;
+                record DetailMetadata(String title, String overview, int year, String region, String genre,
+                                      String actors, String directors) {}
+                DetailMetadata mDetailMetadataOverlay;
+                boolean isMetadataSessionBound() { return true; }
+                void updateVideoCover() {}
+                void applyMetadataRatingDisplay() {}
+                void restoreMetadataRatingDisplay() {}
+                record NativeRefresh(String details, Object overview) {}
+                NativeRefresh nativeRefresh;
+                String nativeDetails() {
+                    return mBinding.name.text+"|"+mBinding.year.text+"|"+mBinding.area.text+"|"+mBinding.type.text;
+                }
+                void acceptPartial(Vod partial, String desc) {
+                    nativeRefresh = null;
+                    Result result = new Result(); result.list.add(partial); result.desc=desc;
+                    setPlayer(result);
+                }
+                void applyProviderMetadata() {
+                    applyDetailMetadataOverlay(new DetailMetadata("provider title", "provider overview", 2024, "GB", "comedy", "cast", "director"));
+                }
+                String externalOverlayScenario() {
+                    applyProviderMetadata();
+                    Vod partial = new Vod(); partial.name="new"; partial.year="2025";
+                    acceptPartial(partial, "");
+                    String refreshed = nativeRefresh.details();
+                    String overlaid = mBinding.name.text+"|"+mBinding.year.text;
+                    acceptPartial(new Vod(), "");
+                    applyDetailMetadataOverlay(null);
+                    return refreshed+" / "+overlaid+" / "+nativeRefresh.details()+" / "+nativeDetails();
+                }
+                String sparseAfterDescriptionScenario() {
+                    applyProviderMetadata();
+                    Vod partial = new Vod(); partial.name="new";
+                    acceptPartial(partial, "[00]result");
+                    Object accepted = mBinding.content.getTag();
+                    acceptPartial(new Vod(), "");
+                    Object overlaid = mBinding.content.getTag();
+                    applyDetailMetadataOverlay(null);
+                    return accepted+"|"+nativeRefresh.overview()+"|"+overlaid+"|"+mBinding.content.getTag()+"|"+mBinding.name.text+"|"+mInlineLyrics;
+                }
                 public static String scenario(String name) {
                     PlaybackDetailsHarness h = new PlaybackDetailsHarness();
                     Keep.value = new Keep();
-                    Vod old = new Vod(); old.year="2020"; old.area="US"; old.type="drama"; old.content="[00]old";
+                    Vod old = new Vod(); old.name="old"; old.year="2020"; old.area="US"; old.type="drama"; old.content="[00]old";
                     h.setText(old);
-                    h.mBinding.name.setText("old");
                     h.mFlagAdapter.items.add(new Flag());
                     h.getFlag().episodes.add(new Episode("episode", true));
                     h.getFlag().position = 0; h.mBinding.widget.title.setText("episode"); h.mEpisodeAdapter.items=h.getFlag().episodes;
                     h.mPlaybackEpisodeKey = h.audioQueueEpisodeKey(h.getEpisode());
+                    if (name.equals("external-overlay")) return h.externalOverlayScenario();
+                    if (name.equals("sparse-after-desc")) return h.sparseAfterDescriptionScenario();
                     Vod detail = new Vod(); detail.name="new";
                     Result r = new Result(); r.list.add(detail);
                     if (!Set.of("partial", "year", "legacy", "description", "empty").contains(name)) {
@@ -353,7 +408,10 @@ public class VideoPlaybackDetailsTest {
                 String getPic(){return push?"old-pic":"intent-pic";}
                 String getAudioStageTitle(){return "title";} String getAudioStageArtist(String title){return "artist";}
                 boolean isAudioQueueEpisode(Episode e){return queued;}
-                void updateAudioStageText(){}
+                void updateAudioStageText() {
+                    if (mDetailMetadataOverlay != null && nativeRefresh == null)
+                        nativeRefresh = new NativeRefresh(nativeDetails(), mBinding.content.getTag());
+                }
                 void searchAutoDanmaku(Result r,PlayerManager p,String s){}
                 boolean canSavePlaybackHistory(History h){return h!=null;}
                 void startPlayer(String k,Result r,boolean b,int t,Object m){manager.setMetadata(m);}
@@ -404,10 +462,10 @@ public class VideoPlaybackDetailsTest {
                     boolean isRevSort(){return true;} void setPosition(long p){} long getPosition(){return 0;} long getOpening(){return 0;}}
                 static class Intent {String id="id"; void putExtra(String k,String v){if(k.equals("id"))id=v;}}
                 static class Site { String getDisplayName() { return getName(); }String getName(){return "site";} int getTimeout(){return 0;}}
-                static class TextView {Object tag; void setTag(Object value){tag=value;} String text="";void setText(CharSequence s){text=s.toString();}void setVisibility(int v){} void setSelected(boolean b){} CharSequence getText(){return text;}}
+                static class TextView {Object tag; void setTag(Object value){tag=value;} Object getTag(){return tag;} String text="";void setText(CharSequence s){text=s.toString();}int visibility; void setVisibility(int v){visibility=v;} int getVisibility(){return visibility;} void setSelected(boolean b){} CharSequence getText(){return text;}}
                 static class Swipe {void setRefreshing(boolean b){}}
                 class Binding {Exo exo=new Exo(); Cover audioCover=new Cover(); TextView name=new TextView(),site=new TextView(),director=new TextView(),actor=new TextView(),
-                    content=new TextView(),remark=new TextView(),year=new TextView(),area=new TextView(),type=new TextView(); Widget widget=new Widget(); Control control=new Control(); Swipe swipeLayout=new Swipe();}
+                    content=new TextView(),remark=new TextView(),year=new TextView(),area=new TextView(),type=new TextView(),tmdbOverview=new TextView(); Widget widget=new Widget(); Control control=new Control(); Swipe swipeLayout=new Swipe();}
                 static class Widget {TextView title=new TextView();} static class Control {TextView title=new TextView(),parse=new TextView();}
                 static class Quality { void setPosition(int position) {}void addAll(Result r){}int getPosition(){return 0;}}
                 static class Url {boolean isMulti(){return false;}void set(int p){}}
