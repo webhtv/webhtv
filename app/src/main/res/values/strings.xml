@@ -2233,6 +2233,9 @@
     <string name="setting_detail_theme_native">Native dark</string>
     <string name="setting_detail_theme_profile">Luminous color</string>
     <string name="setting_detail_theme_cinema">Cinema stage</string>
+    <string name="setting_detail_page">Detail page</string>
+    <string name="setting_detail_backdrop_slide">Backdrop slideshow</string>
+    <string name="setting_detail_episode_file_size">Keep file size in episodes</string>
     <string name="setting_configured">Configured</string>
     <string name="setting_unconfigured">Unconfigured</string>
     <string name="detail_tmdb_need_key">Configure TMDB data first</string>
@@ -2460,7 +2463,8 @@
     <string name="detail_tmdb_cast">Cast</string>
     <string name="detail_tmdb_creators">Creators</string>
     <string name="detail_tmdb_works">You Might Like</string>
-    <string name="detail_tmdb_loading_detail">Loading TMDB details...</string>
+    <string name="detail_tmdb_loading_detail">Loading details...</string>
+    <string name="detail_metadata_empty">No additional details</string>
     <string name="detail_episode_detail_title">Episode %1$d · %2$s</string>
     <string name="detail_episode_guests">Guest Cast</string>
     <string name="detail_episode_crew">Crew</string>

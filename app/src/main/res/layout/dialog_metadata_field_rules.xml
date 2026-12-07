@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+ android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+ android:padding="20dp" android:background="@drawable/shape_shell_proxy_dialog">
+ <androidx.core.widget.NestedScrollView android:id="@+id/contentScroll"
+ android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+ <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+ <com.google.android.material.textview.MaterialTextView android:layout_width="match_parent" android:layout_height="wrap_content"
+ android:text="@string/metadata_fields_title" android:textSize="22sp" android:textStyle="bold" android:textColor="?attr/colorOnSurface" />
+ <com.google.android.material.textview.MaterialTextView android:id="@+id/fieldHint" android:layout_width="match_parent" android:layout_height="wrap_content"
+ android:layout_marginTop="8dp" android:text="@string/metadata_fields_hint" android:textSize="14sp" android:textColor="?attr/colorOnSurfaceVariant" />
+ <com.google.android.material.textview.MaterialTextView android:id="@+id/offlineHint" android:layout_width="match_parent" android:layout_height="wrap_content"
+ android:layout_marginTop="8dp" android:text="@string/metadata_fields_offline" android:textSize="14sp" android:textColor="?attr/colorOnSurfaceVariant" />
+ <LinearLayout android:id="@+id/fieldSections" android:layout_width="match_parent"
+ android:layout_height="wrap_content" android:orientation="vertical" />
+</LinearLayout></androidx.core.widget.NestedScrollView>
+ <LinearLayout android:id="@+id/actions" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="horizontal">
+<com.google.android.material.button.MaterialButton android:id="@+id/reset"
+ style="@style/Widget.Material3.Button.OutlinedButton"
+ android:layout_width="0dp" android:layout_height="wrap_content"
+ android:layout_weight="1" android:minWidth="0dp" android:minHeight="52dp" android:textSize="16sp"
+ android:focusable="true" android:focusableInTouchMode="false"
+ app:strokeColor="@color/focus_ring_primary_container" app:strokeWidth="@dimen/webhtv_focus_ring_width"
+ android:text="@string/metadata_fields_reset" android:nextFocusRight="@id/cancel" />
+<com.google.android.material.button.MaterialButton android:id="@+id/cancel"
+ style="@style/Widget.Material3.Button.OutlinedButton"
+ android:layout_width="0dp" android:layout_height="wrap_content"
+ android:layout_weight="1" android:minWidth="0dp" android:minHeight="52dp" android:textSize="16sp"
+ android:focusable="true" android:focusableInTouchMode="false"
+ app:strokeColor="@color/focus_ring_primary_container" app:strokeWidth="@dimen/webhtv_focus_ring_width"
+ android:text="@string/metadata_fields_close" android:nextFocusLeft="@id/reset" />
+</LinearLayout></LinearLayout>

@@ -2242,7 +2242,8 @@
     <string name="detail_tmdb_cast">演員</string>
     <string name="detail_tmdb_creators">主創團隊</string>
     <string name="detail_tmdb_works">猜你喜歡</string>
-    <string name="detail_tmdb_loading_detail">正在載入 TMDB 詳情...</string>
+    <string name="detail_tmdb_loading_detail">正在載入詳情...</string>
+    <string name="detail_metadata_empty">暫無補充詳情</string>
     <string name="detail_episode_detail_title">第 %1$d 集 · %2$s</string>
     <string name="detail_episode_guests">客串演員</string>
     <string name="detail_episode_crew">職員</string>
