@@ -1,5 +1,8 @@
 package com.fongmi.android.tv.utils;
 
+import com.fongmi.android.tv.playback.vod.EpisodeLabel;
+import com.fongmi.android.tv.playback.vod.EpisodeLabelParser;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -11,12 +14,15 @@ public final class EpisodeTitleFormatter {
     }
 
     public static String formatTmdbTitle(int number, String tmdbTitle) {
+        if (usesVarietyLabel(tmdbTitle)) return tmdbTitle;
         if (!isEmpty(tmdbTitle)) return number > 0 ? number + ". " + tmdbTitle : tmdbTitle;
         if (number > 0) return "第" + number + "集";
         return "";
     }
 
     public static String formatTmdbTitle(String label, String sourceName, String tmdbTitle) {
+        if (tmdbTitle == null || tmdbTitle.trim().isEmpty()) return safe(sourceName);
+        if (usesVarietyLabel(sourceName) || usesVarietyLabel(tmdbTitle)) return tmdbTitle;
         String title = isEmpty(label) ? "" : label;
         if (!isEmpty(tmdbTitle) && !equals(label, tmdbTitle) && !equals(sourceName, tmdbTitle)) {
             title = isEmpty(title) ? tmdbTitle : title + ". " + tmdbTitle;
@@ -25,9 +31,18 @@ public final class EpisodeTitleFormatter {
     }
 
     public static String formatTmdbTitle(String label, String sourceName, String tmdbTitle, boolean showScraped) {
-        if (showScraped) return formatTmdbTitle(label, sourceName, tmdbTitle);
+        if (showScraped || tmdbTitle == null || tmdbTitle.trim().isEmpty()) return formatTmdbTitle(label, sourceName, tmdbTitle);
         // 原文件名模式：优先展示源文件名，缺失时回退到 label
         return isEmpty(sourceName) ? (isEmpty(label) ? "" : label) : sourceName;
+    }
+
+    public static boolean usesVarietyLabel(String title) {
+        if (isEmpty(title)) return false;
+        int colon = title.indexOf(':');
+        int fullWidthColon = title.indexOf('：');
+        if (fullWidthColon >= 0 && (colon < 0 || fullWidthColon < colon)) colon = fullWidthColon;
+        EpisodeLabel label = EpisodeLabelParser.parse(colon < 0 ? title : title.substring(0, colon));
+        return label.isIssue() || !label.variant().isEmpty() || label.hasAirDate() && label.number() == null;
     }
 
     public static String withSourceFileSize(String sourceName, String title, boolean includeFileSize) {

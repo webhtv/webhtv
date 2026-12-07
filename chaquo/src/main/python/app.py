@@ -306,6 +306,24 @@ def playerContent(ru, flag, id, vipFlags):
     return formatJo
 
 
+def playerContentForPreload(ru, flag, id, vipFlags, bypassLocalProxyRewrite):
+    if not bypassLocalProxyRewrite:
+        return playerContent(ru, flag, id, vipFlags)
+    config = getattr(ru, "_localProxyConfig", None)
+    if not callable(getattr(ru, "_apply_local_proxy", None)) or not isinstance(config, dict) or not config:
+        raise RuntimeError("local proxy rewrite bypass unavailable")
+    missing = object()
+    previous = vars(ru).get("_apply_local_proxy", missing)
+    try:
+        ru._apply_local_proxy = lambda result, play_id: result
+        return playerContent(ru, flag, id, vipFlags)
+    finally:
+        if previous is missing:
+            del ru._apply_local_proxy
+        else:
+            ru._apply_local_proxy = previous
+
+
 def liveContent(ru, url):
     result = ru.liveContent(url)
     return result

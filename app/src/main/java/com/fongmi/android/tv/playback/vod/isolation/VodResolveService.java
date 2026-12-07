@@ -77,6 +77,7 @@ public final class VodResolveService extends Service {
         String flag = args.getString("flag", "");
         String episode = args.getString("episode", "");
         List<String> vipFlags = args.getStringArrayList("vip");
+        boolean bypassLocalProxyRewrite = args.getBoolean("bypassLocalProxyRewrite", false);
         if (used || script == null || script.length == 0 || script.length > MAX_SCRIPT
                 || !validLease(lease) || site.isEmpty() || site.length() > 256 || flag.length() > 256 || episode.length() > 4096 || extend.length() > 16 * 1024
                 || vipFlags == null || vipFlags.size() > 64 || vipFlags.stream().anyMatch(item -> item == null || item.length() > 256)) {
@@ -86,7 +87,7 @@ public final class VodResolveService extends Service {
             return true;
         }
         used = true;
-        worker.execute(() -> resolve(reply, lease, script, site, extend, flag, episode, vipFlags));
+        worker.execute(() -> resolve(reply, lease, script, site, extend, flag, episode, vipFlags, bypassLocalProxyRewrite));
         return true;
     }
 
@@ -96,7 +97,7 @@ public final class VodResolveService extends Service {
     }
 
     private void resolve(Messenger remote, String lease, byte[] script, String site, String extend,
-                         String flag, String episode, List<String> flags) {
+                         String flag, String episode, List<String> flags, boolean bypassLocalProxyRewrite) {
         Bundle result;
         var server = new VodResolveBridge(lease);
         bridge = server;
@@ -114,7 +115,7 @@ public final class VodResolveService extends Service {
                 progress(remote, lease, 3);
             });
             progress(remote, lease, 4);
-            String raw = spider.playerContent(flag, episode, flags);
+            String raw = spider.playerContentForPreload(flag, episode, flags, bypassLocalProxyRewrite);
             if (raw == null || raw.length() > MAX_RESULT) throw new IllegalStateException("invalid result");
             result = new Bundle();
             result.putString("raw", raw);

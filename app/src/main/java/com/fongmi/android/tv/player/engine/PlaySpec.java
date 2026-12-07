@@ -42,7 +42,7 @@ public class PlaySpec {
     }
 
     public static PlaySpec from(Result result, String key, MediaMetadata metadata) {
-        return new PlaySpec(key, result.getRealUrl(), result.getHeader(), result.getFormat(), result.getDrm(), result.getSubs(), result.getDanmaku(), metadata).setSource(result, false, false);
+        return new PlaySpec(key, result.getRealUrl(), result.getHeader(), result.getFormat(), result.getDrm(), validSubtitles(result), result.getDanmaku(), metadata).setSource(result, false, false);
     }
 
     public static PlaySpec fromParse(Result result, String key, MediaMetadata metadata) {
@@ -50,7 +50,13 @@ public class PlaySpec {
     }
 
     public static PlaySpec fromParse(Result result, String key, MediaMetadata metadata, boolean useParse) {
-        return new PlaySpec(key, null, null, result.getFormat(), result.getDrm(), result.getSubs(), result.getDanmaku(), metadata).setSource(result, true, useParse);
+        return new PlaySpec(key, null, null, result.getFormat(), result.getDrm(), validSubtitles(result), result.getDanmaku(), metadata).setSource(result, true, useParse);
+    }
+
+    private static List<Sub> validSubtitles(Result result) {
+        List<Sub> subs = result.getSubs();
+        subs.removeIf(sub -> sub == null || sub.isEmpty());
+        return subs;
     }
 
     private PlaySpec(String key, String url, Map<String, String> headers, String format, Drm drm, List<Sub> subs, List<Danmaku> danmakus, MediaMetadata metadata) {
@@ -182,7 +188,7 @@ public class PlaySpec {
 
     public void setSub(Sub sub) {
         if (subs == null) subs = new ArrayList<>();
-        if (sub == null) return;
+        if (sub == null || sub.isEmpty()) return;
         subs.remove(sub);
         subs.forEach(item -> item.setFlag(nonDefaultSelectionFlag(item.getRawFlag())));
         sub.setFlag(defaultSelectionFlag(sub.getRawFlag()));

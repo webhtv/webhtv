@@ -24,6 +24,16 @@ public final class MpvHardwareDecodePolicyTest {
         assertEquals(com.fongmi.android.tv.utils.ResUtil.getString(
                 com.fongmi.android.tv.R.string.error_play_mpv_decode_failed), engine.getErrorMessage(error));
     }
+    @Test public void nativeSoftwareFallbackCannotReenterHardwareOnlyOutput() {
+        for (String software : new String[]{"no", "none"}) {
+            org.junit.Assert.assertFalse(MpvPlayerEngine.hardwareOutputEligible(PlayerEngine.HARD, software, true));
+        }
+        org.junit.Assert.assertTrue(MpvPlayerEngine.hardwareOutputEligible(PlayerEngine.HARD, "mediacodec-copy", true));
+        org.junit.Assert.assertTrue(MpvPlayerEngine.hardwareOutputEligible(PlayerEngine.HARD, "", false));
+        org.junit.Assert.assertTrue(MpvPlayerEngine.hardwareOutputEligible(PlayerEngine.HARD, "no", false));
+        org.junit.Assert.assertFalse(MpvPlayerEngine.hardwareOutputEligible(PlayerEngine.SOFT, "mediacodec", true));
+        org.junit.Assert.assertFalse(MpvPlayerEngine.hardwareOutputEligible(PlayerEngine.SOFT, "", false));
+    }
 
     @Test
     public void hardwareModeKeepsNativeAutomaticSoftwareFallbackDefault() {

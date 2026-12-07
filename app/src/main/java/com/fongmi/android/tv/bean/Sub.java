@@ -41,6 +41,10 @@ public class Sub {
         return sub;
     }
 
+    public boolean isEmpty() {
+        return url == null || url.isEmpty();
+    }
+
     public String getUrl() {
         return isEmpty(url) ? "" : url;
     }

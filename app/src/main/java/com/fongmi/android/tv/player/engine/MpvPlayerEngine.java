@@ -62,9 +62,65 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     private MpvPlayer player;
     private PlaySpec spec;
-    private record ProtectedVod(PlaySpec spec, String id, String uri, AutoCloseable lease) {}
-    private ProtectedVod pendingProtectedVod;
-    private ProtectedVod activeProtectedVod;
+    record ProtectedVod(PlaySpec spec, String id, String uri, AutoCloseable lease) {}
+    static final class VodOwnership {
+        ProtectedVod pending;
+        ProtectedVod active;
+        private boolean advancing;
+        private boolean stoppedDuringAdvance;
+        final java.util.function.Consumer<ProtectedVod> close;
+        VodOwnership(java.util.function.Consumer<ProtectedVod> close) { this.close = close; }
+        boolean matchesPending(PlaySpec spec, String id, String uri) {
+            return pending != null && pending.spec() == spec && pending.id().equals(id) && pending.uri().equals(uri);
+        }
+        void cancelPending() {
+            ProtectedVod old = pending;
+            pending = null;
+            close(old);
+        }
+        void clear() {
+            cancelPending();
+            if (advancing) {
+                stoppedDuringAdvance = true;
+                return;
+            }
+            ProtectedVod old = active;
+            active = null;
+            close(old);
+        }
+        private void close(ProtectedVod value) {
+            if (value != null) close.accept(value);
+        }
+        void advance(ProtectedVod next, Runnable disarm, Runnable start,
+                     BiConsumer<RuntimeException, Runnable> failure) {
+            ProtectedVod oldPending = pending;
+            ProtectedVod oldActive = active;
+            pending = null;
+            active = next;
+            advancing = true;
+            stoppedDuringAdvance = false;
+            try {
+                disarm.run();
+                start.run();
+                if (stoppedDuringAdvance) throw new IllegalStateException("Prepared MPV start cancelled");
+            } catch (RuntimeException error) {
+                advancing = false;
+                active = null;
+                var released = new java.util.concurrent.atomic.AtomicBoolean();
+                failure.accept(error, () -> {
+                    if (!released.compareAndSet(false, true)) return;
+                    close(next);
+                    if (oldPending != next && oldPending != oldActive) close(oldPending);
+                    if (oldActive != next) close(oldActive);
+                });
+                return;
+            }
+            advancing = false;
+            if (oldPending != next && oldPending != oldActive) close(oldPending);
+            if (oldActive != next) close(oldActive);
+        }
+    }
+    private final VodOwnership vodOwnership = new VodOwnership(MpvPlayerEngine::closeProtectedVod);
     private boolean playWhenReady;
     private boolean retriedFormat;
     private boolean surfaceDirect;
@@ -154,6 +210,15 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public void setDecode(int decode) {
         this.decode = decode;
+        automaticRecoveryOptions = java.util.Map.of();
+        if (player != null) player.setPreparedVodDecoderOptions(automaticRecoveryOptions);
+    }
+
+    private java.util.Map<String, String> automaticRecoveryOptions = java.util.Map.of();
+
+    public void beginAutomaticSoftwareRecovery() {
+        automaticRecoveryOptions = player.decoderOptionsForNextItem();
+        decode = SOFT;
     }
 
     @Override
@@ -175,6 +240,14 @@ public class MpvPlayerEngine implements PlayerEngine {
         };
     }
 
+    public boolean isHardwareOutputEligible() {
+        return hardwareOutputEligible(decode, player.getObservedHwdecCurrent(), player.hasObservedHwdecCurrent());
+    }
+
+    static boolean hardwareOutputEligible(int requested, String hwdec, boolean observed) {
+        return requested == HARD && decodeModeForDisplay(requested, hwdec, observed) == HARD;
+    }
+
     @Override
     public String getDecodeText() {
         return ResUtil.getStringArray(R.array.select_decode)[decode];
@@ -192,71 +265,119 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, long position, boolean playWhenReady) {
+        start(spec, position, playWhenReady, null);
+    }
+
+    private void start(PlaySpec spec, long position, boolean playWhenReady, @Nullable MediaItem preparedItem) {
         cancelProtectedVod();
         if (com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(spec.getParseResult()) && !hasProtectedVodLease(spec)) {
             player.refuseUnleasedPreparedVod();
             return;
         }
-        if (activeProtectedVod != null && activeProtectedVod.spec() != spec) {
-            closeProtectedVod(activeProtectedVod);
-            activeProtectedVod = null;
+        if (vodOwnership.active != null && vodOwnership.active.spec() != spec) {
+            closeProtectedVod(vodOwnership.active);
+            vodOwnership.active = null;
         }
         this.spec = spec;
         this.playWhenReady = playWhenReady;
         this.retriedFormat = false;
         player.setPlaybackTraceId(spec.getPlaybackTraceId());
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "start mpv decode=%d position=%d play=%s urlLen=%d headers=%d", decode, position, playWhenReady, spec.getUrl() == null ? 0 : spec.getUrl().length(), spec.getHeaders() == null ? 0 : spec.getHeaders().size());
-        MediaItem item = mediaItemForPlayback(spec);
+        com.fongmi.android.tv.player.PlaybackInputDiagnostics.finalInput(spec, position);
+        MediaItem item = preparedItem == null ? mediaItemForPlayback(spec) : preparedItem;
         if (position > 0) player.setMediaItem(item, position);
         else player.setMediaItem(item);
+        if (preparedItem != null && vodOwnership.stoppedDuringAdvance)
+            throw new IllegalStateException("Prepared MPV start cancelled");
+        var transport = vodOwnership.active != null && vodOwnership.active.spec() == spec
+                && vodOwnership.active.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport lease ? lease : null;
+        player.bindCommittedVodAdTimeline(transport);
         player.prepare();
         if (playWhenReady) player.play();
         else player.pause();
     }
 
+    @Override
+    public VodAdvanceResult advancePreparedVod(PlaySpec next, String mediaId,
+            @Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
+        if (next == null || mediaId == null || mediaId.isEmpty() || player == null
+                || next == spec || next.getDrm() != null || next.isParseSource()
+                || !(com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                || transport != null && transport.isLocalProxyLease()
+                || vodOwnership.pending != null && vodOwnership.pending.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport pending
+                && pending.isLocalProxyLease())) return VodAdvanceResult.REJECTED;
+        ProtectedVod reserved;
+        if (transport == null) {
+            reserved = vodOwnership.pending;
+            if (reserved == null || !(reserved.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport lease)
+                    || !vodOwnership.matchesPending(next, mediaId, lease.playbackUrl())
+                    || !lease.matchesPreparedSource(next.getUrl(), next.getHeaders())) return VodAdvanceResult.REJECTED;
+        } else {
+            if (vodOwnership.pending != null && (vodOwnership.pending.spec() == next
+                    || vodOwnership.pending.id().equals(mediaId) || vodOwnership.pending.lease() == transport)
+                    || vodOwnership.active != null && (vodOwnership.active.lease() == transport
+                    || vodOwnership.active.id().equals(mediaId))
+                    || !transport.matchesPreparedSource(next.getUrl(), next.getHeaders())) return VodAdvanceResult.REJECTED;
+            reserved = new ProtectedVod(next, mediaId, transport.playbackUrl(), transport);
+        }
+        if (!player.canStartPreparedVod()) return VodAdvanceResult.REJECTED;
+        var acceptedTransport = (androidx.media3.mpvplayer.VodMpvQueueTransport) reserved.lease();
+        // Construct before taking ownership: malformed metadata must leave a fresh lease with its caller.
+        final MediaItem item;
+        try {
+            item = protectedMediaItem(next, reserved).buildUpon().setMediaId(mediaId).build();
+        } catch (RuntimeException refused) {
+            return VodAdvanceResult.REJECTED;
+        }
+        if (!acceptedTransport.beginLocalProxyTransition() || !acceptedTransport.activateLocalProxy()) return VodAdvanceResult.REJECTED;
+        vodOwnership.advance(reserved, player::cancelProtectedVod, () -> {
+            if (player.usePreparedVodDecoderOptions()) decode = HARD;
+            start(next, 0, true, item);
+        }, player::failPreparedVodStart);
+        return VodAdvanceResult.STARTED;
+    }
+
     public boolean hasProtectedVodLease(PlaySpec target) {
-        return activeProtectedVod != null && activeProtectedVod.spec() == target;
+        return vodOwnership.active != null && vodOwnership.active.spec() == target;
     }
 
     public boolean appendProtectedVod(PlaySpec next, String mediaId, String proxyUri, AutoCloseable lease,
                                       MpvPlayer.VodQueueListener listener) {
-        if (next == null || mediaId == null || lease == null || pendingProtectedVod != null || player == null
+        if (next == null || mediaId == null || lease == null || vodOwnership.pending != null || player == null
                 || next.getDrm() != null || next.isParseSource()) return false;
         MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
         if (!(lease instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)
                 || !transport.playbackUrl().equals(proxyUri)
                 || !player.appendProtectedVod(item, transport, listener)) return false;
-        pendingProtectedVod = new ProtectedVod(next, mediaId, proxyUri, lease);
+        vodOwnership.pending = new ProtectedVod(next, mediaId, proxyUri, lease);
         return true;
     }
 
     public boolean commitProtectedVod(PlaySpec next, String mediaId) {
-        if (pendingProtectedVod == null || pendingProtectedVod.spec() != next
-                || !pendingProtectedVod.id().equals(mediaId) || !player.isProtectedVodCurrent(mediaId)
-                || !(pendingProtectedVod.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)) return false;
-        closeProtectedVod(activeProtectedVod);
-        activeProtectedVod = pendingProtectedVod;
-        pendingProtectedVod = null;
+        if (vodOwnership.pending == null || vodOwnership.pending.spec() != next
+                || !vodOwnership.pending.id().equals(mediaId) || !player.isProtectedVodCurrent(mediaId)
+                || !(vodOwnership.pending.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport)
+                || !transport.activateLocalProxy()) return false;
+        closeProtectedVod(vodOwnership.active);
+        vodOwnership.active = vodOwnership.pending;
+        vodOwnership.pending = null;
         spec = next;
         playWhenReady = player.getPlayWhenReady();
         retriedFormat = false;
         player.setPlaybackTraceId(next.getPlaybackTraceId());
         player.completeProtectedVod(mediaId, transport);
+        if (player.hasPreparedVodDecoderOptions()) decode = HARD;
         return true;
     }
 
     public void cancelProtectedVod() {
         if (player != null) player.cancelProtectedVod();
-        ProtectedVod old = pendingProtectedVod;
-        pendingProtectedVod = null;
-        closeProtectedVod(old);
+        vodOwnership.cancelPending();
     }
 
     private void clearProtectedVodLeases() {
         cancelProtectedVod();
-        ProtectedVod old = activeProtectedVod;
-        activeProtectedVod = null;
-        closeProtectedVod(old);
+        vodOwnership.clear();
     }
 
     private static void closeProtectedVod(ProtectedVod value) {
@@ -268,13 +389,26 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     private MediaItem mediaItemForPlayback(PlaySpec target) {
         MediaItem item = ExoUtil.getMediaItem(target, decode);
-        var transport = activeProtectedVod != null && activeProtectedVod.spec() == target
-                && activeProtectedVod.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport lease ? lease : null;
-        player.bindCommittedVodAdTimeline(transport);
-        if (transport == null) return item;
-        var local = android.net.Uri.parse(transport.playbackUrl());
+        var transport = vodOwnership.active != null && vodOwnership.active.spec() == target
+                && vodOwnership.active.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport lease ? lease : null;
+        return transport == null ? item : protectedMediaItem(item, vodOwnership.active);
+    }
+
+    private MediaItem protectedMediaItem(PlaySpec target, ProtectedVod value) {
+        return protectedMediaItem(ExoUtil.getMediaItem(target, decode), value);
+    }
+
+    private MediaItem protectedMediaItem(MediaItem item, ProtectedVod value) {
+        if (value.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport && transport.isLocalProxyLease()) {
+            return item.buildUpon().setRequestMetadata(new MediaItem.RequestMetadata.Builder()
+                    .setMediaUri(item.localConfiguration.uri).setExtras(new android.os.Bundle()).build()).build();
+        }
+        var local = android.net.Uri.parse(value.uri());
+        var extras = new android.os.Bundle();
+        if (!(value.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport transport) || !transport.isLocalProxyLease())
+            extras.putBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT, true);
         return item.buildUpon().setUri(local).setRequestMetadata(new MediaItem.RequestMetadata.Builder()
-                .setMediaUri(local).build()).build();
+                .setMediaUri(local).setExtras(extras).build()).build();
     }
 
     @Override
@@ -1061,6 +1195,7 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     private MpvPlayer buildPlayer(Player.Listener listener) {
         MpvPlayer player = new MpvPlayer(App.get(), buildConfig());
+        player.setPreparedVodDecoderOptions(automaticRecoveryOptions);
         player.setInitialOsdSurfaceRequested(initialSubtitleSurfaceRequested);
         player.setInitialTrackSelectionGateRequested(
                 initialSubtitleSurfaceRequested);

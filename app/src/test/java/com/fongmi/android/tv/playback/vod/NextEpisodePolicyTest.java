@@ -1,0 +1,94 @@
+package com.fongmi.android.tv.playback.vod;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class NextEpisodePolicyTest {
+    private NextEpisodePolicy.Sample sample(long now, long duration, long position, float speed,
+            long buffer, boolean tail, boolean playing, boolean seek, boolean allowed) {
+        return new NextEpisodePolicy.Sample(now, duration, position, speed, buffer, tail,
+                playing, true, true, seek, allowed);
+    }
+    private NextEpisodePolicy.Decision tick(NextEpisodePolicy policy, long now, long duration,
+            long position, float speed, long buffer, boolean tail) {
+        return policy.evaluate(sample(now, duration, position, speed, buffer, tail, true, false, true), false, -1, false, false);
+    }
+    @Test public void adaptiveActualPlayingThresholdsAndFullTailSteady() {
+        long[] durations = {5_000, 12_000, 105_000, 180_001};
+        long[] thresholds = {500, 1_200, 3_000, 15_000};
+        for (int i=0;i<durations.length;i++) {
+            var policy = new NextEpisodePolicy();
+            for (long now=0;now<thresholds[i];now+=100) {
+                assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, now, durations[i], 0, 1, durations[i], true).action());
+            }
+            assertEquals("duration="+durations[i], NextEpisodePolicy.Action.RESOLVE,
+                    tick(policy, thresholds[i], durations[i], 0, 1, durations[i], true).action());
+        }
+    }
+    @Test public void twiceSpeedUsesWallRunwayAndHysteresis() {
+        var policy = new NextEpisodePolicy();
+        for (long now=0;now<=3_000;now+=500) assertEquals(NextEpisodePolicy.Action.WAIT,
+                tick(policy, now, 105_000, 20_000, 2, 10_000, false).action());
+        for (long now=3_500;now<5_500;now+=500) assertEquals(NextEpisodePolicy.Action.WAIT,
+                tick(policy, now, 105_000, 20_000, 2, 12_000, false).action());
+        assertEquals(NextEpisodePolicy.Action.RESOLVE, tick(policy, 5_500,105_000,20_000,2,12_000,false).action());
+        policy.startedResolve(false);
+        assertEquals(NextEpisodePolicy.Action.WAIT, policy.evaluate(sample(6_000,105_000,20_000,2,6_000,false,true,false,true),true,-1,false,false).action());
+        assertEquals(NextEpisodePolicy.Action.CANCEL, policy.evaluate(sample(6_500,105_000,20_000,2,5_998,false,true,false,true),true,-1,false,false).action());
+    }
+    @Test public void pauseSeekGapsAndMissingFirstFrameNeverInventPlayingTime() {
+        var policy = new NextEpisodePolicy();
+        tick(policy,0,12_000,0,2,12_000,true);
+        policy.evaluate(sample(500,12_000,11_000,2,12_000,true,false,false,true),false,-1,false,false);
+        policy.evaluate(sample(1_000,12_000,11_000,2,12_000,true,true,true,true),false,-1,false,false);
+        assertEquals(0,policy.playedMs());
+        tick(policy,50_000,12_000,11_000,2,12_000,true);
+        assertEquals(0,policy.playedMs());
+        for(long now=50_100;now<51_200;now+=100) assertEquals(NextEpisodePolicy.Action.WAIT,tick(policy,now,12_000,0,2,12_000,true).action());
+        assertEquals(NextEpisodePolicy.Action.RESOLVE,tick(policy,51_200,12_000,0,2,12_000,true).action());
+        var noFrame = new NextEpisodePolicy();
+        assertEquals(NextEpisodePolicy.Action.WAIT,noFrame.evaluate(new NextEpisodePolicy.Sample(0,5_000,0,1,5_000,true,true,true,false,false,true),false,-1,false,false).action());
+        assertEquals(NextEpisodePolicy.Action.WAIT,tick(new NextEpisodePolicy(),0,-1,0,1,60_000,false).action());
+        assertEquals(NextEpisodePolicy.Action.WAIT,tick(new NextEpisodePolicy(),0,5_000,0,Float.NaN,5_000,true).action());
+    }
+    @Test public void observedOneAndThirteenSecondResolutionLeadAndOnlyTwoActualStarts() {
+        assertEquals(8_000,NextEpisodePolicy.refreshLeadMs(1_000,0,25_000));
+        assertEquals(20_250,NextEpisodePolicy.refreshLeadMs(13_000,1_000,25_000));
+        assertEquals(27_000,NextEpisodePolicy.refreshLeadMs(-1,0,25_000));
+        var policy = new NextEpisodePolicy();
+        for(long now=0;now<=3_000;now+=500) tick(policy,now,105_000,now,1,105_000,true);
+        assertTrue(policy.startedResolve(false));
+        policy.observedTiming(1_000,0,25_000);
+        assertEquals(NextEpisodePolicy.Action.WAIT,policy.evaluate(sample(3_500,105_000,96_000,1,105_000,true,true,false,true),false,5_000,true,false).action());
+        assertEquals(NextEpisodePolicy.Action.REFRESH,policy.evaluate(sample(4_000,105_000,97_000,1,105_000,true,true,false,true),false,5_000,true,false).action());
+        assertTrue(policy.startedResolve(true));
+        assertFalse(policy.startedResolve(true));
+        policy.evaluate(sample(4_500,105_000,97_000,1,105_000,true,false,true,false),true,-1,false,false);
+        for(long now=5_000;now<=80_000;now+=500) assertNotEquals(NextEpisodePolicy.Action.REFRESH,policy.evaluate(sample(now,105_000,100_000,1,105_000,true,true,false,true),false,-1,false,false).action());
+        assertEquals(2,policy.attempts());
+    }
+    @Test public void measuredResolveJitterStillLeavesThreeSecondsForNaturalStart() {
+        long lead = NextEpisodePolicy.refreshLeadMs(17_600, 100, 25_000);
+        assertTrue("measured next resolve slowdown must retain the natural-start margin", lead - 19_500 - 100 >= 3_000);
+        long fastLead = NextEpisodePolicy.refreshLeadMs(1_000, 0, 25_000);
+        assertEquals("fast results must not be renewed far ahead of their raw TTL", 8_000, fastLead);
+        assertTrue(30_000 - (fastLead - 1_000) >= 3_000);
+        assertTrue("worst-case timing remains bounded", NextEpisodePolicy.refreshLeadMs(25_000, 5_000, 25_000) <= 33_000);
+    }
+
+    @Test public void lateProjectionTimingKeepsOwnEarlyResolveMeasurement() throws Exception {
+        var policy = new NextEpisodePolicy();
+        policy.observedTiming(13_000, 0, 25_000);
+        policy.observedTiming(-1, 1_000, 25_000);
+        var lead = NextEpisodePolicy.class.getDeclaredField("leadMs"); lead.setAccessible(true);
+        assertEquals(20_250, lead.getLong(policy));
+    }
+
+    @Test public void finishedResultCoveringNaturalStartDoesNotRefreshOrRenew() {
+        var policy = new NextEpisodePolicy();
+        for(long now=0;now<=3_000;now+=500) tick(policy,now,105_000,now,1,105_000,true);
+        policy.startedResolve(false);
+        policy.observedTiming(1_000,0,25_000);
+        assertEquals(NextEpisodePolicy.Action.WAIT,policy.evaluate(sample(3_500,105_000,100_000,1,105_000,true,true,false,true),false,12_000,true,true).action());
+    }
+}

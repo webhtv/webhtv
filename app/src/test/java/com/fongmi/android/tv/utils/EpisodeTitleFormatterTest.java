@@ -56,6 +56,63 @@ public class EpisodeTitleFormatterTest {
     }
 
     @Test
+    public void missingTmdbTitleKeepsSourceFilenameInsteadOfEpisodeNumber() {
+        String sourceName = "[5.37G] 第1期下 旅行综艺.1080p.mkv";
+        for (String title : new String[]{null, "", "   "}) {
+            assertEquals(sourceName, EpisodeTitleFormatter.formatTmdbTitle("1", sourceName, title));
+            assertEquals(sourceName, EpisodeTitleFormatter.formatTmdbTitle("1", sourceName, title, true));
+            assertEquals(sourceName, EpisodeTitleFormatter.formatTmdbTitle("1", sourceName, title, false));
+        }
+    }
+
+    @Test
+    public void absentFilenameDoesNotInventOneFromEpisodeNumber() {
+        assertEquals("", EpisodeTitleFormatter.formatTmdbTitle("1", null, ""));
+        assertEquals("", EpisodeTitleFormatter.formatTmdbTitle("1", "", "", true));
+        assertEquals("", EpisodeTitleFormatter.formatTmdbTitle("1", "", "", false));
+    }
+
+    @Test
+    public void sourceFilenameFallbackDoesNotDuplicateFileSize() {
+        String sourceName = "[5.37G] 第1期下 旅行综艺.1080p.mkv";
+        String title = EpisodeTitleFormatter.formatTmdbTitle("1", sourceName, "", true);
+        assertEquals(sourceName, EpisodeTitleFormatter.withSourceFileSize(sourceName, title, true));
+    }
+
+    @Test
+    public void matchedTitleStillRespectsScrapedNameSwitch() {
+        String sourceName = "[5.37G] 第1期下 旅行综艺.1080p.mkv";
+        assertEquals("第1期下：启程", EpisodeTitleFormatter.formatTmdbTitle("2", sourceName, "第1期下：启程", true));
+        assertEquals(sourceName, EpisodeTitleFormatter.formatTmdbTitle("2", sourceName, "第1期下：启程", false));
+    }
+
+    @Test
+    public void varietyIssueDateAndVariantTitlesDoNotGainTmdbOrdinalPrefixes() {
+        for (String title : new String[]{"第1期下：神秘的热带雨林", "第一期（上）：启程", "第1期加更：幕后故事",
+                "20261011：旅行日记", "2026-10-11", "纯享版：歌曲", "第三期純享版：歌曲"}) {
+            assertEquals(title, EpisodeTitleFormatter.formatTmdbTitle(2, title));
+            assertEquals(title, EpisodeTitleFormatter.formatTmdbTitle("2", "source", title, true));
+        }
+    }
+
+    @Test
+    public void sourceVarietyEvidenceSuppressesOrdinalWhenOfficialTitleHasNoIssueLabel() {
+        assertEquals("神秘的热带雨林", EpisodeTitleFormatter.formatTmdbTitle("2",
+                "[10.98G] 20261011 第1期下：源文件名", "神秘的热带雨林", true));
+        assertEquals("旅行日记", EpisodeTitleFormatter.formatTmdbTitle("8", "20261011", "旅行日记", true));
+    }
+
+    @Test
+    public void ordinaryEpisodeNumbersAndUnmatchedFilenamesStayUnchanged() {
+        assertEquals("2. 青丘脚下", EpisodeTitleFormatter.formatTmdbTitle(2, "青丘脚下"));
+        assertEquals("2. 纯享受生活", EpisodeTitleFormatter.formatTmdbTitle("2", "第2集", "纯享受生活", true));
+        assertEquals("2. 剧情", EpisodeTitleFormatter.formatTmdbTitle("2", "S01E02.2026-10-11.mkv", "剧情", true));
+        String raw = "[10.98G] 20261011 第1期下：源文件名";
+        assertEquals(raw, EpisodeTitleFormatter.formatTmdbTitle("2", raw, "", true));
+        assertEquals(raw, EpisodeTitleFormatter.formatTmdbTitle("2", raw, "第1期下：官方名", false));
+    }
+
+    @Test
     public void buildPlaybackTitleAppendsCurrentEpisode() {
         assertEquals("三体 第2集", EpisodeTitleFormatter.buildPlaybackTitle("三体", "第2集"));
         assertEquals("第2集", EpisodeTitleFormatter.buildPlaybackTitle("", "第2集"));

@@ -907,6 +907,14 @@ public class Setting {
         Prefers.put("adblock", adblock);
     }
 
+    public static boolean isAdBlockNotice() {
+        return Prefers.getBoolean("ad_block_notice", true);
+    }
+
+    public static void putAdBlockNotice(boolean enabled) {
+        Prefers.put("ad_block_notice", enabled);
+    }
+
     public static boolean isZhuyin() {
         return Prefers.getBoolean("zhuyin");
     }
@@ -1673,5 +1681,21 @@ public class Setting {
 
     public static void putSearchSimilarity(int percent) {
         Prefers.put("search_similarity", Math.max(0, Math.min(100, percent)));
+    }
+
+    public static String getCalendarSource() {
+        return Prefers.getString("following_calendar_source", "FOLLOWING");
+    }
+
+    public static void putCalendarSource(String source) {
+        Prefers.put("following_calendar_source", source == null ? "FOLLOWING" : source);
+    }
+
+    public static String getTraktClientId() {
+        return Prefers.getString("trakt_client_id", "").trim();
+    }
+
+    public static void putTraktClientId(String clientId) {
+        Prefers.put("trakt_client_id", clientId == null ? "" : clientId.trim());
     }
 }

@@ -10,6 +10,17 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 public final class MpvVideoOutputRecoveryPolicyTest {
+    @Test public void directNativeSafetyDoesNotChangeGpuFallbackConfiguration() {
+        assertEquals("no", MpvVideoOutputRecoveryPolicy.nativeSoftwareFallbackOption("mediacodec_embed", null));
+        assertEquals("no", MpvVideoOutputRecoveryPolicy.nativeSoftwareFallbackOption("mediacodec_embed", "yes"));
+        assertEquals(null, MpvVideoOutputRecoveryPolicy.nativeSoftwareFallbackOption("gpu", null));
+        assertEquals("yes", MpvVideoOutputRecoveryPolicy.nativeSoftwareFallbackOption("gpu-next", "yes"));
+        for (String vo : new String[]{"mediacodec_embed", "gpu", "gpu-next"}) {
+            assertEquals("explicit refusal survives every renderer", "no",
+                    MpvVideoOutputRecoveryPolicy.nativeSoftwareFallbackOption(vo, "no"));
+        }
+    }
+
     private static final long ITEM = 2;
     private final MpvVideoOutputRecoveryPolicy policy = new MpvVideoOutputRecoveryPolicy();
 
