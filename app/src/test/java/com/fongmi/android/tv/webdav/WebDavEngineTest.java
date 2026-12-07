@@ -22,6 +22,148 @@ public class WebDavEngineTest {
     private static final String REC = "db/history/a";
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void partialHistorySyncsVerifiedLiveItemsAndDefersUnverifiedAndDeletedEntries() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            String unverified = "db/history/unverified", deleted = "db/history/deleted", fresh = "db/history/fresh";
+            b.put(REC, HISTORY, "before", 1);
+            b.put(unverified, HISTORY, "preserve", 1);
+            b.put(deleted, HISTORY, "live before deletion", 1);
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            assertTrue(ea.run(HISTORY_ONLY, NONE).success);
+            b.put(REC, HISTORY, "remote update", 2);
+            b.items.remove(deleted);
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            a.items.remove(unverified);
+            a.put(fresh, HISTORY, "verified upload", 3);
+            a.partialHistory.addAll(Arrays.asList(REC, deleted, fresh));
+            WebDavRunResult result = ea.run(HISTORY_ONLY, NONE);
+            assertFalse(result.success);
+            assertEquals(1, result.uploaded);
+            assertEquals(1, result.downloaded);
+            assertEquals(0, result.deleted);
+            assertEquals("remote update", a.value(REC));
+            assertEquals("live before deletion", a.value(deleted));
+            assertNull(a.value(unverified));
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            assertEquals("preserve", b.value(unverified));
+            assertNull(b.value(deleted));
+            assertEquals("verified upload", b.value(fresh));
+        }
+    }
+
+    @Test public void newlyIncompleteHistoryDoesNotPublishPlannedDeletion() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            a.put(REC, HISTORY, "must not delete", 1);
+            assertTrue(ea.run(HISTORY_ONLY, NONE).success);
+            a.items.remove(REC);
+            a.beforeCapture = () -> a.beforeCapture = () -> a.forceIncompleteHistory = true;
+            assertThrows(IOException.class, () -> ea.run(HISTORY_ONLY, NONE));
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            assertEquals("must not delete", b.value(REC));
+        }
+    }
+
+    @Test public void absentImplicitRootWarnsOnlyWithMatchingRetainedBaseline() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            Set<WebDavModule> spider = Collections.singleton(SPIDER);
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            String tvBox = "file/shared/TVBox/example", tv = "file/shared/TV/example";
+            a.put(tvBox, SPIDER, "different root", 1);
+            a.absentImplicitRoots.put("file/shared/TV", SPIDER);
+            assertTrue(ea.run(spider, NONE).success);
+            a.absentImplicitRoots.clear();
+            a.put(tv, SPIDER, "used root", 1);
+            assertTrue(ea.run(spider, NONE).success);
+            a.items.clear();
+            a.binding = "other-storage";
+            a.absentImplicitRoots.put("file/shared/TV", SPIDER);
+            a.skip = true;
+            WebDavRunResult result = ea.run(spider, NONE);
+            assertTrue(result.warnings.toString(), result.warnings.contains("spider: absent source; deletion inference disabled"));
+            assertEquals(0, result.uploaded);
+            assertEquals(0, result.deleted);
+            assertTrue(eb.run(spider, NONE).success);
+            assertEquals("used root", b.value(tv));
+        }
+    }
+
+    @Test public void partialBaselineSurvivesRestartWithoutEnablingDeletion() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            File directory = temp.newFolder();
+            WebDavEngine ea = engine(directory, cloud, a, "partial-device"), eb = engine(cloud, b);
+            a.put(REC, HISTORY, "original", 1);
+            assertTrue(ea.run(HISTORY_ONLY, NONE).success);
+            a.partialHistory.add(REC);
+            a.put(REC, HISTORY, "verified", 2);
+            assertEquals(1, ea.run(HISTORY_ONLY, NONE).uploaded);
+            ea = engine(directory, cloud, a, "partial-device");
+            assertEquals(0, ea.run(HISTORY_ONLY, NONE).uploaded);
+            a.partialHistory.clear(); a.items.remove(REC);
+            assertEquals(1, ea.run(HISTORY_ONLY, NONE).downloaded);
+            assertEquals("verified", a.value(REC));
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            assertEquals("verified", b.value(REC));
+        }
+    }
+
+    @Test public void partialLiveConvergencePreservesLocalChangeDuringDownload() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
+            a.put(REC, HISTORY, "base", 1);
+            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE);
+            a.partialHistory.add(REC);
+            a.put(REC, HISTORY, "local candidate", 2);
+            b.put(REC, HISTORY, "newer remote", 3);
+            eb.run(HISTORY_ONLY, NONE);
+            cloud.onObject = () -> { a.put(REC, HISTORY, "latest local", 4); cloud.onObject = null; };
+            assertThrows(IOException.class, () -> ea.run(HISTORY_ONLY, NONE));
+            assertEquals("latest local", a.value(REC));
+            assertEquals(1, ea.run(HISTORY_ONLY, NONE).uploaded);
+            eb.run(HISTORY_ONLY, NONE);
+            assertEquals("latest local", b.value(REC));
+        }
+    }
+
+    @Test public void partialSourceChangeAfterPublicationRemainsUnacknowledged() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(); WebDavEngine ea = engine(cloud, a);
+            a.partialHistory.add(REC); a.put(REC, HISTORY, "verified", 1);
+            cloud.afterPublish = () -> {
+                a.binding = "replacement"; a.put(REC, HISTORY, "changed", 2); cloud.afterPublish = null;
+            };
+            WebDavRunResult first = ea.run(HISTORY_ONLY, NONE);
+            assertTrue(first.warnings.contains("Some local changes were not acknowledged; retry after reviewing the local data"));
+            assertEquals(1, ea.run(HISTORY_ONLY, NONE).uploaded);
+        }
+    }
+
+    @Test public void tombstonedRootEvidenceSurvivesRestartButDoesNotFollowANewDevice() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(); File directory = temp.newFolder();
+            WebDavEngine ea = engine(directory, cloud, a, "original-device");
+            Set<WebDavModule> spider = Collections.singleton(SPIDER);
+            a.put("file/shared/TVData/example", SPIDER, "old", 1);
+            assertTrue(ea.run(spider, NONE).success);
+            a.items.clear(); assertTrue(ea.run(spider, NONE).success);
+            a.absentImplicitRoots.put("file/shared/TVData", SPIDER);
+            WebDavRunResult resumed = engine(directory, cloud, a, "original-device").run(spider, NONE);
+            assertTrue(resumed.warnings.contains("spider: absent source; deletion inference disabled"));
+            Store fresh = new Store(); fresh.absentImplicitRoots.put("file/shared/TVData", SPIDER);
+            WebDavEngine newDevice = engine(cloud, fresh);
+            WebDavRunResult first = newDevice.run(spider, NONE);
+            assertTrue(first.warnings.toString(), first.success);
+            WebDavRunResult again = newDevice.run(spider, NONE);
+            assertTrue(again.warnings.toString(), again.success);
+        }
+    }
+
     @Test public void peersRoundTripDeleteAndNeverExposePlaintext() throws Exception {
         try (Cloud cloud = new Cloud()) {
             Store a = new Store(), b = new Store();
@@ -366,6 +508,10 @@ public class WebDavEngineTest {
         int applies;
         boolean skip;
         Runnable beforeApply;
+        Runnable beforeCapture;
+        boolean forceIncompleteHistory;
+        final Set<String> partialHistory = new HashSet<>();
+        final Map<String, WebDavModule> absentImplicitRoots = new HashMap<>();
         void put(String key, WebDavModule module, String value, long time) {
             items.put(key, new WebDavItem(key, module, value.getBytes(StandardCharsets.UTF_8), time, binding));
         }
@@ -373,7 +519,12 @@ public class WebDavEngineTest {
         @Override public WebDavSnapshot capture(Set<WebDavModule> selected) {
             Map<String, WebDavItem> copied = new TreeMap<>();
             for (WebDavItem item : items.values()) if (WebDavModule.enables(item.key, item.module, selected)) copied.put(item.key, item);
-            return new WebDavSnapshot(copied, selected, Collections.emptyList(), binding.isEmpty() ? Collections.emptySet() : Collections.singleton(binding));
+            if (beforeCapture != null) beforeCapture.run();
+            Set<WebDavModule> complete = new HashSet<>(selected);
+            boolean partial = selected.contains(HISTORY) && (forceIncompleteHistory || !partialHistory.isEmpty());
+            if (partial) complete.remove(HISTORY);
+            return new WebDavSnapshot(copied, complete, Collections.emptyList(), binding.isEmpty() ? Collections.emptySet() : Collections.singleton(binding),
+                    partial ? partialHistory : Collections.emptySet(), absentImplicitRoots);
         }
         @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) {
             applies++;

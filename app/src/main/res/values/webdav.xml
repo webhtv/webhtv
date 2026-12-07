@@ -100,7 +100,8 @@
     <string name="webdav_warning_changed">Local data changed or could not be confirmed. Stop editing it, review the local data, then retry.</string>
     <string name="webdav_warning_recovery">Local data changed during writing; the original was retained in private recovery storage. Review local data before retrying.</string>
     <string name="webdav_warning_privacy">History sync is disabled by privacy settings. Enable viewing-record sync if intended, then retry.</string>
-    <string name="webdav_warning_history_source">At least one history entry refers to a source that is missing or has no address. Check the original source in your source list. This module was skipped; no deletion was inferred.</string>
+    <string name="webdav_warning_history_source">At least one history entry refers to a source that is missing or has no address. These entries are kept locally and skipped; no history deletion is inferred. Check the original sources in your source list.</string>
+    <string name="webdav_warning_partial_history">Some selected modules could not be read completely. Only verified history entries are eligible in the incomplete history module.</string>
     <string name="webdav_warning_selected_incomplete">One or more selected modules could not be read completely and were skipped. See the module warnings.</string>
     <string name="webdav_warning_unknown">Some items need review. Check selected sources and local data, then retry; if this persists, seek support without sharing credentials.</string>
 </resources>

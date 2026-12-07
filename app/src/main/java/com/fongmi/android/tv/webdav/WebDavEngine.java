@@ -130,6 +130,7 @@ public final class WebDavEngine {
                         initialized = true;
                     }
                     upload(plan, crypto, stages);
+                    verifyHistoryPublication(initial, local, plan, journal);
                     if (!transport.publish(accepted, fetched.etag, this::check)) continue;
                 }
                 WebDavTransport.Fetched confirmation = transport.fetch(this::check);
@@ -191,6 +192,13 @@ public final class WebDavEngine {
         bound(snapshot.items.size(), MAX_ITEMS, "local items");
         bound(snapshot.activeBindings.size(), MAX_ITEMS, "local source bindings");
         for (String binding : snapshot.activeBindings) if (binding == null || binding.isEmpty() || binding.length() > 4096) throw invalid();
+        bound(snapshot.partialHistory.size(), MAX_ITEMS, "partial history items");
+        for (String key : snapshot.partialHistory) {
+            WebDavItem item = snapshot.items.get(key);
+            if (!selected.contains(WebDavModule.HISTORY) || snapshot.completeModules.contains(WebDavModule.HISTORY)
+                    || item == null || item.module != WebDavModule.HISTORY || !key.startsWith("db/history/")
+                    || item.data == null || item.binding.isEmpty() || !snapshot.activeBindings.contains(item.binding)) throw invalid();
+        }
         Map<String, Local> local = new TreeMap<>();
         long total = 0, inline = 0;
         for (Map.Entry<String, WebDavItem> row : snapshot.items.entrySet()) {
@@ -198,7 +206,7 @@ public final class WebDavEngine {
             WebDavItem item = row.getValue();
             if (item == null || !validKey(item.key) || !item.key.equals(row.getKey()) || !WebDavModule.enables(item.key, item.module, selected)
                     || item.binding.length() > 4096 || (item.data == null) == (item.file == null)) throw invalid();
-            if (!WebDavModule.enables(item.key, item.module, snapshot.completeModules)) continue;
+            if (!snapshot.canRead(item.key, item.module)) continue;
             MessageDigest hash = sha256();
             long size = item.file == null ? item.data.length : item.file.length();
             if (size < 0 || size > (item.file == null ? MAX_DATA : MAX_FILE) || (total += size) > MAX_CAPTURE
@@ -258,6 +266,7 @@ public final class WebDavEngine {
         final Map<String, Local> uploads = new TreeMap<>();
         final Map<String, Baseline> acknowledgements = new TreeMap<>();
         final Map<String, Ticket> tickets = new TreeMap<>();
+        final Set<String> historyChanges = new HashSet<>();
         final List<WebDavConflict> conflicts = new ArrayList<>();
         final LinkedHashSet<String> warnings = new LinkedHashSet<>();
         boolean changed;
@@ -269,8 +278,10 @@ public final class WebDavEngine {
         Plan plan = new Plan();
         plan.state.generation = remote.generation;
         plan.state.entries.putAll(remote.entries);
-        plan.warnings.addAll(initial.warnings);
-        if (!initial.completeModules.containsAll(selected)) plan.warnings.add("Some selected modules were incomplete and were left unchanged");
+        addCaptureWarnings(plan, initial, journal);
+        if (!initial.completeModules.containsAll(selected)) plan.warnings.add(initial.partialHistory.isEmpty()
+                ? "Some selected modules were incomplete and were left unchanged"
+                : "Some selected modules were incomplete; only verified history items could sync");
         SortedSet<String> keys = new TreeSet<>(local.keySet());
         keys.addAll(remote.entries.keySet()); keys.addAll(journal.baselines.keySet());
         for (String key : keys) {
@@ -279,10 +290,12 @@ public final class WebDavEngine {
             Entry there = remote.entries.get(key);
             Baseline previous = journal.baselines.get(key);
             WebDavModule module = here != null ? here.item.module : there != null ? there.module : previous.module;
-            if (!WebDavModule.enables(key, module, initial.completeModules)) continue;
+            boolean partial = initial.partialHistory.contains(key);
+            if (!initial.canRead(key, module)) continue;
             if (there != null && there.module != module || previous != null && previous.module != module)
                 throw new IOException("A sync item changed module ownership");
             List<Version> versions = there == null ? new ArrayList<>() : new ArrayList<>(there.versions);
+            if (partial && (here == null || there != null && (versions.size() != 1 || versions.get(0).deleted()))) continue;
             Version base = previous == null ? null : previous.version;
             boolean localEdit = here != null && (base == null || !here.matches(base));
             if (here != null && matchesAny(here, versions)) localEdit = false;
@@ -319,6 +332,7 @@ public final class WebDavEngine {
             if (there == null || !ids(there.versions).equals(ids(versions))) {
                 plan.changed = true;
                 plan.state.entries.put(key, new Entry(module, versions));
+                if (module == WebDavModule.HISTORY) plan.historyChanges.add(key);
                 if (candidate != null && containsObject(versions, candidate.object)) {
                     plan.published++;
                     if (here != null) plan.uploads.put(candidate.object, here);
@@ -493,6 +507,40 @@ public final class WebDavEngine {
         }
     }
 
+    private void addCaptureWarnings(Plan plan, WebDavSnapshot snapshot, WebDavJournal journal) {
+        plan.warnings.addAll(snapshot.warnings);
+        for (Map.Entry<String, WebDavModule> root : snapshot.absentImplicitRoots.entrySet()) {
+            for (String key : journal.baselines.keySet()) {
+                if (underRoot(key, root.getKey())) {
+                    plan.warnings.add(root.getValue().id() + ": absent source; deletion inference disabled");
+                    break;
+                }
+            }
+        }
+    }
+
+    private static boolean underRoot(String key, String root) {
+        return key.equals(root) || key.startsWith(root + "/");
+    }
+
+    private void verifyHistoryPublication(WebDavSnapshot initial, Map<String, Local> local, Plan plan, WebDavJournal journal) throws Exception {
+        if (plan.historyChanges.isEmpty()) return;
+        Set<WebDavModule> scope = Collections.singleton(WebDavModule.HISTORY);
+        WebDavSnapshot current = adapter.capture(scope);
+        Map<String, Local> observed = inspect(current, scope);
+        for (String key : plan.historyChanges) {
+            Local before = local.get(key), now = observed.get(key);
+            boolean complete = current.completeModules.contains(WebDavModule.HISTORY);
+            if (!complete && (!initial.partialHistory.contains(key) || !current.partialHistory.contains(key)))
+                throw new IOException("History changed before publication; retry sync");
+            if (before != null ? now == null || !before.stamp().equals(now.stamp()) : now != null)
+                throw new IOException("History changed before publication; retry sync");
+            Baseline prior = journal.baselines.get(key);
+            if (before == null && prior != null && !prior.version.deleted() && !current.activeBindings.contains(prior.binding))
+                throw new IOException("History source changed before publication; retry sync");
+        }
+    }
+
     private WebDavRunResult applyAndAcknowledge(Set<WebDavModule> selected, WebDavSnapshot initial, Map<String, Local> local, Plan plan,
             WebDavJournal journal, WebDavCrypto crypto, byte[] accepted, Map<String, WebDavItem> upserts, Set<String> deletes) throws Exception {
         Set<String> requested = new HashSet<>(upserts.keySet());
@@ -517,18 +565,22 @@ public final class WebDavEngine {
             Local now = observed.get(key);
             Local before = local.get(key);
             boolean requestedApply = requested.contains(key);
-            if (!WebDavModule.enables(key, row.module, after.completeModules) || (requestedApply && !applied.contains(key))
+            boolean readable = WebDavModule.enables(key, row.module, after.completeModules)
+                    || !row.version.deleted() && initial.partialHistory.contains(key) && after.canRead(key, row.module);
+            if (!readable || (requestedApply && !applied.contains(key))
                     || (row.version.deleted() ? now != null : now == null || !now.matches(row.version))
                     || (before != null && now != null && !before.item.binding.equals(now.item.binding))) {
                 exact = false;
                 continue;
             }
+            if (row.version.deleted() && before == null && !journal.baselines.containsKey(key)
+                    && after.absentImplicitRoots.keySet().stream().anyMatch(root -> underRoot(key, root))) continue;
             String binding = now == null ? row.binding : now.item.binding;
             journal.baselines.put(key, new Baseline(row.module, row.version, binding));
             if (requestedApply) if (row.version.deleted()) deleted++; else downloaded++;
         }
         if (!exact) plan.warnings.add("Some local changes were not acknowledged; retry after reviewing the local data");
-        plan.warnings.addAll(after.warnings);
+        addCaptureWarnings(plan, after, journal);
         journal.complete.clear();
         journal.complete.addAll(initial.completeModules);
         journal.complete.retainAll(after.completeModules);

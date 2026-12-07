@@ -31,6 +31,16 @@ public class WebDavRuntimeDialogTest {
         assertTrue(text, text.contains(context.getString(R.string.webdav_warning_scope) + ": " + context.getString(R.string.webdav_warning_selected_incomplete)));
     }
 
+    @Test public void partialHistoryWarningHasDedicatedLocalizedCopy() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        java.lang.reflect.Method details = com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("warningDetails", Context.class, java.util.List.class);
+        details.setAccessible(true);
+        String text = (String) details.invoke(null, context, java.util.Collections.singletonList(
+                "Some selected modules were incomplete; only verified history items could sync"));
+        assertTrue(text, text.contains(context.getString(R.string.webdav_warning_partial_history)));
+        assertFalse(text, text.contains(context.getString(R.string.webdav_warning_unknown)));
+    }
+
     private DialogWebdavSyncBinding inflate() {
         Context context=new ContextThemeWrapper(RuntimeEnvironment.getApplication(),com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
         return DialogWebdavSyncBinding.inflate(LayoutInflater.from(context));

@@ -2,7 +2,11 @@ package com.fongmi.android.tv.webdav;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Environment;
+import android.system.ErrnoException;
 import android.system.Os;
+import android.system.OsConstants;
+import com.github.catvod.utils.Prefers;
 import android.system.StructStat;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.gitcloud.secure.GitCloudTokenStore;
@@ -19,6 +23,11 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
     interface Access {
         File app(); File shared(); File staging(); String packageName();
         List<String> sharedPaths(boolean spider, boolean custom) throws Exception;
+        default Set<String> explicitSharedPaths() throws Exception { return Collections.emptySet(); }
+        default boolean sharedSourcePresent(File root, File path) throws Exception {
+            if (!root.isDirectory() || !root.canRead() || !root.canExecute()) throw new IOException("Shared storage unavailable");
+            return path.exists();
+        }
         List<String> learned() throws Exception;
         boolean excludedShared(String path); boolean excludedLogin(String path);
         String generation(File root) throws Exception;
@@ -47,10 +56,21 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
         List<String> learned = access.learned();
         Map<String, WebDavItem> items = new LinkedHashMap<>();
         Set<String> active = new HashSet<>();
+        Map<String, WebDavModule> absentImplicitRoots = new LinkedHashMap<>();
+        Set<String> explicit = modules.contains(WebDavModule.SPIDER) ? access.explicitSharedPaths() : Collections.emptySet();
         warnings.clear();
         for (Source source : sources(modules, learned)) {
             File file = WebDavFileIO.resolve(source.root, source.path);
-            if (!file.exists() && !(source.login && source.app && preferenceName("app/" + source.path) != null && !access.preferences(preferenceName("app/" + source.path)).isEmpty())) {
+            boolean shared = source.kind.equals("shared");
+            String rootGeneration = shared ? access.generation(source.root) : "";
+            boolean present = shared ? access.sharedSourcePresent(source.root, file) : file.exists();
+            if (!present && shared && implicitDefault(source.path, explicit)) {
+                if (source.root.list() == null) throw new IOException("Shared storage cannot be enumerated");
+                if (rootGeneration.isEmpty() || !rootGeneration.equals(access.generation(source.root))) throw new IOException("Shared storage changed during capture");
+                absentImplicitRoots.put("file/shared/" + source.path, source.module);
+                continue;
+            }
+            if (!present && !(source.login && source.app && preferenceName("app/" + source.path) != null && !access.preferences(preferenceName("app/" + source.path)).isEmpty())) {
                 WebDavFileIO.fingerprint(file);
                 if (source.login) { String absentBinding = binding(source, learned); if (!absentBinding.isEmpty()) active.add(absentBinding); }
                 warnings.add(source.module.id() + ": absent source; deletion inference disabled");
@@ -71,7 +91,7 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
         }
         for (WebDavItem item : items.values()) if (!item.binding.isEmpty()) active.add(item.binding);
         check();
-        return new WebDavSnapshot(items, modules, warnings, active);
+        return new WebDavSnapshot(items, modules, warnings, active, Collections.emptySet(), absentImplicitRoots);
     }
 
     private void walk(Source source, String path, Set<WebDavModule> modules, List<String> learned, String binding, Map<String, WebDavItem> items) throws Exception {
@@ -135,6 +155,7 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
                     } else {
                         String relative = portable.substring(portable.indexOf('/') + 1);
                         File target = WebDavFileIO.resolve(owner.root, relative);
+                        if (owner.kind.equals("shared")) access.sharedSourcePresent(owner.root, target);
                         String hash = before == null ? "" : hash(before);
                         if (!WebDavFileIO.matches(target, hash)) success = false;
                         else {
@@ -160,6 +181,10 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
             }
         }
         return new WebDavApplyResult(applied, errors);
+    }
+
+    private boolean implicitDefault(String path, Set<String> explicit) {
+        return !explicit.contains(path) && Arrays.asList(SyncFiles.DEFAULT_PATHS.split("\n")).contains(path);
     }
 
     private List<Source> sources(Set<WebDavModule> modules, List<String> learned) throws Exception {
@@ -295,7 +320,36 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
         public File shared() { return Path.root(); }
         public File staging() { return new File(App.get().getNoBackupFilesDir(), "webdav-file-stage"); }
         public String packageName() { return App.get().getPackageName(); }
-        public List<String> sharedPaths(boolean spider, boolean custom) throws Exception { return SyncFiles.getUnionPathsStrict(Setting.getSyncPaths(), spider, custom); }
+        public List<String> sharedPaths(boolean spider, boolean custom) throws Exception {
+            return SyncFiles.getUnionPathsStrict(spider ? configuredPaths() : null, spider, custom);
+        }
+        private String configuredPaths() throws IOException {
+            try { return Prefers.getPrefers().getString("sync_paths", null); }
+            catch (RuntimeException e) { throw new IOException("Shared paths unavailable"); }
+        }
+        public Set<String> explicitSharedPaths() throws Exception {
+            String configured = configuredPaths();
+            Set<String> paths = new HashSet<>();
+            if (configured != null) for (String line : configured.split("[\r\n]+")) paths.add(line.trim());
+            return paths;
+        }
+        public boolean sharedSourcePresent(File root, File path) throws Exception {
+            try {
+                String state = Environment.getExternalStorageState(root);
+                if (!Environment.MEDIA_MOUNTED.equals(state) && !Environment.MEDIA_MOUNTED_READ_ONLY.equals(state))
+                    throw new IOException("Shared storage unavailable");
+                if (!root.isDirectory() || !root.canRead() || !root.canExecute()) throw new IOException("Shared storage unavailable");
+                try {
+                    StructStat entry = Os.lstat(path.getPath());
+                    if (OsConstants.S_ISLNK(entry.st_mode)) throw new IOException("Symlink sync path blocked");
+                    return true;
+                }
+                catch (ErrnoException e) {
+                    if (e.errno == OsConstants.ENOENT && !path.equals(root)) return false;
+                    throw new IOException("Shared source unavailable");
+                }
+            } catch (RuntimeException e) { throw new IOException("Shared storage unavailable"); }
+        }
         public List<String> learned() throws Exception { return LoginStateSync.learnedPathsStrict(); }
         public boolean excludedShared(String path) { return SyncFiles.isExcludedFromStrictSync(path); }
         public boolean excludedLogin(String path) { return LoginStateSync.isExcludedFromStrictSync(path); }

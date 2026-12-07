@@ -3,11 +3,171 @@ package com.fongmi.android.tv.webdav;
 import com.fongmi.android.tv.bean.Backup;
 import com.google.gson.*;
 import org.junit.Test;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static org.junit.Assert.*;
 import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 
 public class WebDavDataAdapterTest {
+    @Test public void validHistoryAfterAnOrphanRemainsCaptured() throws Exception {
+        Store store = new Store();
+        config(store, 1, "https://example.invalid/one", 0);
+        config(store, 3, "https://example.invalid/three", 0);
+        history(store, 1); history(store, 2); history(store, 3);
+        List<JsonObject> before = store.rows("History");
+        WebDavSnapshot snapshot = capture(store, WebDavModule.HISTORY);
+        assertFalse(snapshot.completeModules.contains(WebDavModule.HISTORY));
+        assertEquals(before, store.rows("History"));
+        assertEquals(2, snapshot.items.size());
+        assertEquals(snapshot.items.keySet(), snapshot.partialHistory);
+        Set<String> urls = new HashSet<>();
+        for (WebDavItem item : snapshot.items.values()) {
+            assertTrue(snapshot.canRead(item.key, WebDavModule.HISTORY));
+            assertFalse(item.binding.isEmpty());
+            JsonObject payload = JsonParser.parseString(new String(item.data, StandardCharsets.UTF_8)).getAsJsonObject();
+            urls.add(text(payload.getAsJsonObject("source"), "url"));
+        }
+        assertEquals(new HashSet<>(Arrays.asList("https://example.invalid/one", "https://example.invalid/three")), urls);
+        assertFalse(snapshot.canRead("db/history/unknown", WebDavModule.HISTORY));
+    }
+
+    @Test public void captureReadAndIdentityFailuresNeverEnablePartialHistory() throws Exception {
+        for (String failedTable : Arrays.asList("Config", "History")) {
+            Store store = new Store() {
+                @Override public void transaction(Work work) throws Exception { work.run(); }
+                @Override public List<JsonObject> rows(String table) {
+                    if (table.equals(failedTable) && table.equals("Config"))
+                        throw new IllegalStateException("fixture-private-read-error");
+                    List<JsonObject> rows = super.rows(table);
+                    if (!table.equals(failedTable)) return rows;
+                    return new AbstractList<JsonObject>() {
+                        @Override public int size() { return rows.size() + 1; }
+                        @Override public JsonObject get(int index) {
+                            if (index == rows.size()) throw new IllegalStateException("fixture-private-read-error");
+                            return rows.get(index);
+                        }
+                    };
+                }
+            };
+            config(store, 1, "https://example.invalid/source", 0);
+            history(store, 2); history(store, 1);
+            WebDavSnapshot snapshot = capture(store, WebDavModule.HISTORY);
+            assertHistoryUnreadable(snapshot);
+            if (failedTable.equals("History")) assertEquals(1, snapshot.items.size());
+            assertFalse(snapshot.warnings.toString().contains("fixture-private-read-error"));
+        }
+
+        Store duplicate = partialHistoryStore();
+        history(duplicate, 1);
+        WebDavSnapshot snapshot = capture(duplicate, WebDavModule.HISTORY);
+        assertFalse("Verify rejection even when a row was captured", snapshot.items.isEmpty());
+        assertHistoryUnreadable(snapshot);
+    }
+
+    @Test public void disabledOrUnboundHistoryNeverEnablesPartialHistory() throws Exception {
+        Store store = partialHistoryStore();
+        WebDavSnapshot expected = capture(store, WebDavModule.HISTORY);
+        WebDavItem incoming = incomingHistory(true);
+        for (String preference : Arrays.asList("incognito", "viewing_record_sync_enabled")) {
+            store.prefs.put(preference, preference.equals("incognito"));
+            WebDavSnapshot snapshot = capture(store, WebDavModule.HISTORY);
+            assertTrue(snapshot.items.isEmpty());
+            assertHistoryUnreadable(snapshot);
+            assertPartialHistoryApplyRejected(store, expected, incoming, Collections.emptySet());
+            store.prefs.put(preference, !preference.equals("incognito"));
+        }
+        store.generation = "";
+        WebDavSnapshot unbound = capture(store, WebDavModule.HISTORY);
+        assertEquals(1, unbound.items.size());
+        assertHistoryUnreadable(unbound);
+    }
+
+    @Test public void partialHistoryApplyUpdatesInPlaceAndPreservesOrphanAndConfig() throws Exception {
+        Store store = partialHistoryStore();
+        WebDavSnapshot before = capture(store, WebDavModule.HISTORY);
+        List<JsonObject> configs = store.rows("Config");
+        JsonObject orphan = store.rows("History").get(0);
+        JsonObject updated = store.rows("History").get(1);
+        updated.addProperty("position", 80);
+        WebDavItem incoming = incomingHistory(true);
+        assertEquals(Collections.singleton(incoming.key), before.partialHistory);
+
+        WebDavApplyResult result = new WebDavDataAdapter(store).apply(Collections.singletonMap(incoming.key, incoming),
+                Collections.emptySet(), before);
+
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty());
+        assertEquals(Collections.singleton(incoming.key), result.applied);
+        assertEquals(Arrays.asList(orphan, updated), store.rows("History"));
+        assertEquals(configs, store.rows("Config"));
+    }
+
+    @Test public void partialHistoryApplyRejectsStalePayloadOrSourceBinding() throws Exception {
+        WebDavItem incoming = incomingHistory(true);
+        Store store = partialHistoryStore();
+        WebDavSnapshot before = capture(store, WebDavModule.HISTORY);
+        store.tables.get("History").get(1).addProperty("position", 40);
+        assertPartialHistoryApplyRejected(store, before, incoming, Collections.emptySet());
+
+        before = capture(store, WebDavModule.HISTORY);
+        store.tables.get("Config").get(0).addProperty("time", 124);
+        assertPartialHistoryApplyRejected(store, before, incoming, Collections.emptySet());
+
+        before = capture(store, WebDavModule.HISTORY);
+        store.tables.get("Config").clear();
+        assertPartialHistoryApplyRejected(store, before, incoming, Collections.emptySet());
+    }
+
+    @Test public void partialHistoryApplyRejectsDeletesInsertsAndRemapping() throws Exception {
+        Store store = partialHistoryStore();
+        WebDavSnapshot before = capture(store, WebDavModule.HISTORY);
+        WebDavItem incoming = incomingHistory(true);
+        assertPartialHistoryApplyRejected(store, before, null, Collections.singleton(incoming.key));
+
+        WebDavItem remapped = incomingHistory(false);
+        assertEquals(incoming.key, remapped.key);
+        assertPartialHistoryApplyRejected(store, before, remapped, Collections.emptySet());
+
+        store.tables.get("History").remove(1);
+        WebDavSnapshot orphanOnly = capture(store, WebDavModule.HISTORY);
+        assertHistoryUnreadable(orphanOnly);
+        assertPartialHistoryApplyRejected(store, orphanOnly, incoming, Collections.emptySet());
+    }
+
+    private static Store partialHistoryStore() {
+        Store store = new Store();
+        config(store, 1, "https://example.invalid/source", 0);
+        history(store, 2);
+        history(store, 1);
+        return store;
+    }
+
+    private static WebDavItem incomingHistory(boolean suffix) throws Exception {
+        Store remote = new Store();
+        config(remote, 7, "https://example.invalid/source", 0);
+        history(remote, 7);
+        JsonObject row = remote.tables.get("History").get(0);
+        row.addProperty("position", 80);
+        if (!suffix) row.addProperty("key", "site@@@vod");
+        return capture(remote, WebDavModule.HISTORY).items.values().iterator().next();
+    }
+
+    private static void assertHistoryUnreadable(WebDavSnapshot snapshot) {
+        assertFalse(snapshot.completeModules.contains(WebDavModule.HISTORY));
+        assertTrue(snapshot.partialHistory.isEmpty());
+        for (String key : snapshot.items.keySet()) assertFalse(snapshot.canRead(key, WebDavModule.HISTORY));
+    }
+
+    private static void assertPartialHistoryApplyRejected(Store store, WebDavSnapshot expected, WebDavItem incoming,
+            Set<String> deletes) throws Exception {
+        List<JsonObject> history = store.rows("History"), configs = store.rows("Config");
+        WebDavApplyResult result = new WebDavDataAdapter(store).apply(incoming == null ? Collections.emptyMap()
+                : Collections.singletonMap(incoming.key, incoming), deletes, expected);
+        assertTrue(result.applied.isEmpty());
+        assertFalse(result.warnings.isEmpty());
+        assertEquals(history, store.rows("History"));
+        assertEquals(configs, store.rows("Config"));
+    }
+
     @Test public void orphanHistoryReportsSourceWithoutMakingModuleComplete() throws Exception {
         Store store = new Store();
         config(store, 1, "https://example.invalid/source", 0);

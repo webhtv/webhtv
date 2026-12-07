@@ -242,7 +242,8 @@ public final class WebDavSyncManager {
             complete.addAll(first.completeModules); complete.retainAll(second.completeModules);
             List<String> warnings = new ArrayList<>(first.warnings); warnings.addAll(second.warnings);
             Set<String> bindings = new HashSet<>(first.activeBindings); bindings.addAll(second.activeBindings);
-            return new WebDavSnapshot(items, complete, warnings, bindings);
+            Set<String> partialHistory = second.completeModules.contains(WebDavModule.HISTORY) ? first.partialHistory : Collections.emptySet();
+            return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory, second.absentImplicitRoots);
         }
         @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
             guard();

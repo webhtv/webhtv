@@ -26,6 +26,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         Set<WebDavModule> complete = new LinkedHashSet<>(selected);
         List<String> warnings = new ArrayList<>();
         Set<String> bindings = new LinkedHashSet<>();
+        boolean orphanHistory = false;
         String generation = store.generation();
         if (!generation.isEmpty()) bindings.add(generation);
         Map<Integer, JsonObject> configs = new LinkedHashMap<>();
@@ -54,9 +55,8 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                         JsonObject config = configs.get(integer(row, "cid"));
                         if (config == null || text(config, "url").isEmpty()) {
                             if (module != WebDavModule.HISTORY) throw new IllegalStateException("Missing source");
-                            complete.remove(module);
-                            warnings.add(WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE);
-                            break;
+                            orphanHistory = true;
+                            continue;
                         }
                         source = source(config); binding = sourceBinding(generation, config);
                         suffix = stripSuffix(row, integer(original, "cid"));
@@ -105,7 +105,17 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 }
             } catch (Exception e) { complete.remove(WebDavModule.REMOTE_RELAY); warnings.add("Relay capture incomplete"); }
         }
-        return new WebDavSnapshot(items, complete, warnings, bindings);
+        Set<String> partialHistory = new LinkedHashSet<>();
+        if (orphanHistory) {
+            if (complete.remove(WebDavModule.HISTORY)) {
+                for (WebDavItem item : items.values()) {
+                    if (item.module == WebDavModule.HISTORY && item.key.startsWith("db/history/") && !item.binding.isEmpty())
+                        partialHistory.add(item.key);
+                }
+            }
+            warnings.add(WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE);
+        }
+        return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory);
     }
 
     private String sourceBinding(String generation, JsonObject config) {
@@ -156,12 +166,15 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 JsonObject row = payload.getAsJsonObject("row");
                 JsonObject source = payload.has("source") ? payload.getAsJsonObject("source") : null;
                 WebDavModule owner = kind.equals("pref") ? owner(text(row, "name")) : kind.equals("relay") ? WebDavModule.REMOTE_RELAY : module(kind);
-                boolean selected = kind.equals("pref") ? prefSelected(text(row, "name"), owner, scope) : scope.contains(owner);
+                boolean partial = owner == WebDavModule.HISTORY && kind.equals("History") && prior != null
+                        && desired != null && expected.partialHistory.contains(key);
+                boolean selected = kind.equals("pref") ? prefSelected(text(row, "name"), owner, scope) : scope.contains(owner) || partial;
                 if (owner == null || basis.module != owner || !selected || !key.equals(identity(kind, row, source))) throw new IllegalArgumentException("Item outside selected scope");
                 if (owner == WebDavModule.HISTORY && !historyAllowed()) throw new IllegalStateException("History disabled");
                 scope.add(owner);
                 WebDavSnapshot now = captureInside(scope);
-                if (!now.completeModules.contains(owner) || !same(prior, now.items.get(key), true)) throw new IllegalStateException("Local value changed");
+                if (!(partial ? now.canRead(key, owner) : now.completeModules.contains(owner)) || !same(prior, now.items.get(key), true))
+                    throw new IllegalStateException("Local value changed");
                 requireAllowed();
                 if (kind.equals("pref")) {
                     store.preference(text(row, "name"), desired == null ? null : untyped(row), prior == null ? null : untyped(decode(prior).getAsJsonObject("row")), this::requireAllowed);
@@ -169,8 +182,14 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                     if (desired == null) throw new IllegalStateException("Relay deletion would remove local trust");
                     store.relay(row, prior == null ? null : decode(prior).getAsJsonObject("row"), this::requireAllowed);
                 } else {
-                    JsonObject local = localRow(kind, row, source, payload, desired != null);
+                    JsonObject local = localRow(kind, row, source, payload, desired != null && !partial);
                     JsonObject existing = findExisting(kind, local);
+                    if (partial) {
+                        JsonObject old = decode(prior);
+                        JsonObject mapped = localRow(kind, old.getAsJsonObject("row"), old.getAsJsonObject("source"), old, false);
+                        if (existing == null || !text(local, "key").equals(text(mapped, "key")) || integer(local, "cid") != integer(mapped, "cid"))
+                            throw new IllegalStateException("Partial history cannot insert or change source");
+                    }
                     if (desired == null) {
                         if (existing != null && kind.equals("Config") && referenced(integer(existing, "id"))) throw new IllegalStateException("Source still referenced by local records");
                         if (existing != null) store.delete(kind, existing);
@@ -180,8 +199,10 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                         store.put(kind, local, existing);
                     }
                 }
-                WebDavItem after = captureInside(scope).items.get(key);
-                if (!same(desired, after, false)) throw new IllegalStateException("Stored value not confirmed");
+                WebDavSnapshot confirmed = captureInside(scope);
+                WebDavItem after = confirmed.items.get(key);
+                if (!same(desired, after, false) || partial && (!confirmed.canRead(key, owner) || !sameBinding(prior, after)))
+                    throw new IllegalStateException("Stored value not confirmed");
                 requireAllowed();
                 applied.add(key);
             });
@@ -194,6 +215,9 @@ public final class WebDavDataAdapter implements WebDavAdapter {
     private JsonObject decode(WebDavItem item) {
         if (item.data == null || item.data.length > 4 * 1024 * 1024) throw new IllegalArgumentException("Invalid data payload");
         return JsonParser.parseString(new String(item.data, StandardCharsets.UTF_8)).getAsJsonObject();
+    }
+    private boolean sameBinding(WebDavItem a, WebDavItem b) {
+        return a != null && b != null && a.binding.equals(b.binding);
     }
     private boolean same(WebDavItem a, WebDavItem b, boolean binding) {
         if (a == null || b == null) return a == b;

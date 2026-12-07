@@ -12,14 +12,18 @@ public class WebDavFileAdapterTest {
         List<String> learned=new ArrayList<>(), custom=new ArrayList<>();
         Map<String,String> tokens=new TreeMap<>();
         Map<String,Map<String,?>> prefs=new HashMap<>();
-        boolean failRead, failWrite, canceled;
+        Set<String> explicit=new LinkedHashSet<>();
+        boolean failRead, failWrite, canceled, failShared, unstableShared;
+        int sharedGenerations;
         Access() throws Exception { File base=Files.createTempDirectory("dav-adapter-").toFile(); app=new File(base,"app");shared=new File(base,"shared");stage=new File(app,"no_backup/webdav-file-stage");new File(app,"files").mkdirs();new File(app,"shared_prefs").mkdirs();shared.mkdirs(); }
         public File app(){return app;} public File shared(){return shared;} public File staging(){return stage;} public String packageName(){return "com.fongmi.android.tv";}
         public List<String> sharedPaths(boolean spider,boolean csp){Set<String> r=new LinkedHashSet<>();if(spider){r.addAll(Arrays.asList("TV","TVBox","TVData"));r.addAll(custom);}if(csp)r.add("TV/CustomCsp");return new ArrayList<>(r);}
+        public Set<String> explicitSharedPaths(){Set<String> r=new LinkedHashSet<>(explicit);r.addAll(custom);return r;}
+        public boolean sharedSourcePresent(File root,File path)throws Exception{if(failShared)throw new IOException("Shared storage unavailable");return WebDavFileAdapter.Access.super.sharedSourcePresent(root,path);}
         public List<String> learned(){return learned;}
         public boolean excludedShared(String p){return p.equals("TV/lib")||p.startsWith("TV/lib/");}
         public boolean excludedLogin(String p){return p.endsWith(".log");}
-        public String generation(File f)throws Exception{return f.getCanonicalPath()+Files.readAttributes(f.toPath(),java.nio.file.attribute.BasicFileAttributes.class).fileKey();}
+        public String generation(File f)throws Exception{return f.getCanonicalPath()+Files.readAttributes(f.toPath(),java.nio.file.attribute.BasicFileAttributes.class).fileKey()+(unstableShared&&f.equals(shared)?":"+(++sharedGenerations):"");}
         public Map<String,String> tokens()throws Exception{if(failRead)throw new IOException("Token export failed for 1 entry");return new TreeMap<>(tokens);}
         public boolean token(String k,String old,String value)throws Exception{if(failWrite)throw new IOException("Token commit failed for 1 entry");if(!Objects.equals(old,tokens.get(k)))return false;if(value==null)tokens.remove(k);else tokens.put(k,value);return true;}
         public Map<String,?> preferences(String n){return prefs.getOrDefault(n,Collections.emptyMap());}
@@ -27,6 +31,42 @@ public class WebDavFileAdapterTest {
         public boolean canceled(){return canceled;}
         void put(boolean priv,String p)throws Exception{put(priv,p,p.getBytes(StandardCharsets.UTF_8));}
         void put(boolean priv,String p,byte[] b)throws Exception{File f=new File(priv?app:shared,p);f.getParentFile().mkdirs();Files.write(f.toPath(),b);}
+    }
+    @Test public void healthyImplicitAbsentBuiltInsHaveMetadataWithoutBindingsOrMkdir()throws Exception{
+        Access a=new Access();
+        try(WebDavFileAdapter d=new WebDavFileAdapter(a)){
+            WebDavSnapshot s=d.capture(EnumSet.of(WebDavModule.SPIDER));
+            Map<String,WebDavModule> expected=new LinkedHashMap<>();
+            expected.put("file/shared/TV",WebDavModule.SPIDER);expected.put("file/shared/TVBox",WebDavModule.SPIDER);expected.put("file/shared/TVData",WebDavModule.SPIDER);
+            assertEquals(expected,s.absentImplicitRoots);assertTrue(s.items.isEmpty());assertTrue(s.activeBindings.isEmpty());assertTrue(s.warnings.isEmpty());
+            assertEquals(EnumSet.of(WebDavModule.SPIDER),s.completeModules);
+            assertEquals(0,Objects.requireNonNull(a.shared.list()).length);assertFalse(a.stage.exists());
+        }
+    }
+    @Test public void explicitDefaultIdenticalSelectionKeepsAbsentWarnings()throws Exception{
+        Access a=new Access();a.explicit.addAll(Arrays.asList("TV","TVBox","TVData"));
+        try(WebDavFileAdapter d=new WebDavFileAdapter(a)){
+            WebDavSnapshot s=d.capture(EnumSet.of(WebDavModule.SPIDER));
+            assertTrue(s.absentImplicitRoots.isEmpty());assertEquals(3,s.warnings.size());assertTrue(s.activeBindings.isEmpty());assertTrue(s.items.isEmpty());
+            assertEquals(0,Objects.requireNonNull(a.shared.list()).length);
+        }
+    }
+    @Test public void explicitCustomAbsenceWarnsWithoutChangingImplicitBuiltIns()throws Exception{
+        Access a=new Access();a.custom.add("Other");
+        try(WebDavFileAdapter d=new WebDavFileAdapter(a)){
+            WebDavSnapshot s=d.capture(EnumSet.of(WebDavModule.SPIDER));
+            assertEquals(new HashSet<>(Arrays.asList("file/shared/TV","file/shared/TVBox","file/shared/TVData")),s.absentImplicitRoots.keySet());
+            assertEquals(1,s.warnings.size());assertFalse(s.absentImplicitRoots.containsKey("file/shared/Other"));assertTrue(s.activeBindings.isEmpty());
+            assertEquals(0,Objects.requireNonNull(a.shared.list()).length);
+        }
+    }
+    @Test public void sharedAccessFailureCannotBecomeSilentAbsence()throws Exception{
+        Access a=new Access();a.failShared=true;
+        try(WebDavFileAdapter d=new WebDavFileAdapter(a)){assertThrows(IOException.class,()->d.capture(EnumSet.of(WebDavModule.SPIDER)));assertEquals(0,Objects.requireNonNull(a.shared.list()).length);assertFalse(a.stage.exists());}
+    }
+    @Test public void unstableSharedRootCannotBecomeSilentAbsence()throws Exception{
+        Access a=new Access();a.unstableShared=true;
+        try(WebDavFileAdapter d=new WebDavFileAdapter(a)){assertThrows(IOException.class,()->d.capture(EnumSet.of(WebDavModule.SPIDER)));assertEquals(0,Objects.requireNonNull(a.shared.list()).length);assertFalse(a.stage.exists());}
     }
     @Test public void allFileGroupsHaveUniqueOwnerAndExcludedFilesStayOut()throws Exception{
         Access a=new Access();a.custom.add("Other");a.learned.addAll(Arrays.asList("sdcard/TV/cookie","app/files/mpv","app/files/wallpaper_main","app/files/login.bin","app/shared_prefs/session.xml","app/no_backup","app/shared_prefs/com.fongmi.android.tv_preferences.xml","app/shared_prefs/git_cloud_tokens.xml"));

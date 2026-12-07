@@ -321,6 +321,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
             else if (body.equals("Preference capture incomplete") || body.equals("A typed preference could not be captured")) { module = R.string.webdav_settings; reason = R.string.webdav_warning_capture; }
             else if (body.equals("Relay capture incomplete")) { module = R.string.webdav_remote_relay; reason = R.string.webdav_warning_capture; }
             else if (body.equals("Some selected modules were incomplete and were left unchanged")) reason = R.string.webdav_warning_selected_incomplete;
+            else if (body.equals("Some selected modules were incomplete; only verified history items could sync")) reason = R.string.webdav_warning_partial_history;
             else {
                 String[] tables = {"Config", "History", "Keep", "Track", "Device"};
                 for (int i = 0; i < tables.length; i++) if (body.equals(tables[i] + " capture incomplete; deletion disabled")) { module = labels[i]; reason = R.string.webdav_warning_capture; break; }
