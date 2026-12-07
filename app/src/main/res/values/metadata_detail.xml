@@ -27,4 +27,7 @@
     <string name="metadata_gallery_empty">No photos available</string>
     <string name="metadata_gallery_close">Close</string>
     <item type="id" name="metadataGalleryAction" />
+    <string name="metadata_manual_season_action">Match season manually</string>
+    <string name="metadata_switch_dark">Switch to dark</string>
+    <string name="metadata_switch_light">Switch to light</string>
 </resources>

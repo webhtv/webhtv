@@ -42,6 +42,8 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.view.ContextThemeWrapper;
+import androidx.appcompat.widget.PopupMenu;
 import androidx.core.widget.NestedScrollView;
 import androidx.core.view.OneShotPreDrawListener;
 import androidx.core.view.ViewCompat;
@@ -972,6 +974,11 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         binding.themeModeTop.setOnClickListener(view -> cycleThemeMode());
         binding.themeMode.setOnClickListener(view -> cycleThemeMode());
         binding.themeModeDetail.setOnClickListener(view -> cycleThemeMode());
+        binding.detailMore.setOnClickListener(this::showDetailMore);
+        if (Util.isMobile()) {
+            binding.metadataCommentsSection.setPaddingRelative(0, binding.metadataCommentsSection.getPaddingTop(),
+                    0, binding.metadataCommentsSection.getPaddingBottom());
+        }
         binding.episodeReverse.setOnClickListener(view -> toggleEpisodeReverse());
         binding.episodeViewMode.setOnClickListener(view -> toggleEpisodeViewMode());
         binding.episodeFileName.setOnClickListener(view -> toggleEpisodeFileName());
@@ -2155,6 +2162,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         setDetailActionButton(binding.themeModeTop, colors);
         setDetailActionButton(binding.themeMode, colors);
         setDetailActionButton(binding.themeModeDetail, colors);
+        setDetailActionButton(binding.detailMore, colors);
         setEpisodeTitleButton(binding.episodeTitle, colors);
         setEpisodeToolButton(binding.episodeReverse, colors);
         setEpisodeToolButton(binding.episodeViewMode, colors);
@@ -2246,6 +2254,40 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         // 融合模式：主题按钮在 fusionActions 排；其他模式：在 detail 排
         binding.themeMode.setVisibility(playbackPage ? View.GONE : (fusionMode ? (showMobileButton || showLargeScreenButton ? View.VISIBLE : View.GONE) : (showLargeScreenButton ? View.VISIBLE : View.GONE)));
         binding.themeModeDetail.setVisibility(fusionMode || playbackPage ? View.GONE : (showMobileButton || showLargeScreenButton ? View.VISIBLE : View.GONE));
+        boolean compactActions = showMobileButton && isCompactWidth() && !fusionMode && !playbackPage;
+        binding.detailMore.setVisibility(compactActions ? View.VISIBLE : View.GONE);
+        binding.rematch.setVisibility(compactActions ? View.GONE : View.VISIBLE);
+        if (compactActions) binding.themeModeDetail.setVisibility(View.GONE);
+        if (mobile) {
+            binding.following.setText(binding.following.isSelected() ? R.string.following_added
+                    : compactActions ? R.string.following : R.string.following_add);
+            int minHeight = ResUtil.dp2px(compactActions ? 48 : 42);
+            for (TextView action : new TextView[]{binding.changeSourceDetail, binding.keep, binding.following, binding.detailMore}) {
+                action.setMinHeight(minHeight);
+            }
+        }
+    }
+
+    private void showDetailMore(View anchor) {
+        ContextThemeWrapper context = new ContextThemeWrapper(this, lightTheme
+                ? com.google.android.material.R.style.ThemeOverlay_Material3_Light
+                : com.google.android.material.R.style.ThemeOverlay_Material3_Dark);
+        PopupMenu menu = new PopupMenu(context, anchor, Gravity.END);
+        menu.getMenu().add(0, 1, 0, R.string.metadata_match_action);
+        if (isTmdbNetworkAllowed() && matchedTmdbItem != null && matchedTmdbItem.isTv() && !seasonNumbers.isEmpty()) {
+            menu.getMenu().add(0, 2, 1, R.string.metadata_manual_season_action);
+        }
+        menu.getMenu().add(0, 3, 2, lightTheme ? R.string.metadata_switch_dark : R.string.metadata_switch_light);
+        menu.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1 -> onRematchActionClicked();
+                case 2 -> showManualTmdbSeasonDialog();
+                case 3 -> cycleThemeMode();
+                default -> { return false; }
+            }
+            return true;
+        });
+        menu.show();
     }
 
     private void applyTemplateCardChrome(ThemeColors colors) {
@@ -12802,7 +12844,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         binding.following.setVisibility(eligible ? View.VISIBLE : View.GONE);
         binding.followingTop.setVisibility(View.GONE);
         binding.followingFusion.setVisibility(eligible ? View.VISIBLE : View.GONE);
-        binding.following.setText(text);
+        binding.following.setText(!followed && binding.detailMore.getVisibility() == View.VISIBLE
+                ? getString(R.string.following) : text);
         binding.followingTop.setText(text);
         binding.followingFusion.setText(text);
         binding.following.setSelected(followed);

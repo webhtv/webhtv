@@ -26,4 +26,7 @@
     <string name="metadata_gallery_title">图集</string>
     <string name="metadata_gallery_empty">暂无图片</string>
     <string name="metadata_gallery_close">关闭</string>
+    <string name="metadata_manual_season_action">手动匹配季</string>
+    <string name="metadata_switch_dark">切换到深色</string>
+    <string name="metadata_switch_light">切换到浅色</string>
 </resources>
