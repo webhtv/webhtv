@@ -42,6 +42,10 @@ public class WebDavRuntimePolicyTest {
         assertFalse(failure.getMessage().contains("private"));
         assertNull(failure.getCause());
     }
+    @Test public void unclassifiedIoFailureDoesNotClaimNetworkFailure() throws Exception {
+        assertEquals("unknown", call("errorCode", new Class<?>[]{Exception.class},
+                new java.io.IOException("private/path credential=secret")));
+    }
     @Test public void namespaceChangesForAccountAndVaultWithoutDisclosingSecrets() throws Exception {
         Class<?>[] types = {String.class, String.class, String.class};
         String first=(String)call("namespace",types,"https://example.test/dav/","alice","secret one");

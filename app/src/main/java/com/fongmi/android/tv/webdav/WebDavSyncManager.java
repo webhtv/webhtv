@@ -123,7 +123,7 @@ public final class WebDavSyncManager {
         if (!foreground || Setting.isIncognito()) { complete(callback, failure("cancelled")); return; }
         WebDavSettings.Options options;
         try { WebDavSettings.refreshHistoryEligibility(); options = WebDavSettings.get(); WebDavSettings.validate(options); }
-        catch (Exception failure) { complete(callback, failure("settings")); return; }
+        catch (Exception failure) { complete(callback, failure(WebDavDiagnostic.settingsErrorCode(failure))); return; }
         if (auto && (!options.automatic || pendingConflicts)) return;
         if (!resolutions.isEmpty() && (engine == null || engineOptions != options)) {
             complete(callback, failure("refresh")); return;
@@ -184,7 +184,11 @@ public final class WebDavSyncManager {
         boolean current = token == generation && foreground && !Setting.isIncognito();
         running = false;
         pendingConflicts = current && !result.conflicts.isEmpty();
-        if (current) for (String line : WebDavDiagnostic.localCaptureLogLines(result.warnings)) Log.w("WebDAV", line);
+        if (current) {
+            if (result.diagnostic != null && result.diagnostic.reason != WebDavDiagnostic.Reason.CANCELLED)
+                Log.w("WebDAV", result.diagnostic.logLine());
+            for (String line : WebDavDiagnostic.localCaptureLogLines(result.warnings)) Log.w("WebDAV", line);
+        }
         if (callback != null) callback.onComplete(current ? result : interrupted());
         if (pendingDirty.getAndSet(false)) schedule();
     }

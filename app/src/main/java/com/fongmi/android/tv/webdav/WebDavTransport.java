@@ -210,7 +210,7 @@ public final class WebDavTransport {
         } catch (Failure e) {
             throw e;
         } catch (IOException e) {
-            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : Reason.NETWORK, status, Etag.NOT_CHECKED);
+            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : WebDavDiagnostic.networkReason(e), status, Etag.NOT_CHECKED);
         } finally {
             if (call != null) active.compareAndSet(call, null);
         }

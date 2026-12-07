@@ -170,6 +170,34 @@ public class WebDavRuntimeDialogTest {
         assertTrue(status.contains("HTTP 200")); assertTrue(status.contains("数量未确认"));
         assertFalse(status.contains("已上传 0")); assertFalse(status.contains("待处理冲突 0"));
     }
+    @Test @Config(qualifiers="zh-rCN") public void localCaptureErrorExplainsStorageAndDoesNotSuggestHttps() throws Exception {
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        DialogWebdavSyncBinding binding=inflate();
+        java.lang.reflect.Field view=dialog.getClass().getDeclaredField("binding"); view.setAccessible(true); view.set(dialog,binding);
+        java.lang.reflect.Method render=dialog.getClass().getDeclaredMethod("render",WebDavRunResult.class); render.setAccessible(true);
+        render.invoke(dialog,WebDavRunResult.failed("unknown", new WebDavDiagnostic(
+                WebDavDiagnostic.Stage.CAPTURE_LOCAL, WebDavDiagnostic.Reason.LOCAL_IO, 0, WebDavDiagnostic.Etag.NOT_CHECKED)));
+        String status=binding.status.getText().toString();
+        assertTrue(status.contains("读取所选模块的本机内容"));
+        assertTrue(status.contains("存储权限"));
+        assertTrue(status.contains("数量未确认"));
+        assertFalse(status.contains("HTTPS"));
+    }
+
+    @Test @Config(qualifiers="zh-rCN") public void invalidAddressShowsOnlyAddressHelpAndKeepsFormText() throws Exception {
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        DialogWebdavSyncBinding binding=inflate();
+        java.lang.reflect.Field view=dialog.getClass().getDeclaredField("binding"); view.setAccessible(true); view.set(dialog,binding);
+        java.lang.reflect.Method save=dialog.getClass().getDeclaredMethod("save"); save.setAccessible(true);
+        String invalid="http://private-test.invalid/%xx";
+        binding.endpoint.setText(invalid);
+        assertEquals(false, save.invoke(dialog));
+        String status=binding.status.getText().toString();
+        assertTrue(status.contains("http:// 或 https://"));
+        assertFalse(status.contains("private-test.invalid"));
+        assertEquals(invalid, binding.endpoint.getText().toString());
+    }
+
     @Test public void completedResultsRetainConfirmedCounts() throws Exception {
         com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
         DialogWebdavSyncBinding binding=inflate();

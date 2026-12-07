@@ -13,7 +13,9 @@ final class WebDavRuntimePolicy {
                     if (diagnostic.httpStatus == 412) return "refresh";
                     return "http";
                 case ETAG: return "server";
-                case NETWORK: return "network";
+                case NETWORK: case HOST: case CONNECT: case TIMEOUT: case TLS: return "network";
+                case PASSPHRASE: return "passphrase";
+                case BUSY: return "busy";
                 case CANCELLED: return "cancelled";
                 case VERIFY_MISMATCH: return "verification";
                 case FORMAT: return "format";
@@ -29,7 +31,9 @@ final class WebDavRuntimePolicy {
         if ("WebDAV requires a strong ETag".equals(message)) return "server";
         if ("Unknown encrypted sync format".equals(message)) return "format";
         if (message != null && message.matches("Unsupported or failed WebDAV response \\(HTTP [0-9]{3}\\)")) return "http";
-        if (failure instanceof java.io.IOException) return "network";
+        if (failure instanceof java.net.SocketTimeoutException) return "network";
+        String settings = WebDavDiagnostic.settingsErrorCode(failure);
+        if (!"settings".equals(settings)) return settings;
         return "unknown";
     }
     static boolean automaticAllowed(boolean foreground, boolean automatic, boolean incognito) {

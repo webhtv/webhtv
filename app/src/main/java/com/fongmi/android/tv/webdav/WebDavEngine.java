@@ -11,6 +11,10 @@ import java.util.concurrent.TimeUnit;
 
 import com.fongmi.android.tv.webdav.WebDavJournal.Baseline;
 
+import com.fongmi.android.tv.webdav.WebDavDiagnostic.Etag;
+import com.fongmi.android.tv.webdav.WebDavDiagnostic.Reason;
+import com.fongmi.android.tv.webdav.WebDavDiagnostic.Stage;
+
 import static com.fongmi.android.tv.webdav.WebDavProtocolState.*;
 
 public final class WebDavEngine {
@@ -26,6 +30,8 @@ public final class WebDavEngine {
     private byte[] cachedSalt;
     private volatile WebDavCrypto cachedCrypto;
     private long deadline;
+    private Stage stage;
+    private int indexStatus;
     private volatile boolean canceled;
 
     public WebDavEngine(File stateDir, WebDavAdapter adapter, WebDavTransport transport, char[] passphrase, String deviceId) {
@@ -48,6 +54,8 @@ public final class WebDavEngine {
 
     public synchronized WebDavRunResult run(Set<WebDavModule> modules, Map<String, WebDavConflict.Choice> resolutions) throws Exception {
         deadline = System.nanoTime() + RUN_NANOS;
+        stage = Stage.PREPARE_LOCAL;
+        indexStatus = 0;
         try {
             check();
             EnumSet<WebDavModule> selected = EnumSet.noneOf(WebDavModule.class);
@@ -58,10 +66,15 @@ public final class WebDavEngine {
             if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) throw new IOException("Cannot create private sync state directory");
             try (RandomAccessFile guard = new RandomAccessFile(new File(directory, ".sync-lock"), "rw");
                  FileLock lock = guard.getChannel().tryLock()) {
-                if (lock == null) throw new IOException("Another sync run is active");
+                if (lock == null) throw WebDavDiagnostic.failure(stage, Reason.BUSY);
                 clearAbandonedStages();
                 return execute(selected, choices, expected);
-            } catch (OverlappingFileLockException e) { throw new IOException("Another sync run is active"); }
+            } catch (OverlappingFileLockException e) { throw WebDavDiagnostic.failure(Stage.PREPARE_LOCAL, Reason.BUSY); }
+        } catch (Exception failure) {
+            if (WebDavDiagnostic.from(failure) != null) throw failure;
+            Reason reason = failureReason(failure);
+            if (stage == Stage.VERIFY_INDEX) throw indexFailure(reason);
+            throw WebDavDiagnostic.failure(stage, reason);
         } finally {
             if (canceled && cachedCrypto != null) {
                 cachedCrypto.clear(); cachedCrypto = null; cachedSalt = null;
@@ -69,12 +82,48 @@ public final class WebDavEngine {
         }
     }
 
+    private Reason failureReason(Exception failure) {
+        if (failure instanceof InterruptedIOException && !(failure instanceof java.net.SocketTimeoutException)) return Reason.CANCELLED;
+        if (stage == Stage.VERIFY_INDEX || stage == Stage.DOWNLOAD_DATA) {
+            String code = WebDavRuntimePolicy.errorCode(failure);
+            if ("passphrase".equals(code)) return Reason.PASSPHRASE;
+            if ("format".equals(code) || stage == Stage.VERIFY_INDEX && failure instanceof IOException) return Reason.FORMAT;
+        }
+        switch (stage) {
+            case PREPARE_LOCAL: case READ_LOCAL_STATE: case CAPTURE_LOCAL: case APPLY_LOCAL: case SAVE_LOCAL_STATE:
+                if (failure instanceof IOException || failure instanceof SecurityException) return Reason.LOCAL_IO;
+                break;
+            default: break;
+        }
+        return Reason.UNKNOWN;
+    }
+
+    private WebDavDiagnostic.Failure indexFailure(Reason reason) {
+        return new WebDavDiagnostic.Failure(new WebDavDiagnostic(Stage.VERIFY_INDEX, reason, indexStatus,
+                indexStatus == 200 ? Etag.STRONG : Etag.NOT_CHECKED));
+    }
+
+    private WebDavTransport.Fetched fetchIndex() throws IOException {
+        stage = Stage.READ_INDEX;
+        WebDavTransport.Fetched fetched = transport.fetch(this::check);
+        indexStatus = fetched.bytes == null ? 404 : 200;
+        stage = Stage.VERIFY_INDEX;
+        return fetched;
+    }
+
     private WebDavRunResult execute(Set<WebDavModule> selected, Map<String, WebDavConflict.Choice> choices,
             Map<String, Ticket> expected) throws Exception {
         byte[] namespace = transport.namespace();
         WebDavJournal probe = new WebDavJournal(directory, namespace, new byte[16], deviceId);
-        WebDavTransport.Fetched fetched = transport.fetch(this::check);
-        byte[] salt = fetched.bytes == null ? probe.exists() ? probe.readSalt() : WebDavCrypto.salt() : salt(fetched.bytes);
+        WebDavTransport.Fetched fetched = fetchIndex();
+        byte[] salt;
+        if (fetched.bytes == null) {
+            stage = Stage.READ_LOCAL_STATE;
+            salt = probe.exists() ? probe.readSalt() : WebDavCrypto.salt();
+        } else {
+            salt = salt(fetched.bytes);
+        }
+        stage = Stage.READ_LOCAL_STATE;
         WebDavJournal journal = new WebDavJournal(directory, namespace, salt, deviceId);
         boolean initialized = journal.exists();
         if (initialized) {
@@ -83,7 +132,7 @@ public final class WebDavEngine {
                 WebDavJournal prior = new WebDavJournal(directory, namespace, savedSalt, deviceId);
                 prior.load(crypto(savedSalt), this::check);
                 if (prior.generation != 0 || !prior.baselines.isEmpty())
-                    throw new IOException("Remote encryption vault changed; this run preserved the local baseline");
+                    throw indexFailure(Reason.INDEX_CHANGED);
                 journal.actor = prior.actor;
                 initialized = false;
             }
@@ -91,15 +140,16 @@ public final class WebDavEngine {
         WebDavCrypto crypto = crypto(salt);
         if (initialized) journal.load(crypto, this::check);
         WebDavProtocolState remote = verify(fetched, journal, crypto);
+        stage = Stage.CAPTURE_LOCAL;
         WebDavSnapshot initial = adapter.capture(selected);
         Map<String, Local> local = inspect(initial, selected);
         check();
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             check();
             if (attempt != 0) {
-                fetched = transport.fetch(this::check);
+                fetched = fetchIndex();
                 if (fetched.bytes != null && !Arrays.equals(salt, salt(fetched.bytes))) {
-                    if (journal.generation != 0 || !choices.isEmpty()) throw new IOException("Remote encryption vault changed during sync");
+                    if (journal.generation != 0 || !choices.isEmpty()) throw indexFailure(Reason.INDEX_CHANGED);
                     // A simultaneous first writer established a different salt. No local item was acknowledged yet.
                     salt = salt(fetched.bytes);
                     crypto = crypto(salt);
@@ -114,6 +164,7 @@ public final class WebDavEngine {
                 return new WebDavRunResult(false, 0, 0, 0, Collections.emptyList(), initial.warnings,
                         "Conflict versions changed. Sync again to refresh conflicts.");
             }
+            stage = Stage.PREPARE_SYNC;
             Plan plan = plan(selected, choices, expected, initial, local, remote, journal);
             byte[] accepted = fetched.bytes;
             if (plan.changed) {
@@ -122,24 +173,29 @@ public final class WebDavEngine {
                 accepted = sealIndex(plan.state, crypto);
             }
             try (Stages stages = new Stages(directory)) {
+                stage = Stage.DOWNLOAD_DATA;
                 Map<String, WebDavItem> upserts = stageDownloads(plan, local, crypto, stages);
                 Set<String> deletes = deletes(plan, local);
                 if (plan.changed) {
                     if (!initialized) {
+                        stage = Stage.SAVE_LOCAL_STATE;
                         journal.save(crypto, this::check);
                         initialized = true;
                     }
+                    stage = Stage.UPLOAD_DATA;
                     upload(plan, crypto, stages);
+                    stage = Stage.CAPTURE_LOCAL;
                     verifyHistoryPublication(initial, local, plan, journal);
+                    stage = Stage.PUBLISH_INDEX;
                     if (!transport.publish(accepted, fetched.etag, this::check)) continue;
                 }
-                WebDavTransport.Fetched confirmation = transport.fetch(this::check);
+                WebDavTransport.Fetched confirmation = fetchIndex();
                 if (!Arrays.equals(accepted, confirmation.bytes) || !plan.changed && !Objects.equals(fetched.etag, confirmation.etag)) continue;
                 check();
                 return applyAndAcknowledge(selected, initial, local, plan, journal, crypto, accepted, upserts, deletes);
             }
         }
-        throw new IOException("The remote sync index changed repeatedly; retry sync");
+        throw WebDavDiagnostic.failure(Stage.VERIFY_INDEX, Reason.INDEX_CHANGED);
     }
 
     private WebDavCrypto crypto(byte[] salt) throws Exception {
@@ -157,15 +213,21 @@ public final class WebDavEngine {
     }
 
     private WebDavProtocolState verify(WebDavTransport.Fetched fetched, WebDavJournal journal, WebDavCrypto crypto) throws Exception {
+        stage = Stage.VERIFY_INDEX;
         if (fetched.bytes == null) {
-            journal.verify(0, null);
+            verifyBaseline(journal, 0, null);
             return new WebDavProtocolState();
         }
         WebDavJournal.LimitedBytes plain = new WebDavJournal.LimitedBytes(WebDavTransport.MAX_MANIFEST);
         crypto.open(INDEX_CONTEXT, new ByteArrayInputStream(fetched.bytes), plain, WebDavTransport.MAX_MANIFEST, this::check);
         WebDavProtocolState state = WebDavProtocolState.read(plain.input(), this::check);
-        journal.verify(state.generation, sha256().digest(fetched.bytes));
+        verifyBaseline(journal, state.generation, sha256().digest(fetched.bytes));
         return state;
+    }
+
+    private void verifyBaseline(WebDavJournal journal, long generation, byte[] hash) throws IOException {
+        try { journal.verify(generation, hash); }
+        catch (IOException failure) { throw indexFailure(Reason.INDEX_CHANGED); }
     }
 
     private byte[] sealIndex(WebDavProtocolState state, WebDavCrypto crypto) throws Exception {
@@ -543,6 +605,7 @@ public final class WebDavEngine {
 
     private WebDavRunResult applyAndAcknowledge(Set<WebDavModule> selected, WebDavSnapshot initial, Map<String, Local> local, Plan plan,
             WebDavJournal journal, WebDavCrypto crypto, byte[] accepted, Map<String, WebDavItem> upserts, Set<String> deletes) throws Exception {
+        stage = Stage.APPLY_LOCAL;
         Set<String> requested = new HashSet<>(upserts.keySet());
         requested.addAll(deletes);
         Set<String> applied = Collections.emptySet();
@@ -554,6 +617,7 @@ public final class WebDavEngine {
             applied = result.applied;
             plan.warnings.addAll(result.warnings);
         }
+        stage = Stage.CAPTURE_LOCAL;
         WebDavSnapshot after = adapter.capture(selected);
         Map<String, Local> observed = inspect(after, selected);
         boolean exact = true;
@@ -584,6 +648,7 @@ public final class WebDavEngine {
         journal.complete.clear();
         journal.complete.addAll(initial.completeModules);
         journal.complete.retainAll(after.completeModules);
+        stage = Stage.SAVE_LOCAL_STATE;
         journal.observed(plan.state.generation, accepted == null ? null : sha256().digest(accepted));
         journal.save(crypto, this::check);
         tickets = plan.tickets;

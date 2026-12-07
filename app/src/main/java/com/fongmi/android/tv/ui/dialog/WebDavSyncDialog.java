@@ -171,7 +171,10 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
             binding.status.setText(R.string.webdav_saved);
             clearConflicts();
             return true;
-        } catch (Exception failure) { binding.status.setText(R.string.webdav_save_failed); return false; }
+        } catch (Exception failure) {
+            binding.status.setText(errorText(WebDavDiagnostic.settingsErrorCode(failure)));
+            return false;
+        }
     }
     static boolean needsFilePermission(java.util.Set<WebDavModule> selected, java.util.List<String> learned, boolean granted) {
         if (granted) return false;
@@ -339,6 +342,13 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     static String diagnosticDetails(android.content.Context context, WebDavDiagnostic diagnostic) {
         int step;
         switch (diagnostic.stage) {
+            case PREPARE_LOCAL: step = R.string.webdav_step_prepare_local; break;
+            case READ_LOCAL_STATE: step = R.string.webdav_step_read_local_state; break;
+            case VERIFY_INDEX: step = R.string.webdav_step_verify_index; break;
+            case CAPTURE_LOCAL: step = R.string.webdav_step_capture_local; break;
+            case PREPARE_SYNC: step = R.string.webdav_step_prepare_sync; break;
+            case APPLY_LOCAL: step = R.string.webdav_step_apply_local; break;
+            case SAVE_LOCAL_STATE: step = R.string.webdav_step_save_local_state; break;
             case READ_INDEX: step = R.string.webdav_step_read_index; break;
             case UPLOAD_DATA: step = R.string.webdav_step_upload_data; break;
             case DOWNLOAD_DATA: step = R.string.webdav_step_download_data; break;
@@ -362,6 +372,20 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         switch (diagnostic.reason) {
             case ETAG: action = R.string.webdav_action_etag; break;
             case NETWORK: action = R.string.webdav_action_network; break;
+            case HOST: action = R.string.webdav_action_host; break;
+            case CONNECT: action = R.string.webdav_action_connect; break;
+            case TIMEOUT: action = R.string.webdav_action_timeout; break;
+            case TLS: action = R.string.webdav_action_tls; break;
+            case PASSPHRASE: action = R.string.webdav_error_passphrase; break;
+            case BUSY: action = R.string.webdav_busy; break;
+            case INDEX_CHANGED: action = R.string.webdav_action_index_changed; break;
+            case LOCAL_IO:
+                switch (diagnostic.stage) {
+                    case CAPTURE_LOCAL: action = R.string.webdav_action_capture_local; break;
+                    case APPLY_LOCAL: action = R.string.webdav_action_apply_local; break;
+                    default: action = R.string.webdav_action_local_storage; break;
+                }
+                break;
             case CANCELLED: action = R.string.webdav_cancelled; break;
             case VERIFY_MISMATCH: action = R.string.webdav_error_verification; break;
             case FORMAT: action = R.string.webdav_error_format; break;
@@ -391,6 +415,12 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         if ("format".equals(code)) return R.string.webdav_error_format;
         if ("cancelled".equals(code)) return R.string.webdav_cancelled;
         if ("refresh".equals(code) || "Conflict versions changed. Sync again to refresh conflicts.".equals(code)) return R.string.webdav_error_refresh;
+        if ("settings_url".equals(code)) return R.string.webdav_settings_url;
+        if ("settings_username".equals(code)) return R.string.webdav_settings_username;
+        if ("settings_passphrase".equals(code)) return R.string.webdav_settings_passphrase;
+        if ("settings_credentials".equals(code)) return R.string.webdav_settings_credentials;
+        if ("settings_modules".equals(code)) return R.string.webdav_settings_modules;
+        if ("settings_length".equals(code)) return R.string.webdav_settings_length;
         if ("settings".equals(code)) return R.string.webdav_save_failed;
         if ("busy".equals(code)) return R.string.webdav_busy;
         return R.string.webdav_failed;

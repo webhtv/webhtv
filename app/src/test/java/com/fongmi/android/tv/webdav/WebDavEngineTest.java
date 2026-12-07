@@ -22,6 +22,51 @@ public class WebDavEngineTest {
     private static final String REC = "db/history/a";
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void privateStateFailureStopsBeforeAnyRequest() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavEngine engine = engine(temp.newFile(), cloud, new Store(), "actor");
+            WebDavDiagnostic diagnostic = assertThrows(WebDavDiagnostic.Failure.class,
+                    () -> engine.run(SETTINGS_ONLY, NONE)).diagnostic;
+            assertEquals(WebDavDiagnostic.Stage.PREPARE_LOCAL, diagnostic.stage);
+            assertEquals(WebDavDiagnostic.Reason.LOCAL_IO, diagnostic.reason);
+            assertEquals(0, diagnostic.httpStatus);
+            assertEquals(0, cloud.server.getRequestCount());
+        }
+    }
+
+    @Test public void localCaptureFailureAfterGetIsNotNetworkFailure() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store store = new Store();
+            store.captureFailure = new IOException("private/path credential=secret");
+            WebDavEngine engine = engine(cloud, store);
+            WebDavDiagnostic.Failure failure = assertThrows(WebDavDiagnostic.Failure.class,
+                    () -> engine.run(SETTINGS_ONLY, NONE));
+            assertEquals(WebDavDiagnostic.Stage.CAPTURE_LOCAL, failure.diagnostic.stage);
+            assertEquals(WebDavDiagnostic.Reason.LOCAL_IO, failure.diagnostic.reason);
+            assertEquals(0, failure.diagnostic.httpStatus);
+            assertNull(failure.getCause());
+            assertFalse(failure.getMessage().contains("secret"));
+            assertEquals(1, cloud.server.getRequestCount());
+            assertEquals("GET", cloud.server.takeRequest().getMethod());
+        }
+    }
+
+    @Test public void invalidIndexKeepsSuccessfulHttpStatusAndEtagClass() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("private response body").addHeader("ETag", "\"private-tag\""));
+            WebDavTransport transport = new WebDavTransport(new OkHttpClient(), server.url("/test/").toString(), "", "");
+            WebDavEngine engine = new WebDavEngine(temp.newFolder(), new Store(), transport, "test".toCharArray(), "actor");
+            WebDavDiagnostic diagnostic = assertThrows(WebDavDiagnostic.Failure.class,
+                    () -> engine.run(SETTINGS_ONLY, NONE)).diagnostic;
+            assertEquals(WebDavDiagnostic.Stage.VERIFY_INDEX, diagnostic.stage);
+            assertEquals(WebDavDiagnostic.Reason.FORMAT, diagnostic.reason);
+            assertEquals(200, diagnostic.httpStatus);
+            assertEquals(WebDavDiagnostic.Etag.STRONG, diagnostic.etag);
+            assertEquals("stage=VERIFY_INDEX reason=FORMAT http=200 etag=STRONG", diagnostic.logLine());
+            assertEquals(1, server.getRequestCount());
+        }
+    }
+
     @Test public void partialHistorySyncsVerifiedLiveItemsAndDefersUnverifiedAndDeletedEntries() throws Exception {
         try (Cloud cloud = new Cloud()) {
             Store a = new Store(), b = new Store();
@@ -354,7 +399,10 @@ public class WebDavEngineTest {
             a.put(PREF, SETTINGS, "secret", 1);
             ea.run(SETTINGS_ONLY, NONE);
             WebDavEngine wrong = new WebDavEngine(temp.newFolder(), b, cloud.transport(), "wrong".toCharArray(), "peer");
-            assertThrows(Exception.class, () -> wrong.run(SETTINGS_ONLY, NONE));
+            WebDavDiagnostic diagnostic = assertThrows(WebDavDiagnostic.Failure.class,
+                    () -> wrong.run(SETTINGS_ONLY, NONE)).diagnostic;
+            assertEquals(WebDavDiagnostic.Stage.VERIFY_INDEX, diagnostic.stage);
+            assertEquals(WebDavDiagnostic.Reason.PASSPHRASE, diagnostic.reason);
             assertEquals(0, b.applies);
             WebDavEngine eb = engine(cloud, b);
             cloud.onObject = eb::cancel;
@@ -509,6 +557,7 @@ public class WebDavEngineTest {
         boolean skip;
         Runnable beforeApply;
         Runnable beforeCapture;
+        IOException captureFailure;
         boolean forceIncompleteHistory;
         final Set<String> partialHistory = new HashSet<>();
         final Map<String, WebDavModule> absentImplicitRoots = new HashMap<>();
@@ -516,7 +565,8 @@ public class WebDavEngineTest {
             items.put(key, new WebDavItem(key, module, value.getBytes(StandardCharsets.UTF_8), time, binding));
         }
         String value(String key) { return items.containsKey(key) ? new String(items.get(key).data, StandardCharsets.UTF_8) : null; }
-        @Override public WebDavSnapshot capture(Set<WebDavModule> selected) {
+        @Override public WebDavSnapshot capture(Set<WebDavModule> selected) throws IOException {
+            if (captureFailure != null) throw captureFailure;
             Map<String, WebDavItem> copied = new TreeMap<>();
             for (WebDavItem item : items.values()) if (WebDavModule.enables(item.key, item.module, selected)) copied.put(item.key, item);
             if (beforeCapture != null) beforeCapture.run();
