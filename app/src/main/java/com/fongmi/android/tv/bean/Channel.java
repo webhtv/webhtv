@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.bean;
 
+import com.github.catvod.utils.Auth;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,6 +32,16 @@ import java.util.Map;
 import java.util.Objects;
 
 public class Channel {
+
+    private transient Auth.Context auth;
+
+    public Auth.Context getAuth() {
+        return auth;
+    }
+
+    public void setAuth(Auth.Context auth) {
+        this.auth = auth;
+    }
 
     @SerializedName("urls")
     private List<String> urls;
@@ -357,6 +368,7 @@ public class Channel {
     }
 
     public void live(Live live) {
+        this.auth = live.getAuth();
         if (!live.getUa().isEmpty() && getUa().isEmpty()) setUa(live.getUa());
         if (!live.getClick().isEmpty() && getClick().isEmpty()) setClick(live.getClick());
         if (!live.getHeader().isEmpty() && getHeader().isEmpty()) setHeader(live.getHeader());
@@ -376,6 +388,7 @@ public class Channel {
     }
 
     public Channel copy(Channel item) {
+        setAuth(item.getAuth());
         setCatchup(item.getCatchup());
         setReferer(item.getReferer());
         setTvgName(item.getTvgName());

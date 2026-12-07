@@ -268,7 +268,7 @@ public class ExoPlayerEngine implements PlayerEngine {
         var hdr = dolbyVisionPlaybackState.snapshot();
         if (hdr.hdr10FallbackActive() || hdr.p81ConversionActive()) return false;
         try {
-            MediaItem item = ExoUtil.getMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
+            MediaItem item = ExoUtil.getExoMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
             var source = localLease == null ? ExoUtil.createQueuedVodSource(item, assSession)
                     : ExoUtil.createQueuedVodSource(item, assSession, localLease);
             queuedProxyLease = localLease;
@@ -1436,12 +1436,14 @@ public class ExoPlayerEngine implements PlayerEngine {
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "prepare position=%d decode=%d format=%s originalFormat=%s play=%s", position, decode, activeFormat, spec.getFormat(), playWhenReady);
         ExoPerformanceSetting.beginAutoSession();
         if (!playWhenReady) player.pause();
-        MediaItem item = ExoUtil.getMediaItem(spec.copyWithFormat(activeFormat), decode);
+        MediaItem item = ExoUtil.getExoMediaItem(spec.forExo(activeFormat), decode);
         item = com.fongmi.android.tv.player.exo.ExoDiagnosticCollector.prepare(player, item, spec.getPlaybackTraceId());
         subtitleSession.reset();
         item = com.fongmi.android.tv.player.exo.NextEpisodePreload.enableStartupCache(item, position);
-        player.setMediaItem(item, position);
-        preCache.start(player, item, spec.getPlaybackTraceId(), spec.getPlaybackRoute());
+        var live = spec.getAuth() == null ? null : new MediaSourceFactory.LiveSession(spec.getAuth());
+        if (live == null) player.setMediaItem(item, position);
+        else player.setMediaSource(live.createMediaSource(item, dolbyVisionPlaybackState, assSession), position);
+        preCache.start(player, item, spec.getPlaybackTraceId(), spec.getPlaybackRoute(), live);
         player.prepare();
         if (playWhenReady) player.play();
     }

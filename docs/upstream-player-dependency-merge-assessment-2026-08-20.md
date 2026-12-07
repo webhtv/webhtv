@@ -2,6 +2,14 @@
 
 审计日期：2026-08-20（Asia/Shanghai）
 
+## 独立应用功能（不改变 Exo / MPV 上游任务顺序）
+
+- 来源 `C-WEBDAV-FULL`：[当前项目全模块加密 WebDAV 同步](C-WEBDAV-FULL-encrypted-sync.md)。2026-12-06 用户明确当前项目、同级独立入口、全模块、冲突保护、端到端加密和仅前台自动；已完成组合回归与 TV 实机验证，不涉及播放器依赖或二进制更新。
+
+- 来源 C-WEBDAV-HTTP：已完成显式 HTTP 兼容，26 项定向回归与 TV ARM64 打包通过；记录见同一 WebDAV 任务文档。用户选择保留弹窗手势，不涉及播放器。
+
+## Recovery anchor
+
 - 2026-12-05 来源 `AV-DIAG-01` [输入指纹与MPV加载时序补强](AV-DIAG-01-playback-diagnostics.md#18-输入指纹与mpv加载时序补强2026-12-05)：来源目标 `851db96e865d763d48df7f00b3690d9c440c8666`，不改native；来源40项测试/设备记录不代表本地验收。本地整合、回归与提交/tag归 [C136](C136-upstream-sync-silent1566-merge.md)。
 
 - 2026-12-02 来源移动端音频小窗记录：[手机音频小窗](MOBILE-AUDIO-MINI-player.md)；当前分支整合/验证见 C132，来源设备结论不代表本地验收。
@@ -15,6 +23,10 @@
 - 历史完整评估：仓库历史提交 `3b346c85d0a3fb8e6078e4dbe4511f3aa15795a0` 中的同名文件；主线提交 `784b90420d646eb6c7ddcc63ad622a92c65b02b4` 删除了根目录本地任务文档，因此本分支保留稳定任务索引与当前实施需要的记录。
 - 源码合并：第三轮目标为 `fish2018/webhtv:main@fc62397591701b2232ae7de4f50a032bd7742064`；2026-09-19 第五轮目标为 `2623cb812ea842b676bc7d8db699c1a7e70b8e1e`，唯一文档冲突已按本地索引结构解决，详见 [C4-main-upstream-merge.md](C4-main-upstream-merge.md)。
 - 下一步：完成定向验证后由当前 guard 原子提交本轮已验证改动并创建本地恢复 tag，不推送，详见 [E9-3-exo-dv5-vulkan-renderer.md](E9-3-exo-dv5-vulkan-renderer.md) 与 [P9-MPV-BLURAY-MENU.md](P9-MPV-BLURAY-MENU.md)。
+
+## C138 · dev1 合并 Silent1566 最新改动（2026-12-07）
+
+- 用户授权合入 `webhtv/webhtv:Silent1566@dd60007d49f76a76c0e5e408b8ce88e6657c4c38`，基线 `bf65a136d2854baf7ef7884c9281b750294a852e`；26提交处置、适配、保护项、验收和回退归 [C138](C138-upstream-sync-silent1566-merge.md)。当前状态：整合与本地验证进行中；来源设备记录不代表本机验收。
 
 ## 稳定任务 ID 与唯一文档索引
 
