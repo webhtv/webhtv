@@ -37,8 +37,7 @@
     <string name="web_player_token_custom">自定义令牌</string>
     <string name="web_player_token_auto">自动生成</string>
     <string name="web_player_token_hint">6–64 位字母、数字、下划线或短横线</string>
-    <string name="web_player_token_length_hint">长度 6–64</string>
-    <string name="web_player_token_length_error">长度必须是 6–64</string>
+    <string name="web_player_token_length_value">生成 %1$d 位</string>
     <string name="web_player_token_done">令牌已更新，旧链接立即失效</string>
     <string name="web_player_regen_done">令牌已更新，旧链接立即失效</string>
     <string name="web_player_no_server">本地服务尚未就绪，请先播放一次或打开管理页面，再回来查看。</string>

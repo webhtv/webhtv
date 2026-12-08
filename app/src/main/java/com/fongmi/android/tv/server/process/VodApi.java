@@ -566,6 +566,9 @@ public class VodApi implements Process {
                 item.addProperty("searchable", site.isSearchable() ? 1 : 0);
                 item.addProperty("quickSearch", site.isQuickSearch() ? 1 : 0);
                 item.addProperty("filterable", 1);
+                // WebHome 站点不走视频列表，网页端需要知道它应该打开网页首页。
+                item.addProperty("webHome", site.hasHomePage());
+                if (site.hasHomePage()) item.addProperty("homePage", site.getHomePage());
                 // 站点自己的展示样式（rect 横图 / oval 圆图 / list 文字列表 + 宽高比），
                 // 网页端据此决定卡片是横图还是竖图、标题是否换行，跟 App 保持一致。
                 Style style = site.getStyle(null);

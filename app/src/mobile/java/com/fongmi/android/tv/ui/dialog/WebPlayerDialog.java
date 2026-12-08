@@ -11,6 +11,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
@@ -168,22 +169,60 @@ public final class WebPlayerDialog {
         }
 
         private void autoToken() {
-            EditText input = new EditText(activity);
-            input.setSingleLine(true);
-            input.setInputType(InputType.TYPE_CLASS_NUMBER);
-            input.setHint(R.string.web_player_token_length_hint);
-            input.setText("16");
+            LinearLayout box = new LinearLayout(activity);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(20), dp(8), dp(20), 0);
+
+            TextView value = new TextView(activity);
+            value.setTextSize(16);
+            value.setTypeface(Typeface.DEFAULT_BOLD);
+            value.setGravity(Gravity.CENTER_HORIZONTAL);
+            value.setText(activity.getString(R.string.web_player_token_length_value, 6));
+            box.addView(value);
+
+            SeekBar bar = new SeekBar(activity);
+            bar.setMax(58);
+            bar.setProgress(0);
+            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    value.setText(activity.getString(R.string.web_player_token_length_value, 6 + progress));
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                }
+            });
+            box.addView(bar, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout range = new LinearLayout(activity);
+            range.setOrientation(LinearLayout.HORIZONTAL);
+            TextView min = new TextView(activity);
+            min.setTextSize(12);
+            min.setTextColor(Color.parseColor("#98A2B3"));
+            min.setText("6");
+            range.addView(min, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            TextView max = new TextView(activity);
+            max.setTextSize(12);
+            max.setTextColor(Color.parseColor("#98A2B3"));
+            max.setGravity(Gravity.END);
+            max.setText("64");
+            range.addView(max, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            box.addView(range);
+
             new MaterialAlertDialogBuilder(activity)
                     .setTitle(R.string.web_player_token_auto)
-                    .setView(input)
+                    .setView(box)
                     .setPositiveButton(R.string.dialog_positive, (d, w) -> {
-                        int length;
-                        try {
-                            length = Integer.parseInt(input.getText().toString().trim());
-                        } catch (Throwable e) {
-                            Notify.show(R.string.web_player_token_length_error);
-                            return;
-                        }
+                        // 滑块范围是 6–64：max=58 对应进度 0–58，长度 = 6 + progress。
+                        int length = 6 + bar.getProgress();
                         String token = WebPlayerToken.generate(length);
                         if (TextUtils.isEmpty(token)) {
                             Notify.show(R.string.web_player_token_limit);

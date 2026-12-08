@@ -37,8 +37,7 @@
     <string name="web_player_token_custom">自訂權杖</string>
     <string name="web_player_token_auto">自動產生</string>
     <string name="web_player_token_hint">6–64 位字母、數字、底線或短橫線</string>
-    <string name="web_player_token_length_hint">長度 6–64</string>
-    <string name="web_player_token_length_error">長度必須是 6–64</string>
+    <string name="web_player_token_length_value">產生 %1$d 位</string>
     <string name="web_player_token_done">權杖已更新，舊連結立即失效</string>
     <string name="web_player_regen_done">權杖已更新，舊連結立即失效</string>
     <string name="web_player_no_server">本機服務尚未就緒，請先播放一次或開啟管理頁面，再回來查看。</string>

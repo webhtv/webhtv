@@ -13,12 +13,16 @@ import com.github.catvod.utils.Util;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 public class WebHomeExtension {
@@ -26,6 +30,8 @@ public class WebHomeExtension {
     public static final String RUN_AT_START = "document-start";
     public static final String RUN_AT_END = "document-end";
     public static final String RUN_AT_IDLE = "document-idle";
+
+    private static final Map<String, String> ASSET_CACHE = new ConcurrentHashMap<>();
 
     private final List<String> cspKeyRegex;
     private final List<String> excludeCspKeyRegex;
@@ -80,6 +86,55 @@ public class WebHomeExtension {
         for (String js : list(object, "js")) addScript(builder, resolve(baseUrl, js));
         if (builder.scripts.isEmpty()) return null;
         return new WebHomeExtension(builder);
+    }
+
+    /**
+     * 内置扩展：脚本从 APK assets 的密文资源读取，运行时解密，不依赖网络和站点配置。
+     * 外部配置里存在同 id 或同特征脚本时，注册表会跳过内置版本，让外部配置覆盖。
+     */
+    public static WebHomeExtension builtin(String id, String name, String version, String runAt, String assetPath) {
+        String code = readAsset(assetPath);
+        if (TextUtils.isEmpty(code)) return null;
+        Builder builder = new Builder();
+        builder.id = id;
+        builder.name = name;
+        builder.version = version;
+        builder.runAt = runAt(runAt);
+        builder.defaultEnabled = true;
+        builder.siteScoped = false;
+        builder.remote = false;
+        builder.order = 0;
+        builder.scripts.add(code);
+        return new WebHomeExtension(builder);
+    }
+
+    /** 外部配置里的脚本是否已经包含某个特征串，用于判断内置脚本是否需要兜底。 */
+    public boolean containsScript(String marker) {
+        if (TextUtils.isEmpty(marker)) return false;
+        for (String script : scripts) if (script != null && script.contains(marker)) return true;
+        return false;
+    }
+
+    private static String readAsset(String path) {
+        if (TextUtils.isEmpty(path)) return "";
+        String cached = ASSET_CACHE.get(path);
+        if (cached != null) return cached;
+        try (InputStream input = App.get().getAssets().open(path);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            String text = WebHomeAssetCipher.decrypt(output.toByteArray());
+            if (TextUtils.isEmpty(text)) {
+                SpiderDebug.log("webhome-ext", "builtin asset decrypt failed path=%s", path);
+                return "";
+            }
+            ASSET_CACHE.put(path, text);
+            return text;
+        } catch (Throwable e) {
+            SpiderDebug.log("webhome-ext", "builtin asset read failed path=%s error=%s", path, e.getMessage());
+            return "";
+        }
     }
 
     public String getId() {
@@ -141,7 +196,9 @@ public class WebHomeExtension {
     }
 
     public boolean matches(String siteKey) {
-        boolean include = (siteScoped && cspKeyRegex.isEmpty()) || matchesAny(cspKeyRegex, siteKey);
+        // cspKeyRegex 为空表示不限制站点：内置/全局扩展正是这种形态。
+        // siteScoped 只描述来源范围，不能参与匹配，否则内置扩展会永远 unmatched。
+        boolean include = cspKeyRegex.isEmpty() || matchesAny(cspKeyRegex, siteKey);
         return include && !matchesAny(excludeCspKeyRegex, siteKey);
     }
 

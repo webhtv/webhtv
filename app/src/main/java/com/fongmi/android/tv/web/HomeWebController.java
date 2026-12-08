@@ -135,10 +135,14 @@ public class HomeWebController {
     private Map<String, String> pageHeaders = Collections.emptyMap();
     private String documentStartKey;
     private String defaultUserAgent;
+    private volatile boolean hiddenInstance;
+    private volatile String pendingHiddenUrl;
     private String homePage;
     private String homeIdentity;
-    private String lastPageUrl;
+    private volatile String lastPageUrl;
+    private volatile String finishedPageUrl;
     private final Set<String> sniffedUrls = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.List<SniffedMedia> sniffedMedia = new java.util.concurrent.CopyOnWriteArrayList<>();
     private WebHomeRawAdapter rawAdapter;
     private WebHomeViewport viewport = WebHomeViewport.EMPTY;
     private String lastViewportKey;
@@ -567,11 +571,35 @@ public class HomeWebController {
      */
     public boolean loadHidden(Site site, String url) {
         if (site == null || !site.hasHomePage() || TextUtils.isEmpty(url)) return false;
+        hiddenInstance = true;
         WebHomeTarget target = WebHomeTarget.resolve(site);
         if (target == null) return false;
         if (!loadResolved(site, target, WebThemeRoute.EMPTY, true)) return false;
-        loadUrl(url);
+        // 等站点首页/入口页加载完成后再跳目标页：两个 load 同时下发会让部分站点
+        // 在入口页还没种下 Cookie 时直接返回 500。
+        pendingHiddenUrl = url;
+        // 这个站点的 /enter 经常因为广告请求一直不触发 onPageFinished；
+        // 不能只靠页面回调，入口页拉起后固定再补一次目标页导航。
+        webView.postDelayed(() -> loadPendingHiddenNow(webView, webView.getUrl()), 1_800L);
         return true;
+    }
+
+    /** 隐藏实例：入口页已经可见/完成/超时前，把等待的目标页真正加载进去。 */
+    private void loadPendingHiddenNow(WebView view, String currentUrl) {
+        if (!hiddenInstance || view == null || view != webView) return;
+        if (TextUtils.isEmpty(currentUrl)) return;
+        if (!currentUrl.startsWith("http://") && !currentUrl.startsWith("https://")) return;
+        String pending = pendingHiddenUrl;
+        if (TextUtils.isEmpty(pending) || TextUtils.equals(currentUrl, pending)) return;
+        pendingHiddenUrl = null;
+        SpiderDebug.log("webhome-page", "pending target load from=%s to=%s view=%dx%d shown=%s",
+                safeLogUrl(currentUrl), safeLogUrl(pending), view.getWidth(), view.getHeight(), view.isShown());
+        view.post(() -> loadUrl(pending));
+    }
+
+    /** 隐藏实例只做抓页/解析，页面里的播放和导航不能把 App 拉起。 */
+    public boolean isHiddenInstance() {
+        return hiddenInstance;
     }
 
     /** 隐藏实例的解析入口：与网页里点击剧集走的是同一套逻辑。 */
@@ -943,6 +971,41 @@ public class HomeWebController {
 
     public void evaluate(String script, ValueCallback<String> callback) {
         webView.post(() -> webView.evaluateJavascript(script, callback));
+    }
+
+    /** 当前这个地址的页面加载是否已经触发 onPageFinished。 */
+    public boolean isPageFinished(String url) {
+        return !TextUtils.isEmpty(url) && TextUtils.equals(url, finishedPageUrl);
+    }
+
+    /** 当前 WebView 实际停留的地址；隐藏实例抓页面时用它补 &lt;base&gt;。 */
+    public String getCurrentUrl() {
+        try {
+            String current = webView == null ? "" : webView.getUrl();
+            // 隐藏实例从入口页跳到播放页时，getUrl() 在 onPageFinished 前可能短暂为空；
+            // 这时用最近一次真正下发的 URL，避免等待目标页时把当前页判空。
+            if (TextUtils.isEmpty(current) || "about:blank".equals(current)) current = lastPageUrl;
+            return TextUtils.isEmpty(current) ? "" : current;
+        } catch (Throwable e) {
+            return TextUtils.isEmpty(lastPageUrl) ? "" : lastPageUrl;
+        }
+    }
+
+    /** 本次页面加载中被原生 shouldInterceptRequest 命中的媒体，用于隐藏解析兜底。 */
+    public java.util.List<SniffedMedia> getSniffedMedia() {
+        return new java.util.ArrayList<>(sniffedMedia);
+    }
+
+    public static final class SniffedMedia {
+        public final String url;
+        public final String method;
+        public final Map<String, String> headers;
+
+        SniffedMedia(String url, String method, Map<String, String> headers) {
+            this.url = url;
+            this.method = method;
+            this.headers = headers;
+        }
     }
 
     public void dispatchDebugConsole(String level, String message) {
@@ -1652,6 +1715,11 @@ public class HomeWebController {
                 bridgeReady = false;
                 sdkReady = false;
                 resetSniffedMedia();
+                if (hiddenInstance) {
+                    // 隐藏实例共用同一 WebView 存储；不清掉全局列表，内置 items() 会把
+                    // 很久以前播放过的直链恢复回来，导致所有剧集都命中同一个旧地址。
+                    view.evaluateJavascript("try{window.__fmHiddenNoRestore=true;}catch(e){}", null);
+                }
                 int generation;
                 synchronized (themeStateLock) {
                     generation = themeSession.invalidate();
@@ -1662,10 +1730,19 @@ public class HomeWebController {
                         currentTarget, url, WebThemeRuntimeDiagnostics.Reason.NONE, 0);
                 listener.onWebRequest("PAGE", safeLogUrl(url), true);
                 lastPageUrl = url;
+                finishedPageUrl = null;
                 lastViewportKey = "";
                 injectedExtensions.clear();
                 markDocumentStartInjected();
                 listener.onWebLoading();
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                super.onPageCommitVisible(view, url);
+                // 这个站的广告请求一直不结束，onPageFinished 可能永远不来；
+                // 入口页 DOM 已可见就排一次目标页跳转，避免隐藏实例一直停在 /enter。
+                if (hiddenInstance) view.postDelayed(() -> loadPendingHiddenNow(view, url), 1_200L);
             }
 
             @Override
@@ -1687,6 +1764,8 @@ public class HomeWebController {
                 }
                 loadTimeoutRecoveries = 0;
                 lastPageUrl = url;
+                finishedPageUrl = url;
+                if (hiddenInstance) loadPendingHiddenNow(view, url);
                 injectSdk();
                 focusWebView("page-finished");
                 listener.onWebReady();
@@ -1953,7 +2032,20 @@ public class HomeWebController {
     private void pushSniffedMedia(String url, String method, Map<String, String> requestHeaders) {
         if (!Setting.isWebHomeSniffer()) return;
         if (TextUtils.isEmpty(url) || !Sniffer.isVideoFormat(url)) return;
+        // 先按请求排队，关键词命中在读取队列时判断；避免在拦截阶段漏掉随后才能判断的媒体。
         if (!sniffedUrls.add(url)) return;
+        Map<String, String> storedHeaders = new HashMap<>();
+        if (requestHeaders != null) {
+            for (Map.Entry<String, String> entry : requestHeaders.entrySet()) {
+                String key = entry.getKey();
+                String value = entry.getValue();
+                if (key == null || value == null) continue;
+                String lower = key.toLowerCase();
+                if ("cookie".equals(lower) || "host".equals(lower) || "content-length".equals(lower)) continue;
+                storedHeaders.put(key, value);
+            }
+        }
+        if (sniffedMedia.size() < 32) sniffedMedia.add(new SniffedMedia(url, method == null ? "GET" : method, storedHeaders));
         if (webView == null) return;
         try {
             org.json.JSONObject headers = new org.json.JSONObject();
@@ -1994,6 +2086,7 @@ public class HomeWebController {
     private void resetSniffedMedia() {
         try {
             sniffedUrls.clear();
+            sniffedMedia.clear();
         } catch (Throwable ignored) {
         }
     }

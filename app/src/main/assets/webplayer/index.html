@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>webhtv网页播放器</title>
-<link rel="stylesheet" href="/webplayer/assets/style.css?v=202612061733">
+<link rel="stylesheet" href="/webplayer/assets/style.css?v=202612081420">
 </head>
 <body>
 <div id="app">
@@ -37,8 +37,25 @@
 
     <div id="banner" class="banner" hidden></div>
 
+    <div id="webhome" class="webhome" hidden>
+        <div class="webhome-head">
+            <span id="webhomeTitle" class="webhome-title">WebHome</span>
+            <div class="webhome-actions">
+                <button id="webhomeReload" class="ghost" type="button">刷新</button>
+                <input id="webhomeMediaFilter" class="webhome-filter" type="text" value="m3u8" autocomplete="off" spellcheck="false" title="媒体关键词：空值不限制，# 分隔多个关键词，任一命中即成功，! 开头为排除词">
+                <button id="webhomeSniff" class="ghost" type="button">嗅探</button>
+                <button id="webhomeEpisodes" class="ghost" type="button">剧集</button>
+                <button id="webhomeOpen" class="ghost" type="button">新窗</button>
+                <button id="webhomeClose" class="ghost" type="button">关闭</button>
+            </div>
+        </div>
+        <div id="webhomeMsg" class="webhome-msg" hidden></div>
+        <iframe id="webhomeFrame" class="webhome-frame" title="WebHome 页面" sandbox="allow-scripts allow-forms allow-same-origin" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+    </div>
+
     <main id="main">
         <div id="cats" class="cats"></div>
+        <div id="filters" class="filters" hidden></div>
         <div id="grid" class="grid"></div>
         <div id="pager" class="pager" hidden>
             <button id="prevPage" class="ghost">上一页</button>
@@ -73,6 +90,8 @@
                     <button id="btnEpisodes" class="ghost" type="button">选集</button>
                     <button id="btnPrev" class="ghost" type="button">上一集</button>
                     <button id="btnNext" class="ghost" type="button">下一集</button>
+                    <button id="btnIntro" class="ghost" type="button" title="把当前位置记为本剧片头">片头</button>
+                    <button id="btnOutro" class="ghost" type="button" title="把当前位置记为本剧片尾起点">片尾</button>
                     <select id="speedSelect" class="speed-select" title="播放速度">
                         <option value="0.5">0.5×</option>
                         <option value="0.75">0.75×</option>
@@ -100,6 +119,7 @@
             </div>
             <div id="episodeSheet" class="episode-sheet" hidden>
                 <div class="episode-sheet-head"><span id="epSheetTitle">选集</span><button id="epSheetClose" class="ghost" type="button">关闭</button></div>
+                <div id="epSheetLines" class="episode-sheet-lines" hidden></div>
                 <div id="epSheetList" class="episode-sheet-list"></div>
             </div>
             <div id="gestureHud" class="gesture-hud" hidden></div>
@@ -117,6 +137,7 @@
                 <label class="fallback-remember"><input id="fbRemember" type="checkbox"> 以后自动交给本机播放器</label>
             </div>
         </div>
+        <div id="playerLines" class="player-lines" hidden></div>
         <div id="episodes" class="episodes"></div>
     </div>
 
@@ -141,6 +162,6 @@
 <script src="/webplayer/assets/hls.min.js"></script>
 <script src="/webplayer/assets/flv.min.js"></script>
 <script src="/webplayer/assets/mpegts.js"></script>
-<script src="/webplayer/assets/app.js?v=202612061733"></script>
+<script src="/webplayer/assets/app.js?v=202612081600"></script>
 </body>
 </html>

@@ -159,6 +159,22 @@ select:focus, input:focus { border-color: var(--accent-on); }
 
 .cats { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 
+/* 分类筛选：跟在分类 chip 下面，横向可滚动，避免多个下拉把页面撑高 */
+.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: -4px 0 12px; }
+.filter-group {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0; padding: 4px 6px;
+    background: #131820; border: 1px solid var(--line); border-radius: 6px;
+}
+.filter-group > span { font-size: 12px; color: var(--dim); white-space: nowrap; }
+.filter-select {
+    min-width: 64px; max-width: 34vw;
+    padding: 3px 4px; border: 0; background: transparent;
+    color: var(--text); font-size: 13px;
+}
+.filter-select:focus { border-color: transparent; }
+.filter-reset { padding: 4px 10px; font-size: 12px; }
+
 .chip {
     background: #131820;
     color: var(--dim);
@@ -347,6 +363,7 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .fallback-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .fallback-remember { color: var(--dim); font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .episodes { padding: 10px 12px; display: flex; gap: 8px; flex-wrap: wrap; overflow: auto; flex: none; max-height: 28vh; }
+.player-lines { padding: 8px 12px 0; display: flex; gap: 8px; flex-wrap: wrap; overflow: auto; flex: none; max-height: 18vh; }
 .chip.group-chip { border-style: dashed; }
 
 .loading { position: fixed; right: 14px; bottom: 14px; background: var(--panel); border: 1px solid var(--line); padding: 7px 12px; border-radius: 6px; color: var(--dim); font-size: 12px; z-index: 30; }
@@ -373,6 +390,9 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .episode-sheet { position: absolute; right: 12px; bottom: 74px; z-index: 31; width: min(92%, 560px); max-height: 46vh; overflow: auto; padding: 10px 12px; border-radius: 12px; background: rgba(10,14,22,.95); border: 1px solid rgba(255,255,255,.14); }
 .episode-sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 13px; color: #dbe3ef; }
 .episode-sheet-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.episode-sheet-lines { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.episode-sheet-lines .chip { border-color: rgba(120,190,255,.34); }
+.episode-sheet-lines[hidden] { display: none; }
 .settings-box { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60; width: min(94%, 620px); max-height: 84vh; overflow: auto; padding: 14px 16px; border-radius: 12px; background: rgba(10,14,22,.97); border: 1px solid rgba(255,255,255,.16); color: #dbe3ef; }
 .settings-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; }
 .settings-title { margin: 14px 0 6px; color: #9fb3c8; font-size: 12px; }
@@ -384,3 +404,53 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .card-name { margin: 8px 0 0; font-size: 13px; color: #dbe3ef; }
 .card-remark { margin: 2px 0 0; font-size: 11px; color: var(--dim); }
 .card-del { position: absolute; right: 6px; top: 6px; padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.66); color: #ffd7d7; font-size: 11px; }
+
+/* WebHome：站点选择后切整页网页，不再复用视频列表容器。 */
+.webhome {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+}
+.webhome-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+}
+.webhome-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    font-weight: 600;
+}
+.webhome-actions { display: flex; gap: 6px; flex: none; }
+.webhome-actions .ghost { padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+.webhome-filter { width: 96px; height: 24px; padding: 2px 6px; border: 1px solid rgba(255,255,255,.22); border-radius: 5px; background: rgba(255,255,255,.06); color: #e6edf5; font-size: 12px; outline: none; }
+.webhome-filter:focus { border-color: #5aa9ff; background: rgba(255,255,255,.1); }
+@media (max-width: 520px) {
+    .webhome-head { gap: 6px; padding: 6px 8px; }
+    .webhome-actions { gap: 4px; }
+    .webhome-actions .ghost { padding: 3px 6px; font-size: 11px; }
+    .webhome-title { font-size: 12px; }
+}
+.webhome-frame {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    border: 0;
+    background: #fff;
+}
+.webhome-msg {
+    padding: 10px 12px;
+    color: var(--dim);
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+}

@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
  * 【跨域的正确含义】
  * 指的是「点击后打开的新页面属于别的站点」，即 &lt;a href&gt; 指向外站，
  * 不是图片资源跨域。影视站的广告几乎必然是外跳链接。
- * JS 层（webhome-adblock.js）负责隐藏这些 &lt;a&gt; 及其容器，
+ * JS 层内置广告过滤脚本负责隐藏这些 &lt;a&gt; 及其容器，
  * 原生层负责 JS 挡不住的部分：location.href= 强制跳转、window.open 弹窗、
  * 以及按域名清单直接断掉广告资源请求。
  *

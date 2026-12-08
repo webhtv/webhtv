@@ -3,16 +3,26 @@ package com.fongmi.android.tv.server.webplayer;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.api.config.VodSiteCatalog;
+import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.share.SmbShareController;
 import com.fongmi.android.tv.smb.SmbClient;
 import com.fongmi.android.tv.smb.SmbCredentialStore;
 import com.fongmi.android.tv.server.impl.Process;
+import com.fongmi.android.tv.web.HeaderPolicy;
+import com.fongmi.android.tv.web.MediaKeywordFilter;
+import com.fongmi.android.tv.web.WebHomeHiddenResolver;
+import com.fongmi.android.tv.web.WebHomeLanding;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Asset;
+import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Prefers;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -57,6 +67,23 @@ public class WebPlayerApi implements Process {
     private static final String STREAM = PATH + "/stream";
     private static final String CENC = PATH + "/cenc";
     private static final String API = PATH + "/api";
+    /** 手机端 WebHome 推送过来的播放包：长轮询取最新一条。 */
+    private static final String PLAY = PATH + "/play";
+    /** 播放包里只有剧集页链接时，由手机端 WebView 现场解析成媒体直链。 */
+    private static final String EPISODE = PATH + "/episode";
+    /** WebHome 站点：手机端加载并过滤网页，返回临时 HTML 链接。 */
+    private static final String HOME = PATH + "/home";
+    /** WebHome 前端按钮：只对用户当前页面做一次内置嗅探，不再逐页代理。 */
+    private static final String SNIFF = PATH + "/sniff";
+    /** WebHome 前端“剧集”按钮：只用上一版 HTML 剧集提取，不解析媒体。 */
+    /** 同一站点只探一次网关 cookie，避免每个页面都去抓根路径。 */
+    private static final java.util.Set<String> GATEWAY_SEEDED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static final String EPISODES = PATH + "/episodes";
+    /** 临时 HTML 页面本身，使用随机 pageId 作为能力凭证，不依赖浏览器 Cookie。 */
+    private static final String HOME_VIEW = PATH + "/home/view";
+    /** 同源导航代理：用 pageId 做能力凭证，按目标同站 URL 现场抓原始 HTML 再注入桥。 */
+    private static final String HOME_PAGE = PATH + "/home/page";
     private static final String ASSETS = PATH + "/assets/";
     private static final String PROBE = PATH + "/probe";
     private static final String HANDOFF = PATH + "/playlist.m3u";
@@ -81,6 +108,8 @@ public class WebPlayerApi implements Process {
     private static final java.util.Map<String, Object[]> PROBE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
+    private static final String MOBILE_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     private static final String MIME_M3U8 = "application/vnd.apple.mpegurl; charset=utf-8";
     /** 当前请求使用的令牌；生成播放链接和写 Cookie 时都沿用它，避免多令牌时串到别的身份。 */
     private static final ThreadLocal<String> REQUEST_TOKEN = new ThreadLocal<>();
@@ -99,14 +128,32 @@ public class WebPlayerApi implements Process {
                 SpiderDebug.log(TAG, "disabled: %s", url);
                 return disabled();
             }
+            // 浏览器对同一地址会先发 HEAD 探活再发 GET。HEAD 只应有响应头，
+            // 不能进入 /home、/sniff 这类重处理器：它们内部的抓页锁会被 HEAD 占住，
+            // 紧随其后的 GET 拿到 null，前端看到的就是“加载失败”。
+            if ("HEAD".equalsIgnoreCase(session.getMethod() == null ? "" : session.getMethod().name())) {
+                Response head = NanoHTTPD.newFixedLengthResponse(Response.Status.OK,
+                        "application/octet-stream", "");
+                head.addHeader("Cache-Control", "no-store");
+                return head;
+            }
             // 静态资源不校验令牌：页面在带 k 的地址上打开后，浏览器若禁用 Cookie，
             // 至少前端脚本还能加载，接口与媒体流仍会 401 并给出明确提示。
             if (url.startsWith(ASSETS)) return asset(url.substring(ASSETS.length()));
+            // 临时页面用随机 pageId 做能力凭证：iframe 里跑的是站点源码，
+            // 不能把令牌放进 iframe URL，也不能要求沙箱 iframe 带 Cookie。
+            if (HOME_VIEW.equals(url)) return homeView(session);
+            if (HOME_PAGE.equals(url)) return homePage(session);
             String token = tokenOf(session);
             if (!WebPlayerToken.check(token)) return unauthorized();
             REQUEST_TOKEN.set(token);
             if (PATH.equals(url) || (PATH + "/").equals(url)) return page();
             if (API.equals(url)) return api(session);
+            if (HOME.equals(url)) return home(session);
+            if (SNIFF.equals(url)) return sniff(session);
+            if (EPISODES.equals(url)) return episodes(session);
+            if (PLAY.equals(url)) return play(session);
+            if (EPISODE.equals(url)) return episode(session);
             if (LOG.equals(url)) return clientLog(session);
             if (LIBRARY.equals(url)) return library(session, files, token);
             if (STORE.equals(url)) return store(session, files, token);
@@ -123,11 +170,1157 @@ public class WebPlayerApi implements Process {
             SpiderDebug.log(TAG, "not found: %s", url);
             return Nano.error(Response.Status.NOT_FOUND, "Not found");
         } catch (Throwable e) {
-            SpiderDebug.log(TAG, "doResponse error url=%s: %s", url, e.getMessage());
+            SpiderDebug.log(TAG, "doResponse error url=%s: %s", url, e.toString());
+            if (HOME.equals(url)) return jsonError(Response.Status.INTERNAL_ERROR, "Web player error");
             return Nano.error(Response.Status.INTERNAL_ERROR, "Web player error");
         } finally {
             REQUEST_TOKEN.remove();
         }
+    }
+
+    /**
+     * 手机端 WebHome 推送播放包。网页端带 since=上一次 rev 长轮询；
+     * 没有新包就挂起最多 25 秒，超时返回 204，前端重新发起下一轮。
+     */
+    private Response play(IHTTPSession session) throws Exception {
+        long since = parseLong(session.getParms().get("since"), 0L);
+        long deadline = System.currentTimeMillis() + 25000L;
+        while (System.currentTimeMillis() < deadline) {
+            WebPlayerPlayQueue.Snapshot snapshot = WebPlayerPlayQueue.latest(currentToken(), since);
+            if (snapshot != null) {
+                Response response = json(snapshot.json);
+                response.addHeader("Cache-Control", "no-store");
+                return response;
+            }
+            Thread.sleep(500L);
+        }
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.NO_CONTENT,
+                "application/json; charset=utf-8", "");
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    /**
+     * 前端“嗅探”按钮：用户把当前网页地址发过来，手机端只对这一页跑一次 WebView。
+     * 解析出媒体就返回播放包；页面里能找到剧集链接时，当前集带 mediaUrl，
+     * 其他集只带 pageUrl，前端点其他集时再走 /episode。
+     */
+    private Response sniff(IHTTPSession session) {
+        String page = session.getParms().get("u");
+        String siteKey = session.getParms().get("site");
+        String configKey = session.getParms().get("configKey");
+        String mediaFilter = parseMediaFilter(session);
+        if (TextUtils.isEmpty(page) || !(page.startsWith("http://") || page.startsWith("https://"))) {
+            return jsonError(Response.Status.BAD_REQUEST, "页面地址无效");
+        }
+        SpiderDebug.log(TAG, "sniff request site=%s filter=%s page=%s", siteKey, mediaFilter, shortUrl(page));
+        String current = page;
+        String filteredHtml = "";
+        Site site = null;
+        try {
+            if (TextUtils.isEmpty(configKey)) site = VodConfig.get().getSite(siteKey == null ? "" : siteKey);
+            else {
+                VodSiteCatalog.Catalog catalog = VodSiteCatalog.database().load(configKey);
+                site = catalog == null ? null : catalog.find(siteKey == null ? "" : siteKey);
+            }
+            if (site != null && !site.isEmpty() && site.hasHomePage()) {
+                String checked = sameSitePage(site, page, site.getHomePage());
+                if (TextUtils.isEmpty(checked)) return jsonError(Response.Status.BAD_REQUEST, "页面地址不属于当前站点");
+                current = checked;
+                // 不再先 fetch 整页 HTML：网页端嗅探完全交给隐藏 WebView 里的
+                // 内置脚本 items()/epPack()，与 App WebHome 走同一条链路。
+            }
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "sniff capture skipped page=%s error=%s", shortUrl(page), e.toString());
+        }
+        try {
+            JsonObject resolved = null;
+            // App 在前台时继续走可见的隐藏 WebHome；App 退到后台时 Activity 窗口不可见，
+            // WebView 里的播放器不会初始化。先用 Application Context 的无窗口 WebView
+            // 做一次纯请求拦截，截不到再回退原链路。
+            if (App.activity() == null) {
+                // 后台优先用 1px 悬浮窗：窗口真正可见，播放器才会初始化。
+                // 没授权时先退回无窗口 WebView；两者都不行才提示开权限。
+                boolean overlay = WebPageLiveResolver.hasOverlayPermission(App.get());
+                if (overlay) {
+                    resolved = sniffWithApplicationContext(current, mediaFilter, true);
+                    if (resolved != null) {
+                        SpiderDebug.log(TAG, "sniff background overlay ok page=%s", shortUrl(current));
+                    }
+                }
+                if (resolved == null) resolved = sniffWithApplicationContext(current, mediaFilter, false);
+                if (resolved == null && overlay) {
+                    SpiderDebug.log(TAG, "sniff background overlay/app-context failed, retry hidden webhome page=%s", shortUrl(current));
+                    resolved = resolveWithWebHome(siteKey, current, true, mediaFilter);
+                }
+                if (resolved == null && !overlay) {
+                    return jsonError(Response.Status.INTERNAL_ERROR,
+                            "App 在后台无法嗅探：请给 WebHTV 开启“显示在其他应用上层”权限后重试");
+                }
+            } else {
+                resolved = resolveWithWebHome(siteKey, current, true, mediaFilter);
+            }
+            String resolvedPage = resolved == null ? "" : Json.safeString(resolved, "pageUrl");
+            if (!TextUtils.isEmpty(resolvedPage)) current = resolvedPage;
+            JsonArray episodes = new JsonArray();
+            boolean sniffed = resolved != null && resolved.has("sniffed") && resolved.get("sniffed").getAsBoolean();
+            if (resolved != null && resolved.has("episodes") && resolved.get("episodes").isJsonArray()) {
+                episodes = resolved.getAsJsonArray("episodes");
+            }
+            // 内置嗅探扩展自己分的线路优先；它没分出来时，只保留当前媒体这一条，
+            // 不再用 Java HTML 正则补剧集，也不再逐集调用后端解析。
+            if (sniffed && episodes.size() == 0 && !TextUtils.isEmpty(Json.safeString(resolved, "url"))) {
+                JsonObject ep = new JsonObject();
+                ep.addProperty("flag", "线路1");
+                ep.addProperty("name", "当前线路");
+                ep.addProperty("pageUrl", current);
+                ep.addProperty("mediaUrl", Json.safeString(resolved, "url"));
+                episodes.add(ep);
+            }
+            String media = resolved == null ? "" : Json.safeString(resolved, "url");
+            Map<String, String> headers = HeaderPolicy.parse(resolved == null ? null : resolved.get("headers"));
+            // 后端只对当前页做一次内置嗅探；没嗅到 m3u8 就直接失败，
+            // 不再换剧集页重试，也不再走任何“后端兜底”。
+            if (TextUtils.isEmpty(media)) return jsonError(Response.Status.INTERNAL_ERROR, "没有嗅探到媒体地址");
+            String mark = currentEpisodeMark(episodes, current);
+            for (int i = 0; i < episodes.size(); i++) {
+                JsonObject ep = episodes.get(i).getAsJsonObject();
+                if (TextUtils.equals(Json.safeString(ep, "pageUrl"), current)) {
+                    ep.addProperty("mediaUrl", media);
+                    break;
+                }
+            }
+            JsonObject payload = new JsonObject();
+            String siteName = site == null ? "" : site.getName();
+            String title = firstNonEmpty(Json.safeString(resolved, "title"), htmlTitle(filteredHtml), siteName);
+            String cover = normalizeCover(firstNonEmpty(Json.safeString(resolved, "cover"), htmlCover(filteredHtml, current)), current);
+            payload.addProperty("vod_name", TextUtils.isEmpty(title) ? "网页播放" : title);
+            payload.addProperty("vod_pic", cover == null ? "" : cover);
+            payload.addProperty("mark", mark);
+            payload.addProperty("pageUrl", current);
+            payload.add("episodes", episodes);
+            JsonObject map = new JsonObject();
+            for (Map.Entry<String, String> entry : headers.entrySet()) map.addProperty(entry.getKey(), entry.getValue());
+            payload.add("headers", map);
+            JsonObject play = WebPlayerPlayQueue.build(currentToken(), payload);
+            if (play == null) return jsonError(Response.Status.INTERNAL_ERROR, "播放包生成失败");
+            if (resolved != null && resolved.has("mediaList") && resolved.get("mediaList").isJsonArray()) {
+                play.add("mediaList", resolved.getAsJsonArray("mediaList"));
+            }
+            // 请求头已经放进 payload.headers，由 build 统一写入 header store。
+            JsonObject result = new JsonObject();
+            result.add("play", play);
+            result.addProperty("pageUrl", current);
+            result.addProperty("media", media);
+            if (resolved != null && resolved.has("mediaList") && resolved.get("mediaList").isJsonArray()) {
+                result.add("mediaList", resolved.getAsJsonArray("mediaList"));
+            }
+            SpiderDebug.log(TAG, "sniff ok site=%s page=%s media=%s episodes=%s",
+                    siteKey, shortUrl(current), shortUrl(media), episodes.size());
+            return json(result.toString());
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "sniff failed page=%s: %s", shortUrl(current), e.getMessage());
+            return jsonError(Response.Status.INTERNAL_ERROR,
+                    e.getMessage() == null ? "网页嗅探失败" : e.getMessage());
+        }
+    }
+
+    /**
+     * 列表页/首页里找同站第一个详情页入口。只用于把“当前页”落到能解析媒体的页面，
+     * 不会把详情页写进播放队列。
+     */
+    private String firstDetailLink(String html, String pageUrl) {
+        if (TextUtils.isEmpty(html)) return "";
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?is)<a\\s+[^>]*href\\s*=\\s*([\"'])(.*?)\\1[^>]*>(.*?)</a>").matcher(html);
+        String baseHost = hostOf(pageUrl);
+        while (matcher.find()) {
+            String href = htmlDecode(matcher.group(2));
+            if (TextUtils.isEmpty(href)) continue;
+            String absolute;
+            try {
+                absolute = new java.net.URL(new java.net.URL(pageUrl), href).toString();
+            } catch (Throwable e) {
+                continue;
+            }
+            if (!absolute.startsWith("http")) continue;
+            if (!sameHostText(baseHost, hostOf(absolute))) continue;
+            String path;
+            try {
+                path = android.net.Uri.parse(absolute).getPath();
+            } catch (Throwable e) {
+                path = "";
+            }
+            path = path == null ? "" : path.toLowerCase(Locale.ROOT);
+            if (path.contains("/view") || path.contains("/detail") || path.contains("/voddetail")
+                    || path.startsWith("/vod/")) return absolute;
+        }
+        return "";
+    }
+
+    /** 从剧集数组里取第一个非当前页、且明确是播放页的地址。 */
+    private String firstPlayLink(JsonArray episodes, String current) {
+        for (int i = 0; i < episodes.size(); i++) {
+            String candidate = Json.safeString(episodes.get(i).getAsJsonObject(), "pageUrl");
+            if (TextUtils.equals(candidate, current)) continue;
+            if (isEpisodePath(candidate)) return candidate;
+        }
+        return "";
+    }
+
+    /** 嗅探时补抓一层 HTML：列表页/详情页没有媒体，先拿原始 DOM 找下一跳。 */
+    private String fetchPage(String url, Site site) {
+        return fetchPage(url, site, "");
+    }
+
+    private String fetchPage(String url, Site site, String referer) {
+        Request.Builder builder = new Request.Builder().url(url).get()
+                .header("User-Agent", MOBILE_UA)
+                .header("Accept-Language", "zh-CN,zh;q=0.9");
+        if (!TextUtils.isEmpty(referer)) builder.header("Referer", referer);
+        try {
+            if (site != null && site.getHeader() != null) {
+                for (Map.Entry<String, String> entry : site.getHeader().entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        builder.header(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+            String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
+            if (!TextUtils.isEmpty(cookie)) builder.header("Cookie", cookie);
+            try (okhttp3.Response upstream = OkHttp.client(15000).newCall(builder.build()).execute()) {
+                ResponseBody body = upstream.body();
+                if (!upstream.isSuccessful() || body == null) {
+                    SpiderDebug.log(TAG, "fetch page %s -> %s", shortUrl(url), upstream.code());
+                    return "";
+                }
+                String text = body.string();
+                SpiderDebug.log(TAG, "fetch page ok %s bytes=%s", shortUrl(url), text.length());
+                return text;
+            }
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "fetch page failed %s: %s", shortUrl(url), e.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 从已经过滤后的页面里取同站播放页链接。
+     *
+     * <p>不能整页扁平扫描 &lt;a&gt;：播放页里“上一集/下一集”、线路 tab（#down1）、
+     * 猜你喜欢/相关推荐都带 /play、/vodplay 路径，会被当成剧集；多线路的同一批集号
+     * 也会被平铺到同一组。这里只解析真正的选集列表（ul.playlist / ul.play__list 等），
+     * 按所在的 tab-pane / 标题分组，并把线路名写进每集的 flag。
+     */
+    private JsonArray episodeLinks(String html, String pageUrl) {
+        JsonArray result = new JsonArray();
+        if (TextUtils.isEmpty(html)) {
+            return result;
+        }
+        java.util.Map<String, String> tabNames = tabNames(html);
+        java.util.Map<String, JsonArray> groups = new java.util.LinkedHashMap<>();
+        java.util.regex.Matcher blocks = java.util.regex.Pattern.compile(
+                "(?is)<ul\\b([^>]*)>(.*?)</ul>").matcher(html);
+        int groupIndex = 0;
+        while (blocks.find()) {
+            String attrs = blocks.group(1) == null ? "" : blocks.group(1);
+            String inner = blocks.group(2) == null ? "" : blocks.group(2);
+            if (!isPlaylistBlock(attrs, inner)) continue;
+            String flag = groupName(html, blocks.start(), tabNames, groupIndex);
+            groupIndex++;
+            JsonArray episodes = new JsonArray();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            java.util.regex.Matcher anchors = java.util.regex.Pattern.compile(
+                    "(?is)<a\\s+[^>]*href\\s*=\\s*([\"'])(.*?)\\1[^>]*>(.*?)</a>").matcher(inner);
+            String baseHost = hostOf(pageUrl);
+            while (anchors.find() && episodes.size() < 10000) {
+                String href = htmlDecode(anchors.group(2));
+                String tag = anchors.group(0);
+                String title = attr(tag, "title");
+                String text = htmlDecode(anchors.group(3).replaceAll("(?is)<[^>]+>", " ")).replaceAll("\\s+", " ").trim();
+                String name = cleanEpisodeName(TextUtils.isEmpty(title) ? text : title);
+                if (TextUtils.isEmpty(href) || TextUtils.isEmpty(name) || badEpisodeName(name)) continue;
+                String absolute;
+                try {
+                    absolute = new java.net.URL(new java.net.URL(pageUrl), href).toString();
+                } catch (Throwable e) {
+                    continue;
+                }
+                if (!absolute.startsWith("http")) continue;
+                if (!sameHostText(baseHost, hostOf(absolute))) continue;
+                if (!isEpisodePath(absolute)) continue;
+                if (!seen.add(absolute)) continue;
+                episodes.add(episode(absolute, name, false, flag));
+            }
+            if (episodes.size() > 0) {
+                if (groups.containsKey(flag)) flag = flag + " " + (groups.size() + 1);
+                for (int i = 0; i < episodes.size(); i++) {
+                    episodes.get(i).getAsJsonObject().addProperty("flag", flag);
+                }
+                groups.put(flag, episodes);
+            }
+        }
+        // 有些站点的选集不是 <ul>，而是 div/a 平铺，或者链接由脚本拼出来。
+        // 这里补一次“同片 ID + 播放页路径”的锚点提取；仍然按线路分组，
+        // 只收同一部片的集号，避免把推荐位/上一集/下一集当剧集。
+        if (groups.isEmpty()) {
+            String pageKey = pageKey(pageUrl);
+            java.util.regex.Matcher anchors = java.util.regex.Pattern.compile(
+                    "(?is)<a\\s+[^>]*href\\s*=\\s*([\"'])(.*?)\\1[^>]*>(.*?)</a>").matcher(html);
+            int anchorIndex = 0;
+            String baseHost = hostOf(pageUrl);
+            while (anchors.find() && anchorIndex < 10000) {
+                anchorIndex++;
+                String href = htmlDecode(anchors.group(2));
+                String tag = anchors.group(0);
+                String title = attr(tag, "title");
+                String name = cleanEpisodeName(TextUtils.isEmpty(title)
+                        ? htmlDecode(anchors.group(3).replaceAll("(?is)<[^>]+>", " ")).replaceAll("\\s+", " ").trim()
+                        : title);
+                if (TextUtils.isEmpty(href) || TextUtils.isEmpty(name) || badEpisodeName(name)) continue;
+                String absolute;
+                try {
+                    absolute = new java.net.URL(new java.net.URL(pageUrl), href).toString();
+                } catch (Throwable e) {
+                    continue;
+                }
+                if (!absolute.startsWith("http") || !sameHostText(baseHost, hostOf(absolute))) continue;
+                if (!isEpisodePath(absolute)) continue;
+                if (!TextUtils.isEmpty(pageKey) && !absolute.contains(pageKey)) continue;
+                String flag = groupName(html, anchors.start(), tabNames, 0);
+                JsonArray episodes = groups.get(flag);
+                if (episodes == null) {
+                    episodes = new JsonArray();
+                    groups.put(flag, episodes);
+                }
+                boolean duplicate = false;
+                for (int i = 0; i < episodes.size(); i++) {
+                    if (TextUtils.equals(Json.safeString(episodes.get(i).getAsJsonObject(), "pageUrl"), absolute)) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) episodes.add(episode(absolute, name, false, flag));
+            }
+        }
+        if (groups.isEmpty()) {
+            addEpisode(result, pageUrl, "当前页", true, "WebHome");
+            return result;
+        }
+        for (java.util.Map.Entry<String, JsonArray> entry : groups.entrySet()) {
+            for (int i = 0; i < entry.getValue().size(); i++) result.add(entry.getValue().get(i));
+        }
+        boolean hasCurrent = false;
+        for (int i = 0; i < result.size(); i++) {
+            if (TextUtils.equals(Json.safeString(result.get(i).getAsJsonObject(), "pageUrl"), pageUrl)) {
+                hasCurrent = true;
+                break;
+            }
+        }
+        // 从播放页进来的当前集正常会在选集列表里；个别站点用 JS 生成当前集链接，
+        // 这里补一条“当前页”，flag 跟随第一组，避免当前媒体没有落点。
+        if (!hasCurrent && isEpisodePath(pageUrl)) {
+            String flag = groups.keySet().iterator().next();
+            result.add(episode(pageUrl, "当前页", true, flag));
+        }
+        return result;
+    }
+
+    /** 线路 tab 的锚文本：<a ... href="#down1">播放源1</a>。 */
+    private java.util.Map<String, String> tabNames(String html) {
+        java.util.Map<String, String> names = new java.util.LinkedHashMap<>();
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?is)<a\\s+[^>]*href\\s*=\\s*[\"']#([^\"']+)[\"'][^>]*>(.*?)</a>").matcher(html);
+        while (matcher.find()) {
+            String name = htmlDecode(matcher.group(2).replaceAll("(?is)<[^>]+>", " ")).replaceAll("\\s+", " ").trim();
+            if (!TextUtils.isEmpty(name)) names.put(matcher.group(1), name);
+        }
+        return names;
+    }
+
+    private boolean isPlaylistBlock(String attrs, String inner) {
+        String lower = attrs.toLowerCase(Locale.ROOT);
+        boolean hint = lower.contains("playlist") || lower.contains("play__list") || lower.contains("play-list")
+                || lower.contains("episode") || lower.contains("选集");
+        int total = 0;
+        int episodeLike = 0;
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?is)<a\\s+[^>]*href\\s*=\\s*[\"'](.*?)[\"'][^>]*>(.*?)</a>").matcher(inner);
+        while (matcher.find()) {
+            String text = htmlDecode(matcher.group(2).replaceAll("(?is)<[^>]+>", " ")).replaceAll("\\s+", " ").trim();
+            if (text.isEmpty()) continue;
+            total++;
+            if (episodeLikeName(text)) episodeLike++;
+        }
+        // 没有 class 提示时，只有“几乎每一条都像集号”才认作选集，避免把相关推荐当剧集。
+        return total >= 2 && (hint || episodeLike == total);
+    }
+
+    private String groupName(String html, int blockStart, java.util.Map<String, String> tabNames, int index) {
+        int from = Math.max(0, blockStart - 2200);
+        String prefix = html.substring(from, blockStart);
+        String paneId = "";
+        java.util.regex.Matcher panes = java.util.regex.Pattern.compile("(?is)<div\\b[^>]*>").matcher(prefix);
+        while (panes.find()) {
+            String tag = panes.group(0);
+            if (!tag.toLowerCase(Locale.ROOT).contains("tab-pane")) continue;
+            String id = attr(tag, "id");
+            if (!TextUtils.isEmpty(id)) paneId = id;
+        }
+        if (!TextUtils.isEmpty(paneId) && tabNames.containsKey(paneId)) return tabNames.get(paneId);
+        String heading = "";
+        java.util.regex.Matcher headings = java.util.regex.Pattern.compile("(?is)<h3\\b[^>]*>(.*?)</h3>").matcher(prefix);
+        while (headings.find()) {
+            String text = htmlDecode(headings.group(1).replaceAll("(?is)<[^>]+>", " ")).replaceAll("\\s+", " ").trim();
+            if (!TextUtils.isEmpty(text) && !badEpisodeName(text)) heading = text;
+        }
+        if (!TextUtils.isEmpty(heading)) return heading;
+        return "线路" + (index + 1);
+    }
+
+    private String attr(String tag, String name) {
+        if (TextUtils.isEmpty(tag)) return "";
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+                "(?is)" + java.util.regex.Pattern.quote(name) + "\\s*=\\s*([\"'])(.*?)\\1").matcher(tag);
+        return matcher.find() ? htmlDecode(matcher.group(2)) : "";
+    }
+
+    private String cleanEpisodeName(String text) {
+        String value = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+        return value.length() > 80 ? value.substring(0, 80).trim() : value;
+    }
+
+    private boolean episodeLikeName(String text) {
+        String value = text == null ? "" : text.trim();
+        return value.matches(".*第\\s*[0-9一二三四五六七八九十百千]+\\s*[集话期].*")
+                || value.matches("(?i).*\\b(?:ep|e)\\s*\\d+.*")
+                || value.matches("^\\d{1,4}$");
+    }
+
+    private boolean badEpisodeName(String text) {
+        String value = text == null ? "" : text.replaceAll("\\s+", "");
+        return value.equals("上一集") || value.equals("下一集") || value.equals("播放选集")
+                || value.equals("相关推荐") || value.equals("猜你喜欢") || value.equals("切换线路")
+                || value.contains("播放源") || value.contains("线路") || value.equals("展开")
+                || value.equals("收起") || value.equals("更多") || value.equals("排序");
+    }
+
+    private void addEpisode(JsonArray array, String url, String name, boolean current) {
+        addEpisode(array, url, name, current, "WebHome");
+    }
+
+    private void addEpisode(JsonArray array, String url, String name, boolean current, String flag) {
+        array.add(episode(url, name, current, flag));
+    }
+
+    private JsonObject episode(String url, String name, boolean current) {
+        return episode(url, name, current, "WebHome");
+    }
+
+    private JsonObject episode(String url, String name, boolean current, String flag) {
+        JsonObject ep = new JsonObject();
+        ep.addProperty("name", TextUtils.isEmpty(name) ? "播放" : name);
+        ep.addProperty("pageUrl", url);
+        ep.addProperty("flag", TextUtils.isEmpty(flag) ? "WebHome" : flag);
+        if (current) ep.addProperty("mediaUrl", ""); // 真正的 mediaUrl 由 build 前单独填
+        return ep;
+    }
+
+    private String currentEpisodeMark(JsonArray episodes, String pageUrl) {
+        for (int i = 0; i < episodes.size(); i++) {
+            JsonObject ep = episodes.get(i).getAsJsonObject();
+            if (TextUtils.equals(Json.safeString(ep, "pageUrl"), pageUrl)) return Json.safeString(ep, "name");
+        }
+        return episodes.size() == 0 ? "01" : Json.safeString(episodes.get(0).getAsJsonObject(), "name");
+    }
+
+    private boolean isEpisodePath(String url) {
+        try {
+            String path = android.net.Uri.parse(url).getPath();
+            path = path == null ? "" : path.toLowerCase(Locale.ROOT);
+            // 不同站点的播放页路径不统一：/play/、/vodplay/，也有 /voddetail/xxx-1-1.html。
+            // 只认“两个数字段 + html”，避免把普通详情页当成剧集页。
+            return path.contains("/play") || path.contains("/vodplay") || path.contains("/episode")
+                    || path.matches(".*-\\d+-\\d+\\.html?$");
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    private boolean sameHostText(String a, String b) {
+        return !TextUtils.isEmpty(a) && a.equalsIgnoreCase(b);
+    }
+
+    /** 详情页/播放页链接里用来识别同一部片的数字 ID，例如 /view/50774.html。 */
+    private String pageKey(String url) {
+        try {
+            String path = android.net.Uri.parse(url).getPath();
+            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(\\d{3,})").matcher(path == null ? "" : path);
+            return matcher.find() ? matcher.group(1) : "";
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private String hostOf(String url) {
+        try {
+            String host = android.net.Uri.parse(url).getHost();
+            return host == null ? "" : host.toLowerCase(Locale.ROOT);
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private static String firstNonEmpty(String... values) {
+        for (String value : values) {
+            if (!TextUtils.isEmpty(value)) return value;
+        }
+        return "";
+    }
+
+    /** 目标页标题：隐藏页拿不到 document.title 时，用静态 HTML 的 <title> 兜底。 */
+    private String htmlTitle(String html) {
+        if (TextUtils.isEmpty(html)) return "";
+        try {
+            Matcher matcher = Pattern.compile("(?is)<title[^>]*>(.*?)</title>").matcher(html);
+            if (!matcher.find()) return "";
+            return htmlDecode(matcher.group(1).replaceAll("(?is)<[^>]+>", " "))
+                    .replaceAll("\\s+", " ").trim();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** 页面封面：og:image / twitter:image / image_src，取不到返回空串。 */
+    private String htmlCover(String html, String pageUrl) {
+        if (TextUtils.isEmpty(html)) return "";
+        String value = "";
+        try {
+            Matcher meta = Pattern.compile("(?is)<meta\\s+[^>]*(?:property|name)\\s*=\\s*[\"']"
+                    + "(?:og:image|og:image:url|twitter:image|image)[\"'][^>]*>").matcher(html);
+            while (meta.find() && TextUtils.isEmpty(value)) {
+                Matcher content = Pattern.compile("(?is)content\\s*=\\s*[\"']([^\"']+)[\"']")
+                        .matcher(meta.group());
+                if (content.find()) value = content.group(1);
+            }
+            if (TextUtils.isEmpty(value)) {
+                Matcher link = Pattern.compile("(?is)<link\\s+[^>]*rel\\s*=\\s*[\"']image_src[\"'][^>]*>")
+                        .matcher(html);
+                if (link.find()) {
+                    Matcher href = Pattern.compile("(?is)href\\s*=\\s*[\"']([^\"']+)[\"']").matcher(link.group());
+                    if (href.find()) value = href.group(1);
+                }
+            }
+        } catch (Throwable e) {
+            return "";
+        }
+        return normalizeCover(htmlDecode(value).trim(), pageUrl);
+    }
+
+    /** 统一封面地址：协议相对、站内相对路径补成绝对地址，非 http 丢弃。 */
+    private String normalizeCover(String value, String pageUrl) {
+        if (TextUtils.isEmpty(value)) return "";
+        try {
+            if (value.startsWith("//")) return "https:" + value;
+            if (value.startsWith("/") || value.startsWith("./") || value.startsWith("../")) {
+                return new java.net.URL(new java.net.URL(pageUrl), value).toString();
+            }
+            if (!value.startsWith("http")) return "";
+            return value;
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    private String htmlDecode(String value) {
+        if (value == null) return "";
+        return value.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ");
+    }
+
+    /** 兼容旧 only 参数：filter 优先；没有 filter 时，only=0 表示不限制，其余按默认 m3u8。 */
+    private String parseMediaFilter(IHTTPSession session) {
+        String filter = session == null ? null : session.getParms().get("filter");
+        if (filter == null) filter = "0".equals(session.getParms().get("only")) ? "" : "m3u8";
+        return MediaKeywordFilter.normalize(filter);
+    }
+
+    /**
+     * App 在后台时的 /sniff 备用路径：用 Application Context 的 WebView 拦截页面自己的
+     * 媒体请求。useOverlay=true 时挂 1px 悬浮窗，窗口可见后播放器才会初始化。
+     */
+    private JsonObject sniffWithApplicationContext(String pageUrl, String mediaFilter, boolean useOverlay) {
+        long start = System.currentTimeMillis();
+        try {
+            Map<String, String> resolved = WebPageLiveResolver.resolve(
+                    App.get(), "webview://" + pageUrl, 20_000L, "", mediaFilter, useOverlay);
+            String media = resolved.remove("__media");
+            if (TextUtils.isEmpty(media)) return null;
+            JsonObject result = new JsonObject();
+            result.addProperty("pageUrl", pageUrl);
+            result.addProperty("url", media);
+            result.addProperty("sniffed", true);
+            JsonObject headers = new JsonObject();
+            for (Map.Entry<String, String> entry : resolved.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                headers.addProperty(entry.getKey(), entry.getValue());
+            }
+            result.add("headers", headers);
+            JsonArray mediaList = new JsonArray();
+            JsonObject item = new JsonObject();
+            item.addProperty("url", media);
+            item.add("headers", headers);
+            mediaList.add(item);
+            result.add("mediaList", mediaList);
+            SpiderDebug.log(TAG, "sniff app-context ok overlay=%s page=%s media=%s cost=%sms",
+                    useOverlay, shortUrl(pageUrl), shortUrl(media), System.currentTimeMillis() - start);
+            return result;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "sniff app-context failed overlay=%s page=%s cost=%sms error=%s",
+                    useOverlay, shortUrl(pageUrl), System.currentTimeMillis() - start, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 网页端的嗅探/剧集解析统一交给 App WebHome 的隐藏实例：
+     * 同一套站点脚本、广告过滤和 JS 解析规则，不在 webplayer 里另造一套。
+     */
+    private JsonObject resolveWithWebHome(String siteKey, String pageUrl) {
+        return resolveWithWebHome(siteKey, pageUrl, false, "m3u8");
+    }
+
+    private JsonObject resolveWithWebHome(String siteKey, String pageUrl, boolean withHtml) {
+        return resolveWithWebHome(siteKey, pageUrl, withHtml, "m3u8");
+    }
+
+    /** 代理页抓取失败时，用隐藏 WebHome 的渲染结果取页面 HTML。 */
+    private String fetchPageViaWebHome(String siteKey, String pageUrl) {
+        if (TextUtils.isEmpty(pageUrl)) return "";
+        try {
+            JsonObject payload = new JsonObject();
+            payload.addProperty("siteKey", siteKey == null ? "" : siteKey);
+            payload.addProperty("pageUrl", pageUrl);
+            payload.addProperty("url", pageUrl);
+            payload.addProperty("href", pageUrl);
+            JsonObject resolved = WebHomeHiddenResolver.resolveHtml(payload);
+            String html = resolved == null ? "" : Json.safeString(resolved, "html");
+            SpiderDebug.log(TAG, "home page fallback site=%s page=%s bytes=%s",
+                    siteKey, shortUrl(pageUrl), html.length());
+            return html;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "home page fallback failed page=%s: %s", shortUrl(pageUrl), e.getMessage());
+            return "";
+        }
+    }
+
+    private JsonObject resolveWithWebHome(String siteKey, String pageUrl, boolean withHtml, String mediaFilter) {
+        if (TextUtils.isEmpty(pageUrl)) return null;
+        JsonObject payload = new JsonObject();
+        payload.addProperty("mediaFilter", MediaKeywordFilter.normalize(mediaFilter));
+        payload.addProperty("siteKey", siteKey == null ? "" : siteKey);
+        payload.addProperty("pageUrl", pageUrl);
+        payload.addProperty("url", pageUrl);
+        payload.addProperty("href", pageUrl);
+        JsonObject resolved = withHtml ? WebHomeHiddenResolver.resolvePage(payload) : WebHomeHiddenResolver.resolveClick(payload);
+        SpiderDebug.log(TAG, "webhome inline resolve site=%s page=%s url=%s html=%s",
+                siteKey, shortUrl(pageUrl),
+                resolved == null ? "" : shortUrl(Json.safeString(resolved, "url")),
+                resolved != null && resolved.has("html") ? resolved.get("html").getAsString().length() : 0);
+        return resolved;
+    }
+
+    /**
+     * 网页端“剧集”按钮：只走上一版网页端的 HTML 剧集提取，和嗅探完全分开。
+     * 这里不启动隐藏 WebHome、不读内置 epPack()、不解析任何媒体；
+     * 只有点具体某一集时才由前端走 /episode。
+     */
+    private Response episodes(IHTTPSession session) {
+        String page = session.getParms().get("u");
+        String siteKey = session.getParms().get("site");
+        if (TextUtils.isEmpty(page) || !(page.startsWith("http://") || page.startsWith("https://"))) {
+            return jsonError(Response.Status.BAD_REQUEST, "页面地址无效");
+        }
+        try {
+            Site site = TextUtils.isEmpty(siteKey) ? VodConfig.get().getHome() : VodConfig.get().getSite(siteKey);
+            seedGatewayCookie(page, site);
+            String html = fetchPage(page, site);
+            if (TextUtils.isEmpty(html) && site != null) {
+                // 播放页同样可能校验 Referer；用站点首页再取一次。
+                html = fetchPage(page, site, site.getHomePage());
+            }
+            if (TextUtils.isEmpty(html)) html = fetchPageViaWebHome(siteKey, page);
+            if (TextUtils.isEmpty(html)) {
+                SpiderDebug.log(TAG, "episodes fetch failed page=%s", shortUrl(page));
+                return jsonError(Response.Status.INTERNAL_ERROR, "页面抓取失败");
+            }
+            JsonArray episodes = episodeLinks(html, page);
+            if (episodes.size() == 0) return jsonError(Response.Status.INTERNAL_ERROR, "没有提取到剧集");
+            String title = firstNonEmpty(htmlTitle(html), "网页播放");
+            String cover = normalizeCover(htmlCover(html, page), page);
+            JsonObject payload = new JsonObject();
+            payload.addProperty("vod_name", title);
+            payload.addProperty("vod_pic", cover == null ? "" : cover);
+            payload.addProperty("pageUrl", page);
+            payload.add("episodes", episodes);
+            JsonObject play = WebPlayerPlayQueue.build(currentToken(), payload);
+            if (play == null) return jsonError(Response.Status.INTERNAL_ERROR, "剧集包生成失败");
+            JsonObject result = new JsonObject();
+            result.add("play", play);
+            result.addProperty("pageUrl", page);
+            SpiderDebug.log(TAG, "episodes html site=%s page=%s count=%s", siteKey, shortUrl(page), episodes.size());
+            return json(result.toString());
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "episodes failed page=%s: %s", shortUrl(page), e.getMessage());
+            return jsonError(Response.Status.INTERNAL_ERROR, e.getMessage() == null ? "剧集提取失败" : e.getMessage());
+        }
+    }
+
+    /**
+     * 解析剧集页：网页端点没有 mediaUrl 的集时调用。
+     * 解析工作全部在手机端 WebView 完成，浏览器只拿到最终媒体地址和 headerKey。
+     */
+    private Response episode(IHTTPSession session) {
+        String page = session.getParms().get("u");
+        if (TextUtils.isEmpty(page) || !(page.startsWith("http://") || page.startsWith("https://"))) {
+            return Nano.error(Response.Status.BAD_REQUEST, "Bad page url");
+        }
+        try {
+            String siteKey = session.getParms().get("site");
+            String mediaFilter = parseMediaFilter(session);
+            JsonObject resolved = resolveWithWebHome(siteKey, page, false, mediaFilter);
+            String media = resolved == null ? "" : Json.safeString(resolved, "url");
+            if (TextUtils.isEmpty(media)) {
+                return Nano.error(Response.Status.INTERNAL_ERROR, "没有解析到媒体地址");
+            }
+            Map<String, String> headers = HeaderPolicy.parse(resolved.get("headers"));
+            String headerKey = WebPlayerHeaderStore.putMap(currentToken(), headers);
+            com.google.gson.JsonObject result = new com.google.gson.JsonObject();
+            result.addProperty("url", media);
+            if (!TextUtils.isEmpty(headerKey)) result.addProperty("headerKey", headerKey);
+            SpiderDebug.log(TAG, "episode resolved page=%s media=%s headerKey=%s",
+                    shortUrl(page), shortUrl(media), TextUtils.isEmpty(headerKey) ? "-" : headerKey);
+            return json(result.toString());
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "episode failed page=%s: %s", shortUrl(page), e.getMessage());
+            return Nano.error(Response.Status.INTERNAL_ERROR, e.getMessage() == null ? "剧集解析失败" : e.getMessage());
+        }
+    }
+
+    private long parseLong(String value, long fallback) {
+        try {
+            return Long.parseLong(value == null ? "" : value.trim());
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
+    /**
+     * WebHome 站点：在手机端隐藏 WebView 里加载并执行广告过滤，再抓 DOM 源码。
+     * 返回的是临时页面链接，不是源码本身；链接里的 pageId 与当前令牌绑定。
+     */
+    private Response home(IHTTPSession session) {
+        String siteKey = session.getParms().get("site");
+        String configKey = session.getParms().get("configKey");
+        String requestedPage = session.getParms().get("u");
+        String requestedBase = session.getParms().get("base");
+        SpiderDebug.log(TAG, "webhome request site=%s config=%s page=%s base=%s activity=%s anyActivity=%s",
+                siteKey, configKey, shortUrl(requestedPage), shortUrl(requestedBase),
+                App.activity() != null, App.anyActivity() != null);
+        try {
+            Site site;
+            if (TextUtils.isEmpty(configKey)) {
+                site = VodConfig.get().getSite(siteKey == null ? "" : siteKey);
+            } else {
+                VodSiteCatalog.Catalog catalog = VodSiteCatalog.database().load(configKey);
+                site = catalog == null ? new Site() : catalog.find(siteKey == null ? "" : siteKey);
+            }
+            if (site == null || site.isEmpty() || !site.hasHomePage()) {
+                return jsonError(Response.Status.BAD_REQUEST, "不是 WebHome 站点");
+            }
+            String pageUrl = "";
+            if (!TextUtils.isEmpty(requestedPage)) {
+                pageUrl = sameSitePage(site, requestedPage, requestedBase);
+                if (TextUtils.isEmpty(pageUrl)) {
+                    return jsonError(Response.Status.BAD_REQUEST, "页面地址不属于当前站点或当前页面");
+                }
+            }
+            seedGatewayCookie(TextUtils.isEmpty(pageUrl) ? site.getHomePage() : pageUrl, site);
+            WebHomeHiddenResolver.Page page = WebHomeHiddenResolver.capture(site, pageUrl);
+            if (page == null || TextUtils.isEmpty(page.html)) {
+                SpiderDebug.log(TAG, "webhome capture empty site=%s", site.getKey());
+                return jsonError(Response.Status.INTERNAL_ERROR, "WebHome 页面加载失败，请查看手机端日志");
+            }
+            String html = prepareHomeHtml(page.html, page.url, site.getKey(), "");
+            String homeBase = TextUtils.isEmpty(page.url) ? site.getHomePage() : page.url;
+            String id = WebPlayerHomeStore.put(currentToken(), site.getKey(), html, homeBase);
+            if (TextUtils.isEmpty(id)) return jsonError(Response.Status.INTERNAL_ERROR, "页面太大，无法生成临时页面");
+            com.google.gson.JsonObject result = new com.google.gson.JsonObject();
+            result.addProperty("siteKey", site.getKey());
+            result.addProperty("title", site.getName());
+            result.addProperty("pageId", id);
+            result.addProperty("pageUrl", page.url == null ? "" : page.url);
+            result.addProperty("homePage", site.getHomePage() == null ? "" : site.getHomePage());
+            result.addProperty("url", HOME_VIEW + "?p=" + id);
+            SpiderDebug.log(TAG, "webhome page site=%s pageId=%s bytes=%s page=%s",
+                    site.getKey(), id, html.length(), shortUrl(pageUrl));
+            return json(result.toString());
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "webhome page failed site=%s: %s", siteKey, e.toString());
+            return jsonError(Response.Status.INTERNAL_ERROR,
+                    e.getMessage() == null ? "WebHome 页面加载失败" : e.getMessage());
+        }
+    }
+
+    /**
+     * 站点会把“继续访问”网关页用 HTTP 500 返回；内容本身是有效入口，
+     * 不能按普通错误丢掉，否则网页端刷新只会看到“页面抓取失败”。
+     */
+    private String fetchPageAllowError(String url, Site site, String referer) {
+        Request.Builder builder = new Request.Builder().url(url).get()
+                .header("User-Agent", MOBILE_UA)
+                .header("Accept-Language", "zh-CN,zh;q=0.9");
+        if (!TextUtils.isEmpty(referer)) builder.header("Referer", referer);
+        try {
+            if (site != null && site.getHeader() != null) {
+                for (Map.Entry<String, String> entry : site.getHeader().entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) builder.header(entry.getKey(), entry.getValue());
+                }
+            }
+            String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
+            if (!TextUtils.isEmpty(cookie)) builder.header("Cookie", cookie);
+            try (okhttp3.Response upstream = OkHttp.client(15000).newCall(builder.build()).execute()) {
+                ResponseBody body = upstream.body();
+                if (body == null) return "";
+                String text = body.string();
+                SpiderDebug.log(TAG, "fetch page code=%s %s bytes=%s", upstream.code(), shortUrl(url), text.length());
+                return text;
+            }
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "fetch page allow-error failed %s: %s", shortUrl(url), e.getMessage());
+            return "";
+        }
+    }
+
+    /**
+     * 某些站的根路径 500 网关会种一个 cookie（如 x-index-auth），播放页没有它会一直 500。
+     * 这里用允许错误码的抓页读一次根路径，把网关脚本里的 cookie 写进 WebView 的 CookieManager，
+     * 后续代理页、/episodes、隐藏 WebHome 都复用这个 cookie。
+     */
+    private void seedGatewayCookie(String pageUrl, Site site) {
+        try {
+            android.net.Uri uri = android.net.Uri.parse(pageUrl);
+            String host = uri.getHost();
+            if (TextUtils.isEmpty(host) || !GATEWAY_SEEDED.add(host)) return;
+            String origin = (uri.getScheme() == null ? "https" : uri.getScheme()) + "://" + host + "/";
+            String gateway = fetchPageAllowError(origin, site, pageUrl);
+            String cookie = WebHomeLanding.gatewayCookie(gateway);
+            if (TextUtils.isEmpty(cookie)) {
+                GATEWAY_SEEDED.remove(host);
+                return;
+            }
+            android.webkit.CookieManager.getInstance().setCookie(origin, cookie);
+            android.webkit.CookieManager.getInstance().flush();
+            SpiderDebug.log(TAG, "gateway cookie seeded host=%s cookie=%s", host, cookie);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "gateway cookie failed url=%s: %s", shortUrl(pageUrl), e.getMessage());
+        }
+    }
+
+    /**
+     * 同源导航代理。iframe 不直接加载远程站点，而是每次加载本站这个地址：
+     * /webplayer/home/page?p=<pageId>&u=<目标URL>
+     * 这样父页面始终知道当前页是哪一个 URL，刷新和嗅探都不会退回上一次点击；
+     * 页面仍由 p 作为能力凭证，不把令牌暴露在 iframe 里。
+     */
+    private Response homePage(IHTTPSession session) {
+        String id = session.getParms().get("p");
+        String target = session.getParms().get("u");
+        String siteKey = WebPlayerHomeStore.siteOf(id);
+        String homeUrl = WebPlayerHomeStore.homeUrlOf(id);
+        if (TextUtils.isEmpty(siteKey) || TextUtils.isEmpty(homeUrl)) {
+            return Nano.error(Response.Status.NOT_FOUND, "页面已过期");
+        }
+        if (TextUtils.isEmpty(target) || !target.startsWith("http")) {
+            return Nano.error(Response.Status.BAD_REQUEST, "目标页面无效");
+        }
+        if (!sameHost(hostOf(target), homeUrl)) {
+            return Nano.error(Response.Status.BAD_REQUEST, "目标页面不属于当前站点");
+        }
+        Site site = VodConfig.get().getSite(siteKey);
+        SpiderDebug.log(TAG, "home proxy request site=%s page=%s", siteKey, shortUrl(target));
+        seedGatewayCookie(target, site);
+        String html = fetchPage(target, site);
+        if (TextUtils.isEmpty(html)) {
+            // 播放页在部分站点会校验来源；失败时用站点首页作 Referer 再取一次。
+            html = fetchPage(target, site, homeUrl);
+            SpiderDebug.log(TAG, "home proxy retry referer site=%s page=%s ok=%s",
+                    siteKey, shortUrl(target), !TextUtils.isEmpty(html));
+        }
+        if (TextUtils.isEmpty(html)) {
+            // 有的站把“继续访问”网关页用 HTTP 500 返回，先拿到 500 页面里的真实入口，
+            // 例如 location.href='/enter'，再抓这个 200 的页面。
+            String errorPage = fetchPageAllowError(target, site, homeUrl);
+            String next = WebHomeLanding.nextPage(errorPage, target);
+            if (!TextUtils.isEmpty(next)) {
+                String real = fetchPage(next, site);
+                if (TextUtils.isEmpty(real)) real = fetchPageAllowError(next, site, homeUrl);
+                if (!TextUtils.isEmpty(real)) {
+                    html = real;
+                    target = next;
+                    SpiderDebug.log(TAG, "home proxy gateway site=%s from=%s to=%s", siteKey, shortUrl(homeUrl), shortUrl(next));
+                }
+            }
+        }
+        if (TextUtils.isEmpty(html)) html = fetchPageViaWebHome(siteKey, target);
+        if (TextUtils.isEmpty(html)) {
+            SpiderDebug.log(TAG, "home proxy failed site=%s page=%s", siteKey, shortUrl(target));
+            return Nano.error(Response.Status.INTERNAL_ERROR, "页面抓取失败");
+        }
+        String prepared = injectBeforeBodyEnd(prepareHomeHtml(html, target, siteKey, id), homeImageMaterializeScript());
+        SpiderDebug.log(TAG, "home proxy site=%s page=%s bytes=%s", siteKey, shortUrl(target), prepared.length());
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", prepared);
+        response.addHeader("Cache-Control", "no-store");
+        response.addHeader("X-Frame-Options", "SAMEORIGIN");
+        response.addHeader("Referrer-Policy", "no-referrer");
+        return response;
+    }
+
+    private String injectBeforeBodyEnd(String html, String script) {
+        if (TextUtils.isEmpty(script)) return html == null ? "" : html;
+        String text = html == null ? "" : html;
+        int at = text.toLowerCase(Locale.ROOT).lastIndexOf("</body>");
+        if (at < 0) return text + script;
+        return text.substring(0, at) + script + text.substring(at);
+    }
+
+    /** 代理页里补一次懒加载图片物化，避免站点自己的 lazyload 在无同源沙箱里不执行。 */
+    private String homeImageMaterializeScript() {
+        return "<script>(function(){function fix(){try{"
+                + "var nodes=document.querySelectorAll('[data-original],[data-src],[data-lazy-src],[data-bg]');"
+                + "for(var i=0;i<nodes.length;i++){var el=nodes[i],u=el.getAttribute('data-original')||el.getAttribute('data-src')||el.getAttribute('data-lazy-src')||el.getAttribute('data-bg');"
+                + "if(!u)continue;if(el.tagName==='IMG'&&(!el.src||el.src.indexOf('data:')===0||el.src.indexOf('blank')>=0))el.src=u;"
+                + "else if(!el.style.backgroundImage)el.style.backgroundImage='url(\"'+u+'\")';}"
+                + "}catch(e){}}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',fix);}else{fix();}setTimeout(fix,800);setTimeout(fix,2000);})();</script>";
+    }
+
+    /** 临时 HTML 本身：pageId 是能力凭证，浏览器沙箱 iframe 不带 Cookie 也能取到。 */
+    private Response homeView(IHTTPSession session) {
+        String id = session.getParms().get("p");
+        String html = WebPlayerHomeStore.get(id);
+        if (TextUtils.isEmpty(html)) return Nano.error(Response.Status.NOT_FOUND, "页面已过期");
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html);
+        response.addHeader("Cache-Control", "no-store");
+        response.addHeader("X-Frame-Options", "SAMEORIGIN");
+        response.addHeader("Referrer-Policy", "no-referrer");
+        return response;
+    }
+
+    /**
+     * 把抓下来的 DOM 变成可独立展示的临时页面：
+     * 1. 去掉原页面的 base/CSP，避免相对资源指错或被 CSP 拦掉；
+     * 2. 插入 base，让图片/CSS/脚本继续按真实站点地址解析；
+     * 3. 在最前面注入 window.fm / window.fongmi 的 postMessage 桥。
+     *
+     * 桥只负责把页面调用转给父页面，父页面持有令牌并请求后端；iframe 里没有令牌。
+     */
+    private String prepareHomeHtml(String html, String baseUrl, String siteKey, String pageId) {
+        String clean = html == null ? "" : html;
+        clean = clean.replaceAll("(?is)<base\\b[^>]*>", "");
+        clean = clean.replaceAll("(?is)<meta[^>]+http-equiv\\s*=\\s*[\"']?content-security-policy[\"']?[^>]*>", "");
+        String base = TextUtils.isEmpty(baseUrl) ? "" : baseUrl;
+        String injection = (TextUtils.isEmpty(base) ? "" : "<base href=\"" + htmlAttr(base) + "\">")
+                + homeBridgeScript(siteKey, pageId) + homeAdblockScript(siteKey);
+        String lower = clean.toLowerCase(Locale.ROOT);
+        int head = lower.indexOf("<head");
+        int insert;
+        if (head >= 0) {
+            int close = clean.indexOf('>', head);
+            insert = close >= 0 ? close + 1 : head;
+        } else {
+            int body = lower.indexOf("<body");
+            insert = body >= 0 ? body : 0;
+        }
+        if (insert <= 0) return injection + clean;
+        return clean.substring(0, insert) + injection + clean.substring(insert);
+    }
+
+    private String homeBridgeScript(String siteKey, String pageId) {
+        String key = jsString(siteKey == null ? "" : siteKey);
+        return "<script>(function(){" +
+                "if(window.__wpHomeBridge)return;window.__wpHomeBridge=1;" +
+                "var SITE=" + key + ",PAGE_ID=" + jsString(pageId == null ? "" : pageId) + ",seq=0,pending={};" +
+                "var PID=PAGE_ID||(/[?&]p=([^&]+)/.exec(location.search)||[])[1]||'';" +
+                "function report(level,msg,src,line,col,stack){try{parent.postMessage({__wpHome:1,type:'log',level:level,message:String(msg||''),source:String(src||''),line:line||0,column:col||0,stack:String(stack||'')},'*');}catch(e){}}" +
+                "window.addEventListener('error',function(e){report('error',e.message,e.filename,e.lineno,e.colno,e.error&&e.error.stack);});" +
+                "window.addEventListener('unhandledrejection',function(e){var r=e.reason;report('unhandledrejection',(r&&(r.message||r))||'','',0,0,r&&r.stack);});" +
+                "function current(){try{"
+                + "var raw=location.href;if(/\\/webplayer\\/home\\/page/i.test(location.pathname)){"
+                + "var m=/[?&]u=([^&]+)/.exec(location.search);if(m){var d=decodeURIComponent(m[1]);if(/^https?:/i.test(d))return d;}}"
+                + "var u=document.baseURI||raw;return /^https?:/i.test(u)?u:'';}catch(e){return '';}}" +
+                "var lastLoad='';function loaded(){var u=current();if(!u||u===lastLoad)return;lastLoad=u;"
+                + "try{parent.postMessage({__wpHome:1,type:'loaded',url:u},'*');}catch(e){}}" +
+                "function pollUrl(){var u=current();if(u&&u!==lastLoad)loaded();}" +
+                "window.addEventListener('load',loaded);" +
+                "window.addEventListener('pageshow',loaded);" +
+                "window.addEventListener('hashchange',loaded);" +
+                "function unwrap(u){try{if(!u)return '';if(/\\/webplayer\\/home\\/page/i.test(u)){var q=/[?&]u=([^&]+)/.exec(u);if(q){var d=decodeURIComponent(q[1]);if(/^https?:/i.test(d))return d;}}if(/^https?:/i.test(u))return u;}catch(e){}return '';}" +
+                "var lastFrame='';function frameReport(){try{var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){var u=unwrap(fs[i].src||fs[i].getAttribute('src')||'');if(u&&u!==lastFrame){lastFrame=u;parent.postMessage({__wpHome:1,type:'frame',url:u},'*');}}}catch(e){}}" +
+                "window.addEventListener('popstate',loaded);" +
+                "window.addEventListener('beforeunload',loaded);" +
+                "window.addEventListener('unload',loaded);" +
+                "setInterval(pollUrl,400);" +
+                "setInterval(frameReport,700);" +
+                "window.addEventListener('load',frameReport);" +
+                "function hostOf(u){try{var a=document.createElement('a');a.href=u;return (a.hostname||'').toLowerCase();}catch(e){return '';}}" +
+                "function grantFrameFullscreen(f){try{if(!f.getAttribute('allowfullscreen'))f.setAttribute('allowfullscreen','');if(!f.getAttribute('allow'))f.setAttribute('allow','fullscreen; autoplay; encrypted-media; picture-in-picture');}catch(e){}}" +
+                // 有些站点播放器只给速度/音量/进度，不给全屏按钮。
+                // 双击视频优先走浏览器全屏；API 不可用时退化为 CSS 铺满，双击再退出。
+                "function pseudoFullscreen(v){try{if(v.__wpPseudo){var o=v.__wpPseudo;for(var k in o)v.style[k]=o[k];v.__wpPseudo=null;document.body.style.overflow='';return;}" +
+                "v.__wpPseudo={position:v.style.position,left:v.style.left,top:v.style.top,width:v.style.width,height:v.style.height,zIndex:v.style.zIndex,background:v.style.background,objectFit:v.style.objectFit};" +
+                "v.style.position='fixed';v.style.left='0';v.style.top='0';v.style.width='100vw';v.style.height='100vh';v.style.zIndex='99999';v.style.background='#000';v.style.objectFit='contain';v.controls=true;document.body.style.overflow='hidden';}catch(e){}}" +
+                "function forceFullscreen(v){try{if(document.fullscreenElement===v||document.webkitFullscreenElement===v){if(document.exitFullscreen)document.exitFullscreen();else if(document.webkitExitFullscreen)document.webkitExitFullscreen();return;}" +
+                "var fn=v.requestFullscreen||v.webkitRequestFullscreen||v.webkitEnterFullscreen;" +
+                "if(fn){var r=fn.call(v);if(r&&r.catch)r.catch(function(){pseudoFullscreen(v);});return;}pseudoFullscreen(v);}catch(e){pseudoFullscreen(v);}}" +
+                "function hookVideoFullscreen(){try{var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){var v=vs[i];if(v.__wpFsHook)continue;v.__wpFsHook=1;" +
+                "v.addEventListener('dblclick',function(e){e.preventDefault();e.stopPropagation();forceFullscreen(this);},true);" +
+                "v.addEventListener('webkitendfullscreen',function(){},true);}}catch(e){}}" +
+                "setInterval(hookVideoFullscreen,800);window.addEventListener('load',hookVideoFullscreen);" +
+                "document.addEventListener('keydown',function(e){if(e.key==='Escape'){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++)if(vs[i].__wpPseudo){pseudoFullscreen(vs[i]);break;}}},true);" +
+                "function proxyFrames(){try{if(!PID)return;var base=hostOf(current());if(!base)return;var fs=document.querySelectorAll('iframe');for(var i=0;i<fs.length;i++){var f=fs[i];grantFrameFullscreen(f);if(f.getAttribute('data-wp-proxied'))continue;var u=unwrap(f.src||f.getAttribute('src')||'');if(!u||!/^https?:/i.test(u)||/\\/webplayer\\/home\\/page/i.test(u)||hostOf(u)!==base)continue;f.setAttribute('data-wp-proxied','1');f.src='/webplayer/home/page?p='+encodeURIComponent(PID)+'&u='+encodeURIComponent(u);}}catch(e){}}" +
+                "setInterval(proxyFrames,700);" +
+                "window.addEventListener('load',proxyFrames);" +
+                // 落地页“继续访问 / Continue / 続行 / 进入主页”不自动点，父页面永远停在入口页；
+                // 只在这种网关页自动点一次，普通列表/详情页不碰。
+                // 网关页的“继续访问”是 <button name=continueBtn>，页面脚本自己写 location.href='/enter'；
+                // 在代理域里这段脚本只会跳到本站的 /enter 并把 cookie 写错域。捕获阶段拦住它，
+                // 直接把目标换算成站点真实的 /enter 地址交给父页面重新代理。
+                "document.addEventListener('click',function(e){try{var n=e.target;while(n&&n.nodeName!=='BUTTON')n=n.parentNode;" +
+                "if(!n||String(n.name||'')!=='continueBtn')return;e.preventDefault();e.stopPropagation();" +
+                "var base=current();if(!/^https?:/i.test(base))return;var u=new URL('/enter',base).href;" +
+                "parent.postMessage({__wpHome:1,type:'visited',url:u},'*');}catch(x){}},true);" +
+                                "var autoEnterDone=false;function autoEnter(){try{if(autoEnterDone)return;" +
+                "var txt=String((document.body&&document.body.innerText)||'');" +
+                "if(!(/\\/enter/i.test(location.pathname))&&!/(继续访问|进入主页|Continue to enter|Please click|続行)/i.test(txt))return;" +
+                "var es=document.querySelectorAll('a,button');" +
+                "for(var i=0;i<es.length;i++){var el=es[i];var t=String(el.innerText||el.textContent||'').replace(/\\s+/g,'');" +
+                "if(!/(继续访问|Continue|続行|进入主页)/i.test(t))continue;" +
+                "autoEnterDone=true;" +
+                "if(el.tagName==='A'&&/^https?:/i.test(el.href)){parent.postMessage({__wpHome:1,type:'visited',url:el.href},'*');}" +
+                "else{try{el.click();}catch(e){}}" +
+                "return;}}catch(e){}}" +
+                "setTimeout(autoEnter,900);setTimeout(autoEnter,2200);" +
+                "document.addEventListener('submit',function(e){var a=e.target&&e.target.action;if(!a)return;reportVisit(String(a));blockNav(e);},true);" +
+                // window 捕获阶段先于页面内的 clickGuard。站点经常在 document 捕获里先
+                // preventDefault/stopPropagation，再自己 location.href；不能在 click 里看
+                // defaultPrevented 就放弃上报，否则父容器永远不知道点了哪个链接。
+                "var lastVisit='';function reportVisit(u){if(!u||!/^https?:/i.test(u)||u===lastVisit)return;lastVisit=u;"
+                + "try{parent.postMessage({__wpHome:1,type:'visited',url:u},'*');}catch(x){}}"
+                + "function linkOf(e){var n=e.target;"
+                + "while(n&&n.nodeType===1){"
+                + "var raw='';try{raw=n.getAttribute('href')||n.getAttribute('data-href')||n.getAttribute('data-url')||n.getAttribute('formaction')||'';}catch(x){}"
+                // href 本身是 javascript:void(0) / # 时，真正的地址在 onclick/onmousedown 里；
+                // 必须解析 window.open('...') 和 location.href='...'，否则广告弹窗会漏拦。
+                + "if(raw&&/^javascript:/i.test(raw)){var js=raw.replace(/^javascript:/i,'');var jm=js.match(/(?:window\\.open\\s*\\(\\s*|(?:location\\.href|location)\\s*[=:]\\s*)['\"]([^'\"]+)['\"]/i);raw=jm?jm[1]:'';}"
+                + "if(!raw||raw==='#'){var oc='';try{oc=n.getAttribute('onclick')||n.getAttribute('onmousedown')||'';}catch(x){}"
+                + "var m=oc.match(/(?:window\\.open\\s*\\(\\s*|(?:location\\.href|location)\\s*[=:]\\s*)['\"]([^'\"]+)['\"]/i);raw=m?m[1]:'';}"
+                + "if(raw){var u='';try{u=new URL(raw,n.baseURI||location.href).href;}catch(x){}"
+                + "if(/^https?:/i.test(u))return u;}n=n.parentNode;}"
+                + "return null;}"
+                // 只上报不阻断时，站点自己的 click/pointerdown 处理器仍会执行 location.href 或 window.open；
+                // 这里必须在 window 捕获阶段同时阻断默认行为和事件传播，广告才真正拦得住。
+                + "function blockNav(e){try{e.preventDefault();}catch(x){}try{e.stopPropagation();}catch(x){}try{if(e.stopImmediatePropagation)e.stopImmediatePropagation();}catch(x){}}"
+                // 不能一按下就上报：手机上手指按到链接后滑动列表，父容器会立刻当单击切页。
+                // 先记录候选链接，移动超过 8px 或超过 800ms 就取消；短按松手才上报并阻断。
+                + "var navDown=null,lastNavAt=0,lastNavMoved=false;"
+                + "function navStart(e){if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;var u=linkOf(e);if(!u)return;lastNavMoved=false;navDown={u:u,x:e.clientX,y:e.clientY,t:Date.now(),id:e.pointerId};}"
+                + "function navMove(e){if(!navDown)return;if(navDown.id!==undefined&&e.pointerId!==undefined&&navDown.id!==e.pointerId)return;"
+                + "if(Math.abs(e.clientX-navDown.x)>8||Math.abs(e.clientY-navDown.y)>8){navDown.moved=true;lastNavMoved=true;}}"
+                + "function navEnd(e){if(!navDown)return;var d=navDown;navDown=null;"
+                + "if(d.moved||Date.now()-d.t>800){lastNavMoved=true;return;}lastNavAt=Date.now();lastNavMoved=false;reportVisit(d.u);blockNav(e);}"
+                + "function navCancel(){if(navDown)lastNavMoved=true;navDown=null;}"
+                + "function navClick(e){if(e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;"
+                + "if(Date.now()-lastNavAt<500){blockNav(e);return;}if(lastNavMoved){lastNavMoved=false;blockNav(e);return;}"
+                + "var u=linkOf(e);if(!u)return;reportVisit(u);blockNav(e);}"
+                + "window.addEventListener('pointerdown',navStart,true);"
+                + "window.addEventListener('pointermove',navMove,true);"
+                + "window.addEventListener('pointerup',navEnd,true);"
+                + "window.addEventListener('pointercancel',navCancel,true);"
+                + "window.addEventListener('click',navClick,true);" +
+                // 站点脚本不经过点击事件、直接 window.open 外站时，事件捕获也拦不到；
+                // 这里在页面脚本执行前替换 window.open，跨域目标只上报并返回 null。
+                "function sameHost(u){var b=hostOf(current()),t=hostOf(u);return !b||!t||t===b||t.slice(-(b.length+1))==='.'+b;}"
+                + "var __wpOpen=window.open;window.open=function(u){try{var a=new URL(u,location.href).href;"
+                + "if(/^https?:/i.test(a)&&!sameHost(a)){reportVisit(a);return null;}}catch(x){}return __wpOpen.apply(window,arguments);};"
+                + "function call(method,args){return new Promise(function(resolve,reject){" +
+                "var id=String(++seq),timer=setTimeout(function(){delete pending[id];reject(new Error('后端没有响应'));},30000);" +
+                "pending[id]={resolve:resolve,reject:reject,timer:timer};" +
+                "try{parent.postMessage({__wpHome:1,type:'call',id:id,method:method,args:args||[]},'*');}" +
+                "catch(e){clearTimeout(timer);delete pending[id];reject(e);}});}" +
+                "window.addEventListener('message',function(e){var d=e.data;if(!d||d.__wpHome!==1)return;" +
+                "if(d.type==='frame'||d.type==='visited'||d.type==='loaded'||d.type==='log'){try{parent.postMessage(d,'*');}catch(x){}}" +
+                "if(d.type!=='reply')return;" +
+                "var p=pending[d.id];if(!p)return;clearTimeout(p.timer);delete pending[d.id];" +
+                "if(d.ok)p.resolve(d.data);else p.reject(new Error(d.error||'操作失败'));});" +
+                "function noop(){return Promise.resolve({});}" +
+                "var fongmi={theme:{info:function(){return Promise.resolve({});}}," +
+                "vod:{home:function(o){return call('vod.home',[o||{}]);},category:function(t,p,o){return call('vod.category',[t,p||1,o||{}]);},detail:function(o){return call('vod.detail',[o||{}]);}}," +
+                "player:{playVod:function(s,v,t,p,o){return call('player.playVod',[s,v,t,p,o||{}]);}}," +
+                "navigation:{openDetail:function(o){return call('navigation.openDetail',[o||{}]);},openNativeDetail:function(o){return call('navigation.openDetail',[o||{}]);},back:function(){return call('navigation.back',[]);},reload:function(){return call('navigation.reload',[]);}}," +
+                "app:{search:function(w,o){return call('app.search',[w,o||{}]);},openVod:noop,openSite:noop,openSetting:noop}," +
+                "site:{info:function(){return Promise.resolve({key:SITE,name:SITE,homePage:document.baseURI||location.href});}},config:{info:noop}," +
+                "favorite:{status:noop,set:noop},history:{item:noop},person:{open:noop},image:{preview:noop,save:noop}," +
+                "recommendation:{open:noop,info:noop,feedback:noop},external:{open:noop},episode:{info:noop}," +
+                "ui:{getViewport:function(){return Promise.resolve({width:innerWidth,height:innerHeight,top:0,left:0,scale:1});}}," +
+                "ext:{log:noop,toast:noop},cache:{get:noop,set:noop,del:noop},device:{info:noop},pan:{check:noop,play:noop}};" +
+                "window.fongmi=fongmi;" +
+                "window.fm={vodHome:fongmi.vod.home,vodCategory:fongmi.vod.category,vodDetail:fongmi.vod.detail,vod:fongmi.player.playVod,vodInline:fongmi.player.playVod," +
+                "themeInfo:fongmi.theme.info,openDetail:fongmi.navigation.openDetail,openNativeDetail:fongmi.navigation.openNativeDetail," +
+                "back:fongmi.navigation.back,reload:fongmi.navigation.reload,search:fongmi.app.search,openVod:noop,openSite:noop," +
+                "openLive:noop,openKeep:noop,openSetting:noop,history:noop,favoriteStatus:noop,favoriteSet:noop,detailHistory:noop," +
+                "person:fongmi.person,image:fongmi.image,recommendation:fongmi.recommendation,external:fongmi.external,episode:fongmi.episode," +
+                "ui:fongmi.ui,site:fongmi.site.info,config:fongmi.config.info,device:fongmi.device.info,ext:fongmi.ext,cache:fongmi.cache," +
+                "req:function(){return Promise.reject(new Error('network bridge unavailable'));},ctrl:noop,stat:noop,preloadArtwork:noop};" +
+                "try{parent.postMessage({__wpHome:1,type:'ready'},'*');}catch(e){}" +
+                "})();</script>";
+    }
+
+    /**
+     * 代理页里恢复站点的广告过滤扩展；启用/禁用仍由 WebHome 设置控制，
+     * 这里不自己造规则，也不再额外塞一个跨域 href 隐藏脚本。
+     */
+    private String homeAdblockScript(String siteKey) {
+        if (TextUtils.isEmpty(siteKey)) return "";
+        try {
+            com.fongmi.android.tv.web.ext.WebHomeExtensionRegistry registry =
+                    com.fongmi.android.tv.web.ext.WebHomeExtensionRegistry.get();
+            StringBuilder script = new StringBuilder();
+            for (com.fongmi.android.tv.web.ext.WebHomeExtension extension : registry.get(siteKey)) {
+                if (extension == null || !registry.isExtensionEnabled(extension)) continue;
+                if (!extension.getId().toLowerCase(Locale.ROOT).contains("adblock")) continue;
+                script.append('\n').append(extension.script(siteKey));
+            }
+            if (script.length() == 0) return "";
+            return "<script>" + script + "</script>";
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "home adblock inject failed site=%s error=%s", siteKey, e.getMessage());
+            return "";
+        }
+    }
+
+    private String htmlAttr(String value) {
+        return value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private String jsString(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r").replace("\n", "\\n") + "\"";
+    }
+
+    /** 请求头既可以直接由 h 传 JSON，也可以由 hk 指向手机端暂存的头，后者不会把 Cookie 暴露给浏览器。 */
+    private String headerParam(IHTTPSession session) {
+        String direct = session.getParms().get("h");
+        if (!TextUtils.isEmpty(direct)) return direct;
+        return WebPlayerHeaderStore.get(currentToken(), session.getParms().get("hk"));
     }
 
     /**
@@ -454,7 +1647,7 @@ public class WebPlayerApi implements Process {
      */
     private Response probe(IHTTPSession session) {
         String target = session.getParms().get("u");
-        String headers = session.getParms().get("h");
+        String headers = headerParam(session);
         // 本地文件：网页端传的是 /webplayer/file?path=...，直接读盘判容器/编码，
         // 既不用带令牌回环请求自己（那样必 403，探测永远"未知"），也不会多一层网络。
         if (!TextUtils.isEmpty(target) && target.startsWith("/file/")) {
@@ -1110,7 +2303,7 @@ public class WebPlayerApi implements Process {
     private Response liveLink(IHTTPSession session) {
         String target = session.getParms().get("u");
         if (TextUtils.isEmpty(target)) return Nano.error(Response.Status.BAD_REQUEST, "Missing url");
-        return json(liveLinkJson(target.split("\\$")[0], session.getParms().get("h")));
+        return json(liveLinkJson(target.split("\\$")[0], headerParam(session)));
     }
 
     private String liveLinkJson(String target, String headers) {
@@ -1177,7 +2370,7 @@ public class WebPlayerApi implements Process {
         if (!(isHttp(target) || target.startsWith("rtp://") || target.startsWith("udp://"))) {
             return Nano.error(Response.Status.BAD_REQUEST, "Unsupported live url");
         }
-        Map<String, String> map = headerMap(session.getParms().get("h"));
+        Map<String, String> map = headerMap(headerParam(session));
         java.util.List<String> lines = new java.util.ArrayList<>();
         if (!map.isEmpty()) {
             for (Map.Entry<String, String> item : map.entrySet()) lines.add(item.getKey() + ": " + item.getValue());
@@ -1251,7 +2444,7 @@ public class WebPlayerApi implements Process {
      */
     private Response handoff(IHTTPSession session) {
         String target = session.getParms().get("u");
-        String headers = session.getParms().get("h");
+        String headers = headerParam(session);
         String key = session.getParms().get("key");
         String title = session.getParms().get("t");
         String host = session.getHeaders().get("host");
@@ -1333,7 +2526,7 @@ public class WebPlayerApi implements Process {
      */
     private Response cenc(IHTTPSession session) {
         String target = session.getParms().get("u");
-        String headers = session.getParms().get("h");
+        String headers = headerParam(session);
         String key = session.getParms().get("key");
         if (!isHttp(target)) {
             SpiderDebug.log(TAG, "cenc rejected: bad target");
@@ -1368,7 +2561,8 @@ public class WebPlayerApi implements Process {
      */
     private Response stream(IHTTPSession session) throws IOException {
         String target = session.getParms().get("u");
-        String headers = session.getParms().get("h");
+        String headers = headerParam(session);
+        String headerKey = session.getParms().get("hk");
         if (!isHttp(target)) {
             SpiderDebug.log(TAG, "stream rejected: bad target");
             return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
@@ -1413,7 +2607,7 @@ public class WebPlayerApi implements Process {
                 read += n;
             }
             if (isPlaylistHead(head, read)) {
-                return playlist(upstream, readAll(head, read, input), headers);
+                return playlist(upstream, readAll(head, read, input), headers, headerKey);
             }
             if (!upstream.isSuccessful()) {
                 SpiderDebug.log(TAG, "stream non-success body head=%s", new String(head, 0, read, StandardCharsets.UTF_8).replace('\n', ' '));
@@ -1458,7 +2652,7 @@ public class WebPlayerApi implements Process {
         return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", "ok");
     }
 
-    private Response playlist(okhttp3.Response upstream, String text, String headers) throws IOException {
+    private Response playlist(okhttp3.Response upstream, String text, String headers, String headerKey) throws IOException {
         try (upstream) {
             if (!upstream.isSuccessful()) {
                 SpiderDebug.log(TAG, "playlist rejected code=%s target=%s", upstream.code(), shortUrl(upstream.request().url().toString()));
@@ -1470,7 +2664,7 @@ public class WebPlayerApi implements Process {
                 return Nano.error(Response.Status.BAD_REQUEST, "Invalid playlist");
             }
             HttpUrl base = upstream.request().url();
-            String rewritten = rewrite(base, head, headers);
+            String rewritten = rewrite(base, head, headers, headerKey);
             SpiderDebug.log(TAG, "playlist bytes=%s->%s base=%s", text.length(), rewritten.length(), shortUrl(base.toString()));
             Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, MIME_M3U8, rewritten);
             response.addHeader("Cache-Control", "no-store");
@@ -1478,16 +2672,16 @@ public class WebPlayerApi implements Process {
         }
     }
 
-    private String rewrite(HttpUrl base, String text, String headers) {
+    private String rewrite(HttpUrl base, String text, String headers, String headerKey) {
         String[] lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
         StringBuilder out = new StringBuilder(text.length() + 1024);
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
             String trimmed = line.trim();
             if (!trimmed.isEmpty() && !trimmed.startsWith("#")) {
-                line = link(base, trimmed, headers);
+                line = link(base, trimmed, headers, headerKey);
             } else if (trimmed.startsWith("#") && trimmed.contains("URI=\"")) {
-                line = rewriteUriAttributes(base, line, headers);
+                line = rewriteUriAttributes(base, line, headers, headerKey);
             }
             out.append(line);
             if (i + 1 < lines.length) out.append('\n');
@@ -1495,11 +2689,11 @@ public class WebPlayerApi implements Process {
         return out.toString();
     }
 
-    private String rewriteUriAttributes(HttpUrl base, String line, String headers) {
+    private String rewriteUriAttributes(HttpUrl base, String line, String headers, String headerKey) {
         Matcher matcher = URI_ATTR.matcher(line);
         StringBuffer out = new StringBuffer();
         while (matcher.find()) {
-            String replacement = "URI=\"" + link(base, matcher.group(1), headers) + "\"";
+            String replacement = "URI=\"" + link(base, matcher.group(1), headers, headerKey) + "\"";
             matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
         }
         matcher.appendTail(out);
@@ -1507,11 +2701,12 @@ public class WebPlayerApi implements Process {
     }
 
     /** 相对路径按播放列表自身地址解析，再编码进本端点的 u 参数。 */
-    private String link(HttpUrl base, String value, String headers) {
+    private String link(HttpUrl base, String value, String headers, String headerKey) {
         HttpUrl resolved = base.resolve(value);
         String absolute = resolved == null ? value : resolved.toString();
         StringBuilder builder = new StringBuilder(STREAM).append("?u=").append(encode(absolute));
         if (!TextUtils.isEmpty(headers)) builder.append("&h=").append(encode(headers));
+        else if (!TextUtils.isEmpty(headerKey)) builder.append("&hk=").append(encode(headerKey));
         // 改写出来的子播放列表/分片也要带令牌，否则 hls.js 拿到的全是 401，表现为黑屏。
         builder.append("&k=").append(encode(currentToken()));
         return builder.toString();
@@ -1544,6 +2739,47 @@ public class WebPlayerApi implements Process {
 
     private Response json(String text) {
         return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", text);
+    }
+
+    /** 网页端只能请求当前 WebHome 站点同域的页面，避免本地服务被当成任意 URL 抓取器。 */
+    private String sameSitePage(Site site, String raw, String baseRaw) {
+        if (TextUtils.isEmpty(raw) || raw.length() > 4096) return "";
+        try {
+            android.net.Uri target = android.net.Uri.parse(raw.trim());
+            String scheme = target.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return "";
+            String host = target.getHost();
+            if (TextUtils.isEmpty(host)) return "";
+            host = host.toLowerCase(java.util.Locale.ROOT);
+            if (sameHost(host, site.getHomePage())) return target.toString();
+            // 首页可能先落到发布页，再跳到真正地址；允许当前临时页所在主机继续抓取。
+            if (!TextUtils.isEmpty(baseRaw) && sameHost(host, baseRaw)) return target.toString();
+            return "";
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "webhome page invalid: %s", e.getMessage());
+            return "";
+        }
+    }
+
+    private boolean sameHost(String targetHost, String pageUrl) {
+        try {
+            android.net.Uri page = android.net.Uri.parse(pageUrl);
+            String pageHost = page.getHost();
+            if (TextUtils.isEmpty(pageHost)) return false;
+            pageHost = pageHost.toLowerCase(java.util.Locale.ROOT);
+            return targetHost.equals(pageHost) || targetHost.endsWith("." + pageHost);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 给网页端接口的统一错误格式：前端按 JSON 解析，不能把 500 的纯文本当成“非 JSON”。 */
+    private Response jsonError(Response.Status status, String message) {
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        body.addProperty("error", TextUtils.isEmpty(message) ? status.getDescription() : message);
+        Response response = NanoHTTPD.newFixedLengthResponse(status, "application/json; charset=utf-8", body.toString());
+        response.addHeader("Cache-Control", "no-store");
+        return response;
     }
 
     private Response.Status status(int code) {

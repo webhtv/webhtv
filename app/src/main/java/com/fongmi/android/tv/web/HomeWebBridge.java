@@ -284,11 +284,14 @@ public class HomeWebBridge {
     }
 
     private String playUrl(JsonObject payload) {
+        if (controller.isHiddenInstance()) return "{}";
         String url = Json.safeString(payload, "url");
         String title = Json.safeString(payload, "title");
         String pic = Json.safeString(payload, "pic");
         String wall = wallPic(payload);
         String content = content(payload);
+        // App 自己的 WebHome 播放只走 App，不再镜像到网页端：
+        // 网页端播放包由 /webplayer/sniff 单独生成，避免两端同时开始播放。
         if (payload.has("headers") || "include".equals(Json.safeString(payload, "credentials"))) url = resourceUrl(url, payload.toString());
         final String playUrl = url;
         final String playTitle = TextUtils.isEmpty(title) ? playUrl : title;
@@ -302,6 +305,7 @@ public class HomeWebBridge {
     }
 
     private String playVod(JsonObject payload) {
+        if (controller.isHiddenInstance()) return "{}";
         String requestedSiteKey = Json.safeString(payload, "siteKey");
         Site contentSite = controller.getContentSite();
         if (controller.isGlobalTheme()) contentSite = activeSite(payload);
@@ -339,8 +343,10 @@ public class HomeWebBridge {
     }
 
     private String playVodInline(JsonObject payload) {
+        if (controller.isHiddenInstance()) return "{}";
         Site originSite = VodConfig.get().getHome();
         String vodId = WebHomeInlineVodStore.put(payload, this::resolveInlineEpisode, originSite);
+        // App 自己的 WebHome 播放包不再镜像给网页端；网页端 /sniff 会独立构建播放包。
         String title = Json.safeString(payload, "title");
         if (TextUtils.isEmpty(title)) title = Json.safeString(payload, "vod_name");
         String pic = Json.safeString(payload, "pic");
@@ -469,26 +475,31 @@ public class HomeWebBridge {
     }
 
     private String openLive() {
+        if (controller.isHiddenInstance()) return "{}";
         App.post(() -> LiveActivity.start(activity));
         return "{}";
     }
 
     private String openVod() {
+        if (controller.isHiddenInstance()) return "{}";
         App.post(controller::openVod);
         return "{}";
     }
 
     private String openSite() {
+        if (controller.isHiddenInstance()) return "{}";
         App.post(controller::openSite);
         return "{}";
     }
 
     private String openKeep() {
+        if (controller.isHiddenInstance()) return "{}";
         App.post(() -> KeepActivity.start(activity));
         return "{}";
     }
 
     private String openSetting() {
+        if (controller.isHiddenInstance()) return "{}";
         App.post(controller::openSetting);
         return "{}";
     }

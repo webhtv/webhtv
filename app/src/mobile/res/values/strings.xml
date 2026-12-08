@@ -37,8 +37,7 @@
     <string name="web_player_token_custom">Custom token</string>
     <string name="web_player_token_auto">Auto token</string>
     <string name="web_player_token_hint">6-64 letters, digits, _ or -</string>
-    <string name="web_player_token_length_hint">Length 6-64</string>
-    <string name="web_player_token_length_error">Length must be 6-64</string>
+    <string name="web_player_token_length_value">%1$d characters</string>
     <string name="web_player_token_done">Token updated, old links no longer work</string>
     <string name="web_player_regen_done">Token regenerated, old links no longer work</string>
     <string name="web_player_no_server">Local service is not ready yet. Start playback or the manage page once, then retry.</string>

@@ -1,6 +1,8 @@
 package com.fongmi.android.tv.server.webplayer;
 
 import android.content.Context;
+import android.graphics.PixelFormat;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.CookieManager;
@@ -9,7 +11,12 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
 
+import com.fongmi.android.tv.web.MediaKeywordFilter;
 import com.github.catvod.crawler.SpiderDebug;
 
 import java.io.ByteArrayInputStream;
@@ -49,27 +56,51 @@ final class WebPageLiveResolver {
 
     /** 阻塞式解析（在 NanoHTTPD 线程调用），返回 mediaUrl/headers/referer，失败抛 IOException。 */
     static Map<String, String> resolve(Context context, String target, long timeoutMs) throws Exception {
+        return resolve(context, target, timeoutMs, "");
+    }
+
+    /** 网页端 /sniff：只做原生请求拦截，不依赖任何注入脚本。 */
+    static Map<String, String> resolve(Context context, String target, long timeoutMs, String siteKey) throws Exception {
+        return resolve(context, target, timeoutMs, siteKey, false);
+    }
+
+    /** 旧布尔入口：true 等价于 m3u8 关键词。 */
+    static Map<String, String> resolve(Context context, String target, long timeoutMs, String siteKey, boolean onlyM3u8) throws Exception {
+        return resolve(context, target, timeoutMs, siteKey, onlyM3u8 ? "m3u8" : "", false);
+    }
+
+    /** 关键词过滤：空值不限制，# 分隔多个关键词，! 开头为排除项，先排除再匹配。 */
+    static Map<String, String> resolve(Context context, String target, long timeoutMs, String siteKey,
+            String mediaFilter, boolean useOverlay) throws Exception {
+        if (useOverlay && !hasOverlayPermission(context)) throw new IllegalStateException("OVERLAY_PERMISSION_REQUIRED");
         String page = pageUrl(target);
         if (!page.startsWith("http")) throw new IllegalArgumentException("webview 频道地址无效");
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<String> media = new AtomicReference<>();
         AtomicReference<WebView> viewRef = new AtomicReference<>();
+        AtomicReference<OverlayHost> overlayRef = new AtomicReference<>();
         Handler main = new Handler(Looper.getMainLooper());
         main.post(() -> {
             try {
                 WebView view = new WebView(context.getApplicationContext());
                 viewRef.set(view);
+                if (useOverlay) {
+                    OverlayHost host = OverlayHost.attach(context, view);
+                    overlayRef.set(host);
+                }
                 WebSettings settings = view.getSettings();
                 settings.setJavaScriptEnabled(true);
                 settings.setDomStorageEnabled(true);
                 settings.setMediaPlaybackRequiresUserGesture(false);
                 settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
                 settings.setUserAgentString(DESKTOP_UA);
+                // 嗅探只靠请求拦截和资源时间线，不注入站点扩展脚本，避免白等脚本执行。
                 view.setWebViewClient(new WebViewClient() {
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView webView, WebResourceRequest request) {
                         String url = request == null || request.getUrl() == null ? "" : request.getUrl().toString();
                         String candidate = mediaCandidate(url);
+                        if (!MediaKeywordFilter.matches(candidate, mediaFilter)) candidate = "";
                         if (!candidate.isEmpty() && media.compareAndSet(null, candidate)) {
                             url = candidate;
                             SpiderDebug.log(TAG, "captured %s", shorten(url));
@@ -85,12 +116,7 @@ final class WebPageLiveResolver {
                     public void onPageFinished(WebView webView, String url) {
                         // 有些页面把播放地址放在脚本变量里、或用 fetch 拉 JSON，请求拦截不一定命中，
                         // 页面加载完再从资源时间线里捞一遍。
-                        webView.evaluateJavascript(
-                                "(function(){var r=performance.getEntriesByType('resource')||[];"
-                                        + "var u=r.map(function(e){return e.name}).filter(function(n){"
-                                        + "return /\\.(m3u8|flv|mp4|ts)(\\?|$)/i.test(n)});"
-                                        + "return u.length?u[0]:''})()",
-                                value -> {
+                        webView.evaluateJavascript(timelineScript(mediaFilter), value -> {
                                     String found = unquote(value);
                                     if (!found.isEmpty() && media.compareAndSet(null, found)) {
                                         SpiderDebug.log(TAG, "found in timeline %s", shorten(found));
@@ -108,10 +134,14 @@ final class WebPageLiveResolver {
         boolean done = latch.await(timeoutMs, TimeUnit.MILLISECONDS);
         String mediaUrl = media.get();
         WebView view = viewRef.get();
-        if (view != null) {
+        if (view != null || overlayRef.get() != null) {
             main.post(() -> {
-                try { view.stopLoading(); } catch (Throwable ignored) { }
-                try { view.destroy(); } catch (Throwable ignored) { }
+                OverlayHost host = overlayRef.getAndSet(null);
+                try { if (host != null) host.detach(); } catch (Throwable ignored) { }
+                if (view != null) {
+                    try { view.stopLoading(); } catch (Throwable ignored) { }
+                    try { view.destroy(); } catch (Throwable ignored) { }
+                }
             });
         }
         if (mediaUrl == null || mediaUrl.isEmpty()) {
@@ -145,14 +175,6 @@ final class WebPageLiveResolver {
         return headers;
     }
 
-    /**
-     * 从一次页面请求里取真正的媒体地址。
-     *
-     * <p>不能只看整条 URL 里有没有 .m3u8：CCTV 会先发一条播放统计
-     * {@code p.data.cctv.com/play.1.3?...gokey=...streamUrl%3D...index.m3u8...}，
-     * 媒体地址是参数值而不是请求路径，整串匹配会把统计接口当成直播源截走。
-     * 这里只看路径后缀；路径不是媒体时，再从查询参数里的 streamUrl 取真实地址。
-     */
     private static String mediaCandidate(String url) {
         if (url == null || url.isEmpty()) return "";
         try {
@@ -199,5 +221,68 @@ final class WebPageLiveResolver {
 
     private static String shorten(String url) {
         return url.length() <= 80 ? url : url.substring(0, 80) + "…";
+    }
+
+    private static String timelineScript(String mediaFilter) {
+        String filter = new com.google.gson.JsonPrimitive(MediaKeywordFilter.normalize(mediaFilter)).toString();
+        return "(function(){var r=performance.getEntriesByType('resource')||[];var f=" + filter + ";"
+                + "var parts=f?f.split('#').map(function(x){return x.trim().toLowerCase()}).filter(Boolean):[];"
+                + "var u=r.map(function(e){return e.name}).filter(function(n){"
+                + "if(!/\\.(m3u8|flv|mp4|ts)(\\?|$)/i.test(n))return false;"
+                + "if(!parts.length)return true;var l=n.toLowerCase(),i,p,x,has=false;"
+                + "for(i=0;i<parts.length;i++){p=parts[i];if(p.charAt(0)==='!'){x=p.slice(1).trim();if(x&&l.indexOf(x)>=0)return false;}}"
+                + "for(i=0;i<parts.length;i++){p=parts[i];if(p.charAt(0)==='!')continue;has=true;if(l.indexOf(p)>=0)return true;}"
+                + "return !has;});return u.length?u[0]:''})()";
+    }
+
+    static boolean hasOverlayPermission(Context context) {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context);
+    }
+
+    /** 1px 可见的悬浮窗宿主；WebView 内部仍按真实屏幕尺寸 layout。 */
+    private static final class OverlayHost {
+        private final WindowManager manager;
+        private final FrameLayout root;
+
+        private OverlayHost(WindowManager manager, FrameLayout root) {
+            this.manager = manager;
+            this.root = root;
+        }
+
+        static OverlayHost attach(Context context, WebView view) {
+            Context app = context.getApplicationContext();
+            android.util.DisplayMetrics dm = app.getResources().getDisplayMetrics();
+            int width = Math.max(720, dm.widthPixels > 0 ? dm.widthPixels : 720);
+            int height = Math.max(960, dm.heightPixels > 0 ? dm.heightPixels : 960);
+            FrameLayout root = new FrameLayout(app);
+            root.addView(view, new FrameLayout.LayoutParams(width, height));
+            WindowManager manager = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
+            if (manager == null) throw new IllegalStateException("OVERLAY_WINDOW_MANAGER_MISSING");
+            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                    1, 1,
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                            : WindowManager.LayoutParams.TYPE_PHONE,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
+            params.gravity = Gravity.TOP | Gravity.START;
+            params.x = 0;
+            params.y = 0;
+            manager.addView(root, params);
+            try {
+                int wSpec = android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY);
+                int hSpec = android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY);
+                view.measure(wSpec, hSpec);
+                view.layout(0, 0, width, height);
+            } catch (Throwable ignored) {
+            }
+            return new OverlayHost(manager, root);
+        }
+
+        void detach() {
+            try { manager.removeView(root); } catch (Throwable ignored) { }
+        }
     }
 }
