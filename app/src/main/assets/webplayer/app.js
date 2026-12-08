@@ -582,7 +582,9 @@
             groupFlag: view.group && view.group.flag || '', epIndex: view.index || 0,
             epName: view.ep && view.ep.name || view.title || '',
             __webhome: view.item.__webhome,
-            __pageUrl: view.ep && view.ep.pageUrl || view.item.__pageUrl || ''
+            __pageUrl: view.ep && view.ep.pageUrl || view.item.__pageUrl || '',
+            __mediaUrl: view.ep && view.ep.mediaUrl || view.target || '',
+            __headerKey: view.headerKey || (view.ep && view.ep.headerKey) || ''
         });
         if (!record) return;
         var list = libraryItems('history');
@@ -716,13 +718,45 @@
         }).finally(function () { busy(false); });
     }
 
+    /** 没有详情页/线路特征时，用历史里的最后媒体地址构造单集播放视图。 */
+    function resumeWebHomeSnapshot(record) {
+        if (!record || !record.__mediaUrl) return false;
+        var ep = {
+            name: record.epName || '播放',
+            url: record.__mediaUrl,
+            pageUrl: record.__pageUrl || '',
+            mediaUrl: record.__mediaUrl,
+            headerKey: record.__headerKey || ''
+        };
+        var group = { flag: record.groupFlag || 'WebHome', episodes: [ep], webhome: true };
+        var item = {
+            vod_name: record.vod_name || 'WebHome',
+            vod_pic: record.vod_pic || '',
+            vod_id: record.vod_id || '',
+            __webhome: true,
+            __webhomeGroups: [group],
+            __pageUrl: record.__pageUrl || '',
+            __site: record.__site
+        };
+        play(item, group, 0, {
+            seekTo: Number(record.position) || 0,
+            forceFullscreen: true
+        });
+        showBanner('已按上次媒体地址续播');
+        return true;
+    }
+
     /**
      * WebHome 历史记录不能用 /api 取详情：WebHome 是网页源，没有 /vod/api 的详情接口。
      * 记录里保存了最后一次播放页，回到该播放页跑一次 App WebHome 嗅探，用返回的剧集重建详情。
      */
     function openWebHomeDetail(record) {
-        if (!record || !record.__pageUrl) {
-            showBanner('这条 WebHome 历史缺少播放页，请在 WebHome 里重新打开该片一次');
+        if (!record) return;
+        // WebHome 页面没有详情页、也没有线路特征时，重新提取剧集必然失败；
+        // 这时直接用历史里保存的最终媒体地址按原进度续播。
+        if (!record.__pageUrl) {
+            if (resumeWebHomeSnapshot(record)) return;
+            showBanner('这条 WebHome 历史缺少播放页或媒体地址，请在 WebHome 里重新打开该片一次');
             return;
         }
         busy(true);
@@ -755,7 +789,12 @@
                 __webhome: true,
                 __webhomeGroups: groups,
                 __pageUrl: payload.pageUrl || record.__pageUrl,
-                __site: record.__site
+                __site: record.__site,
+                __resumeMediaUrl: record.__mediaUrl || '',
+                __resumeHeaderKey: record.__headerKey || '',
+                __resumeEpIndex: Number(record.epIndex) || 0,
+                __resumeEpName: record.epName || '',
+                __resumePageUrl: record.__pageUrl || ''
             };
             pushView({ view: 'detail', site: record.__site, item: item });
             renderDetail(item);
@@ -769,6 +808,7 @@
             }
             play(item, group, index, { seekTo: Number(record.position) || 0, forceFullscreen: true });
         }).catch(function (e) {
+            if (resumeWebHomeSnapshot(record)) return;
             showBanner(e.message || 'WebHome 历史加载失败');
         }).finally(function () { busy(false); });
     }
@@ -1016,11 +1056,13 @@
         // WebHome 播放包不会经过普通 play() 的 history 写入，必须在这里补一条，
         // 否则历史页只有站源播放，网页 WebHome 播放完全不可见。
         rememberHistory(view.item, {
-            position: 0, duration: 0,
+            position: Number(view.seekTo) || 0, duration: 0,
             groupFlag: view.group && view.group.flag || '',
             epIndex: view.index || 0, epName: view.ep && view.ep.name || '',
             __webhome: true,
-            __pageUrl: view.ep && view.ep.pageUrl || view.item.__pageUrl || ''
+            __pageUrl: view.ep && view.ep.pageUrl || view.item.__pageUrl || '',
+            __mediaUrl: view.ep && view.ep.mediaUrl || view.target || '',
+            __headerKey: view.headerKey || (view.ep && view.ep.headerKey) || ''
         });
         var top = topView();
         if (top && top.view === 'play') {
@@ -1031,6 +1073,29 @@
             applyView();
         }
         if (settings && settings.autoFullscreen) autoFullscreen();
+    }
+
+    function canResumeFromSnapshot(view, index, ep) {
+        if (!view || !view.item || !view.item.__resumeMediaUrl) return false;
+        if (Number(view.item.__resumeEpIndex) !== Number(index)) return false;
+        var resumePage = view.item.__resumePageUrl || '';
+        var resumeName = view.item.__resumeEpName || '';
+        return !resumePage || !ep || !ep.pageUrl || ep.pageUrl === resumePage
+                || (resumeName && ep.name === resumeName);
+    }
+
+    function useResumeSnapshot(view, index, ep, openAfter) {
+        if (!canResumeFromSnapshot(view, index, ep)) return false;
+        ep.mediaUrl = view.item.__resumeMediaUrl;
+        ep.headerKey = view.item.__resumeHeaderKey || ep.headerKey || '';
+        setWebHomeEpisode(view, index, ep.mediaUrl, ep.headerKey);
+        if (openAfter) finishPushedPackage(view);
+        else {
+            view.pendingOpen = false;
+            startVideo(view);
+            if (settings && settings.autoFullscreen) autoFullscreen();
+        }
+        return true;
     }
 
     /** 当前集只有 pageUrl：把解析交给手机端，前端只拿最终地址。 */
@@ -1049,6 +1114,10 @@
             return;
         }
         if (!ep.pageUrl) {
+            if (useResumeSnapshot(view, index, ep, openAfter)) {
+                showBanner('已按上次媒体地址续播');
+                return;
+            }
             tip('这一集没有可解析的播放页地址');
             return;
         }
@@ -1071,6 +1140,10 @@
                 if (settings && settings.autoFullscreen) autoFullscreen();
             }
         }).catch(function (e) {
+            if (useResumeSnapshot(view, index, ep, openAfter)) {
+                showBanner('已按上次媒体地址续播');
+                return;
+            }
             showBanner(e.message || '剧集解析失败');
             if (openAfter) {
                 tip(e.message || '剧集解析失败');
@@ -1095,7 +1168,9 @@
             groupFlag: view.group && view.group.flag || '',
             epIndex: index, epName: ep.name || '',
             __webhome: true,
-            __pageUrl: ep.pageUrl || view.item.__pageUrl || ''
+            __pageUrl: ep.pageUrl || view.item.__pageUrl || '',
+            __mediaUrl: mediaUrl || ep.mediaUrl || '',
+            __headerKey: headerKey || ep.headerKey || ''
         });
         renderPlayerEpisodes();
         renderEpisodeSheet();
@@ -2004,7 +2079,9 @@
             rememberHistory(item, {
                 position: wo.seekTo, duration: 0, groupFlag: group.flag || '',
                 epIndex: index, epName: ep.name || '',
-                __webhome: true, __pageUrl: wo.pageUrl
+                __webhome: true, __pageUrl: wo.pageUrl,
+                __mediaUrl: ep.mediaUrl || '',
+                __headerKey: ep.headerKey || ''
             });
             pushView(wo);
             if (wo.pendingOpen) {
