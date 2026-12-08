@@ -35,6 +35,7 @@ public class VideoPlaybackDetailsTest {
                 "private String audioQueueEpisodeKey(Episode episode)",
                 "private void setPlayer(Result result)", "private void updateVod(Vod item)",
                 "private void updatePlaybackDetails(Vod item)", "private void updateVod(Vod item, boolean partial)",
+                "private void restoreMetadataViews()", "private void overlayMetadataText(TextView view, String text)",
                 "private void setText(Vod item)", "private void setText(Vod item, boolean partial)",
                 "private void setOther(TextView view, Vod item)", "private void setOther(TextView view, Vod item, boolean partial)",
                 "private void updateFlag(Flag activated, List<Flag> items)",
@@ -81,6 +82,9 @@ public class VideoPlaybackDetailsTest {
     }
     @Test public void partialCompositeUpdateRetainsOtherComponents() throws Exception {
         assertEquals("new|episode|1|old-pic|[00]old|2025  US  drama", run("year"));
+    }
+    @Test public void externalOverlayIsRestoredBeforeNativeRefreshAndReappliedAfter() throws Exception {
+        assertEquals("new|2025  US  drama|[00]old / provider title|provider info / new|2025  US  drama", run("external-overlay"));
     }
     @Test public void queueLyricsAndArtworkKeepPriorityOverDetailPayload() throws Exception {
         assertEquals("new|episode|2|queue-pic|[00]queue|2020  US  drama", run("queue"));
@@ -190,7 +194,38 @@ public class VideoPlaybackDetailsTest {
                 TmdbAdapter mTmdbUIAdapter;
                 Origin mOrigin;
                 static class Origin { String historyKey() { throw new AssertionError(); } }
-                static class TmdbAdapter { boolean isLoaded() { return false; } }
+                static class TmdbAdapter {
+                    boolean isLoaded() { return false; }
+                    Object getTmdbItem() { return null; }
+                    Object getTmdbDetail() { return null; }
+                    Object getCast() { return null; }
+                    Object getCreators() { return null; }
+                }
+                MetadataSession mMetadataSession;
+                static class MetadataSession { void updateTmdb(Object metadata, Object item, Object detail) {} }
+                static class TmdbMetadataProvider {
+                    static Object fromTmdb(Object item, Object detail, Object cast, Object creators) { return null; }
+                }
+                record DetailMetadata(String title, String info) {}
+                DetailMetadata mMetadataOverlay;
+                final List<Runnable> mMetadataRestore = new ArrayList<>();
+                String nativeRefresh;
+                void applyMetadataOverlay(DetailMetadata metadata) {
+                    restoreMetadataViews();
+                    mMetadataOverlay = metadata;
+                    if (metadata == null) return;
+                    overlayMetadataText(mBinding.name, metadata.title());
+                    overlayMetadataText(mBinding.other, metadata.info());
+                }
+                String externalOverlayScenario() {
+                    applyMetadataOverlay(new DetailMetadata("provider title", "provider info"));
+                    Vod partial = new Vod(); partial.name="new"; partial.year="2025";
+                    Result result = new Result(); result.list.add(partial);
+                    setPlayer(result);
+                    String overlaid = mBinding.name.text+"|"+mBinding.other.text;
+                    applyMetadataOverlay(null);
+                    return nativeRefresh+" / "+overlaid+" / "+mBinding.name.text+"|"+mBinding.other.text;
+                }
                 void startPlayer(String key, Result result, boolean parse, int timeout, Object metadata) { startPlayer(key, result, parse, timeout, metadata, 0); }
                 long resolveInitialPlaybackPosition() { return 0; }
                 boolean isOwner() { return true; }
@@ -265,6 +300,7 @@ public class VideoPlaybackDetailsTest {
                     h.getFlag().episodes.add(new Episode("episode", true));
                     h.getFlag().position = 0;
                     h.mPlaybackEpisodeKey=h.audioQueueEpisodeKey(h.getEpisode());
+                    if (name.equals("external-overlay")) return h.externalOverlayScenario();
                     if (name.startsWith("art-")) return h.artworkScenario(name);
                     if (name.startsWith("id-")) return h.identityScenario(name);
                     Vod detail = new Vod(); detail.name="new";
@@ -342,7 +378,9 @@ public class VideoPlaybackDetailsTest {
                 boolean canSavePlaybackHistory(History h){return h!=null;}
                 String getAudioStageTitle(){return "title";} String getAudioStageArtist(String s){return "artist";}
                 boolean isAudioQueueEpisode(Episode e){return queued;}
-                void updateAudioStageText(){}
+                void updateAudioStageText() {
+                    if (mMetadataOverlay != null) nativeRefresh=mBinding.name.text+"|"+mBinding.other.text+"|"+mInlineLyrics;
+                }
                 void searchAutoDanmaku(Result r,PlayerManager p,String s){}
                 MediaMetadata startedMetadata; void startPlayer(String k,Result r,boolean b,int t,Object m, long position){startedMetadata=(MediaMetadata)m;}
                 Site getSite(){return new Site();}
@@ -405,7 +443,7 @@ public class VideoPlaybackDetailsTest {
                 static class VodConfig {static int getCid(){return 1;}}
                 static class SiteApi {static final String PUSH="push";}
                 static class Site { String getDisplayName() { return getName(); }String getName(){return "site";} int getTimeout(){return 0;}}
-                static class TextView {String text="";void setText(CharSequence s){text=s.toString();}void setVisibility(int v){} String getText(){return text;} void setSelected(boolean v){}}
+                static class TextView {String text="";void setText(CharSequence s){text=s.toString();}int visibility; void setVisibility(int v){visibility=v;} int getVisibility(){return visibility;} String getText(){return text;} void setSelected(boolean v){}}
                 static class Swipe {void setRefreshing(boolean b){}}
                 static class Binding {TextView name=new TextView(),site=new TextView(),director=new TextView(),actor=new TextView(),
                     content=new TextView(),remark=new TextView(),other=new TextView(); Control control=new Control(); Swipe swipeLayout=new Swipe();

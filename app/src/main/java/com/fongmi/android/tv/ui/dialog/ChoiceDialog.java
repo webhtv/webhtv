@@ -437,6 +437,7 @@ public final class ChoiceDialog extends DialogFragment {
         params.topMargin = dp(16);
         int initialMaxHeight = dp(actionCount() > 0 ? 300 : 360);
         params.height = Math.min(initialMaxHeight, Math.max(dp(56), items.length * dp(54)));
+        params.weight = 1;
         root.addView(scroll, params);
     }
 

@@ -126,6 +126,10 @@ public class Backup {
     }
 
     public void restore(boolean preserveMissingWebHomePrefs) {
+        com.fongmi.android.tv.webdav.WebDavDataGeneration.duringLegacyRestore(() -> restoreAll(preserveMissingWebHomePrefs));
+    }
+
+    private void restoreAll(boolean preserveMissingWebHomePrefs) {
         AppDatabase.get().clearAllTables();
         AppDatabase.get().getSiteDao().insertOrUpdate(getSite());
         AppDatabase.get().getLiveDao().insertOrUpdate(getLive());
@@ -143,6 +147,18 @@ public class Backup {
     }
 
     public void restore(SyncOptions options, boolean force) {
+        if (force && (options.isConfig() || options.isKeep() || options.isHistory())) {
+            com.fongmi.android.tv.webdav.WebDavDataGeneration.duringLegacyRestore(() -> restoreSelectedData(options, true));
+        } else restoreSelectedData(options, force);
+        if (options.isConfig() || options.isSpider() || options.isWebHome() || options.isLoginState()) BaseLoader.get().clear();
+        if (options.isConfig() || options.isSpider() || options.isWebHome() || options.isLoginState()) reloadConfig();
+        if (options.isWebHome()) refreshWebHomeExtensions();
+        if (options.isKeep()) RefreshEvent.keep();
+        if (options.isHistory()) RefreshEvent.history();
+        RefreshEvent.home();
+    }
+
+    private void restoreSelectedData(SyncOptions options, boolean force) {
         Map<Integer, Integer> cids = new HashMap<>();
         if (options.isConfig()) {
             if (force) {
@@ -171,12 +187,6 @@ public class Backup {
         Map<String, ?> prefers = filter(getPrefers(), options);
         if (options.isMpvConfig()) clearMpvConfigPreferences();
         restorePrefers(prefers, false, false);
-        if (options.isConfig() || options.isSpider() || options.isWebHome() || options.isLoginState()) BaseLoader.get().clear();
-        if (options.isConfig() || options.isSpider() || options.isWebHome() || options.isLoginState()) reloadConfig();
-        if (options.isWebHome()) refreshWebHomeExtensions();
-        if (options.isKeep()) RefreshEvent.keep();
-        if (options.isHistory()) RefreshEvent.history();
-        RefreshEvent.home();
     }
 
     private void reloadConfig() {
@@ -292,6 +302,21 @@ public class Backup {
 
     static boolean isWebHomeExtensionPref(String key) {
         return PREF_WEB_HOME_EXTENSION.equals(key) || key.startsWith("web_home_extension_") || key.startsWith("web_home_ext_enabled_");
+    }
+
+    /** Complete portable preference classification, without changing legacy one-key filters. */
+    public static String webDavPreferenceOwner(String key) {
+        if (key == null || key.startsWith("webdav_") || key.startsWith("web_dav_")
+                || key.startsWith("remote_trust_") || key.equals("android_id")
+                || key.equals("device_id") || key.equals("device_uuid")) return null;
+        if (isWebHomeExtensionPref(key) || key.startsWith("cache_")) return "webHome";
+        if (key.startsWith("config_")) return "config";
+        if ("keyword".equals(key) || "hot".equals(key) || key.startsWith("hot_")) return "search";
+        if (key.equals("git_cloud_accounts") || key.startsWith("login_state_")) return "loginState";
+        if (key.startsWith("mpv_config_")) return "mpvConfig";
+        if (isAppPref(key) || key.startsWith("playback_experiment_")
+                || key.equals("perf_exo_single_rate_rescue_enabled_v1")) return "settings";
+        return "spider";
     }
 
     private static boolean isAppPref(String key) {

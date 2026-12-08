@@ -129,6 +129,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.cache.setOnLongClickListener(this::onCacheManage);
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.enhance.setOnClickListener(this::onEnhance);
+        mBinding.detail.setOnClickListener(this::onDetail);
         mBinding.tmdb.setOnClickListener(this::onTmdb);
         mBinding.ai.setOnClickListener(this::onAi);
         mBinding.ad.setOnClickListener(this::onAd);
@@ -247,6 +248,10 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         SettingEnhanceActivity.start(this);
     }
 
+    private void onDetail(View view) {
+        SettingDetailActivity.start(this);
+    }
+
     private void onTmdb(View view) {
         SettingTmdbActivity.start(this);
     }
@@ -318,12 +323,12 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
      *
      * <p>The full clean runs in the background and reports itself through a notification without
      * opening the panel; the row re-reads itself when the cleanup publishes its change. With cache
-     * management switched off the legacy {@link FileUtil#clearCache} path is kept, because the panel
+     * management switched off the safe {@link FileUtil#clearCache} path is used, because the panel
      * and its cleanup engine belong to the feature that switch turns off.</p>
      */
     private void onCacheClear(View view) {
         if (!CachePolicyStore.isManagementEnabled()) {
-            FileUtil.clearCache(new Callback() {
+            FileUtil.clearCache(false, new Callback() {
                 @Override
                 public void success() {
                     setCacheText();

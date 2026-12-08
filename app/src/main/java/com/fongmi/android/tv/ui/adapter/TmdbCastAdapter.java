@@ -86,6 +86,7 @@ public class TmdbCastAdapter extends RecyclerView.Adapter<TmdbCastAdapter.ViewHo
     private boolean sameItem(TmdbPerson first, TmdbPerson second) {
         if (first == second) return true;
         if (first == null || second == null) return false;
+        if (!java.util.Objects.equals(first.getMetadataRef(), second.getMetadataRef())) return false;
         if (first.getPersonId() > 0 && second.getPersonId() > 0) return first.getPersonId() == second.getPersonId();
         return first.getName().equals(second.getName())
                 && first.getSubtitle().equals(second.getSubtitle())

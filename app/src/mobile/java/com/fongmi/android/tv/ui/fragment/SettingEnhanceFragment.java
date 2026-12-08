@@ -45,6 +45,7 @@ import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
+import com.fongmi.android.tv.ui.dialog.WebDavSyncDialog;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
 import com.fongmi.android.tv.ui.dialog.ShellProxyDialog;
 import com.fongmi.android.tv.ui.dialog.SiteHealthDialog;
@@ -134,6 +135,7 @@ public class SettingEnhanceFragment extends BaseFragment {
         }));
         mBinding.loginState.setOnClickListener(view -> LoginStateLearnDialog.show(this, this::setText));
         mBinding.oneKeySync.setOnClickListener(v -> OneKeySyncDialog.create().show(requireActivity()));
+        mBinding.webdavSync.setOnClickListener(v -> WebDavSyncDialog.create().show(requireActivity()));
         mBinding.pluginManager.setOnClickListener(view -> PluginManagerActivity.start(requireActivity()));
         // SMB 浏览是实验能力：默认关闭，长按本行切换开关，开启后点击进入浏览页。
         mBinding.smbBrowser.setOnClickListener(view -> {
@@ -159,6 +161,7 @@ public class SettingEnhanceFragment extends BaseFragment {
                 mBinding.gitCloud,
                 mBinding.remoteTrust,
                 mBinding.oneKeySync,
+                mBinding.webdavSync,
                 mBinding.loginState,
                 mBinding.shellProxy,
                 mBinding.shellProxyConfig,

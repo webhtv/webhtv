@@ -9,6 +9,8 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.TmdbItem;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.metadata.MetadataPeople;
 import com.fongmi.android.tv.ui.activity.SearchActivity;
 import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.Notify;
@@ -62,6 +64,40 @@ public final class TmdbNavigation {
                 run(afterStart);
             });
         });
+    }
+
+    public static void openMetadataWork(Activity activity, String siteKey, MetadataPeople.Work work,
+                                        BooleanSupplier current) {
+        if (activity == null || work == null || work.title().isEmpty()
+                || activity.isFinishing() || activity.isDestroyed() || !metadataCurrent(current)) return;
+        Site site = VodConfig.get().getSite(siteKey);
+        if (site == null || !site.getKey().equals(siteKey)) site = null;
+        final Site currentSite = site;
+        if (!searchable(currentSite)) {
+            if (metadataCurrent(current)) SearchActivity.direct(activity, work.title(), null, work.poster(), null);
+            return;
+        }
+        Notify.show(activity.getString(R.string.detail_work_searching, work.title()));
+        Task.execute(() -> {
+            if (!metadataCurrent(current)) return;
+            Vod match = searchCurrentSite(work.title(), currentSite);
+            if (!metadataCurrent(current)) return;
+            activity.runOnUiThread(() -> {
+                if (activity.isFinishing() || activity.isDestroyed() || !metadataCurrent(current)) return;
+                if (match == null) {
+                    Notify.show(activity.getString(R.string.detail_work_global_searching, work.title()));
+                    if (metadataCurrent(current)) SearchActivity.direct(activity, work.title(), null, work.poster(), null);
+                } else if (metadataCurrent(current)) {
+                    VideoActivity.start(activity, currentSite.getKey(), match.getId(), match.getName(), match.getPic(), null);
+                }
+            });
+        });
+    }
+
+    private static boolean metadataCurrent(BooleanSupplier current) {
+        if (current == null) return false;
+        try { return current.getAsBoolean(); }
+        catch (RuntimeException invalid) { return false; }
     }
 
     public static Vod searchCurrentSite(String keyword, Site site) {

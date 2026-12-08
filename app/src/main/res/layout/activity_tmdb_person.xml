@@ -152,6 +152,14 @@
                     android:textSize="13sp" />
 
                 <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/metadataNotice"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:textColor="@android:color/white"
+                    android:visibility="gone" />
+
+                <com.google.android.material.textview.MaterialTextView
                     android:id="@+id/photosTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

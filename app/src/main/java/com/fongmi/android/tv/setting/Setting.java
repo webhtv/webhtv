@@ -1233,6 +1233,7 @@ public class Setting {
     }
 
     public static void putDetailOpenMode(int mode) {
+        if (!Prefers.getPrefers().contains("tmdb_enabled")) putTmdbEnabled(isTmdbEnabled());
         if (mode == DETAIL_OPEN_CINEMA) {
             putDetailThemeMode(DETAIL_STYLE_CINEMA);
             mode = DETAIL_OPEN_ENHANCED;
@@ -1244,7 +1245,6 @@ public class Setting {
         int value = clampDetailOpenMode(mode);
         Prefers.put("detail_open_mode", value);
         Prefers.put("detail_interaction_mode", isTmdbMode(value) ? DETAIL_INTERACTION_SYSTEM : DETAIL_INTERACTION_ORIGINAL);
-        putTmdbEnabled(isTmdbMode(value));
     }
 
     public static boolean isTmdbMode(int mode) {

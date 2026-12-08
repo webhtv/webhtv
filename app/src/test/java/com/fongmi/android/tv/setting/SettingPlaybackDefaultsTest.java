@@ -38,16 +38,35 @@ public class SettingPlaybackDefaultsTest {
         String mobileEnhance = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_enhance.xml")));
         String leanbackEnhance = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_enhance.xml")));
 
+        String mobileDetailLayout = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_detail.xml")));
+        String leanbackDetailLayout = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_detail.xml")));
+
         assertTrue(mobileHome.contains("@+id/tmdb"));
         assertTrue(leanbackHome.contains("@+id/tmdb"));
-        for (String id : new String[]{"tmdbSource", "detailInteractionMode", "detailThemeMode", "tmdbMatchMode", "tmdbEpisodeFileSize", "historyAggregation"}) {
+        assertTrue(mobileHome.contains("@+id/detail"));
+        assertTrue(leanbackHome.contains("@+id/detail"));
+        for (String id : new String[]{"tmdbSource", "tmdbMatchMode", "historyAggregation"}) {
             assertTrue(mobileLayout.contains("@+id/" + id));
             assertTrue(leanbackLayout.contains("@+id/" + id));
+            assertFalse(mobileDetailLayout.contains("@+id/" + id));
+            assertFalse(leanbackDetailLayout.contains("@+id/" + id));
             assertFalse(mobilePersonal.contains("@+id/" + id));
             assertFalse(leanbackPersonal.contains("@+id/" + id));
             assertFalse(mobileEnhance.contains("@+id/" + id));
             assertFalse(leanbackEnhance.contains("@+id/" + id));
         }
+        for (String id : new String[]{"detailInteractionMode", "detailThemeMode", "detailBackdropSlide", "detailEpisodeFileSize"}) {
+            assertTrue(mobileDetailLayout.contains("@+id/" + id));
+            assertTrue(leanbackDetailLayout.contains("@+id/" + id));
+            assertFalse(mobileLayout.contains("@+id/" + id));
+            assertFalse(leanbackLayout.contains("@+id/" + id));
+            assertFalse(mobilePersonal.contains("@+id/" + id));
+            assertFalse(leanbackPersonal.contains("@+id/" + id));
+            assertFalse(mobileEnhance.contains("@+id/" + id));
+            assertFalse(leanbackEnhance.contains("@+id/" + id));
+        }
+        assertFalse(mobileLayout.contains("@+id/tmdbEpisodeFileSize"));
+        assertFalse(leanbackLayout.contains("@+id/tmdbEpisodeFileSize"));
         assertFalse(mobileLayout.contains("@+id/tmdbModel"));
         assertFalse(leanbackLayout.contains("@+id/tmdbModel"));
     }

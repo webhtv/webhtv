@@ -510,6 +510,25 @@
                                 android:textSize="13sp"
                                 app:backgroundTint="?attr/colorSurfaceContainerHigh"
                                 app:strokeColor="@android:color/transparent" />
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/detailMore"
+                                style="?attr/materialButtonOutlinedStyle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:layout_weight="1"
+                                android:includeFontPadding="false"
+                                android:minHeight="48dp"
+                                android:minWidth="0dp"
+                                android:paddingStart="0dp"
+                                android:paddingEnd="0dp"
+                                android:singleLine="true"
+                                android:text="@string/player_audio_more"
+                                android:textColor="@android:color/white"
+                                android:textSize="13sp"
+                                android:visibility="gone"
+                                app:backgroundTint="?attr/colorSurfaceContainerHigh"
+                                app:strokeColor="@android:color/transparent" />
                         </LinearLayout>
                     </LinearLayout>
 
@@ -902,6 +921,12 @@
                             android:layout_marginTop="12dp"
                             android:clipToPadding="false"
                             android:paddingEnd="8dp"
+                            android:visibility="gone" />
+
+                        <com.fongmi.android.tv.ui.custom.MetadataCommentsView
+                            android:id="@+id/metadataCommentsSection"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
                             android:visibility="gone" />
 
                         <TextView

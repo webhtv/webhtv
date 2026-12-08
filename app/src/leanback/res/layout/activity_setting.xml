@@ -340,7 +340,7 @@
             android:nextFocusLeft="@id/subtitle"
             android:nextFocusRight="@id/subtitle"
             android:nextFocusUp="@id/ad"
-            android:nextFocusDown="@id/tmdb"
+            android:nextFocusDown="@id/detail"
             android:orientation="horizontal">
 
             <com.google.android.material.textview.MaterialTextView
@@ -355,6 +355,29 @@
         <com.google.android.material.textview.MaterialTextView
             style="@style/Widget.WebHTV.TvGroupHeader"
             android:text="@string/setting_group_personal" />
+
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/selector_item"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:nextFocusLeft="@id/detail"
+            android:nextFocusRight="@id/detail"
+            android:nextFocusUp="@id/subtitle"
+            android:nextFocusDown="@id/tmdb"
+            android:orientation="horizontal">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/setting_detail_page"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="18sp" />
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
 
         <androidx.appcompat.widget.LinearLayoutCompat
             android:layout_width="match_parent"
@@ -373,14 +396,14 @@
                 android:focusableInTouchMode="true"
                 android:nextFocusLeft="@id/tmdb"
                 android:nextFocusRight="@id/ai"
-                android:nextFocusUp="@id/subtitle"
+                android:nextFocusUp="@id/detail"
                 android:nextFocusDown="@id/appearance"
                 android:orientation="horizontal">
 
                 <com.google.android.material.textview.MaterialTextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/setting_tmdb"
+                    android:text="@string/setting_metadata"
                     android:textColor="?attr/webhtvColorOnWallpaper"
                     android:textSize="18sp" />
 
@@ -397,7 +420,7 @@
                 android:focusableInTouchMode="true"
                 android:nextFocusLeft="@id/tmdb"
                 android:nextFocusRight="@id/ai"
-                android:nextFocusUp="@id/subtitle"
+                android:nextFocusUp="@id/detail"
                 android:nextFocusDown="@id/personal"
                 android:orientation="horizontal">
 

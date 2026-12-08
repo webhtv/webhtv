@@ -1656,6 +1656,10 @@
     <string name="danmaku_spider_first">爬虫优先</string>
     <string name="danmaku_search_title">弹幕搜索</string>
     <string name="danmaku_search_empty">没有找到匹配的弹幕</string>
+    <string name="danmaku_search_busy">搜索中…</string>
+    <string name="danmaku_search_waiting">正在搜索弹幕…</string>
+    <string name="danmaku_search_keyword_required">请输入片名或关键词</string>
+    <string name="danmaku_search_failed">搜索失败，请重试。</string>
     <string name="danmaku_source_default">弹幕</string>
     <string name="danmaku_source_count">%1$d 条</string>
 
@@ -2181,6 +2185,9 @@
     <string name="setting_detail_theme_native">原生暗色</string>
     <string name="setting_detail_theme_profile">清透流彩</string>
     <string name="setting_detail_theme_cinema">光影剧幕</string>
+    <string name="setting_detail_page">详情页</string>
+    <string name="setting_detail_backdrop_slide">背景轮播</string>
+    <string name="setting_detail_episode_file_size">剧集保留文件大小</string>
     <string name="setting_configured">已配置</string>
     <string name="setting_unconfigured">未配置</string>
     <string name="detail_tmdb_need_key">请先配置 TMDB 数据</string>
@@ -2408,7 +2415,8 @@
     <string name="detail_tmdb_cast">演员</string>
     <string name="detail_tmdb_creators">主创团队</string>
     <string name="detail_tmdb_works">猜你喜欢</string>
-    <string name="detail_tmdb_loading_detail">正在加载 TMDB 详情...</string>
+    <string name="detail_tmdb_loading_detail">正在加载详情...</string>
+    <string name="detail_metadata_empty">暂无补充详情</string>
     <string name="detail_episode_detail_title">第 %1$d 集 · %2$s</string>
     <string name="detail_episode_guests">客串演员</string>
     <string name="detail_episode_crew">职员</string>
