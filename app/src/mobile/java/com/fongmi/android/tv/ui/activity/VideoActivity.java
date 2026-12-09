@@ -3293,7 +3293,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         return text.toString();
     }
 
-    private String metadataFusionSubtitle(TextView view, DetailMetadata metadata, String ratings) {
+    private String metadataFusionSubtitle(TextView view, DetailMetadata metadata) {
         String legacy = view.getText().toString();
         for (DetailMetadata.Rating rating : metadata.ratings()) {
             if (rating.source() != DetailMetadata.RatingSource.TMDB) continue;
@@ -3302,7 +3302,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             legacy = TextUtils.join(" · ", parts);
             break;
         }
-        return legacy.isEmpty() ? ratings : legacy + "\n" + ratings;
+        return legacy;
     }
 
     private void allowMetadataRatingLines(TextView view) {
@@ -3354,19 +3354,17 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void suppressMetadataRatingChips(View root, DetailMetadata metadata) {
-        for (int id : new int[]{R.id.tmdbRatingsContainer, R.id.tmdbOmdbRatings}) {
-            ViewGroup container = root.findViewById(id);
-            if (container == null) continue;
-            for (int i = 0; i < container.getChildCount(); i++)
-                suppressMetadataRatingChip(container.getChildAt(i), metadata);
-            container.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
-                @Override public void onChildViewAdded(View parent, View child) {
-                    suppressMetadataRatingChip(child, metadata);
-                }
-                @Override public void onChildViewRemoved(View parent, View child) { }
-            });
-            mMetadataRestore.add(() -> container.setOnHierarchyChangeListener(null));
-        }
+        ViewGroup container = root.findViewById(R.id.tmdbOmdbRatings);
+        if (container == null) return;
+        for (int i = 0; i < container.getChildCount(); i++)
+            suppressMetadataRatingChip(container.getChildAt(i), metadata);
+        container.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override public void onChildViewAdded(View parent, View child) {
+                suppressMetadataRatingChip(child, metadata);
+            }
+            @Override public void onChildViewRemoved(View parent, View child) { }
+        });
+        mMetadataRestore.add(() -> container.setOnHierarchyChangeListener(null));
     }
 
     private void applyMetadataOverlay(DetailMetadata metadata) {
@@ -3407,10 +3405,12 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             overlayMetadataText(root.findViewById(R.id.tmdbFusionOverview), summary.trim());
             if (!rating.isEmpty()) {
                 View fusion = root.findViewById(R.id.tmdbFusionInfoCard);
-                TextView ratingView = root.findViewById(fusion != null && fusion.getVisibility() == View.VISIBLE
-                        ? R.id.tmdbFusionSubtitle : R.id.tmdbRating);
-                if (ratingView != null) overlayMetadataText(ratingView, ratingView.getId() == R.id.tmdbFusionSubtitle
-                        ? metadataFusionSubtitle(ratingView, display, rating) : rating);
+                if (fusion != null && fusion.getVisibility() == View.VISIBLE) {
+                    TextView subtitle = root.findViewById(R.id.tmdbFusionSubtitle);
+                    if (subtitle != null) overlayMetadataText(subtitle, metadataFusionSubtitle(subtitle, display));
+                }
+                mTmdbHeaderView.setMetadataRatings(display);
+                mMetadataRestore.add(() -> mTmdbHeaderView.setMetadataRatings(null));
                 suppressMetadataRatingChips(root, display);
             }
             overlayMetadataImage(root, R.id.tmdbPoster, display.poster());

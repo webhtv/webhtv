@@ -148,6 +148,8 @@ public class TmdbHeaderView {
     private Consumer<Kind> moreComments;
     private Runnable matchComments;
     private boolean contentOnly;
+    private List<DetailMetadata.Rating> metadataRatings = List.of();
+    private List<String[]> nativeRatingChips = List.of();
     private boolean loadingRecommendations;
     private boolean loadingPersonalTmdbRecommendations;
     private boolean loadingPersonalDoubanRecommendations;
@@ -482,6 +484,8 @@ public class TmdbHeaderView {
         if (headerRoot != null && headerRoot.getParent() == scrollContainer) {
             scrollContainer.removeView(headerRoot);
             headerRoot = null;
+            metadataRatings = List.of();
+            nativeRatingChips = List.of();
         }
     }
 
@@ -1097,6 +1101,7 @@ public class TmdbHeaderView {
         chip.setTextSize(12);
         chip.setTypeface(null, android.graphics.Typeface.BOLD);
         chip.setSingleLine(true);
+        chip.setHorizontallyScrolling(false);
         chip.setIncludeFontPadding(false);
         chip.setGravity(android.view.Gravity.CENTER);
         chip.setPadding(ResUtil.dp2px(8), ResUtil.dp2px(5), ResUtil.dp2px(8), ResUtil.dp2px(5));
@@ -1186,16 +1191,61 @@ public class TmdbHeaderView {
 
     private void renderRatingChips(ViewGroup container, List<String[]> chips) {
         if (container == null) return;
+        nativeRatingChips = chips == null ? List.of() : List.copyOf(chips);
+        refreshRatingChips(container);
+    }
+
+    private void refreshRatingChips(ViewGroup container) {
+        if (container == null) return;
         container.removeAllViews();
-        if (chips == null || chips.isEmpty()) {
-            setRatingContainerVisible(container, false);
-            return;
-        }
-        for (String[] chip : chips) {
+        for (String[] chip : nativeRatingChips) {
             if ("IMDB".equals(chip[0]) && !showImdbRating()) continue;
-            container.addView(createRatingChip(chip[0], chip[1], chip[2]));
+            boolean overridden = false;
+            for (DetailMetadata.Rating rating : metadataRatings) {
+                if (matchesMetadataRating(rating.source(), chip[0])) {
+                    overridden = true;
+                    break;
+                }
+            }
+            if (!overridden) container.addView(createRatingChip(chip[0], chip[1], chip[2]));
+        }
+        for (DetailMetadata.Rating rating : metadataRatings) {
+            String value = java.math.BigDecimal.valueOf(rating.value()).stripTrailingZeros().toPlainString();
+            String color = switch (rating.source()) {
+                case TMDB -> "#21D07A";
+                case DOUBAN -> "#00B51D";
+                case BANGUMI -> "#FB7299";
+                case IMDB -> "#F5C518";
+            };
+            container.addView(createRatingChip(metadataRatingLabel(rating.source()), value + "/" + rating.scale(), color));
         }
         setRatingContainerVisible(container, container.getChildCount() > 0);
+    }
+
+    public void setMetadataRatings(DetailMetadata metadata) {
+        List<DetailMetadata.Rating> ratings = metadata == null ? List.of() : metadata.ratings();
+        if (metadataRatings.equals(ratings)) return;
+        metadataRatings = ratings;
+        if (headerRoot == null) return;
+        refreshRatingChips(headerRoot.findViewById(R.id.tmdbRatingsContainer));
+    }
+
+    private boolean matchesMetadataRating(DetailMetadata.RatingSource source, String platform) {
+        return switch (source) {
+            case TMDB -> "TMDB".equalsIgnoreCase(platform);
+            case DOUBAN -> "豆瓣".equals(platform) || "Douban".equalsIgnoreCase(platform);
+            case BANGUMI -> "Bangumi".equalsIgnoreCase(platform);
+            case IMDB -> "IMDb".equalsIgnoreCase(platform);
+        };
+    }
+
+    private String metadataRatingLabel(DetailMetadata.RatingSource source) {
+        return switch (source) {
+            case TMDB -> "TMDB";
+            case DOUBAN -> activity.getString(R.string.metadata_match_source_douban);
+            case BANGUMI -> activity.getString(R.string.metadata_match_source_bangumi);
+            case IMDB -> "IMDb";
+        };
     }
 
     private void setRatingContainerVisible(ViewGroup container, boolean visible) {
@@ -1207,7 +1257,8 @@ public class TmdbHeaderView {
         if (headerRoot == null) return;
         ViewGroup container = headerRoot.findViewById(R.id.tmdbRatingsContainer);
         if (container == null) return;
-        setRatingContainerVisible(container, container.getChildCount() > 0 && isCurrentRatingDisplay(container));
+        setRatingContainerVisible(container, container.getChildCount() > 0
+                && (!metadataRatings.isEmpty() || isCurrentRatingDisplay(container)));
     }
 
     private boolean isCurrentRatingDisplay(ViewGroup container) {
