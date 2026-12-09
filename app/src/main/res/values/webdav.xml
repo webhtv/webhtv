@@ -20,8 +20,10 @@
     <string name="webdav_running">Sync in progress…</string>
     <string name="webdav_busy">Another sync is running. It will not be cancelled by this dialog.</string>
     <string name="webdav_cancelled">Cancellation requested. Draft settings are unchanged.</string>
-    <string name="webdav_result">Uploaded %1$d · Downloaded %2$d · Deleted %3$d</string>
-    <string name="webdav_result_unknown">Uploaded — · Downloaded — · Deleted — (not confirmed)</string>
+    <string name="webdav_result">Records: Uploaded %1$d · Downloaded %2$d · Deleted %3$d</string>
+    <string name="webdav_result_unknown">Records: Uploaded — · Downloaded — · Deleted — (not confirmed)</string>
+    <string name="webdav_result_transfers">File-content transfers this run: Uploads %1$d · Downloads %2$d</string>
+    <string name="webdav_result_transfers_unknown">File-content transfers this run: Uploads — · Downloads — (not confirmed)</string>
     <string name="webdav_pending">Pending conflicts: %1$d · Warnings: %2$d</string>
     <string name="webdav_failed">Sync is incomplete. Check the server, credentials and shared passphrase; review pending modules below.</string>
     <string name="webdav_success">Sync completed.</string>

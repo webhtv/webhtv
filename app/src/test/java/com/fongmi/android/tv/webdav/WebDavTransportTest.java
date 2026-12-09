@@ -74,7 +74,7 @@ public class WebDavTransportTest {
                 assertTrue("HTTP " + code, transport(server).publish(cipher, "\"before\"", () -> {}));
                 RecordedRequest put = server.takeRequest();
                 assertEquals("PUT", put.getMethod());
-                assertEquals("/dav/%E4%BD%A0%E5%A5%BD/dottyback-encrypted-v1", put.getPath());
+                assertEquals("/dav/%E4%BD%A0%E5%A5%BD/dottyback-encrypted-v2", put.getPath());
                 assertEquals("\"before\"", put.getHeader("If-Match"));
                 assertNull(put.getHeader("If-None-Match"));
                 assertArrayEquals(cipher, put.getBody().readByteArray());

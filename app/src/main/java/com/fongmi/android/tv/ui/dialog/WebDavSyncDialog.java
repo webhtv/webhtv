@@ -298,6 +298,9 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         String counts = result.countsConfirmed
                 ? context.getString(R.string.webdav_result, result.uploaded, result.downloaded, result.deleted)
                 : context.getString(R.string.webdav_result_unknown);
+        counts += "\n" + (result.transferCountsConfirmed
+                ? context.getString(R.string.webdav_result_transfers, result.uploadedFiles, result.downloadedFiles)
+                : context.getString(R.string.webdav_result_transfers_unknown));
         if (!result.success && result.conflicts.isEmpty() && conflicts > 0
                 && !"WebDAV sync completed with warnings".equals(result.message)) {
             binding.status.setText(summary + "\n" + counts);

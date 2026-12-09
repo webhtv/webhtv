@@ -284,6 +284,60 @@ public class WebDavRuntimeDialogTest {
         render.invoke(dialog,new WebDavRunResult(false,7,2,1,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"WebDAV sync completed with warnings"));
         assertTrue(binding.status.getText().toString().contains("Uploaded 7 · Downloaded 2 · Deleted 1"));
     }
+    @Test @Config(qualifiers="en") public void englishRecordsAndFileContentTransfersUseSeparateUnits() throws Exception {
+        assertRecordAndTransferCounts("Records: Uploaded 606", "File-content transfers this run: Uploads 1 · Downloads 2");
+    }
+    @Test @Config(qualifiers="zh-rCN") public void chineseRecordsAndFileContentTransfersUseSeparateUnits() throws Exception {
+        assertRecordAndTransferCounts("条目：已上传 606 条", "本轮文件内容传输：上传 1 次 · 下载 2 次");
+    }
+    private void assertRecordAndTransferCounts(String records, String transfers) throws Exception {
+        DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+        Context context=view.getRoot().getContext();
+        WebDavRunResult legacy=new WebDavRunResult(true,606,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"");
+        assertTrue(legacy.countsConfirmed); assertFalse(legacy.transferCountsConfirmed);
+        invoke(dialog,"render",new Class<?>[]{WebDavRunResult.class},legacy.withTransfers(1,2));
+        String status=view.status.getText().toString();
+        assertTrue(status,status.contains(records)); assertTrue(status,status.contains(transfers));
+        assertTrue(status,status.contains(context.getString(R.string.webdav_success)));
+        assertTrue(status,status.contains(context.getString(R.string.webdav_pending,0,0)));
+
+        WebDavRunResult zero=new WebDavRunResult(true,0,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"").withTransfers(0,0);
+        invoke(dialog,"render",new Class<?>[]{WebDavRunResult.class},zero);
+        status=view.status.getText().toString();
+        assertTrue(status,status.contains(context.getString(R.string.webdav_result,0,0,0)));
+        assertTrue(status,status.contains(context.getString(R.string.webdav_result_transfers,0,0)));
+
+        invoke(dialog,"render",new Class<?>[]{WebDavRunResult.class},legacy);
+        status=view.status.getText().toString();
+        assertTrue(status,status.contains(records));
+        assertTrue(status,status.contains(context.getString(R.string.webdav_result_transfers_unknown)));
+        assertFalse(status,status.contains(context.getString(R.string.webdav_result_transfers,0,0)));
+
+        WebDavRunResult failed=WebDavRunResult.failed("network",null);
+        assertFalse(failed.countsConfirmed); assertFalse(failed.transferCountsConfirmed);
+        invoke(dialog,"render",new Class<?>[]{WebDavRunResult.class},failed);
+        status=view.status.getText().toString();
+        assertTrue(status,status.contains(context.getString(R.string.webdav_error_network)));
+        assertTrue(status,status.contains(context.getString(R.string.webdav_result_unknown)));
+        assertTrue(status,status.contains(context.getString(R.string.webdav_result_transfers_unknown)));
+        assertFalse(status,status.contains(context.getString(R.string.webdav_result,0,0,0)));
+        assertFalse(status,status.contains(context.getString(R.string.webdav_result_transfers,0,0)));
+        assertFalse(status,status.contains(context.getString(R.string.webdav_pending,0,0)));
+
+        java.lang.reflect.Field count=dialog.getClass().getDeclaredField("conflicts"); count.setAccessible(true); count.set(dialog,1);
+        java.lang.reflect.Field values=dialog.getClass().getDeclaredField("choices"); values.setAccessible(true);
+        java.util.Map<String,WebDavConflict.Choice> choices=(java.util.Map<String,WebDavConflict.Choice>)values.get(dialog);
+        choices.put("opaque-key",WebDavConflict.Choice.LOCAL);
+        view.resolve.setVisibility(View.VISIBLE);
+        for(WebDavRunResult result:new WebDavRunResult[]{failed,failed.withTransfers(1,2)}) {
+            invoke(dialog,"render",new Class<?>[]{WebDavRunResult.class},result);
+            status=view.status.getText().toString();
+            assertTrue(status,status.contains(context.getString(R.string.webdav_result_unknown)));
+            assertTrue(status,status.contains(result.transferCountsConfirmed ? transfers : context.getString(R.string.webdav_result_transfers_unknown)));
+            assertEquals(WebDavConflict.Choice.LOCAL,choices.get("opaque-key"));
+            assertEquals(1,count.get(dialog)); assertEquals(View.VISIBLE,view.resolve.getVisibility());
+        }
+    }
     @Test public void noCompleteRecordDoesNotImplyNoEarlierTransfer() {
         String copy=RuntimeEnvironment.getApplication().getString(R.string.webdav_never);
         assertTrue(copy.contains("transfer"));

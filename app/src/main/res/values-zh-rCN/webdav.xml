@@ -20,8 +20,10 @@
     <string name="webdav_running">正在同步…</string>
     <string name="webdav_busy">已有同步正在运行，此对话框不会取消它。</string>
     <string name="webdav_cancelled">已请求取消同步，填写的设置保持不变。</string>
-    <string name="webdav_result">已上传 %1$d · 已下载 %2$d · 已删除 %3$d</string>
-    <string name="webdav_result_unknown">本轮上传 — · 下载 — · 删除 —（数量未确认）</string>
+    <string name="webdav_result">条目：已上传 %1$d 条 · 已下载 %2$d 条 · 已删除 %3$d 条</string>
+    <string name="webdav_result_unknown">条目：本轮上传 — · 下载 — · 删除 —（数量未确认）</string>
+    <string name="webdav_result_transfers">本轮文件内容传输：上传 %1$d 次 · 下载 %2$d 次</string>
+    <string name="webdav_result_transfers_unknown">本轮文件内容传输：上传 — · 下载 —（次数未确认）</string>
     <string name="webdav_pending">待处理冲突 %1$d · 警告 %2$d</string>
     <string name="webdav_failed">同步未完成。请检查服务器、凭据及共享口令，并处理下方待同步模块。</string>
     <string name="webdav_success">同步已完成。</string>

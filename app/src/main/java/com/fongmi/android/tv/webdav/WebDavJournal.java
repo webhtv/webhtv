@@ -24,7 +24,10 @@ final class WebDavJournal {
         final Version version;
         final String binding;
         Baseline(WebDavModule module, Version version, String binding) {
-            this.module = module; this.version = version; this.binding = binding;
+            this.module = module;
+            this.version = version.inline == null ? version : new Version(version.id, version.clock, version.object,
+                    version.hash, version.size, version.modifiedAt, version.file);
+            this.binding = binding;
         }
     }
 
@@ -130,7 +133,11 @@ final class WebDavJournal {
     }
 
     static final class LimitedBytes extends OutputStream {
-        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final Buffer bytes = new Buffer();
+        private static final class Buffer extends ByteArrayOutputStream {
+            InputStream input() { return new ByteArrayInputStream(buf, 0, count); }
+            void clear() { Arrays.fill(buf, (byte) 0); reset(); }
+        }
         private final int limit;
         LimitedBytes(int limit) { this.limit = limit; }
         @Override public void write(int b) throws IOException {
@@ -142,7 +149,8 @@ final class WebDavJournal {
             bytes.write(data, off, n);
         }
         byte[] bytes() { return bytes.toByteArray(); }
-        InputStream input() { return new ByteArrayInputStream(bytes()); }
+        InputStream input() { return bytes.input(); }
+        void clear() { bytes.clear(); }
         private static IOException exceeded() { return new IOException("Encrypted sync metadata exceeds size limit"); }
     }
 }

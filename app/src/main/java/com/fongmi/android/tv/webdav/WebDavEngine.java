@@ -14,7 +14,7 @@ import com.fongmi.android.tv.webdav.WebDavJournal.Baseline;
 import static com.fongmi.android.tv.webdav.WebDavProtocolState.*;
 
 public final class WebDavEngine {
-    private static final String INDEX_CONTEXT = "manifest-v1";
+    private static final String INDEX_CONTEXT = "manifest-v2";
     private static final int MAX_ATTEMPTS = 4;
     private static final long RUN_NANOS = TimeUnit.MINUTES.toNanos(20);
     private final File directory;
@@ -26,6 +26,7 @@ public final class WebDavEngine {
     private byte[] cachedSalt;
     private volatile WebDavCrypto cachedCrypto;
     private long deadline;
+    private final List<byte[]> inlineBuffers = new ArrayList<>();
     private volatile boolean canceled;
 
     public WebDavEngine(File stateDir, WebDavAdapter adapter, WebDavTransport transport, char[] passphrase, String deviceId) {
@@ -48,6 +49,7 @@ public final class WebDavEngine {
 
     public synchronized WebDavRunResult run(Set<WebDavModule> modules, Map<String, WebDavConflict.Choice> resolutions) throws Exception {
         deadline = System.nanoTime() + RUN_NANOS;
+        transport.resetTransferCounts();
         try {
             check();
             EnumSet<WebDavModule> selected = EnumSet.noneOf(WebDavModule.class);
@@ -60,9 +62,11 @@ public final class WebDavEngine {
                  FileLock lock = guard.getChannel().tryLock()) {
                 if (lock == null) throw new IOException("Another sync run is active");
                 clearAbandonedStages();
-                return execute(selected, choices, expected);
+                return execute(selected, choices, expected).withTransfers(transport.uploadedFiles(), transport.downloadedFiles());
             } catch (OverlappingFileLockException e) { throw new IOException("Another sync run is active"); }
         } finally {
+            for (byte[] data : inlineBuffers) Arrays.fill(data, (byte) 0);
+            inlineBuffers.clear();
             if (canceled && cachedCrypto != null) {
                 cachedCrypto.clear(); cachedCrypto = null; cachedSalt = null;
             }
@@ -163,26 +167,39 @@ public final class WebDavEngine {
             return new WebDavProtocolState();
         }
         WebDavJournal.LimitedBytes plain = new WebDavJournal.LimitedBytes(WebDavTransport.MAX_MANIFEST);
-        if (transport.encrypted()) crypto.open(INDEX_CONTEXT, new ByteArrayInputStream(fetched.bytes), plain, WebDavTransport.MAX_MANIFEST, this::check);
-        else {
-            try { plain.write(WebDavPayloadCodec.openPlainManifest(fetched.bytes, WebDavTransport.MAX_MANIFEST)); }
-            catch (IOException malformed) {
-                throw new WebDavDiagnostic.Failure(new WebDavDiagnostic(WebDavDiagnostic.Stage.READ_INDEX,
-                        WebDavDiagnostic.Reason.FORMAT, 0, WebDavDiagnostic.Etag.NOT_CHECKED));
+        try {
+            if (transport.encrypted()) crypto.open(INDEX_CONTEXT, new ByteArrayInputStream(fetched.bytes), plain, WebDavTransport.MAX_MANIFEST, this::check);
+            else {
+                byte[] payload = null;
+                try {
+                    payload = WebDavPayloadCodec.openPlainManifest(fetched.bytes, WebDavTransport.MAX_MANIFEST);
+                    plain.write(payload);
+                } catch (IOException malformed) {
+                    throw new WebDavDiagnostic.Failure(new WebDavDiagnostic(WebDavDiagnostic.Stage.READ_INDEX,
+                            WebDavDiagnostic.Reason.FORMAT, 0, WebDavDiagnostic.Etag.NOT_CHECKED));
+                } finally { if (payload != null) Arrays.fill(payload, (byte) 0); }
             }
-        }
-        WebDavProtocolState state = WebDavProtocolState.read(plain.input(), this::check);
-        journal.verify(state.generation, sha256().digest(fetched.bytes));
-        return state;
+            WebDavProtocolState state = WebDavProtocolState.read(plain.input(), this::check);
+            for (Entry entry : state.entries.values()) for (Version version : entry.versions)
+                if (version.inline != null) inlineBuffers.add(version.inline);
+            journal.verify(state.generation, sha256().digest(fetched.bytes));
+            return state;
+        } finally { plain.clear(); }
     }
 
     private byte[] sealIndex(WebDavProtocolState state, WebDavCrypto crypto) throws Exception {
         WebDavJournal.LimitedBytes plain = new WebDavJournal.LimitedBytes(WebDavTransport.MAX_MANIFEST);
-        state.write(plain, this::check);
-        if (!transport.encrypted()) return WebDavPayloadCodec.plainManifest(plain.bytes(), WebDavTransport.MAX_MANIFEST);
-        WebDavJournal.LimitedBytes encrypted = new WebDavJournal.LimitedBytes((int) WebDavCrypto.maxSealed(WebDavTransport.MAX_MANIFEST));
-        crypto.seal(INDEX_CONTEXT, plain.input(), encrypted, WebDavTransport.MAX_MANIFEST, this::check);
-        return encrypted.bytes();
+        try {
+            state.write(plain, this::check);
+            if (!transport.encrypted()) {
+                byte[] payload = plain.bytes();
+                try { return WebDavPayloadCodec.plainManifest(payload, WebDavTransport.MAX_MANIFEST); }
+                finally { Arrays.fill(payload, (byte) 0); }
+            }
+            WebDavJournal.LimitedBytes encrypted = new WebDavJournal.LimitedBytes((int) WebDavCrypto.maxSealed(WebDavTransport.MAX_MANIFEST));
+            crypto.seal(INDEX_CONTEXT, plain.input(), encrypted, WebDavTransport.MAX_MANIFEST, this::check);
+            return encrypted.bytes();
+        } finally { plain.clear(); }
     }
 
     private static final class Local {
@@ -287,6 +304,8 @@ public final class WebDavEngine {
         Plan plan = new Plan();
         plan.state.generation = remote.generation;
         plan.state.entries.putAll(remote.entries);
+        int inlineTotal = 0;
+        for (Entry entry : remote.entries.values()) inlineTotal += inlineSize(entry.versions);
         addCaptureWarnings(plan, initial, journal);
         if (!initial.completeModules.containsAll(selected)) plan.warnings.add(initial.partialHistory.isEmpty()
                 ? "Some selected modules were incomplete and were left unchanged"
@@ -340,11 +359,29 @@ public final class WebDavEngine {
             bound(versions.size(), MAX_VARIANTS, "conflict variants");
             if (there == null || !ids(there.versions).equals(ids(versions))) {
                 plan.changed = true;
+                if (there != null) inlineTotal -= inlineSize(there.versions);
+                inlineTotal += inlineSize(versions);
+                if (candidate != null && here != null && here.item.file == null && here.size <= MAX_INLINE
+                        && inlineTotal + here.size <= MAX_INLINE_TOTAL && containsObject(versions, candidate.object)) {
+                    byte[] data = here.item.data.clone();
+                    inlineBuffers.add(data);
+                    if (!Arrays.equals(here.hash, sha256().digest(data))) throw new IOException("Local sync payload changed before upload");
+                    for (int i = 0; i < versions.size(); i++) {
+                        Version version = versions.get(i);
+                        if (candidate.object.equals(version.object))
+                            versions.set(i, new Version(version.id, version.clock, version.object, version.hash,
+                                    version.size, version.modifiedAt, false, data));
+                    }
+                    inlineTotal += data.length;
+                }
                 plan.state.entries.put(key, new Entry(module, versions));
                 if (module == WebDavModule.HISTORY) plan.historyChanges.add(key);
                 if (candidate != null && containsObject(versions, candidate.object)) {
                     plan.published++;
-                    if (here != null) plan.uploads.put(candidate.object, here);
+                    if (here != null) {
+                        for (Version version : versions) if (candidate.object.equals(version.object) && version.inline == null)
+                            plan.uploads.put(candidate.object, here);
+                    }
                 } else if (choices.containsKey(key)) plan.published++;
             }
             String binding = here != null ? here.item.binding : previous != null ? previous.binding : "";
@@ -465,10 +502,14 @@ public final class WebDavEngine {
             if (v.deleted() || current != null && current.matches(v)) continue;
             if ((total += v.size) > MAX_CAPTURE || !v.file && (memory += v.size) > MAX_STAGED_DATA)
                 throw new IOException("Downloaded sync payload exceeds size limit");
+            Baseline target = plan.acknowledgements.get(key);
+            if (v.inline != null) {
+                upserts.put(key, new WebDavItem(key, target.module, v.inline, v.modifiedAt, target.binding));
+                continue;
+            }
             File ciphertext = stages.file();
             transport.getObject(v.object, ciphertext, transport.encrypted() ? WebDavCrypto.maxSealed(v.size) : v.size, this::check);
             MessageDigest digest = sha256();
-            Baseline target = plan.acknowledgements.get(key);
             WebDavItem item;
             try (InputStream in = new BufferedInputStream(new FileInputStream(ciphertext))) {
                 if (v.file) {

@@ -1,5 +1,80 @@
 # C-WEBDAV-FULL — 当前项目全模块加密 WebDAV 同步
 
+## Recovery anchor — 2026-12-09 小记录聚合（已批准且验收通过）
+- Objective: 明文/加密两种模式一起减少小文件与请求；保留记录级合并、冲突、删除保护、本机账号设置；结果区分条目数和实际文件内容传输次数。
+- Lane/base/scope: standard / Hybrid；wt/silent1566-dev1 @ 1bd9ba6acdf7e5d1bc78f3036cb877b06a973c1c。C-WEBDAV-FULL原子收尾单位；核心限 ProtocolState/Engine/Journal/Transport/RunResult，结果 Dialog + EN/ZH strings、四个对应测试及本文档。原有 app/.cxx/ 35 路径受保护。无依赖/native/业务适配器/设置存储改动；不连真实云端/设备、不推送。
+- Settled: 用户已选择1批准双模式 8KiB/4MiB 内联、v2隔离与实际传输计数；旧远端兼容豁免继续成立，本机旧设置兼容必须保留。不迁移、不删除旧云端数据。
+- Evidence: Engine.upload 逐对象发送；result.uploaded 是 plan.published 逻辑条目数。只读 batching-audit run 1 + 同子代理限定续查（3 个读取命令），结论由 Lead 对协议、发布、计数接口复核。截图不足以判断真实 606 条的字节大小或后续是否重复全量。
+- Estimate: 原目标18:58 CST，18:54因核心隐私清理/日志隔离接入超时改为19:15；19:23验收发现测试子任务误删606用例且边界覆盖不完整，已退回补齐；run2逐条内容复验和最终构建均通过。超时原因记录保留，不降低验收门槛。
+- Changes/verification: 双模式内联、v2命名空间、元数据日志、缓冲区清理、条目/传输分列已接入；协议53/53、其余130/130（含UI27）及Leanback ARM64 APK构建通过；guard确认35个既有.cxx路径未变。两测试逐条内容断言复验2/2通过；最终183个独立WebDAV用例全部通过。apply_patch不可用，使用精确编辑工具。
+- Rollback: 基线为上述已验证提交；新单位通过 guard 原子提交并创建 annotated recovery tag。新旧远端命名空间隔离；回滚不自动回传新格式修改。
+- Exactly one next action: task_guard finish 原子提交本验收单位并创建唯一annotated本地恢复标签；以该提交及标签交付，不推送。
+- Task book: 核心run 1完成；compact-tests run 1的53项通过，run 2/3补两方法逐条内容断言且2/2复验通过；compact-copy UI run 1/3及只读review run 1/3已接受。Lead独立核对XML、diff、27项UI与其余测试、构建和guard。所有子任务不提交、不触真实云端/设备。
+
+## 2026-12-09 · 小记录聚合最佳实践、决策与任务书
+
+### 现有实现与不变量
+- WebDavDataAdapter.java:24-112/144-209：独立记录捕获/应用和来源/隐私检查，不改。
+- WebDavEngine.java:117-139 计划和发布；160-185 清单验证/封装；285-355 逐条合并；457-493 下载校验；502-519 逐对象上传；602-605 返回逻辑发布数。
+- WebDavProtocolState.java:8-16 限额/格式；30-46 Version 含 id/object/hash/size/clock/file；81-156 状态及共享版本序列化。
+- WebDavJournal.java:81-105 使用共享 Version 序列化；本地日志须保留原元数据格式，不保存内联敏感明文。WebDavSettings 与本机凭据格式不改。
+- WebDavTransport.java:104-146 强 ETag/条件发布；已有清单用条件 PUT，首次创建为临时 PUT + 回读 GET + MOVE，不能说首次总共只有一次请求；149-175 为独立对象传输。
+- WebDavSyncDialog.java:293-312 当前结果无计量单位；保留条目计数含义，另外展示文件内容传输操作数。
+
+### 证据记录（访问日期 2026-12-09）
+| 来源/修订 | 等级与事实 | 本项目影响、局限 |
+| --- | --- | --- |
+| 上述源码及 Engine/ProtocolState/Transport 测试，HEAD 1bd9ba6acdf7e5d1bc78f3036cb877b06a973c1c | A 一手源码 | 已有逐条因果关系和 CAS 清单，优化物理存储，不改合并算法；无上游补丁整合，因此候选 commit/revert 清单不适用。 |
+| RFC9110 (2022), https://www.rfc-editor.org/rfc/rfc9110.txt §13.1.1/13.1.2，已取原文 | A 规范 | If-Match 防丢更新、If-None-Match 保护创建；保留现有强 ETag/首次发布路径。 |
+| RFC4918 (2007), https://www.rfc-editor.org/rfc/rfc4918.txt §9.7.1，已取原文 | A 规范 | PUT 替换整个资源；不能假定 WebDAV 支持可移植追加/局部更新。 |
+| restic v0.18.1 https://raw.githubusercontent.com/restic/restic/v0.18.1/doc/design.rst 及 internal/repository/packer_manager.go；https://restic.readthedocs.io/en/stable/100_references.html | A 一手源码/设计，网页摘要 B | 不可变 blob 合并 pack，索引保存位置；借鉴批量原则，不引入其备份格式、依赖或 GC。 |
+| https://github.com/restic/restic/issues/5293 (0.17.3)，已读 issue 正文（API限流，页面提取成功） | B 一手 issue | 每轮可遗留小 pack；清理/重打包另有政策风险，支持本轮避免新建 pack/GC 子系统。不是本项目性能基准。 |
+| https://forum.restic.net/t/uploading-details/4003/7 (2021)，已读真实 JSON 帖文 | B 维护者现场说明 | 同一轮多条小数据可共享包减少操作；单条一轮仍会留包。支持聚合，不承诺本机耗时倍数。 |
+| 论文/外部性能基准 | 不适用 | 未引入新密码/合并算法、不承诺延迟；本地模拟服务器的确定性操作计数才是决定性证据。 |
+
+### 比较与推荐
+1. 不改：低风险，但几百小文件/PUT 不变，不满足目标。
+2. 原样采用成熟 pack：不可变增量包 + 索引 offset/length/校验/压缩清理；适合大备份。增量包可只装变化项，并非必然整包重传，但新增提取接口、每轮小包积累和 GC 政策，对本项目过大。
+3. 整模块快照：文件少，但选中/不完整模块、冲突处理需额外逐条索引，且更新一个记录重写模块，收益不优于下项。
+4. **推荐最小适配：小记录内联进现有清单，大文件仍独立流式传输。** 每条独立 Version/因果钟/哈希不变，清单加存储标记；明文直接封装、加密仍整体认证加密。无依赖、ABI 或新设置开关。
+
+### 批准后冻结的实现契约
+- 单条非文件记录上限 8 KiB，所有内联数据（包括冲突分支）合计上限 4 MiB；现有清单总上限16 MiB保持。超单条/总量上限及所有文件继续独立对象；不可静默丢记录。
+- 新明文/加密 v2 远端清单名及本地同步 namespace 防旧客户端误写；凭据不变、不迁移不删除旧格式。同步双方都需升级；旧云端文件不会因为优化自动消失。
+- 仅创建/变化版本选择表示方式：保留 Version.id/object/hash/size/clock/time；显式存储标记+可选内联字节；按稳定键序和剩余总预算选择。不重新打包未变化条目；冲突复制保留内联数据；墓碑无载荷。
+- 状态专用序列化新增内联字段，共享本地 journal 元数据序列化保持原状且不写内联敏感内容。读取前校验单条和总限额，拒绝不合法标记、文件/墓碑内联、大小/哈希错误、重复/尾随数据；保留取消检查与敏感临时缓存清理。
+- 内联仍走选中模块/来源/隐私/History 资格与大小哈希校验、staged-data 限额；不应用/确认未选中条目。网络上仍读取整份清单，因此可能额外获取其他模块至多4 MiB内联数据，这是明确的带宽取舍。
+- 原文件流式限额、强 ETag、412重读重算、首次MOVE、错误诊断保持。无变化不 PUT；修改一个内联记录只更新有上限的清单，不重传大文件。频繁小改仍会重传整个清单，不宣称任何数据规模都更快。
+- 保留逻辑 uploaded/downloaded/deleted 和旧构造接口；另增每轮成功文件内容传输操作计数（清单含临时上传/回读、独立对象；成功重试重复计数；MOVE/MKCOL及失败不算文件内容传输）。结果明确“条目”与“文件传输次数”，不是云端存量文件数；失败未知数不显示已确认0。沿用现有结果区，不改布局/样式。
+
+### R1/R5 任务书与验收
+- Hybrid：Lead 核心负责 ProtocolState/Engine/Journal/Transport/RunResult 和文档；接口冻结后才并行下游测试/结果文案，不并发编辑同一文件。
+- 核心 run 0：先写606小记录减少对象PUT的红测，再实现内联状态/预算/校验/日志隔离/格式namespace/传输统计。只用合成数据与本地模拟服务器。
+- 协议回归子任务 run 0：边界 EngineTest/ProtocolStateTest/TransportTest。覆盖双模式606条每条<=4 KiB且合计<4 MiB：606逻辑记录、0对象PUT；已有清单1条件PUT；首次临时PUT+回读+MOVE。覆盖接收/重启一致、无变更0PUT、改1条0对象PUT、超阈值/总预算回退、冲突墓碑、部分History、坏格式/超限/哈希、并发412、错误口令和取消隐私。
+- 结果文案子任务 run 0：边界 Dialog、EN/ZH资源、RuntimeDialogTest；条目与操作单位分离，未知失败不造零；不改焦点/布局。若需布局变更先 hand_back；纯文字/附加信息无需视觉回归证据。
+- Lead验收 run 0：独立最终diff审查；整合后运行风险相关WebDAV JVM回归一次及Leanback ARM64 app构建（排除既有不变native CMake任务），保存日志并汇总条目/对象/清单操作数。发现缺陷先修复复验，不只在总结记风险。
+- Closure：文档记录真实证据/限制；git diff --check；guard finish 一次原子提交+annotated本地恢复标签。若tracked docs忽略警告重现，仅使用之前已验证的精确路径git-add-f包装，不改.gitignore/guard。无推送或设备安装授权。
+
+### 上线、回滚与完成条件
+- 两端更新后首次新格式同步仍可能显示上传606条，但符合阈值的小记录不再生成606独立对象；旧文件保留不清理。
+- 验收要求双模式、无变化/单条变化、并发/损坏/容量/隐私保护测试通过且目标APK构建成功；不检查私人真实606条大小，不保证其恰好只剩一个文件。
+- 新单位提交/标签可回滚；旧客户端仍见旧格式远端状态，新格式产生的后续修改不会自动回传旧格式。无任何破坏性清理步骤。
+
+
+
+## 2026-12-09 · 小记录聚合实施与验收证据
+
+- 实现：非文件记录每条不超过8192字节、清单所有版本（含冲突）合计不超过4194304字节时内联。文件、超大记录及超预算记录仍为独立对象；只为新变化版本选择表示，不重打包未变外置版本。逻辑ID、因果钟、hash/size、删除保护与业务适配器不变。
+- 隔离：远端使用 dottyback-plain-v2 / dottyback-encrypted-v2；加密清单context为 manifest-v2；本地日志命名空间随之隔离，日志序列化保持元数据且不写内联内容。本机设置与凭据代码未改。旧云端不迁移/不删除；旧客户端不会看到v2新修改，启用v2首轮重新建立该命名空间。
+- 隐私：解析失败清零已分配内联buffer；Engine退出清零自有buffer与明文临时buffer；WebDavItem复制数据，Journal.Baseline剥离payload。只读复核曾怀疑apply后的数据被清零，读取WebDavItem.java:11确认防御性复制后排除。
+- 计数：逻辑条目与成功文件内容PUT/GET分列；MOVE、404和被拒绝PUT不算内容传输；成功重试流量照实累计。旧构造/失败未知数量显示“—”，不伪造0；EN/ZH和保留冲突选择的错误分支有UI测试。
+- 红绿：/var/tmp/webdav-compact-red.log 在旧实现断言失败；/var/tmp/webdav-compact-green.log 同一606双模式场景通过。核心Java编译 /var/tmp/webdav-inline-compile.log 通过。
+- 协议验收：/var/tmp/webdav-compact-tests.log，Engine 33 + ProtocolState 7 + Transport 13 = 53项，失败/错误/跳过均0；XML保存在 /var/tmp/webdav-compact-protocol-results/。53项覆盖606、接收/重启/无变化/单条改动、8192/8193、4MiB预算及外置回退、文件排除、旧namespace不访问、日志元数据、畸形/截断/hash、冲突/墓碑/模块隔离/部分History/取消/错误口令与并发412。
+- 合成操作证据（两个模式相同）：606条首发=1成功PUT、2成功GET、1 MOVE，另有1次缺失清单GET；远端最终仅1份清单。接收/无变化=0PUT+2GET；单条改动=1PUT+2GET。实际数据不保证只传1份文件，结果取决于每条大小和预算。517项边界数据=512条内联+2条外置记录+3文件，首发6PUT、接收7GET；容量释放后外置object ID不变。412场景1成功PUT/3GET，被拒绝PUT不计。
+- Lead联合验收：/var/tmp/webdav-compact-final.log，剩余15套件130项通过（含RuntimeDialog27），失败/错误/跳过均0；XML保存在 /var/tmp/webdav-compact-final-results/。同次 :app:assembleLeanbackArm64_v8aDebug 成功，产物 app/build/outputs/apk/leanbackArm64_v8a/debug/app-leanback-arm64_v8a-debug.apk。未安装真机、未连真实云端、未推送。
+- 审阅路由：发现606回归被误删/边界缺口后退回原子任务恢复；发现逐条接收内容断言不足后run2补齐。未发现需扩展范围的生产缺陷；最终 /var/tmp/webdav-compact-parity.log 中两方法2/2通过（0失败/错误/跳过），逐一核对606与513条接收内容，两个模式均运行。子任务使用deepseek-official/gpt-6-astra；本Session未记录模型allowlist，不将路由称为已授权。
+- 原子收尾：本记录所在提交为本次优化单位，恢复标签命名 recovery/C-WEBDAV-FULL/<timestamp>-<commit>；使用既有C-WEBDAV-FULL guard的13条允许路径；guard check已通过branch/HEAD、protected dirty、scope及staged检查；最终finish负责提交及唯一注释恢复标签。不改.gitignore或guard脚本。
+
 ## Recovery anchor — C-WEBDAV-201-FOCUS (verified)
 - Objective / settled scope: accept HTTP 201 only for existing-index conditional PUT, retaining exact strong ETag/If-Match and mandatory final readback. The 5561 baseline did NOT reproduce a D-pad movement failure; after viewing the evidence the user explicitly chose only full-row checkbox focus highlighting using the existing selector. Do not claim a movement root cause was found.
 - Guard / rollback: C-WEBDAV-201-FOCUS, quick-fix, branch Silent1566, base acf9736afc73f36cab0149f2a0d7fc2cd55838ab; 35 initially dirty app/.cxx files remain protected. Eight declared paths, six changed files: WebDavTransport.java, WebDavTransportTest.java, WebDavEngineTest.java, dialog_webdav_sync.xml, new WebDavFocusInstrumentedTest.java, this document. Production dialog Java and runtime test are unchanged. Revert the single guarded commit to roll back both changes; its annotated recovery/C-WEBDAV-201-FOCUS/<timestamp>-<commit> tag is the local recovery anchor.
