@@ -32,9 +32,9 @@ public final class WebDavEngine {
         directory = Objects.requireNonNull(stateDir);
         this.adapter = Objects.requireNonNull(adapter);
         this.transport = Objects.requireNonNull(transport);
-        if (passphrase == null || passphrase.length == 0 || passphrase.length > 1024) throw new IllegalArgumentException("Invalid sync passphrase");
+        if (transport.encrypted() && (passphrase == null || passphrase.length == 0 || passphrase.length > 1024)) throw new IllegalArgumentException("Invalid sync passphrase");
         if (deviceId == null || deviceId.isEmpty() || deviceId.length() > 128) throw new IllegalArgumentException("Invalid sync device identity");
-        this.passphrase = passphrase.clone();
+        this.passphrase = transport.encrypted() ? passphrase.clone() : new char[0];
         this.deviceId = deviceId;
     }
 
@@ -72,15 +72,15 @@ public final class WebDavEngine {
     private WebDavRunResult execute(Set<WebDavModule> selected, Map<String, WebDavConflict.Choice> choices,
             Map<String, Ticket> expected) throws Exception {
         byte[] namespace = transport.namespace();
-        WebDavJournal probe = new WebDavJournal(directory, namespace, new byte[16], deviceId);
+        WebDavJournal probe = new WebDavJournal(directory, namespace, new byte[16], deviceId, transport.encrypted());
         WebDavTransport.Fetched fetched = transport.fetch(this::check);
-        byte[] salt = fetched.bytes == null ? probe.exists() ? probe.readSalt() : WebDavCrypto.salt() : salt(fetched.bytes);
-        WebDavJournal journal = new WebDavJournal(directory, namespace, salt, deviceId);
+        byte[] salt = transport.encrypted() ? fetched.bytes == null ? probe.exists() ? probe.readSalt() : WebDavCrypto.salt() : salt(fetched.bytes) : new byte[16];
+        WebDavJournal journal = new WebDavJournal(directory, namespace, salt, deviceId, transport.encrypted());
         boolean initialized = journal.exists();
-        if (initialized) {
+        if (initialized && transport.encrypted()) {
             byte[] savedSalt = journal.readSalt();
             if (!Arrays.equals(salt, savedSalt)) {
-                WebDavJournal prior = new WebDavJournal(directory, namespace, savedSalt, deviceId);
+                WebDavJournal prior = new WebDavJournal(directory, namespace, savedSalt, deviceId, transport.encrypted());
                 prior.load(crypto(savedSalt), this::check);
                 if (prior.generation != 0 || !prior.baselines.isEmpty())
                     throw new IOException("Remote encryption vault changed; this run preserved the local baseline");
@@ -98,12 +98,12 @@ public final class WebDavEngine {
             check();
             if (attempt != 0) {
                 fetched = transport.fetch(this::check);
-                if (fetched.bytes != null && !Arrays.equals(salt, salt(fetched.bytes))) {
+                if (transport.encrypted() && fetched.bytes != null && !Arrays.equals(salt, salt(fetched.bytes))) {
                     if (journal.generation != 0 || !choices.isEmpty()) throw new IOException("Remote encryption vault changed during sync");
                     // A simultaneous first writer established a different salt. No local item was acknowledged yet.
                     salt = salt(fetched.bytes);
                     crypto = crypto(salt);
-                    WebDavJournal replacement = new WebDavJournal(directory, namespace, salt, deviceId);
+                    WebDavJournal replacement = new WebDavJournal(directory, namespace, salt, deviceId, transport.encrypted());
                     replacement.actor = journal.actor;
                     journal = replacement;
                     initialized = false;
@@ -143,6 +143,7 @@ public final class WebDavEngine {
     }
 
     private WebDavCrypto crypto(byte[] salt) throws Exception {
+        if (!transport.encrypted()) return null;
         if (cachedCrypto == null || !Arrays.equals(cachedSalt, salt)) {
             if (cachedCrypto != null) cachedCrypto.clear();
             cachedCrypto = null;
@@ -162,7 +163,14 @@ public final class WebDavEngine {
             return new WebDavProtocolState();
         }
         WebDavJournal.LimitedBytes plain = new WebDavJournal.LimitedBytes(WebDavTransport.MAX_MANIFEST);
-        crypto.open(INDEX_CONTEXT, new ByteArrayInputStream(fetched.bytes), plain, WebDavTransport.MAX_MANIFEST, this::check);
+        if (transport.encrypted()) crypto.open(INDEX_CONTEXT, new ByteArrayInputStream(fetched.bytes), plain, WebDavTransport.MAX_MANIFEST, this::check);
+        else {
+            try { plain.write(WebDavPayloadCodec.openPlainManifest(fetched.bytes, WebDavTransport.MAX_MANIFEST)); }
+            catch (IOException malformed) {
+                throw new WebDavDiagnostic.Failure(new WebDavDiagnostic(WebDavDiagnostic.Stage.READ_INDEX,
+                        WebDavDiagnostic.Reason.FORMAT, 0, WebDavDiagnostic.Etag.NOT_CHECKED));
+            }
+        }
         WebDavProtocolState state = WebDavProtocolState.read(plain.input(), this::check);
         journal.verify(state.generation, sha256().digest(fetched.bytes));
         return state;
@@ -171,6 +179,7 @@ public final class WebDavEngine {
     private byte[] sealIndex(WebDavProtocolState state, WebDavCrypto crypto) throws Exception {
         WebDavJournal.LimitedBytes plain = new WebDavJournal.LimitedBytes(WebDavTransport.MAX_MANIFEST);
         state.write(plain, this::check);
+        if (!transport.encrypted()) return WebDavPayloadCodec.plainManifest(plain.bytes(), WebDavTransport.MAX_MANIFEST);
         WebDavJournal.LimitedBytes encrypted = new WebDavJournal.LimitedBytes((int) WebDavCrypto.maxSealed(WebDavTransport.MAX_MANIFEST));
         crypto.seal(INDEX_CONTEXT, plain.input(), encrypted, WebDavTransport.MAX_MANIFEST, this::check);
         return encrypted.bytes();
@@ -457,7 +466,7 @@ public final class WebDavEngine {
             if ((total += v.size) > MAX_CAPTURE || !v.file && (memory += v.size) > MAX_STAGED_DATA)
                 throw new IOException("Downloaded sync payload exceeds size limit");
             File ciphertext = stages.file();
-            transport.getObject(v.object, ciphertext, WebDavCrypto.maxSealed(v.size), this::check);
+            transport.getObject(v.object, ciphertext, transport.encrypted() ? WebDavCrypto.maxSealed(v.size) : v.size, this::check);
             MessageDigest digest = sha256();
             Baseline target = plan.acknowledgements.get(key);
             WebDavItem item;
@@ -465,13 +474,15 @@ public final class WebDavEngine {
                 if (v.file) {
                     File plain = stages.file();
                     try (OutputStream out = new DigestOutputStream(new BufferedOutputStream(new FileOutputStream(plain)), digest)) {
-                        crypto.open("object-v1:" + v.object, in, out, v.size, this::check);
+                        if (transport.encrypted()) crypto.open("object-v1:" + v.object, in, out, v.size, this::check);
+                        else WebDavPayloadCodec.open("object-v1:" + v.object, in, out, v.size, this::check);
                     }
                     if (plain.length() != v.size) throw invalid();
                     item = new WebDavItem(key, target.module, plain, v.modifiedAt, target.binding);
                 } else {
                     ByteArrayOutputStream out = new ByteArrayOutputStream((int) v.size);
-                    crypto.open("object-v1:" + v.object, in, new DigestOutputStream(out, digest), v.size, this::check);
+                    if (transport.encrypted()) crypto.open("object-v1:" + v.object, in, new DigestOutputStream(out, digest), v.size, this::check);
+                    else WebDavPayloadCodec.open("object-v1:" + v.object, in, new DigestOutputStream(out, digest), v.size, this::check);
                     if (out.size() != v.size) throw invalid();
                     item = new WebDavItem(key, target.module, out.toByteArray(), v.modifiedAt, target.binding);
                 }
@@ -498,9 +509,10 @@ public final class WebDavEngine {
                 try (InputStream input = new DigestInputStream(value.item.file == null ? new ByteArrayInputStream(value.item.data)
                         : new BufferedInputStream(new FileInputStream(value.item.file)), digest);
                      OutputStream output = new BufferedOutputStream(new FileOutputStream(ciphertext))) {
-                    crypto.seal("object-v1:" + row.getKey(), input, output, value.size, this::check);
+                    if (transport.encrypted()) crypto.seal("object-v1:" + row.getKey(), input, output, value.size, this::check);
+                    else WebDavPayloadCodec.seal("object-v1:" + row.getKey(), input, output, value.size, this::check);
                 }
-                if (!Arrays.equals(value.hash, digest.digest()) || ciphertext.length() != WebDavCrypto.maxSealed(value.size))
+                if (!Arrays.equals(value.hash, digest.digest()) || ciphertext.length() != (transport.encrypted() ? WebDavCrypto.maxSealed(value.size) : value.size))
                     throw new IOException("Local sync payload changed before upload");
                 transport.putObject(row.getKey(), ciphertext, this::check);
             } finally { ciphertext.delete(); }

@@ -42,7 +42,7 @@ public final class WebDavSyncManager {
     private volatile WebDavEngine engine;
     private WebDavSettings.Options engineOptions;
     private String engineEpoch;
-    private final Runnable automatic = () -> start(Collections.emptyMap(), null, true);
+    private Runnable automatic = () -> { };
     private final Runnable periodic = new Runnable() {
         @Override public void run() {
             if (!foreground) return;
@@ -51,25 +51,31 @@ public final class WebDavSyncManager {
         }
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener preferences = (prefs, key) -> {
-        boolean history = "viewing_record_sync_enabled".equals(key);
-        boolean privacy = "incognito".equals(key);
-        if (history) historyEpoch.incrementAndGet();
-        if (privacy) cancel();
-        pendingDirty.set(true);
-        main.post(() -> {
-            if (Setting.isIncognito()) cancel();
-            if (history || privacy) {
-                try { WebDavSettings.invalidatePrivacyBaseline(); } catch (Exception ignored) { cancel(); }
-            }
-            schedule();
-        });
+        synchronized (this) {
+            boolean history = "viewing_record_sync_enabled".equals(key);
+            boolean privacy = "incognito".equals(key);
+            if (history) historyEpoch.incrementAndGet();
+            if (privacy) cancel();
+            pendingDirty.set(true);
+            long token = generation;
+            main.post(() -> {
+                synchronized (WebDavSyncManager.this) {
+                    if (token != generation) return;
+                    if (Setting.isIncognito()) cancel();
+                    if (history || privacy) {
+                        try { WebDavSettings.invalidatePrivacyBaseline(); } catch (Exception ignored) { cancel(); }
+                    }
+                    schedule();
+                }
+            });
+        }
     };
     private final InvalidationTracker.Observer database = new InvalidationTracker.Observer("Config", "Site", "Live", "History", "Keep", "Track", "Device") {
         @Override public void onInvalidated(@NonNull Set<String> tables) { changed(); }
     };
-    private void changed() {
+    private synchronized void changed() {
         pendingDirty.set(true);
-        main.post(this::schedule);
+        postSchedule();
     }
     private WebDavSyncManager() { }
     public static WebDavSyncManager get() { return INSTANCE; }
@@ -84,6 +90,7 @@ public final class WebDavSyncManager {
         pendingConflicts = false;
     }
     public void onForeground() {
+        long token = generation;
         long lifecycle = lifecycleEpoch.incrementAndGet();
         main.post(() -> {
             if (lifecycle != lifecycleEpoch.get() || foreground) return;
@@ -93,9 +100,14 @@ public final class WebDavSyncManager {
                 AppDatabase.get().getInvalidationTracker().addObserver(database);
                 observing = true;
             }
-            if (running) pendingDirty.set(true);
-            schedule();
-            main.postDelayed(periodic, 15 * 60 * 1000L);
+            synchronized (WebDavSyncManager.this) {
+                if (token == generation) {
+                    if (running) pendingDirty.set(true);
+                    schedule();
+                }
+                main.removeCallbacks(periodic);
+                main.postDelayed(periodic, 15 * 60 * 1000L);
+            }
         });
     }
     public void onBackground() {
@@ -104,13 +116,40 @@ public final class WebDavSyncManager {
         cancel();
         main.removeCallbacks(periodic);
     }
-    void settingsChanged() { main.post(this::schedule); }
-    private void schedule() {
+    static String namespace(WebDavSettings.Options options, String epoch) throws Exception {
+        return WebDavRuntimePolicy.namespace(options.url, options.username, epoch + (options.encrypted ? ":encrypted" : ":plain"));
+    }
+    synchronized void settingsChanged(boolean modeChanged) {
+        if (modeChanged) {
+            cancel();
+            pendingDirty.set(false);
+            main.removeCallbacks(periodic);
+            if (foreground) main.postDelayed(periodic, 15 * 60 * 1000L);
+        } else postSchedule();
+    }
+    private void postSchedule() {
+        long token = generation;
+        main.post(() -> {
+            synchronized (WebDavSyncManager.this) {
+                if (token != generation) return;
+                schedule();
+            }
+        });
+    }
+    private synchronized void schedule() {
         main.removeCallbacks(automatic);
         try {
             WebDavSettings.Options options = WebDavSettings.get();
-            if (!running && !pendingConflicts && !options.url.isEmpty() && WebDavRuntimePolicy.automaticAllowed(foreground, options.automatic, Setting.isIncognito()))
+            if (!running && !pendingConflicts && !options.url.isEmpty() && WebDavRuntimePolicy.automaticAllowed(foreground, options.automatic, Setting.isIncognito())) {
+                long token = generation;
+                automatic = () -> {
+                    synchronized (WebDavSyncManager.this) {
+                        if (token != generation || WebDavSettings.get() != options) return;
+                        start(Collections.emptyMap(), null, true);
+                    }
+                };
                 main.postDelayed(automatic, WebDavRuntimePolicy.delay(SystemClock.elapsedRealtime(), lastRun));
+            }
         } catch (Exception ignored) { /* A manual open reports the unavailable encrypted store. */ }
     }
     public void sync(Callback callback) { main.post(() -> start(Collections.emptyMap(), callback, false)); }
@@ -152,11 +191,11 @@ public final class WebDavSyncManager {
                 if (engine == null || engineOptions != options || !epoch.equals(engineEpoch) || aggregate.historySelected != historySelected || !aggregate.allowed()) {
                     if (!resolutions.isEmpty()) throw new java.io.IOException("Conflict versions changed. Sync again to refresh conflicts.");
                     if (engine != null) engine.cancel();
-                    File directory = new File(App.get().getNoBackupFilesDir(), "webdav/" + WebDavRuntimePolicy.namespace(options.url, options.username, epoch));
+                    File directory = new File(App.get().getNoBackupFilesDir(), "webdav/" + namespace(options, epoch));
                     char[] passphrase = options.passphrase.toCharArray();
                     try {
                         aggregate = new Aggregate(token, historySelected, history);
-                        WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password);
+                        WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password, options.encrypted);
                         transport.setRequestsAllowed(aggregate::allowed);
                         engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId());
                     } finally { java.util.Arrays.fill(passphrase, '\0'); }

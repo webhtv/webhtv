@@ -9,6 +9,12 @@ import java.io.IOException;
 import static org.junit.Assert.*;
 
 public class WebDavTransportTest {
+    @Test public void exposesExplicitEncryptionModeAndKeepsLegacyEncrypted() {
+        assertTrue(new WebDavTransport("https://example.test/dav/", "", "").encrypted());
+        assertFalse(new WebDavTransport("https://example.test/dav/", "", "", false).encrypted());
+        assertTrue(new WebDavTransport("https://example.test/dav/", "", "", true).encrypted());
+    }
+
     @Test public void productionRejectsUnsafeAndCredentialUrls() {
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("ftp://host/dav", "", ""));
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://user:secret@host/dav", "", ""));

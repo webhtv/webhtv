@@ -17,7 +17,102 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28, application=Application.class)
+@org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
 public class WebDavSyncManagerTest {
+    @Test public void oldSettingsDatabaseAndPreferenceCallbacksCannotRearmAfterModeSwitch() throws Exception {
+        for (int source=0; source<3; source++) {
+            try (SchedulingFixture fixture=new SchedulingFixture()) {
+                fixture.queue(source);
+                fixture.switchToPlain();
+                fixture.looper.idle();
+                fixture.assertNoImmediateAutomatic();
+                fixture.looper.idleFor(61, java.util.concurrent.TimeUnit.SECONDS);
+                assertFalse(fixture.manager.isRunning());
+                assertEquals(0L,field("lastRun").getLong(fixture.manager));
+                fixture.queue(source);
+                fixture.looper.idle();
+                assertTrue(fixture.looper.getNextScheduledTaskTime().toMillis() <= android.os.SystemClock.uptimeMillis()+60000L);
+            }
+        }
+    }
+    @Test public void modeSwitchCancelsAlreadyQueuedAutomatic() throws Exception {
+        try (SchedulingFixture fixture=new SchedulingFixture()) {
+            fixture.schedule();
+            Runnable stale=(Runnable)field("automatic").get(fixture.manager);
+            assertTrue(fixture.looper.getNextScheduledTaskTime().toMillis() <= android.os.SystemClock.uptimeMillis()+60000L);
+            fixture.switchToPlain();
+            stale.run();
+            fixture.looper.idle();
+            fixture.assertNoImmediateAutomatic();
+            fixture.looper.idleFor(61,java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(0L,field("lastRun").getLong(fixture.manager));
+        }
+    }
+    @Test public void staleCallbacksDoNotCancelNewValidAutomaticSchedule() throws Exception {
+        for (int source=0; source<3; source++) {
+            try (SchedulingFixture fixture=new SchedulingFixture()) {
+                fixture.queue(source);
+                fixture.switchToPlain();
+                fixture.schedule();
+                Runnable valid=(Runnable)field("automatic").get(fixture.manager);
+                fixture.looper.idle();
+                assertSame(valid,field("automatic").get(fixture.manager));
+                assertTrue(fixture.looper.getNextScheduledTaskTime().toMillis() <= android.os.SystemClock.uptimeMillis()+60000L);
+            }
+        }
+    }
+    private static Field field(String name) throws Exception {
+        Field field=WebDavSyncManager.class.getDeclaredField(name); field.setAccessible(true); return field;
+    }
+    private static final class SchedulingFixture implements AutoCloseable {
+        final WebDavSyncManager manager;
+        final ShadowLooper looper=ShadowLooper.shadowMainLooper();
+        final Field cache=WebDavSettings.class.getDeclaredField("cached");
+        final Object previous;
+        SchedulingFixture() throws Exception {
+            looper.pause(); Init.set(RuntimeEnvironment.getApplication());
+            Prefers.getPrefers().edit().clear().commit(); looper.idle();
+            java.lang.reflect.Constructor<WebDavSyncManager> constructor=WebDavSyncManager.class.getDeclaredConstructor();
+            constructor.setAccessible(true); manager=constructor.newInstance();
+            cache.setAccessible(true); previous=cache.get(null);
+            cache.set(null,options(true)); field("foreground").setBoolean(manager,true);
+        }
+        WebDavSettings.Options options(boolean encrypted) {
+            return new WebDavSettings.Options("https://example.test/", "user", "", "secret", false, true, encrypted, java.util.EnumSet.of(WebDavModule.CONFIG));
+        }
+        void queue(int source) throws Exception {
+            if (source==0) manager.settingsChanged(false);
+            else if (source==1) ((androidx.room.InvalidationTracker.Observer)field("database").get(manager)).onInvalidated(Collections.singleton("Config"));
+            else ((android.content.SharedPreferences.OnSharedPreferenceChangeListener)field("preferences").get(manager)).onSharedPreferenceChanged(Prefers.getPrefers(),"synthetic-change");
+        }
+        void switchToPlain() throws Exception {
+            manager.cancel(); cache.set(null,options(false)); manager.settingsChanged(true);
+        }
+        void schedule() throws Exception {
+            Method schedule=WebDavSyncManager.class.getDeclaredMethod("schedule"); schedule.setAccessible(true); schedule.invoke(manager);
+        }
+        void assertNoImmediateAutomatic() {
+            assertTrue(looper.getNextScheduledTaskTime().toMillis() > android.os.SystemClock.uptimeMillis()+60000L);
+        }
+        @Override public void close() throws Exception {
+            manager.onBackground();
+            ((android.os.Handler)field("main").get(manager)).removeCallbacksAndMessages(null);
+            cache.set(null,previous);
+        }
+    }
+    @Test public void modeChangeClearsPendingAutomaticPublication() throws Exception {
+        WebDavSyncManager manager = WebDavSyncManager.get();
+        Field dirty = WebDavSyncManager.class.getDeclaredField("pendingDirty"); dirty.setAccessible(true);
+        java.util.concurrent.atomic.AtomicBoolean pending = (java.util.concurrent.atomic.AtomicBoolean) dirty.get(manager);
+        pending.set(true);
+        manager.settingsChanged(true);
+        assertFalse(pending.get());
+    }
+    @Test public void encryptedAndPlainModesUseDifferentLocalNamespaces() throws Exception {
+        WebDavSettings.Options plain = new WebDavSettings.Options("https://example.test/", "user", "", "", false, false, false, java.util.EnumSet.allOf(WebDavModule.class));
+        WebDavSettings.Options encrypted = new WebDavSettings.Options("https://example.test/", "user", "", "passphrase", false, false, true, java.util.EnumSet.allOf(WebDavModule.class));
+        assertNotEquals(WebDavSyncManager.namespace(plain, "epoch"), WebDavSyncManager.namespace(encrypted, "epoch"));
+    }
     @Test public void failureRetainsTypedDiagnosticAndMarksCountsUnknown() throws Exception {
         WebDavDiagnostic diagnostic=new WebDavDiagnostic(WebDavDiagnostic.Stage.PUBLISH_INDEX,WebDavDiagnostic.Reason.HTTP,405,WebDavDiagnostic.Etag.NOT_CHECKED);
         WebDavDiagnostic.Failure failure=new WebDavDiagnostic.Failure(diagnostic);

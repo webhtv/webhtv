@@ -228,3 +228,32 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 - State: implementation and acceptance complete. The orphan-in-middle RED passed after implementation. Initial joint tests hit /tmp ENOSPC; isolated /var/tmp resolved it. The next run found one real failure: a remote-only tombstone incorrectly established local directory usage. Fixed by skipping its baseline for an absent implicit root with neither a local item nor retained baseline; repeated fresh-device sync remains quiet, retained local tombstones still warn after restart.
 - Verified: 81 non-engine adapter/file/Room/runtime tests passed in the isolated joint run; all 23 Engine tests passed on final code. Offline Leanback arm64-v8a debug assemble passed, APK 170303930 bytes, existing native outputs reused. No real WebDAV, device installation or data mutation. Publication preflight and final binding verification narrow, but do not make atomic, the local-database/remote-manifest race.
 - Closure: guard protects 35 pre-existing .cxx paths, rollback base 20c845d7e4eed5ef838ff584ed15e107c000ed09; close as one verified local commit and annotated recovery tag, no push. No next action within approved scope.
+
+## 2026-12-09 · 默认非加密、可选加密（本轮实施记录）
+
+### 已定范围与设计依据
+- 用户要求默认非加密、允许开启加密，并明确功能尚未上线，可忽略旧数据兼容；不做旧配置/云端迁移。此前批量冲突/恢复点仅完成设计，尚无代码，暂停该方案。本轮保留现有冲突选择和因果语义。
+- PC 事实：../webhtv-pc-d700b86c/dev3/apps/desktop-flutter/lib/core/webdav_sync.dart:13–14 定义 webhtv-pc-sync/version 2；services/webdav_transport.dart:152 使用 webhtv-pc-sync-v1.json；docs/webdav-pc-sync.md:25 明确不兼容 Android。本轮对齐默认无需共享口令的使用方式，不承诺 PC/Android 数据互通。
+- 本地依据：WebDavSettings.java:14–37 当前无模式字段且默认模块已固定；:74–84 强制口令；WebDavSyncManager.java:157–164 在 no-backup 目录按运行命名空间创建引擎。WebDavTransport.java:19、:89–135 的清单路径、ETag/If-Match/create-only 独立于内容加密；WebDavEngine.java:93–139 先校验与规划、条件发布、再应用。Journal 是本地私有因果基线。不能通过一个公共固定口令伪装成“非加密”。
+- 方案比较：不改无法满足简化请求；照搬 PC JSON/范围会丢失 Android 当前模块语义；窄改推荐保留 Android 序列化、冲突计划、内容哈希和条件写，只在内容编解码增加明确明文分支。明文意味着服务端可读、无法抵御恶意服务端改写，不承诺端到端认证；HTTPS 仍保护传输。加密继续使用现有流式 AEAD。账号密码的本地系统安全存储不变。
+- 一手依据沿用本文件已研究的 RFC 9110 §13.1.1/§13.2.2（https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1，2022 标准，2026-12-09 查阅），条件写保护适用于两种载荷；PC 本地源码/测试为直接先例。此改动不引入依赖/native/ABI，不是上游合并，无适用 PR/revert；算法与性能论文不改变这个用户指定的存储模式决策。没有采纳新的第三方实现代码。
+
+### 固定接口与任务书（Fan-out）
+- Settings.Options 新增 final boolean encrypted；新构造器 (url,username,password,passphrase,anonymous,automatic,encrypted,modules)。旧 Java 构造器可委托 encrypted=true 以保持现有测试调用约定，不代表持久化兼容。defaults 使用 encrypted=false；仅 true 要求口令。设置存储编码显式包含模式，不实现迁移；模式切换重置基线与 lastSuccess。
+- Transport 增加 public WebDavTransport(String url,String user,String password,boolean encrypted)，保留旧构造器默认 true，提供包内 boolean encrypted()。Engine 构造器不变，从 transport 获取模式；明文允许空口令，不能使用固定口令加密。明文清单使用 dottyback-plain-v1，加密使用 dottyback-encrypted-v1；namespace 必须包含模式。对象 ID 随机、不可变、条件创建，不转换或清理另一模式数据。
+- 运行管理：新 Transport 构造器接 options.encrypted；本地目录 namespace 也区分模式（epoch 参数加入模式即可，无需改 RuntimePolicy）。保持取消、前台、隐私、权限和已选模块保护。
+- UI：新增“加密同步（可选）”勾选；默认不勾，口令标签与输入随开关隐藏/显示、禁用时跳过 TV 导航。加载/保存/dirty fingerprint 包含模式；标题、传输、错误文字改为中性，明确非加密可被服务端读取以及切换不迁移、不清理旧模式数据。保留所有既有模块、匿名访问、同步/冲突操作。
+- 核心子任务（core-mode，run 2/3，审阅返修）：只写 WebDavEngine.java、WebDavTransport.java、WebDavJournal.java、可新增 WebDavPayloadCodec.java，以及 WebDavEngineTest.java、WebDavTransportTest.java、可新增 WebDavPayloadCodecTest.java。
+- 配置子任务（settings-mode，run 3/3，旧调度回调返修）：只写 WebDavSettings.java、WebDavSyncManager.java、WebDavSettingsTest.java、WebDavSyncManagerTest.java。
+- UI 子任务（ui-mode，run 2/3，界面与冲突保护返修）：只写 WebDavSyncDialog.java、dialog_webdav_sync.xml、values/webdav.xml、values-zh-rCN/webdav.xml、WebDavRuntimeDialogTest.java、必要时 WebDavFocusInstrumentedTest.java。无真实设备操作。Lead 负责本文件、最终 diff 与集成验收。
+
+### 验收、风险与恢复锚点
+- 明文双端同步和重启基线不要求共享口令，上传对象可直接读取原始数据；加密上传不出现合成敏感文本，错误口令 fail-closed。两模式清单与本地基线隔离，模式切换不覆盖另一模式。两种模式保留内容哈希、限额/流式读取、取消、ETag、冲突/删除保护；不把明文哈希描述为恶意篡改认证。
+- 配置单测覆盖默认关闭、可空口令/加密必填、序列化模式、模式切换；UI 覆盖开关显示/持久化/dirty 状态/TV 跳过隐藏输入。保留已有模块、匿名与冲突操作。不允许测试连接真实服务器、设备或真实数据。
+- 最小集成验证：单一 Leanback arm64 定向 Settings/Engine/Transport/RuntimeDialog/Manager 单测（新增 Codec 单测若存在同批运行），离线复用 native 输出，不跑全矩阵。UI 必须 Before/After 同场景捕获；无法取得可靠 Before 时提供 After 并注明。测试/编译失败先定因，不把已知风险留到交付。
+- 本轮 14:07 CST 估计总计 40 分钟（设计5/并行实现20/验证收尾15），目标 14:47。保护35个既有 app/.cxx/ 路径，不读真实云端或设备。基线 35896db12ba3fe9176f9a178187c9492c75dd3c4，分支 wt/silent1566-dev1，原 C-WEBDAV-FULL guard 保持同一原子单元，仅根据用户新增模式要求扩展 scope 清单，保护指纹不变。
+- 最终验收：离线 Leanback ARM64 单变体定向 Gradle 任务成功，/var/tmp/webdav-mode-integration-2.log；WebDavEngine 30、WebDavPayloadCodec 2、WebDavRuntimeDialog 25、WebDavSettings 11、WebDavSyncManager 7、WebDavTransport 13，合计 88 tests / 0 failures / 0 errors / 0 skipped。第一次集成运行 76 项时有两项界面断言/qualifier 失败，已修复并在这次完整重跑通过。核心隔离合成 JUnit 9 项、配置独立 JUnit 11 项也分别通过。
+- 四张真实 Robolectric Android View 的 After-only 捕获已检查：app/build/reports/webdav-ui/after-{en|zh-rCN}-{plain|encrypted}.png（960×1080）；没有可靠 Before，按用户确认使用 After-only。英文和简中均明确默认不加密及服务器可读风险；开关状态和加密口令字段显隐正确。
+- 独立只读复审已回查并确认修复此前提出的旧调度回调、隐藏口令、冲突操作模式不一致、成功时间标签和明文格式诊断问题；新增模式隔离、条件写、流限额/取消、格式损坏、文件、墓碑、配置和队列测试均通过。`git diff --check` 与任务守卫范围/保护路径检查通过；既有 35 个 app/.cxx/ 受保护路径未纳入提交。
+- 风险已显式路由并处理：默认明文会让 WebDAV 服务器读取同步载荷（设置页警示 HTTPS 与可信端点）；加密模式由用户启用，所有设备须用同一口令，口令遗失不可恢复；切换模式保留另一模式远端数据且不迁移、不删除；本次不承诺 PC/Android 格式互通。没有未解决的已知审阅缺陷。
+- 当前唯一下一步：按既有 C-WEBDAV-FULL guard 运行 `finish --verified` 原子提交及本地 annotated recovery tag；不推送。

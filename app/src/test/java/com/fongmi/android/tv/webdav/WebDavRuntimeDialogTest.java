@@ -45,6 +45,152 @@ public class WebDavRuntimeDialogTest {
         Context context=new ContextThemeWrapper(RuntimeEnvironment.getApplication(),com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
         return DialogWebdavSyncBinding.inflate(LayoutInflater.from(context));
     }
+    private com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog(DialogWebdavSyncBinding binding) throws Exception {
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        java.lang.reflect.Field field=dialog.getClass().getDeclaredField("binding");
+        field.setAccessible(true); field.set(dialog,binding);
+        return dialog;
+    }
+    private Object invoke(Object target,String name,Class<?>[] types,Object... args) throws Exception {
+        java.lang.reflect.Method method=target.getClass().getDeclaredMethod(name,types);
+        method.setAccessible(true); return method.invoke(target,args);
+    }
+    @Test public void encryptionDefaultsOffAndToggleShowsOnlyRequiredPassphraseFields() throws Exception {
+        DialogWebdavSyncBinding view=inflate();
+        assertFalse(view.encrypted.isChecked());
+        assertEquals(View.GONE,view.passphraseLabel.getVisibility());
+        assertEquals(View.GONE,view.passphrase.getVisibility());
+        assertFalse(view.passphrase.isEnabled());
+        assertTrue(view.encrypted.isFocusable());
+        assertFalse(view.encrypted.isSaveEnabled());
+        Object dialog=dialog(view);
+        invoke(dialog,"initEvent",new Class<?>[0]);
+        view.encrypted.setChecked(true);
+        assertEquals(View.VISIBLE,view.passphraseLabel.getVisibility());
+        assertEquals(View.VISIBLE,view.passphrase.getVisibility());
+        assertTrue(view.passphrase.isEnabled());
+        assertTrue(view.passphrase.requestFocus());
+        view.encrypted.setChecked(false);
+        assertEquals(View.GONE,view.passphraseLabel.getVisibility());
+        assertEquals(View.GONE,view.passphrase.getVisibility());
+        assertFalse(view.passphrase.isEnabled());
+        assertFalse(view.passphrase.hasFocus());
+    }
+    @Test public void loadedModeAndSaveOptionsRoundTripWithoutRequiringPlainPassphrase() throws Exception {
+        DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+        invoke(dialog,"initEvent",new Class<?>[0]);
+        for(boolean encrypted:new boolean[]{true,false}) {
+            WebDavSettings.Options saved=new WebDavSettings.Options("https://example.invalid/", "fixture-user", "fixture-password",
+                    encrypted ? "fixture-passphrase" : "", false,false,encrypted,java.util.EnumSet.of(WebDavModule.CONFIG));
+            invoke(dialog,"applyOptions",new Class<?>[]{WebDavSettings.Options.class},saved);
+            assertEquals(encrypted,view.encrypted.isChecked());
+            assertEquals(encrypted ? View.VISIBLE : View.GONE,view.passphrase.getVisibility());
+            WebDavSettings.Options draft=(WebDavSettings.Options)invoke(dialog,"readOptions",new Class<?>[0]);
+            assertEquals(saved.encrypted,draft.encrypted);
+            assertEquals(saved.passphrase,draft.passphrase);
+            assertEquals(saved.url,draft.url);
+            assertEquals(saved.username,draft.username);
+        }
+    }
+    @Test public void hiddenPassphraseDoesNotEnterPlainOptionsAndTogglePreservesDraft() throws Exception {
+        DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+        invoke(dialog,"initEvent",new Class<?>[0]);
+        view.encrypted.setChecked(true); view.passphrase.setText("draft-passphrase");
+        view.encrypted.setChecked(false);
+        WebDavSettings.Options plain=(WebDavSettings.Options)invoke(dialog,"readOptions",new Class<?>[0]);
+        assertFalse(plain.encrypted); assertEquals("",plain.passphrase);
+        view.encrypted.setChecked(true);
+        assertEquals("draft-passphrase",view.passphrase.getText().toString());
+    }
+    @Test public void encryptionChangesInvalidatePendingPermissionFormFingerprint() throws Exception {
+        DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+        String[] before=(String[])invoke(dialog,"formState",new Class<?>[0]);
+        view.encrypted.setChecked(true);
+        String[] after=(String[])invoke(dialog,"formState",new Class<?>[0]);
+        assertFalse(java.util.Arrays.equals(before,after));
+        view.encrypted.setChecked(false);
+        assertArrayEquals(before,(String[])invoke(dialog,"formState",new Class<?>[0]));
+    }
+    @Test public void tvArrowsSkipHiddenPassphraseInBothDirections() throws Exception {
+        DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+        invoke(dialog,"initEvent",new Class<?>[0]);
+        invoke(dialog,"configureTvFields",new Class<?>[]{DialogWebdavSyncBinding.class},view);
+        view.encrypted.requestFocus();
+        view.encrypted.dispatchKeyEvent(new android.view.KeyEvent(0,android.view.KeyEvent.KEYCODE_DPAD_DOWN));
+        assertTrue(view.anonymous.hasFocus());
+        view.anonymous.dispatchKeyEvent(new android.view.KeyEvent(0,android.view.KeyEvent.KEYCODE_DPAD_UP));
+        assertTrue(view.encrypted.hasFocus());
+        view.username.setEnabled(false); view.password.setEnabled(false); view.endpoint.requestFocus();
+        view.endpoint.dispatchKeyEvent(new android.view.KeyEvent(0,android.view.KeyEvent.KEYCODE_DPAD_DOWN));
+        assertTrue(view.encrypted.hasFocus());
+    }
+    @Test @Config(sdk=28,qualifiers="w960dp-h1080dp-notnight-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void captureOptionalEncryptionNativeViews() throws Exception {
+        for(String locale:new String[]{"en","zh-rCN"}) {
+            RuntimeEnvironment.setQualifiers(locale+"-w960dp-h1080dp-notnight-mdpi");
+            DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+            invoke(dialog,"initEvent",new Class<?>[0]);
+            view.title.setTextSize(20); view.title.setTypeface(null,android.graphics.Typeface.BOLD);
+            view.endpoint.setText("https://example.invalid/webdav/");
+            view.username.setText("fixture-user");
+            for(boolean encrypted:new boolean[]{false,true}) {
+                view.encrypted.setChecked(encrypted);
+                View root=view.getRoot();
+                root.measure(View.MeasureSpec.makeMeasureSpec(960,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY));
+                root.layout(0,0,960,1080);
+                android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(960,1080,android.graphics.Bitmap.Config.ARGB_8888);
+                root.draw(new android.graphics.Canvas(bitmap));
+                java.io.File directory=new java.io.File("build/reports/webdav-ui");
+                assertTrue(directory.isDirectory() || directory.mkdirs());
+                java.io.File image=new java.io.File(directory,"after-"+locale+(encrypted ? "-encrypted" : "-plain")+".png");
+                try(java.io.FileOutputStream output=new java.io.FileOutputStream(image)) {
+                    assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output));
+                }
+                bitmap.recycle();
+            }
+        }
+    }
+    @Test public void editedEncryptionRejectsPlainConflictResolutionWithoutStartingOperation() throws Exception {
+        DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+        invoke(dialog,"initEvent",new Class<?>[0]);
+        java.lang.reflect.Field cached=WebDavSettings.class.getDeclaredField("cached"); cached.setAccessible(true);
+        Object previous=cached.get(null);
+        WebDavSettings.Options plain=new WebDavSettings.Options("https://example.invalid/", "fixture-user", "fixture-password", "",false,false,false,java.util.EnumSet.noneOf(WebDavModule.class));
+        try {
+            cached.set(null,plain);
+            invoke(dialog,"applyOptions",new Class<?>[]{WebDavSettings.Options.class},plain);
+            java.lang.reflect.Field form=dialog.getClass().getDeclaredField("conflictForm"); form.setAccessible(true);
+            java.lang.reflect.Field options=dialog.getClass().getDeclaredField("conflictOptions"); options.setAccessible(true);
+            form.set(dialog,invoke(dialog,"formState",new Class<?>[0])); options.set(dialog,plain);
+            java.lang.reflect.Field count=dialog.getClass().getDeclaredField("conflicts"); count.setAccessible(true); count.set(dialog,1);
+            java.lang.reflect.Field values=dialog.getClass().getDeclaredField("choices"); values.setAccessible(true);
+            java.util.Map<String,WebDavConflict.Choice> choices=(java.util.Map<String,WebDavConflict.Choice>)values.get(dialog);
+            choices.put("plain-conflict",WebDavConflict.Choice.LOCAL);
+            view.resolve.setVisibility(View.VISIBLE);
+            view.encrypted.setChecked(true); view.passphrase.setText("new-encrypted-draft");
+            invoke(dialog,"run",new Class<?>[]{boolean.class},true);
+            assertEquals(view.getRoot().getContext().getString(R.string.webdav_error_refresh),view.status.getText().toString());
+            assertEquals(View.GONE,view.resolve.getVisibility()); assertTrue(choices.isEmpty());
+            assertTrue(view.encrypted.isChecked()); assertEquals("new-encrypted-draft",view.passphrase.getText().toString());
+            assertSame(plain,cached.get(null));
+            java.lang.reflect.Field owned=dialog.getClass().getDeclaredField("ownsOperation"); owned.setAccessible(true);
+            assertFalse((Boolean)owned.get(dialog)); assertFalse(WebDavSyncManager.get().isRunning());
+        } finally { cached.set(null,previous); }
+    }
+    @Test public void lastSuccessDisplayResetsToNeverAfterModeTimestampIsCleared() throws Exception {
+        DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+        java.lang.reflect.Field cached=WebDavSettings.class.getDeclaredField("cached"); cached.setAccessible(true);
+        java.lang.reflect.Field success=WebDavSettings.class.getDeclaredField("success"); success.setAccessible(true);
+        Object previous=cached.get(null); long timestamp=success.getLong(null);
+        try {
+            cached.set(null,WebDavSettings.defaults()); success.setLong(null,1700000000000L);
+            invoke(dialog,"updateLastSuccess",new Class<?>[0]);
+            assertTrue(view.lastSuccess.getText().toString().startsWith("Last complete sync:"));
+            success.setLong(null,0L); invoke(dialog,"updateLastSuccess",new Class<?>[0]);
+            assertEquals(view.getRoot().getContext().getString(R.string.webdav_never),view.lastSuccess.getText().toString());
+        } finally { cached.set(null,previous); success.setLong(null,timestamp); }
+    }
     @Test public void allThirteenModulesAndActionsAreFocusable() {
         DialogWebdavSyncBinding view=inflate();
         MaterialCheckBox[] modules={view.config,view.history,view.keep,view.tracks,view.devices,view.search,view.webHome,view.settings,view.spider,view.loginState,view.remoteRelay,view.mpvConfig,view.wallpaper};
@@ -65,6 +211,9 @@ public class WebDavRuntimeDialogTest {
     }
     @Test public void tvFieldArrowsLeaveEditingAndSkipDisabledCredentials() throws Exception {
         DialogWebdavSyncBinding view=inflate();
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=dialog(view);
+        view.encrypted.setChecked(true);
+        invoke(dialog,"updateEncryption",new Class<?>[0]);
         java.lang.reflect.Method navigation=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("configureTvFields",DialogWebdavSyncBinding.class);
         navigation.setAccessible(true); navigation.invoke(null,view);
         assertTrue(view.endpoint.requestFocus());
@@ -72,12 +221,14 @@ public class WebDavRuntimeDialogTest {
         assertTrue(view.username.hasFocus());
         view.endpoint.requestFocus(); view.username.setEnabled(false); view.password.setEnabled(false);
         view.endpoint.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_DOWN));
+        assertTrue(view.encrypted.hasFocus());
+        view.encrypted.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_DOWN));
         assertTrue(view.passphrase.hasFocus());
         view.passphrase.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_DOWN));
         assertTrue(view.anonymous.hasFocus());
         view.passphrase.requestFocus();
         view.passphrase.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_UP));
-        assertTrue(view.endpoint.hasFocus());
+        assertTrue(view.encrypted.hasFocus());
     }
     @Test public void failedResolvePreservesDraftChoicesWithoutRenderingSecrets() throws Exception {
         com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();

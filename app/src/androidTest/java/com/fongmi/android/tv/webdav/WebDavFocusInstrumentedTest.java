@@ -33,7 +33,7 @@ public class WebDavFocusInstrumentedTest {
         WebDavSettings.Options previous = (WebDavSettings.Options) cached.get(null);
         WebDavSettings.Options synthetic = new WebDavSettings.Options(
                 "https://example.invalid/webdav/", "fixture-user", "synthetic-password", "synthetic-passphrase",
-                false, false, EnumSet.allOf(WebDavModule.class));
+                false, false, false, EnumSet.allOf(WebDavModule.class));
         Activity activity = null;
         WebDavSyncDialog dialog = null;
         try {
@@ -55,7 +55,7 @@ public class WebDavFocusInstrumentedTest {
             WebDavSyncDialog shown = dialog;
 
             int[] path = {com.fongmi.android.tv.R.id.endpoint, com.fongmi.android.tv.R.id.username,
-                    com.fongmi.android.tv.R.id.password, com.fongmi.android.tv.R.id.passphrase,
+                    com.fongmi.android.tv.R.id.password, com.fongmi.android.tv.R.id.encrypted,
                     com.fongmi.android.tv.R.id.anonymous, com.fongmi.android.tv.R.id.automatic,
                     com.fongmi.android.tv.R.id.selectAll, com.fongmi.android.tv.R.id.config,
                     com.fongmi.android.tv.R.id.history, com.fongmi.android.tv.R.id.keep,
@@ -67,7 +67,12 @@ public class WebDavFocusInstrumentedTest {
                     com.fongmi.android.tv.R.id.save, com.fongmi.android.tv.R.id.sync,
                     com.fongmi.android.tv.R.id.close};
             View root = shown.getDialog().getWindow().getDecorView();
-            instrumentation.runOnMainSync(() -> assertNotNull(root.findViewById(path[0])));
+            instrumentation.runOnMainSync(() -> {
+                assertNotNull(root.findViewById(path[0]));
+                assertFalse(((android.widget.CheckBox)root.findViewById(com.fongmi.android.tv.R.id.encrypted)).isChecked());
+                assertEquals(View.GONE,root.findViewById(com.fongmi.android.tv.R.id.passphrase).getVisibility());
+                assertFalse(root.findViewById(com.fongmi.android.tv.R.id.passphrase).isEnabled());
+            });
             instrumentation.getUiAutomation().waitForIdle(150, 3000);
             View initialFocus = root.findFocus();
             capture(root, "entry");

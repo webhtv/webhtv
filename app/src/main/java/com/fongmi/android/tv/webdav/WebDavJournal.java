@@ -12,6 +12,7 @@ final class WebDavJournal {
     static final int MAX_JOURNAL = 24 * 1024 * 1024;
     private final File path;
     private final String context;
+    private final boolean encrypted;
     final Map<String, Baseline> baselines = new TreeMap<>();
     final EnumSet<WebDavModule> complete = EnumSet.noneOf(WebDavModule.class);
     long generation;
@@ -27,12 +28,15 @@ final class WebDavJournal {
         }
     }
 
-    WebDavJournal(File directory, byte[] namespace, byte[] salt, String deviceId) throws Exception {
+    WebDavJournal(File directory, byte[] namespace, byte[] salt, String deviceId) throws Exception { this(directory, namespace, salt, deviceId, true); }
+
+    WebDavJournal(File directory, byte[] namespace, byte[] salt, String deviceId, boolean encrypted) throws Exception {
+        this.encrypted = encrypted;
         String endpoint = hex(namespace);
         String vault = hex(salt);
         String device = hex(MessageDigest.getInstance("SHA-256").digest(deviceId.getBytes(StandardCharsets.UTF_8)));
-        context = "journal-v1:" + endpoint + ':' + vault + ':' + device;
-        path = new File(directory, "journal-" + endpoint + '-' + device + ".enc");
+        context = "journal-v1:" + (encrypted ? "encrypted:" : "plain:") + endpoint + ':' + vault + ':' + device;
+        path = new File(directory, "journal-" + endpoint + '-' + device + (encrypted ? ".enc" : ".plain"));
     }
 
     boolean exists() { return path.exists(); }
@@ -56,7 +60,8 @@ final class WebDavJournal {
         if (path.length() > WebDavCrypto.maxSealed(MAX_JOURNAL)) throw invalid();
         ByteArrayOutputStream plain = new ByteArrayOutputStream();
         try (InputStream encrypted = new BufferedInputStream(new FileInputStream(path))) {
-            crypto.open(context, encrypted, plain, MAX_JOURNAL, check);
+            if (this.encrypted) crypto.open(context, encrypted, plain, MAX_JOURNAL, check);
+            else WebDavPayloadCodec.open("journal", encrypted, plain, MAX_JOURNAL, check);
         }
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(plain.toByteArray()))) {
             if (in.readInt() != FORMAT) throw invalid();
@@ -103,7 +108,8 @@ final class WebDavJournal {
         try {
             try (FileOutputStream file = new FileOutputStream(tmp)) {
                 BufferedOutputStream buffered = new BufferedOutputStream(file);
-                crypto.seal(context, body.input(), buffered, MAX_JOURNAL, check);
+                if (encrypted) crypto.seal(context, body.input(), buffered, MAX_JOURNAL, check);
+                else WebDavPayloadCodec.seal("journal", body.input(), buffered, MAX_JOURNAL, check);
                 buffered.flush();
                 file.getFD().sync();
             }
