@@ -968,13 +968,14 @@ public class VoiceControlDialog extends DialogFragment implements NsdDeviceDisco
         if (binding == null) return;
         android.graphics.drawable.Drawable drawable = binding.padShot.getDrawable();
         if (drawable instanceof android.graphics.drawable.BitmapDrawable) {
-            applyShotMatrix(((android.graphics.drawable.BitmapDrawable) drawable).getBitmap());
+            android.graphics.Bitmap bitmap = ((android.graphics.drawable.BitmapDrawable) drawable).getBitmap();
+            if (bitmap != null) applyShotMatrix(bitmap);
         }
     }
 
     /** 按当前是否旋转，给 ImageView 一个"旋转 90° + 等比缩放居中"的矩阵。 */
     private void applyShotMatrix(android.graphics.Bitmap bitmap) {
-        if (binding == null) return;
+        if (binding == null || bitmap == null) return;
         android.widget.ImageView view = binding.padShot;
         int vw = view.getWidth();
         int vh = view.getHeight();
