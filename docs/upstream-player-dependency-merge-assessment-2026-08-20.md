@@ -2,6 +2,8 @@
 
 审计日期：2026-08-20（Asia/Shanghai）
 
+> 2026-12-09：E-SP14-SKIP-TRACE 诊断完成、不是生产修复。真实Activity对照四次路径测试通过，但有skip录像推进间隔759/784ms（停帧+黑画面），无skip约34ms，体验不等同；临时日志/新隔离包已撤回，正式包与队列保护未变。结果/时基限度/回退见 [E-SP14唯一任务记录](E-SP14-exo-next-episode-preload.md#当前诊断e-sp14-skip-trace2026-12-09-1033-cst)。
+
 ## 独立应用功能（不改变 Exo / MPV 上游任务顺序）
 
 - 来源 `C-WEBDAV-FULL`：[当前项目全模块加密 WebDAV 同步](C-WEBDAV-FULL-encrypted-sync.md)。2026-12-06 用户明确当前项目、同级独立入口、全模块、冲突保护、端到端加密和仅前台自动；已完成组合回归与 TV 实机验证，不涉及播放器依赖或二进制更新。
@@ -23,6 +25,10 @@
 - 历史完整评估：仓库历史提交 `3b346c85d0a3fb8e6078e4dbe4511f3aa15795a0` 中的同名文件；主线提交 `784b90420d646eb6c7ddcc63ad622a92c65b02b4` 删除了根目录本地任务文档，因此本分支保留稳定任务索引与当前实施需要的记录。
 - 源码合并：第三轮目标为 `fish2018/webhtv:main@fc62397591701b2232ae7de4f50a032bd7742064`；2026-09-19 第五轮目标为 `2623cb812ea842b676bc7d8db699c1a7e70b8e1e`，唯一文档冲突已按本地索引结构解决，详见 [C4-main-upstream-merge.md](C4-main-upstream-merge.md)。
 - 下一步：完成定向验证后由当前 guard 原子提交本轮已验证改动并创建本地恢复 tag，不推送，详见 [E9-3-exo-dv5-vulkan-renderer.md](E9-3-exo-dv5-vulkan-renderer.md) 与 [P9-MPV-BLURAY-MENU.md](P9-MPV-BLURAY-MENU.md)。
+
+## C139 · dev1 合并 Silent1566 最新改动（2026-12-09）
+
+- 用户授权合入 `webhtv/webhtv:Silent1566@212e7423b106bbbd3ad71d0cfca8efa8f48fb386`，基线 `5411709052632e7ea009a82d211dbf61e86177f1`；3 提交处置、冲突裁决、保护项、验证与回退归 [C139](C139-upstream-sync-silent1566-merge.md)。本批为 E-SP14 片头/片尾跳过预载准入 + 两份诊断文档；来源设备与安装记录不代表本机验收。
 
 ## C138 · dev1 合并 Silent1566 最新改动（2026-12-07）
 

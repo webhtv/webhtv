@@ -110,6 +110,11 @@ public final class NextEpisodePreload {
 
     public void tick(Player exo, Target target, long now, boolean queueAllowed, boolean mpv,
                      boolean firstFrame, boolean seekPending) {
+        tick(exo, target, now, queueAllowed, mpv, firstFrame, seekPending, 0);
+    }
+
+    public void tick(Player exo, Target target, long now, boolean queueAllowed, boolean mpv,
+                     boolean firstFrame, boolean seekPending, long endingSkipMs) {
         MediaItem item = exo == null ? null : exo.getCurrentMediaItem();
         if (item == null || target == null || WebHomeInlineVodStore.KEY.equals(target.site())
                 || !PreloadSetting.isNextEpisodePreload()) {
@@ -117,8 +122,8 @@ public final class NextEpisodePreload {
                     : WebHomeInlineVodStore.KEY.equals(target.site()) ? "inline_source" : "preload_disabled");
             return;
         }
-        if (mpv && !queueAllowed) {
-            rejectMpvQueue(PlayerSetting.isAutoPlay() ? "mpv_ending_skip" : "mpv_auto_advance_disabled");
+        if (mpv && !queueAllowed && !PlayerSetting.isAutoPlay()) {
+            rejectMpvQueue("mpv_auto_advance_disabled");
             return;
         }
         boolean python = SiteApi.supportsPythonPreload(target.site());
@@ -133,6 +138,7 @@ public final class NextEpisodePreload {
         var nativeSample = exo instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv ? nativeMpv.vodForegroundSample() : null;
         seekPending |= nativeSample != null && nativeSample.seekTargetPending();
         long duration = nativeSample == null ? exo.getDuration() : nativeSample.durationMs();
+        long playbackEnd = duration > 0 && endingSkipMs > 0 ? Math.max(0, duration - endingSkipMs) : duration;
         long position = nativeSample == null ? exo.getCurrentPosition() : nativeSample.positionMs();
         long buffered = nativeSample == null ? exo.getTotalBufferedDuration() : nativeSample.bufferedMs();
         var parameters = exo.getPlaybackParameters();
@@ -218,7 +224,7 @@ public final class NextEpisodePreload {
         var draft = usable ? saved.playlistResult() : null;
         if (draft != null && !draft.isCurrent()) { clearDraft(); clearResolved(); draft = null; usable = false; }
         long deadline = usable ? NextEpisodeResolution.startBy(saved.payload().created()) : -1;
-        var sample = new NextEpisodePolicy.Sample(now, duration, position, speed, buffered, tail,
+        var sample = new NextEpisodePolicy.Sample(now, playbackEnd, position, speed, buffered, tail,
                 playing, ready, firstFrame, seekPending, admitted);
         diagnosticSample = sample;
         diagnosticCreated = usable ? saved.payload().created() : -1;
@@ -244,7 +250,7 @@ public final class NextEpisodePreload {
                     + " cacheEof=" + nativeSample.cacheEof() + " nativeFullyBuffered=" + nativeSample.nativeFullyBuffered()
                     + " nativeBlock=" + (mpvBufferBlockReason(nativeSample) == null ? "none" : mpvBufferBlockReason(nativeSample))));
         }
-        if (owned != null) owned.updatePlaybackWindow(now, duration, position, speed);
+        if (owned != null) owned.updatePlaybackWindow(now, playbackEnd, position, speed);
         sampledAt = now;
         foregroundAdmitted = routeAllowed && denial == null && auto.enabled() && playing && ready && firstFrame && !seekPending
                 && Float.isFinite(speed) && speed > 0 && (tail || !mpv && bufferedWall >= 3_000);
@@ -264,13 +270,13 @@ public final class NextEpisodePreload {
             return;
         }
         boolean projection = decision.action() == NextEpisodePolicy.Action.PROJECT;
-        if (projection && !(python || typeFour)) { trace("projection_source_unsupported"); return; }
+        if (projection && (!protectedQueueAllowed || !(python || typeFour))) { trace("projection_blocked"); return; }
         if (decision.action() == NextEpisodePolicy.Action.REFRESH) { clearDraft(); clearResolved(); }
         var registration = mpv ? null : traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
         if (!mpv && !registration.active()) { trace("waiting_system_or_traffic"); return; }
         boolean projectNow = canAttemptQueueProjection(protectedQueueAllowed, mpv, proxyOrigin != null,
                 projection ? deadline : NextEpisodeResolution.startBy(now), now,
-                NextEpisodePolicy.wallTime(duration - position, speed));
+                NextEpisodePolicy.wallTime(playbackEnd - position, speed));
         trace(proxySerialResolveAllowed && decision.action() == NextEpisodePolicy.Action.RESOLVE
                 ? "proxy_serial_resolving" : decision.reason());
         Job job = new Job(this, exo, target, session, registration, python, typeFour, projectNow, mpv,
