@@ -257,3 +257,10 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 - 独立只读复审已回查并确认修复此前提出的旧调度回调、隐藏口令、冲突操作模式不一致、成功时间标签和明文格式诊断问题；新增模式隔离、条件写、流限额/取消、格式损坏、文件、墓碑、配置和队列测试均通过。`git diff --check` 与任务守卫范围/保护路径检查通过；既有 35 个 app/.cxx/ 受保护路径未纳入提交。
 - 风险已显式路由并处理：默认明文会让 WebDAV 服务器读取同步载荷（设置页警示 HTTPS 与可信端点）；加密模式由用户启用，所有设备须用同一口令，口令遗失不可恢复；切换模式保留另一模式远端数据且不迁移、不删除；本次不承诺 PC/Android 格式互通。没有未解决的已知审阅缺陷。
 - 实现已按 guard 原子提交：`99d5620df711c0b5092f71c836cf13b669610ca6`（Add optional WebDAV payload encryption）；本地 annotated recovery tag：`recovery/C-WEBDAV-FULL/20261209160239-99d5620df711`。没有推送。以下文档闭合提交仅补录本次提交与恢复标签，不包含实现变更。
+
+## 2026-12-09 · 本机旧版 WebDAV 设置读取修复（quick-fix）
+- 现场与根因：5561 的只读 AndroidTest 解密本机设置文件后报告 schema=1；当前 restore 仅接受 schema=2，因而设置加载失败并禁用 Save/Sync。已核对基线源码：schema 1 不包含加密模式字段，模式切换功能出现前保存的记录一律应按原有加密模式解释。
+- 修复：restore 接受 1/2；旧版选项解码时固定 encrypted=true，保留原账号和本机加密语义；新写入仍用 schema 2。回归覆盖旧版字段、凭据/选项/设备/基线恢复、明文选项校验及模式切换基线失效；schema 3 和截断/附加数据仍拒绝。
+- 红灯证据：旧实现的单测在 schema 1 解码处失败（/var/tmp/webdav-settings-red.log），5561 探针失败为 Encrypted WebDAV settings unavailable（/var/tmp/webdav-settings-5561-red.log）。绿灯：WebDavSettings 13、WebDavRuntimeDialog 25、WebDavSyncManager 7，合计45项，0失败/错误/跳过；Leanback ARM64 app 和 AndroidTest APK 离线构建成功（/var/tmp/webdav-settings-green.log、/var/tmp/webdav-settings-androidtest.log）。
+- 设备：仅对 192.168.50.3:5561 `install -r`，不清数据。只读验证通过 OK (1 test)，报告 schema=1、encrypted=true、automatic=true、endpointConfigured=true；保存文件前后 SHA-256 相同。没有读取凭据、保存设备设置、访问服务器、清数据或操作另一设备。因用户的自动同步已开启，本轮未显式打开主 Activity 或设置弹窗，以免将其带入前台后触发真实 WebDAV 请求；因此未在真实表单按下 Save。成功加载本地配置使保存流程可恢复，真实服务器互操作未验证。
+- 闭环：单次 guarded commit 可同时回滚代码与记录；原 35 个 app/.cxx/ 路径保持未纳入。由当前 C-WEBDAV-FULL quick-fix 守卫原子提交并创建本地 annotated recovery tag；不推送。

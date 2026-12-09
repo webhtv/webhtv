@@ -59,11 +59,12 @@ public final class WebDavSettings {
         } catch (Exception failure) { throw new IllegalStateException("Encrypted WebDAV settings unavailable"); }
     }
     private static void restore(DataInputStream input) throws Exception {
-        if (input.readInt() != 2) throw new IllegalStateException();
+        int version = input.readInt();
+        if (version != 1 && version != 2) throw new IllegalStateException();
         String nextDevice = input.readUTF(), nextEpoch = input.readUTF();
         boolean nextHistory = input.readBoolean(), nextIncognito = input.readBoolean();
         long nextSuccess = input.readLong();
-        Options next = readOptions(input);
+        Options next = readOptions(input, version);
         if (input.available() != 0) throw new IllegalStateException();
         device = nextDevice; selectionEpoch = nextEpoch; historyAllowed = nextHistory;
         incognito = nextIncognito; success = nextSuccess; cached = next;
@@ -109,8 +110,11 @@ public final class WebDavSettings {
         for (WebDavModule module : value.modules) output.writeUTF(module.name());
     }
     static Options readOptions(DataInputStream input) throws Exception {
+        return readOptions(input, 2);
+    }
+    private static Options readOptions(DataInputStream input, int version) throws Exception {
         String url = input.readUTF(), username = input.readUTF(), password = input.readUTF(), passphrase = input.readUTF();
-        boolean anonymous = input.readBoolean(), automatic = input.readBoolean(), encrypted = input.readBoolean();
+        boolean anonymous = input.readBoolean(), automatic = input.readBoolean(), encrypted = version == 1 || input.readBoolean();
         EnumSet<WebDavModule> modules = EnumSet.noneOf(WebDavModule.class);
         int count = input.readInt();
         if (count < 0 || count > WebDavModule.values().length) throw new IllegalStateException();

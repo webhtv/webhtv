@@ -25,6 +25,31 @@ import static org.junit.Assert.*;
 
 /** Attached-window regression fixture; synthetic options are cached and never persisted or synced. */
 public class WebDavFocusInstrumentedTest {
+    @Test public void existingLocalSettingsAreReadableWithoutMutation() throws Exception {
+        org.junit.Assume.assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("verifyStoredWebDavSettings")));
+        byte[] stored = new WebDavCredentialStore().read();
+        assertNotNull("No saved WebDAV settings to verify", stored);
+        try {
+            int version = new java.io.DataInputStream(new java.io.ByteArrayInputStream(stored)).readInt();
+            Bundle status = new Bundle();
+            status.putString("stream", "Local WebDAV settings decrypted; schema=" + version
+                    + " encrypted=" + WebDavSettings.get().encrypted
+                    + " automatic=" + WebDavSettings.get().automatic
+                    + " endpointConfigured=" + !WebDavSettings.get().url.isEmpty() + "\n");
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, status);
+            Field cache = WebDavSettings.class.getDeclaredField("cached"); cache.setAccessible(true);
+            Object previous = cache.get(null);
+            try {
+                cache.set(null, null);
+                WebDavSettings.Options value = WebDavSettings.get();
+                assertNotNull(value);
+                WebDavSettings.Options plain = new WebDavSettings.Options(value.url, value.username, value.password,
+                        "", value.anonymous, false, false, value.modules);
+                assertFalse(WebDavSettings.validate(plain).encrypted);
+            } finally { cache.set(null, previous); }
+        } finally { java.util.Arrays.fill(stored, (byte) 0); }
+    }
+
     @Test public void attachedTvFocusTraversesFieldsRowsAndFooterInBothDirections() throws Exception {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         assertFalse("Do not run the focus fixture while WebDAV sync is active", WebDavSyncManager.get().isRunning());
