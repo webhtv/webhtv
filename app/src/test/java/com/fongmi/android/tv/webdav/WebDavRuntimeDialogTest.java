@@ -131,6 +131,74 @@ public class WebDavRuntimeDialogTest {
         public void close() throws Exception { controller.pause().stop().destroy(); cached.set(null,oldOptions); }
     }
     @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryPromptSupportsRemoteFocusWithoutRebuilding() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            androidx.appcompat.app.AlertDialog prompt=f.missing();
+            android.widget.Button cancel=prompt.getButton(android.content.DialogInterface.BUTTON_NEGATIVE);
+            android.widget.Button rebuild=prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            assertTrue(cancel.isFocusableInTouchMode()); assertTrue(rebuild.isFocusableInTouchMode());
+            assertTrue(cancel.hasFocus()); assertSame(rebuild,cancel.focusSearch(View.FOCUS_RIGHT));
+            assertTrue(rebuild.requestFocus()); assertTrue(rebuild.hasFocus());
+            assertSame(cancel,rebuild.focusSearch(View.FOCUS_LEFT)); assertTrue(cancel.requestFocus());
+            f.assertUnchanged();
+            prompt.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_BACK));
+            prompt.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_BACK));
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            assertFalse(prompt.isShowing()); f.assertUnchanged();
+        }
+    }
+    @Test @Config(sdk=28,qualifiers="zh-rCN-w1097dp-h617dp-night-280dpi",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void recoveryPromptCaptureNativeRemoteFocusStatesWithoutNetwork() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            androidx.appcompat.app.AlertDialog prompt=f.missing();
+            View root=prompt.getWindow().getDecorView();
+            root.measure(View.MeasureSpec.makeMeasureSpec(1224,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.AT_MOST));
+            root.layout(0,0,root.getMeasuredWidth(),root.getMeasuredHeight());
+            android.widget.Button cancel=prompt.getButton(android.content.DialogInterface.BUTTON_NEGATIVE);
+            android.widget.Button rebuild=prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            java.io.File directory=new java.io.File("build/reports/webdav-ui");
+            assertTrue(directory.isDirectory() || directory.mkdirs());
+            for(boolean positive:new boolean[]{false,true,false}) {
+                if(positive || rebuild.hasFocus()) {
+                    int key=positive?android.view.KeyEvent.KEYCODE_DPAD_RIGHT:android.view.KeyEvent.KEYCODE_DPAD_LEFT;
+                    prompt.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key));
+                    prompt.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key));
+                    org.robolectric.shadows.ShadowLooper.idleMainLooper();
+                }
+                assertTrue(positive?rebuild.hasFocus():cancel.hasFocus());
+                android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(root.getWidth(),root.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+                root.draw(new android.graphics.Canvas(bitmap));
+                try(java.io.FileOutputStream output=new java.io.FileOutputStream(new java.io.File(directory,"rebuild-zh-night-"+(positive?"confirm":"cancel")+".png"))) {
+                    assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output));
+                } finally { bitmap.recycle(); }
+                f.assertUnchanged();
+            }
+        }
+    }
+    @Test @Config(qualifiers="night",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryPromptKeepsReadableSurfaceAndFocusedButtonsInDarkTheme() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            androidx.appcompat.app.AlertDialog prompt=f.missing();
+            android.widget.TextView title=prompt.findViewById(androidx.appcompat.R.id.alertTitle);
+            android.widget.TextView message=prompt.findViewById(android.R.id.message);
+            assertEquals(android.graphics.Color.rgb(32,33,36),title.getCurrentTextColor());
+            assertEquals(android.graphics.Color.rgb(60,64,67),message.getCurrentTextColor());
+            android.widget.Button cancel=prompt.getButton(android.content.DialogInterface.BUTTON_NEGATIVE);
+            android.widget.Button rebuild=prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            assertEquals(android.graphics.Color.WHITE,cancel.getCurrentTextColor());
+            assertEquals(android.graphics.Color.rgb(32,33,36),rebuild.getCurrentTextColor());
+            assertTrue(rebuild.requestFocus());
+            assertEquals(android.graphics.Color.WHITE,rebuild.getCurrentTextColor());
+            assertEquals(android.graphics.Color.rgb(32,33,36),cancel.getCurrentTextColor());
+            android.graphics.drawable.Drawable background=prompt.getWindow().getDecorView().getBackground();
+            while(background instanceof android.graphics.drawable.InsetDrawable) background=((android.graphics.drawable.InsetDrawable)background).getDrawable();
+            assertTrue(background instanceof android.graphics.drawable.GradientDrawable);
+            assertEquals(android.graphics.Color.WHITE,((android.graphics.drawable.GradientDrawable)background).getColor().getDefaultColor());
+            f.assertUnchanged();
+        }
+    }
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
     public void recoveryPromptRequiresManualMissingIndexResultAndExplicitConsent() throws Exception {
         try (RecoveryFixture f=new RecoveryFixture()) {
             f.start(); assertNull(f.prompt()); assertEquals(1,RecoveryManagerShadow.syncs);
@@ -150,7 +218,11 @@ public class WebDavRuntimeDialogTest {
         try (RecoveryFixture f=new RecoveryFixture()) {
             androidx.appcompat.app.AlertDialog prompt=f.missing();
             android.widget.Button positive=prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
-            positive.performClick(); positive.performClick();
+            assertTrue(positive.requestFocus());
+            prompt.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_DPAD_CENTER));
+            prompt.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_DPAD_CENTER));
+            assertEquals("remote OK must start recovery before any synthetic click",1,RecoveryManagerShadow.rebuilds);
+            positive.performClick();
             assertEquals(f.view.status.getText().toString(),1,RecoveryManagerShadow.rebuilds); assertEquals(1,RecoveryManagerShadow.syncs);
             assertSame(f.options,f.cached.get(null)); assertFalse(f.view.sync.isEnabled()); assertTrue(f.view.cancel.isEnabled());
             RecoveryManagerShadow.finish("missing_index");

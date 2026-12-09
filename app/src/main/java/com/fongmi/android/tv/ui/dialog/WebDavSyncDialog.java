@@ -297,14 +297,33 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     private void confirmRebuild(int generation, String[] form, WebDavSettings.Options options) {
         if (!canRebuild(generation, form, options)) return;
         dismissRebuildConfirmation();
+        android.graphics.drawable.GradientDrawable surface = new android.graphics.drawable.GradientDrawable();
+        surface.setColor(Color.WHITE);
+        surface.setCornerRadius(24 * getResources().getDisplayMetrics().density);
         androidx.appcompat.app.AlertDialog confirmation = new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireActivity(), R.style.ThemeOverlay_WebHTV_LightDialog)
-                .setTitle(R.string.webdav_rebuild_title).setMessage(R.string.webdav_rebuild_message)
+                .setBackground(surface).setTitle(R.string.webdav_rebuild_title).setMessage(R.string.webdav_rebuild_message)
                 .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.webdav_rebuild_confirm, null).create();
         rebuildConfirmation = confirmation;
         confirmation.setOnDismissListener(dialog -> { if (rebuildConfirmation == confirmation) rebuildConfirmation = null; });
         confirmation.setOnShowListener(dialog -> {
-            confirmation.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).requestFocus();
-            confirmation.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(view -> {
+            TextView title = confirmation.findViewById(androidx.appcompat.R.id.alertTitle);
+            TextView message = confirmation.findViewById(android.R.id.message);
+            if (title != null) { title.setTextColor(Color.rgb(32, 33, 36)); title.setTextSize(22); title.setTypeface(null, android.graphics.Typeface.BOLD); }
+            if (message != null) { message.setTextColor(Color.rgb(60, 64, 67)); message.setTextSize(17); message.setLineSpacing(0, 1.2f); }
+            android.widget.Button cancel = confirmation.getButton(android.content.DialogInterface.BUTTON_NEGATIVE);
+            android.widget.Button rebuild = confirmation.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            styleRebuildButton(cancel);
+            styleRebuildButton(rebuild);
+            cancel.setNextFocusRightId(rebuild.getId());
+            rebuild.setNextFocusLeftId(cancel.getId());
+            confirmation.setOnKeyListener((ignored, key, event) -> {
+                if (key != android.view.KeyEvent.KEYCODE_DPAD_LEFT && key != android.view.KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN)
+                    (key == android.view.KeyEvent.KEYCODE_DPAD_LEFT ? cancel : rebuild).requestFocus();
+                return true;
+            });
+            cancel.post(() -> { if (rebuildConfirmation == confirmation && confirmation.isShowing()) cancel.requestFocus(); });
+            rebuild.setOnClickListener(view -> {
                 if (rebuildConfirmation != confirmation) return;
                 dismissRebuildConfirmation();
                 if (!canRebuild(generation, form, options)) return;
@@ -316,6 +335,19 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
             });
         });
         confirmation.show();
+    }
+    private void styleRebuildButton(android.widget.Button button) {
+        float density = getResources().getDisplayMetrics().density;
+        button.setFocusable(true);
+        button.setFocusableInTouchMode(true);
+        button.setAllCaps(false);
+        button.setTextSize(16);
+        button.setMinimumHeight(Math.round(48 * density));
+        button.setMinimumWidth(Math.round(112 * density));
+        button.setPadding(Math.round(16 * density), 0, Math.round(16 * density), 0);
+        button.setBackgroundResource(R.drawable.selector_webdav_rebuild_button);
+        androidx.core.view.ViewCompat.setBackgroundTintList(button, null);
+        button.setTextColor(androidx.core.content.ContextCompat.getColorStateList(button.getContext(), R.color.selector_webdav_rebuild_button_text));
     }
     private void dismissRebuildConfirmation() {
         androidx.appcompat.app.AlertDialog confirmation = rebuildConfirmation;

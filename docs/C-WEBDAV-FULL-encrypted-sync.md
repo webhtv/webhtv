@@ -1,5 +1,17 @@
 # C-WEBDAV-FULL — 当前项目全模块加密 WebDAV 同步
 
+## 2026-12-09 · 重建确认框遥控焦点与可读性修复
+
+### Recovery anchor
+- Objective/acceptance: 用户反馈重建按钮无法遥控选中且暗色确认框文字不可读；用户明确批准浅色圆角面板、深色标题/正文、蓝底白字焦点按钮、默认取消和左右切换。仅改确认框，不改同步、凭据、日志或云端数据行为。
+- Scope/lane: quick-fix / L1直接执行；WebDavSyncDialog.java、selector_webdav_rebuild_button.xml、selector_webdav_rebuild_button_text.xml、WebDavRuntimeDialogTest.java及本文档，共5个文件。分支wt/silent1566-dev1，基线8dfc01553dda9462db79c1dce8b008eaa50d72a9，恢复点recovery/C-WEBDAV-FULL/20261209221852-8dfc01553dda；保护35个既有app/.cxx路径。
+- Cause/fix: 5561 UI层级初始两个按钮均未聚焦，原onShow同步requestFocus没有touch-mode/布局后保障；浅色文字主题与实际深色面板混用。按既有CacheManagementDialog焦点做法，两个按钮允许touch-mode聚焦，布局后仅当前可见确认框聚焦取消；专用左右键处理和焦点方向保证可达，确认/返回键保留框架行为。此确认框显式白底、深色22sp标题/17sp正文、48dp按钮和蓝白焦点态，使用专用资源避免影响其他弹窗。
+- Verification: 两条焦点/暗色对比度红测均复现失败（/tmp/webdav-rebuild-focus-red.log）；首轮11/11通过，原生实际左右键捕获另暴露仅靠方向ID不可靠，补充此弹窗专用事件处理后12项相关测试全部通过且Leanback ARM64 Debug构建成功（/tmp/webdav-rebuild-focus-final.log，3m21s）。终审补强“遥控OK在任何performClick前已发起一次恢复”断言，单测再次通过（/tmp/webdav-rebuild-focus-ok.log，31s）。重复点击不重复恢复、取消/返回不恢复、设置/生命周期过期拒绝仍通过。
+- Visual evidence: Before为5561的1920x1080截图/tmp/webdav-rebuild-before.png。After为无网络Robolectric原生渲染，中文/night/280dpi，app/build/reports/webdav-ui/rebuild-zh-night-cancel.png及rebuild-zh-night-confirm.png；Lead已检查白底、文字清晰、两个焦点态和无截断。两种捕获环境/视口不完全一致，未获得可逐像素比较的同环境Before，按After加此说明验收，不声称5561新包实机验证。
+- Status/risks: 实现、风险定向回归、构建和差异审阅通过；发现的实际键事件问题和OK测试遮蔽问题均已修复并复验，无未路由缺陷。原预计22:44完成，因原生截图及按键事件补强延后，已停止可选扩展。此轮未安装新包、未点击真实重建、未读取凭据、未清数据、未推送。之前显式恢复提交8dfc01553d已按用户要求覆盖安装5561且成功启动，与本轮尚未部署区分。
+- Rollback: 撤销本次5文件原子提交可还原确认框；不涉及数据迁移、引擎或外部接口变更。
+- Exactly one next action: task_guard finish将已验证5文件原子提交并立即创建annotated本地恢复标签。
+
 ## 2026-12-09 · 清空云端后的显式恢复（进行中）
 
 ### Recovery anchor
