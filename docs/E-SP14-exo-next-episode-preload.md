@@ -1,5 +1,61 @@
 # E-SP14：普通剧集下一集起播预载（Silent1566 / Exo）
 
+## 当前诊断：E-SP14-SKIP-TRACE（2026-12-09 10:33 CST）
+
+- 授权/完成目标：用户已批准临时、无播放行为变化的生产路径追踪，观察A结束、B请求并对照录屏。不是生产修复批准；总验收仍为有片头片尾时达到既有无跳过体验，不新增固定33ms门槛。
+- 基线/guard：Silent1566 @ f962b37a603983690cc22dd5f8904dcf91a55b94，保护原app/.cxx/35条脏路径。旧active assessment元数据原样归档至.codex/task-state/archive/E-SP14-SKIP-SEAMLESS-SPIKE-before-approved-trace，未伪称完成。新E-SP14-SKIP-TRACE为standard，只加观察，不合入upstream/native变更。
+- 写范围：Leanback VideoActivity.java、player/engine/ExoPlayerEngine.java、本文件、既有评估索引、app/build/tmp/exo-skip-seamless/。不改其他生产文件、依赖、裁剪点、预载策略、队列门槛、PC或正式App数据。
+- 估时：10:33开始，日志/隔离构建8–12分钟，对照/复核7–13分钟，目标10:58。此前重复查阅超时，停止额外研究，复用已有真实Activity夹具。
+
+### 诊断设计与依据
+
+- A级本地证据（当前HEAD，2026-12-09）：VideoActivity.java:1234,1242有opening/ending即拒绝原生队列；:3574–3587取prepared后仍stop/clear/getPlayer；:5853自然结束、:5914片尾进度门触发checkEnded。ExoPlayerEngine.java:1178–1184为setMediaItem/prepare/play。既有PlaybackTrace为事件日志先例。本轮不改调用顺序。
+- 沿用本文件原研究及scratch result.md实验结论。官方资料已查询：https://developer.android.com/reference/androidx/media3/exoplayer/analytics/AnalyticsListener 、https://developer.android.com/reference/android/view/TextureView.SurfaceTextureListener 、https://developer.android.com/tools/adb#screenrecord 。云提取不视为源码核验；回调不作为可见呈现证明。
+- 研究适用性：精确本地源码/既有测试适用；本次是批准的观察增量，没有拟合入的上游提交，新PR/revert、其他项目调度实现及论文不影响此步骤，不扩展搜索。后续任何播放架构/调度修复另过研究与批准门，不宣称本次已完成新播放方案的最佳实践研究。
+- 三路比较：不改=生产触发/请求证据缺失；直接拿上游回调作呈现=拒绝（语义不足）；窄适配=默认关闭、事件级单tag日志加同条件录屏。禁逐帧刷日志、新seek/计时器/播放器、旧帧遮罩和绕过守卫。
+- 冻结观测合同：tag=WHTV-CUTOVER，仅BuildConfig.DEBUG && Log.isLoggable(tag,Log.DEBUG)启用；每条event、elapsedNs（elapsedRealtimeNanos）、player identity，可附已有安全trace id；禁URL/header/解析结果。Activity记A_END_TRIGGER(reason=eof/ending_skip)及B_REQUEST(prepared命中/skip/当前位置)；Engine记QUEUE_APPEND、自动item/position转换回调、SET_MEDIA_REQUEST、PREPARE_REQUEST、PLAY_REQUEST、RENDER_FIRST_CALLBACK。明确request/callback不是presented；没有重复首帧回调不证明无画面。
+- 拓扑/任务书：Lead负责合同、guard、文档、构建/设备与独立验收；夹具子任务只读复用路径(run1/3)，日志子任务仅两生产文件(run1/3)，禁止并行写同文件。
+
+### 验证、风险与回退
+
+- 最便宜否证：独立diff确认所有生产变化仅门控观察，原skip守卫、stop/clear、自然队列/fallback不动；单一Leanback ARM64隔离debug编译，不跑全ABI/native矩阵、不覆盖正式App。
+- 设备192.168.50.3:5561已重连。复用真实VideoActivity夹具，同素材/视口/主题/录制方法，无跳过和跳过各两轮观察性能方差。全日志采一次后离线过滤；engine-only探针不替代生产路径。
+- 阶段验收：A触发/B请求可辨识，prepared/原生队列路径明确，画面帧序列可核对。区分录屏采样与物理屏幕；缺少公共时基就报告各自相对量和未对齐边界，不虚构A-end到上屏耗时。日志观察干扰以事件级/默认关闭约束，隐私以禁止URL等字段约束。
+- 已发现风险处理：双输出起播露帧/额外停顿与MPV根因未证codec错误均拒绝生产采纳；本次不修改那些实验或把缺陷随修复交付。总任务仍未完成。
+- 回退：测量后只移除任务新增的两生产文件日志，保留诊断记录；卸载隔离包、恢复临时log tag，不触及正式包/数据。没有通过的生产修复不提交，只有验证过的任务记录可闭合。
+- 夹具核对（10:46）：真实Activity可复用skip-preload-device/SkipPreloadDeviceProofTest.java:660–791及其type4/opaque服务器，但原六个skip测试没有同条件无skip对照。原夹具只读不动，在批准scratch内复制为ProductionCutoverTraceTest，分别0/0与2350/3000；无skip必须证实两项原生队列/自然commit，skip必须证实prepared在触发前就绪，任何失败不降门槛。NextEpisodePolicy.java:53,85当前8s片长门槛为实际播放800ms，是否满足tail健康仍交给运行证据。A同样跳片头，配置目标区间2350→5000ms，不是旧探针0→5000ms；实测ending触发为5535/5406ms，不能把5s阈值写作实际停止位置。
+- 素材现状：first.mp4 SHA256 b0780d49ed68dcfff4b81af3ab72099807bfa86dfacb74d9ac7f1ba776547175；next.mp4 ada8f627279544d0bfe5b6bcbfd0e3cbf03332452890afa8d6b43be594ff9915。两者当前均8s H.264 30fps + AAC；旧结果称无声，其版本不能据此混同，本次另存asset-metadata.txt且不声称音频连续。
+- 验收/返工：首次隔离ARM64编译33s失败，新增onPositionDiscontinuity与已有override重复。退回同一日志子任务run2/3，合入原回调且原有lease/watchdog顺序不动；Lead复核后第二次相同构建39s成功。最终临时差异两文件共60行纯新增（27+33），未改guard、seek或播放指令；保存diagnostic-only.patch后已精确逆向撤回，git diff --exit-code证明两文件与f962b37a603983690cc22dd5f8904dcf91a55b94一致。
+- 运行：真实Activity四次instrumentation均OK (1 test)。无skip两次均先在A播放时观测到两项原生队列，再自然commit；两项skip均先prepared就绪、单项队列、随后fallback_reuse_result而无native commit。只安装com.fongmi.android.tv.cutovertrace及.test，未安装正式包；已恢复空log.tag.WHTV-CUTOVER并成功卸载两个新隔离包。正式包前后path、UID10148、versionCode560、firstInstallTime及lastUpdateTime完全一致，记录在production-trace/device-{before,after}.txt。
+- 事件结果（同一播放器identity、elapsedNs；单位ms）：
+
+  | 有skip轮次 | ending触发位置 | 触发→B_REQUEST | →SET_MEDIA | →PREPARE | →PLAY_REQUEST | →RENDER_FIRST_CALLBACK |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | r1 | 5535 | 8.639 | 312.252 | 353.647 | 396.001 | 796.165 |
+  | r2 | 5406 | 9.162 | 282.966 | 319.067 | 342.670 | 755.490 |
+
+  原生无skip交接没有新的Activity EOF/B_REQUEST/SET/PREPARE/PLAY链；POSITION_DISCONTINUITY reason=0与newItemIndex=1证实自然播放列表切换。B_REQUEST命名是onRefresh入口的诊断标签，初始A启动也会出现，分析仅取A_END_TRIGGER之后的B请求。PREPARE/PLAY是请求、RENDER_FIRST是回调，不是可见呈现。上述量化只证明这次普通重建链占用数百ms，不把耗时分配给未观测到的内部步骤，也不声称唯一根因。
+- 复现证据：app/build/tmp/exo-skip-seamless/production-trace/下trace.gradle、java/com/fongmi/android/tv/player/exo/ProductionCutoverTraceTest.java、capture.sh、build-r2.log、四组mp4/-test.log/-logcat.log、event-summary.json、asset-metadata.txt、apk-hashes.txt、diagnostic-only.patch及rollback-device.txt。录像统一screenrecord --bugreport --size 640x360 --bit-rate 6000000，原设备1920x1080。analysis/保存analyze.py、summary.json、report.md及四组同尺寸before/after PNG（11文件）；Lead独立验收另存lead-verification.json。scratch为本地未跟踪证据，本次Git提交只含两份诊断文档。
+
+### 逐帧裁决与观测边界
+
+| 实际VideoActivity轮次 | A最后推进源帧→B首个录到源帧（PTS秒） | 推进间隔ms | 最后A重复采样跨度ms | 黑画面采样跨度ms |
+| --- | --- | ---: | ---: | ---: |
+| 无skip r1 | 239@13.479200 → 0@13.512822 | 33.622 | 0 | 未采到 |
+| 无skip r2 | 239@12.567811 → 0@12.602333 | 34.522 | 0 | 未采到 |
+| 双skip r1 | 168@8.176078 → 72@8.959800 | 783.722 | 429.778 | 264.833（7帧，8.622278–8.887111） |
+| 双skip r2 | 164@8.124211 → 74@8.883622 | 759.411 | 330.289 | 379.122（18帧，8.471656–8.850778） |
+
+- 方法：原始ffprobe PTS逐帧解码，不定帧率重采样；排除顶部bugreport时间覆盖和底部toast，将烧入计数器与原素材240帧模板匹配。先定位最后一个持续推进的A源帧，重复停住期间不算新帧，直到首个可辨认B；B之后继续推进，不靠固定画面假接续。无skip路径红A→蓝片尾→洋红B片头；双skip路径红A→蓝片尾→黑→绿B。未采到skip组洋红片头或A前泄漏B，但不能排除小于采样间隔的瞬间事件。
+- 实际结束越界：最终A计数168/164对应素材5.600/5.4667s，即片尾已经可见600/466.7ms；与日志5535/5406ms触发吻合为过阈值后仍有输出，不把阈值当精确停止时刻。记录为诊断发现，未借机修改ending调度或队列保护。
+- 墙钟对齐：8张截图中的bugreport时间与TRACE-CASE wallMs/elapsedNs配对；同组前后PTS偏移吻合0.056–0.622ms。B首个录到画面r1/r2无skip为10:55:07.040/11:04:33.430，双skip为10:55:23.950/11:04:48.224（2026-12-09 +08:00）。双skip结束触发→首个录到B估计838.478/812.136ms，B play请求→首个录到B估计442.477/469.465ms；这只是录像覆盖时钟与应用锚点映射，不是解码器/物理屏幕呈现时钟的恒等证明。
+- Lead独立验收：阅读匹配方法与四张r1原尺寸切换图；独立从四份原视频提取ffprobe PTS及另一区域像素，核对帧索引/间隔、skip中7/18个间隙采样全黑、无skip无间隙采样；独立读取日志校验wall/elapsed锚点与<1ms前后偏移一致。未只接受子任务结论。
+- **裁决：本轮诊断目标完成；“有片头片尾达到无片头片尾预载体验”仍未通过。** 两次skip出现约0.76–0.78s推进间隔、停帧与黑画面，明显不同于当前无skip约一帧衔接。普通stop/clear/reload链已定位到数百ms请求与重新渲染等待；还未把每段内部耗时分解到可安全修改的责任点，不能宣布唯一根因或直接取消保护。33ms是本次30fps素材观测，不是新验收门槛。
+- 风险处理：重复override已返工并编译通过；生产日志已撤回；短片资格由自然生产路径和严格测试证实，没有降门槛；来源AAC/旧无声描述已区分；片尾越界和可见停帧作为本次诊断结果保留，不提交带缺陷的候选修复。当前AAC素材不证明声音连续，录屏不是物理屏幕光学测量，DEBUG观测/录制开销适用于两组且没有量化无观测对照。未改依赖、API、解码器或正式包。
+- 后续建议（未授权实施）：只围绕普通切集路径中已定位的重新装载等待设计最小候选；必须维持现有资源所有权、skip正确性、自动播放及队列保护，按同一对照重新验收。旧SPIKE guard保持未完成归档，不能把诊断完成写成E-SP14无缝修复完成。
+- Recovery anchor：E-SP14-SKIP-TRACE诊断完成，记录基线f962b37a603983690cc22dd5f8904dcf91a55b94；日志run2/3、夹具run1/3、分析run1/3均经Lead验收，第二次构建成功、四次路径测试通过、可见衔接不等同。临时生产差异、tag与新隔离安装均已撤销；仅两份文档形成诊断记录提交，scratch原证据保留。下一动作仅在用户另行批准候选方案后实施生产修复，不自动扩展本次诊断权限。
+
+
 - 用户授权：优先沿用上游预载架构并可纳入必要依赖提交。只在 webhtv/webhtv:Silent1566 的本地专题实施；F:/Workspace/webtv2/webhtv 是参考，不是实施目标。保持当前集预载、播放器切集/历史、Mobile/Leanback 差异；独立开关默认关闭。首版一集、累计实际播放 15 秒、最多 5 秒目标与 2 MiB 应用层预取载荷，不启用 DRM、外部解析或不能证明起点兼容的流。未授权升级制品或推送。
 - 基线 66b9000becf0625addd5a8096e797ecc1c33adc6，干净 F:/wvod 专题 upstream/exo-next-episode-preload-20261128；主检出原 app/.cxx/ 不动。当前锁定 FongMi Media3 e3e922d5c01bc0b564849940fe589daf37360d15，已存在 DefaultPreloadManager。
 
