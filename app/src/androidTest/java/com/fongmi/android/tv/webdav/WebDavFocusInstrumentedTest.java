@@ -50,6 +50,91 @@ public class WebDavFocusInstrumentedTest {
         } finally { java.util.Arrays.fill(stored, (byte) 0); }
     }
 
+    @Test public void rebuildPromptSurvivesRemoteScrimGestureAndKeepsExplicitDismissal() throws Exception {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        assertFalse("Do not run the focus fixture while WebDAV sync is active", WebDavSyncManager.get().isRunning());
+        Field cached = WebDavSettings.class.getDeclaredField("cached");
+        cached.setAccessible(true);
+        Object previous = cached.get(null);
+        WebDavSettings.Options synthetic = new WebDavSettings.Options("https://example.invalid/", "", "", "",
+                true, false, false, EnumSet.of(WebDavModule.KEEP));
+        Activity activity = null;
+        WebDavSyncDialog dialog = null;
+        try {
+            instrumentation.runOnMainSync(() -> {
+                try { cached.set(null, synthetic); }
+                catch (IllegalAccessException error) { throw new AssertionError(error); }
+            });
+            Intent intent = new Intent(instrumentation.getTargetContext(), Class.forName("com.fongmi.android.tv.ui.activity.SettingEnhanceActivity"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            activity = instrumentation.startActivitySync(intent);
+            assertTrue("TV build required", com.fongmi.android.tv.utils.Util.isLeanback());
+            Activity host = activity;
+            instrumentation.runOnMainSync(() -> assertTrue(host.findViewById(com.fongmi.android.tv.R.id.webdavSync).requestFocus()));
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            instrumentation.waitForIdleSync();
+            dialog = (WebDavSyncDialog) ((androidx.fragment.app.FragmentActivity) host)
+                    .getSupportFragmentManager().findFragmentByTag("webdav_sync");
+            assertNotNull(dialog);
+            View parent = dialog.requireDialog().getWindow().getDecorView();
+            androidx.appcompat.app.AlertDialog prompt = showRebuildPrompt(dialog);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button2);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button1);
+            capture(prompt.getWindow().getDecorView(), "rebuild-before-scrim");
+            sendScrimGesture(parent, instrumentation);
+            instrumentation.waitForIdleSync();
+            capture(prompt.getWindow().getDecorView(), "rebuild-after-scrim");
+            assertTrue("Remote-associated outside gesture must not dismiss recovery confirmation", prompt.isShowing());
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button1);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+            sendScrimGesture(parent, instrumentation);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button2);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            instrumentation.waitForIdleSync();
+            assertFalse("Explicit Cancel must dismiss confirmation", prompt.isShowing());
+            prompt = showRebuildPrompt(dialog);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            instrumentation.waitForIdleSync();
+            assertFalse("Back must still dismiss confirmation", prompt.isShowing());
+            assertTrue("Parent WebDAV sheet must remain open", dialog.requireDialog().isShowing());
+            assertSame("Synthetic settings must not be replaced or persisted", synthetic, cached.get(null));
+            assertFalse("Navigation must never start a sync", WebDavSyncManager.get().isRunning());
+        } finally {
+            if (dialog != null) {
+                WebDavSyncDialog shown = dialog;
+                instrumentation.runOnMainSync(shown::dismissAllowingStateLoss);
+            }
+            if (activity != null) {
+                Activity launched = activity;
+                instrumentation.runOnMainSync(launched::finish);
+                instrumentation.waitForIdleSync();
+            }
+            instrumentation.runOnMainSync(() -> {
+                try { cached.set(null, previous); }
+                catch (IllegalAccessException error) { throw new AssertionError(error); }
+            });
+        }
+    }
+
+    private static androidx.appcompat.app.AlertDialog showRebuildPrompt(WebDavSyncDialog dialog) throws Exception {
+        Field generation = WebDavSyncDialog.class.getDeclaredField("viewGeneration");
+        Field confirmation = WebDavSyncDialog.class.getDeclaredField("rebuildConfirmation");
+        java.lang.reflect.Method form = WebDavSyncDialog.class.getDeclaredMethod("formState");
+        java.lang.reflect.Method show = WebDavSyncDialog.class.getDeclaredMethod("confirmRebuild", int.class, String[].class, WebDavSettings.Options.class);
+        for (java.lang.reflect.AccessibleObject member : new java.lang.reflect.AccessibleObject[]{generation, confirmation, form, show}) member.setAccessible(true);
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            try { show.invoke(dialog, generation.getInt(dialog), form.invoke(dialog), WebDavSettings.get()); }
+            catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+        });
+        instrumentation.waitForIdleSync();
+        androidx.appcompat.app.AlertDialog prompt = (androidx.appcompat.app.AlertDialog) confirmation.get(dialog);
+        assertNotNull("Synthetic recovery confirmation must be shown without running sync", prompt);
+        assertTrue(prompt.isShowing());
+        return prompt;
+    }
+
     @Test public void attachedTvFocusTraversesFieldsRowsAndFooterInBothDirections() throws Exception {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         assertFalse("Do not run the focus fixture while WebDAV sync is active", WebDavSyncManager.get().isRunning());

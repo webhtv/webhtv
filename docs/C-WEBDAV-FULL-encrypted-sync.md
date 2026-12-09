@@ -1,5 +1,18 @@
 # C-WEBDAV-FULL — 当前项目全模块加密 WebDAV 同步
 
+## 2026-12-09 · 模拟器组合输入误关闭重建确认框
+
+### Recovery anchor
+- Objective/acceptance: 用户在5561模拟器用键盘/虚拟遥控时确认框消失；重放方向键加遮罩触摸后确认框必须保持显示及按钮焦点，默认取消、左右切换、确认取消及返回仍正常，不执行真实同步或重建。
+- Scope/lane: quick-fix / L1直接执行；仅WebDavSyncDialog.java、WebDavFocusInstrumentedTest.java、WebDavRuntimeDialogTest.java和本文档。基线eb44b2b79a63a2b7c06cc2b9039f358ab5474e77，恢复点recovery/C-WEBDAV-FULL/20261209230106-eb44b2b79a63；保护既有app/.cxx路径。23:23 CST开始，目标23:35收尾。
+- Evidence/cause: 当前已装前轮新包，单独ADB右/左键均可到达重建/取消；用户报告操作后确认框消失，本轮方向键监听未捕获其当次完整输入。沿用本文既有5561方向键伴随遮罩触摸的现场记录，在真实附着窗口用合成设置重放：右键已聚焦重建，外侧手势随后关闭确认框。红测/tmp/webdav-rebuild-scrim-red.log，1 test/1 failure，断言Remote-associated outside gesture must not dismiss recovery confirmation；不把重放证据写成当次用户完整输入抓包。
+- Fix/decision: 只对Leanback确认框设置setCanceledOnTouchOutside(false)，沿用父WebDAV面板既有防误关规则。手机端、布局/配色、显式取消/返回、恢复许可与同步引擎不变；无需新架构或外部研究。
+- Verification: /tmp/webdav-rebuild-scrim-green-build-2.log离线构建成功（1m49s），13项recovery/missingIndex404定向测试，0 failure/0 error；Leanback ARM64 Debug及instrumentation APK构建成功。真实5561同输入绿测/tmp/webdav-rebuild-scrim-green.log，OK (1 test)，3.298s；保持重建焦点、左键后遮罩触摸保持取消焦点、确认取消及Back关闭、父面板保持、设置身份不变与无同步均通过。首次编译因Util未限定名称失败，改为本类既有全限定写法后通过；无未修复验收失败。
+- Visual evidence: 同设备1920x1080、同主题和合成设置，修复前组合输入后/tmp/webdav-rebuild-scrim-red-after.png只剩父面板；修复后/tmp/webdav-rebuild-scrim-green-after.png确认框保留且重建蓝色焦点可见；此前状态/tmp/webdav-rebuild-scrim-red-before.png。Lead已审阅，不含真实凭据。
+- Delivery/safety: 新APK已覆盖安装192.168.50.3:5561，HomeActivity启动Status ok（1542ms）。APK SHA256 6cf9fe8455030d423cfaa592452d4ee0d3ace3ca2dfbdf240089d344e6c2f3a6。测试仅临时替换内存缓存为example.invalid并finally恢复，不保存设置、不触发网络同步/重建、不清数据；监听已结束，未推送。精确用户虚拟键入口的当次事件未抓到；已用同设备已知组合输入完成红绿验收。
+- Rollback: 撤销本轮4文件提交可回到上述eb44b2b79a63基线；无数据迁移或依赖/native变更。
+- Exactly one next action: 用task_guard finish原子提交4文件并立即创建本地annotated恢复标签，随后交付。
+
 ## 2026-12-09 · 重建确认框遥控焦点与可读性修复
 
 ### Recovery anchor

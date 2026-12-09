@@ -147,6 +147,21 @@ public class WebDavRuntimeDialogTest {
             assertFalse(prompt.isShowing()); f.assertUnchanged();
         }
     }
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryPromptIgnoresOutsideTouchButStillAcceptsBack() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            androidx.appcompat.app.AlertDialog prompt=f.missing();
+            android.view.MotionEvent outside=android.view.MotionEvent.obtain(0,0,android.view.MotionEvent.ACTION_OUTSIDE,-1,-1,0);
+            try { prompt.onTouchEvent(outside); }
+            finally { outside.recycle(); }
+            assertTrue("TV remote scrim touch must not cancel recovery confirmation",prompt.isShowing());
+            f.assertUnchanged();
+            prompt.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_BACK));
+            prompt.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_BACK));
+            assertFalse(prompt.isShowing());
+            f.assertUnchanged();
+        }
+    }
     @Test @Config(sdk=28,qualifiers="zh-rCN-w1097dp-h617dp-night-280dpi",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void recoveryPromptCaptureNativeRemoteFocusStatesWithoutNetwork() throws Exception {

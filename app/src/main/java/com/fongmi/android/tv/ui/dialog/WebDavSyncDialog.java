@@ -303,6 +303,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         androidx.appcompat.app.AlertDialog confirmation = new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireActivity(), R.style.ThemeOverlay_WebHTV_LightDialog)
                 .setBackground(surface).setTitle(R.string.webdav_rebuild_title).setMessage(R.string.webdav_rebuild_message)
                 .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.webdav_rebuild_confirm, null).create();
+        if (com.fongmi.android.tv.utils.Util.isLeanback()) confirmation.setCanceledOnTouchOutside(false);
         rebuildConfirmation = confirmation;
         confirmation.setOnDismissListener(dialog -> { if (rebuildConfirmation == confirmation) rebuildConfirmation = null; });
         confirmation.setOnShowListener(dialog -> {
