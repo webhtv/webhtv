@@ -7,6 +7,9 @@ import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
@@ -103,6 +106,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     @Override
     protected void initView(Bundle savedInstanceState) {
+        setupFocusNavigation();
         mBinding.vod.requestFocus();
         mBinding.vodUrl.setText(VodConfig.getDesc());
         mBinding.liveUrl.setText(LiveConfig.getDesc());
@@ -110,6 +114,48 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.versionText.setText(AppVersion.fullName());
         setCacheText();
         setOtherText();
+    }
+
+
+    /**
+     * 设置项按视觉顺序重排后，重新串一遍上下左右焦点，并在首尾成环。
+     * 纯靠 XML 的 nextFocus 容易在移动控件后指向已不存在/不可见的目标，
+     * 出现某几项按遥控器永远选不中，所以这里统一按实际控件顺序设置。
+     */
+    private void setupFocusNavigation() {
+        List<View[]> all = new ArrayList<>();
+        all.add(new View[]{mBinding.vod, mBinding.vodUrl, mBinding.vodHome, mBinding.vodHistory});
+        all.add(new View[]{mBinding.live, mBinding.liveUrl, mBinding.liveHome, mBinding.liveHistory});
+        all.add(new View[]{mBinding.wall, mBinding.wallUrl, mBinding.wallDefault, mBinding.wallRefresh});
+        all.add(new View[]{mBinding.enhance, mBinding.player, mBinding.danmaku});
+        all.add(new View[]{mBinding.subtitle, mBinding.ad});
+        all.add(new View[]{mBinding.detail, mBinding.tmdb});
+        all.add(new View[]{mBinding.defaultLaunch, mBinding.ai});
+        if (mBinding.language.getVisibility() == View.VISIBLE) all.add(new View[]{mBinding.language});
+        all.add(new View[]{mBinding.appearance, mBinding.personal});
+        all.add(new View[]{mBinding.incognito, mBinding.doh});
+        all.add(new View[]{mBinding.backup, mBinding.restore});
+        all.add(new View[]{mBinding.cache, mBinding.version});
+
+        List<View[]> rows = new ArrayList<>();
+        for (View[] row : all) {
+            List<View> visible = new ArrayList<>();
+            for (View view : row) if (view != null && view.getVisibility() == View.VISIBLE) visible.add(view);
+            if (!visible.isEmpty()) rows.add(visible.toArray(new View[0]));
+        }
+        int count = rows.size();
+        for (int i = 0; i < count; i++) {
+            View[] row = rows.get(i);
+            View[] prev = rows.get((i - 1 + count) % count);
+            View[] next = rows.get((i + 1) % count);
+            for (int j = 0; j < row.length; j++) {
+                View view = row[j];
+                view.setNextFocusLeftId(j == 0 ? view.getId() : row[j - 1].getId());
+                view.setNextFocusRightId(j == row.length - 1 ? view.getId() : row[j + 1].getId());
+                view.setNextFocusUpId((i == 0 ? prev[0] : prev[Math.min(j, prev.length - 1)]).getId());
+                view.setNextFocusDownId((i == count - 1 ? next[0] : next[Math.min(j, next.length - 1)]).getId());
+            }
+        }
     }
 
     private void setOtherText() {

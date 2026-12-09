@@ -422,6 +422,7 @@ private boolean runtimeHasSourceBundle;
     // 取流时链接里还带着占位符，站点返回 400。历史播放必须向站点重取一次详情。
     private static final String EXTRA_REFRESH_DETAIL_FROM_HISTORY = "refresh_detail_from_history";
     private static final String EXTRA_RESUME_HISTORY_CID = "resume_history_cid";
+    private static final String EXTRA_CAST_HISTORY = "cast_history";
     private static final String EXTRA_RESUME_HISTORY_KEY = "resume_history_key";
     private static final String EXTRA_TMDB_VOD_CACHE_KEY = "tmdb_vod_cache_key";
     private static final String EXTRA_DETAIL_RUNTIME_MODE = "detail_runtime_mode";
@@ -871,7 +872,12 @@ private boolean runtimeHasSourceBundle;
     }
 
     public static void cast(Activity activity, History history) {
-        start(activity, history.getSiteKey(), history.getVodId(), history.getVodName(), history.getVodPic(), null, false, true, (TmdbItem) null, history.getWallPic());
+        if (history == null) return;
+        // 投屏带的是发送端的完整播放历史：连同选集、线路、进度一起续播。
+        // 不能只取 siteKey/vodId 进详情页，也不能只传 key 让接收端去查本地历史，
+        // 接收端没有这条记录时会丢选集/进度，甚至报“历史记录不存在”。
+        startDirect(activity, history.getSiteKey(), history.getVodId(), history.getVodName(), history.getVodPic(),
+                history.getVodRemarks(), history.getVodFlag(), history.getVodRemarks(), history.getEpisodeUrl(), history);
     }
 
     public static void collect(Activity activity, String key, String id, String name, String pic) {
@@ -1191,6 +1197,7 @@ private boolean runtimeHasSourceBundle;
         if (resumeHistory != null) {
             intent.putExtra(EXTRA_RESUME_HISTORY_CID, resumeHistory.getCid());
             intent.putExtra(EXTRA_RESUME_HISTORY_KEY, HistoryResumePayload.encode(resumeHistory));
+            intent.putExtra(EXTRA_CAST_HISTORY, resumeHistory.toString());
         }
         putIntentPlaybackSelection(intent, playFlag, playFlagKey, playEpisodeName, playEpisodeUrl);
         activity.startActivity(intent);
@@ -1531,6 +1538,11 @@ private boolean runtimeHasSourceBundle;
     }
 
     private History getIntentResumeHistory() {
+        String payload = Objects.toString(getIntent().getStringExtra(EXTRA_CAST_HISTORY), "");
+        if (!payload.isEmpty()) {
+            History cast = History.objectFrom(payload);
+            if (cast != null) return cast;
+        }
         String key = Objects.toString(getIntent().getStringExtra(EXTRA_RESUME_HISTORY_KEY), "");
         if (key.isEmpty()) return null;
         return HistoryResumePayload.restore(
@@ -1538,7 +1550,8 @@ private boolean runtimeHasSourceBundle;
     }
 
     private boolean hasIntentResumeHistory() {
-        return !TextUtils.isEmpty(getIntent().getStringExtra(EXTRA_RESUME_HISTORY_KEY));
+        return !TextUtils.isEmpty(getIntent().getStringExtra(EXTRA_CAST_HISTORY))
+                || !TextUtils.isEmpty(getIntent().getStringExtra(EXTRA_RESUME_HISTORY_KEY));
     }
 
     private String getTmdbVodCacheKey() {
