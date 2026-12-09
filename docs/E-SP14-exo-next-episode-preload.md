@@ -37,6 +37,13 @@
   原生无skip交接没有新的Activity EOF/B_REQUEST/SET/PREPARE/PLAY链；POSITION_DISCONTINUITY reason=0与newItemIndex=1证实自然播放列表切换。B_REQUEST命名是onRefresh入口的诊断标签，初始A启动也会出现，分析仅取A_END_TRIGGER之后的B请求。PREPARE/PLAY是请求、RENDER_FIRST是回调，不是可见呈现。上述量化只证明这次普通重建链占用数百ms，不把耗时分配给未观测到的内部步骤，也不声称唯一根因。
 - 复现证据：app/build/tmp/exo-skip-seamless/production-trace/下trace.gradle、java/com/fongmi/android/tv/player/exo/ProductionCutoverTraceTest.java、capture.sh、build-r2.log、四组mp4/-test.log/-logcat.log、event-summary.json、asset-metadata.txt、apk-hashes.txt、diagnostic-only.patch及rollback-device.txt。录像统一screenrecord --bugreport --size 640x360 --bit-rate 6000000，原设备1920x1080。analysis/保存analyze.py、summary.json、report.md及四组同尺寸before/after PNG（11文件）；Lead独立验收另存lead-verification.json。scratch为本地未跟踪证据，本次Git提交只含两份诊断文档。
 
+### 5561 安装交付（2026-12-09 11:53 CST）
+
+- 用户明确要求安装最新包并启动；由 Silent1566 @ 47246f610c14f4215acbcf1e73062dbb4cb58349 构建 ARM64 电视版 Debug 正式包名 com.fongmi.android.tv，版本5.6.0（560）。此包仅含现有功能，不含无黑屏修复。
+- 首次构建24s成功，但安装前检查发现资源缓存残留诊断素材，已拒绝安装该产物；只清理该变体的三个生成资源目录后，关闭配置/构建缓存重建8s成功。最终APK未含exo-skip-probe素材或WHTV-CUTOVER事件标签，签名校验通过。原生编译任务未运行；构建前后36个既有app/.cxx文件逐一SHA256相同，源码无新增差异。
+- 192.168.50.3:5561覆盖安装返回Success，未卸载或清数据；UID10148及首次安装时间2026-12-02 21:11:09保持不变，最后更新时间2026-12-09 11:53:27。显式启动HomeActivity返回Status: ok，dumpsys确认其为mResumedActivity。用户自行测试播放体验，不将安装成功当作无缝验收通过。
+- 构建、产物哈希、签名、安装与启动证据保留在app/build/tmp/install-5561-20261209/；APK与scratch均不提交。前文正式包未变化的结论仅适用于11:24诊断回退时点，本次安装是之后经用户明确授权的独立交付。
+
 ### 逐帧裁决与观测边界
 
 | 实际VideoActivity轮次 | A最后推进源帧→B首个录到源帧（PTS秒） | 推进间隔ms | 最后A重复采样跨度ms | 黑画面采样跨度ms |
