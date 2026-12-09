@@ -31,6 +31,7 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
 
     public interface SeekListener {
         void onSeekStarted();
+        default void onSeekDispatched() {}
     }
 
     private static final String TAG = "CustomSeekView";
@@ -286,6 +287,7 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
         SpiderDebug.log("playback-seek", "phase=command_dispatch source=time_bar fromMs=%d targetMs=%d",
                 pendingSeekOrigin, positionMs);
         commandPlayer.seekTo(positionMs);
+        if (seekListener != null) seekListener.onSeekDispatched();
         updateProgress();
         commandPlayer.play();
     }

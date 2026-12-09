@@ -1,13 +1,13 @@
-# C47：拖拽进度时加载中/网速不显示
+# C47：seek 加载圈显示与恢复时序
 
 ## Recovery anchor
 
-- **目标**：参考上游修复「拖拽进度时大概率不显示网速等加载中效果」的问题——拖动播放进度条后，加载圈（转圈 + 网速）基本不出现或一闪即没。
-- **验收标准**：① 两个 flavor 的 `VideoActivity` 在 seek 期间打开「最小可见 + 确实可收」窗口，任何收圈路径不得在窗口未关时收圈；② 窗口时长盖过一个完整网速采样间隔，保证网速读数能渲染；③ 双 flavor Java 编译通过；④ 新增契约测试与受影响回归测试全绿且非 skip；⑤ 变异验证能精确命中；⑥ 提交 + 本地 annotated recovery tag。
-- **当前状态**：已实施并完成全部自动化验证，待 `task_guard.sh finish`。
-- **下一动作**：`bash .codex/scripts/task_guard.sh finish --verified <evidence> --commit-message <msg>`（原子提交 + recovery tag），不推送。
+- **目标**：当前 seek 等待超过约 200ms 才显示加载圈，已确认恢复即隐藏，不为网速采样强制停留。历史 2026-10-08 的 1200ms 策略由本次 2026-12-09 决策替代。
+- **验收标准**：同一命令 MediaController 的本次 seek 屏障；快速 seek 不闪、慢 seek 恢复即收、连续请求/无效请求/暂停/离页/所有权替换安全；双 flavor 编译、定向行为/接线与设备回归通过；原子提交及 annotated 本地恢复标签，不 push。
+- **当前状态**：2026-12-09 改进已完成验收；双 flavor 隔离包构建通过，18 个定向单测通过，电视 5 / 手机 6 个设备测试通过；交付记录由 guard 原子提交及本地恢复标签保存。
+- **下一动作**：无待实施工作；本次已验证变更由 guard 一次提交并自动打 annotated recovery tag，不 push。
 
-## 冻结基线
+## 冻结基线（2026-10-08 历史实施）
 
 | 项 | 值 |
 | --- | --- |
@@ -103,3 +103,62 @@
 ## 交付
 
 - 提交与 tag 见本文件末尾由 `task_guard.sh finish` 生成；未推送。
+
+
+## 2026-12-09：恢复后转圈残留改进（用户已批准）
+
+### 决策与范围
+
+基线 `dev1` / `4d3830d82f96d8c24baf95bea5b3b51b69600cca`；本地 CST 22:27 开始，预计 23:02 完成。保护初始 MPV 测试修改、两个 ProxyChunkedResponsePolicy 文件及 `.scratch-goal/`。本节取代上文强制显示网速、1200ms 最短可见的验收合同；不改内核、依赖、缓存、播放/暂停意图或视觉布局。
+
+方案比较：不变更保留已确认残留，拒绝；纯上游 BUFFERING 立即亮圈会闪烁且缺少本地请求保护，不照搬；仅缩短 1200ms 仍靠时间猜测完成，拒绝；采用 200ms 延迟亮圈、同一命令 MediaController 的 BUFFERING→READY 完成屏障、事件驱动立即隐藏。保持单次定时任务，无常驻轮询。连续 seek 重置代次，已显示的圈不闪退；取消/换媒体/解绑/销毁撤销延迟任务。暂停、suppression、后台 isLoading 不阻止已确认 READY 的 seek 收圈。
+
+### 最佳实践证据（访问 2026-12-09）
+
+- A / 本地：`CustomSeekView.java:278–292` 先通知再 seek；两端 `VideoActivity.canHideSeekProgress` 存在 1200ms 门槛；`PlaybackActivity.java:1211–1240` 的回调来自 MediaController。不得将控制器 mask 与 engine 旧 READY 混读。
+- A / Media3 源码及测试，revision `826f7866cc600e673786204025fff875f463a7d6`：`https://github.com/androidx/media/blob/826f7866cc600e673786204025fff875f463a7d6/libraries/session/src/main/java/androidx/media3/session/MediaControllerImplBase.java`，seekTo/maskPlaybackInfoForSeek/onPlayerInfoChanged 等待 pending masking operations 清空；同 controller 的 BUFFERING→READY 可作为恢复依据。`libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayerImpl.java`、`ExoPlayerImplInternal.java` 与 `libraries/exoplayer/src/test/java/androidx/media3/exoplayer/ExoPlayerTest.java` 说明缓存内 seek 的位置也是乐观 mask，位置变化不是完成证据。公共 revision 不等于本地打包 fork，另查本地 artifact。
+- A / 官方 API：同 revision `libraries/common/src/main/java/androidx/media3/common/Player.java`；READY 表示当前位置可立即播放，isLoading 表示源加载（不是播放阻塞），isPlaying 可能因暂停/suppression 为假；onRenderedFirstFrame 不保证每次 seek，且没有请求身份。官方指南 `https://developer.android.com/media/media3/exoplayer/listening-to-player-events`。
+- B / 上游 issue `https://github.com/androidx/media/issues/3503`：报告 CLOSEST_SYNC/暂停同位置 seek 的乐观位置与 seek adjustment 缺失；尚非已接受修复，佐证不以精确目标或首帧作通用完成门槛，不移植其补丁。
+- A/B / 成熟 AndroidX 实现，revision `cfe5777efa8d0b6cdef1a79385109e051fd69991`：`https://github.com/androidx/androidx/blob/cfe5777efa8d0b6cdef1a79385109e051fd69991/core/core/src/main/java/androidx/core/widget/ContentLoadingProgressBar.java`，采用取消 delayed show、生命周期清理模式；不采用其 500ms 最短显示，因为与本次立即隐藏目标冲突。
+- 论文/解码 benchmark 不适用：本次是具体事件时序正确性，不改变解码算法或宣称吞吐提升；200ms 为批准的产品起点，非文献证明的普适最优值。
+
+无上游代码/二进制合并；上述 revision 仅参考。性能：单个 200ms timer 和现有事件，不新增高频轮询；兼容：双 flavor 共享状态机、内核独立的 MediaController barrier；ABI/安全/依赖/包体无实质变化。回滚：原子 revert 本次 C47 提交即可恢复旧策略，不涉及数据库迁移。
+
+### 任务与验收
+
+1. 新增纯 Java 状态机红/绿测试：提前 READY、快速完成不闪、200ms 显示、已显示立即收、重复请求、取消、终态、暂停/后台加载无需额外条件。
+2. 共用 PlaybackActivity 关联 command controller 与代次，双端调用同门槛，删除最短显示；调整旧时序合同测试。
+3. 双端编译与定向单测；独立包设备测试检查实际 scrub 入口、READY 隐藏、连续 seek、暂停和销毁。纯逻辑变更，不需要视觉布局 Before/After。
+4. 记录证据、独立 review、guard finish 本地提交及恢复标签，不 push。
+
+### 当前恢复锚点
+
+方案已批准；核心已实现，8个行为/5个初始接线测试通过。独立 review 发现绑定被替换时 pending 未撤销，已补取消及隐藏，新增 source test 先红验证。task guard `C47-seek-progress-recovery` 活跃，双端production已编译；设备测试待验收。
+
+### 本地打包版核查及实现增量
+
+本地 `third_party/maven/androidx/media3/media3-session/1.11.0-alpha01-fongmi/*-sources.jar` SHA256 `a706161ac3abda502bc05805c08ed7472bf9fec175a3d666f784422d0b0c1215`：`MediaControllerImplBase.java:2410–2412,2453–2460,2968–2983` 确认正常 seek mask BUFFERING 并过滤 pending ack 期间旧 READY；**同位置、不可用命令或无效索引可能无 mask**，已加入 `onSeekDispatched()` 同步检查：无 mask 不将该交互保留为等待中的 seek，后续真实 BUFFERING 仍按原播放器加载策略显示。rapid seek 从已 BUFFERING 的同 controller 开始时继承当前屏障，不要求重复状态回调。
+
+共享 `SeekProgressState` 与 `PlaybackActivity` 持有单次 show task、代次/控制器身份；双端只保留 show/hide 回调和统一闸门。离页、解绑、销毁、换媒体取消任务。初始8个行为单测在实现前缺类红测、实现后 `OK (8 tests)`；双端编译和隔离包设备验证进行中。
+
+### 2026-12-09 最终验收与交付
+
+- 当前基线：`dev1` / `4d3830d82f96d8c24baf95bea5b3b51b69600cca`；guard `C47-seek-progress-recovery`。初始 dirty 的 MPV 测试、ProxyChunkedResponsePolicy 两文件及 `.scratch-goal/` 不属本任务，全部保留。
+- 生产改动仅共享 `SeekProgressState`、`PlaybackActivity`、`CustomSeekView` 与两端 `VideoActivity`；没有依赖、内核、缓存策略或视觉布局变更。MPV 现有 `MpvPlayer.seekToPosition:853–917` 已发布真实 seek BUFFERING，本次沿用 controller 屏障，不接管内核完成判定。
+- 独立 review 核实同 controller、pending ack、连续 seek 和 no-op；发现所有权被替换后无回调会遗留 pending，已在 `onPlaybackBindingReplaced` 的 close 策略前撤销并隐藏，新增测试先红再绿。离页 `onStop`、解绑、销毁及换媒体取消延迟任务；no-mask seek 立即取消等待。
+- 构建：双端 arm64 debug 应用和 instrumentation APK 成功，`/tmp/c47-scoped-build.log`；手机测试定位修正后的增量构建成功，`/tmp/c47-phone-test-build.log`。APK manifest 实测应用/测试 target 为 `com.silent.android.webhtv.c47phone` / `com.silent.android.webhtv.c47tv`；未覆盖设备日常包。
+- 单测：`SeekProgressStateTest` 8、`C47SeekLoadingProgressSourceTest` 6、`VideoActivityLayoutTest` 4，共 **18 passed / 0 failed / 0 skipped**。后者选择两个 seek 契约及两个 pending-resume READY 初始化契约。
+- 设备：电视 `192.168.50.3:5561`，**5/5，32.673s**，`/tmp/c47-tv-device.log`；手机 `192.168.50.3:5555`，**6/6，30.583s**，`/tmp/c47-phone-device-fixed.log`。两端覆盖缓存内 seek、不继承旧请求的连续 seek、seek 后暂停、退出、实际 HTTP gate 的慢 seek；手机另跑受影响的错误恢复契约。手机首跑因测试误把同名 ID 容器转为 CustomSeekView 而失败，改用真实 `getSeekView()` 后通过；电视两种获取方式均对应 `mBinding.control.seek`，没有 production 修正。
+- 慢场景先阻塞媒体读取，确认同 controller BUFFERING；前 150ms 不亮圈，亮圈时间至少 190ms（200ms 采样容差）；释放 gate 后 **READY→隐藏 <300ms、总可见 <1000ms**，直接排除旧 1200ms 最低显示。仅 Exo 执行设备计时，不将此结果宣称为所有公网媒体或 MPV 真机计时。
+- fixture：45s、320×180、24fps、H264/AAC、GOP24、`-movflags +faststart`；SHA256 `97cb062b66e737c1da4a19e9abcd21e480aee07b7e31491c2454b69bbe7ae0c1`。测试 localhost server 支持 Range，无公网依赖。逻辑变化不改样式/布局，无视觉截图门槛；设备检查 progress root 的主线程可见性。
+- 完整仓库测试源编译并非全绿：初始已修改的 `MpvHlsAdBoundaryStateTest` 引用不存在的 `consumeEndFile`；既有 `Meta3bGalleryDeviceTest` / `Meta3cCommentsDeviceTest` 引用已失配的 MetadataPreferences API。没有改动或弱化这些文件，临时 init script 用 JavaCompile 的 **includes** 精确编译本次测试源（早期 setSource 过滤被 AGP 覆盖，改为 projectsEvaluated/setIncludes 后成功）。没有声称全量测试通过。
+- 本地提交由 `bash .codex/scripts/task_guard.sh finish --verified ... --commit-message ...` 完成并立即创建唯一 annotated `recovery/C47-seek-progress-recovery/<timestamp>`；不 push。回退可 revert 本次单一提交；旧版工作树锚点为上述 base HEAD，禁止覆盖初始脏文件。
+
+#### 定向复验入口
+
+临时 init script 的 `androidComponents.finalizeDsl` 只将 mobile / leanback applicationId 改为上述隔离 ID；`gradle.projectsEvaluated` 下 `JavaCompile.setIncludes` 只包含：
+
+- UnitTest：`**/SeekProgressStateTest.java`、`**/C47SeekLoadingProgressSourceTest.java`、`**/VideoActivityLayoutTest.java`。
+- AndroidTest：`**/SeekProgressDeviceTest.java`、`**/MobilePlayerErrorRecoveryDeviceTest.java`。
+
+用 `bash gradlew -I /tmp/c47-isolation.gradle` 执行两端 `assemble{Mobile,Leanback}Arm64_v8aDebug` 与对应 `DebugAndroidTest`；定向 unit task 为 `:app:testMobileArm64_v8aDebugUnitTest`，筛选上述两完整类及 LayoutTest 的 `seek*` / `mobileReadyStateKeepsPlaybackInitializationAfterPendingResumeSeek` / `leanbackReadyStateKeepsPlaybackInitializationAfterPendingResumeSeek`。安装前核对 manifest 的 package 和 targetPackage；fixture 放隔离应用 `cache/c47-seek.mp4`，错误恢复另复制为 `cache/mobile-error-recovery.mp4`。设备执行 `am instrument -w -r -e class com.fongmi.android.tv.ui.activity.SeekProgressDeviceTest <isolated-id>.test/androidx.test.runner.AndroidJUnitRunner`。
