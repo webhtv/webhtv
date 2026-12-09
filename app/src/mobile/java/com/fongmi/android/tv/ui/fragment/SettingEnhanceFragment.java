@@ -31,7 +31,6 @@ import com.fongmi.android.tv.setting.SiteNameStore;
 import com.fongmi.android.tv.ui.activity.FileActivity;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.activity.PluginManagerActivity;
-import com.fongmi.android.tv.ui.activity.SmbBrowserActivity;
 import com.fongmi.android.tv.ui.dialog.RemotePlayerPanel;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.AudioSourceDialog;
@@ -44,9 +43,9 @@ import com.fongmi.android.tv.ui.dialog.CustomCspDialog;
 import com.fongmi.android.tv.ui.dialog.DebugLogDialog;
 import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
-import com.fongmi.android.tv.ui.dialog.LanPairingDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
+import com.fongmi.android.tv.ui.dialog.WebDavSyncDialog;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
 import com.fongmi.android.tv.ui.dialog.ShellProxyDialog;
 import com.fongmi.android.tv.ui.dialog.SiteHealthDialog;
@@ -132,6 +131,7 @@ public class SettingEnhanceFragment extends BaseFragment {
         }));
         mBinding.loginState.setOnClickListener(view -> LoginStateLearnDialog.show(this, this::setText));
         mBinding.oneKeySync.setOnClickListener(v -> OneKeySyncDialog.create().show(requireActivity()));
+        mBinding.webdavSync.setOnClickListener(v -> WebDavSyncDialog.create().show(requireActivity()));
         mBinding.pluginManager.setOnClickListener(view -> PluginManagerActivity.start(requireActivity()));
         mBinding.lanPairing.setOnClickListener(view -> LanPairingDialog.show(this, this::updateLanPairing));
     }
@@ -146,6 +146,7 @@ public class SettingEnhanceFragment extends BaseFragment {
                 mBinding.gitCloud,
                 mBinding.remoteTrust,
                 mBinding.oneKeySync,
+                mBinding.webdavSync,
                 mBinding.loginState,
                 mBinding.shellProxy,
                 mBinding.shellProxyConfig,
@@ -387,10 +388,6 @@ public class SettingEnhanceFragment extends BaseFragment {
     @Override
     public void onHiddenChanged(boolean hidden) {
         if (!hidden) setText();
-    }
-
-    private void updateLanPairing() {
-        if (mBinding != null) LanPairingDialog.updateSummary(mBinding.lanPairingText);
     }
 
     @Override

@@ -1656,6 +1656,10 @@
     <string name="danmaku_spider_first">爬虫优先</string>
     <string name="danmaku_search_title">弹幕搜索</string>
     <string name="danmaku_search_empty">没有找到匹配的弹幕</string>
+    <string name="danmaku_search_busy">搜索中…</string>
+    <string name="danmaku_search_waiting">正在搜索弹幕…</string>
+    <string name="danmaku_search_keyword_required">请输入片名或关键词</string>
+    <string name="danmaku_search_failed">搜索失败，请重试。</string>
     <string name="danmaku_source_default">弹幕</string>
     <string name="danmaku_source_count">%1$d 条</string>
 
@@ -1874,6 +1878,7 @@
     <string name="manage_page_stop">停止页面</string>
     <string name="manage_page_notification_title">管理页面运行中</string>
     <string name="manage_page_no_browser">未找到可打开网页的应用，请使用局域网地址访问</string>
+    <string name="manage_page_qr_hint">扫码在手机浏览器打开</string>
     <string name="manage_page_url_copied">管理页面地址已复制</string>
     <string name="manage_page_battery_title">后台访问权限</string>
     <string name="manage_page_battery_message">当前设备可能会在 App 切到后台后限制网络，导致浏览器管理页无法连接。点击“打开设置”只会尝试当前品牌已知的后台运行/耗电管理入口；如果系统不允许直达，请按下面路径手动设置：\n\n%1$s</string>
@@ -2180,6 +2185,9 @@
     <string name="setting_detail_theme_native">原生暗色</string>
     <string name="setting_detail_theme_profile">清透流彩</string>
     <string name="setting_detail_theme_cinema">光影剧幕</string>
+    <string name="setting_detail_page">详情页</string>
+    <string name="setting_detail_backdrop_slide">背景轮播</string>
+    <string name="setting_detail_episode_file_size">剧集保留文件大小</string>
     <string name="setting_configured">已配置</string>
     <string name="setting_unconfigured">未配置</string>
     <string name="detail_tmdb_need_key">请先配置 TMDB 数据</string>
@@ -2407,7 +2415,8 @@
     <string name="detail_tmdb_cast">演员</string>
     <string name="detail_tmdb_creators">主创团队</string>
     <string name="detail_tmdb_works">猜你喜欢</string>
-    <string name="detail_tmdb_loading_detail">正在加载 TMDB 详情...</string>
+    <string name="detail_tmdb_loading_detail">正在加载详情...</string>
+    <string name="detail_metadata_empty">暂无补充详情</string>
     <string name="detail_episode_detail_title">第 %1$d 集 · %2$s</string>
     <string name="detail_episode_guests">客串演员</string>
     <string name="detail_episode_crew">职员</string>
@@ -2993,6 +3002,7 @@
     <string name="setting_ad_group_rule">规则与统计</string>
     <string name="setting_ad_group_segment">片段跳过</string>
     <string name="setting_ad_master">去广告总开关</string>
+    <string name="setting_ad_notice">广告拦截成功提示</string>
     <string name="dialog_tmdb_test_config">测试配置</string>
     <string name="dialog_tmdb_test_result_title">配置测试结果</string>
     <string name="dialog_tmdb_test_api_success">TMDB API：连接成功并返回有效数据（%1$d 毫秒）</string>
@@ -3143,6 +3153,13 @@
     <string name="following_calendar_empty_week">本周暂无排期</string>
     <string name="following_calendar_month_scroll">滑动查看整月</string>
     <string name="following_calendar_empty_month">本月暂无排期</string>
+    <string name="following_calendar_empty_range_nearest">%1$s · 最近排期：%2$s（点击跳转）</string>
+    <string name="following_calendar_detail_original">原名：%1$s</string>
+    <string name="following_calendar_detail_year">年份：%1$s</string>
+    <string name="following_calendar_detail_air_date">排期：%1$s</string>
+    <string name="following_calendar_detail_no_overview">该数据源未返回简介。</string>
+    <string name="following_calendar_detail_open">续播 / 详情</string>
+    <string name="following_calendar_detail_search">站内搜索</string>
     <string name="following_calendar_day_label">%1$d月%2$d日</string>
     <string name="following_calendar_day_label_year">%1$d年%2$d月%3$d日</string>
     <string name="following_calendar_day_label_near">%1$d/%2$d</string>
@@ -3162,6 +3179,18 @@
     <string name="following_calendar_watched">已看到 E%1$d</string>
     <string name="following_calendar_unwatched">未看</string>
     <string name="following_calendar_source_network">TMDB</string>
+    <string name="following_calendar_provider_following">我的追更</string>
+    <string name="following_calendar_provider_tmdb">TMDB</string>
+    <string name="following_calendar_tmdb_config_required">配置 TMDB API Key 后可查看公开剧集播出排期</string>
+    <string name="following_calendar_sources_config_required">配置 TMDB API Key 和/或 Trakt Client ID 后可加载相应排期</string>
+    <string name="following_calendar_provider_bangumi">Bangumi</string>
+    <string name="following_calendar_provider_trakt">Trakt</string>
+    <string name="following_calendar_provider_all">全部源</string>
+    <string name="following_calendar_provider_weekly">每周放送</string>
+    <string name="following_calendar_source_dialog_title">日历数据源</string>
+    <string name="following_calendar_trakt_client_id_title">Trakt Client ID</string>
+    <string name="following_calendar_trakt_client_id_hint">请输入 Trakt API Client ID</string>
+    <string name="following_calendar_trakt_client_id_required">请先配置 Trakt Client ID 再加载 Trakt 排期</string>
     <string name="following_calendar_source_cache">缓存</string>
     <string name="following_calendar_source_stale">缓存较旧</string>
     <string name="following_calendar_source_none">无排期来源</string>

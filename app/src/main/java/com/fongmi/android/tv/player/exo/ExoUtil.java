@@ -23,6 +23,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.audio.AudioProcessor;
@@ -314,13 +315,14 @@ public class ExoUtil {
                 diagnostics, mediaSignals, mediaClock), assSession);
         // Install the primary ASS observer before appending the independent secondary renderer.
         if (subtitleSession != null) renderersFactory = subtitleSession.wrapRenderersFactory(renderersFactory);
+        ShortTailListener shortTailListener = new ShortTailListener();
         ExoPlayer.Builder builder = new ExoPlayer.Builder(App.get())
                 .setTrackSelector(subtitleSession == null ? trackSelector : subtitleSession.wrapTrackSelector(trackSelector))
                 .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(buildMediaSourceFactory(
                         dolbyVisionPlaybackState, assSession))
                 .setVideoChangeFrameRateStrategy(ExoPerformanceSetting.getFrameRateStrategy());
-        if (PlaybackPerformanceSetting.isHighBufferEnabled()) builder.setLoadControl(buildEnhancedLoadControl());
+        if (PlaybackPerformanceSetting.isHighBufferEnabled()) builder.setLoadControl(buildEnhancedLoadControl(shortTailListener));
         else ExoPlaybackDiagnostics.logDefaultLoadControl(PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO));
         if (PlaybackPerformanceSetting.isBandwidthMeterEnabled()) {
             builder.setBandwidthMeter(automaticBandwidth
@@ -331,6 +333,7 @@ public class ExoUtil {
             builder.experimentalSetDynamicSchedulingEnabled(true);
         }
         ExoPlayer player = builder.build();
+        player.addListener(shortTailListener);
         diagnostics.attach(player);
         PlaybackAnalyticsListener.reset();
         PlaybackAnalyticsListener analyticsListener = new PlaybackAnalyticsListener();
@@ -374,8 +377,18 @@ public class ExoUtil {
     }
 
     public static MediaItem getMediaItem(PlaySpec spec, int decode, String mediaId) {
+        return getMediaItem(spec, decode, mediaId, spec.getSubs(), false);
+    }
+
+    public static MediaItem getExoMediaItem(PlaySpec spec, int decode) {
+        List<Sub> local = spec.getExoLocalSubtitles();
+        return local.isEmpty() ? getMediaItem(spec, decode)
+                : getMediaItem(spec, decode, spec.getKey(), local, true);
+    }
+
+    private static MediaItem getMediaItem(PlaySpec spec, int decode, String mediaId, List<Sub> subs, boolean exoLocal) {
         MediaItem.Builder builder = new MediaItem.Builder().setUri(spec.getUri());
-        builder.setSubtitleConfigurations(buildSubtitleConfigs(spec.getSubs()));
+        builder.setSubtitleConfigurations(buildSubtitleConfigs(subs, exoLocal));
         // 本机解密路径：明文由数据源层还原，播放层不再挂任何 DRM 会话
         if (!spec.isCencLocal()) builder.setDrmConfiguration(buildDrmConfig(spec.getDrm()));
         builder.setRequestMetadata(buildRequestMetadata(spec));
@@ -394,6 +407,11 @@ public class ExoUtil {
 
     public static MediaSource createQueuedVodSource(MediaItem item, @Nullable ExoAssSession assSession) {
         return buildMediaSourceFactory(new ExoDolbyVisionPlaybackState(), assSession).createMediaSource(item);
+    }
+
+    public static MediaSource createQueuedVodSource(MediaItem item, @Nullable ExoAssSession assSession,
+            LocalProxyPreloadTask.QueueLease lease) {
+        return new MediaSourceFactory(new ExoDolbyVisionPlaybackState(), assSession).createLocalProxyQueuedSource(item, lease);
     }
 
     public static String getMimeType(int errorCode) {
@@ -838,7 +856,75 @@ public class ExoUtil {
         return profile;
     }
 
-    private static LoadControl buildEnhancedLoadControl() {
+    static final class ShortTailListener implements Player.Listener {
+        AutoTargetLoadControl loadControl;
+        private MediaItem item;
+        private boolean firstFrame;
+        private PlaybackAutoContext.SessionToken boundSession;
+        private Object boundPeriodUid;
+        private long boundResourceGeneration;
+
+        @Override
+        public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+            item = mediaItem;
+            boundSession = null;
+            invalidate();
+        }
+
+        @Override
+        public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
+                Player.PositionInfo newPosition, int reason) {
+            boundSession = null;
+            invalidate();
+        }
+
+        @Override
+        public void onRenderedFirstFrame() {
+            firstFrame = true;
+        }
+
+        private void invalidate() {
+            firstFrame = false;
+            if (loadControl != null) loadControl.updateShortTailSnapshot(null);
+        }
+
+        @Override
+        public void onEvents(Player player, Player.Events events) {
+            if (loadControl == null) return;
+            MediaItem current = player.getCurrentMediaItem();
+            Timeline timeline = player.getCurrentTimeline();
+            int index = player.getCurrentPeriodIndex();
+            Object periodUid = index >= 0 && index < timeline.getPeriodCount()
+                    ? timeline.getUidOfPeriod(index) : null;
+            var session = PlaybackAutoContextStore.process().snapshot().session();
+            long generation = PlaybackBytePositionDataSource.resourceSessionSequence();
+            boolean samePlayback = boundSession != null && boundSession.equals(session)
+                    && generation == boundResourceGeneration && periodUid != null
+                    && periodUid.equals(boundPeriodUid);
+            if (current != item) {
+                boolean metadataOnly = samePlayback && current != null && item != null
+                        && current.buildUpon().setMediaMetadata(item.mediaMetadata).build().equals(item);
+                item = current;
+                if (metadataOnly) loadControl.updateShortTailSnapshot(null);
+                else invalidate();
+            } else if (boundSession != null && !samePlayback) {
+                invalidate();
+            }
+            boundSession = session;
+            boundPeriodUid = periodUid;
+            boundResourceGeneration = generation;
+            if (current == null || periodUid == null
+                    || !player.isPlaying() || player.getPlaybackState() != Player.STATE_READY
+                    || player.isPlayingAd() || player.isCurrentMediaItemLive()) {
+                loadControl.updateShortTailSnapshot(null);
+                return;
+            }
+            loadControl.updateShortTailSnapshot(new AutoTargetLoadControl.ShortTailSnapshot(
+                    player, current, periodUid, session, generation, true, firstFrame));
+        }
+    }
+
+    private static LoadControl buildEnhancedLoadControl(ShortTailListener shortTailListener) {
         int profile = PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO);
         boolean auto = profile == PlaybackPerformanceSetting.PROFILE_AUTO;
         ExoBufferBudget.Budget budget = getBufferBudget();
@@ -904,6 +990,8 @@ public class ExoUtil {
                     budget,
                     automaticBufferBytes,
                     automaticBackBuffer);
+            loadControl.enableAutomaticTailTime(automaticBufferTime);
+            if (automaticBufferTime && automaticBufferBytes) shortTailListener.loadControl = loadControl;
             return new AutoLoadControl(
                     loadControl,
                     configuration,
@@ -1212,22 +1300,23 @@ public class ExoUtil {
         return new MediaItem.RequestMetadata.Builder().setMediaUri(spec.getUri()).setExtras(extras).build();
     }
 
-    private static List<MediaItem.SubtitleConfiguration> buildSubtitleConfigs(List<Sub> subs) {
+    private static List<MediaItem.SubtitleConfiguration> buildSubtitleConfigs(List<Sub> subs, boolean exoLocal) {
         List<MediaItem.SubtitleConfiguration> configs = new ArrayList<>();
         if (subs == null) return configs;
         for (Sub sub : subs) {
             if (sub == null || sub.getUrl().isEmpty()) continue;
-            configs.add(buildSubConfig(sub, configs.size()));
+            configs.add(buildSubConfig(sub, configs.size(), exoLocal));
         }
         return configs;
     }
 
-    private static MediaItem.SubtitleConfiguration buildSubConfig(Sub sub, int index) {
-        String url = sub.getUrl();
+    private static MediaItem.SubtitleConfiguration buildSubConfig(Sub sub, int index, boolean exoLocal) {
+        Uri uri = Uri.parse(exoLocal ? sub.getUrl() : UrlUtil.convert(sub.getUrl()));
         String mimeType = sub.getFormat();
-        if (mimeType.isEmpty()) mimeType = inferExternalSubtitleMimeType(url);
-        MediaItem.SubtitleConfiguration.Builder builder = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(UrlUtil.convert(url)))
-                .setLabel(sub.getName()).setMimeType(mimeType).setSelectionFlags(sub.getFlag()).setLanguage(sub.getLang());
+        if (mimeType.isEmpty()) mimeType = inferExternalSubtitleMimeType(sub.getUrl());
+        if (mimeType.isEmpty()) mimeType = inferExternalSubtitleMimeType(uri.toString());
+        MediaItem.SubtitleConfiguration.Builder builder = new MediaItem.SubtitleConfiguration.Builder(uri)
+                .setLabel(sub.getName()).setMimeType(mimeType).setSelectionFlags(exoLocal ? 0 : sub.getFlag()).setLanguage(sub.getLang());
         if (MimeTypes.TEXT_SSA.equals(mimeType))
             builder.setId(AssInput.EXTERNAL_ID_PREFIX + index);
         return builder.build();
@@ -1240,6 +1329,8 @@ public class ExoUtil {
         if (lowerPath.endsWith(".ass") || lowerPath.endsWith(".ssa")) return MimeTypes.TEXT_SSA;
         if (lowerPath.endsWith(".srt")) return MimeTypes.APPLICATION_SUBRIP;
         if (lowerPath.endsWith(".vtt")) return MimeTypes.TEXT_VTT;
+        if (lowerPath.endsWith(".ttml") || lowerPath.endsWith(".xml") || lowerPath.endsWith(".dfxp"))
+            return MimeTypes.APPLICATION_TTML;
         return "";
     }
 
@@ -1344,6 +1435,7 @@ public class ExoUtil {
                 if (dv5Renderer != null) out.add(dv5Renderer);
             } catch (Throwable ignored) {
             }
+            int platformRendererIndex = out.size();
             if (decoderRuntimeSession != null
                     && videoRenderMode != EXTENSION_RENDERER_MODE_PREFER) {
                 out.add(new ExoRuntimeAwareVideoRenderer(
@@ -1386,7 +1478,9 @@ public class ExoUtil {
             // consistent. Audio has its own policy.
             if (videoRenderMode == EXTENSION_RENDERER_MODE_OFF) return;
             try {
-                out.add(getExtensionRendererIndex(videoRenderMode, videoPrefer, out), buildFfmpegVideoRenderer(videoRenderMode, videoCodecSelector, allowedVideoJoiningTimeMs, eventHandler, eventListener));
+                int index = videoRenderMode == EXTENSION_RENDERER_MODE_PREFER ? platformRendererIndex
+                        : getExtensionRendererIndex(videoRenderMode, videoPrefer, out);
+                out.add(index, buildFfmpegVideoRenderer(videoRenderMode, videoCodecSelector, allowedVideoJoiningTimeMs, eventHandler, eventListener));
             } catch (Throwable ignored) {
             }
         }

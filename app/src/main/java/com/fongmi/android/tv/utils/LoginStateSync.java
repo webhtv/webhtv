@@ -154,6 +154,24 @@ public class LoginStateSync {
         return normalizeLines(Setting.getLoginStatePaths());
     }
 
+    public static List<String> learnedPathsStrict() throws IOException {
+        String text = Setting.getLoginStatePaths();
+        List<String> result = new ArrayList<>();
+        if (text == null) return result;
+        for (String line : text.split("[\r\n]+")) {
+            if (line.trim().isEmpty()) continue;
+            String path = line.trim();
+            if (path.indexOf(92) >= 0 || path.indexOf(0) >= 0 || !isSafePath(path)) throw new IOException("Invalid learned login path");
+            for (String part : path.split("/", -1)) if (part.isEmpty() || part.equals(".") || part.equals("..")) throw new IOException("Invalid learned login path");
+            if (!isIgnoredLearningPath(path)) result.add(path);
+        }
+        return result;
+    }
+
+    public static boolean isExcludedFromStrictSync(String path) {
+        return isIgnoredLearningPath(path);
+    }
+
     public static List<String> pendingPaths() {
         List<String> result = prunePending(learnedPaths(), normalizeLines(Setting.getLoginStatePendingPaths()));
         return result.size() <= MAX_PENDING_PATHS ? result : new ArrayList<>(result.subList(0, MAX_PENDING_PATHS));
@@ -767,6 +785,7 @@ public class LoginStateSync {
     }
 
     private static boolean isSafePath(String path) {
+        if (isWebDavPrivatePath(path)) return false;
         Parsed parsed = parse(path);
         return parsed != null && !parsed.relative.isEmpty();
     }
@@ -1041,7 +1060,18 @@ public class LoginStateSync {
         return !path.isEmpty() && !isIgnoredLearningPath(path);
     }
 
+    private static boolean isWebDavPrivatePath(String path) {
+        if (path == null) return false;
+        String value = path.trim().replace((char) 92, '/');
+        if (SyncFiles.isWebDavAtomicStage(value)) return true;
+        String prefix = "app/no_backup/";
+        if (!value.startsWith(prefix)) return false;
+        String name = value.substring(prefix.length()).split("/", 2)[0];
+        return name.equals("webdav") || name.startsWith("webdav-");
+    }
+
     static boolean isIgnoredLearningPath(String path) {
+        if (isWebDavPrivatePath(path)) return true;
         if (path == null) return false;
         String value = path.trim().replace('\\', '/').toLowerCase(Locale.ROOT);
         if (value.isEmpty()) return false;

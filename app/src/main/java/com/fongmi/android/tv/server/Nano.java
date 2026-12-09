@@ -3,6 +3,7 @@ package com.fongmi.android.tv.server;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.impl.Process;
+import com.fongmi.android.tv.server.process.Action;
 import com.fongmi.android.tv.server.process.Cache;
 import com.fongmi.android.tv.server.process.DebugLogs;
 import com.fongmi.android.tv.server.process.DriveCheck;
@@ -47,6 +48,7 @@ public class Nano extends NanoHTTPD {
 
     private void addProcess() {
         process = new ArrayList<>();
+        process.add(new Action());
         process.add(new Cache());
         process.add(new DebugLogs());
         process.add(new DriveCheck());

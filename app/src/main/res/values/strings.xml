@@ -1661,6 +1661,10 @@
     <string name="danmaku_spider_first">Spider first</string>
     <string name="danmaku_search_title">Danmaku search</string>
     <string name="danmaku_search_empty">No matching danmaku found</string>
+    <string name="danmaku_search_busy">Searching…</string>
+    <string name="danmaku_search_waiting">Searching for danmaku…</string>
+    <string name="danmaku_search_keyword_required">Enter a title or keyword</string>
+    <string name="danmaku_search_failed">Couldn’t complete the search. Try again.</string>
     <string name="danmaku_source_default">Danmaku</string>
     <string name="danmaku_source_count">%1$d items</string>
 
@@ -1921,6 +1925,7 @@
     <string name="manage_page_stop">Stop page</string>
     <string name="manage_page_notification_title">Management page running</string>
     <string name="manage_page_no_browser">No browser app found. Use the LAN URL from another device.</string>
+    <string name="manage_page_qr_hint">Scan to open on your phone</string>
     <string name="manage_page_url_copied">Management page URL copied</string>
     <string name="manage_page_battery_title">Background access</string>
     <string name="manage_page_battery_message">This device may restrict network access after the app moves to the background, which can make the browser management page unreachable. Open settings only tries known background running or battery management pages for this device brand. If the system does not allow a direct page, use this manual path:\n\n%1$s</string>
@@ -2232,6 +2237,9 @@
     <string name="setting_detail_theme_native">Native dark</string>
     <string name="setting_detail_theme_profile">Luminous color</string>
     <string name="setting_detail_theme_cinema">Cinema stage</string>
+    <string name="setting_detail_page">Detail page</string>
+    <string name="setting_detail_backdrop_slide">Backdrop slideshow</string>
+    <string name="setting_detail_episode_file_size">Keep file size in episodes</string>
     <string name="setting_configured">Configured</string>
     <string name="setting_unconfigured">Unconfigured</string>
     <string name="detail_tmdb_need_key">Configure TMDB data first</string>
@@ -2459,7 +2467,8 @@
     <string name="detail_tmdb_cast">Cast</string>
     <string name="detail_tmdb_creators">Creators</string>
     <string name="detail_tmdb_works">You Might Like</string>
-    <string name="detail_tmdb_loading_detail">Loading TMDB details...</string>
+    <string name="detail_tmdb_loading_detail">Loading details...</string>
+    <string name="detail_metadata_empty">No additional details</string>
     <string name="detail_episode_detail_title">Episode %1$d · %2$s</string>
     <string name="detail_episode_guests">Guest Cast</string>
     <string name="detail_episode_crew">Crew</string>
@@ -3001,6 +3010,7 @@
     <string name="setting_ad_group_rule">Rules and stats</string>
     <string name="setting_ad_group_segment">Segment skipping</string>
     <string name="setting_ad_master">Ad blocking master switch</string>
+    <string name="setting_ad_notice">Ad-block success notice</string>
     <string name="dialog_tmdb_test_config">Test configuration</string>
     <string name="dialog_tmdb_test_result_title">Configuration test</string>
     <string name="dialog_tmdb_test_api_success">TMDB API: connected and returned valid data (%1$d ms)</string>
@@ -3151,6 +3161,13 @@
     <string name="following_calendar_empty_week">No episodes scheduled this week</string>
     <string name="following_calendar_month_scroll">Swipe to see the whole month</string>
     <string name="following_calendar_empty_month">No episodes scheduled this month</string>
+    <string name="following_calendar_empty_range_nearest">%1$s · Nearest schedule: %2$s (tap to jump)</string>
+    <string name="following_calendar_detail_original">Original title: %1$s</string>
+    <string name="following_calendar_detail_year">Year: %1$s</string>
+    <string name="following_calendar_detail_air_date">Air date: %1$s</string>
+    <string name="following_calendar_detail_no_overview">No synopsis returned by this source.</string>
+    <string name="following_calendar_detail_open">Open / Resume</string>
+    <string name="following_calendar_detail_search">Search in app</string>
     <string name="following_calendar_day_label">%1$d-%2$02d</string>
     <string name="following_calendar_day_label_year">%1$d-%2$02d-%3$02d</string>
     <string name="following_calendar_day_label_near">%1$d/%2$d</string>
@@ -3170,6 +3187,18 @@
     <string name="following_calendar_watched">Watched to E%1$d</string>
     <string name="following_calendar_unwatched">Not watched</string>
     <string name="following_calendar_source_network">TMDB</string>
+    <string name="following_calendar_provider_following">Following</string>
+    <string name="following_calendar_provider_tmdb">TMDB</string>
+    <string name="following_calendar_tmdb_config_required">Configure a TMDB API key to load public TV airing schedules</string>
+    <string name="following_calendar_sources_config_required">Configure TMDB and/or Trakt credentials to load those schedules</string>
+    <string name="following_calendar_provider_bangumi">Bangumi</string>
+    <string name="following_calendar_provider_trakt">Trakt</string>
+    <string name="following_calendar_provider_all">All sources</string>
+    <string name="following_calendar_provider_weekly">Weekly schedule</string>
+    <string name="following_calendar_source_dialog_title">Calendar source</string>
+    <string name="following_calendar_trakt_client_id_title">Trakt Client ID</string>
+    <string name="following_calendar_trakt_client_id_hint">Paste your Trakt API Client ID</string>
+    <string name="following_calendar_trakt_client_id_required">Configure a Trakt Client ID to load Trakt schedules</string>
     <string name="following_calendar_source_cache">Cached</string>
     <string name="following_calendar_source_stale">Stale cache</string>
     <string name="following_calendar_source_none">No schedule source</string>

@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.service;
 
 import com.fongmi.android.tv.bean.TmdbConfig;
+import com.fongmi.android.tv.metadata.MetadataComments.Kind;
 import com.fongmi.android.tv.bean.TmdbItem;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
@@ -30,6 +31,126 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class PersonalRecommendationServiceTest {
+    private static class CommentsGateway extends PersonalRecommendationService {
+        final java.util.Map<File, String> cache = new java.util.HashMap<>();
+        int calls;
+        int status = 200;
+        String body = "{'total':0,'interests':[]}";
+        boolean interruptAfterRead;
+        CommentsGateway() { super(null, new TmdbConfig()); }
+        @Override protected File doubanCacheDirectory() { return new File("test-comments-cache"); }
+        @Override protected String readDoubanCache(File file, long ttl) { return cache.get(file); }
+        @Override protected void writeDoubanCache(File file, String body) { cache.put(file, body); }
+        @Override protected okhttp3.Response executeDoubanRequest(okhttp3.Request request) {
+            calls++;
+            if (interruptAfterRead) Thread.currentThread().interrupt();
+            return new okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(status).message("fixture").body(okhttp3.ResponseBody.create(body, okhttp3.MediaType.get("application/json"))).build();
+        }
+    }
+
+    private static void resetDoubanRequestState() throws Exception {
+        for (String name : List.of("doubanRequestBlockedUntil", "doubanLastRequestAt")) {
+            java.lang.reflect.Field field = PersonalRecommendationService.class.getDeclaredField(name);
+            field.setAccessible(true); field.setLong(null, 0);
+        }
+        java.lang.reflect.Field field = PersonalRecommendationService.class.getDeclaredField("doubanCooldownLoaded");
+        field.setAccessible(true); field.setBoolean(null, true);
+    }
+
+    @Test public void commentsSuggestionsAreStrictUncachedAndCancellable() throws Exception {
+        resetDoubanRequestState();
+        try {
+            CommentsGateway gateway = new CommentsGateway(); gateway.body = "[]";
+            gateway.loadDoubanCommentsSuggestions("Film");
+            gateway.loadDoubanCommentsSuggestions("Film");
+            assertEquals(2, gateway.calls);
+            assertTrue(gateway.cache.isEmpty());
+            gateway.body = "{'code':400}";
+            assertThrows(java.io.IOException.class, () -> gateway.loadDoubanCommentsSuggestions("Film"));
+            assertTrue(gateway.cache.isEmpty());
+            gateway.body = "{'message':'captcha'}";
+            assertThrows(PersonalRecommendationService.DoubanRateLimitException.class, () -> gateway.loadDoubanCommentsSuggestions("Film"));
+            int calls = gateway.calls;
+            assertThrows(PersonalRecommendationService.DoubanRateLimitException.class, () -> gateway.loadDoubanCommentsSuggestions("Film"));
+            assertEquals(calls, gateway.calls);
+            resetDoubanRequestState();
+            CommentsGateway cancelled = new CommentsGateway(); cancelled.body = "[]"; cancelled.interruptAfterRead = true;
+            assertThrows(InterruptedException.class, () -> cancelled.loadDoubanCommentsSuggestions("Film"));
+            assertTrue(cancelled.cache.isEmpty());
+        } finally { Thread.interrupted(); resetDoubanRequestState(); }
+    }
+
+    @Test public void commentsGatewayNeverDiskCachesValidEmptyOrFilteredPages() throws Exception {
+        resetDoubanRequestState();
+        try {
+            CommentsGateway gateway = new CommentsGateway();
+            gateway.loadDoubanMetadataComments("123", false, Kind.SHORT, 0);
+            gateway.loadDoubanMetadataComments("123", false, Kind.SHORT, 0);
+            assertEquals(2, gateway.calls);
+            gateway.loadDoubanMetadataComments("123", false, Kind.SHORT, 5);
+            gateway.body = "{'reviews':[]}";
+            gateway.loadDoubanMetadataComments("123", false, Kind.REVIEW, 0);
+            assertEquals(4, gateway.calls);
+            gateway.body = "{'interests':[null,{'id':'1','comment':'Valid'}]}";
+            gateway.loadDoubanMetadataComments("123", false, Kind.SHORT, 0);
+            gateway.loadDoubanMetadataComments("123", false, Kind.SHORT, 0);
+            assertEquals(6, gateway.calls);
+            assertTrue(gateway.cache.isEmpty());
+            for (String body : List.of("{'interests':{}}", "{'subject_id':'999','interests':[]}", "{'code':400,'interests':[]}")) {
+                CommentsGateway invalid = new CommentsGateway(); invalid.body = body;
+                assertThrows(java.io.IOException.class, () -> invalid.loadDoubanMetadataComments("123", false, Kind.SHORT, 0));
+                assertTrue(invalid.cache.isEmpty());
+            }
+        } finally { resetDoubanRequestState(); }
+    }
+
+    @Test public void commentsGatewayCooldownAndPostNetworkCancelDoNotCacheSuccess() throws Exception {
+        resetDoubanRequestState();
+        try {
+            for (int status : List.of(403, 418, 429, 200)) {
+                resetDoubanRequestState();
+                CommentsGateway gateway = new CommentsGateway(); gateway.status = status;
+                gateway.body = "{'message':'captcha required','interests':[]}";
+                assertThrows(PersonalRecommendationService.DoubanRateLimitException.class,
+                        () -> gateway.loadDoubanMetadataComments("123", false, Kind.SHORT, 0));
+                assertEquals(1, gateway.cache.size());
+                assertTrue(gateway.cache.keySet().iterator().next().getName().equals("request_cooldown.txt"));
+                assertThrows(PersonalRecommendationService.DoubanRateLimitException.class,
+                        () -> gateway.loadDoubanMetadataComments("123", false, Kind.SHORT, 0));
+                assertEquals(1, gateway.calls);
+            }
+            resetDoubanRequestState();
+            CommentsGateway cancelled = new CommentsGateway(); cancelled.interruptAfterRead = true;
+            assertThrows(InterruptedException.class, () -> cancelled.loadDoubanMetadataComments("123", false, Kind.SHORT, 0));
+            assertTrue(cancelled.cache.isEmpty());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally { Thread.interrupted(); resetDoubanRequestState(); }
+    }
+
+    @Test public void commentsEndpointUsesFixedPageSizeAndOnlyShortHotOrder() {
+        assertEquals("https://m.douban.com/rexxar/api/v2/movie/123/interests?start=0&count=5&order_by=hot",
+                PersonalRecommendationService.Comments.url("123", false, Kind.SHORT, 0).toString());
+        assertEquals("https://m.douban.com/rexxar/api/v2/tv/123/reviews?start=5&count=5",
+                PersonalRecommendationService.Comments.url("123", true, Kind.REVIEW, 5).toString());
+        assertThrows(IllegalArgumentException.class, () -> PersonalRecommendationService.Comments.url("0", false, Kind.SHORT, 0));
+        assertThrows(IllegalArgumentException.class, () -> PersonalRecommendationService.Comments.url("123", false, null, 0));
+        assertThrows(IllegalArgumentException.class, () -> PersonalRecommendationService.Comments.url("123", false, Kind.SHORT, -1));
+    }
+
+    @Test public void commentsShareCooldownAndInterruptionIsNotAnEmptyPage() throws Exception {
+        for (String type : List.of("interests", "reviews")) {
+            for (int status : List.of(403, 418, 429)) assertTrue(PersonalRecommendationService.shouldCoolDownDoubanRequests(type, status));
+            assertFalse(PersonalRecommendationService.shouldCoolDownDoubanRequests(type, 500));
+        }
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(InterruptedException.class, () -> new PersonalRecommendationService(null, new TmdbConfig())
+                    .loadDoubanMetadataComments("123", false, Kind.SHORT, 0));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally { Thread.interrupted(); }
+    }
+
 
     @Test
     public void resultCache_readsAndWritesFilteredPage() throws Exception {
@@ -565,6 +686,24 @@ public class PersonalRecommendationServiceTest {
 
         assertTrue(PersonalRecommendationService.shouldUseHistorySeed("mini", "荐片[APP]", false, classifier));
         assertFalse(PersonalRecommendationService.shouldUseHistorySeed("mini", "荐片[APP]", true, classifier));
+    }
+
+    @Test public void legacyCelebrityTransportStaysStrictWithoutCreditedMigrationProof() throws Exception {
+        resetDoubanRequestState();
+        try {
+            CommentsGateway service = new CommentsGateway();
+            service.body = "{'id':'1416752','type':'celebrity','name':'田曦薇','intro':'Legacy biography'}";
+            assertEquals("Legacy biography", JsonParser.parseString(service.loadDoubanCelebrity("1416752"))
+                    .getAsJsonObject().get("intro").getAsString());
+            for (String body : List.of("{'id':'999','type':'celebrity','name':'Other'}",
+                    "{'id':'33455049','type':'subject','subtype':'person','title':'田曦薇',"
+                            + "'uri':'douban://douban.com/subject/33455049?subtype=person',"
+                            + "'url':'https://www.douban.com/personage/33455049'}")) {
+                service.body = body;
+                assertThrows(java.io.IOException.class, () -> service.loadDoubanCelebrity("1416752"));
+            }
+            assertTrue(service.cache.isEmpty());
+        } finally { resetDoubanRequestState(); }
     }
 
     private static TmdbItem item(int id, String title) {

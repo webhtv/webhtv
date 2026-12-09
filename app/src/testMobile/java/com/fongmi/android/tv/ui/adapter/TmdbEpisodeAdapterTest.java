@@ -1,17 +1,214 @@
 package com.fongmi.android.tv.ui.adapter;
 
+import com.fongmi.android.tv.bean.Episode;
+import com.fongmi.android.tv.bean.TmdbEpisode;
 import com.fongmi.android.tv.ui.helper.TmdbEpisodeGridPolicy;
+import com.fongmi.android.tv.ui.helper.TmdbEpisodeMatcher;
 
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public class TmdbEpisodeAdapterTest {
+
+    @Test
+    public void unmatchedEpisodeKeepsOriginalFilenameDespiteCompressedDisplayName() {
+        String sourceName = "第1期下 旅行综艺.1080p.mkv";
+        Episode episode = Episode.create(sourceName, "https://example.test/1");
+        episode.setDisplayName("1");
+
+        assertEquals(1, episode.getNumber());
+        assertEquals(sourceName, TmdbEpisodeAdapter.getCleanTitle(episode, 1, ""));
+        assertEquals(sourceName, TmdbEpisodeAdapter.formatTitle("1", sourceName, ""));
+        assertEquals(sourceName, TmdbEpisodeAdapter.getCleanTitle(episode, 1, null));
+    }
+
+    @Test
+    public void mappedEpisodeUsesActualBoundTitleAndStillInsteadOfSourceNumber() {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        TmdbEpisode upper = tmdbEpisode(1, "第1期上：启程", 1);
+        TmdbEpisode lower = tmdbEpisode(2, "第1期下：启程", 1);
+        episode.setMappedTmdbEpisode(lower);
+
+        TmdbEpisode resolved = TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(1, upper, 2, lower), 1);
+
+        assertSame(lower, resolved);
+        assertEquals("第1期下：启程", TmdbEpisodeAdapter.getCleanTitle(episode, resolved.getNumber(), resolved.getTitle()));
+        assertEquals("https://image.test/s1e2.jpg", resolved.getStillUrl());
+        assertEquals(1, episode.getNumber());
+        assertEquals("第1期下", episode.getName());
+        assertEquals("https://example.test/1", episode.getUrl());
+    }
+
+    @Test
+    public void varietyDetailTitleUsesIssueLabelWithoutSyntheticEpisodePrefix() {
+        TmdbEpisode episode = tmdbEpisode(2, "第1期下：神秘的热带雨林", 4);
+        assertEquals("第1期下：神秘的热带雨林", episode.getDisplayTitle());
+        assertEquals(2, episode.getNumber());
+        assertEquals(4, episode.getSeasonNumber());
+        assertEquals("20261011：旅行日记", tmdbEpisode(8, "20261011：旅行日记", 4).getDisplayTitle());
+    }
+
+    @Test
+    public void detailTitleDoesNotInventEpisodeZeroOrMinusOne() {
+        assertEquals("特别节目", tmdbEpisode(0, "特别节目", 4).getDisplayTitle());
+        assertEquals("特别节目", tmdbEpisode(-1, "特别节目", 4).getDisplayTitle());
+        assertEquals("", tmdbEpisode(0, "", 4).getDisplayTitle());
+        assertEquals("第3集 - 相遇", tmdbEpisode(3, "相遇", 1).getDisplayTitle());
+    }
+
+    @Test
+    public void manualOverrideTakesPriorityOverCurrentAutomaticBinding() {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        TmdbEpisode automatic = tmdbEpisode(2, "第1期下：启程", 1);
+        TmdbEpisode manual = tmdbEpisode(8, "自选标题", 2);
+        episode.setMappedTmdbEpisode(automatic);
+        episode.setManualTmdbEpisode(manual, false);
+        episode.setManualTmdbDisplayName("手动展示标题");
+
+        assertSame(manual, TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(2, automatic), 1));
+        assertEquals("手动展示标题", TmdbEpisodeAdapter.getCleanTitle(episode, 8, manual.getTitle()));
+    }
+
+    @Test
+    public void staleSeasonBindingIsNotReusedEvenWhenEpisodeNumbersMatch() {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        TmdbEpisode oldTarget = tmdbEpisode(2, "第1期下：旧季", 1);
+        TmdbEpisode newTarget = tmdbEpisode(2, "第1期下：新季", 2);
+        episode.setMappedTmdbEpisode(oldTarget);
+
+        assertNull(TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(2, newTarget), 1));
+        assertNull(TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(), 1));
+    }
+
+    @Test
+    public void equivalentCurrentSeasonCandidateKeepsValidBoundObject() {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        TmdbEpisode bound = tmdbEpisode(2, "第1期下：启程", 1);
+        episode.setMappedTmdbEpisode(bound);
+
+        assertSame(bound, TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(2, tmdbEpisode(2, "第1期下：启程", 1)), 1));
+    }
+
+    @Test
+    public void replacedCandidateWithDifferentMetadataDoesNotReuseOldBinding() {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        episode.setMappedTmdbEpisode(tmdbEpisode(2, "第1期下：旧标题", 1));
+
+        assertNull(TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(2, tmdbEpisode(2, "第1期下：新标题", 1)), 1));
+    }
+
+    @Test
+    public void rejectedBindingDoesNotBypassMatcher() {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        TmdbEpisode wrongPart = tmdbEpisode(2, "第1期上：启程", 1);
+        episode.setMappedTmdbEpisode(wrongPart);
+
+        assertNull(TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(2, wrongPart), 1));
+    }
+
+    @Test
+    public void ambiguousSemanticCandidatesCannotReturnThroughNumberFallback() throws Exception {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        TmdbEpisode sameNumber = tmdbEpisode(1, "第1期下：启程", 1);
+        TmdbEpisode otherLower = tmdbEpisode(2, "第1期下：旅途", 1);
+        Map<Integer, TmdbEpisode> candidates = Map.of(1, sameNumber, 2, otherLower);
+
+        assertTrue(TmdbEpisodeMatcher.usesSemanticMatching(episode));
+        assertNull(TmdbEpisodeMatcher.resolveAutomatic(episode, candidates.values(), 1, 1));
+        assertNull(episode.getTmdbEpisode());
+        assertTrue(TmdbEpisodeMatcher.shouldApply(episode, sameNumber, 1));
+        assertNull(TmdbEpisodeAdapter.resolveTmdbEpisode(episode, candidates, 1));
+
+        TmdbEpisodeAdapter adapter = new TmdbEpisodeAdapter(null);
+        adapter.setItems(List.of(episode), candidates, Map.of(episode, 1), null);
+        assertFalse(pageHasTmdbData(adapter));
+        assertEquals(episode.getName(), TmdbEpisodeAdapter.getCleanTitle(episode, 1, ""));
+    }
+
+    @Test
+    public void ordinaryEpisodeStillUsesValidatedNumberFallback() {
+        Episode episode = Episode.create("第3集", "https://example.test/3");
+        TmdbEpisode target = tmdbEpisode(3, "相遇", 1);
+
+        assertSame(target, TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(3, target), 3));
+        assertEquals("3. 相遇", TmdbEpisodeAdapter.getCleanTitle(episode, 3, target.getTitle()));
+    }
+
+    @Test
+    public void currentSameNumberTargetReplacesStaleBinding() {
+        Episode episode = Episode.create("第3集", "https://example.test/3");
+        episode.setTmdbEpisode(tmdbEpisode(3, "旧季", 1));
+        TmdbEpisode current = tmdbEpisode(3, "新季", 2);
+
+        assertSame(current, TmdbEpisodeAdapter.resolveTmdbEpisode(episode, Map.of(3, current), 3));
+    }
+
+    @Test
+    public void mappedPageDataIsClearedWhenCandidatesChangeSeason() throws Exception {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        TmdbEpisode lower = tmdbEpisode(2, "第1期下：启程", 1);
+        episode.setMappedTmdbEpisode(lower);
+        TmdbEpisodeAdapter adapter = new TmdbEpisodeAdapter(null);
+        adapter.setItems(List.of(episode), Map.of(2, lower), Map.of(episode, 1), null);
+        assertTrue(pageHasTmdbData(adapter));
+
+        adapter.setItems(List.of(episode), Map.of(2, tmdbEpisode(2, "第1期下：新季", 2)), Map.of(episode, 1), null);
+        assertFalse(pageHasTmdbData(adapter));
+    }
+
+    @Test
+    public void changedAutomaticBindingRefreshesOtherwiseUnchangedPage() throws Exception {
+        Episode episode = Episode.create("第1期下", "https://example.test/1");
+        TmdbEpisode lower = tmdbEpisode(2, "第1期下：启程", 1);
+        TmdbEpisodeAdapter adapter = new TmdbEpisodeAdapter(null);
+        List<Episode> episodes = List.of(episode);
+        Map<Integer, TmdbEpisode> candidates = Map.of(2, lower);
+        Map<Episode, Integer> numbers = Map.of(episode, 1);
+        adapter.setItems(episodes, candidates, numbers, null);
+        assertFalse(pageHasTmdbData(adapter));
+
+        episode.setMappedTmdbEpisode(lower);
+        assertTrue(adapter.setItems(episodes, candidates, numbers, null));
+        assertTrue(pageHasTmdbData(adapter));
+        assertFalse(adapter.setItems(episodes, candidates, numbers, null));
+        episode.setTmdbEpisode(null);
+        assertTrue(adapter.setItems(episodes, candidates, numbers, null));
+        assertFalse(pageHasTmdbData(adapter));
+    }
+
+    @Test
+    public void filenameFallbackWithFileSizeDoesNotNeedASecondBadge() {
+        String sourceName = "[5.37G] 第1期下 旅行综艺.mkv";
+        Episode episode = Episode.create(sourceName, "https://example.test/1");
+        episode.setDisplayName("1");
+        String cleanTitle = TmdbEpisodeAdapter.getCleanTitle(episode, 1, "");
+
+        assertEquals(sourceName, cleanTitle);
+        assertEquals("", TmdbEpisodeAdapter.nativeEnhancedFileSizeBadge("[5.37G]", cleanTitle));
+        assertEquals(sourceName, TmdbEpisodeAdapter.nativeEnhancedIndexTitle(sourceName, cleanTitle, "[5.37G]", true, TmdbEpisodeAdapter.Mode.GRID));
+    }
+
+    private static TmdbEpisode tmdbEpisode(int number, String title, int season) {
+        return new TmdbEpisode(number, title, "2026-12-01", "简介", "https://image.test/s" + season + "e" + number + ".jpg", 8, 90, 123, season);
+    }
+
+    private static boolean pageHasTmdbData(TmdbEpisodeAdapter adapter) throws Exception {
+        Field field = TmdbEpisodeAdapter.class.getDeclaredField("pageHasTmdbEpisodeData");
+        field.setAccessible(true);
+        return field.getBoolean(adapter);
+    }
 
     @Test
     public void nativeEnhancedNonCardGridUsesStandardEpisodeHeight() {

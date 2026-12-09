@@ -2,6 +2,7 @@ package com.fongmi.android.tv.playback.vod;
 
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.playback.PlaybackResult;
 
 import java.util.List;
@@ -25,9 +26,8 @@ public final class VodPlaybackController {
     }
 
     public static Episode relativeEpisode(List<Episode> episodes, int offset) {
-        if (episodes.isEmpty()) return null;
-        int position = selectedEpisodePosition(episodes) + offset;
-        return episodes.get(Math.max(0, Math.min(position, episodes.size() - 1)));
+        if (episodes == null || episodes.isEmpty()) return null;
+        return EpisodeNavigator.relative(episodes, selectedEpisodePosition(episodes), offset);
     }
 
     public void requestPlayer(VodPlayRequest request) {
@@ -39,6 +39,11 @@ public final class VodPlaybackController {
         pending = null;
         apply.accept(playback.result());
         return true;
+    }
+
+    public static void applyPlaybackDetails(Result result, Consumer<Vod> apply) {
+        if (result == null || result.getList().isEmpty() || result.getList().get(0) == null) return;
+        apply.accept(result.getList().get(0));
     }
 
     public void invalidate() {

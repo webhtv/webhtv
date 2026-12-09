@@ -1,5 +1,7 @@
 # ANDROID-LAN-PUSH-03 — 新版主动向无对接码旧版发送APK/配置
 
+> **已撤回（2026-12-03）**：用户要求相关改动全部回退。安全配对、TLS 控制通道、设备/敏感操作授权，以及依赖该模式的混合版本同步和旧版发送分流均已撤回；以下保留为历史记录，不再代表当前行为。当前恢复旧 HTTP 控制方式，详见 [回退记录](LAN-ROLLBACK-20261203-restore-legacy.md)。
+
 Goal：旧端不用先升级或获取对接码，新版明确主动发送APK文件或接口地址列表。只补此单向操作，不把paired-only同步冒充用户原需求。
 Architecture：独立typed LegacyLanPush sender，APK/配置界面每次选择旧版模式；不改LanClient/LanTlsServer/Action/Nano鉴权。默认安全配对仍在，旧HTTP是明确知情例外，不自动fallback。
 Tech stack：Java21、已有OkHttp/Gson/Guava、Material dialogs、JUnit/MockWebServer与Android instrumentation；不加依赖。

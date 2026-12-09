@@ -28,7 +28,7 @@ public class SettingTmdbSourceOnlyWiringTest {
 
     @Test
     public void mobileSettingsSavesTmdbModeWithoutKeyPrompt() throws Exception {
-        String source = readFlavor("mobile", Path.of("com", "fongmi", "android", "tv", "ui", "fragment", "SettingTmdbFragment.java"));
+        String source = readFlavor("mobile", Path.of("com", "fongmi", "android", "tv", "ui", "fragment", "SettingDetailFragment.java"));
         String method = method(source, "private void setDetailOpenMode(View view)", "private int getDetailOpenModeIndex()");
 
         assertTrue(method.contains("Setting.putDetailOpenMode(mode);"));
@@ -39,7 +39,7 @@ public class SettingTmdbSourceOnlyWiringTest {
 
     @Test
     public void leanbackSettingsSavesTmdbModeWithoutKeyPrompt() throws Exception {
-        String source = readFlavor("leanback", Path.of("com", "fongmi", "android", "tv", "ui", "activity", "SettingTmdbActivity.java"));
+        String source = readFlavor("leanback", Path.of("com", "fongmi", "android", "tv", "ui", "activity", "SettingDetailActivity.java"));
         String method = method(source, "private void setDetailOpenMode(View view)", "private int getDetailOpenModeIndex()");
 
         assertTrue(method.contains("Setting.putDetailOpenMode(mode);"));

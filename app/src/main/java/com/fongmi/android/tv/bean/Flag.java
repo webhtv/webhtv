@@ -107,9 +107,10 @@ public class Flag implements Parcelable, Diffable<Flag> {
         Set<Episode> seen = urls.length >= EPISODE_INDEX_MIN ? new HashSet<>(items) : null;
         for (int i = 0; i < urls.length; i++) {
             String[] split = urls[i].split("\\$", 2);
-            String name = split.length > 1 && !split[0].isEmpty()
-                    ? split[0].trim() : String.format(Locale.getDefault(), "%02d", i + 1);
+            boolean generated = !(split.length > 1 && !split[0].isEmpty());
+            String name = !generated ? split[0].trim() : String.format(Locale.getDefault(), "%02d", i + 1);
             Episode episode = Episode.create(name, split.length > 1 ? split[1] : urls[i]);
+            episode.setGeneratedLabel(generated);
             if (seen == null ? !items.contains(episode) : seen.add(episode)) items.add(episode);
         }
     }
@@ -309,6 +310,7 @@ public class Flag implements Parcelable, Diffable<Flag> {
     public void mergeEpisodes(List<Episode> items, boolean rev) {
         if (items == null || items.isEmpty()) return;
         if (items == getEpisodes()) return;
+        Episode selected = isPositionValid() ? getEpisodes().get(getPosition()) : null;
         IdentityHashMap<Episode, Episode> byIdentity = new IdentityHashMap<>();
         Map<String, Episode> byUrl = new HashMap<>();
         Map<Episode, Episode> byValue = new HashMap<>();
@@ -330,7 +332,9 @@ public class Flag implements Parcelable, Diffable<Flag> {
                 mergeEpisode(target, item);
                 continue;
             }
+            if (byValue.containsKey(item)) continue;
             toAdd.add(item);
+            byValue.put(item, item);
         }
         if (!toAdd.isEmpty()) {
             if (rev) {
@@ -339,6 +343,8 @@ public class Flag implements Parcelable, Diffable<Flag> {
             } else {
                 getEpisodes().addAll(toAdd);
             }
+            if (selected != null) setPosition(indexOf(selected));
+            else if (isPositionValid()) setPosition(-1);
         }
     }
 

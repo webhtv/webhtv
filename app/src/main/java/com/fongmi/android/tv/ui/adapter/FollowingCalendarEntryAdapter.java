@@ -35,26 +35,34 @@ public class FollowingCalendarEntryAdapter extends RecyclerView.Adapter<Followin
 
     public interface Listener {
         void onEntryIdentity(String identityKey);
+
+        default void onDiscoveryEntry(Entry entry) {
+        }
+
+        default void onEntryLongClick(Entry entry) {
+        }
     }
 
     private static final class Row {
         final String header, series, episode, status, identityKey, poster;
+        final Entry discoveryEntry;
         final boolean row, local;
 
         private Row(String header, String series, String episode, String status, String identityKey,
-                    String poster, boolean row, boolean local) {
+                    String poster, Entry discoveryEntry, boolean row, boolean local) {
             this.header = header;
             this.series = series;
             this.episode = episode;
             this.status = status;
             this.identityKey = identityKey;
             this.poster = poster;
+            this.discoveryEntry = discoveryEntry;
             this.row = row;
             this.local = local;
         }
 
         static Row header(String text) {
-            return new Row(text, null, null, null, null, null, false, false);
+            return new Row(text, null, null, null, null, null, null, false, false);
         }
     }
 
@@ -145,7 +153,14 @@ public class FollowingCalendarEntryAdapter extends RecyclerView.Adapter<Followin
         holder.binding.entryStatus.setVisibility(TextUtils.isEmpty(row.status) ? View.GONE : View.VISIBLE);
         bindPoster(holder.binding.entryPoster, row.poster);
         holder.binding.entryRow.setOnClickListener(view -> {
-            if (listener != null && !TextUtils.isEmpty(row.identityKey)) listener.onEntryIdentity(row.identityKey);
+            if (listener == null) return;
+            if (row.discoveryEntry != null && row.discoveryEntry.discovery) listener.onDiscoveryEntry(row.discoveryEntry);
+            else if (!TextUtils.isEmpty(row.identityKey)) listener.onEntryIdentity(row.identityKey);
+        });
+        holder.binding.entryRow.setOnLongClickListener(view -> {
+            if (listener == null || row.discoveryEntry == null) return false;
+            listener.onEntryLongClick(row.discoveryEntry);
+            return true;
         });
     }
 
@@ -164,6 +179,26 @@ public class FollowingCalendarEntryAdapter extends RecyclerView.Adapter<Followin
     }
 
     private Row entryRow(Context context, Entry entry, LocalDate today) {
+        if (entry.discovery) {
+            StringBuilder episode = new StringBuilder();
+            if (entry.weekly) {
+                episode.append(context.getString(R.string.following_calendar_provider_weekly));
+            } else if (entry.episodeNumber > 0) {
+                episode.append(context.getString(R.string.following_calendar_episode, entry.seasonNumber, entry.episodeNumber));
+            }
+            if (!TextUtils.isEmpty(entry.name)) {
+                if (episode.length() > 0) episode.append(" · ");
+                episode.append(entry.name);
+            }
+            StringBuilder status = new StringBuilder();
+            if (entry.temporalState != TemporalState.PAST) status.append(context.getString(temporalLabelResource(entry.temporalState)));
+            String providerName = providerLabel(context, entry.provider);
+            if (!providerName.isEmpty()) {
+                if (status.length() > 0) status.append(" · ");
+                status.append(providerName);
+            }
+            return new Row(null, entry.title, episode.toString(), status.toString(), entry.identityKey, entry.poster, entry, true, false);
+        }
         StringBuilder episode = new StringBuilder(context.getString(R.string.following_calendar_episode, entry.seasonNumber, entry.episodeNumber));
         if (!TextUtils.isEmpty(entry.name)) episode.append(" · ").append(entry.name);
         // 每行保留自己的来源、日期关系和错误；不把混合来源上提到日期标题。
@@ -183,7 +218,17 @@ public class FollowingCalendarEntryAdapter extends RecyclerView.Adapter<Followin
             if (status.length() > 0) status.append(" · ");
             status.append(entry.sanitizedError);
         }
-        return new Row(null, entry.title, episode.toString(), status.toString(), entry.identityKey, entry.poster, true, false);
+        return new Row(null, entry.title, episode.toString(), status.toString(), entry.identityKey, entry.poster, entry, true, false);
+    }
+
+    private static String providerLabel(Context context, com.fongmi.android.tv.following.FollowingCalendarPolicy.Provider provider) {
+        if (provider == com.fongmi.android.tv.following.FollowingCalendarPolicy.Provider.BANGUMI) {
+            return context.getString(R.string.following_calendar_provider_bangumi);
+        }
+        if (provider == com.fongmi.android.tv.following.FollowingCalendarPolicy.Provider.TRAKT) {
+            return context.getString(R.string.following_calendar_provider_trakt);
+        }
+        return context.getString(R.string.following_calendar_source_network);
     }
 
     private Row recordRow(Context context, LocalRecord record, LocalDate today) {
@@ -191,7 +236,7 @@ public class FollowingCalendarEntryAdapter extends RecyclerView.Adapter<Followin
                 record.releasedEpisodes, record.totalEpisodes);
         String status = reasonLabel(context, record.reason);
         if (!TextUtils.isEmpty(record.sanitizedError)) status += " · " + record.sanitizedError;
-        return new Row(null, record.title, episode, status, record.identityKey, record.poster, true, true);
+        return new Row(null, record.title, episode, status, record.identityKey, record.poster, null, true, true);
     }
 
     public static int watchLabelResource(TemporalState state, boolean watched) {

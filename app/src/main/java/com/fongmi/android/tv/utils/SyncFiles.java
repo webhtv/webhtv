@@ -14,6 +14,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -55,6 +56,28 @@ public class SyncFiles {
         if (options.isSpider()) for (String path : getPaths(options.getPaths())) addPath(result, path);
         if (options.isConfig() || options.isWebHome()) addPath(result, CUSTOM_CSP_PATH);
         return result;
+    }
+
+    public static List<String> getUnionPathsStrict(String configured, boolean spider, boolean customCsp) throws IOException {
+        Set<String> result = new LinkedHashSet<>();
+        if (spider) {
+            for (String path : DEFAULT_PATHS.split("\n")) result.add(path);
+            if (configured != null) for (String line : configured.split("[\r\n]+")) {
+                String path = line.trim();
+                if (path.isEmpty()) continue;
+                if (path.startsWith("/") || path.indexOf('\\') >= 0 || path.indexOf(0) >= 0) throw new IOException("Invalid selected shared path");
+                for (String part : path.split("/", -1))
+                    if (part.isEmpty() || part.equals(".") || part.equals("..")) throw new IOException("Invalid selected shared path");
+                result.add(path);
+            }
+        }
+        if (customCsp) result.add(CUSTOM_CSP_PATH);
+        return new ArrayList<>(result);
+    }
+
+    public static boolean isExcludedFromStrictSync(String path) {
+        return skip(path) || path.equals("TV/lib") || path.equals("TV/log") || path.equals("TV/LogVar")
+                || path.equals("TV/.subtitle_proxy_cache") || path.equals("TV/.ai_subtitle_cache") || path.equals("TV/.online_subtitle_cache");
     }
 
     public static boolean hasPaths(SyncOptions options) {
@@ -253,6 +276,12 @@ public class SyncFiles {
         return value;
     }
 
+    public static boolean isWebDavAtomicStage(String path) {
+        if (path == null) return false;
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        return name.startsWith(".webdav-") && name.endsWith(".stage") && name.length() > 14;
+    }
+
     static boolean skipTree(String path) {
         if (path == null || path.isEmpty()) return false;
         if ("WebHTV/RemoteTrust".equals(path) || path.startsWith("WebHTV/RemoteTrust/")) return true;
@@ -266,7 +295,7 @@ public class SyncFiles {
     }
 
     private static boolean skip(String path) {
-        if (skipTree(path)) return true;
+        if (isWebDavAtomicStage(path) || skipTree(path)) return true;
         String name = path.substring(path.lastIndexOf('/') + 1);
         if (name.matches("(?i)(tv-|webhometv-).*\\.bk\\.gz") || AppBackup.isBackupZipName(name)) return true;
         return ".DS_Store".equals(name) || name.startsWith("._");

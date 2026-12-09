@@ -340,13 +340,15 @@ public class App extends Application implements Application.ActivityLifecycleCal
             warmMediaBadgePatterns();
             // 插件装载会读盘并初始化脚本引擎（阻塞），必须离开主线程；失败也已在本层吞掉。
             Task.execute(PluginBootstrap::installAndReloadQuietly);
-            post(() -> CacheScheduler.get().start(), 30_000L);
             // 冷启动空闲时段做一次自动备份：退出流程不再备份（进程常被直接杀掉，等不到退出）。
             post(this::autoBackupOnStartup, 60_000L);
             startupOk = true;
         } finally {
             if (startupDebugRestored) StartupTrace.end("app.on_create", startupStart, startupOk);
         }
+        // App 初始化已经完成：缓存调度从这里立即启动，不再等固定 30 秒。
+        // 提前启动可以避开冷启动后与更新包下载/安装重叠的文件窗口。
+        CacheScheduler.get().start();
     }
 
     /**
@@ -703,11 +705,11 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     @Override
     public void onActivityStarted(@NonNull Activity activity) {
-        foregroundActivities++;
+        if (foregroundActivities++ == 0) com.fongmi.android.tv.webdav.WebDavSyncManager.get().onForeground();
     }
 
     @Override
     public void onActivityStopped(@NonNull Activity activity) {
-        foregroundActivities = Math.max(0, foregroundActivities - 1);
+        if (foregroundActivities > 0 && --foregroundActivities == 0) com.fongmi.android.tv.webdav.WebDavSyncManager.get().onBackground();
     }
 }

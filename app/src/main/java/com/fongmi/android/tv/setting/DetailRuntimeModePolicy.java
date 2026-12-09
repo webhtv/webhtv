@@ -28,18 +28,8 @@ public final class DetailRuntimeModePolicy {
         if (!Setting.isTmdbMode(input.configuredMode())) {
             return new Decision(Setting.DETAIL_OPEN_DIRECT, false, false);
         }
-        if (!input.siteAllowed()) {
-            return new Decision(Setting.DETAIL_OPEN_DIRECT, false, false);
-        }
-        boolean renderable = input.sourceState() == TmdbSourceState.RENDERABLE;
-        if (!renderable && !input.tmdbReady()) {
-            return new Decision(Setting.DETAIL_OPEN_DIRECT, false, false);
-        }
-        return new Decision(
-                input.configuredMode(),
-                renderable && !input.tmdbReady(),
-                input.tmdbReady()
-        );
+        boolean networkAllowed = input.tmdbReady() && input.siteAllowed();
+        return new Decision(input.configuredMode(), !networkAllowed, networkAllowed);
     }
 
     private DetailRuntimeModePolicy() {

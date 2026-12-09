@@ -3,6 +3,11 @@ package com.fongmi.android.tv.ui.activity;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
+import android.text.style.URLSpan;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -45,6 +50,15 @@ import com.fongmi.android.tv.bean.TmdbPerson;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.ActivityTmdbPersonBinding;
 import com.fongmi.android.tv.service.TmdbService;
+import com.fongmi.android.tv.metadata.DetailMetadata;
+import com.fongmi.android.tv.metadata.MetadataAccess;
+import com.fongmi.android.tv.metadata.MetadataPeople;
+import com.fongmi.android.tv.metadata.MetadataPreferences;
+import com.fongmi.android.tv.metadata.MetadataRepository;
+import com.fongmi.android.tv.ui.helper.MetadataPersonPageLoader;
+import com.fongmi.android.tv.ui.helper.MetadataWorkFilters;
+import com.fongmi.android.tv.ui.helper.TmdbNavigation;
+import com.github.catvod.utils.Prefers;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.theme.ThemeController;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
@@ -69,6 +83,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 public class TmdbPersonActivity extends BaseActivity {
 
@@ -89,6 +104,18 @@ public class TmdbPersonActivity extends BaseActivity {
     private int detailMode;
     private boolean light;
     private boolean savingTmdbPhoto;
+    private boolean metadataPerson;
+    private boolean metadataStarted;
+    private final Runnable metadataPolicyCheck = this::checkMetadataPolicy;
+    private List<MetadataPeople.Work> metadataWorks = List.of();
+    private BooleanSupplier metadataWorkNavigation = () -> false;
+    private MetadataPeople.Ref metadataRef;
+    private DetailMetadata.Resource metadataResource;
+    private MetadataPersonPageLoader metadataLoader;
+    private long observedPolicy;
+    private final SharedPreferences.OnSharedPreferenceChangeListener metadataPreferences = (preferences, key) -> {
+        if (binding != null) binding.getRoot().post(metadataPolicyCheck);
+    };
 
     public static void start(Activity activity, TmdbPerson person, String siteKey) {
         start(activity, person, siteKey, Setting.getDetailOpenMode());
@@ -108,6 +135,29 @@ public class TmdbPersonActivity extends BaseActivity {
         activity.startActivity(intent);
     }
 
+    public static void start(Activity activity, TmdbPerson person, Site site) {
+        start(activity, person, site == null ? "" : site.getKey());
+    }
+
+    public static void start(Activity activity, MetadataPeople.Ref ref, DetailMetadata.Resource resource,
+                             DetailMetadata.Query query, String siteKey, int detailMode) {
+        if (activity == null || ref == null || resource == null || !resource.valid() || query == null) return;
+        Intent intent = new Intent(activity, TmdbPersonActivity.class);
+        intent.putExtra("metadata_person_source", ref.source().name());
+        intent.putExtra("metadata_person_id", ref.id());
+        intent.putExtra("metadata_person_kind", ref.kind().name());
+        intent.putExtra("metadata_config_key", resource.configKey());
+        intent.putExtra("metadata_site_key", resource.siteKey());
+        intent.putExtra("metadata_vod_id", resource.vodId());
+        intent.putExtra("metadata_query_title", query.title());
+        intent.putExtra("metadata_query_year", query.year());
+        intent.putExtra("metadata_query_type", query.type().name());
+        intent.putExtra("metadata_query_language", query.language());
+        intent.putExtra("site_key", siteKey);
+        intent.putExtra("detail_mode", normalizeDetailMode(detailMode));
+        activity.startActivity(intent);
+    }
+
     @Override
     protected ViewBinding getBinding() {
         return binding = ActivityTmdbPersonBinding.inflate(getLayoutInflater());
@@ -122,7 +172,9 @@ public class TmdbPersonActivity extends BaseActivity {
         setThemeColors();
         setInitialPerson();
         setAdapters();
-        loadPerson();
+        metadataPerson = getIntent().hasExtra("metadata_person_source");
+        if (metadataPerson) initMetadataPerson();
+        else loadPerson();
     }
 
     @Override
@@ -215,7 +267,7 @@ public class TmdbPersonActivity extends BaseActivity {
         if (button == binding.filterDirector) return "director";
         if (button == binding.filterMovie) return "movie";
         if (button == binding.filterTv) return "tv";
-        return "";
+        return button.getTag() instanceof String key ? key : "";
     }
 
     private void scrollFilterIntoView(View child) {
@@ -302,6 +354,193 @@ public class TmdbPersonActivity extends BaseActivity {
         return TextUtils.isEmpty(text) ? "" : text.replaceAll("[\\s·•・._\\-_/\\\\|()（）\\[\\]【】《》<>]+", "").trim().toLowerCase(Locale.ROOT);
     }
 
+    private void initMetadataPerson() {
+        try {
+            Intent intent = getIntent();
+            metadataRef = new MetadataPeople.Ref(DetailMetadata.Source.valueOf(intent.getStringExtra("metadata_person_source")),
+                    intent.getStringExtra("metadata_person_id"), MetadataPeople.EntityKind.valueOf(intent.getStringExtra("metadata_person_kind")));
+            metadataResource = new DetailMetadata.Resource(intent.getStringExtra("metadata_config_key"),
+                    intent.getStringExtra("metadata_site_key"), intent.getStringExtra("metadata_vod_id"));
+            DetailMetadata.Query query = new DetailMetadata.Query(intent.getStringExtra("metadata_query_title"),
+                    intent.getIntExtra("metadata_query_year", 0), DetailMetadata.MediaType.valueOf(intent.getStringExtra("metadata_query_type")),
+                    intent.getStringExtra("metadata_query_language"));
+            if (!metadataResource.valid()) throw new IllegalArgumentException("Invalid person resource");
+            MetadataRepository repository = MetadataAccess.repository();
+            MetadataPersonPageLoader.Backend backend = new MetadataPersonPageLoader.Backend() {
+                public MetadataPeople.Scope resolve(DetailMetadata.Resource resource, DetailMetadata.Source source, DetailMetadata.Query request) throws Exception {
+                    return repository.resolvePeopleScope(resource, source, request);
+                }
+                public List<MetadataPeople.Credit> people(MetadataPeople.Scope scope, String language) throws Exception { return repository.people(scope, language); }
+                public MetadataPeople.Person person(MetadataPeople.Scope scope, MetadataPeople.Ref ref, String language) throws Exception { return repository.person(scope, ref, language); }
+                public MetadataPeople.Photos photos(MetadataPeople.Scope scope, MetadataPeople.Ref ref, String language) throws Exception { return repository.personPhotos(scope, ref, language); }
+                public MetadataPeople.Works works(MetadataPeople.Scope scope, MetadataPeople.Ref ref, String language) throws Exception { return repository.personWorks(scope, ref, language); }
+                public boolean current(MetadataPeople.Scope scope) { return repository.peopleCurrent(scope); }
+                public void invalidate(MetadataPeople.Scope scope) { repository.invalidatePeople(scope); }
+            };
+            metadataLoader = new MetadataPersonPageLoader(backend, metadataResource, query, metadataRef,
+                    () -> MetadataAccess.currentResource(metadataResource.siteKey(), metadataResource.vodId()), MetadataPreferences::policyRevision,
+                    source -> MetadataPreferences.isEnabled() && MetadataPreferences.isSourceEnabled(source),
+                    Task::execute, this::runOnUiThread, this::bindMetadataPerson);
+            observedPolicy = MetadataPreferences.policyRevision();
+        } catch (RuntimeException invalid) {
+            binding.progress.setVisibility(View.GONE);
+            binding.empty.setVisibility(View.VISIBLE);
+        }
+        binding.filterScroll.setVisibility(View.GONE);
+        binding.scoreGroup.setVisibility(View.GONE);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        metadataStarted = true;
+        if (metadataLoader == null) return;
+        Prefers.getPrefers().registerOnSharedPreferenceChangeListener(metadataPreferences);
+        observedPolicy = MetadataPreferences.policyRevision();
+        clearMetadataPerson();
+        if (!MetadataPreferences.isEnabled() || !MetadataPreferences.isSourceEnabled(metadataRef.source())
+                || !metadataResource.equals(MetadataAccess.currentResource(metadataResource.siteKey(), metadataResource.vodId()))) {
+            binding.empty.setText(R.string.metadata_people_disabled);
+            return;
+        }
+        binding.progress.setVisibility(View.VISIBLE);
+        metadataLoader.start();
+    }
+
+    @Override protected void onStop() {
+        metadataStarted = false;
+        binding.getRoot().removeCallbacks(metadataPolicyCheck);
+        if (metadataLoader != null) {
+            Prefers.getPrefers().unregisterOnSharedPreferenceChangeListener(metadataPreferences);
+            metadataLoader.stop();
+        }
+        super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        metadataStarted = false;
+        binding.getRoot().removeCallbacks(metadataPolicyCheck);
+        if (metadataLoader != null) metadataLoader.stop();
+        super.onDestroy();
+    }
+
+    private void checkMetadataPolicy() {
+        if (!metadataStarted || metadataLoader == null || observedPolicy == MetadataPreferences.policyRevision()) return;
+        observedPolicy = MetadataPreferences.policyRevision();
+        metadataLoader.stop();
+        clearMetadataPerson();
+        if (MetadataPreferences.isEnabled() && MetadataPreferences.isSourceEnabled(metadataRef.source())
+                && metadataResource.equals(MetadataAccess.currentResource(metadataResource.siteKey(), metadataResource.vodId()))) {
+            binding.progress.setVisibility(View.VISIBLE);
+            metadataLoader.start();
+        } else binding.empty.setText(R.string.metadata_people_disabled);
+    }
+
+    private void clearMetadataPerson() {
+        binding.progress.setVisibility(View.GONE);
+        binding.name.setText("");
+        binding.personalInfo.setText("");
+        binding.personalInfo.setVisibility(View.GONE);
+        binding.personalTitle.setVisibility(View.GONE);
+        binding.biography.setText("");
+        binding.photosTitle.setVisibility(View.GONE);
+        binding.photos.setVisibility(View.GONE);
+        personPhotos.clear();
+        photoAdapter.setItems(List.of());
+        ImgUtil.load("", "", binding.photo);
+        metadataWorks = List.of();
+        metadataWorkNavigation = () -> false;
+        filter = "all";
+        binding.filterScroll.setVisibility(View.GONE);
+        workAdapter.setMetadataItems(metadataWorks, work -> {});
+        binding.works.setVisibility(View.GONE);
+        binding.empty.setVisibility(View.VISIBLE);
+        binding.worksCount.setText("");
+        binding.worksCount.setVisibility(View.GONE);
+        binding.empty.setText(R.string.metadata_people_loading);
+        binding.empty.setOnClickListener(null);
+        binding.metadataNotice.setVisibility(View.GONE);
+        binding.metadataNotice.setOnClickListener(null);
+    }
+
+    private void bindMetadataPerson(MetadataPersonPageLoader.Result result) {
+        if (!metadataStarted || isFinishing() || isDestroyed() || metadataLoader == null) return;
+        MetadataPeople.Person person = result.person();
+        if (person != null && !metadataLoader.current()) return;
+        binding.progress.setVisibility(View.GONE);
+        if (person == null) {
+            binding.empty.setText(metadataStateText(result.personState()) + " · " + getString(R.string.metadata_people_retry));
+            binding.empty.setOnClickListener(view -> retryMetadataPerson());
+            return;
+        }
+        binding.name.setText(person.name());
+        binding.subtitle.setVisibility(View.GONE);
+        List<String> attributes = new ArrayList<>();
+        for (MetadataPeople.Attribute value : person.attributes()) if (!value.value().isEmpty()) attributes.add(value.label() + "：" + value.value());
+        String info = TextUtils.join("\n", attributes);
+        binding.personalInfo.setText(info);
+        binding.personalInfo.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
+        binding.personalTitle.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
+        SpannableStringBuilder biography = new SpannableStringBuilder(person.biography().isEmpty() ? getString(R.string.metadata_people_biography_missing) : person.biography());
+        MetadataPeople.BiographyAttribution attribution = person.biographyAttribution();
+        if (attribution != null) {
+            biography.append("\n\n").append(getString(R.string.metadata_biography_source, attribution.language())).append(" · ");
+            int start = biography.length();
+            biography.append(getString(R.string.metadata_biography_attribution));
+            biography.setSpan(new URLSpan(attribution.url()), start, biography.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            biography.append(" · ");
+            start = biography.length();
+            biography.append(getString(R.string.metadata_biography_license));
+            biography.setSpan(new URLSpan(attribution.licenseUrl()), start, biography.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            biography.append("\n").append(getString(attribution.modified() ? R.string.metadata_biography_modified : R.string.metadata_biography_unmodified));
+        }
+        binding.biography.setText(biography);
+        binding.biography.setMovementMethod(LinkMovementMethod.getInstance());
+        ImgUtil.load(person.name(), person.portrait(), binding.photo);
+        personPhotos.clear();
+        if (result.photos() != null) personPhotos.addAll(result.photos().items());
+        photoAdapter.setItems(personPhotos);
+        binding.photosTitle.setVisibility(personPhotos.isEmpty() ? View.GONE : View.VISIBLE);
+        binding.photos.setVisibility(personPhotos.isEmpty() ? View.GONE : View.VISIBLE);
+        metadataWorks = result.works() == null ? List.of() : result.works().items();
+        metadataWorkNavigation = metadataLoader.navigationGuard();
+        binding.worksCount.setVisibility(result.works() == null ? View.GONE : View.VISIBLE);
+        refreshMetadataFilterButtons();
+        setFilter(filter);
+        binding.empty.setText(result.works() == null ? metadataStateText(result.worksState()) : getString(R.string.metadata_people_works_empty));
+        binding.empty.setOnClickListener(result.works() == null ? view -> retryMetadataPerson() : null);
+        List<String> notices = new ArrayList<>();
+        if (result.photosState() != MetadataPersonPageLoader.State.READY) notices.add(getString(R.string.metadata_people_photos) + "：" + metadataStateText(result.photosState()));
+        if (result.worksState() != MetadataPersonPageLoader.State.READY) notices.add(getString(R.string.metadata_people_works) + "：" + metadataStateText(result.worksState()));
+        boolean retry = result.photosState() != MetadataPersonPageLoader.State.READY || result.worksState() != MetadataPersonPageLoader.State.READY;
+        if (retry) notices.add(getString(R.string.metadata_people_retry));
+        binding.metadataNotice.setTextColor(binding.biography.getCurrentTextColor());
+        binding.metadataNotice.setText(TextUtils.join("\n", notices));
+        binding.metadataNotice.setVisibility(notices.isEmpty() ? View.GONE : View.VISIBLE);
+        binding.metadataNotice.setOnClickListener(retry ? view -> retryMetadataPerson() : null);
+    }
+
+    private String metadataStateText(MetadataPersonPageLoader.State state) {
+        return getString(switch (state) {
+            case ERROR -> R.string.metadata_people_error;
+            case UNSUPPORTED -> R.string.metadata_people_unsupported;
+            case NO_MATCH -> R.string.metadata_people_no_match;
+            default -> R.string.metadata_people_disabled;
+        });
+    }
+
+    private void retryMetadataPerson() {
+        if (!metadataStarted || metadataLoader == null) return;
+        metadataLoader.stop();
+        clearMetadataPerson();
+        if (!MetadataPreferences.isEnabled() || !MetadataPreferences.isSourceEnabled(metadataRef.source())
+                || !metadataResource.equals(MetadataAccess.currentResource(metadataResource.siteKey(), metadataResource.vodId()))) {
+            binding.empty.setText(R.string.metadata_people_disabled);
+            return;
+        }
+        binding.progress.setVisibility(View.VISIBLE);
+        metadataLoader.start();
+    }
+
     private void loadPerson() {
         if (!tmdbConfig.isReady()) {
             binding.progress.setVisibility(View.GONE);
@@ -376,11 +615,21 @@ public class TmdbPersonActivity extends BaseActivity {
     private void setFilter(String value) {
         if (filterCount(value) <= 0) value = "all";
         filter = value;
-        List<TmdbItem> filtered = filteredWorks(filter);
-        binding.worksCount.setText(getString(R.string.detail_person_work_count, filtered.size()));
-        binding.empty.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
-        binding.works.setVisibility(filtered.isEmpty() ? View.GONE : View.VISIBLE);
-        workAdapter.setItems(filtered);
+        int count;
+        if (metadataPerson) {
+            List<MetadataPeople.Work> filtered = MetadataWorkFilters.filter(metadataWorks, filter);
+            BooleanSupplier navigation = metadataWorkNavigation;
+            workAdapter.setMetadataItems(filtered, work -> TmdbNavigation.openMetadataWork(this, siteKey, work, navigation));
+            count = filtered.size();
+            binding.works.scrollToPosition(0);
+        } else {
+            List<TmdbItem> filtered = filteredWorks(filter);
+            count = filtered.size();
+            workAdapter.setItems(filtered);
+        }
+        binding.worksCount.setText(getString(R.string.detail_person_work_count, count));
+        binding.empty.setVisibility(count == 0 ? View.VISIBLE : View.GONE);
+        binding.works.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
         updateFilters();
     }
 
@@ -418,9 +667,53 @@ public class TmdbPersonActivity extends BaseActivity {
         if (filterCount(filter) <= 0) filter = "all";
     }
 
+    private void refreshMetadataFilterButtons() {
+        binding.filterGroup.removeAllViews();
+        List<FilterButton> options = new ArrayList<>();
+        for (String key : MetadataWorkFilters.keys(metadataRef.source())) {
+            int count = filterCount(key);
+            if (count > 0) options.add(new FilterButton(key, newMetadataFilterButton(key), count));
+        }
+        if (options.stream().noneMatch(option -> option.key().equals(filter))) filter = "all";
+        binding.filterScroll.setVisibility(options.isEmpty() ? View.GONE : View.VISIBLE);
+        if (options.isEmpty()) return;
+        options.sort(Comparator.comparingInt(FilterButton::count).reversed());
+        binding.filterGroup.addView(binding.filterAll);
+        for (FilterButton option : options) binding.filterGroup.addView(option.button());
+        layoutFilterButtons();
+        binding.filterScroll.scrollTo(0, 0);
+    }
+
+    private MaterialButton newMetadataFilterButton(String key) {
+        MaterialButton button = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        button.setId(View.generateViewId());
+        button.setTag(key);
+        button.setText(switch (key) {
+            case "cast" -> R.string.detail_filter_cast;
+            case "crew" -> R.string.detail_filter_crew;
+            case "director" -> R.string.detail_filter_director;
+            case "movie" -> R.string.detail_filter_movie;
+            case "tv" -> R.string.detail_filter_tv;
+            case "original_creator" -> R.string.metadata_people_filter_original_creator;
+            case "book" -> R.string.metadata_people_filter_book;
+            case "anime" -> R.string.metadata_people_filter_anime;
+            case "music" -> R.string.metadata_people_filter_music;
+            case "game" -> R.string.metadata_people_filter_game;
+            case "live_action" -> R.string.metadata_people_filter_live_action;
+            default -> throw new IllegalArgumentException(key);
+        });
+        button.setTextSize(12);
+        button.setMinHeight(dp(36));
+        button.setCornerRadius(dp(18));
+        button.setFocusable(binding.filterAll.isFocusable());
+        button.setFocusableInTouchMode(binding.filterAll.isFocusableInTouchMode());
+        button.setOnClickListener(view -> setFilter(key));
+        return button;
+    }
+
     private void layoutFilterButtons() {
         int count = binding.filterGroup.getChildCount();
-        boolean compact = isPhoneWidth();
+        boolean compact = !metadataPerson && isPhoneWidth();
         binding.filterScroll.setFillViewport(compact);
         ViewGroup.LayoutParams groupParams = binding.filterGroup.getLayoutParams();
         groupParams.width = compact ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -460,7 +753,7 @@ public class TmdbPersonActivity extends BaseActivity {
     }
 
     private int filterCount(String value) {
-        return filteredWorks(value).size();
+        return metadataPerson ? MetadataWorkFilters.count(metadataWorks, value) : filteredWorks(value).size();
     }
 
     private String personBiography(TmdbPerson profile) {
@@ -582,6 +875,13 @@ public class TmdbPersonActivity extends BaseActivity {
     }
 
     private void updateFilters() {
+        if (metadataPerson) {
+            for (int i = 0; i < binding.filterGroup.getChildCount(); i++) {
+                MaterialButton button = (MaterialButton) binding.filterGroup.getChildAt(i);
+                updateFilter(button, filterKey(button));
+            }
+            return;
+        }
         updateFilter(binding.filterAll, "all");
         updateFilter(binding.filterCast, "cast");
         updateFilter(binding.filterCrew, "crew");
@@ -592,6 +892,7 @@ public class TmdbPersonActivity extends BaseActivity {
 
     private void updateFilter(MaterialButton button, String value) {
         boolean selected = filter.equals(value);
+        if (metadataPerson) button.setSelected(selected);
         boolean focused = button.hasFocus();
         int bg = selected ? (light ? 0xFFDBEAFE : 0xFF2F4F6F) : (light ? 0xFFF5F8FB : 0xFF1A2530);
         int fg = light ? 0xFF12202D : 0xFFFFFFFF;
@@ -619,6 +920,7 @@ public class TmdbPersonActivity extends BaseActivity {
         tint(binding.scoreMeta, secondary);
         tint(binding.worksCount, secondary);
         tint(binding.empty, secondary);
+        tint(binding.metadataNotice, secondary);
         binding.biography.setTextColor(light ? 0xDD12202D : 0xDDEAF2F8);
         updateFilters();
     }

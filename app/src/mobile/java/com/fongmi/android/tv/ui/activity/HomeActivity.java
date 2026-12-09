@@ -45,6 +45,7 @@ import com.fongmi.android.tv.ui.custom.FragmentStateManager;
 import com.fongmi.android.tv.ui.fragment.SettingEnhanceFragment;
 import com.fongmi.android.tv.ui.fragment.SettingAdFragment;
 import com.fongmi.android.tv.ui.fragment.SettingAiFragment;
+import com.fongmi.android.tv.ui.fragment.SettingDetailFragment;
 import com.fongmi.android.tv.ui.fragment.SettingTmdbFragment;
 import com.fongmi.android.tv.ui.fragment.SettingDanmakuFragment;
 import com.fongmi.android.tv.ui.fragment.SettingFragment;
@@ -188,6 +189,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             case 7 -> SettingTmdbFragment.newInstance();
             case 8 -> SettingAiFragment.newInstance();
             case 9 -> SettingAdFragment.newInstance();
+            case 10 -> SettingDetailFragment.newInstance();
             default -> null;
         });
         if (savedInstanceState == null) change(0);
@@ -421,7 +423,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     private boolean isSettingSubPageVisible() {
-        return mManager.isVisible(2) || mManager.isVisible(3) || mManager.isVisible(4) || mManager.isVisible(5) || mManager.isVisible(6) || mManager.isVisible(7) || mManager.isVisible(8) || mManager.isVisible(9);
+        return mManager.isVisible(2) || mManager.isVisible(3) || mManager.isVisible(4) || mManager.isVisible(5) || mManager.isVisible(6) || mManager.isVisible(7) || mManager.isVisible(8) || mManager.isVisible(9) || mManager.isVisible(10);
     }
 
     private void refreshWebHomeChromeLayout() {

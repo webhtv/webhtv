@@ -46,6 +46,10 @@ final class MpvVideoOutputRecoveryPolicy {
         return decoderInitFailed ? Decision.DECODER_INIT_FAILED : Decision.NO_VIDEO_OUTPUT;
     }
 
+    static String nativeSoftwareFallbackOption(String vo, String configuredFallback) {
+        return "mediacodec_embed".equals(vo) ? "no" : configuredFallback;
+    }
+
     static boolean isSoftwareMode(String configuredHwdec, boolean observedHwdecCurrent,
                                   String hwdecCurrent) {
         return "no".equals(configuredHwdec)

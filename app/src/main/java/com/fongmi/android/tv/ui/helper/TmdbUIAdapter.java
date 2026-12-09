@@ -24,6 +24,7 @@ import com.fongmi.android.tv.service.AiRecommendationService;
 import com.fongmi.android.tv.service.PersonalRecommendationService;
 import com.fongmi.android.tv.service.TmdbService;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.TmdbSitePolicy;
 import com.fongmi.android.tv.title.MediaTitleLearningExample;
 import com.fongmi.android.tv.title.MediaTitleLearningStore;
 import com.fongmi.android.tv.title.MediaTitleParser;
@@ -170,7 +171,18 @@ public class TmdbUIAdapter {
     }
 
     public boolean isReady() {
-        return TmdbConfig.effectiveCurrent().isReady();
+        TmdbConfig config = TmdbConfig.effectiveCurrent();
+        return config.isReady() && TmdbSitePolicy.isEnabled(config, currentSiteKey(), currentVodId());
+    }
+
+    private String currentSiteKey() {
+        String intentKey = activity == null || activity.getIntent() == null ? "" : activity.getIntent().getStringExtra("key");
+        return !TextUtils.isEmpty(intentKey) ? intentKey : cacheSiteKey(vod);
+    }
+
+    private String currentVodId() {
+        String intentId = activity == null || activity.getIntent() == null ? "" : activity.getIntent().getStringExtra("id");
+        return !TextUtils.isEmpty(intentId) ? intentId : cacheVodId(vod);
     }
 
     public boolean isLoaded() {
@@ -668,6 +680,7 @@ public class TmdbUIAdapter {
         String sourceTitle = sourceCacheTitle;
         int generation = resetLoadState();
         sourceOnly = !tmdbConfig.isReady();
+        sourceOnly |= !TmdbSitePolicy.isEnabled(tmdbConfig, cacheSiteKey(sourceVod), cacheVodId(sourceVod));
         captureSourceSeason(sourceVod, sourceTitle);
         if (requestSeasonNumber < 0 && payload != null && payload.getSeasonNumber() >= 0) requestSeasonNumber = payload.getSeasonNumber();
         cancelActivePrefetch();
@@ -2082,7 +2095,6 @@ public class TmdbUIAdapter {
         if (!isCurrentEpisodeMetadataRequest(generation, metadataGeneration, selectedSeason)) return false;
         try {
             List<TmdbEpisode> episodes = seasonEpisodes(item, selectedSeason);
-            if (episodes.isEmpty()) return false;
             Map<Integer, TmdbEpisode> episodesByNumber = indexEpisodesByNumber(episodes);
 
             // 线路集号可靠时按显式集号匹配；出现重复、缺失或越界时按原始顺序匹配。
@@ -2149,17 +2161,31 @@ public class TmdbUIAdapter {
         }
     }
 
-    private boolean applyEpisodeMetadata(List<Episode> sourceEpisodes, Map<Integer, TmdbEpisode> episodesByNumber, int selectedSeason) {
-        if (sourceEpisodes == null || episodesByNumber == null || episodesByNumber.isEmpty()) return false;
+    static boolean applyEpisodeMetadata(List<Episode> sourceEpisodes, Map<Integer, TmdbEpisode> episodesByNumber, int selectedSeason) {
+        if (sourceEpisodes == null || episodesByNumber == null) return false;
         boolean changed = false;
         boolean usePosition = shouldUseEpisodePosition(sourceEpisodes, episodesByNumber);
         for (int index = 0; index < sourceEpisodes.size(); index++) {
             Episode episode = sourceEpisodes.get(index);
             int resolvedNumber = resolveEpisodeNumber(episode, index, usePosition);
             TmdbEpisode tmdbEp = episodesByNumber.get(resolvedNumber);
-            if (tmdbEp == null || !TmdbEpisodeMatcher.shouldApplyAutomatic(episode, tmdbEp, resolvedNumber)) continue;
-            if (hasEpisodeMetadataChanged(episode.getTmdbEpisode(), tmdbEp)) changed = true;
-            episode.setTmdbEpisode(tmdbEp);
+            if (TmdbEpisodeMatcher.usesSemanticMatching(episode)) {
+                tmdbEp = TmdbEpisodeMatcher.resolveAutomatic(episode, episodesByNumber.values(), selectedSeason, resolvedNumber);
+            } else if (!TmdbEpisodeMatcher.shouldApplyAutomatic(episode, tmdbEp, resolvedNumber)) {
+                continue;
+            }
+            if (tmdbEp == null) {
+                if (TmdbEpisodeMatcher.usesSemanticMatching(episode)) {
+                    if (episode.getAutomaticTmdbEpisode() != null || !episode.isManualTmdbEpisode()
+                            && !TextUtils.equals(episode.getDisplayName(), episode.getRawDisplayName())) changed = true;
+                    episode.setTmdbEpisode(null);
+                    episode.setDisplayName(null);
+                }
+                continue;
+            }
+            if (hasEpisodeMetadataChanged(episode.getAutomaticTmdbEpisode(), tmdbEp)) changed = true;
+            if (episode.getNumber() != tmdbEp.getNumber()) episode.setMappedTmdbEpisode(tmdbEp);
+            else episode.setTmdbEpisode(tmdbEp);
             if (!tmdbEp.getTitle().isEmpty()) {
                 String displayName = EpisodeTitleFormatter.withSourceFileSize(episode.getName(), EpisodeTitleFormatter.formatTmdbTitle(tmdbEp.getNumber(), tmdbEp.getTitle()), Setting.isTmdbEpisodeFileSize());
                 if (TextUtils.equals(episode.getDisplayName(), displayName)) continue;

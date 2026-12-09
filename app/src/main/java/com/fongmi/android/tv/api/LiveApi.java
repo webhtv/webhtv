@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.api;
 
+import okhttp3.HttpUrl;
+import com.github.catvod.utils.Auth;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -64,17 +66,27 @@ public class LiveApi {
 
     @NonNull
     public static Result getUrl(@NonNull Channel item) throws Exception {
+        return authorize(item, resolveUrl(item));
+    }
+
+    @NonNull
+    public static Result getUrl(@NonNull Channel item, @NonNull EpgData data) throws Exception {
+        Result result = resolveUrl(item);
+        result.setUrl(item.getCatchup().format(result.getRealUrl(), data));
+        if (item.isRtsp()) result.getHeader().put("rtsp_range", data.getRange());
+        return authorize(item, result);
+    }
+
+    private static Result resolveUrl(Channel item) throws Exception {
         Source.get().stop();
         Result result = item.result();
         result.setUrl(Source.get().fetch(result));
         return result;
     }
 
-    @NonNull
-    public static Result getUrl(@NonNull Channel item, @NonNull EpgData data) throws Exception {
-        Result result = getUrl(item);
-        result.setUrl(item.getCatchup().format(result.getRealUrl(), data));
-        if (item.isRtsp()) result.getHeader().put("rtsp_range", data.getRange());
+    private static Result authorize(Channel item, Result result) {
+        HttpUrl url = HttpUrl.parse(result.getRealUrl());
+        if (url != null) result.setAuth(Auth.Context.forPlayback(url, Auth.authorization(result.getHeader()), item.getAuth()));
         return result;
     }
 

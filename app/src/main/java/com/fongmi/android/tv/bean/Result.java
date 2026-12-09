@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.bean;
 
+import com.github.catvod.utils.Auth;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.text.TextUtils;
@@ -36,6 +37,26 @@ import java.util.Map;
 @Root(name = "rss", strict = false)
 public class Result implements Parcelable {
 
+    private transient Auth.Context auth;
+
+    public Auth.Context getAuth() {
+        return auth;
+    }
+
+    public void setAuth(Auth.Context auth) {
+        this.auth = auth;
+    }
+
+    private transient com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata inputDiagnostics;
+
+    public com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata getInputDiagnostics() {
+        return inputDiagnostics;
+    }
+
+    public void setInputDiagnostics(com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata metadata) {
+        inputDiagnostics = metadata;
+    }
+
     @Path("class")
     @ElementList(entry = "ty", required = false, inline = true)
     @SerializedName("class")
@@ -68,6 +89,7 @@ public class Result implements Parcelable {
 
     @SerializedName("subs")
     private List<Sub> subs;
+    private transient ExoLocalSubtitles exoLocalSubtitles;
     @SerializedName("playUrl")
     private String playUrl;
     @SerializedName("artwork")
@@ -393,6 +415,17 @@ public class Result implements Parcelable {
         if (!VodConfig.hasParse()) return false;
         return (getPlayUrl().isEmpty() && VodConfig.get().getFlags().contains(getFlag())) || getJx() == 1;
     }
+
+    public void setExoLocalSubtitles(String url, List<Sub> subs) {
+        exoLocalSubtitles = subs.isEmpty() ? null : new ExoLocalSubtitles(url, List.copyOf(subs));
+    }
+
+    public List<Sub> getExoLocalSubtitles(String url) {
+        ExoLocalSubtitles local = exoLocalSubtitles;
+        return local != null && local.url().equals(url) ? local.subs() : List.of();
+    }
+
+    private record ExoLocalSubtitles(String url, List<Sub> subs) { }
 
     public boolean needParse() {
         return getParse() == 1 || getJx() == 1;

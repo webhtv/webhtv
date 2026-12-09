@@ -68,7 +68,9 @@ public final class CacheScheduler {
         if (!CachePolicyStore.isAutoCleanupEnabled()) return;
         schedulePersistent(App.get());
         if (!started.compareAndSet(false, true)) return;
-        executor.schedule(this::startupCheck, STARTUP_DELAY_MS, TimeUnit.MILLISECONDS);
+        // 启动清理与 App 初始化完成对齐：start() 由 App.onCreate 在初始化末尾调用，
+        // 这里不再叠加固定延迟，否则又会在更新包下载中途开始扫缓存。
+        executor.schedule(this::startupCheck, 0L, TimeUnit.MILLISECONDS);
         executor.scheduleWithFixedDelay(this::periodicCheck, PERIODIC_INTERVAL_MS,
                 PERIODIC_INTERVAL_MS, TimeUnit.MILLISECONDS);
 

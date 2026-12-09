@@ -21,6 +21,11 @@ public final class VodPreloader {
     private long elapsed;
 
     public Candidate update(Target target, long now, boolean playing, boolean eligible) {
+        return update(target, now, playing, eligible, Long.MAX_VALUE);
+    }
+
+    public Candidate update(Target target, long now, boolean playing, boolean eligible, long duration) {
+        long threshold = NextEpisodePolicy.actualPlayingThresholdMs(duration);
         if (!java.util.Objects.equals(this.target, target)) {
             reset();
             this.target = target;
@@ -31,7 +36,7 @@ public final class VodPreloader {
             elapsed = Math.min(PRELOAD_DELAY_MS, elapsed + interval);
         }
         previous = playing ? now : -1;
-        if (!playing || !eligible || elapsed < PRELOAD_DELAY_MS || candidate != null) return null;
+        if (!playing || !eligible || elapsed < threshold || candidate != null) return null;
         return candidate = new Candidate(target);
     }
 

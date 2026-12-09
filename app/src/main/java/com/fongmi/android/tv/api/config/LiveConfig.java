@@ -143,12 +143,10 @@ public class LiveConfig extends BaseConfig {
             return;
         }
         try {
-            String json = Decoder.getJson(config.getUrl(), TAG);
-            if (Json.isObj(json)) {
-                checkJson(config, Json.parse(json).getAsJsonObject());
-            } else {
-                parseText(config, json);
-            }
+            Decoder.LiveContent content = Decoder.loadLive(UrlUtil.convert(config.getUrl()), TAG);
+            String json = content.text();
+            if (Json.isObj(json)) checkJson(config, Json.parse(json).getAsJsonObject());
+            else parseText(config, content);
             return;
         } catch (Throwable ignored) {}
         parseConfig(config, new JsonObject());
@@ -181,11 +179,12 @@ public class LiveConfig extends BaseConfig {
         load(new Callback());
     }
 
-    private void parseText(Config config, String text) {
+    private void parseText(Config config, Decoder.LiveContent content) {
         initList(new JsonObject());
         List<Live> lives = new ArrayList<>();
         if (Setting.isSourceAllowed(Setting.SOURCE_LIVE_URL)) {
             Live live = new Live(UrlUtil.getName(config.getUrl()), config.getUrl()).sync();
+            live.setAuth(content.auth());
             lives.add(live);
         }
         if (Setting.isSourceAllowed(Setting.SOURCE_LIVES_FILE)) {
@@ -194,7 +193,7 @@ public class LiveConfig extends BaseConfig {
         setLives(lives);
         Live live = lives.isEmpty() ? new Live() : lives.get(0);
         if (live.isEmpty()) return;
-        LiveParser.text(live, text);
+        LiveParser.text(live, content.text());
         finishLive(config, "");
     }
 

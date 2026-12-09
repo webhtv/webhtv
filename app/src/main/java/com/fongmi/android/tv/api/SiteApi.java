@@ -23,7 +23,10 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.CatWebEvent;
 import com.fongmi.android.tv.player.Source;
+import com.fongmi.android.tv.player.PlaybackInputDiagnostics;
 import com.fongmi.android.tv.player.engine.PlaySpec;
+import com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy;
+import com.fongmi.android.tv.player.exo.LocalProxyPreloadTask;
 import com.fongmi.android.tv.player.exo.MediaSourceFactory;
 import com.fongmi.android.tv.playback.vod.isolation.VodResolveClient;
 import com.fongmi.android.tv.server.Server;
@@ -71,6 +74,10 @@ public class SiteApi {
 
     public static final String PREPARED_TRANSPORT = "com.fongmi.android.tv.extra.PREPARED_TRANSPORT";
     private static final Map<Result, Boolean> PREPARED_MEDIA = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final Map<PreparedVodPlayer, Boolean> RAW_ONLY_PREPARED = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final Map<PreparedVodPlayer, LocalProxyPreloadPolicy.Origin> LOCAL_PROXY_RAW = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final Map<PreparedVodPlayer, LocalProxyPreloadTask> LOCAL_PROXY_TASKS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final Map<Result, PreparedVodPlayer> LOCAL_QUEUE_SOURCES = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     public static boolean usesPreparedTransport(@Nullable Result result) {
         return PREPARED_MEDIA.containsKey(result);
@@ -434,14 +441,22 @@ public class SiteApi {
     private static Result playerContent(@NonNull String key, @NonNull String flag, @NonNull String id, int playerType, @NonNull Source source, boolean stopSource, @Nullable PreparedVodPlayer prepared) throws Exception {
         SpiderDebug.log("player", "key=%s,flag=%s,id=%s", key, flag, id);
         if (stopSource) source.stop();
-        if (WebHomeInlineVodStore.KEY.equals(key)) return WebHomeInlineVodStore.player(flag, id);
+        if (WebHomeInlineVodStore.KEY.equals(key)) {
+            Result result = WebHomeInlineVodStore.player(flag, id);
+            PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.INLINE);
+            return result;
+        }
         Site site = VodConfig.get().getSite(key);
         String requestId = PUSH.equals(key) ? resolvePushPlayerUrl(id) : id;
         if (PUSH.equals(key) && (site.isEmpty() || isLocalFileUrl(requestId))) return pushPlayer(flag, requestId, playerType, source);
+        Result preparedResult = prepared == null ? null : Result.fromJson(prepared.raw());
+        LocalProxyPreloadPolicy.Origin proxyOrigin = prepared == null ? null : LOCAL_PROXY_RAW.get(prepared);
         boolean usePrepared = prepared != null && !PUSH.equals(key)
                 && com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
                 && prepared.matches(site, key, flag, id, playerType)
-                && isDirectPreparedResult(Result.fromJson(prepared.raw()), flag);
+                && (proxyOrigin != null && isPreparedLocalProxyOrigin(prepared, proxyOrigin)
+                || isSafeRawPreparedResult(preparedResult, flag));
+        if (!usePrepared) releaseLocalProxyPrepared(prepared);
         if (site.getType() == 3) {
             String fallbackReason;
             try {
@@ -452,23 +467,28 @@ public class SiteApi {
                         : playerSpider.playerContent(flag, requestId, VodConfig.get().getFlags());
                 SpiderDebug.log("player", playerContent);
                 Result result = Result.fromJson(playerContent);
+                if (result != null && !result.getList().isEmpty() && result.getList().get(0) != null) result.getList().get(0).setFlags();
                 if (shouldFallbackPushSiteResult(key, result)) {
                     fallbackReason = result == null ? "" : result.getMsg();
                 } else {
                     if (result.getFlag().isEmpty()) result.setFlag(flag);
-                    result.setUrl(source.fetch(result, playerType));
+                    PlaybackInputDiagnostics.source(result, usePrepared ? PlaybackInputDiagnostics.Branch.PREPARED_SPIDER : PlaybackInputDiagnostics.Branch.SPIDER);
+                    try { result.setUrl(source.fetch(result, playerType)); }
+                    catch (Exception failure) { if (usePrepared) releaseLocalProxyPrepared(prepared); throw failure; }
                     result.setHeader(site.getHeader());
                     result.setKey(key);
-                    if (usePrepared && !isDirectPreparedResult(result, flag))
-                        return playerContent(key, flag, id, playerType, source, false, null);
-                    if (usePrepared && com.fongmi.android.tv.BuildConfig.DEBUG)
-                        android.util.Log.i("E-SP14-RESOLVE", "candidate_consumed");
+                    PlaybackInputDiagnostics.processed(result);
+                    if (usePrepared) {
+                        adoptLocalProxyPrepared(prepared);
+                        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_consumed");
+                    }
                     return result;
                 }
             } catch (Exception e) {
                 if (PUSH.equals(key)) fallbackReason = e.getMessage();
                 else throw e;
             }
+            if (usePrepared) releaseLocalProxyPrepared(prepared);
             return fallbackPushPlayer(flag, requestId, playerType, fallbackReason, source);
         } else if (site.getType() == 4) {
             String fallbackReason;
@@ -479,30 +499,37 @@ public class SiteApi {
                 String playerContent = usePrepared ? prepared.raw() : call(site, params);
                 SpiderDebug.log("player", playerContent);
                 Result result = Result.fromJson(playerContent);
+                if (result != null && !result.getList().isEmpty() && result.getList().get(0) != null) result.getList().get(0).setFlags();
                 if (shouldFallbackPushSiteResult(key, result)) {
                     fallbackReason = result == null ? "" : result.getMsg();
                 } else {
                     if (result.getFlag().isEmpty()) result.setFlag(flag);
-                    result.setUrl(source.fetch(result, playerType));
+                    PlaybackInputDiagnostics.source(result, usePrepared ? PlaybackInputDiagnostics.Branch.PREPARED_API : PlaybackInputDiagnostics.Branch.API);
+                    try { result.setUrl(source.fetch(result, playerType)); }
+                    catch (Exception failure) { if (usePrepared) releaseLocalProxyPrepared(prepared); throw failure; }
                     result.setHeader(site.getHeader());
-                    if (usePrepared) result.setKey(key);
-                    if (usePrepared && !isDirectPreparedResult(result, flag))
-                        return playerContent(key, flag, id, playerType, source, stopSource, null);
-                    if (usePrepared && com.fongmi.android.tv.BuildConfig.DEBUG)
-                        android.util.Log.i("E-SP14-RESOLVE", "candidate_consumed");
+                    PlaybackInputDiagnostics.processed(result);
+                    if (usePrepared) {
+                        adoptLocalProxyPrepared(prepared);
+                        result.setKey(key);
+                        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_consumed");
+                    }
                     return result;
                 }
             } catch (Exception e) {
                 if (PUSH.equals(key)) fallbackReason = e.getMessage();
                 else throw e;
             }
+            if (usePrepared) releaseLocalProxyPrepared(prepared);
             return fallbackPushPlayer(flag, requestId, playerType, fallbackReason, source);
         } else if (site.isEmpty() && "push_agent".equals(key)) {
             Result result = new Result();
             result.setUrl(id);
             result.setParse(0);
             result.setFlag(flag);
+            PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.PUSH);
             result.setUrl(source.fetch(result, playerType));
+            PlaybackInputDiagnostics.processed(result);
             SpiderDebug.log("player", result.toString());
             return result;
         } else {
@@ -512,7 +539,9 @@ public class SiteApi {
             result.setHeader(site.getHeader());
             result.setPlayUrl(site.getPlayUrl());
             result.setParse(Sniffer.isVideoFormat(requestId) && result.getPlayUrl().isEmpty() ? 0 : 1);
+            PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.DIRECT);
             result.setUrl(source.fetch(result, playerType));
+            PlaybackInputDiagnostics.processed(result);
             SpiderDebug.log("player", result.toString());
             return result;
         }
@@ -699,7 +728,19 @@ public class SiteApi {
 
     public record PreparedVodPlayer(Site site, int siteType, String key, String api, String ext, String flag, String id,
                                        int cid, Map<String, String> headers, List<String> vipFlags, long created,
-                                       String raw, @Nullable VerifiedVodMedia verifiedMedia) {
+                                       String raw, @Nullable VerifiedVodMedia verifiedMedia, @Nullable String sourceRevision) {
+        public PreparedVodPlayer {
+            headers = Map.copyOf(headers);
+            vipFlags = List.copyOf(vipFlags);
+        }
+
+        public PreparedVodPlayer(Site site, int siteType, String key, String api, String ext, String flag, String id,
+                                 int cid, Map<String, String> headers, List<String> vipFlags, long created, String raw,
+                                 @Nullable VerifiedVodMedia verifiedMedia) {
+            this(site, siteType, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verifiedMedia,
+                    BaseLoader.currentPreloadRevision(site));
+        }
+
         public PreparedVodPlayer(Site site, int siteType, String key, String api, String ext, String flag, String id,
                                  int cid, Map<String, String> headers, List<String> vipFlags, long created, String raw) {
             this(site, siteType, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, null);
@@ -713,7 +754,8 @@ public class SiteApi {
         }
 
         private boolean matchesScope(Site live, String key, String flag, String id, int playerType) {
-            return playerType == PlayerSetting.EXO && site == live && siteType == live.getType() && cid == VodConfig.getCid() && this.key.equals(key) && this.flag.equals(flag) && this.id.equals(id)
+            return (playerType == PlayerSetting.EXO || playerType == PlayerSetting.MPV) && site == live && siteType == live.getType() && cid == VodConfig.getCid() && this.key.equals(key) && this.flag.equals(flag) && this.id.equals(id)
+                    && sourceRevision != null && sourceRevision.equals(BaseLoader.currentPreloadRevision(live))
                     && api.equals(live.getApi()) && ext.equals(live.getExt()) && headers.equals(live.getHeader())
                     && vipFlags.equals(VodConfig.get().getFlags()) && live.getPlayUrl().isEmpty();
         }
@@ -731,9 +773,13 @@ public class SiteApi {
 
     @Nullable
     public static Result prepareExoPlaylistResult(PreparedVodPlayer prepared, java.util.function.Consumer<okhttp3.Call> ownCall, boolean verifyManifest) {
-        if (!canReuseExoPlaylistResult(prepared)) return null;
+        if (!canReuseExoPlaylistResult(prepared) || RAW_ONLY_PREPARED.containsKey(prepared)) return null;
         Result result = Result.fromJson(prepared.raw());
-        if (!hasDirectPreparedFields(result, prepared.flag()) || result.hasPosition()) return null;
+        if (!hasDirectPreparedFields(result, prepared.flag())) return null;
+        if (result.hasPosition()) {
+            queueProbe(PreparedResultRejection.POSITION_PRESENT);
+            return null;
+        }
         String value = result.getRealUrl();
         HttpUrl url = HttpUrl.parse(value);
         var verified = prepared.verifiedMedia();
@@ -766,9 +812,13 @@ public class SiteApi {
 
     @Nullable
     public static Result prepareMpvPlaylistResult(PreparedVodPlayer prepared) {
-        if (!canReuseExoPlaylistResult(prepared) || prepared.verifiedMedia() != null) return null;
+        if (!canReuseExoPlaylistResult(prepared) || prepared.verifiedMedia() != null || RAW_ONLY_PREPARED.containsKey(prepared)) return null;
         Result result = Result.fromJson(prepared.raw());
-        if (!isMpvPreparedCandidate(result, prepared.flag()) || result.hasPosition()) return null;
+        if (!isMpvPreparedCandidate(result, prepared.flag())) return null;
+        if (result.hasPosition()) {
+            queueProbe(PreparedResultRejection.POSITION_PRESENT);
+            return null;
+        }
         result.setKey(prepared.key());
         result.setHeader(prepared.headers());
         PREPARED_MEDIA.put(result, true);
@@ -801,12 +851,24 @@ public class SiteApi {
     @Nullable
     private static VerifiedVodMedia verifyVodMedia(Result result, String flag, Map<String, String> siteHeaders,
                                                      @Nullable Consumer<Call> ownProbe) {
-        if (ownProbe == null || !hasDirectPreparedFields(result, flag) || result.hasPosition()) return null;
+        if (ownProbe == null || !hasDirectPreparedFields(result, flag)) return null;
+        if (result.hasPosition()) {
+            queueProbe(PreparedResultRejection.POSITION_PRESENT);
+            return null;
+        }
         HttpUrl url = preparedHttpUrl(result.getRealUrl());
-        if (!isSafePreparedTarget(url)) return null;
+        if (url == null) {
+            queueProbe(PreparedResultRejection.DESTINATION_SHAPE);
+            return null;
+        }
+        if (!isSafePreparedTarget(url)) {
+            queueProbe(PreparedResultRejection.DESTINATION_POLICY);
+            return null;
+        }
         result.setHeader(siteHeaders);
         Map<String, String> headers = mediaProbeHeaders(result);
         VodDetection detection = probeVodPrefix(url, headers, ownProbe);
+        if (detection == null) queueProbe(PreparedResultRejection.MEDIA_PROBE_FAILED);
         String kind = detection == null ? "unknown" : isHls(detection.format()) ? "hls" : "progressive";
         SpiderDebug.log("exo-next-episode", "actor=prepare phase=vod_prefix kind=%s outcome=%s", kind, detection == null ? "rejected" : "accepted");
         if (detection == null && isHls(result.getFormat())) detection = new VodDetection(result.getFormat(), null);
@@ -824,6 +886,7 @@ public class SiteApi {
                     .callTimeout(3, TimeUnit.SECONDS).dns(host -> preparedMediaAddresses(dns.lookup(host), null));
             // Match playback's request rules without inheriting its TLS or connection pool.
             builder.interceptors().addAll(player.interceptors());
+            OkHttp.withoutRedirects(builder);
             builder.networkInterceptors().addAll(player.networkInterceptors());
             isolatePreparedInterceptors(builder, url);
             var client = builder.addInterceptor(chain -> followPreparedRedirects(chain, null, true)).addNetworkInterceptor(chain -> {
@@ -984,12 +1047,19 @@ public class SiteApi {
     public static PreparedVodPlayer preloadPythonPlayer(String key, String flag, String id,
                                                             VodResolveClient client, @Nullable Consumer<Call> ownMediaProbe)
             throws InterruptedException {
-        return preloadPythonPlayer(key, flag, id, client, ownMediaProbe, false);
+        return preloadPythonPlayer(key, flag, id, client, ownMediaProbe, false, null);
     }
 
     @Nullable
     public static PreparedVodPlayer preloadPythonPlayer(String key, String flag, String id,
             VodResolveClient client, @Nullable Consumer<Call> ownMediaProbe, boolean mpv) throws InterruptedException {
+        return preloadPythonPlayer(key, flag, id, client, ownMediaProbe, mpv, null);
+    }
+
+    @Nullable
+    public static PreparedVodPlayer preloadPythonPlayer(String key, String flag, String id,
+            VodResolveClient client, @Nullable Consumer<Call> ownMediaProbe, boolean mpv,
+            @Nullable String localProxyOrigin) throws InterruptedException {
         Site site = VodConfig.get().getSite(key);
         if (!BaseLoader.get().supportsPythonPreload(site) || !site.getPlayUrl().isEmpty()) return null;
         String api = site.getApi();
@@ -1000,15 +1070,39 @@ public class SiteApi {
         byte[] script = BaseLoader.get().verifiedPreloadScript(site);
         if (script == null) return null;
         String extend = "[]".equals(ext.trim()) ? "{}" : ext;
-        String raw = client.resolve(new VodResolveClient.Request(script, key, extend, flag, id, vipFlags));
-        if (raw == null || raw.length() > 64 * 1024) { queueProbe("worker_result_unavailable"); return null; }
-        Result result = Result.fromJson(raw);
+        String revision = BaseLoader.scriptRevision(script);
+        if (revision == null) return null;
+        String raw = client.resolve(new VodResolveClient.Request(script, key, extend, flag, id, vipFlags,
+                localProxyOrigin != null));
+        if (raw == null || raw.length() > 64 * 1024) { queueProbe(PreparedResultRejection.WORKER_RESULT_UNAVAILABLE); return null; }
         long created = SystemClock.elapsedRealtime();
+        Result result = Result.fromJson(raw);
+        if (Thread.currentThread().isInterrupted() || !isSafeRawPreparedResult(result, flag, localProxyOrigin)) return null;
+        var probes = new ArrayList<Call>();
+        Consumer<Call> ownProbe = ownMediaProbe == null ? null : call -> { probes.add(call); ownMediaProbe.accept(call); };
         boolean direct = mpv ? isMpvPreparedCandidate(result, flag) : isDirectPreparedResult(result, flag);
-        VerifiedVodMedia verified = mpv ? null : verifyVodMedia(result, flag, headers, ownMediaProbe);
-        if (!direct && verified == null) { queueProbe("direct_result_declined"); return null; }
-        var prepared = new PreparedVodPlayer(site, 3, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified);
+        VerifiedVodMedia verified = mpv ? null : verifyVodMedia(result, flag, headers, ownProbe);
+        if (Thread.currentThread().isInterrupted() || probes.stream().anyMatch(Call::isCanceled)) return null;
+        var prepared = new PreparedVodPlayer(site, 3, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified, revision);
+        LocalProxyPreloadPolicy.Origin proxyOrigin = LocalProxyPreloadPolicy.proxyOrigin(localProxyOrigin);
+        if (verified == null && proxyOrigin != null
+                && LocalProxyPreloadPolicy.sameProxyOrigin(proxyOrigin, result.getRealUrl())) {
+            LOCAL_PROXY_RAW.put(prepared, proxyOrigin);
+        }
+        if (verified == null && (!direct || !mpv && ownMediaProbe != null)) {
+            RAW_ONLY_PREPARED.put(prepared, true);
+            logRawQueueDisposition(localProxyOrigin != null);
+        }
         return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
+    }
+
+    private static void logRawQueueDisposition(boolean proxySourceRetained) {
+        if (proxySourceRetained) {
+            SpiderDebug.log("exo-next-episode",
+                    "actor=prepare phase=proxy_source_result_retained purpose=proxy_registration");
+        } else {
+            queueProbe(PreparedResultRejection.RAW_ONLY_QUEUE_INELIGIBLE);
+        }
     }
 
     public static boolean supportsTypeFourPreload(String key) {
@@ -1047,6 +1141,8 @@ public class SiteApi {
         String api = site.getApi();
         String ext = site.getExt();
         if (ext.length() > 1000) return null;
+        String revision = BaseLoader.currentPreloadRevision(site);
+        if (revision == null) return null;
         int cid = VodConfig.getCid();
         Map<String, String> headers = Map.copyOf(site.getHeader());
         List<String> vipFlags = List.copyOf(VodConfig.get().getFlags());
@@ -1076,21 +1172,45 @@ public class SiteApi {
                 if (body.contentLength() > 65_536) return null;
                 raw = body.string();
             }
-            Result result = Result.fromJson(raw);
             long created = SystemClock.elapsedRealtime();
+            Result result = Result.fromJson(raw);
+            if (call.isCanceled() || Thread.currentThread().isInterrupted() || !isSafeRawPreparedResult(result, flag)) return null;
+            var probes = new ArrayList<Call>();
+            Consumer<Call> ownProbe = ownMediaProbe == null ? null : probe -> { probes.add(probe); ownMediaProbe.accept(probe); };
             boolean direct = mpv ? isMpvPreparedCandidate(result, flag) : isDirectPreparedResult(result, flag);
-            VerifiedVodMedia verified = mpv ? null : verifyVodMedia(result, flag, headers, ownMediaProbe);
-            if (!direct && verified == null) return null;
-            if (result.hasPosition()) return null;
-            var prepared = new PreparedVodPlayer(site, 4, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified);
+            VerifiedVodMedia verified = mpv ? null : verifyVodMedia(result, flag, headers, ownProbe);
+            if (call.isCanceled() || Thread.currentThread().isInterrupted() || probes.stream().anyMatch(Call::isCanceled)) return null;
+            var prepared = new PreparedVodPlayer(site, 4, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, verified, revision);
+            if (verified == null && (!direct || !mpv && ownMediaProbe != null)) {
+                RAW_ONLY_PREPARED.put(prepared, true);
+                queueProbe(PreparedResultRejection.RAW_ONLY_QUEUE_INELIGIBLE);
+            }
             return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
         } catch (IOException | RuntimeException refused) {
             return null;
         }
     }
 
-    private static void queueProbe(String phase) {
-        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", phase);
+    private enum PreparedResultRejection {
+        WORKER_RESULT_UNAVAILABLE,
+        RESULT_MISSING,
+        RESULT_MESSAGE,
+        RESULT_FLAG_MISMATCH,
+        PARSE_REQUIRED,
+        DRM_PRESENT,
+        PLAY_URL_PRESENT,
+        MULTI_URL,
+        POSITION_PRESENT,
+        DESTINATION_SHAPE,
+        DESTINATION_POLICY,
+        MEDIA_PROBE_FAILED,
+        RAW_ONLY_QUEUE_INELIGIBLE,
+        RESULT_INCOMPATIBLE
+    }
+
+    private static void queueProbe(PreparedResultRejection reason) {
+        SpiderDebug.log("exo-next-episode", "actor=prepare phase=result_rejected reason=%s", reason.name());
+        if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.d("P12-MPV-QUEUE", reason.name());
     }
 
     private static boolean isMpvPreparedCandidate(Result result, String flag) {
@@ -1101,12 +1221,167 @@ public class SiteApi {
         return hasDirectPreparedFields(result, flag) && isRemoteDirectUrl(result.getRealUrl());
     }
 
-    private static boolean hasDirectPreparedFields(Result result, String flag) {
-        if (result == null || result.hasMsg()) return false;
+    private static boolean isSafeRawPreparedResult(Result result, String flag) {
+        return isSafeRawPreparedResult(result, flag, null);
+    }
+
+    private static boolean isSafeRawPreparedResult(Result result, String flag, @Nullable String localProxyOrigin) {
+        if (!hasMatchingPreparedResult(result, flag) || result.getUrl().getValues().isEmpty()) return false;
+        LocalProxyPreloadPolicy.Origin proxy = LocalProxyPreloadPolicy.proxyOrigin(localProxyOrigin);
+        for (var value : result.getUrl().getValues()) {
+            String address = value.getV();
+            if (address.isEmpty()) return false;
+            String targetAddress = result.getPlayUrl() + address;
+            if (proxy != null && LocalProxyPreloadPolicy.sameProxyOrigin(proxy, targetAddress)) continue;
+            HttpUrl target = preparedHttpUrl(targetAddress);
+            if (target == null) {
+                queueProbe(PreparedResultRejection.DESTINATION_SHAPE);
+                return false;
+            }
+            if (!isSafePreparedTarget(target)) {
+                queueProbe(PreparedResultRejection.DESTINATION_POLICY);
+                return false;
+            }
+        }
+        String real = result.getPlayUrl() + result.getUrl().v();
+        return (proxy != null && LocalProxyPreloadPolicy.sameProxyOrigin(proxy, real))
+                || preparedHttpUrl(result.getRealUrl()) != null;
+    }
+
+    @Nullable
+    public static PreparedVodPlayer bindLocalProxyPrepared(PreparedVodPlayer source, Result rewritten,
+            LocalProxyPreloadTask task, String currentProxyUri) {
+        var origin = LocalProxyPreloadPolicy.proxyOrigin(currentProxyUri);
+        if (origin == null || rewritten == null || !hasMatchingPreparedResult(rewritten, source.flag())) return null;
+        for (var value : rewritten.getUrl().getValues())
+            if (!LocalProxyPreloadPolicy.sameProxyOrigin(origin, rewritten.getPlayUrl() + value.getV())) return null;
+        if (!LocalProxyPreloadPolicy.sameProxyOrigin(origin, rewritten.getRealUrl())) return null;
+        var prepared = new PreparedVodPlayer(source.site(), source.siteType(), source.key(), source.api(),
+                source.ext(), source.flag(), source.id(), source.cid(), source.headers(), source.vipFlags(),
+                source.created(), App.gson().toJson(rewritten), null, source.sourceRevision());
+        RAW_ONLY_PREPARED.put(prepared, true);
+        LOCAL_PROXY_RAW.put(prepared, origin);
+        LOCAL_PROXY_TASKS.put(prepared, task);
+        return prepared;
+    }
+
+    @Nullable
+    public static Result prepareLocalProxyQueueResult(PreparedVodPlayer prepared) {
+        var task = prepared == null ? null : LOCAL_PROXY_TASKS.get(prepared);
+        if (task == null || task.warmedBytes() <= 0 || !canReuseExoPlaylistResult(prepared)
+                || !isPreparedLocalProxyOrigin(prepared, task.playbackUrl())) return null;
+        Result result = Result.fromJson(prepared.raw());
+        if (!hasDirectPreparedFields(result, prepared.flag()) || result.hasPosition()
+                || !java.util.Objects.equals(task.playbackUrl(), result.getRealUrl())
+                || !androidx.media3.common.MimeTypes.VIDEO_MP4.equals(result.getFormat())) return null;
+        result.setKey(prepared.key());
+        result.setHeader(prepared.headers());
+        LOCAL_QUEUE_SOURCES.put(result, prepared);
+        return result;
+    }
+
+    public static boolean isLocalProxyQueueResult(@Nullable Result result) {
+        var source = result == null ? null : LOCAL_QUEUE_SOURCES.get(result);
+        return source != null && result.getRealUrl().equals(Result.fromJson(source.raw()).getRealUrl());
+    }
+
+    public static Result refreshLocalProxyQueueResult(Result result, int playerType) throws Exception {
+        var source = isLocalProxyQueueResult(result) ? LOCAL_QUEUE_SOURCES.get(result) : null;
+        if (source == null) throw new PreparedTransportRefused();
+        return playerContent(source.key(), source.flag(), source.id(), playerType);
+    }
+
+    @Nullable
+    public static LocalProxyPreloadTask.QueueLease leaseLocalProxyQueue(PreparedVodPlayer prepared,
+            String mediaId, java.util.function.BooleanSupplier permission) throws IOException {
+        return leaseLocalProxyQueue(prepared, mediaId, permission, () -> true);
+    }
+
+    @Nullable
+    public static LocalProxyPreloadTask.QueueLease leaseLocalProxyQueue(PreparedVodPlayer prepared,
+            String mediaId, java.util.function.BooleanSupplier permission, java.util.function.BooleanSupplier handoffPermission) throws IOException {
+        if (prepareLocalProxyQueueResult(prepared) == null) return null;
+        var task = LOCAL_PROXY_TASKS.get(prepared);
+        var session = com.fongmi.android.tv.player.PlaybackAutoContextStore.process().snapshot().session();
+        return task == null ? null : task.queueLease(mediaId, permission,
+                () -> canReuseExoPlaylistResult(prepared) && handoffPermission.getAsBoolean()
+                        && session.equals(com.fongmi.android.tv.player.PlaybackAutoContextStore.process().snapshot().session()));
+    }
+
+    public static long localProxyWarmedBytes(@Nullable PreparedVodPlayer prepared) {
+        var task = prepared == null ? null : LOCAL_PROXY_TASKS.get(prepared);
+        return task == null ? 0 : task.warmedBytes();
+    }
+
+    private static void adoptLocalProxyPrepared(PreparedVodPlayer prepared) {
+        var task = LOCAL_PROXY_TASKS.remove(prepared);
+        if (task != null) task.adopt();
+    }
+
+    public static void releaseLocalProxyPrepared(@Nullable PreparedVodPlayer prepared) {
+        var task = prepared == null ? null : LOCAL_PROXY_TASKS.remove(prepared);
+        if (task == null) return;
+        LOCAL_PROXY_RAW.remove(prepared);
+        RAW_ONLY_PREPARED.remove(prepared);
+        task.close();
+    }
+
+    public static boolean isLocalProxyPreparedResult(@Nullable PreparedVodPlayer prepared) {
+        return prepared != null && LOCAL_PROXY_RAW.containsKey(prepared);
+    }
+
+    public static boolean isPreparedLocalProxyOrigin(PreparedVodPlayer prepared, @Nullable String localProxyUri) {
+        return isPreparedLocalProxyOrigin(prepared, LocalProxyPreloadPolicy.proxyOrigin(localProxyUri));
+    }
+
+    private static boolean isPreparedLocalProxyOrigin(PreparedVodPlayer prepared,
+            @Nullable LocalProxyPreloadPolicy.Origin supplied) {
+        LocalProxyPreloadPolicy.Origin captured = prepared == null ? null : LOCAL_PROXY_RAW.get(prepared);
+        Result raw = prepared == null ? null : Result.fromJson(prepared.raw());
+        if (captured == null || !captured.equals(supplied) || raw == null
+                || !isSafeRawPreparedResult(raw, prepared.flag(), raw.getRealUrl())
+                || !LocalProxyPreloadPolicy.sameProxyOrigin(captured, raw.getRealUrl())) return false;
+        for (var value : raw.getUrl().getValues())
+            if (!LocalProxyPreloadPolicy.sameProxyOrigin(captured, raw.getPlayUrl() + value.getV())) return false;
+        return true;
+    }
+
+    private static boolean hasMatchingPreparedResult(Result result, String flag) {
+        if (result == null) {
+            queueProbe(PreparedResultRejection.RESULT_MISSING);
+            return false;
+        }
+        if (result.hasMsg()) {
+            queueProbe(PreparedResultRejection.RESULT_MESSAGE);
+            return false;
+        }
         if (result.getFlag().isEmpty()) result.setFlag(flag);
-        return flag.equals(result.getFlag()) && !result.needParse() && !result.shouldUseParse()
-                && result.getDrm() == null && result.getPlayUrl().isEmpty() && !result.getUrl().isMulti()
-                && result.getSubs().isEmpty() && result.getDanmaku().isEmpty();
+        if (!flag.equals(result.getFlag())) {
+            queueProbe(PreparedResultRejection.RESULT_FLAG_MISMATCH);
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean hasDirectPreparedFields(Result result, String flag) {
+        if (!hasMatchingPreparedResult(result, flag)) return false;
+        if (result.needParse() || result.shouldUseParse()) {
+            queueProbe(PreparedResultRejection.PARSE_REQUIRED);
+            return false;
+        }
+        if (result.getDrm() != null) {
+            queueProbe(PreparedResultRejection.DRM_PRESENT);
+            return false;
+        }
+        if (!result.getPlayUrl().isEmpty()) {
+            queueProbe(PreparedResultRejection.PLAY_URL_PRESENT);
+            return false;
+        }
+        if (result.getUrl().isMulti()) {
+            queueProbe(PreparedResultRejection.MULTI_URL);
+            return false;
+        }
+        return true;
     }
 
     public static boolean isRemoteDirectUrl(String value) {
@@ -1176,8 +1451,7 @@ public class SiteApi {
     public static okhttp3.OkHttpClient preparedMediaClient(okhttp3.OkHttpClient player, HttpUrl episode,
                                                             @Nullable String mediaId) {
         var dns = player.dns();
-        var builder = player.newBuilder().proxy(java.net.Proxy.NO_PROXY).connectionPool(new okhttp3.ConnectionPool())
-                .followRedirects(false).followSslRedirects(false)
+        var builder = OkHttp.withoutRedirects(player.newBuilder()).proxy(java.net.Proxy.NO_PROXY).connectionPool(new okhttp3.ConnectionPool())
                 .dns(host -> preparedMediaAddresses(dns.lookup(host), mediaId));
         isolatePreparedInterceptors(builder, episode);
         builder.interceptors().add(0, chain -> chain.proceed(scopeEpisodeHeaders(chain.request(), episode)));

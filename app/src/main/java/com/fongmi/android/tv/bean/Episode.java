@@ -26,6 +26,8 @@ public class Episode implements Parcelable, Diffable<Episode> {
     private int index;
     private int number;
     private boolean selected;
+    private boolean generatedLabel;
+    private transient com.fongmi.android.tv.playback.vod.EpisodeLabel label;
     private TmdbEpisode tmdbEpisode;
     private transient boolean tmdbEpisodeMapped;
 
@@ -45,6 +47,7 @@ public class Episode implements Parcelable, Diffable<Episode> {
         this.url = in.readString();
         this.number = in.readInt();
         this.selected = in.readByte() != 0;
+        this.generatedLabel = in.readByte() != 0;
     }
 
     public static Episode create(String name, String url) {
@@ -61,6 +64,20 @@ public class Episode implements Parcelable, Diffable<Episode> {
 
     public void setName(String name) {
         this.name = name;
+        this.label = null;
+    }
+
+    public boolean isGeneratedLabel() {
+        return generatedLabel;
+    }
+
+    public void setGeneratedLabel(boolean generatedLabel) {
+        this.generatedLabel = generatedLabel;
+    }
+
+    public com.fongmi.android.tv.playback.vod.EpisodeLabel getLabel() {
+        if (label == null) label = com.fongmi.android.tv.playback.vod.EpisodeLabelParser.parse(getName());
+        return label;
     }
 
     public String getDesc() {
@@ -303,6 +320,7 @@ public class Episode implements Parcelable, Diffable<Episode> {
         if (Trans.pass()) return this;
         this.name = Trans.s2t(name);
         this.desc = Trans.s2t(desc);
+        this.label = null;
         return this;
     }
 
@@ -330,6 +348,7 @@ public class Episode implements Parcelable, Diffable<Episode> {
         dest.writeString(this.url);
         dest.writeInt(this.number);
         dest.writeByte(this.selected ? (byte) 1 : (byte) 0);
+        dest.writeByte(this.generatedLabel ? (byte) 1 : (byte) 0);
     }
 
     @Override

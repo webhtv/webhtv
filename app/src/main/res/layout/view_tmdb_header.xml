@@ -508,6 +508,14 @@
         android:visibility="gone"
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
+    <com.fongmi.android.tv.ui.custom.MetadataCommentsView
+        android:id="@+id/tmdbCommentsSection"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="4dp"
+        android:layout_marginTop="16dp"
+        android:visibility="gone" />
+
     <!-- 海报标题 -->
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/tmdbPostersLabel"
