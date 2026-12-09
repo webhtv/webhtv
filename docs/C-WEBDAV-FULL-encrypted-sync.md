@@ -256,4 +256,4 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 - 四张真实 Robolectric Android View 的 After-only 捕获已检查：app/build/reports/webdav-ui/after-{en|zh-rCN}-{plain|encrypted}.png（960×1080）；没有可靠 Before，按用户确认使用 After-only。英文和简中均明确默认不加密及服务器可读风险；开关状态和加密口令字段显隐正确。
 - 独立只读复审已回查并确认修复此前提出的旧调度回调、隐藏口令、冲突操作模式不一致、成功时间标签和明文格式诊断问题；新增模式隔离、条件写、流限额/取消、格式损坏、文件、墓碑、配置和队列测试均通过。`git diff --check` 与任务守卫范围/保护路径检查通过；既有 35 个 app/.cxx/ 受保护路径未纳入提交。
 - 风险已显式路由并处理：默认明文会让 WebDAV 服务器读取同步载荷（设置页警示 HTTPS 与可信端点）；加密模式由用户启用，所有设备须用同一口令，口令遗失不可恢复；切换模式保留另一模式远端数据且不迁移、不删除；本次不承诺 PC/Android 格式互通。没有未解决的已知审阅缺陷。
-- 当前唯一下一步：按既有 C-WEBDAV-FULL guard 运行 `finish --verified` 原子提交及本地 annotated recovery tag；不推送。
+- 实现已按 guard 原子提交：`99d5620df711c0b5092f71c836cf13b669610ca6`（Add optional WebDAV payload encryption）；本地 annotated recovery tag：`recovery/C-WEBDAV-FULL/20261209160239-99d5620df711`。没有推送。以下文档闭合提交仅补录本次提交与恢复标签，不包含实现变更。
