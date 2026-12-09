@@ -14,6 +14,8 @@ import com.fongmi.android.tv.webdav.WebDavJournal.Baseline;
 import static com.fongmi.android.tv.webdav.WebDavProtocolState.*;
 
 public final class WebDavEngine {
+    interface CommitAction { void run() throws Exception; }
+    interface RecoveryCommit { void run(CommitAction save) throws Exception; }
     private static final String INDEX_CONTEXT = "manifest-v2";
     private static final int MAX_ATTEMPTS = 4;
     private static final long RUN_NANOS = TimeUnit.MINUTES.toNanos(20);
@@ -23,6 +25,9 @@ public final class WebDavEngine {
     private final char[] passphrase;
     private final String deviceId;
     private Map<String, Ticket> tickets = Collections.emptyMap();
+    private Set<WebDavModule> rebuildModules;
+    private long rebuildGeneration;
+    private byte[] rebuildHash;
     private byte[] cachedSalt;
     private volatile WebDavCrypto cachedCrypto;
     private long deadline;
@@ -48,6 +53,21 @@ public final class WebDavEngine {
     }
 
     public synchronized WebDavRunResult run(Set<WebDavModule> modules, Map<String, WebDavConflict.Choice> resolutions) throws Exception {
+        return run(modules, resolutions, false, null);
+    }
+
+    public synchronized WebDavRunResult rebuild(Set<WebDavModule> modules) throws Exception {
+        return rebuild(modules, CommitAction::run);
+    }
+
+    synchronized WebDavRunResult rebuild(Set<WebDavModule> modules, RecoveryCommit commit) throws Exception {
+        return run(modules, Collections.emptyMap(), true, Objects.requireNonNull(commit));
+    }
+
+    private WebDavRunResult run(Set<WebDavModule> modules, Map<String, WebDavConflict.Choice> resolutions, boolean rebuild, RecoveryCommit commit) throws Exception {
+        boolean permitted = rebuild && rebuildModules != null && rebuildModules.equals(modules);
+        rebuildModules = null;
+        if (rebuild && !permitted) throw refresh();
         deadline = System.nanoTime() + RUN_NANOS;
         transport.resetTransferCounts();
         try {
@@ -62,7 +82,7 @@ public final class WebDavEngine {
                  FileLock lock = guard.getChannel().tryLock()) {
                 if (lock == null) throw new IOException("Another sync run is active");
                 clearAbandonedStages();
-                return execute(selected, choices, expected).withTransfers(transport.uploadedFiles(), transport.downloadedFiles());
+                return execute(selected, choices, expected, rebuild, commit).withTransfers(transport.uploadedFiles(), transport.downloadedFiles());
             } catch (OverlappingFileLockException e) { throw new IOException("Another sync run is active"); }
         } finally {
             for (byte[] data : inlineBuffers) Arrays.fill(data, (byte) 0);
@@ -74,10 +94,11 @@ public final class WebDavEngine {
     }
 
     private WebDavRunResult execute(Set<WebDavModule> selected, Map<String, WebDavConflict.Choice> choices,
-            Map<String, Ticket> expected) throws Exception {
+            Map<String, Ticket> expected, boolean rebuild, RecoveryCommit commit) throws Exception {
         byte[] namespace = transport.namespace();
         WebDavJournal probe = new WebDavJournal(directory, namespace, new byte[16], deviceId, transport.encrypted());
         WebDavTransport.Fetched fetched = transport.fetch(this::check);
+        if (rebuild && fetched.bytes != null) throw refresh();
         byte[] salt = transport.encrypted() ? fetched.bytes == null ? probe.exists() ? probe.readSalt() : WebDavCrypto.salt() : salt(fetched.bytes) : new byte[16];
         WebDavJournal journal = new WebDavJournal(directory, namespace, salt, deviceId, transport.encrypted());
         boolean initialized = journal.exists();
@@ -94,7 +115,26 @@ public final class WebDavEngine {
         }
         WebDavCrypto crypto = crypto(salt);
         if (initialized) journal.load(crypto, this::check);
-        WebDavProtocolState remote = verify(fetched, journal, crypto);
+        WebDavProtocolState remote;
+        if (rebuild) {
+            if (!initialized || journal.generation != rebuildGeneration || !Arrays.equals(journal.manifestHash, rebuildHash)) throw refresh();
+            WebDavJournal previous = journal;
+            journal = new WebDavJournal(directory, namespace, salt, deviceId, transport.encrypted());
+            journal.generation = previous.generation;
+            journal.manifestHash = previous.manifestHash.clone();
+            journal.actor = newId();
+            remote = new WebDavProtocolState();
+            remote.generation = journal.generation;
+        } else {
+            if (fetched.bytes == null && journal.generation > 0) {
+                rebuildModules = EnumSet.copyOf(selected);
+                rebuildGeneration = journal.generation;
+                rebuildHash = journal.manifestHash.clone();
+                throw new WebDavDiagnostic.Failure(new WebDavDiagnostic(WebDavDiagnostic.Stage.READ_INDEX,
+                        WebDavDiagnostic.Reason.MISSING_INDEX, 404, WebDavDiagnostic.Etag.NOT_CHECKED));
+            }
+            remote = verify(fetched, journal, crypto);
+        }
         WebDavSnapshot initial = adapter.capture(selected);
         Map<String, Local> local = inspect(initial, selected);
         check();
@@ -102,6 +142,7 @@ public final class WebDavEngine {
             check();
             if (attempt != 0) {
                 fetched = transport.fetch(this::check);
+                if (rebuild && fetched.bytes != null) throw refresh();
                 if (transport.encrypted() && fetched.bytes != null && !Arrays.equals(salt, salt(fetched.bytes))) {
                     if (journal.generation != 0 || !choices.isEmpty()) throw new IOException("Remote encryption vault changed during sync");
                     // A simultaneous first writer established a different salt. No local item was acknowledged yet.
@@ -112,13 +153,14 @@ public final class WebDavEngine {
                     journal = replacement;
                     initialized = false;
                 }
-                remote = verify(fetched, journal, crypto);
+                if (!rebuild) remote = verify(fetched, journal, crypto);
             }
             if (!validChoices(choices, expected, initial, local, remote)) {
                 return new WebDavRunResult(false, 0, 0, 0, Collections.emptyList(), initial.warnings,
                         "Conflict versions changed. Sync again to refresh conflicts.");
             }
             Plan plan = plan(selected, choices, expected, initial, local, remote, journal);
+            if (rebuild) plan.changed = true;
             byte[] accepted = fetched.bytes;
             if (plan.changed) {
                 if (remote.generation == Long.MAX_VALUE) throw new IOException("Sync index generation limit exceeded");
@@ -140,7 +182,7 @@ public final class WebDavEngine {
                 WebDavTransport.Fetched confirmation = transport.fetch(this::check);
                 if (!Arrays.equals(accepted, confirmation.bytes) || !plan.changed && !Objects.equals(fetched.etag, confirmation.etag)) continue;
                 check();
-                return applyAndAcknowledge(selected, initial, local, plan, journal, crypto, accepted, upserts, deletes);
+                return applyAndAcknowledge(selected, initial, local, plan, journal, crypto, accepted, upserts, deletes, rebuild, commit);
             }
         }
         throw new IOException("The remote sync index changed repeatedly; retry sync");
@@ -159,6 +201,10 @@ public final class WebDavEngine {
             } finally { Arrays.fill(input, (char) 0); }
         }
         return cachedCrypto;
+    }
+
+    private static IOException refresh() {
+        return new IOException("Conflict versions changed. Sync again to refresh conflicts.");
     }
 
     private WebDavProtocolState verify(WebDavTransport.Fetched fetched, WebDavJournal journal, WebDavCrypto crypto) throws Exception {
@@ -595,7 +641,8 @@ public final class WebDavEngine {
     }
 
     private WebDavRunResult applyAndAcknowledge(Set<WebDavModule> selected, WebDavSnapshot initial, Map<String, Local> local, Plan plan,
-            WebDavJournal journal, WebDavCrypto crypto, byte[] accepted, Map<String, WebDavItem> upserts, Set<String> deletes) throws Exception {
+            WebDavJournal journal, WebDavCrypto crypto, byte[] accepted, Map<String, WebDavItem> upserts, Set<String> deletes,
+            boolean rebuild, RecoveryCommit commit) throws Exception {
         Set<String> requested = new HashSet<>(upserts.keySet());
         requested.addAll(deletes);
         Set<String> applied = Collections.emptySet();
@@ -638,10 +685,11 @@ public final class WebDavEngine {
         journal.complete.addAll(initial.completeModules);
         journal.complete.retainAll(after.completeModules);
         journal.observed(plan.state.generation, accepted == null ? null : sha256().digest(accepted));
-        journal.save(crypto, this::check);
         tickets = plan.tickets;
         List<String> warnings = new ArrayList<>(plan.warnings);
         boolean success = warnings.isEmpty() && plan.conflicts.isEmpty();
+        if (!rebuild) journal.save(crypto, this::check);
+        else if (success) commit.run(() -> journal.save(crypto, this::check));
         return new WebDavRunResult(success, plan.published, downloaded, deleted, plan.conflicts, warnings,
                 success ? "WebDAV sync complete" : !plan.conflicts.isEmpty() ? "WebDAV sync has conflicts" : "WebDAV sync completed with warnings");
     }

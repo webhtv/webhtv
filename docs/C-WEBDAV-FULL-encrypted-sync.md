@@ -1,5 +1,30 @@
 # C-WEBDAV-FULL — 当前项目全模块加密 WebDAV 同步
 
+## 2026-12-09 · 清空云端后的显式恢复（进行中）
+
+### Recovery anchor
+- Objective/acceptance: 普通同步在已有日志但清单缺失时准确报 missing_index；只经手动确认重建当前选中且可读取的数据，双模式保留本机数据/设置，失败不落盘清空日志，并发不能覆盖远端。随后普通同步无多余上传。
+- Scope/lane: standard；Engine、Diagnostic、RuntimePolicy、SyncManager、Dialog、EN/ZH webdav资源、Engine/Policy/Dialog/Manager测试及本文档；保护35个既有 app/.cxx 路径。基线 589133d6bd92546bc5d7582908e4565847ca93e5，分支 wt/silent1566-dev1。无真实服务/设备操作、无依赖/native改动、无推送。
+- Decision: 用户选“确认后重新建立同步”；HTTP404不是网络断开，也不能证明用户主动删除。拒绝静默恢复、移除防回退、删除残留对象和清空应用。仅当前引擎刚确认缺失清单的同设置/同选项一次性许可有效；恢复重查仍缺失才创建，竞争出现清单立即停止。恢复清单generation继续递增，已有日志只在回读验证及本机确认后替换。
+- Plan/status: 管理器终态修复独立红测2/2复现，commit hook/生命周期临界区实现；独立终审run2/2认可，无剩余可执行缺陷。最终定向验收 Engine42 + Policy6 + Manager11 + Dialog9 = 68 tests，零失败/错误（/tmp/webdav-recovery-terminal-green-r2.log）；Leanback ARM64 Debug BUILD SUCCESSFUL（/tmp/webdav-recovery-arm64-final.log）。Dialog覆盖中英文诊断、实际确认/取消、表单/权限/忙碌状态及生命周期过期；Manager覆盖提交前取消/转后台、提交后排队取消/转后台和markSuccess存储失败。已验收，可执行原子提交及本地恢复标签。未安装设备、未连真实WebDAV、未推送。
+- Risks/rollback: 保持现存清单回退/换盐保护；提交前失败/取消/上下文变化销毁许可并保留旧日志。提交点为验证后的原子日志替换，与管理器取消/转后台共用锁；提交后不可误报取消，成功时间存储失败仅给独立中英文提示，恢复仍成功。空选项/部分来源不允许推断删除。回滚至基线提交，未迁移旧namespace且不自动删除云端对象。
+- Exactly one next action: task_guard finish提交全部恢复任务路径并创建annotated本地恢复标签。
+- Progress 21:02 CST: Engine/Diagnostic/RuntimePolicy/SyncManager 核心run1完成；缺失映射红测34项仅1失败（missing_index vs network），修复后34/34通过。Hybrid recovery-ui run1/3（5路径）、recovery-tests run1/3（2测试路径）并行运行；原20:34预估已超时，已停止扩展调查。
+- Progress 21:21 CST: applyAndAcknowledge 警告结果落盘风险已修复，临时日志只在完整确认成功时替换原日志；针对性双模式红测1/1通过（/tmp/webdav-recovery-core-fix-target.log）。recovery-tests交付有界测试修改并有效hand_back（报告旧日志后加了一个红测），Lead独立重跑 Engine + Policy：47 tests / 0 failures（/tmp/webdav-recovery-core-final.log）。
+
+- Integration evidence: Lead离线定向重跑修正后的EN/ZH缺失索引诊断2/2通过（/tmp/webdav-recovery-ui-focused-final.log）；SyncManager 7/7通过（/tmp/webdav-recovery-manager-final.log）；Leanback ARM64 Debug assemble通过，复用现有native输出（/tmp/webdav-recovery-arm64-build.log）。未安装设备、未连接真实服务器。旧UI计数两测在当前Robolectric未初始化加密设置时失败，updateLastSuccess调用与基线一致，属于既有测试环境问题而非本次恢复变更；未为其改动生产代码。当前仅新增对话框，无既有布局/样式回归改动，不需前后视觉对比。
+
+### Best-practice decision record
+Access 2026-12-09. Local primary code: Engine.java:76,164 (缺失清单走verify(0,null)); Journal.java:51 (防回退); RuntimePolicy.java:32 (IOException误分类network); Transport.java:126-154 (临时PUT/回读/Overwrite:F MOVE); SyncManager.java:155-221; Dialog.java:225-281。既有EngineTest:538验证缺失不能重置日志，必须保留此默认行为。
+- A normative: https://www.rfc-editor.org/rfc/rfc4918.html (DELETE/404与条件写，已读原文摘要)；404仅证明请求资源不存在，沿用条件发布，不自动判定删除原因。
+- A mature implementation: https://raw.githubusercontent.com/owncloud/client/v5.3.2/src/cmd/cmd.cpp (aboutToRemoveAllFiles实际源码已读)；顶层删除需确认，不直接照搬通用文件镜像删除策略，本项目仅恢复选中记录。
+- B incident/maintainer issue: https://github.com/nextcloud/desktop/issues/11114 (已读)；远端mount不可见被当删除可损失本地排除/未同步文件，要求缺失状态停止和人工确认。此为现场问题记录，不声称已修复。
+- Exact upstream patch/commit/revert不适用：本地协议恢复能力，未采纳外部代码或依赖。独立论文/benchmark不适用：非新算法/性能课题；相关现场证据由上述issue覆盖。ownCloud配置文档读取失败（provider keyless限制），不依赖该文档推断默认值。
+- Alternatives: no change保留保护但误导且无恢复；原样照搬ownCloud删除/重同步流程不匹配逐记录同步；推荐窄化适配：安全类型化缺失、当前上下文一次性确认、在内存构造新基线，仅创建不存在清单且用原条件发布，成功验证后才持久化。
+- Tradeoffs: correctness/security保留反回退且无静默覆盖；兼容现有v2及账号/设置；恢复一次会重传选中内容，正常同步不新增请求；生命周期许可随操作/设置/背景取消失效；无ABI/依赖/包体实质变化；本地MockWebServer+Robolectric覆盖且单ARM64构建；本地原子commit+annotated recovery tag可回滚。
+
+
+
 ## Recovery anchor — 2026-12-09 小记录聚合（已批准且验收通过）
 - Objective: 明文/加密两种模式一起减少小文件与请求；保留记录级合并、冲突、删除保护、本机账号设置；结果区分条目数和实际文件内容传输次数。
 - Lane/base/scope: standard / Hybrid；wt/silent1566-dev1 @ 1bd9ba6acdf7e5d1bc78f3036cb877b06a973c1c。C-WEBDAV-FULL原子收尾单位；核心限 ProtocolState/Engine/Journal/Transport/RunResult，结果 Dialog + EN/ZH strings、四个对应测试及本文档。原有 app/.cxx/ 35 路径受保护。无依赖/native/业务适配器/设置存储改动；不连真实云端/设备、不推送。

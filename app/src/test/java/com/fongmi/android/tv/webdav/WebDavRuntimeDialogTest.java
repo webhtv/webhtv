@@ -41,6 +41,157 @@ public class WebDavRuntimeDialogTest {
         assertFalse(text, text.contains(context.getString(R.string.webdav_warning_unknown)));
     }
 
+    @Test @Config(qualifiers="en") public void missingIndex404ExplainsRecoveryNotNetworkFailure() throws Exception {
+        assertMissingIndex("cloud index");
+    }
+    @Test @Config(qualifiers="zh-rCN") public void missingIndex404HasChineseRecoveryDiagnostic() throws Exception {
+        assertMissingIndex("云端索引");
+    }
+    @Test @Config(qualifiers="en",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryMetadataWarningKeepsSuccessAndExplainsTimestampFailure() throws Exception {
+        assertRecoveryMetadataWarning("last-success time");
+    }
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryMetadataWarningHasChineseCopy() throws Exception {
+        assertRecoveryMetadataWarning("未能保存上次成功时间");
+    }
+    private void assertRecoveryMetadataWarning(String expected) throws Exception {
+        try (RecoveryFixture fixture=new RecoveryFixture()) {
+            WebDavRunResult committed=new WebDavRunResult(true,7,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"recovery_metadata");
+            invoke(fixture.dialog,"render",new Class<?>[]{WebDavRunResult.class},committed.withTransfers(1,2));
+            String status=fixture.view.status.getText().toString();
+            assertTrue(status,status.contains(fixture.dialog.getString(R.string.webdav_success)));
+            assertTrue(status,status.contains(expected));
+            assertFalse(status,status.contains(fixture.dialog.getString(R.string.webdav_error_network)));
+        }
+    }
+    private void assertMissingIndex(String expected) throws Exception {
+        Context context=inflate().getRoot().getContext();
+        WebDavDiagnostic diagnostic=new WebDavDiagnostic(WebDavDiagnostic.Stage.READ_INDEX,
+                WebDavDiagnostic.Reason.MISSING_INDEX,404,WebDavDiagnostic.Etag.MISSING);
+        java.lang.reflect.Method method=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("diagnosticDetails",Context.class,WebDavDiagnostic.class);
+        method.setAccessible(true);
+        String text=(String)method.invoke(null,context,diagnostic);
+        assertTrue(text,text.contains(expected));
+        assertTrue(text,text.contains("HTTP 404"));
+        assertFalse(text,text.contains(context.getString(R.string.webdav_error_network)));
+    }
+
+
+    @org.robolectric.annotation.Implements(value=WebDavSyncManager.class, isInAndroidSdk=false)
+    public static class RecoveryManagerShadow {
+        static int syncs, rebuilds, cancels;
+        static boolean busy;
+        static WebDavSyncManager.Callback pending;
+        @org.robolectric.annotation.Implementation protected boolean isRunning() { return busy; }
+        @org.robolectric.annotation.Implementation protected void sync(WebDavSyncManager.Callback callback) { syncs++; busy=true; pending=callback; }
+        @org.robolectric.annotation.Implementation protected void rebuild(WebDavSyncManager.Callback callback) { rebuilds++; busy=true; pending=callback; }
+        @org.robolectric.annotation.Implementation protected void cancel() { cancels++; busy=false; }
+        static void finish(String message) {
+            WebDavSyncManager.Callback callback=pending; pending=null; busy=false;
+            callback.onComplete(WebDavRunResult.failed(message,null));
+        }
+    }
+    @org.robolectric.annotation.Implements(value=com.fongmi.android.tv.setting.Setting.class, isInAndroidSdk=false)
+    public static class RecoveryPermissionShadow {
+        @org.robolectric.annotation.Implementation protected static boolean hasFileAccess() { return true; }
+    }
+    private final class RecoveryFixture implements AutoCloseable {
+        final java.lang.reflect.Field cached=WebDavSettings.class.getDeclaredField("cached");
+        final Object oldOptions;
+        final WebDavSettings.Options options=new WebDavSettings.Options("https://example.invalid/", "", "", "",true,false,false,java.util.EnumSet.of(WebDavModule.KEEP));
+        final org.robolectric.android.controller.ActivityController<androidx.fragment.app.FragmentActivity> controller;
+        final com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+        final DialogWebdavSyncBinding view;
+        RecoveryFixture() throws Exception {
+            com.github.catvod.Init.set(RuntimeEnvironment.getApplication());
+            RecoveryManagerShadow.syncs=RecoveryManagerShadow.rebuilds=RecoveryManagerShadow.cancels=0;
+            RecoveryManagerShadow.busy=false; RecoveryManagerShadow.pending=null;
+            cached.setAccessible(true); oldOptions=cached.get(null); cached.set(null,options);
+            controller=org.robolectric.Robolectric.buildActivity(androidx.fragment.app.FragmentActivity.class);
+            controller.get().setTheme(com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
+            controller.setup();
+            dialog.setShowsDialog(false);
+            controller.get().getSupportFragmentManager().beginTransaction().add(dialog,"recovery-test").commitNow();
+            view=(DialogWebdavSyncBinding)dialogField("binding").get(dialog);
+            assertTrue(dialog.isResumed());
+        }
+        java.lang.reflect.Field dialogField(String name) throws Exception {
+            java.lang.reflect.Field field=dialog.getClass().getDeclaredField(name); field.setAccessible(true); return field;
+        }
+        androidx.appcompat.app.AlertDialog prompt() throws Exception { return (androidx.appcompat.app.AlertDialog)dialogField("rebuildConfirmation").get(dialog); }
+        void start() throws Exception { invoke(dialog,"startRun",new Class<?>[]{boolean.class},false); }
+        androidx.appcompat.app.AlertDialog missing() throws Exception {
+            start(); assertEquals(0,RecoveryManagerShadow.rebuilds);
+            RecoveryManagerShadow.finish("missing_index");
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            androidx.appcompat.app.AlertDialog prompt=prompt(); assertNotNull(prompt); assertTrue(prompt.isShowing()); return prompt;
+        }
+        void assertUnchanged() throws Exception { assertSame(options,cached.get(null)); assertEquals(0,RecoveryManagerShadow.rebuilds); }
+        public void close() throws Exception { controller.pause().stop().destroy(); cached.set(null,oldOptions); }
+    }
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryPromptRequiresManualMissingIndexResultAndExplicitConsent() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            f.start(); assertNull(f.prompt()); assertEquals(1,RecoveryManagerShadow.syncs);
+            RecoveryManagerShadow.finish("network"); assertNull(f.prompt()); f.assertUnchanged();
+            androidx.appcompat.app.AlertDialog prompt=f.missing();
+            assertTrue(prompt.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).hasFocus());
+            assertEquals(2,RecoveryManagerShadow.syncs); f.assertUnchanged();
+            prompt.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            assertFalse(prompt.isShowing()); assertNull(f.prompt()); f.assertUnchanged();
+            prompt=f.missing(); prompt.cancel(); org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            assertNull(f.prompt()); f.assertUnchanged();
+        }
+    }
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryPositiveRunsExactlyOnceWithoutSavingOrNormalSyncAndRestoresControls() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            androidx.appcompat.app.AlertDialog prompt=f.missing();
+            android.widget.Button positive=prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            positive.performClick(); positive.performClick();
+            assertEquals(f.view.status.getText().toString(),1,RecoveryManagerShadow.rebuilds); assertEquals(1,RecoveryManagerShadow.syncs);
+            assertSame(f.options,f.cached.get(null)); assertFalse(f.view.sync.isEnabled()); assertTrue(f.view.cancel.isEnabled());
+            RecoveryManagerShadow.finish("missing_index");
+            assertNull(f.prompt()); assertTrue(f.view.sync.isEnabled()); assertFalse(f.view.cancel.isEnabled());
+        }
+    }
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryPositiveRejectsChangedFormSettingsBusyAndPermissionPending() throws Exception {
+        for (int state=0;state<4;state++) try (RecoveryFixture f=new RecoveryFixture()) {
+            androidx.appcompat.app.AlertDialog prompt=f.missing();
+            if (state==0) f.view.endpoint.setText("https://changed.invalid/");
+            if (state==1) f.cached.set(null,new WebDavSettings.Options("https://changed.invalid/","","","",true,false,false,f.options.modules));
+            if (state==2) RecoveryManagerShadow.busy=true;
+            if (state==3) f.dialogField("permissionPending").setBoolean(f.dialog,true);
+            Object saved=f.cached.get(null);
+            prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+            assertEquals("state "+state,0,RecoveryManagerShadow.rebuilds); assertSame(saved,f.cached.get(null));
+        }
+    }
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryLifecycleInvalidatesOpenPromptAndStalePositive() throws Exception {
+        for (int state=0;state<3;state++) try (RecoveryFixture f=new RecoveryFixture()) {
+            androidx.appcompat.app.AlertDialog prompt=f.missing();
+            android.widget.Button positive=prompt.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (state==0) f.dialog.onPause();
+            if (state==1) f.dialog.onDismiss(prompt);
+            if (state==2) f.dialog.onDestroyView();
+            assertFalse(prompt.isShowing()); assertNull(f.prompt()); positive.performClick(); f.assertUnchanged();
+        }
+    }
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void recoveryLateManualResultCannotPromptAfterPauseDismissOrDestroy() throws Exception {
+        for (int state=0;state<3;state++) try (RecoveryFixture f=new RecoveryFixture()) {
+            f.start();
+            if (state==0) f.controller.pause();
+            if (state==1) f.dialog.onDismiss(new android.app.Dialog(f.controller.get()));
+            if (state==2) f.dialog.onDestroyView();
+            RecoveryManagerShadow.finish("missing_index"); assertNull(f.prompt()); f.assertUnchanged();
+        }
+    }
+
     private DialogWebdavSyncBinding inflate() {
         Context context=new ContextThemeWrapper(RuntimeEnvironment.getApplication(),com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
         return DialogWebdavSyncBinding.inflate(LayoutInflater.from(context));

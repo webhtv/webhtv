@@ -22,6 +22,28 @@ public class WebDavEngineTest {
     private static final String REC = "db/history/a";
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
+    @Test public void recoveryCommitGatePreservesJournalUntilSuccessfulAtomicSaveInBothModes() throws Exception {
+        for(boolean encrypted:new boolean[]{false,true}) {
+            try(Recovery recovery=new Recovery(encrypted)) {
+                recovery.detectMissing();
+                assertThrows(java.io.InterruptedIOException.class,()->recovery.engine.rebuild(SETTINGS_ONLY,save->{
+                    assertArrayEquals(recovery.saved,journalBytes(recovery.directory));
+                    throw new java.io.InterruptedIOException("synthetic cancellation before commit");
+                }));
+                assertArrayEquals(recovery.saved,journalBytes(recovery.directory));
+            }
+            try(Recovery recovery=new Recovery(encrypted)) {
+                recovery.detectMissing();
+                int[] calls={0};
+                WebDavRunResult result=recovery.engine.rebuild(SETTINGS_ONLY,save->{
+                    calls[0]++; assertArrayEquals(recovery.saved,journalBytes(recovery.directory));
+                    save.run(); assertFalse(Arrays.equals(recovery.saved,journalBytes(recovery.directory)));
+                });
+                assertTrue(result.success); assertEquals(1,calls[0]);
+            }
+        }
+    }
+
     @Test public void compactSmallRecordsUseOnlyManifestInBothModes() throws Exception {
         for(boolean encrypted:new boolean[]{false,true}) try(Cloud cloud=new Cloud()) {
             Store a=new Store(),b=new Store();File source=temp.newFolder(),receiver=temp.newFolder();
@@ -535,6 +557,226 @@ public class WebDavEngineTest {
         }
     }
 
+    @Test public void missingCloudIsNotNetworkAndConfirmedRebuildPreservesLocalData() throws Exception {
+        for (boolean encrypted : new boolean[]{false, true}) try (Cloud cloud = new Cloud()) {
+            File directory = temp.newFolder(); Store local = new Store();
+            local.put(PREF, SETTINGS, "retained", 1);
+            WebDavEngine engine = modeEngine(directory, cloud, local, "recovery", encrypted);
+            assertTrue(engine.run(SETTINGS_ONLY, NONE).success);
+            long generation = cloud.state(encrypted).generation;
+            cloud.content.clear(); cloud.resetCounts();
+            Exception missing = assertThrows(Exception.class, () -> engine.run(SETTINGS_ONLY, NONE));
+            assertEquals("missing_index", WebDavRuntimePolicy.errorCode(missing));
+            assertEquals(0, cloud.puts); assertEquals("retained", local.value(PREF));
+            WebDavRunResult rebuilt = engine.rebuild(SETTINGS_ONLY);
+            assertTrue(rebuilt.success); assertEquals(1, rebuilt.uploaded);
+            assertEquals(0, rebuilt.downloaded); assertEquals(0, rebuilt.deleted);
+            assertTrue(cloud.state(encrypted).generation > generation);
+            assertEquals("retained", local.value(PREF)); cloud.resetCounts();
+            assertTrue(modeEngine(directory, cloud, local, "recovery", encrypted).run(SETTINGS_ONLY, NONE).success);
+            assertEquals(0, cloud.puts);
+        }
+    }
+
+    @Test public void missingIndexRequiresSameEngineSelectionAndConsumesPermitInBothModes() throws Exception {
+        for (boolean encrypted : new boolean[]{false, true}) try (Recovery r = new Recovery(encrypted)) {
+            assertEquals("refresh", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                    () -> r.engine.rebuild(SETTINGS_ONLY))));
+            r.detectMissing();
+            WebDavEngine fresh = modeEngine(r.directory, r.cloud, r.local, "recovery", encrypted);
+            assertEquals("refresh", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                    () -> fresh.rebuild(SETTINGS_ONLY))));
+            assertEquals("refresh", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                    () -> r.engine.rebuild(HISTORY_ONLY))));
+            assertEquals("refresh", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                    () -> r.engine.rebuild(SETTINGS_ONLY))));
+            r.assertPreserved();
+            assertEquals(0, r.cloud.puts); assertEquals(0, r.cloud.moves);
+            assertTrue(r.cloud.content.isEmpty()); assertEquals("retained", r.local.value(PREF));
+        }
+    }
+
+    @Test public void failedRebuildPreservesJournalAndConsumesPermitInBothModes() throws Exception {
+        for (boolean encrypted : new boolean[]{false, true}) for (String failure : new String[]{"http", "verification", "cancelled"})
+            try (Recovery r = new Recovery(encrypted)) {
+                r.detectMissing();
+                if (failure.equals("http")) r.cloud.failNextPut = true;
+                if (failure.equals("verification")) r.cloud.tamperTemporary = true;
+                if (failure.equals("cancelled")) r.local.beforeCapture = r.engine::cancel;
+                Exception error = assertThrows(Exception.class, () -> r.engine.rebuild(SETTINGS_ONLY));
+                assertEquals(failure, WebDavRuntimePolicy.errorCode(error));
+                r.assertPreserved(); assertEquals("retained", r.local.value(PREF));
+                assertNull(r.cloud.content.get(r.manifest));
+                int puts = r.cloud.puts, moves = r.cloud.moves;
+                assertEquals("refresh", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                        () -> r.engine.rebuild(SETTINGS_ONLY))));
+                assertEquals(puts, r.cloud.puts); assertEquals(moves, r.cloud.moves);
+                r.local.beforeCapture = null;
+                WebDavEngine restarted = modeEngine(r.directory, r.cloud, r.local, "recovery", encrypted);
+                assertEquals("missing_index", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                        () -> restarted.run(SETTINGS_ONLY, NONE))));
+                r.assertPreserved();
+                assertEquals(puts, r.cloud.puts); assertEquals(moves, r.cloud.moves);
+            }
+    }
+
+    @Test public void reappearingManifestAndPublicationRacesNeverOverwriteWriterInBothModes() throws Exception {
+        for (boolean encrypted : new boolean[]{false, true}) for (String moment : new String[]{"before", "publish", "confirmation"})
+            try (Recovery r = new Recovery(encrypted)) {
+                r.detectMissing();
+                Runnable writer = () -> r.cloud.put(r.manifest, r.remote.clone());
+                if (moment.equals("before")) writer.run();
+                if (moment.equals("publish")) r.cloud.beforeMove = writer;
+                if (moment.equals("confirmation")) r.cloud.afterPublish = writer;
+                assertEquals("refresh", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                        () -> r.engine.rebuild(SETTINGS_ONLY))));
+                r.assertPreserved(); assertEquals("retained", r.local.value(PREF));
+                assertArrayEquals(r.remote, r.cloud.content.get(r.manifest));
+                assertEquals(moment.equals("before") ? 0 : 1, r.cloud.puts);
+                assertEquals(moment.equals("confirmation") ? 1 : 0, r.cloud.moves);
+                int puts = r.cloud.puts;
+                assertThrows(Exception.class, () -> r.engine.rebuild(SETTINGS_ONLY));
+                assertEquals(puts, r.cloud.puts);
+            }
+    }
+
+    @Test public void changedJournalInvalidatesRecoveryPermitInBothModes() throws Exception {
+        for (boolean encrypted : new boolean[]{false, true}) try (Recovery r = new Recovery(encrypted)) {
+            r.detectMissing();
+            r.cloud.put(r.manifest, r.remote.clone());
+            r.local.put(PREF, SETTINGS, "new baseline", 2);
+            assertTrue(modeEngine(r.directory, r.cloud, r.local, "recovery", encrypted).run(SETTINGS_ONLY, NONE).success);
+            byte[] newerJournal = journalBytes(r.directory);
+            assertFalse(Arrays.equals(r.saved, newerJournal));
+            r.cloud.content.clear(); r.cloud.resetCounts(); r.local.applies = 0;
+            assertEquals("refresh", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                    () -> r.engine.rebuild(SETTINGS_ONLY))));
+            assertArrayEquals(newerJournal, journalBytes(r.directory));
+            assertEquals("new baseline", r.local.value(PREF));
+            assertEquals(0, r.local.applies); assertEquals(0, r.cloud.puts);
+            assertTrue(r.cloud.content.isEmpty());
+        }
+    }
+
+    @Test public void rebuildOnlySelectedSnapshotWithNewActorAndNoDeletesInBothModes() throws Exception {
+        for (boolean encrypted : new boolean[]{false, true}) for (boolean empty : new boolean[]{false, true})
+            try (Recovery r = new Recovery(encrypted)) {
+                WebDavProtocolState prior = r.cloud.state(encrypted);
+                Set<String> oldActors = prior.entries.get(PREF).versions.get(0).clock.keySet();
+                r.local.put(REC, HISTORY, "unselected history", 2);
+                if (empty) r.local.items.remove(PREF);
+                r.detectMissing();
+                WebDavRunResult rebuilt = r.engine.rebuild(SETTINGS_ONLY);
+                assertTrue(rebuilt.message, rebuilt.success);
+                assertEquals(empty ? 0 : 1, rebuilt.uploaded);
+                assertEquals(0, rebuilt.downloaded); assertEquals(0, rebuilt.deleted);
+                assertEquals("unselected history", r.local.value(REC));
+                assertEquals(empty ? null : "retained", r.local.value(PREF));
+                WebDavProtocolState recovered = r.cloud.state(encrypted);
+                assertEquals(prior.generation + 1, recovered.generation);
+                assertEquals(empty ? Collections.emptySet() : Collections.singleton(PREF), recovered.entries.keySet());
+                if (!empty) {
+                    WebDavProtocolState.Version version = recovered.entries.get(PREF).versions.get(0);
+                    assertFalse(version.deleted());
+                    assertEquals("retained", new String(version.inline, StandardCharsets.UTF_8));
+                    assertTrue(Collections.disjoint(oldActors, version.clock.keySet()));
+                }
+                assertFalse(Arrays.equals(r.saved, journalBytes(r.directory)));
+                byte[] published = r.cloud.content.get(r.manifest).clone();
+                r.cloud.resetCounts();
+                assertEquals("refresh", WebDavRuntimePolicy.errorCode(assertThrows(Exception.class,
+                        () -> r.engine.rebuild(SETTINGS_ONLY))));
+                WebDavRunResult noop = modeEngine(r.directory, r.cloud, r.local, "recovery", encrypted).run(SETTINGS_ONLY, NONE);
+                assertTrue(noop.success); assertEquals(0, noop.uploaded); assertEquals(0, noop.downloaded);
+                assertEquals(0, noop.deleted); assertEquals(0, r.cloud.puts); assertEquals(0, r.cloud.moves);
+                assertArrayEquals(published, r.cloud.content.get(r.manifest));
+            }
+    }
+
+    @Test public void rebuildWithUnacknowledgedLocalChangePreservesJournalInBothModes() throws Exception {
+        List<String> changedJournals = new ArrayList<>();
+        for (boolean encrypted : new boolean[]{false, true}) try (Recovery r = new Recovery(encrypted)) {
+            r.detectMissing();
+            r.cloud.afterPublish = () -> r.local.put(PREF, SETTINGS, "concurrent-local", 2);
+            WebDavRunResult rebuilt = r.engine.rebuild(SETTINGS_ONLY);
+            assertFalse(rebuilt.success); assertFalse(rebuilt.warnings.isEmpty());
+            assertEquals("concurrent-local", r.local.value(PREF)); assertEquals(0, r.local.applies);
+            assertEquals("retained", new String(r.cloud.state(encrypted).entries.get(PREF).versions.get(0).inline,
+                    StandardCharsets.UTF_8));
+            if (!Arrays.equals(r.saved, journalBytes(r.directory))) changedJournals.add(encrypted ? "encrypted" : "plain");
+        }
+        assertTrue("Unsuccessful rebuild changed persisted journal: " + changedJournals, changedJournals.isEmpty());
+    }
+
+    @Test public void rollbackAndChangedSaltNeverGrantRebuildOrReplaceBaseline() throws Exception {
+        for (boolean encrypted : new boolean[]{false, true}) try (Recovery r = new Recovery(encrypted)) {
+            r.local.put(PREF, SETTINGS, "latest local", 2);
+            assertTrue(r.engine.run(SETTINGS_ONLY, NONE).success);
+            byte[] baseline = journalBytes(r.directory);
+            r.cloud.put(r.manifest, r.remote.clone());
+            r.cloud.resetCounts(); r.local.applies = 0;
+            Exception rollback = assertThrows(Exception.class, () -> r.engine.run(SETTINGS_ONLY, NONE));
+            assertTrue(rollback.getMessage(), rollback.getMessage().contains("moved backwards"));
+            assertThrows(Exception.class, () -> r.engine.rebuild(SETTINGS_ONLY));
+            assertArrayEquals(baseline, journalBytes(r.directory));
+            assertArrayEquals(r.remote, r.cloud.content.get(r.manifest));
+            assertEquals(0, r.cloud.puts); assertEquals(0, r.local.applies);
+            assertEquals("latest local", r.local.value(PREF));
+            if (encrypted) {
+                r.cloud.content.clear();
+                Store replacement = new Store(); replacement.put(PREF, SETTINGS, "different vault", 3);
+                assertTrue(modeEngine(temp.newFolder(), r.cloud, replacement, "other-vault", true).run(SETTINGS_ONLY, NONE).success);
+                byte[] differentVault = r.cloud.content.get(r.manifest).clone();
+                assertFalse(Arrays.equals(WebDavCrypto.readSalt(new ByteArrayInputStream(r.remote)),
+                        WebDavCrypto.readSalt(new ByteArrayInputStream(differentVault))));
+                r.cloud.resetCounts();
+                Exception changed = assertThrows(Exception.class, () -> r.engine.run(SETTINGS_ONLY, NONE));
+                assertTrue(changed.getMessage(), changed.getMessage().contains("vault changed"));
+                assertThrows(Exception.class, () -> r.engine.rebuild(SETTINGS_ONLY));
+                assertArrayEquals(baseline, journalBytes(r.directory));
+                assertArrayEquals(differentVault, r.cloud.content.get(r.manifest));
+                assertEquals(0, r.cloud.puts); assertEquals(0, r.local.applies);
+                assertEquals("latest local", r.local.value(PREF));
+            }
+        }
+    }
+
+    private static byte[] journalBytes(File directory) throws IOException {
+        File[] journals = directory.listFiles((dir, name) -> name.startsWith("journal-"));
+        assertNotNull(journals); assertEquals(1, journals.length);
+        return java.nio.file.Files.readAllBytes(journals[0].toPath());
+    }
+
+    private final class Recovery implements AutoCloseable {
+        final Cloud cloud;
+        final Store local = new Store();
+        final File directory;
+        final WebDavEngine engine;
+        final String manifest;
+        final byte[] saved, remote;
+        Recovery(boolean encrypted) throws Exception {
+            cloud = new Cloud(); directory = temp.newFolder();
+            manifest = "/test/dottyback-" + (encrypted ? "encrypted" : "plain") + "-v2";
+            local.put(PREF, SETTINGS, "retained", 1);
+            engine = modeEngine(directory, cloud, local, "recovery", encrypted);
+            assertTrue(engine.run(SETTINGS_ONLY, NONE).success);
+            saved = journalBytes(directory); remote = cloud.content.get(manifest).clone();
+        }
+        void detectMissing() throws Exception {
+            cloud.content.clear(); cloud.resetCounts(); local.applies = 0;
+            Exception missing = assertThrows(Exception.class, () -> engine.run(SETTINGS_ONLY, NONE));
+            assertEquals("missing_index", WebDavRuntimePolicy.errorCode(missing));
+            assertEquals(WebDavDiagnostic.Reason.MISSING_INDEX, WebDavDiagnostic.from(missing).reason);
+            assertEquals(0, cloud.puts); assertEquals(0, cloud.moves); assertTrue(cloud.content.isEmpty());
+            assertPreserved();
+        }
+        void assertPreserved() throws Exception {
+            assertArrayEquals(saved, journalBytes(directory));
+            assertEquals(0, local.applies);
+        }
+        @Override public void close() throws IOException { cloud.close(); }
+    }
+
     @Test public void emptyBindingNeverDeletesAndMissingCloudCannotResetJournal() throws Exception {
         try (Cloud cloud = new Cloud()) {
             Store a = new Store(); a.binding = "";
@@ -713,12 +955,12 @@ public class WebDavEngineTest {
         int puts,gets,moves,missingGets;
         void resetCounts(){puts=gets=moves=missingGets=0;}
         WebDavProtocolState state(boolean encrypted)throws Exception{byte[] sealed=content.get("/test/dottyback-"+(encrypted?"encrypted":"plain")+"-v2");ByteArrayOutputStream plain=new ByteArrayOutputStream();if(encrypted){WebDavCrypto crypto=WebDavCrypto.derive("test passphrase".toCharArray(),WebDavCrypto.readSalt(new ByteArrayInputStream(sealed)),()->{});try{crypto.open("manifest-v2",new ByteArrayInputStream(sealed),plain,WebDavTransport.MAX_MANIFEST,()->{});}finally{crypto.clear();}}else plain.write(WebDavPayloadCodec.openPlainManifest(sealed,WebDavTransport.MAX_MANIFEST));return WebDavProtocolState.read(new ByteArrayInputStream(plain.toByteArray()),()->{});}
-        volatile boolean failNextUpdate, tamperObjects;
+        volatile boolean failNextUpdate, tamperObjects, failNextPut, tamperTemporary;
         volatile int rejected;
         volatile boolean conditionalIndex201;
         volatile String readbackMode;
         volatile int createdIndexUpdates, indexReadbacks;
-        volatile Runnable onObject, afterPublish;
+        volatile Runnable onObject, afterPublish, beforeMove;
         Cloud() throws IOException {
             server.setDispatcher(new Dispatcher() {
                 @Override public MockResponse dispatch(RecordedRequest request) { return exchange(request); }
@@ -734,6 +976,9 @@ public class WebDavEngineTest {
                 byte[] bytes = content.get(key);
                 if (bytes == null) { missingGets++; return new MockResponse().setResponseCode(404); }
                 gets++;
+                if (tamperTemporary && !key.endsWith("/dottyback-encrypted-v2") && !key.endsWith("/dottyback-plain-v2")) {
+                    bytes = bytes.clone(); bytes[bytes.length - 1] ^= 1;
+                }
                 if (onObject != null && WebDavProtocolState.isId(key.substring(key.lastIndexOf('/') + 1))) onObject.run();
                 if (tamperObjects && WebDavProtocolState.isId(key.substring(key.lastIndexOf('/') + 1))) {
                     bytes = bytes.clone(); bytes[bytes.length - 1] ^= 1;
@@ -751,6 +996,7 @@ public class WebDavEngineTest {
             }
             String match = request.getHeader("If-Match");
             if ("PUT".equals(method)) {
+                if (failNextPut) { failNextPut = false; return new MockResponse().setResponseCode(503); }
                 if (match != null && failNextUpdate) { failNextUpdate = false; rejected++; return new MockResponse().setResponseCode(412); }
                 if (match != null && !match.equals(etags.get(key)) || "*".equals(request.getHeader("If-None-Match")) && content.containsKey(key))
                     return new MockResponse().setResponseCode(412);
@@ -765,6 +1011,7 @@ public class WebDavEngineTest {
                 return new MockResponse().setResponseCode(match == null ? 201 : 204);
             }
             if ("MOVE".equals(method)) {
+                if (beforeMove != null) { Runnable callback = beforeMove; beforeMove = null; callback.run(); }
                 String destination = okhttp3.HttpUrl.get(request.getHeader("Destination")).encodedPath();
                 if (!"F".equals(request.getHeader("Overwrite")) || match == null || !match.equals(etags.get(key)) || content.containsKey(destination))
                     return new MockResponse().setResponseCode(412);

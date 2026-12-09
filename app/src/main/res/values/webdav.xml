@@ -107,4 +107,9 @@
     <string name="webdav_warning_selected_incomplete">One or more selected modules could not be read completely and were skipped. See the module warnings.</string>
     <string name="webdav_warning_unknown">Some items need review. Check selected sources and local data, then retry; if this persists, seek support without sharing credentials.</string>
     <string name="webdav_encrypted">Encrypt sync (optional)</string>
+    <string name="webdav_error_missing_index">The cloud index is missing. Local data and settings are unchanged. Rebuilding requires your confirmation.</string>
+    <string name="webdav_rebuild_title">Rebuild missing cloud index?</string>
+    <string name="webdav_rebuild_message">Rebuild the missing cloud index from only the selected local records that can be read. This does not clear local data or settings and will not overwrite an existing cloud index. Continue?</string>
+    <string name="webdav_rebuild_confirm">Rebuild index</string>
+    <string name="webdav_rebuild_metadata_warning">Sync was rebuilt, but the last-success time could not be saved. Your data and rebuilt sync index are retained.</string>
 </resources>

@@ -110,7 +110,7 @@ public final class WebDavSyncManager {
             }
         });
     }
-    public void onBackground() {
+    public synchronized void onBackground() {
         lifecycleEpoch.incrementAndGet();
         foreground = false;
         cancel();
@@ -153,18 +153,22 @@ public final class WebDavSyncManager {
         } catch (Exception ignored) { /* A manual open reports the unavailable encrypted store. */ }
     }
     public void sync(Callback callback) { main.post(() -> start(Collections.emptyMap(), callback, false)); }
+    public void rebuild(Callback callback) { main.post(() -> start(Collections.emptyMap(), callback, false, true)); }
     public void resolve(Map<String, WebDavConflict.Choice> resolutions, Callback callback) {
         Map<String, WebDavConflict.Choice> copy = new HashMap<>(resolutions);
         main.post(() -> start(copy, callback, false));
     }
     private synchronized void start(Map<String, WebDavConflict.Choice> resolutions, Callback callback, boolean auto) {
+        start(resolutions, callback, auto, false);
+    }
+    private synchronized void start(Map<String, WebDavConflict.Choice> resolutions, Callback callback, boolean auto, boolean rebuild) {
         if (running) { complete(callback, failure("busy")); return; }
         if (!foreground || Setting.isIncognito()) { complete(callback, failure("cancelled")); return; }
         WebDavSettings.Options options;
         try { WebDavSettings.refreshHistoryEligibility(); options = WebDavSettings.get(); WebDavSettings.validate(options); }
         catch (Exception failure) { complete(callback, failure("settings")); return; }
         if (auto && (!options.automatic || pendingConflicts)) return;
-        if (!resolutions.isEmpty() && (engine == null || engineOptions != options)) {
+        if ((rebuild || !resolutions.isEmpty()) && (engine == null || engineOptions != options)) {
             complete(callback, failure("refresh")); return;
         }
         pendingDirty.set(false);
@@ -174,9 +178,9 @@ public final class WebDavSyncManager {
         long token = generation;
         long history = historyEpoch.get();
         boolean historySelected = options.modules.contains(WebDavModule.HISTORY) && ViewingRecordSyncStore.isEnabled();
-        executor.execute(() -> execute(options, resolutions, callback, token, historySelected, history));
+        executor.execute(() -> execute(options, resolutions, callback, token, historySelected, history, rebuild));
     }
-    private void execute(WebDavSettings.Options options, Map<String, WebDavConflict.Choice> resolutions, Callback callback, long token, boolean historySelected, long history) {
+    private void execute(WebDavSettings.Options options, Map<String, WebDavConflict.Choice> resolutions, Callback callback, long token, boolean historySelected, long history, boolean rebuild) {
         WebDavRunResult result;
         Aggregate used = null;
         try {
@@ -189,7 +193,7 @@ public final class WebDavSyncManager {
                 check(token);
                 String epoch = WebDavSettings.selectionEpoch();
                 if (engine == null || engineOptions != options || !epoch.equals(engineEpoch) || aggregate.historySelected != historySelected || !aggregate.allowed()) {
-                    if (!resolutions.isEmpty()) throw new java.io.IOException("Conflict versions changed. Sync again to refresh conflicts.");
+                    if (rebuild || !resolutions.isEmpty()) throw new java.io.IOException("Conflict versions changed. Sync again to refresh conflicts.");
                     if (engine != null) engine.cancel();
                     File directory = new File(App.get().getNoBackupFilesDir(), "webdav/" + namespace(options, epoch));
                     char[] passphrase = options.passphrase.toCharArray();
@@ -205,9 +209,24 @@ public final class WebDavSyncManager {
                 current = engine;
                 used = aggregate;
             }
-            result = current.run(selected, resolutions);
-            used.guard();
-            if (result.success && result.conflicts.isEmpty() && result.warnings.isEmpty()) WebDavSettings.markSuccess(options);
+            Aggregate active = used;
+            result = rebuild ? current.rebuild(selected, save -> {
+                synchronized (WebDavSyncManager.this) {
+                    check(token);
+                    active.guard();
+                    save.run();
+                }
+            }) : current.run(selected, resolutions);
+            if (!rebuild || !result.success) used.guard();
+            if (result.success && result.conflicts.isEmpty() && result.warnings.isEmpty()) {
+                try { WebDavSettings.markSuccess(options); }
+                catch (Exception metadataFailure) {
+                    if (!rebuild) throw metadataFailure;
+                    WebDavRunResult committed = new WebDavRunResult(true, result.uploaded, result.downloaded, result.deleted,
+                            result.conflicts, result.warnings, "recovery_metadata");
+                    result = result.transferCountsConfirmed ? committed.withTransfers(result.uploadedFiles, result.downloadedFiles) : committed;
+                }
+            }
         } catch (Exception failure) {
             result = failure(failure);
         }
@@ -217,14 +236,15 @@ public final class WebDavSyncManager {
             finally { completed.files.close(); }
         }
         WebDavRunResult delivered = result;
-        main.post(() -> finish(token, callback, completed != null && !completed.allowed() ? interrupted() : delivered));
+        boolean committed = rebuild && delivered.success;
+        main.post(() -> finish(token, callback, !committed && completed != null && !completed.allowed() ? interrupted() : delivered, committed));
     }
-    private void finish(long token, Callback callback, WebDavRunResult result) {
+    private void finish(long token, Callback callback, WebDavRunResult result, boolean committed) {
         boolean current = token == generation && foreground && !Setting.isIncognito();
         running = false;
         pendingConflicts = current && !result.conflicts.isEmpty();
         if (current) for (String line : WebDavDiagnostic.localCaptureLogLines(result.warnings)) Log.w("WebDAV", line);
-        if (callback != null) callback.onComplete(current ? result : interrupted());
+        if (callback != null) callback.onComplete(current || committed ? result : interrupted());
         if (pendingDirty.getAndSet(false)) schedule();
     }
     private void complete(Callback callback, WebDavRunResult result) {

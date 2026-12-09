@@ -107,4 +107,9 @@
     <string name="webdav_warning_selected_incomplete">至少一个所选模块未能完整读取，相关模块已跳过。请查看具体模块的告警。</string>
     <string name="webdav_warning_unknown">部分项目需要检查。请检查所选来源和本地数据后重试；若仍出现，请寻求支持，勿提供凭据。</string>
     <string name="webdav_encrypted">加密同步（可选）</string>
+    <string name="webdav_error_missing_index">云端索引缺失。本机数据和设置保持不变，重建需要您确认。</string>
+    <string name="webdav_rebuild_title">重建缺失的云端索引？</string>
+    <string name="webdav_rebuild_message">仅使用当前选中且可读取的本机记录重建缺失的云端索引。不会清空本机数据或设置，也不会覆盖已有云端索引。是否继续？</string>
+    <string name="webdav_rebuild_confirm">重建索引</string>
+    <string name="webdav_rebuild_metadata_warning">同步已重建，但未能保存上次成功时间。本机数据和重建后的同步索引均已保留。</string>
 </resources>
