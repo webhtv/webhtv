@@ -46,6 +46,20 @@ public class SyncOptions {
         }
     }
 
+    private transient boolean basicSync;
+
+    public SyncOptions basicSync(boolean value) { basicSync = value; return this; }
+    public boolean isBasicSync() { return basicSync; }
+    public boolean hasSyncFiles() { return !basicSync && com.fongmi.android.tv.utils.SyncFiles.hasPaths(this); }
+
+    public static SyncOptions fromSync(com.google.gson.JsonObject json) {
+        return new com.google.gson.Gson().fromJson(json, SyncOptions.class);
+    }
+
+    public com.google.gson.JsonObject syncJson() {
+        return com.fongmi.android.tv.server.LanSyncProtocol.options(new com.google.gson.Gson().toJson(this), false);
+    }
+
     public boolean isConfig() {
         return config;
     }

@@ -43,6 +43,7 @@ import com.fongmi.android.tv.ui.dialog.CustomCspDialog;
 import com.fongmi.android.tv.ui.dialog.DebugLogDialog;
 import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
+import com.fongmi.android.tv.ui.dialog.LanPairingDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
 import com.fongmi.android.tv.ui.dialog.WebDavSyncDialog;
@@ -383,6 +384,10 @@ public class SettingEnhanceFragment extends BaseFragment {
         } catch (Exception e) {
             Notify.show(R.string.manage_page_no_browser);
         }
+    }
+
+    private void updateLanPairing() {
+        if (mBinding != null) LanPairingDialog.updateSummary(mBinding.lanPairingText);
     }
 
     @Override

@@ -432,6 +432,11 @@ public class Server {
     }
 
     private void stopNow() {
+        lanGeneration++;
+        lanStarting = false;
+        LanTlsServer previousLan = lan;
+        lan = null;
+        if (previousLan != null) previousLan.stop();
         if (nano != null) nano.stop();
         nano = null;
         if (routeRegistration != null) routeRegistration.close();

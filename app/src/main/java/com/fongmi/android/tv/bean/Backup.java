@@ -28,6 +28,10 @@ import com.github.catvod.utils.Prefers;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
+import com.fongmi.android.tv.server.LanSyncProtocol;
+import com.fongmi.android.tv.playback.PlaybackDeleteTombstoneStore;
 import com.google.gson.ToNumberPolicy;
 import com.google.gson.annotations.SerializedName;
 
@@ -89,6 +93,24 @@ public class Backup {
         return backup;
     }
 
+    public static Backup createSync(SyncOptions options) {
+        if (options.isBasicSync()) LanSyncProtocol.requireLegacyConfig(options.syncJson());
+        Backup backup = create(options);
+        if (!options.isConfig() && (options.isHistory() || options.isKeep())) {
+            Set<Integer> used = new java.util.HashSet<>();
+            for (History row : backup.getHistory()) used.add(row.getCid());
+            for (Keep row : backup.getKeep()) if (row.getType() == 0) used.add(row.getCid());
+            for (TmdbSeasonProgress row : backup.getTmdbSeasonProgress()) used.add(row.cid);
+            backup.setConfig(AppDatabase.get().getConfigDao().findAll().stream().filter(config -> used.contains(config.getId()))
+                    .map(config -> { Config context = new Config(); context.setId(config.getId()); context.setType(config.getType()); context.setUrl(config.getUrl()); context.setInterfaceKey(config.getInterfaceKey()); return context; }).toList());
+        }
+        return backup;
+    }
+
+    public String legacyJson(com.google.gson.JsonArray targetConfigs) {
+        return LanSyncProtocol.projectLegacy(SYNC_GSON.toJsonTree(this).getAsJsonObject(), targetConfigs).toString();
+    }
+
     public static Backup create(SyncOptions options) {
         Backup backup = new Backup();
         if (options.isConfig()) {
@@ -109,6 +131,265 @@ public class Backup {
         }
         backup.setPrefers(filter(Prefers.getPrefers().getAll(), options));
         return backup;
+    }
+
+    private static final Gson SYNC_GSON = new GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.LAZILY_PARSED_NUMBER).create();
+    private transient JsonObject syncSource;
+    private transient SyncOptions syncOptions;
+
+    public static Backup fromSync(String json, SyncOptions options) {
+        JsonObject raw = LanSyncProtocol.object(json);
+        Map<String, java.lang.Class<?>> domains = Map.of("config", Config.class, "history", History.class, "keep", Keep.class,
+                "site", Site.class, "live", Live.class, "tmdbSeasonProgress", TmdbSeasonProgress.class,
+                "following", Following.class, "followingSource", FollowingSource.class);
+        for (String domain : raw.keySet()) {
+            if (domain.equals("prefers") || domain.equals("followingSchemaVersion") || domains.containsKey(domain)) continue;
+            throw LanSyncProtocol.invalid("backup domain " + domain);
+        }
+        if (options.isBasicSync()) {
+            for (String domain : List.of("following", "followingSource")) if (raw.has(domain)) throw LanSyncProtocol.incompatible("Legacy backup must contain only basic data");
+        }
+        for (Map.Entry<String, java.lang.Class<?>> entry : domains.entrySet()) {
+            String name = entry.getKey();
+            if (!raw.has(name)) continue;
+            if (!raw.get(name).isJsonArray()) throw LanSyncProtocol.invalid(name);
+            for (JsonElement element : raw.getAsJsonArray(name)) {
+                if (!element.isJsonObject()) throw LanSyncProtocol.invalid(name + " row");
+                validateRow(element.getAsJsonObject(), entry.getValue());
+                if (name.equals("site") || name.equals("live")) {
+                    String key = name.equals("site") ? "key" : "name";
+                    if (LanSyncProtocol.string(element.getAsJsonObject().get(key), key).isEmpty()) throw LanSyncProtocol.invalid(name + " identity");
+                }
+                if (name.equals("tmdbSeasonProgress")) {
+                    JsonObject row = element.getAsJsonObject();
+                    for (String field : List.of("cid", "tmdbId", "seasonNumber", "updatedAt")) LanSyncProtocol.integer(row.get(field), field);
+                    LanSyncProtocol.string(row.get("mediaType"), "mediaType");
+                }
+                if (name.equals("config")) {
+                    JsonObject row = element.getAsJsonObject();
+                    if (LanSyncProtocol.string(row.get("url"), "config URL").isEmpty()) throw LanSyncProtocol.invalid("config URL");
+                    LanSyncProtocol.integer(row.get("type"), "config type");
+                    LanSyncProtocol.integer(row.get("id"), "config id");
+                }
+                if (name.equals("history") || name.equals("keep")) {
+                    JsonObject row = element.getAsJsonObject();
+                    String key = LanSyncProtocol.string(row.get("key"), "row key");
+                    if (key.isBlank() || key.startsWith(AppDatabase.SYMBOL)) throw LanSyncProtocol.invalid("row key");
+                    if (name.equals("keep") && row.has("type") && !row.get("type").isJsonNull()) {
+                        long type = LanSyncProtocol.integer(row.get("type"), "keep type");
+                        if (type != 0 && type != 1) throw LanSyncProtocol.invalid("keep type");
+                    }
+                    LanSyncProtocol.integer(row.get("cid"), "row cid");
+                    LanSyncProtocol.integer(row.get("createTime"), "row timestamp");
+                }
+            }
+        }
+        if (raw.has("prefers")) {
+            if (!raw.get("prefers").isJsonObject()) throw LanSyncProtocol.invalid("preferences");
+            for (Map.Entry<String, JsonElement> e : raw.getAsJsonObject("prefers").entrySet())
+                if (e.getValue().isJsonNull() || !e.getValue().isJsonPrimitive() || (!e.getValue().getAsJsonPrimitive().isString() && !e.getValue().getAsJsonPrimitive().isBoolean() && !e.getValue().getAsJsonPrimitive().isNumber())) throw LanSyncProtocol.invalid("preference " + e.getKey());
+        }
+        if (raw.has("prefers")) for (Map.Entry<String, JsonElement> entry : raw.getAsJsonObject("prefers").entrySet()) {
+            if (options.isBasicSync() && !include(entry.getKey(), options)) throw LanSyncProtocol.incompatible("Legacy backup contains unselected preferences; choose only basic items");
+        }
+        if (raw.has("followingSchemaVersion")) {
+            long version = LanSyncProtocol.integer(raw.get("followingSchemaVersion"), "following schema");
+            if (version != FollowingDatabase.VERSION) throw LanSyncProtocol.incompatible("Unsupported following schema");
+        }
+        // Deserialize only after strict validation, and never enable domains that were absent on the wire.
+        Backup backup;
+        try { backup = SYNC_GSON.fromJson(raw, Backup.class); }
+        catch (RuntimeException e) { throw LanSyncProtocol.invalid("backup"); }
+        backup.syncSource = raw;
+        backup.syncOptions = SyncOptions.fromSync(options.syncJson()).basicSync(options.isBasicSync());
+        backup.syncOptions.config(options.isConfig() && raw.has("config"));
+        backup.syncOptions.history(options.isHistory() && raw.has("history"));
+        backup.syncOptions.keep(options.isKeep() && raw.has("keep"));
+        backup.syncOptions.follow(options.isFollow() && raw.has("following") && raw.has("followingSource"));
+        Set<Integer> configIds = new java.util.HashSet<>();
+        for (Config config : backup.getConfig()) if (!configIds.add(config.getId())) throw LanSyncProtocol.invalid("duplicate config id");
+        if ((backup.syncOptions.isHistory() && (!backup.getHistory().isEmpty() || !backup.getTmdbSeasonProgress().isEmpty())) || (backup.syncOptions.isKeep() && backup.getKeep().stream().anyMatch(row -> row.getType() == 0))) {
+            if (!raw.has("config")) throw LanSyncProtocol.invalid("config mapping context");
+            Set<Integer> ids = new java.util.HashSet<>();
+            for (Config config : backup.getConfig()) if (!ids.add(config.getId())) throw LanSyncProtocol.invalid("duplicate config id");
+            for (History row : backup.getHistory()) if (backup.syncOptions.isHistory() && !ids.contains(row.getCid())) throw LanSyncProtocol.invalid("history config mapping");
+            for (Keep row : backup.getKeep()) if (backup.syncOptions.isKeep() && row.getType() == 0 && !ids.contains(row.getCid())) throw LanSyncProtocol.invalid("keep config mapping");
+            for (TmdbSeasonProgress row : backup.getTmdbSeasonProgress()) if (backup.syncOptions.isHistory() && !ids.contains(row.cid)) throw LanSyncProtocol.invalid("season config mapping");
+        }
+        return backup;
+    }
+
+    private static void validateRow(JsonObject row, java.lang.Class<?> type) {
+        for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+            SerializedName name = field.getAnnotation(SerializedName.class);
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || java.lang.reflect.Modifier.isTransient(field.getModifiers())) continue;
+            String key = name == null ? field.getName() : name.value();
+            if (!row.has(key) || row.get(key).isJsonNull()) continue;
+            JsonElement value = row.get(key);
+            java.lang.Class<?> fieldType = field.getType();
+            if (fieldType == String.class) LanSyncProtocol.string(value, key);
+            else if (fieldType == boolean.class || fieldType == Boolean.class) LanSyncProtocol.bool(value, key);
+            else if (fieldType == int.class || fieldType == Integer.class || fieldType == long.class || fieldType == Long.class) {
+                long number = LanSyncProtocol.integer(value, key);
+                if ((fieldType == int.class || fieldType == Integer.class) && (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE)) throw LanSyncProtocol.invalid(key);
+            } else if (fieldType == float.class || fieldType == double.class) {
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber() || !Double.isFinite(value.getAsDouble())) throw LanSyncProtocol.invalid(key);
+            } else if (List.class.isAssignableFrom(fieldType) && !value.isJsonArray()) throw LanSyncProtocol.invalid(key);
+            else if (Map.class.isAssignableFrom(fieldType) && !value.isJsonObject()) throw LanSyncProtocol.invalid(key);
+        }
+    }
+
+    /** Resolves every portable identity before archives, callbacks or database writes. */
+    public void preflightSync() {
+        if (syncSource == null) throw LanSyncProtocol.invalid("sync backup");
+        for (Config config : getConfig()) {
+            if (!syncOptions.isConfig() && !needsConfig(config.getId())) continue;
+            Config existing = syncConfig(config);
+            if (existing == null && !syncOptions.isConfig()) throw LanSyncProtocol.incompatible("Missing local config; select config as well as history/keep");
+        }
+    }
+
+    private boolean needsConfig(int cid) {
+        return (syncOptions.isHistory() && (getHistory().stream().anyMatch(row -> row.getCid() == cid)
+                || getTmdbSeasonProgress().stream().anyMatch(row -> row.cid == cid)))
+                || (syncOptions.isKeep() && getKeep().stream().anyMatch(row -> row.getType() == 0 && row.getCid() == cid));
+    }
+
+    private static Config syncConfig(Config item) {
+        Config current = TextUtils.isEmpty(item.getInterfaceKey()) ? null : AppDatabase.get().getConfigDao().findByInterfaceKey(item.getInterfaceKey(), item.getType());
+        return current == null ? AppDatabase.get().getConfigDao().find(item.getUrl(), item.getType()) : current;
+    }
+
+    public void restoreSync(boolean force) {
+        preflightSync();
+        SyncOptions options = syncOptions;
+        if (force && options.isBasicSync()) throw LanSyncProtocol.incompatible("Legacy sync is merge-only");
+        AppDatabase.get().runInTransaction(() -> {
+            Map<Integer, Integer> cids = new HashMap<>();
+            for (Config item : getConfig()) {
+                int source = item.getId();
+                if (!options.isConfig() && !needsConfig(source)) continue;
+                Config current = syncConfig(item);
+                if (current == null && options.isConfig()) {
+                    item.setId(0); item.ensureInterfaceKey();
+                    long id = AppDatabase.get().getConfigDao().insert(item);
+                    if (id < 0) throw LanSyncProtocol.invalid("config identity conflict");
+                    item.setId(Math.toIntExact(id)); current = item;
+                }
+                if (current != null && options.isConfig() && !options.isBasicSync()) {
+                    JsonObject existing = SYNC_GSON.toJsonTree(current).getAsJsonObject();
+                    for (JsonElement element : syncSource.getAsJsonArray("config")) {
+                        JsonObject remote = element.getAsJsonObject();
+                        if (remote.get("id").getAsInt() != source) continue;
+                        for (Map.Entry<String, JsonElement> field : remote.entrySet())
+                            if (!"id".equals(field.getKey()) && !"interfaceKey".equals(field.getKey()) && !field.getValue().isJsonNull()) existing.add(field.getKey(), field.getValue());
+                        break;
+                    }
+                    Config merged = SYNC_GSON.fromJson(existing, Config.class).interfaceKey(current.getInterfaceKey())
+                            .mergeUrls(current.getUrls()).addLegacyConfigKeys(current.getLegacyConfigKeys())
+                            .addAddressMatchAliases(current.getAddressMatchAliases());
+                    merged.setId(current.getId());
+                    AppDatabase.get().getConfigDao().insertOrUpdate(merged); current = merged;
+                }
+                if (current != null) cids.put(source, current.getId());
+            }
+            if (options.isConfig()) {
+                mergeDomain("site", Site.class, AppDatabase.get().getSiteDao().findAll(), "key", rows -> AppDatabase.get().getSiteDao().insertOrUpdate(rows));
+                mergeDomain("live", Live.class, AppDatabase.get().getLiveDao().findAll(), "name", rows -> AppDatabase.get().getLiveDao().insertOrUpdate(rows));
+            }
+            if (force && options.isKeep()) AppDatabase.get().getKeepDao().deleteAll();
+            if (force && options.isHistory()) {
+                for (Integer cid : cids.values()) AppDatabase.get().getHistoryDao().delete(cid);
+                if (syncSource.has("tmdbSeasonProgress")) for (Integer cid : cids.values()) AppDatabase.get().getTmdbSeasonProgressDao().deleteByCid(cid);
+            }
+            List<PlaybackDeleteTombstone> tombstones = options.isHistory() ? AppDatabase.get().getPlaybackDeleteTombstoneDao().findAll() : List.of();
+            if (options.isHistory()) for (JsonElement element : syncSource.getAsJsonArray("history")) {
+                JsonObject row = element.getAsJsonObject().deepCopy();
+                int sourceCid = row.get("cid").getAsInt(), cid = cids.get(sourceCid);
+                row.addProperty("cid", cid);
+                row.addProperty("key", mappedKey(row.get("key").getAsString(), sourceCid, cid));
+                History incoming = SYNC_GSON.fromJson(row, History.class);
+                History local = History.find(cid, incoming.getKey());
+                if (local == null) for (History candidate : AppDatabase.get().getHistoryDao().findAll(cid)) {
+                    if (incoming.getKey().equals(candidate.getLegacyKey())
+                            || (!incoming.getLegacyKey().isEmpty() && incoming.getLegacyKey().equals(candidate.getKey()))) {
+                        local = candidate; row.addProperty("key", candidate.getKey()); break;
+                    }
+                }
+                History identity = local == null ? incoming : SYNC_GSON.fromJson(LanSyncProtocol.overlay(SYNC_GSON.toJsonTree(local).getAsJsonObject(), row), History.class);
+                long deleted = latestSyncDeletion(tombstones, "", cid, identity, sourceCid);
+                JsonObject merged = LanSyncProtocol.mergeRow(local == null ? null : SYNC_GSON.toJsonTree(local).getAsJsonObject(), row, "createTime", deleted);
+                if (merged != null) AppDatabase.get().getHistoryDao().insertOrUpdate(SYNC_GSON.fromJson(merged, History.class));
+            }
+            if (options.isKeep()) for (JsonElement element : syncSource.getAsJsonArray("keep")) {
+                JsonObject row = element.getAsJsonObject().deepCopy();
+                boolean live = row.has("type") && !row.get("type").isJsonNull() && row.get("type").getAsInt() == 1;
+                int sourceCid = row.get("cid").getAsInt(), cid = live ? 0 : cids.get(sourceCid);
+                row.addProperty("cid", cid);
+                if (!live) row.addProperty("key", mappedKey(row.get("key").getAsString(), sourceCid, cid));
+                Keep local = live ? AppDatabase.get().getKeepDao().find(row.get("key").getAsString()) : Keep.find(cid, row.get("key").getAsString());
+                JsonObject merged = LanSyncProtocol.mergeRow(local == null ? null : SYNC_GSON.toJsonTree(local).getAsJsonObject(), row, "createTime", 0);
+                AppDatabase.get().getKeepDao().insertOrUpdate(SYNC_GSON.fromJson(merged, Keep.class));
+            }
+            if (options.isHistory() && syncSource.has("tmdbSeasonProgress")) for (JsonElement element : syncSource.getAsJsonArray("tmdbSeasonProgress")) {
+                JsonObject row = element.getAsJsonObject().deepCopy(); int sourceCid = row.get("cid").getAsInt();
+                int cid = cids.get(sourceCid); row.addProperty("cid", cid);
+                if (row.has("sourceHistoryKey") && !row.get("sourceHistoryKey").isJsonNull()) row.addProperty("sourceHistoryKey", mappedKey(row.get("sourceHistoryKey").getAsString(), sourceCid, cid));
+                TmdbSeasonProgress item = SYNC_GSON.fromJson(row, TmdbSeasonProgress.class);
+                TmdbSeasonProgress local = AppDatabase.get().getTmdbSeasonProgressDao().find(cid, item.mediaType, item.tmdbId, item.seasonNumber);
+                String[] key = item.sourceHistoryKey == null ? new String[0] : item.sourceHistoryKey.split(AppDatabase.SYMBOL);
+                long deleted = PlaybackDeleteTombstoneStore.latest(tombstones, "", cid, item.sourceHistoryKey,
+                        key.length > 0 ? key[0] : "", key.length > 1 ? key[1] : "", item.mediaType, item.tmdbId, item.seasonNumber);
+                JsonObject merged = LanSyncProtocol.mergeRow(local == null ? null : SYNC_GSON.toJsonTree(local).getAsJsonObject(), row, "updatedAt", deleted);
+                if (merged != null) AppDatabase.get().getTmdbSeasonProgressDao().insertOrUpdate(SYNC_GSON.fromJson(merged, TmdbSeasonProgress.class));
+            }
+        });
+        PlaybackConfigIdentity.invalidateAll();
+        if (options.isFollow()) FollowingBackupCodec.merge(following, followingSource);
+        if (syncSource.has("prefers")) {
+            Map<String, Object> filtered = new HashMap<>();
+            for (Map.Entry<String, ?> entry : filter(getPrefers(), options).entrySet()) {
+                String key = entry.getKey();
+                if (isAppPref(key) || key.startsWith("config_") || key.equals("site_names") || key.equals("keyword") || key.equals("hot") || key.startsWith("hot_") || key.equals("git_cloud_accounts") || key.startsWith("login_state_") || key.startsWith("mpv_config_") || isWebHomeExtensionPref(key) || Prefers.getPrefers().contains(key)) filtered.put(key, entry.getValue());
+            }
+            if (!filtered.isEmpty()) restorePrefers(filtered, false, true);
+        }
+        if (options.isConfig() || options.isSpider() || options.isWebHome() || options.isLoginState()) BaseLoader.get().clear();
+        if (options.isConfig() || options.isSpider() || options.isWebHome() || options.isLoginState()) reloadConfig();
+        if (options.isWebHome()) refreshWebHomeExtensions();
+        if (options.isKeep()) RefreshEvent.keep();
+        if (options.isHistory()) RefreshEvent.history();
+        RefreshEvent.home();
+    }
+
+    static long latestSyncDeletion(List<PlaybackDeleteTombstone> tombstones, String configKey, int cid, History identity, int sourceCid) {
+        long deleted=PlaybackDeleteTombstoneStore.latest(tombstones,configKey,cid,identity.getKey(),identity.getSiteKey(),identity.getVodId(),identity.getMediaType(),identity.getTmdbId(),identity.getTmdbSeasonNumber());
+        if (!identity.getLegacyKey().isEmpty()) {
+            String legacyKey=mappedKey(identity.getLegacyKey(),sourceCid,cid);
+            String[] legacyIdentity=legacyKey.split(AppDatabase.SYMBOL);
+            deleted=Math.max(deleted,PlaybackDeleteTombstoneStore.latest(tombstones,configKey,cid,legacyKey,
+                    legacyIdentity.length>0 ? legacyIdentity[0] : "",legacyIdentity.length>1 ? legacyIdentity[1] : "",
+                    identity.getMediaType(),identity.getTmdbId(),identity.getTmdbSeasonNumber()));
+        }
+        return deleted;
+    }
+
+    private static String mappedKey(String key, int sourceCid, int targetCid) {
+        return LanSyncProtocol.mappedKey(key, sourceCid, targetCid);
+    }
+
+    private <T> void mergeDomain(String domain, java.lang.Class<T> type, List<T> locals, String key, java.util.function.Consumer<List<T>> write) {
+        if (!syncSource.has(domain)) return;
+        Gson gson = SYNC_GSON; Map<String, JsonObject> current = new HashMap<>();
+        for (T item : locals) { JsonObject row = gson.toJsonTree(item).getAsJsonObject(); current.put(row.get(key).getAsString(), row); }
+        List<T> result = new ArrayList<>();
+        for (JsonElement item : syncSource.getAsJsonArray(domain)) {
+            JsonObject row = item.getAsJsonObject(); String identity = LanSyncProtocol.string(row.get(key), domain + " key");
+            JsonObject merged = current.containsKey(identity) ? current.get(identity).deepCopy() : new JsonObject();
+            for (Map.Entry<String, JsonElement> entry : row.entrySet()) if (!entry.getValue().isJsonNull()) merged.add(entry.getKey(), entry.getValue());
+            result.add(gson.fromJson(merged, type));
+        }
+        write.accept(result);
     }
 
     public static Backup objectFrom(String json) {
