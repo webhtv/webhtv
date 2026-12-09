@@ -51,6 +51,124 @@ public class MpvHlsAdBoundaryStateTest {
     }
 
     @Test
+    public void restartAtAdTargetMustKeepOwnershipOfLateEndEvents() {
+        MpvHlsAdBoundaryState state = new MpvHlsAdBoundaryState();
+        state.arm(AD);
+        assertEquals(512786, state.consumeEof(496280, false));
+        state.playbackRestarted(512786);
+
+        assertFalse(state.pending());
+        assertFalse(state.canYieldNativeEndEvents(false));
+    }
+
+    @Test
+    public void delayedAndDuplicateEofRemainAdsAfterRestart() {
+        var state = new MpvHlsAdBoundaryState();
+        state.arm(AD);
+        state.consumeEof(496280, false);
+        state.playbackRestarted(512786);
+        state.arm(new HlsAdTimeline.Range(620000, 630000));
+
+        assertTrue(state.suppressesEof(512786, 989387));
+        assertTrue(state.suppressesEof(512786, 989387));
+        assertTrue(state.suppressesEof(496280, 989387));
+        assertEquals(-1, state.consumeEof(512786, false));
+        assertEquals(new HlsAdTimeline.Range(620000, 630000), state.range());
+    }
+
+    @Test
+    public void observedProgressReleasesLateEofProtection() {
+        var state = new MpvHlsAdBoundaryState();
+        state.skipStarted(512786);
+        state.playbackRestarted(512786);
+        state.playbackPositionChanged(513036);
+        assertTrue(state.suppressesEof(513036, 989387));
+        assertFalse(state.canYieldNativeEndEvents(false));
+        state.playbackPositionChanged(513037);
+        assertFalse(state.suppressesEof(513037, 989387));
+        assertFalse(state.suppressesEof(512786, 989387));
+        assertTrue(state.canYieldNativeEndEvents(false));
+    }
+
+    @Test
+    public void positionBeforeRestartDoesNotReleasePendingSkip() {
+        var state = new MpvHlsAdBoundaryState();
+        state.skipStarted(512786);
+        state.playbackPositionChanged(600000);
+        assertTrue(state.pending());
+        assertTrue(state.suppressesEof(496280, 989387));
+        state.playbackRestarted(512786);
+        assertTrue(state.suppressesEof(512786, 989387));
+    }
+
+    @Test
+    public void proactiveAdSkipAlsoProtectsBothEofOrders() {
+        var state = new MpvHlsAdBoundaryState();
+        state.skipStarted(315546);
+        assertNull(state.range());
+        assertTrue(state.suppressesEof(297143, 989387));
+        state.playbackRestarted(315546);
+        assertFalse(state.pending());
+        assertTrue(state.suppressesEof(315546, 989387));
+        state.playbackPositionChanged(315797);
+        assertFalse(state.suppressesEof(315797, 989387));
+    }
+
+    @Test
+    public void naturalEofAndShortFinalProgrammeAreNotSuppressed() {
+        var state = new MpvHlsAdBoundaryState();
+        state.skipStarted(512786);
+        state.playbackRestarted(512786);
+        assertFalse(state.suppressesEof(989387, 989387));
+        assertFalse(state.suppressesEof(512986, 512986));
+        assertFalse(state.suppressesEof(512969, 512986));
+        assertFalse(state.suppressesEof(700000, 989387));
+    }
+
+    @Test
+    public void realFileEndWinsEvenBeforeTheAdSeekRestartArrives() {
+        var state = new MpvHlsAdBoundaryState();
+        state.skipStarted(989387);
+        assertTrue(state.suppressesEof(972000, 989387));
+        assertFalse(state.suppressesEof(989387, 989387));
+        assertFalse(state.suppressesEof(989370, 989387));
+    }
+
+    @Test
+    public void unknownDurationStillReleasesProtectionOnProgress() {
+        var state = new MpvHlsAdBoundaryState();
+        state.skipStarted(512786);
+        state.playbackRestarted(512786);
+        assertTrue(state.suppressesEof(512786, -1));
+        state.playbackPositionChanged(513037);
+        assertFalse(state.suppressesEof(513037, -1));
+    }
+
+    @Test
+    public void lateEofProtectionDoesNotConsumeTheFollowingAd() {
+        var state = new MpvHlsAdBoundaryState();
+        state.arm(AD);
+        state.consumeEof(496280, false);
+        state.arm(new HlsAdTimeline.Range(620000, 630000));
+        state.playbackRestarted(512786);
+        state.playbackPositionChanged(513037);
+        assertFalse(state.suppressesEof(619983, 989387));
+        assertEquals(630000, state.consumeEof(619983, false));
+        assertTrue(state.suppressesEof(619983, 989387));
+    }
+
+    @Test
+    public void resetAfterRestartClearsLateEofProtection() {
+        var state = new MpvHlsAdBoundaryState();
+        state.skipStarted(512786);
+        state.playbackRestarted(512786);
+        state.clear();
+        assertFalse(state.pending());
+        assertFalse(state.suppressesEof(512786, 989387));
+        assertTrue(state.canYieldNativeEndEvents(false));
+    }
+
+    @Test
     public void mediaAndManualResetForgetOldBoundaryAndEof() {
         MpvHlsAdBoundaryState state = new MpvHlsAdBoundaryState();
         state.arm(AD);
@@ -94,6 +212,8 @@ public class MpvHlsAdBoundaryStateTest {
         state.playbackRestarted(6000);
         assertFalse(state.pending());
         assertFalse(state.canYieldNativeEndEvents(true));
+        assertFalse(state.canYieldNativeEndEvents(false));
+        state.playbackPositionChanged(6251);
         assertTrue(state.canYieldNativeEndEvents(false));
     }
 
