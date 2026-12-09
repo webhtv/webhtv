@@ -1196,7 +1196,6 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (!isOwner() || isFinishing() || isDestroyed() || mHistory == null || service() == null || player() == null)
             return "page_not_ready";
         if (!player().isExo() && !player().isMpv()) return "unsupported_engine";
-        if (mHistory.getOpening() > 0) return "opening_skip";
         if (player().isRepeatOne() || isAudioOnly() || isMusicLike() || hasDiscNavigationTimeline())
             return "ineligible_current_media";
         return null;
@@ -1232,16 +1231,16 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             mVodEpisodeQueue.offer(owner, target, null, null);
             return;
         }
-        boolean queueAllowed = mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay();
+        boolean queueAllowed = mHistory.getOpening() <= 0 && mHistory.getEnding() <= 0 && PlayerSetting.isAutoPlay();
         mNextEpisodePreload.tick(nativePlayer, target, now, queueAllowed, owner.isMpv(),
-                owner.hasRenderedVodFrame(), owner.takeNextEpisodeSeekPending());
+                owner.hasRenderedVodFrame(), owner.takeNextEpisodeSeekPending(), mHistory.getEnding());
         var draft = canCommitVodEpisodeQueue(target) ? mNextEpisodePreload.peekPlaylistResult(nativePlayer, target, now) : null;
-        mVodEpisodeQueue.offer(owner, mHistory.getEnding() > 0 ? null : target, draft,
+        mVodEpisodeQueue.offer(owner, canCommitVodEpisodeQueue(target) ? target : null, draft,
                 draft == null ? null : buildMetadata().buildUpon().setSubtitle(getAdjacentEpisode(true).getName()).build());
     }
 
     private boolean canCommitVodEpisodeQueue(NextEpisodePreload.Target target) {
-        return target.equals(nextEpisodePreloadTarget()) && mHistory.getEnding() <= 0;
+        return target.equals(nextEpisodePreloadTarget()) && mHistory.getOpening() <= 0 && mHistory.getEnding() <= 0;
     }
 
     private void resetNextEpisodePreload() {
