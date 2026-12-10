@@ -67,12 +67,11 @@ public class MobilePlayerErrorRecoveryDeviceTest {
             capture(scenario, "video-ready-after.png");
             scenario.onActivity(activity -> {
                 call(activity, "showError", new Class<?>[]{String.class}, ERROR);
-                set(activity, "mSeekProgressPending", true);
-                set(activity, "mSeekProgressStartedAtMs", SystemClock.elapsedRealtime());
+                activity.onSeekStarted();
                 activity.onStateChanged(Player.STATE_READY);
                 assertErrorCleared(activity, R.id.errorText);
-                assertEquals("READY must not close the pending seek window", true, get(activity, "mSeekProgressPending"));
-                set(activity, "mSeekProgressPending", false);
+                assertEquals("READY must not close the pending seek window", false, activity.canHideSeekProgress());
+                activity.cancelSeekProgress();
             });
         } finally {
             PlayerSetting.putPlayer(originalPlayer);

@@ -2121,7 +2121,7 @@ public class VideoActivityLayoutTest {
         Path playbackPath = findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "PlaybackActivity.java"));
         String playback = new String(Files.readAllBytes(playbackPath), StandardCharsets.UTF_8);
         int hook = playback.indexOf("protected void onSeekStarted()");
-        int seekTo = playback.indexOf("protected void seekTo(long time)");
+        int seekTo = playback.indexOf("protected boolean seekTo(long deltaMs)");
         int seekHook = playback.indexOf("onSeekStarted();", seekTo);
         int controllerSeek = playback.indexOf("mController.seekTo", seekHook);
         int releaseController = playback.indexOf("private void releaseController()");
@@ -2142,12 +2142,12 @@ public class VideoActivityLayoutTest {
 
         Path mobilePath = findMobileJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java"));
         String mobile = new String(Files.readAllBytes(mobilePath), StandardCharsets.UTF_8);
-        int mobileOverride = mobile.indexOf("protected void onSeekStarted()");
+        int mobileOverride = mobile.indexOf("protected void onSeekProgressVisibilityChanged(boolean visible)");
         int mobileShow = mobile.indexOf("showProgress();", mobileOverride);
 
         Path leanbackPath = findLeanbackJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java"));
         String leanback = new String(Files.readAllBytes(leanbackPath), StandardCharsets.UTF_8);
-        int leanbackOverride = leanback.indexOf("protected void onSeekStarted()");
+        int leanbackOverride = leanback.indexOf("protected void onSeekProgressVisibilityChanged(boolean visible)");
         int leanbackShow = leanback.indexOf("showProgress();", leanbackOverride);
 
         assertTrue(playbackPath + " is missing onSeekStarted", hook >= 0);
@@ -3633,29 +3633,12 @@ public class VideoActivityLayoutTest {
     }
 
     private static void assertSeekProgressFallback(Path sourcePath, String source) {
-        int field = source.indexOf("private Runnable mSeekProgressFallback;");
-        int init = source.indexOf("mSeekProgressFallback = this::hideSeekProgressIfReady;");
-        int started = source.indexOf("protected void onSeekStarted()");
-        int pending = source.indexOf("mSeekProgressPending = true;", started);
-        int show = source.indexOf("showProgress();", pending);
-        int arm = source.indexOf("App.post(mSeekProgressFallback, SEEK_PROGRESS_MIN_VISIBLE_MS);", show);
-        int helper = source.indexOf("private void hideSeekProgressIfReady()");
-        int gate = source.indexOf("if (!canHideSeekProgress()) return;", helper);
-        int close = source.indexOf("mSeekProgressPending = false;", gate);
-        int reveal = source.indexOf("showPlaybackContent();", close);
         int stale = source.indexOf("private void hidePlaybackProgressIfStale()");
-        int staleGate = source.indexOf("if (!canHideSeekProgress()) return;", stale);
-        int destroy = source.indexOf("protected void onDestroy()");
-        int destroyRemove = source.indexOf("mSeekProgressFallback", destroy);
-
-        assertTrue(sourcePath + " is missing mSeekProgressFallback", field >= 0);
-        assertTrue("seek fallback runnable must be initialized", init > field);
-        // 窗口必须先于 showProgress() 打开：它内部立刻投递的网速 ticker 是本次症状的直接执行者。
-        assertTrue("seek must open the pending window before showing loading", started > 0 && pending > started && show > pending);
-        assertTrue("seek must arm the minimum-visible timer after showing loading", arm > show);
-        assertTrue("seek fallback must only clear loading through the seek gate", gate > helper && close > gate && reveal > close);
-        assertTrue("the traffic-ticker fallback must respect the same seek gate", staleGate > stale);
-        assertTrue("seek fallback callback must be removed on destroy", destroyRemove > destroy);
+        assertTrue(sourcePath + " must preserve the pending seek gate",
+                source.indexOf("if (!canHideSeekProgress()) return;", stale) > stale);
+        assertTrue(sourcePath + " must delay BUFFERING display", source.contains("if (!canShowSeekProgress()) return;"));
+        assertTrue(sourcePath + " must cancel work on explicit hide", source.contains("cancelSeekProgress();"));
+        assertFalse(sourcePath + " must not retain a minimum visibility timer", source.contains("SEEK_PROGRESS_MIN_VISIBLE_MS"));
     }
 
     @Test
