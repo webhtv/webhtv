@@ -389,3 +389,92 @@ Test/build runs must not race Gradle output dirs. Child direct javac/pure tests 
 - 红灯证据：旧实现的单测在 schema 1 解码处失败（/var/tmp/webdav-settings-red.log），5561 探针失败为 Encrypted WebDAV settings unavailable（/var/tmp/webdav-settings-5561-red.log）。绿灯：WebDavSettings 13、WebDavRuntimeDialog 25、WebDavSyncManager 7，合计45项，0失败/错误/跳过；Leanback ARM64 app 和 AndroidTest APK 离线构建成功（/var/tmp/webdav-settings-green.log、/var/tmp/webdav-settings-androidtest.log）。
 - 设备：仅对 192.168.50.3:5561 `install -r`，不清数据。只读验证通过 OK (1 test)，报告 schema=1、encrypted=true、automatic=true、endpointConfigured=true；保存文件前后 SHA-256 相同。没有读取凭据、保存设备设置、访问服务器、清数据或操作另一设备。因用户的自动同步已开启，本轮未显式打开主 Activity 或设置弹窗，以免将其带入前台后触发真实 WebDAV 请求；因此未在真实表单按下 Save。成功加载本地配置使保存流程可恢复，真实服务器互操作未验证。
 - 闭环：单次 guarded commit 可同时回滚代码与记录；原 35 个 app/.cxx/ 路径保持未纳入。由当前 C-WEBDAV-FULL quick-fix 守卫原子提交并创建本地 annotated recovery tag；不推送。
+
+### 2026-12-10 · JSON master 与附件包设计研究
+
+#### 研究范围与结论
+
+本节是一次只读的一手资料核查；建议仅用于当前 Android WebDAV 方案，不改 PC 或下游仓库，不迁移、覆盖或清理旧云端命名空间，也不改代码。建议新命名空间用一个有版本号的 JSON master 描述跨模块记录、版本/墓碑和不可变附件引用；数据较多时以模块（必要时再按有界分片）打 ZIP 附件，master 保存附件 ID、长度及 SHA-256。加密模式沿用既有端到端加密边界；明文/加密 master 和附件分别隔离，任何模式都不读写旧命名空间。[S1–S5]
+
+这是协议适配，不是 JSON 序列化替换：JSON 本身不定义记录合并、因果顺序、冲突处理或删除含义。实体仍须按现行协议身份/时钟/journal 规则合并；History 的显式业务删除意图是另一个域事件，不能借“记录不在包里”或传输 tombstone 代替。[S3,S5]
+
+#### 方案比较
+
+| 方案 | 结果与代价 | 判断 |
+|---|---|---|
+| 不变更格式 | 保留 Android 现有清单、不可变独立对象、按需 inline 的行为；无需迁移，冲突及对象完整性路径最少。但不具备 JSON master + ZIP 附件目标，也不能解决稳定 Config 身份和显式 History 删除意图的跨设备映射。[S5] | 合法回退 / 当前风险最低；未满足新设计目标。 |
+| 不适配地照搬 PC / 下游 | PC 已有完整、专属 schema 的 JSON 整文档协议、ETag 条件更新、临时文件 MOVE 和自己的记录 tombstone；其测试明确拒绝 Android/partial document。下游 identity resolver 依赖其接口身份/地址管理模型，而当前 Android Config 以本机自增 ID 和 (url,type) 唯一索引为主。直接共用格式或仅用主机/服务器 endpoint 关联，会混合协议或误并不同订阅；也不会自动获得附件 ZIP 的合并/清理语义。[S5–S7] | 不采纳；借鉴稳定 ID 和条件发布原则，不复用整套 schema 或依赖服务器的 resolver。 |
+| 窄幅 Android 适配（建议） | 新命名空间使用版本化 JSON master + 不可变 ZIP 附件；保留模块选择、加密、CAS、冲突重读/合并和现有显式/因果删除保护；新旧命名空间互不触达。仅迁移单个 Android app 内 Config 身份/地址映射，采用下游 stable-interface 思路；不接入 PC/下游运行时。[S1–S8] | 推荐；改动有界，可回退到旧 Android 同步格式；验收重点为多端 CAS、历史包回收和 legacy Config 映射。 |
+
+#### JSON master、CAS 发布和附件生命周期
+
+1. **主文档协议**：定义 schema/version、必需字段、记录主键、模块 ID、源身份/clock、inline 或附件引用、内容哈希、传输因果 tombstone 和显式 History deletion event。重复 JSON 对象名应拒绝；互操作 JSON 用 UTF-8。未知主版本拒绝，不把 JSON parse 成功当作可安全合并。把 MAX_INLINE = 8 KiB、MAX_INLINE_TOTAL = 4 MiB、现有限额、加密封装和选择模块语义视为兼容合同；不能因新格式变成无界整文档/解压内存读取。[S3,S5]
+2. **发布顺序**：先上传不可变新附件（首次创建用 If-None-Match: *），校验响应、长度和摘要；再以读取 master 得到的强 ETag 执行 PUT If-Match 条件替换。预条件失败时重新读取当前 master、按现有因果/journal 和 History 删除规则重合并，重试有上限；随后重新读取并验证已提交 master 及附件引用。RFC 9110 规定 If-Match 用强比较，失败的前置条件阻止方法生效；当前 Android 已有条件发布和冲突循环，应保留而非改成无条件覆盖。附件先于 master 上传会产生孤儿文件，不能提前清理；若网络中断使提交状态未知，先重读确认是否已发布，不可按“失败”猜测并删除候选附件。[S1,S2,S5,S8]
+3. **包粒度与写放大**：避免每次改一条 History 都压缩/上传包含全库的单个 ZIP。按模块生成包可把非变更模块的上传成本降为零；但某个大模块包中的一条变化仍需重写该整个压缩对象。模块特别大时应比较模块整包、按大小/稳定分片打包与当前单对象；以未压缩/压缩字节、ZIP 构建时间、HTTP 请求数、重试成本、模块选择覆盖率测量，而非推断“附件数少必然快”。RFC 9110 的 PUT 语义替换完整资源表示；不能假设常见 WebDAV 服务支持 ZIP 内增量写。[S2,S5,S9]
+4. **CAS 后回收**：仅对新命名空间中明确记录的单个附件 URI 操作，不 DELETE 父集合/未知旧对象。稳态只保留当前 master 明确引用的活动包；其它未引用包进入安全 grace 后回收。只有 master 发布已确认、再读取的当前 master 确实不再引用此附件，且超过可配置安全 grace period 后，才可删除；删除前再检查当前引用，删除按幂等失败处理。grace 应大于一次同步/下载的最大操作时限并明确读者遇附件缺失时重新取 master/重试行为；网络结果未知、仍被引用、当前 master 不可读或 namespace 不符时一律不删。为避免旧并发计划再引用已回收对象，冲突后必须从新 master 重建附件引用并上传新的附件 ID，不能把孤儿包 ID 当作可复用缓存。grace 不是无限期旧读者租约，不能声称保证任意暂停客户端；这是须以接口期限与缺件恢复测试落实的风险。[S2,S5,S8]
+
+#### 身份、模块选择、删除及安全边界
+
+- **稳定 Config 身份**：stable UUID/interface key 是跨设备同步主身份；地址别名仅使用原样完整 URL 精确相等，不以 host、DNS 解析结果或 server endpoint 单独推断两个配置相同。已读的两个 Android ConfigDialog 均以原地址及 type 查找既有行后更新该行，故应保留现有行生命周期，在其上增加身份/累积旧地址；数据库升级、备份/恢复和旧 playback key 映射要一起覆盖。歧义时停止自动合并，不能靠最近一次修改或 endpoint 猜测。当前 Android Config 主键是本机自增 id，(url,type) 唯一。[S5,S6]
+- **选中模块和安全删除**：只为选中且完整读取的模块产生替换/删除结论；任何不完整快照不推导全模块删除，不触碰未选中的 master 条目/附件引用。附件 ZIP 归档项名须按官方 Android 指引 canonicalize 并确认目标始终为目标目录的子路径；隔离应用私有 staging 目录，拒绝 traversal/越界以及重复 JSON key。另设 entry 数、单项/总解压大小和工作时间上限、校验 hash/长度并在全部验证后再导入；Android 页面直接证实 traversal 与 symlink 风险，但没有为所有 ZIP bomb 阈值给出数值，阈值需由本项目限额和测试确定。[S4,S5]
+- **History tombstone**：跨设备同步明确 all/site/item scope、配置稳定身份和时间/因果规则；删除 marker 必须能覆盖另一端旧 History，同时删除意图显式保留/复制，不与底层传输“缺记录/版本 tombstone”合并。当前 PlaybackDeleteTombstoneStore 已有 all/site/item 和 90 天本地保留规则；不要未经产品核对就把该本地保留期限直接当云端安全期限。没有 Following 模块，不引入也不借 Following 规则构造 schema。[S5,S6]
+
+#### 验收与回退门槛
+
+- Fake WebDAV 并发两个 If-Match 写者：只有一个基础版本提交，另一个重读合并；覆盖 412/ETag 缺失、发布响应丢失但实际提交、预上传孤儿、冲突重试上限，确保 unknown commit 前不删包。
+- 覆盖改 Config URL 保留 Config 主身份、严格 aliases / 同 host 不同地址不误并、数据库迁移及备份恢复、旧 identity fallback；不同设备用同一 stable key round trip。
+- 覆盖模块部分选择/传输不完整不删其他数据、History all/site/item 删除跨端传播并胜过旧记录、传输 tombstone 不冒充 History 删除；ZIP traversal、绝对路径、symlink/重复名、超限、错误摘要/截断档案均在本地 staging 拒绝。
+- 在 fake service 中对“每条独立对象”与“按选中模块 ZIP”的相同 fixture 记录 HTTP 方法/次数、真实上传下载字节、压缩/导入时间及 CAS 冲突开销，并测小/大模块、单条变更、部分选择和并发；不访问真实云端/凭据。失败时保留旧 namespace 实现、既有本地 journal 和旧云端数据；不自动迁移，不对旧格式发 DELETE。[S1–S9]
+
+#### 来源与证据登记（访问日期均为 2026-12-10）
+
+- **[S1] IETF RFC 4918**, <https://www.rfc-editor.org/rfc/rfc4918.html>，§8.6 (ETag)、§9.6.1 (DELETE)、§9.9 (MOVE)，规范等级 A。实际核对条件请求与集合操作语义；支持保留 ETag 条件和单对象范围清理，不支持把集合 MOVE/DELETE 当跨资源事务。WebDAV 是目标协议的直接标准，但具体服务是否实现原子 MOVE/强 ETag 仍须做兼容测试。
+- **[S2] IETF RFC 9110**, <https://www.rfc-editor.org/rfc/rfc9110.html>，§9.3.4 (PUT)、§13.1.1 (If-Match)、§13.2 (preconditions)、§15.5.13 (412)，规范等级 A。实际核对 PUT 替换表示与 If-Match 强比较/前置条件失败语义；支持 JSON master CAS，而不是无条件覆盖；不提供多对象事务或垃圾回收锁。
+- **[S3] IETF RFC 8259**, <https://www.rfc-editor.org/rfc/rfc8259.html>，§4、§8.1，规范等级 A。实际核对 object names SHOULD 唯一、重复名解析行为不可预测、开放生态交换 UTF-8；支持拒绝重复字段及明确 UTF-8。它不定义应用 schema、跨记录 merge、删除或并发语义，须由本协议设计。
+- **[S4] Android Developers, “Zip Path Traversal”**, <https://developer.android.com/privacy-and-security/risks/zip-path-traversal>，官方安全文档，等级 A。实际读取 traversal 风险说明、Kotlin canonical-path 子目录校验和受控 staging 目录的 symlink caveat；支持逐项拒绝越界归档路径。文档没有制定本项目 ZIP 总解压阈值，不能引用它声称阈值已选定。
+- **[S5] 本 Android checkout**, 完整 HEAD 6e966997160f2b81e6a31a8e930198a73946646d，等级 A（当前产品事实）；实际读取 WebDavProtocolState.java:16–20（8 KiB/4 MiB inline、staging 限额）、WebDavTransport.java:17–29,125–170（明/加密 namespace、manifest 限额、If-Match/If-None-Match、对象上传）、WebDavEngine.java:162–185,262–279,370–404（staging、上传、CAS 发布/回读，模块选择和删除保护）、WebDavDataAdapter.java:99–143,224–248 / WebDavDataAndroidStore.java:141–160（数据源/History）、PlaybackDeleteTombstoneStore.java:18–27,43–64,66–126（scope、身份、90 天本地保留）、Config.java:22–35 及 mobile/leanback ConfigDialog 地址变更段。支持上述兼容边界、URL 身份和删除生命周期；局部源代码审查不是设备或真实服务互操作证明。仓库 git ls-files '*Following*' '*following*' 无跟踪 Following 源文件。
+- **[S6] 下游只读 checkout**, 完整 HEAD 1a7ab263cbf83d16f1d01b0478e8060a2837e603，等级 A（该 checkout 的实现事实）；实际读取 PlaybackConfigIdentity.java、PlaybackIdentityResolver.java、PlaybackDeleteTombstoneStore.java 和 StableInterfaceIdentityAcceptanceTest.java:14–58（addressChangesKeepTheExistingConfigIdentity、failoverAndRemoteUpdatesStayInsideOneInterface、migration/backup test）。支持在本 Android adapter 中借鉴 stable ID、地址别名与行身份保留，并说明 resolver 还涉及下游自己的接口/服务器配置契约；该仓库只读，不可把 server resolver 当作 WebDAV 能力或本任务移植要求。
+- **[S7] PC 只读 checkout**, 完整 HEAD d552e764af9696fd2a8fa5b61782b0bb79b93d5c，等级 A（PC 当前实现事实）；实际读取 apps/desktop-flutter/lib/core/webdav_sync.dart（webhtv-pc-sync/versioned schema）、services/webdav_transport.dart（webhtv-pc-sync-v1.json、If-Match/If-None-Match 临时 PUT + MOVE）、docs/webdav-pc-sync.md、test/webdav_store_test.dart:36–69（Android/partial document 格式拒绝、source digest 隔离）、test/webdav_selection_test.dart:333–352（冲突后重读/重合并并保留未选模块内容）、test/webdav_transport_test.dart:110–122（拒绝 weak/wildcard/list/malformed ETag）及 :566–599（If-None-Match/If-Match 和临时 PUT/MOVE 请求头）。支持 PC 协议有独立 schema、合并/条件发布边界且不能假定 JSON 与 Android 兼容；测试使用 fake，不是实服基准。
+- **[S8] Apache Iceberg**, 官方 TableOperations.java 与 TestGlueCatalogCommitFailure.java，revision ccb8bc435062171e64bc8b7e5f56e6aed9c5b934（apache-iceberg-1.10.1 peeled commit），等级 B（成熟项目实现先例）；实际读 TableOperations.commit 对 atomicity/base-current/unknown commit state 的接口要求，以及 testFailedCommitThrowsUnknownExceptionWhenStatusCheckFails、testSucceededCommitThrowsUnknownException 等 Glue commit-failure integration tests（unknown state 下断言 metadata files still exist）。支持“提交状态未知时保留文件，不做激进回收”与以当前 metadata 为快照根的原则；Iceberg 使用 catalog/object store，与 Android WebDAV 非同一存储协议，不能照搬其锁/事务能力。
+- **[S9] Dremio, “Fine-Tuning Apache Iceberg Tables”**, <https://www.dremio.com/blog/compaction-in-apache-iceberg-fine-tuning-your-iceberg-tables-data-files>，无公开代码 revision，2026-12-10 读取原文，等级 C（供应商领域文章/示例）。实际读到 Flink 每分钟 checkpoint 说明及 1,440 × 1 MB 与 6 × 256 MB 示例表（约 2s/0.1s planning、1,440/6 GETs、15–30s/1–3s）；文字为 “Consider” 的 Iceberg 查询场景，未提供 Android/WebDAV 原始数据、可重复脚本或统计方法，因此不是可迁移基准。有限结论是资源文件数会影响该存储/查询工作负载；WebDAV 请求数/字节和 ZIP 重写代价应由 fake service 本地实测。
+- **上游 PR/issue/revert/维护者讨论类：不适用。** 本任务没有指定外部候选 commit、PR 或拟 cherry-pick 改动；这是现有 Android 协议的本地格式设计，不把外部提案当作“上游方案”，故没有候选 PR/revert 审查结论。若实现阶段另提出上游候选，需按候选另行核查。
+
+**性能与风险结论：**本轮没有找到可直接比较 Android WebDAV JSON-master+ZIP 与现有 Android 逐对象方案的可复现基准。Iceberg/Dremio 数据分析路径与 WebDAV 小设备加密/压缩、冲突重试、模块选择差异大；将 GET 次数换算成真实总耗时会误导。提交冲突或状态未知时清理过早可能造成已提交数据缺附件；未界定 reader deadline 时 grace 单独不是绝对保证；alias 过宽会误合 Config；整模块 ZIP 会在单条变更时放大带宽。这些限制由 CAS 回读、unknown-state 保留、严格 alias、只重打包变更模块和本地请求/字节测量处理，不以外部大数据表的数值作 Android 性能承诺。[S1–S9]
+
+## 实施计划与固定接口（2026-12-10）
+
+### 固定协议
+
+- 只在新版本化明文/加密 namespace 工作；旧 Android namespace 和 PC/下游 schema 不读写、不迁移、不回收。新 master 使用 UTF-8 JSON、显式 version=1、generation 和按既有 canonical key/module 分组的 causal entries。每个 version 保留 UUID、clock、hash、size、mtime、file/deleted 与 inline/object 两种形式；沿用现有 8 KiB 单项、4 MiB inline 总量及 item/actor/staging 限额，拒绝未知版本、重复字段、非 canonical key 和超限输入。
+- 大项按模块打包到不可变 ZIP；每个新 version 使用自身 version UUID 作为 ZIP entry，version.object 指向同一新 ZIP package UUID。每个 package 只装本次改变的模块记录；旧活动 package 在完整 causal state 不再引用之前保持不变，从而避免每次局部变化重打包全库/所有模块。明文与加密仍沿用独立 transport namespace 和既有对象认证/端到端加密；只在私有 staging 中流式读取 entry，校验 member 名、数量、单项/总解压上限、原内容长度/hash，禁止路径写出。
+- CAS 顺序不变：读取强 ETag → 先条件创建不可变新 package → 加密/封装 JSON master → If-Match 发布 → 重读确认。每次 CAS 失败必须重读、重新按当前 causal state 构造版本/包引用；响应未知时只重读对账，绝不删除不确定 package。first publication 仍用原强条件创建。
+- 仅针对新 namespace 中已知 package UUID 回收。发布 master 把被移出的 package 写入退休队列和 retire time；之后再次读取 master、确认不被引用、超过 30 分钟（大于引擎单次 20 分钟 run 上限）后才幂等删除单个资源，再用 CAS 清退休记录。旧 namespace/未知路径永不删；无 ETag/current master/删除结果不明确时保留。30 分钟不是暂停读者租约，若取包缺失须重读 master 并重新同步；不声称防护任意长暂停客户端。
+- Config 跨设备 source 身份优先 stable UUID + config type；否则只接受同 type 下唯一、完整 URL 字符串精确别名；名称、host、DNS、server endpoint 不构成证明。多个匹配不合并，保持独立且报告冲突。别名只能累积。播放既有 URL-hash external identity 不变；仅同步来源标识携带稳定身份。
+- History deletion intent 是独立 portable domain event，携带 stable source ID、scope、target/site、原 deletedAt；不含本地 cid。同一事件按 idempotent max-time 合并，导入 tombstones 后与 History upserts 在同一数据库事务内应用；仅 History 已选且捕获完整时应用。Master 保留已发布删除意图，即便本地 90 日墓碑回收也不会因较旧 History 重放而复活。
+
+### 文件与执行拓扑
+
+- Lead-core：app/src/main/java/com/fongmi/android/tv/webdav/ 内协议 JSON codec、ZIP bundle codec、transport namespace/package staging、WebDavEngine 发布/CAS/grace/retry、数据 adapter 的 stable source resolver 与 portable History intent 映射。
+- 独立身份适配：bean/Config.java、db/AppDatabase.java、db/Migrations.java、mobile/leanback ConfigDialog.java、app/schemas/.../38.json 及 bean/db tests；身份与 aliases 为可供数据 codec 调用的本地字段，不改变 playback identity。
+- History intent 模型/store 使用 playback/、bean/ 和迁移/测试；通过上述 data adapter 契约接入。只改本 Android 仓库任务 guard scope 内文件；初始 app/.cxx/ 既有未跟踪树保持不动。
+
+### 失败优先验收
+
+1. JSON schema/version、重复 key/未知版本/bounds 与 ZIP traversal、重复 member、压缩炸弹、缺项、篡改 hash 测试先红后绿。
+2. first concurrent writers、强 ETag CAS 冲突重读、网络结果未知不删、package 完整读回/确认、退休 grace/仍引用不删与成功后清理；明文/加密及模块选择均覆盖。
+3. stable ID 改地址、重复/歧义地址、DB 重建/备份、类型隔离；playback URL-hash 不变；首次同步 scoped deletion、较旧 History replay、90 日 pruning、未选/不完整 History 不应用远端 intents。
+4. 跑相关 Robolectric/JUnit 回归与 mobileArm64_v8aDebug build；按实测记录请求计数、总上传/下载 bytes 与 zip 重写量，不进行真实 WebDAV/设备操作。
+5. 任务提交前 lead 独立检查完整 diff；通过的定向证据记录在本文档。若兼容服务不支持强 ETag 条件写入/单资源 DELETE、ZIP 成本超限或协议风险不能消除，停在可回退状态，不宣称完成。
+
+### 回退
+
+新 namespace 可整体停用；旧 Android WebDAV 与本机数据不改，Room 新列向前兼容地保留，不下行降级/删除本地用户数据。任何无法安全合并或清理的 package 先留存，不以降低 CAS、身份唯一性、模块完整性或 tombstone 保留换取上线。
+
+### Recovery anchor
+
+- Objective/acceptance: complete Android-only v3 JSON-master + module ZIP sync, verified package upload and conditional publish, safe retirement after 30-minute grace/reference proof, stable Config identity, and portable append-only History deletion events; preserve encryption, module/incomplete-History safeguards, local settings/playback identity, v2 cloud data, and concurrent-write protections. Active task guard `C-WEBDAV-FULL`; branch `wt/silent1566-dev1`, baseline HEAD `6e966997160f2b81e6a31a8e930198a73946646d`; protected pre-existing path `app/.cxx/` (do not stage or modify).
+- Scope/status: active in-scope edits cover Config identity and aliases, Room schema/migration 38 and History tombstone storage, WebDAV v3 JSON/ZIP codecs + transport/data adapter/engine/sync manager, tests, and this record. No commit/tag yet. No real credentials, WebDAV server, cloud, or device used.
+- Evidence: focused WebDAV/data/identity integration passed 35 tests using `/var/tmp/webdav-v3-integration-final.log`, including event-only publication race protection, selected/complete History, resurrection/newer recreation, package retirement/grace/unconfirmed publication, identity, wrong-key/concurrency/download mapping. The final filtered regression reports contain 231 tests with failures=0 and errors=0.
+- Build: `:app:assembleLeanbackArm64_v8aDebug` completed with BUILD SUCCESSFUL; artifact `app/build/outputs/apk/leanbackArm64_v8a/debug/app-leanback-arm64_v8a-debug.apk`. The combined invocation was corrected to run the filtered test task before the assemble task because Gradle rejects `--tests` on assemble.
+- Lead acceptance: final scoped diff review and task-guard scope check passed; protected pre-existing `app/.cxx/` remains unmodified and unstaged. No real credentials, WebDAV server, cloud, or device used. Old Config backup compatibility fix remains separately approved only after this task closes. Rollback: disable the isolated v3 namespace; legacy v2 cloud data and local records remain.
+- Next action: run one atomic task-guard commit and create its annotated local recovery tag; do not push.

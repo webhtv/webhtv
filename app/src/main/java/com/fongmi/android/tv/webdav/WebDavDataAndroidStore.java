@@ -138,6 +138,18 @@ final class WebDavDataAndroidStore implements WebDavDataStore {
             }
         }
     }
+    @Override public Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletions() {
+        Map<String, WebDavJsonMaster.HistoryDeletion> result = new TreeMap<>();
+        for (com.fongmi.android.tv.bean.HistoryDeletionEvent row : database().getHistoryDeletionEventDao().findAll())
+            result.put(row.id, new WebDavJsonMaster.HistoryDeletion(row.id,row.sourceId,row.configType,row.scope,row.historyKey,row.siteKey,row.vodId,row.deletedAt));
+        return result;
+    }
+    @Override public void historyDeletion(WebDavJsonMaster.HistoryDeletion event) {
+        com.fongmi.android.tv.bean.HistoryDeletionEvent row = new com.fongmi.android.tv.bean.HistoryDeletionEvent();
+        row.id=event.id; row.sourceId=event.sourceId; row.configType=event.configType; row.scope=event.scope;
+        row.historyKey=event.historyKey; row.siteKey=event.siteKey; row.vodId=event.vodId; row.deletedAt=event.deletedAt;
+        database().getHistoryDeletionEventDao().insert(row);
+    }
     @Override public String generation() {
         try {
             String epoch = WebDavDataGeneration.epoch();

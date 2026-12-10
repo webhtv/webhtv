@@ -17,8 +17,8 @@ import static com.fongmi.android.tv.webdav.WebDavDiagnostic.*;
 public final class WebDavTransport {
     private static final MediaType BINARY = MediaType.get("application/octet-stream");
     private static final Pattern INVALID_PATH = Pattern.compile("%(?:2f|5c|25|[01][0-9a-f]|7f)");
-    private static final String ENCRYPTED_MANIFEST = "dottyback-encrypted-v2";
-    private static final String PLAIN_MANIFEST = "dottyback-plain-v2";
+    private static final String ENCRYPTED_MANIFEST = "dottyback-encrypted-v3";
+    private static final String PLAIN_MANIFEST = "dottyback-plain-v3";
     private final boolean encrypted;
     private int uploadedFiles, downloadedFiles;
 
@@ -26,6 +26,7 @@ public final class WebDavTransport {
     int uploadedFiles() { return uploadedFiles; }
     int downloadedFiles() { return downloadedFiles; }
     static final int MAX_MANIFEST = 16 * 1024 * 1024;
+    static final long MAX_PACKAGE_BYTES = WebDavCrypto.maxSealed(WebDavBundleCodec.MAX_PACKAGE_BYTES);
     private final OkHttpClient client;
     private final HttpUrl base;
     private final String user;
@@ -95,7 +96,7 @@ public final class WebDavTransport {
     }
 
     byte[] namespace() throws Exception {
-        return MessageDigest.getInstance("SHA-256").digest((base + "\n" + user + "\n" + (encrypted ? "encrypted-v2" : "plain-v2")).getBytes(StandardCharsets.UTF_8));
+        return MessageDigest.getInstance("SHA-256").digest((base + "\n" + user + "\n" + (encrypted ? "encrypted-v3" : "plain-v3")).getBytes(StandardCharsets.UTF_8));
     }
 
     private String manifest() { return encrypted ? ENCRYPTED_MANIFEST : PLAIN_MANIFEST; }
@@ -180,6 +181,18 @@ public final class WebDavTransport {
             if (response.code() != 200) throw http(Stage.DOWNLOAD_DATA, response.code());
             try (OutputStream out = new FileOutputStream(ciphertext)) { readBody(response, out, limit, Stage.DOWNLOAD_DATA, Etag.NOT_CHECKED, check); }
             downloadedFiles++;
+            return null;
+        });
+    }
+
+    void putPackage(String id, File ciphertext, WebDavCrypto.Check check) throws IOException { putObject(id, ciphertext, check); }
+
+    void getPackage(String id, File ciphertext, WebDavCrypto.Check check) throws IOException { getObject(id, ciphertext, MAX_PACKAGE_BYTES, check); }
+
+    void deletePackage(String id, WebDavCrypto.Check check) throws IOException {
+        checkId(id, Stage.UPLOAD_DATA);
+        exchange(Stage.UPLOAD_DATA, request(id).delete().build(), check, response -> {
+            if (response.code() != 204 && response.code() != 200 && response.code() != 404) throw http(Stage.UPLOAD_DATA, response.code());
             return null;
         });
     }

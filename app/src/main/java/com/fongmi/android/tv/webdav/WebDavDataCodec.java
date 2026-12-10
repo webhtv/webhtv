@@ -9,7 +9,7 @@ final class WebDavDataCodec {
     static final Gson GSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
     static final Map<String, String[]> COLUMNS = new LinkedHashMap<>();
     static {
-        COLUMNS.put("Config", fields("id type time url json name logo home parse"));
+        COLUMNS.put("Config", fields("id type time url json name logo home parse syncIdentity syncAddressAliasesJson"));
         COLUMNS.put("Site", fields("key searchable changeable"));
         COLUMNS.put("Live", fields("name keep boot pass"));
         COLUMNS.put("History", fields("key vodPic wallPic vodName vodFlag vodRemarks episodeUrl revSort revPlay createTime opening ending position duration speed scale cid"));
@@ -42,13 +42,17 @@ final class WebDavDataCodec {
     static JsonObject source(JsonObject config) {
         JsonObject result = new JsonObject();
         result.add("url", config.get("url")); result.add("type", config.get("type"));
+        result.add("syncIdentity", config.get("syncIdentity")); result.add("syncAddressAliasesJson", config.get("syncAddressAliasesJson"));
         return result;
     }
     static String identity(String kind, JsonObject row, JsonObject source) {
         JsonArray key = new JsonArray(); key.add(kind);
-        if (source != null) key.add(source);
+        if (source != null) {
+            JsonObject stable = new JsonObject(); stable.add("type", source.get("type"));
+            stable.add("identity", text(source, "syncIdentity").isEmpty() ? source.get("url") : source.get("syncIdentity")); key.add(stable);
+        }
         switch (kind) {
-            case "Config": key.add(row.get("url")); key.add(row.get("type")); break;
+            case "Config": key.add(text(row, "syncIdentity").isEmpty() ? row.get("url") : row.get("syncIdentity")); key.add(row.get("type")); break;
             case "Site": case "History": key.add(row.get("key")); break;
             case "Keep": case "Track": key.add(row.get("key")); key.add(row.get("type")); break;
             case "Device": key.add(row.get("uuid")); key.add(row.get("name")); break;

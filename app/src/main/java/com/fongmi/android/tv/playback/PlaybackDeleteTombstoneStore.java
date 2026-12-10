@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /** Persistent delete markers used to make remote playback sync monotonic. */
@@ -22,6 +23,7 @@ public final class PlaybackDeleteTombstoneStore {
 
     public static synchronized List<PlaybackDeleteTombstone> snapshot() {
         PlaybackDeleteTombstoneDao dao = dao();
+        preservePortableEvents(dao.findAll());
         dao.deleteBefore(System.currentTimeMillis() - RETENTION_MS);
         return new ArrayList<>(dao.findAll());
     }
@@ -30,6 +32,7 @@ public final class PlaybackDeleteTombstoneStore {
         if (input == null) return;
         List<PlaybackDeleteTombstone> items = new ArrayList<>();
         append(items, input, cid, filter);
+        preservePortableEvents(items, cid);
         persist(items);
     }
 
@@ -37,6 +40,7 @@ public final class PlaybackDeleteTombstoneStore {
         if (inputs == null || inputs.isEmpty()) return;
         List<PlaybackDeleteTombstone> items = new ArrayList<>();
         for (PlaybackProgressDeleteInput input : inputs) append(items, input, cid, filter);
+        preservePortableEvents(items, cid);
         persist(items);
     }
 
@@ -118,6 +122,7 @@ public final class PlaybackDeleteTombstoneStore {
     private static void persist(List<PlaybackDeleteTombstone> items) {
         if (items == null || items.isEmpty()) return;
         PlaybackDeleteTombstoneDao dao = dao();
+        preservePortableEvents(items);
         for (PlaybackDeleteTombstone item : items) {
             PlaybackDeleteTombstone existing = dao.find(item.id);
             if (newest(existing, item) == item) dao.insertOrUpdate(item);
@@ -129,6 +134,35 @@ public final class PlaybackDeleteTombstoneStore {
         if (existing == null) return incoming;
         if (incoming == null || incoming.deletedAt <= existing.deletedAt) return existing;
         return incoming;
+    }
+
+    private static void preservePortableEvents(List<PlaybackDeleteTombstone> tombstones) { preservePortableEvents(tombstones, -1); }
+    private static void preservePortableEvents(List<PlaybackDeleteTombstone> tombstones, int cid) {
+        if (tombstones == null || tombstones.isEmpty()) return;
+        com.fongmi.android.tv.db.AppDatabase database = AppDatabase.get();
+        List<com.fongmi.android.tv.bean.Config> configs = database.getConfigDao().findAll();
+        com.fongmi.android.tv.db.dao.HistoryDeletionEventDao eventDao = database.getHistoryDeletionEventDao();
+        for (PlaybackDeleteTombstone tombstone : tombstones) {
+            com.fongmi.android.tv.bean.Config source = null;
+            for (com.fongmi.android.tv.bean.Config config : configs) {
+                if (cid >= 0 ? config.getId() == cid : Objects.equals(tombstone.configKey, configIdentity(PlaybackConfigIdentity.keyForUrl(config.getUrl()), config.getId()))) {
+                    if (source != null) { source=null; break; }
+                    source=config;
+                }
+            }
+            if (source == null || empty(source.getSyncIdentity())) continue;
+            com.fongmi.android.tv.bean.HistoryDeletionEvent event = new com.fongmi.android.tv.bean.HistoryDeletionEvent();
+            event.id = UUID.nameUUIDFromBytes(join(tombstone.id, source.getSyncIdentity(), String.valueOf(source.getType()), String.valueOf(tombstone.deletedAt)).getBytes(StandardCharsets.UTF_8)).toString();
+            event.sourceId = source.getSyncIdentity(); event.configType = source.getType(); event.scope = tombstone.scope;
+            event.historyKey = portableHistoryKey(tombstone.historyKey); event.siteKey = safe(tombstone.siteKey);
+            event.vodId = safe(tombstone.vodId); event.deletedAt = tombstone.deletedAt;
+            eventDao.insert(event);
+        }
+    }
+    private static String portableHistoryKey(String key) {
+        String value=safe(key); int suffix=value.lastIndexOf("@@@");
+        if(suffix>value.indexOf("@@@") && suffix+3<value.length()) { try { Integer.parseInt(value.substring(suffix+3)); return value.substring(0,suffix); } catch(Exception ignored) {} }
+        return value;
     }
 
     private static PlaybackDeleteTombstoneDao dao() {

@@ -44,6 +44,28 @@ public class WebDavEngineTest {
         }
     }
 
+    @Test public void currentSyncPublishesIsolatedJsonMasterAndModuleZip() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store();
+            char[] chars = new char[9000];
+            Arrays.fill(chars, 'x');
+            a.put("pref/v3", SETTINGS, new String(chars), 10);
+            WebDavRunResult result = modeEngine(temp.newFolder(), cloud, a, "writer", false).run(SETTINGS_ONLY, NONE);
+            assertTrue(result.success);
+            assertFalse(cloud.content.containsKey("/test/dottyback-plain-v2"));
+            byte[] master = cloud.content.get("/test/dottyback-plain-v3");
+            assertNotNull("new isolated master missing", master);
+            String json = new String(master, StandardCharsets.UTF_8);
+            assertTrue(json, json.contains("\"format\":\"webhtv-webdav-master\""));
+            assertTrue(json, json.contains("\"version\":1"));
+            assertEquals(2, cloud.content.size());
+            byte[] zip = cloud.content.entrySet().stream().filter(e -> !e.getKey().equals("/test/dottyback-plain-v3"))
+                    .map(Map.Entry::getValue).findFirst().orElse(null);
+            assertNotNull("module package missing", zip);
+            assertArrayEquals(new byte[]{'P', 'K', 3, 4}, Arrays.copyOf(zip, 4));
+        }
+    }
+
     @Test public void compactSmallRecordsUseOnlyManifestInBothModes() throws Exception {
         for(boolean encrypted:new boolean[]{false,true}) try(Cloud cloud=new Cloud()) {
             Store a=new Store(),b=new Store();File source=temp.newFolder(),receiver=temp.newFolder();
@@ -68,12 +90,12 @@ public class WebDavEngineTest {
             a.put("pref/oversize",SETTINGS,max+"x",1);
             for(int i=0;i<3;i++){File f=temp.newFile();java.nio.file.Files.write(f.toPath(),new byte[]{(byte)i});String k="file/shared/TV/CustomCsp/f"+i;a.items.put(k,new WebDavItem(k,CONFIG,f,1,a.binding));}
             WebDavEngine ea=modeEngine(temp.newFolder(),cloud,a,"writer",encrypted),eb=modeEngine(temp.newFolder(),cloud,b,"reader",encrypted);Set<WebDavModule> modules=EnumSet.of(SETTINGS,CONFIG);
-            WebDavRunResult r=ea.run(modules,NONE);assertEquals(517,r.uploaded);assertTransfers(r,cloud,6,2,1,1);
+            WebDavRunResult r=ea.run(modules,NONE);assertEquals(517,r.uploaded);assertTransfers(r,cloud,3,4,1,1);
             WebDavProtocolState state=cloud.state(encrypted);assertEquals(8192,state.entries.get("pref/0000").versions.get(0).inline.length);
             for(String k:new String[]{"pref/0512","pref/oversize","file/shared/TV/CustomCsp/f0","file/shared/TV/CustomCsp/f1","file/shared/TV/CustomCsp/f2"})assertNull(state.entries.get(k).versions.get(0).inline);
             String unchanged=state.entries.get("pref/0512").versions.get(0).object;
             assertEquals(4194304,state.entries.values().stream().mapToInt(e->WebDavProtocolState.inlineSize(e.versions)).sum());
-            cloud.resetCounts();r=eb.run(modules,NONE);assertEquals(517,r.downloaded);assertTransfers(r,cloud,0,7,0,0);
+            cloud.resetCounts();r=eb.run(modules,NONE);assertEquals(517,r.downloaded);assertTransfers(r,cloud,0,4,0,0);
             for(int i=0;i<513;i++)assertEquals(max,b.value(String.format(Locale.ROOT,"pref/%04d",i)));
             assertEquals(max+"x",b.value("pref/oversize"));
             for(int i=0;i<3;i++)assertArrayEquals(new byte[]{(byte)i},java.nio.file.Files.readAllBytes(b.items.get("file/shared/TV/CustomCsp/f"+i).file.toPath()));
@@ -101,8 +123,8 @@ public class WebDavEngineTest {
             a.put(PREF, SETTINGS, "readable synthetic value", 10);
             assertTrue(ea.run(SETTINGS_ONLY, NONE).success); assertTrue(eb.run(SETTINGS_ONLY, NONE).success);
             assertEquals("readable synthetic value", b.value(PREF));
-            assertTrue(cloud.content.keySet().stream().anyMatch(k -> k.endsWith("/dottyback-plain-v2")));
-            assertTrue(cloud.content.values().stream().anyMatch(v -> new String(v, StandardCharsets.UTF_8).contains("readable synthetic value")));
+            assertTrue(cloud.content.keySet().stream().anyMatch(k -> k.endsWith("/dottyback-plain-v3")));
+            assertEquals("readable synthetic value", new String(cloud.master(false).state.entries.get(PREF).versions.get(0).inline, StandardCharsets.UTF_8));
             WebDavEngine restarted = plainEngine(state, cloud, a, "same-device");
             a.put(PREF, SETTINGS, "after restart", 20); assertTrue(restarted.run(SETTINGS_ONLY, NONE).success);
             assertTrue(eb.run(SETTINGS_ONLY, NONE).success); assertEquals("after restart", b.value(PREF));
@@ -135,8 +157,8 @@ public class WebDavEngineTest {
 
     @Test public void malformedPlainManifestReportsFormatDiagnostic() throws Exception {
         try (Cloud cloud = new Cloud()) {
-            cloud.content.put("/test/dottyback-plain-v2", new byte[]{'D', 'T', 'E', 1, 9});
-            cloud.etags.put("/test/dottyback-plain-v2", "\"bad-index\"");
+            cloud.content.put("/test/dottyback-plain-v3", new byte[]{'D', 'T', 'E', 1, 9});
+            cloud.etags.put("/test/dottyback-plain-v3", "\"bad-index\"");
             try {
                 plainEngine(temp.newFolder(), cloud, new Store(), "plain-bad").run(SETTINGS_ONLY, NONE);
                 fail("malformed manifest accepted");
@@ -191,8 +213,8 @@ public class WebDavEngineTest {
             Store a = new Store(); a.put(PREF, SETTINGS, "mode isolation", 1);
             assertTrue(plainEngine(temp.newFolder(), cloud, a, "plain").run(SETTINGS_ONLY, NONE).success);
             assertTrue(new WebDavEngine(temp.newFolder(), a, cloud.transport(), "secret".toCharArray(), "enc").run(SETTINGS_ONLY, NONE).success);
-            assertTrue(cloud.content.keySet().stream().anyMatch(k -> k.endsWith("/dottyback-plain-v2")));
-            assertTrue(cloud.content.keySet().stream().anyMatch(k -> k.endsWith("/dottyback-encrypted-v2")));
+            assertTrue(cloud.content.keySet().stream().anyMatch(k -> k.endsWith("/dottyback-plain-v3")));
+            assertTrue(cloud.content.keySet().stream().anyMatch(k -> k.endsWith("/dottyback-encrypted-v3")));
         }
     }
 
@@ -352,6 +374,7 @@ public class WebDavEngineTest {
             assertEquals("edited-on-b", a.value(PREF));
             a.items.remove(PREF);
             assertTrue(ea.run(SETTINGS_ONLY, NONE).success);
+            assertNotNull(cloud.master(true));
             assertEquals(1, eb.run(SETTINGS_ONLY, NONE).deleted);
             assertNull(b.value(PREF));
             for (byte[] ciphertext : cloud.content.values()) {
@@ -756,7 +779,7 @@ public class WebDavEngineTest {
         final byte[] saved, remote;
         Recovery(boolean encrypted) throws Exception {
             cloud = new Cloud(); directory = temp.newFolder();
-            manifest = "/test/dottyback-" + (encrypted ? "encrypted" : "plain") + "-v2";
+            manifest = "/test/dottyback-" + (encrypted ? "encrypted" : "plain") + "-v3";
             local.put(PREF, SETTINGS, "retained", 1);
             engine = modeEngine(directory, cloud, local, "recovery", encrypted);
             assertTrue(engine.run(SETTINGS_ONLY, NONE).success);
@@ -785,7 +808,7 @@ public class WebDavEngineTest {
             a.items.remove(PREF);
             assertEquals(1, ea.run(SETTINGS_ONLY, NONE).downloaded);
             assertEquals("keep", a.value(PREF));
-            cloud.content.remove("/test/dottyback-encrypted-v2");
+            cloud.content.remove("/test/dottyback-encrypted-v3");
             assertThrows(Exception.class, () -> ea.run(SETTINGS_ONLY, NONE));
         }
     }
@@ -903,8 +926,127 @@ public class WebDavEngineTest {
         return new WebDavEngine(directory, store, cloud.transport(), "test passphrase".toCharArray(), actor);
     }
 
+    @Test public void retiredPackagesAreRemovedOnlyAfterGraceAndConfirmedMaster() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store store = new Store();
+            WebDavEngine engine = plainEngine(temp.newFolder(), cloud, store, "writer");
+            store.put(PREF, SETTINGS, large("first"), 1);
+            assertTrue(engine.run(SETTINGS_ONLY, NONE).success);
+            String old = cloud.master(false).packages.firstKey();
+            store.put(PREF, SETTINGS, large("second"), 2);
+            assertTrue(engine.run(SETTINGS_ONLY, NONE).success);
+            WebDavJsonMaster master = cloud.master(false);
+            assertTrue(master.retired.containsKey(old));
+            assertTrue(cloud.content.containsKey("/test/" + old));
+            assertEquals(0, cloud.packageDeletes);
+            String current = master.packages.firstKey();
+            master.retired.put(old, System.currentTimeMillis() - java.util.concurrent.TimeUnit.MINUTES.toMillis(31));
+            master.state.generation++;
+            cloud.put("/test/dottyback-plain-v3", WebDavJsonMasterCodec.encode(master, () -> {}));
+            assertTrue(engine.run(SETTINGS_ONLY, NONE).success);
+            assertFalse(cloud.content.containsKey("/test/" + old));
+            assertTrue(cloud.content.containsKey("/test/" + current));
+            assertEquals(1, cloud.packageDeletes);
+            assertFalse(cloud.master(false).retired.containsKey(old));
+            assertTrue(engine.run(SETTINGS_ONLY, NONE).success);
+            assertEquals(1, cloud.packageDeletes);
+        }
+    }
+
+    @Test public void unconfirmedPublicationNeverDeletesPackages() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store store = new Store();
+            WebDavEngine engine = plainEngine(temp.newFolder(), cloud, store, "writer");
+            store.put(PREF, SETTINGS, large("first"), 1);
+            assertTrue(engine.run(SETTINGS_ONLY, NONE).success);
+            String old = cloud.master(false).packages.firstKey();
+            store.put(PREF, SETTINGS, large("second"), 2);
+            cloud.conditionalIndex201 = true; cloud.readbackMode = "mismatch";
+            assertThrows(IOException.class, () -> engine.run(SETTINGS_ONLY, NONE));
+            assertEquals(0, cloud.packageDeletes);
+            assertTrue(cloud.content.containsKey("/test/" + old));
+        }
+    }
+
+    @Test public void portableDeletionPreventsFirstSyncResurrectionAndAllowsNewerRecreation() throws Exception {
+        for (boolean encrypted : new boolean[]{false, true}) try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store(), stale = new Store();
+            WebDavEngine ea = modeEngine(temp.newFolder(), cloud, a, "a", encrypted);
+            WebDavEngine eb = modeEngine(temp.newFolder(), cloud, b, "b", encrypted);
+            WebDavEngine ec = modeEngine(temp.newFolder(), cloud, stale, "stale", encrypted);
+            a.put(REC, HISTORY, "original", 10);
+            assertTrue(ea.run(HISTORY_ONLY, NONE).success);
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            WebDavJsonMaster.HistoryDeletion event = new WebDavJsonMaster.HistoryDeletion(UUID.randomUUID().toString(), UUID.randomUUID().toString(), 0, "all", "", "", "", 20);
+            a.events.put(event.id, event); a.items.remove(REC);
+            assertTrue(ea.run(HISTORY_ONLY, NONE).success);
+            assertTrue(cloud.master(encrypted).historyDeletes.containsKey(event.id));
+            stale.put(REC, HISTORY, "stale first-sync row", 5);
+            assertTrue(ec.run(HISTORY_ONLY, NONE).success);
+            assertNull(stale.value(REC));
+            assertTrue(stale.events.containsKey(event.id));
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            assertNull(b.value(REC));
+            stale.put(REC, HISTORY, "newer recreation", 30);
+            assertTrue(ec.run(HISTORY_ONLY, NONE).success);
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            assertEquals("newer recreation", b.value(REC));
+            assertTrue(cloud.master(encrypted).historyDeletes.containsKey(event.id));
+        }
+    }
+
+    @Test public void concurrentDeletionEventDuringPublicationAbortsStaleMaster() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store store = new Store();
+            WebDavEngine engine = plainEngine(temp.newFolder(), cloud, store, "writer");
+            WebDavJsonMaster.HistoryDeletion first = new WebDavJsonMaster.HistoryDeletion(UUID.randomUUID().toString(), UUID.randomUUID().toString(), 0, "all", "", "", "", 20);
+            WebDavJsonMaster.HistoryDeletion concurrent = new WebDavJsonMaster.HistoryDeletion(UUID.randomUUID().toString(), UUID.randomUUID().toString(), 0, "all", "", "", "", 21);
+            store.events.put(first.id, first);
+            store.injectOnThirdEventRead = () -> store.events.put(concurrent.id, concurrent);
+            assertThrows(IOException.class, () -> engine.run(HISTORY_ONLY, NONE));
+            assertNull(cloud.master(false));
+        }
+    }
+
+    @Test public void deletionEventsNeverApplyFromUnselectedOrIncompleteHistory() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = plainEngine(temp.newFolder(), cloud, a, "a");
+            WebDavEngine eb = plainEngine(temp.newFolder(), cloud, b, "b");
+            WebDavJsonMaster.HistoryDeletion event = new WebDavJsonMaster.HistoryDeletion(UUID.randomUUID().toString(), UUID.randomUUID().toString(), 0, "all", "", "", "", 20);
+            a.events.put(event.id, event);
+            assertTrue(ea.run(HISTORY_ONLY, NONE).success);
+            b.put(REC, HISTORY, "preserve until complete", 10);
+            assertTrue(eb.run(SETTINGS_ONLY, NONE).success);
+            assertEquals(0, b.eventMerges); assertTrue(b.events.isEmpty());
+            b.forceIncompleteHistory = true;
+            eb.run(HISTORY_ONLY, NONE);
+            assertEquals(0, b.eventMerges); assertTrue(b.events.isEmpty());
+            assertEquals("preserve until complete", b.value(REC));
+            b.forceIncompleteHistory = false;
+            assertTrue(eb.run(HISTORY_ONLY, NONE).success);
+            assertNull(b.value(REC)); assertTrue(b.events.containsKey(event.id));
+        }
+    }
+
     private static final class Store implements WebDavAdapter {
         final Map<String, WebDavItem> items = new TreeMap<>();
+        final Map<String, WebDavJsonMaster.HistoryDeletion> events = new TreeMap<>();
+        int eventMerges;
+        int eventReads;
+        Runnable injectOnThirdEventRead;
+        @Override public Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletions(WebDavSnapshot expected) {
+            if (++eventReads == 3 && injectOnThirdEventRead != null) { injectOnThirdEventRead.run(); injectOnThirdEventRead = null; }
+            return new TreeMap<>(events);
+        }
+        @Override public boolean mergeHistoryDeletions(Map<String, WebDavJsonMaster.HistoryDeletion> incoming, WebDavSnapshot expected) {
+            eventMerges++; events.putAll(incoming);
+            items.values().removeIf(item -> historyDeleted(item, incoming));
+            return true;
+        }
+        @Override public boolean historyDeleted(WebDavItem item, Map<String, WebDavJsonMaster.HistoryDeletion> incoming) {
+            return item.module == HISTORY && item.key.equals(REC) && incoming.values().stream().anyMatch(event -> item.modifiedAt <= event.deletedAt);
+        }
         String binding = "generation-1";
         int applies;
         boolean skip;
@@ -952,9 +1094,20 @@ public class WebDavEngineTest {
         final Map<String, byte[]> content = new HashMap<>();
         private final Map<String, String> etags = new HashMap<>();
         private long counter;
-        int puts,gets,moves,missingGets;
+        int puts,gets,moves,missingGets,packageDeletes;
         void resetCounts(){puts=gets=moves=missingGets=0;}
-        WebDavProtocolState state(boolean encrypted)throws Exception{byte[] sealed=content.get("/test/dottyback-"+(encrypted?"encrypted":"plain")+"-v2");ByteArrayOutputStream plain=new ByteArrayOutputStream();if(encrypted){WebDavCrypto crypto=WebDavCrypto.derive("test passphrase".toCharArray(),WebDavCrypto.readSalt(new ByteArrayInputStream(sealed)),()->{});try{crypto.open("manifest-v2",new ByteArrayInputStream(sealed),plain,WebDavTransport.MAX_MANIFEST,()->{});}finally{crypto.clear();}}else plain.write(WebDavPayloadCodec.openPlainManifest(sealed,WebDavTransport.MAX_MANIFEST));return WebDavProtocolState.read(new ByteArrayInputStream(plain.toByteArray()),()->{});}
+        WebDavProtocolState state(boolean encrypted) throws Exception { return master(encrypted).state; }
+        WebDavJsonMaster master(boolean encrypted) throws Exception {
+            byte[] sealed = content.get("/test/dottyback-" + (encrypted ? "encrypted" : "plain") + "-v3");
+            if (sealed == null) return null;
+            if (!encrypted) return WebDavJsonMasterCodec.decode(sealed, () -> {});
+            ByteArrayOutputStream plain = new ByteArrayOutputStream();
+            WebDavCrypto crypto = WebDavCrypto.derive("test passphrase".toCharArray(), WebDavCrypto.readSalt(new ByteArrayInputStream(sealed)), () -> {});
+            try {
+                crypto.open("manifest-v3", new ByteArrayInputStream(sealed), plain, WebDavTransport.MAX_MANIFEST, () -> {});
+                return WebDavJsonMasterCodec.decode(plain.toByteArray(), () -> {});
+            } finally { crypto.clear(); }
+        }
         volatile boolean failNextUpdate, tamperObjects, failNextPut, tamperTemporary;
         volatile int rejected;
         volatile boolean conditionalIndex201;
@@ -976,14 +1129,14 @@ public class WebDavEngineTest {
                 byte[] bytes = content.get(key);
                 if (bytes == null) { missingGets++; return new MockResponse().setResponseCode(404); }
                 gets++;
-                if (tamperTemporary && !key.endsWith("/dottyback-encrypted-v2") && !key.endsWith("/dottyback-plain-v2")) {
+                if (tamperTemporary && !key.endsWith("/dottyback-encrypted-v3") && !key.endsWith("/dottyback-plain-v3")) {
                     bytes = bytes.clone(); bytes[bytes.length - 1] ^= 1;
                 }
                 if (onObject != null && WebDavProtocolState.isId(key.substring(key.lastIndexOf('/') + 1))) onObject.run();
                 if (tamperObjects && WebDavProtocolState.isId(key.substring(key.lastIndexOf('/') + 1))) {
                     bytes = bytes.clone(); bytes[bytes.length - 1] ^= 1;
                 }
-                if (conditionalIndex201 && createdIndexUpdates > 0 && (key.endsWith("/dottyback-encrypted-v2") || key.endsWith("/dottyback-plain-v2"))) {
+                if (conditionalIndex201 && createdIndexUpdates > 0 && (key.endsWith("/dottyback-encrypted-v3") || key.endsWith("/dottyback-plain-v3"))) {
                     indexReadbacks++;
                     if ("missing-index".equals(readbackMode)) return new MockResponse().setResponseCode(404);
                     if ("mismatch".equals(readbackMode)) { bytes = bytes.clone(); bytes[bytes.length - 1] ^= 1; }
@@ -1004,7 +1157,7 @@ public class WebDavEngineTest {
                 puts++;
                 put(key, request.getBody().readByteArray());
                 if (match != null) published(key);
-                if (match != null && conditionalIndex201 && (key.endsWith("/dottyback-encrypted-v2") || key.endsWith("/dottyback-plain-v2"))) {
+                if (match != null && conditionalIndex201 && (key.endsWith("/dottyback-encrypted-v3") || key.endsWith("/dottyback-plain-v3"))) {
                     createdIndexUpdates++;
                     return new MockResponse().setResponseCode(201);
                 }
@@ -1020,10 +1173,16 @@ public class WebDavEngineTest {
                 published(destination);
                 return new MockResponse().setResponseCode(201);
             }
+            if ("DELETE".equals(method)) {
+                packageDeletes++;
+                boolean existed = content.remove(key) != null;
+                etags.remove(key);
+                return new MockResponse().setResponseCode(existed ? 204 : 404);
+            }
             return new MockResponse().setResponseCode(405);
         }
         private void published(String key) {
-            if (!(key.endsWith("/dottyback-encrypted-v2") || key.endsWith("/dottyback-plain-v2")) || afterPublish == null) return;
+            if (!(key.endsWith("/dottyback-encrypted-v3") || key.endsWith("/dottyback-plain-v3")) || afterPublish == null) return;
             Runnable callback = afterPublish; afterPublish = null; callback.run();
         }
         private void put(String key, byte[] bytes) { content.put(key, bytes); etags.put(key, "\"" + (++counter) + "\""); }

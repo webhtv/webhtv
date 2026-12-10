@@ -8,6 +8,8 @@ import androidx.room.RoomDatabase;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.bean.HistoryDeletionEvent;
+import com.fongmi.android.tv.db.dao.HistoryDeletionEventDao;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
@@ -33,10 +35,12 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
-@Database(entities = {Keep.class, Site.class, Live.class, Track.class, Config.class, Device.class, History.class, PlaybackDeleteTombstone.class}, version = AppDatabase.VERSION)
+@Database(entities = {Keep.class, Site.class, Live.class, Track.class, Config.class, Device.class, History.class, PlaybackDeleteTombstone.class, HistoryDeletionEvent.class}, version = AppDatabase.VERSION)
 public abstract class AppDatabase extends RoomDatabase {
 
-    public static final int VERSION = 37;
+    public abstract HistoryDeletionEventDao getHistoryDeletionEventDao();
+
+    public static final int VERSION = 38;
     public static final String NAME = "tv";
     public static final String SYMBOL = "@@@";
 
@@ -109,6 +113,7 @@ public abstract class AppDatabase extends RoomDatabase {
                 .addMigrations(Migrations.MIGRATION_34_35)
                 .addMigrations(Migrations.MIGRATION_35_36)
                 .addMigrations(Migrations.MIGRATION_36_37)
+                .addMigrations(Migrations.MIGRATION_37_38)
                 .fallbackToDestructiveMigration(true)
                 .allowMainThreadQueries().build();
     }

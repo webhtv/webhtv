@@ -9,6 +9,33 @@ import static org.junit.Assert.*;
 import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 
 public class WebDavDataAdapterTest {
+    @Test public void stableUuidKeepsPortableKeysAcrossUrlChanges() throws Exception {
+        Store store = new Store(); config(store, 7, "https://source/old", 0); history(store, 7);
+        JsonObject config = store.tables.get("Config").get(0);
+        config.addProperty("syncIdentity", "11111111-1111-4111-a111-111111111111");
+        config.addProperty("syncAddressAliasesJson", "[]");
+        WebDavSnapshot before = capture(store, WebDavModule.CONFIG, WebDavModule.HISTORY);
+        config.addProperty("url", "https://source/new");
+        WebDavSnapshot after = capture(store, WebDavModule.CONFIG, WebDavModule.HISTORY);
+        assertEquals(before.items.keySet(), after.items.keySet());
+    }
+
+    @Test public void portableDeletionIsDurableAndProtectsOnlyMatchingOldHistory() throws Exception {
+        Store store=new Store(); config(store,4,"https://source",0); history(store,4);
+        JsonObject cfg=store.tables.get("Config").get(0); cfg.addProperty("syncIdentity","11111111-1111-4111-a111-111111111111");
+        JsonObject row=store.tables.get("History").get(0); row.addProperty("createTime",20);
+        WebDavDataAdapter adapter=new WebDavDataAdapter(store); WebDavSnapshot expected=capture(store,WebDavModule.HISTORY);
+        WebDavJsonMaster.HistoryDeletion event=new WebDavJsonMaster.HistoryDeletion("22222222-2222-4222-a222-222222222222","11111111-1111-4111-a111-111111111111",0,"item","","site","vod",30);
+        Map<String,WebDavJsonMaster.HistoryDeletion> events=new TreeMap<>();events.put(event.id,event);
+        assertTrue(adapter.historyDeletions(expected).isEmpty()); assertTrue(adapter.mergeHistoryDeletions(events,expected));
+        assertTrue(store.events.containsKey(event.id)); assertTrue(store.tables.get("History").isEmpty());
+        WebDavItem old=new WebDavItem("db/history/test",WebDavModule.HISTORY,bytes(envelope("History",row,source(cfg),false)),20,"");
+        assertTrue(adapter.historyDeleted(old,events));
+        row.addProperty("createTime",31);
+        WebDavItem newer=new WebDavItem("db/history/test",WebDavModule.HISTORY,bytes(envelope("History",row,source(cfg),false)),31,"");
+        assertFalse(adapter.historyDeleted(newer,events));
+    }
+
     @Test public void validHistoryAfterAnOrphanRemainsCaptured() throws Exception {
         Store store = new Store();
         config(store, 1, "https://example.invalid/one", 0);
@@ -197,7 +224,7 @@ public class WebDavDataAdapterTest {
     static class Store implements WebDavDataStore {
         final Map<String,List<JsonObject>> tables = new LinkedHashMap<>();
         final Map<String,Object> prefs = new LinkedHashMap<>();
-        final List<JsonObject> relay = new ArrayList<>();
+        final List<JsonObject> relay = new ArrayList<>(); final Map<String,WebDavJsonMaster.HistoryDeletion> events=new TreeMap<>();
         int next = 100; boolean blocked; String generation = "database:one";
         Store() { for (String table : COLUMNS.keySet()) tables.put(table,new ArrayList<>()); prefs.put("viewing_record_sync_enabled", true); }
         public void transaction(Work work) throws Exception {
@@ -218,6 +245,8 @@ public class WebDavDataAdapterTest {
         public String preferenceOwner(String key) { return Backup.webDavPreferenceOwner(key); }
         public List<JsonObject> relays() { return relay; }
         public void relay(JsonObject value) { relay.clear();relay.add(value.deepCopy()); }
+        public Map<String,WebDavJsonMaster.HistoryDeletion> historyDeletions() { return new TreeMap<>(events); }
+        public void historyDeletion(WebDavJsonMaster.HistoryDeletion event) { events.putIfAbsent(event.id,event); }
         public String generation() { return generation; }
         public boolean historyBlocked(JsonObject row,JsonObject source) { return blocked; }
     }

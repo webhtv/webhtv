@@ -304,6 +304,15 @@ public final class WebDavSyncManager {
             Set<String> partialHistory = second.completeModules.contains(WebDavModule.HISTORY) ? first.partialHistory : Collections.emptySet();
             return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory, second.absentImplicitRoots);
         }
+        @Override public Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletions(WebDavSnapshot expected) throws Exception {
+            guard(); return data.historyDeletions(expected);
+        }
+        @Override public boolean mergeHistoryDeletions(Map<String, WebDavJsonMaster.HistoryDeletion> events, WebDavSnapshot expected) throws Exception {
+            guard(); return data.mergeHistoryDeletions(events, expected);
+        }
+        @Override public boolean historyDeleted(WebDavItem item, Map<String, WebDavJsonMaster.HistoryDeletion> events) throws Exception {
+            guard(); return data.historyDeleted(item, events);
+        }
         @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
             guard();
             Set<String> applied = new HashSet<>();

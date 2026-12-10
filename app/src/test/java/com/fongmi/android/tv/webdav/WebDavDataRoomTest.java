@@ -120,6 +120,7 @@ public class WebDavDataRoomTest {
             WebDavDataAdapterTest.Store source = new WebDavDataAdapterTest.Store();
             WebDavDataAdapterTest.config(source, 7, "https://source", 0);
             WebDavDataAdapterTest.history(source, 7);
+            source.tables.get("Config").get(0).addProperty("syncIdentity", UUID.randomUUID().toString());
             store.put("Config", source.tables.get("Config").get(0), null);
             Backup older = Backup.create();
             JsonObject config = store.rows("Config").get(0);
