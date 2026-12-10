@@ -19,11 +19,13 @@ import com.github.catvod.utils.Prefers;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import com.google.gson.ToNumberPolicy;
 import com.google.gson.annotations.SerializedName;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,6 +45,8 @@ public class Backup {
     private List<Keep> keep;
     @SerializedName("config")
     private List<Config> config;
+    private transient Set<Config> configsMissingSyncIdentity = Collections.newSetFromMap(new IdentityHashMap<>());
+    private transient Set<Config> configsMissingSyncAddressAliases = Collections.newSetFromMap(new IdentityHashMap<>());
     @SerializedName("history")
     private List<History> history;
     @SerializedName("track")
@@ -81,11 +85,32 @@ public class Backup {
     public static Backup objectFrom(String json) {
         try {
             Gson gson = new GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.LAZILY_PARSED_NUMBER).create();
-            Backup backup = gson.fromJson(json, Backup.class);
-            return backup == null ? new Backup() : backup;
+            JsonElement source = JsonParser.parseString(json);
+            Backup backup = gson.fromJson(source, Backup.class);
+            if (backup == null) return new Backup();
+            backup.configsMissingSyncIdentity = Collections.newSetFromMap(new IdentityHashMap<>());
+            backup.configsMissingSyncAddressAliases = Collections.newSetFromMap(new IdentityHashMap<>());
+            JsonElement rows = source.isJsonObject() ? source.getAsJsonObject().get("config") : null;
+            if (rows != null && rows.isJsonArray()) {
+                List<Config> configs = backup.getConfig();
+                for (int i = 0; i < rows.getAsJsonArray().size() && i < configs.size(); i++) {
+                    JsonElement row = rows.getAsJsonArray().get(i);
+                    Config config = configs.get(i);
+                    if (config == null || !row.isJsonObject()) continue;
+                    if (missingBackupField(row, "syncIdentity")) backup.configsMissingSyncIdentity.add(config);
+                    if (missingBackupField(row, "syncAddressAliasesJson")) backup.configsMissingSyncAddressAliases.add(config);
+                }
+            }
+            return backup;
         } catch (Exception e) {
             return new Backup();
         }
+    }
+
+    private static boolean missingBackupField(JsonElement row, String name) {
+        if (!row.isJsonObject()) return true;
+        JsonElement value = row.getAsJsonObject().get(name);
+        return value == null || value.isJsonNull() || value.isJsonPrimitive() && value.getAsString().isEmpty();
     }
 
     public void restore() {
@@ -97,11 +122,13 @@ public class Backup {
     }
 
     private void restoreAll(boolean preserveMissingWebHomePrefs) {
+        List<Config> currentConfigs = AppDatabase.get().getConfigDao().findAll();
+        List<Config> restoreConfigs = mergeConfigSyncMetadata(getConfig(), currentConfigs);
         AppDatabase.get().clearAllTables();
         AppDatabase.get().getSiteDao().insertOrUpdate(getSite());
         AppDatabase.get().getLiveDao().insertOrUpdate(getLive());
         AppDatabase.get().getKeepDao().insertOrUpdate(getKeep());
-        AppDatabase.get().getConfigDao().insertOrUpdate(getConfig());
+        AppDatabase.get().getConfigDao().insertOrUpdate(restoreConfigs);
         AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
         AppDatabase.get().getTrackDao().insertOrUpdate(getTrack());
         AppDatabase.get().getDeviceDao().insertOrUpdate(getDevice());
@@ -122,6 +149,7 @@ public class Backup {
     private void restoreSelectedData(SyncOptions options, boolean force) {
         Map<Integer, Integer> cids = new HashMap<>();
         if (options.isConfig()) {
+            List<Config> currentConfigs = AppDatabase.get().getConfigDao().findAll();
             if (force) {
                 AppDatabase.get().getSiteDao().delete();
                 AppDatabase.get().getLiveDao().delete();
@@ -129,7 +157,7 @@ public class Backup {
             }
             AppDatabase.get().getSiteDao().insertOrUpdate(getSite());
             AppDatabase.get().getLiveDao().insertOrUpdate(getLive());
-            cids.putAll(restoreConfig());
+            cids.putAll(restoreConfig(currentConfigs));
         }
         if (options.isKeep()) {
             if (force) AppDatabase.get().getKeepDao().deleteAll();
@@ -154,10 +182,11 @@ public class Backup {
         ConfigEvent.common();
     }
 
-    private Map<Integer, Integer> restoreConfig() {
+    private Map<Integer, Integer> restoreConfig(List<Config> currentConfigs) {
         Map<Integer, Integer> cids = new HashMap<>();
         for (Config item : getConfig()) {
             int source = item.getId();
+            mergeConfigSyncMetadata(item, findConfigForRestore(item, currentConfigs));
             Config current = AppDatabase.get().getConfigDao().find(item.getUrl(), item.getType());
             item.setId(current == null ? 0 : current.getId());
             long id = AppDatabase.get().getConfigDao().insert(item);
@@ -166,6 +195,26 @@ public class Backup {
             if (source > 0) cids.put(source, item.getId());
         }
         return cids;
+    }
+
+    private List<Config> mergeConfigSyncMetadata(List<Config> configs, List<Config> currentConfigs) {
+        for (Config item : configs) mergeConfigSyncMetadata(item, findConfigForRestore(item, currentConfigs));
+        return configs;
+    }
+
+    private void mergeConfigSyncMetadata(Config item, Config current) {
+        if (current == null) return;
+        if (configsMissingSyncIdentity.contains(item)) item.setSyncIdentity(current.getSyncIdentity());
+        if (configsMissingSyncAddressAliases.contains(item) || !current.getSyncAddressAliases().isEmpty()) {
+            item.addSyncAddressAliases(current.getSyncAddressAliases());
+        }
+    }
+
+    private static Config findConfigForRestore(Config item, List<Config> currentConfigs) {
+        for (Config current : currentConfigs) {
+            if (current != null && current.getType() == item.getType() && current.getUrl().equals(item.getUrl())) return current;
+        }
+        return null;
     }
 
     private static Map<String, ?> filter(Map<String, ?> source, SyncOptions options) {
