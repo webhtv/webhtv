@@ -2,6 +2,8 @@
 
 审计日期：2026-08-20（Asia/Shanghai）
 
+> 2026-12-09：E-SP14-SKIP-TRACE 诊断完成、不是生产修复。真实Activity对照四次路径测试通过，但有skip录像推进间隔759/784ms（停帧+黑画面），无skip约34ms，体验不等同；临时日志/新隔离包已撤回，正式包与队列保护未变。结果/时基限度/回退见 [E-SP14唯一任务记录](E-SP14-exo-next-episode-preload.md#当前诊断e-sp14-skip-trace2026-12-09-1033-cst)。
+
 ## 独立应用功能（不改变 Exo / MPV 上游任务顺序）
 
 - 来源 `C-WEBDAV-FULL`：[当前项目全模块加密 WebDAV 同步](C-WEBDAV-FULL-encrypted-sync.md)。2026-12-06 用户明确当前项目、同级独立入口、全模块、冲突保护、端到端加密和仅前台自动；已完成组合回归与 TV 实机验证，不涉及播放器依赖或二进制更新。
@@ -23,6 +25,10 @@
 - 历史完整评估：仓库历史提交 `3b346c85d0a3fb8e6078e4dbe4511f3aa15795a0` 中的同名文件；主线提交 `784b90420d646eb6c7ddcc63ad622a92c65b02b4` 删除了根目录本地任务文档，因此本分支保留稳定任务索引与当前实施需要的记录。
 - 源码合并：第三轮目标为 `fish2018/webhtv:main@fc62397591701b2232ae7de4f50a032bd7742064`；2026-09-19 第五轮目标为 `2623cb812ea842b676bc7d8db699c1a7e70b8e1e`，唯一文档冲突已按本地索引结构解决，详见 [C4-main-upstream-merge.md](C4-main-upstream-merge.md)。
 - 下一步：完成定向验证后由当前 guard 原子提交本轮已验证改动并创建本地恢复 tag，不推送，详见 [E9-3-exo-dv5-vulkan-renderer.md](E9-3-exo-dv5-vulkan-renderer.md) 与 [P9-MPV-BLURAY-MENU.md](P9-MPV-BLURAY-MENU.md)。
+
+## C139 · dev1 合并 Silent1566 最新改动（2026-12-09）
+
+- 用户授权合入 `webhtv/webhtv:Silent1566@212e7423b106bbbd3ad71d0cfca8efa8f48fb386`，基线 `5411709052632e7ea009a82d211dbf61e86177f1`；3 提交处置、冲突裁决、保护项、验证与回退归 [C139](C139-upstream-sync-silent1566-merge.md)。本批为 E-SP14 片头/片尾跳过预载准入 + 两份诊断文档；来源设备与安装记录不代表本机验收。
 
 ## C138 · dev1 合并 Silent1566 最新改动（2026-12-07）
 
@@ -153,7 +159,7 @@
 | `C20` | common / 追更刷新策略 | App 前台使用时将常规追更检查间隔缩短为 15 分钟，并提高前台到期批量；后台 6 小时兜底和已完结/计划中低频策略保持不变 | **已实现**：聚焦策略单测 5/5 与 Mobile/Leanback arm64 Java 编译通过，待 task guard 原子提交和恢复标签 | [C20-foreground-following-refresh.md](C20-foreground-following-refresh.md) |
 | `C37` | common / 上游同步 | 合并上游 `webhtv/webhtv` 分支 `Silent1566`（缓存管理 P0–P4：清单统计、分级清理、模块/总上限、自动清理调度、清理日志）并适配本地主题语义 token | **已完成合并与验证**：上游 tip `d042cd542b8768ec9dbd2582923088e54a7bfeb1`（58 提交 / 72 路径）全部纳入，5 个并集型冲突已解决；双 flavor Java 编译通过，缓存包 13 个测试类 64 用例全通过，`check_ui_tokens.sh --strict` 相对基线零新增违规，TV + 手机实机主路径（弹窗渲染、真实清理、`CACHE` 事件即时刷新、配置持久化）通过 | [C37-upstream-sync-silent1566.md](C37-upstream-sync-silent1566.md) |
 | `C39` | common / beta 同步复评 | 将 beta 最新代码（PR#407，含缓存管理 P0–P4 上游同步）合入 dev3，复评 dev3 全部已修改代码含未推送的主题编辑器安全区改动 | **已完成合并、4 轮评审与全部验证**：合并 0 冲突（合并树 `5b0ad6bb5` 与 `merge-tree` 预测逐字节一致）、16 个 beta revert 提交移除内容零复活（54 路径差异 0）；修复 2 处真实缺陷（合并带入代码裸用 `MaterialAlertDialogBuilder` 违反主题契约门禁；主题编辑器全零 insets 未回退导致竖屏导航栏场景按钮被裁 48px，修复后余量 60px）；全量 JVM mobile 5191 / leanback 4346 零失败，双 flavor 实机验收通过 | [C39-beta-merge-review-dev3-20261005.md](C39-beta-merge-review-dev3-20261005.md) |
-| `C47` | common / 播放 UI 时序 | 参考上游修复「拖拽进度时大概率不显示网速等加载中效果」：`onSeekStarted()` 先亮圈、后提交 seek，网速 ticker 在同一帧读到尚未生效的 READY 把圈收掉 | **已实现、双 flavor 编译与定向回归通过**：上游 `Silent1566`/`main` 等全部分支均无 seek 专属窗口（`onSeekStarted`/`SeekListener` 命中数 0），故按上游语义在本地补窗口而非摘取上游代码；新增最小可见 1200ms（须盖过 1s 网速采样间隔）+ `canHideSeekProgress()` 闸门，统一约束网速 ticker 兜底、READY 回调与控制器晚绑定补发；194 次定向用例 0 失败，两处变异均精确命中；真机观感未验收（本工作区分配的口 5561 连接被拒） | [C47-seek-loading-progress.md](C47-seek-loading-progress.md) |
+| `C47` | common / 播放 UI 时序 | seek 加载圈恢复后仍残留：原 1200ms 最小可见窗口把网速采样耦合到播放提示 | **2026-12-09 改进已验收**：约 200ms 延迟显示，同一 MediaController 的 BUFFERING→READY 屏障确认后立即隐藏；代次取消、no-mask seek、生命周期与所有权切换保护；18 单测、电视 5 / 手机 6 设备测试通过；不改内核/缓存/依赖 | [C47-seek-loading-progress.md](C47-seek-loading-progress.md) |
 
 `C1` 是跨播放器真实输入验收维度，不单独形成代码任务或文档；它写入对应的 E/P 任务文档。`E-SP3` 已在 `fongmi-sync` 完成 App/Media3 合并，保留既有 `E4-J1`/`E6-1`/`E7-1`/`E7-2 + C3` 能力；`E9-3` 与已完成的 `P1` 现已共同进入集成树，后续按既定顺序处理 P2 阶段。
 

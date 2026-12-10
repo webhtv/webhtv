@@ -176,6 +176,45 @@ public class ExtensionlessMp4PreloadTest {
         client.dispatcher().executorService().shutdownNow();
     }
 
+    @Test public void mpvSkipPreloadUsesEffectiveEndingWithoutRequiringNativeQueue() throws Exception {
+        boolean auto = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
+        var preload = new NextEpisodePreload();
+        try {
+            com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(true);
+            var item = androidx.media3.common.MediaItem.fromUri(base + "/current.mp4");
+            Player player = (Player) java.lang.reflect.Proxy.newProxyInstance(Player.class.getClassLoader(),
+                    new Class<?>[]{Player.class}, (proxy, method, args) -> switch (method.getName()) {
+                        case "getCurrentMediaItem" -> item;
+                        case "getDuration", "getBufferedPosition" -> 300_000L;
+                        case "getCurrentPosition" -> 190_000L;
+                        case "getTotalBufferedDuration" -> 110_000L;
+                        case "getPlaybackParameters" -> androidx.media3.common.PlaybackParameters.DEFAULT;
+                        case "getCurrentTracks" -> androidx.media3.common.Tracks.EMPTY;
+                        case "getPlaybackState" -> Player.STATE_READY;
+                        case "isPlaying" -> true;
+                        case "isPlayingAd", "isCurrentMediaItemLive", "isLoading" -> false;
+                        case "removeListener" -> null;
+                        default -> throw new AssertionError("Unexpected player call: " + method.getName());
+                    });
+            var tick = NextEpisodePreload.class.getMethod("tick", Player.class, NextEpisodePreload.Target.class,
+                    long.class, boolean.class, boolean.class, boolean.class, boolean.class, long.class);
+            var target = new NextEpisodePreload.Target("work", site.getKey(), "line", "e1", "vod", "e2");
+            for (long[] sample : new long[][]{{90_000, 210_000}, {0, 300_000}, {-1, 300_000}, {400_000, 0}}) {
+                tick.invoke(preload, player, target, android.os.SystemClock.elapsedRealtime(), false, true,
+                        false, false, sample[0]);
+                com.fongmi.android.tv.playback.vod.NextEpisodePolicy.Sample actual =
+                        ReflectionHelpers.getField(preload, "diagnosticSample");
+                assertNotNull("MPV must reach resolve-only policy with a skip configured", actual);
+                assertEquals("timing is relative to the actual episode cutover", sample[1], actual.duration());
+                assertEquals(190_000, actual.position());
+                assertFalse("first-frame protection remains active", actual.firstFrame());
+            }
+        } finally {
+            preload.reset();
+            com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(auto);
+        }
+    }
+
     private String playlist() {
         if (mode.equals("playlist-master")) {
             return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=180000\n" + variantUrl
