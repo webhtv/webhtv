@@ -40,7 +40,10 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     private final Map<WebDavModule, MaterialCheckBox> modules = new EnumMap<>(WebDavModule.class);
     private final Map<String, WebDavConflict.Choice> choices = new HashMap<>();
     private final Map<String, String> conflictVersions = new HashMap<>();
-    private int conflicts, viewGeneration;
+    private int conflicts, viewGeneration, operationGeneration;
+    private androidx.appcompat.app.AlertDialog rebuildConfirmation;
+    private String[] conflictForm;
+    private WebDavSettings.Options conflictOptions;
     private boolean selecting, ownsOperation, storeAvailable, permissionPending;
     public static WebDavSyncDialog create() { return new WebDavSyncDialog(); }
     public void show(Activity activity) {
@@ -94,12 +97,8 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         modules.put(WebDavModule.WALLPAPER, binding.wallpaper);
         try {
             WebDavSettings.Options options = WebDavSettings.get();
-            binding.endpoint.setText(options.url); binding.username.setText(options.username);
-            binding.password.setText(options.password); binding.passphrase.setText(options.passphrase);
-            binding.anonymous.setChecked(options.anonymous); binding.automatic.setChecked(options.automatic);
-            for (Map.Entry<WebDavModule, MaterialCheckBox> entry : modules.entrySet()) entry.getValue().setChecked(options.modules.contains(entry.getKey()));
-            long time = WebDavSettings.lastSuccess();
-            if (time > 0) binding.lastSuccess.setText(getString(R.string.webdav_last_success, DateFormat.getDateTimeInstance().format(new Date(time))));
+            applyOptions(options);
+            updateLastSuccess();
             storeAvailable = true;
         } catch (Exception unavailable) { binding.status.setText(R.string.webdav_load_failed); }
         binding.save.setEnabled(storeAvailable); binding.sync.setEnabled(storeAvailable);
@@ -112,6 +111,8 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     @Override protected void initEvent() {
         binding.anonymous.setOnCheckedChangeListener((button, checked) -> updateAnonymous());
         updateAnonymous();
+        binding.encrypted.setOnCheckedChangeListener((button, checked) -> updateEncryption());
+        updateEncryption();
         binding.selectAll.setOnCheckedChangeListener((button, checked) -> {
             if (selecting) return;
             selecting = true;
@@ -128,6 +129,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         binding.cancel.setOnClickListener(view -> {
             if (!ownsOperation) return;
             WebDavSyncManager.get().cancel();
+            operationGeneration++;
             ownsOperation = false;
             setWorking(false);
             binding.status.setText(R.string.webdav_cancelled);
@@ -136,7 +138,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         binding.close.setOnClickListener(view -> dismiss());
     }
     static void configureTvFields(DialogWebdavSyncBinding view) {
-        View[] fields = {view.endpoint, view.username, view.password, view.passphrase, view.anonymous};
+        View[] fields = {view.endpoint, view.username, view.password, view.encrypted, view.passphrase, view.anonymous, view.automatic};
         for (int i = 0; i < fields.length - 1; i++) {
             final int index = i;
             fields[i].setOnKeyListener((field, key, event) -> {
@@ -151,6 +153,21 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
             });
         }
     }
+    private void applyOptions(WebDavSettings.Options options) {
+        binding.endpoint.setText(options.url); binding.username.setText(options.username);
+        binding.password.setText(options.password); binding.passphrase.setText(options.passphrase);
+        binding.anonymous.setChecked(options.anonymous); binding.automatic.setChecked(options.automatic);
+        binding.encrypted.setChecked(options.encrypted);
+        updateEncryption();
+        for (Map.Entry<WebDavModule, MaterialCheckBox> entry : modules.entrySet()) entry.getValue().setChecked(options.modules.contains(entry.getKey()));
+    }
+    private void updateEncryption() {
+        boolean encrypted = binding.encrypted.isChecked();
+        if (!encrypted && binding.passphrase.hasFocus()) binding.encrypted.requestFocus();
+        binding.passphraseLabel.setVisibility(encrypted ? View.VISIBLE : View.GONE);
+        binding.passphrase.setVisibility(encrypted ? View.VISIBLE : View.GONE);
+        binding.passphrase.setEnabled(encrypted);
+    }
     private void updateAnonymous() {
         binding.username.setEnabled(!binding.anonymous.isChecked());
         binding.password.setEnabled(!binding.anonymous.isChecked());
@@ -163,16 +180,36 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         binding.selectAll.setChecked(all);
         selecting = false;
     }
-    private boolean save() {
+    private WebDavSettings.Options readOptions() {
         EnumSet<WebDavModule> selected = EnumSet.noneOf(WebDavModule.class);
         for (Map.Entry<WebDavModule, MaterialCheckBox> entry : modules.entrySet()) if (entry.getValue().isChecked()) selected.add(entry.getKey());
+        return new WebDavSettings.Options(binding.endpoint.getText().toString(), binding.username.getText().toString(),
+                binding.password.getText().toString(), binding.encrypted.isChecked() ? binding.passphrase.getText().toString() : "", binding.anonymous.isChecked(),
+                binding.automatic.isChecked(), binding.encrypted.isChecked(), selected);
+    }
+    private boolean save() {
         try {
-            WebDavSettings.save(new WebDavSettings.Options(binding.endpoint.getText().toString(), binding.username.getText().toString(),
-                    binding.password.getText().toString(), binding.passphrase.getText().toString(), binding.anonymous.isChecked(), binding.automatic.isChecked(), selected));
+            WebDavSettings.save(readOptions());
+            updateLastSuccess();
             binding.status.setText(R.string.webdav_saved);
             clearConflicts();
             return true;
         } catch (Exception failure) { binding.status.setText(R.string.webdav_save_failed); return false; }
+    }
+    private void updateLastSuccess() {
+        long time = WebDavSettings.lastSuccess();
+        binding.lastSuccess.setText(time > 0
+                ? binding.getRoot().getContext().getString(R.string.webdav_last_success, DateFormat.getDateTimeInstance().format(new Date(time)))
+                : binding.getRoot().getContext().getString(R.string.webdav_never));
+    }
+    private boolean canResolve() {
+        try {
+            if (conflictOptions != null && conflictOptions == WebDavSettings.get()
+                    && java.util.Arrays.equals(conflictForm, formState())) return true;
+        } catch (Exception unavailable) { }
+        clearConflicts();
+        binding.status.setText(R.string.webdav_error_refresh);
+        return false;
     }
     static boolean needsFilePermission(java.util.Set<WebDavModule> selected, java.util.List<String> learned, boolean granted) {
         if (granted) return false;
@@ -184,11 +221,12 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         StringBuilder selected = new StringBuilder();
         for (Map.Entry<WebDavModule, MaterialCheckBox> entry : modules.entrySet()) if (entry.getValue().isChecked()) selected.append(entry.getKey().name()).append(';');
         return new String[]{binding.endpoint.getText().toString(), binding.username.getText().toString(), binding.password.getText().toString(),
-                binding.passphrase.getText().toString(), String.valueOf(binding.anonymous.isChecked()), String.valueOf(binding.automatic.isChecked()), selected.toString(),
+                binding.passphrase.getText().toString(), String.valueOf(binding.anonymous.isChecked()), String.valueOf(binding.automatic.isChecked()), String.valueOf(binding.encrypted.isChecked()), selected.toString(),
                 Setting.getSyncPaths(), Setting.getLoginStatePaths()};
     }
     private void run(boolean resolve) {
         if (binding == null || permissionPending || ownsOperation) return;
+        if (resolve && !canResolve()) return;
         if (WebDavSyncManager.get().isRunning()) { binding.status.setText(R.string.webdav_busy); return; }
         try {
             WebDavSettings.Options saved = WebDavSettings.get();
@@ -224,20 +262,100 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         startRun(resolve);
     }
     private void startRun(boolean resolve) {
+        startRun(resolve, false);
+    }
+    private void startRun(boolean resolve, boolean rebuild) {
+        if (resolve && !canResolve()) return;
         if (WebDavSyncManager.get().isRunning()) { binding.status.setText(R.string.webdav_busy); return; }
         int generation = viewGeneration;
+        dismissRebuildConfirmation();
+        int operation = ++operationGeneration;
+        String[] startedForm = formState();
+        WebDavSettings.Options startedOptions;
+        try { startedOptions = WebDavSettings.get(); }
+        catch (Exception unavailable) { binding.status.setText(R.string.webdav_source_check_failed); return; }
         ownsOperation = true;
         setWorking(true);
         binding.status.setText(R.string.webdav_running);
         WebDavSyncManager.Callback callback = result -> {
-            if (binding == null || generation != viewGeneration || !isAdded()) return;
+            if (binding == null || generation != viewGeneration || operation != operationGeneration || !ownsOperation || !isAdded()) return;
             ownsOperation = false;
             setWorking(false);
             render(result);
+            if (conflicts > 0) { conflictForm = startedForm; conflictOptions = startedOptions; }
+            if (!rebuild && "missing_index".equals(result.message)) confirmRebuild(generation, startedForm, startedOptions);
         };
-        if (resolve) WebDavSyncManager.get().resolve(choices, callback);
+        if (rebuild) WebDavSyncManager.get().rebuild(callback);
+        else if (resolve) WebDavSyncManager.get().resolve(choices, callback);
         else WebDavSyncManager.get().sync(callback);
     }
+    private boolean canRebuild(int generation, String[] form, WebDavSettings.Options options) {
+        if (binding == null || generation != viewGeneration || !isAdded() || !isResumed() || permissionPending || ownsOperation || WebDavSyncManager.get().isRunning()) return false;
+        try { return java.util.Arrays.equals(form, formState()) && options.equals(WebDavSettings.get()); }
+        catch (Exception unavailable) { return false; }
+    }
+    private void confirmRebuild(int generation, String[] form, WebDavSettings.Options options) {
+        if (!canRebuild(generation, form, options)) return;
+        dismissRebuildConfirmation();
+        android.graphics.drawable.GradientDrawable surface = new android.graphics.drawable.GradientDrawable();
+        surface.setColor(Color.WHITE);
+        surface.setCornerRadius(24 * getResources().getDisplayMetrics().density);
+        androidx.appcompat.app.AlertDialog confirmation = new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireActivity(), R.style.ThemeOverlay_WebHTV_LightDialog)
+                .setBackground(surface).setTitle(R.string.webdav_rebuild_title).setMessage(R.string.webdav_rebuild_message)
+                .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.webdav_rebuild_confirm, null).create();
+        if (com.fongmi.android.tv.utils.Util.isLeanback()) confirmation.setCanceledOnTouchOutside(false);
+        rebuildConfirmation = confirmation;
+        confirmation.setOnDismissListener(dialog -> { if (rebuildConfirmation == confirmation) rebuildConfirmation = null; });
+        confirmation.setOnShowListener(dialog -> {
+            TextView title = confirmation.findViewById(androidx.appcompat.R.id.alertTitle);
+            TextView message = confirmation.findViewById(android.R.id.message);
+            if (title != null) { title.setTextColor(Color.rgb(32, 33, 36)); title.setTextSize(22); title.setTypeface(null, android.graphics.Typeface.BOLD); }
+            if (message != null) { message.setTextColor(Color.rgb(60, 64, 67)); message.setTextSize(17); message.setLineSpacing(0, 1.2f); }
+            android.widget.Button cancel = confirmation.getButton(android.content.DialogInterface.BUTTON_NEGATIVE);
+            android.widget.Button rebuild = confirmation.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            styleRebuildButton(cancel);
+            styleRebuildButton(rebuild);
+            cancel.setNextFocusRightId(rebuild.getId());
+            rebuild.setNextFocusLeftId(cancel.getId());
+            confirmation.setOnKeyListener((ignored, key, event) -> {
+                if (key != android.view.KeyEvent.KEYCODE_DPAD_LEFT && key != android.view.KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN)
+                    (key == android.view.KeyEvent.KEYCODE_DPAD_LEFT ? cancel : rebuild).requestFocus();
+                return true;
+            });
+            cancel.post(() -> { if (rebuildConfirmation == confirmation && confirmation.isShowing()) cancel.requestFocus(); });
+            rebuild.setOnClickListener(view -> {
+                if (rebuildConfirmation != confirmation) return;
+                dismissRebuildConfirmation();
+                if (!canRebuild(generation, form, options)) return;
+                try {
+                    java.util.List<String> learned = options.modules.contains(WebDavModule.LOGIN_STATE) ? com.fongmi.android.tv.utils.LoginStateSync.learnedPathsStrict() : java.util.Collections.emptyList();
+                    if (needsFilePermission(options.modules, learned, Setting.hasFileAccess())) { binding.status.setText(R.string.webdav_permission_needed); return; }
+                    startRun(false, true);
+                } catch (Exception unavailable) { binding.status.setText(R.string.webdav_source_check_failed); }
+            });
+        });
+        confirmation.show();
+    }
+    private void styleRebuildButton(android.widget.Button button) {
+        float density = getResources().getDisplayMetrics().density;
+        button.setFocusable(true);
+        button.setFocusableInTouchMode(true);
+        button.setAllCaps(false);
+        button.setTextSize(16);
+        button.setMinimumHeight(Math.round(48 * density));
+        button.setMinimumWidth(Math.round(112 * density));
+        button.setPadding(Math.round(16 * density), 0, Math.round(16 * density), 0);
+        button.setBackgroundResource(R.drawable.selector_webdav_rebuild_button);
+        androidx.core.view.ViewCompat.setBackgroundTintList(button, null);
+        button.setTextColor(androidx.core.content.ContextCompat.getColorStateList(button.getContext(), R.color.selector_webdav_rebuild_button_text));
+    }
+    private void dismissRebuildConfirmation() {
+        androidx.appcompat.app.AlertDialog confirmation = rebuildConfirmation;
+        rebuildConfirmation = null;
+        if (confirmation != null) confirmation.dismiss();
+    }
+    @Override public void onPause() { dismissRebuildConfirmation(); super.onPause(); }
     private void setWorking(boolean working) {
         binding.save.setEnabled(!working && storeAvailable); binding.sync.setEnabled(!working && storeAvailable);
         binding.resolve.setEnabled(!working && choices.size() == conflicts);
@@ -245,16 +363,21 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     }
     private void clearConflicts() {
         choices.clear(); conflictVersions.clear(); conflicts = 0;
+        conflictForm = null; conflictOptions = null;
         binding.conflicts.removeAllViews(); binding.resolve.setVisibility(View.GONE);
     }
     private void render(WebDavRunResult result) {
         android.content.Context context = binding.getRoot().getContext();
         boolean complete = result.success && result.conflicts.isEmpty() && result.warnings.isEmpty();
         String summary = context.getString(complete ? R.string.webdav_success : errorText(result.message));
+        if ("recovery_metadata".equals(result.message)) summary += "\n" + context.getString(R.string.webdav_rebuild_metadata_warning);
         if (result.diagnostic != null) summary += "\n" + diagnosticDetails(context, result.diagnostic);
         String counts = result.countsConfirmed
                 ? context.getString(R.string.webdav_result, result.uploaded, result.downloaded, result.deleted)
                 : context.getString(R.string.webdav_result_unknown);
+        counts += "\n" + (result.transferCountsConfirmed
+                ? context.getString(R.string.webdav_result_transfers, result.uploadedFiles, result.downloadedFiles)
+                : context.getString(R.string.webdav_result_transfers_unknown));
         if (!result.success && result.conflicts.isEmpty() && conflicts > 0
                 && !"WebDAV sync completed with warnings".equals(result.message)) {
             binding.status.setText(summary + "\n" + counts);
@@ -265,10 +388,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         clearConflicts();
         binding.status.setText(summary + "\n" + counts
                 + (result.countsConfirmed ? "\n" + context.getString(R.string.webdav_pending, result.conflicts.size(), result.warnings.size()) : ""));
-        if (complete) {
-            long last = WebDavSettings.lastSuccess();
-            if (last > 0) binding.lastSuccess.setText(getString(R.string.webdav_last_success, DateFormat.getDateTimeInstance().format(new Date(last))));
-        }
+        if (complete) updateLastSuccess();
         if (!result.warnings.isEmpty()) addLabel(warningDetails(requireContext(), result.warnings));
         conflicts = result.conflicts.size();
         if (conflicts > 0) {
@@ -361,6 +481,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         if (etag != 0) text += " · " + context.getString(etag);
         int action;
         switch (diagnostic.reason) {
+            case MISSING_INDEX: action = R.string.webdav_error_missing_index; break;
             case ETAG: action = R.string.webdav_action_etag; break;
             case NETWORK: action = R.string.webdav_action_network; break;
             case CANCELLED: action = R.string.webdav_cancelled; break;
@@ -385,6 +506,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         if ("WebDAV sync has conflicts".equals(code)) return R.string.webdav_conflicts_pending;
         if ("credentials".equals(code)) return R.string.webdav_error_credentials;
         if ("passphrase".equals(code)) return R.string.webdav_error_passphrase;
+        if ("missing_index".equals(code)) return R.string.webdav_error_missing_index;
         if ("network".equals(code)) return R.string.webdav_error_network;
         if ("server".equals(code)) return R.string.webdav_error_server;
         if ("http".equals(code)) return R.string.webdav_error_http;
@@ -418,10 +540,14 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         state.remove("android:view_state");
     }
     @Override public void onDismiss(@NonNull android.content.DialogInterface dialog) {
+        dismissRebuildConfirmation();
+        operationGeneration++;
         permissionPending = false;
         super.onDismiss(dialog);
     }
     @Override public void onDestroyView() {
+        dismissRebuildConfirmation();
+        operationGeneration++;
         viewGeneration++;
         permissionPending = false;
         ownsOperation = false;

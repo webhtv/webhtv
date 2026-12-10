@@ -33,6 +33,8 @@ interface WebDavDataStore {
             relay(value);
         }
     }
+    default Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletions() throws Exception { return java.util.Collections.emptyMap(); }
+    default void historyDeletion(WebDavJsonMaster.HistoryDeletion event) throws Exception { throw new UnsupportedOperationException("Durable events unsupported"); }
     String generation();
     boolean historyBlocked(JsonObject row, JsonObject source) throws Exception;
 }

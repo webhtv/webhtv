@@ -1,27 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="webdav_title">WebDAV 加密同步</string>
-    <string name="webdav_summary">双向同步 · 端到端加密</string>
+    <string name="webdav_title">WebDAV 同步</string>
+    <string name="webdav_summary">双向同步 · 可选加密</string>
     <string name="webdav_url">HTTP 或 HTTPS 集合地址</string>
     <string name="webdav_username">用户名</string>
     <string name="webdav_password">WebDAV 密码</string>
     <string name="webdav_passphrase">设备间共享的加密口令</string>
     <string name="webdav_anonymous">使用匿名访问（不发送服务器凭据）</string>
     <string name="webdav_automatic">仅在应用前台时自动同步</string>
-    <string name="webdav_warning">优先使用 HTTPS。HTTP 仅用于可信内网：WebDAV 账号密码和请求没有 TLS 保护，但同步数据仍会先加密再上传。\n\n所有设备须使用相同加密口令，遗失后无法恢复。登录态和脚本可能含敏感凭据或可执行内容，请仅与可信设备同步。部分绑定设备的登录态无法迁移。</string>
+    <string name="webdav_warning">默认不加密：服务端可读取同步内容。建议使用 HTTPS；HTTP 还会暴露服务器账号密码和请求。\n\n加密与非加密模式使用独立的云端数据集。切换不会迁移或删除旧数据。开启加密后，各设备须使用相同口令，遗失后无法恢复。\n\n登录态和脚本可能含敏感凭据或可执行内容，请仅与可信设备同步。部分绑定设备的登录态无法迁移。</string>
     <string name="webdav_select_all">选择全部模块</string>
     <string name="webdav_save">保存设置</string>
     <string name="webdav_sync">保存并同步</string>
     <string name="webdav_cancel">取消本次同步</string>
     <string name="webdav_close">关闭</string>
     <string name="webdav_saved">设置已安全保存在此设备。</string>
-    <string name="webdav_save_failed">保存失败。请检查 HTTP 或 HTTPS 地址、用户名或匿名选项、加密口令及所选模块，并确保安全存储可用。填写内容已保留。</string>
+    <string name="webdav_save_failed">保存失败。请检查 HTTP 或 HTTPS 地址、用户名或匿名选项及所选模块；开启加密时还需填写口令。请确保安全存储可用，填写内容已保留。</string>
     <string name="webdav_load_failed">无法读取加密设置；不会使用明文备用存储。</string>
     <string name="webdav_running">正在同步…</string>
     <string name="webdav_busy">已有同步正在运行，此对话框不会取消它。</string>
     <string name="webdav_cancelled">已请求取消同步，填写的设置保持不变。</string>
-    <string name="webdav_result">已上传 %1$d · 已下载 %2$d · 已删除 %3$d</string>
-    <string name="webdav_result_unknown">本轮上传 — · 下载 — · 删除 —（数量未确认）</string>
+    <string name="webdav_result">条目：已上传 %1$d 条 · 已下载 %2$d 条 · 已删除 %3$d 条</string>
+    <string name="webdav_result_unknown">条目：本轮上传 — · 下载 — · 删除 —（数量未确认）</string>
+    <string name="webdav_result_transfers">本轮文件内容传输：上传 %1$d 次 · 下载 %2$d 次</string>
+    <string name="webdav_result_transfers_unknown">本轮文件内容传输：上传 — · 下载 —（次数未确认）</string>
     <string name="webdav_pending">待处理冲突 %1$d · 警告 %2$d</string>
     <string name="webdav_failed">同步未完成。请检查服务器、凭据及共享口令，并处理下方待同步模块。</string>
     <string name="webdav_success">同步已完成。</string>
@@ -64,11 +66,11 @@
     <string name="webdav_error_server">WebDAV 请求失败。请查看下方具体步骤、状态码和 ETag 要求；单次错误响应不能证明服务器不兼容。</string>
     <string name="webdav_error_refresh">冲突版本已变化或本轮已取消。请重新同步刷新冲突后再选择。</string>
     <string name="webdav_error_http">WebDAV 请求未完成。请查看下方步骤和状态码；单次非成功响应不足以证明服务器缺少相关支持。</string>
-    <string name="webdav_error_verification">加密索引未能通过校验，本轮同步未确认完成。请先核对云端内容再重试。</string>
-    <string name="webdav_error_format">此步骤无法读取加密索引，本地数据未被替换。请检查共享口令及云端内容。</string>
+    <string name="webdav_error_verification">同步索引未能通过校验，本轮同步未确认完成。请先核对云端内容再重试。</string>
+    <string name="webdav_error_format">此步骤无法读取同步索引，本地数据未被替换。请检查云端内容；开启加密时还需检查共享口令。</string>
     <string name="webdav_step_read_index">读取同步索引</string>
-    <string name="webdav_step_upload_data">上传加密数据</string>
-    <string name="webdav_step_download_data">下载加密数据</string>
+    <string name="webdav_step_upload_data">上传数据</string>
+    <string name="webdav_step_download_data">下载数据</string>
     <string name="webdav_step_write_temp_index">写入临时同步索引</string>
     <string name="webdav_step_verify_temp_index">校验临时同步索引</string>
     <string name="webdav_step_publish_index">发布同步索引</string>
@@ -104,4 +106,10 @@
     <string name="webdav_warning_partial_history">部分所选模块未能完整读取。观影记录模块不完整时，仅已验证来源的记录可参与同步。</string>
     <string name="webdav_warning_selected_incomplete">至少一个所选模块未能完整读取，相关模块已跳过。请查看具体模块的告警。</string>
     <string name="webdav_warning_unknown">部分项目需要检查。请检查所选来源和本地数据后重试；若仍出现，请寻求支持，勿提供凭据。</string>
+    <string name="webdav_encrypted">加密同步（可选）</string>
+    <string name="webdav_error_missing_index">云端索引缺失。本机数据和设置保持不变，重建需要您确认。</string>
+    <string name="webdav_rebuild_title">重建缺失的云端索引？</string>
+    <string name="webdav_rebuild_message">仅使用当前选中且可读取的本机记录重建缺失的云端索引。不会清空本机数据或设置，也不会覆盖已有云端索引。是否继续？</string>
+    <string name="webdav_rebuild_confirm">重建索引</string>
+    <string name="webdav_rebuild_metadata_warning">同步已重建，但未能保存上次成功时间。本机数据和重建后的同步索引均已保留。</string>
 </resources>

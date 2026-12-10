@@ -115,6 +115,10 @@ public final class WebDavDataAdapter implements WebDavAdapter {
             }
             warnings.add(WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE);
         }
+        if (complete.contains(WebDavModule.HISTORY)) {
+            try { bindings.add("history-events/" + digest(GSON.toJson(new TreeMap<>(store.historyDeletions())))); }
+            catch (Exception e) { complete.remove(WebDavModule.HISTORY); warnings.add("History deletion capture incomplete"); }
+        }
         return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory);
     }
 
@@ -141,6 +145,60 @@ public final class WebDavDataAdapter implements WebDavAdapter {
     }
     private boolean incognito() { return Boolean.TRUE.equals(store.preferences().get("incognito")); }
 
+    @Override public Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletions(WebDavSnapshot expected) throws Exception {
+        if (!expected.completeModules.contains(WebDavModule.HISTORY) || !historyAllowed()) return Collections.emptyMap();
+        final Map<String, WebDavJsonMaster.HistoryDeletion>[] result = new Map[]{Collections.emptyMap()};
+        store.transaction(() -> {
+            requireAllowed(); WebDavSnapshot fresh=captureInside(expected.completeModules);
+            if (!sameSnapshot(expected,fresh)) throw new IllegalStateException("History changed during event capture");
+            result[0]=store.historyDeletions();
+        });
+        return result[0];
+    }
+    @Override public boolean mergeHistoryDeletions(Map<String, WebDavJsonMaster.HistoryDeletion> events, WebDavSnapshot expected) throws Exception {
+        if (events.isEmpty()) return true;
+        if (!expected.completeModules.contains(WebDavModule.HISTORY) || !historyAllowed()) return false;
+        final boolean[] ok={false};
+        try { store.transaction(() -> {
+            requireAllowed(); if (!historyAllowed() || !expected.completeModules.contains(WebDavModule.HISTORY)) return;
+            WebDavSnapshot fresh=captureInside(expected.completeModules); if (!sameSnapshot(expected,fresh)) return;
+            for (WebDavJsonMaster.HistoryDeletion event : events.values()) {
+                if (event==null || !WebDavProtocolState.isId(event.id) || !WebDavProtocolState.isId(event.sourceId)) throw new IllegalArgumentException("Invalid deletion event");
+                store.historyDeletion(event);
+            }
+            for (JsonObject row : store.rows("History")) {
+                JsonObject config=null; for(JsonObject candidate:store.rows("Config")) if(integer(candidate,"id")==integer(row,"cid")){config=candidate;break;}
+                if(config==null) continue;
+                JsonObject envelope=envelope("History",row,source(config),false);
+                WebDavItem item=new WebDavItem(identity("History",row,source(config)),WebDavModule.HISTORY,bytes(envelope),number(row,"createTime"),sourceBinding(store.generation(),config));
+                if(historyDeleted(item,events)) store.delete("History",row);
+            }
+            requireAllowed(); if (!historyAllowed()) throw new IllegalStateException("History privacy changed");
+            ok[0]=true;
+        }); } catch (IllegalStateException changed) { return false; }
+        return ok[0];
+    }
+    @Override public boolean historyDeleted(WebDavItem item, Map<String, WebDavJsonMaster.HistoryDeletion> events) {
+        if(item==null || item.module!=WebDavModule.HISTORY || item.key==null || events==null || events.isEmpty()) return false;
+        try {
+            JsonObject payload=decode(item), row=payload.getAsJsonObject("row"), source=payload.getAsJsonObject("source");
+            String key=text(row,"key"); if(row.has("cid")) stripSuffix(row,integer(row,"cid")); key=text(row,"key");
+            String[] parts=key.split(SYMBOL,-1); String site=parts.length>0?parts[0]:"", vod=parts.length>1?parts[1]:"";
+            for(WebDavJsonMaster.HistoryDeletion event:events.values()) {
+                if(event==null || integer(source,"type")!=event.configType) continue;
+                String id=text(source,"syncIdentity"); if(id.isEmpty() || !id.equals(event.sourceId) || number(row,"createTime")>event.deletedAt) continue;
+                if("all".equals(event.scope) || "site".equals(event.scope) && Objects.equals(event.siteKey,site)
+                        || "item".equals(event.scope) && ((event.siteKey != null && !event.siteKey.isEmpty() && Objects.equals(event.siteKey,site) && Objects.equals(event.vodId,vod)) || (event.historyKey != null && !event.historyKey.isEmpty() && Objects.equals(event.historyKey,key)))) return true;
+            }
+        } catch(Exception ignored) { }
+        return false;
+    }
+    private boolean sameSnapshot(WebDavSnapshot a, WebDavSnapshot b) {
+        if(!b.completeModules.contains(WebDavModule.HISTORY) || !a.activeBindings.containsAll(b.activeBindings)) return false;
+        for (WebDavItem item : a.items.values()) if (item.module == WebDavModule.HISTORY && !same(item,b.items.get(item.key),true)) return false;
+        for (WebDavItem item : b.items.values()) if (item.module == WebDavModule.HISTORY && !same(item,a.items.get(item.key),true)) return false;
+        return true;
+    }
     @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
         Set<String> applied = new LinkedHashSet<>(); List<String> warnings = new ArrayList<>();
         List<String> keys = new ArrayList<>(deletes);
@@ -196,7 +254,16 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                     } else {
                         if (kind.equals("History") && store.historyBlocked(local, source)) throw new IllegalStateException("Local playback deletion protects this record");
                         if (existing != null && (kind.equals("History") || kind.equals("Keep")) && integer(existing, "cid") != integer(local, "cid")) throw new IllegalStateException("Record key belongs to another source");
-                        store.put(kind, local, existing);
+                        if (kind.equals("Config") && (!storedAliases(local).isEmpty() || existing != null && (!storedAliases(existing).isEmpty() || !text(existing,"url").equals(text(local,"url"))))) {
+                    Set<String> aliases = storedAliases(local);
+                    if (existing != null) {
+                        aliases.addAll(storedAliases(existing));
+                        String oldUrl=text(existing,"url"), newUrl=text(local,"url");
+                        if (!oldUrl.isEmpty() && !oldUrl.equals(newUrl)) aliases.add(oldUrl);
+                    }
+                    local.addProperty("syncAddressAliasesJson", GSON.toJson(aliases));
+                }
+                store.put(kind, local, existing);
                     }
                 }
                 WebDavSnapshot confirmed = captureInside(scope);
@@ -231,14 +298,15 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         allowed.remove("id"); allowed.remove("cid");
         if (!row.keySet().equals(allowed)) throw new IllegalArgumentException("Incomplete portable row");
         if (kind.equals("History") || kind.equals("Keep") && integer(row, "type") == 0 || source != null) {
-            if (source == null || text(source, "url").isEmpty() || source.size() != 2) throw new IllegalArgumentException("Missing source");
+            if (source == null || text(source, "url").isEmpty() || source.size() != 4) throw new IllegalArgumentException("Missing source");
             JsonObject config = null;
-            for (JsonObject candidate : store.rows("Config")) if (source(candidate).equals(source)) { config = candidate; break; }
+            config = resolveSource(source);
             if (config == null && createSource) {
                 JsonObject identity = new JsonObject(); identity.add("url", source.get("url")); identity.add("type", source.get("type")); identity.addProperty("time", 0L);
+                identity.add("syncIdentity", source.get("syncIdentity")); identity.add("syncAddressAliasesJson", source.get("syncAddressAliasesJson"));
                 for (String field : Arrays.asList("json", "name", "logo", "home", "parse")) identity.add(field, JsonNull.INSTANCE);
                 store.put("Config", identity, null);
-                for (JsonObject candidate : store.rows("Config")) if (source(candidate).equals(source)) { config = candidate; break; }
+                config = resolveSource(source);
             }
             if (config == null) throw new IllegalStateException("Source not found");
             int cid = integer(config, "id");
@@ -247,11 +315,35 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         } else if (kind.equals("Keep")) row.addProperty("cid", 0);
         return row;
     }
+    private Set<String> storedAliases(JsonObject row) {
+        Set<String> result = new LinkedHashSet<>();
+        try { for (JsonElement value : JsonParser.parseString(text(row, "syncAddressAliasesJson")).getAsJsonArray()) if (value.isJsonPrimitive() && !value.getAsString().isEmpty()) result.add(value.getAsString()); } catch (Exception ignored) { }
+        return result;
+    }
+    private Set<String> addresses(JsonObject row) {
+        Set<String> result = new TreeSet<>();
+        String url = text(row, "url"); if (!url.isEmpty()) result.add(url);
+        try { for (JsonElement value : JsonParser.parseString(text(row, "syncAddressAliasesJson")).getAsJsonArray()) if (value.isJsonPrimitive() && !value.getAsString().isEmpty()) result.add(value.getAsString()); } catch (Exception ignored) { }
+        return result;
+    }
+    private JsonObject resolveSource(JsonObject portable) throws Exception {
+        List<JsonObject> ids = new ArrayList<>(), aliases = new ArrayList<>();
+        Set<String> remote = addresses(portable);
+        for (JsonObject candidate : store.rows("Config")) {
+            if (integer(candidate, "type") != integer(portable, "type")) continue;
+            if (!text(portable, "syncIdentity").isEmpty() && text(candidate, "syncIdentity").equals(text(portable, "syncIdentity"))) ids.add(candidate);
+            Set<String> common = addresses(candidate); common.retainAll(remote);
+            if (!common.isEmpty()) aliases.add(candidate);
+        }
+        List<JsonObject> matches = ids.isEmpty() ? aliases : ids;
+        if (matches.size() > 1) throw new IllegalStateException("Ambiguous source identity");
+        return matches.isEmpty() ? null : matches.get(0);
+    }
     private JsonObject findExisting(String table, JsonObject row) throws Exception {
+        if (table.equals("Config")) return resolveSource(row);
         for (JsonObject candidate : store.rows(table)) {
             boolean match;
-            if (table.equals("Config")) match = Objects.equals(candidate.get("url"), row.get("url")) && Objects.equals(candidate.get("type"), row.get("type"));
-            else if (table.equals("Device")) match = Objects.equals(candidate.get("uuid"), row.get("uuid")) && Objects.equals(candidate.get("name"), row.get("name"));
+            if (table.equals("Device")) match = Objects.equals(candidate.get("uuid"), row.get("uuid")) && Objects.equals(candidate.get("name"), row.get("name"));
             else if (table.equals("Track")) match = Objects.equals(candidate.get("key"), row.get("key")) && Objects.equals(candidate.get("type"), row.get("type"));
             else match = Objects.equals(candidate.get(table.equals("Live") ? "name" : "key"), row.get(table.equals("Live") ? "name" : "key"));
             if (match) return candidate;

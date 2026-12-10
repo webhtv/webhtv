@@ -1,6 +1,8 @@
 package com.fongmi.android.tv.webdav;
 
 import java.io.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -13,7 +15,9 @@ final class WebDavProtocolState {
     static final long MAX_CAPTURE = 1024L * 1024 * 1024;
     static final long MAX_STAGED_DATA = 32L * 1024 * 1024;
     static final int HASH_SIZE = 32;
-    private static final int FORMAT = 0x44415601;
+    static final int MAX_INLINE = 8 * 1024;
+    static final int MAX_INLINE_TOTAL = 4 * 1024 * 1024;
+    private static final int FORMAT = 0x44415602;
     private static final Pattern ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Map<String, WebDavModule> MODULES = new HashMap<>();
     static { for (WebDavModule module : WebDavModule.values()) MODULES.put(module.id(), module); }
@@ -34,15 +38,20 @@ final class WebDavProtocolState {
         final byte[] hash;
         final long size, modifiedAt;
         final boolean file;
+        final byte[] inline;
 
         Version(String id, SortedMap<String, Long> clock, String object, byte[] hash, long size, long modifiedAt, boolean file) {
+            this(id, clock, object, hash, size, modifiedAt, file, null);
+        }
+
+        Version(String id, SortedMap<String, Long> clock, String object, byte[] hash, long size, long modifiedAt, boolean file, byte[] inline) {
             this.id = id; this.clock = clock; this.object = object; this.hash = hash;
-            this.size = size; this.modifiedAt = modifiedAt; this.file = file;
+            this.size = size; this.modifiedAt = modifiedAt; this.file = file; this.inline = inline;
         }
 
         boolean deleted() { return object == null; }
         Version withClock(SortedMap<String, Long> clock) {
-            return new Version(newId(), clock, object, hash, size, modifiedAt, file);
+            return new Version(newId(), clock, object, hash, size, modifiedAt, file, inline);
         }
     }
 
@@ -84,6 +93,7 @@ final class WebDavProtocolState {
         out.writeLong(generation);
         bound(entries.size(), MAX_ITEMS, "index entries");
         out.writeInt(entries.size());
+        int inlineTotal = 0;
         for (Map.Entry<String, Entry> item : entries.entrySet()) {
             check.run();
             if (!WebDavModule.canonical(item.getKey(), item.getValue().module)) throw invalid();
@@ -93,7 +103,17 @@ final class WebDavProtocolState {
             if (versions.isEmpty()) throw invalid();
             bound(versions.size(), MAX_VARIANTS, "conflict variants");
             out.writeInt(versions.size());
-            for (Version version : versions) writeVersion(out, version);
+            for (Version version : versions) {
+                check.run();
+                writeVersion(out, version);
+                out.writeByte(version.inline == null ? 0 : 1);
+                if (version.inline != null) {
+                    validateInline(version);
+                    inlineTotal = bound(inlineTotal + version.inline.length, MAX_INLINE_TOTAL, "inline data");
+                    out.writeInt(version.inline.length);
+                    out.write(version.inline);
+                }
+            }
         }
     }
 
@@ -104,27 +124,62 @@ final class WebDavProtocolState {
         state.generation = in.readLong();
         if (state.generation <= 0) throw invalid();
         int n = bound(in.readInt(), MAX_ITEMS, "index entries");
+        int inlineTotal = 0;
         Set<String> revisions = new HashSet<>();
-        for (int i = 0; i < n; i++) {
-            check.run();
-            String key = readKey(in);
-            WebDavModule module = readModule(in);
-            if (!WebDavModule.canonical(key, module)) throw invalid();
-            int count = bound(in.readInt(), MAX_VARIANTS, "conflict variants");
-            if (count == 0 || module.recordLike() && count != 1) throw invalid();
-            List<Version> versions = new ArrayList<>(count);
-            for (int j = 0; j < count; j++) {
-                Version next = readVersion(in);
-                if (!revisions.add(next.id)) throw invalid();
-                for (Version present : versions) {
-                    if (sameContent(present, next)) throw invalid();
+        List<byte[]> allocated = new ArrayList<>();
+        boolean complete = false;
+        try {
+            for (int i = 0; i < n; i++) {
+                check.run();
+                String key = readKey(in);
+                WebDavModule module = readModule(in);
+                if (!WebDavModule.canonical(key, module)) throw invalid();
+                int count = bound(in.readInt(), MAX_VARIANTS, "conflict variants");
+                if (count == 0 || module.recordLike() && count != 1) throw invalid();
+                List<Version> versions = new ArrayList<>(count);
+                for (int j = 0; j < count; j++) {
+                    check.run();
+                    Version next = readVersion(in);
+                    int storage = in.readUnsignedByte();
+                    if (storage == 1) {
+                        int size = bound(in.readInt(), MAX_INLINE, "inline record");
+                        if (next.deleted() || next.file || size != next.size) throw invalid();
+                        inlineTotal = bound(inlineTotal + size, MAX_INLINE_TOTAL, "inline data");
+                        byte[] data = new byte[size];
+                        allocated.add(data);
+                        try {
+                            in.readFully(data);
+                            next = new Version(next.id, next.clock, next.object, next.hash, next.size, next.modifiedAt, false, data);
+                            validateInline(next);
+                        } catch (IOException error) { Arrays.fill(data, (byte) 0); throw error; }
+                    } else if (storage != 0) throw invalid();
+                    if (!revisions.add(next.id)) throw invalid();
+                    for (Version present : versions) {
+                        if (sameContent(present, next)) throw invalid();
+                    }
+                    versions.add(next);
                 }
-                versions.add(next);
+                if (state.entries.put(key, new Entry(module, versions)) != null) throw invalid();
             }
-            if (state.entries.put(key, new Entry(module, versions)) != null) throw invalid();
+            if (in.read() != -1) throw invalid();
+            complete = true;
+            return state;
+        } finally {
+            if (!complete) for (byte[] data : allocated) Arrays.fill(data, (byte) 0);
         }
-        if (in.read() != -1) throw invalid();
-        return state;
+    }
+
+    static int inlineSize(Collection<Version> versions) {
+        int total = 0;
+        for (Version version : versions) if (version.inline != null) total += version.inline.length;
+        return total;
+    }
+
+    private static void validateInline(Version version) throws IOException {
+        if (version.deleted() || version.file || version.inline.length != version.size || version.size > MAX_INLINE) throw invalid();
+        try {
+            if (!MessageDigest.isEqual(version.hash, MessageDigest.getInstance("SHA-256").digest(version.inline))) throw invalid();
+        } catch (NoSuchAlgorithmException impossible) { throw new IOException(impossible); }
     }
 
     static void writeVersion(DataOutputStream out, Version version) throws IOException {

@@ -1,27 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="webdav_title">Encrypted WebDAV sync</string>
-    <string name="webdav_summary">Bidirectional · end-to-end encrypted</string>
+    <string name="webdav_title">WebDAV sync</string>
+    <string name="webdav_summary">Bidirectional · optional encryption</string>
     <string name="webdav_url">HTTP or HTTPS collection URL</string>
     <string name="webdav_username">Username</string>
     <string name="webdav_password">WebDAV password</string>
     <string name="webdav_passphrase">Shared encryption passphrase</string>
     <string name="webdav_anonymous">Use anonymous access (no server credentials)</string>
     <string name="webdav_automatic">Automatic sync while this app is in the foreground</string>
-    <string name="webdav_warning">Prefer HTTPS. Use HTTP only on a trusted private network: server credentials and requests are not protected by TLS. Sync data is still encrypted before upload.\n\nUse the same encryption passphrase on each device. It cannot be recovered. Login state and scripts may contain sensitive credentials or executable content; sync only with trusted devices. Some device-bound logins cannot migrate.</string>
+    <string name="webdav_warning">Encryption is off by default: the server can read synced content. Prefer HTTPS; HTTP also exposes server credentials and requests.\n\nEncrypted and unencrypted modes use separate remote data sets. Switching does not migrate or delete old data. With encryption on, use the same passphrase on each device; it cannot be recovered.\n\nLogin state and scripts may contain sensitive credentials or executable content; sync only with trusted devices. Some device-bound logins cannot migrate.</string>
     <string name="webdav_select_all">Select all modules</string>
     <string name="webdav_save">Save settings</string>
     <string name="webdav_sync">Save and sync</string>
     <string name="webdav_cancel">Cancel my sync</string>
     <string name="webdav_close">Close</string>
     <string name="webdav_saved">Settings saved on this device.</string>
-    <string name="webdav_save_failed">Could not save. Check the HTTP or HTTPS URL, username or anonymous access, passphrase, and selected modules. Drafts are unchanged. Secure storage must be available.</string>
+    <string name="webdav_save_failed">Could not save. Check the HTTP or HTTPS URL, username or anonymous access, selected modules, and passphrase if encryption is on. Drafts are unchanged. Secure storage must be available.</string>
     <string name="webdav_load_failed">Encrypted settings could not be opened. No plaintext fallback is allowed.</string>
     <string name="webdav_running">Sync in progress…</string>
     <string name="webdav_busy">Another sync is running. It will not be cancelled by this dialog.</string>
     <string name="webdav_cancelled">Cancellation requested. Draft settings are unchanged.</string>
-    <string name="webdav_result">Uploaded %1$d · Downloaded %2$d · Deleted %3$d</string>
-    <string name="webdav_result_unknown">Uploaded — · Downloaded — · Deleted — (not confirmed)</string>
+    <string name="webdav_result">Records: Uploaded %1$d · Downloaded %2$d · Deleted %3$d</string>
+    <string name="webdav_result_unknown">Records: Uploaded — · Downloaded — · Deleted — (not confirmed)</string>
+    <string name="webdav_result_transfers">File-content transfers this run: Uploads %1$d · Downloads %2$d</string>
+    <string name="webdav_result_transfers_unknown">File-content transfers this run: Uploads — · Downloads — (not confirmed)</string>
     <string name="webdav_pending">Pending conflicts: %1$d · Warnings: %2$d</string>
     <string name="webdav_failed">Sync is incomplete. Check the server, credentials and shared passphrase; review pending modules below.</string>
     <string name="webdav_success">Sync completed.</string>
@@ -64,11 +66,11 @@
     <string name="webdav_error_server">The WebDAV request failed. Review the reported step, status and ETag requirements below; a single failed response does not prove server incompatibility.</string>
     <string name="webdav_error_refresh">Conflict versions changed or the run was cancelled. Sync again to refresh conflicts before choosing.</string>
     <string name="webdav_error_http">The WebDAV request did not complete. Review the step and status below; a non-success response alone does not establish missing server support.</string>
-    <string name="webdav_error_verification">The encrypted index could not be verified; the sync was not confirmed complete. Check remote contents before retrying.</string>
-    <string name="webdav_error_format">The encrypted index could not be read at this step. Local data was not replaced. Check the shared passphrase and remote content.</string>
+    <string name="webdav_error_verification">The sync index could not be verified; the sync was not confirmed complete. Check remote contents before retrying.</string>
+    <string name="webdav_error_format">The sync index could not be read at this step. Local data was not replaced. Check remote content and, if encryption is on, the shared passphrase.</string>
     <string name="webdav_step_read_index">read sync index</string>
-    <string name="webdav_step_upload_data">upload encrypted data</string>
-    <string name="webdav_step_download_data">download encrypted data</string>
+    <string name="webdav_step_upload_data">upload data</string>
+    <string name="webdav_step_download_data">download data</string>
     <string name="webdav_step_write_temp_index">write temporary sync index</string>
     <string name="webdav_step_verify_temp_index">verify temporary sync index</string>
     <string name="webdav_step_publish_index">publish sync index</string>
@@ -104,4 +106,10 @@
     <string name="webdav_warning_partial_history">Some selected modules could not be read completely. Only verified history entries are eligible in the incomplete history module.</string>
     <string name="webdav_warning_selected_incomplete">One or more selected modules could not be read completely and were skipped. See the module warnings.</string>
     <string name="webdav_warning_unknown">Some items need review. Check selected sources and local data, then retry; if this persists, seek support without sharing credentials.</string>
+    <string name="webdav_encrypted">Encrypt sync (optional)</string>
+    <string name="webdav_error_missing_index">The cloud index is missing. Local data and settings are unchanged. Rebuilding requires your confirmation.</string>
+    <string name="webdav_rebuild_title">Rebuild missing cloud index?</string>
+    <string name="webdav_rebuild_message">Rebuild the missing cloud index from only the selected local records that can be read. This does not clear local data or settings and will not overwrite an existing cloud index. Continue?</string>
+    <string name="webdav_rebuild_confirm">Rebuild index</string>
+    <string name="webdav_rebuild_metadata_warning">Sync was rebuilt, but the last-success time could not be saved. Your data and rebuilt sync index are retained.</string>
 </resources>

@@ -25,6 +25,116 @@ import static org.junit.Assert.*;
 
 /** Attached-window regression fixture; synthetic options are cached and never persisted or synced. */
 public class WebDavFocusInstrumentedTest {
+    @Test public void existingLocalSettingsAreReadableWithoutMutation() throws Exception {
+        org.junit.Assume.assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("verifyStoredWebDavSettings")));
+        byte[] stored = new WebDavCredentialStore().read();
+        assertNotNull("No saved WebDAV settings to verify", stored);
+        try {
+            int version = new java.io.DataInputStream(new java.io.ByteArrayInputStream(stored)).readInt();
+            Bundle status = new Bundle();
+            status.putString("stream", "Local WebDAV settings decrypted; schema=" + version
+                    + " encrypted=" + WebDavSettings.get().encrypted
+                    + " automatic=" + WebDavSettings.get().automatic
+                    + " endpointConfigured=" + !WebDavSettings.get().url.isEmpty() + "\n");
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, status);
+            Field cache = WebDavSettings.class.getDeclaredField("cached"); cache.setAccessible(true);
+            Object previous = cache.get(null);
+            try {
+                cache.set(null, null);
+                WebDavSettings.Options value = WebDavSettings.get();
+                assertNotNull(value);
+                WebDavSettings.Options plain = new WebDavSettings.Options(value.url, value.username, value.password,
+                        "", value.anonymous, false, false, value.modules);
+                assertFalse(WebDavSettings.validate(plain).encrypted);
+            } finally { cache.set(null, previous); }
+        } finally { java.util.Arrays.fill(stored, (byte) 0); }
+    }
+
+    @Test public void rebuildPromptSurvivesRemoteScrimGestureAndKeepsExplicitDismissal() throws Exception {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        assertFalse("Do not run the focus fixture while WebDAV sync is active", WebDavSyncManager.get().isRunning());
+        Field cached = WebDavSettings.class.getDeclaredField("cached");
+        cached.setAccessible(true);
+        Object previous = cached.get(null);
+        WebDavSettings.Options synthetic = new WebDavSettings.Options("https://example.invalid/", "", "", "",
+                true, false, false, EnumSet.of(WebDavModule.KEEP));
+        Activity activity = null;
+        WebDavSyncDialog dialog = null;
+        try {
+            instrumentation.runOnMainSync(() -> {
+                try { cached.set(null, synthetic); }
+                catch (IllegalAccessException error) { throw new AssertionError(error); }
+            });
+            Intent intent = new Intent(instrumentation.getTargetContext(), Class.forName("com.fongmi.android.tv.ui.activity.SettingEnhanceActivity"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            activity = instrumentation.startActivitySync(intent);
+            assertTrue("TV build required", com.fongmi.android.tv.utils.Util.isLeanback());
+            Activity host = activity;
+            instrumentation.runOnMainSync(() -> assertTrue(host.findViewById(com.fongmi.android.tv.R.id.webdavSync).requestFocus()));
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            instrumentation.waitForIdleSync();
+            dialog = (WebDavSyncDialog) ((androidx.fragment.app.FragmentActivity) host)
+                    .getSupportFragmentManager().findFragmentByTag("webdav_sync");
+            assertNotNull(dialog);
+            View parent = dialog.requireDialog().getWindow().getDecorView();
+            androidx.appcompat.app.AlertDialog prompt = showRebuildPrompt(dialog);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button2);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button1);
+            capture(prompt.getWindow().getDecorView(), "rebuild-before-scrim");
+            sendScrimGesture(parent, instrumentation);
+            instrumentation.waitForIdleSync();
+            capture(prompt.getWindow().getDecorView(), "rebuild-after-scrim");
+            assertTrue("Remote-associated outside gesture must not dismiss recovery confirmation", prompt.isShowing());
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button1);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+            sendScrimGesture(parent, instrumentation);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button2);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            instrumentation.waitForIdleSync();
+            assertFalse("Explicit Cancel must dismiss confirmation", prompt.isShowing());
+            prompt = showRebuildPrompt(dialog);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            instrumentation.waitForIdleSync();
+            assertFalse("Back must still dismiss confirmation", prompt.isShowing());
+            assertTrue("Parent WebDAV sheet must remain open", dialog.requireDialog().isShowing());
+            assertSame("Synthetic settings must not be replaced or persisted", synthetic, cached.get(null));
+            assertFalse("Navigation must never start a sync", WebDavSyncManager.get().isRunning());
+        } finally {
+            if (dialog != null) {
+                WebDavSyncDialog shown = dialog;
+                instrumentation.runOnMainSync(shown::dismissAllowingStateLoss);
+            }
+            if (activity != null) {
+                Activity launched = activity;
+                instrumentation.runOnMainSync(launched::finish);
+                instrumentation.waitForIdleSync();
+            }
+            instrumentation.runOnMainSync(() -> {
+                try { cached.set(null, previous); }
+                catch (IllegalAccessException error) { throw new AssertionError(error); }
+            });
+        }
+    }
+
+    private static androidx.appcompat.app.AlertDialog showRebuildPrompt(WebDavSyncDialog dialog) throws Exception {
+        Field generation = WebDavSyncDialog.class.getDeclaredField("viewGeneration");
+        Field confirmation = WebDavSyncDialog.class.getDeclaredField("rebuildConfirmation");
+        java.lang.reflect.Method form = WebDavSyncDialog.class.getDeclaredMethod("formState");
+        java.lang.reflect.Method show = WebDavSyncDialog.class.getDeclaredMethod("confirmRebuild", int.class, String[].class, WebDavSettings.Options.class);
+        for (java.lang.reflect.AccessibleObject member : new java.lang.reflect.AccessibleObject[]{generation, confirmation, form, show}) member.setAccessible(true);
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            try { show.invoke(dialog, generation.getInt(dialog), form.invoke(dialog), WebDavSettings.get()); }
+            catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+        });
+        instrumentation.waitForIdleSync();
+        androidx.appcompat.app.AlertDialog prompt = (androidx.appcompat.app.AlertDialog) confirmation.get(dialog);
+        assertNotNull("Synthetic recovery confirmation must be shown without running sync", prompt);
+        assertTrue(prompt.isShowing());
+        return prompt;
+    }
+
     @Test public void attachedTvFocusTraversesFieldsRowsAndFooterInBothDirections() throws Exception {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         assertFalse("Do not run the focus fixture while WebDAV sync is active", WebDavSyncManager.get().isRunning());
@@ -33,7 +143,7 @@ public class WebDavFocusInstrumentedTest {
         WebDavSettings.Options previous = (WebDavSettings.Options) cached.get(null);
         WebDavSettings.Options synthetic = new WebDavSettings.Options(
                 "https://example.invalid/webdav/", "fixture-user", "synthetic-password", "synthetic-passphrase",
-                false, false, EnumSet.allOf(WebDavModule.class));
+                false, false, false, EnumSet.allOf(WebDavModule.class));
         Activity activity = null;
         WebDavSyncDialog dialog = null;
         try {
@@ -55,7 +165,7 @@ public class WebDavFocusInstrumentedTest {
             WebDavSyncDialog shown = dialog;
 
             int[] path = {com.fongmi.android.tv.R.id.endpoint, com.fongmi.android.tv.R.id.username,
-                    com.fongmi.android.tv.R.id.password, com.fongmi.android.tv.R.id.passphrase,
+                    com.fongmi.android.tv.R.id.password, com.fongmi.android.tv.R.id.encrypted,
                     com.fongmi.android.tv.R.id.anonymous, com.fongmi.android.tv.R.id.automatic,
                     com.fongmi.android.tv.R.id.selectAll, com.fongmi.android.tv.R.id.config,
                     com.fongmi.android.tv.R.id.history, com.fongmi.android.tv.R.id.keep,
@@ -67,7 +177,12 @@ public class WebDavFocusInstrumentedTest {
                     com.fongmi.android.tv.R.id.save, com.fongmi.android.tv.R.id.sync,
                     com.fongmi.android.tv.R.id.close};
             View root = shown.getDialog().getWindow().getDecorView();
-            instrumentation.runOnMainSync(() -> assertNotNull(root.findViewById(path[0])));
+            instrumentation.runOnMainSync(() -> {
+                assertNotNull(root.findViewById(path[0]));
+                assertFalse(((android.widget.CheckBox)root.findViewById(com.fongmi.android.tv.R.id.encrypted)).isChecked());
+                assertEquals(View.GONE,root.findViewById(com.fongmi.android.tv.R.id.passphrase).getVisibility());
+                assertFalse(root.findViewById(com.fongmi.android.tv.R.id.passphrase).isEnabled());
+            });
             instrumentation.getUiAutomation().waitForIdle(150, 3000);
             View initialFocus = root.findFocus();
             capture(root, "entry");

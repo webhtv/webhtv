@@ -9,6 +9,21 @@ import java.io.IOException;
 import static org.junit.Assert.*;
 
 public class WebDavTransportTest {
+    @Test public void exposesExplicitEncryptionModeAndKeepsLegacyEncrypted() {
+        assertTrue(new WebDavTransport("https://example.test/dav/", "", "").encrypted());
+        assertFalse(new WebDavTransport("https://example.test/dav/", "", "", false).encrypted());
+        assertTrue(new WebDavTransport("https://example.test/dav/", "", "", true).encrypted());
+    }
+
+    @Test public void namespaceAndManifestUseAnIsolatedV3Protocol() throws Exception {
+        WebDavTransport plain = new WebDavTransport("https://example.test/dav/", "user", "pass", false);
+        WebDavTransport encrypted = new WebDavTransport("https://example.test/dav/", "user", "pass", true);
+        assertArrayEquals(java.security.MessageDigest.getInstance("SHA-256").digest(
+                "https://example.test/dav/\nuser\nplain-v3".getBytes(java.nio.charset.StandardCharsets.UTF_8)), plain.namespace());
+        assertArrayEquals(java.security.MessageDigest.getInstance("SHA-256").digest(
+                "https://example.test/dav/\nuser\nencrypted-v3".getBytes(java.nio.charset.StandardCharsets.UTF_8)), encrypted.namespace());
+    }
+
     @Test public void productionRejectsUnsafeAndCredentialUrls() {
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("ftp://host/dav", "", ""));
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://user:secret@host/dav", "", ""));
@@ -68,7 +83,7 @@ public class WebDavTransportTest {
                 assertTrue("HTTP " + code, transport(server).publish(cipher, "\"before\"", () -> {}));
                 RecordedRequest put = server.takeRequest();
                 assertEquals("PUT", put.getMethod());
-                assertEquals("/dav/%E4%BD%A0%E5%A5%BD/dottyback-encrypted-v1", put.getPath());
+                assertEquals("/dav/%E4%BD%A0%E5%A5%BD/dottyback-encrypted-v3", put.getPath());
                 assertEquals("\"before\"", put.getHeader("If-Match"));
                 assertNull(put.getHeader("If-None-Match"));
                 assertArrayEquals(cipher, put.getBody().readByteArray());

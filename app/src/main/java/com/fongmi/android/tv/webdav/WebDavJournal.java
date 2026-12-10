@@ -12,6 +12,7 @@ final class WebDavJournal {
     static final int MAX_JOURNAL = 24 * 1024 * 1024;
     private final File path;
     private final String context;
+    private final boolean encrypted;
     final Map<String, Baseline> baselines = new TreeMap<>();
     final EnumSet<WebDavModule> complete = EnumSet.noneOf(WebDavModule.class);
     long generation;
@@ -23,16 +24,22 @@ final class WebDavJournal {
         final Version version;
         final String binding;
         Baseline(WebDavModule module, Version version, String binding) {
-            this.module = module; this.version = version; this.binding = binding;
+            this.module = module;
+            this.version = version.inline == null ? version : new Version(version.id, version.clock, version.object,
+                    version.hash, version.size, version.modifiedAt, version.file);
+            this.binding = binding;
         }
     }
 
-    WebDavJournal(File directory, byte[] namespace, byte[] salt, String deviceId) throws Exception {
+    WebDavJournal(File directory, byte[] namespace, byte[] salt, String deviceId) throws Exception { this(directory, namespace, salt, deviceId, true); }
+
+    WebDavJournal(File directory, byte[] namespace, byte[] salt, String deviceId, boolean encrypted) throws Exception {
+        this.encrypted = encrypted;
         String endpoint = hex(namespace);
         String vault = hex(salt);
         String device = hex(MessageDigest.getInstance("SHA-256").digest(deviceId.getBytes(StandardCharsets.UTF_8)));
-        context = "journal-v1:" + endpoint + ':' + vault + ':' + device;
-        path = new File(directory, "journal-" + endpoint + '-' + device + ".enc");
+        context = "journal-v1:" + (encrypted ? "encrypted:" : "plain:") + endpoint + ':' + vault + ':' + device;
+        path = new File(directory, "journal-" + endpoint + '-' + device + (encrypted ? ".enc" : ".plain"));
     }
 
     boolean exists() { return path.exists(); }
@@ -56,7 +63,8 @@ final class WebDavJournal {
         if (path.length() > WebDavCrypto.maxSealed(MAX_JOURNAL)) throw invalid();
         ByteArrayOutputStream plain = new ByteArrayOutputStream();
         try (InputStream encrypted = new BufferedInputStream(new FileInputStream(path))) {
-            crypto.open(context, encrypted, plain, MAX_JOURNAL, check);
+            if (this.encrypted) crypto.open(context, encrypted, plain, MAX_JOURNAL, check);
+            else WebDavPayloadCodec.open("journal", encrypted, plain, MAX_JOURNAL, check);
         }
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(plain.toByteArray()))) {
             if (in.readInt() != FORMAT) throw invalid();
@@ -103,7 +111,8 @@ final class WebDavJournal {
         try {
             try (FileOutputStream file = new FileOutputStream(tmp)) {
                 BufferedOutputStream buffered = new BufferedOutputStream(file);
-                crypto.seal(context, body.input(), buffered, MAX_JOURNAL, check);
+                if (encrypted) crypto.seal(context, body.input(), buffered, MAX_JOURNAL, check);
+                else WebDavPayloadCodec.seal("journal", body.input(), buffered, MAX_JOURNAL, check);
                 buffered.flush();
                 file.getFD().sync();
             }
@@ -124,7 +133,11 @@ final class WebDavJournal {
     }
 
     static final class LimitedBytes extends OutputStream {
-        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private final Buffer bytes = new Buffer();
+        private static final class Buffer extends ByteArrayOutputStream {
+            InputStream input() { return new ByteArrayInputStream(buf, 0, count); }
+            void clear() { Arrays.fill(buf, (byte) 0); reset(); }
+        }
         private final int limit;
         LimitedBytes(int limit) { this.limit = limit; }
         @Override public void write(int b) throws IOException {
@@ -136,7 +149,8 @@ final class WebDavJournal {
             bytes.write(data, off, n);
         }
         byte[] bytes() { return bytes.toByteArray(); }
-        InputStream input() { return new ByteArrayInputStream(bytes()); }
+        InputStream input() { return bytes.input(); }
+        void clear() { bytes.clear(); }
         private static IOException exceeded() { return new IOException("Encrypted sync metadata exceeds size limit"); }
     }
 }

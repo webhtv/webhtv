@@ -17,8 +17,16 @@ import static com.fongmi.android.tv.webdav.WebDavDiagnostic.*;
 public final class WebDavTransport {
     private static final MediaType BINARY = MediaType.get("application/octet-stream");
     private static final Pattern INVALID_PATH = Pattern.compile("%(?:2f|5c|25|[01][0-9a-f]|7f)");
-    private static final String MANIFEST = "dottyback-encrypted-v1";
+    private static final String ENCRYPTED_MANIFEST = "dottyback-encrypted-v3";
+    private static final String PLAIN_MANIFEST = "dottyback-plain-v3";
+    private final boolean encrypted;
+    private int uploadedFiles, downloadedFiles;
+
+    void resetTransferCounts() { uploadedFiles = 0; downloadedFiles = 0; }
+    int uploadedFiles() { return uploadedFiles; }
+    int downloadedFiles() { return downloadedFiles; }
     static final int MAX_MANIFEST = 16 * 1024 * 1024;
+    static final long MAX_PACKAGE_BYTES = WebDavCrypto.maxSealed(WebDavBundleCodec.MAX_PACKAGE_BYTES);
     private final OkHttpClient client;
     private final HttpUrl base;
     private final String user;
@@ -33,13 +41,20 @@ public final class WebDavTransport {
         if (canceled || !requestsAllowed.getAsBoolean()) throw new InterruptedIOException("WebDAV sync canceled");
     }
 
-    public WebDavTransport(String baseUrl, String username, String password) {
+    public WebDavTransport(String baseUrl, String username, String password) { this(baseUrl, username, password, true); }
+
+    public WebDavTransport(String baseUrl, String username, String password, boolean encrypted) {
         this(new OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(25, TimeUnit.SECONDS).writeTimeout(25, TimeUnit.SECONDS).build(),
-                baseUrl, username, password);
+                baseUrl, username, password, encrypted);
     }
 
-    WebDavTransport(OkHttpClient client, String baseUrl, String username, String password) {
+    boolean encrypted() { return encrypted; }
+
+    WebDavTransport(OkHttpClient client, String baseUrl, String username, String password) { this(client, baseUrl, username, password, true); }
+
+    WebDavTransport(OkHttpClient client, String baseUrl, String username, String password, boolean encrypted) {
+        this.encrypted = encrypted;
         base = endpoint(baseUrl);
         if (username == null || password == null || username.length() > 1024 || password.length() > 8192
                 || username.indexOf(':') >= 0 || hasControl(username) || hasControl(password)
@@ -81,8 +96,10 @@ public final class WebDavTransport {
     }
 
     byte[] namespace() throws Exception {
-        return MessageDigest.getInstance("SHA-256").digest((base + "\n" + user).getBytes(StandardCharsets.UTF_8));
+        return MessageDigest.getInstance("SHA-256").digest((base + "\n" + user + "\n" + (encrypted ? "encrypted-v3" : "plain-v3")).getBytes(StandardCharsets.UTF_8));
     }
+
+    private String manifest() { return encrypted ? ENCRYPTED_MANIFEST : PLAIN_MANIFEST; }
 
     static final class Fetched {
         final byte[] bytes;
@@ -91,7 +108,7 @@ public final class WebDavTransport {
     }
 
     Fetched fetch(WebDavCrypto.Check check) throws IOException {
-        return getManifest(MANIFEST, true, Stage.READ_INDEX, check);
+        return getManifest(manifest(), true, Stage.READ_INDEX, check);
     }
 
     private Fetched getManifest(String name, boolean allowMissing, Stage stage, WebDavCrypto.Check check) throws IOException {
@@ -101,6 +118,7 @@ public final class WebDavTransport {
             String tag = strongEtag(response, stage);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             readBody(response, bytes, WebDavCrypto.maxSealed(MAX_MANIFEST), stage, Etag.STRONG, check);
+            downloadedFiles++;
             return new Fetched(bytes.toByteArray(), tag);
         });
     }
@@ -110,10 +128,11 @@ public final class WebDavTransport {
         RequestBody payload = RequestBody.create(cipher, BINARY);
         if (previous != null) {
             if (!isStrong(previous)) throw failure(Stage.PUBLISH_INDEX, Reason.ETAG, 0, etag(previous));
-            return exchange(Stage.PUBLISH_INDEX, request(MANIFEST).header("If-Match", previous).put(payload).build(), check, response -> {
+            return exchange(Stage.PUBLISH_INDEX, request(manifest()).header("If-Match", previous).put(payload).build(), check, response -> {
                 int code = response.code();
                 if (code == 412) return false;
                 if (code != 200 && code != 201 && code != 204) throw http(Stage.PUBLISH_INDEX, code);
+                uploadedFiles++;
                 return true;
             });
         }
@@ -121,12 +140,13 @@ public final class WebDavTransport {
         boolean created = exchange(Stage.WRITE_TEMP_INDEX, request(temporary).header("If-None-Match", "*").put(payload).build(), check, response -> {
             if (response.code() == 412) return false;
             if (response.code() != 201) throw http(Stage.WRITE_TEMP_INDEX, response.code());
+            uploadedFiles++;
             return true;
         });
         if (!created) return false;
         Fetched verified = getManifest(temporary, false, Stage.VERIFY_TEMP_INDEX, check);
         if (!Arrays.equals(verified.bytes, cipher)) throw failure(Stage.VERIFY_TEMP_INDEX, Reason.VERIFY_MISMATCH, 200, Etag.STRONG);
-        Request move = request(temporary).method("MOVE", null).header("Destination", resource(MANIFEST).toString())
+        Request move = request(temporary).method("MOVE", null).header("Destination", resource(manifest()).toString())
                 .header("Overwrite", "F").header("If-Match", verified.etag).build();
         return exchange(Stage.PUBLISH_INDEX, move, check, response -> {
             if (response.code() == 412) return false;
@@ -150,6 +170,7 @@ public final class WebDavTransport {
         };
         exchange(Stage.UPLOAD_DATA, request(id).header("If-None-Match", "*").put(body).build(), check, response -> {
             if (response.code() != 201) throw http(Stage.UPLOAD_DATA, response.code());
+            uploadedFiles++;
             return null;
         });
     }
@@ -159,6 +180,19 @@ public final class WebDavTransport {
         exchange(Stage.DOWNLOAD_DATA, request(id).get().build(), check, response -> {
             if (response.code() != 200) throw http(Stage.DOWNLOAD_DATA, response.code());
             try (OutputStream out = new FileOutputStream(ciphertext)) { readBody(response, out, limit, Stage.DOWNLOAD_DATA, Etag.NOT_CHECKED, check); }
+            downloadedFiles++;
+            return null;
+        });
+    }
+
+    void putPackage(String id, File ciphertext, WebDavCrypto.Check check) throws IOException { putObject(id, ciphertext, check); }
+
+    void getPackage(String id, File ciphertext, WebDavCrypto.Check check) throws IOException { getObject(id, ciphertext, MAX_PACKAGE_BYTES, check); }
+
+    void deletePackage(String id, WebDavCrypto.Check check) throws IOException {
+        checkId(id, Stage.UPLOAD_DATA);
+        exchange(Stage.UPLOAD_DATA, request(id).delete().build(), check, response -> {
+            if (response.code() != 204 && response.code() != 200 && response.code() != 404) throw http(Stage.UPLOAD_DATA, response.code());
             return null;
         });
     }

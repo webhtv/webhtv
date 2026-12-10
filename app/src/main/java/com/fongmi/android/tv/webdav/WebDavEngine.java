@@ -14,8 +14,11 @@ import com.fongmi.android.tv.webdav.WebDavJournal.Baseline;
 import static com.fongmi.android.tv.webdav.WebDavProtocolState.*;
 
 public final class WebDavEngine {
-    private static final String INDEX_CONTEXT = "manifest-v1";
+    interface CommitAction { void run() throws Exception; }
+    interface RecoveryCommit { void run(CommitAction save) throws Exception; }
+    private static final String INDEX_CONTEXT = "manifest-v3";
     private static final int MAX_ATTEMPTS = 4;
+    private static final long PACKAGE_RETIREMENT_GRACE_MS = TimeUnit.MINUTES.toMillis(30);
     private static final long RUN_NANOS = TimeUnit.MINUTES.toNanos(20);
     private final File directory;
     private final WebDavAdapter adapter;
@@ -23,18 +26,22 @@ public final class WebDavEngine {
     private final char[] passphrase;
     private final String deviceId;
     private Map<String, Ticket> tickets = Collections.emptyMap();
+    private Set<WebDavModule> rebuildModules;
+    private long rebuildGeneration;
+    private byte[] rebuildHash;
     private byte[] cachedSalt;
     private volatile WebDavCrypto cachedCrypto;
     private long deadline;
+    private final List<byte[]> inlineBuffers = new ArrayList<>();
     private volatile boolean canceled;
 
     public WebDavEngine(File stateDir, WebDavAdapter adapter, WebDavTransport transport, char[] passphrase, String deviceId) {
         directory = Objects.requireNonNull(stateDir);
         this.adapter = Objects.requireNonNull(adapter);
         this.transport = Objects.requireNonNull(transport);
-        if (passphrase == null || passphrase.length == 0 || passphrase.length > 1024) throw new IllegalArgumentException("Invalid sync passphrase");
+        if (transport.encrypted() && (passphrase == null || passphrase.length == 0 || passphrase.length > 1024)) throw new IllegalArgumentException("Invalid sync passphrase");
         if (deviceId == null || deviceId.isEmpty() || deviceId.length() > 128) throw new IllegalArgumentException("Invalid sync device identity");
-        this.passphrase = passphrase.clone();
+        this.passphrase = transport.encrypted() ? passphrase.clone() : new char[0];
         this.deviceId = deviceId;
     }
 
@@ -47,7 +54,23 @@ public final class WebDavEngine {
     }
 
     public synchronized WebDavRunResult run(Set<WebDavModule> modules, Map<String, WebDavConflict.Choice> resolutions) throws Exception {
+        return run(modules, resolutions, false, null);
+    }
+
+    public synchronized WebDavRunResult rebuild(Set<WebDavModule> modules) throws Exception {
+        return rebuild(modules, CommitAction::run);
+    }
+
+    synchronized WebDavRunResult rebuild(Set<WebDavModule> modules, RecoveryCommit commit) throws Exception {
+        return run(modules, Collections.emptyMap(), true, Objects.requireNonNull(commit));
+    }
+
+    private WebDavRunResult run(Set<WebDavModule> modules, Map<String, WebDavConflict.Choice> resolutions, boolean rebuild, RecoveryCommit commit) throws Exception {
+        boolean permitted = rebuild && rebuildModules != null && rebuildModules.equals(modules);
+        rebuildModules = null;
+        if (rebuild && !permitted) throw refresh();
         deadline = System.nanoTime() + RUN_NANOS;
+        transport.resetTransferCounts();
         try {
             check();
             EnumSet<WebDavModule> selected = EnumSet.noneOf(WebDavModule.class);
@@ -60,9 +83,11 @@ public final class WebDavEngine {
                  FileLock lock = guard.getChannel().tryLock()) {
                 if (lock == null) throw new IOException("Another sync run is active");
                 clearAbandonedStages();
-                return execute(selected, choices, expected);
+                return execute(selected, choices, expected, rebuild, commit).withTransfers(transport.uploadedFiles(), transport.downloadedFiles());
             } catch (OverlappingFileLockException e) { throw new IOException("Another sync run is active"); }
         } finally {
+            for (byte[] data : inlineBuffers) Arrays.fill(data, (byte) 0);
+            inlineBuffers.clear();
             if (canceled && cachedCrypto != null) {
                 cachedCrypto.clear(); cachedCrypto = null; cachedSalt = null;
             }
@@ -70,17 +95,18 @@ public final class WebDavEngine {
     }
 
     private WebDavRunResult execute(Set<WebDavModule> selected, Map<String, WebDavConflict.Choice> choices,
-            Map<String, Ticket> expected) throws Exception {
+            Map<String, Ticket> expected, boolean rebuild, RecoveryCommit commit) throws Exception {
         byte[] namespace = transport.namespace();
-        WebDavJournal probe = new WebDavJournal(directory, namespace, new byte[16], deviceId);
+        WebDavJournal probe = new WebDavJournal(directory, namespace, new byte[16], deviceId, transport.encrypted());
         WebDavTransport.Fetched fetched = transport.fetch(this::check);
-        byte[] salt = fetched.bytes == null ? probe.exists() ? probe.readSalt() : WebDavCrypto.salt() : salt(fetched.bytes);
-        WebDavJournal journal = new WebDavJournal(directory, namespace, salt, deviceId);
+        if (rebuild && fetched.bytes != null) throw refresh();
+        byte[] salt = transport.encrypted() ? fetched.bytes == null ? probe.exists() ? probe.readSalt() : WebDavCrypto.salt() : salt(fetched.bytes) : new byte[16];
+        WebDavJournal journal = new WebDavJournal(directory, namespace, salt, deviceId, transport.encrypted());
         boolean initialized = journal.exists();
-        if (initialized) {
+        if (initialized && transport.encrypted()) {
             byte[] savedSalt = journal.readSalt();
             if (!Arrays.equals(salt, savedSalt)) {
-                WebDavJournal prior = new WebDavJournal(directory, namespace, savedSalt, deviceId);
+                WebDavJournal prior = new WebDavJournal(directory, namespace, savedSalt, deviceId, transport.encrypted());
                 prior.load(crypto(savedSalt), this::check);
                 if (prior.generation != 0 || !prior.baselines.isEmpty())
                     throw new IOException("Remote encryption vault changed; this run preserved the local baseline");
@@ -90,59 +116,111 @@ public final class WebDavEngine {
         }
         WebDavCrypto crypto = crypto(salt);
         if (initialized) journal.load(crypto, this::check);
-        WebDavProtocolState remote = verify(fetched, journal, crypto);
+        WebDavProtocolState remote;
+        WebDavJsonMaster remoteMaster;
+        if (rebuild) {
+            if (!initialized || journal.generation != rebuildGeneration || !Arrays.equals(journal.manifestHash, rebuildHash)) throw refresh();
+            WebDavJournal previous = journal;
+            journal = new WebDavJournal(directory, namespace, salt, deviceId, transport.encrypted());
+            journal.generation = previous.generation;
+            journal.manifestHash = previous.manifestHash.clone();
+            journal.actor = newId();
+            remote = new WebDavProtocolState();
+            remote.generation = journal.generation;
+            remoteMaster = new WebDavJsonMaster(remote, new TreeMap<>(), new TreeMap<>());
+        } else {
+            if (fetched.bytes == null && journal.generation > 0) {
+                rebuildModules = EnumSet.copyOf(selected);
+                rebuildGeneration = journal.generation;
+                rebuildHash = journal.manifestHash.clone();
+                throw new WebDavDiagnostic.Failure(new WebDavDiagnostic(WebDavDiagnostic.Stage.READ_INDEX,
+                        WebDavDiagnostic.Reason.MISSING_INDEX, 404, WebDavDiagnostic.Etag.NOT_CHECKED));
+            }
+            remoteMaster = verify(fetched, journal, crypto);
+            remote = remoteMaster.state;
+        }
         WebDavSnapshot initial = adapter.capture(selected);
         Map<String, Local> local = inspect(initial, selected);
+        Map<String, WebDavJsonMaster.HistoryDeletion> portableDeletes = Collections.emptyMap();
+        boolean historyComplete = selected.contains(WebDavModule.HISTORY) && initial.completeModules.contains(WebDavModule.HISTORY);
+        if (historyComplete) portableDeletes = adapter.historyDeletions(initial);
         check();
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             check();
             if (attempt != 0) {
                 fetched = transport.fetch(this::check);
-                if (fetched.bytes != null && !Arrays.equals(salt, salt(fetched.bytes))) {
+                if (rebuild && fetched.bytes != null) throw refresh();
+                if (transport.encrypted() && fetched.bytes != null && !Arrays.equals(salt, salt(fetched.bytes))) {
                     if (journal.generation != 0 || !choices.isEmpty()) throw new IOException("Remote encryption vault changed during sync");
                     // A simultaneous first writer established a different salt. No local item was acknowledged yet.
                     salt = salt(fetched.bytes);
                     crypto = crypto(salt);
-                    WebDavJournal replacement = new WebDavJournal(directory, namespace, salt, deviceId);
+                    WebDavJournal replacement = new WebDavJournal(directory, namespace, salt, deviceId, transport.encrypted());
                     replacement.actor = journal.actor;
                     journal = replacement;
                     initialized = false;
                 }
-                remote = verify(fetched, journal, crypto);
+                if (!rebuild) { remoteMaster = verify(fetched, journal, crypto); remote = remoteMaster.state; }
             }
+            historyComplete = selected.contains(WebDavModule.HISTORY) && initial.completeModules.contains(WebDavModule.HISTORY);
+            if (historyComplete) {
+                if (!remoteMaster.historyDeletes.isEmpty()) {
+                    if (!adapter.mergeHistoryDeletions(remoteMaster.historyDeletes, initial))
+                        throw new IOException("History changed before deletion events could be applied; retry sync");
+                    initial = adapter.capture(selected);
+                    local = inspect(initial, selected);
+                    if (!initial.completeModules.contains(WebDavModule.HISTORY))
+                        throw new IOException("History became incomplete while applying portable deletion events");
+                }
+                portableDeletes = mergeHistoryDeletions(adapter.historyDeletions(initial), remoteMaster.historyDeletes);
+            } else portableDeletes = Collections.emptyMap();
             if (!validChoices(choices, expected, initial, local, remote)) {
                 return new WebDavRunResult(false, 0, 0, 0, Collections.emptyList(), initial.warnings,
                         "Conflict versions changed. Sync again to refresh conflicts.");
             }
             Plan plan = plan(selected, choices, expected, initial, local, remote, journal);
+            if (rebuild || !remoteMaster.historyDeletes.keySet().containsAll(portableDeletes.keySet())) plan.changed = true;
             byte[] accepted = fetched.bytes;
-            if (plan.changed) {
-                if (remote.generation == Long.MAX_VALUE) throw new IOException("Sync index generation limit exceeded");
-                plan.state.generation = remote.generation + 1;
-                accepted = sealIndex(plan.state, crypto);
-            }
+            WebDavJsonMaster publication = remoteMaster;
             try (Stages stages = new Stages(directory)) {
-                Map<String, WebDavItem> upserts = stageDownloads(plan, local, crypto, stages);
+                Map<String, WebDavItem> upserts = stageDownloads(plan, remoteMaster, local, crypto, stages);
+                applyPortableHistoryDeletes(plan, upserts, portableDeletes, journal);
                 Set<String> deletes = deletes(plan, local);
                 if (plan.changed) {
+                    if (remote.generation == Long.MAX_VALUE) throw new IOException("Sync index generation limit exceeded");
+                    plan.state.generation = remote.generation + 1;
                     if (!initialized) {
                         journal.save(crypto, this::check);
                         initialized = true;
                     }
-                    upload(plan, crypto, stages);
-                    verifyHistoryPublication(initial, local, plan, journal);
+                    publication = packageUploads(plan, remoteMaster, mergeHistoryDeletions(portableDeletes, remoteMaster.historyDeletes), crypto, stages);
+                    accepted = sealIndex(publication, crypto);
+                    verifyHistoryPublication(initial, local, plan, journal, portableDeletes);
                     if (!transport.publish(accepted, fetched.etag, this::check)) continue;
                 }
                 WebDavTransport.Fetched confirmation = transport.fetch(this::check);
                 if (!Arrays.equals(accepted, confirmation.bytes) || !plan.changed && !Objects.equals(fetched.etag, confirmation.etag)) continue;
                 check();
-                return applyAndAcknowledge(selected, initial, local, plan, journal, crypto, accepted, upserts, deletes);
+                WebDavRunResult result = applyAndAcknowledge(selected, initial, local, plan, journal, crypto, accepted, upserts, deletes, rebuild, commit);
+                if (result.success) {
+                    try { cleanupRetired(publication, confirmation, crypto); }
+                    catch (IOException cleanupError) {
+                        check();
+                        List<String> warnings = new ArrayList<>(result.warnings);
+                        warnings.add("Retired package cleanup postponed; retry sync");
+                        result = new WebDavRunResult(result.success, result.uploaded, result.downloaded, result.deleted,
+                                result.conflicts, warnings, result.message);
+                    }
+                }
+                return result;
             }
         }
         throw new IOException("The remote sync index changed repeatedly; retry sync");
     }
 
+
     private WebDavCrypto crypto(byte[] salt) throws Exception {
+        if (!transport.encrypted()) return null;
         if (cachedCrypto == null || !Arrays.equals(cachedSalt, salt)) {
             if (cachedCrypto != null) cachedCrypto.clear();
             cachedCrypto = null;
@@ -156,24 +234,51 @@ public final class WebDavEngine {
         return cachedCrypto;
     }
 
-    private WebDavProtocolState verify(WebDavTransport.Fetched fetched, WebDavJournal journal, WebDavCrypto crypto) throws Exception {
-        if (fetched.bytes == null) {
-            journal.verify(0, null);
-            return new WebDavProtocolState();
-        }
-        WebDavJournal.LimitedBytes plain = new WebDavJournal.LimitedBytes(WebDavTransport.MAX_MANIFEST);
-        crypto.open(INDEX_CONTEXT, new ByteArrayInputStream(fetched.bytes), plain, WebDavTransport.MAX_MANIFEST, this::check);
-        WebDavProtocolState state = WebDavProtocolState.read(plain.input(), this::check);
-        journal.verify(state.generation, sha256().digest(fetched.bytes));
-        return state;
+    private static IOException refresh() {
+        return new IOException("Conflict versions changed. Sync again to refresh conflicts.");
     }
 
-    private byte[] sealIndex(WebDavProtocolState state, WebDavCrypto crypto) throws Exception {
+    private WebDavJsonMaster verify(WebDavTransport.Fetched fetched, WebDavJournal journal, WebDavCrypto crypto) throws Exception {
+        if (fetched.bytes == null) {
+            journal.verify(0, null);
+            return new WebDavJsonMaster(new WebDavProtocolState(), new TreeMap<>(), new TreeMap<>());
+        }
         WebDavJournal.LimitedBytes plain = new WebDavJournal.LimitedBytes(WebDavTransport.MAX_MANIFEST);
-        state.write(plain, this::check);
+        byte[] payload = null;
+        try {
+            WebDavJsonMaster master;
+            if (transport.encrypted()) {
+                crypto.open(INDEX_CONTEXT, new ByteArrayInputStream(fetched.bytes), plain, WebDavTransport.MAX_MANIFEST, this::check);
+                payload = plain.bytes();
+                master = WebDavJsonMasterCodec.decode(payload, this::check);
+            } else {
+                try { master = WebDavJsonMasterCodec.decode(fetched.bytes, this::check); }
+                catch (IOException malformed) {
+                    throw new WebDavDiagnostic.Failure(new WebDavDiagnostic(WebDavDiagnostic.Stage.READ_INDEX,
+                            WebDavDiagnostic.Reason.FORMAT, 0, WebDavDiagnostic.Etag.NOT_CHECKED));
+                }
+            }
+            for (Entry entry : master.state.entries.values()) for (Version version : entry.versions)
+                if (version.inline != null) inlineBuffers.add(version.inline);
+            journal.verify(master.state.generation, sha256().digest(fetched.bytes));
+            return master;
+        } finally {
+            if (payload != null) Arrays.fill(payload, (byte) 0);
+            plain.clear();
+        }
+    }
+
+    private byte[] sealIndex(WebDavJsonMaster master, WebDavCrypto crypto) throws Exception {
+        byte[] payload = WebDavJsonMasterCodec.encode(master, this::check);
+        if (!transport.encrypted()) return payload;
         WebDavJournal.LimitedBytes encrypted = new WebDavJournal.LimitedBytes((int) WebDavCrypto.maxSealed(WebDavTransport.MAX_MANIFEST));
-        crypto.seal(INDEX_CONTEXT, plain.input(), encrypted, WebDavTransport.MAX_MANIFEST, this::check);
-        return encrypted.bytes();
+        try {
+            crypto.seal(INDEX_CONTEXT, new ByteArrayInputStream(payload), encrypted, payload.length, this::check);
+            return encrypted.bytes();
+        } finally {
+            Arrays.fill(payload, (byte) 0);
+            encrypted.clear();
+        }
     }
 
     private static final class Local {
@@ -278,6 +383,8 @@ public final class WebDavEngine {
         Plan plan = new Plan();
         plan.state.generation = remote.generation;
         plan.state.entries.putAll(remote.entries);
+        int inlineTotal = 0;
+        for (Entry entry : remote.entries.values()) inlineTotal += inlineSize(entry.versions);
         addCaptureWarnings(plan, initial, journal);
         if (!initial.completeModules.containsAll(selected)) plan.warnings.add(initial.partialHistory.isEmpty()
                 ? "Some selected modules were incomplete and were left unchanged"
@@ -331,13 +438,34 @@ public final class WebDavEngine {
             bound(versions.size(), MAX_VARIANTS, "conflict variants");
             if (there == null || !ids(there.versions).equals(ids(versions))) {
                 plan.changed = true;
+                if (there != null) inlineTotal -= inlineSize(there.versions);
+                inlineTotal += inlineSize(versions);
+                if (candidate != null && here != null && here.item.file == null && here.size <= MAX_INLINE
+                        && inlineTotal + here.size <= MAX_INLINE_TOTAL && containsObject(versions, candidate.object)) {
+                    byte[] data = here.item.data.clone();
+                    inlineBuffers.add(data);
+                    if (!Arrays.equals(here.hash, sha256().digest(data))) throw new IOException("Local sync payload changed before upload");
+                    for (int i = 0; i < versions.size(); i++) {
+                        Version version = versions.get(i);
+                        if (candidate.object.equals(version.object))
+                            versions.set(i, new Version(version.id, version.clock, version.object, version.hash,
+                                    version.size, version.modifiedAt, false, data));
+                    }
+                    inlineTotal += data.length;
+                }
                 plan.state.entries.put(key, new Entry(module, versions));
                 if (module == WebDavModule.HISTORY) plan.historyChanges.add(key);
                 if (candidate != null && containsObject(versions, candidate.object)) {
                     plan.published++;
-                    if (here != null) plan.uploads.put(candidate.object, here);
+                    if (here != null) {
+                        for (Version version : versions) if (candidate.object.equals(version.object) && version.inline == null)
+                            plan.uploads.put(version.id, here);
+                    }
                 } else if (choices.containsKey(key)) plan.published++;
             }
+            for (Version version : versions) if (!version.deleted() && version.inline == null
+                    && (there == null || !ids(there.versions).contains(version.id))
+                    && here != null && here.matches(version)) plan.uploads.put(version.id, here);
             String binding = here != null ? here.item.binding : previous != null ? previous.binding : "";
             if (versions.size() == 1) {
                 Version target = versions.get(0);
@@ -445,41 +573,133 @@ public final class WebDavEngine {
         }
     }
 
-    private Map<String, WebDavItem> stageDownloads(Plan plan, Map<String, Local> local, WebDavCrypto crypto, Stages stages) throws Exception {
+    private static SortedMap<String, WebDavJsonMaster.HistoryDeletion> mergeHistoryDeletions(
+            Map<String, WebDavJsonMaster.HistoryDeletion> first, Map<String, WebDavJsonMaster.HistoryDeletion> second) throws IOException {
+        SortedMap<String, WebDavJsonMaster.HistoryDeletion> merged = new TreeMap<>();
+        for (Map<String, WebDavJsonMaster.HistoryDeletion> events : Arrays.asList(first, second)) {
+            if (events == null) throw invalid();
+            for (Map.Entry<String, WebDavJsonMaster.HistoryDeletion> row : events.entrySet()) {
+                WebDavJsonMaster.HistoryDeletion event = row.getValue();
+                if (event == null || !Objects.equals(row.getKey(), event.id)) throw invalid();
+                WebDavJsonMaster.HistoryDeletion previous = merged.putIfAbsent(row.getKey(), event);
+                if (previous != null && !sameHistoryDeletion(previous, event)) throw invalid();
+            }
+        }
+        bound(merged.size(), MAX_ITEMS, "history deletion events");
+        return merged;
+    }
+
+    private void applyPortableHistoryDeletes(Plan plan, Map<String, WebDavItem> upserts,
+            Map<String, WebDavJsonMaster.HistoryDeletion> events, WebDavJournal journal) throws Exception {
+        if (events.isEmpty()) return;
+        for (Map.Entry<String, WebDavItem> row : new ArrayList<>(upserts.entrySet())) {
+            check();
+            String key = row.getKey();
+            WebDavItem item = row.getValue();
+            if (item.module != WebDavModule.HISTORY || plan.tickets.containsKey(key) || !adapter.historyDeleted(item, events)) continue;
+            Entry current = plan.state.entries.get(key);
+            Baseline prior = plan.acknowledgements.get(key);
+            if (current == null || current.module != WebDavModule.HISTORY || prior == null) throw invalid();
+            long deletedAt = 0;
+            for (WebDavJsonMaster.HistoryDeletion event : events.values())
+                if (adapter.historyDeleted(item, Collections.singletonMap(event.id, event))) deletedAt = Math.max(deletedAt, event.deletedAt);
+            Version deleted = new Version(newId(), nextClock(current.versions, current.versions, journal.actor), null, null, 0, deletedAt, false);
+            for (Version version : current.versions) plan.uploads.remove(version.id);
+            plan.state.entries.put(key, new Entry(WebDavModule.HISTORY, Collections.singletonList(deleted)));
+            plan.desired.put(key, deleted);
+            plan.acknowledgements.put(key, new Baseline(WebDavModule.HISTORY, deleted, prior.binding));
+            plan.historyChanges.add(key);
+            plan.changed = true;
+            plan.published++;
+            upserts.remove(key);
+        }
+    }
+
+    private Map<String, WebDavItem> stageDownloads(Plan plan, WebDavJsonMaster master, Map<String, Local> local, WebDavCrypto crypto, Stages stages) throws Exception {
         Map<String, WebDavItem> upserts = new TreeMap<>();
+        Map<String, Set<String>> needed = new TreeMap<>();
         long total = 0, memory = 0;
         for (Map.Entry<String, Version> row : plan.desired.entrySet()) {
             check();
-            String key = row.getKey();
-            Version v = row.getValue();
-            Local current = local.get(key);
+            String key = row.getKey(); Version v = row.getValue(); Local current = local.get(key);
             if (v.deleted() || current != null && current.matches(v)) continue;
             if ((total += v.size) > MAX_CAPTURE || !v.file && (memory += v.size) > MAX_STAGED_DATA)
                 throw new IOException("Downloaded sync payload exceeds size limit");
-            File ciphertext = stages.file();
-            transport.getObject(v.object, ciphertext, WebDavCrypto.maxSealed(v.size), this::check);
-            MessageDigest digest = sha256();
             Baseline target = plan.acknowledgements.get(key);
-            WebDavItem item;
-            try (InputStream in = new BufferedInputStream(new FileInputStream(ciphertext))) {
-                if (v.file) {
-                    File plain = stages.file();
-                    try (OutputStream out = new DigestOutputStream(new BufferedOutputStream(new FileOutputStream(plain)), digest)) {
-                        crypto.open("object-v1:" + v.object, in, out, v.size, this::check);
-                    }
-                    if (plain.length() != v.size) throw invalid();
-                    item = new WebDavItem(key, target.module, plain, v.modifiedAt, target.binding);
-                } else {
-                    ByteArrayOutputStream out = new ByteArrayOutputStream((int) v.size);
-                    crypto.open("object-v1:" + v.object, in, new DigestOutputStream(out, digest), v.size, this::check);
-                    if (out.size() != v.size) throw invalid();
-                    item = new WebDavItem(key, target.module, out.toByteArray(), v.modifiedAt, target.binding);
+            if (target == null) throw invalid();
+            if (v.inline != null) {
+                upserts.put(key, new WebDavItem(key, target.module, v.inline, v.modifiedAt, target.binding));
+                continue;
+            }
+            WebDavJsonMaster.PackageInfo descriptor = master.packages.get(v.object);
+            if (descriptor == null || descriptor.module != target.module) throw invalid();
+            needed.computeIfAbsent(v.object, ignored -> new HashSet<>()).add(packageMember(master, key, v));
+        }
+        for (Map.Entry<String, Set<String>> packageNeed : needed.entrySet()) {
+            check();
+            String packageId = packageNeed.getKey();
+            WebDavJsonMaster.PackageInfo descriptor = master.packages.get(packageId);
+            File cloudPackage = stages.file();
+            transport.getPackage(packageId, cloudPackage, this::check);
+            if (cloudPackage.length() != descriptor.size || !MessageDigest.isEqual(descriptor.hash, digestFile(cloudPackage))) throw invalid();
+            File zip = cloudPackage;
+            if (transport.encrypted()) {
+                zip = stages.file();
+                try (InputStream in = new BufferedInputStream(new FileInputStream(cloudPackage));
+                     OutputStream out = new BufferedOutputStream(new FileOutputStream(zip))) {
+                    crypto.open("bundle-v3:" + packageId, in, out, WebDavBundleCodec.MAX_PACKAGE_BYTES, this::check);
                 }
-            } finally { ciphertext.delete(); }
-            if (!Arrays.equals(v.hash, digest.digest())) throw invalid();
-            upserts.put(key, item);
+            }
+            File unpackDirectory = new File(directory, "dav-unpack-" + newId());
+            if (!unpackDirectory.mkdir()) throw new IOException("Unable to create sync package staging directory");
+            try {
+                SortedMap<String, File> members = WebDavBundleCodec.unpack(zip, descriptor.members, unpackDirectory, MAX_FILE, MAX_CAPTURE, this::check);
+                if (!members.keySet().equals(descriptor.members)) throw invalid();
+                for (Map.Entry<String, Version> row : plan.desired.entrySet()) {
+                    String key = row.getKey(); Version v = row.getValue();
+                    if (v.deleted() || v.inline != null || !packageId.equals(v.object)) continue;
+                    Local current = local.get(key); if (current != null && current.matches(v)) continue;
+                    String memberId = packageMember(master, key, v);
+                    if (!packageNeed.getValue().contains(memberId)) continue;
+                    Baseline target = plan.acknowledgements.get(key); File member = members.get(memberId);
+                    if (target == null || member == null || member.length() != v.size) throw invalid();
+                    MessageDigest digest = sha256(); WebDavItem item; long copied = 0;
+                    try (InputStream in = new DigestInputStream(new BufferedInputStream(new FileInputStream(member)), digest)) {
+                        if (v.file) {
+                            File plain = stages.file();
+                            try (OutputStream out = new BufferedOutputStream(new FileOutputStream(plain))) {
+                                byte[] buffer = new byte[32 * 1024]; int n;
+                                while ((n = in.read(buffer)) != -1) { check(); copied += n; if (copied > v.size) throw invalid(); out.write(buffer, 0, n); }
+                            }
+                            if (copied != v.size || plain.length() != v.size) throw invalid();
+                            item = new WebDavItem(key, target.module, plain, v.modifiedAt, target.binding);
+                        } else {
+                            ByteArrayOutputStream out = new ByteArrayOutputStream((int) v.size); byte[] buffer = new byte[32 * 1024]; int n;
+                            while ((n = in.read(buffer)) != -1) { check(); copied += n; if (copied > v.size) throw invalid(); out.write(buffer, 0, n); }
+                            if (copied != v.size) throw invalid();
+                            item = new WebDavItem(key, target.module, out.toByteArray(), v.modifiedAt, target.binding);
+                        }
+                    }
+                    if (!MessageDigest.isEqual(v.hash, digest.digest())) throw invalid();
+                    upserts.put(key, item);
+                    if (!memberId.equals(v.id)) plan.uploads.put(v.id, new Local(item, v.hash, v.size));
+                }
+            } finally {
+                File[] leftovers = unpackDirectory.listFiles();
+                if (leftovers != null) for (File leftover : leftovers) leftover.delete();
+                unpackDirectory.delete();
+            }
         }
         return upserts;
+    }
+
+    private static String packageMember(WebDavJsonMaster master, String key, Version version) throws IOException {
+        WebDavJsonMaster.PackageInfo descriptor = master.packages.get(version.object);
+        if (descriptor != null && descriptor.members.contains(version.id)) return version.id;
+        Entry entry = master.state.entries.get(key);
+        if (descriptor != null && entry != null) for (Version source : entry.versions)
+            if (Objects.equals(source.object, version.object) && sameContent(source, version) && descriptor.members.contains(source.id)) return source.id;
+        throw invalid();
     }
 
     private static Set<String> deletes(Plan plan, Map<String, Local> local) {
@@ -488,23 +708,128 @@ public final class WebDavEngine {
         return deletes;
     }
 
-    private void upload(Plan plan, WebDavCrypto crypto, Stages stages) throws Exception {
-        for (Map.Entry<String, Local> row : plan.uploads.entrySet()) {
+    private static final class VersionRef {
+        final String key; final WebDavModule module; final Version version;
+        VersionRef(String key, WebDavModule module, Version version) { this.key = key; this.module = module; this.version = version; }
+    }
+
+    private WebDavJsonMaster packageUploads(Plan plan, WebDavJsonMaster remote, Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes, WebDavCrypto crypto, Stages stages) throws Exception {
+        Map<String, VersionRef> refsByVersion = new HashMap<>();
+        for (Map.Entry<String, Entry> entry : plan.state.entries.entrySet()) for (Version version : entry.getValue().versions)
+            if (!version.deleted() && version.inline == null)
+                refsByVersion.put(version.id, new VersionRef(entry.getKey(), entry.getValue().module, version));
+        Map<WebDavModule, SortedMap<String, File>> membersByModule = new EnumMap<>(WebDavModule.class);
+        Map<String, String> versionPackage = new HashMap<>();
+        for (Map.Entry<String, Local> upload : plan.uploads.entrySet()) {
             check();
-            File ciphertext = stages.file();
-            Local value = row.getValue();
+            VersionRef ref = refsByVersion.get(upload.getKey());
+            if (ref == null) throw invalid();
+            WebDavModule module = ref.module;
+            Local local = upload.getValue();
+            File payload = stages.file();
             MessageDigest digest = sha256();
-            try {
-                try (InputStream input = new DigestInputStream(value.item.file == null ? new ByteArrayInputStream(value.item.data)
-                        : new BufferedInputStream(new FileInputStream(value.item.file)), digest);
-                     OutputStream output = new BufferedOutputStream(new FileOutputStream(ciphertext))) {
-                    crypto.seal("object-v1:" + row.getKey(), input, output, value.size, this::check);
+            long copied = 0;
+            try (InputStream in = local.item.file == null ? new ByteArrayInputStream(local.item.data) : new BufferedInputStream(new FileInputStream(local.item.file));
+                 OutputStream out = new DigestOutputStream(new BufferedOutputStream(new FileOutputStream(payload)), digest)) {
+                byte[] buffer = new byte[32 * 1024];
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    check(); copied += n;
+                    if (copied > local.size || copied > MAX_FILE) throw invalid();
+                    out.write(buffer, 0, n);
                 }
-                if (!Arrays.equals(value.hash, digest.digest()) || ciphertext.length() != WebDavCrypto.maxSealed(value.size))
-                    throw new IOException("Local sync payload changed before upload");
-                transport.putObject(row.getKey(), ciphertext, this::check);
-            } finally { ciphertext.delete(); }
+            }
+            if (copied != local.size || !MessageDigest.isEqual(local.hash, digest.digest())) throw new IOException("Local sync payload changed before package creation");
+            SortedMap<String, File> members = membersByModule.computeIfAbsent(module, ignored -> new TreeMap<>());
+            if (members.put(ref.version.id, payload) != null) throw invalid();
         }
+        SortedMap<String, WebDavJsonMaster.PackageInfo> packages = new TreeMap<>(remote.packages);
+        SortedMap<String, Long> retired = new TreeMap<>(remote.retired);
+        for (Map.Entry<WebDavModule, SortedMap<String, File>> group : membersByModule.entrySet()) {
+            check();
+            String packageId;
+            do { packageId = newId(); } while (packages.containsKey(packageId) || retired.containsKey(packageId));
+            File zip = stages.file();
+            WebDavBundleCodec.pack(group.getValue(), zip, this::check);
+            File cloudPackage = zip;
+            if (transport.encrypted()) {
+                cloudPackage = stages.file();
+                try (InputStream in = new BufferedInputStream(new FileInputStream(zip));
+                     OutputStream out = new BufferedOutputStream(new FileOutputStream(cloudPackage))) {
+                    crypto.seal("bundle-v3:" + packageId, in, out, zip.length(), this::check);
+                }
+            }
+            if (cloudPackage.length() > WebDavTransport.MAX_PACKAGE_BYTES) throw invalid();
+            byte[] hash = digestFile(cloudPackage);
+            transport.putPackage(packageId, cloudPackage, this::check);
+            File readback = stages.file();
+            transport.getPackage(packageId, readback, this::check);
+            if (readback.length() != cloudPackage.length() || !MessageDigest.isEqual(hash, digestFile(readback))) throw invalid();
+            packages.put(packageId, new WebDavJsonMaster.PackageInfo(packageId, group.getKey(), hash, cloudPackage.length(), group.getValue().keySet()));
+            for (String versionId : group.getValue().keySet()) {
+                versionPackage.put(versionId, packageId);
+            }
+        }
+        Map<String, Version> rewritten = new HashMap<>();
+        for (Entry entry : plan.state.entries.values()) {
+            List<Version> versions = new ArrayList<>(entry.versions.size());
+            for (Version version : entry.versions) {
+                String packageId = versionPackage.get(version.id);
+                Version next = packageId == null ? version : new Version(version.id, version.clock, packageId, version.hash, version.size, version.modifiedAt, version.file);
+                versions.add(next); rewritten.put(next.id, next);
+            }
+            entry.versions.clear(); entry.versions.addAll(versions);
+        }
+        for (Map.Entry<String, Version> row : new ArrayList<>(plan.desired.entrySet())) {
+            Version next = rewritten.get(row.getValue().id);
+            if (next == null) continue;
+            plan.desired.put(row.getKey(), next);
+            Baseline baseline = plan.acknowledgements.get(row.getKey());
+            if (baseline != null) plan.acknowledgements.put(row.getKey(), new Baseline(baseline.module, next, baseline.binding));
+        }
+        Set<String> referenced = new HashSet<>();
+        for (Entry entry : plan.state.entries.values()) for (Version version : entry.versions)
+            if (!version.deleted() && version.inline == null) referenced.add(version.object);
+        for (String packageId : new ArrayList<>(packages.keySet())) if (!referenced.contains(packageId)) {
+            packages.remove(packageId); retired.putIfAbsent(packageId, System.currentTimeMillis());
+        }
+        return new WebDavJsonMaster(plan.state, packages, retired, new TreeMap<>(historyDeletes));
+    }
+
+    private void cleanupRetired(WebDavJsonMaster master, WebDavTransport.Fetched confirmed, WebDavCrypto crypto) throws Exception {
+        long now = System.currentTimeMillis();
+        Set<String> referenced = new HashSet<>();
+        for (Entry entry : master.state.entries.values()) for (Version version : entry.versions)
+            if (!version.deleted() && version.inline == null) referenced.add(version.object);
+        Set<String> eligible = new TreeSet<>();
+        for (Map.Entry<String, Long> retired : master.retired.entrySet()) {
+            String id = retired.getKey();
+            if (!master.packages.containsKey(id) && !referenced.contains(id) && retired.getValue() <= now
+                    && now - retired.getValue() >= PACKAGE_RETIREMENT_GRACE_MS) eligible.add(id);
+        }
+        if (eligible.isEmpty() || master.state.generation == Long.MAX_VALUE) return;
+        WebDavTransport.Fetched latest = transport.fetch(this::check);
+        if (!Arrays.equals(confirmed.bytes, latest.bytes) || !Objects.equals(confirmed.etag, latest.etag)) return;
+        SortedMap<String, Long> remaining = new TreeMap<>(master.retired);
+        for (String id : eligible) {
+            transport.deletePackage(id, this::check);
+            remaining.remove(id);
+        }
+        WebDavProtocolState state = new WebDavProtocolState();
+        state.generation = master.state.generation + 1;
+        state.entries.putAll(master.state.entries);
+        byte[] bytes = sealIndex(new WebDavJsonMaster(state, master.packages, remaining, master.historyDeletes), crypto);
+        if (transport.publish(bytes, latest.etag, this::check)
+                && !Arrays.equals(bytes, transport.fetch(this::check).bytes)) throw new IOException("Package cleanup publication was not confirmed");
+    }
+
+    private byte[] digestFile(File file) throws Exception {
+        MessageDigest digest = sha256();
+        try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
+            byte[] buffer = new byte[32 * 1024]; int n;
+            while ((n = in.read(buffer)) != -1) { check(); digest.update(buffer, 0, n); }
+        }
+        return digest.digest();
     }
 
     private void addCaptureWarnings(Plan plan, WebDavSnapshot snapshot, WebDavJournal journal) {
@@ -523,10 +848,28 @@ public final class WebDavEngine {
         return key.equals(root) || key.startsWith(root + "/");
     }
 
-    private void verifyHistoryPublication(WebDavSnapshot initial, Map<String, Local> local, Plan plan, WebDavJournal journal) throws Exception {
-        if (plan.historyChanges.isEmpty()) return;
+    private static boolean sameHistoryDeletion(WebDavJsonMaster.HistoryDeletion first, WebDavJsonMaster.HistoryDeletion second) {
+        return first != null && second != null && Objects.equals(first.id, second.id) && Objects.equals(first.sourceId, second.sourceId)
+                && first.configType == second.configType && Objects.equals(first.scope, second.scope)
+                && Objects.equals(first.historyKey, second.historyKey) && Objects.equals(first.siteKey, second.siteKey)
+                && Objects.equals(first.vodId, second.vodId) && first.deletedAt == second.deletedAt;
+    }
+
+    private static boolean sameHistoryDeletions(Map<String, WebDavJsonMaster.HistoryDeletion> first,
+            Map<String, WebDavJsonMaster.HistoryDeletion> second) {
+        if (first.size() != second.size()) return false;
+        for (Map.Entry<String, WebDavJsonMaster.HistoryDeletion> row : first.entrySet())
+            if (!Objects.equals(row.getKey(), row.getValue().id) || !sameHistoryDeletion(row.getValue(), second.get(row.getKey()))) return false;
+        return true;
+    }
+
+    private void verifyHistoryPublication(WebDavSnapshot initial, Map<String, Local> local, Plan plan, WebDavJournal journal,
+            Map<String, WebDavJsonMaster.HistoryDeletion> portableDeletes) throws Exception {
+        if (plan.historyChanges.isEmpty() && portableDeletes.isEmpty()) return;
         Set<WebDavModule> scope = Collections.singleton(WebDavModule.HISTORY);
         WebDavSnapshot current = adapter.capture(scope);
+        if (!sameHistoryDeletions(portableDeletes, adapter.historyDeletions(current)))
+            throw new IOException("History deletion events changed before publication; retry sync");
         Map<String, Local> observed = inspect(current, scope);
         for (String key : plan.historyChanges) {
             Local before = local.get(key), now = observed.get(key);
@@ -542,7 +885,8 @@ public final class WebDavEngine {
     }
 
     private WebDavRunResult applyAndAcknowledge(Set<WebDavModule> selected, WebDavSnapshot initial, Map<String, Local> local, Plan plan,
-            WebDavJournal journal, WebDavCrypto crypto, byte[] accepted, Map<String, WebDavItem> upserts, Set<String> deletes) throws Exception {
+            WebDavJournal journal, WebDavCrypto crypto, byte[] accepted, Map<String, WebDavItem> upserts, Set<String> deletes,
+            boolean rebuild, RecoveryCommit commit) throws Exception {
         Set<String> requested = new HashSet<>(upserts.keySet());
         requested.addAll(deletes);
         Set<String> applied = Collections.emptySet();
@@ -585,10 +929,11 @@ public final class WebDavEngine {
         journal.complete.addAll(initial.completeModules);
         journal.complete.retainAll(after.completeModules);
         journal.observed(plan.state.generation, accepted == null ? null : sha256().digest(accepted));
-        journal.save(crypto, this::check);
         tickets = plan.tickets;
         List<String> warnings = new ArrayList<>(plan.warnings);
         boolean success = warnings.isEmpty() && plan.conflicts.isEmpty();
+        if (!rebuild) journal.save(crypto, this::check);
+        else if (success) commit.run(() -> journal.save(crypto, this::check));
         return new WebDavRunResult(success, plan.published, downloaded, deleted, plan.conflicts, warnings,
                 success ? "WebDAV sync complete" : !plan.conflicts.isEmpty() ? "WebDAV sync has conflicts" : "WebDAV sync completed with warnings");
     }

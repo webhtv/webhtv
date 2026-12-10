@@ -30,7 +30,7 @@ public final class WebDavDiagnostic {
     }
 
     public enum Stage { READ_INDEX, UPLOAD_DATA, DOWNLOAD_DATA, WRITE_TEMP_INDEX, VERIFY_TEMP_INDEX, PUBLISH_INDEX, UNKNOWN }
-    public enum Reason { HTTP, ETAG, VERIFY_MISMATCH, NETWORK, CANCELLED, FORMAT, UNKNOWN }
+    public enum Reason { HTTP, ETAG, VERIFY_MISMATCH, NETWORK, CANCELLED, FORMAT, MISSING_INDEX, UNKNOWN }
     public enum Etag { NOT_CHECKED, MISSING, WEAK, INVALID, STRONG }
 
     public final Stage stage;
