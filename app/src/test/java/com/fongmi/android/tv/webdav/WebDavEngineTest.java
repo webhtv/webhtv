@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.webdav;
 
+import com.fongmi.android.tv.bean.Backup;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.*;
 import okio.Buffer;
@@ -21,6 +22,33 @@ public class WebDavEngineTest {
     private static final String CACHE = "pref/cache/" + String.join("", Collections.nCopies(64, "a"));
     private static final String REC = "db/history/a";
     @Rule public TemporaryFolder temp = new TemporaryFolder();
+
+    private static void assertSynced(WebDavRunResult result) {
+        assertTrue(result.message, result.success);
+        assertTrue(result.conflicts.toString(), result.conflicts.isEmpty());
+    }
+
+    private static void assertIdle(WebDavEngine engine, Set<WebDavModule> selected, Cloud cloud, Store store) throws Exception {
+        cloud.resetCounts();
+        int applies = store.applies;
+        WebDavRunResult repeat = engine.run(selected, NONE);
+        assertSynced(repeat);
+        assertEquals(0, repeat.uploaded); assertEquals(0, repeat.downloaded); assertEquals(0, repeat.deleted);
+        assertEquals(0, cloud.puts); assertEquals(applies, store.applies);
+    }
+
+    private static String preferenceKey(String name) {
+        return WebDavDataCodec.identity("pref", WebDavDataCodec.typed(name, ""), null);
+    }
+
+    private static byte[] preferencePayload(String name, String value) {
+        return WebDavDataCodec.bytes(WebDavDataCodec.envelope("pref", WebDavDataCodec.typed(name, value), null, false));
+    }
+
+    private static String preferenceValue(WebDavItem item) {
+        com.google.gson.JsonObject envelope = WebDavDataCodec.GSON.fromJson(new String(item.data, StandardCharsets.UTF_8), com.google.gson.JsonObject.class);
+        return (String) WebDavDataCodec.untyped(envelope.getAsJsonObject("row"));
+    }
 
     @Test public void recoveryCommitGatePreservesJournalUntilSuccessfulAtomicSaveInBothModes() throws Exception {
         for(boolean encrypted:new boolean[]{false,true}) {
@@ -190,21 +218,21 @@ public class WebDavEngineTest {
         }
     }
 
-    @Test public void plainModePreservesConcurrentConflictAndConditionalPublishProtection() throws Exception {
+    @Test public void plainModeRetriesConditionalPublishAndConvergesWithoutChoices() throws Exception {
         try (Cloud cloud = new Cloud()) {
             Store a = new Store(), b = new Store();
             WebDavEngine ea = plainEngine(temp.newFolder(), cloud, a, "plain-a"), eb = plainEngine(temp.newFolder(), cloud, b, "plain-b");
-            a.put(PREF, SETTINGS, "base", 1); assertTrue(ea.run(SETTINGS_ONLY, NONE).success); assertTrue(eb.run(SETTINGS_ONLY, NONE).success);
+            a.put(PREF, SETTINGS, "base", 1);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertSynced(eb.run(SETTINGS_ONLY, NONE));
             a.put(PREF, SETTINGS, "left", 2); b.put(PREF, SETTINGS, "right", 3);
-            assertTrue(ea.run(SETTINGS_ONLY, NONE).success);
-            assertFalse(eb.run(SETTINGS_ONLY, NONE).success);
-            assertEquals("right", b.value(PREF));
-            cloud.failNextUpdate = true;
-            a.put(PREF, SETTINGS, "new local", 4);
-            WebDavRunResult result = ea.run(SETTINGS_ONLY, NONE);
-            assertFalse(result.success);
-            assertTrue(cloud.rejected > 0);
-            assertEquals("new local", a.value(PREF));
+            assertSynced(ea.run(SETTINGS_ONLY, NONE));
+            long before = cloud.state(false).generation;
+            cloud.resetCounts(); cloud.failNextUpdate = true;
+            assertSynced(eb.run(SETTINGS_ONLY, NONE));
+            assertEquals(1, cloud.rejected); assertEquals(1, cloud.puts);
+            assertEquals(before + 1, cloud.state(false).generation);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE));
+            assertEquals("right", a.value(PREF)); assertEquals("right", b.value(PREF));
         }
     }
 
@@ -407,27 +435,209 @@ public class WebDavEngineTest {
         }
     }
 
-    @Test public void competingHistoryConvergesWithoutVariantLossForSettings() throws Exception {
+    @Test public void competingHistoryAndSettingsConvergeAutomatically() throws Exception {
         try (Cloud cloud = new Cloud()) {
             Store a = new Store(), b = new Store();
             WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
             a.put(REC, HISTORY, "base", 1);
-            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE);
+            assertSynced(ea.run(HISTORY_ONLY, NONE)); assertSynced(eb.run(HISTORY_ONLY, NONE));
             a.put(REC, HISTORY, "newest", 20); b.put(REC, HISTORY, "older", 10);
-            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE); ea.run(HISTORY_ONLY, NONE);
+            assertSynced(ea.run(HISTORY_ONLY, NONE)); assertSynced(eb.run(HISTORY_ONLY, NONE));
+            assertSynced(ea.run(HISTORY_ONLY, NONE));
             assertEquals("newest", a.value(REC)); assertEquals("newest", b.value(REC));
-            a.put(PREF, SETTINGS, "base", 1); ea.run(SETTINGS_ONLY, NONE); eb.run(SETTINGS_ONLY, NONE);
+            List<WebDavProtocolState.Version> history = cloud.state(true).entries.get(REC).versions;
+            assertEquals(1, history.size()); assertArrayEquals("newest".getBytes(StandardCharsets.UTF_8), history.get(0).inline);
+
+            a.put(PREF, SETTINGS, "base", 1);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertSynced(eb.run(SETTINGS_ONLY, NONE));
             a.put(PREF, SETTINGS, "left", 20); b.put(PREF, SETTINGS, "right", 10);
-            ea.run(SETTINGS_ONLY, NONE);
-            WebDavRunResult right = eb.run(SETTINGS_ONLY, NONE);
-            assertFalse(right.success); assertEquals(1, right.conflicts.size());
-            assertEquals("right", b.value(PREF));
-            WebDavRunResult left = ea.run(SETTINGS_ONLY, NONE);
-            assertEquals(1, left.conflicts.size()); assertEquals("left", a.value(PREF));
-            assertTrue(ea.run(SETTINGS_ONLY, Collections.singletonMap(PREF, WebDavConflict.Choice.LOCAL)).success);
-            WebDavRunResult stale = eb.run(SETTINGS_ONLY, Collections.singletonMap(PREF, WebDavConflict.Choice.LOCAL));
-            assertFalse(stale.success); assertEquals("right", b.value(PREF));
-            assertTrue(eb.run(SETTINGS_ONLY, NONE).success); assertEquals("left", b.value(PREF));
+            assertSynced(ea.run(SETTINGS_ONLY, NONE));
+            SortedMap<String, Long> leftClock = cloud.state(true).entries.get(PREF).versions.get(0).clock;
+            assertSynced(eb.run(SETTINGS_ONLY, NONE)); assertSynced(ea.run(SETTINGS_ONLY, NONE));
+            assertEquals("left", b.value(PREF)); assertEquals("left", a.value(PREF));
+            List<WebDavProtocolState.Version> versions = cloud.state(true).entries.get(PREF).versions;
+            assertEquals(2, versions.size());
+            WebDavProtocolState.Version left = versions.get(0).modifiedAt == 20 ? versions.get(0) : versions.get(1);
+            WebDavProtocolState.Version right = left == versions.get(0) ? versions.get(1) : versions.get(0);
+            assertArrayEquals("left".getBytes(StandardCharsets.UTF_8), left.inline);
+            assertArrayEquals("right".getBytes(StandardCharsets.UTF_8), right.inline);
+            assertEquals(20, left.modifiedAt); assertEquals(10, right.modifiedAt);
+            assertEquals(leftClock, left.clock);
+            assertFalse(WebDavProtocolState.dominates(left.clock, right.clock));
+            assertFalse(WebDavProtocolState.dominates(right.clock, left.clock));
+            assertIdle(eb, SETTINGS_ONLY, cloud, b);
+
+            b.put(PREF, SETTINGS, "right", 0);
+            assertSynced(eb.run(SETTINGS_ONLY, NONE)); assertSynced(ea.run(SETTINGS_ONLY, NONE));
+            assertEquals("right", a.value(PREF)); assertEquals("right", b.value(PREF));
+            assertEquals(1, cloud.state(true).entries.get(PREF).versions.size());
+        }
+    }
+
+    @Test public void unknownTimeSettingsWebHomeAndSearchChooseSameWinnerInBothArrivalOrders() throws Exception {
+        Set<WebDavModule> selected = EnumSet.of(SETTINGS, WEB_HOME, SEARCH);
+        Map<String, WebDavModule> keys = new TreeMap<>();
+        keys.put(PREF, SETTINGS); keys.put(CACHE, WEB_HOME); keys.put(preferenceKey("keyword"), SEARCH);
+        for (boolean leftFirst : new boolean[]{true, false}) try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store();
+            WebDavEngine ea = plainEngine(temp.newFolder(), cloud, a, "a"), eb = plainEngine(temp.newFolder(), cloud, b, "b");
+            keys.forEach((key, module) -> a.put(key, module, "base", 0));
+            assertSynced(ea.run(selected, NONE)); assertSynced(eb.run(selected, NONE));
+            keys.forEach((key, module) -> { a.put(key, module, "left", 0); b.put(key, module, "right", 0); });
+            WebDavEngine first = leftFirst ? ea : eb, second = leftFirst ? eb : ea;
+            assertSynced(first.run(selected, NONE)); assertSynced(second.run(selected, NONE));
+            assertSynced(first.run(selected, NONE));
+            WebDavProtocolState state = cloud.state(false);
+            for (String key : keys.keySet()) {
+                // SHA-256("left") starts with 36; SHA-256("right") with 27.
+                assertEquals(key, "left", a.value(key)); assertEquals(key, "left", b.value(key));
+                assertEquals(key, 2, state.entries.get(key).versions.size());
+            }
+            assertIdle(second, selected, cloud, leftFirst ? b : a);
+        }
+    }
+
+    @Test public void forkSettingsPackageReadsAsSpiderAndOnlyEditedAliasMovesToSpiderOnWire() throws Exception {
+        // Foreign SETTINGS identities from WebDavModule.LegacySettings at 0a1ea8f78d67.
+        String[] names = {
+                "ai_ad_detection", "ai_config", "ai_recommendation", "ai_title_extraction",
+                "audio_config", "auto_skip_intro_outro", "builtin_hls_rule_overrides", "custom_aspect_height",
+                "custom_aspect_width", "detail_interaction_mode", "detail_open_mode", "detail_theme_mode",
+                "disabled_default_rule_ids", "disabled_group_rule_ids", "display_mini", "display_progress",
+                "display_size", "display_time", "display_title", "display_traffic",
+                "episode_history", "following_enabled", "following_notifications", "following_server_import",
+                "following_source_probe", "github_proxy", "github_proxy_enabled", "github_proxy_mode",
+                "global_history_mode", "history_aggregation_by_tmdb", "interface_failover_mode", "interface_order_vod",
+                "personal_recommendation", "playback_overlay_enabled", "player_failure_fallback", "player_osd_media_badge_position",
+                "player_osd_media_badges", "player_osd_media_badges_persist", "short_drama_config", "site_names",
+                "subtitle_ai_chunk_count", "subtitle_ai_max_concurrency", "theme_mode", "theme_profile_v2_json",
+                "theme_profile_v2_last_good", "theme_profile_v2_schema", "tmdb_config", "tmdb_detail_backdrop_slide",
+                "tmdb_detail_theme", "tmdb_enabled", "tmdb_model", "touch_optimized",
+                "user_ad_rules", "user_group_rules", "web_home_theme_enabled", "web_home_theme_url"
+        };
+        String name = "theme_mode", key = preferenceKey(name), remoteValue = large("foreign");
+        Set<WebDavModule> spiderOnly = Collections.singleton(SPIDER);
+        try (Cloud cloud = new Cloud()) {
+            Store writer = new Store();
+            for (String n : names) {
+                assertEquals(n, "spider", Backup.webDavPreferenceOwner(n));
+                writer.putPreference(n, SPIDER, n.equals(name) ? remoteValue : n, 20);
+            }
+            assertSynced(plainEngine(temp.newFolder(), cloud, writer, "writer").run(spiderOnly, NONE));
+            assertEquals(1, cloud.master(false).packages.size());
+            relabelPlainFixture(cloud, SPIDER, SETTINGS);
+
+            Store skipped = new Store(), current = new Store();
+            assertIdle(plainEngine(temp.newFolder(), cloud, skipped, "settings-only"), SETTINGS_ONLY, cloud, skipped);
+            assertTrue(skipped.items.isEmpty());
+            WebDavEngine reader = plainEngine(temp.newFolder(), cloud, current, "spider-only");
+            assertSynced(reader.run(spiderOnly, NONE));
+            assertEquals(0, cloud.puts);
+            for (String n : names) {
+                WebDavItem item = current.items.get(preferenceKey(n));
+                assertNotNull(n, item); assertEquals(n, SPIDER, item.module);
+                assertEquals(n, n.equals(name) ? remoteValue : n, preferenceValue(item));
+            }
+
+            for (String value : Arrays.asList("local", large("local"))) {
+                current.putPreference(name, SPIDER, value, 0);
+                assertSynced(reader.run(spiderOnly, NONE));
+                WebDavJsonMaster master = cloud.master(false);
+                WebDavProtocolState.Entry entry = master.state.entries.get(key);
+                assertEquals(SPIDER, entry.module); assertEquals(1, entry.versions.size());
+                for (String untouched : names) if (!untouched.equals(name))
+                    assertEquals(untouched, SETTINGS, master.state.entries.get(preferenceKey(untouched)).module);
+                WebDavProtocolState.Version version = entry.versions.get(0);
+                if (value.equals("local")) assertArrayEquals(preferencePayload(name, value), version.inline);
+                else {
+                    assertNull(version.inline);
+                    assertEquals(SPIDER, master.packages.get(version.object).module);
+                }
+            }
+            Store empty = new Store();
+            assertSynced(plainEngine(temp.newFolder(), cloud, empty, "read-back").run(spiderOnly, NONE));
+            assertEquals(large("local"), preferenceValue(empty.items.get(key)));
+        }
+    }
+
+    @Test public void concurrentForkAliasEditRepacksLosingMemberWithoutChangingOtherForeignZipReference() throws Exception {
+        String name = "theme_mode", other = "theme_profile_v2_json";
+        String key = preferenceKey(name), otherKey = preferenceKey(other);
+        String legacy = large("legacy"), unchanged = large("unchanged"), competing = large("competing");
+        Set<WebDavModule> spiderOnly = Collections.singleton(SPIDER);
+        try (Cloud cloud = new Cloud()) {
+            Store old = new Store(); old.putPreference(name, SPIDER, legacy, 20); old.putPreference(other, SPIDER, unchanged, 20);
+            assertSynced(plainEngine(temp.newFolder(), cloud, old, "old").run(spiderOnly, NONE));
+            relabelPlainFixture(cloud, SPIDER, SETTINGS);
+            WebDavJsonMaster foreign = cloud.master(false);
+            WebDavProtocolState.Version retained = foreign.state.entries.get(key).versions.get(0);
+            WebDavProtocolState.Version untouched = foreign.state.entries.get(otherKey).versions.get(0);
+            assertEquals(retained.object, untouched.object);
+            assertEquals(2, foreign.packages.get(retained.object).members.size());
+            byte[] originalZip = cloud.content.get("/test/" + retained.object).clone();
+
+            Store editor = new Store(); editor.putPreference(name, SPIDER, competing, 30);
+            assertSynced(plainEngine(temp.newFolder(), cloud, editor, "editor").run(spiderOnly, NONE));
+            WebDavJsonMaster migrated = cloud.master(false);
+            WebDavProtocolState.Entry edited = migrated.state.entries.get(key);
+            assertEquals(SPIDER, edited.module); assertEquals(2, edited.versions.size());
+            WebDavProtocolState.Version loser = edited.versions.get(0).modifiedAt == 20 ? edited.versions.get(0) : edited.versions.get(1);
+            WebDavProtocolState.Version winner = loser == edited.versions.get(0) ? edited.versions.get(1) : edited.versions.get(0);
+            assertNotEquals(retained.id, loser.id); assertNotEquals(retained.object, loser.object);
+            assertEquals(retained.modifiedAt, loser.modifiedAt); assertEquals(retained.clock, loser.clock); assertArrayEquals(retained.hash, loser.hash);
+            assertPlainPackageMember(cloud, migrated, SPIDER, loser, preferencePayload(name, legacy));
+            assertEquals(30, winner.modifiedAt);
+            assertPlainPackageMember(cloud, migrated, SPIDER, winner, preferencePayload(name, competing));
+
+            WebDavProtocolState.Entry otherEntry = migrated.state.entries.get(otherKey);
+            assertEquals(SETTINGS, otherEntry.module); assertEquals(1, otherEntry.versions.size());
+            WebDavProtocolState.Version stillBound = otherEntry.versions.get(0);
+            assertEquals(untouched.id, stillBound.id); assertEquals(untouched.object, stillBound.object);
+            assertArrayEquals(originalZip, cloud.content.get("/test/" + stillBound.object));
+            assertPlainPackageMember(cloud, migrated, SETTINGS, stillBound, preferencePayload(other, unchanged));
+            Store fresh = new Store();
+            assertSynced(plainEngine(temp.newFolder(), cloud, fresh, "reader").run(spiderOnly, NONE));
+            assertEquals(competing, preferenceValue(fresh.items.get(key))); assertEquals(unchanged, preferenceValue(fresh.items.get(otherKey)));
+        }
+    }
+
+    private void assertPlainPackageMember(Cloud cloud, WebDavJsonMaster master, WebDavModule owner,
+                                          WebDavProtocolState.Version version, byte[] expected) throws Exception {
+        WebDavJsonMaster.PackageInfo info = master.packages.get(version.object);
+        assertNotNull(info); assertEquals(owner, info.module); assertTrue(info.members.contains(version.id));
+        File zip = temp.newFile(); java.nio.file.Files.write(zip.toPath(), cloud.content.get("/test/" + info.id));
+        Map<String, File> files = WebDavBundleCodec.unpack(zip, info.members, temp.newFolder(),
+                WebDavProtocolState.MAX_FILE, WebDavProtocolState.MAX_CAPTURE, () -> {});
+        assertArrayEquals(expected, java.nio.file.Files.readAllBytes(files.get(version.id).toPath()));
+    }
+
+    private static void relabelPlainFixture(Cloud cloud, WebDavModule from, WebDavModule to) throws Exception {
+        WebDavJsonMaster master = cloud.master(false);
+        master.state.entries.replaceAll((key, entry) -> {
+            assertEquals(from, entry.module);
+            return new WebDavProtocolState.Entry(to, entry.versions);
+        });
+        master.packages.replaceAll((id, p) -> {
+            assertEquals(from, p.module);
+            return new WebDavJsonMaster.PackageInfo(id, to, p.hash, p.size, p.members);
+        });
+        cloud.put("/test/dottyback-plain-v3", WebDavJsonMasterCodec.encode(master, () -> {}));
+    }
+
+    @Test public void unlistedPreferenceOwnerChangesAreRejectedWithoutWrites() throws Exception {
+        for (String name : Arrays.asList("wall", "theme_mode_preview")) try (Cloud cloud = new Cloud()) {
+            WebDavModule local = name.equals("wall") ? SETTINGS : SPIDER, foreign = local == SETTINGS ? SPIDER : SETTINGS;
+            assertEquals(local.id(), Backup.webDavPreferenceOwner(name));
+            Store writer = new Store(), reader = new Store();
+            writer.putPreference(name, local, "remote", 20);
+            assertSynced(plainEngine(temp.newFolder(), cloud, writer, "writer").run(Collections.singleton(local), NONE));
+            relabelPlainFixture(cloud, local, foreign);
+            reader.putPreference(name, local, "local", 30);
+            WebDavEngine engine = plainEngine(temp.newFolder(), cloud, reader, "reader");
+            cloud.resetCounts();
+            assertThrows(IOException.class, () -> engine.run(Collections.singleton(local), NONE));
+            assertEquals(0, cloud.puts); assertEquals(0, reader.applies);
+            assertEquals("local", preferenceValue(reader.items.get(preferenceKey(name))));
         }
     }
 
@@ -450,6 +660,61 @@ public class WebDavEngineTest {
             WebDavRunResult repeat = retry.run(WEB_HOME_ONLY, NONE);
             assertTrue(repeat.success); assertTrue(repeat.conflicts.isEmpty());
             assertEquals(0, repeat.uploaded); assertEquals(0, repeat.downloaded); assertEquals(0, repeat.deleted);
+        }
+    }
+
+    @Test public void interruptedHigherTimePublishIsSupersededBySameActorUnknownTimeEditOrRevert() throws Exception {
+        for (String prior : Arrays.asList("", "A", "C")) try (Cloud cloud = new Cloud()) {
+            Store local = new Store(); File directory = temp.newFolder();
+            WebDavEngine first = plainEngine(directory, cloud, local, "writer");
+            if (!prior.isEmpty()) {
+                local.put(PREF, SETTINGS, prior, 0);
+                assertSynced(first.run(SETTINGS_ONLY, NONE));
+            }
+            local.put(PREF, SETTINGS, "B", 200);
+            cloud.afterPublish = first::cancel;
+            assertThrows(IOException.class, () -> first.run(SETTINGS_ONLY, NONE));
+            WebDavProtocolState.Version interrupted = cloud.state(false).entries.get(PREF).versions.get(0);
+            assertArrayEquals("B".getBytes(StandardCharsets.UTF_8), interrupted.inline);
+            assertEquals(200, interrupted.modifiedAt);
+
+            local.put(PREF, SETTINGS, "A", 0);
+            WebDavEngine retry = plainEngine(directory, cloud, local, "writer");
+            assertSynced(retry.run(SETTINGS_ONLY, NONE));
+            assertEquals("A", local.value(PREF));
+            List<WebDavProtocolState.Version> versions = cloud.state(false).entries.get(PREF).versions;
+            assertEquals(1, versions.size());
+            WebDavProtocolState.Version latest = versions.get(0);
+            assertArrayEquals("A".getBytes(StandardCharsets.UTF_8), latest.inline); assertEquals(0, latest.modifiedAt);
+            assertTrue(WebDavProtocolState.dominates(latest.clock, interrupted.clock));
+            assertIdle(retry, SETTINGS_ONLY, cloud, local);
+        }
+    }
+
+    @Test public void moreThanVariantLimitPeersWritingIdenticalUnknownTimeBytesConvergeWithoutChurn() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store seed = new Store(); seed.put(PREF, SETTINGS, "base", 0);
+            WebDavEngine observer = plainEngine(temp.newFolder(), cloud, seed, "seed");
+            assertSynced(observer.run(SETTINGS_ONLY, NONE));
+            int count = WebDavProtocolState.MAX_VARIANTS + 1;
+            Store[] peers = new Store[count]; WebDavEngine[] writers = new WebDavEngine[count];
+            for (int i = 0; i < count; i++) {
+                peers[i] = new Store(); writers[i] = plainEngine(temp.newFolder(), cloud, peers[i], "writer-" + i);
+                assertSynced(writers[i].run(SETTINGS_ONLY, NONE));
+                assertEquals("base", peers[i].value(PREF));
+                peers[i].put(PREF, SETTINGS, "same", 0);
+            }
+            for (WebDavEngine writer : writers) assertSynced(writer.run(SETTINGS_ONLY, NONE));
+            List<WebDavProtocolState.Version> versions = cloud.state(false).entries.get(PREF).versions;
+            assertFalse(versions.isEmpty()); assertTrue(versions.size() <= WebDavProtocolState.MAX_VARIANTS);
+            for (WebDavProtocolState.Version v : versions) {
+                assertEquals(0, v.modifiedAt); assertArrayEquals("same".getBytes(StandardCharsets.UTF_8), v.inline);
+            }
+            assertSynced(observer.run(SETTINGS_ONLY, NONE)); assertEquals("same", seed.value(PREF));
+            for (int i = 0; i < count; i++) {
+                assertIdle(writers[i], SETTINGS_ONLY, cloud, peers[i]); assertEquals("same", peers[i].value(PREF));
+            }
+            assertIdle(observer, SETTINGS_ONLY, cloud, seed);
         }
     }
 
@@ -526,6 +791,64 @@ public class WebDavEngineTest {
         }
     }
 
+    @Test public void knownTimeFileWinsOverConcurrentUnknownTimeFileWithHigherDigest() throws Exception {
+        String key = "file/test";
+        File known = temp.newFile(), unknown = temp.newFile();
+        byte[] right = "right".getBytes(StandardCharsets.UTF_8), left = "left".getBytes(StandardCharsets.UTF_8);
+        java.nio.file.Files.write(known.toPath(), right); java.nio.file.Files.write(unknown.toPath(), left);
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store(), empty = new Store();
+            WebDavEngine ea = plainEngine(temp.newFolder(), cloud, a, "known"), eb = plainEngine(temp.newFolder(), cloud, b, "unknown");
+            a.items.put(key, new WebDavItem(key, SETTINGS, known, 1, a.binding));
+            b.items.put(key, new WebDavItem(key, SETTINGS, unknown, 0, b.binding));
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertSynced(eb.run(SETTINGS_ONLY, NONE));
+            assertArrayEquals(right, java.nio.file.Files.readAllBytes(b.items.get(key).file.toPath()));
+            WebDavJsonMaster master = cloud.master(false);
+            List<WebDavProtocolState.Version> versions = master.state.entries.get(key).versions;
+            assertEquals(2, versions.size());
+            for (WebDavProtocolState.Version version : versions) {
+                assertTrue(version.file); assertTrue(master.packages.get(version.object).members.contains(version.id));
+                assertTrue(cloud.content.containsKey("/test/" + version.object));
+            }
+            assertSynced(plainEngine(temp.newFolder(), cloud, empty, "empty").run(SETTINGS_ONLY, NONE));
+            assertArrayEquals(right, java.nio.file.Files.readAllBytes(empty.items.get(key).file.toPath()));
+            assertIdle(eb, SETTINGS_ONLY, cloud, b);
+        }
+    }
+
+    @Test public void recreatedFileSupersedesOnlyObservedDeletionInEitherArrivalOrder() throws Exception {
+        String key = "file/test";
+        File base = temp.newFile(), offline = temp.newFile(), recreated = temp.newFile();
+        java.nio.file.Files.write(base.toPath(), new byte[]{1});
+        java.nio.file.Files.write(offline.toPath(), new byte[]{2});
+        java.nio.file.Files.write(recreated.toPath(), new byte[]{3});
+        for (boolean bDeletes : new boolean[]{false, true}) for (boolean bFirst : new boolean[]{true, false}) try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store(), c = new Store();
+            WebDavEngine ea = plainEngine(temp.newFolder(), cloud, a, "a"), eb = plainEngine(temp.newFolder(), cloud, b, "b");
+            WebDavEngine ec = plainEngine(temp.newFolder(), cloud, c, "c");
+            a.items.put(key, new WebDavItem(key, SETTINGS, base, 1, a.binding));
+            for (WebDavEngine peer : Arrays.asList(ea, eb, ec)) assertSynced(peer.run(SETTINGS_ONLY, NONE));
+            a.items.remove(key);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertSynced(ec.run(SETTINGS_ONLY, NONE));
+            assertNull(c.items.get(key));
+            if (bDeletes) b.items.remove(key);
+            else b.items.put(key, new WebDavItem(key, SETTINGS, offline, 100, b.binding));
+            c.items.put(key, new WebDavItem(key, SETTINGS, recreated, 200, c.binding));
+            assertSynced((bFirst ? eb : ec).run(SETTINGS_ONLY, NONE));
+            assertSynced((bFirst ? ec : eb).run(SETTINGS_ONLY, NONE));
+            for (WebDavEngine peer : Arrays.asList(ea, eb, ec)) assertSynced(peer.run(SETTINGS_ONLY, NONE));
+            for (Store peer : Arrays.asList(a, b, c)) {
+                if (bDeletes) assertNull(peer.items.get(key));
+                else assertArrayEquals(new byte[]{3}, java.nio.file.Files.readAllBytes(peer.items.get(key).file.toPath()));
+            }
+            List<WebDavProtocolState.Version> frontier = cloud.state(false).entries.get(key).versions;
+            assertEquals(2, frontier.size());
+            assertEquals(bDeletes ? 1L : 0L, frontier.stream().filter(WebDavProtocolState.Version::deleted).count());
+            assertTrue(frontier.stream().anyMatch(v -> !v.deleted() && v.file && v.modifiedAt == 200));
+            assertIdle(ec, SETTINGS_ONLY, cloud, c);
+        }
+    }
+
     @Test public void streamingFileRoundTripAndPostApplyRetry() throws Exception {
         try (Cloud cloud = new Cloud()) {
             Store a = new Store(), b = new Store();
@@ -565,18 +888,34 @@ public class WebDavEngineTest {
         }
     }
 
-    @Test public void tombstoneWinsConcurrentRecordEditButAcknowledgedRecreationWins() throws Exception {
+    @Test public void tombstonesWinConcurrentEditsButCausalRecreationWinsEvenAtUnknownTime() throws Exception {
+        Set<WebDavModule> selected = EnumSet.of(HISTORY, KEEP, SETTINGS);
+        Map<String, WebDavModule> keys = new TreeMap<>();
+        keys.put(REC, HISTORY); keys.put("db/keep/a", KEEP); keys.put(PREF, SETTINGS);
         try (Cloud cloud = new Cloud()) {
             Store a = new Store(), b = new Store();
             WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b);
-            a.put(REC, HISTORY, "base", 1);
-            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE);
-            a.items.remove(REC); b.put(REC, HISTORY, "concurrent", Long.MAX_VALUE);
-            ea.run(HISTORY_ONLY, NONE); eb.run(HISTORY_ONLY, NONE);
-            assertNull(b.value(REC));
-            b.put(REC, HISTORY, "explicit-recreation", 2);
-            eb.run(HISTORY_ONLY, NONE); ea.run(HISTORY_ONLY, NONE);
-            assertEquals("explicit-recreation", a.value(REC));
+            keys.forEach((key, module) -> a.put(key, module, "base", 1));
+            assertSynced(ea.run(selected, NONE)); assertSynced(eb.run(selected, NONE));
+            for (String key : keys.keySet()) a.items.remove(key);
+            keys.forEach((key, module) -> b.put(key, module, "concurrent", Long.MAX_VALUE));
+            assertSynced(ea.run(selected, NONE)); assertSynced(eb.run(selected, NONE));
+            WebDavProtocolState deleted = cloud.state(true);
+            for (String key : keys.keySet()) {
+                assertNull(key, b.value(key));
+                List<WebDavProtocolState.Version> versions = deleted.entries.get(key).versions;
+                assertEquals(key, key.equals(PREF) ? 2 : 1, versions.size());
+                assertEquals(key, 1L, versions.stream().filter(WebDavProtocolState.Version::deleted).count());
+            }
+            assertIdle(eb, selected, cloud, b);
+            keys.forEach((key, module) -> b.put(key, module, "explicit-recreation", 0));
+            assertSynced(eb.run(selected, NONE)); assertSynced(ea.run(selected, NONE));
+            WebDavProtocolState recreated = cloud.state(true);
+            for (String key : keys.keySet()) {
+                assertEquals(key, "explicit-recreation", a.value(key));
+                assertEquals(key, 1, recreated.entries.get(key).versions.size());
+                assertFalse(key, recreated.entries.get(key).versions.get(0).deleted());
+            }
         }
     }
 
@@ -884,31 +1223,135 @@ public class WebDavEngineTest {
         }
     }
 
-    @Test public void emptyPeerChoosesRealRetainedCandidatesAndAdditionalVariantStalesTicket() throws Exception {
-        for (WebDavConflict.Choice choice : WebDavConflict.Choice.values()) try (Cloud cloud = new Cloud()) {
-            Store a = new Store(), b = new Store(), c = new Store(), empty = new Store();
-            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b), ec = engine(cloud, c), ed = engine(cloud, empty);
-            a.put(PREF, SETTINGS, "base", 1);
-            ea.run(SETTINGS_ONLY, NONE); eb.run(SETTINGS_ONLY, NONE); ec.run(SETTINGS_ONLY, NONE);
-            a.put(PREF, SETTINGS, "left", 20); b.put(PREF, SETTINGS, "right", 30); c.put(PREF, SETTINGS, "third", 40);
-            ea.run(SETTINGS_ONLY, NONE); eb.run(SETTINGS_ONLY, NONE);
-            WebDavConflict pair = ed.run(SETTINGS_ONLY, NONE).conflicts.get(0);
-            assertFalse(pair.localMatches); assertFalse(pair.localDeleted); assertFalse(pair.remoteDeleted);
-            assertNull(empty.value(PREF));
-            long chosenTime = choice == WebDavConflict.Choice.LOCAL ? pair.localModifiedAt : pair.remoteModifiedAt;
-            if (choice == WebDavConflict.Choice.REMOTE) {
-                ec.run(SETTINGS_ONLY, NONE);
-                assertFalse(ed.run(SETTINGS_ONLY, Collections.singletonMap(PREF, choice)).success);
-                assertNull(empty.value(PREF));
-                WebDavConflict refreshed = ed.run(SETTINGS_ONLY, NONE).conflicts.get(0);
-                WebDavRunResult remaining = ed.run(SETTINGS_ONLY, Collections.singletonMap(PREF, choice));
-                assertEquals(1, remaining.conflicts.size());
-                assertNull(empty.value(PREF));
-                WebDavConflict finalPair = remaining.conflicts.get(0);
-                chosenTime = finalPair.remoteModifiedAt;
+    @Test public void threePeerMergeOrderPreservesNewestEqualValueAndAllDistinctAlternatives() throws Exception {
+        String repeated = PREF + "-repeated";
+        for (boolean cFirst : new boolean[]{true, false}) try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store(), c = new Store();
+            WebDavEngine ea = plainEngine(temp.newFolder(), cloud, a, "a"), eb = plainEngine(temp.newFolder(), cloud, b, "b");
+            WebDavEngine ec = plainEngine(temp.newFolder(), cloud, c, "c");
+            for (String key : Arrays.asList(PREF, repeated)) a.put(key, SETTINGS, "base", 1);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertSynced(eb.run(SETTINGS_ONLY, NONE)); assertSynced(ec.run(SETTINGS_ONLY, NONE));
+            for (String key : Arrays.asList(PREF, repeated)) {
+                a.put(key, SETTINGS, "red", 10); b.put(key, SETTINGS, "blue", 20);
             }
-            assertTrue(ed.run(SETTINGS_ONLY, Collections.singletonMap(PREF, choice)).success);
-            assertEquals(chosenTime == 20 ? "left" : chosenTime == 30 ? "right" : "third", empty.value(PREF));
+            c.put(PREF, SETTINGS, "green", 30); c.put(repeated, SETTINGS, "red", 30);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE));
+            assertSynced((cFirst ? ec : eb).run(SETTINGS_ONLY, NONE));
+            assertSynced((cFirst ? eb : ec).run(SETTINGS_ONLY, NONE));
+            for (WebDavEngine peer : Arrays.asList(ea, eb, ec)) assertSynced(peer.run(SETTINGS_ONLY, NONE));
+            for (Store peer : Arrays.asList(a, b, c)) {
+                assertEquals("green", peer.value(PREF)); assertEquals("red", peer.value(repeated));
+            }
+            WebDavProtocolState state = cloud.state(false);
+            assertConcurrentValues(state.entries.get(PREF), "green@30", "red@10", "blue@20");
+            assertConcurrentValues(state.entries.get(repeated), "red@30", "red@10", "blue@20");
+            assertIdle(ea, SETTINGS_ONLY, cloud, a);
+        }
+    }
+
+    private static void assertConcurrentValues(WebDavProtocolState.Entry entry, String... writes) {
+        Set<String> expected = new HashSet<>(Arrays.asList(writes));
+        assertEquals(writes.length, entry.versions.size());
+        for (WebDavProtocolState.Version v : entry.versions) {
+            assertNotNull(v.inline);
+            String write = new String(v.inline, StandardCharsets.UTF_8) + "@" + v.modifiedAt;
+            assertTrue(write, expected.remove(write));
+            for (WebDavProtocolState.Version other : entry.versions) if (v != other) {
+                assertFalse(write, v.clock.equals(other.clock));
+                assertFalse(write, WebDavProtocolState.dominates(v.clock, other.clock));
+            }
+        }
+        assertTrue(expected.toString(), expected.isEmpty());
+    }
+
+    @Test public void freshPeerHoldingArchivedLoserDoesNotPublishWhenApplyIsDeclined() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store(), fresh = new Store();
+            a.put(PREF, SETTINGS, "archived", 10); b.put(PREF, SETTINGS, "winner", 20);
+            assertSynced(plainEngine(temp.newFolder(), cloud, a, "a").run(SETTINGS_ONLY, NONE));
+            assertSynced(plainEngine(temp.newFolder(), cloud, b, "b").run(SETTINGS_ONLY, NONE));
+            assertEquals(2, cloud.state(false).entries.get(PREF).versions.size());
+            byte[] master = cloud.content.get("/test/dottyback-plain-v3").clone();
+            fresh.put(PREF, SETTINGS, "archived", 10); fresh.skip = true;
+            WebDavEngine reader = plainEngine(temp.newFolder(), cloud, fresh, "fresh");
+            cloud.resetCounts();
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                WebDavRunResult declined = reader.run(SETTINGS_ONLY, NONE);
+                assertFalse(declined.success); assertTrue(declined.conflicts.isEmpty());
+                assertEquals(0, declined.uploaded); assertEquals(0, declined.downloaded);
+                assertEquals(attempt, fresh.applies); assertEquals("archived", fresh.value(PREF));
+                assertEquals(0, cloud.puts); assertArrayEquals(master, cloud.content.get("/test/dottyback-plain-v3"));
+            }
+            fresh.skip = false;
+            assertSynced(reader.run(SETTINGS_ONLY, NONE));
+            assertEquals("winner", fresh.value(PREF)); assertEquals(0, cloud.puts);
+        }
+    }
+
+    @Test public void declinedWinnerDoesNotRepublishAnAlreadyPublishedRestoreOfEarlierBytes() throws Exception {
+        for (boolean sawRed : new boolean[]{true, false}) try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store(), c = new Store();
+            WebDavEngine ea = plainEngine(temp.newFolder(), cloud, a, "a"), eb = plainEngine(temp.newFolder(), cloud, b, "b");
+            WebDavEngine ec = plainEngine(temp.newFolder(), cloud, c, "c");
+            a.put(PREF, SETTINGS, "base", 1);
+            for (WebDavEngine peer : Arrays.asList(ea, eb, ec)) assertSynced(peer.run(SETTINGS_ONLY, NONE));
+            a.put(PREF, SETTINGS, "X", 150); b.put(PREF, SETTINGS, "red", 100); c.put(PREF, SETTINGS, "blue", 200);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertSynced(eb.run(SETTINGS_ONLY, NONE));
+            if (sawRed) assertSynced(ea.run(SETTINGS_ONLY, NONE));
+            assertEquals("X", a.value(PREF));
+            assertSynced(ec.run(SETTINGS_ONLY, NONE));
+            assertConcurrentValues(cloud.state(false).entries.get(PREF), "X@150", "red@100", "blue@200");
+            a.put(PREF, SETTINGS, "red", 90); a.skip = true;
+            cloud.resetCounts();
+            WebDavRunResult first = ea.run(SETTINGS_ONLY, NONE);
+            assertFalse(first.success); assertTrue(first.conflicts.isEmpty());
+            assertEquals(1, cloud.puts); assertEquals("red", a.value(PREF)); assertEquals(90, a.items.get(PREF).modifiedAt);
+            WebDavProtocolState.Entry entry = cloud.state(false).entries.get(PREF);
+            if (sawRed) assertConcurrentValues(entry, "red@90", "blue@200");
+            else assertConcurrentValues(entry, "red@100", "red@90", "blue@200");
+            byte[] published = cloud.content.get("/test/dottyback-plain-v3").clone();
+            int applies = a.applies;
+            cloud.resetCounts();
+            WebDavRunResult retry = ea.run(SETTINGS_ONLY, NONE);
+            assertFalse(retry.success); assertTrue(retry.conflicts.isEmpty()); assertEquals(0, retry.uploaded);
+            assertEquals(applies + 1, a.applies); assertEquals("red", a.value(PREF)); assertEquals(0, cloud.puts);
+            assertArrayEquals(published, cloud.content.get("/test/dottyback-plain-v3"));
+            a.skip = false;
+            assertSynced(ea.run(SETTINGS_ONLY, NONE));
+            assertEquals("blue", a.value(PREF)); assertEquals(0, cloud.puts);
+        }
+    }
+
+    @Test public void emptyPeerAppliesWinnerAndStaleChoicesCannotOverrideThirdPeer() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            Store a = new Store(), b = new Store(), c = new Store(), empty = new Store();
+            WebDavEngine ea = engine(cloud, a), eb = engine(cloud, b), ec = engine(cloud, c);
+            File directory = temp.newFolder();
+            WebDavEngine ed = engine(directory, cloud, empty, "empty");
+            a.put(PREF, SETTINGS, "base", 1);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertSynced(eb.run(SETTINGS_ONLY, NONE)); assertSynced(ec.run(SETTINGS_ONLY, NONE));
+            a.put(PREF, SETTINGS, "left", 20); b.put(PREF, SETTINGS, "right", 30); c.put(PREF, SETTINGS, "third", 40);
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertSynced(eb.run(SETTINGS_ONLY, NONE));
+            cloud.resetCounts();
+            assertSynced(ed.run(SETTINGS_ONLY, NONE));
+            assertEquals("right", empty.value(PREF)); assertEquals(0, cloud.puts);
+            assertEquals(2, cloud.state(true).entries.get(PREF).versions.size());
+            assertSynced(ec.run(SETTINGS_ONLY, NONE));
+
+            byte[] journal = journalBytes(directory), master = cloud.content.get("/test/dottyback-encrypted-v3").clone();
+            int applies = empty.applies;
+            cloud.resetCounts();
+            for (WebDavConflict.Choice choice : WebDavConflict.Choice.values()) {
+                WebDavRunResult stale = ed.run(SETTINGS_ONLY, Collections.singletonMap(PREF, choice));
+                assertFalse(stale.success); assertTrue(stale.conflicts.isEmpty());
+                assertEquals(0, cloud.puts); assertEquals(applies, empty.applies); assertEquals("right", empty.value(PREF));
+                assertArrayEquals(journal, journalBytes(directory));
+                assertArrayEquals(master, cloud.content.get("/test/dottyback-encrypted-v3"));
+            }
+            assertSynced(ed.run(SETTINGS_ONLY, NONE)); assertEquals("third", empty.value(PREF));
+            assertSynced(ea.run(SETTINGS_ONLY, NONE)); assertEquals("third", a.value(PREF));
+            assertSynced(eb.run(SETTINGS_ONLY, NONE)); assertEquals("third", b.value(PREF));
+            assertIdle(ed, SETTINGS_ONLY, cloud, empty);
         }
     }
 
@@ -1055,6 +1498,10 @@ public class WebDavEngineTest {
         boolean forceIncompleteHistory;
         final Set<String> partialHistory = new HashSet<>();
         final Map<String, WebDavModule> absentImplicitRoots = new HashMap<>();
+        void putPreference(String name, WebDavModule module, String value, long time) {
+            String key = preferenceKey(name);
+            items.put(key, new WebDavItem(key, module, preferencePayload(name, value), time, binding));
+        }
         void put(String key, WebDavModule module, String value, long time) {
             items.put(key, new WebDavItem(key, module, value.getBytes(StandardCharsets.UTF_8), time, binding));
         }
