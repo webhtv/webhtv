@@ -23,6 +23,7 @@ import com.fongmi.android.tv.setting.TmdbSitePolicy;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.ui.dialog.LightDialog;
 import com.fongmi.android.tv.ui.novel.NovelRouter;
+import com.fongmi.android.tv.ui.novel.ReaderHistory;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Task;
@@ -56,6 +57,10 @@ public final class HistoryResumeCoordinator {
     }
     public static void open(Activity activity, History history) {
         if (activity == null || history == null) return;
+        // 本地书架历史直接回阅读器，绝不能进入视频续播或站点解析。
+        if (ReaderHistory.openLocal(activity, history)) return;
+        // 本地记录即使书被删也只提示，不静默回落成视频/搜索。
+        if (ReaderHistory.isLocalHistory(history)) return;
         REQUESTS.incrementAndGet();
         if (!Setting.isGlobalHistoryEnabled() || history.isCurrentSourceAvailable()) {
             if (NovelRouter.openHistory(activity, history, VodConfig.getCid(),

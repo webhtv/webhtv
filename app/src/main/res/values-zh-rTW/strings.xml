@@ -2713,6 +2713,7 @@
     <string name="interface_failover_cancelled">已取消介面切換</string>
     <string name="history_other_config">其他配置</string>
     <string name="history_source_unavailable">介面已失效</string>
+    <string name="history_source_local">本地</string>
     <string name="history_source_searching">正在配對可續播播放源…</string>
     <string name="history_source_not_found">未找到可可靠續播的播放源</string>
     <string name="history_source_open_search">開啟全域搜尋</string>
@@ -3267,7 +3268,8 @@
 <string name="live_epg_yesterday">昨天</string>
 <string name="live_epg_tomorrow">明天</string>
 <string name="live_epg_today">今天</string>
-<string name="setting_smb_entry">本機SMB播放入口</string>
+<string name="setting_smb_entry">SMB入口</string>
+<string name="setting_reader_entry">書架入口</string>
 <string name="home_smb">SMB</string>
 <string name="home_smb_order">SMB</string>
 <string name="smb_browser_title">區域網路 SMB 播放</string>
@@ -3369,4 +3371,19 @@
     <string name="home_layout_native">原生</string>
     <string name="home_layout_custom">自訂</string>
     <string name="home_layout_switch_hint">回到首頁後生效</string>
+    <string name="reader_shelf_title">書架</string>
+    <string name="reader_shelf_back">返回</string>
+    <string name="reader_shelf_import">匯入</string>
+    <string name="reader_shelf_delete">刪除</string>
+    <string name="reader_shelf_delete_message">刪除《%1$s》？閱讀進度也會一併清除。</string>
+    <string name="reader_shelf_deleted">已刪除</string>
+    <string name="reader_shelf_untitled">未命名</string>
+    <string name="reader_shelf_empty_title">書架還是空的</string>
+    <string name="reader_shelf_empty_desc">匯入一個 TXT，或一個內含 TXT 的 ZIP；ZIP 裡每個 TXT 會作為一本書上架。</string>
+    <string name="reader_shelf_importing">正在匯入…</string>
+    <string name="reader_book_missing">本地書已不在書架</string>
+    <string name="reader_shelf_import_none">沒有匯入任何書</string>
+    <string name="reader_shelf_import_result">已匯入 %1$d 本，共 %2$d 章</string>
+    <string name="reader_shelf_import_failed">匯入失敗：%1$s</string>
+    <string name="home_reader">書架</string>
 </resources>

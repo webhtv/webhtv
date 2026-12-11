@@ -23,11 +23,13 @@ public class HomeButton implements Diffable<HomeButton> {
     private static final String KEY_SORTED = "home_button_sorted";
     private static final String KEY_MIGRATED = "home_button_lan_entries";
     /** 目录顺序（首页按钮管理里从上到下）；最后两个是并入统一入口的本地 SMB 与多仓。 */
-    private static final String ALL = "0,1,2,3,8,4,5,6,7,9,10,11";
+    private static final String ALL = "0,1,2,3,8,4,5,6,7,9,10,11,12";
     /** 本地 SMB */
     private static final int ID_SMB = 10;
     /** 多仓 */
     private static final int ID_MULTI_REPO = 11;
+    /** 书架 */
+    private static final int ID_READER = 12;
     private static List<HomeButton> buttons;
 
     private final int id;
@@ -48,6 +50,7 @@ public class HomeButton implements Diffable<HomeButton> {
         buttons.add(new HomeButton(9, R.string.home_custom_csp));
         buttons.add(new HomeButton(ID_SMB, R.string.home_smb_order));
         buttons.add(new HomeButton(ID_MULTI_REPO, R.string.multi_repo));
+        buttons.add(new HomeButton(ID_READER, R.string.home_reader));
         return buttons;
     }
 
@@ -85,9 +88,28 @@ public class HomeButton implements Diffable<HomeButton> {
             if (button.getResId() == R.string.home_live && !LiveConfig.hasUrl()) continue;
             if (button.getResId() == R.string.home_following && !FollowingSettings.isEnabled()) continue;
             if (button.getId() == ID_SMB && !Setting.isSmbEntryEnabled()) continue;
+            if (button.getId() == ID_READER && !Setting.isReaderEntryEnabled()) continue;
             items.add(button);
         }
+        // 开关是后打开的，而保存的按钮列表里还没有书架：补在设置之前，保证开关一开就能看到。
+        if (Setting.isReaderEntryEnabled() && !containsId(items, ID_READER)) {
+            HomeButton reader = find(ID_READER);
+            if (reader != null) {
+                int setting = indexOfId(items, 7);
+                items.add(setting >= 0 ? setting : items.size(), reader);
+            }
+        }
         return items;
+    }
+
+    private static boolean containsId(List<HomeButton> items, int id) {
+        for (HomeButton button : items) if (button.getId() == id) return true;
+        return false;
+    }
+
+    private static int indexOfId(List<HomeButton> items, int id) {
+        for (int i = 0; i < items.size(); i++) if (items.get(i).getId() == id) return i;
+        return -1;
     }
 
     /** 首页菜单（下拉 / 菜单键弹窗）里与首页按钮同源的那组标签，顺序即用户配置顺序。 */
@@ -163,6 +185,7 @@ public class HomeButton implements Diffable<HomeButton> {
         if (!Setting.isHomeHistory()) ids.add("6");
         if (Setting.isSmbEntryEnabled()) ids.add(String.valueOf(ID_SMB));
         ids.add(String.valueOf(ID_MULTI_REPO));
+        if (Setting.isReaderEntryEnabled()) ids.add(String.valueOf(ID_READER));
         // 设置固定排在功能按钮最后：按钮行默认顺序里它是收尾项，不再夹在中间。
         ids.add("7");
         // 站点注入（id 9）默认不开启：仍保留在 all()/sortedAll() 目录中，由用户在“个性设置 → 首页按钮”内手动启用。

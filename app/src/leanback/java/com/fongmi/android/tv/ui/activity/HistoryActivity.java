@@ -175,6 +175,8 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
 
     @Override
     public void onItemClick(History item) {
+        // 本地书架历史直接回阅读器，不能先绑定视频全屏请求。
+        if (com.fongmi.android.tv.ui.novel.ReaderHistory.openLocal(this, item)) return;
         // 历史点播直接进全屏：请求按 key+id 绑定这一条，续播路由改道到 TMDB 详情/搜索时不会误伤别的视频。
         VideoActivity.requestFullscreenFor(item.getSiteKey(), item.getVodId(), item.getVodName());
         HistoryResumeCoordinator.open(this, item);

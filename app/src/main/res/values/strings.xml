@@ -268,6 +268,7 @@
     <string name="setting_global_history">Global history resume</string>
     <string name="history_other_config">Other config</string>
     <string name="history_source_unavailable">Source unavailable</string>
+    <string name="history_source_local">Local</string>
     <string name="history_source_searching">Matching a playable source…</string>
     <string name="history_source_not_found">No reliable playback source found</string>
     <string name="history_source_open_search">Open global search</string>
@@ -3379,7 +3380,8 @@
 <string name="live_epg_yesterday">Yesterday</string>
 <string name="live_epg_tomorrow">Tomorrow</string>
 <string name="live_epg_today">Today</string>
-<string name="setting_smb_entry">Local SMB playback entry</string>
+<string name="setting_smb_entry">SMB entry</string>
+<string name="setting_reader_entry">Bookshelf entry</string>
 <string name="home_smb">SMB</string>
 <string name="home_smb_order">SMB</string>
 <string name="smb_browser_title">LAN SMB playback</string>
@@ -3481,4 +3483,19 @@
     <string name="home_layout_native">Native</string>
     <string name="home_layout_custom">Custom</string>
     <string name="home_layout_switch_hint">Takes effect after returning to the home screen</string>
+    <string name="reader_shelf_title">Bookshelf</string>
+    <string name="reader_shelf_back">Back</string>
+    <string name="reader_shelf_import">Import</string>
+    <string name="reader_shelf_delete">Delete</string>
+    <string name="reader_shelf_delete_message">Delete “%1$s”? Its reading progress will also be removed.</string>
+    <string name="reader_shelf_deleted">Deleted</string>
+    <string name="reader_shelf_untitled">Untitled</string>
+    <string name="reader_shelf_empty_title">Bookshelf is empty</string>
+    <string name="reader_shelf_empty_desc">Import a TXT file, or a ZIP containing TXT files. Each TXT inside a ZIP is added as a separate book.</string>
+    <string name="reader_shelf_importing">Importing…</string>
+    <string name="reader_book_missing">The local book is no longer in the bookshelf</string>
+    <string name="reader_shelf_import_none">Nothing was imported</string>
+    <string name="reader_shelf_import_result">Imported %1$d books, %2$d chapters</string>
+    <string name="reader_shelf_import_failed">Import failed: %1$s</string>
+    <string name="home_reader">Bookshelf</string>
 </resources>

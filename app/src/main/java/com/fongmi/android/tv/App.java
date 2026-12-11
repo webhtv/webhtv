@@ -30,6 +30,7 @@ import com.fongmi.android.tv.diagnostics.StartupTrace;
 import com.fongmi.android.tv.playback.PlaybackRemoteSyncer;
 import com.fongmi.android.tv.player.MediaBadgeCatalog;
 import com.fongmi.android.tv.player.PlaybackMemoryMonitor;
+import com.fongmi.android.tv.reader.ReaderBookStore;
 import com.fongmi.android.tv.player.PlaybackSystemConditionMonitor;
 import com.fongmi.android.tv.player.mpv.PlaybackRecoveryMonitor;
 import com.fongmi.android.tv.plugin.PluginBootstrap;
@@ -336,6 +337,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
             registerContentHandlers();
             resumeBackgroundServices();
             warmDeviceIdentity();
+            Task.execute(ReaderBookStore::preload);
             warmSubtitleProviders();
             warmMediaBadgePatterns();
             // 插件装载会读盘并初始化脚本引擎（阻塞），必须离开主线程；失败也已在本层吞掉。

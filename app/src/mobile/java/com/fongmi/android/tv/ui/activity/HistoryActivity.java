@@ -25,6 +25,7 @@ import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.ui.adapter.HistoryAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.SyncDialog;
+import com.fongmi.android.tv.ui.novel.ReaderHistory;
 import com.fongmi.android.tv.utils.MobileWindow;
 
 import org.greenrobot.eventbus.Subscribe;
@@ -159,6 +160,8 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
 
     @Override
     public void onItemClick(History item) {
+        // 本地书架历史直接回阅读器；不能先绑定视频全屏请求，否则会误走播放器。
+        if (ReaderHistory.openLocal(this, item)) return;
         // 历史点播直接进全屏：请求按 key+id 绑定这一条，续播路由改道到 TMDB 详情/搜索/阅读器时不会误伤别的视频。
         VideoActivity.requestFullscreenFor(item.getSiteKey(), item.getVodId(), item.getVodName());
         HistoryResumeCoordinator.open(this, item);

@@ -197,6 +197,13 @@
             android:screenOrientation="fullUser" />
 
         <activity
+            android:name=".ui.activity.ReaderShelfActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
+            android:exported="false"
+            android:parentActivityName=".ui.activity.HomeActivity"
+            android:screenOrientation="fullUser" />
+
+        <activity
             android:name=".ui.activity.SmbBrowserActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
             android:exported="false"

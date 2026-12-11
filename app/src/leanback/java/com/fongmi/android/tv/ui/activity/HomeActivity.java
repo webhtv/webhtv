@@ -1414,6 +1414,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         else if (item.getResId() == R.string.home_history_button) HistoryActivity.start(this);
         else if (item.getResId() == R.string.home_custom_csp) openCustomCsp();
         else if (item.getResId() == R.string.home_smb_order) SmbBrowserActivity.start(this);
+        else if (item.getResId() == R.string.home_reader) startActivity(new Intent(this, ReaderShelfActivity.class));
         else if (item.getResId() == R.string.multi_repo) MultiRepoDialog.show(this);
     }
 

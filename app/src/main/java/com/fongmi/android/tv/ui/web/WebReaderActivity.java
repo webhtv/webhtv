@@ -2,7 +2,9 @@ package com.fongmi.android.tv.ui.web;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -26,6 +28,9 @@ import com.fongmi.android.tv.service.ReaderTtsService;
 import com.fongmi.android.tv.ui.novel.NovelReaderHost;
 import com.fongmi.android.tv.ui.novel.NovelRouter;
 import com.fongmi.android.tv.ui.novel.ReaderHistory;
+import com.fongmi.android.tv.reader.LocalBookContent;
+import com.fongmi.android.tv.reader.ReaderBook;
+import com.fongmi.android.tv.reader.ReaderBookStore;
 import com.github.catvod.crawler.SpiderDebug;
 
 import org.json.JSONArray;
@@ -55,6 +60,8 @@ public class WebReaderActivity extends AppCompatActivity {
     public static final String EXTRA_CHAPTERS = "chapters";
     public static final String EXTRA_INDEX = "index";
     public static final String EXTRA_LOCAL_PATH = "localPath"; // 本地文件绝对路径（本地阅读模式）
+    public static final String EXTRA_READER_BOOK_ID = "readerBookId"; // 书架书目 id
+    public static final String EXTRA_READER_CHAPTER = "readerChapter"; // 书架打开时的章节下标
     public static final String EXTRA_CACHE_KEY = "cacheKey";   // 大数据经静态缓存传递，避开 Binder 1MB 限制
 
     /**
@@ -136,6 +143,7 @@ public class WebReaderActivity extends AppCompatActivity {
     private ArrayList<Episode> chapters = new ArrayList<>();
     private volatile int index = 0;               // volatile：JS 桥线程与主线程都会写读
     private String localPath = "";
+    private ReaderBook readerBook;
     private String cacheKey = "";
     private boolean pageFinished = false;
     private String pendingJson = null;
@@ -158,12 +166,20 @@ public class WebReaderActivity extends AppCompatActivity {
         final String chapterName;
         final int anchor;
         final int total;
+        final int page;
+        final int pageCount;
 
         Progress(String chapterUrl, String chapterName, int anchor, int total) {
+            this(chapterUrl, chapterName, anchor, total, 0, 0);
+        }
+
+        Progress(String chapterUrl, String chapterName, int anchor, int total, int page, int pageCount) {
             this.chapterUrl = chapterUrl == null ? "" : chapterUrl;
             this.chapterName = chapterName == null ? "" : chapterName;
             this.anchor = anchor;
             this.total = total;
+            this.page = page;
+            this.pageCount = pageCount;
         }
     }
     /**
@@ -195,8 +211,9 @@ public class WebReaderActivity extends AppCompatActivity {
     private void persistProgress() {
         Progress p = lastProgress;
         if (record == null || p.chapterUrl.isEmpty()) return;
-        ReaderHistory.save(record, p.chapterName, p.chapterUrl, p.anchor, p.total);
-        SpiderDebug.log(TAG, "saveProgress index=%d anchor=%d/%d chapter=%s", index, p.anchor, p.total, p.chapterName);
+        ReaderHistory.save(record, p.chapterName, p.chapterUrl, p.anchor, p.total, p.page, p.pageCount);
+        if (readerBook != null) ReaderBookStore.get().updateProgress(readerBook.id, index, p.anchor, p.total);
+        SpiderDebug.log(TAG, "saveProgress index=%d anchor=%d/%d page=%d/%d chapter=%s", index, p.anchor, p.total, p.page, p.pageCount, p.chapterName);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -238,13 +255,36 @@ public class WebReaderActivity extends AppCompatActivity {
         index = it.getIntExtra(EXTRA_INDEX, 0);
         localPath = it.getStringExtra(EXTRA_LOCAL_PATH);
         if (localPath == null) localPath = "";
+        String readerBookId = it.getStringExtra(EXTRA_READER_BOOK_ID);
+        if (readerBookId == null) readerBookId = "";
+        if (!readerBookId.isEmpty()) {
+            readerBook = ReaderBookStore.get().find(readerBookId);
+            if (readerBook != null) {
+                localPath = readerBook.path == null ? "" : readerBook.path;
+                index = it.getIntExtra(EXTRA_READER_CHAPTER, readerBook.lastChapter);
+                siteKey = readerBook.siteKey();
+                vodId = readerBook.vodId();
+                vodName = readerBook.title == null ? "" : readerBook.title;
+                vodPic = readerBook.cover == null ? "" : readerBook.cover;
+            }
+        }
 
         // 注册当前阅读器实例，供播放器解析完成后回传结果
         NovelRouter.currentReader = this;
 
         // 阅读进度：有 vodId 才能稳定标识一本书；无则只阅读不记录
         record = new ReaderHistory.Record(siteKey, vodId, flag, vodName, vodPic);
-        if (record.canUse()) restoreFromHistory();
+        if (readerBook != null) {
+            if (readerBook.lastAnchor > 0) {
+                index = readerBook.lastChapter;
+                restoreAnchor = readerBook.lastAnchor;
+                restoreTotal = readerBook.lastTotal;
+                lastProgress = new Progress("local://" + readerBook.id + "/" + index,
+                        chapterName(index), (int) restoreAnchor, (int) restoreTotal);
+            }
+        } else if (record.canUse()) {
+            restoreFromHistory();
+        }
 
         webView = findViewById(R.id.web_view);
         progress = findViewById(R.id.progress);
@@ -651,13 +691,55 @@ public class WebReaderActivity extends AppCompatActivity {
 
     private void loadLocalFileAsync() {
         new Thread(() -> {
-            String json = buildLocalDataJson(localPath);
+            String json = readerBook != null ? buildReaderBookJson(readerBook, index) : buildLocalDataJson(localPath);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (pageFinished) inject(json);
                 else pendingJson = json;
             });
         }).start();
+    }
+
+    /** 书架书目：一章一章按目录切好，不再把整本塞进一个页面。 */
+    private String buildReaderBookJson(ReaderBook book, int chapter) {
+        try {
+            JSONObject data = new JSONObject();
+            int safe = Math.max(0, Math.min(chapter, Math.max(0, book.chapterCount() - 1)));
+            data.put("kind", 1);
+            data.put("siteKey", book.siteKey());
+            data.put("vodId", book.vodId());
+            data.put("vodName", book.title == null ? "" : book.title);
+            data.put("vodPic", book.cover == null ? "" : book.cover);
+            data.put("flag", flag == null ? "" : flag);
+            data.put("current", safe);
+            data.put("chapters", buildBookChaptersJson(book));
+            data.put("title", safe < book.chapterCount() ? chapterName(safe) : (book.title == null ? "" : book.title));
+            data.put("content", LocalBookContent.chapter(book, safe));
+            data.put("restore", restoreAnchor > 0);
+            return data.toString();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, e);
+            return errorJson("读取失败：" + e.getMessage());
+        }
+    }
+
+    private JSONArray buildBookChaptersJson(ReaderBook book) {
+        JSONArray arr = new JSONArray();
+        for (int i = 0; i < book.chapterCount(); i++) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("name", chapterName(i));
+                o.put("url", "local://" + book.id + "/" + i);
+            } catch (Throwable ignore) {}
+            arr.put(o);
+        }
+        return arr;
+    }
+
+    private String chapterName(int at) {
+        if (readerBook == null || at < 0 || at >= readerBook.chapterCount()) return "";
+        String title = readerBook.chapters.get(at).title();
+        return title == null || title.isEmpty() ? "第" + (at + 1) + "章" : title;
     }
 
     /** 按扩展名把本地文件分流成阅读数据 JSON。 */
@@ -1131,6 +1213,40 @@ public class WebReaderActivity extends AppCompatActivity {
         lastProgress = new Progress(chapterUrl, chapterName, anchor, total);
     }
 
+    /** 分页模式额外上报当前页/总页数，供本地阅读历史显示页码。 */
+    @JavascriptInterface
+    public void saveProgressPage(int chapterIndex, String chapterUrl, String chapterName,
+                                 int anchor, int total, int page, int pageCount) {
+        index = chapterIndex;
+        lastProgress = new Progress(chapterUrl, chapterName, anchor, total, page, pageCount);
+    }
+
+    /** WebView 的 navigator.getBattery 不可用时，底栏电量从系统粘性广播取。 */
+    @JavascriptInterface
+    public int getBatteryPercent() {
+        try {
+            Intent intent = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (intent == null) return -1;
+            int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+            return level < 0 || scale <= 0 ? -1 : Math.round(level * 100f / scale);
+        } catch (Throwable e) {
+            return -1;
+        }
+    }
+
+    @JavascriptInterface
+    public boolean isBatteryCharging() {
+        try {
+            Intent intent = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (intent == null) return false;
+            int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
     /**
      * 读取上次阅读记录：定位章节下标与章节内锚点。
      *
@@ -1193,6 +1309,10 @@ public class WebReaderActivity extends AppCompatActivity {
             // 把自己转成待拦额度，结果回来时就会把阅读器重新拉起（返回键失效）。
             if (isFinishing() || isDestroyed() || NovelRouter.currentReader != this) {
                 chapterFailed(false);
+                return;
+            }
+            if (readerBook != null && chapterUrl != null && chapterUrl.startsWith("local://" + readerBook.id + "/")) {
+                loadReaderBookChapter(chapterUrl);
                 return;
             }
             if (!localPath.isEmpty() && isLocalDir(chapterUrl)) {
@@ -1321,6 +1441,28 @@ public class WebReaderActivity extends AppCompatActivity {
 
     private boolean isLocalDir(String s) {
         return s.startsWith("/storage") || s.startsWith("/sdcard") || s.startsWith("file://");
+    }
+
+    /** 书架书目切章：只读该章正文，目录/标题随新数据一起更新。 */
+    private void loadReaderBookChapter(String chapterUrl) {
+        new Thread(() -> {
+            try {
+                int at = Integer.parseInt(chapterUrl.substring(chapterUrl.lastIndexOf('/') + 1));
+                JSONObject d = new JSONObject();
+                d.put("kind", 1);
+                d.put("content", LocalBookContent.chapter(readerBook, at));
+                d.put("title", chapterName(at));
+                d.put("pdfFile", "");
+                d.put("images", new JSONArray());
+                String json = d.toString();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    injectChapter(json);
+                });
+            } catch (Throwable e) {
+                runOnUiThread(this::chapterFailed);
+            }
+        }).start();
     }
 
     /** 本地漫画切章：读章节目录，PDF 优先否则图片，注入新章数据。 */

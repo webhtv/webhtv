@@ -1124,6 +1124,7 @@ public class History implements Diffable<History> {
     }
 
     public String getSiteName() {
+        if (isLocalReader()) return ResUtil.getString(R.string.history_source_local);
         if (getCid() != VodConfig.getCid()) return ResUtil.getString(R.string.history_other_config);
         // 推送截图替换占位图后，历史左上角明确标成“推送”，和普通站点来源区分开。
         if (SiteApi.PUSH.equals(getSiteKey())) return isPushSnapshot() ? ResUtil.getString(R.string.push) : "";
@@ -1138,6 +1139,7 @@ public class History implements Diffable<History> {
     }
 
     public boolean isCurrentSourceAvailable() {
+        if (isLocalReader()) return true;
         if (getCid() != VodConfig.getCid()) return false;
         if (SiteApi.PUSH.equals(getSiteKey())) return true;
         // WebHome inline 记录靠内嵌 VOD 存储自洽，不依赖 VodConfig 的站点列表。
@@ -1204,7 +1206,20 @@ public class History implements Diffable<History> {
         if (!hasPlaybackTime()) return "";
         long duration = Math.max(0, getDuration());
         long position = Math.max(0, Math.min(getPosition(), duration));
+        if (isLocalReader()) {
+            // 本地阅读历史把 position/duration 存成「当前页/总页数」，不是视频时间。
+            // 列表宽度有限，页码/总页数容易截断，只保留百分比。
+            long page = Math.max(1, Math.min(position, duration));
+            long percent = Math.round(page * 100.0 / duration);
+            return percent + "%";
+        }
         return Util.timeMs(position) + " / " + Util.timeMs(duration);
+    }
+
+    /** 本地书架阅读记录：来源是 local://，且由阅读器写入。 */
+    public boolean isLocalReader() {
+        // 本地书架章节 URL 独有 local://；旧记录没写 mediaType 时也按本地阅读处理。
+        return getEpisodeUrl() != null && getEpisodeUrl().startsWith("local://");
     }
 
     public int getRevPlayText() {

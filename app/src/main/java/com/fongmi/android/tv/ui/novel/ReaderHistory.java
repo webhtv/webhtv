@@ -1,15 +1,22 @@
 package com.fongmi.android.tv.ui.novel;
 
+import android.app.Activity;
+import android.content.Intent;
 import android.text.TextUtils;
 
 import androidx.annotation.Nullable;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.reader.ReaderBook;
+import com.fongmi.android.tv.reader.ReaderBookStore;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.ui.web.WebReaderActivity;
+import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Task;
 
 import java.util.Objects;
@@ -90,12 +97,83 @@ public final class ReaderHistory {
      * @param total  锚点总数；<= 0 时视为无效位置，不保存
      */
     public static void save(Record record, String chapterName, String chapterUrl, int anchor, int total) {
+        save(record, chapterName, chapterUrl, anchor, total, 0, 0);
+    }
+
+    /**
+     * 保存阅读进度。本地书架把「当前页/总页数」写进 position/duration，
+     * 历史列表直接显示页码；在线小说仍用段落锚点，保持原语义。
+     */
+    public static void save(Record record, String chapterName, String chapterUrl, int anchor, int total,
+                            int page, int pageCount) {
         if (Setting.isIncognito() || record == null || !record.canUse()) return;
         if (total <= 0) return;
-        long duration = total;
-        long position = toPosition(anchor, duration);
+        boolean localPage = isLocalSite(record.siteKey) && pageCount > 0;
+        long duration = localPage ? pageCount : total;
+        long position = localPage
+                ? Math.max(1, Math.min(pageCount, page)) : toPosition(anchor, duration);
         int cid = VodConfig.getCid();
         Task.execute(() -> saveSync(cid, record, chapterName, chapterUrl, position, duration));
+    }
+
+    public static boolean isLocalSite(String siteKey) {
+        return siteKey != null && siteKey.startsWith("local://");
+    }
+
+    public static String localBookId(@Nullable History history) {
+        if (history == null || !isLocalHistory(history)) return "";
+        String site = history.getSiteKey();
+        if (isLocalSite(site)) return site.substring("local://".length());
+        return Objects.toString(history.getVodId(), "");
+    }
+
+    public static boolean isLocalHistory(@Nullable History history) {
+        // episodeUrl 的 local:// 是本地书架独有的章节身份；旧记录即使没写 mediaType 也能识别。
+        return history != null && history.getEpisodeUrl() != null
+                && history.getEpisodeUrl().startsWith("local://");
+    }
+
+    /**
+     * 历史页点本地书：直接回到阅读器，不经过视频播放/站点解析。
+     * 返回 true 表示已处理（即使书已不存在也只提示，不再回落到视频）。
+     */
+    public static boolean openLocal(Activity activity, @Nullable History history) {
+        if (activity == null || history == null || !isLocalHistory(history)) return false;
+        String id = localBookId(history);
+        ReaderBook book = ReaderBookStore.get().find(id);
+        if (book == null) {
+            Notify.show(R.string.reader_book_missing);
+            return true;
+        }
+        int chapter = historyChapter(history, book.lastChapter);
+        Intent intent = new Intent(activity, WebReaderActivity.class);
+        intent.putExtra(WebReaderActivity.EXTRA_READER_BOOK_ID, book.id);
+        intent.putExtra(WebReaderActivity.EXTRA_READER_CHAPTER, chapter);
+        activity.startActivity(intent);
+        return true;
+    }
+
+    /** 从书架删除一本书，并清掉当前配置下对应的阅读历史，避免历史里留下无效条目。 */
+    public static void deleteBook(ReaderBook book) {
+        if (book == null || TextUtils.isEmpty(book.id)) return;
+        ReaderBookStore.get().remove(book.id);
+        Task.execute(() -> {
+            History history = find(book.siteKey(), book.id);
+            if (history != null) history.delete();
+            App.post(RefreshEvent::history);
+        });
+    }
+
+    private static int historyChapter(History history, int fallback) {
+        String url = history.getEpisodeUrl();
+        if (url == null) return Math.max(0, fallback);
+        int slash = url.lastIndexOf('/');
+        if (slash < 0 || slash + 1 >= url.length()) return Math.max(0, fallback);
+        try {
+            return Math.max(0, Integer.parseInt(url.substring(slash + 1)));
+        } catch (NumberFormatException ignored) {
+            return Math.max(0, fallback);
+        }
     }
 
     /**

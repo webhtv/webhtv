@@ -282,6 +282,12 @@
            android:screenOrientation="sensorLandscape" />
 
         <activity
+            android:name=".ui.activity.ReaderShelfActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+
+        <activity
             android:name=".ui.activity.SmbBrowserActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:exported="false"

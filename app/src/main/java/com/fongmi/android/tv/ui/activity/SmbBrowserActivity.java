@@ -3,7 +3,7 @@ package com.fongmi.android.tv.ui.activity;
 /**
  * 本地 SMB 浏览页：扫描/收藏局域网主机，登录后选择共享目录，浏览视频、音乐、图片和 APK。
  *
- * <p>入口默认关闭，由“设置 → 个性设置 → 本地SMB播放入口”控制：手机端显示底栏 SMB 项，
+ * <p>入口默认关闭，由“设置 → 个性设置 → SMB入口”控制：手机端显示底栏 SMB 项，
  * 电视端显示首页菜单“选站”和“多仓”之间的“本地SMB”。视频/音乐通过
  * {@link com.fongmi.android.tv.smb.SmbPlaybackProxy} 生成临时 HTTP 地址后交给
  * {@link VideoActivity#startSmb} 播放；图片在当前页预览，APK 交给系统安装器。

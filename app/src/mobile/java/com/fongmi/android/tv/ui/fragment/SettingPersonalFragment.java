@@ -67,6 +67,7 @@ public class SettingPersonalFragment extends BaseFragment {
         mBinding.following.setOnClickListener(this::setFollowing);
         mBinding.autoBackup.setOnClickListener(this::setAutoBackup);
         mBinding.smbEntry.setOnClickListener(this::setSmbEntry);
+        mBinding.readerEntry.setOnClickListener(this::setReaderEntry);
         mBinding.playbackOverlay.setOnClickListener(this::setPlaybackOverlay);
         mBinding.playBackToDetail.setOnClickListener(this::setPlayBackToDetail);
         mBinding.episodeHistory.setOnClickListener(this::setEpisodeHistory);
@@ -99,6 +100,7 @@ public class SettingPersonalFragment extends BaseFragment {
         mBinding.followingText.setText(getSwitch(FollowingSettings.isEnabled()));
         mBinding.autoBackupText.setText(getSwitch(isAutoBackupEnabled()));
         mBinding.smbEntryText.setText(getSwitch(Setting.isSmbEntryEnabled()));
+        mBinding.readerEntryText.setText(getSwitch(Setting.isReaderEntryEnabled()));
         mBinding.playbackOverlayText.setText(getSwitch(Setting.isPlaybackOverlayEnabled()));
         mBinding.playBackToDetailText.setText(getSwitch(Setting.isPlayBackToDetail()));
         mBinding.episodeHistoryText.setText(getSwitch(Setting.isEpisodeHistory()));
@@ -171,6 +173,13 @@ public class SettingPersonalFragment extends BaseFragment {
     /** 控制手机底栏 SMB 项是否显示；ConfigEvent.common() 让 HomeActivity 立即重排底栏。 */
     private void setSmbEntry(View view) {
         Setting.putSmbEntryEnabled(!Setting.isSmbEntryEnabled());
+        ConfigEvent.common();
+        setText();
+    }
+
+    /** 控制手机底栏 / 电视首页的书架入口；与 SMB 一样即时刷新入口。 */
+    private void setReaderEntry(View view) {
+        Setting.putReaderEntryEnabled(!Setting.isReaderEntryEnabled());
         ConfigEvent.common();
         setText();
     }

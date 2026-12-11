@@ -48,6 +48,7 @@ public class Func implements Diffable<Func> {
         else if (resId == R.string.home_history) this.drawable = R.drawable.ic_setting_history;
         else if (resId == R.string.home_custom_csp) this.drawable = R.drawable.ic_site_config;
         else if (resId == R.string.home_smb_order) this.drawable = R.drawable.ic_home_smb;
+        else if (resId == R.string.home_reader) this.drawable = R.drawable.ic_reader_book;
         else if (resId == R.string.multi_repo) this.drawable = R.drawable.ic_multi_repo_tv;
     }
 

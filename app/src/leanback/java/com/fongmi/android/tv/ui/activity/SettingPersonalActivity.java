@@ -41,6 +41,7 @@ public class SettingPersonalActivity extends BaseActivity {
             R.id.following,
             R.id.autoBackup,
             R.id.smbEntry,
+            R.id.readerEntry,
             R.id.fullscreenMenuKey,
             R.id.homeMenuKey,
             R.id.homeLayout,
@@ -95,6 +96,7 @@ public class SettingPersonalActivity extends BaseActivity {
         mBinding.following.setOnClickListener(this::setFollowing);
         mBinding.autoBackup.setOnClickListener(this::setAutoBackup);
         mBinding.smbEntry.setOnClickListener(this::setSmbEntry);
+        mBinding.readerEntry.setOnClickListener(this::setReaderEntry);
         mBinding.fullscreenMenuKey.setOnClickListener(this::setFullscreenMenuKey);
         mBinding.homeMenuKey.setOnClickListener(this::setHomeMenuKey);
         mBinding.homeLayout.setOnClickListener(this::setHomeLayout);
@@ -154,6 +156,7 @@ public class SettingPersonalActivity extends BaseActivity {
         mBinding.followingText.setText(getSwitch(FollowingSettings.isEnabled()));
         mBinding.autoBackupText.setText(getSwitch(isAutoBackupEnabled()));
         mBinding.smbEntryText.setText(getSwitch(Setting.isSmbEntryEnabled()));
+        mBinding.readerEntryText.setText(getSwitch(Setting.isReaderEntryEnabled()));
         mBinding.fullscreenMenuKeyText.setText((fullscreenMenuKey = getResources().getStringArray(R.array.select_fullscreen_menu_key))[Setting.getFullscreenMenuKey()]);
         mBinding.homeMenuKeyText.setText((homeMenuKey = getResources().getStringArray(R.array.select_home_menu_key))[Setting.getHomeMenuKey()]);
         boolean classic = Setting.isHomeClassicLayout();
@@ -232,6 +235,12 @@ public class SettingPersonalActivity extends BaseActivity {
     /** 控制电视首页菜单是否显示“本地SMB”；ConfigEvent.common() 让首页立即重排功能区。 */
     private void setSmbEntry(View view) {
         Setting.putSmbEntryEnabled(!Setting.isSmbEntryEnabled());
+        ConfigEvent.common();
+        setText();
+    }
+
+    private void setReaderEntry(View view) {
+        Setting.putReaderEntryEnabled(!Setting.isReaderEntryEnabled());
         ConfigEvent.common();
         setText();
     }

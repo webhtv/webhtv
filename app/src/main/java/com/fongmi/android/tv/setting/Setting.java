@@ -1936,6 +1936,16 @@ public class Setting {
         Prefers.put("smb_entry_enabled", enabled);
     }
 
+    // ===== 书架入口 =====
+    /** 是否显示书架入口；默认关闭，手机底栏和电视首页按钮共用这个开关。 */
+    public static boolean isReaderEntryEnabled() {
+        return Prefers.getBoolean("reader_entry_enabled", false);
+    }
+
+    public static void putReaderEntryEnabled(boolean enabled) {
+        Prefers.put("reader_entry_enabled", enabled);
+    }
+
     // ===== 首页搜索按钮：单击/长按分工 =====
     /** true=单击搜索、长按语音遥控（默认，保持老习惯）；false=单击语音遥控、长按搜索。 */
     public static boolean isVoiceSearchLongPress() {
