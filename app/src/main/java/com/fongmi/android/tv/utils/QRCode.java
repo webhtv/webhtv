@@ -8,97 +8,146 @@ import android.graphics.Paint;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.EncodeHintType;
 import com.google.zxing.MultiFormatWriter;
+import com.google.zxing.WriterException;
 import com.google.zxing.common.BitMatrix;
 
 import java.util.EnumMap;
 import java.util.Map;
 
+/**
+ * 二维码生成工具。
+ *
+ * 渲染逻辑对齐标准 QR 规范：
+ * 1. 定位图案（Finder Pattern）采用 7x7 方形圆角、1:1:3:1:1 黑白比例，便于手机标准扫码器识别。
+ * 2. 静区（Quiet Zone）强制至少 4 个模块。
+ * 3. 按矩阵宽度整除计算模块像素并填充实心背景，保证黑白对比度与模块对齐。
+ */
 public class QRCode {
 
     private static final int FINDER_MODULES = 7;
-    private static final float MODULE_RADIUS_RATIO = 0.45f;
+    private static final int MIN_MARGIN = 4;
+
+    interface SurfacePainter {
+        void fillRect(int left, int top, int right, int bottom, int color);
+        void drawCircle(float cx, float cy, float radius, int color);
+        void drawRoundRect(float left, float top, float right, float bottom, float rx, float ry, int color);
+    }
+
+    static final class RenderSpec {
+        final int width;
+        final int module;
+        final int offset;
+        final int margin;
+        final int modules;
+        final int start;
+        final int end;
+        final BitMatrix matrix;
+
+        RenderSpec(int width, int module, int offset, int margin, int modules, int start, int end, BitMatrix matrix) {
+            this.width = width;
+            this.module = module;
+            this.offset = offset;
+            this.margin = margin;
+            this.modules = modules;
+            this.start = start;
+            this.end = end;
+            this.matrix = matrix;
+        }
+    }
 
     public static Bitmap getBitmap(String content, int size, int margin) {
-        return getBitmap(content, size, margin, Color.WHITE, Color.BLACK);
+        return render(content, size, margin, Color.BLACK, Color.WHITE);
     }
 
     public static Bitmap getLightBitmap(String content, int size, int margin) {
-        return getBitmap(content, size, margin, Color.BLACK, Color.WHITE);
+        return render(content, size, margin, Color.BLACK, Color.WHITE);
     }
 
-    private static Bitmap getBitmap(String content, int size, int margin, int foreground, int finderBackground) {
+    private static Bitmap render(String content, int size, int margin, int foreground, int background) {
         try {
-            BitMatrix matrix = encode(content, size, margin);
-            int quietZone = detectQuietZone(matrix);
-            int finderSize = detectFinderPx(matrix, quietZone);
-            return render(matrix, foreground, finderBackground, quietZone, finderSize);
+            return renderPx(content, ResUtil.dp2px(size), margin, foreground, background);
         } catch (Exception e) {
             return null;
         }
     }
 
-    private static BitMatrix encode(String content, int size, int margin) throws Exception {
-        Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
-        hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
-        hints.put(EncodeHintType.MARGIN, margin);
-        return new MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, ResUtil.dp2px(size), ResUtil.dp2px(size), hints);
-    }
-
-    private static int detectQuietZone(BitMatrix matrix) {
-        for (int y = 0; y < matrix.getHeight(); y++) for (int x = 0; x < matrix.getWidth(); x++) if (matrix.get(x, y)) return Math.min(x, y);
-        return 0;
-    }
-
-    private static int detectFinderPx(BitMatrix matrix, int quietZone) {
-        for (int x = quietZone; x < matrix.getWidth(); x++) if (!matrix.get(x, quietZone)) return x - quietZone;
-        return 0;
-    }
-
-    private static Bitmap render(BitMatrix matrix, int foreground, int finderBackground, int quietZone, int finderSize) {
-        int width = matrix.getWidth(), height = matrix.getHeight();
-        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    static Bitmap renderPx(String content, int targetPx, int margin, int foreground, int background) throws WriterException {
+        RenderSpec spec = computeSpec(content, targetPx, margin);
+        Bitmap bitmap = Bitmap.createBitmap(spec.width, spec.width, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
-        float moduleSize = finderSize > 0 ? (float) finderSize / FINDER_MODULES : 1;
-        int numModules = finderSize > 0 ? Math.round((width - 2f * quietZone) / moduleSize) : 0;
-        drawDataModules(canvas, matrix, foreground, quietZone, moduleSize, numModules, width, height);
-        if (finderSize <= 0) return bitmap;
-        drawFinderPattern(canvas, quietZone, quietZone, finderSize, foreground, finderBackground);
-        drawFinderPattern(canvas, width - quietZone - finderSize, quietZone, finderSize, foreground, finderBackground);
-        drawFinderPattern(canvas, quietZone, height - quietZone - finderSize, finderSize, foreground, finderBackground);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        renderToPainter(spec, foreground, background, new SurfacePainter() {
+            @Override
+            public void fillRect(int left, int top, int right, int bottom, int color) {
+                paint.setColor(color);
+                canvas.drawRect(left, top, right, bottom, paint);
+            }
+
+            @Override
+            public void drawCircle(float cx, float cy, float radius, int color) {
+                paint.setColor(color);
+                canvas.drawCircle(cx, cy, radius, paint);
+            }
+
+            @Override
+            public void drawRoundRect(float left, float top, float right, float bottom, float rx, float ry, int color) {
+                paint.setColor(color);
+                canvas.drawRoundRect(left, top, right, bottom, rx, ry, paint);
+            }
+        });
         return bitmap;
     }
 
-    private static void drawDataModules(Canvas canvas, BitMatrix matrix, int foreground, int quietZone, float moduleSize, int numModules, int width, int height) {
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setColor(foreground);
-        float radius = moduleSize * MODULE_RADIUS_RATIO;
-        for (int my = 0; my < numModules; my++) {
-            for (int mx = 0; mx < numModules; mx++) {
-                if (isFinderRegion(mx, my, numModules)) continue;
-                float px = quietZone + (mx + 0.5f) * moduleSize;
-                float py = quietZone + (my + 0.5f) * moduleSize;
-                if (matrix.get(Math.min((int) px, width - 1), Math.min((int) py, height - 1))) canvas.drawCircle(px, py, radius, paint);
+    static RenderSpec computeSpec(String content, int targetPx, int margin) throws WriterException {
+        int effectiveMargin = Math.max(MIN_MARGIN, margin);
+        BitMatrix matrix = encode(content, effectiveMargin);
+        int width = Math.max(targetPx, matrix.getWidth());
+        int module = width / matrix.getWidth();
+        if (module < 1) module = 1;
+        int offset = (width - matrix.getWidth() * module) / 2;
+        int modules = matrix.getWidth() - 2 * effectiveMargin;
+        int start = offset + effectiveMargin * module;
+        int end = start + (modules - FINDER_MODULES) * module;
+        return new RenderSpec(width, module, offset, effectiveMargin, modules, start, end, matrix);
+    }
+
+    static void renderToPainter(RenderSpec spec, int foreground, int background, SurfacePainter painter) {
+        painter.fillRect(0, 0, spec.width, spec.width, background);
+        drawDataModules(painter, spec, foreground);
+        drawFinder(painter, spec.start, spec.start, spec.module, foreground, background);
+        drawFinder(painter, spec.end, spec.start, spec.module, foreground, background);
+        drawFinder(painter, spec.start, spec.end, spec.module, foreground, background);
+    }
+
+    private static BitMatrix encode(String content, int margin) throws WriterException {
+        Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
+        hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
+        hints.put(EncodeHintType.MARGIN, margin);
+        return new MultiFormatWriter().encode(content, BarcodeFormat.QR_CODE, 0, 0, hints);
+    }
+
+    private static void drawDataModules(SurfacePainter painter, RenderSpec spec, int foreground) {
+        for (int y = spec.margin; y < spec.margin + spec.modules; y++) {
+            for (int x = spec.margin; x < spec.margin + spec.modules; x++) {
+                if (!spec.matrix.get(x, y) || isFinderRegion(x - spec.margin, y - spec.margin, spec.modules)) continue;
+                painter.drawCircle(spec.offset + (x + 0.5f) * spec.module,
+                        spec.offset + (y + 0.5f) * spec.module,
+                        0.45f * spec.module, foreground);
             }
         }
     }
 
-    private static boolean isFinderRegion(int moduleX, int moduleY, int numModules) {
-        boolean topLeft = moduleX < FINDER_MODULES && moduleY < FINDER_MODULES;
-        boolean topRight = moduleX >= numModules - FINDER_MODULES && moduleY < FINDER_MODULES;
-        boolean bottomLeft = moduleX < FINDER_MODULES && moduleY >= numModules - FINDER_MODULES;
-        return topLeft || topRight || bottomLeft;
+    private static boolean isFinderRegion(int x, int y, int modules) {
+        return x < FINDER_MODULES && y < FINDER_MODULES
+                || x >= modules - FINDER_MODULES && y < FINDER_MODULES
+                || x < FINDER_MODULES && y >= modules - FINDER_MODULES;
     }
 
-    private static void drawFinderPattern(Canvas canvas, int left, int top, int finderSize, int foreground, int background) {
-        float module = finderSize / (float) FINDER_MODULES;
-        float cx = left + finderSize / 2f;
-        float cy = top + finderSize / 2f;
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setColor(foreground);
-        canvas.drawCircle(cx, cy, finderSize / 2f, paint);
-        paint.setColor(background);
-        canvas.drawCircle(cx, cy, finderSize / 2f - module, paint);
-        paint.setColor(foreground);
-        canvas.drawCircle(cx, cy, finderSize / 2f - 2 * module, paint);
+    private static void drawFinder(SurfacePainter painter, int left, int top, int module, int foreground, int background) {
+        int right = left + FINDER_MODULES * module;
+        int bottom = top + FINDER_MODULES * module;
+        painter.drawRoundRect(left, top, right, bottom, 2 * module, 2 * module, foreground);
+        painter.drawRoundRect(left + module, top + module, right - module, bottom - module, module, module, background);
+        painter.drawRoundRect(left + 2 * module, top + 2 * module, right - 2 * module, bottom - 2 * module, module / 2f, module / 2f, foreground);
     }
 }

@@ -11,10 +11,16 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.exception.ExtractException;
+import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.playback.vod.VodPlayRequest;
+import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.player.karaoke.KaraokeResult;
+import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.SiteBlockSetting;
 import com.fongmi.android.tv.setting.SiteHealthStore;
 import com.fongmi.android.tv.utils.Task;
 import com.google.common.util.concurrent.FluentFuture;
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.MoreExecutors;
@@ -30,6 +36,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -46,9 +53,23 @@ public class SiteViewModel extends ViewModel {
     private final Map<TaskType, AtomicInteger> taskIds;
     private final List<Future<?>> searchFuture;
     private final ListeningExecutorService playerExecutor;
+    private final ListeningExecutorService isolatedPlayerExecutor;
+    private final VodPlaybackController playback = new VodPlaybackController();
     private final AtomicInteger searchEpoch;
+    private final Object searchLock;
+    private final Object isolatedPlayerLock;
+    private final AtomicInteger isolatedPlayerId;
+    private ListeningExecutorService searchExecutor;
+    private ListenableFuture<Result> isolatedPlayerFuture;
     private KaraokeResult karaokeResult;
     private int karaokeResultAction;
+    /**
+     * onCleared() 会用 shutdownNow() 终止两个串行执行器。此后任何 submit 都会抛
+     * RejectedExecutionException，并顺着宿主（播放页、阅读器）的调用栈冒出去打崩 App。
+     * 清理后的提交一律降级为「本次请求作废」：调用方拿到取消结果或直接不发请求，
+     * 宿主不再需要为 ViewModel 的生命周期兜异常。
+     */
+    private volatile boolean cleared;
 
     public SiteViewModel() {
         result = new MutableLiveData<>();
@@ -58,9 +79,15 @@ public class SiteViewModel extends ViewModel {
         action = new MutableLiveData<>();
         searchEpoch = new AtomicInteger(0);
         searchFuture = new CopyOnWriteArrayList<>();
+        searchLock = new Object();
         // Player spiders can share a loopback proxy and may ignore interruption.
         // Keep resolutions serial so a canceled source fully exits before the next starts.
         playerExecutor = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        // The queue resolver must not share the foreground PLAYER slot: a late next-item
+        // result must never replace or cancel the item the user explicitly selected.
+        isolatedPlayerExecutor = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor());
+        isolatedPlayerLock = new Object();
+        isolatedPlayerId = new AtomicInteger(0);
         futures = new EnumMap<>(TaskType.class);
         taskIds = new EnumMap<>(TaskType.class);
         for (TaskType type : TaskType.values()) taskIds.put(type, new AtomicInteger(0));
@@ -107,8 +134,9 @@ public class SiteViewModel extends ViewModel {
     public SiteViewModel init() {
         search.setValue(null);
         searchProgress.setValue(null);
+        cancelDetailContent();
         result.setValue(null);
-        player.setValue(null);
+        cancelPlayerContent();
         action.setValue(null);
         return this;
     }
@@ -126,11 +154,167 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void detailContent(String key, String id) {
-        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id));
+        detailContent(key, id, false);
+    }
+
+    public void detailContent(String key, String id, boolean refresh) {
+        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id, refresh), null, null, true);
+    }
+
+    public void cancelDetailContent() {
+        Objects.requireNonNull(taskIds.get(TaskType.RESULT)).incrementAndGet();
+        ListenableFuture<?> future = futures.remove(TaskType.RESULT);
+        if (future != null) future.cancel(true);
     }
 
     public void playerContent(String key, String flag, String id) {
-        execute(TaskType.PLAYER, player, () -> SiteApi.playerContent(key, flag, id));
+        playerContent(key, flag, id, null);
+    }
+
+    public void playerContent(String key, String flag, String id, SiteApi.PreparedVodPlayer prepared) {
+        playerContent(key, flag, id, com.fongmi.android.tv.setting.PlayerSetting.getActivePlayer(), prepared);
+    }
+
+    public void playerContent(String key, String flag, String id, int playerType, SiteApi.PreparedVodPlayer prepared) {
+        if (cleared) return;
+        VodPlayRequest request = VodPlayRequest.create(key, flag, id);
+        playback.requestPlayer(request);
+        cancelPlayerFuture();
+        player.setValue(null);
+        FluentFuture<Result> future;
+        try {
+            future = FluentFuture.from(playerExecutor.submit(
+                        () -> SiteApi.playerContent(request.getKey(), request.getFlag(), request.getId(),
+                                playerType, prepared)))
+                .withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+        } catch (RejectedExecutionException clearedExecutor) {
+            return;
+        }
+        futures.put(TaskType.PLAYER, future);
+        future.addCallback(Task.callback(
+                result -> publishPlayer(new PlaybackResult<>(request, result)),
+                error -> {
+                    if (error instanceof CancellationException) return;
+                    Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
+                    App.post(() -> {
+                        if (playback.applyPlayback(new PlaybackResult<>(request, failure), player::setValue)) {
+                            error.printStackTrace();
+                        }
+                    });
+                }
+        ), MoreExecutors.directExecutor());
+    }
+
+    public void adoptVodPlaylistResult(Result result, com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff handoff) {
+        if (handoff == null || cleared) return;
+        playback.invalidate();
+        cancelPlayerFuture();
+        try {
+            futures.put(TaskType.PLAYER, playerExecutor.submit(() -> SiteApi.commitExoPlaylistSource(handoff)));
+        } catch (RejectedExecutionException clearedExecutor) {
+            return;
+        }
+        player.setValue(result);
+    }
+
+    public void cancelPlayerContent() {
+        playback.invalidate();
+        cancelPlayerFuture();
+        player.setValue(null);
+    }
+
+    private void cancelPlayerFuture() {
+        ListenableFuture<?> future = futures.remove(TaskType.PLAYER);
+        if (future != null) future.cancel(true);
+    }
+
+    private void publishPlayer(PlaybackResult<VodPlayRequest> result) {
+        App.post(() -> playback.applyPlayback(result, player::setValue));
+    }
+
+    /** 按指定内核取播放地址：取址要按内核区分线路，所以内核必须显式传入而不是读全局默认。 */
+    public void playerContent(String key, String flag, String id, int playerType) {
+        playerContent(key, flag, id, playerType, null);
+    }
+
+    /**
+     * Resolves one future episode without touching the foreground PLAYER LiveData/future.
+     *
+     * <p>There is deliberately only one isolated request at a time.  Spider implementations
+     * may share a loopback proxy and may not stop immediately on interruption, so a dedicated
+     * serial executor gives cancellation a safe boundary without allowing it to interfere with
+     * the user's current selection.</p>
+     */
+    public ListenableFuture<Result> playerContentIsolated(
+            String key,
+            String flag,
+            String id,
+            int playerType,
+            Consumer<Result> onSuccess,
+            Consumer<Throwable> onError) {
+        if (cleared) return cancelledFuture();
+        int requestId = isolatedPlayerId.incrementAndGet();
+        cancelIsolatedFuture();
+        FluentFuture<Result> future;
+        try {
+            future = FluentFuture.from(isolatedPlayerExecutor.submit(
+                    () -> SiteApi.playerContentIsolated(key, flag, id, playerType)))
+                    .withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+        } catch (RejectedExecutionException e) {
+            // 与 onCleared() 的竞态窗口：执行器已终止，本次请求作废即可。
+            return cancelledFuture();
+        }
+        synchronized (isolatedPlayerLock) {
+            isolatedPlayerFuture = future;
+        }
+        future.addCallback(Task.callback(
+                value -> App.post(() -> {
+                    if (!isCurrentIsolatedRequest(requestId, future)) return;
+                    if (onSuccess != null) onSuccess.accept(value);
+                    clearIsolatedFuture(requestId, future);
+                }),
+                error -> {
+                    if (error instanceof CancellationException) return;
+                    App.post(() -> {
+                        if (!isCurrentIsolatedRequest(requestId, future)) return;
+                        if (onError != null) onError.accept(error);
+                        clearIsolatedFuture(requestId, future);
+                    });
+                }
+        ), MoreExecutors.directExecutor());
+        return future;
+    }
+
+    /** 已取消的占位 future：让「ViewModel 已清理」与「请求已作废」在调用方看来是同一件事。 */
+    private ListenableFuture<Result> cancelledFuture() {
+        return Futures.immediateCancelledFuture();
+    }
+
+    /** Cancels only the outstanding next-item resolver, leaving the foreground PLAYER request intact. */
+    public void cancelPlayerContentIsolated() {
+        isolatedPlayerId.incrementAndGet();
+        cancelIsolatedFuture();
+    }
+
+    private void cancelIsolatedFuture() {
+        ListenableFuture<Result> future;
+        synchronized (isolatedPlayerLock) {
+            future = isolatedPlayerFuture;
+            isolatedPlayerFuture = null;
+        }
+        if (future != null) future.cancel(true);
+    }
+
+    private boolean isCurrentIsolatedRequest(int requestId, ListenableFuture<Result> future) {
+        synchronized (isolatedPlayerLock) {
+            return isolatedPlayerId.get() == requestId && isolatedPlayerFuture == future;
+        }
+    }
+
+    private void clearIsolatedFuture(int requestId, ListenableFuture<Result> future) {
+        synchronized (isolatedPlayerLock) {
+            if (isolatedPlayerId.get() == requestId && isolatedPlayerFuture == future) isolatedPlayerFuture = null;
+        }
     }
 
     public void searchContent(Site site, String keyword, boolean quick, String page) {
@@ -141,34 +325,42 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void searchContent(List<Site> sites, String keyword, boolean quick) {
-        int epoch = stopSearch();
-        List<Site> tasks = new ArrayList<>();
-        for (Site site : sites) {
-            if (quick && !site.isQuickSearch()) continue;
-            tasks.add(site);
-        }
-        int total = tasks.size();
-        AtomicInteger completed = new AtomicInteger();
-        searchProgress.postValue(SearchProgress.start(total));
-        for (Site site : tasks) {
-            long start = System.currentTimeMillis();
-            FluentFuture<Result> future = FluentFuture.from(Task.largeExecutor().submit(SearchTask.create(site, keyword, quick))).withTimeout(Constant.TIMEOUT_SEARCH, TimeUnit.MILLISECONDS, Task.scheduler());
-            searchFuture.add(future);
-            future.addCallback(Task.callback(
-                    result -> {
-                        if (searchEpoch.get() != epoch) return;
-                        SiteHealthStore.recordSearch(site, true, result.getList().size(), System.currentTimeMillis() - start, "");
-                        postSearchResult(epoch, result);
-                        postSearchProgress(epoch, completed, total);
-                    },
-                    error -> {
-                        if (searchEpoch.get() != epoch) return;
-                        if (error instanceof CancellationException) return;
-                        SiteHealthStore.recordSearch(site, false, 0, System.currentTimeMillis() - start, error.getMessage());
-                        postSearchProgress(epoch, completed, total);
-                        error.printStackTrace();
-                    }
-            ), MoreExecutors.directExecutor());
+        synchronized (searchLock) {
+            // 清理后不再新建搜索执行器：否则会为已死的 ViewModel 起一批无人接收的搜索。
+            if (cleared) return;
+            int epoch = stopSearchLocked();
+            List<Site> tasks = new ArrayList<>();
+            for (Site site : sites) {
+                if (quick && !site.isQuickSearch()) continue;
+                tasks.add(site);
+            }
+            int total = tasks.size();
+            AtomicInteger completed = new AtomicInteger();
+            searchProgress.postValue(SearchProgress.start(total));
+            // A site spider may ignore interruption after its timeout. Isolate every
+            // generation so an uncooperative old worker cannot starve the next search;
+            // shutdownNow() remains best-effort because the JVM cannot forcibly stop it.
+            ListeningExecutorService executor = searchExecutor = Task.newSearchExecutor(Setting.getSearchThread());
+            for (Site site : tasks) {
+                long start = System.currentTimeMillis();
+                FluentFuture<Result> future = FluentFuture.from(executor.submit(SearchTask.create(site, keyword, quick))).withTimeout(Constant.TIMEOUT_SEARCH, TimeUnit.MILLISECONDS, Task.scheduler());
+                searchFuture.add(future);
+                future.addCallback(Task.callback(
+                        result -> {
+                            if (searchEpoch.get() != epoch) return;
+                            SiteHealthStore.recordSearch(site, true, result.getList().size(), System.currentTimeMillis() - start, "");
+                            postSearchResult(epoch, result);
+                            postSearchProgress(epoch, completed, total);
+                        },
+                        error -> {
+                            if (searchEpoch.get() != epoch) return;
+                            if (error instanceof CancellationException) return;
+                            SiteHealthStore.recordSearch(site, false, 0, System.currentTimeMillis() - start, error.getMessage());
+                            postSearchProgress(epoch, completed, total);
+                            error.printStackTrace();
+                        }
+                ), MoreExecutors.directExecutor());
+            }
         }
     }
 
@@ -188,43 +380,82 @@ public class SiteViewModel extends ViewModel {
     }
 
     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable, Consumer<Result> onSuccess, Consumer<Throwable> onError) {
+        execute(type, liveData, callable, onSuccess, onError, false);
+    }
+
+    private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
+                         Consumer<Result> onSuccess, Consumer<Throwable> onError, boolean guardDelivery) {
+        if (cleared) return;
         AtomicInteger taskId = Objects.requireNonNull(taskIds.get(type));
         int currentId = taskId.incrementAndGet();
         ListenableFuture<?> old = futures.get(type);
         if (old != null) old.cancel(true);
         ListeningExecutorService executor = type == TaskType.PLAYER ? playerExecutor : Task.executor();
-        FluentFuture<Result> future = FluentFuture.from(executor.submit(callable)).withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+        FluentFuture<Result> future;
+        try {
+            future = FluentFuture.from(executor.submit(callable)).withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+        } catch (RejectedExecutionException e) {
+            // 与 onCleared() 的竞态窗口：执行器已终止，本次请求作废即可。
+            return;
+        }
         futures.put(type, future);
         future.addCallback(Task.callback(
                 result -> {
                     if (taskId.get() != currentId) return;
                     if (onSuccess != null) onSuccess.accept(result);
-                    liveData.postValue(result);
+                    publishResult(liveData, result, taskId, currentId, guardDelivery);
                 },
                 error -> {
                     if (taskId.get() != currentId) return;
                     if (error instanceof CancellationException) return;
                     if (onError != null) onError.accept(error);
-                    if (error instanceof ExtractException) liveData.postValue(Result.error(error.getMessage()));
-                    else liveData.postValue(Result.empty());
+                    Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
+                    publishResult(liveData, failure, taskId, currentId, guardDelivery);
                     error.printStackTrace();
                 }
         ), MoreExecutors.directExecutor());
     }
 
+    private void publishResult(MutableLiveData<Result> liveData, Result result, AtomicInteger taskId,
+                               int currentId, boolean guardDelivery) {
+        if (!guardDelivery) {
+            liveData.postValue(result);
+            return;
+        }
+        App.post(() -> {
+            if (taskId.get() == currentId) liveData.setValue(result);
+        });
+    }
+
     public int stopSearch() {
+        synchronized (searchLock) {
+            return stopSearchLocked();
+        }
+    }
+
+    private int stopSearchLocked() {
         int epoch = searchEpoch.incrementAndGet();
         searchFuture.forEach(future -> future.cancel(true));
         searchFuture.clear();
+        if (searchExecutor != null) {
+            searchExecutor.shutdownNow();
+            searchExecutor = null;
+        }
         return epoch;
     }
 
     @Override
     protected void onCleared() {
         super.onCleared();
+        // 必须先置位再关池：反过来会留下「池已终止但 cleared=false」的窗口。
+        cleared = true;
         stopSearch();
+        cancelDetailContent();
+        playback.invalidate();
         futures.values().forEach(future -> future.cancel(true));
+        cancelPlayerContentIsolated();
         playerExecutor.shutdownNow();
+        isolatedPlayerExecutor.shutdownNow();
     }
 
     private enum TaskType {RESULT, PLAYER, ACTION}

@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Exercise release checks against the shipped ARM libraries and deliberately broken APKs."""
+import io
+import json
 from pathlib import Path
+import shutil
 import struct
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
+import verify_exo_ass as verifier
 from verify_exo_ass import ABI_ELF, NATIVE, digest, verify_apk, verify_elf
 
 
@@ -98,6 +103,113 @@ class AssPublicationTest(unittest.TestCase):
             with self.subTest(abi=abi, aligned=True):
                 result = verify_apk(self.apk({info: data}, zipfile.ZIP_STORED), self.native)
                 self.assertEqual(0, result["libraries"][abi]["data_offset"] % 16384)
+
+
+class MediaPublicationTest(unittest.TestCase):
+    def test_current_locked_publication(self):
+        result = verifier.verify_media()
+        lock = json.loads((verifier.ROOT / "third_party/media-lock.json").read_text())["fongmi_media"]
+        entry = next(item for item in lock["artifact_overrides"]
+                     if item["coordinate"] == "androidx.media3:media3-exoplayer:" + verifier.VERSION)
+        self.assertEqual(entry["aar_sha256"], result["aar_sha256"])
+        self.assertEqual(entry["sources_sha256"], result["sources_sha256"])
+        self.assertGreater(result["preserved_class_entries"], 0)
+
+
+class MediaPublicationTamperTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = verifier.ROOT
+        directory = tempfile.TemporaryDirectory(prefix="exo-ass-media-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.maven = self.root / verifier.MAVEN
+        shutil.copytree(self.repo / verifier.MAVEN, self.maven)
+        self.lock = self.root / "third_party/media-lock.json"
+        shutil.copyfile(self.repo / "third_party/media-lock.json", self.lock)
+        self.patch = self.root / "third_party/patches/media3-exo-ass-observer.patch"
+        self.patch.parent.mkdir(parents=True)
+        shutil.copyfile(self.repo / self.patch.relative_to(self.root), self.patch)
+        self.enterContext(mock.patch.object(verifier, "ROOT", self.root))
+        self.enterContext(mock.patch.object(verifier, "original", side_effect=lambda path: (self.repo / path).read_bytes()))
+
+    def artifact(self, suffix):
+        return self.maven / (verifier.NAME + suffix)
+
+    def repack(self, entries):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, data in entries.items():
+                archive.writestr(name, data)
+        return output.getvalue()
+
+    def test_unrelated_class_change_rejected(self):
+        path = self.artifact(".aar")
+        aar = verifier.archive(path.read_bytes())
+        classes = verifier.archive(aar["classes.jar"])
+        classes["androidx/media3/exoplayer/DefaultMediaClock.class"] += b"tampered"
+        aar["classes.jar"] = self.repack(classes)
+        path.write_bytes(self.repack(aar))
+        with self.assertRaisesRegex(ValueError, "Unrelated class changed:.*DefaultMediaClock"):
+            verifier.verify_media()
+
+    def test_unexpected_class_rejected(self):
+        path = self.artifact(".aar")
+        aar = verifier.archive(path.read_bytes())
+        classes = verifier.archive(aar["classes.jar"])
+        classes["androidx/media3/exoplayer/Unexpected.class"] = b"unexpected"
+        aar["classes.jar"] = self.repack(classes)
+        path.write_bytes(self.repack(aar))
+        with self.assertRaisesRegex(ValueError, "Unexpected new class"):
+            verifier.verify_media()
+
+    def test_missing_observer_api_rejected(self):
+        path = self.artifact(".aar")
+        aar = verifier.archive(path.read_bytes())
+        classes = verifier.archive(aar["classes.jar"])
+        del classes[verifier.PREFIX + "$Observer.class"]
+        aar["classes.jar"] = self.repack(classes)
+        path.write_bytes(self.repack(aar))
+        with self.assertRaisesRegex(ValueError, "Observer API absent"):
+            verifier.verify_media()
+
+    def test_unrelated_source_change_rejected(self):
+        path = self.artifact("-sources.jar")
+        sources = verifier.archive(path.read_bytes())
+        name = "androidx/media3/exoplayer/DefaultMediaClock.java"
+        sources[name] += b"\n// tampered\n"
+        path.write_bytes(self.repack(sources))
+        with self.assertRaisesRegex(ValueError, "Unrelated source changed:.*DefaultMediaClock"):
+            verifier.verify_media()
+
+    def test_checksum_change_rejected(self):
+        self.artifact(".aar.sha256").write_text("0" * 64)
+        with self.assertRaisesRegex(ValueError, "Maven checksum mismatch"):
+            verifier.verify_media()
+
+    def test_metadata_change_rejected_after_rehash(self):
+        path = self.artifact(".module")
+        metadata = json.loads(path.read_text())
+        entry = next(file for variant in metadata["variants"] for file in variant.get("files", []))
+        entry["size"] += 1
+        path.write_text(json.dumps(metadata))
+        for algorithm in ["md5", "sha1", "sha256", "sha512"]:
+            self.artifact(".module." + algorithm).write_text(digest(path.read_bytes(), algorithm))
+        with self.assertRaisesRegex(ValueError, "Gradle metadata mismatch"):
+            verifier.verify_media()
+
+    def test_patch_identity_change_rejected(self):
+        self.patch.write_bytes(self.patch.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "Observer patch identity mismatch"):
+            verifier.verify_media()
+
+    def test_lock_identity_change_rejected(self):
+        lock = json.loads(self.lock.read_text())
+        entry = next(item for item in lock["fongmi_media"]["artifact_overrides"]
+                     if item["coordinate"] == "androidx.media3:media3-exoplayer:" + verifier.VERSION)
+        entry["aar_sha256"] = "0" * 64
+        self.lock.write_text(json.dumps(lock))
+        with self.assertRaisesRegex(ValueError, "Media lock mismatch"):
+            verifier.verify_media()
 
 
 if __name__ == "__main__":

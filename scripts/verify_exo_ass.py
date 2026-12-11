@@ -14,7 +14,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "third_party/exo-ass-native"
-BASE = "845ce82c64b16c94a1db7a61ed6bd38d2d1d35ac"
+# Locked publication includes the subsequent clock and progressing-tail fixes.
+BASE = "1081a80a5478c6a14b84b00cf1a5d0a2716aa942"
 VERSION = "1.11.0-alpha01-fongmi"
 MAVEN = Path("third_party/maven/androidx/media3/media3-exoplayer") / VERSION
 NAME = "media3-exoplayer-" + VERSION

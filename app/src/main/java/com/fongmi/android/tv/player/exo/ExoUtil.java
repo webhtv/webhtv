@@ -23,8 +23,10 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
+import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
@@ -32,9 +34,9 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RenderersFactory;
-import androidx.media3.exoplayer.audio.AudioCapabilities;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.AudioRendererEventListener;
+import androidx.media3.exoplayer.audio.AudioOutputProvider;
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer;
@@ -58,6 +60,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.bean.Drm;
 import com.fongmi.android.tv.bean.Sub;
+import com.fongmi.android.tv.api.config.HlsRuleConfig;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlaybackAutoContext;
 import com.fongmi.android.tv.player.PlaybackAutoContextStore;
@@ -66,6 +69,10 @@ import com.fongmi.android.tv.player.PlaybackExperimentPolicy;
 import com.fongmi.android.tv.player.PlaybackSystemConditionCoordinator;
 import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
+import com.fongmi.android.tv.player.audio.PlaybackMediaAudioOutputProvider;
+import com.fongmi.android.tv.player.audio.PlaybackMediaAudioPipeline;
+import com.fongmi.android.tv.player.audio.PlaybackMediaClock;
+import com.fongmi.android.tv.player.audio.PlaybackMediaSignalHub;
 import com.fongmi.android.tv.player.exo.ass.AssInput;
 import com.fongmi.android.tv.player.exo.ass.ExoAssSession;
 import com.fongmi.android.tv.player.exo.subtitle.ExoSubtitleSession;
@@ -85,15 +92,19 @@ import com.github.catvod.crawler.SpiderDebug;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.CompatFfmpegAudioRenderer;
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.CompatFfmpegVideoRenderer;
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegVideoRenderer;
 
 public class ExoUtil {
 
-    static final long ENHANCED_LATE_THRESHOLD_TO_DROP_INPUT_US = 5_000L;
+    // Upstream (media3 1.9.0-rc01+) default is 15 ms. This build previously used 5 ms, which
+    // pre-emptively dropped decoder input frames that upstream would still have presented.
+    static final long ENHANCED_LATE_THRESHOLD_TO_DROP_INPUT_US = 15_000L;
     private static final long ENHANCED_ADAPT_COOLDOWN_MS = 15_000L;
     private static final int ENHANCED_DROPPED_FRAMES_THRESHOLD = 24;
     private static final int ENHANCED_DROPPED_FRAMES_PER_SECOND_THRESHOLD = 4;
@@ -173,8 +184,18 @@ public class ExoUtil {
             ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
             @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
             @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy) {
-        return buildPlayer(decode, listener, tunnelingFallbackAttempted, decoderRuntimeSession,
-                frameSchedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy, null);
+        return buildPlayer(
+                decode,
+                listener,
+                tunnelingFallbackAttempted,
+                decoderRuntimeSession,
+                frameSchedulingSettings,
+                dolbyVisionPlaybackState,
+                compressedAudioDirectPolicy,
+                null,
+                null,
+                null,
+                null);
     }
 
     public static ExoPlayer buildPlayer(
@@ -200,6 +221,56 @@ public class ExoUtil {
             @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
             @Nullable ExoAssSession assSession,
             @Nullable ExoSubtitleSession subtitleSession) {
+        return buildPlayer(
+                decode,
+                listener,
+                tunnelingFallbackAttempted,
+                decoderRuntimeSession,
+                frameSchedulingSettings,
+                dolbyVisionPlaybackState,
+                compressedAudioDirectPolicy,
+                assSession,
+                subtitleSession,
+                null,
+                null);
+    }
+
+    public static ExoPlayer buildPlayer(
+            int decode,
+            Player.Listener listener,
+            boolean tunnelingFallbackAttempted,
+            @Nullable ExoDecoderRuntimeSession decoderRuntimeSession,
+            ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
+            @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
+            @Nullable PlaybackMediaSignalHub mediaSignals,
+            @Nullable PlaybackMediaClock mediaClock) {
+        return buildPlayer(
+                decode,
+                listener,
+                tunnelingFallbackAttempted,
+                decoderRuntimeSession,
+                frameSchedulingSettings,
+                dolbyVisionPlaybackState,
+                compressedAudioDirectPolicy,
+                null,
+                null,
+                mediaSignals,
+                mediaClock);
+    }
+
+    public static ExoPlayer buildPlayer(
+            int decode,
+            Player.Listener listener,
+            boolean tunnelingFallbackAttempted,
+            @Nullable ExoDecoderRuntimeSession decoderRuntimeSession,
+            ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
+            @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
+            @Nullable ExoAssSession assSession,
+            @Nullable ExoSubtitleSession subtitleSession,
+            @Nullable PlaybackMediaSignalHub mediaSignals,
+            @Nullable PlaybackMediaClock mediaClock) {
         ExoFrameSchedulingPlayerSettings schedulingSettings =
                 frameSchedulingSettings == null
                         ? ExoFrameSchedulingPlayerSettings.capture(decode)
@@ -218,16 +289,18 @@ public class ExoUtil {
         ExoDiagnosticCollector diagnostics = new ExoDiagnosticCollector();
         RenderersFactory renderersFactory = withAssObserver(buildPlaybackRenderersFactory(
                 decode, automaticProfile ? decoderRuntimeSession : null, decoderOutput,
-                schedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy, diagnostics), assSession);
+                schedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy,
+                diagnostics, mediaSignals, mediaClock), assSession);
         // Install the primary ASS observer before appending the independent secondary renderer.
         if (subtitleSession != null) renderersFactory = subtitleSession.wrapRenderersFactory(renderersFactory);
+        ShortTailListener shortTailListener = new ShortTailListener();
         ExoPlayer.Builder builder = new ExoPlayer.Builder(App.get())
                 .setTrackSelector(subtitleSession == null ? trackSelector : subtitleSession.wrapTrackSelector(trackSelector))
                 .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(buildMediaSourceFactory(
                         dolbyVisionPlaybackState, assSession))
                 .setVideoChangeFrameRateStrategy(ExoPerformanceSetting.getFrameRateStrategy());
-        if (PlaybackPerformanceSetting.isHighBufferEnabled()) builder.setLoadControl(buildEnhancedLoadControl());
+        if (PlaybackPerformanceSetting.isHighBufferEnabled()) builder.setLoadControl(buildEnhancedLoadControl(shortTailListener));
         else ExoPlaybackDiagnostics.logDefaultLoadControl(PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO));
         if (PlaybackPerformanceSetting.isBandwidthMeterEnabled()) {
             builder.setBandwidthMeter(automaticBandwidth
@@ -238,6 +311,7 @@ public class ExoUtil {
             builder.experimentalSetDynamicSchedulingEnabled(true);
         }
         ExoPlayer player = builder.build();
+        player.addListener(shortTailListener);
         diagnostics.attach(player);
         PlaybackAnalyticsListener.reset();
         PlaybackAnalyticsListener analyticsListener = new PlaybackAnalyticsListener();
@@ -277,17 +351,44 @@ public class ExoUtil {
     }
 
     public static MediaItem getMediaItem(PlaySpec spec, int decode) {
+        return getMediaItem(spec, decode, spec.getKey());
+    }
+
+    public static MediaItem getMediaItem(PlaySpec spec, int decode, String mediaId) {
+        return getMediaItem(spec, decode, mediaId, spec.getSubs(), false);
+    }
+
+    public static MediaItem getExoMediaItem(PlaySpec spec, int decode) {
+        List<Sub> local = spec.getExoLocalSubtitles();
+        return local.isEmpty() ? getMediaItem(spec, decode)
+                : getMediaItem(spec, decode, spec.getKey(), local, true);
+    }
+
+    private static MediaItem getMediaItem(PlaySpec spec, int decode, String mediaId, List<Sub> subs, boolean exoLocal) {
         MediaItem.Builder builder = new MediaItem.Builder().setUri(spec.getUri());
-        builder.setSubtitleConfigurations(buildSubtitleConfigs(spec.getSubs()));
+        builder.setSubtitleConfigurations(buildSubtitleConfigs(subs, exoLocal));
         builder.setDrmConfiguration(buildDrmConfig(spec.getDrm()));
         builder.setRequestMetadata(buildRequestMetadata(spec));
         builder.setMediaMetadata(spec.getMetadata());
-        builder.setAdblock(Setting.isAdblock());
+        builder.setAdblock(Setting.isAdblock() && HlsRuleConfig.isLegacyFallbackEnabled());
         builder.setMimeType(spec.getFormat());
         builder.setImageDurationMs(15000);
-        builder.setMediaId(spec.getKey());
+        builder.setMediaId(mediaId == null || mediaId.isEmpty() ? spec.getKey() : mediaId);
         builder.setDecode(decode);
         return builder.build();
+    }
+
+    public static MediaSource createQueuedVodSource(MediaItem item) {
+        return createQueuedVodSource(item, null);
+    }
+
+    public static MediaSource createQueuedVodSource(MediaItem item, @Nullable ExoAssSession assSession) {
+        return buildMediaSourceFactory(new ExoDolbyVisionPlaybackState(), assSession).createMediaSource(item);
+    }
+
+    public static MediaSource createQueuedVodSource(MediaItem item, @Nullable ExoAssSession assSession,
+            LocalProxyPreloadTask.QueueLease lease) {
+        return new MediaSourceFactory(new ExoDolbyVisionPlaybackState(), assSession).createLocalProxyQueuedSource(item, lease);
     }
 
     public static String getMimeType(int errorCode) {
@@ -299,11 +400,26 @@ public class ExoUtil {
     public static Map<String, String> extractHeaders(MediaItem item) {
         Bundle extras = item.requestMetadata.extras;
         if (extras == null) return new HashMap<>();
-        return extras.keySet().stream().filter(key -> extras.getString(key) != null).collect(Collectors.toMap(key -> key, extras::getString));
+        return extras.keySet().stream().filter(key -> !NextEpisodePreload.STARTUP_CACHE_EXTRA.equals(key)
+                && !com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT.equals(key) && extras.getString(key) != null).collect(Collectors.toMap(key -> key, extras::getString));
     }
 
+    /**
+     * 硬解仍然让系统 MediaCodec 先接管；「解码器兜底」开启时再把 ffmpeg 作为最后一级视频回退。
+     * <p>
+     * 用 {@link DefaultRenderersFactory#EXTENSION_RENDERER_MODE_ON} 而不是 OFF：附加的 ffmpeg
+     * 渲染器排在所有 MediaCodec 渲染器之后，只有当平台根本没有该编码的解码器（AVS2/AVS3、
+     * 部分 HEVC profile 等）时才接手。旧的 OFF 会让超类完全不注册视频扩展渲染器，视频轨被判
+     * 定为不支持的子类型后整轨丢弃、音频继续播，用户看到的就是「只有声音没有画面」。
+     * <p>
+     * 关闭兜底开关时仍用 OFF：那个开关的合同是「只想快速暴露硬件问题」，此时让 ffmpeg 悄悄
+     * 在硬解标签下接管会同时违背开关语义与 {@code PlayerManager} 的软解切换判断。
+     */
     private static int getVideoRenderMode(int decode) {
-        return decode == PlayerEngine.HARD ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER;
+        if (decode != PlayerEngine.HARD) return DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER;
+        return PlaybackPerformanceSetting.isDecoderFallbackEnabled()
+                ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF;
     }
 
     private static int getAudioRenderMode() {
@@ -312,6 +428,61 @@ public class ExoUtil {
 
     private static boolean isAudioPrefer(int decode) {
         return decode != PlayerEngine.SOFT && PlayerSetting.isAudioPrefer(PlayerSetting.EXO);
+    }
+
+    /**
+     * The one definition of "this decoder is the hardware path" for the video side, matching
+     * {@link ExoAudioCodecSelector}'s predicate. A decoder can report itself as
+     * hardware-accelerated while the platform still marks it software-only; treating that as
+     * hardware would leave the session on a software decoder while the OSD reports hard decode,
+     * which is exactly the state this whole check exists to detect.
+     */
+    static boolean isHardwareDecoder(MediaCodecInfo info) {
+        return info.hardwareAccelerated && !info.softwareOnly;
+    }
+
+    /**
+     * False only for the one state that proves hard decode has no hardware video
+     * path: the platform lists decoders for this mime and every one of them is
+     * software, so the session would silently run on a platform software decoder
+     * while the OSD still reports hard decode. Every other answer is "not proven",
+     * because the user-visible decode mode must never change on a guess:
+     *
+     * <ul>
+     *   <li>a null or non-video mime is not this check's business;
+     *   <li>a failed query keeps the current mode;
+     *   <li>an empty decoder list means the platform does not declare this mime at
+     *       all, which is exactly how the app's own renderers see a format they
+     *       handle by rewriting its mime: the DV5 GPU renderer and the Dolby Vision
+     *       HDR10 fallback both decode {@code video/dolby-vision} through the HEVC
+     *       decoder, and that mime has no platform decoder on a device without
+     *       native Dolby Vision. An empty list is therefore not evidence of a
+     *       software fallback.
+     * </ul>
+     */
+    public static boolean hasHardwareVideoDecoder(String mimeType) {
+        return hasHardwareVideoDecoder(MediaCodecSelector.DEFAULT, mimeType);
+    }
+
+    /**
+     * The same query against an explicit selector, so the predicate can be driven by the selector
+     * the MediaCodec renderers were built with and stays unit-testable without a device.
+     */
+    static boolean hasHardwareVideoDecoder(MediaCodecSelector selector, String mimeType) {
+        if (mimeType == null || !mimeType.startsWith("video/")) return true;
+        List<MediaCodecInfo> infos;
+        try {
+            infos = selector.getDecoderInfos(mimeType, false, false);
+        } catch (androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException e) {
+            // A failed query must never change the user-visible decode mode.
+            return true;
+        }
+        // No platform decoder for this mime: another renderer may still own the format.
+        if (infos.isEmpty()) return true;
+        for (MediaCodecInfo info : infos) {
+            if (isHardwareDecoder(info)) return true;
+        }
+        return false;
     }
 
     public static CaptionStyleCompat getCaptionStyle() {
@@ -328,7 +499,11 @@ public class ExoUtil {
                                 ? TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
                                 : TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
                         .build());
-        builder.setPreferredTextLanguages(LangUtil.getPreferredTextLanguages());
+        // 只有开启了自动匹配的用户才让「字幕优先语言」影响播放器选轨；关闭时保持纯粹的
+        // 设备 Locale 行为，避免为自动匹配引入的偏好改变这些用户原有的选轨结果。
+        builder.setPreferredTextLanguages(Setting.isSubtitleAutoMatchEnabled()
+                ? LangUtil.getPreferredTextLanguages(Setting.getSubtitlePreferredLanguage())
+                : LangUtil.getPreferredTextLanguages());
         ExoTunnelingPolicy.Decision tunneling = getTunnelingDecision(decode, tunnelingFallbackAttempted);
         builder.setTunnelingEnabled(tunneling.enabled());
         if (SpiderDebug.isEnabled()) SpiderDebug.log("exo-tunnel", "requested=%s enabled=%s reason=%s decode=%d render=%d lut=%s fallback=%s", PlayerSetting.isTunnel(), tunneling.enabled(), tunneling.reason(), decode, PlayerSetting.getRender(), LutSetting.isEnabled(), tunnelingFallbackAttempted);
@@ -575,7 +750,75 @@ public class ExoUtil {
         return profile;
     }
 
-    private static LoadControl buildEnhancedLoadControl() {
+    static final class ShortTailListener implements Player.Listener {
+        AutoTargetLoadControl loadControl;
+        private MediaItem item;
+        private boolean firstFrame;
+        private PlaybackAutoContext.SessionToken boundSession;
+        private Object boundPeriodUid;
+        private long boundResourceGeneration;
+
+        @Override
+        public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+            item = mediaItem;
+            boundSession = null;
+            invalidate();
+        }
+
+        @Override
+        public void onPositionDiscontinuity(Player.PositionInfo oldPosition,
+                Player.PositionInfo newPosition, int reason) {
+            boundSession = null;
+            invalidate();
+        }
+
+        @Override
+        public void onRenderedFirstFrame() {
+            firstFrame = true;
+        }
+
+        private void invalidate() {
+            firstFrame = false;
+            if (loadControl != null) loadControl.updateShortTailSnapshot(null);
+        }
+
+        @Override
+        public void onEvents(Player player, Player.Events events) {
+            if (loadControl == null) return;
+            MediaItem current = player.getCurrentMediaItem();
+            Timeline timeline = player.getCurrentTimeline();
+            int index = player.getCurrentPeriodIndex();
+            Object periodUid = index >= 0 && index < timeline.getPeriodCount()
+                    ? timeline.getUidOfPeriod(index) : null;
+            var session = PlaybackAutoContextStore.process().snapshot().session();
+            long generation = PlaybackBytePositionDataSource.resourceSessionSequence();
+            boolean samePlayback = boundSession != null && boundSession.equals(session)
+                    && generation == boundResourceGeneration && periodUid != null
+                    && periodUid.equals(boundPeriodUid);
+            if (current != item) {
+                boolean metadataOnly = samePlayback && current != null && item != null
+                        && current.buildUpon().setMediaMetadata(item.mediaMetadata).build().equals(item);
+                item = current;
+                if (metadataOnly) loadControl.updateShortTailSnapshot(null);
+                else invalidate();
+            } else if (boundSession != null && !samePlayback) {
+                invalidate();
+            }
+            boundSession = session;
+            boundPeriodUid = periodUid;
+            boundResourceGeneration = generation;
+            if (current == null || periodUid == null
+                    || !player.isPlaying() || player.getPlaybackState() != Player.STATE_READY
+                    || player.isPlayingAd() || player.isCurrentMediaItemLive()) {
+                loadControl.updateShortTailSnapshot(null);
+                return;
+            }
+            loadControl.updateShortTailSnapshot(new AutoTargetLoadControl.ShortTailSnapshot(
+                    player, current, periodUid, session, generation, true, firstFrame));
+        }
+    }
+
+    private static LoadControl buildEnhancedLoadControl(ShortTailListener shortTailListener) {
         int profile = PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO);
         boolean auto = profile == PlaybackPerformanceSetting.PROFILE_AUTO;
         ExoBufferBudget.Budget budget = getBufferBudget();
@@ -641,6 +884,8 @@ public class ExoUtil {
                     budget,
                     automaticBufferBytes,
                     automaticBackBuffer);
+            loadControl.enableAutomaticTailTime(automaticBufferTime);
+            if (automaticBufferTime && automaticBufferBytes) shortTailListener.loadControl = loadControl;
             return new AutoLoadControl(
                     loadControl,
                     configuration,
@@ -697,7 +942,9 @@ public class ExoUtil {
             ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
             @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
             @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
-            ExoDiagnosticCollector diagnostics) {
+            @Nullable ExoDiagnosticCollector diagnostics,
+            @Nullable PlaybackMediaSignalHub mediaSignals,
+            @Nullable PlaybackMediaClock mediaClock) {
         return buildRenderersFactory(
                 getAudioRenderMode(),
                 getVideoRenderMode(decode),
@@ -709,7 +956,10 @@ public class ExoUtil {
                 decoderOutput,
                 frameSchedulingSettings,
                 dolbyVisionPlaybackState,
-                compressedAudioDirectPolicy, diagnostics);
+                compressedAudioDirectPolicy,
+                diagnostics,
+                mediaSignals,
+                mediaClock);
     }
 
     static RenderersFactory buildRenderersFactory() {
@@ -736,6 +986,8 @@ public class ExoUtil {
                         codecQueueMode),
                 null,
                 null,
+                null,
+                null,
                 null);
     }
 
@@ -750,7 +1002,9 @@ public class ExoUtil {
             ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
             @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
             @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
-            @Nullable ExoDiagnosticCollector diagnostics) {
+            @Nullable ExoDiagnosticCollector diagnostics,
+            @Nullable PlaybackMediaSignalHub mediaSignals,
+            @Nullable PlaybackMediaClock mediaClock) {
         ExoFrameSchedulingExperimentPolicy.Decision frameSchedulingDecision =
                 frameSchedulingSettings.decision();
         ExoCompressedAudioDirectPolicy directPolicy = compressedAudioDirectPolicy == null
@@ -765,13 +1019,16 @@ public class ExoUtil {
                 decoderRuntimeSession,
                 decoderOutput,
                 frameSchedulingDecision,
-                dolbyVisionPlaybackState, diagnostics) {
+                dolbyVisionPlaybackState, diagnostics, directPolicy) {
             @Override
             protected AudioSink buildAudioSink(@NonNull Context context, boolean enableFloatOutput, boolean enableAudioOutputPlaybackParams) {
                 return ExoUtil.buildAudioSink(
                         context, enableFloatOutput,
                         enableAudioOutputPlaybackParams,
-                        directPolicy, diagnostics);
+                        directPolicy,
+                        diagnostics,
+                        mediaSignals,
+                        mediaClock);
             }
 
             @Override
@@ -798,8 +1055,31 @@ public class ExoUtil {
         }
         ExoFrameSchedulingRendererSettings.from(frameSchedulingDecision)
                 .apply(factory);
-        if (PlaybackPerformanceSetting.isLateDropInputEnabled()) factory.experimentalSetLateThresholdToDropDecoderInputUs(ENHANCED_LATE_THRESHOLD_TO_DROP_INPUT_US);
+        // 15 ms is the media3 1.9+ default, so "on" keeps upstream parity. "Off" must pass
+        // C.TIME_UNSET: leaving the setter untouched would keep the same 15 ms default and turn
+        // the user-visible switch into a no-op that still drops late input frames.
+        long lateDropThresholdUs = effectiveLateDropThresholdUs();
+        factory.experimentalSetLateThresholdToDropDecoderInputUs(
+                lateDropThresholdUs);
+        ExoPlaybackDiagnostics.logFrameScheduling(
+                frameSchedulingDecision,
+                frameSchedulingSettings.codecQueueModeLabel(),
+                frameSchedulingSettings.dynamicSchedulingEnabled(),
+                lateDropThresholdUs);
         return factory.setEnableDecoderFallback(PlaybackPerformanceSetting.isDecoderFallbackEnabled()).setExtensionRendererMode(Math.max(audioRenderMode, videoRenderMode));
+    }
+
+    /**
+     * The late-drop threshold handed to every MediaCodec video renderer path.
+     *
+     * <p>Both construction paths must read this one value: the {@code DefaultRenderersFactory}
+     * path covers software decode, while hard decode with 「解码器兜底」 on builds an
+     * {@link ExoRuntimeAwareVideoRenderer} instead. Duplicating the choice there once let the two
+     * drift, and a drifted threshold silently reports the wrong configuration in diagnostics.
+     */
+    static long effectiveLateDropThresholdUs() {
+        return PlaybackPerformanceSetting.isLateDropInputEnabled()
+                ? ENHANCED_LATE_THRESHOLD_TO_DROP_INPUT_US : C.TIME_UNSET;
     }
 
     public static ExoFrameSchedulingExperimentPolicy.Decision
@@ -836,23 +1116,21 @@ public class ExoUtil {
             boolean enableFloatOutput,
             boolean enableAudioOutputPlaybackParams,
             @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
-            @Nullable ExoDiagnosticCollector diagnostics) {
+            @Nullable ExoDiagnosticCollector diagnostics,
+            @Nullable PlaybackMediaSignalHub mediaSignals,
+            @Nullable PlaybackMediaClock mediaClock) {
         boolean passthrough = PlayerSetting.isAudioPassThrough(PlayerSetting.EXO);
         if (SpiderDebug.isEnabled()) {
-            AudioCapabilities capabilities = AudioCapabilities.getCapabilities(
-                    context.getApplicationContext(), AudioAttributes.DEFAULT, null);
-            int speakerChannels = 0;
-            for (Integer channelMask : capabilities.getSpeakerLayoutChannelMasks()) {
-                if (channelMask != null) speakerChannels = Math.max(
-                        speakerChannels, Integer.bitCount(channelMask));
-            }
+            // 这里曾经用 AudioCapabilities.getCapabilities(...) 探测硬件通道数 / AC3 支持，
+            // 那次探测会在首次进入播放页的主线程上同步创建并释放 AudioTrack；
+            // 设备实测该行日志独占 354-757ms，正好落在首帧窗口里（见 C101 记录）。
+            // 诊断价值远小于这个代价：只记录本方法已经算好的配置量，不再触碰音频硬件。
             SpiderDebug.log("exo-audio",
-                    "configured passthrough=%s maxChannels=%d speakerChannels=%d speakerMasks=%s ac3=%s",
+                    "configured passthrough=%s floatOutput=%s playbackParams=%s offloadPolicy=%s",
                     passthrough,
-                    capabilities.getMaxChannelCount(),
-                    speakerChannels,
-                    capabilities.getSpeakerLayoutChannelMasks(),
-                    capabilities.supportsEncoding(C.ENCODING_AC3));
+                    enableFloatOutput,
+                    enableAudioOutputPlaybackParams,
+                    compressedAudioDirectPolicy != null);
         }
         ExoCompressedAudioDirectPolicy directPolicy =
                 compressedAudioDirectPolicy == null
@@ -866,13 +1144,33 @@ public class ExoUtil {
                         .setAudioTrackBuilderModifier(
                                 directPolicy::modifyAudioTrackBuilder)
                         .build();
+        PlaybackMediaAudioPipeline mediaPipeline = mediaSignals != null && mediaClock != null
+                ? PlaybackMediaAudioPipeline.create(mediaSignals, mediaClock) : null;
+        AudioOutputProvider finalOutputProvider =
+                directPolicy.wrapOutputProvider(outputProvider, diagnostics);
+        if (mediaPipeline != null) {
+            finalOutputProvider = new PlaybackMediaAudioOutputProvider(
+                    finalOutputProvider, mediaPipeline.clockSink());
+        }
+        finalOutputProvider = ExoDiagnosticAudioOutput.provider(finalOutputProvider, diagnostics);
         DefaultAudioSink.Builder builder = new DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioOutputPlaybackParameters(
                         enableAudioOutputPlaybackParams)
-                .setAudioOutputProvider(
-                        ExoDiagnosticAudioOutput.provider(directPolicy.wrapOutputProvider(outputProvider, diagnostics), diagnostics));
+                .setAudioOutputProvider(finalOutputProvider);
+        if (mediaPipeline != null) {
+            builder.setAudioProcessors(new AudioProcessor[]{mediaPipeline.audioProcessor()});
+        }
         return ExoDiagnosticAudioOutput.sink(builder.build(), diagnostics);
+    }
+
+    public static boolean supportsPlaylistPreload(Player player) {
+        return player instanceof ExoPlayer;
+    }
+
+    public static MediaSource.Factory buildMediaSourceFactory(
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState) {
+        return buildMediaSourceFactory(dolbyVisionPlaybackState, null);
     }
 
     private static MediaSource.Factory buildMediaSourceFactory(
@@ -880,22 +1178,54 @@ public class ExoUtil {
         return new MediaSourceFactory(dolbyVisionPlaybackState, assSession);
     }
 
-    private static MediaItem.RequestMetadata buildRequestMetadata(PlaySpec spec) {
-        return new MediaItem.RequestMetadata.Builder().setMediaUri(spec.getUri()).setExtras(PlayerHelper.toBundle(spec.getHeaders())).build();
+    /** Builds an item-scoped source for playlist append without touching the active player. */
+    public static MediaSource createMediaSource(
+            MediaItem mediaItem,
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState) {
+        return buildMediaSourceFactory(dolbyVisionPlaybackState).createMediaSource(mediaItem);
     }
 
-    private static List<MediaItem.SubtitleConfiguration> buildSubtitleConfigs(List<Sub> subs) {
+    private static MediaItem.RequestMetadata buildRequestMetadata(PlaySpec spec) {
+        Bundle extras = PlayerHelper.toBundle(spec.getHeaders());
+        if (com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(spec.getParseResult())) {
+            if (extras == null) extras = new Bundle();
+            extras.putBoolean(com.fongmi.android.tv.api.SiteApi.PREPARED_TRANSPORT, true);
+        }
+        return new MediaItem.RequestMetadata.Builder().setMediaUri(spec.getUri()).setExtras(extras).build();
+    }
+
+    private static List<MediaItem.SubtitleConfiguration> buildSubtitleConfigs(List<Sub> subs, boolean exoLocal) {
         List<MediaItem.SubtitleConfiguration> configs = new ArrayList<>();
-        if (subs != null) for (Sub sub : subs) configs.add(buildSubConfig(sub, configs.size()));
+        if (subs == null) return configs;
+        for (Sub sub : subs) {
+            if (sub == null || sub.getUrl().isEmpty()) continue;
+            configs.add(buildSubConfig(sub, configs.size(), exoLocal));
+        }
         return configs;
     }
 
-    private static MediaItem.SubtitleConfiguration buildSubConfig(Sub sub, int index) {
-        MediaItem.SubtitleConfiguration.Builder builder = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(UrlUtil.convert(sub.getUrl())))
-                .setLabel(sub.getName()).setMimeType(sub.getFormat()).setSelectionFlags(sub.getFlag()).setLanguage(sub.getLang());
-        if (MimeTypes.TEXT_SSA.equals(sub.getFormat()))
+    private static MediaItem.SubtitleConfiguration buildSubConfig(Sub sub, int index, boolean exoLocal) {
+        Uri uri = Uri.parse(exoLocal ? sub.getUrl() : UrlUtil.convert(sub.getUrl()));
+        String mimeType = sub.getFormat();
+        if (mimeType.isEmpty()) mimeType = inferExternalSubtitleMimeType(sub.getUrl());
+        if (mimeType.isEmpty()) mimeType = inferExternalSubtitleMimeType(uri.toString());
+        MediaItem.SubtitleConfiguration.Builder builder = new MediaItem.SubtitleConfiguration.Builder(uri)
+                .setLabel(sub.getName()).setMimeType(mimeType).setSelectionFlags(exoLocal ? 0 : sub.getFlag()).setLanguage(sub.getLang());
+        if (MimeTypes.TEXT_SSA.equals(mimeType))
             builder.setId(AssInput.EXTERNAL_ID_PREFIX + index);
         return builder.build();
+    }
+
+    private static String inferExternalSubtitleMimeType(String url) {
+        String path = Uri.parse(url).getPath();
+        if (path == null) return "";
+        String lowerPath = path.toLowerCase(Locale.ROOT);
+        if (lowerPath.endsWith(".ass") || lowerPath.endsWith(".ssa")) return MimeTypes.TEXT_SSA;
+        if (lowerPath.endsWith(".srt")) return MimeTypes.APPLICATION_SUBRIP;
+        if (lowerPath.endsWith(".vtt")) return MimeTypes.TEXT_VTT;
+        if (lowerPath.endsWith(".ttml") || lowerPath.endsWith(".xml") || lowerPath.endsWith(".dfxp"))
+            return MimeTypes.APPLICATION_TTML;
+        return "";
     }
 
     private static MediaItem.DrmConfiguration buildDrmConfig(Drm drm) {
@@ -905,6 +1235,7 @@ public class ExoUtil {
     private static class FfmpegRenderersFactory extends DefaultRenderersFactory {
 
         @Nullable private final ExoDiagnosticCollector diagnostics;
+        private final ExoCompressedAudioDirectPolicy directPolicy;
         private final int audioRenderMode;
         private final int videoRenderMode;
         private final boolean audioPrefer;
@@ -930,9 +1261,11 @@ public class ExoUtil {
                         frameSchedulingDecision,
                 @Nullable ExoDolbyVisionPlaybackState
                         dolbyVisionPlaybackState,
-                @Nullable ExoDiagnosticCollector diagnostics) {
+                @Nullable ExoDiagnosticCollector diagnostics,
+                ExoCompressedAudioDirectPolicy directPolicy) {
             super(context);
             this.diagnostics = diagnostics;
+            this.directPolicy = directPolicy;
             this.audioRenderMode = audioRenderMode;
             this.videoRenderMode = videoRenderMode;
             this.audioPrefer = audioPrefer;
@@ -957,9 +1290,16 @@ public class ExoUtil {
             if (diagnostics != null) audioCodecSelector = ExoDiagnosticCodecAdapter.selector(audioCodecSelector, diagnostics, "audio-hardware-first / ALAC-FFmpeg-policy");
             // Audio fallback is part of the playback contract. It only runs
             // after decoder initialization fails and does not affect buffers.
+            int firstAudioRenderer = out.size();
             super.buildAudioRenderers(context, audioRenderMode,
                     audioCodecSelector, true, audioSink, eventHandler,
                     eventListener, out);
+            for (int i = firstAudioRenderer; i < out.size(); i++) {
+                if (out.get(i) instanceof MediaCodecAudioRenderer) {
+                    out.set(i, new ExoSpeedAudioRenderer(context, getCodecAdapterFactory(),
+                            audioCodecSelector, true, eventHandler, eventListener, audioSink, directPolicy));
+                }
+            }
             if (audioRenderMode == EXTENSION_RENDERER_MODE_OFF) return;
             try {
                 out.add(getExtensionRendererIndex(audioRenderMode, audioPrefer, out), new CompatFfmpegAudioRenderer(context, eventHandler, eventListener, audioSink, softVideoTune));
@@ -985,8 +1325,9 @@ public class ExoUtil {
                 if (dv5Renderer != null) out.add(dv5Renderer);
             } catch (Throwable ignored) {
             }
+            int platformRendererIndex = out.size();
             if (decoderRuntimeSession != null
-                    && videoRenderMode == EXTENSION_RENDERER_MODE_OFF) {
+                    && videoRenderMode != EXTENSION_RENDERER_MODE_PREFER) {
                 out.add(new ExoRuntimeAwareVideoRenderer(
                         context,
                         getCodecAdapterFactory(),
@@ -1018,28 +1359,76 @@ public class ExoUtil {
                         dolbyVisionPlaybackState));
             } catch (Throwable ignored) {
             }
-            // Video decode mode is explicit: hardware mode must never register
-            // a software fallback, including for AVS3. Audio has its own policy.
+            // Plain HDR10 (non-DV) HEVC is often rejected by the vendor codec descriptor
+            // (conservative profile/level or missing HDR color caps), so Media3 silently
+            // falls back to the FFmpeg software renderer and drops frames on 4K HDR10.
+            // Normalize the format (drop the codecs string, pin BT.2020/ST2084) so the
+            // hardware HEVC decoder is actually selected; decoder fallback keeps FFmpeg as a
+            // graceful last resort if the hardware path truly cannot configure.
+            if (videoRenderMode != EXTENSION_RENDERER_MODE_PREFER) {
+                try {
+                    out.add(new Hdr10HevcFallbackRenderer(
+                            context,
+                            getCodecAdapterFactory(),
+                            videoCodecSelector,
+                            allowedVideoJoiningTimeMs,
+                            enableDecoderFallback,
+                            eventHandler,
+                            eventListener,
+                            frameSchedulingDecision));
+                } catch (Throwable ignored) {
+                }
+            }
+            // Video decode mode is explicit for extension renderers: with 「解码器兜底」 on, hardware
+            // mode keeps the system MediaCodec renderers first and only appends FFmpeg afterwards,
+            // so a codec without any platform decoder (AVS2/AVS3, unsupported HEVC profiles) still
+            // gets a video path instead of being dropped as an unsupported subtype while audio keeps
+            // playing. With the switch off the mode stays OFF and no FFmpeg video renderer is added.
+            // getVideoCodecSelector narrows the MediaCodec list in hard mode, so the two must stay
+            // consistent. Audio has its own policy.
             if (videoRenderMode == EXTENSION_RENDERER_MODE_OFF) return;
             try {
-                out.add(getExtensionRendererIndex(videoRenderMode, videoPrefer, out), buildFfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener));
+                int index = videoRenderMode == EXTENSION_RENDERER_MODE_PREFER ? platformRendererIndex
+                        : getExtensionRendererIndex(videoRenderMode, videoPrefer, out);
+                out.add(index, buildFfmpegVideoRenderer(videoRenderMode, videoCodecSelector, allowedVideoJoiningTimeMs, eventHandler, eventListener));
             } catch (Throwable ignored) {
             }
         }
 
-        private FfmpegVideoRenderer buildFfmpegVideoRenderer(long allowedVideoJoiningTimeMs, Handler eventHandler, VideoRendererEventListener eventListener) {
+        private Renderer buildFfmpegVideoRenderer(int videoRenderMode, MediaCodecSelector videoCodecSelector, long allowedVideoJoiningTimeMs, Handler eventHandler, VideoRendererEventListener eventListener) {
+            // 硬解 + 兜底开（MODE_ON）时 FFmpeg 只能接平台完全没有解码器的编码：FfmpegVideoRenderer 的
+            // supportsFormat 无条件报 FORMAT_HANDLED，会盖过 MediaCodec 对「等级超出声明」的
+            // FORMAT_EXCEEDS_CAPABILITIES，让 HEVC L186 这类视频被软解抢走（画面卡、声音正常）。
+            // CompatFfmpegVideoRenderer 只问平台有没有这个 mime 的解码器，有就让轨，没接手的编码
+            // （AVS2/AVS3 等）仍由 FFmpeg 兜住，不会退化成整轨丢弃、只有声音。
+            if (videoRenderMode == EXTENSION_RENDERER_MODE_ON) {
+                return softVideoTune
+                        ? new CompatFfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, Runtime.getRuntime().availableProcessors(), 4, 4, FFMPEG_SKIP_FRAME_NONREF, FFMPEG_SKIP_LOOP_FILTER_ALL, FFMPEG_LOWRES_HALF, true, videoCodecSelector)
+                        : new CompatFfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, true, videoCodecSelector);
+            }
             if (!softVideoTune) return new FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY);
             return new FfmpegVideoRenderer(allowedVideoJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, Runtime.getRuntime().availableProcessors(), 4, 4, FFMPEG_SKIP_FRAME_NONREF, FFMPEG_SKIP_LOOP_FILTER_ALL, FFMPEG_LOWRES_HALF);
         }
 
         private MediaCodecSelector getVideoCodecSelector(MediaCodecSelector mediaCodecSelector) {
-            if (videoRenderMode != EXTENSION_RENDERER_MODE_OFF) return mediaCodecSelector;
+            if (videoRenderMode == EXTENSION_RENDERER_MODE_PREFER) return mediaCodecSelector;
             return (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
                 List<MediaCodecInfo> infos = mediaCodecSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
                 if (mimeType == null || !mimeType.startsWith("video/")) return infos;
                 List<MediaCodecInfo> hardwareInfos = new ArrayList<>();
-                for (MediaCodecInfo info : infos) if (info.hardwareAccelerated) hardwareInfos.add(info);
-                return hardwareInfos;
+                for (MediaCodecInfo info : infos) if (isHardwareDecoder(info)) hardwareInfos.add(info);
+                // Hardware decoders stay the first choice, but a device without any
+                // hardware decoder for this codec must not end up with an empty
+                // decoder list: ExoPlayer would report the whole video track as an
+                // unsupported subtype, drop it, and keep playing audio only.
+                // Platform software decoders are the last resort in that case, and
+                // only while the user leaves 「解码器兜底」 on: that switch is what
+                // authorizes the automatic software path, and PlayerManager reads
+                // the same switch before it moves the session to soft decode. With
+                // the switch off the list stays hardware-only, the track is reported
+                // unsupported, and the OSD tells the user to switch manually instead
+                // of letting a software decoder frame under a hard-decode label.
+                return hardwareInfos.isEmpty() && PlaybackPerformanceSetting.isDecoderFallbackEnabled() ? infos : hardwareInfos;
             };
         }
 
@@ -1130,6 +1519,60 @@ public class ExoUtil {
                     ? new ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT2020).setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(C.COLOR_TRANSFER_ST2084).build()
                     : format.colorInfo.buildUpon().setColorSpace(C.COLOR_SPACE_BT2020).setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(C.COLOR_TRANSFER_ST2084).build();
             return format.buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265).setCodecs(null).setColorInfo(color).build();
+        }
+    }
+
+    private static final class Hdr10HevcFallbackRenderer extends MediaCodecVideoRenderer {
+        Hdr10HevcFallbackRenderer(Context context, MediaCodecAdapter.Factory factory, MediaCodecSelector selector, long joiningMs, boolean decoderFallback, Handler handler, VideoRendererEventListener listener, ExoFrameSchedulingExperimentPolicy.Decision frameSchedulingDecision) {
+            super(ExoFrameSchedulingRendererSettings.from(frameSchedulingDecision)
+                    .apply(new Builder(context)
+                            .setCodecAdapterFactory(factory)
+                            .setMediaCodecSelector(selector)
+                            .setAllowedJoiningTimeMs(joiningMs)
+                            .setEnableDecoderFallback(decoderFallback)
+                            .setEventHandler(handler)
+                            .setEventListener(listener)
+                            .setMaxDroppedFramesToNotify(DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)));
+        }
+
+        @Override public String getName() { return "MediaCodecVideoRenderer-HDR10-HEVC"; }
+
+        @Override
+        protected int supportsFormat(MediaCodecSelector selector, Format format) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
+            if (!shouldUseHdr10HevcFallback(format)) return C.FORMAT_UNSUPPORTED_TYPE;
+            int support = super.supportsFormat(selector, asHdr10(format));
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("exo-hdr", "HDR10 HEVC fallback support=%d size=%dx%d transfer=%s", support, format.width, format.height, colorTransferName(format.colorInfo));
+            return support;
+        }
+
+        @Override
+        protected List<MediaCodecInfo> getDecoderInfos(MediaCodecSelector selector, Format format, boolean secure) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
+            if (!shouldUseHdr10HevcFallback(format)) return List.of();
+            return super.getDecoderInfos(selector, asHdr10(format), secure);
+        }
+
+        @Override
+        protected MediaCodecAdapter.Configuration getMediaCodecConfiguration(MediaCodecInfo info, Format format, MediaCrypto crypto, float rate) {
+            return super.getMediaCodecConfiguration(info, asHdr10(format), crypto, rate);
+        }
+
+        private static boolean shouldUseHdr10HevcFallback(Format format) {
+            return format != null
+                    && MimeTypes.VIDEO_H265.equals(format.sampleMimeType)
+                    && format.colorInfo != null
+                    && format.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084;
+        }
+
+        private static Format asHdr10(Format format) {
+            ColorInfo color = format.colorInfo == null
+                    ? new ColorInfo.Builder().setColorSpace(C.COLOR_SPACE_BT2020).setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(C.COLOR_TRANSFER_ST2084).build()
+                    : format.colorInfo.buildUpon().setColorSpace(C.COLOR_SPACE_BT2020).setColorRange(C.COLOR_RANGE_LIMITED).setColorTransfer(C.COLOR_TRANSFER_ST2084).build();
+            return format.buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265).setCodecs(null).setColorInfo(color).build();
+        }
+
+        private static String colorTransferName(ColorInfo ci) {
+            if (ci == null) return "n/a";
+            return ci.colorTransfer == C.COLOR_TRANSFER_ST2084 ? "HDR10/ST2084" : "tf=" + ci.colorTransfer;
         }
     }
 

@@ -2,13 +2,13 @@ package com.fongmi.quickjs.crawler;
 
 import android.content.Context;
 
-import com.fongmi.quickjs.bean.Res;
 import com.fongmi.quickjs.method.Console;
 import com.fongmi.quickjs.method.Global;
 import com.fongmi.quickjs.method.Local;
 import com.fongmi.quickjs.utils.Async;
 import com.fongmi.quickjs.utils.JSUtil;
 import com.fongmi.quickjs.utils.Module;
+import com.fongmi.quickjs.utils.ProxyResponse;
 import com.github.catvod.utils.Asset;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.UriUtil;
@@ -36,6 +36,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private final ExecutorService executor;
     private final DexClassLoader dex;
     private final String api;
+    private final Module modules;
 
     private QuickJSContext ctx;
     private JSObject jsObject;
@@ -43,9 +44,14 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private boolean cat;
 
     public Spider(String api, DexClassLoader dex) {
+        this(api, dex, Module.get());
+    }
+
+    Spider(String api, DexClassLoader dex, Module modules) {
         this.executor = Executors.newSingleThreadExecutor();
         this.api = api;
         this.dex = dex;
+        this.modules = modules;
     }
 
     private <T> Future<T> submit(Callable<T> callable) {
@@ -126,10 +132,13 @@ public class Spider extends com.github.catvod.crawler.Spider {
 
     @Override
     public void destroy() {
-        try {
-            call("destroy");
-        } catch (Throwable e) {
-            e.printStackTrace();
+        if (jsObject != null) {
+            // init 早期失败时 jsObject 为空，跳过 destroy 以免 Async 的 NPE 噪声盖住真正的初始化错误
+            try {
+                call("destroy");
+            } catch (Throwable e) {
+                e.printStackTrace();
+            }
         }
         try {
             releaseJS();
@@ -171,7 +180,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
 
             @Override
             public byte[] getModuleBytecode(String moduleName) {
-                return ctx.compileModule(Module.get().fetch(moduleName), moduleName);
+                return ctx.compileModule(modules.fetch(moduleName), moduleName);
             }
         });
     }
@@ -188,7 +197,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private void createObj() {
         String spider = "__JS_SPIDER__";
         String global = "globalThis." + spider;
-        String content = Module.get().fetch(api);
+        String content = modules.fetch(api);
         cat = content.contains("__jsEvalReturn");
         ctx.evaluateModule(content.replace(spider, global), api);
         ctx.evaluateModule(String.format(Asset.read("js/lib/spider.js"), api));
@@ -221,17 +230,15 @@ public class Spider extends com.github.catvod.crawler.Spider {
     }
 
     private Object[] proxy2(Map<String, String> params) throws Exception {
+        return ProxyResponse.fromJson(callProxy2(params));
+    }
+
+    protected String callProxy2(Map<String, String> params) throws Exception {
         String url = params.get("url");
         String header = params.get("header");
         JSArray array = submit(() -> JSUtil.toArray(ctx, Arrays.asList(url.split("/")))).get();
         Object object = submit(() -> ctx.parse(header)).get();
-        String proxy = (String) call("proxy", array, object);
-        Res res = Res.objectFrom(proxy);
-        Object[] result = new Object[3];
-        result[0] = res.getCode();
-        result[1] = res.getContentType();
-        result[2] = res.getStream();
-        return result;
+        return (String) call("proxy", array, object);
     }
 
     private ByteArrayInputStream getStream(Object o, boolean base64) {
