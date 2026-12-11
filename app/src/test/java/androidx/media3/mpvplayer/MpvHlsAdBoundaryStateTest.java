@@ -62,6 +62,54 @@ public class MpvHlsAdBoundaryStateTest {
     }
 
     @Test
+    public void committedPlanBelongsOnlyToItsLeaseAndSurvivesSeekBoundaryReset() {
+        var state = new MpvHlsAdBoundaryState();
+        var plan = HlsAdTimelineTest.middleAd("2");
+        String current = "http://127.0.0.1:4321/current/index.m3u8";
+        String other = "http://127.0.0.1:4321/other/index.m3u8";
+        assertNull(state.committedTimeline(current));
+        state.bindCommittedTimeline(current, plan);
+        assertEquals(6000L, state.committedTimeline(current).skipTargetMs(5000));
+        assertNull(state.committedTimeline(other));
+        state.arm(plan.nextRange(0));
+        assertEquals(6000L, state.consumeEof(4000, false));
+        state.clear();
+        assertFalse(state.pending());
+        assertEquals(plan, state.committedTimeline(current));
+        state.bindCommittedTimeline(other, HlsAdTimeline.NONE);
+        assertNull(state.committedTimeline(current));
+        assertEquals(HlsAdTimeline.NONE, state.committedTimeline(other));
+        state.bindCommittedTimeline(null, null);
+        assertNull(state.committedTimeline(other));
+    }
+
+    @Test
+    public void queueCanTakeEndEventsOnlyAfterAnAdSeekAndNativeOptionRestoration() {
+        var state = new MpvHlsAdBoundaryState();
+        var plan = HlsAdTimelineTest.middleAd("2");
+        state.arm(state.nextNativeRange(plan, 0, false));
+        assertFalse(state.canYieldNativeEndEvents(true));
+        assertEquals(6000L, state.consumeEof(4000, false));
+        assertFalse(state.canYieldNativeEndEvents(true));
+        state.playbackRestarted(6000);
+        assertFalse(state.pending());
+        assertFalse(state.canYieldNativeEndEvents(true));
+        assertTrue(state.canYieldNativeEndEvents(false));
+    }
+
+    @Test
+    public void queuedPlaybackUsesSourceTimeWithoutProducingAnAdClipEof() {
+        var state = new MpvHlsAdBoundaryState();
+        var plan = HlsAdTimelineTest.middleAd("2");
+        assertTrue(state.canYieldNativeEndEvents(false));
+        state.arm(state.nextNativeRange(plan, 0, true));
+        assertNull(state.range());
+        assertEquals(-1L, state.consumeEof(4000, false));
+        assertEquals(6000L, plan.skipTargetMs(4000));
+        assertEquals(-1L, state.consumeEof(8000, false));
+    }
+
+    @Test
     public void nextBoundaryFollowsSourceTimeInBothSeekDirections() {
         HlsAdTimeline timeline = HlsAdTimelineTest.middleAd("2");
         assertEquals(new HlsAdTimeline.Range(4000, 6000), timeline.nextRange(0));

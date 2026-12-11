@@ -1,12 +1,15 @@
 package com.fongmi.android.tv.api;
 
+import com.github.catvod.utils.Auth;
 import android.util.Base64;
 
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Json;
+import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Util;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,13 +26,32 @@ public class Decoder {
     private static final Pattern JS_URI = Pattern.compile("\"(\\.|\\.\\.)/(.?|.+?)\\.js\\?(.?|.+?)\"");
 
     public static String getJson(String url, String tag) throws Exception {
+        if (url == null) throw new Exception("url is null");
+        url = url.replace("../", "file://").replace("./", "file://tvbox/").replace("clan://", "file://tvbox/");
+        File local = UrlUtil.toLocalFile(url);
+        if (local != null) {
+            if (!local.exists()) throw new Exception("Config file not found: " + url);
+            return verify(url, Path.read(local));
+        }
+        url = UrlUtil.convert(url);
         try (Response res = OkHttp.newCall(url, tag).execute()) {
-            HttpUrl httpUrl = res.request().url();
-            int size = HttpUrl.parse(url).querySize();
-            if (httpUrl.querySize() == size) url = httpUrl.toString();
-            return verify(url, res.body().string());
+            return text(url, res);
         }
     }
+
+    public static LiveContent loadLive(String url, String tag) throws Exception {
+        try (Response response = OkHttp.newCall(url, tag).execute()) {
+            return new LiveContent(text(url, response), Auth.Context.capture(HttpUrl.parse(url), null, response));
+        }
+    }
+
+    private static String text(String url, Response response) throws Exception {
+        HttpUrl resolved = response.request().url();
+        if (resolved.querySize() == HttpUrl.get(url).querySize()) url = resolved.toString();
+        return verify(url, response.body().string());
+    }
+
+    public record LiveContent(String text, Auth.Context auth) {}
 
     private static String verify(String url, String data) throws Exception {
         if (data.isEmpty()) throw new Exception();

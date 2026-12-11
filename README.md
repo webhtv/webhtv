@@ -6,6 +6,11 @@ WebHomeTV 是基于 [FongMi](https://github.com/FongMi/TV) / CatVod 生态二次
 
 ### 增强功能
 
+- **本地 SMB 播放**:移植于[klcb2010](https://github.com/klcb2010/webhtv)，扫描并浏览同一局域网内的 SMB/NAS/Windows 共享,直接播放视频/音乐、预览图片或安装 APK;入口默认关闭,手机端在“设置 → 个性设置 → 本地SMB播放入口”开启后显示底栏 SMB,电视端开启后显示在首页菜单“选站”和“多仓”之间。支持匿名/Guest、账号密码、共享目录手动输入、主机收藏/隐藏和隐藏目录;登录信息默认不保存,可在登录界面勾选保存（按主机加密存储,可随时清除）。同一目录下的多个视频会自动组成剧集,点中的那一集排第一,剧集用稳定的 `smb://` 目录描述符做 id,从历史点开会重新列目录重建整张选集表。实现说明见 [本地 SMB 播放](docs/smb-local-browser.md)。
+- **本机目录分享（只读 SMB 服务端）**:SMB 主机列表末尾的“分享本机”把本机目录按只读 SMB2 共享出去(默认端口 4450,共享名固定 `webhtv`),另一台手机或电视像访问网上邻居一样直接浏览和播放,不需要中转服务。分享根目录可在应用内逐级选择且运行中可改;账号密码可设,两者都填才校验(NTLMv2,账号不区分大小写),都留空则匿名开放;设置口令后匿名访问被拒。写、删除、重命名一律返回 `NOT_SUPPORTED`。
+- **iDuanJu（idj1）视频插件**:把 `xx.idjplugin` 放进 `tvbox/idj/` 重新加载点播，就能作为普通站源出现在站点列表（显示为 `插件名 | IDJ`），分类、搜索、详情、播放都走插件自己的实现。只支持视频点播类（`video`/`shortdrama`）且清单声明了 `detail` + `play` 的插件；宿主按 `permissions.http` 做域名白名单，禁 IP 直连与非 80/443 端口。漫画、直播、弹幕、`proxy` 流处理不接入，加载受「来源屏蔽」里独立的「iDuanJu 插件站点」控制（弹窗标题注明勾选＝屏蔽，默认不屏蔽，与 sites-js 无关）；`adult: true` 的插件另由「iDuanJu 成人插件」控制（默认屏蔽），站点名带 🔞。实现说明见 [iDuanJu 插件作为站源](docs/idj-plugin.md)。
+- **来源屏蔽**:用于屏蔽不使用，又想保留的站点来源。本应用支持接口源和文件源，【接口源】：设置页点播、直播地址，【点播文件源】：存在/tvbox/中指定文件夹的XBPQ、JS、PY配置文件，以及包含完整key、name、api等必须信息的单个站点json文件，这些指定文件夹分别是sites-json、sites-js、sites-py、sites。【直播文件源】：存在/tvbox/lives/中的txt、m3u等文件。
+- **文件源默认配置**:文件源的默认配置通过文件名附加参数实现，命名规则：文件名.开关-样式.扩展名。对照如下：【文件名】⇨ "name":"文件名" 。【开关】⇨ S→表示只搜索不展示"hide":1 ；N→表示禁止搜索"searchable":0,"quickSearch":0,"changeable":2 ；【样式】⇨ H→横图展示"ratio": 1.33 ；S→方图展示"ratio": 1.0 ；数字→指定ratio，按比例展示。
 - **网盘检测**:内置网盘分享链接有效性检测,WebHome 和本地 HTTP API 均可调用。
 - **站点健康排序**:自动学习站点搜索、详情和播放成功率,搜索与换源优先使用更可用的站点;站点弹窗默认保留用户配置顺序,可在弹窗内单独开启健康排序。
 - **管理页面**:在 App 内启动局域网浏览器管理页 `/m`,可管理本机或远端设备文件、登录态、同步目录、站点注入、接口、壳代理、搜索和推送,运行期间通过前台服务保活。
@@ -16,7 +21,7 @@ WebHomeTV 是基于 [FongMi](https://github.com/FongMi/TV) / CatVod 生态二次
 - **观影记录同步**:增强功能中提供独立总览页,包含总开关、本机 API 修改开关、远端同步源和 Webhook 上报。爬虫可通过 `/api/playback/current` 读取当前播放记录,也可在用户开启修改后调用 `/api/playback/progress`、`/api/playback/progress/batch` 或 `/api/playback/progress/delete` 写入/清理本地进度;App 也可从用户配置的远端 API 拉取批量记录合并到本地历史,并通过删除墓碑同步清理记录。仓库内置的 Cloudflare、Deno、Vercel、Go、Rust 五种服务端都可用同一 URL 同时承接 Webhook 和增量拉取，分别使用 Durable Object SQLite、Deno KV、Redis REST 或本地原子文件持久化。完整协议见 `webhome-devkit/docs/应用完整开发文档.md` 的“观影记录同步”章节。
 - **登录态学习**:用户手动开启后学习 Cookie、Token、接口 Jar 网盘登录文件等登录态路径,待确认项可在管理页查看/编辑,并可参与一键同步。
 - **APP 代理**:配置代理地址和域名匹配规则,可按当前站点自动建议代理域名,用于改善特定站点、接口或播放链路的网络访问。
-- **调试日志**:本机和局域网日志查看入口,便于排查播放、代理、站源和 WebHome 相关问题。
+- **调试日志**:本机和局域网日志查看入口,便于排查播放、代理、站源和 WebHome 相关问题;崩溃界面会显示可复制的局域网日志地址,未开启调试日志时也会自动开启临时崩溃会话供下载。
 
 以上能力集中在设置页的"增强功能"入口,手机端和电视端均为独立设置页。
 
@@ -37,6 +42,8 @@ https://github.com/user-attachments/assets/984c274f-8a9b-4857-b641-d251e061f5cc
 ```
 
 ## 文档
+
+按功能模块拆分的接入文档见 [**开发者接入文档**](docs/integration/README.md)，覆盖总配置、点播源、Spider、Result/Vod、直播/EPG/回看、解析器、字幕、弹幕、播放结果、本地代理和扩展包。字段说明以当前仓库实际代码为准。
 
 完整开发说明见 [**应用完整开发文档.md**](webhome-devkit/docs/应用完整开发文档.md),包含:
 
@@ -284,6 +291,10 @@ export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 bash scripts/build_ijk_native.sh --abi arm64-v8a --install
 bash gradlew :app:assembleMobileArm64_v8aRelease -PfastRelease=true
 ```
+
+脚本默认使用 `config/module-default.sh` 全量 FFmpeg 配置，编入 AVI、WMV/ASF、RM/RMVB、VOB 等老容器所需的解复用器与解码器（MPEG-4/DivX/Xvid、MS-MPEG4、WMV1/2/3、VC-1、RV30/40、Cook、AC-3、DTS、MP2 等）。旧的精简配置仍可用 `--module module-lite.sh` 或 `IJK_MODULE=module-lite.sh` 显式选择。全量库会明显增大 `libijkffmpeg.so` 和 APK 体积，这是兼容老视频换来的代价。
+
+为抵消这部分增量，`libsherpa-onnx-jni.so` 已从 `app/src/main/jniLibs` 移除，改为首次使用实时字幕时按 ABI 下载，缓存在应用私有目录 `sherpa-libs/<abi>/`。下载地址是 `https://github.com/llb0/webhtv/releases/download/native-sherpa-v1.13.4/`，会跟随“关于”页配置的 GitHub 加速器依次尝试，失败后回退直链；文件下载完按固定 SHA-256 校验，再通过 `System.load` 加载。arm64 约 22.5 MiB、armeabi-v7a 约 15.4 MiB，因此 APK 在本机只保留当前 ABI 的 IJK 后总体积仍会下降。
 
 Ubuntu 下重建 32 位 IJK：
 

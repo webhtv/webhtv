@@ -18,6 +18,7 @@
 
     <application>
 
+
         <activity
             android:name=".ui.activity.HomeActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
@@ -26,10 +27,6 @@
             android:screenOrientation="fullUser"
             android:theme="@style/Theme.Splash"
             android:windowSoftInputMode="adjustPan">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEARCH" />
             </intent-filter>
@@ -81,11 +78,50 @@
             </intent-filter>
         </activity>
 
+        <activity-alias
+            android:name=".ui.activity.HomeActivityCurrent"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".ui.activity.HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".ui.activity.HomeActivityHistory"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher_history"
+            android:label="@string/app_name"
+            android:roundIcon="@drawable/ic_launcher_history"
+            android:targetActivity=".ui.activity.HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <activity
             android:name=".ui.activity.SearchActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout"
+            android:launchMode="singleTop"
             android:screenOrientation="fullUser"
             android:windowSoftInputMode="adjustPan" />
+
+        <activity
+            android:name=".ui.activity.AppBrandingActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:screenOrientation="fullUser" />
+
+        <activity
+            android:name=".ui.activity.PluginManagerActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:screenOrientation="fullUser" />
 
         <activity
             android:name=".ui.activity.FileActivity"
@@ -99,6 +135,11 @@
 
         <activity
             android:name=".ui.activity.HistoryActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout"
+            android:screenOrientation="fullUser" />
+
+        <activity
+            android:name=".ui.activity.ViewingReportActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout"
             android:screenOrientation="fullUser" />
 
@@ -128,6 +169,46 @@
             android:parentActivityName=".ui.activity.HomeActivity"
             android:screenOrientation="fullUser"
             android:supportsPictureInPicture="true" />
+
+        <activity
+            android:name=".ui.activity.TmdbDetailActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
+            android:parentActivityName=".ui.activity.HomeActivity"
+            android:screenOrientation="fullUser"
+            android:supportsPictureInPicture="true" />
+
+        <activity
+            android:name=".ui.activity.WebThemeDetailActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
+            android:exported="false"
+            android:parentActivityName=".ui.activity.HomeActivity"
+            android:screenOrientation="fullUser" />
+
+        <activity
+            android:name=".ui.activity.TmdbPersonActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
+            android:parentActivityName=".ui.activity.HomeActivity"
+            android:screenOrientation="fullUser" />
+
+        <activity
+            android:name=".ui.activity.AudioActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
+            android:parentActivityName=".ui.activity.HomeActivity"
+            android:screenOrientation="fullUser" />
+
+        <activity
+            android:name=".ui.activity.ReaderShelfActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
+            android:exported="false"
+            android:parentActivityName=".ui.activity.HomeActivity"
+            android:screenOrientation="fullUser" />
+
+        <activity
+            android:name=".ui.activity.SmbBrowserActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
+            android:exported="false"
+            android:parentActivityName=".ui.activity.HomeActivity"
+            android:screenOrientation="fullUser" />
 
         <receiver
             android:name=".receiver.ShortcutReceiver"

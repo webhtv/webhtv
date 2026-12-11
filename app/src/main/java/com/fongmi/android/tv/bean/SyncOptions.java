@@ -18,6 +18,8 @@ public class SyncOptions {
     private boolean history = true;
     @SerializedName("keep")
     private boolean keep = true;
+    @SerializedName("follow")
+    private boolean follow;
     @SerializedName("webHome")
     private boolean webHome = true;
     @SerializedName("settings")
@@ -42,6 +44,20 @@ public class SyncOptions {
         } catch (Exception e) {
             return defaults();
         }
+    }
+
+    private transient boolean basicSync;
+
+    public SyncOptions basicSync(boolean value) { basicSync = value; return this; }
+    public boolean isBasicSync() { return basicSync; }
+    public boolean hasSyncFiles() { return !basicSync && com.fongmi.android.tv.utils.SyncFiles.hasPaths(this); }
+
+    public static SyncOptions fromSync(com.google.gson.JsonObject json) {
+        return new com.google.gson.Gson().fromJson(json, SyncOptions.class);
+    }
+
+    public com.google.gson.JsonObject syncJson() {
+        return com.fongmi.android.tv.server.LanSyncProtocol.options(new com.google.gson.Gson().toJson(this), false);
     }
 
     public boolean isConfig() {
@@ -86,6 +102,15 @@ public class SyncOptions {
 
     public SyncOptions keep(boolean keep) {
         this.keep = keep;
+        return this;
+    }
+
+    public boolean isFollow() {
+        return follow;
+    }
+
+    public SyncOptions follow(boolean follow) {
+        this.follow = follow;
         return this;
     }
 

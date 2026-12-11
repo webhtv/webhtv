@@ -44,12 +44,14 @@ public class UrlUtil {
     }
 
     public static String convert(String url) {
+        if (url == null) return null;
+        url = url.replace("../", "file://").replace("./", "file://tvbox/").replace("clan://", "file://tvbox/");
         String scheme = scheme(url);
         String path = null;
         if ("assets".equals(scheme)) path = "/";
         else if ("file".equals(scheme)) path = "/file/";
         else if ("proxy".equals(scheme)) path = "/proxy?";
-        return path != null ? url.replace(scheme + "://", Server.get().getAddress(path)) : url;
+        return path != null ? url.replace(scheme + "://", Server.get().getAddress(path)) : GithubProxy.apply(url);
     }
 
     public static String getName(String url) {
@@ -57,6 +59,12 @@ public class UrlUtil {
         String path = path(uri);
         String host = host(uri);
         return !path.isEmpty() ? path : !host.isEmpty() ? host : url;
+    }
+
+    public static java.io.File toLocalFile(String url) {
+        if (url == null) return null;
+        if (url.startsWith("http") || url.startsWith("content")) return null;
+        return com.github.catvod.utils.Path.local(url);
     }
 
     public static String fixHeader(String key) {

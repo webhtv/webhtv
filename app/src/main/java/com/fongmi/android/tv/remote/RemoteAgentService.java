@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat;
 
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.setting.AppBranding;
 import com.fongmi.android.tv.utils.Notify;
 
 public class RemoteAgentService extends Service {
@@ -60,6 +61,10 @@ public class RemoteAgentService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (com.fongmi.android.tv.utils.AppExitGuard.pending()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;
@@ -106,7 +111,7 @@ public class RemoteAgentService extends Service {
 
     private Notification notification() {
         return new NotificationCompat.Builder(this, Notify.DEFAULT)
-                .setSmallIcon(R.drawable.ic_notification)
+                .setSmallIcon(AppBranding.notificationIcon())
                 .setContentTitle(getString(R.string.remote_trust_notification_title))
                 .setContentText(RemoteStore.summary(this))
                 .setOngoing(true)

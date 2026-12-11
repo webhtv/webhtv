@@ -9,6 +9,8 @@ import android.view.View;
 
 public class MiniProgressView extends View {
 
+    private static final int PROGRESS_BLUE = Color.rgb(33, 150, 243);
+
     private final Paint trackPaint;
     private final Paint playedPaint;
 
@@ -26,16 +28,19 @@ public class MiniProgressView extends View {
     public MiniProgressView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        trackPaint.setColor(Color.WHITE);
-        trackPaint.setAlpha(48);
+        trackPaint.setColor(PROGRESS_BLUE);
+        trackPaint.setAlpha(72);
         playedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        playedPaint.setColor(Color.WHITE);
-        playedPaint.setAlpha(230);
+        playedPaint.setColor(PROGRESS_BLUE);
+        playedPaint.setAlpha(240);
     }
 
     public void setProgress(long position, long duration) {
-        this.duration = Math.max(0, duration);
-        this.position = Math.max(0, Math.min(position, this.duration));
+        duration = Math.max(0, duration);
+        position = Math.max(0, Math.min(position, duration));
+        if (this.position == position && this.duration == duration) return;
+        this.duration = duration;
+        this.position = position;
         invalidate();
     }
 
@@ -46,8 +51,9 @@ public class MiniProgressView extends View {
         int width = getWidth();
         int height = getHeight();
         if (width <= 0 || height <= 0) return;
-        canvas.drawRect(0, 0, width, height, trackPaint);
+        float top = Math.max(0, height - 1.5f * getResources().getDisplayMetrics().density);
+        canvas.drawRect(0, top, width, height, trackPaint);
         float playedWidth = width * (position / (float) duration);
-        if (playedWidth > 0) canvas.drawRect(0, 0, playedWidth, height, playedPaint);
+        if (playedWidth > 0) canvas.drawRect(0, top, playedWidth, height, playedPaint);
     }
 }

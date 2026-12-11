@@ -6,12 +6,40 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <com.fongmi.android.tv.ui.custom.ContextWallImageView
-        android:id="@+id/contextWall"
+    <!-- ProgressLayout 只管理这一层，保持内部 GONE 状态并让最终页面整体一次淡入。 -->
+    <RelativeLayout
+        android:id="@+id/videoPageContent"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+    <!-- TMDB背景幻灯片层 -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:importantForAccessibility="no"
-        android:visibility="gone" />
+        android:layout_alignParentTop="true"
+        android:layout_alignParentBottom="true">
+
+        <androidx.viewpager2.widget.ViewPager2
+            android:id="@+id/backdropPager"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+        <com.fongmi.android.tv.ui.custom.ContextWallImageView
+            android:id="@+id/contextWall"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
+
+        <!-- 渐变遮罩 -->
+        <View
+            android:id="@+id/backdropMask"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_backdrop_gradient" />
+
+    </FrameLayout>
 
     <FrameLayout
         android:id="@+id/video"
@@ -34,6 +62,18 @@
             android:layout_height="match_parent"
             app:surface_type="none" />
 
+        <!-- 关闭「点播自动播放」后的待播态：预览位显示影片封面，而不是停留在没有画面的空黑框。
+             叠在 exo 之上、音频封面层之下；不可聚焦、不吞触摸，避免成为遥控器焦点死角。 -->
+        <ImageView
+            android:id="@+id/videoCover"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="false"
+            android:focusable="false"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
         <FrameLayout
             android:id="@+id/audioStage"
             android:layout_width="match_parent"
@@ -45,6 +85,7 @@
             android:paddingTop="20dp"
             android:paddingEnd="44dp"
             android:paddingBottom="14dp"
+            android:saveEnabled="false"
             android:visibility="gone"
             tools:visibility="visible">
 
@@ -98,7 +139,7 @@
                             android:ellipsize="end"
                             android:gravity="center"
                             android:maxLines="2"
-                            android:textColor="@color/white"
+                            android:textColor="?attr/webhtvColorOnWallpaper"
                             android:textSize="22sp"
                             android:textStyle="bold"
                             tools:text="八段锦口令音乐" />
@@ -551,7 +592,7 @@
         android:layout_marginEnd="24dp"
         android:layout_toEndOf="@+id/video"
         android:singleLine="true"
-        android:textColor="@color/white"
+        android:textColor="?attr/webhtvColorOnWallpaper"
         android:textSize="24sp"
         tools:text="慶餘年第二季" />
 
@@ -565,7 +606,7 @@
         android:layout_marginTop="6dp"
         android:layout_marginEnd="24dp"
         android:singleLine="true"
-        android:textColor="@color/white"
+        android:textColor="?attr/webhtvColorOnWallpaper"
         android:textSize="16sp"
         tools:text="更新到第二季" />
 
@@ -586,7 +627,7 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="12dp"
             android:singleLine="true"
-            android:textColor="@color/white"
+            android:textColor="?attr/webhtvColorOnWallpaper"
             android:textSize="16sp"
             tools:text="站源：泥巴" />
 
@@ -597,7 +638,7 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="12dp"
             android:singleLine="true"
-            android:textColor="@color/white"
+            android:textColor="?attr/webhtvColorOnWallpaper"
             android:textSize="16sp"
             tools:text="年份：2022" />
 
@@ -608,7 +649,7 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="12dp"
             android:singleLine="true"
-            android:textColor="@color/white"
+            android:textColor="?attr/webhtvColorOnWallpaper"
             android:textSize="16sp"
             tools:text="地區：台灣" />
 
@@ -618,7 +659,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:singleLine="true"
-            android:textColor="@color/white"
+            android:textColor="?attr/webhtvColorOnWallpaper"
             android:textSize="16sp"
             tools:text="類型：科幻" />
 
@@ -634,10 +675,39 @@
         android:layout_marginTop="6dp"
         android:layout_marginEnd="24dp"
         android:nextFocusDown="@id/actor"
+        android:ellipsize="end"
         android:singleLine="true"
-        android:textColor="@color/white"
+        android:textColor="?attr/webhtvColorOnWallpaper"
         android:textSize="16sp"
         tools:text="導演：FongMi" />
+
+    <!--
+        简介预览：撑满「导演/演员行」与底部按钮行之间的空间，超出的部分由运行时按
+        可用高度夹取行数（getTmdbOverviewMaxLines），点「简介」按钮看全文。
+        锚点取 @id/actor 而不是 @id/director：原生增强/TMDB 里 actor 被
+        suppressTmdbNativeTextFields() 压成 GONE，RelativeLayout 会把 GONE 锚点折叠到自身位置，
+        这里因此仍落在导演行下方；影视原生(DIRECT) 模式下 actor 可见，简介接在演员行下方，
+        不再与演员行重叠。
+    -->
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/tmdbOverview"
+        style="@style/Video.ContextText"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_below="@+id/actor"
+        android:layout_above="@+id/row2"
+        android:layout_alignStart="@+id/name"
+        android:layout_alignParentEnd="true"
+        android:layout_marginTop="6dp"
+        android:layout_marginEnd="24dp"
+        android:layout_marginBottom="8dp"
+        android:ellipsize="end"
+        android:gravity="top"
+        android:paddingBottom="4dp"
+        android:textColor="?attr/webhtvColorOnWallpaper"
+        android:textSize="16sp"
+        android:visibility="gone"
+        tools:text="简介：这是一段剧情简介……" />
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/actor"
@@ -651,111 +721,174 @@
         android:ellipsize="end"
         android:maxLines="2"
         android:nextFocusDown="@id/content"
-        android:textColor="@color/white"
+        android:textColor="?attr/webhtvColorOnWallpaper"
         android:textSize="16sp"
         tools:text="演員：FongMi" />
 
-    <androidx.appcompat.widget.LinearLayoutCompat
+    <HorizontalScrollView
         android:id="@+id/row2"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_alignStart="@+id/name"
+        android:layout_alignParentEnd="true"
         android:layout_alignBottom="@+id/video"
-        android:orientation="horizontal">
+        android:layout_marginEnd="24dp"
+        android:fillViewport="false"
+        android:overScrollMode="never"
+        android:scrollbars="none">
 
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/content"
+        <androidx.appcompat.widget.LinearLayoutCompat
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="16dp"
-            android:background="@drawable/selector_video_item"
-            android:drawablePadding="6dp"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
             android:gravity="center"
-            android:nextFocusUp="@id/actor"
-            android:nextFocusDown="@id/flag"
-            android:singleLine="true"
-            android:text="@string/detail_desc"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            app:drawableStartCompat="@drawable/ic_detail_desc" />
+            android:orientation="horizontal">
 
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/shortDisplay"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="16dp"
-            android:background="@drawable/selector_video_item"
-            android:drawablePadding="6dp"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:gravity="center"
-            android:nextFocusUp="@id/actor"
-            android:nextFocusDown="@id/flag"
-            android:singleLine="true"
-            android:text="@string/play_short_display"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            app:drawableStartCompat="@drawable/ic_detail_short_display" />
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/content"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/selector_video_item"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:nextFocusUp="@id/actor"
+                android:nextFocusDown="@id/tmdbCast"
+                android:singleLine="true"
+                android:text="@string/detail_desc"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="16sp"
+                app:drawableStartCompat="@drawable/ic_detail_desc" />
 
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/search"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="16dp"
-            android:background="@drawable/selector_video_item"
-            android:drawablePadding="6dp"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:gravity="center"
-            android:nextFocusUp="@id/actor"
-            android:nextFocusDown="@id/flag"
-            android:singleLine="true"
-            android:text="@string/play_search"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            app:drawableStartCompat="@drawable/ic_action_search" />
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/shortDisplay"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/selector_video_item"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:nextFocusUp="@id/actor"
+                android:nextFocusDown="@id/flag"
+                android:singleLine="true"
+                android:text="@string/play_short_display"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="16sp"
+                app:drawableStartCompat="@drawable/ic_detail_short_display" />
 
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/keep"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="16dp"
-            android:background="@drawable/selector_video_item"
-            android:drawablePadding="6dp"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:gravity="center"
-            android:nextFocusUp="@id/actor"
-            android:nextFocusDown="@id/flag"
-            android:singleLine="true"
-            android:text="@string/keep"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            app:drawableStartCompat="@drawable/ic_detail_keep_off" />
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/searchDetail"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/selector_video_item"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:nextFocusRight="@id/keep"
+                android:nextFocusUp="@id/actor"
+                android:nextFocusDown="@id/flag"
+                android:singleLine="true"
+                android:text="@string/play_search"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="16sp"
+                app:drawableStartCompat="@drawable/ic_action_search" />
 
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/change1"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@drawable/selector_video_item"
-            android:drawablePadding="6dp"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:gravity="center"
-            android:nextFocusRight="@id/change1"
-            android:nextFocusUp="@id/actor"
-            android:nextFocusDown="@id/flag"
-            android:singleLine="true"
-            android:text="@string/play_change"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            app:drawableStartCompat="@drawable/ic_detail_change" />
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/change1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/selector_video_item"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:nextFocusRight="@id/keep"
+                android:nextFocusUp="@id/actor"
+                android:nextFocusDown="@id/tmdbCast"
+                android:singleLine="true"
+                android:text="@string/play_change"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="16sp"
+                android:visibility="gone"
+                app:drawableStartCompat="@drawable/ic_detail_change" />
 
-    </androidx.appcompat.widget.LinearLayoutCompat>
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/keep"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/selector_video_item"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:nextFocusLeft="@id/searchDetail"
+                android:nextFocusUp="@id/actor"
+                android:nextFocusDown="@id/tmdbCast"
+                android:singleLine="true"
+                android:text="@string/keep"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="16sp"
+                app:drawableStartCompat="@drawable/ic_detail_keep_off" />
 
-    <androidx.appcompat.widget.LinearLayoutCompat
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/following"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/selector_video_item"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:visibility="gone"
+                android:nextFocusLeft="@id/keep"
+                android:nextFocusRight="@id/tmdbRematch"
+                android:nextFocusUp="@id/actor"
+                android:nextFocusDown="@id/tmdbCast"
+                android:singleLine="true"
+                android:text="@string/following_add"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="16sp"
+                app:drawableStartCompat="@drawable/ic_home_following" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/tmdbRematch"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/selector_video_item"
+                android:drawablePadding="6dp"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:nextFocusLeft="@id/keep"
+                android:nextFocusUp="@id/actor"
+                android:nextFocusDown="@id/tmdbCast"
+                android:singleLine="true"
+                android:text="@string/detail_tmdb_rematch"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="16sp"
+                android:visibility="gone"
+                app:drawableStartCompat="@drawable/ic_action_search" />
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+    </HorizontalScrollView>
+
+    <androidx.core.widget.NestedScrollView
         android:id="@+id/scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -763,54 +896,536 @@
         android:layout_alignParentBottom="true"
         android:clipChildren="true"
         android:clipToPadding="true"
-        android:orientation="vertical"
-        android:paddingBottom="8dp">
+        android:fillViewport="true"
+        android:paddingBottom="8dp"
+        android:scrollbars="none">
 
-        <androidx.leanback.widget.HorizontalGridView
-            android:id="@+id/flag"
+        <androidx.appcompat.widget.LinearLayoutCompat
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:visibility="gone"
-            tools:visibility="visible" />
+            android:orientation="vertical">
+
+            <!--
+                插件入口。电视端详情页就是本布局（VideoActivity），不是手机那份
+                activity_tmdb_detail.xml——这一点曾经导致插件行加错了文件、电视上永远不出现。
+                没有已装载插件时整行 GONE，不留空白标题。
+            -->
+            <androidx.appcompat.widget.LinearLayoutCompat
+                android:id="@+id/pluginHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/pluginTitle"
+                    style="@style/Shadow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/detail_plugin"
+                    android:textColor="?attr/webhtvColorOnWallpaper"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+            </androidx.appcompat.widget.LinearLayoutCompat>
+
+            <HorizontalScrollView
+                android:id="@+id/pluginScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:clipToPadding="false"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/pluginRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:paddingStart="24dp"
+                    android:paddingEnd="24dp" />
+            </HorizontalScrollView>
+
+            <!-- 线路选择 -->
+            <androidx.leanback.widget.HorizontalGridView
+                android:id="@+id/flag"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="12dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:visibility="gone"
+                tools:visibility="visible" />
+
+            <!-- 清晰度选择 -->
+            <androidx.leanback.widget.HorizontalGridView
+                android:id="@+id/quality"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:nestedScrollingEnabled="false" android:nextFocusDown="@id/part"
+                android:visibility="gone"
+                tools:visibility="visible" />
+
+            <!-- 数组解析 -->
+            <androidx.leanback.widget.HorizontalGridView
+                android:id="@+id/array"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/episodeHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:visibility="gone">
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/episodeTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/selector_video_item"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="false"
+                    android:gravity="center"
+                    android:minHeight="40dp"
+                    android:minWidth="112dp"
+                    android:nextFocusRight="@id/episodeReverse"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="@string/detail_episode"
+                    android:textColor="?attr/webhtvColorOnWallpaper"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/episodeReverse"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/selector_video_item"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:gravity="center"
+                    android:minWidth="76dp"
+                    android:nextFocusLeft="@id/episodeTitle"
+                    android:text="@string/detail_episode_reverse"
+                    android:textColor="?attr/webhtvColorOnWallpaper"
+                    android:textSize="16sp" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/episodeViewMode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/selector_video_item"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:gravity="center"
+                    android:minWidth="76dp"
+                    android:text="@string/detail_episode_view_grid"
+                    android:textColor="?attr/webhtvColorOnWallpaper"
+                    android:textSize="16sp" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/episodeFileName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/selector_video_item"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:gravity="center"
+                    android:minWidth="76dp"
+                    android:text="@string/detail_episode_file_name_original"
+                    android:textColor="?attr/webhtvColorOnWallpaper"
+                    android:textSize="16sp" />
+
+            </LinearLayout>
+
+            <!-- 选集列表容器 - 支持TMDB加载动画 -->
+            <FrameLayout
+                android:id="@+id/episodeContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:visibility="gone">
+
+                <!-- 选集列表 - 改为横向滚动 -->
+                <androidx.leanback.widget.HorizontalGridView
+                    android:id="@+id/episode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:paddingStart="24dp"
+                    android:paddingEnd="24dp" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/episodeGrid"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:nestedScrollingEnabled="false"
+                    android:paddingStart="24dp"
+                    android:paddingEnd="24dp"
+                    android:visibility="gone" />
+
+                <!-- TMDB加载指示器 -->
+                <LinearLayout
+                    android:id="@+id/episodeLoadingIndicator"
+                    android:layout_width="match_parent"
+                    android:layout_height="160dp"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:paddingStart="24dp"
+                    android:paddingEnd="24dp"
+                    android:visibility="gone">
+
+                    <ProgressBar
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:indeterminateTint="?attr/webhtvColorOnWallpaper" />
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="@string/tmdb_loading_episodes"
+                        android:textColor="@color/webhtv_color_player_control_muted"
+                        android:textSize="14sp" />
+
+                </LinearLayout>
+
+            </FrameLayout>
+
+            <!-- TMDB 多来源评分（TMDB / IMDb / 烂番茄 / Metacritic 等），放在演员区上方 -->
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/tmdbOmdbRatingsLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="24dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="8dp"
+                android:text="@string/tmdb_ratings_label"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <androidx.appcompat.widget.LinearLayoutCompat
+                android:id="@+id/tmdbOmdbRatings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:orientation="horizontal"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:visibility="gone" />
+
+        <!-- TMDB 演员 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbCastLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_cast_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <androidx.leanback.widget.HorizontalGridView
-            android:id="@+id/quality"
+            android:id="@+id/tmdbCast"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
+            android:layout_marginBottom="16dp"
             android:clipChildren="false"
             android:clipToPadding="false"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:visibility="gone"
-            tools:visibility="visible" />
-
-        <androidx.leanback.widget.HorizontalGridView
-            android:id="@+id/array"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:clipChildren="false"
-            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/tmdbPhotos"
             android:paddingStart="24dp"
             android:paddingEnd="24dp"
             android:visibility="gone" />
 
-        <androidx.leanback.widget.VerticalGridView
-            android:id="@+id/episode"
+        <!-- TMDB 剧照 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbPhotosLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_photos_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tmdbPhotos"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:clipChildren="true"
-            android:clipToPadding="true"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/tmdbPosters"
+            android:nextFocusUp="@id/tmdbCast"
             android:paddingStart="24dp"
             android:paddingEnd="24dp"
-            android:paddingBottom="8dp"
+            android:visibility="gone" />
+
+        <!-- TMDB 海报 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbPostersLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_posters_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tmdbPosters"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/tmdbRelatedVideos"
+            android:nextFocusUp="@id/tmdbPhotos"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:visibility="gone" />
+
+        <!-- TMDB related videos -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbRelatedVideosLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_related_videos_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tmdbRelatedVideos"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/tmdbCrew"
+            android:nextFocusUp="@id/tmdbPosters"
+            android:paddingStart="24dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="24dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone" />
+
+
+
+        <!-- TMDB 主创团队 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbCrewLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_crew_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tmdbCrew"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/tmdbRecommendations"
+            android:nextFocusUp="@id/tmdbRelatedVideos"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:visibility="gone" />
+
+        <!-- TMDB 猜你喜欢 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbRecommendationsLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_recommendations_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tmdbRecommendations"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/tmdbPersonalTmdbRecommendations"
+            android:nextFocusUp="@id/tmdbCrew"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:visibility="gone" />
+
+        <!-- 个性推荐 · TMDB -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbPersonalTmdbRecommendationsLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_personal_recommendations_tmdb_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tmdbPersonalTmdbRecommendations"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/tmdbPersonalDoubanRecommendations"
+            android:nextFocusUp="@id/tmdbRecommendations"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:visibility="gone" />
+
+        <!-- 个性推荐 · 豆瓣 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbPersonalDoubanRecommendationsLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_personal_recommendations_douban_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tmdbPersonalDoubanRecommendations"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/tmdbPersonalAiRecommendations"
+            android:nextFocusUp="@id/tmdbPersonalTmdbRecommendations"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:visibility="gone" />
+
+        <!-- 个性推荐 · 智能 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbPersonalAiRecommendationsLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/tmdb_personal_recommendations_ai_label"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/tmdbPersonalAiRecommendations"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
+            android:focusable="true"
+            android:nextFocusDown="@id/quick"
+            android:nextFocusUp="@id/tmdbPersonalDoubanRecommendations"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tmdbPersonalAiReason"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="24dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="24dp"
+            android:layout_marginBottom="16dp"
+            android:ellipsize="end"
+            android:lineSpacingExtra="2dp"
+            android:maxLines="2"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="15sp"
             android:visibility="gone" />
 
         <androidx.leanback.widget.HorizontalGridView
@@ -820,8 +1435,7 @@
             android:layout_marginBottom="12dp"
             android:clipChildren="false"
             android:clipToPadding="false"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
+            android:paddingStart="24dp" android:paddingEnd="24dp"
             android:visibility="gone" />
 
         <androidx.leanback.widget.HorizontalGridView
@@ -835,5 +1449,10 @@
             android:paddingEnd="24dp"
             android:visibility="gone" />
 
-    </androidx.appcompat.widget.LinearLayoutCompat>
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+    </androidx.core.widget.NestedScrollView>
+
+    </RelativeLayout>
+
 </com.fongmi.android.tv.ui.custom.ProgressLayout>

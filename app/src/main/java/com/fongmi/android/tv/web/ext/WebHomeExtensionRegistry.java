@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,6 +34,15 @@ public class WebHomeExtensionRegistry {
     private static final String PREF_ENABLED = "web_home_ext_enabled_";
     private static final int SITE_ORDER_BASE = 10000;
     private static final int USER_ORDER_BASE = 20000;
+    private static final String BUILTIN_ADBLOCK_ID = "webhome-adblock";
+    private static final String BUILTIN_SNIFFER_ID = "webhome-media-sniffer";
+    /** 加密后的内置脚本资源，文件名不带用途，内容由 WebHomeAssetCipher 解密。 */
+    private static final String BUILTIN_ADBLOCK_ASSET = "webhome/r/xa";
+    private static final String BUILTIN_SNIFFER_ASSET = "webhome/r/xb";
+    private static final String BUILTIN_ADBLOCK_MARKER = "_FM_AD_KEYS";
+    private static final String BUILTIN_SNIFFER_MARKER = "fm_sniffer_v3";
+    private static final String BUILTIN_ADBLOCK_VERSION = "3.51.6";
+    private static final String BUILTIN_SNIFFER_VERSION = "3.11.0";
 
     private final Map<String, List<WebHomeExtension>> ready;
     private final Map<String, WebHomeExtension> installed;
@@ -77,25 +87,22 @@ public class WebHomeExtensionRegistry {
             globalExtensions = Collections.emptyList();
             globalLoaded = false;
             ready.clear();
-            installed.clear();
-            states.clear();
+            // 不清 installed/states：设置页在站点首页为空时也要能列出已加载的配置脚本。
             event("sources updated");
         }
     }
 
     public void prepare(Site site, Runnable callback) {
-        if (site == null || site.isEmpty()) {
-            if (callback != null) App.post(callback);
-            return;
-        }
-        String siteKey = site.getKey();
+        String siteKey = site == null || site.isEmpty() ? "" : site.getKey();
         if (!Setting.isWebHomeExtension()) {
-            ready.remove(siteKey);
+            if (!TextUtils.isEmpty(siteKey)) ready.remove(siteKey);
             if (callback != null) App.post(callback);
             return;
         }
-        if (!hasGlobalSources() && WebHomeExtensionSourceStore.enabledCount() == 0 && isEmpty(site.getExtensions())) {
-            ready.remove(siteKey);
+        boolean hasSite = !TextUtils.isEmpty(siteKey);
+        if (!hasGlobalSources() && WebHomeExtensionSourceStore.enabledCount() == 0
+                && (!hasSite || isEmpty(site.getExtensions())) && !hasBuiltinExtensions()) {
+            if (hasSite) ready.remove(siteKey);
             installed.clear();
             if (callback != null) App.post(callback);
             return;
@@ -103,12 +110,12 @@ public class WebHomeExtensionRegistry {
         Task.execute(() -> {
             try {
                 List<WebHomeExtension> items = load(site);
-                ready.put(siteKey, items);
-                SpiderDebug.log("webhome-ext", "prepared site=%s matched=%s ready=%s", siteKey, lastMatchedCount, items.size());
+                if (hasSite) ready.put(siteKey, items);
+                SpiderDebug.log("webhome-ext", "prepared site=%s matched=%s ready=%s", TextUtils.isEmpty(siteKey) ? "-" : siteKey, lastMatchedCount, items.size());
             } catch (Throwable e) {
-                ready.remove(siteKey);
+                if (hasSite) ready.remove(siteKey);
                 event("prepare failed " + e.getMessage());
-                SpiderDebug.log("webhome-ext", "prepare failed site=%s error=%s", siteKey, e.getMessage());
+                SpiderDebug.log("webhome-ext", "prepare failed site=%s error=%s", TextUtils.isEmpty(siteKey) ? "-" : siteKey, e.getMessage());
             } finally {
                 if (callback != null) App.post(callback);
             }
@@ -178,6 +185,7 @@ public class WebHomeExtensionRegistry {
         }
     }
 
+
     public void recordInject(WebHomeExtension extension, String siteKey, String targetRunAt) {
         State state = state(extension.getId());
         state.siteKey = siteKey;
@@ -203,11 +211,12 @@ public class WebHomeExtensionRegistry {
     }
 
     private List<WebHomeExtension> load(Site site) {
-        String siteKey = site.getKey();
+        String siteKey = site == null || site.isEmpty() ? "" : site.getKey();
         List<WebHomeExtension> all = new ArrayList<>();
         all.addAll(loadGlobalExtensions());
-        all.addAll(loadSiteExtensions(site));
+        if (!TextUtils.isEmpty(siteKey)) all.addAll(loadSiteExtensions(site));
         all.addAll(loadUserExtensions(site));
+        all.addAll(loadBuiltinExtensions(all));
         installed.clear();
         rememberInstalled(all);
 
@@ -275,16 +284,57 @@ public class WebHomeExtensionRegistry {
     private List<WebHomeExtension> loadUserExtensions(Site site) {
         List<WebHomeExtension> result = new ArrayList<>();
         Order order = new Order(USER_ORDER_BASE);
+        String siteKey = site == null || site.isEmpty() ? "" : site.getKey();
         for (WebHomeExtensionSourceStore.Entry entry : WebHomeExtensionSourceStore.enabledEntries()) {
             try {
-                if (!entry.matches(site.getKey())) continue;
-                loadElement(result, WebHomeExtensionSourceStore.parse(entry.getRaw()), site.getKey(), "", true, true, order);
+                if (!TextUtils.isEmpty(siteKey) && !entry.matches(siteKey)) continue;
+                loadElement(result, WebHomeExtensionSourceStore.parse(entry.getRaw()), siteKey, "", true, true, order);
             } catch (Throwable e) {
                 event("user source skipped " + e.getMessage());
-                SpiderDebug.log("webhome-ext", "user source skipped id=%s site=%s error=%s", entry.getId(), site.getKey(), e.getMessage());
+                SpiderDebug.log("webhome-ext", "user source skipped id=%s site=%s error=%s", entry.getId(), siteKey, e.getMessage());
             }
         }
         return result;
+    }
+
+    /**
+     * 内置兜底：外部配置（全局/站点/用户源）里已经有 adblock 或 sniffer 时，
+     * 完全以配置为准；只有没有时才把 APK assets 里的脚本挂成扩展。
+     * 这样配置可以随时外置更新，断网/配置缺失时仍有内置脚本可用。
+     */
+    private List<WebHomeExtension> loadBuiltinExtensions(List<WebHomeExtension> configured) {
+        List<WebHomeExtension> result = new ArrayList<>();
+        if (Setting.isWebHomeAdblock() && !hasConfiguredExtension(configured, BUILTIN_ADBLOCK_ID, "adblock", BUILTIN_ADBLOCK_MARKER)) {
+            WebHomeExtension extension = WebHomeExtension.builtin(BUILTIN_ADBLOCK_ID, "WebHome 广告过滤（内置）", BUILTIN_ADBLOCK_VERSION, WebHomeExtension.RUN_AT_START, BUILTIN_ADBLOCK_ASSET);
+            if (extension != null) {
+                result.add(extension);
+                SpiderDebug.log("webhome-ext", "builtin adblock used");
+            }
+        }
+        if (Setting.isWebHomeSniffer() && !hasConfiguredExtension(configured, BUILTIN_SNIFFER_ID, "sniffer", BUILTIN_SNIFFER_MARKER)) {
+            WebHomeExtension extension = WebHomeExtension.builtin(BUILTIN_SNIFFER_ID, "WebHome 媒体嗅探（内置）", BUILTIN_SNIFFER_VERSION, WebHomeExtension.RUN_AT_START, BUILTIN_SNIFFER_ASSET);
+            if (extension != null) {
+                result.add(extension);
+                SpiderDebug.log("webhome-ext", "builtin sniffer used");
+            }
+        }
+        return result;
+    }
+
+    private boolean hasConfiguredExtension(List<WebHomeExtension> configured, String id, String keyword, String marker) {
+        for (WebHomeExtension extension : configured) {
+            if (extension == null) continue;
+            String extId = extension.getId() == null ? "" : extension.getId().toLowerCase(Locale.ROOT);
+            String source = extension.getSourceUrl() == null ? "" : extension.getSourceUrl().toLowerCase(Locale.ROOT);
+            if (extId.equals(id) || extId.contains(keyword)) return true;
+            if (source.contains(id) || source.contains(keyword)) return true;
+            if (extension.containsScript(marker)) return true;
+        }
+        return false;
+    }
+
+    private boolean hasBuiltinExtensions() {
+        return Setting.isWebHomeAdblock() || Setting.isWebHomeSniffer();
     }
 
     private void loadElement(List<WebHomeExtension> result, JsonElement element, String siteKey, String baseUrl, boolean siteScoped, boolean defaultEnabled, Order order) {
@@ -495,7 +545,10 @@ public class WebHomeExtensionRegistry {
     }
 
     private int sourceCount(Site site) {
-        return WebHomeExtensionSourceStore.enabledCount(site.getKey()) + elements(globalSources).size() + elements(site.getExtensions()).size();
+        String siteKey = site == null || site.isEmpty() ? "" : site.getKey();
+        return (TextUtils.isEmpty(siteKey) ? WebHomeExtensionSourceStore.enabledCount() : WebHomeExtensionSourceStore.enabledCount(siteKey))
+                + elements(globalSources).size()
+                + (site == null || site.isEmpty() ? 0 : elements(site.getExtensions()).size());
     }
 
     private State state(String id) {

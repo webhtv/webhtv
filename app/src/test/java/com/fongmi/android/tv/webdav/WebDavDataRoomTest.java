@@ -1,0 +1,172 @@
+package com.fongmi.android.tv.webdav;
+
+import android.content.Context;
+import android.system.Os;
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.bean.Backup;
+import com.github.catvod.Init;
+import com.github.catvod.utils.Prefers;
+import androidx.room.Room;
+import com.fongmi.android.tv.db.AppDatabase;
+import com.google.gson.JsonObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import java.util.*;
+import static org.junit.Assert.*;
+import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=28, application=WebDavDataRoomTest.TestApplication.class)
+public class WebDavDataRoomTest {
+    public static class TestApplication extends App { @Override public void onCreate() { Init.set(this); } }
+    @Test public void relayPortableUpdatePersistsWithoutCloningTrust()throws Exception{
+        RuntimeEnvironment.getApplication();
+        com.fongmi.android.tv.remote.RemoteStore.clear();
+        com.fongmi.android.tv.remote.RemoteModels.RemoteProfile profile=com.fongmi.android.tv.remote.RemoteStore.prepareProfile("https://relay.example",true,true);
+        String device=profile.deviceId,token=profile.deviceToken;
+        WebDavDataAndroidStore store=new WebDavDataAndroidStore();
+        JsonObject portable=WebDavDataAdapterTest.row("{'serverOrigin':'https://relay.example','serverUrl':'https://relay.example/path','enabled':false,'keepOnline':false}");
+        store.relay(portable);com.fongmi.android.tv.remote.RemoteStore.reloadFromFile();
+        profile=com.fongmi.android.tv.remote.RemoteStore.getProfileByOrigin("https://relay.example");
+        assertEquals(device,profile.deviceId);assertEquals(token,profile.deviceToken);assertFalse(profile.enabled);assertFalse(profile.keepOnline);
+        assertEquals(portable,store.relays().get(0));
+        assertTrue(com.github.catvod.utils.Prefers.getPrefers().contains("remote_trust_store"));
+    }
+    @Test public void realPreferenceLateChangesAndCancellationDoNotOverwriteLatest() throws Exception {
+        for (int scenario = 0; scenario < 3; scenario++) {
+            final int mode = scenario;
+            android.content.SharedPreferences real = RuntimeEnvironment.getApplication().getSharedPreferences("late-" + scenario, 0);
+            real.edit().putString("wall", "baseline").commit();
+            java.util.concurrent.atomic.AtomicBoolean allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+            java.util.concurrent.atomic.AtomicInteger commits = new java.util.concurrent.atomic.AtomicInteger();
+            android.content.SharedPreferences wrapped = (android.content.SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class[]{android.content.SharedPreferences.class}, (proxy, method, args) -> {
+                        if (!method.getName().equals("edit")) return method.invoke(real, args);
+                        android.content.SharedPreferences.Editor editor = real.edit();
+                        return java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(), new Class[]{android.content.SharedPreferences.Editor.class}, (p, m, a) -> {
+                            Object result = m.invoke(editor, a);
+                            if (m.getName().equals("putString")) {
+                                if (mode == 0) real.edit().putString("wall", "latest").commit();
+                                if (mode == 1) allowed.set(false);
+                            }
+                            if (m.getName().equals("commit")) {
+                                commits.incrementAndGet();
+                                if (mode == 2) { real.edit().putString("wall", "latest").commit(); allowed.set(false); }
+                            }
+                            return result instanceof android.content.SharedPreferences.Editor ? p : result;
+                        });
+                    });
+            WebDavDataAndroidStore store = new WebDavDataAndroidStore(null, wrapped);
+            try {
+                store.preference("wall", "remote", "baseline", () -> { if (!allowed.get()) throw new IllegalStateException("Cancelled"); });
+                assertEquals(2, mode);
+            } catch (IllegalStateException expected) { assertTrue(mode < 2); }
+            assertEquals(mode == 1 ? "baseline" : "latest", real.getString("wall", ""));
+            assertEquals(mode == 2 ? 1 : 0, commits.get());
+        }
+    }
+    @Test public void realRelayLateCancellationPreservesAlreadyLinearizedEffect() throws Exception {
+        com.fongmi.android.tv.remote.RemoteStore.clear();
+        WebDavDataAndroidStore store = new WebDavDataAndroidStore();
+        JsonObject row = WebDavDataAdapterTest.row("{'serverOrigin':'https://late.example','serverUrl':'https://late.example','enabled':true,'keepOnline':false}");
+        java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            store.relay(row, null, () -> { if (checks.incrementAndGet() == 3) throw new IllegalStateException("Cancelled after prepareProfile"); });
+            fail("Cancellation must prevent the following commit");
+        } catch (IllegalStateException expected) { assertEquals(3, checks.get()); }
+        assertEquals(row, store.relays().get(0));
+    }
+    @Test public void realSqliteSequenceRemapAndGenerationSurviveReopen()throws Exception{
+        Context context=RuntimeEnvironment.getApplication();String name="webdav-room-"+UUID.randomUUID();
+        AppDatabase db=Room.databaseBuilder(context,AppDatabase.class,name).allowMainThreadQueries().build();
+        try{
+            WebDavDataAndroidStore store=new WebDavDataAndroidStore(db,context.getSharedPreferences(name,0));
+            store.preference("viewing_record_sync_enabled",true);
+            WebDavDataAdapterTest.Store remote=new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(remote,7,"https://source",0);WebDavDataAdapterTest.history(remote,7);
+            WebDavDataAdapter adapter=new WebDavDataAdapter(store);
+            Set<WebDavModule> history=WebDavDataAdapterTest.scope(WebDavModule.HISTORY);
+            WebDavSnapshot from=new WebDavDataAdapter(remote).capture(history);
+            WebDavApplyResult result=adapter.apply(from.items,Collections.emptySet(),adapter.capture(history));
+            assertEquals(result.warnings.toString(),1,result.applied.size());
+            int cid=integer(store.rows("Config").get(0),"id");assertNotEquals(7,cid);assertEquals(cid,integer(store.rows("History").get(0),"cid"));
+            WebDavSnapshot captured=adapter.capture(history);String binding=captured.items.values().iterator().next().binding;
+            assertFalse(binding.isEmpty());assertTrue(captured.activeBindings.contains(binding));
+            db.close();db=Room.databaseBuilder(context,AppDatabase.class,name).allowMainThreadQueries().build();
+            store=new WebDavDataAndroidStore(db,context.getSharedPreferences(name,0));adapter=new WebDavDataAdapter(store);
+            assertTrue(adapter.capture(history).activeBindings.contains(binding));
+            store.delete("History",store.rows("History").get(0));assertTrue(adapter.capture(history).activeBindings.contains(binding));
+            JsonObject config=store.rows("Config").get(0);store.delete("Config",config);config.remove("id");store.put("Config",config,null);
+            assertTrue(integer(store.rows("Config").get(0),"id")>cid);
+            assertFalse(adapter.capture(history).activeBindings.contains(binding));
+            try(android.database.Cursor cursor=db.getOpenHelper().getWritableDatabase().query("SELECT seq FROM sqlite_sequence WHERE name = 'Config'")) { assertTrue(cursor.moveToFirst());assertEquals(integer(store.rows("Config").get(0),"id"),cursor.getInt(0)); }
+        }finally{db.close();context.deleteDatabase(name);}
+    }
+    @Test public void legacyRestoreRetiresBindingEvenWhenInodeAndConfigIdentitySurvive() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        String name = "webdav-restore-" + UUID.randomUUID();
+        AppDatabase db = Room.databaseBuilder(context, AppDatabase.class, name).allowMainThreadQueries().build();
+        java.lang.reflect.Field instance = AppDatabase.class.getDeclaredField("instance");
+        instance.setAccessible(true);
+        Object previous = instance.get(null);
+        java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            instance.set(null, db);
+            WebDavDataAndroidStore store = new WebDavDataAndroidStore(db, Prefers.getPrefers());
+            WebDavDataAdapter adapter = new WebDavDataAdapter(store);
+            Set<WebDavModule> scope = EnumSet.of(WebDavModule.HISTORY);
+            WebDavDataAdapterTest.Store source = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(source, 7, "https://source", 0);
+            WebDavDataAdapterTest.history(source, 7);
+            store.put("Config", source.tables.get("Config").get(0), null);
+            Backup older = worker.submit(() -> Backup.create()).get();
+            JsonObject config = store.rows("Config").get(0);
+            JsonObject history = source.tables.get("History").get(0).deepCopy();
+            history.addProperty("cid", integer(config, "id"));
+            store.put("History", history, null);
+            WebDavSnapshot before = adapter.capture(scope);
+            assertEquals(1, before.items.size());
+            String binding = before.items.values().iterator().next().binding;
+            assertFalse(binding.isEmpty());
+            assertTrue(before.activeBindings.contains(binding));
+            long inode = Os.stat(db.getOpenHelper().getWritableDatabase().getPath()).st_ino;
+
+            worker.submit(() -> { older.restore(); }).get();
+
+            assertEquals(inode, Os.stat(db.getOpenHelper().getWritableDatabase().getPath()).st_ino);
+            assertEquals(config, store.rows("Config").get(0));
+            WebDavSnapshot after = adapter.capture(scope);
+            assertTrue(after.items.isEmpty());
+            assertFalse(after.activeBindings.isEmpty());
+            assertFalse(after.activeBindings.contains(binding));
+        } finally {
+            worker.shutdownNow();
+            instance.set(null, previous);
+            db.close();
+            context.deleteDatabase(name);
+        }
+    }
+    @Test public void realRoomAllTablesAndTypedPreferencesRoundTrip()throws Exception{
+        Context context=RuntimeEnvironment.getApplication();String name="webdav-matrix-"+UUID.randomUUID();
+        AppDatabase db=Room.databaseBuilder(context,AppDatabase.class,name).allowMainThreadQueries().build();
+        try{
+            WebDavDataAndroidStore store=new WebDavDataAndroidStore(db,context.getSharedPreferences(name,0));store.preference("viewing_record_sync_enabled",true);
+            WebDavDataAdapterTest.Store source=new WebDavDataAdapterTest.Store();WebDavDataAdapterTest.config(source,8,"https://s",0);WebDavDataAdapterTest.history(source,8);
+            source.tables.get("Site").add(WebDavDataAdapterTest.row("{'key':'s','searchable':0,'changeable':null}"));
+            source.tables.get("Live").add(WebDavDataAdapterTest.row("{'name':'live','keep':'k','boot':1,'pass':0}"));
+            source.tables.get("Keep").add(WebDavDataAdapterTest.row("{'key':'live','siteName':null,'vodName':'L','vodPic':null,'createTime':1,'type':1,'cid':0}"));
+            source.tables.get("Track").add(WebDavDataAdapterTest.row("{'id':3,'type':1,'key':'s@@@vod@@@8','name':'audio','format':'aac','selected':1}"));
+            source.tables.get("Device").add(WebDavDataAdapterTest.row("{'id':6,'uuid':'u','name':'n','ip':'192.0.2.4','type':1}"));
+            source.prefs.put("custom_set",new HashSet<>(Arrays.asList("a","b")));source.prefs.put("custom_long",Long.MAX_VALUE);source.prefs.put("custom_float",1.5f);
+            Set<WebDavModule> scope=EnumSet.allOf(WebDavModule.class);scope.remove(WebDavModule.REMOTE_RELAY);
+            WebDavSnapshot remote=new WebDavDataAdapter(source).capture(scope);WebDavDataAdapter adapter=new WebDavDataAdapter(store);
+            WebDavApplyResult result=adapter.apply(remote.items,Collections.emptySet(),adapter.capture(scope));
+            assertEquals(result.warnings.toString(),remote.items.size(),result.applied.size());
+            WebDavSnapshot after=adapter.capture(scope);assertEquals(remote.items.keySet(),after.items.keySet());
+            for(String key:remote.items.keySet())assertArrayEquals(key,remote.items.get(key).data,after.items.get(key).data);
+        }finally{db.close();context.deleteDatabase(name);}
+    }
+}

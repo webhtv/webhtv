@@ -5,6 +5,7 @@ import android.app.SearchManager;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.Process;
 import android.text.TextUtils;
 import android.view.MenuItem;
 import android.view.View;
@@ -22,30 +23,40 @@ import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.databinding.ActivityHomeBinding;
-import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.event.StateEvent;
+import com.fongmi.android.tv.following.FollowingScheduler;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.receiver.ShortcutReceiver;
 import com.fongmi.android.tv.server.Server;
-import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.custom.FragmentStateManager;
 import com.fongmi.android.tv.ui.fragment.SettingEnhanceFragment;
+import com.fongmi.android.tv.ui.fragment.SettingAdFragment;
+import com.fongmi.android.tv.ui.fragment.SettingAiFragment;
+import com.fongmi.android.tv.ui.fragment.SettingDetailFragment;
+import com.fongmi.android.tv.ui.fragment.SettingTmdbFragment;
 import com.fongmi.android.tv.ui.fragment.SettingDanmakuFragment;
 import com.fongmi.android.tv.ui.fragment.SettingFragment;
+import com.fongmi.android.tv.ui.fragment.SettingPersonalFragment;
 import com.fongmi.android.tv.ui.fragment.SettingPlayerFragment;
+import com.fongmi.android.tv.ui.fragment.SettingSubtitleFragment;
 import com.fongmi.android.tv.ui.fragment.VodFragment;
+import com.fongmi.android.tv.utils.AppExitGuard;
+import com.fongmi.android.tv.utils.CrashRestartMode;
+import com.fongmi.android.tv.utils.PreviousProcessCrashRecovery;
 import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.MobileWindow;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
+import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.utils.Util;
 import com.fongmi.android.tv.web.WebHomeChromeStartup;
@@ -54,6 +65,7 @@ import com.github.catvod.net.OkHttp;
 import com.google.android.material.navigation.NavigationBarView;
 import com.google.gson.JsonObject;
 
+import java.util.List;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
@@ -67,6 +79,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private ActivityHomeBinding mBinding;
     private WebHomeChromeController mChrome;
     private Config mStartupConfig;
+    private boolean mStartupActionDone;
     private boolean wideWindow;
     private int currentPosition;
     private boolean returnVodFromEnhance;
@@ -79,6 +92,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
         checkAction(intent);
     }
 
@@ -86,6 +100,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     protected void onCreate(Bundle savedInstanceState) {
         setTheme(R.style.Theme_App);
         super.onCreate(savedInstanceState);
+        // 界面真起来了，说明是用户主动打开：清掉上次"用户退出"标记，让常驻服务恢复正常。
+        AppExitGuard.clear();
+        // 主进程 App.onCreate 里可能因为后台启动限制没起来锚点服务，界面起来后补一次（幂等）。
+        Server.get().start();
+        Server.startAnchor();
     }
 
     @Override
@@ -97,9 +116,20 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         mChrome = new WebHomeChromeController(this, mBinding, this, savedInstanceState, WebHomeChromeStartup.restore(mStartupConfig));
         mBinding.getRoot().addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> checkWindowShape(right - left, bottom - top));
         mBinding.navigation.setOnItemSelectedListener(this);
+        setNavigation();
         PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this));
+        FollowingScheduler.ensurePeriodic(this);
+        FollowingScheduler.enqueueDueNow(this);
         initFragment(savedInstanceState);
+        if (savedInstanceState == null && getIntent().hasExtra(EXTRA_NAV_POSITION)) checkAction(getIntent());
         initConfig();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (mBinding.navigation.getMenu().findItem(R.id.smb).isVisible() != Setting.isSmbEntryEnabled()
+                || mBinding.navigation.getMenu().findItem(R.id.reader).isVisible() != Setting.isReaderEntryEnabled()) setNavigation();
     }
 
     @Override
@@ -116,6 +146,10 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     private void checkAction(Intent intent) {
+        PreviousProcessCrashRecovery.checkBeforeConfig(this, () -> handleAction(intent));
+    }
+
+    private void handleAction(Intent intent) {
         if (intent.hasExtra(EXTRA_NAV_POSITION)) {
             change(intent.getIntExtra(EXTRA_NAV_POSITION, 0));
             intent.removeExtra(EXTRA_NAV_POSITION);
@@ -144,6 +178,12 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             case 2 -> SettingPlayerFragment.newInstance();
             case 3 -> SettingEnhanceFragment.newInstance();
             case 4 -> SettingDanmakuFragment.newInstance();
+            case 5 -> SettingPersonalFragment.newInstance();
+            case 6 -> SettingSubtitleFragment.newInstance();
+            case 7 -> SettingTmdbFragment.newInstance();
+            case 8 -> SettingAiFragment.newInstance();
+            case 9 -> SettingAdFragment.newInstance();
+            case 10 -> SettingDetailFragment.newInstance();
             default -> null;
         });
         if (savedInstanceState == null) change(0);
@@ -157,6 +197,15 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     private void initConfig() {
+        PreviousProcessCrashRecovery.checkBeforeConfig(this, this::loadConfig);
+    }
+
+    private void loadConfig() {
+        if (CrashRestartMode.consume()) {
+            checkAction(getIntent());
+            StateEvent.empty();
+            return;
+        }
         VodConfig.get().config(mStartupConfig == null ? Config.vod() : mStartupConfig).load(getCallback());
         LiveConfig.get().init().load();
         WallConfig.get().init();
@@ -167,16 +216,60 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             @Override
             public void success() {
                 checkAction(getIntent());
+                runStartupAction();
+            }
+
+            /**
+             * 还没有配置任何内容源（重置应用、重装或恢复出厂后的首次启动）。
+             *
+             * <p>这不是失败：没有地址可请求、没有失败原因、重试也永远不会成功。改动前
+             * {@code BaseConfig} 把它当 {@code error("")} 抛出来，首页便显示「内容源加载失败 /
+             * 重试」——一个不存在的故障加一个点了没用的按钮。这里改发「未配置」状态：
+             * 不接管首页，由 {@code VodFragment} 收起状态浮层、保留底部导航；添加接口仍走
+             * 既有的「设置 → 点播」管理面板（{@code HistoryDialog} 的「添加」）。
+             */
+            @Override
+            public void noConfig() {
+                resetVodChrome();
+                checkAction(getIntent());
+                StateEvent.noConfig();
             }
 
             @Override
             public void error(String msg) {
                 resetVodChrome();
                 checkAction(getIntent());
-                StateEvent.empty();
+                runStartupAction();
+                // 失败发 ERROR（带原因），不发 EMPTY（EMPTY 现在渲染全屏空态）：消费方收到
+                // ERROR 只收起浮层与转圈、回到原生首页，顶栏与切换内容源照常可用，失败由吐司提示。
+                StateEvent.error(msg);
                 Notify.show(msg);
             }
         };
+    }
+
+    private void runStartupAction() {
+        if (mStartupActionDone) return;
+        mStartupActionDone = true;
+        switch (Setting.getDefaultLaunch()) {
+            case Setting.DEFAULT_LAUNCH_LIVE:
+                openLive();
+                break;
+            case Setting.DEFAULT_LAUNCH_RECENT:
+                List<History> history = History.get();
+                if (!history.isEmpty()) {
+                    History first = history.get(0);
+                    String siteKey = first.getSiteKey();
+                    Task.execute(() -> {
+                        Site site = VodConfig.get().getSite(siteKey);
+                        if (!site.isEmpty()) site.spider();
+                        App.post(() -> VideoActivity.startFullscreen(this, first));
+                    });
+                }
+                break;
+            default:
+                break;
+        }
     }
 
     private void loadLive(String url) {
@@ -191,7 +284,16 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private void setNavigation() {
         mBinding.navigation.getMenu().findItem(R.id.vod).setVisible(true);
         mBinding.navigation.getMenu().findItem(R.id.setting).setVisible(true);
+        // 底栏固定五项：影视 / 直播 / 书架 / SMB / 设置。实验室只在增强设置里打开，
+        // 关注不占底栏；菜单里不再放这两项，避免超过 BottomNavigationView 的项数上限。
         mBinding.navigation.getMenu().findItem(R.id.live).setVisible(LiveConfig.hasUrl());
+        MenuItem reader = mBinding.navigation.getMenu().findItem(R.id.reader);
+        if (reader != null) reader.setVisible(Setting.isReaderEntryEnabled());
+        MenuItem smb = mBinding.navigation.getMenu().findItem(R.id.smb);
+        if (smb != null) {
+            androidx.core.view.MenuItemCompat.setIconTintList(smb, null);
+            smb.setVisible(Setting.isSmbEntryEnabled());
+        }
         syncNavigationSelection();
     }
 
@@ -242,15 +344,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         }
     }
 
-    @Subscribe(threadMode = ThreadMode.MAIN)
-    public void onRefreshEvent(RefreshEvent event) {
-        if (event.getType() == RefreshEvent.Type.THEME) recreate();
-    }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onServerEvent(ServerEvent event) {
-        if (event.type() == ServerEvent.Type.PUSH) VideoActivity.push(this, event.text());
-        if (event.type() == ServerEvent.Type.SEARCH) SearchActivity.start(this, event.text());
+        if (event.type() == ServerEvent.Type.PUSH) VideoActivity.push(this, event.text(), event.name());
+        if (event.type() == ServerEvent.Type.SEARCH) SearchActivity.startFresh(this, event.text());
     }
 
     @Override
@@ -260,6 +358,16 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         if (item.getItemId() == R.id.setting) return changeFragment(1);
         if (item.getItemId() == R.id.vod) return changeFragment(0);
         if (item.getItemId() == R.id.live) return openLive();
+        if (item.getItemId() == R.id.reader) {
+            startActivity(new Intent(this, ReaderShelfActivity.class));
+            syncNavigationSelection();
+            return false;
+        }
+        if (item.getItemId() == R.id.smb) {
+            SmbBrowserActivity.start(this);
+            syncNavigationSelection();
+            return false;
+        }
         return false;
     }
 
@@ -282,6 +390,10 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         if (changed) currentPosition = position;
         refreshWebHomeChromeLayout();
         return changed;
+    }
+
+    private boolean isSettingSubPageVisible() {
+        return mManager.isVisible(2) || mManager.isVisible(3) || mManager.isVisible(4) || mManager.isVisible(5) || mManager.isVisible(6) || mManager.isVisible(7) || mManager.isVisible(8) || mManager.isVisible(9) || mManager.isVisible(10);
     }
 
     private void refreshWebHomeChromeLayout() {
@@ -419,22 +531,33 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         } else if (returnVodFromEnhance && mManager.isVisible(3)) {
             returnVodFromEnhance = false;
             change(0);
-        } else if (mManager.isVisible(2) || mManager.isVisible(3) || mManager.isVisible(4)) {
+        } else if (isSettingSubPageVisible()) {
             change(1);
         } else if (mManager.isVisible(1)) {
             change(0);
         } else if (mManager.canBack(0)) {
-            if (PlaybackService.isRunning()) Util.moveToBackground(this);
-            else super.onBackInvoked();
+            // 根页面返回 = 真正退出（与 fish 一致）：先停子进程组件，再停本进程服务，最后结束进程。
+            // 顺序不能反——先杀自己，就没人去通知 :node / :origin / :origin_node 停了。
+            // 退出不再清理缓存、不再备份：两者都改为冷启动后空闲时段各跑一次（进程常被直接杀掉）。
+            // 先立"用户退出"标记：常驻服务都是 START_STICKY，进程一死系统会拉起来；
+            // 服务 onStartCommand 看到这个标记就 stopSelf，否则会"退出了又复活、还没界面"。
+            AppExitGuard.mark();
+            Server.stopChildren(this);
+            Server.get().shutdown();
+            finish();
+            App.post(() -> {
+                Process.killProcess(Process.myPid());
+                System.exit(0);
+            }, 300);
         }
     }
 
     @Override
     protected void onDestroy() {
+        PreviousProcessCrashRecovery.release(this);
         if (mChrome != null) mChrome.destroy();
         LiveConfig.get().clear();
-        VodConfig.get().clear();
-        AppDatabase.backup();
+        VodConfig.get().clear("mobile-home-destroy");
         OkHttp.get().clear();
         Source.get().exit();
         Server.get().stop();

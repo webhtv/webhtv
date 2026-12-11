@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.bean;
 
+import com.github.catvod.utils.Auth;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.text.TextUtils;
@@ -36,6 +37,26 @@ import java.util.Map;
 @Root(name = "rss", strict = false)
 public class Result implements Parcelable {
 
+    private transient Auth.Context auth;
+
+    public Auth.Context getAuth() {
+        return auth;
+    }
+
+    public void setAuth(Auth.Context auth) {
+        this.auth = auth;
+    }
+
+    private transient com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata inputDiagnostics;
+
+    public com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata getInputDiagnostics() {
+        return inputDiagnostics;
+    }
+
+    public void setInputDiagnostics(com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata metadata) {
+        inputDiagnostics = metadata;
+    }
+
     @Path("class")
     @ElementList(entry = "ty", required = false, inline = true)
     @SerializedName("class")
@@ -68,6 +89,7 @@ public class Result implements Parcelable {
 
     @SerializedName("subs")
     private List<Sub> subs;
+    private transient ExoLocalSubtitles exoLocalSubtitles;
     @SerializedName("playUrl")
     private String playUrl;
     @SerializedName("artwork")
@@ -78,6 +100,8 @@ public class Result implements Parcelable {
     private String flag;
     @SerializedName("desc")
     private String desc;
+    @SerializedName("lrc")
+    private String lrc;
     @SerializedName("format")
     private String format;
     @SerializedName("click")
@@ -136,6 +160,58 @@ public class Result implements Parcelable {
 
     public static Result empty() {
         return new Result();
+    }
+
+    public static Result playbackSnapshot(Result source, String url, Map<String, String> header, String format, Drm drm, List<Sub> subs) {
+        Result result = copy(source);
+        boolean resolved = !TextUtils.isEmpty(url);
+        if (resolved) {
+            result.url = Url.create().add(url);
+            result.playUrl = "";
+            result.parse = 0;
+            result.jx = 0;
+        }
+        if (resolved || header != null) result.header = header == null ? new HashMap<>() : new HashMap<>(header);
+        if (resolved || format != null) result.format = format;
+        if (resolved || drm != null) result.drm = drm;
+        if (resolved || subs != null) result.subs = subs == null ? new ArrayList<>() : new ArrayList<>(subs);
+        return result;
+    }
+
+    private static Result copy(Result source) {
+        if (source == null) return empty();
+        Result result = new Result();
+        result.types = source.types == null ? null : new ArrayList<>(source.types);
+        result.list = source.list == null ? null : new ArrayList<>(source.list);
+        result.filters = source.filters == null ? null : new LinkedHashMap<>(source.filters);
+        result.url = copy(source.url);
+        result.header = source.header == null ? null : new HashMap<>(source.header);
+        result.msg = source.msg;
+        result.danmaku = source.danmaku == null ? null : new ArrayList<>(source.danmaku);
+        result.subs = source.subs == null ? null : new ArrayList<>(source.subs);
+        result.playUrl = source.playUrl;
+        result.artwork = source.artwork;
+        result.jxFrom = source.jxFrom;
+        result.flag = source.flag;
+        result.desc = source.desc;
+        result.lrc = source.lrc;
+        result.format = source.format;
+        result.click = source.click;
+        result.key = source.key;
+        result.position = source.position;
+        result.pagecount = source.pagecount;
+        result.parse = source.parse;
+        result.code = source.code;
+        result.jx = source.jx;
+        result.drm = source.drm;
+        return result;
+    }
+
+    private static Url copy(Url source) {
+        if (source == null) return null;
+        Url result = Url.create();
+        source.getValues().forEach(value -> result.getValues().add(value.copy()));
+        return result.getValues().isEmpty() ? result : result.set(source.getPosition());
     }
 
     public static Result error(String msg) {
@@ -251,6 +327,14 @@ public class Result implements Parcelable {
         return TextUtils.isEmpty(desc) ? "" : Util.clean(desc);
     }
 
+    public String getLrc() {
+        return TextUtils.isEmpty(lrc) ? "" : lrc;
+    }
+
+    public void setLrc(String lrc) {
+        this.lrc = lrc;
+    }
+
     public List<Danmaku> getDanmaku() {
         return !DanmakuSetting.isLoad() || danmaku == null ? new ArrayList<>() : danmaku;
     }
@@ -331,6 +415,17 @@ public class Result implements Parcelable {
         if (!VodConfig.hasParse()) return false;
         return (getPlayUrl().isEmpty() && VodConfig.get().getFlags().contains(getFlag())) || getJx() == 1;
     }
+
+    public void setExoLocalSubtitles(String url, List<Sub> subs) {
+        exoLocalSubtitles = subs.isEmpty() ? null : new ExoLocalSubtitles(url, List.copyOf(subs));
+    }
+
+    public List<Sub> getExoLocalSubtitles(String url) {
+        ExoLocalSubtitles local = exoLocalSubtitles;
+        return local != null && local.url().equals(url) ? local.subs() : List.of();
+    }
+
+    private record ExoLocalSubtitles(String url, List<Sub> subs) { }
 
     public boolean needParse() {
         return getParse() == 1 || getJx() == 1;

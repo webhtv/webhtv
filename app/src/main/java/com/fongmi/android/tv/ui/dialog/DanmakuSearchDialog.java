@@ -29,6 +29,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.widget.AppCompatButton;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
@@ -39,7 +40,12 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.DanmakuApi;
 import com.fongmi.android.tv.bean.Danmaku;
+import com.fongmi.android.tv.bean.DanmakuMatchCache;
+import com.fongmi.android.tv.bean.DanmakuTitle;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.title.MediaTitleLearningExample;
+import com.fongmi.android.tv.title.MediaTitleLearningStore;
 import com.fongmi.android.tv.ui.custom.CustomRecyclerView;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
@@ -67,6 +73,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private final List<MaterialTextView> sourceViews;
     private TextInputEditText keywordView;
     private MaterialTextView searchView;
+    private TextView orderView;
     private HorizontalScrollView sourceScroller;
     private LinearLayout searchRow;
     private LinearLayout sourceTabs;
@@ -80,6 +87,13 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private boolean hideKeyword;
     private boolean restoreParent;
     private String selectedSource;
+    private String siteKey;
+    private String vodId;
+    private String rawTitle;
+    private String episodeName;
+    private int tmdbId;
+    private int tmdbSeasonNumber;
+    private final DanmakuSearchIntent searchIntent = new DanmakuSearchIntent();
 
     public static DanmakuSearchDialog create() {
         return new DanmakuSearchDialog();
@@ -113,6 +127,20 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     public DanmakuSearchDialog hideKeyword(boolean hideKeyword) {
         this.hideKeyword = hideKeyword;
+        return this;
+    }
+
+    public DanmakuSearchDialog identity(String siteKey, String vodId, String rawTitle, String episodeName) {
+        this.siteKey = clean(siteKey);
+        this.vodId = clean(vodId);
+        this.rawTitle = clean(rawTitle);
+        this.episodeName = clean(episodeName);
+        return this;
+    }
+
+    public DanmakuSearchDialog tmdb(int tmdbId, int tmdbSeasonNumber) {
+        this.tmdbId = tmdbId;
+        this.tmdbSeasonNumber = tmdbSeasonNumber;
         return this;
     }
 
@@ -161,6 +189,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     public void onDestroyView() {
         super.onDestroyView();
         activeCall = null;
+        searchIntent.cancel();
         DanmakuApi.cancel();
     }
 
@@ -169,7 +198,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         super.onDismiss(dialog);
         FragmentActivity activity = getActivity();
         if (!restoreParent || activity == null || activity.isFinishing()) return;
-        DanmakuDialog.create().player(player).show(activity);
+        DanmakuDialog.create().player(player).identity(siteKey, vodId, rawTitle, episodeName).tmdb(tmdbId, tmdbSeasonNumber).show(activity);
     }
 
     private LinearLayout createContentView() {
@@ -179,11 +208,39 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         root.setClipChildren(false);
         root.setClipToPadding(false);
         root.setBackground(round(Color.parseColor("#F226282C"), 10, Color.TRANSPARENT));
-        root.addView(createTitleView(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)));
+        root.addView(createTitleRow(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
         root.addView(createSearchRow(), createTopParams(16));
         root.addView(createSourceScroller(), createTopParams(14));
         root.addView(createResultFrame(), createTopParams(16));
         return root;
+    }
+
+    private LinearLayout createTitleRow() {
+        LinearLayout row = new LinearLayout(requireContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(createTitleView(), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        AppCompatButton orderButton = new AppCompatButton(requireContext());
+        orderButton.setAllCaps(false);
+        orderButton.setSingleLine(true);
+        orderButton.setTextColor(Color.WHITE);
+        orderButton.setTextSize(Util.isLeanback() ? 16 : 14);
+        orderButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        orderButton.setPadding(dp(8), 0, dp(8), 0);
+        orderButton.setSupportBackgroundTintList(null);
+        orderView = orderButton;
+        orderView.setId(View.generateViewId());
+        orderView.setText(adapter.reverseOrder ? R.string.setting_order_reverse : R.string.setting_order_normal);
+        orderView.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#40FFFFFF")),
+                buttonBackground("#FF3A7AFE", "#4DFFFFFF", 7), null));
+        orderView.setVisibility(GONE);
+        orderView.setOnClickListener(view -> {
+            adapter.setReverseOrder(!adapter.reverseOrder);
+            orderView.setText(adapter.reverseOrder ? R.string.setting_order_reverse : R.string.setting_order_normal);
+            recycler.scrollToPosition(0);
+        });
+        row.addView(orderView, new LinearLayout.LayoutParams(dp(88), dp(48)));
+        return row;
     }
 
     private MaterialTextView createTitleView() {
@@ -201,7 +258,10 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         keywordView.setId(View.generateViewId());
         searchView.setId(View.generateViewId());
         keywordView.setNextFocusRightId(searchView.getId());
+        keywordView.setNextFocusUpId(orderView.getId());
         searchView.setNextFocusLeftId(keywordView.getId());
+        searchView.setNextFocusUpId(orderView.getId());
+        orderView.setNextFocusDownId(searchView.getId());
 
         LinearLayout row = new LinearLayout(requireContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -311,6 +371,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
             return true;
         });
         keywordView.setOnKeyListener((view, keyCode, event) -> {
+            if (Util.isLeanback() && KeyUtil.isActionDown(event) && KeyUtil.isUpKey(event) && orderView.getVisibility() == VISIBLE) return orderView.requestFocus();
             if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && recycler.getVisibility() == VISIBLE) return focusResultGroup();
             return false;
         });
@@ -326,8 +387,20 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private void onItemClick(Danmaku item) {
         restoreParent = false;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "search item click selected=%s name=%s url=%s", item.isSelected(), item.getName(), item.getUrl());
+        if (!item.isSelected()) rememberManualDanmaku(item);
         if (player != null) player.setDanmaku(item.isSelected() ? Danmaku.empty() : item);
         dismiss();
+    }
+
+    private void rememberManualDanmaku(Danmaku item) {
+        if (TextUtils.isEmpty(siteKey) || TextUtils.isEmpty(vodId) || item == null || item.isEmpty()) return;
+        DanmakuMatchCache cache = Setting.getDanmakuMatchCache();
+        String keyword = searchIntent.getResultKeyword();
+        MediaTitleLearningExample example = cache.put(siteKey, vodId, first(episodeName, getEpisode().toString().trim()), keyword, first(rawTitle, getTitle().toString()), item);
+        cache.putSeries(siteKey, vodId, keyword, first(rawTitle, getTitle().toString()), item);
+        cache.putTmdbSeason(tmdbId, tmdbSeasonNumber, keyword, first(rawTitle, getTitle().toString()), item);
+        Setting.putDanmakuMatchCache(cache);
+        if (example != null) MediaTitleLearningStore.load().put(example);
     }
 
     private void setKeyword(CharSequence text) {
@@ -338,6 +411,14 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     private String getKeywordText() {
         return keywordView == null || keywordView.getText() == null ? "" : keywordView.getText().toString().trim();
+    }
+
+    private String first(String first, String second) {
+        return !TextUtils.isEmpty(first) ? first : clean(second);
+    }
+
+    private String clean(String value) {
+        return value == null ? "" : value.trim();
     }
 
     private CharSequence getTitle() {
@@ -357,6 +438,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         recycler.setVisibility(GONE);
         sourceScroller.setVisibility(GONE);
         progress.setVisibility(VISIBLE);
+        orderView.setVisibility(GONE);
     }
 
     private void hideProgress(boolean emptyResult) {
@@ -364,20 +446,28 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         recycler.setVisibility(emptyResult ? GONE : VISIBLE);
         sourceScroller.setVisibility(!emptyResult && groups.size() > 1 ? VISIBLE : GONE);
         empty.setVisibility(emptyResult ? VISIBLE : GONE);
+        orderView.setVisibility(emptyResult ? GONE : VISIBLE);
     }
 
     private void search() {
+        String keyword = getKeywordText();
         showProgress();
         activeCall = null;
+        searchIntent.cancel();
         Util.hideKeyboard(keywordView);
-        Call call = DanmakuApi.newCall(getKeywordText(), getEpisode().toString().trim());
+        Call call = DanmakuApi.newCall(keyword, getEpisode().toString().trim());
         if (call == null) {
             hideProgress(true);
             Notify.show(R.string.danmaku_api_invalid);
             return;
         }
+        searchIntent.begin(call, keyword);
         activeCall = call;
         call.enqueue(this);
+    }
+
+    private boolean isCurrentResult(Call call) {
+        return call == activeCall && searchIntent.isCurrent(call);
     }
 
     private void onSuccess(List<Danmaku> items) {
@@ -472,7 +562,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     private void showSourceItems() {
         adapter.clear();
-        adapter.addAll(groups.get(selectedSource));
+        adapter.addAll(groups.get(selectedSource), getKeywordText());
         recycler.setVisibility(adapter.getItemCount() == 0 ? GONE : VISIBLE);
     }
 
@@ -554,21 +644,27 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     @Override
     public void onResponse(@NonNull Call call, @NonNull Response response) {
-        if (call != activeCall) return;
+        if (call != activeCall || !searchIntent.complete(call)) return;
         try {
             String body = response.body() == null ? "" : response.body().string();
             List<Danmaku> items = DanmakuApi.arrayFrom(body);
             if (items.isEmpty()) throw new Exception(ResUtil.getString(R.string.error_empty));
-            App.post(() -> onSuccess(items));
+            App.post(() -> {
+                if (isCurrentResult(call)) onSuccess(items);
+            });
         } catch (Exception e) {
-            App.post(() -> onError(e));
+            App.post(() -> {
+                if (isCurrentResult(call)) onError(e);
+            });
         }
     }
 
     @Override
     public void onFailure(@NonNull Call call, @NonNull IOException e) {
-        if (call != activeCall) return;
-        App.post(() -> onError(e));
+        if (call != activeCall || !searchIntent.complete(call)) return;
+        App.post(() -> {
+            if (isCurrentResult(call)) onError(e);
+        });
     }
 
     private int dp(int value) {
@@ -577,8 +673,12 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     private static final class ResultAdapter extends RecyclerView.Adapter<ResultAdapter.ViewHolder> {
 
+        private static final int TYPE_HEADER = 0;
+        private static final int TYPE_ITEM = 1;
+
         private final OnClickListener listener;
-        private final List<Danmaku> items;
+        private final List<Object> rows;
+        private boolean reverseOrder;
 
         private interface OnClickListener {
 
@@ -587,20 +687,58 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
         private ResultAdapter(OnClickListener listener) {
             this.listener = listener;
-            this.items = new ArrayList<>();
+            this.rows = new ArrayList<>();
         }
 
         private void clear() {
-            int size = items.size();
-            items.clear();
+            int size = rows.size();
+            rows.clear();
             if (size > 0) notifyItemRangeRemoved(0, size);
         }
 
-        private void addAll(List<Danmaku> values) {
+        /**
+         * 按剧名二次分组装配列表：同一剧名≥2条折叠成一个 Header（默认折叠），
+         * 单条或解析不出剧名的直接作为普通项平铺。含已选中弹幕的分组默认展开。
+         * 分组头按关键词相似度排序，子项按集数排序。
+         */
+        private void addAll(List<Danmaku> values, String keyword) {
             if (values == null) return;
-            int start = items.size();
-            items.addAll(values);
-            notifyItemRangeInserted(start, values.size());
+            // titleKey -> 该组弹幕；null key 单独收集为平铺项
+            LinkedHashMap<String, List<Danmaku>> grouped = new LinkedHashMap<>();
+            List<Danmaku> ungrouped = new ArrayList<>();
+            for (Danmaku item : values) {
+                String key = DanmakuTitle.titleKey(item);
+                if (key == null) {
+                    ungrouped.add(item);
+                } else {
+                    grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(item);
+                }
+            }
+            // 组内按集数排序
+            for (List<Danmaku> items : grouped.values()) DanmakuTitle.sortByEpisode(items, reverseOrder);
+            // 分组头按关键词相似度排序
+            List<String> titleKeys = new ArrayList<>(grouped.keySet());
+            DanmakuTitle.sortByKeyword(titleKeys, keyword);
+            for (String key : titleKeys) {
+                List<Danmaku> items = grouped.get(key);
+                if (items.size() < 2) {
+                    ungrouped.addAll(items);
+                } else {
+                    boolean hasSelected = false;
+                    for (Danmaku item : items) if (item.isSelected()) { hasSelected = true; break; }
+                    Header header = new Header(key, items, hasSelected);
+                    rows.add(header);
+                    if (hasSelected) rows.addAll(items); // 默认展开：预插入子项
+                }
+            }
+            DanmakuTitle.sortByEpisode(ungrouped, reverseOrder);
+            rows.addAll(ungrouped);
+            if (!rows.isEmpty()) notifyItemRangeInserted(0, rows.size());
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return rows.get(position) instanceof Header ? TYPE_HEADER : TYPE_ITEM;
         }
 
         @NonNull
@@ -610,24 +748,98 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
             RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(parent.getContext(), Util.isLeanback() ? 52 : 48));
             params.setMargins(0, 0, 0, dp(parent.getContext(), Util.isLeanback() ? 12 : 10));
             view.setLayoutParams(params);
-            return new ViewHolder(view);
+            return viewType == TYPE_HEADER ? new HeaderHolder(view) : new ItemHolder(view);
         }
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
-            holder.bind(items.get(position));
+            Object row = rows.get(position);
+            if (holder instanceof HeaderHolder) ((HeaderHolder) holder).bind((Header) row, position);
+            else ((ItemHolder) holder).bind((Danmaku) row);
         }
 
         @Override
         public int getItemCount() {
-            return items.size();
+            return rows.size();
         }
 
-        private final class ViewHolder extends RecyclerView.ViewHolder implements View.OnClickListener {
+        private void setReverseOrder(boolean reverse) {
+            reverseOrder = reverse;
+            int position = 0;
+            while (position < rows.size() && rows.get(position) instanceof Header header) {
+                DanmakuTitle.sortByEpisode(header.items, reverseOrder);
+                position++;
+                if (header.expanded) {
+                    for (Danmaku item : header.items) rows.set(position++, item);
+                }
+            }
+            List<Danmaku> ungrouped = new ArrayList<>();
+            for (int i = position; i < rows.size(); i++) ungrouped.add((Danmaku) rows.get(i));
+            DanmakuTitle.sortByEpisode(ungrouped, reverseOrder);
+            for (Danmaku item : ungrouped) rows.set(position++, item);
+            notifyDataSetChanged();
+        }
+
+        /** 切换某分组的展开/折叠状态，插入或移除其子项。 */
+        private void toggleHeader(int position) {
+            Header header = (Header) rows.get(position);
+            header.expanded = !header.expanded;
+            notifyItemChanged(position);
+            if (header.expanded) {
+                rows.addAll(position + 1, header.items);
+                notifyItemRangeInserted(position + 1, header.items.size());
+            } else {
+                int count = header.items.size();
+                for (int i = 0; i < count; i++) rows.remove(position + 1);
+                notifyItemRangeRemoved(position + 1, count);
+            }
+        }
+
+        private abstract static class ViewHolder extends RecyclerView.ViewHolder {
+            ViewHolder(@NonNull MaterialTextView text) {
+                super(text);
+            }
+        }
+
+        /** 剧名折叠分组头 */
+        private final class HeaderHolder extends ViewHolder implements View.OnClickListener {
 
             private final MaterialTextView text;
 
-            private ViewHolder(@NonNull MaterialTextView text) {
+            private HeaderHolder(@NonNull MaterialTextView text) {
+                super(text);
+                this.text = text;
+                this.text.setGravity(Gravity.CENTER_VERTICAL);
+                this.text.setPadding(dp(text.getContext(), Util.isLeanback() ? 18 : 12), 0, dp(text.getContext(), Util.isLeanback() ? 18 : 12), 0);
+                this.text.setSingleLine(true);
+                this.text.setEllipsize(TextUtils.TruncateAt.END);
+                this.text.setTextSize(Util.isLeanback() ? 16 : 14);
+                this.text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                this.text.setTextColor(Color.WHITE);
+                this.text.setClickable(true);
+                this.text.setFocusable(true);
+                this.text.setOnClickListener(this);
+            }
+
+            private void bind(Header header, int position) {
+                text.setText(DanmakuTitle.headerTitle(header.title, header.items.size(), header.expanded));
+                text.setBackground(headerBackground(text.getContext(), header.expanded));
+            }
+
+            @Override
+            public void onClick(View view) {
+                int position = getBindingAdapterPosition();
+                if (position == RecyclerView.NO_POSITION) return;
+                toggleHeader(position);
+            }
+        }
+
+        /** 普通弹幕项 */
+        private final class ItemHolder extends ViewHolder implements View.OnClickListener {
+
+            private final MaterialTextView text;
+
+            private ItemHolder(@NonNull MaterialTextView text) {
                 super(text);
                 this.text = text;
                 this.text.setGravity(Gravity.CENTER_VERTICAL);
@@ -651,7 +863,20 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
             public void onClick(View view) {
                 int position = getBindingAdapterPosition();
                 if (position == RecyclerView.NO_POSITION) return;
-                listener.onItemClick(items.get(position));
+                Object row = rows.get(position);
+                if (row instanceof Danmaku) listener.onItemClick((Danmaku) row);
+            }
+        }
+
+        private static final class Header {
+            final String title;
+            final List<Danmaku> items;
+            boolean expanded;
+
+            Header(String title, List<Danmaku> items, boolean expanded) {
+                this.title = title;
+                this.items = items;
+                this.expanded = expanded;
             }
         }
 
@@ -663,6 +888,16 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
                 addState(new int[]{android.R.attr.state_focused}, focusedDrawable);
                 addState(new int[]{android.R.attr.state_selected}, selectedDrawable);
                 addState(new int[]{}, normalDrawable);
+            }};
+        }
+
+        private static Drawable headerBackground(Context context, boolean expanded) {
+            GradientDrawable expandedDrawable = row(Color.parseColor("#3326282C"), Color.parseColor("#806FA8FF"), context);
+            GradientDrawable focusedDrawable = row(Color.parseColor("#333A7AFE"), Color.WHITE, context);
+            GradientDrawable normalDrawable = row(Color.parseColor("#2EFFFFFF"), Color.parseColor("#40FFFFFF"), context);
+            return new android.graphics.drawable.StateListDrawable() {{
+                addState(new int[]{android.R.attr.state_focused}, focusedDrawable);
+                addState(new int[]{}, expanded ? expandedDrawable : normalDrawable);
             }};
         }
 
