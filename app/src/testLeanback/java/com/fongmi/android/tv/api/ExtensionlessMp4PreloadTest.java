@@ -54,6 +54,7 @@ public class ExtensionlessMp4PreloadTest {
     private OkHttpClient oldClient;
     private OkHttpClient oldPlayer;
     private Object oldSites;
+    private Object oldConfig;
     private Site site;
     private String base;
     private final AtomicInteger probes = new AtomicInteger();
@@ -113,6 +114,8 @@ public class ExtensionlessMp4PreloadTest {
         ReflectionHelpers.setField(OkHttp.get(), "player", client);
         site = new Site(); site.setKey("extensionless-fixture"); site.setType(4); site.setApi(base + "/api");
         oldSites = ReflectionHelpers.getField(VodConfig.get(), "sites");
+        oldConfig = ReflectionHelpers.getField(VodConfig.get(), "config");
+        ReflectionHelpers.setField(VodConfig.get(), "config", new com.fongmi.android.tv.bean.Config());
         ReflectionHelpers.setField(VodConfig.get(), "sites", List.of(site));
         enabled = PreloadSetting.isNextEpisodePreload();
         PreloadSetting.putNextEpisodePreload(true);
@@ -134,7 +137,7 @@ public class ExtensionlessMp4PreloadTest {
                     return new MockResponse().setHeader("Content-Type", "text/plain").setBody(body);
                 }
                 probes.incrementAndGet();
-                assertEquals("bytes=0-65535", request.getHeader("Range"));
+                assertEquals(mode.equals("mpv-sniff") ? "bytes=0-4095" : "bytes=0-65535", request.getHeader("Range"));
                 byte[] prefix = prefix(mode.equals("fragmented"));
                 if (mode.equals("ts")) {
                     prefix = new byte[188 * 32];
@@ -168,6 +171,7 @@ public class ExtensionlessMp4PreloadTest {
 
     @After public void teardown() throws Exception {
         ReflectionHelpers.setField(VodConfig.get(), "sites", oldSites);
+        ReflectionHelpers.setField(VodConfig.get(), "config", oldConfig);
         PreloadSetting.putNextEpisodePreload(enabled);
         ReflectionHelpers.setField(OkHttp.get(), "client", oldClient);
         ReflectionHelpers.setField(OkHttp.get(), "player", oldPlayer);
@@ -949,6 +953,7 @@ public class ExtensionlessMp4PreloadTest {
     }
 
     @Test public void backgroundProjectionNeverReadsApplicationThreadPlayerGetters() throws Exception {
+        mode = "mpv-sniff";
         var raw = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
         assertNotNull(raw);
         var owner = new NextEpisodePreload();
@@ -984,9 +989,15 @@ public class ExtensionlessMp4PreloadTest {
                 PlaybackAutoContextStore.process().snapshot().session(), null, false, true, true, true, raw);
         assertTrue("regression must enter real projection", ReflectionHelpers.<Boolean>callInstanceMethod(job, "available"));
         var worker = new Thread(job, "preload-regression-worker");
-        worker.start(); worker.join(5_000);
-        assertFalse("bounded worker completed", worker.isAlive());
-        assertEquals("worker must use captured app-thread playback evidence", 0, wrongThreadCalls.get());
+        try {
+            worker.start(); worker.join(5_000);
+            assertFalse("bounded worker completed", worker.isAlive());
+            assertEquals("worker must use captured app-thread playback evidence", 0, wrongThreadCalls.get());
+        } finally {
+            ReflectionHelpers.callInstanceMethod(job, "cancel");
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            owner.reset();
+        }
     }
 
     @Test public void manualRawAndDraftClaimsAreAtomicAndTargetBound() throws Exception {
@@ -1377,6 +1388,328 @@ public class ExtensionlessMp4PreloadTest {
         assertTrue(SiteApi.isRemotePreparedHttpShape("https://example.invalid/media/stream.mkv"));
         assertFalse(SiteApi.isRemotePreparedHttpShape("http://127.0.0.1/media/stream"));
         assertFalse(SiteApi.isRemotePreparedHttpShape("https://example.invalid/proxy/stream"));
+    }
+
+    @Test public void remoteHostSharingLocalProxyPortIsAllowedWhileLocalDeviceProxyIsRejected() throws Exception {
+        int previousPort = com.github.catvod.Proxy.getPort();
+        String remoteHost = List.of("192.168.50.50", "10.23.45.67", "198.51.100.50", "203.0.113.17").stream()
+                .filter(host -> {
+                    try { return NetworkInterface.getByInetAddress(InetAddress.getByName(host)) == null; }
+                    catch (java.io.IOException unavailable) { throw new AssertionError(unavailable); }
+                }).findFirst().orElseThrow();
+        try {
+            com.github.catvod.Proxy.set(9979);
+            String remote = "http://" + remoteHost + ":9979/play?vid=1";
+            assertTrue(SiteApi.isRemotePreparedHttpShape(remote));
+            assertTrue(SiteApi.isMpvPreparedHttpUrl(remote));
+            assertTrue(SiteApi.isRemotePreparedHttpShape("https://media.example:9979/episode.mp4"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://127.0.0.1:9979/play?vid=1"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://" + remoteHost + ":9979/proxy?do=test"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://" + HttpUrl.get(base).host() + ":9979/play?vid=1"));
+        } finally { com.github.catvod.Proxy.set(previousPort); }
+    }
+
+    @Test public void mpvTypeFourWrappedByMultiThreadProxyAdmitsNextEpisodeOnUnmeteredWifiWithDataSaver() throws Exception {
+        int previousPort = com.github.catvod.Proxy.getPort();
+        var store = PlaybackAutoContextStore.process();
+        long now = android.os.SystemClock.elapsedRealtime();
+        var session = store.beginSession("p-mtpln-1", now);
+        assertTrue("fixture must own a valid playback session", session.active());
+        store.publishDeviceFacts(session, new com.fongmi.android.tv.player.PlaybackAutoContext.DeviceFacts(
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.MemoryPressure.NORMAL,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_API,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.unknown(com.fongmi.android.tv.player.PlaybackAutoContext.MemorySnapshot.unknown()),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.unknown(-1L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ThermalState.NOMINAL,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_API,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.PowerState.NORMAL,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_API,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.NetworkCost.UNMETERED,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_CALLBACK,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        new com.fongmi.android.tv.player.PlaybackAutoContext.NetworkSnapshot(
+                                true, true, false, false,
+                                com.fongmi.android.tv.player.PlaybackAutoContext.NetworkTransport.WIFI,
+                                com.fongmi.android.tv.player.PlaybackAutoContext.DataSaverState.ENABLED),
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_CALLBACK,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L)), now);
+        var connectivity = App.get().getSystemService(ConnectivityManager.class);
+        var caps = ShadowNetworkCapabilities.newInstance();
+        var capShadow = Shadow.<ShadowNetworkCapabilities>extract(caps);
+        capShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        capShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        Shadow.<ShadowConnectivityManager>extract(connectivity).setNetworkCapabilities(connectivity.getActiveNetwork(), caps);
+        var defaults = com.fongmi.android.tv.server.proxy.ProxyRuntimeConfig.defaults();
+        var config = new com.fongmi.android.tv.server.proxy.ProxyRuntimeConfig(
+                defaults.schemaVersion(), true, com.fongmi.android.tv.server.proxy.ProxyRuntimeConfig.PortMode.AUTO, 0,
+                defaults.serverWorkers(), defaults.connectionQueueCapacity(), defaults.rangeWorkers(),
+                defaults.rangeConcurrency(), defaults.shardMode(), defaults.shardCount(), defaults.chunkSizeBytes(),
+                defaults.maxSessions(), defaults.reorderWindowBlocks(), defaults.bufferBudgetBytes(),
+                defaults.retryCount(), defaults.connectTimeoutMillis(), defaults.readTimeoutMillis(), defaults.fileThresholdBytes());
+        var preload = new NextEpisodePreload();
+        try {
+            com.github.catvod.Proxy.set(9979);
+            var running = com.fongmi.android.tv.server.proxy.MultiThreadProxy.apply(config);
+            try (var reg = com.fongmi.android.tv.server.proxy.MultiThreadProxy.register(
+                    "http://192.168.50.50:9979/play?vid=7671977923926051864", Map.of())) {
+                var player = new androidx.media3.mpvplayer.MpvPlayer(App.get(), androidx.media3.mpvplayer.MpvPlayerConfig.builder(App.get()).build());
+                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(reg.url()));
+                for (var entry : Map.<String, Object>of("currentPlayableUri", reg.url(), "fileLoaded", true,
+                        "playWhenReady", true, "loading", false, "cachedDurationMs", 132_679L,
+                        "cachedPositionMs", 114_091L,
+                        "cachedCacheDurationMs", 18_588L, "cachedCacheEndMs", 132_679L,
+                        "playbackState", Player.STATE_READY).entrySet()) {
+                    ReflectionHelpers.setField(player, entry.getKey(), entry.getValue());
+                }
+                player.eventPropertyNode("demuxer-cache-state", "{\"eof-cached\":true,\"seekable-ranges\":[{\"start\":0,\"end\":132.679}]}");
+                org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+                ReflectionHelpers.callInstanceMethod(player, "invalidateState");
+                assertEquals("fixture must reproduce the observed full buffer", 132_679L, player.getBufferedPosition());
+                preload.tick(player, new NextEpisodePreload.Target("work", site.getKey(), "line", "current", "line", "next"),
+                        now, true, true, true, false);
+                assertTrue("MultiThreadProxy-wrapped LAN type_four must be admitted on unmetered Wi-Fi, lastPhase="
+                        + ReflectionHelpers.getField(preload, "lastPhase"),
+                        ReflectionHelpers.<Boolean>getField(preload, "foregroundAdmitted"));
+                assertNotEquals("unsupported_current_route", ReflectionHelpers.getField(preload, "lastPhase"));
+                assertNotEquals("auto_data-saver", ReflectionHelpers.getField(preload, "lastPhase"));
+
+                String unregistered = "http://127.0.0.1:" + running.actualPort() + "/v1/stream/not-registered";
+                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(unregistered));
+                ReflectionHelpers.setField(player, "currentPlayableUri", unregistered);
+                ReflectionHelpers.callInstanceMethod(player, "invalidateState");
+                preload.tick(player, new NextEpisodePreload.Target("work", site.getKey(), "line", "current", "line", "next"),
+                        now + 100, true, true, true, false);
+                assertFalse("unregistered loopback URL must remain rejected",
+                        ReflectionHelpers.<Boolean>getField(preload, "foregroundAdmitted"));
+                assertEquals("unsupported_current_route", ReflectionHelpers.getField(preload, "lastPhase"));
+            }
+        } finally {
+            preload.reset();
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+            com.fongmi.android.tv.server.proxy.MultiThreadProxy.stop();
+            com.github.catvod.Proxy.set(previousPort);
+        }
+    }
+
+    @Test public void pythonRegisteredStreamCannotFallBackToLegacyHelper() throws Exception {
+        try (var fixture = new RegisteredPreloadFixture(true)) {
+            fixture.tick(fixture.registration.url());
+            assertTrue("active registration is admitted", ReflectionHelpers.<Boolean>getField(fixture.owner, "foregroundAdmitted"));
+            String stream = fixture.registration.url();
+            fixture.tick(stream + "?extra=1");
+            assertFalse("modified active stream must not inherit helper trust", ReflectionHelpers.<Boolean>getField(fixture.owner, "foregroundAdmitted"));
+            fixture.revoke(true);
+            fixture.tick(stream);
+            assertFalse("expired stream must not inherit helper trust", ReflectionHelpers.<Boolean>getField(fixture.owner, "foregroundAdmitted"));
+            fixture.registration.close();
+            for (String uri : List.of(stream, stream + "?extra=1", stream.replaceFirst("/v1/stream/.*", "/v1/stream/unknown"))) {
+                fixture.tick(uri);
+                assertFalse("reserved stream must not inherit legacy helper trust: " + uri,
+                        ReflectionHelpers.<Boolean>getField(fixture.owner, "foregroundAdmitted"));
+                assertNull(ReflectionHelpers.getField(fixture.owner, "localProxyOrigin"));
+            }
+            fixture.tick("http://127.0.0.1:" + fixture.port + "/proxy/current");
+            assertTrue("real legacy helper still admits a complete tail after reset",
+                    ReflectionHelpers.<Boolean>getField(fixture.owner, "foregroundAdmitted"));
+        }
+    }
+
+    @Test public void registeredStreamRevocationBlocksWorkerWithoutAnotherTick() throws Exception {
+        for (boolean expired : List.of(false, true)) {
+        try (var fixture = new RegisteredPreloadFixture(false)) {
+            fixture.tick(fixture.registration.url());
+            Object job = fixture.job();
+            assertTrue("registered job starts available", ReflectionHelpers.<Boolean>callInstanceMethod(job, "available"));
+            fixture.revoke(expired);
+            int before = resolverCalls.get();
+            var available = new java.util.concurrent.atomic.AtomicReference<Boolean>();
+            Thread worker = new Thread(() -> {
+                available.set(ReflectionHelpers.callInstanceMethod(job, "available"));
+                ((Runnable) job).run();
+            });
+            worker.start(); worker.join(5_000);
+            assertFalse("bounded background validity check completed", worker.isAlive());
+            assertEquals("revoked registration must block background work without a tick", Boolean.FALSE, available.get());
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            assertEquals("revoked worker must not contact next-episode resolver", before, resolverCalls.get());
+        }
+        }
+    }
+
+    @Test public void registeredStreamRevocationBlocksPublicationWithoutAnotherTick() throws Exception {
+        for (boolean expired : List.of(false, true)) {
+        try (var fixture = new RegisteredPreloadFixture(false)) {
+            mode = "mpv-sniff";
+            var raw = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
+            assertNotNull(raw);
+            fixture.tick(fixture.registration.url());
+            Object job = fixture.job();
+            var publish = job.getClass().getDeclaredMethod("publishPrepared", SiteApi.PreparedVodPlayer.class, NextEpisodePreload.PlaylistDraft.class);
+            publish.setAccessible(true);
+            publish.invoke(job, raw, null);
+            assertSame("active registration permits publication", raw, ReflectionHelpers.getField(fixture.owner, "heldRaw"));
+            ReflectionHelpers.callInstanceMethod(fixture.owner, "clearResolved");
+            fixture.revoke(expired);
+            publish.invoke(job, raw, null);
+            assertNull("revoked registration must reject publication without a tick", ReflectionHelpers.getField(fixture.owner, "heldRaw"));
+        }
+        }
+    }
+
+    private final class RegisteredPreloadFixture implements AutoCloseable {
+        final NextEpisodePreload owner = new NextEpisodePreload();
+        final NextEpisodePreload.Target target = new NextEpisodePreload.Target("work", site.getKey(), "line", "current", "line", "next");
+        final com.fongmi.android.tv.server.proxy.ProxyStreamRegistration registration;
+        final Player player;
+        final int port;
+        androidx.media3.common.MediaItem item;
+        Object job;
+
+        RegisteredPreloadFixture(boolean python) throws Exception {
+            if (python) { site.setType(3); site.setApi("https://fixture.test/site.py"); }
+            var store = PlaybackAutoContextStore.process();
+            long now = android.os.SystemClock.elapsedRealtime();
+            var session = store.beginSession("p-regscope-1", now);
+        store.publishDeviceFacts(session, new com.fongmi.android.tv.player.PlaybackAutoContext.DeviceFacts(
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.MemoryPressure.NORMAL,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_API,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.unknown(com.fongmi.android.tv.player.PlaybackAutoContext.MemorySnapshot.unknown()),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.unknown(-1L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ThermalState.NOMINAL,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_API,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.PowerState.NORMAL,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_API,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        com.fongmi.android.tv.player.PlaybackAutoContext.NetworkCost.UNMETERED,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_CALLBACK,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L),
+                com.fongmi.android.tv.player.PlaybackAutoContext.Fact.withTtl(
+                        new com.fongmi.android.tv.player.PlaybackAutoContext.NetworkSnapshot(
+                                true, true, false, false,
+                                com.fongmi.android.tv.player.PlaybackAutoContext.NetworkTransport.WIFI,
+                                com.fongmi.android.tv.player.PlaybackAutoContext.DataSaverState.ENABLED),
+                        com.fongmi.android.tv.player.PlaybackAutoContext.ValueSource.SYSTEM_CALLBACK,
+                        com.fongmi.android.tv.player.PlaybackAutoContext.Confidence.HIGH, now, 30_000L)), now);
+        var connectivity = App.get().getSystemService(ConnectivityManager.class);
+        var caps = ShadowNetworkCapabilities.newInstance();
+        var capShadow = Shadow.<ShadowNetworkCapabilities>extract(caps);
+        capShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        capShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        Shadow.<ShadowConnectivityManager>extract(connectivity).setNetworkCapabilities(connectivity.getActiveNetwork(), caps);
+            var defaults = com.fongmi.android.tv.server.proxy.ProxyRuntimeConfig.defaults();
+            int bound = -1;
+            for (int candidate = 5000; candidate <= 5009; candidate++) {
+                var config = new com.fongmi.android.tv.server.proxy.ProxyRuntimeConfig(
+                        defaults.schemaVersion(), true, com.fongmi.android.tv.server.proxy.ProxyRuntimeConfig.PortMode.FIXED, candidate,
+                        defaults.serverWorkers(), defaults.connectionQueueCapacity(), defaults.rangeWorkers(),
+                        defaults.rangeConcurrency(), defaults.shardMode(), defaults.shardCount(), defaults.chunkSizeBytes(),
+                        defaults.maxSessions(), defaults.reorderWindowBlocks(), defaults.bufferBudgetBytes(),
+                        defaults.retryCount(), defaults.connectTimeoutMillis(), defaults.readTimeoutMillis(), defaults.fileThresholdBytes());
+                try { bound = com.fongmi.android.tv.server.proxy.MultiThreadProxy.apply(config).actualPort(); break; }
+                catch (java.io.IOException occupied) { if (candidate == 5009) throw occupied; }
+            }
+            port = bound;
+            registration = com.fongmi.android.tv.server.proxy.MultiThreadProxy.register("https://media.example/current.mp4", Map.of());
+            Thread applicationThread = Thread.currentThread();
+            player = (Player) java.lang.reflect.Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
+                    (proxy, method, args) -> {
+                        if (Thread.currentThread() != applicationThread) throw new AssertionError("background Player access: " + method.getName());
+                        return switch (method.getName()) {
+                            case "getCurrentMediaItem" -> item;
+                            case "getDuration", "getBufferedPosition" -> 75_000L;
+                            case "getCurrentPosition" -> 68_000L;
+                            case "getTotalBufferedDuration" -> 7_000L;
+                            case "getPlaybackState" -> Player.STATE_READY;
+                            case "getPlaybackParameters" -> androidx.media3.common.PlaybackParameters.DEFAULT;
+                            case "isPlaying" -> true;
+                            default -> method.getReturnType() == boolean.class ? false : null;
+                        };
+                    });
+        }
+
+        void tick(String uri) {
+            item = androidx.media3.common.MediaItem.fromUri(uri);
+            owner.tick(player, target, android.os.SystemClock.elapsedRealtime(), true, true, true, false);
+        }
+
+        Object job() throws Exception {
+            var constructor = Class.forName(NextEpisodePreload.class.getName() + "$Job").getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            job = constructor.newInstance(owner, player, target, PlaybackAutoContextStore.process().snapshot().session(),
+                    null, false, true, true, true, null);
+            ReflectionHelpers.setStaticField(NextEpisodePreload.class, "active", job);
+            return job;
+        }
+
+        void revoke(boolean expired) {
+            if (!expired) { registration.close(); return; }
+            var controller = ReflectionHelpers.getStaticField(com.fongmi.android.tv.server.proxy.MultiThreadProxy.class, "CONTROLLER");
+            var server = ReflectionHelpers.getField(controller, "server");
+            var registry = ReflectionHelpers.getField(server, "targets");
+            Map<String, Object> targets = ReflectionHelpers.getField(registry, "targets");
+            String id = HttpUrl.get(registration.url()).pathSegments().get(2);
+            synchronized (ReflectionHelpers.getField(registry, "lock")) {
+                ReflectionHelpers.setField(targets.get(id), "expiresAtMillis", System.currentTimeMillis() - 1);
+            }
+        }
+
+        @Override public void close() {
+            owner.reset();
+            if (job != null) ReflectionHelpers.setStaticField(NextEpisodePreload.class, "active", null);
+            registration.close();
+            com.fongmi.android.tv.server.proxy.MultiThreadProxy.stop();
+        }
+    }
+
+    @Test public void preparedMediaRefusesDnsAliasesToTheDeviceServiceBeforeHttp() throws Exception {
+        int previousPort = com.github.catvod.Proxy.getPort();
+        var local = InetAddress.getByName(HttpUrl.get(base).host());
+        var alias = HttpUrl.get(base).newBuilder().host("device-service.example.test").encodedPath("/seed").build();
+        var aliasClient = client.newBuilder().dns(host -> List.of(local)).build();
+        try {
+            com.github.catvod.Proxy.set(server.getPort() == 65535 ? 65534 : server.getPort() + 1);
+            try (var response = SiteApi.preparedMediaClient(aliasClient, alias, null)
+                    .newCall(new Request.Builder().url(alias).build()).execute()) {
+                assertEquals("same-device media on a different service port stays playable", 204, response.code());
+            }
+            int before = server.getRequestCount();
+            com.github.catvod.Proxy.set(server.getPort());
+            assertThrows(java.io.IOException.class, () -> {
+                try (var ignored = SiteApi.preparedMediaClient(aliasClient, alias, null)
+                        .newCall(new Request.Builder().url(alias).build()).execute()) {
+                    fail("prepared request must not reach the device service via DNS");
+                }
+            });
+            assertEquals("no HTTP request may reach the protected listener", before, server.getRequestCount());
+        } finally { com.github.catvod.Proxy.set(previousPort); }
+    }
+
+    @Test public void typeFourResolverRefusesDnsAliasesToTheDeviceServiceBeforeHttp() throws Exception {
+        int previousPort = com.github.catvod.Proxy.getPort();
+        var local = InetAddress.getByName(HttpUrl.get(base).host());
+        site.setApi(HttpUrl.get(base).newBuilder().host("device-service.example.test").encodedPath("/api").build().toString());
+        ReflectionHelpers.setField(OkHttp.get(), "player", client.newBuilder().dns(host -> List.of(local)).build());
+        try {
+            com.github.catvod.Proxy.set(server.getPort());
+            int before = server.getRequestCount();
+            assertNull("type-four speculative resolve must not contact the device service",
+                    SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true));
+            assertEquals(before, server.getRequestCount());
+        } finally { com.github.catvod.Proxy.set(previousPort); }
     }
 
     private void usePlayerPolicy(String headers) {
