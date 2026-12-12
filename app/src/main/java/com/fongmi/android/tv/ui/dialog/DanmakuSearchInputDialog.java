@@ -63,6 +63,7 @@ import okhttp3.Response;
 
 public final class DanmakuSearchInputDialog extends DialogFragment implements Callback {
 
+    private final DanmakuApi danmakuApi = new DanmakuApi();
     private final ResultAdapter adapter;
     private final Map<String, List<Danmaku>> groups;
     private TextInputEditText input;
@@ -146,8 +147,10 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        Call call = activeCall;
         activeCall = null;
-        DanmakuApi.cancel();
+        if (call != null) call.cancel();
+        danmakuApi.cancelScoped();
     }
 
     private void onItemClick(Danmaku item) {
@@ -325,9 +328,11 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
         }
         input.setError(null);
         showProgress();
+        Call previous = activeCall;
         activeCall = null;
+        if (previous != null) previous.cancel();
         Util.hideKeyboard(input);
-        Call call = DanmakuApi.newCall(keyword, getEpisode());
+        Call call = danmakuApi.newScopedCall(keyword, getEpisode());
         if (call == null) {
             showError(getString(R.string.danmaku_api_invalid));
             return;
@@ -514,21 +519,30 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
 
     @Override
     public void onResponse(@NonNull Call call, @NonNull Response response) {
-        if (call != activeCall) return;
+        if (call != activeCall) {
+            response.close();
+            return;
+        }
         try {
-            String body = response.body() == null ? "" : response.body().string();
+            String body = DanmakuApi.readResponse(response);
             List<Danmaku> items = DanmakuApi.arrayFrom(body);
             if (items.isEmpty()) throw new Exception(ResUtil.getString(R.string.error_empty));
-            App.post(() -> onSuccess(items));
+            App.post(() -> {
+                if (call == activeCall) onSuccess(items);
+            });
         } catch (Exception e) {
-            App.post(() -> showError(e.getMessage()));
+            App.post(() -> {
+                if (call == activeCall) showError(e.getMessage());
+            });
         }
     }
 
     @Override
     public void onFailure(@NonNull Call call, @NonNull IOException e) {
         if (call != activeCall) return;
-        App.post(() -> showError(e.getMessage()));
+        App.post(() -> {
+            if (call == activeCall) showError(e.getMessage());
+        });
     }
 
     private int dp(int value) {

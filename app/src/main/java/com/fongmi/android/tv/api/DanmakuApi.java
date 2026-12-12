@@ -7,10 +7,12 @@ import androidx.annotation.NonNull;
 import androidx.collection.ArrayMap;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.player.danmaku.DanmakuUrlPolicy;
 import com.fongmi.android.tv.setting.DanmakuSetting;
+import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Trans;
@@ -19,15 +21,20 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import okhttp3.Call;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 public class DanmakuApi {
 
     private static final String TAG = DanmakuApi.class.getSimpleName();
+    private static final AtomicInteger NEXT_TAG = new AtomicInteger();
     private static final Set<Call> OWNED = ConcurrentHashMap.newKeySet();
+
+    private final String scopedTag = TAG + "#" + NEXT_TAG.incrementAndGet();
 
     public static boolean canSearch() {
         return DanmakuSetting.isLoad() && DanmakuSetting.isAuto() && DanmakuSetting.hasValidApiUrl();
@@ -42,6 +49,27 @@ public class DanmakuApi {
         if (TextUtils.isEmpty(url)) return null;
         OkHttp.cancel(TAG);
         return newCall(name, episode, url, TAG);
+    }
+
+    public Call newScopedCall(String name, String episode) {
+        String url = DanmakuSetting.getValidApiUrl();
+        if (TextUtils.isEmpty(url)) return null;
+        cancelScoped();
+        return newCall(name, episode, url, scopedTag);
+    }
+
+    public void cancelScoped() {
+        OkHttp.cancel(scopedTag);
+    }
+
+    public static String readResponse(Response response) throws IOException {
+        try (Response res = response) {
+            ResponseBody body = res.body();
+            String text = body == null ? "" : body.string();
+            if (!res.isSuccessful()) throw new IOException("HTTP " + res.code() + " " + res.message());
+            if (TextUtils.isEmpty(text)) throw new IOException(ResUtil.getString(R.string.error_empty));
+            return text;
+        }
     }
 
     private static Call newCall(String name, String episode, String url, String tag) {
@@ -108,7 +136,7 @@ public class DanmakuApi {
             public void onResponse(@NonNull Call call, @NonNull Response response) {
                 OWNED.remove(call);
                 try {
-                    arrayFrom(response.body().string()).stream().findFirst().ifPresent(item -> App.post(() -> found.accept(item)));
+                    arrayFrom(readResponse(response)).stream().findFirst().ifPresent(item -> App.post(() -> found.accept(item)));
                 } catch (Exception ignored) {
                 }
             }

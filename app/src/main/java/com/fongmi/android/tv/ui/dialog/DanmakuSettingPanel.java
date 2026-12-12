@@ -13,6 +13,8 @@ import com.fongmi.android.tv.databinding.DialogDanmakuSettingBinding;
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.SliderUtil;
+import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.slider.Slider;
 
@@ -20,10 +22,14 @@ import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
 import java.util.function.LongConsumer;
 
 final class DanmakuSettingPanel {
+
+    private static final ColorStateList TAB_ACTIVE = ColorStateList.valueOf(0xFFB9C6FF);
+    private static final ColorStateList TAB_INACTIVE = ColorStateList.valueOf(0x99FFFFFF);
 
     private final DialogDanmakuSettingBinding binding;
     private final PlayerManager player;
@@ -37,11 +43,14 @@ final class DanmakuSettingPanel {
     void bind() {
         bindAppearance();
         bindTiming();
+        bindDensity();
+        bindDisplay();
         bindTabs();
         applySheetColors();
         showTab(0);
         binding.tabAppearance.requestFocus();
         binding.reset.setOnClickListener(this::onReset);
+        binding.reset.setOnLongClickListener(this::onResetLong);
     }
 
     private void bindAppearance() {
@@ -54,9 +63,6 @@ final class DanmakuSettingPanel {
         setupFloat(appearance.projectionOffsetXSlider, appearance.projectionOffsetXValue, DanmakuSetting.getProjectionOffsetX(), "%.2f", DanmakuSetting::putProjectionOffsetX);
         setupFloat(appearance.projectionOffsetYSlider, appearance.projectionOffsetYValue, DanmakuSetting.getProjectionOffsetY(), "%.2f", DanmakuSetting::putProjectionOffsetY);
         setupFloat(appearance.projectionAlphaSlider, appearance.projectionAlphaValue, DanmakuSetting.getProjectionTransparency(), "%.2f", DanmakuSetting::putProjectionTransparency);
-        setupSlider(appearance.lineCountSlider, appearance.lineCountValue, DanmakuSetting.getDisplayLines(), value -> lineCountText(value.intValue()), value -> DanmakuSetting.putDisplayLines(value.intValue()));
-        setupFloat(appearance.scrollGapSlider, appearance.scrollGapValue, DanmakuSetting.getScrollGapRatio(), "%.1f", DanmakuSetting::putScrollGapRatio);
-        setupFloat(appearance.lineSpacingSlider, appearance.lineSpacingValue, DanmakuSetting.getLineSpacing(), "%.1f", DanmakuSetting::putLineSpacing);
         setupChoice(DanmakuSetting.getStyleMode(), this::styleChipForMode, this::styleModeForChip, this::onStyleModeChanged, appearance.styleNone, appearance.styleShadow, appearance.styleStroke, appearance.styleProjection);
         setupChoice(DanmakuSetting.getColorMode(), this::colorChipForMode, this::colorModeForChip, this::onColorModeChanged, appearance.colorDefault, appearance.colorColorful, appearance.colorGradient);
         updateStyleSubSettings(DanmakuSetting.getStyleMode());
@@ -70,8 +76,31 @@ final class DanmakuSettingPanel {
         setupMs(timing.fixedDurationSlider, timing.fixedDurationValue, DanmakuSetting.getFixedDurationMs(), DanmakuSetting::putFixedDurationMs);
     }
 
+    private void bindDensity() {
+        var density = binding.density;
+        setupInt(density.maxOnScreenSlider, density.maxOnScreenValue, DanmakuSetting.getMaxOnScreen(), String::valueOf, DanmakuSetting::putMaxOnScreen);
+        setupFloat(density.scrollAreaSlider, density.scrollAreaValue, DanmakuSetting.getScrollAreaRatio(), "%.2f", DanmakuSetting::putScrollAreaRatio);
+        setupFloat(density.scrollGapSlider, density.scrollGapValue, DanmakuSetting.getScrollGapRatio(), "%.1f", DanmakuSetting::putScrollGapRatio);
+        setupFloat(density.lineSpacingSlider, density.lineSpacingValue, DanmakuSetting.getLineSpacing(), "%.1f", DanmakuSetting::putLineSpacing);
+        setupInt(density.maxScrollLinesSlider, density.maxScrollLinesValue, DanmakuSetting.getMaxScrollLines(), this::linesText, DanmakuSetting::putMaxScrollLines);
+        setupInt(density.maxTopLinesSlider, density.maxTopLinesValue, DanmakuSetting.getMaxTopLines(), this::linesText, DanmakuSetting::putMaxTopLines);
+        setupInt(density.maxBottomLinesSlider, density.maxBottomLinesValue, DanmakuSetting.getMaxBottomLines(), this::linesText, DanmakuSetting::putMaxBottomLines);
+        updateDependentControls();
+    }
+
+    private void bindDisplay() {
+        var display = binding.display;
+        setupSwitch(display.showScrollSwitch, DanmakuSetting.isShowScroll(), DanmakuSetting::putShowScroll, this::updateDependentControls);
+        setupSwitch(display.showTopSwitch, DanmakuSetting.isShowTop(), DanmakuSetting::putShowTop, this::updateDependentControls);
+        setupSwitch(display.showBottomSwitch, DanmakuSetting.isShowBottom(), DanmakuSetting::putShowBottom, this::updateDependentControls);
+        setupSwitch(display.showReverseSwitch, DanmakuSetting.isShowReverse(), DanmakuSetting::putShowReverse, this::updateDependentControls);
+        setupSwitch(display.showPositionedSwitch, DanmakuSetting.isShowPositioned(), DanmakuSetting::putShowPositioned, null);
+        setupSwitch(display.showSubtitleSwitch, DanmakuSetting.isShowSubtitle(), DanmakuSetting::putShowSubtitle, null);
+        setupSwitch(display.showSpecialSwitch, DanmakuSetting.isShowSpecial(), DanmakuSetting::putShowSpecial, null);
+    }
+
     private void bindTabs() {
-        TextView[] tabs = {binding.tabAppearance, binding.tabTiming};
+        TextView[] tabs = {binding.tabAppearance, binding.tabTiming, binding.tabDensity, binding.tabDisplay};
         for (TextView tab : tabs) {
             checkOnFocus(tab);
         }
@@ -90,16 +119,20 @@ final class DanmakuSettingPanel {
         tintSlider(binding.appearance.projectionOffsetXSlider);
         tintSlider(binding.appearance.projectionOffsetYSlider);
         tintSlider(binding.appearance.projectionAlphaSlider);
-        tintSlider(binding.appearance.lineCountSlider);
-        tintSlider(binding.appearance.scrollGapSlider);
-        tintSlider(binding.appearance.lineSpacingSlider);
         tintSlider(binding.timing.timeOffsetSlider);
         tintSlider(binding.timing.durationSlider);
         tintSlider(binding.timing.fixedDurationSlider);
+        tintSlider(binding.density.maxOnScreenSlider);
+        tintSlider(binding.density.scrollAreaSlider);
+        tintSlider(binding.density.scrollGapSlider);
+        tintSlider(binding.density.lineSpacingSlider);
+        tintSlider(binding.density.maxScrollLinesSlider);
+        tintSlider(binding.density.maxTopLinesSlider);
+        tintSlider(binding.density.maxBottomLinesSlider);
     }
 
     private void tintText(View view) {
-        if (view == binding.reset || view == binding.tabAppearance || view == binding.tabTiming) return;
+        if (view == binding.reset || view == binding.tabAppearance || view == binding.tabTiming || view == binding.tabDensity || view == binding.tabDisplay) return;
         if (view instanceof MaterialButton) return;
         if (view instanceof TextView) ((TextView) view).setTextColor(ResUtil.getColor(R.color.white_90));
         if (view instanceof ViewGroup) {
@@ -121,30 +154,69 @@ final class DanmakuSettingPanel {
             if (!focused) return;
             if (button == binding.tabAppearance) showTab(0);
             else if (button == binding.tabTiming) showTab(1);
+            else if (button == binding.tabDensity) showTab(2);
+            else if (button == binding.tabDisplay) showTab(3);
         });
+    }
+
+    private boolean onResetLong(View view) {
+        resetAll();
+        return true;
     }
 
     private void onReset(View view) {
         switch (currentTab) {
-            case 0:
-                DanmakuSetting.resetAppearance();
-                DanmakuSetting.resetDisplay();
-                bindAppearance();
-                applyConfig();
-                break;
-            case 1:
-                DanmakuSetting.resetTiming();
-                bindTiming();
-                applyConfig();
-                break;
+            case 0 -> resetAppearance();
+            case 1 -> resetTiming();
+            case 2 -> resetDensity();
+            case 3 -> resetDisplay();
         }
     }
 
+    private void resetAppearance() {
+        DanmakuSetting.resetAppearance();
+        bindAppearance();
+        applyConfig();
+    }
+
+    private void resetTiming() {
+        DanmakuSetting.resetTiming();
+        bindTiming();
+        applyConfig();
+    }
+
+    private void resetDensity() {
+        DanmakuSetting.resetDensity();
+        bindDensity();
+        applyConfig();
+    }
+
+    private void resetDisplay() {
+        DanmakuSetting.resetDisplay();
+        bindDisplay();
+        updateDependentControls();
+        applyConfig();
+    }
+
+    private void resetAll() {
+        DanmakuSetting.resetAppearance();
+        DanmakuSetting.resetTiming();
+        DanmakuSetting.resetDensity();
+        DanmakuSetting.resetDisplay();
+        bindAppearance();
+        bindTiming();
+        bindDensity();
+        bindDisplay();
+        updateDependentControls();
+        applyConfig();
+    }
+
     private void showTab(int index) {
-        View[] roots = {binding.appearance.getRoot(), binding.timing.getRoot()};
-        TextView[] tabs = {binding.tabAppearance, binding.tabTiming};
+        View[] roots = {binding.appearance.getRoot(), binding.timing.getRoot(), binding.density.getRoot(), binding.display.getRoot()};
+        TextView[] tabs = {binding.tabAppearance, binding.tabTiming, binding.tabDensity, binding.tabDisplay};
         for (int i = 0; i < roots.length; i++) roots[i].setVisibility(visibleIf(index == i));
         for (int i = 0; i < tabs.length; i++) tabs[i].setSelected(index == i);
+        if (Util.isLeanback()) for (int i = 0; i < tabs.length; i++) tabs[i].setTextColor(index == i ? TAB_ACTIVE : TAB_INACTIVE);
         binding.reset.setNextFocusDownId(tabs[currentTab = index].getId());
     }
 
@@ -172,6 +244,18 @@ final class DanmakuSettingPanel {
     private void onColorModeChanged(int mode) {
         DanmakuSetting.putColorMode(mode);
         updateColorOverrideHint(mode);
+    }
+
+    private void updateDependentControls() {
+        var density = binding.density;
+        applyEnabled(density.maxScrollLinesRow, density.maxScrollLinesSlider, DanmakuSetting.isShowScroll() || DanmakuSetting.isShowReverse());
+        applyEnabled(density.maxTopLinesRow, density.maxTopLinesSlider, DanmakuSetting.isShowTop());
+        applyEnabled(density.maxBottomLinesRow, density.maxBottomLinesSlider, DanmakuSetting.isShowBottom());
+    }
+
+    private void applyEnabled(View row, Slider slider, boolean enabled) {
+        row.setAlpha(enabled ? 1f : 0.38f);
+        slider.setEnabled(enabled);
     }
 
     private void applyConfig() {
@@ -212,15 +296,19 @@ final class DanmakuSettingPanel {
         setupSlider(slider, label, value, sliderValue -> String.format(Locale.getDefault(), format, sliderValue), setter::set);
     }
 
+    private void setupInt(Slider slider, TextView label, int value, IntFunction<String> formatter, IntConsumer setter) {
+        setupSlider(slider, label, value, sliderValue -> formatter.apply(sliderValue.intValue()), sliderValue -> setter.accept(sliderValue.intValue()));
+    }
+
     private void setupMs(Slider slider, TextView label, long valueMs, LongConsumer setter) {
         setupSlider(slider, label, valueMs, sliderValue -> String.format(Locale.getDefault(), "%.1fs", sliderValue / 1000f), sliderValue -> setter.accept(sliderValue.longValue()));
     }
 
     private void setupSlider(Slider slider, TextView label, float initial, Function<Float, String> formatter, Consumer<Float> setter) {
-        float clamped = Math.max(slider.getValueFrom(), Math.min(slider.getValueTo(), initial));
+        float clamped = SliderUtil.snap(slider, initial);
         slider.clearOnChangeListeners();
         slider.setLabelFormatter(formatter::apply);
-        slider.setValue(clamped);
+        SliderUtil.setValue(slider, clamped);
         label.setText(formatter.apply(clamped));
         slider.addOnChangeListener((source, value, fromUser) -> {
             if (!fromUser) return;
@@ -261,14 +349,8 @@ final class DanmakuSettingPanel {
         if (choice instanceof CompoundButton button) button.setChecked(selected);
     }
 
-    private String lineCountText(int value) {
-        return switch (Math.max(1, Math.min(5, value))) {
-            case 1 -> binding.getRoot().getContext().getString(R.string.danmaku_rows_1);
-            case 2 -> binding.getRoot().getContext().getString(R.string.danmaku_rows_2);
-            case 3 -> binding.getRoot().getContext().getString(R.string.danmaku_rows_3);
-            case 4 -> binding.getRoot().getContext().getString(R.string.danmaku_rows_4);
-            default -> binding.getRoot().getContext().getString(R.string.danmaku_rows_5);
-        };
+    private String linesText(int value) {
+        return value == 0 ? binding.getRoot().getContext().getString(R.string.danmaku_auto) : String.valueOf(value);
     }
 
     private int visibleIf(boolean condition) {

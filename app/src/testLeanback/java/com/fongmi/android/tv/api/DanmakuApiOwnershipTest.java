@@ -116,5 +116,55 @@ public class DanmakuApiOwnershipTest {
         drain();
         assertEquals(Collections.singletonList(server.url("/owner.xml").toString()), found);
     }
+
+    @Test public void scopedManualCleanupDoesNotCancelAutomaticOwnedCall() throws Exception {
+        CountDownLatch manualReceived = new CountDownLatch(1), releaseManual = new CountDownLatch(1);
+        CountDownLatch ownedReceived = new CountDownLatch(1), releaseOwned = new CountDownLatch(1), idle = new CountDownLatch(1);
+        server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
+                String body = request.getBody().readUtf8();
+                if (body.contains("name=manual")) {
+                    manualReceived.countDown(); releaseManual.await(5, TimeUnit.SECONDS);
+                } else if (body.contains("name=owned")) {
+                    ownedReceived.countDown(); releaseOwned.await(5, TimeUnit.SECONDS);
+                }
+                return new MockResponse().setBody("[{\"url\":\"" + server.url("/auto.xml") + "\"}]");
+            }
+        });
+        DanmakuApi manualApi = new DanmakuApi();
+        Call manual = manualApi.newScopedCall("manual", "1");
+        assertNotNull(manual);
+        manual.enqueue(new Callback() {
+            @Override public void onFailure(Call call, IOException e) { }
+            @Override public void onResponse(Call call, Response response) { response.close(); }
+        });
+        assertTrue(manualReceived.await(5, TimeUnit.SECONDS));
+        List<String> found = new ArrayList<>();
+        Call owned = DanmakuApi.searchOwned("owned", "2", "owner-live", item -> found.add(item.getUrl()));
+        assertTrue(ownedReceived.await(5, TimeUnit.SECONDS));
+        client.dispatcher().setIdleCallback(idle::countDown);
+        manualApi.cancelScoped();
+        assertTrue("scoped manual cleanup must cancel its own manual call", manual.isCanceled());
+        assertFalse("scoped manual cleanup must not cancel in-flight automatic owned call", owned.isCanceled());
+        releaseManual.countDown();
+        releaseOwned.countDown();
+        assertTrue(idle.await(5, TimeUnit.SECONDS));
+        drain();
+        assertEquals(Collections.singletonList(server.url("/auto.xml").toString()), found);
+    }
+
+    @Test public void readResponseRejectsNonSuccessHttpStatus() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(500).setBody("Internal Server Error"));
+        Call call = new DanmakuApi().newScopedCall("error", "1");
+        assertNotNull(call);
+        try (Response response = call.execute()) {
+            try {
+                DanmakuApi.readResponse(response);
+                fail("expected IOException for HTTP 500");
+            } catch (IOException expected) {
+                assertTrue(expected.getMessage().contains("HTTP 500"));
+            }
+        }
+    }
     private static void drain() { ((ShadowLooper) org.robolectric.shadow.api.Shadow.extract(Looper.getMainLooper())).idle(); }
 }
