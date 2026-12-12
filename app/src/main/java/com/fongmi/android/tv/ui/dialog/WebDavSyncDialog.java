@@ -13,7 +13,9 @@ import android.widget.RadioGroup;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.fragment.app.FragmentManager;
 import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogWebdavSyncBinding;
@@ -104,10 +106,14 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         } catch (Exception unavailable) { binding.status.setText(R.string.webdav_load_failed); }
         binding.save.setEnabled(storeAvailable); binding.sync.setEnabled(storeAvailable);
         binding.cancel.setEnabled(false); binding.resolve.setVisibility(View.GONE);
-        binding.historyWarning.setVisibility(ViewingRecordSyncStore.isEnabled() ? View.GONE : View.VISIBLE);
+        refreshHistorySyncState();
         if (Setting.isIncognito()) binding.status.setText(R.string.webdav_privacy_paused);
         else if (WebDavSyncManager.get().isRunning()) binding.status.setText(R.string.webdav_busy);
         updateAll();
+    }
+    @Override public void onResume() {
+        super.onResume();
+        refreshHistorySyncState();
     }
     @Override protected void initEvent() {
         binding.anonymous.setOnCheckedChangeListener((button, checked) -> updateAnonymous());
@@ -115,6 +121,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         binding.encrypted.setOnCheckedChangeListener((button, checked) -> updateEncryption());
         binding.pcSharing.setOnCheckedChangeListener((button, checked) -> updatePcOptions());
         updateEncryption();
+        binding.openViewingRecordSync.setOnClickListener(view -> openViewingRecordSyncSettings());
         binding.selectAll.setOnCheckedChangeListener((button, checked) -> {
             if (selecting) return;
             selecting = true;
@@ -141,7 +148,8 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     }
     static void configureTvFields(DialogWebdavSyncBinding view) {
         View[] fields = {view.endpoint, view.username, view.password, view.encrypted, view.passphrase, view.anonymous,
-                view.automatic, view.pcSharing, view.pcHistory, view.pcSubscriptions, view.pcFavorites, view.selectAll};
+                view.automatic, view.pcSharing, view.pcHistory, view.pcSubscriptions, view.pcFavorites,
+                view.openViewingRecordSync, view.selectAll};
         for (int i = 0; i < fields.length; i++) {
             final int index = i;
             fields[i].setOnKeyListener((field, key, event) -> {
@@ -193,6 +201,39 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         }
         binding.pcWarning.setText(encrypted ? R.string.webdav_pc_encryption_blocked : R.string.webdav_pc_warning);
         binding.pcWarning.setVisibility(encrypted || sharing ? View.VISIBLE : View.GONE);
+    }
+    private void refreshHistorySyncState() {
+        if (binding == null) return;
+        boolean enabled = ViewingRecordSyncStore.isEnabled();
+        if (enabled && binding.openViewingRecordSync.hasFocus()) focusAfterHistoryResumed();
+        binding.historyWarning.setVisibility(enabled ? View.GONE : View.VISIBLE);
+        binding.openViewingRecordSync.setVisibility(enabled ? View.GONE : View.VISIBLE);
+        binding.openViewingRecordSync.setEnabled(!enabled);
+        binding.openViewingRecordSync.setFocusable(!enabled);
+        binding.pcHistory.setText(enabled ? R.string.webdav_pc_history : R.string.webdav_pc_history_paused);
+        binding.history.setText(enabled ? R.string.webdav_history : R.string.webdav_history_paused);
+    }
+    private void focusAfterHistoryResumed() {
+        if (binding == null) return;
+        if (binding.pcHistory.isEnabled() && binding.pcHistory.isFocusable()) binding.pcHistory.requestFocus();
+        else binding.selectAll.requestFocus();
+    }
+    private void openViewingRecordSyncSettings() {
+        FragmentActivity host = getActivity();
+        if (binding == null || !isAdded() || host == null || host.isFinishing() || host.isDestroyed()) return;
+        FragmentManager fm = host.getSupportFragmentManager();
+        if (fm.isStateSaved()) return;
+        for (Fragment fragment : fm.getFragments()) {
+            if (fragment instanceof ViewingRecordSyncDialog && fragment.isAdded()) return;
+        }
+        int generation = viewGeneration;
+        ViewingRecordSyncDialog.show(host, () -> onViewingRecordSyncClosed(generation));
+    }
+    private void onViewingRecordSyncClosed(int generation) {
+        if (binding == null || generation != viewGeneration || !isAdded()) return;
+        refreshHistorySyncState();
+        if (ViewingRecordSyncStore.isEnabled()) focusAfterHistoryResumed();
+        else binding.openViewingRecordSync.requestFocus();
     }
     private void updateAnonymous() {
         binding.username.setEnabled(!binding.anonymous.isChecked());
@@ -423,11 +464,16 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     }
     private void render(WebDavRunResult result) {
         android.content.Context context = binding.getRoot().getContext();
-        boolean complete = result.androidSyncRan && result.success && result.conflicts.isEmpty() && result.warnings.isEmpty();
+        refreshHistorySyncState();
+        boolean androidComplete = result.androidSyncRan && result.success && result.conflicts.isEmpty() && result.warnings.isEmpty() && !result.historyPaused;
+        boolean fullComplete = androidComplete && (result.pc == null || !result.pc.historyPaused);
         String status;
         if (result.androidSyncRan) {
-            String summary = context.getString(complete ? R.string.webdav_success : errorText(result.message));
+            boolean androidPausedOnly = result.success && result.conflicts.isEmpty() && result.warnings.isEmpty() && result.historyPaused;
+            String summary = context.getString(androidComplete ? R.string.webdav_success
+                    : androidPausedOnly ? R.string.webdav_success_history_paused : errorText(result.message));
             if (result.pc != null) summary = context.getString(R.string.webdav_android_summary, summary);
+            if (result.historyPaused && !androidPausedOnly) summary += "\n" + context.getString(R.string.webdav_history_paused_run);
             if ("recovery_metadata".equals(result.message)) summary += "\n" + context.getString(R.string.webdav_rebuild_metadata_warning);
             if (result.diagnostic != null) summary += "\n" + diagnosticDetails(context, result.diagnostic);
             String counts = result.countsConfirmed
@@ -449,7 +495,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         clearConflicts();
         if (result.androidSyncRan && result.countsConfirmed) status += "\n" + context.getString(R.string.webdav_pending, result.conflicts.size(), result.warnings.size());
         binding.status.setText(status + pcStatus);
-        if (complete) updateLastSuccess();
+        if (fullComplete) updateLastSuccess();
         if (!result.warnings.isEmpty()) addLabel(warningDetails(requireContext(), result.warnings));
         conflicts = result.conflicts.size();
         if (conflicts > 0) {
@@ -481,11 +527,12 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     }
     private static String pcDetails(android.content.Context context, WebDavPcRunResult pc) {
         String summary = context.getString(!pc.success ? R.string.webdav_pc_failure
-                : pc.conflicts > 0 ? R.string.webdav_pc_partial : R.string.webdav_pc_success);
+                : pc.conflicts > 0 ? R.string.webdav_pc_partial
+                : pc.historyPaused ? R.string.webdav_pc_success_history_paused : R.string.webdav_pc_success);
         if (!pc.success) {
             int reason = switch (pc.diagnostic == null ? "" : pc.diagnostic) {
                 case "pc_cancelled" -> R.string.webdav_cancelled;
-                case "pc_privacy" -> R.string.webdav_pc_privacy;
+                case "pc_privacy" -> pc.historyPaused ? R.string.webdav_pc_privacy_history_paused : R.string.webdav_pc_privacy;
                 case "pc_etag" -> R.string.webdav_pc_etag;
                 case "pc_format" -> R.string.webdav_pc_format;
                 case "pc_read" -> R.string.webdav_pc_read;
@@ -497,6 +544,9 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
                 default -> 0;
             };
             if (reason != 0) summary += "\n" + context.getString(reason);
+        }
+        if (pc.historyPaused && ((pc.success && pc.conflicts > 0) || (!pc.success && !"pc_privacy".equals(pc.diagnostic)))) {
+            summary += "\n" + context.getString(R.string.webdav_pc_history_paused_run);
         }
         return summary + "\n" + context.getString(R.string.webdav_pc_counts, pc.uploaded, pc.downloaded, pc.deleted, pc.skipped, pc.conflicts);
     }

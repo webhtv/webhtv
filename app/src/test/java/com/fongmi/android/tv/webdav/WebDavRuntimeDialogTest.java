@@ -18,6 +18,14 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28, application=Application.class)
 public class WebDavRuntimeDialogTest {
+    @org.junit.Before public void initPreferences() {
+        com.github.catvod.Init.set(RuntimeEnvironment.getApplication());
+        com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(true);
+    }
+    @org.junit.After public void resetPreferences() {
+        com.github.catvod.Init.set(RuntimeEnvironment.getApplication());
+        com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(true);
+    }
     @Test public void partialLocalReadExplainsModuleWarningsAndSummarySeparately() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         java.lang.reflect.Method details = com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.class.getDeclaredMethod("warningDetails", Context.class, java.util.List.class);
@@ -114,6 +122,12 @@ public class WebDavRuntimeDialogTest {
     public static class UnavailableLoginPathsShadow {
         @org.robolectric.annotation.Implementation protected static java.util.List<String> learnedPathsStrict() throws java.io.IOException {
             throw new java.io.IOException("Test-only local source error");
+        }
+    }
+    @org.robolectric.annotation.Implements(value=com.fongmi.android.tv.utils.ResUtil.class, isInAndroidSdk=false)
+    public static class ResUtilMetricsShadow {
+        @org.robolectric.annotation.Implementation protected static android.util.DisplayMetrics getDisplayMetrics() {
+            return RuntimeEnvironment.getApplication().getResources().getDisplayMetrics();
         }
     }
     private final class RecoveryFixture implements AutoCloseable {
@@ -555,7 +569,7 @@ public class WebDavRuntimeDialogTest {
         int[] pressed={android.R.attr.state_enabled,android.R.attr.state_pressed};
         int[] disabled={-android.R.attr.state_enabled};
         Context context=view.getRoot().getContext();
-        for(com.google.android.material.button.MaterialButton button:new com.google.android.material.button.MaterialButton[]{view.save,view.sync,view.cancel,view.close,view.resolve}) {
+        for(com.google.android.material.button.MaterialButton button:new com.google.android.material.button.MaterialButton[]{view.save,view.sync,view.cancel,view.close,view.resolve,view.openViewingRecordSync}) {
             assertEquals(context.getColor(R.color.webhtv_color_on_primary),button.getTextColors().getColorForState(enabled,0));
             assertEquals(context.getColor(R.color.webhtv_color_primary),button.getBackgroundTintList().getColorForState(enabled,0));
             for(int[] active:new int[][]{focused,pressed}) {
@@ -922,5 +936,373 @@ public class WebDavRuntimeDialogTest {
         view.set(dialog,null); pending.set(dialog,true);
         callback.invoke(dialog,0,null,null,true,false);
         assertTrue((Boolean)pending.get(dialog));
+    }
+    @Test public void masterSettingDescriptionScopesWebDavToViewingHistoryOnly() {
+        RuntimeEnvironment.setQualifiers("en");
+        String en=RuntimeEnvironment.getApplication().getString(R.string.viewing_record_sync_master_desc);
+        assertTrue(en,en.contains("WebDAV viewing history"));
+        assertTrue(en,en.contains("PC"));
+        assertTrue(en,en.contains("remote sync"));
+        assertTrue(en,en.contains("webhook"));
+        RuntimeEnvironment.setQualifiers("zh-rCN");
+        String cn=RuntimeEnvironment.getApplication().getString(R.string.viewing_record_sync_master_desc);
+        assertTrue(cn,cn.contains("WebDAV 观看历史"));
+        assertTrue(cn,cn.contains("PC"));
+        assertTrue(cn,cn.contains("远端同步"));
+        assertTrue(cn,cn.contains("Webhook"));
+        RuntimeEnvironment.setQualifiers("zh-rTW");
+        String tw=RuntimeEnvironment.getApplication().getString(R.string.viewing_record_sync_master_desc);
+        assertTrue(tw,tw.contains("WebDAV 觀看歷史"));
+        assertTrue(tw,tw.contains("PC"));
+        assertTrue(tw,tw.contains("遠端同步"));
+        assertTrue(tw,tw.contains("Webhook"));
+    }
+    @Test public void globalViewingRecordSyncOffShowsPausedUiAcrossModesAndOnRestoresLabels() throws Exception {
+        com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(false);
+        DialogWebdavSyncBinding view=inflate();
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=dialog(view);
+        invoke(dialog,"initEvent",new Class<?>[0]);
+        Context ctx=view.getRoot().getContext();
+        // Plain + PC sharing ON + PC history checked
+        view.pcSharing.setChecked(true);
+        view.pcHistory.setChecked(true);
+        invoke(dialog,"refreshHistorySyncState",new Class<?>[0]);
+        assertEquals(View.VISIBLE,view.historyWarning.getVisibility());
+        assertEquals(View.VISIBLE,view.openViewingRecordSync.getVisibility());
+        assertTrue(view.openViewingRecordSync.isEnabled());
+        assertTrue(view.openViewingRecordSync.isFocusable());
+        assertEquals(ctx.getString(R.string.webdav_pc_history_paused),view.pcHistory.getText().toString());
+        assertEquals(ctx.getString(R.string.webdav_history_paused),view.history.getText().toString());
+        // Encrypted ON keeps PC sharing blocked while global history notice stays truthful
+        view.encrypted.setChecked(true);
+        invoke(dialog,"refreshHistorySyncState",new Class<?>[0]);
+        assertFalse(view.pcSharing.isEnabled());
+        assertFalse(view.pcHistory.isEnabled());
+        assertEquals(ctx.getString(R.string.webdav_pc_encryption_blocked),view.pcWarning.getText().toString());
+        assertEquals(View.VISIBLE,view.historyWarning.getVisibility());
+        assertEquals(View.VISIBLE,view.openViewingRecordSync.getVisibility());
+        // Back to plain, sharing OFF, other-categories-only
+        view.encrypted.setChecked(false);
+        view.pcSharing.setChecked(false);
+        invoke(dialog,"refreshHistorySyncState",new Class<?>[0]);
+        assertFalse(view.pcHistory.isEnabled());
+        assertEquals(View.VISIBLE,view.historyWarning.getVisibility());
+        view.pcSharing.setChecked(true);
+        view.pcHistory.setChecked(false);
+        view.pcFavorites.setChecked(true);
+        invoke(dialog,"refreshHistorySyncState",new Class<?>[0]);
+        assertEquals(ctx.getString(R.string.webdav_pc_favorites),view.pcFavorites.getText().toString());
+        assertEquals(ctx.getString(R.string.webdav_pc_history_paused),view.pcHistory.getText().toString());
+        // Turning global ON restores original labels and hides notice/button
+        com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(true);
+        invoke(dialog,"refreshHistorySyncState",new Class<?>[0]);
+        assertEquals(View.GONE,view.historyWarning.getVisibility());
+        assertEquals(View.GONE,view.openViewingRecordSync.getVisibility());
+        assertFalse(view.openViewingRecordSync.isEnabled());
+        assertFalse(view.openViewingRecordSync.isFocusable());
+        assertEquals(ctx.getString(R.string.webdav_pc_history),view.pcHistory.getText().toString());
+        assertEquals(ctx.getString(R.string.webdav_history),view.history.getText().toString());
+    }
+    @Test @Config(qualifiers="en",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class,ResUtilMetricsShadow.class})
+    public void realViewingRecordSyncDialogToggleUpdatesParentPreservesDraftsAndHandlesLifecycle() throws Exception {
+        com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(false);
+        java.lang.reflect.Field cached=WebDavSettings.class.getDeclaredField("cached"); cached.setAccessible(true);
+        Object oldOptions=cached.get(null);
+        WebDavSettings.Options initial=new WebDavSettings.Options("https://example.invalid/webdav/","","","",true,false,false,
+                java.util.EnumSet.of(WebDavModule.HISTORY,WebDavModule.KEEP),true,true,false,true);
+        RecoveryManagerShadow.syncs=RecoveryManagerShadow.rebuilds=RecoveryManagerShadow.cancels=RecoveryManagerShadow.pcOnlySyncs=0;
+        RecoveryManagerShadow.busy=false; RecoveryManagerShadow.pending=null;
+        org.robolectric.android.controller.ActivityController<androidx.fragment.app.FragmentActivity> controller=
+                org.robolectric.Robolectric.buildActivity(androidx.fragment.app.FragmentActivity.class);
+        controller.get().setTheme(R.style.Theme_App);
+        try {
+            cached.set(null,initial);
+            controller.setup();
+            com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=com.fongmi.android.tv.ui.dialog.WebDavSyncDialog.create();
+            dialog.setShowsDialog(false);
+            controller.get().getSupportFragmentManager().beginTransaction().add(dialog,"webdav-nested-test").commitNow();
+            java.lang.reflect.Field bindingField=dialog.getClass().getDeclaredField("binding"); bindingField.setAccessible(true);
+            DialogWebdavSyncBinding view=(DialogWebdavSyncBinding)bindingField.get(dialog);
+            // Populate unsaved form drafts including credentials and checked options
+            view.endpoint.setText("https://draft.invalid/dav/");
+            view.anonymous.setChecked(false);
+            view.username.setText("draft-user");
+            view.password.setText("draft-secret-pw");
+            view.encrypted.setChecked(true);
+            view.passphrase.setText("draft-passphrase");
+            view.encrypted.setChecked(false);
+            view.pcSharing.setChecked(true);
+            view.pcHistory.setChecked(true);
+            view.pcFavorites.setChecked(true);
+            view.history.setChecked(true);
+            assertEquals(View.VISIBLE,view.openViewingRecordSync.getVisibility());
+            assertTrue(view.openViewingRecordSync.requestFocus());
+            // Open real ViewingRecordSyncDialog; must not silently enable or sync
+            view.openViewingRecordSync.performClick();
+            controller.get().getSupportFragmentManager().executePendingTransactions();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            assertFalse(com.fongmi.android.tv.playback.ViewingRecordSyncStore.isEnabled());
+            assertNoSyncStarted();
+            // Duplicate click while open must not open a second instance
+            view.openViewingRecordSync.performClick();
+            controller.get().getSupportFragmentManager().executePendingTransactions();
+            java.util.List<com.fongmi.android.tv.ui.dialog.ViewingRecordSyncDialog> opened=new java.util.ArrayList<>();
+            for (androidx.fragment.app.Fragment f : controller.get().getSupportFragmentManager().getFragments()) {
+                if (f instanceof com.fongmi.android.tv.ui.dialog.ViewingRecordSyncDialog) opened.add((com.fongmi.android.tv.ui.dialog.ViewingRecordSyncDialog)f);
+            }
+            assertEquals(1,opened.size());
+            // Dismiss without toggling: remains paused, preserves drafts, restores focus, no autosync
+            opened.get(0).dismissNow();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            assertFalse(com.fongmi.android.tv.playback.ViewingRecordSyncStore.isEnabled());
+            assertEquals(View.VISIBLE,view.historyWarning.getVisibility());
+            assertEquals(View.VISIBLE,view.openViewingRecordSync.getVisibility());
+            assertTrue(view.openViewingRecordSync.hasFocus());
+            assertNoSyncStarted();
+            // Re-open, manually toggle master switch ON inside real ViewingRecordSyncDialog, then dismiss
+            view.openViewingRecordSync.performClick();
+            controller.get().getSupportFragmentManager().executePendingTransactions();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            com.fongmi.android.tv.ui.dialog.ViewingRecordSyncDialog nested=null;
+            for (androidx.fragment.app.Fragment f : controller.get().getSupportFragmentManager().getFragments()) {
+                if (f instanceof com.fongmi.android.tv.ui.dialog.ViewingRecordSyncDialog) nested=(com.fongmi.android.tv.ui.dialog.ViewingRecordSyncDialog)f;
+            }
+            assertNotNull(nested);
+            android.view.ViewGroup content=nested.getDialog().findViewById(R.id.content);
+            assertNotNull(content);
+            // Child 0 = section title, child 1 = master switch row -> header (0) -> toggle button (1)
+            android.view.ViewGroup masterRow=(android.view.ViewGroup)content.getChildAt(1);
+            android.view.ViewGroup header=(android.view.ViewGroup)masterRow.getChildAt(0);
+            android.view.View toggle=header.getChildAt(1);
+            toggle.performClick();
+            assertTrue(com.fongmi.android.tv.playback.ViewingRecordSyncStore.isEnabled());
+            nested.dismissNow();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            // Parent updated without autosync or dropping any drafts
+            assertEquals(View.GONE,view.historyWarning.getVisibility());
+            assertEquals(View.GONE,view.openViewingRecordSync.getVisibility());
+            assertFalse(view.openViewingRecordSync.isEnabled());
+            assertFalse(view.openViewingRecordSync.isFocusable());
+            assertEquals(controller.get().getString(R.string.webdav_pc_history),view.pcHistory.getText().toString());
+            assertEquals(controller.get().getString(R.string.webdav_history),view.history.getText().toString());
+            assertTrue(view.pcHistory.hasFocus());
+            assertEquals("https://draft.invalid/dav/",view.endpoint.getText().toString());
+            assertEquals("draft-user",view.username.getText().toString());
+            assertEquals("draft-secret-pw",view.password.getText().toString());
+            assertEquals("draft-passphrase",view.passphrase.getText().toString());
+            assertTrue(view.pcSharing.isChecked());
+            assertTrue(view.pcHistory.isChecked());
+            assertTrue(view.pcFavorites.isChecked());
+            assertTrue(view.history.isChecked());
+            assertSame(initial,cached.get(null));
+            assertNoSyncStarted();
+            // Stale callback after onDestroyView must be a safe no-op
+            java.lang.reflect.Field genField=dialog.getClass().getDeclaredField("viewGeneration"); genField.setAccessible(true);
+            int oldGen=genField.getInt(dialog);
+            dialog.onDestroyView();
+            invoke(dialog,"onViewingRecordSyncClosed",new Class<?>[]{int.class},oldGen);
+            assertNoSyncStarted();
+        } finally {
+            controller.pause().stop().destroy();
+            cached.set(null,oldOptions);
+        }
+    }
+    @Test @Config(qualifiers="en",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void historyPausedResultsUpdateHeadlinesSuppressTimestampAndFollowRunFactInEnglish() throws Exception {
+        assertHistoryPausedResultMatrix();
+    }
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void historyPausedResultsUpdateHeadlinesSuppressTimestampAndFollowRunFactInChinese() throws Exception {
+        assertHistoryPausedResultMatrix();
+    }
+    private void assertHistoryPausedResultMatrix() throws Exception {
+        java.lang.reflect.Field successField=WebDavSettings.class.getDeclaredField("success"); successField.setAccessible(true);
+        long prevSuccess=successField.getLong(null);
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            Context ctx=f.view.getRoot().getContext();
+            String never=ctx.getString(R.string.webdav_never);
+            successField.setLong(null,0L);
+            invoke(f.dialog,"updateLastSuccess",new Class<?>[0]);
+            assertEquals(never,f.view.lastSuccess.getText().toString());
+            // 1) Android v3 success + historyPaused: headline changes (no generic complete), counts retained, timestamp suppressed
+            com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(false);
+            successField.setLong(null,1700000000000L);
+            WebDavRunResult v3Paused=new WebDavRunResult(true,4,1,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"").withHistoryPaused(true);
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},v3Paused);
+            String status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_success_history_paused)));
+            assertFalse(status,status.contains(ctx.getString(R.string.webdav_success)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_result,4,1,0)));
+            assertEquals(never,f.view.lastSuccess.getText().toString());
+            // 2) Android v3 NOT paused + PC success + PC historyPaused (even when skipped > 0): PC headline changes, no unproven skip hint, timestamp STILL suppressed!
+            WebDavRunResult pcPaused=new WebDavRunResult(true,3,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"")
+                    .withPc(WebDavPcRunResult.complete(0,1,0,36,0).withHistoryPaused(true));
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},pcPaused);
+            status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_android_summary,ctx.getString(R.string.webdav_success))));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_success_history_paused)));
+            assertFalse(status,status.contains(ctx.getString(R.string.webdav_pc_success)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_counts,0,1,0,36,0)));
+            assertFalse(status,status.contains("LAN") || status.contains("内网订阅"));
+            assertEquals(never,f.view.lastSuccess.getText().toString());
+            // 3) PC history-only privacy failure WITH historyPaused=true vs WITHOUT historyPaused (unavailable epoch while global ON)
+            WebDavRunResult pcPrivacyPaused=WebDavRunResult.androidNotSelected().withPc(WebDavPcRunResult.failed("pc_privacy").withHistoryPaused(true));
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},pcPrivacyPaused);
+            status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_failure)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_privacy_history_paused)));
+            com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(true);
+            WebDavRunResult pcPrivacyEpoch=WebDavRunResult.androidNotSelected().withPc(WebDavPcRunResult.failed("pc_privacy"));
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},pcPrivacyEpoch);
+            status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_failure)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_privacy)));
+            assertFalse(status,status.contains(ctx.getString(R.string.webdav_pc_privacy_history_paused)));
+            // 4) Failure + paused keeps failure priority for both Android and PC
+            WebDavRunResult failedBoth=WebDavRunResult.failed("network",null).withHistoryPaused(true)
+                    .withPc(WebDavPcRunResult.failed("pc_read").withHistoryPaused(true));
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},failedBoth);
+            status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_error_network)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_history_paused_run)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_result_unknown)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_failure)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_read)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_history_paused_run)));
+            // 5) Conflicts + paused keeps conflict priority for both Android and PC
+            WebDavConflict conflict=new WebDavConflict("keep:1",WebDavModule.KEEP,"aaaa1111bbbb","cccc2222dddd","keep:1",true,1700000000000L,1700000001000L,false,false);
+            WebDavRunResult conflictPaused=new WebDavRunResult(false,1,0,0,java.util.Collections.singletonList(conflict),java.util.Collections.emptyList(),"WebDAV sync has conflicts")
+                    .withHistoryPaused(true).withPc(WebDavPcRunResult.complete(1,2,0,3,2).withHistoryPaused(true));
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},conflictPaused);
+            status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_conflicts_pending)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_history_paused_run)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_partial)));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_history_paused_run)));
+            assertEquals(View.VISIBLE,f.view.resolve.getVisibility());
+            // 6) Old run result vs current setting different (both directions)
+            com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(true);
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},v3Paused);
+            assertEquals(View.GONE,f.view.historyWarning.getVisibility());
+            assertTrue(f.view.status.getText().toString().contains(ctx.getString(R.string.webdav_success_history_paused)));
+            assertEquals(never,f.view.lastSuccess.getText().toString());
+            // Non-paused run (e.g. other-categories-only) while current global is OFF renders complete & updates timestamp
+            com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(false);
+            WebDavRunResult otherOnly=new WebDavRunResult(true,2,1,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"")
+                    .withPc(WebDavPcRunResult.complete(1,2,0,0,0));
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},otherOnly);
+            assertEquals(View.VISIBLE,f.view.historyWarning.getVisibility());
+            status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_android_summary,ctx.getString(R.string.webdav_success))));
+            assertTrue(status,status.contains(ctx.getString(R.string.webdav_pc_success)));
+            assertFalse(status,status.contains(ctx.getString(R.string.webdav_pc_success_history_paused)));
+            assertNotEquals(never,f.view.lastSuccess.getText().toString());
+        } finally {
+            successField.setLong(null,prevSuccess);
+        }
+    }
+    @Test public void tvArrowsVisitOpenViewingRecordSyncWhenOffAndSkipWhenOn() throws Exception {
+        com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(false);
+        DialogWebdavSyncBinding view=inflate(); Object dialog=dialog(view);
+        invoke(dialog,"initEvent",new Class<?>[0]);
+        invoke(dialog,"configureTvFields",new Class<?>[]{DialogWebdavSyncBinding.class},view);
+        view.pcSharing.performClick();
+        invoke(dialog,"refreshHistorySyncState",new Class<?>[0]);
+        assertDpadFocus(view.pcFavorites,android.view.KeyEvent.KEYCODE_DPAD_DOWN,view.openViewingRecordSync);
+        assertDpadFocus(view.openViewingRecordSync,android.view.KeyEvent.KEYCODE_DPAD_DOWN,view.selectAll);
+        assertDpadFocus(view.selectAll,android.view.KeyEvent.KEYCODE_DPAD_UP,view.openViewingRecordSync);
+        assertDpadFocus(view.openViewingRecordSync,android.view.KeyEvent.KEYCODE_DPAD_UP,view.pcFavorites);
+        com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(true);
+        invoke(dialog,"refreshHistorySyncState",new Class<?>[0]);
+        assertDpadFocus(view.pcFavorites,android.view.KeyEvent.KEYCODE_DPAD_DOWN,view.selectAll);
+        assertDpadFocus(view.selectAll,android.view.KeyEvent.KEYCODE_DPAD_UP,view.pcFavorites);
+    }
+    @Test @Config(sdk=28,qualifiers="zh-rCN-w360dp-h800dp-notnight-xhdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void captureBlockedHistoryNativeViews() throws Exception {
+        com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(false);
+        java.io.File directory=new java.io.File("build/reports/webdav-ui");
+        assertTrue(directory.isDirectory() || directory.mkdirs());
+        captureBlockedHistorySnapshot(directory,"after-history-paused-phone-zh-day.png","zh-rCN-w360dp-h800dp-notnight-xhdpi",720,1600,false);
+        captureBlockedHistorySnapshot(directory,"after-history-paused-tv-zh-night.png","zh-rCN-w960dp-h1080dp-night-mdpi",960,1080,true);
+    }
+    private static void jumpAllDrawables(View view) {
+        view.jumpDrawablesToCurrentState();
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for (int i=0;i<group.getChildCount();i++) jumpAllDrawables(group.getChildAt(i));
+        }
+    }
+    private void captureBlockedHistorySnapshot(java.io.File directory,String fileName,String qualifiers,int widthPx,int heightPx,boolean focusAction) throws Exception {
+        RuntimeEnvironment.setQualifiers(qualifiers);
+        Context context=new ContextThemeWrapper(RuntimeEnvironment.getApplication(),R.style.Theme_App);
+        DialogWebdavSyncBinding view=DialogWebdavSyncBinding.inflate(LayoutInflater.from(context));
+        com.fongmi.android.tv.ui.dialog.WebDavSyncDialog dialog=dialog(view);
+        invoke(dialog,"initEvent",new Class<?>[0]);
+        view.title.setTextSize(20); view.title.setTypeface(null,android.graphics.Typeface.BOLD);
+        view.endpoint.setText("https://example.invalid/webdav/");
+        view.username.setText("fixture-user");
+        view.pcSharing.setChecked(true);
+        view.pcHistory.setChecked(true);
+        view.pcSubscriptions.setChecked(true);
+        view.pcFavorites.setChecked(true);
+        view.history.setChecked(true);
+        invoke(dialog,"refreshHistorySyncState",new Class<?>[0]);
+        WebDavRunResult blockedRun=new WebDavRunResult(true,5,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"")
+                .withHistoryPaused(true)
+                .withPc(WebDavPcRunResult.complete(0,1,0,36,0).withHistoryPaused(true));
+        invoke(dialog,"render",new Class<?>[]{WebDavRunResult.class},blockedRun);
+        androidx.core.widget.NestedScrollView root=view.getRoot();
+        android.widget.FrameLayout viewport=new android.widget.FrameLayout(context);
+        int surface=context.getColor(R.color.webhtv_color_surface_container_high);
+        viewport.setBackgroundColor(surface);
+        viewport.addView(root,new android.widget.FrameLayout.LayoutParams(widthPx,heightPx));
+        if (focusAction) {
+            view.openViewingRecordSync.setFocusableInTouchMode(true);
+            assertTrue(view.openViewingRecordSync.requestFocus());
+        }
+        viewport.measure(View.MeasureSpec.makeMeasureSpec(widthPx,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(heightPx,View.MeasureSpec.EXACTLY));
+        viewport.layout(0,0,widthPx,heightPx);
+        float density=context.getResources().getDisplayMetrics().density;
+        int maxScroll=Math.max(0,root.getChildAt(0).getHeight()-heightPx);
+        int scrollY=Math.min(maxScroll,Math.max(0,view.pcSharing.getTop()-Math.round(16*density)));
+        root.scrollTo(0,scrollY);
+        jumpAllDrawables(viewport);
+        assertEquals(View.VISIBLE,view.historyWarning.getVisibility());
+        assertEquals(View.VISIBLE,view.openViewingRecordSync.getVisibility());
+        assertTrue(view.openViewingRecordSync.getHeight()>=view.openViewingRecordSync.getMinimumHeight());
+        for (View visible : new View[]{view.pcSharing,view.pcHistory,view.historyWarning,view.openViewingRecordSync,view.history}) {
+            int topInViewport=visible.getTop()-scrollY;
+            int bottomInViewport=visible.getBottom()-scrollY;
+            assertTrue("View out of viewport top: "+visible+" top="+topInViewport,topInViewport>=0);
+            assertTrue("View out of viewport bottom: "+visible+" bottom="+bottomInViewport+" height="+heightPx,bottomInViewport<=heightPx);
+        }
+        for (android.widget.TextView tv : new android.widget.TextView[]{view.pcHistory,view.historyWarning,view.openViewingRecordSync,view.history,view.status}) {
+            assertTrue(tv.getHeight()>0);
+            android.text.Layout layout=tv.getLayout();
+            assertNotNull(layout);
+            assertTrue(layout.getLineCount()>=1);
+            assertEquals(0,layout.getEllipsisCount(layout.getLineCount()-1));
+        }
+        android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(widthPx,heightPx,android.graphics.Bitmap.Config.ARGB_8888);
+        viewport.draw(new android.graphics.Canvas(bitmap));
+        int topBgPixel=bitmap.getPixel(widthPx/2,4);
+        assertEquals("Top viewport surface should match dialog surface (no black scroll gap)",surface,topBgPixel);
+        System.out.println("CAPTURE_METRICS "+fileName+" size="+widthPx+"x"+heightPx+" scrollY="+scrollY
+                +" surface=#"+Integer.toHexString(surface)
+                +" pcHistoryLines="+view.pcHistory.getLayout().getLineCount()
+                +" warningLines="+view.historyWarning.getLayout().getLineCount()
+                +" buttonLines="+view.openViewingRecordSync.getLayout().getLineCount()
+                +" pcSharingY=["+(view.pcSharing.getTop()-scrollY)+","+(view.pcSharing.getBottom()-scrollY)+"]"
+                +" warningY=["+(view.historyWarning.getTop()-scrollY)+","+(view.historyWarning.getBottom()-scrollY)+"]"
+                +" buttonY=["+(view.openViewingRecordSync.getTop()-scrollY)+","+(view.openViewingRecordSync.getBottom()-scrollY)+"]"
+                +" historyY=["+(view.history.getTop()-scrollY)+","+(view.history.getBottom()-scrollY)+"]");
+        java.io.File image=new java.io.File(directory,fileName);
+        try (java.io.FileOutputStream output=new java.io.FileOutputStream(image)) {
+            assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output));
+        } finally {
+            bitmap.recycle();
+        }
+        assertTrue(image.isFile() && image.length()>0);
     }
 }

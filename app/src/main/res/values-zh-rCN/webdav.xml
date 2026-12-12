@@ -34,7 +34,14 @@
     <string name="webdav_warning_module">%1$s 需要处理；请检查其权限和源是否可用后重试。</string>
     <string name="webdav_warning_other">部分项目需要处理，不完整模块不会被标记为同步完成。</string>
     <string name="webdav_conflict_help">请为每项冲突选择版本。验证解决结果前，两份版本都受保护。</string>
-    <string name="webdav_history_disabled">全局观影记录同步已关闭，历史记录不会同步。</string>
+    <string name="webdav_history_disabled">全局「观影记录同步」已关闭，Android 观影记录与 PC 观看历史均不会上传或拉取。请开启「观影记录同步」后再同步。</string>
+    <string name="webdav_open_viewing_record_sync">打开「观影记录同步」设置</string>
+    <string name="webdav_history_paused">观影记录（已暂停：全局观影记录同步未开启）</string>
+    <string name="webdav_pc_history_paused">观看历史与续播进度（已暂停：全局观影记录同步未开启）</string>
+    <string name="webdav_history_paused_run">本轮未同步观影记录（全局「观影记录同步」未开启）。</string>
+    <string name="webdav_success_history_paused">其他模块已同步，但本轮观影记录已暂停（全局「观影记录同步」未开启）。</string>
+    <string name="webdav_pc_history_paused_run">本轮未同步 PC 观看历史（全局「观影记录同步」未开启）。</string>
+    <string name="webdav_pc_success_history_paused">PC 共享已完成其他项，但本轮未同步观看历史（全局「观影记录同步」未开启）。</string>
     <string name="webdav_privacy_paused">隐身模式下暂停 WebDAV。</string>
     <string name="webdav_last_success">上次完整同步：%1$s</string>
     <string name="webdav_never">尚无完整同步记录；这不表示中断前没有上传数据。请先核对云端内容，再进行清理或重试。</string>
@@ -147,6 +154,7 @@
     <string name="webdav_pc_failure">PC 共享未完成。</string>
     <string name="webdav_pc_counts">PC 条目：已上传 %1$d 条 · 已下载 %2$d 条 · 已删除 %3$d 条 · 已跳过 %4$d 条 · 冲突 %5$d 条</string>
     <string name="webdav_pc_privacy">隐私设置不允许共享观看记录。</string>
+    <string name="webdav_pc_privacy_history_paused">隐私设置已拦截：本轮全局「观影记录同步」未开启，未共享 PC 观看历史。</string>
     <string name="webdav_pc_etag">服务器必须为 PC 共享文件提供强 ETag。</string>
     <string name="webdav_pc_format">PC 共享文件格式无效或不受支持。</string>
     <string name="webdav_pc_read">无法读取 PC 共享文件。</string>

@@ -5,7 +5,7 @@ import java.util.Collections;
 import java.util.List;
 
 public final class WebDavRunResult {
-    public final boolean success, countsConfirmed, transferCountsConfirmed, androidSyncRan;
+    public final boolean success, countsConfirmed, transferCountsConfirmed, androidSyncRan, historyPaused;
     public final int uploaded, downloaded, deleted, uploadedFiles, downloadedFiles;
     public final List<WebDavConflict> conflicts;
     public final List<String> warnings;
@@ -15,13 +15,13 @@ public final class WebDavRunResult {
 
     public WebDavRunResult(boolean success, int uploaded, int downloaded, int deleted, List<WebDavConflict> conflicts,
                            List<String> warnings, String message) {
-        this(success, uploaded, downloaded, deleted, conflicts, warnings, message, true, null, 0, 0, false, true, null);
+        this(success, uploaded, downloaded, deleted, conflicts, warnings, message, true, null, 0, 0, false, true, null, false);
     }
 
     private WebDavRunResult(boolean success, int uploaded, int downloaded, int deleted, List<WebDavConflict> conflicts,
                             List<String> warnings, String message, boolean countsConfirmed, WebDavDiagnostic diagnostic,
                             int uploadedFiles, int downloadedFiles, boolean transferCountsConfirmed, boolean androidSyncRan,
-                            WebDavPcRunResult pc) {
+                            WebDavPcRunResult pc, boolean historyPaused) {
         this.success = success;
         this.uploaded = uploaded;
         this.downloaded = downloaded;
@@ -36,26 +36,33 @@ public final class WebDavRunResult {
         this.transferCountsConfirmed = transferCountsConfirmed;
         this.androidSyncRan = androidSyncRan;
         this.pc = pc;
+        this.historyPaused = historyPaused;
     }
 
     WebDavRunResult withTransfers(int uploadedFiles, int downloadedFiles) {
         return new WebDavRunResult(success, uploaded, downloaded, deleted, conflicts, warnings, message,
-                countsConfirmed, diagnostic, uploadedFiles, downloadedFiles, true, androidSyncRan, pc);
+                countsConfirmed, diagnostic, uploadedFiles, downloadedFiles, true, androidSyncRan, pc, historyPaused);
     }
 
     WebDavRunResult withPc(WebDavPcRunResult result) {
         return new WebDavRunResult(androidSyncRan ? success : result.success, uploaded, downloaded, deleted,
                 conflicts, warnings, message, countsConfirmed, diagnostic, uploadedFiles, downloadedFiles,
-                transferCountsConfirmed, androidSyncRan, result);
+                transferCountsConfirmed, androidSyncRan, result, historyPaused);
+    }
+
+    WebDavRunResult withHistoryPaused(boolean paused) {
+        return this.historyPaused == paused ? this : new WebDavRunResult(success, uploaded, downloaded, deleted,
+                conflicts, warnings, message, countsConfirmed, diagnostic, uploadedFiles, downloadedFiles,
+                transferCountsConfirmed, androidSyncRan, pc, paused);
     }
 
     static WebDavRunResult androidNotSelected() {
         return new WebDavRunResult(false, 0, 0, 0, Collections.emptyList(), Collections.emptyList(), "",
-                false, null, 0, 0, false, false, null);
+                false, null, 0, 0, false, false, null, false);
     }
 
     public static WebDavRunResult failed(String message, WebDavDiagnostic diagnostic) {
         return new WebDavRunResult(false, 0, 0, 0, Collections.emptyList(), Collections.emptyList(), message,
-                false, diagnostic, 0, 0, false, true, null);
+                false, diagnostic, 0, 0, false, true, null, false);
     }
 }
