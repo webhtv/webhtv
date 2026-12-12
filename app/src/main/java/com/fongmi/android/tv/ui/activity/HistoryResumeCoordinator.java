@@ -28,6 +28,7 @@ import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Task;
 
 import java.util.Objects;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class HistoryResumeCoordinator {
@@ -159,9 +160,10 @@ public final class HistoryResumeCoordinator {
         int targetCid = VodConfig.getCid();
         String resumePayload = HistoryResumePayload.encode(history);
         Dialog loading = showLoading(activity);
-        Task.execute(() -> {
+        Future<?> matching = Task.submit(() -> {
             HistorySourceResolver.Resolved resolved = HistorySourceResolver.resolveAuto(history);
             App.post(() -> {
+                if (!loading.isShowing()) return;
                 dismiss(loading);
                 if (!isCurrent(activity, request)) return;
                 if (VodConfig.getCid() != targetCid) {
@@ -193,6 +195,11 @@ public final class HistoryResumeCoordinator {
                 if (onLaunching != null) onLaunching.run();
                 VideoActivity.startFromResolvedHistory(activity, current, resolved.vod(), resolved.flag(), resolved.episode());
             });
+        });
+        loading.setCancelable(true);
+        loading.setOnCancelListener(ignored -> {
+            REQUESTS.compareAndSet(request, request + 1);
+            matching.cancel(true);
         });
     }
 

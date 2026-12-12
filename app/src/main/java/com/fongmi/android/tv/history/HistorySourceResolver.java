@@ -42,11 +42,12 @@ public final class HistorySourceResolver {
     }
 
     public static Resolved resolveAuto(History history) {
-        if (history == null) return null;
+        if (history == null || Thread.currentThread().isInterrupted()) return null;
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Constant.TIMEOUT_SEARCH);
         List<Candidate> candidates = searchCandidates(history, deadline);
         candidates.sort(Comparator.comparingInt(Candidate::score).reversed().thenComparingInt(Candidate::siteOrder));
         for (int i = 0; i < Math.min(MAX_CANDIDATES, candidates.size()); i++) {
+            if (Thread.currentThread().isInterrupted()) return null;
             Candidate candidate = candidates.get(i);
             Resolved resolved = resolveCandidateBefore(history, candidate.vod(), candidate.tmdb(), true, deadline);
             if (resolved != null) return resolved;
@@ -72,6 +73,7 @@ public final class HistorySourceResolver {
         ExecutorCompletionService<List<Candidate>> completion = new ExecutorCompletionService<>(Task.searchPoolExecutor());
         List<Future<List<Candidate>>> futures = new ArrayList<>();
         for (int i = 0; i < sites.size(); i++) {
+            if (Thread.currentThread().isInterrupted()) break;
             Site site = sites.get(i);
             int order = i;
             futures.add(completion.submit(() -> searchSite(history, site, order)));
@@ -97,7 +99,7 @@ public final class HistorySourceResolver {
 
     private static Resolved resolveCandidateBefore(History history, Vod candidate, TmdbItem candidateTmdb, boolean automatic, long deadline) {
         long remaining = deadline - System.nanoTime();
-        if (remaining <= 0) return null;
+        if (remaining <= 0 || Thread.currentThread().isInterrupted()) return null;
         Future<Resolved> future = Task.searchPoolExecutor().submit(() -> resolveCandidate(history, candidate, candidateTmdb, automatic));
         try {
             return future.get(remaining, TimeUnit.NANOSECONDS);
