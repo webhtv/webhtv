@@ -146,7 +146,21 @@ public class AutoPreloadPolicyTest {
                         PlaybackAutoContext.PowerState.NORMAL,
                         PlaybackAutoContext.ThermalState.NOMINAL,
                         PlaybackAutoContext.NetworkTransport.CELLULAR)));
-        AutoPreloadPolicy.Decision dataSaver = new AutoPreloadPolicy().evaluate(
+        AutoPreloadPolicy.Decision meteredDataSaver = new AutoPreloadPolicy().evaluate(
+                withSystem(0, system(true, true, true, false,
+                        PlaybackAutoContext.DataSaverState.ENABLED,
+                        PlaybackAutoContext.PowerState.NORMAL,
+                        PlaybackAutoContext.ThermalState.NOMINAL,
+                        PlaybackAutoContext.NetworkTransport.CELLULAR)));
+        AutoPreloadPolicy.Decision unknownMeteredDataSaver = new AutoPreloadPolicy().evaluate(
+                withSystem(0, new AutoPreloadPolicy.SystemEvidence(
+                        true, true, true, null, false,
+                        PlaybackAutoContext.NetworkTransport.WIFI,
+                        PlaybackAutoContext.DataSaverState.ENABLED,
+                        false, PlaybackAutoContext.NetworkCost.UNKNOWN,
+                        true, PlaybackAutoContext.PowerState.NORMAL,
+                        true, PlaybackAutoContext.ThermalState.NOMINAL)));
+        AutoPreloadPolicy.Decision unmeteredWifiDataSaver = new AutoPreloadPolicy().evaluate(
                 withSystem(0, system(true, true, false, false,
                         PlaybackAutoContext.DataSaverState.ENABLED,
                         PlaybackAutoContext.PowerState.NORMAL,
@@ -155,14 +169,17 @@ public class AutoPreloadPolicyTest {
 
         assertEquals("metered", metered.reason());
         assertEquals("roaming", roaming.reason());
-        assertEquals("data-saver", dataSaver.reason());
+        assertEquals("data-saver", meteredDataSaver.reason());
+        assertEquals("data-saver", unknownMeteredDataSaver.reason());
         assertTrue(metered.enabled());
         assertTrue(roaming.enabled());
         assertEquals(1, metered.threads());
         assertEquals(1, roaming.threads());
         assertEquals(10_000, metered.durationMs());
         assertEquals(10_000, roaming.durationMs());
-        assertFalse(dataSaver.enabled());
+        assertFalse(meteredDataSaver.enabled());
+        assertFalse(unknownMeteredDataSaver.enabled());
+        assertTrue(unmeteredWifiDataSaver.enabled());
     }
 
     @Test

@@ -132,7 +132,7 @@ public class ExtensionlessMp4PreloadTest {
                     return new MockResponse().setHeader("Content-Type", "text/plain").setBody(body);
                 }
                 probes.incrementAndGet();
-                assertEquals("bytes=0-65535", request.getHeader("Range"));
+                assertEquals(mode.equals("mpv-sniff") ? "bytes=0-4095" : "bytes=0-65535", request.getHeader("Range"));
                 byte[] prefix = prefix(mode.equals("fragmented"));
                 if (mode.equals("ts")) {
                     prefix = new byte[188 * 32];
@@ -947,6 +947,7 @@ public class ExtensionlessMp4PreloadTest {
     }
 
     @Test public void backgroundProjectionNeverReadsApplicationThreadPlayerGetters() throws Exception {
+        mode = "mpv-sniff";
         var raw = SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true);
         assertNotNull(raw);
         var owner = new NextEpisodePreload();
@@ -982,9 +983,15 @@ public class ExtensionlessMp4PreloadTest {
                 PlaybackAutoContextStore.process().snapshot().session(), null, false, true, true, true, raw);
         assertTrue("regression must enter real projection", ReflectionHelpers.<Boolean>callInstanceMethod(job, "available"));
         var worker = new Thread(job, "preload-regression-worker");
-        worker.start(); worker.join(5_000);
-        assertFalse("bounded worker completed", worker.isAlive());
-        assertEquals("worker must use captured app-thread playback evidence", 0, wrongThreadCalls.get());
+        try {
+            worker.start(); worker.join(5_000);
+            assertFalse("bounded worker completed", worker.isAlive());
+            assertEquals("worker must use captured app-thread playback evidence", 0, wrongThreadCalls.get());
+        } finally {
+            ReflectionHelpers.callInstanceMethod(job, "cancel");
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            owner.reset();
+        }
     }
 
     @Test public void manualRawAndDraftClaimsAreAtomicAndTargetBound() throws Exception {
@@ -1375,6 +1382,24 @@ public class ExtensionlessMp4PreloadTest {
         assertTrue(SiteApi.isRemotePreparedHttpShape("https://example.invalid/media/stream.mkv"));
         assertFalse(SiteApi.isRemotePreparedHttpShape("http://127.0.0.1/media/stream"));
         assertFalse(SiteApi.isRemotePreparedHttpShape("https://example.invalid/proxy/stream"));
+    }
+
+    @Test public void remoteHostSharingLocalProxyPortIsAllowedWhileLocalDeviceProxyIsRejected() {
+        int previousPort = com.github.catvod.Proxy.getPort();
+        try {
+            com.github.catvod.Proxy.set(9979);
+            assertTrue(SiteApi.isRemotePreparedHttpShape("http://192.168.50.50:9979/play?vid=7671977923926051864"));
+            assertTrue(SiteApi.isMpvPreparedHttpUrl("http://192.168.50.50:9979/play?vid=7671977923926051864"));
+            assertTrue(SiteApi.isRemotePreparedHttpShape("https://media.example:9979/episode.mp4"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://127.0.0.1:9979/play?vid=1"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://192.168.50.50:9979/proxy?do=test"));
+            String localIp = com.github.catvod.utils.Util.getIp();
+            if (localIp != null && !localIp.isEmpty() && !"192.168.50.50".equals(localIp)) {
+                assertFalse(SiteApi.isRemotePreparedHttpShape("http://" + localIp + ":9979/play?vid=1"));
+            }
+        } finally {
+            com.github.catvod.Proxy.set(previousPort);
+        }
     }
 
     private void usePlayerPolicy(String headers) {

@@ -422,7 +422,11 @@ public class VodMpvQueueTransportTest {
     public void anyLocalOrLoopbackDnsAnswerRejectsTheWholeLookup() throws Exception {
         InetAddress remote = InetAddress.getByAddress(new byte[]{8, 8, 8, 8});
         assertEquals(List.of(remote), VodMpvQueueTransport.requirePublicAddresses(List.of(remote)));
-        for (String address : List.of("127.0.0.1", "0.0.0.0", "::1", "::", "169.254.1.2", "10.1.2.3")) {
+        for (String lan : List.of("10.1.2.3", "192.168.50.50", "100.64.0.1", "fd00::1")) {
+            InetAddress allowed = InetAddress.getByName(lan);
+            assertEquals(List.of(allowed), VodMpvQueueTransport.requirePublicAddresses(List.of(allowed)));
+        }
+        for (String address : List.of("127.0.0.1", "0.0.0.0", "::1", "::", "169.254.1.2", "224.0.0.1")) {
             InetAddress local = InetAddress.getByName(address);
             assertThrows(IOException.class, () -> VodMpvQueueTransport.requirePublicAddresses(List.of(remote, local)));
         }

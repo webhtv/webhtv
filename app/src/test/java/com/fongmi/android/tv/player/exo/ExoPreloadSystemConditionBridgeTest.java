@@ -119,6 +119,39 @@ public class ExoPreloadSystemConditionBridgeTest {
                 AutoPreloadPolicy.Reason.THERMAL_PRESSURE,
                 ExoPreloadSystemConditionBridge.disruption(severeThermal, 1));
         assertNull(ExoPreloadSystemConditionBridge.disruption(severeThermal, 100));
+
+        PlaybackSystemConditionCoordinator.Update unmeteredWifiDataSaver = update(
+                session,
+                PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                PlaybackAutoContext.Fact.withTtl(
+                        new PlaybackAutoContext.NetworkSnapshot(
+                                true, true, false, false,
+                                PlaybackAutoContext.NetworkTransport.WIFI,
+                                PlaybackAutoContext.DataSaverState.ENABLED),
+                        PlaybackAutoContext.ValueSource.SYSTEM_CALLBACK,
+                        PlaybackAutoContext.Confidence.HIGH,
+                        0,
+                        100),
+                null,
+                null);
+        PlaybackSystemConditionCoordinator.Update meteredDataSaver = update(
+                session,
+                PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                PlaybackAutoContext.Fact.withTtl(
+                        new PlaybackAutoContext.NetworkSnapshot(
+                                true, true, true, false,
+                                PlaybackAutoContext.NetworkTransport.CELLULAR,
+                                PlaybackAutoContext.DataSaverState.ENABLED),
+                        PlaybackAutoContext.ValueSource.SYSTEM_CALLBACK,
+                        PlaybackAutoContext.Confidence.HIGH,
+                        0,
+                        100),
+                null,
+                null);
+        assertNull(ExoPreloadSystemConditionBridge.disruption(unmeteredWifiDataSaver, 1));
+        assertEquals(
+                AutoPreloadPolicy.Reason.DATA_SAVER,
+                ExoPreloadSystemConditionBridge.disruption(meteredDataSaver, 1));
     }
 
     private static PlaybackSystemConditionCoordinator.Update update(

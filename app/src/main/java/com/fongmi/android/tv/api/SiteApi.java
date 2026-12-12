@@ -988,10 +988,30 @@ public class SiteApi {
                 && unsupportedPreparedAddress(com.google.common.net.InetAddresses.forString(host))) return false;
         String path = com.google.common.base.Ascii.toLowerCase(url.pathSegments().get(0));
         return !path.startsWith("proxy") && url.queryParameter("do") == null
-                && url.port() != com.github.catvod.Proxy.getPort()
+                && !isThisDeviceProxyEndpoint(url)
                 && !host.contains("youtube.com") && !host.contains("youtu.be")
                 && !host.equals("localhost") && !host.endsWith(".localhost") && !host.startsWith("127.")
                 && !host.equals("0.0.0.0") && !host.equals("::1") && !host.startsWith("::ffff:");
+    }
+
+    private static boolean isThisDeviceProxyEndpoint(HttpUrl url) {
+        int proxyPort = com.github.catvod.Proxy.getPort();
+        if (proxyPort <= 0 || url.port() != proxyPort) return false;
+        String host = url.host();
+        if (com.google.common.net.InetAddresses.isInetAddress(host)) {
+            return isThisDeviceAddress(com.google.common.net.InetAddresses.forString(host));
+        }
+        String localIp = com.github.catvod.utils.Util.getIp();
+        return localIp != null && !localIp.isEmpty() && host.equalsIgnoreCase(localIp);
+    }
+
+    private static boolean isThisDeviceAddress(java.net.InetAddress address) {
+        try {
+            if (java.net.NetworkInterface.getByInetAddress(address) != null) return true;
+        } catch (java.net.SocketException ignored) {
+        }
+        String localIp = com.github.catvod.utils.Util.getIp();
+        return localIp != null && !localIp.isEmpty() && localIp.equals(address.getHostAddress());
     }
 
     private static boolean isConfiguredDirect(HttpUrl url) {

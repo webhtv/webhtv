@@ -1417,11 +1417,10 @@ public final class VodMpvQueueTransport implements Closeable {
         for (InetAddress address : addresses) {
             byte[] bytes = address.getAddress();
             int first = bytes[0] & 0xff;
-            int second = bytes[1] & 0xff;
             if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-                    || address.isSiteLocalAddress() || address.isMulticastAddress()
-                    || (bytes.length == 4 && (first == 0 || first >= 224 || (first == 100 && second >= 64 && second <= 127)))
-                    || (bytes.length == 16 && (first & 0xe0) != 0x20)) {
+                    || address.isMulticastAddress()
+                    || (bytes.length == 4 && (first == 0 || first >= 224))
+                    || (bytes.length == 16 && (first & 0xe0) != 0x20 && (first & 0xfe) != 0xfc)) {
                 throw new UnknownHostException("Queue transport destination refused");
             }
         }
