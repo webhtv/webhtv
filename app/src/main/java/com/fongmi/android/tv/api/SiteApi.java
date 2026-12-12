@@ -663,7 +663,8 @@ public class SiteApi {
             var dns = player.dns();
             var builder = new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
                     .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-                    .callTimeout(3, TimeUnit.SECONDS).dns(host -> preparedMediaAddresses(dns.lookup(host), null));
+                    .callTimeout(3, TimeUnit.SECONDS).dns(host -> preparedMediaAddresses(dns.lookup(host), null))
+                    .addNetworkInterceptor(SiteApi::checkPreparedConnection);
             // Match playback's request rules without inheriting its TLS or connection pool.
             builder.interceptors().addAll(player.interceptors());
             OkHttp.withoutRedirects(builder);
@@ -942,6 +943,7 @@ public class SiteApi {
                                 || address.isLinkLocalAddress())) throw new java.net.UnknownHostException("Prepared API destination refused");
                         return addresses;
                     })
+                    .addNetworkInterceptor(SiteApi::checkPreparedConnection)
                     .addInterceptor(chain -> followPreparedRedirects(chain, origin)).build();
             Call call = client.newCall(request);
             ownCall.accept(call);
@@ -1201,10 +1203,55 @@ public class SiteApi {
                 && unsupportedPreparedAddress(com.google.common.net.InetAddresses.forString(host))) return false;
         String path = com.google.common.base.Ascii.toLowerCase(url.pathSegments().get(0));
         return !path.startsWith("proxy") && url.queryParameter("do") == null
-                && url.port() != com.github.catvod.Proxy.getPort()
+                && !isThisDeviceProxyEndpoint(url)
                 && !host.contains("youtube.com") && !host.contains("youtu.be")
                 && !host.equals("localhost") && !host.endsWith(".localhost") && !host.startsWith("127.")
                 && !host.equals("0.0.0.0") && !host.equals("::1") && !host.startsWith("::ffff:");
+    }
+
+    private static boolean isThisDeviceProxyEndpoint(HttpUrl url) {
+        int proxyPort = com.github.catvod.Proxy.getPort();
+        if (proxyPort <= 0 || url.port() != proxyPort) return false;
+        String host = url.host();
+        if (!com.google.common.net.InetAddresses.isInetAddress(host)) return false;
+        var addresses = cachedDeviceAddresses();
+        return !addresses.known() || addresses.values().contains(com.google.common.net.InetAddresses.forString(host));
+    }
+
+    private record DeviceAddresses(java.util.Set<java.net.InetAddress> values, long sampledAt, boolean known) {}
+    private static volatile DeviceAddresses deviceAddresses = new DeviceAddresses(java.util.Set.of(), -1, false);
+
+    private static synchronized DeviceAddresses cachedDeviceAddresses() {
+        long now = SystemClock.elapsedRealtime();
+        var cached = deviceAddresses;
+        if (cached.sampledAt() >= 0 && now >= cached.sampledAt() && now - cached.sampledAt() < 30_000) return cached;
+        var values = new java.util.HashSet<java.net.InetAddress>();
+        try {
+            var interfaces = java.net.NetworkInterface.getNetworkInterfaces();
+            if (interfaces != null) {
+                while (interfaces.hasMoreElements()) {
+                    values.addAll(java.util.Collections.list(interfaces.nextElement().getInetAddresses()));
+                }
+                return deviceAddresses = new DeviceAddresses(java.util.Set.copyOf(values), now, true);
+            }
+        } catch (java.net.SocketException ignored) {
+        }
+        return deviceAddresses = new DeviceAddresses(java.util.Set.of(), now, false);
+    }
+
+    public static Response checkPreparedConnection(okhttp3.Interceptor.Chain chain) throws IOException {
+        var connection = chain.connection();
+        if (connection == null) throw new PreparedTransportRefused();
+        var endpoint = connection.route().socketAddress();
+        if (endpoint.getPort() == com.github.catvod.Proxy.getPort()) {
+            try {
+                if (endpoint.getAddress() == null || java.net.NetworkInterface.getByInetAddress(endpoint.getAddress()) != null)
+                    throw new PreparedTransportRefused();
+            } catch (java.net.SocketException unavailable) {
+                throw new PreparedTransportRefused();
+            }
+        }
+        return chain.proceed(chain.request());
     }
 
     private static boolean isConfiguredDirect(HttpUrl url) {
@@ -1232,7 +1279,8 @@ public class SiteApi {
                                                             @Nullable String mediaId) {
         var dns = player.dns();
         var builder = OkHttp.withoutRedirects(player.newBuilder()).proxy(java.net.Proxy.NO_PROXY).connectionPool(new okhttp3.ConnectionPool())
-                .dns(host -> preparedMediaAddresses(dns.lookup(host), mediaId));
+                .dns(host -> preparedMediaAddresses(dns.lookup(host), mediaId))
+                .addNetworkInterceptor(SiteApi::checkPreparedConnection);
         isolatePreparedInterceptors(builder, episode);
         builder.interceptors().add(0, chain -> chain.proceed(scopeEpisodeHeaders(chain.request(), episode)));
         return builder.addInterceptor(chain -> {

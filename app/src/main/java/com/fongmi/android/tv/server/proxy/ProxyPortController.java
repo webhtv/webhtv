@@ -58,6 +58,11 @@ public final class ProxyPortController implements AutoCloseable {
         return server.registerTarget(url, headers);
     }
 
+    public synchronized String resolveRegisteredTargetUrl(String streamUrl) {
+        if (server == null || !server.isReady()) return null;
+        return server.resolveRegisteredTargetUrl(streamUrl);
+    }
+
     @Override
     public synchronized void close() {
         MultiThreadProxyServer previous = server;
