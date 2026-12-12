@@ -618,7 +618,7 @@
     <string name="setting_viewing_record_sync">Viewing record sync</string>
     <string name="viewing_record_sync_entry_summary">%1$s · Remote %2$d/%3$d · Webhook %4$d/%5$d</string>
     <string name="viewing_record_sync_switches">Switches</string>
-    <string name="viewing_record_sync_master_desc">Controls remote sync and webhook reporting.</string>
+    <string name="viewing_record_sync_master_desc">Controls WebDAV viewing history (including PC), remote sync, and webhook reporting.</string>
     <string name="viewing_record_sync_local_write">Allow local API changes</string>
     <string name="viewing_record_sync_local_write_desc">Allow crawler HTTP API to write or delete local viewing progress. Reading current playback is still available when off.</string>
     <string name="playback_remote_sync">Remote sync</string>

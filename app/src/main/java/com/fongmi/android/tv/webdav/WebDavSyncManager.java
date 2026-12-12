@@ -208,6 +208,7 @@ public final class WebDavSyncManager {
     }
     private void execute(WebDavSettings.Options options, Map<String, WebDavConflict.Choice> resolutions, Callback callback, long token, boolean historySelected, long history, boolean rebuild) {
         boolean normal = !rebuild && resolutions.isEmpty();
+        boolean historyPaused = options.modules.contains(WebDavModule.HISTORY) && !historySelected;
         if (normal && options.modules.isEmpty()) {
             WebDavRunResult delivered = runPcIfSelected(WebDavRunResult.androidNotSelected(), options, token, history);
             main.post(() -> finish(token, callback, delivered, false));
@@ -250,7 +251,9 @@ public final class WebDavSyncManager {
                 }
             }) : current.run(selected, resolutions);
             if (!rebuild || !result.success) used.guard();
-            if (result.success && result.conflicts.isEmpty() && result.warnings.isEmpty()) {
+            if (historyPaused) result = result.withHistoryPaused(true);
+            boolean pcHistoryPaused = pcSelected(options) && options.pcHistory && !ViewingRecordSyncStore.isEnabled();
+            if (result.success && result.conflicts.isEmpty() && result.warnings.isEmpty() && !historyPaused && !pcHistoryPaused) {
                 try { WebDavSettings.markSuccess(options); }
                 catch (Exception metadataFailure) {
                     if (!rebuild) throw metadataFailure;
@@ -262,6 +265,7 @@ public final class WebDavSyncManager {
         } catch (Exception failure) {
             result = failure(failure);
         }
+        result = result.withHistoryPaused(historyPaused);
         Aggregate completed = used;
         if (completed != null) {
             try { completed.files.finish(result.success && completed.allowed()); }
@@ -276,13 +280,15 @@ public final class WebDavSyncManager {
     }
     WebDavRunResult runPcIfSelected(WebDavRunResult android, WebDavSettings.Options options, long token, long history) {
         if (!pcSelected(options)) return android;
-        WebDavPcSyncSelection selection = new WebDavPcSyncSelection(options.pcHistory && ViewingRecordSyncStore.isEnabled(),
+        boolean historyAllowed = ViewingRecordSyncStore.isEnabled();
+        boolean historyPaused = options.pcHistory && !historyAllowed;
+        WebDavPcSyncSelection selection = new WebDavPcSyncSelection(options.pcHistory && historyAllowed,
                 options.pcFavorites, options.pcSubscriptions);
-        if (!selection.any()) return android.withPc(WebDavPcRunResult.failed("pc_privacy"));
+        if (!selection.any()) return android.withPc(WebDavPcRunResult.failed("pc_privacy").withHistoryPaused(historyPaused));
         WebDavPcTransport transport = null;
         try {
             final String pcEpoch = WebDavSettings.pcSelectionEpoch();
-            if (pcEpoch == null || pcEpoch.isEmpty()) return android.withPc(WebDavPcRunResult.failed("pc_privacy"));
+            if (pcEpoch == null || pcEpoch.isEmpty()) return android.withPc(WebDavPcRunResult.failed("pc_privacy").withHistoryPaused(historyPaused));
             synchronized (this) {
                 check(token);
                 if (WebDavSettings.get() != options) throw new java.io.InterruptedIOException("cancelled");
@@ -294,11 +300,12 @@ public final class WebDavSyncManager {
             String namespace = WebDavRuntimePolicy.namespace(options.url, options.username, pcEpoch);
             File directory = new File(App.get().getNoBackupFilesDir(), "webdav-pc/" + namespace);
             WebDavPcEngine pc = new WebDavPcEngine(directory, transport, new WebDavPcDataAdapter(new WebDavDataAndroidStore()));
-            return android.withPc(pc.run(selection, () -> {
+            WebDavPcRunResult pcResult = pc.run(selection, () -> {
                 if (!pcAllowed(token, history, selection, pcEpoch)) throw new java.io.InterruptedIOException("cancelled");
-            }));
+            });
+            return android.withPc(pcResult.withHistoryPaused(historyPaused));
         } catch (Exception failure) {
-            return android.withPc(WebDavPcRunResult.failed(failure instanceof java.io.InterruptedIOException ? "pc_cancelled" : "pc_settings"));
+            return android.withPc(WebDavPcRunResult.failed(failure instanceof java.io.InterruptedIOException ? "pc_cancelled" : "pc_settings").withHistoryPaused(historyPaused));
         } finally {
             synchronized (this) {
                 if (pcTransport == transport) { pcTransport = null; pcTransfersHistory = false; }

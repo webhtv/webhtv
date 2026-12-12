@@ -584,7 +584,7 @@
     <string name="setting_viewing_record_sync">觀影記錄同步</string>
     <string name="viewing_record_sync_entry_summary">%1$s · 遠端 %2$d/%3$d · Webhook %4$d/%5$d</string>
     <string name="viewing_record_sync_switches">開關</string>
-    <string name="viewing_record_sync_master_desc">控制遠端同步和 Webhook 上報。</string>
+    <string name="viewing_record_sync_master_desc">控制 WebDAV 觀看歷史（含 PC）、遠端同步和 Webhook 上報。</string>
     <string name="viewing_record_sync_local_write">允許本機 API 修改</string>
     <string name="viewing_record_sync_local_write_desc">允許爬蟲透過本機 HTTP API 寫入或清理本機觀影進度。關閉後仍可讀取目前播放記錄。</string>
     <string name="playback_remote_sync">遠端同步</string>

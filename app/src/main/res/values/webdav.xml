@@ -34,7 +34,14 @@
     <string name="webdav_warning_module">%1$s needs attention; retry after checking its permissions and source availability.</string>
     <string name="webdav_warning_other">Some items need attention. No incomplete module is treated as fully synchronized.</string>
     <string name="webdav_conflict_help">Choose a version for each conflict. Both versions remain protected until a verified resolution.</string>
-    <string name="webdav_history_disabled">History is paused by the global viewing-record sync setting.</string>
+    <string name="webdav_history_disabled">Global viewing-record sync is off. Android and PC viewing history will not upload or download until enabled in Settings → Enhanced → Viewing record sync.</string>
+    <string name="webdav_open_viewing_record_sync">Open Viewing record sync settings</string>
+    <string name="webdav_history_paused">Viewing history (paused: global viewing-record sync is off)</string>
+    <string name="webdav_pc_history_paused">Viewing history and resume progress (paused: global viewing-record sync is off)</string>
+    <string name="webdav_history_paused_run">Viewing history was skipped this run because global viewing-record sync was off.</string>
+    <string name="webdav_success_history_paused">Other modules synced; viewing history was paused this run (global viewing-record sync was off).</string>
+    <string name="webdav_pc_history_paused_run">PC viewing history was skipped this run because global viewing-record sync was off.</string>
+    <string name="webdav_pc_success_history_paused">PC sharing synced other categories; viewing history was paused this run (global viewing-record sync was off).</string>
     <string name="webdav_privacy_paused">WebDAV is paused in incognito mode.</string>
     <string name="webdav_last_success">Last complete sync: %1$s</string>
     <string name="webdav_never">No complete sync is recorded. An interrupted run may still have transferred data; check remote contents before cleanup or retry.</string>
@@ -147,6 +154,7 @@
     <string name="webdav_pc_failure">PC sharing did not complete.</string>
     <string name="webdav_pc_counts">PC records: Uploaded %1$d · Downloaded %2$d · Deleted %3$d · Skipped %4$d · Conflicts %5$d</string>
     <string name="webdav_pc_privacy">Viewing-record sharing is blocked by privacy settings.</string>
+    <string name="webdav_pc_privacy_history_paused">Blocked by privacy settings: global viewing-record sync was off for this run.</string>
     <string name="webdav_pc_etag">The server must provide a strong ETag for the PC file.</string>
     <string name="webdav_pc_format">The shared PC file has an invalid or unsupported format.</string>
     <string name="webdav_pc_read">The shared PC file could not be read.</string>
