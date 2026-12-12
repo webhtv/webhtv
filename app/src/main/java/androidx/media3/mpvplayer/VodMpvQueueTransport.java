@@ -120,6 +120,7 @@ public final class VodMpvQueueTransport implements Closeable {
                 .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
                 .connectTimeout(5, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
                 .dns(host -> requirePublicAddresses(Dns.SYSTEM.lookup(host)))
+                .addNetworkInterceptor(SiteApi::checkPreparedConnection)
                 .addInterceptor(SiteApi::followPreparedRedirects)
                 .addInterceptor(chain -> {
                     Request request = chain.request();

@@ -426,7 +426,7 @@ public class VodMpvQueueTransportTest {
             InetAddress allowed = InetAddress.getByName(lan);
             assertEquals(List.of(allowed), VodMpvQueueTransport.requirePublicAddresses(List.of(allowed)));
         }
-        for (String address : List.of("127.0.0.1", "0.0.0.0", "::1", "::", "169.254.1.2", "224.0.0.1")) {
+        for (String address : List.of("127.0.0.1", "0.0.0.0", "::1", "::", "169.254.1.2", "224.0.0.1", "255.255.255.255", "fe80::1", "ff02::1")) {
             InetAddress local = InetAddress.getByName(address);
             assertThrows(IOException.class, () -> VodMpvQueueTransport.requirePublicAddresses(List.of(remote, local)));
         }

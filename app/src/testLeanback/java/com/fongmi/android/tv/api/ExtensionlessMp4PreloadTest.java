@@ -1384,22 +1384,60 @@ public class ExtensionlessMp4PreloadTest {
         assertFalse(SiteApi.isRemotePreparedHttpShape("https://example.invalid/proxy/stream"));
     }
 
-    @Test public void remoteHostSharingLocalProxyPortIsAllowedWhileLocalDeviceProxyIsRejected() {
+    @Test public void remoteHostSharingLocalProxyPortIsAllowedWhileLocalDeviceProxyIsRejected() throws Exception {
         int previousPort = com.github.catvod.Proxy.getPort();
+        String remoteHost = List.of("192.168.50.50", "10.23.45.67", "198.51.100.50", "203.0.113.17").stream()
+                .filter(host -> {
+                    try { return NetworkInterface.getByInetAddress(InetAddress.getByName(host)) == null; }
+                    catch (java.io.IOException unavailable) { throw new AssertionError(unavailable); }
+                }).findFirst().orElseThrow();
         try {
             com.github.catvod.Proxy.set(9979);
-            assertTrue(SiteApi.isRemotePreparedHttpShape("http://192.168.50.50:9979/play?vid=7671977923926051864"));
-            assertTrue(SiteApi.isMpvPreparedHttpUrl("http://192.168.50.50:9979/play?vid=7671977923926051864"));
+            String remote = "http://" + remoteHost + ":9979/play?vid=1";
+            assertTrue(SiteApi.isRemotePreparedHttpShape(remote));
+            assertTrue(SiteApi.isMpvPreparedHttpUrl(remote));
             assertTrue(SiteApi.isRemotePreparedHttpShape("https://media.example:9979/episode.mp4"));
             assertFalse(SiteApi.isRemotePreparedHttpShape("http://127.0.0.1:9979/play?vid=1"));
-            assertFalse(SiteApi.isRemotePreparedHttpShape("http://192.168.50.50:9979/proxy?do=test"));
-            String localIp = com.github.catvod.utils.Util.getIp();
-            if (localIp != null && !localIp.isEmpty() && !"192.168.50.50".equals(localIp)) {
-                assertFalse(SiteApi.isRemotePreparedHttpShape("http://" + localIp + ":9979/play?vid=1"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://" + remoteHost + ":9979/proxy?do=test"));
+            assertFalse(SiteApi.isRemotePreparedHttpShape("http://" + HttpUrl.get(base).host() + ":9979/play?vid=1"));
+        } finally { com.github.catvod.Proxy.set(previousPort); }
+    }
+
+    @Test public void preparedMediaRefusesDnsAliasesToTheDeviceServiceBeforeHttp() throws Exception {
+        int previousPort = com.github.catvod.Proxy.getPort();
+        var local = InetAddress.getByName(HttpUrl.get(base).host());
+        var alias = HttpUrl.get(base).newBuilder().host("device-service.example.test").encodedPath("/seed").build();
+        var aliasClient = client.newBuilder().dns(host -> List.of(local)).build();
+        try {
+            com.github.catvod.Proxy.set(server.getPort() == 65535 ? 65534 : server.getPort() + 1);
+            try (var response = SiteApi.preparedMediaClient(aliasClient, alias, null)
+                    .newCall(new Request.Builder().url(alias).build()).execute()) {
+                assertEquals("same-device media on a different service port stays playable", 204, response.code());
             }
-        } finally {
-            com.github.catvod.Proxy.set(previousPort);
-        }
+            int before = server.getRequestCount();
+            com.github.catvod.Proxy.set(server.getPort());
+            assertThrows(java.io.IOException.class, () -> {
+                try (var ignored = SiteApi.preparedMediaClient(aliasClient, alias, null)
+                        .newCall(new Request.Builder().url(alias).build()).execute()) {
+                    fail("prepared request must not reach the device service via DNS");
+                }
+            });
+            assertEquals("no HTTP request may reach the protected listener", before, server.getRequestCount());
+        } finally { com.github.catvod.Proxy.set(previousPort); }
+    }
+
+    @Test public void typeFourResolverRefusesDnsAliasesToTheDeviceServiceBeforeHttp() throws Exception {
+        int previousPort = com.github.catvod.Proxy.getPort();
+        var local = InetAddress.getByName(HttpUrl.get(base).host());
+        site.setApi(HttpUrl.get(base).newBuilder().host("device-service.example.test").encodedPath("/api").build().toString());
+        ReflectionHelpers.setField(OkHttp.get(), "player", client.newBuilder().dns(host -> List.of(local)).build());
+        try {
+            com.github.catvod.Proxy.set(server.getPort());
+            int before = server.getRequestCount();
+            assertNull("type-four speculative resolve must not contact the device service",
+                    SiteApi.preloadTypeFourPlayer(site.getKey(), "line", "next", call -> {}, null, true));
+            assertEquals(before, server.getRequestCount());
+        } finally { com.github.catvod.Proxy.set(previousPort); }
     }
 
     private void usePlayerPolicy(String headers) {
