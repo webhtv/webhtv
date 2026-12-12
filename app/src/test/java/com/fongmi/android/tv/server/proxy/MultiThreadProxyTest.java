@@ -40,17 +40,42 @@ public class MultiThreadProxyTest {
         MultiThreadProxy.stop();
         ProxyPortController.Snapshot running = MultiThreadProxy.apply(enabledAutoConfig());
         String target = "https://cdn.example.test/private/movie.mp4?auth=secret";
+        String streamUrl;
 
         try (ProxyStreamRegistration registration = MultiThreadProxy.register(
                 target,
                 Map.of("Cookie", "sid=secret"))) {
-            String streamUrl = registration.url();
+            streamUrl = registration.url();
             assertTrue(streamUrl.startsWith("http://127.0.0.1:" + running.actualPort() + "/v1/stream/"));
             assertFalse(streamUrl.contains("cdn.example.test"));
             assertFalse(streamUrl.contains("auth=secret"));
             assertFalse(streamUrl.contains("sid=secret"));
             assertFalse(streamUrl.contains(MultiThreadProxy.capabilityToken()));
             assertEquals(PlaybackRoute.Owner.APP_MULTI_THREAD_PROXY, PlaybackRoute.resolve(streamUrl).owner());
+            assertEquals(target, MultiThreadProxy.resolveRegisteredTargetUrl(streamUrl));
+            assertEquals(null, MultiThreadProxy.resolveRegisteredTargetUrl(streamUrl + "?extra=1"));
+            assertEquals(null, MultiThreadProxy.resolveRegisteredTargetUrl(streamUrl + "#fragment"));
+            assertEquals(null, MultiThreadProxy.resolveRegisteredTargetUrl(streamUrl.replace("http://", "http://user@")));
+            assertEquals(null, MultiThreadProxy.resolveRegisteredTargetUrl(
+                    "http://127.0.0.1:" + running.actualPort() + "/v1/stream/unknown"));
+            assertEquals(null, MultiThreadProxy.resolveRegisteredTargetUrl(
+                    "http://127.0.0.1:" + (running.actualPort() + 1) + "/v1/stream/unknown"));
+        }
+        assertEquals(null, MultiThreadProxy.resolveRegisteredTargetUrl(streamUrl));
+        MultiThreadProxy.stop();
+        assertEquals(null, MultiThreadProxy.resolveRegisteredTargetUrl(streamUrl));
+    }
+
+    @Test
+    public void preloadLookupDoesNotExtendRegistrationLifetime() {
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        try (var registry = new ProxyTargetRegistry(10_000, now::get)) {
+            var registration = registry.register("https://cdn.example.test/movie.mp4", Map.of());
+            now.set(9_999);
+            assertEquals("https://cdn.example.test/movie.mp4", registry.peekUrl(registration.id()));
+            now.set(10_000);
+            assertEquals(null, registry.peekUrl(registration.id()));
+            registration.close();
         }
     }
 

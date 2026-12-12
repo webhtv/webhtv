@@ -76,6 +76,21 @@ final class ProxyTargetRegistry implements AutoCloseable {
         }
     }
 
+    String peekUrl(String id) {
+        if (id == null || id.isBlank()) return null;
+        synchronized (lock) {
+            if (closed) return null;
+            Entry entry = targets.get(id);
+            if (entry == null) return null;
+            long now = nowMillis.getAsLong();
+            if (entry.expiresAtMillis <= now) {
+                remove(id, entry);
+                return null;
+            }
+            return entry.target.url();
+        }
+    }
+
     int size() {
         synchronized (lock) {
             return targets.size();
