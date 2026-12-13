@@ -65,3 +65,14 @@
 - **视觉渲染复核**：导出并目视核验 `subtitle-search-leanback-zh-night.png`（1575×377）与 `subtitle-search-mobile-zh-night.png`（1575×352），片名/集数输入、搜索与筛选图标、来源前缀与结果行清晰无截断重叠。
 - **已知未测边界**：未在真机/公网联机测试 9 个外部字幕站实时可用性、真实引擎上的双字幕同屏重载与真机 TV D-pad/扫码输入；不影响当前离线契约与单测结论。
 - **保护与范围核验**：`task_guard.sh check` 通过，未触碰 `app/.cxx/`（35 项保护路径）、原生库或 Media3/MPV 锁文件。
+
+## Checkpoint 2：2026-12-13 修复 MPV HLS/DASH 外挂字幕 `sub-add` 失败与持久关闭字幕覆盖
+
+- **根因（5557 模拟器实机日志 `logSeq=3321..3363` 证实）**：
+  1. `MpvPlayer.java:4575` 播放 HLS/DASH 时通过 `loadfile` 传入文件级选项 `demuxer=lavf,demuxer-lavf-format=hls`（或 `dash`），该选项在播放期间持续驻留于 `mpctx->opts`。随后 `event=file-loaded` 调用 `addSubtitleConfigurations()` 执行 `sub-add` 时，libmpv 仍按 `hls` 格式打开 `.srt`/`.ass` 字幕文件，导致 `[lavf] avformat_open_input() failed`、`sub-add` 返回 `errorCode=-12`、`track-list` 仅剩音视频轨（`sid=no`）。
+  2. `MpvPlayer.addSubtitleConfigurations()` 原先一律使用 `"auto"` 且未传标题/语言、未在加载后刷新轨道，导致显式选择的外挂字幕不自动选中。
+  3. 若当前影片在 Room `Track` 表曾保存 `关闭字幕`（`__disabled__`），`setSub()` 重载后 `onTracksChanged` 的 `restoreTrackSelection(Track.find(getKey()))` 会重新关闭字幕。
+- **修复**：
+  1. `MpvPlayer.addSubtitleConfigurations()` 执行 `sub-add` 前临时清空 `demuxer` 与 `demuxer-lavf-format` 并在 `finally` 恢复；对首个 `C.SELECTION_FLAG_FORCED` 字幕（即 `PlaySpec.setSub` 置顶的最新选择）使用 `"select"` 并透传 `label`/`language`，成功后置 `sub-visibility=true` 并刷新轨道，失败时记录 `SpiderDebug` 日志。
+  2. `PlayerManager` 在 `setSub()` 触发的 `SubtitleReload` 期间标记 `skipPersistedTextTrackRestore`，跳过历史 `C.TRACK_TYPE_TEXT` 持久化记录（保留音视频轨恢复）。
+- **验证**：双端定向单测通过（Leanback 15/15、Mobile 15/15，0 失败/0 错误/0 跳过：`MpvExternalSubtitleLoadTest` 2、`PlayerSetSubContractTest` 4、`MpvQueuedSubtitleTimingTest` 2、`ExternalSubtitleInputTest` 7），`mobileArm64_v8aDebug` APK（SHA-256 `ffb092195aa47a8bdd0c3b21aef772dc4b726a4a909b06c669f22596540ea80f`）已原位更新安装至 `192.168.50.3:5557` 并启动正常。

@@ -192,6 +192,7 @@ public class PlayerManager implements ParseCallback {
     private long preparedItemGeneration;
     private SubtitleReload subtitleReload;
     private Track pendingSecondarySubtitle;
+    private boolean skipPersistedTextTrackRestore;
     private final PlaybackAutoContextStore playbackAutoContextStore;
     private final PlaybackTelemetryCoordinator playbackTelemetryCoordinator;
     private final PlaybackProfileAbCoordinator playbackProfileAbCoordinator;
@@ -5364,6 +5365,13 @@ public class PlayerManager implements ParseCallback {
         return null;
     }
 
+    static List<Track> filterOutTextTracks(List<Track> tracks) {
+        if (tracks == null || tracks.isEmpty()) return Collections.emptyList();
+        List<Track> filtered = new ArrayList<>(tracks.size());
+        for (Track track : tracks) if (track != null && track.getType() != C.TRACK_TYPE_TEXT) filtered.add(track);
+        return filtered;
+    }
+
     private void restoreTrackSelection(List<Track> tracks) {
         if (tracks != null && !tracks.isEmpty()) engine.setTrack(tracks);
     }
@@ -5784,6 +5792,7 @@ public class PlayerManager implements ParseCallback {
         applySubtitleStyle();
         playbackTrace.mark(PlaybackTrace.Stage.PREPARE, "player=" + playerType + " decode=" + engine.getDecode());
         long initialPositionMs = reload == null ? pendingInitialStartPositionMs : reload.position();
+        skipPersistedTextTrackRestore = reload != null;
         if (reload != null) pendingSecondarySubtitle = reload.secondary();
         pendingInitialStartPositionMs = C.TIME_UNSET;
         engine.start(spec.checkUa(), initialPositionMs, playWhenReady);
@@ -8261,7 +8270,12 @@ public class PlayerManager implements ParseCallback {
             if (isExo()) scheduleNetworkProtection(0);
             if (!tracks.isEmpty() && !initTrack) {
                 playbackTrace.mark(PlaybackTrace.Stage.TRACKS, trackSummary(tracks));
-                restoreTrackSelection(Track.find(getKey()));
+                List<Track> savedTracks = Track.find(getKey());
+                if (skipPersistedTextTrackRestore) {
+                    skipPersistedTextTrackRestore = false;
+                    savedTracks = filterOutTextTracks(savedTracks);
+                }
+                restoreTrackSelection(savedTracks);
                 if (pendingSecondarySubtitle != null && engine.supportsSecondarySubtitle()) {
                     Track secondary = pendingSecondarySubtitle;
                     pendingSecondarySubtitle = null;

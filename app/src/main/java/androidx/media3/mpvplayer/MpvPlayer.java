@@ -3776,13 +3776,59 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
 
     private void addSubtitleConfigurations() {
         if (mediaItem == null || mediaItem.localConfiguration == null || mediaItem.localConfiguration.subtitleConfigurations.isEmpty()) return;
-        for (MediaItem.SubtitleConfiguration sub : mediaItem.localConfiguration.subtitleConfigurations) {
-            Uri uri = sub.uri;
-            try {
-                mpvCommand(new String[]{"sub-add", playableUri(uri), "auto"});
-            } catch (Throwable ignored) {
+        List<MediaItem.SubtitleConfiguration> subs = mediaItem.localConfiguration.subtitleConfigurations;
+        int forcedIndex = findFirstForcedSubtitleIndex(subs);
+        String previousDemuxer = stringProperty("demuxer", "");
+        String previousLavfFormat = stringProperty("demuxer-lavf-format", "");
+        boolean resetDemuxer = !TextUtils.isEmpty(previousDemuxer) || currentLikelyHls || currentLikelyDash;
+        boolean resetLavfFormat = !TextUtils.isEmpty(previousLavfFormat) || currentLikelyHls || currentLikelyDash;
+        if (resetDemuxer) safeSetPropertyString("demuxer", "");
+        if (resetLavfFormat) safeSetPropertyString("demuxer-lavf-format", "");
+        int added = 0;
+        boolean selectedForced = false;
+        try {
+            for (int i = 0; i < subs.size(); i++) {
+                MediaItem.SubtitleConfiguration sub = subs.get(i);
+                boolean select = i == forcedIndex;
+                try {
+                    int result = mpvCommand(buildSubAddCommand(playableUri(sub.uri), sub, select));
+                    if (result >= 0) {
+                        added++;
+                        if (select) selectedForced = true;
+                    } else if (SpiderDebug.isEnabled()) {
+                        SpiderDebug.log("mpv", "sub-add failed index=%d select=%s err=%d", i, select, result);
+                    }
+                } catch (Throwable error) {
+                    if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv", "sub-add error index=%d msg=%s", i, error.getMessage());
+                }
             }
+        } finally {
+            if (resetLavfFormat) safeSetPropertyString("demuxer-lavf-format", previousLavfFormat);
+            if (resetDemuxer) safeSetPropertyString("demuxer", previousDemuxer);
         }
+        if (selectedForced) safeSetPropertyBoolean("sub-visibility", true);
+        if (added > 0) {
+            if (config != null && config.deferStartupTrackRefresh() && !playbackRestarted) scheduleTrackRefresh("sub-add");
+            else refreshTracks();
+        }
+    }
+
+    static int findFirstForcedSubtitleIndex(List<MediaItem.SubtitleConfiguration> subs) {
+        if (subs == null) return -1;
+        for (int i = 0; i < subs.size(); i++) {
+            MediaItem.SubtitleConfiguration sub = subs.get(i);
+            if (sub != null && (sub.selectionFlags & C.SELECTION_FLAG_FORCED) != 0) return i;
+        }
+        return -1;
+    }
+
+    static String[] buildSubAddCommand(String playableUri, MediaItem.SubtitleConfiguration sub, boolean select) {
+        String flag = select ? "select" : "auto";
+        String title = sub == null || sub.label == null ? "" : sub.label;
+        String lang = sub == null || sub.language == null ? "" : sub.language;
+        if (!lang.isEmpty()) return new String[]{"sub-add", playableUri, flag, title, lang};
+        if (!title.isEmpty()) return new String[]{"sub-add", playableUri, flag, title};
+        return new String[]{"sub-add", playableUri, flag};
     }
 
     private void setVideoOutput(Object output) {

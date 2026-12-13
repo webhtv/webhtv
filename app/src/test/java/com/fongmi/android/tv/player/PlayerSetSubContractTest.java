@@ -167,4 +167,13 @@ public class PlayerSetSubContractTest {
         assertTrue(spec.getSubs().isEmpty());
         assertEquals(1, notifications.get());
     }
+
+    @Test
+    public void filterOutTextTracksDropsPersistedDisabledSubtitleButKeepsAudio() {
+        com.fongmi.android.tv.bean.Track disabledText = com.fongmi.android.tv.bean.Track.disabled(C.TRACK_TYPE_TEXT, "关闭字幕");
+        com.fongmi.android.tv.bean.Track audio = new com.fongmi.android.tv.bean.Track(C.TRACK_TYPE_AUDIO, "Audio 2", "aac");
+        List<com.fongmi.android.tv.bean.Track> filtered = PlayerManager.filterOutTextTracks(List.of(disabledText, audio));
+        assertEquals(1, filtered.size());
+        assertEquals(C.TRACK_TYPE_AUDIO, filtered.get(0).getType());
+    }
 }
