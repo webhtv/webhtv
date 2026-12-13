@@ -228,7 +228,8 @@ public class PlaySpec {
     public void setSub(Sub sub) {
         if (sub == null || sub.isEmpty()) return;
         if (subs == null) subs = new ArrayList<>();
-        if (!subs.contains(sub)) subs.add(0, sub);
+        subs.remove(sub);
+        subs.add(0, sub);
     }
 
     public void setDanmaku(Danmaku item) {

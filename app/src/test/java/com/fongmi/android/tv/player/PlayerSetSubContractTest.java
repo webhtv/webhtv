@@ -65,6 +65,20 @@ public class PlayerSetSubContractTest {
     }
 
     @Test
+    public void reselectingAnExistingSubtitlePromotesTheLatestChoiceWithoutDuplicates() {
+        Result result = new Result();
+        result.setUrl("https://fixture.test/video.mp4");
+        PlaySpec spec = PlaySpec.from(result, "movie", null);
+        spec.setSub(Sub.from("/cache/first.srt"));
+        spec.setSub(Sub.from("/cache/second.ass"));
+        spec.setSub(Sub.from("first-again.srt", "/cache/first.srt", "zh", MimeTypes.APPLICATION_SUBRIP));
+        assertEquals(2, spec.getSubs().size());
+        assertEquals("first-again.srt", spec.getSubs().get(0).getName());
+        assertEquals("/cache/second.ass", spec.getSubs().get(1).getUrl());
+        assertEquals("zh", spec.getSubs().get(0).getLang());
+    }
+
+    @Test
     public void setSubPreservesPausedVodPositionSpeedAndRetiresPinsOnSwitch() {
         AtomicLong startedPosition = new AtomicLong(-999L);
         AtomicReference<Boolean> startedPlaying = new AtomicReference<>();

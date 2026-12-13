@@ -39,6 +39,29 @@ public class SubtitleArchiveTest {
     }
 
     @Test
+    public void repairsTruncatedUtf16AssHeaderOnlyForManagedAssDownloads() throws Exception {
+        String damaged = "ipt Info]\r\n; This is an Advanced Sub Station Alpha v4+ script.\r\n"
+                + "[V4+ Styles]\r\n[Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,ABC";
+        String fixed = "\uFEFF[Scr" + damaged;
+        assertArrayEquals(fixed.getBytes(StandardCharsets.UTF_16LE), downloadSubtitle("demo.ass", damaged));
+        assertArrayEquals(damaged.getBytes(StandardCharsets.UTF_16LE), downloadSubtitle("demo.srt", damaged));
+        assertArrayEquals(fixed.getBytes(StandardCharsets.UTF_16LE), downloadSubtitle("demo.ass", fixed));
+        String unrelated = "ipt Info]\r\nnot an ASS subtitle";
+        assertArrayEquals(unrelated.getBytes(StandardCharsets.UTF_16LE), downloadSubtitle("demo.ass", unrelated));
+    }
+
+    private byte[] downloadSubtitle(String name, String text) throws Exception {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_16LE);
+        OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> new okhttp3.Response.Builder()
+                .request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                .header("Content-Length", String.valueOf(bytes.length))
+                .body(okhttp3.ResponseBody.create(bytes, null)).build()).build();
+        Request request = new Request.Builder().url("https://fixture.test/" + name).build();
+        File file = SubtitleArchive.createDownload(name, request).executeBlocking(client);
+        return Files.readAllBytes(file.toPath());
+    }
+
+    @Test
     public void customDownloadPreservesUnrelatedSiblings() throws Exception {
         File directory = Files.createTempDirectory("custom-download").toFile();
         File sibling = largeSibling(directory);

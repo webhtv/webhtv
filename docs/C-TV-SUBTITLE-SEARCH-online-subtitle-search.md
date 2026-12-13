@@ -6,9 +6,9 @@
 - 基线：`Silent1566@72cdffe646537cb136695c3e4f02ae7135236d86`；保护既有脏路径 `app/.cxx/`（35 项）。
 - 上游对照冻结：`https://github.com/FongMi/TV`，`fongmi@e31a664b0fe55dcce2a60de711247c4599d6168d`（2026-12-10，v5.9.3），访问日期 2026-12-13。
 - 守卫会话：`C-TV-SUBTITLE-SEARCH`（mode=`upstream`）。
-- 当前阶段：代码实施、独立复审整改、双端编译、11 类 62/62 定向单测及双端中文夜间渲染图验收已完成，准备原子提交与本地恢复标签闭环。
-- 回滚锚点：`72cdffe646537cb136695c3e4f02ae7135236d86`（完成后由本次原子提交及 `recovery/C-TV-SUBTITLE-SEARCH/<timestamp>` 恢复标签提供一键回滚）。
-- 下一步：待用户需要时推进下一功能模块（建议点播目录/显式选集/首页刷新或播放服务生命周期）。
+- 当前阶段为在线字幕搜索、MPV 外挂加载与同一字幕重选。5557 上的 MPV / HLS 手机端已完成实际选轨验证，详见 Checkpoint 3。
+- 本次修复的回滚基线为 `f7d00f29f00017e20fd712c963d93c4e5bb4aaa6`。可单独回退 `C-TV-SUBTITLE-SEARCH-ASS-RESELECT` 对应的提交。恢复标签位于 `recovery/C-TV-SUBTITLE-SEARCH-ASS-RESELECT/`。
+- 下一步为后续排期时单独评估 MPV 播放中动态添加字幕，降低切换时的缓冲。
 
 ## 上游来源提交台账（完整 40 位 ID）
 
@@ -68,11 +68,19 @@
 
 ## Checkpoint 2：2026-12-13 修复 MPV HLS/DASH 外挂字幕 `sub-add` 失败与持久关闭字幕覆盖
 
-- **根因（5557 模拟器实机日志 `logSeq=3321..3363` 证实）**：
-  1. `MpvPlayer.java:4575` 播放 HLS/DASH 时通过 `loadfile` 传入文件级选项 `demuxer=lavf,demuxer-lavf-format=hls`（或 `dash`），该选项在播放期间持续驻留于 `mpctx->opts`。随后 `event=file-loaded` 调用 `addSubtitleConfigurations()` 执行 `sub-add` 时，libmpv 仍按 `hls` 格式打开 `.srt`/`.ass` 字幕文件，导致 `[lavf] avformat_open_input() failed`、`sub-add` 返回 `errorCode=-12`、`track-list` 仅剩音视频轨（`sid=no`）。
-  2. `MpvPlayer.addSubtitleConfigurations()` 原先一律使用 `"auto"` 且未传标题/语言、未在加载后刷新轨道，导致显式选择的外挂字幕不自动选中。
-  3. 若当前影片在 Room `Track` 表曾保存 `关闭字幕`（`__disabled__`），`setSub()` 重载后 `onTracksChanged` 的 `restoreTrackSelection(Track.find(getKey()))` 会重新关闭字幕。
+- 5557 的原始日志与分析
+  1. 19:13 的 HLS 播放中，`subs=3` 后三次 `sub-add` 均返回 `-12`，伴随 `avformat_open_input() failed` 和 `Can not open external file`。刷新后仅音视频轨，`sid=no`。日志能确认加载失败，未单独证明强制 HLS 格式是唯一原因。
+  2. 原有 `sub-add` 一律使用 `auto`，没有显式选中用户指定的字幕。`f7d00f29f00017e20fd712c963d93c4e5bb4aaa6` 调整了主流解封装参数处理及选轨。21:26 用同片原始 SRT 重放时已成功选中 `sid=1`。
+  3. 当前影片没有保存的字幕轨道记录。对持久化关闭状态的过滤是预防措施。
 - **修复**：
   1. `MpvPlayer.addSubtitleConfigurations()` 执行 `sub-add` 前临时清空 `demuxer` 与 `demuxer-lavf-format` 并在 `finally` 恢复；对首个 `C.SELECTION_FLAG_FORCED` 字幕（即 `PlaySpec.setSub` 置顶的最新选择）使用 `"select"` 并透传 `label`/`language`，成功后置 `sub-visibility=true` 并刷新轨道，失败时记录 `SpiderDebug` 日志。
   2. `PlayerManager` 在 `setSub()` 触发的 `SubtitleReload` 期间标记 `skipPersistedTextTrackRestore`，跳过历史 `C.TRACK_TYPE_TEXT` 持久化记录（保留音视频轨恢复）。
 - **验证**：双端定向单测通过（Leanback 15/15、Mobile 15/15，0 失败/0 错误/0 跳过：`MpvExternalSubtitleLoadTest` 2、`PlayerSetSubContractTest` 4、`MpvQueuedSubtitleTimingTest` 2、`ExternalSubtitleInputTest` 7），`mobileArm64_v8aDebug` APK（SHA-256 `ffb092195aa47a8bdd0c3b21aef772dc4b726a4a909b06c669f22596540ea80f`）已原位更新安装至 `192.168.50.3:5557` 并启动正常。
+
+## Checkpoint 3：2026-12-13 5557 上的 ASS 文件头与重复选轨验证
+
+- 测试使用手机端《X战警2》的 MPV / HLS 线路。切换外挂调用 `PlayerManager.setSub()` 后仍通过 `setMediaItem()` 重载主视频，期间会重新缓冲。
+- 原缓存的 SRT 可识别。两个 137042 字节的 ASS 内容相同，UTF-16LE 解码后均从 `ipt Info]` 开始。仅补回 10 字节的字节序标记和 `[Scr` 后，`ffprobe` 识别出 930 条 ASS 数据包。21:40 在同次播放中，对照副本、原文件和 SRT 的 `sub-add` 结果依次为 0、-12、0，`currentSub=1` 选中 ASS。临时副本已清理。截断发生在服务端还是传输环节尚无证据。
+- 重选同一 URL 原来不会更新列表顺序。21:45 重新点 SRT 后仍选中 ASS。`PlaySpec.setSub` 现在先移除同 URL 的旧项，再把本次选择置顶。`SubtitleArchive` 仅在应用管理的直接下载 `.ass` 文件精确匹配上述 UTF-16LE 残缺开头和脚本声明时补头。校验 HTTP 原始长度，补入的字节也计入 32 MiB 限额。保留原缓存，重新下载时生效。
+- 两个新增回归测试修复前均失败。修复后手机、电视 Arm64 Debug 各 8 类 47 项通过，无跳过、失败或错误。涵盖缓存、重选、MPV 加载及队列、原有外挂和同名文件、搜索归属与请求。
+- 手机包 SHA-256 `c22c2fed64665d212cb6efc408788b224b5bf3a6f5ff94b300be41b8dbbf422e` 与 5557 安装文件相同。原位更新前后 UID 和首次安装时间相同。线上迅雷搜索后，22:18 选 SRT、22:32 选 ASS、22:39 重选同一 SRT 均成功。选轨页与 MPV 最终快照一致，暂停位置为 218463 ms，字幕列表只保留这两条。线上 ASS 是另一个文件，损坏样本通过上述对照与独立回归用例验证。未验证所有提供方、DASH 或字幕时间轴匹配。

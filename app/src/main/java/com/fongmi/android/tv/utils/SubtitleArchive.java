@@ -40,6 +40,9 @@ import okio.ByteString;
 public final class SubtitleArchive {
 
     private static final String ZIP = ".zip";
+    private static final ByteString TRUNCATED_ASS_HEADER = ByteString.of(
+            "ipt Info]\r\n; This is an Advanced Sub Station Alpha v4+ script.".getBytes(StandardCharsets.UTF_16LE));
+    private static final byte[] ASS_PREFIX = "\uFEFF[Scr".getBytes(StandardCharsets.UTF_16LE);
     private static final String CACHE_DIR = "subtitle/";
     public static final int MAX_ENTRIES = 256;
     public static final long MAX_DOWNLOAD_BYTES = 32L * 1024 * 1024;
@@ -429,15 +432,20 @@ public final class SubtitleArchive {
                 if (body == null) throw new IOException("Empty download response");
                 long declared = parseContentLength(response.header(HttpHeaders.CONTENT_LENGTH));
                 if (declared > maxBytes) throw new IOException("Download size limit exceeded");
+                // Some UTF-16LE downloads are missing the BOM and the first four characters of [Script Info].
+                boolean repairHeader = managed && target.getName().endsWith(".ass")
+                        && body.source().rangeEquals(0, TRUNCATED_ASS_HEADER);
+                long payloadLimit = repairHeader ? maxBytes - ASS_PREFIX.length : maxBytes;
                 long total = 0L;
                 byte[] buffer = new byte[BUFFER_SIZE];
                 try (InputStream is = new BufferedInputStream(body.byteStream());
                      OutputStream os = new BufferedOutputStream(Files.newOutputStream(temp))) {
+                    if (repairHeader) os.write(ASS_PREFIX);
                     int read;
                     while ((read = is.read(buffer)) != -1) {
                         checkCanceled(() -> canceled);
                         total += read;
-                        if (total > maxBytes) throw new IOException("Download size limit exceeded");
+                        if (total > payloadLimit) throw new IOException("Download size limit exceeded");
                         os.write(buffer, 0, read);
                     }
                     os.flush();
