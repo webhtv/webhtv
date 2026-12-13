@@ -42,6 +42,7 @@ public final class WebDavSyncManager {
     private volatile long generation;
     private long lastRun;
     private boolean observing;
+    private Boolean lastHistoryEnabled, lastIncognito;
     private volatile WebDavEngine engine;
     private WebDavPcTransport pcTransport;
     private boolean pcTransfersHistory;
@@ -59,6 +60,16 @@ public final class WebDavSyncManager {
         synchronized (this) {
             boolean history = "viewing_record_sync_enabled".equals(key);
             boolean privacy = "incognito".equals(key);
+            if (running && prefs != null && history) {
+                boolean currentHistory = ViewingRecordSyncStore.isEnabled();
+                if (Boolean.valueOf(currentHistory).equals(lastHistoryEnabled)) return;
+                lastHistoryEnabled = currentHistory;
+            }
+            if (running && prefs != null && privacy) {
+                boolean currentIncognito = Setting.isIncognito();
+                if (Boolean.valueOf(currentIncognito).equals(lastIncognito)) return;
+                lastIncognito = currentIncognito;
+            }
             if (history) {
                 historyEpoch.incrementAndGet();
                 if (pcTransfersHistory && pcTransport != null) pcTransport.cancel();
@@ -109,6 +120,8 @@ public final class WebDavSyncManager {
             if (lifecycle != lifecycleEpoch.get() || foreground) return;
             foreground = true;
             if (!observing) {
+                lastHistoryEnabled = ViewingRecordSyncStore.isEnabled();
+                lastIncognito = Setting.isIncognito();
                 Prefers.getPrefers().registerOnSharedPreferenceChangeListener(preferences);
                 AppDatabase.get().getInvalidationTracker().addObserver(database);
                 observing = true;
