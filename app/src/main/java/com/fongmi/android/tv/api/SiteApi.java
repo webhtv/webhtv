@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.api;
 
+import android.net.Uri;
 import android.os.SystemClock;
 import android.text.TextUtils;
 
@@ -18,6 +19,7 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.event.CatWebEvent;
 import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.player.PlaybackInputDiagnostics;
+import com.fongmi.android.tv.player.danmaku.DanmakuUrlPolicy;
 import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy;
 import com.fongmi.android.tv.player.exo.LocalProxyPreloadTask;
@@ -35,6 +37,7 @@ import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Prefers;
 import com.github.catvod.utils.Util;
+import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -101,6 +104,15 @@ public class SiteApi {
 
     private static boolean isSpider(@NonNull Site site) {
         return site.getType() == 3;
+    }
+
+    @NonNull
+    public static AutoCloseable danmaku(@NonNull Uri uri, @NonNull Consumer<JSONObject> emit) throws Exception {
+        if (emit == null) throw new IllegalArgumentException("Danmaku listener is required");
+        DanmakuUrlPolicy.SpiderSource source = DanmakuUrlPolicy.parseSpider(uri);
+        AutoCloseable subscription = BaseLoader.get().getSpider(source.siteKey()).danmaku(source.id(), emit);
+        if (subscription == null) throw new IllegalStateException("Spider danmaku requires a subscription handle");
+        return subscription;
     }
 
     private static String ac(int type) {
@@ -412,10 +424,10 @@ public class SiteApi {
                     try { result.setUrl(source.fetch(result, playerType)); }
                     catch (Exception failure) { if (usePrepared) releaseLocalProxyPrepared(prepared); throw failure; }
                     result.setHeader(site.getHeader());
+                    result.setKey(key);
                     PlaybackInputDiagnostics.processed(result);
                     if (usePrepared) {
                         adoptLocalProxyPrepared(prepared);
-                        result.setKey(key);
                         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_consumed");
                     }
                     return result;
@@ -428,6 +440,7 @@ public class SiteApi {
             return fallbackPushPlayer(flag, requestId, playerType, fallbackReason, source);
         } else if (site.isEmpty() && "push_agent".equals(key)) {
             Result result = new Result();
+            result.setKey(key);
             result.setUrl(id);
             result.setParse(0);
             result.setFlag(flag);
@@ -443,6 +456,7 @@ public class SiteApi {
             result.setHeader(site.getHeader());
             result.setPlayUrl(site.getPlayUrl());
             result.setParse(Sniffer.isVideoFormat(requestId) && result.getPlayUrl().isEmpty() ? 0 : 1);
+            result.setKey(key);
             PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.DIRECT);
             result.setUrl(source.fetch(result, playerType));
             PlaybackInputDiagnostics.processed(result);
@@ -481,6 +495,7 @@ public class SiteApi {
 
     private static Result pushPlayer(String flag, String url, int playerType, Source source) throws Exception {
         Result result = new Result();
+        result.setKey(PUSH);
         result.setUrl(url);
         result.setParse(shouldSniffPushUrl(url) ? 1 : 0);
         result.setFlag(flag);

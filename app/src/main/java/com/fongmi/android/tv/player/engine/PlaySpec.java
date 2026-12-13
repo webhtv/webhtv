@@ -18,6 +18,7 @@ import com.fongmi.android.tv.utils.UrlUtil;
 import com.google.common.net.HttpHeaders;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +33,7 @@ public class PlaySpec {
     }
 
     private Map<String, String> headers;
-    private List<Danmaku> danmakus;
+    private final List<Danmaku> danmakus;
     private MediaMetadata metadata;
     private List<Sub> subs;
     private List<Sub> exoLocalSubtitles = List.of();
@@ -73,14 +74,32 @@ public class PlaySpec {
     }
 
     private PlaySpec(String key, String url, Map<String, String> headers, String format, Drm drm, List<Sub> subs, List<Danmaku> danmakus, MediaMetadata metadata) {
+        this(key, url, headers, format, drm, subs, danmakus, metadata, true);
+    }
+
+    private PlaySpec(String key, String url, Map<String, String> headers, String format, Drm drm, List<Sub> subs, List<Danmaku> danmakus, MediaMetadata metadata, boolean resetDanmakuSelection) {
         this.key = key;
         setUrl(url);
         this.drm = drm;
         this.subs = subs;
         this.format = format;
         this.headers = headers;
-        this.danmakus = danmakus;
+        this.danmakus = initDanmakus(danmakus, resetDanmakuSelection);
         this.metadata = metadata;
+    }
+
+    private static List<Danmaku> initDanmakus(List<Danmaku> items, boolean resetSelection) {
+        List<Danmaku> copies = new ArrayList<>();
+        if (items != null) {
+            for (Danmaku item : items) {
+                if (item == null || item.isEmpty() || copies.contains(item)) continue;
+                Danmaku copy = item.copy();
+                if (resetSelection) copy.setSelected(false);
+                copies.add(copy);
+            }
+        }
+        if (resetSelection && !copies.isEmpty()) copies.get(0).setSelected(true);
+        return copies;
     }
 
     public String getKey() {
@@ -130,7 +149,7 @@ public class PlaySpec {
     }
 
     private PlaySpec copyWithFormat(String format, Map<String, String> headers) {
-        PlaySpec copy = new PlaySpec(key, url, headers, format, drm, subs, danmakus, metadata).setSource(parseResult, parseSource, parseUseParse);
+        PlaySpec copy = new PlaySpec(key, url, headers, format, drm, subs, danmakus, metadata, false).setSource(parseResult, parseSource, parseUseParse);
         copy.auth = auth;
         copy.exoLocalSubtitles = exoLocalSubtitles;
         copy.playbackRoute = playbackRoute;
@@ -174,7 +193,7 @@ public class PlaySpec {
     }
 
     public List<Danmaku> getDanmakus() {
-        return danmakus;
+        return Collections.unmodifiableList(danmakus);
     }
 
     public MediaMetadata getMetadata() {
@@ -233,14 +252,24 @@ public class PlaySpec {
     }
 
     public void setDanmaku(Danmaku item) {
-        if (danmakus == null) danmakus = new ArrayList<>();
-        if (!item.isEmpty() && !danmakus.contains(item)) danmakus.add(0, item);
-        danmakus.forEach(danmaku -> danmaku.setSelected(danmaku.getUrl().equals(item.getUrl())));
+        if (item == null || item.isEmpty()) {
+            danmakus.forEach(danmaku -> danmaku.setSelected(false));
+            return;
+        }
+        int index = danmakus.indexOf(item);
+        if (index < 0) {
+            danmakus.add(0, item.copy());
+            index = 0;
+        }
+        for (int i = 0; i < danmakus.size(); i++) {
+            danmakus.get(i).setSelected(i == index);
+        }
     }
 
     public void addDanmaku(Danmaku item) {
-        if (danmakus == null) danmakus = new ArrayList<>();
-        if (!item.isEmpty() && !danmakus.contains(item)) danmakus.add(item);
-        danmakus.forEach(danmaku -> danmaku.setSelected(danmaku.getUrl().equals(item.getUrl())));
+        if (item == null || item.isEmpty() || danmakus.contains(item)) return;
+        Danmaku copy = item.copy();
+        copy.setSelected(false);
+        danmakus.add(copy);
     }
 }

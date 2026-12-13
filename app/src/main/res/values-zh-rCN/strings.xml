@@ -172,6 +172,24 @@
     <string name="danmaku_section_timing">时间</string>
     <string name="danmaku_section_density">密度</string>
     <string name="danmaku_reset">重置</string>
+    <string name="danmaku_font">字体</string>
+    <string name="danmaku_font_default">系统默认</string>
+    <string name="danmaku_font_import">导入字体</string>
+    <string name="danmaku_font_imported">已导入字体：%s</string>
+    <string name="danmaku_font_import_failed">导入字体失败</string>
+    <string name="danmaku_font_load_failed">读取字体失败</string>
+    <string name="danmaku_content_title">弹幕内容</string>
+    <string name="danmaku_search_keyword">弹幕关键词…</string>
+    <string name="danmaku_content_browse">浏览弹幕内容</string>
+    <string name="danmaku_content_search_hint">筛选弹幕关键词</string>
+    <string name="danmaku_content_current">当前</string>
+    <string name="danmaku_content_following">跟随中</string>
+    <string name="danmaku_content_browsing">自由浏览</string>
+    <string name="danmaku_content_loading">正在整理已加载弹幕…</string>
+    <string name="danmaku_content_empty">暂无已加载弹幕</string>
+    <string name="danmaku_content_no_match">无匹配弹幕</string>
+    <string name="danmaku_content_count">共 %1$d 条</string>
+    <string name="danmaku_content_count_filtered">%1$d / %2$d 条</string>
 
     <!-- Parse -->
     <string name="parse">解析</string>

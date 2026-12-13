@@ -1,7 +1,10 @@
 package com.fongmi.android.tv.player.danmaku;
 
+import android.net.Uri;
+
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.Locale;
 
 public final class DanmakuUrlPolicy {
@@ -17,6 +20,7 @@ public final class DanmakuUrlPolicy {
         try {
             URI uri = URI.create(url.trim());
             String scheme = lower(uri.getScheme());
+            if ("spider".equals(scheme)) return isValidSpiderUrl(url.trim()) ? SourceType.SPIDER : SourceType.UNSUPPORTED;
             if ("http".equals(scheme) || "https".equals(scheme)) return validNetworkUri(uri) ? SourceType.STATIC : SourceType.UNSUPPORTED;
             if ("ws".equals(scheme) || "wss".equals(scheme)) return validNetworkUri(uri) ? SourceType.LIVE : SourceType.UNSUPPORTED;
             if ("file".equals(scheme)) return uri.getPath() == null || uri.getPath().isBlank() ? SourceType.UNSUPPORTED : SourceType.STATIC;
@@ -24,6 +28,31 @@ public final class DanmakuUrlPolicy {
             return SourceType.UNSUPPORTED;
         } catch (IllegalArgumentException e) {
             return SourceType.UNSUPPORTED;
+        }
+    }
+
+    public static String spiderUrl(String siteKey, String id) {
+        if (siteKey == null || siteKey.isBlank() || id == null || id.isBlank()) throw new IllegalArgumentException("Invalid spider danmaku source");
+        return new Uri.Builder().scheme("spider").encodedAuthority(Uri.encode(siteKey)).appendPath(id).build().toString();
+    }
+
+    public static SpiderSource parseSpider(Uri uri) {
+        if (uri == null || !"spider".equalsIgnoreCase(uri.getScheme())) throw new IllegalArgumentException("Invalid spider danmaku source");
+        String siteKey = uri.getAuthority();
+        String encodedPath = uri.getEncodedPath();
+        List<String> segments = uri.getPathSegments();
+        if (siteKey == null || siteKey.isBlank() || encodedPath == null || !encodedPath.startsWith("/") || encodedPath.length() <= 1 || encodedPath.indexOf('/', 1) != -1 || segments.size() != 1 || segments.get(0).isBlank() || uri.getQuery() != null || uri.getFragment() != null) {
+            throw new IllegalArgumentException("Invalid spider danmaku source");
+        }
+        return new SpiderSource(siteKey, segments.get(0));
+    }
+
+    private static boolean isValidSpiderUrl(String url) {
+        try {
+            parseSpider(Uri.parse(url));
+            return true;
+        } catch (IllegalArgumentException error) {
+            return false;
         }
     }
 
@@ -155,7 +184,7 @@ public final class DanmakuUrlPolicy {
     private static String safeScheme(String scheme) {
         String value = lower(scheme);
         return switch (value) {
-            case "http", "https", "ws", "wss", "file", "content" -> value;
+            case "http", "https", "ws", "wss", "file", "content", "spider" -> value;
             default -> "other";
         };
     }
@@ -177,6 +206,7 @@ public final class DanmakuUrlPolicy {
         EMPTY,
         STATIC,
         LIVE,
+        SPIDER,
         UNSUPPORTED;
 
         public boolean isStatic() {
@@ -187,8 +217,15 @@ public final class DanmakuUrlPolicy {
             return this == LIVE;
         }
 
-        public boolean isSupported() {
-            return isStatic() || isLive();
+        public boolean isSpider() {
+            return this == SPIDER;
         }
+
+        public boolean isSupported() {
+            return isStatic() || isLive() || isSpider();
+        }
+    }
+
+    public record SpiderSource(String siteKey, String id) {
     }
 }

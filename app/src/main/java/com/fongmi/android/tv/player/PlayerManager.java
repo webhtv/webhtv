@@ -4,9 +4,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
@@ -83,6 +85,7 @@ import com.fongmi.android.tv.player.danmaku.LiveDanmakuMessage;
 import com.fongmi.android.tv.player.danmaku.LiveDanmakuMetrics;
 import com.fongmi.android.tv.player.danmaku.LiveDanmakuParser;
 import com.fongmi.android.tv.player.danmaku.LiveDanmakuWebSocketSession;
+import com.fongmi.android.tv.player.danmaku.SpiderDanmakuSession;
 import com.fongmi.android.tv.player.lut.DynamicLutEffect;
 import com.fongmi.android.tv.player.lut.LutEffectFactory;
 import com.fongmi.android.tv.player.lut.LutEligibility;
@@ -151,6 +154,9 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
+import java.util.function.LongConsumer;
 
 public class PlayerManager implements ParseCallback {
 
@@ -251,8 +257,11 @@ public class PlayerManager implements ParseCallback {
     private final LiveDanmakuMetrics liveDanmakuMetrics;
     private final SpeedToggleState speedToggleState;
     private final ExoSpeedRestoreState exoSpeedRestoreState;
+    private final CopyOnWriteArrayList<LongConsumer> danmakuTimeOffsetListeners = new CopyOnWriteArrayList<>();
+    private final BiConsumer<String, Typeface> danmakuFontTypefaceListener = this::onDanmakuTypefaceLoaded;
     private DanmakuController danmakuController;
     private LiveDanmakuWebSocketSession liveDanmakuSession;
+    private SpiderDanmakuSession spiderDanmakuSession;
     private PlayerEngine engine;
     private VideoSize videoSize;
     private ParseJob parseJob;
@@ -264,6 +273,14 @@ public class PlayerManager implements ParseCallback {
     private String currentDanmakuUrl;
     private String currentDanmakuKey;
     private String loadingDanmakuKey;
+    private volatile long danmakuTimeOffsetMs;
+    private long danmakuSourceOwnerSequence;
+    private volatile long danmakuSourceOwnerToken;
+    private volatile long liveDanmakuOwnerToken;
+    private volatile long liveDanmakuOwnerGeneration = -1L;
+    private volatile long spiderDanmakuOwnerToken;
+    private volatile SpiderDanmakuSession.State spiderDanmakuState = SpiderDanmakuSession.State.STOPPED;
+    private volatile String spiderDanmakuStatusMessage = "";
     private String lastLoggedRouteTraceId = PlaybackTrace.NONE;
     private IjkTimelinePublicationKey lastIjkTimelinePublicationKey;
     private IjkBufferController.Decision pendingIjkBufferDecision;
@@ -430,6 +447,7 @@ public class PlayerManager implements ParseCallback {
         mediaSession.begin(0L);
         this.engine = buildEngine(playerType, PlayerEngine.HARD);
         this.player = engine.getPlayer();
+        DanmakuSetting.addFontTypefaceListener(danmakuFontTypefaceListener);
     }
 
     public void release() {
@@ -454,8 +472,11 @@ public class PlayerManager implements ParseCallback {
         mpvResourceSystemRegistration.close();
         playbackExperimentRegistration.close();
         stopNativeAudioSession();
+        DanmakuSetting.removeFontTypefaceListener(danmakuFontTypefaceListener);
         clearDanmaku("release");
+        danmakuTimeOffsetListeners.clear();
         releaseLiveDanmakuSession();
+        releaseSpiderDanmakuSession();
         liveDanmakuBatcher.release();
         App.removeCallbacks(liveDanmakuMetricsRunnable);
         if (danmakuController != null) danmakuController.setListener(null);
@@ -611,6 +632,7 @@ public class PlayerManager implements ParseCallback {
             return com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.REJECTED;
         var result = engine.advancePreparedVod(next, mediaId, transport);
         if (result == com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.STARTED) {
+            resetDanmakuTimeOffset();
             beginPreparedMpvItem();
             spec = next;
             bindPlaybackTrace();
@@ -625,6 +647,7 @@ public class PlayerManager implements ParseCallback {
         boolean committed = engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv ? mpv.commitProtectedVod(next, mediaId)
                 : engine.commitVodPlaylistItem(next, mediaId);
         if (!committed) return false;
+        resetDanmakuTimeOffset();
         beginPreparedMpvItem();
         spec = next;
         bindPlaybackTrace();
@@ -646,7 +669,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void applyPreparedVodDanmaku(Result result) {
-        if (isCurrentVodResult(result)) setDanmakus(result.getDanmaku());
+        if (isCurrentVodResult(result)) setDanmakus(DanmakuSetting.isLoad() ? spec.getDanmakus() : Collections.emptyList());
     }
 
     public boolean isCurrentVodResult(Result result) {
@@ -1660,6 +1683,9 @@ public class PlayerManager implements ParseCallback {
             configureDanmakuController(controller);
             return;
         }
+        long ownerToken = nextDanmakuSourceOwnerToken();
+        stopSpiderDanmakuSession("controller_rebind");
+        stopLiveDanmakuSession("controller_rebind");
         if (danmakuController != null) {
             danmakuController.setListener(null);
             danmakuController.clearItems();
@@ -1668,12 +1694,75 @@ public class PlayerManager implements ParseCallback {
         if (danmakuController == null) return;
         configureDanmakuController(danmakuController);
         restoreDanmakuDataSource();
+        activateCurrentDanmakuSource(ownerToken);
+    }
+
+    public List<androidx.media3.ui.danmaku.Danmaku> getDanmakuItems() {
+        if (danmakuController == null || TextUtils.isEmpty(currentDanmakuUrl)
+                || !DanmakuUrlPolicy.classify(currentDanmakuUrl).isStatic()) {
+            return Collections.emptyList();
+        }
+        return danmakuController.getItems();
+    }
+
+    public long getDanmakuTimeOffsetMs() {
+        return danmakuTimeOffsetMs;
+    }
+
+    public void setDanmakuTimeOffsetMs(long offsetMs) {
+        long clamped = Math.max(-300_000L, Math.min(300_000L, offsetMs));
+        if (danmakuTimeOffsetMs == clamped) return;
+        danmakuTimeOffsetMs = clamped;
+        runDanmakuCallbackOnMain(() -> {
+            if (danmakuController != null) setDanmakuConfig(DanmakuSetting.getConfig());
+            notifyDanmakuTimeOffsetListeners();
+        });
+    }
+
+    public void addDanmakuTimeOffsetListener(LongConsumer listener) {
+        if (listener == null || !danmakuTimeOffsetListeners.addIfAbsent(listener)) return;
+        runDanmakuCallbackOnMain(() -> {
+            if (danmakuTimeOffsetListeners.contains(listener)) listener.accept(danmakuTimeOffsetMs);
+        });
+    }
+
+    public void removeDanmakuTimeOffsetListener(LongConsumer listener) {
+        if (listener != null) danmakuTimeOffsetListeners.remove(listener);
+    }
+
+    public DanmakuConfig getDanmakuConfig() {
+        return DanmakuSetting.getConfig().buildUpon().setTimeOffsetMs(danmakuTimeOffsetMs).build();
+    }
+
+    private void notifyDanmakuTimeOffsetListeners() {
+        runDanmakuCallbackOnMain(() -> {
+            long current = danmakuTimeOffsetMs;
+            for (LongConsumer listener : danmakuTimeOffsetListeners) listener.accept(current);
+        });
+    }
+
+    private static void runDanmakuCallbackOnMain(Runnable callback) {
+        if (Looper.myLooper() == Looper.getMainLooper()) callback.run();
+        else App.post(callback);
+    }
+
+    private void onDanmakuTypefaceLoaded(String fontKey, Typeface typeface) {
+        if (typeface == null) return;
+        runDanmakuCallbackOnMain(() -> {
+            if (!TextUtils.equals(fontKey, DanmakuSetting.getFontKey()) || danmakuController == null) return;
+            DanmakuConfig current = danmakuController.getConfig();
+            if (current != null) danmakuController.setConfig(current.buildUpon().setTypeface(typeface).build());
+        });
+    }
+
+    private void resetDanmakuTimeOffset() {
+        setDanmakuTimeOffsetMs(0L);
     }
 
     private void configureDanmakuController(DanmakuController controller) {
         if (controller == null) return;
         controller.setOkHttpClient(OkHttp.player());
-        controller.setConfig(DanmakuSetting.getConfig());
+        controller.setConfig(getDanmakuConfig());
         controller.setEnabled(DanmakuSetting.isShow());
         controller.setListener(new DanmakuController.Listener() {
             @Override
@@ -1705,15 +1794,24 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setDanmakuConfig(DanmakuConfig config) {
-        if (danmakuController != null) danmakuController.setConfig(config);
+        if (danmakuController != null && config != null) {
+            danmakuController.setConfig(config.buildUpon().setTimeOffsetMs(danmakuTimeOffsetMs).build());
+        }
     }
 
     public void setDanmakuEnabled(boolean enabled) {
         if (danmakuController != null) danmakuController.setEnabled(enabled);
         if (!enabled) {
+            nextDanmakuSourceOwnerToken();
+            stopSpiderDanmakuSession("hidden");
             stopLiveDanmakuSession("hidden");
-        } else if (danmakuForeground && DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) {
-            connectLiveDanmakuSession(currentDanmakuUrl);
+        } else {
+            long ownerToken = nextDanmakuSourceOwnerToken();
+            if (danmakuForeground && DanmakuSetting.isShow()) activateCurrentDanmakuSource(ownerToken);
+            else {
+                stopSpiderDanmakuSession("hidden");
+                stopLiveDanmakuSession("hidden");
+            }
         }
     }
 
@@ -1721,10 +1819,17 @@ public class PlayerManager implements ParseCallback {
         if (danmakuForeground == foreground) return;
         danmakuForeground = foreground;
         if (!foreground) {
+            nextDanmakuSourceOwnerToken();
+            stopSpiderDanmakuSession("background");
             stopLiveDanmakuSession("background");
             discardLiveDanmakuPending();
-        } else if (DanmakuSetting.isShow() && DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) {
-            connectLiveDanmakuSession(currentDanmakuUrl);
+            if (danmakuController != null) danmakuController.clearLiveItems();
+        } else if (DanmakuSetting.isShow()) {
+            activateCurrentDanmakuSource(nextDanmakuSourceOwnerToken());
+        } else {
+            nextDanmakuSourceOwnerToken();
+            stopSpiderDanmakuSession("hidden");
+            stopLiveDanmakuSession("hidden");
         }
     }
 
@@ -6519,6 +6624,7 @@ public void resetTrack(int type) {
 
     public void start(PlaySpec spec, long timeout, boolean playWhenReady, long positionMs) {
         mediaSession.begin(0L);
+        resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-start");
         this.spec = spec;
         restoreKernelForNewPlayback();
@@ -6552,6 +6658,7 @@ public void resetTrack(int type) {
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata,
                       boolean playWhenReady, long positionMs) {
         mediaSession.begin(0L);
+        resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-parse");
         resetKnownDuration();
         clearPendingSubtitleApply();
@@ -7494,7 +7601,14 @@ public void resetTrack(int type) {
     }
 
     private void setDanmakus(List<Danmaku> items) {
-        setDanmaku(items == null || items.isEmpty() ? Danmaku.empty() : items.get(0));
+        if (items == null || items.isEmpty()) { setDanmaku(Danmaku.empty()); return; }
+        Danmaku first = null;
+        for (Danmaku item : items) {
+            if (item == null || item.isEmpty()) continue;
+            if (item.isSelected()) { setDanmaku(item); return; }
+            if (first == null) first = item;
+        }
+        setDanmaku(first == null ? Danmaku.empty() : first);
     }
 
     public void setDanmaku(Danmaku item) {
@@ -7506,7 +7620,7 @@ public void resetTrack(int type) {
     }
 
     private void setDanmaku(Danmaku item, boolean force) {
-        if (item.isEmpty()) {
+        if (item == null || item.isEmpty()) {
             if (spec != null) spec.setDanmaku(item);
             clearDanmaku("empty_source");
             return;
@@ -7537,16 +7651,28 @@ public void resetTrack(int type) {
         if (force && currentDanmakuUrl != null) danmakuController.clearItems();
         currentDanmakuUrl = url;
         currentDanmakuKey = key;
-        if (sourceType.isLive()) {
+        long ownerToken = nextDanmakuSourceOwnerToken();
+        stopSpiderDanmakuSession("source_switch");
+        stopLiveDanmakuSession("source_switch");
+        loadingDanmakuKey = null;
+        danmakuLoadStartedAtMs = 0;
+        danmakuLoadInProgress = false;
+        if (sourceType.isSpider()) {
             danmakuController.clearItems();
-            loadingDanmakuKey = null;
-            danmakuLoadStartedAtMs = 0;
-            danmakuLoadInProgress = false;
-            if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "select live source pending websocket connection %s", DanmakuUrlPolicy.logSummary(url));
-            if (danmakuForeground && DanmakuSetting.isShow()) connectLiveDanmakuSession(url);
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "select spider source %s", DanmakuUrlPolicy.logSummary(url));
+            if (canStartSpiderDanmaku(url)) connectSpiderDanmakuSession(url, ownerToken);
             return;
         }
-        stopLiveDanmakuSession("static_source");
+        if (sourceType.isLive()) {
+            danmakuController.clearItems();
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "select live source pending websocket connection %s", DanmakuUrlPolicy.logSummary(url));
+            if (canStartLiveDanmaku(url)) connectLiveDanmakuSession(url, ownerToken);
+            return;
+        }
+        if (!sourceType.isStatic()) {
+            clearDanmaku("unsupported_source");
+            return;
+        }
         loadingDanmakuKey = key;
         danmakuLoadStartedAtMs = SystemClock.elapsedRealtime();
         danmakuLoadInProgress = true;
@@ -7594,8 +7720,65 @@ public void resetTrack(int type) {
         return NodeRuntime.ownsLoopbackPort(url);
     }
 
+    private long nextDanmakuSourceOwnerToken() {
+        if (danmakuSourceOwnerSequence == Long.MAX_VALUE) throw new IllegalStateException("Danmaku source owner sequence exhausted");
+        danmakuSourceOwnerToken = ++danmakuSourceOwnerSequence;
+        return danmakuSourceOwnerToken;
+    }
+
+    private boolean canStartLiveDanmaku(String url) {
+        return danmakuController != null && danmakuForeground && DanmakuSetting.isShow()
+                && TextUtils.equals(currentDanmakuUrl, url)
+                && DanmakuUrlPolicy.classify(url).isLive();
+    }
+
+    private boolean canStartSpiderDanmaku(String url) {
+        return danmakuController != null && danmakuForeground && DanmakuSetting.isShow()
+                && TextUtils.equals(currentDanmakuUrl, url)
+                && DanmakuUrlPolicy.classify(url).isSpider();
+    }
+
+    private boolean canAcceptLiveDanmakuBatch(long ownerToken, long generation) {
+        return ownerToken != 0L && ownerToken == danmakuSourceOwnerToken
+                && ownerToken == liveDanmakuOwnerToken && generation == liveDanmakuGeneration
+                && generation == liveDanmakuOwnerGeneration && danmakuController != null
+                && danmakuForeground && DanmakuSetting.isShow() && liveDanmakuPlaybackActive
+                && DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive();
+    }
+
+    private void activateCurrentDanmakuSource(long ownerToken) {
+        if (ownerToken == 0L || ownerToken != danmakuSourceOwnerToken
+                || danmakuController == null || !danmakuForeground || !DanmakuSetting.isShow()) return;
+        if (DanmakuUrlPolicy.classify(currentDanmakuUrl).isSpider()) {
+            connectSpiderDanmakuSession(currentDanmakuUrl, ownerToken);
+        } else if (DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) {
+            connectLiveDanmakuSession(currentDanmakuUrl, ownerToken);
+        }
+    }
+
+    private boolean isCurrentSpiderSession(long ownerToken) {
+        return ownerToken != 0L && ownerToken == danmakuSourceOwnerToken
+                && ownerToken == spiderDanmakuOwnerToken && danmakuController != null
+                && danmakuForeground && DanmakuSetting.isShow()
+                && DanmakuUrlPolicy.classify(currentDanmakuUrl).isSpider();
+    }
+
+    private boolean canAcceptSpiderBatch(long ownerToken) {
+        return isCurrentSpiderSession(ownerToken) && liveDanmakuPlaybackActive;
+    }
+
+    private void stopSpiderDanmakuSession(String reason) {
+        spiderDanmakuOwnerToken = 0L;
+        spiderDanmakuState = SpiderDanmakuSession.State.STOPPED;
+        spiderDanmakuStatusMessage = "";
+        if (spiderDanmakuSession != null) spiderDanmakuSession.stop();
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku-spider", "stop reason=%s", reason);
+    }
+
     private void clearDanmaku(String reason) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "clear reason=%s current=%s", reason, DanmakuUrlPolicy.logSummary(currentDanmakuUrl));
+        nextDanmakuSourceOwnerToken();
+        stopSpiderDanmakuSession(reason);
         stopLiveDanmakuSession(reason);
         liveDanmakuBatcher.clear();
         liveDanmakuBuffer.clear();
@@ -7603,33 +7786,22 @@ public void resetTrack(int type) {
         clearDanmakuState();
     }
 
-    private void connectLiveDanmakuSession(String url) {
-        if (TextUtils.isEmpty(url)) return;
+    private void connectLiveDanmakuSession(String url, long ownerToken) {
+        if (ownerToken == 0L || ownerToken != danmakuSourceOwnerToken || !canStartLiveDanmaku(url)) return;
+        liveDanmakuOwnerToken = ownerToken;
+        liveDanmakuOwnerGeneration = -1L;
         if (liveDanmakuSession == null) {
             liveDanmakuSession = new LiveDanmakuWebSocketSession(App.get(), new LiveDanmakuWebSocketSession.Listener() {
                 @Override
                 public void onStateChanged(LiveDanmakuWebSocketSession.State state, long generation, String sourceUrl, int code, String detail) {
-                    liveDanmakuGeneration = generation;
-                    liveDanmakuMetrics.onState(state, code, SystemClock.elapsedRealtime());
-                    if (state == LiveDanmakuWebSocketSession.State.CONNECTING) {
-                        liveDanmakuBuffer.reset(generation);
-                        liveDanmakuBatcher.reset(generation);
-                    } else if (state == LiveDanmakuWebSocketSession.State.RETRY_WAIT || state == LiveDanmakuWebSocketSession.State.STOPPED || state == LiveDanmakuWebSocketSession.State.RELEASED) {
-                        liveDanmakuBatcher.clear();
-                        liveDanmakuBuffer.clear();
-                    }
-                    if (state != LiveDanmakuWebSocketSession.State.OPEN) {
-                        App.post(() -> logLiveDanmakuMetrics("state_" + state, false));
-                        clearLiveDanmakuRenderer(generation);
-                    }
-                    if (state == LiveDanmakuWebSocketSession.State.CONNECTING || state == LiveDanmakuWebSocketSession.State.OPEN || state == LiveDanmakuWebSocketSession.State.RETRY_WAIT) scheduleLiveDanmakuMetrics();
-                    else App.removeCallbacks(liveDanmakuMetricsRunnable);
-                    if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku-ws", "state=%s generation=%d code=%d detail=%s %s", state, generation, code, detail, DanmakuUrlPolicy.logSummary(sourceUrl));
+                    onLiveDanmakuStateChanged(state, generation, sourceUrl, code, detail);
                 }
 
                 @Override
                 public void onMessage(long generation, String text) {
-                    if (generation != liveDanmakuGeneration) return;
+                    if (generation != liveDanmakuGeneration || generation != liveDanmakuOwnerGeneration
+                            || liveDanmakuOwnerToken == 0L || liveDanmakuOwnerToken != danmakuSourceOwnerToken
+                            || !DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) return;
                     liveDanmakuMetrics.onFrame();
                     long parseStartedNs = SystemClock.elapsedRealtimeNanos();
                     LiveDanmakuParser.Result result = LiveDanmakuParser.parse(text, generation, SystemClock.elapsedRealtime());
@@ -7650,22 +7822,108 @@ public void resetTrack(int type) {
             });
         }
         liveDanmakuGeneration = liveDanmakuSession.connect(url);
+        liveDanmakuOwnerGeneration = liveDanmakuGeneration;
+    }
+
+    private void onLiveDanmakuStateChanged(LiveDanmakuWebSocketSession.State state, long generation, String sourceUrl, int code, String detail) {
+        LiveDanmakuWebSocketSession session = liveDanmakuSession;
+        if (session == null || generation != session.generation()) return;
+        liveDanmakuGeneration = generation;
+        boolean currentOwner = liveDanmakuOwnerToken != 0L
+                && liveDanmakuOwnerToken == danmakuSourceOwnerToken
+                && TextUtils.equals(sourceUrl, currentDanmakuUrl)
+                && DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive();
+        if (currentOwner) {
+            liveDanmakuOwnerGeneration = state == LiveDanmakuWebSocketSession.State.CONNECTING
+                    || state == LiveDanmakuWebSocketSession.State.OPEN ? generation : -1L;
+        } else if (liveDanmakuOwnerToken != 0L && liveDanmakuOwnerToken != danmakuSourceOwnerToken) {
+            liveDanmakuOwnerGeneration = -1L;
+        }
+        liveDanmakuMetrics.onState(state, code, SystemClock.elapsedRealtime());
+        if (state == LiveDanmakuWebSocketSession.State.CONNECTING) {
+            liveDanmakuBuffer.reset(generation);
+            liveDanmakuBatcher.reset(generation);
+        } else if (state == LiveDanmakuWebSocketSession.State.RETRY_WAIT || state == LiveDanmakuWebSocketSession.State.STOPPED || state == LiveDanmakuWebSocketSession.State.RELEASED) {
+            liveDanmakuBatcher.clear();
+            liveDanmakuBuffer.clear();
+        }
+        if (state != LiveDanmakuWebSocketSession.State.OPEN) {
+            App.post(() -> logLiveDanmakuMetrics("state_" + state, false));
+            clearLiveDanmakuRenderer(generation);
+        }
+        if (state == LiveDanmakuWebSocketSession.State.CONNECTING || state == LiveDanmakuWebSocketSession.State.OPEN || state == LiveDanmakuWebSocketSession.State.RETRY_WAIT) scheduleLiveDanmakuMetrics();
+        else App.removeCallbacks(liveDanmakuMetricsRunnable);
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku-ws", "state=%s generation=%d code=%d detail=%s %s", state, generation, code, detail, DanmakuUrlPolicy.logSummary(sourceUrl));
     }
 
     private void stopLiveDanmakuSession(String reason) {
+        liveDanmakuOwnerToken = 0L;
+        liveDanmakuOwnerGeneration = -1L;
         if (liveDanmakuSession != null) liveDanmakuGeneration = liveDanmakuSession.stop(reason);
     }
 
     private void releaseLiveDanmakuSession() {
+        liveDanmakuOwnerToken = 0L;
+        liveDanmakuOwnerGeneration = -1L;
         if (liveDanmakuSession == null) return;
         liveDanmakuSession.release();
         liveDanmakuSession = null;
     }
 
+    private void connectSpiderDanmakuSession(String url, long ownerToken) {
+        if (ownerToken == 0L || ownerToken != danmakuSourceOwnerToken || !canStartSpiderDanmaku(url)) return;
+        if (spiderDanmakuSession == null) {
+            spiderDanmakuSession = new SpiderDanmakuSession(new SpiderDanmakuSession.Listener() {
+                @Override
+                public void onBatch(long sourceOwnerToken, List<androidx.media3.ui.danmaku.Danmaku> items) {
+                    onSpiderDanmakuBatch(sourceOwnerToken, items);
+                }
+
+                @Override
+                public void onState(long sourceOwnerToken, SpiderDanmakuSession.State state, String message) {
+                    onSpiderDanmakuState(sourceOwnerToken, state, message);
+                }
+            });
+        }
+        spiderDanmakuOwnerToken = ownerToken;
+        spiderDanmakuState = SpiderDanmakuSession.State.CONNECTING;
+        spiderDanmakuStatusMessage = "";
+        spiderDanmakuSession.start(Uri.parse(url), ownerToken);
+    }
+
+    private void onSpiderDanmakuBatch(long ownerToken, List<androidx.media3.ui.danmaku.Danmaku> items) {
+        if (items == null || items.isEmpty()) return;
+        App.post(() -> {
+            if (!canAcceptSpiderBatch(ownerToken)) return;
+            danmakuController.offerLiveBatch(items);
+        });
+    }
+
+    private void onSpiderDanmakuState(long ownerToken, SpiderDanmakuSession.State state, String message) {
+        runDanmakuCallbackOnMain(() -> {
+            if (!isCurrentSpiderSession(ownerToken)) return;
+            spiderDanmakuState = state;
+            spiderDanmakuStatusMessage = message == null ? "" : message;
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku-spider", "state=%s owner=%d message=%s", state, ownerToken, spiderDanmakuStatusMessage);
+        });
+    }
+
+    private void releaseSpiderDanmakuSession() {
+        spiderDanmakuOwnerToken = 0L;
+        if (spiderDanmakuSession != null) {
+            spiderDanmakuSession.close();
+            spiderDanmakuSession = null;
+        }
+        spiderDanmakuState = SpiderDanmakuSession.State.CLOSED;
+        spiderDanmakuStatusMessage = "";
+    }
+
     private void onLiveDanmakuBatch(long generation, List<LiveDanmakuMessage> messages) {
+        long ownerToken = generation == liveDanmakuOwnerGeneration ? liveDanmakuOwnerToken : 0L;
+        if (ownerToken == 0L) return;
         long scheduledAtMs = SystemClock.elapsedRealtime();
         App.post(() -> {
-            if (generation != liveDanmakuGeneration || messages.isEmpty() || danmakuController == null || !DanmakuSetting.isShow()) return;
+            if (!canAcceptLiveDanmakuBatch(ownerToken, generation) || messages == null || messages.isEmpty()) return;
             liveDanmakuMetrics.onBatch(messages.size(), SystemClock.elapsedRealtime() - scheduledAtMs);
             List<androidx.media3.ui.danmaku.Danmaku> batch = new ArrayList<>(messages.size());
             for (LiveDanmakuMessage message : messages) {
@@ -7679,8 +7937,12 @@ public void resetTrack(int type) {
     }
 
     private void clearLiveDanmakuRenderer(long generation) {
+        long ownerToken = liveDanmakuOwnerToken;
         App.post(() -> {
-            if (generation != liveDanmakuGeneration || danmakuController == null) return;
+            if (ownerToken == 0L || ownerToken != danmakuSourceOwnerToken
+                    || ownerToken != liveDanmakuOwnerToken || generation != liveDanmakuGeneration
+                    || danmakuController == null || !danmakuForeground
+                    || !DanmakuSetting.isShow() || !DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) return;
             danmakuController.clearLiveItems();
         });
     }

@@ -115,6 +115,10 @@ public class Site implements Parcelable {
     private Integer quickSearch;
 
     @Ignore
+    @SerializedName("danmaku")
+    private Integer danmaku;
+
+    @Ignore
     @SerializedName("categories")
     private List<String> categories;
 
@@ -163,6 +167,7 @@ public class Site implements Parcelable {
         this.categories = in.createStringArrayList();
         this.style = in.readParcelable(Style.class.getClassLoader());
         this.selected = in.readByte() != 0;
+        this.danmaku = (Integer) in.readValue(Integer.class.getClassLoader());
     }
 
     public static Site objectFrom(JsonElement element, String spider) {
@@ -332,6 +337,10 @@ public class Site implements Parcelable {
 
     public void setQuickSearch(Integer quickSearch) {
         this.quickSearch = quickSearch;
+    }
+
+    public Integer getDanmaku() {
+        return danmaku == null ? 1 : danmaku;
     }
 
     public List<String> getCategories() {
@@ -550,6 +559,7 @@ public class Site implements Parcelable {
         dest.writeStringList(this.categories);
         dest.writeParcelable(this.style, flags);
         dest.writeByte(this.selected ? (byte) 1 : (byte) 0);
+        dest.writeValue(this.danmaku);
     }
 
     public static final Creator<Site> CREATOR = new Creator<>() {

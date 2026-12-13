@@ -36,12 +36,17 @@
             android:src="@drawable/ic_action_search"
             android:visibility="gone" />
 
-        <!--
-            开关的焦点环必须画在**不受 scale 影响的宿主**上：MaterialSwitch 自身
-            scaleX/scaleY=0.72 是为了缩小 track/thumb，若把背景挂在它身上，焦点框会被
-            一起缩到 72%，于是出现「开关的边框比其它按钮细」的不一致。这里用一层
-            FrameLayout 承载焦点环（不缩放），开关只做视觉缩放，焦点态仍由宿主表达。
-        -->
+        <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/content"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="16dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/danmaku_content_browse"
+            android:focusable="true"
+            android:src="@drawable/ic_audio_queue" />
+
+        <!-- 固定宿主焦点环尺寸，避免随开关缩放。 -->
         <FrameLayout
             android:id="@+id/loadHost"
             android:layout_width="wrap_content"
