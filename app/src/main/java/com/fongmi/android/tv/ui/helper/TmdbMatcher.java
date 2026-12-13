@@ -142,10 +142,20 @@ public class TmdbMatcher {
         if (items == null || items.isEmpty()) return null;
         List<TmdbItem> exactMatches = collectExactMatches(items, keyword, vod, sourceYear);
         if (exactMatches.size() == 1) {
-            return isUnwantedSplitSeasonMatch(exactMatches.get(0), keyword, vod) ? null : exactMatches.get(0);
+            TmdbItem single = exactMatches.get(0);
+            JsonObject singleDetail = fetchDisambiguationDetail(single);
+            if (vod != null && TmdbMatchPolicy.isAutoMatchIncompatible(keyword, vod, single, singleDetail)) {
+                if (sourceYear <= 0 || !isSmartMatch()) return null;
+                return matchOlderSeries(items, keyword, vod, sourceYear);
+            }
+            return (singleDetail != null && TmdbMatchPolicy.isUnwantedSplitSeasonVariant(matchSourceText(keyword, vod), singleDetail)) ? null : single;
         }
         if (exactMatches.size() > 1) {
-            return chooseFromMultipleMatches(exactMatches, keyword, vod, isSmartMatch());
+            return chooseFromMultipleMatches(exactMatches, keyword, vod, 0, isSmartMatch());
+        }
+        if (sourceYear > 0 && vod != null && isSmartMatch()) {
+            TmdbItem older = matchOlderSeries(items, keyword, vod, sourceYear);
+            if (older != null) return older;
         }
         TmdbItem containedYear = chooseContainedYearMatch(items, keyword, vod, sourceYear);
         if (containedYear != null || !isSmartMatch()) return containedYear;
@@ -215,7 +225,7 @@ public class TmdbMatcher {
     private TmdbItem resolveSmartCandidates(List<TmdbItem> matches, String keyword, Vod vod) {
         if (matches.isEmpty()) return null;
         if (matches.size() == 1) return isUnwantedSplitSeasonMatch(matches.get(0), keyword, vod) ? null : matches.get(0);
-        return chooseFromMultipleMatches(matches, keyword, vod, true);
+        return chooseFromMultipleMatches(matches, keyword, vod, 0, true);
     }
 
     public void sortSearchResults(List<TmdbItem> items, String keyword) {
@@ -358,7 +368,7 @@ public class TmdbMatcher {
         clean = clean.replaceAll("([\\u4e00-\\u9fff])\\s+([\\u4e00-\\u9fff])", "$1$2");
         clean = clean.replaceAll("^[\\s:：,，.。·|/\\\\]+|[\\s:：,，.。·|/\\\\]+$", "");
 
-        return TextUtils.isEmpty(clean) ? raw : clean;
+        return TextUtils.isEmpty(clean) ? raw : TmdbMatchPolicy.cleanAnnualSuffix(clean);
     }
 
     /**
@@ -446,7 +456,19 @@ public class TmdbMatcher {
         return 0;
     }
 
-    private TmdbItem chooseFromMultipleMatches(List<TmdbItem> matches, String keyword, Vod vod, boolean smartMode) {
+    private TmdbItem matchOlderSeries(List<TmdbItem> items, String keyword, Vod vod, int sourceYear) {
+        List<TmdbItem> sameTitle = collectExactMatches(items, keyword, vod, 0);
+        boolean conflict = TmdbMatchPolicy.hasAnimationVsLiveActionConflict(sameTitle, null);
+        List<TmdbItem> older = new ArrayList<>();
+        for (TmdbItem item : sameTitle) {
+            if (TmdbMatchPolicy.shouldRetainOlderTvCandidate(sourceYear, tmdbItemYear(item), item, keyword, vod, conflict)) {
+                older.add(item);
+            }
+        }
+        return older.isEmpty() ? null : chooseFromMultipleMatches(older, keyword, vod, sourceYear, true);
+    }
+
+    private TmdbItem chooseFromMultipleMatches(List<TmdbItem> matches, String keyword, Vod vod, int broadcastYear, boolean smartMode) {
         int count = Math.min(6, matches.size());
         List<TmdbItem> pool = matches.subList(0, count);
         JsonObject[] details = new JsonObject[count];
@@ -466,11 +488,16 @@ public class TmdbMatcher {
             TmdbItem item = pool.get(i);
             JsonObject detail = details[i];
             if (detail != null && TmdbMatchPolicy.isUnwantedSplitSeasonVariant(source, detail)) continue;
-            validCount++;
             int splitScore = detail == null ? 0 : TmdbMatchPolicy.splitSeasonDetailScore(source, detail);
             int animScore = TmdbMatchPolicy.animationKindScore(sourceKind, TmdbMatchPolicy.isTmdbAnimation(item, detail));
             int epScore = TmdbMatchPolicy.episodeCountScore(episodeEvidence, item, detail);
-            int score = splitScore + animScore + epScore;
+            int yearScore = TmdbMatchPolicy.activeBroadcastYearBonus(broadcastYear, item, detail);
+            if (broadcastYear > 0 && (yearScore == 0 || animScore < 0 || epScore <= -55)) continue;
+            validCount++;
+            int score = splitScore + animScore + epScore + yearScore;
+            SpiderDebug.log("tmdb-match", "TmdbMatcher候选: keyword=%s title=%s id=%d split=%d anim=%d ep=%d year=%d total=%d srcEp=%d/%d kind=%s",
+                    keyword, item.getTitle(), item.getTmdbId(), splitScore, animScore, epScore, yearScore, score,
+                    episodeEvidence.getObservedCount(), episodeEvidence.getCapacityRequired(), sourceKind);
             if (score > bestScore) {
                 secondScore = bestScore;
                 bestScore = score;
@@ -483,9 +510,10 @@ public class TmdbMatcher {
         if (validCount == 1) return best;
         int minGap = smartMode ? 25 : 50;
         int gap = secondScore == Integer.MIN_VALUE ? bestScore : bestScore - secondScore;
+        SpiderDebug.log("tmdb-match", "TmdbMatcher判定: keyword=%s best=%s(%d) score=%d second=%d gap=%d minGap=%d conflict=%s smart=%s",
+                keyword, best.getTitle(), best.getTmdbId(), bestScore, secondScore, gap, minGap, hasAnimationConflict, smartMode);
         if (bestScore >= 0 && gap >= minGap) return best;
-        if (hasAnimationConflict) return null;
-        return pool.get(0);
+        return hasAnimationConflict || broadcastYear > 0 ? null : best;
     }
 
     private JsonObject fetchDisambiguationDetail(TmdbItem item) {

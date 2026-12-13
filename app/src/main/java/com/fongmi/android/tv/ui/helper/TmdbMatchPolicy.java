@@ -44,6 +44,8 @@ public class TmdbMatchPolicy {
     private static final Pattern COMPLETED_EPISODE_COUNT = Pattern.compile("(?:[全共]\\s*(\\d{1,4})\\s*[集話期]|(\\d{1,4})\\s*[集話期]\\s*(?:全|完結))");
     private static final Pattern ONGOING_EPISODE_COUNT = Pattern.compile("(?:更新至|更至|連載至|更新到|更到)\\s*(?:第\\s*)?(\\d{1,4})\\s*[集話期]?");
     private static final Pattern EXPLICIT_SEASON = Pattern.compile("(?i)(?:第\\s*([零〇一二三四五六七八九十兩0-9]+)\\s*[季部]|season\\s*([0-9]{1,2})|s([0-9]{1,2})(?:[-._\\s]*e[0-9]{1,3})?)");
+    private static final Pattern YEAR_PATTERN = Pattern.compile("(19\\d{2}|20\\d{2})");
+    private static final Pattern LEADING_EPISODE_INDEX = Pattern.compile("^\\s*(\\d{1,4})\\s*[.、:：\\-]");
 
     private static final String[] EXPLICIT_LIVE_ACTION_TOKENS = {
             "真人版", "真人劇", "真人"
@@ -54,6 +56,10 @@ public class TmdbMatchPolicy {
     private static final String[] LIVE_ACTION_DRAMA_TOKENS = {
             "電視劇", "國產劇", "大陸劇", "內地劇", "陸劇", "港劇", "台劇", "韓劇", "日劇", "美劇", "英劇", "泰劇",
             "短劇", "網劇", "連續劇", "古裝劇", "偶像劇", "懸疑劇", "都市劇", "年代劇", "武俠劇", "仙俠劇"
+    };
+    private static final Pattern ANNUAL_SUFFIX = Pattern.compile("年番[ ]*[0-9]{0,2}$");
+    private static final String[] EXTRA_FLAG_TOKENS = {
+            "花絮", "預告", "特輯", "彩蛋", "論道", "解說", "幕後", "採訪", "周邊", "pv", "cm", "trailer"
     };
 
     public enum SourceKind {
@@ -234,10 +240,19 @@ public class TmdbMatchPolicy {
         int bestFlagCount = 0;
         int bestFlagMaxNum = 0;
         int bestFlagCapacity = 0;
+        boolean hasMainFeature = false;
+        for (Flag flag : flags) {
+            if (flag != null && "正片".equals(flag.getFlag().trim()) && flag.getEpisodes() != null && !flag.getEpisodes().isEmpty()) {
+                hasMainFeature = true;
+                break;
+            }
+        }
         for (Flag flag : flags) {
             if (flag == null) continue;
             List<Episode> episodes = flag.getEpisodes();
             if (episodes == null || episodes.isEmpty()) continue;
+            // 自定义栏目可能比正片长得多，不能把栏目长度当成剧集总数。
+            if (hasMainFeature ? !"正片".equals(flag.getFlag().trim()) : isExtraOnlyFlag(flag.getFlag())) continue;
             int rawCount = episodes.size();
             Set<Integer> distinctNumbers = new HashSet<>();
             int numberedItems = 0;
@@ -245,10 +260,7 @@ public class TmdbMatchPolicy {
             int maxNum = 0;
             for (Episode episode : episodes) {
                 if (episode == null) continue;
-                int num = episode.getNumber();
-                if (num <= 0 || num > MAX_VALID_EPISODE_NUMBER) {
-                    num = Util.getEpisodeNumber(episode.getName());
-                }
+                int num = extractEpisodeNumber(episode);
                 if (num > 0 && num <= MAX_VALID_EPISODE_NUMBER) {
                     numberedItems++;
                     distinctNumbers.add(num);
@@ -460,6 +472,83 @@ public class TmdbMatchPolicy {
 
     public static boolean shouldSuppressFreshness(boolean hasAnimationConflict, int sourceYear) {
         return hasAnimationConflict && sourceYear <= 0;
+    }
+
+    public static String cleanAnnualSuffix(String title) {
+        String series = ANNUAL_SUFFIX.matcher(title).replaceFirst("").trim();
+        return series.isEmpty() ? title : series;
+    }
+
+    public static boolean isAutoMatchIncompatible(@Nullable String keyword, @Nullable Vod vod,
+                                                  @Nullable TmdbItem item, @Nullable JsonObject detail) {
+        if (item == null || detail == null) return false;
+        SourceKind sourceKind = detectSourceKind(keyword, vod);
+        if (animationKindScore(sourceKind, isTmdbAnimation(item, detail)) < 0) return true;
+        SourceEpisodeEvidence evidence = extractSourceEpisodeEvidence(keyword, vod);
+        return episodeCountScore(evidence, item, detail) <= -55;
+    }
+
+    public static int activeBroadcastYearBonus(int sourceYear, @Nullable TmdbItem item, @Nullable JsonObject detail) {
+        if (sourceYear <= 0 || item == null || detail == null || !"tv".equalsIgnoreCase(item.getMediaType())) return 0;
+        int firstYear = firstYear(string(detail, "first_air_date"));
+        if (firstYear <= 0) firstYear = firstYear(item.getSubtitle());
+        if (firstYear <= 0 || firstYear >= sourceYear) return 0;
+        if (detail.has("seasons") && detail.get("seasons").isJsonArray()) {
+            for (JsonElement element : detail.getAsJsonArray("seasons")) {
+                if (!element.isJsonObject()) continue;
+                JsonObject season = element.getAsJsonObject();
+                if (intValue(season, "season_number") <= 0) continue;
+                if (firstYear(string(season, "air_date")) == sourceYear) return 120;
+            }
+        }
+        return firstYear(string(detail, "last_air_date")) >= sourceYear ? 80 : 0;
+    }
+
+    public static boolean shouldRetainOlderTvCandidate(int sourceYear, int itemYear, @Nullable TmdbItem item,
+                                                       @Nullable String keyword, @Nullable Vod vod,
+                                                       boolean hasAnimationConflict) {
+        if (sourceYear <= 0 || itemYear <= 0 || itemYear >= sourceYear || vod == null || item == null) return false;
+        if (!"tv".equalsIgnoreCase(item.getMediaType())) return false;
+        if (hasAnimationConflict) return true;
+        if (detectSourceKind(keyword, vod) == SourceKind.ANIMATION) return true;
+        return extractSourceEpisodeEvidence(keyword, vod).getCapacityRequired() >= 20;
+    }
+
+    private static int firstYear(@Nullable String text) {
+        Matcher matcher = YEAR_PATTERN.matcher(Objects.toString(text, ""));
+        while (matcher.find()) {
+            int year = parsePositiveInt(matcher.group(1));
+            if (year >= 1900 && year <= 2099) return year;
+        }
+        return 0;
+    }
+
+    static int extractEpisodeNumber(@Nullable Episode episode) {
+        if (episode == null) return -1;
+        int num = episode.getNumber();
+        if (num > 0 && num <= MAX_VALID_EPISODE_NUMBER) return num;
+        return extractEpisodeNumber(episode.getName());
+    }
+
+    static int extractEpisodeNumber(@Nullable String name) {
+        if (name == null || name.trim().isEmpty()) return -1;
+        int num = Util.getEpisodeNumber(name);
+        if (num > 0 && num <= MAX_VALID_EPISODE_NUMBER) return num;
+        Matcher leading = LEADING_EPISODE_INDEX.matcher(name);
+        if (leading.find()) {
+            int index = parsePositiveInt(leading.group(1));
+            if (index > 0 && index <= MAX_VALID_EPISODE_NUMBER && (index < 1900 || index > 2099)) return index;
+        }
+        return -1;
+    }
+
+    private static boolean isExtraOnlyFlag(@Nullable String flagName) {
+        String canonical = normalizeCanonical(flagName);
+        if (canonical.isEmpty()) return false;
+        for (String token : EXTRA_FLAG_TOKENS) {
+            if (canonical.contains(token)) return true;
+        }
+        return false;
     }
 
     static boolean isSplitSeasonVariant(String text) {

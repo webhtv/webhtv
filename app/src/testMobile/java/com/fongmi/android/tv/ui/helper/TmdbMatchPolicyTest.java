@@ -1,6 +1,9 @@
 package com.fongmi.android.tv.ui.helper;
 
 import com.fongmi.android.tv.bean.TmdbItem;
+import com.fongmi.android.tv.bean.Episode;
+import com.fongmi.android.tv.bean.Flag;
+import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.ui.helper.TmdbMatchPolicy.SourceEpisodeEvidence;
 import com.fongmi.android.tv.ui.helper.TmdbMatchPolicy.SourceKind;
 import com.google.gson.JsonArray;
@@ -189,6 +192,98 @@ public class TmdbMatchPolicyTest {
         assertEquals(140, evidence.getCapacityRequired());
         assertTrue(evidence.isOngoing());
         assertFalse(evidence.isCompleted());
+    }
+
+    @Test
+    public void extractSourceEpisodeEvidenceDeduplicatesBilibiliLeadingIndexPreviewAndVipPairs() {
+        com.fongmi.android.tv.bean.Flag flag = new com.fongmi.android.tv.bean.Flag("正片");
+        for (int i = 1; i <= 17; i++) {
+            com.fongmi.android.tv.bean.Episode ep = new com.fongmi.android.tv.bean.Episode();
+            ep.setName("凡人风起天南" + i + "重制版 限免");
+            flag.getEpisodes().add(ep);
+        }
+        for (int i = 18; i <= 204; i++) {
+            com.fongmi.android.tv.bean.Episode ep = new com.fongmi.android.tv.bean.Episode();
+            ep.setName(i + ".星海飞驰" + (i - 17) + " 会员");
+            flag.getEpisodes().add(ep);
+        }
+        for (int i = 77; i <= 197; i++) {
+            com.fongmi.android.tv.bean.Episode pv = new com.fongmi.android.tv.bean.Episode();
+            pv.setName(i + ".星海飞驰" + (i - 76) + " 预告");
+            flag.getEpisodes().add(pv);
+        }
+        Flag extras = new Flag("修仙之旅");
+        for (int i = 1; i <= 873; i++) {
+            Episode entry = new Episode();
+            entry.setName("番外" + i);
+            extras.getEpisodes().add(entry);
+        }
+        Vod vod = new Vod() {
+            @Override public String getName() { return "凡人修仙传"; }
+            @Override public String getTypeName() { return ""; }
+            @Override public String getRemarks() { return ""; }
+            @Override public List<Flag> getFlags() { return List.of(extras, flag); }
+        };
+
+        SourceEpisodeEvidence evidence = TmdbMatchPolicy.extractSourceEpisodeEvidence("凡人修仙传", vod);
+        assertEquals(204, evidence.getObservedCount());
+        assertEquals(204, evidence.getCapacityRequired());
+    }
+
+    @Test
+    public void previewOnlyFlagSuppliesNoEpisodeCount() {
+        Flag previews = new Flag("预告");
+        previews.getEpisodes().addAll(fakeVod("同名作品", "", "", 60).getFlags().get(0).getEpisodes());
+        Vod onlyPreviews = new Vod() {
+            @Override public String getName() { return "同名作品"; }
+            @Override public List<Flag> getFlags() { return List.of(previews); }
+        };
+        assertFalse(TmdbMatchPolicy.extractSourceEpisodeEvidence("同名作品", onlyPreviews).hasSignal());
+    }
+
+    @Test
+    public void autoMatchIncompatibleRejectsCachedLiveActionForLongAnime() {
+        TmdbItem cachedLive = tvItem(243224, "凡人修仙传", "2025", List.of(18, 10765));
+        JsonObject liveDetail = tvDetail(30, "Ended", false, List.of(18, 10765), 30);
+        TmdbItem cachedAnime = tvItem(106449, "凡人修仙传", "2020", List.of(16, 10759));
+        JsonObject animeDetail = tvDetail(204, "Returning Series", true, List.of(16, 10759), 21, 55, 48, 80);
+        com.fongmi.android.tv.bean.Vod animeVod = fakeVod("凡人修仙传", "", "", 204);
+        com.fongmi.android.tv.bean.Vod taggedAnimeVod = fakeVod("凡人修仙传", "国产动漫", "更新至第3集", 3);
+
+        assertTrue(TmdbMatchPolicy.isAutoMatchIncompatible("凡人修仙传", animeVod, cachedLive, liveDetail));
+        assertTrue(TmdbMatchPolicy.isAutoMatchIncompatible("凡人修仙传", taggedAnimeVod, cachedLive, liveDetail));
+        assertFalse(TmdbMatchPolicy.isAutoMatchIncompatible("凡人修仙传", animeVod, cachedAnime, animeDetail));
+    }
+
+    @Test
+    public void activeBroadcastYearBonusRewardsOngoingSeriesWithoutRewardingEndedOlderShows() {
+        TmdbItem ongoingAnime = tvItem(106449, "凡人修仙传", "2020", List.of(16));
+        JsonObject ongoingDetail = tvDetail(204, "Returning Series", true, List.of(16), 21, 55, 48, 80);
+        ongoingDetail.addProperty("first_air_date", "2020-07-25");
+        ongoingDetail.addProperty("last_air_date", "2026-12-01");
+        JsonObject endedOld = tvDetail(24, "Ended", false, List.of(16), 24);
+        endedOld.addProperty("first_air_date", "2020-07-25");
+        endedOld.addProperty("last_air_date", "2020-12-01");
+
+        assertEquals(80, TmdbMatchPolicy.activeBroadcastYearBonus(2025, ongoingAnime, ongoingDetail));
+        assertEquals(80, TmdbMatchPolicy.activeBroadcastYearBonus(2026, ongoingAnime, ongoingDetail));
+        assertEquals(0, TmdbMatchPolicy.activeBroadcastYearBonus(2025, ongoingAnime, endedOld));
+    }
+
+    private static com.fongmi.android.tv.bean.Vod fakeVod(String name, String typeName, String remarks, int episodeCount) {
+        com.fongmi.android.tv.bean.Flag flag = new com.fongmi.android.tv.bean.Flag("正片");
+        for (int i = 1; i <= episodeCount; i++) {
+            com.fongmi.android.tv.bean.Episode ep = new com.fongmi.android.tv.bean.Episode();
+            ep.setName("第" + i + "集");
+            flag.getEpisodes().add(ep);
+        }
+        List<com.fongmi.android.tv.bean.Flag> flags = episodeCount > 0 ? List.of(flag) : List.of();
+        return new com.fongmi.android.tv.bean.Vod() {
+            @Override public String getName() { return name; }
+            @Override public String getTypeName() { return typeName; }
+            @Override public String getRemarks() { return remarks; }
+            @Override public List<com.fongmi.android.tv.bean.Flag> getFlags() { return flags; }
+        };
     }
 
     private JsonObject detail(String name, String originalName) {

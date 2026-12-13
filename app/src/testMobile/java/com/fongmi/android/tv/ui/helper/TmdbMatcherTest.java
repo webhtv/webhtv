@@ -162,6 +162,72 @@ public class TmdbMatcherTest {
                 matcher.searchAndMatch("同名作品", closeCount));
     }
 
+    @Test
+    public void smartMatch_recoversOngoing2020AnimeWhenSourceCarries2025Or2026UpdateYear() {
+        TmdbItem liveAction = item(243224, "tv", "凡人修仙传", "2025", List.of(18, 10765));
+        TmdbItem anime = item(106449, "tv", "凡人修仙传", "2020", List.of(16, 10759));
+        JsonObject liveDetail = tvDetail("凡人修仙传", 30, "Ended", false, List.of(18, 10765), 30);
+        liveDetail.addProperty("first_air_date", "2025-07-27");
+        liveDetail.addProperty("last_air_date", "2025-08-15");
+        JsonObject animeDetail = tvDetail("凡人修仙传", 204, "Returning Series", true, List.of(16, 10759), 21, 55, 48, 80);
+        animeDetail.addProperty("first_air_date", "2020-07-25");
+        animeDetail.addProperty("last_air_date", "2026-12-01");
+        Map<Integer, JsonObject> details = Map.of(243224, liveDetail, 106449, animeDetail);
+        TmdbConfig config = TmdbConfig.objectFrom("{\"apiKey\":\"test\"}");
+        TmdbMatcher matcher = new TmdbMatcher(new FakeTmdbService(List.of(liveAction, anime), details), config, () -> true);
+
+        Vod animeTagged2025 = new FakeVod("凡人修仙传", "国产动漫", "更新至第204集", "2025", 204);
+        TmdbItem match2025 = matcher.searchAndMatch("凡人修仙传", animeTagged2025);
+        assertNotNull(match2025);
+        assertEquals(106449, match2025.getTmdbId());
+
+        Vod animeUntagged2026 = new FakeVod("凡人修仙传", "", "更新至第204集", "2026", 204);
+        TmdbItem match2026 = matcher.searchAndMatch("凡人修仙传", animeUntagged2026);
+        assertNotNull(match2026);
+        assertEquals(106449, match2026.getTmdbId());
+
+        Vod liveDrama2025 = new FakeVod("凡人修仙传", "电视剧", "30集全", "2025", 30);
+        TmdbItem matchLive = matcher.searchAndMatch("凡人修仙传", liveDrama2025);
+        assertNotNull(matchLive);
+        assertEquals(243224, matchLive.getTmdbId());
+    }
+
+    @Test
+    public void strictModeDoesNotTreatUpdateYearAsPremiere() {
+        TmdbItem anime = item(106449, "tv", "凡人修仙传", "2020", List.of(16));
+        TmdbItem drama = item(243224, "tv", "凡人修仙传", "2025", List.of(18));
+        Map<Integer, JsonObject> details = Map.of(
+                106449, tvDetail("凡人修仙传", 211, "Returning Series", true, List.of(16), 211),
+                243224, tvDetail("凡人修仙传", 30, "Ended", false, List.of(18), 30));
+        TmdbConfig config = TmdbConfig.objectFrom("{\"apiKey\":\"test\"}");
+        TmdbMatcher strict = new TmdbMatcher(new FakeTmdbService(List.of(anime, drama), details), config, () -> false);
+        assertNull(strict.searchAndMatch("凡人修仙传", new FakeVod("凡人修仙传", "动漫", "更新至204话", "2025", 204)));
+        assertNull(strict.searchAndMatch("凡人修仙传", new FakeVod("凡人修仙传", "动漫", "更新至204话", "2026", 204)));
+    }
+
+    @Test
+    public void annualAnimationMarkerIsNotASeasonOrPartOfTheSearchTitle() {
+        TmdbMatcher matcher = new TmdbMatcher(null, new TmdbConfig());
+        assertEquals("凡人修仙传", matcher.cleanVideoName("凡人修仙传 年番4"));
+        assertEquals("凡人修仙传", matcher.cleanVideoName("凡人修仙传年番"));
+        assertEquals("年番", matcher.cleanVideoName("年番"));
+        assertEquals("年番之外", matcher.cleanVideoName("年番之外"));
+        Vod vod = new FakeVod("凡人修仙传 年番4", "动漫", "", "2026", 204);
+        assertEquals(-1, TmdbMatchPolicy.extractSourceEpisodeEvidence("凡人修仙传", vod).getExplicitSeason());
+    }
+
+    @Test
+    public void oldEndedSeriesCannotWinByGenreAloneAgainstAnIncompatibleNewerShow() {
+        TmdbItem old = item(1, "tv", "同名作品", "2002", List.of(16));
+        TmdbItem recent = item(2, "tv", "同名作品", "2025", List.of(18));
+        Map<Integer, JsonObject> details = Map.of(
+                1, tvDetail("同名作品", 30, "Ended", false, List.of(16), 30),
+                2, tvDetail("同名作品", 30, "Ended", false, List.of(18), 30));
+        TmdbConfig config = TmdbConfig.objectFrom("{\"apiKey\":\"test\"}");
+        TmdbMatcher matcher = new TmdbMatcher(new FakeTmdbService(List.of(recent, old), details), config, () -> true);
+        assertNull(matcher.searchAndMatch("同名作品", new FakeVod("同名作品", "动漫", "全30集", "2025", 30)));
+    }
+
     private static TmdbItem item(int id, String mediaType, String title, String subtitle) {
         return item(id, mediaType, title, subtitle, new ArrayList<>());
     }

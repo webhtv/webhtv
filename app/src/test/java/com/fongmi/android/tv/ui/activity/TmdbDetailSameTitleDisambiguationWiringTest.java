@@ -40,6 +40,14 @@ public class TmdbDetailSameTitleDisambiguationWiringTest {
         assertTrue(smart.contains("TmdbMatchPolicy.animationKindScore("));
         assertTrue(smart.contains("TmdbMatchPolicy.episodeCountScore("));
         assertTrue(smart.contains("!hasAnimationConflict && isUniqueNewest(best, scored, sourceYear)"));
+        assertTrue(smart.contains("TmdbMatchPolicy.activeBroadcastYearBonus("));
+
+        String complete = methodBody(source, "private void completeTmdbLoad(");
+        assertTrue(complete.contains("TmdbMatchPolicy.isAutoMatchIncompatible("));
+
+        Path uiAdapterPath = Paths.get("src/main/java/com/fongmi/android/tv/ui/helper/TmdbUIAdapter.java");
+        String uiAdapter = Files.readString(uiAdapterPath, StandardCharsets.UTF_8);
+        assertTrue(uiAdapter.contains("TmdbMatchPolicy.isAutoMatchIncompatible("));
     }
 
     private static String methodBody(String source, String signature) {

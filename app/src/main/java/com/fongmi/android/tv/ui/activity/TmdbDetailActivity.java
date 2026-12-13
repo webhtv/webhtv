@@ -2822,6 +2822,17 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             TmdbLoadResult result = tmdbFuture.get();
             if (generation != loadGeneration || Thread.currentThread().isInterrupted()) return;
             SpiderDebug.log("tmdb-detail-flow", "tmdb wait cost=%dms mode=%d bundle=%s search=%d total=%dms", System.currentTimeMillis() - tmdbWaitStart, mode, result != null && result.bundle() != null, result == null ? 0 : result.searchItems().size(), System.currentTimeMillis() - loadStart);
+            if (result != null && result.bundle() != null && finalVod != null && initialTmdbItem == null && !isManualTmdbMatch()
+                    && TmdbMatchPolicy.isAutoMatchIncompatible(finalVod.getName(), finalVod, result.bundle().item(), result.bundle().detail())) {
+                logTmdbMatch("自动/缓存匹配与站源不兼容，转入站源消歧：站源=%s，原匹配=%s(%d)",
+                        finalVod.getName(), result.bundle().item().getTitle(), result.bundle().item().getTmdbId());
+                List<TmdbItem> retryItems = result.searchItems();
+                if (retryItems == null || retryItems.isEmpty()) {
+                    String query = cleanTmdbSearchQuery(finalVod.getName());
+                    try { retryItems = searchTmdbItems(query, finalVod.getName()); } catch (Throwable ignored) { retryItems = new ArrayList<>(); }
+                }
+                result = new TmdbLoadResult(null, retryItems);
+            }
             if (result != null && result.bundle() == null && finalVod != null) {
                 String detailTitle = finalVod.getName();
                 String initialTitle = getTmdbRawTitle();
@@ -13504,6 +13515,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 int score = candidate.score + peopleScore + animationScore + episodeScore + splitSeasonScore;
                 logTmdbMatch("详情消歧候选：标题=%s，年份=%d，基础分=%d，演员主创分=%d，动画分=%d，集数分=%d，分季分=%d，总分=%d",
                         candidate.item.getTitle(), tmdbItemYear(candidate.item), candidate.score, peopleScore, animationScore, episodeScore, splitSeasonScore, score);
+                if (animationScore < 0 || episodeScore <= -55) continue;
                 TmdbCandidate scored = new TmdbCandidate(candidate.item, candidate.titleScore, score, detail);
                 if (best == null || scored.score > best.score) {
                     second = best;
@@ -13632,16 +13644,22 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             try {
                 int animationScore = TmdbMatchPolicy.animationKindScore(sourceKind, TmdbMatchPolicy.isTmdbAnimation(candidate.item, detail));
                 int episodeScore = TmdbMatchPolicy.episodeCountScore(episodeEvidence, candidate.item, detail);
+                if (animationScore < 0 || episodeScore <= -55) continue;
+                int baseSmartYear = Math.max(0, scoreTmdbSmartYear(candidate.item, sourceYear));
+                int activeYearBonus = (sourceYear > 0 && tmdbItemYear(candidate.item) < sourceYear)
+                        ? Math.max(0, TmdbMatchPolicy.activeBroadcastYearBonus(sourceYear, candidate.item, detail) - baseSmartYear) : 0;
+                if (sourceYear > 0 && baseSmartYear == 0 && activeYearBonus == 0) continue;
                 int freshnessAdjustment = suppressFreshness ? -scoreTmdbFreshness(candidate.item) : 0;
                 int detailScore = scoreTmdbCountry(detail, sourceVod)
                         + scoreTmdbPeople(detail, sourceVod)
                         + animationScore
                         + episodeScore
+                        + activeYearBonus
                         + freshnessAdjustment
                         + TmdbMatchPolicy.splitSeasonDetailScore(tmdbMatchSourceText(keyword, sourceVod), detail);
                 int score = candidate.score + detailScore;
-                logTmdbMatch("智能匹配候选：标题=%s，媒体=%s，年份=%d，基础分=%d，动画分=%d，集数分=%d，近期修正=%d，详情分=%d，总分=%d",
-                        candidate.item.getTitle(), candidate.item.getMediaType(), tmdbItemYear(candidate.item), candidate.score, animationScore, episodeScore, freshnessAdjustment, detailScore, score);
+                logTmdbMatch("智能匹配候选：标题=%s，媒体=%s，年份=%d，基础分=%d，动画分=%d，集数分=%d，在播年分=%d，近期修正=%d，详情分=%d，总分=%d",
+                        candidate.item.getTitle(), candidate.item.getMediaType(), tmdbItemYear(candidate.item), candidate.score, animationScore, episodeScore, activeYearBonus, freshnessAdjustment, detailScore, score);
                 scored.add(new TmdbCandidate(candidate.item, candidate.titleScore, score, detail));
             } catch (Throwable ignored) {
                 logTmdbMatch("智能匹配候选打分失败：标题=%s，错误=%s", candidate.item.getTitle(), ignored.getMessage());
@@ -13665,6 +13683,11 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         List<TmdbCandidate> candidates = new ArrayList<>();
         String normalized = normalize(keyword);
         int sourceYear = sourceYear(keyword, sourceVod);
+        List<TmdbItem> exactTitleItems = new ArrayList<>();
+        for (TmdbItem item : items) {
+            if (scoreTmdbSmartTitle(item, normalized) > 0) exactTitleItems.add(item);
+        }
+        boolean hasAnimationConflict = TmdbMatchPolicy.hasAnimationVsLiveActionConflict(exactTitleItems, null);
         for (TmdbItem item : items) {
             int titleScore = scoreTmdbSmartTitle(item, normalized);
             if (titleScore <= 0) {
@@ -13673,8 +13696,12 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             }
             int yearScore = scoreTmdbSmartYear(item, sourceYear);
             if (sourceYear > 0 && yearScore < 0) {
-                logTmdbMatch("智能候选过滤：年份差异过大，关键词=%s，候选=%s，站源年份=%d，TMDB年份=%d", keyword, item.getTitle(), sourceYear, tmdbItemYear(item));
-                continue;
+                if (TmdbMatchPolicy.shouldRetainOlderTvCandidate(sourceYear, tmdbItemYear(item), item, keyword, sourceVod, hasAnimationConflict)) {
+                    yearScore = 0;
+                } else {
+                    logTmdbMatch("智能候选过滤：年份差异过大，关键词=%s，候选=%s，站源年份=%d，TMDB年份=%d", keyword, item.getTitle(), sourceYear, tmdbItemYear(item));
+                    continue;
+                }
             }
             int freshnessScore = sourceYear > 0 ? 0 : scoreTmdbFreshness(item);
             int typeScore = scoreTmdbMediaType(item, sourceVod);
@@ -14084,6 +14111,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         cleaned = cleaned.replaceAll("[._\\-+]+", " ");
         cleaned = cleaned.replaceAll("\\s+", " ").trim();
         cleaned = cleaned.replaceAll("^[\\s:：,，.。·|/\\\\]+|[\\s:：,，.。·|/\\\\]+$", "");
+        cleaned = TmdbMatchPolicy.cleanAnnualSuffix(cleaned);
         if (TextUtils.isEmpty(cleaned)) cleaned = raw;
         if (!raw.equals(cleaned)) logTmdbMatch("搜索词清洗：原始=%s，清洗后=%s", raw, cleaned);
         return cleaned;
