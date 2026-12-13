@@ -18,6 +18,18 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28, application=Application.class)
 public class WebDavRuntimeDialogTest {
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void savingAnUnchangedFormDoesNotCancelOrReplaceSavedOptions() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            RecoveryManagerShadow.busy=true;
+            Object result=invoke(f.dialog,"save",new Class<?>[0]);
+            assertEquals("unchanged form must save without I/O",Boolean.TRUE,result);
+            assertEquals(0,RecoveryManagerShadow.cancels);
+            assertTrue(RecoveryManagerShadow.busy);
+            assertSame(f.options,f.cached.get(null));
+        }
+    }
+
     @org.junit.Before public void initPreferences() {
         com.github.catvod.Init.set(RuntimeEnvironment.getApplication());
         com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(true);
