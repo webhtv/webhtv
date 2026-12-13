@@ -63,6 +63,46 @@ public class WebDavRuntimeDialogTest {
     public void recoveryMetadataWarningHasChineseCopy() throws Exception {
         assertRecoveryMetadataWarning("未能保存上次成功时间");
     }
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void inFlightSyncKeepsRunningCopyInsteadOfStaleCancelledResult() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            RecoveryManagerShadow.busy=true;
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},cancelledResult());
+            String status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(f.dialog.getString(R.string.webdav_running)));
+            assertFalse(status,status.contains(f.dialog.getString(R.string.webdav_cancelled)));
+        }
+    }
+
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void resumedDialogRestoresInFlightCopy() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            f.start();
+            assertTrue("fixture must hold an in-flight run",RecoveryManagerShadow.busy);
+            f.view.status.setText("stale-completion");
+            f.dialog.onResume();
+            String status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(f.dialog.getString(R.string.webdav_running)));
+        }
+    }
+
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void backgroundCancelledCompletionDoesNotReplaceLastResult() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            WebDavRunResult committed=new WebDavRunResult(true,7,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"WebDAV sync complete");
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},committed.withTransfers(1,2));
+            String before=f.view.status.getText().toString();
+            WebDavSyncManager.Callback observer=(WebDavSyncManager.Callback)f.dialogField("backgroundObserver").get(f.dialog);
+            observer.onComplete(cancelledResult());
+            assertEquals(before,f.view.status.getText().toString());
+        }
+    }
+
+    private static WebDavRunResult cancelledResult() {
+        return WebDavRunResult.failed("cancelled",new WebDavDiagnostic(WebDavDiagnostic.Stage.UNKNOWN,
+                WebDavDiagnostic.Reason.CANCELLED,0,WebDavDiagnostic.Etag.NOT_CHECKED));
+    }
+
     private void assertRecoveryMetadataWarning(String expected) throws Exception {
         try (RecoveryFixture fixture=new RecoveryFixture()) {
             WebDavRunResult committed=new WebDavRunResult(true,7,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"recovery_metadata");

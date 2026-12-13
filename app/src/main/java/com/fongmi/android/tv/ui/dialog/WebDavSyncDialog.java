@@ -50,6 +50,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     private boolean selecting, ownsOperation, storeAvailable, permissionPending;
     private final WebDavSyncManager.Callback backgroundObserver = result -> {
         if (binding == null || !isAdded() || ownsOperation) return;
+        if (result == null || "cancelled".equals(result.message) || "busy".equals(result.message)) return;
         setWorking(false);
         render(result);
     };
@@ -120,6 +121,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     @Override public void onResume() {
         super.onResume();
         refreshHistorySyncState();
+        if (WebDavSyncManager.get().isRunning()) binding.status.setText(ownsOperation ? R.string.webdav_running : R.string.webdav_busy);
     }
     @Override protected void initEvent() {
         binding.anonymous.setOnCheckedChangeListener((button, checked) -> updateAnonymous());
@@ -471,6 +473,8 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     private void render(WebDavRunResult result) {
         android.content.Context context = binding.getRoot().getContext();
         refreshHistorySyncState();
+        // A completion posted before a newer run started must not replace the in-flight copy.
+        if (WebDavSyncManager.get().isRunning()) { binding.status.setText(R.string.webdav_running); return; }
         boolean androidComplete = result.androidSyncRan && result.success && result.conflicts.isEmpty() && result.warnings.isEmpty() && !result.historyPaused;
         boolean fullComplete = androidComplete && (result.pc == null || !result.pc.historyPaused);
         String status;
