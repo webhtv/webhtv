@@ -42,9 +42,16 @@ public final class DanmakuContent {
             return this.player == player
                     && Objects.equals(this.key, key)
                     && Objects.equals(this.url, url)
-                    && this.snapshot == snapshot
+                    && sameItems(this.snapshot, snapshot)
                     && Objects.equals(this.trace, trace);
         }
+    }
+
+    public static boolean sameItems(@Nullable List<Danmaku> first, @Nullable List<Danmaku> second) {
+        if (first == second) return true;
+        if (first == null || second == null || first.size() != second.size()) return false;
+        for (int i = 0; i < first.size(); i++) if (first.get(i) != second.get(i)) return false;
+        return true;
     }
 
     @NonNull

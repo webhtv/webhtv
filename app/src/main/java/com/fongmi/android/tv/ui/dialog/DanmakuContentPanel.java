@@ -124,17 +124,17 @@ final class DanmakuContentPanel implements DanmakuContentAdapter.OnItemClickList
             @Override public void afterTextChanged(Editable s) {}
         });
         setFollow(true);
+        refresh(true);
         if (isPlayerAvailable() && !listenerRegistered) {
             listenerRegistered = true;
             player.addDanmakuTimeOffsetListener(timeOffsetListener);
         }
-        refresh(true);
     }
 
     void start() {
         if (released) return;
         running = true;
-        refresh(true);
+        refresh(false);
         onTick();
     }
 
@@ -182,7 +182,7 @@ final class DanmakuContentPanel implements DanmakuContentAdapter.OnItemClickList
 
     private void onTimeOffsetChanged(long offsetMs) {
         if (released) return;
-        if (offsetMs == observedOffsetMs && renderedOwner != null) return;
+        if (offsetMs == observedOffsetMs && (renderedOwner != null || generation > 0)) return;
         refresh(true);
     }
 
@@ -251,7 +251,7 @@ final class DanmakuContentPanel implements DanmakuContentAdapter.OnItemClickList
         if (snapshot == null) snapshot = Collections.emptyList();
         long offsetMs = player.getDanmakuTimeOffsetMs();
         boolean mediaChanged = engine != observedEngine || !Objects.equals(key, observedKey) || !Objects.equals(url, observedUrl) || !Objects.equals(trace, observedTrace);
-        if (!force && !mediaChanged && snapshot == observedSnapshot && offsetMs == observedOffsetMs) {
+        if (!force && renderedOwner != null && !mediaChanged && DanmakuContent.sameItems(snapshot, observedSnapshot) && offsetMs == observedOffsetMs) {
             return;
         }
         observedEngine = engine;

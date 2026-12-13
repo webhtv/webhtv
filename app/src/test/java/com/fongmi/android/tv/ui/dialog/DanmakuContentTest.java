@@ -33,6 +33,7 @@ import org.robolectric.annotation.LooperMode;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -78,11 +79,13 @@ public class DanmakuContentTest {
     public void sourceOwnershipRejectsNewEpisodeAndReplacedSnapshot() {
         Object engine = new Object();
         List<Danmaku> snapshot = List.of(new Danmaku("one", 1000));
+        List<Danmaku> copiedSnapshot = Collections.unmodifiableList(new ArrayList<>(snapshot));
         DanmakuContent.Owner token = new DanmakuContent.Owner(engine, "series", "episode1", snapshot);
         assertTrue(token.matches(engine, "series", "episode1", snapshot));
+        assertTrue("defensive copy of same immutable cues must remain current", token.matches(engine, "series", "episode1", copiedSnapshot));
         assertFalse(token.matches(engine, "series", "episode2", snapshot));
         assertFalse(token.matches(new Object(), "series", "episode1", snapshot));
-        assertFalse(token.matches(engine, "series", "episode1", List.copyOf(new ArrayList<>(snapshot))));
+        assertFalse(token.matches(engine, "series", "episode1", List.of(new Danmaku("one", 1000))));
     }
 
     @Test
@@ -118,6 +121,31 @@ public class DanmakuContentTest {
 
         panel.release();
         assertTrue(player.listeners.isEmpty());
+    }
+
+    @Test
+    public void panelShowsLoadedItemsWhenPlayerReturnsFreshDefensiveListPerRead() throws Exception {
+        List<Danmaku> source = List.of(new Danmaku("加载完成", 1200));
+        FakeContentPlayer player = FakeContentPlayer.create("ep1", "https://example.com/1.m3u8", source, 0L, 0L, 60000L);
+        player.copyItemsOnRead = true;
+        DialogDanmakuContentBinding binding = inflate();
+        AtomicInteger filterRuns = new AtomicInteger();
+        AtomicInteger dismissed = new AtomicInteger();
+        DanmakuContentPanel panel = new DanmakuContentPanel(binding, player, dismissed::incrementAndGet, task -> { filterRuns.incrementAndGet(); task.run(); });
+        panel.bind();
+        ShadowLooper.idleMainLooper();
+        assertEquals(1, ((DanmakuContentAdapter) binding.recycler.getAdapter()).getItemCount());
+        assertEquals(View.VISIBLE, binding.recycler.getVisibility());
+        assertEquals(View.GONE, binding.empty.getVisibility());
+        assertEquals(1, filterRuns.get());
+        panel.refresh(false);
+        ShadowLooper.idleMainLooper();
+        assertEquals("stable defensive copy on tick must not refilter", 1, filterRuns.get());
+        panel.onItemClick(((DanmakuContentAdapter) binding.recycler.getAdapter()).getItem(0));
+        assertEquals(1, player.seekCalls);
+        assertEquals(1200L, player.lastSeekMs);
+        assertEquals(1, dismissed.get());
+        panel.release();
     }
 
     @Test
@@ -296,6 +324,7 @@ public class DanmakuContentTest {
         String trace;
         String url;
         List<Danmaku> items;
+        boolean copyItemsOnRead;
         long offsetMs;
         long positionMs;
         long durationMs;
@@ -340,7 +369,7 @@ public class DanmakuContentTest {
         @Override public String getUrl() { return url; }
         @Override public long getPosition() { return positionMs; }
         @Override public long getDuration() { return durationMs; }
-        @Override public List<Danmaku> getDanmakuItems() { return items; }
+        @Override public List<Danmaku> getDanmakuItems() { return copyItemsOnRead ? Collections.unmodifiableList(new ArrayList<>(items)) : items; }
         @Override public long getDanmakuTimeOffsetMs() { return offsetMs; }
         @Override public void setDanmakuTimeOffsetMs(long value) {
             offsetMs = value;

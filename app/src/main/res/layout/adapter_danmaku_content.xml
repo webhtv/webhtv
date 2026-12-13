@@ -4,12 +4,17 @@
     android:id="@+id/row"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/selector_dialog_glass_chip"
+    android:background="@drawable/selector_danmaku_content_row"
     android:clickable="true"
     android:focusable="true"
     android:focusableInTouchMode="false"
     android:gravity="center_vertical"
-    android:orientation="horizontal">
+    android:minHeight="52dp"
+    android:orientation="horizontal"
+    android:paddingStart="14dp"
+    android:paddingTop="11dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="11dp">
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/time"
@@ -18,7 +23,7 @@
         android:layout_marginEnd="12dp"
         android:minWidth="52dp"
         android:singleLine="true"
-        android:textColor="@color/white_70"
+        android:textColor="#B4BEC9"
         android:textSize="12sp"
         android:fontFeatureSettings="tnum"
         tools:text="02:15" />
@@ -30,7 +35,8 @@
         android:layout_weight="1"
         android:ellipsize="end"
         android:maxLines="2"
-        android:textColor="@color/selector_dialog_glass_chip_text"
+        android:lineSpacingExtra="2dp"
+        android:textColor="#F4F6FA"
         android:textSize="14sp"
         tools:text="高能预警" />
 

@@ -227,13 +227,18 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private LinearLayout createContentView() {
         LinearLayout root = new LinearLayout(requireContext());
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(24), dp(22), dp(24), dp(24));
+        root.setPadding(dp(20), dp(18), dp(20), dp(20));
         root.setClipChildren(false);
         root.setClipToPadding(false);
-        root.setBackground(round(Color.parseColor("#F226282C"), 10, Color.TRANSPARENT));
+        root.setBackground(round(Color.parseColor("#171A20"), 20, Color.parseColor("#343C48")));
         root.addView(createTitleView(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)));
+        boolean wideForm = isWideSearchForm();
         root.addView(createSearchRow(), createTopParams(16));
-        root.addView(episodeView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
+        if (!wideForm) {
+            LinearLayout.LayoutParams episodeParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+            episodeParams.topMargin = dp(12);
+            root.addView(episodeView, episodeParams);
+        }
         root.addView(createSourceScroller(), createTopParams(14));
         root.addView(createResultFrame(), createTopParams(16));
         return root;
@@ -242,14 +247,15 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private MaterialTextView createTitleView() {
         MaterialTextView title = new MaterialTextView(requireContext());
         title.setText(getString(R.string.danmaku) + getString(R.string.play_search));
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(Util.isLeanback() ? 20 : 18);
+        title.setTextColor(Color.parseColor("#F4F6FA"));
+        title.setTextSize(Util.isLeanback() ? 20 : 19);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setGravity(Gravity.CENTER_VERTICAL);
         return title;
     }
 
     private LinearLayout createSearchRow() {
+        if (isWideSearchForm()) return createWideSearchRow();
         searchView = createSearchButton();
         keywordView.setId(View.generateViewId());
         searchView.setId(View.generateViewId());
@@ -259,11 +265,30 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         LinearLayout row = new LinearLayout(requireContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams keywordParams = new LinearLayout.LayoutParams(0, dp(Util.isLeanback() ? 48 : 44), 1);
+        LinearLayout.LayoutParams keywordParams = new LinearLayout.LayoutParams(0, dp(52), 1);
         row.addView(keywordView, keywordParams);
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(Util.isLeanback() ? 112 : 92), dp(Util.isLeanback() ? 48 : 44));
-        actionParams.setMarginStart(dp(Util.isLeanback() ? 14 : 10));
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(Util.isLeanback() ? 112 : 96), dp(52));
+        actionParams.setMarginStart(dp(10));
         row.addView(searchView, actionParams);
+        return searchRow = row;
+    }
+
+    private boolean isWideSearchForm() {
+        return Util.isLeanback() || getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density >= 720f;
+    }
+
+    private LinearLayout createWideSearchRow() {
+        searchView = createSearchButton();
+        searchView.setId(View.generateViewId());
+        keywordView.setId(View.generateViewId());
+        episodeView.setId(View.generateViewId());
+        LinearLayout row = new LinearLayout(requireContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams keyword = new LinearLayout.LayoutParams(0, dp(52), 1f); keyword.setMarginEnd(dp(10));
+        LinearLayout.LayoutParams episode = new LinearLayout.LayoutParams(0, dp(52), 0.36f); episode.setMarginEnd(dp(10));
+        row.addView(keywordView, keyword); row.addView(episodeView, episode); row.addView(searchView, new LinearLayout.LayoutParams(dp(Util.isLeanback() ? 112 : 104), dp(52)));
+        keywordView.setNextFocusRightId(episodeView.getId()); episodeView.setNextFocusLeftId(keywordView.getId()); episodeView.setNextFocusRightId(searchView.getId()); searchView.setNextFocusLeftId(episodeView.getId());
         return searchRow = row;
     }
 
@@ -273,12 +298,12 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         edit.setMaxLines(1);
         edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE);
         edit.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        edit.setTextColor(Color.WHITE);
-        edit.setHintTextColor(Color.parseColor("#99FFFFFF"));
-        edit.setTextSize(Util.isLeanback() ? 16 : 14);
-        edit.setHint(R.string.search_keyword);
+        edit.setTextColor(Color.parseColor("#F4F6FA"));
+        edit.setHintTextColor(Color.parseColor("#B4BEC9"));
+        edit.setTextSize(16);
+        edit.setHint(R.string.danmaku_search_keyword);
         edit.setPadding(dp(14), 0, dp(14), 0);
-        edit.setBackground(round(Color.parseColor("#263A3C41"), 9, Color.parseColor("#33FFFFFF")));
+        edit.setBackgroundResource(R.drawable.selector_danmaku_content_row);
         return edit;
     }
 
@@ -291,7 +316,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         view.setGravity(Gravity.CENTER);
         view.setClickable(true);
         view.setFocusable(true);
-        view.setBackground(buttonBackground("#FF1A73E8", "#CC1A73E8", 7));
+        view.setBackground(buttonBackground("#FF2B7FFF", "#FF1A73E8", 12));
         return view;
     }
 
@@ -320,7 +345,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
         progress = new CircularProgressIndicator(requireContext());
         progress.setIndeterminate(true);
-        progress.setIndicatorColor(Color.parseColor("#E6FFFFFF"));
+        progress.setIndicatorColor(Color.parseColor("#4C8DFF"));
         progress.setIndicatorSize(dp(Util.isLeanback() ? 36 : 32));
         progress.setTrackThickness(dp(Util.isLeanback() ? 3 : 2));
         progress.setVisibility(GONE);
@@ -331,7 +356,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         empty = new TextView(requireContext());
         empty.setGravity(Gravity.CENTER);
         empty.setText(R.string.error_empty);
-        empty.setTextColor(Color.parseColor("#99FFFFFF"));
+        empty.setTextColor(Color.parseColor("#B4BEC9"));
         empty.setTextSize(Util.isLeanback() ? 16 : 14);
         empty.setVisibility(GONE);
         frame.addView(empty, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(Util.isLeanback() ? 96 : 72), Gravity.CENTER));
@@ -608,18 +633,18 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private Drawable sourceBackground() {
         GradientDrawable selected = new GradientDrawable();
         selected.setColor(Color.parseColor("#FF1A73E8"));
-        selected.setCornerRadius(dp(7));
-        selected.setStroke(dp(1), Color.parseColor("#806FA8FF"));
+        selected.setCornerRadius(dp(10));
+        selected.setStroke(dp(1), Color.parseColor("#4C8DFF"));
 
         GradientDrawable focused = new GradientDrawable();
-        focused.setColor(Color.parseColor("#663A7AFE"));
-        focused.setCornerRadius(dp(7));
+        focused.setColor(Color.parseColor("#FF2B7FFF"));
+        focused.setCornerRadius(dp(10));
         focused.setStroke(dp(2), Color.WHITE);
 
         GradientDrawable normal = new GradientDrawable();
-        normal.setColor(Color.parseColor("#2EFFFFFF"));
-        normal.setCornerRadius(dp(7));
-        normal.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
+        normal.setColor(Color.parseColor("#222831"));
+        normal.setCornerRadius(dp(10));
+        normal.setStroke(dp(1), Color.parseColor("#3B4452"));
 
         return new android.graphics.drawable.StateListDrawable() {{
             addState(new int[]{android.R.attr.state_focused, android.R.attr.state_selected}, focused);
@@ -748,9 +773,9 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         }
 
         private static Drawable rowBackground(Context context, boolean selected) {
-            GradientDrawable selectedDrawable = row(Color.parseColor("#2E1A73E8"), Color.parseColor("#801A73E8"), context);
-            GradientDrawable focusedDrawable = row(Color.parseColor("#333A7AFE"), Color.WHITE, context);
-            GradientDrawable normalDrawable = row(Color.parseColor("#18FFFFFF"), Color.parseColor("#24FFFFFF"), context);
+            GradientDrawable selectedDrawable = row(Color.parseColor("#1E314A"), Color.parseColor("#4C8DFF"), context);
+            GradientDrawable focusedDrawable = row(Color.parseColor("#25303F"), Color.parseColor("#4C8DFF"), context);
+            GradientDrawable normalDrawable = row(Color.parseColor("#222831"), Color.parseColor("#3B4452"), context);
             return new android.graphics.drawable.StateListDrawable() {{
                 addState(new int[]{android.R.attr.state_focused}, focusedDrawable);
                 addState(new int[]{android.R.attr.state_selected}, selectedDrawable);
@@ -761,8 +786,8 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         private static GradientDrawable row(int color, int stroke, Context context) {
             GradientDrawable drawable = new GradientDrawable();
             drawable.setColor(color);
-            drawable.setCornerRadius(dp(context, 7));
-            drawable.setStroke(dp(context, stroke == Color.WHITE ? 2 : 1), stroke);
+            drawable.setCornerRadius(dp(context, 12));
+            drawable.setStroke(dp(context, stroke == Color.parseColor("#4C8DFF") ? 2 : 1), stroke);
             return drawable;
         }
 

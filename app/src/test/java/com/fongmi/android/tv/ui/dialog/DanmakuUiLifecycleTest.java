@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.dialog;
 
 import static org.junit.Assert.*;
 import android.os.Bundle;
+import android.view.View;
 import android.graphics.Typeface;
 import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.DialogFragment;
@@ -11,6 +12,7 @@ import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.danmaku.DanmakuFonts;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.DanmakuSettingTest;
+import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.utils.Prefers;
 import com.google.android.material.textfield.TextInputEditText;
 import okhttp3.Call;
@@ -106,6 +108,62 @@ public class DanmakuUiLifecycleTest {
         }
     }
 
+    @Test @Config(sdk=28,application=DanmakuSettingTest.TestApp.class,qualifiers="w800dp")
+    public void groupedSearchKeepsKeywordEpisodeAndActionInOneWideRow() throws Exception {
+        var activity=Robolectric.buildActivity(FragmentActivity.class).create().get();activity.setTheme(R.style.Theme_App);
+        var dialog=DanmakuSearchDialog.create().player(player("wide-search"));dialog.setShowsDialog(false);
+        activity.getSupportFragmentManager().beginTransaction().add(dialog,"wide-search").commitNow();
+        dialog.onCreateDialog(null);
+        var bind=DanmakuSearchDialog.class.getDeclaredMethod("bindEvents");bind.setAccessible(true);bind.invoke(dialog);
+        android.widget.LinearLayout row=ReflectionHelpers.getField(dialog,"searchRow");
+        TextInputEditText keyword=ReflectionHelpers.getField(dialog,"keywordView");
+        TextInputEditText episode=ReflectionHelpers.getField(dialog,"episodeView");
+        View action=ReflectionHelpers.getField(dialog,"searchView");
+        assertSame(row,keyword.getParent());
+        assertSame(row,episode.getParent());
+        assertSame(row,action.getParent());
+        assertNotEquals(keyword.getId(),episode.getId());
+        assertEquals(1f,((android.widget.LinearLayout.LayoutParams)keyword.getLayoutParams()).weight,0.01f);
+    }
+
+    @Test @Config(sdk=28,application=DanmakuSettingTest.TestApp.class,qualifiers="w390dp")
+    public void groupedSearchSeparatesEpisodeFieldBelowKeywordActionRowOnCompactWidth() throws Exception {
+        var activity=Robolectric.buildActivity(FragmentActivity.class).create().get();activity.setTheme(R.style.Theme_App);
+        var dialog=DanmakuSearchDialog.create().player(player("compact-search"));dialog.setShowsDialog(false);
+        activity.getSupportFragmentManager().beginTransaction().add(dialog,"compact-search").commitNow();
+        dialog.onCreateDialog(null);
+        android.widget.LinearLayout row=ReflectionHelpers.getField(dialog,"searchRow");
+        TextInputEditText episode=ReflectionHelpers.getField(dialog,"episodeView");
+        if (Util.isLeanback()) {
+            assertSame(row,episode.getParent());
+        } else {
+            assertNotSame(row,episode.getParent());
+            assertEquals(Math.round(12*activity.getResources().getDisplayMetrics().density),((android.widget.LinearLayout.LayoutParams)episode.getLayoutParams()).topMargin);
+        }
+    }
+    @Test @Config(sdk=28,application=DanmakuSettingTest.TestApp.class,qualifiers="zh-rCN-w800dp-h300dp-night-420dpi") @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void groupedSearchCapturesGroupedDarkForm() throws Exception {
+        var activity=Robolectric.buildActivity(FragmentActivity.class).create().get();activity.setTheme(R.style.Theme_App);
+        var dialog=DanmakuSearchDialog.create().player(player("search-capture"));dialog.setShowsDialog(false);
+        activity.getSupportFragmentManager().beginTransaction().add(dialog,"search-capture").commitNow();
+        android.app.Dialog window=dialog.onCreateDialog(null);
+        ((TextInputEditText)ReflectionHelpers.getField(dialog,"keywordView")).setText("藏海传");
+        ((TextInputEditText)ReflectionHelpers.getField(dialog,"episodeView")).setText("21");
+        View content=window.getWindow().getDecorView().findViewById(android.R.id.content);
+        View root=((android.view.ViewGroup)content).getChildAt(0);
+        float density=root.getResources().getDisplayMetrics().density;
+        int width=Math.round(800*density),height=Math.round(300*density);
+        root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+        root.layout(0,0,width,height);
+        android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(width,height,android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            root.draw(new android.graphics.Canvas(bitmap));
+            java.io.File dir=new java.io.File("build/reports/danmaku-ui");assertTrue(dir.isDirectory()||dir.mkdirs());
+            java.io.File file=new java.io.File(dir,"danmaku-search-"+(Util.isLeanback()?"leanback":"mobile")+"-zh-night.png");
+            try(java.io.FileOutputStream stream=new java.io.FileOutputStream(file)){assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream));}
+            assertTrue(file.length()>0);
+        } finally { bitmap.recycle(); }
+    }
     @Test public void displayedInputSearchKeepsDpadDownRoutedToEpisodeField() throws Exception {
         var host=Robolectric.buildActivity(FragmentActivity.class).create().get();host.setTheme(R.style.Theme_App);
         var dialog=DanmakuSearchInputDialog.create().player(player("query"));dialog.setShowsDialog(false);

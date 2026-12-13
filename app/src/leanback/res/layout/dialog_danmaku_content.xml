@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/shape_danmaku_setting_panel"
+    android:background="@drawable/shape_danmaku_content_panel"
     android:orientation="vertical">
 
     <androidx.appcompat.widget.LinearLayoutCompat
@@ -13,9 +13,9 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="20dp"
-        android:paddingTop="16dp"
+        android:paddingTop="18dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="8dp">
+        android:paddingBottom="12dp">
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/title"
@@ -25,7 +25,7 @@
             android:singleLine="true"
             android:ellipsize="end"
             android:text="@string/danmaku_content_title"
-            android:textColor="@color/white"
+            android:textColor="#F4F6FA"
             android:textSize="19sp"
             android:textStyle="bold" />
 
@@ -35,7 +35,7 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="10dp"
             android:singleLine="true"
-            android:textColor="@color/white_70"
+            android:textColor="#B4BEC9"
             android:textSize="12sp"
             tools:text="共 128 条" />
 
@@ -44,8 +44,8 @@
             android:layout_width="wrap_content"
             android:layout_height="36dp"
             android:minWidth="68dp"
-            android:paddingHorizontal="12dp"
-            android:background="@drawable/selector_control_sheet_button"
+            android:paddingHorizontal="14dp"
+            android:background="@drawable/selector_danmaku_content_row"
             android:clickable="true"
             android:focusable="true"
             android:focusableInTouchMode="true"
@@ -54,8 +54,9 @@
             android:maxLines="1"
             android:ellipsize="end"
             android:text="@string/danmaku_content_current"
-            android:textColor="@color/selector_control_sheet_text"
-            android:textSize="13sp" />
+            android:textColor="#F4F6FA"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -66,14 +67,14 @@
         android:orientation="horizontal"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="10dp">
+        android:paddingBottom="12dp">
 
         <androidx.appcompat.widget.AppCompatEditText
             android:id="@+id/keyword"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
-            android:background="@drawable/selector_dialog_glass_chip"
+            android:background="@drawable/selector_danmaku_content_row"
             android:focusable="true"
             android:focusableInTouchMode="true"
             android:hint="@string/danmaku_content_search_hint"
@@ -81,18 +82,20 @@
             android:inputType="text"
             android:maxLines="1"
             android:nextFocusUp="@id/current"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
             android:singleLine="true"
-            android:textColor="@color/white"
-            android:textColorHint="@color/white_70"
+            android:textColor="#F4F6FA"
+            android:textColorHint="#B4BEC9"
             android:textSize="14sp" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/clear"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:layout_marginStart="8dp"
-            android:padding="6dp"
-            android:background="@drawable/selector_control_sheet_button"
+            android:padding="8dp"
+            android:background="@drawable/selector_danmaku_content_row"
             android:clickable="true"
             android:focusable="true"
             android:src="@drawable/ic_dialog_close"
@@ -125,7 +128,7 @@
             android:gravity="center"
             android:padding="24dp"
             android:text="@string/danmaku_content_empty"
-            android:textColor="@color/white_70"
+            android:textColor="#B4BEC9"
             android:textSize="14sp"
             android:visibility="gone" />
 

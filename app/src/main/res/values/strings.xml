@@ -62,6 +62,7 @@
     <string name="play_change">Change</string>
     <string name="play_short_display">Short</string>
     <string name="play_search">Search</string>
+    <string name="danmaku_search_keyword">Danmaku keyword…</string>
     <string name="play_fullscreen">Fullscreen</string>
     <string name="play_exit_fullscreen">Exit full</string>
     <string name="play_invert">Invert</string>
@@ -149,7 +150,7 @@
     <string name="danmaku_content_current">Current</string>
     <string name="danmaku_content_following">Following</string>
     <string name="danmaku_content_browsing">Browsing</string>
-    <string name="danmaku_content_loading">Loading danmaku…</string>
+    <string name="danmaku_content_loading">Organizing loaded danmaku…</string>
     <string name="danmaku_content_empty">No loaded danmaku</string>
     <string name="danmaku_content_no_match">No matching danmaku</string>
     <string name="danmaku_content_count">%1$d items</string>

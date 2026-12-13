@@ -143,12 +143,13 @@
     <string name="danmaku_font_import_failed">匯入字體失敗</string>
     <string name="danmaku_font_load_failed">讀取字體失敗</string>
     <string name="danmaku_content_title">彈幕內容</string>
+    <string name="danmaku_search_keyword">彈幕關鍵詞…</string>
     <string name="danmaku_content_browse">瀏覽彈幕內容</string>
     <string name="danmaku_content_search_hint">篩選彈幕關鍵字</string>
     <string name="danmaku_content_current">目前</string>
     <string name="danmaku_content_following">跟隨中</string>
     <string name="danmaku_content_browsing">自由瀏覽</string>
-    <string name="danmaku_content_loading">正在載入彈幕…</string>
+    <string name="danmaku_content_loading">正在整理已載入彈幕…</string>
     <string name="danmaku_content_empty">暫無已載入彈幕</string>
     <string name="danmaku_content_no_match">無符合彈幕</string>
     <string name="danmaku_content_count">共 %1$d 條</string>
