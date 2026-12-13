@@ -137,6 +137,23 @@
     <string name="danmaku_section_timing">Timing</string>
     <string name="danmaku_section_density">Density</string>
     <string name="danmaku_reset">Reset</string>
+    <string name="danmaku_font">Font</string>
+    <string name="danmaku_font_default">System default</string>
+    <string name="danmaku_font_import">Import font</string>
+    <string name="danmaku_font_imported">Imported font: %s</string>
+    <string name="danmaku_font_import_failed">Font import failed</string>
+    <string name="danmaku_font_load_failed">Failed to read fonts</string>
+    <string name="danmaku_content_title">Danmaku list</string>
+    <string name="danmaku_content_browse">Browse loaded danmaku</string>
+    <string name="danmaku_content_search_hint">Filter danmaku text</string>
+    <string name="danmaku_content_current">Current</string>
+    <string name="danmaku_content_following">Following</string>
+    <string name="danmaku_content_browsing">Browsing</string>
+    <string name="danmaku_content_loading">Loading danmaku…</string>
+    <string name="danmaku_content_empty">No loaded danmaku</string>
+    <string name="danmaku_content_no_match">No matching danmaku</string>
+    <string name="danmaku_content_count">%1$d items</string>
+    <string name="danmaku_content_count_filtered">%1$d / %2$d</string>
 
     <!-- Parse -->
     <string name="parse">Parse</string>

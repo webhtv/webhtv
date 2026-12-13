@@ -110,3 +110,5 @@
 - C-TV-ARTWORK：[播放临时封面与历史海报分离](C-TV-ARTWORK-playback-history.md)。2026-12-05 已完成并验收窄适配 `e3fd411e3cb33f4ffb79a6d5107921ff92d0c28b`：Mobile127、Leanback151次测试全通过，双端Java编译及独立审查通过；含用户批准的单文件弹幕测试竞态修正。提交/本地no-ff合并锚见任务记录；不含 Headers/data URI、服务或历史身份迁移。
 
 - C-TV-VOD-CONTROLLER：[VOD 请求、导航与播放结果详情协调](C-TV-VOD-CONTROLLER-request-coordination.md)。前两阶段已合入；2026-12-05 第三阶段适配 ef58e5551f9a9d8679821b38422c06373185a04e 的详情回填/选集保持已验证（Mobile 91、Leanback 123 次测试，零失败），专题两父本地 merge，不含 E-SP14、入口/历史 ID 迁移或旧事件删除。
+
+- C-TV-DANMAKU-SETTINGS：[完整上游弹幕接入](C-TV-DANMAKU-SETTINGS-danmaku-four-tab-settings.md)。2026-12-13 全部弹幕续项已通过Lead验收：Mobile127/Leanback157单过滤器测试零失败，双端Java编译、12张四页/字体/内容截图、三路独立复审通过。覆盖临时偏移、内容浏览/跳播、外部字体、Spider直播、站点开关与来源所有权；专题分支以真实双亲merge接入Silent1566，恢复标签见唯一任务记录。无native/整仓变更，无push；实机未测。

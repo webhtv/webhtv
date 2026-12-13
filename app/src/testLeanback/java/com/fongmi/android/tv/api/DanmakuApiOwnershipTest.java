@@ -2,8 +2,11 @@ package com.fongmi.android.tv.api;
 
 import static org.junit.Assert.*;
 import android.os.Looper;
+import com.fongmi.android.tv.bean.Danmaku;
+import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.setting.DanmakuSetting;
-import com.fongmi.android.tv.ui.activity.VideoDanmakuOwnershipTest.TestApp;
+import com.fongmi.android.tv.player.engine.PlaySpecDanmakuTest.TestApp;
+import com.google.gson.JsonParser;
 import com.github.catvod.net.OkHttp;
 import okhttp3.*;
 import okhttp3.mockwebserver.*;
@@ -166,5 +169,37 @@ public class DanmakuApiOwnershipTest {
             }
         }
     }
+    @Test public void autoSearchExcludesOnlyDisabledSiteWhileManualSearchRemainsEnabled() throws Exception {
+        DanmakuSetting.putLoad(true);
+        DanmakuSetting.putAuto(true);
+        DanmakuSetting.putSpiderFirst(false);
+        Site disabled = Site.objectFrom(JsonParser.parseString("{\"key\":\"off\",\"name\":\"Off\",\"danmaku\":0}"), "");
+        Site defaultSite = Site.objectFrom(JsonParser.parseString("{\"key\":\"def\",\"name\":\"Def\"}"), "");
+        Site nonZero = Site.objectFrom(JsonParser.parseString("{\"key\":\"nz\",\"name\":\"NZ\",\"danmaku\":2}"), "");
+        assertFalse("site danmaku=0 must disable automatic search", DanmakuApi.canAutoSearch(disabled, Collections.emptyList()));
+        assertTrue("site without danmaku flag defaults to enabled", DanmakuApi.canAutoSearch(defaultSite, Collections.emptyList()));
+        assertTrue("site with nonzero danmaku flag stays enabled", DanmakuApi.canAutoSearch(nonZero, Collections.emptyList()));
+        assertTrue("null/absent site preserves automatic search", DanmakuApi.canAutoSearch(null, Collections.emptyList()));
+        assertTrue("legacy canAutoSearch(List) remains compatible", DanmakuApi.canAutoSearch(Collections.emptyList()));
+
+        server.enqueue(new MockResponse().setBody("[{\"url\":\"" + server.url("/manual.xml") + "\"}]"));
+        Call manual = new DanmakuApi().newScopedCall("manual", "1");
+        assertNotNull("manual search must remain available even when a site disables auto search", manual);
+        try (Response response = manual.execute()) {
+            assertEquals(1, DanmakuApi.arrayFrom(DanmakuApi.readResponse(response)).size());
+        }
+    }
+
+    @Test public void autoSearchWithSiteStillRespectsSpiderFirst() {
+        DanmakuSetting.putLoad(true);
+        DanmakuSetting.putAuto(true);
+        DanmakuSetting.putSpiderFirst(true);
+        Site enabled = Site.objectFrom(JsonParser.parseString("{\"key\":\"on\",\"name\":\"On\",\"danmaku\":1}"), "");
+        List<Danmaku> spiderDanmakus = Collections.singletonList(Danmaku.from("https://dm.test/spider.xml"));
+        assertFalse(DanmakuApi.canAutoSearch(enabled, spiderDanmakus));
+        assertTrue(DanmakuApi.canAutoSearch(enabled, Collections.emptyList()));
+        assertFalse(DanmakuApi.canAutoSearch(spiderDanmakus));
+    }
+
     private static void drain() { ((ShadowLooper) org.robolectric.shadow.api.Shadow.extract(Looper.getMainLooper())).idle(); }
 }

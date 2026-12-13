@@ -324,12 +324,23 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         }
     }
 
-    private void invalidateAutoDanmaku() {
+    @Override
+    public void invalidateAutoDanmaku() {
         mAutoDanmaku = null;
         mDecodeRestoreToken = null;
         mDecodeRestoreOwner = null;
         if (mAutoDanmakuCall != null) mAutoDanmakuCall.cancel();
         mAutoDanmakuCall = null;
+    }
+
+    @Override
+    public PlayerManager currentDanmakuPlayer() {
+        if (service() == null || mDanmakuRetired || isRedirect() || isPlaybackExiting()
+                || isFinishing() || isDestroyed()) return null;
+        PlayerManager manager = service().player();
+        return manager != null && !manager.isReleased() && !manager.isEmpty() && isOwner()
+                && !com.fongmi.android.tv.player.PlaybackTrace.NONE.equals(manager.getPlaybackTraceId())
+                ? manager : null;
     }
 
     private boolean ownsAutoDanmaku(AutoDanmakuToken token) {
@@ -353,7 +364,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         if (episode == null) return;
         String trace = manager.getPlaybackTraceId();
         if (com.fongmi.android.tv.player.PlaybackTrace.NONE.equals(trace) || TextUtils.equals(beforeTrace, trace)
-                || !DanmakuApi.canAutoSearch(result.getDanmaku())) return;
+                || !DanmakuApi.canAutoSearch(VodConfig.get().getSite(result.getKey()), result.getDanmaku())) return;
         AutoDanmakuToken token = new AutoDanmakuToken(service(), manager, result, getHistoryKey(), episode,
                 getEpisodePlayFlag(getFlag(), episode), mHistory.getVodName());
         mAutoDanmaku = token;
@@ -3077,13 +3088,13 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void onDanmaku() {
-        DanmakuDialog.create().player(player()).show(this);
+        DanmakuDialog.create().onManualSelection(this::invalidateAutoDanmaku).player(player()).show(this);
         hideControl();
     }
 
     @Override
     public void onDanmakuPanel() {
-        DanmakuDialog.create().player(player()).show(this);
+        DanmakuDialog.create().onManualSelection(this::invalidateAutoDanmaku).player(player()).show(this);
     }
 
     @Override

@@ -9,6 +9,7 @@ import androidx.collection.ArrayMap;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Danmaku;
+import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.player.danmaku.DanmakuUrlPolicy;
 import com.fongmi.android.tv.setting.DanmakuSetting;
@@ -41,7 +42,12 @@ public class DanmakuApi {
     }
 
     public static boolean canAutoSearch(List<Danmaku> siteDanmakus) {
-        return canSearch() && (!DanmakuSetting.isSpiderFirst() || siteDanmakus == null || siteDanmakus.isEmpty());
+        return canAutoSearch(null, siteDanmakus);
+    }
+
+    public static boolean canAutoSearch(Site site, List<Danmaku> siteDanmakus) {
+        return (site == null || site.getDanmaku() != 0) && canSearch()
+                && (!DanmakuSetting.isSpiderFirst() || siteDanmakus == null || siteDanmakus.isEmpty());
     }
 
     public static Call newCall(String name, String episode) {

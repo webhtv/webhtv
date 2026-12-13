@@ -7,7 +7,7 @@
     "patches": [
       {
         "path": "third_party/patches/media3-danmaku-live.patch",
-        "sha256": "c7d3405851c975a7256e363047405e652ec24ffcba39181b5be410b6907db3a5"
+        "sha256": "bee18a1557a67d342a9af9873ef8f317b4201727801127995fcef7dff7186798"
       },
       {
         "path": "third_party/patches/media3-dolby-vision-matroska.patch",
@@ -126,6 +126,12 @@
         "aar_sha256": "1b6b51e921577cb955db2ce05106a44001ad126b8f4cc67f997d1f3404ec3598",
         "sources_sha256": "26306314752ff1b4297aea2f25e6ff0213497404564f23af95ec4bb5c25ada62",
         "reason": "E6-1/E7-1 baseline plus E7-2 multi-extent ISO/UDF virtual data source"
+      },
+      {
+        "coordinate": "androidx.media3:media3-ui-danmaku:1.11.0-alpha01-fongmi",
+        "aar_sha256": "86ea836add7d093aa4d12f54ffbf09ec57df8fc5c808210a6080802947fb5b7e",
+        "sources_sha256": "17a1fdaa50f9205e1285c08e328ee40974fabd5e43d421201f9aecd108797a66",
+        "reason": "C-TV-DANMAKU-COMPLETE: loaded-item immutable snapshot and source-clear generation semantics; only DanmakuController bytes and source were rebuilt; all unrelated classes and AAR entries preserved"
       }
     ],
     "upstream_repo": "https://github.com/FongMi/media.git",
