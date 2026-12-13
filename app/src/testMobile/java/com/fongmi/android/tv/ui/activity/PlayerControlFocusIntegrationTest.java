@@ -357,6 +357,16 @@ public class PlayerControlFocusIntegrationTest {
         }
     }
 
+    @Test
+    public void mobileQualityActionOpensQualitySelector() throws Exception {
+        Path sourcePath = findMobileJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java"));
+        String source = Files.readString(sourcePath);
+        int initEvent = source.indexOf("protected void initEvent() {");
+        assertTrue("mobile VideoActivity must define initEvent", initEvent >= 0);
+        assertTrue("the bottom bar quality button must open the quality selector",
+                enclosingMethodBody(source, initEvent).contains("mBinding.control.action.actionQuality.setOnClickListener(guarded(this::onQuality));"));
+    }
+
     private static void assertControlFocusTrap(Path sourcePath, String source, String defaultFocus) {
         int show = source.indexOf("private void showControl");
         int dispatch = source.indexOf("public boolean dispatchKeyEvent(KeyEvent event)");
