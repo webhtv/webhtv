@@ -91,6 +91,29 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         notifyItemRangeInserted(start, target - start);
     }
 
+    public void syncSource(List<Vod> updated, int minVisibleCount) {
+        source.clear();
+        if (updated != null) source.addAll(updated);
+        int target = Math.min(source.size(), Math.max(this.items.size(), minVisibleCount));
+        int oldSize = this.items.size();
+        int common = Math.min(oldSize, target);
+        for (int i = 0; i < common; i++) {
+            Vod current = this.items.get(i);
+            Vod next = source.get(i);
+            if (!current.isSameItem(next) || !current.isSameContent(next)) {
+                this.items.set(i, next);
+                notifyItemChanged(i);
+            }
+        }
+        if (target > oldSize) {
+            this.items.addAll(source.subList(oldSize, target));
+            notifyItemRangeInserted(oldSize, target - oldSize);
+        } else if (target < oldSize) {
+            this.items.subList(target, oldSize).clear();
+            notifyItemRangeRemoved(target, oldSize - target);
+        }
+    }
+
     public void clear() {
         this.items.clear();
         this.source.clear();

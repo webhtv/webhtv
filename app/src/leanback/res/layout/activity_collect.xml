@@ -69,6 +69,25 @@
             android:textColor="@color/white"
             android:textSize="18sp" />
 
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/aggregateMerge"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginTop="24dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/selector_item"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:singleLine="true"
+            android:text="@string/search_aggregate_off"
+            android:textColor="@color/white"
+            android:textSize="18sp"
+            android:visibility="gone" />
+
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/searchColumn"
             android:layout_width="48dp"

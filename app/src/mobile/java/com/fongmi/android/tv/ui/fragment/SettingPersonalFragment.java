@@ -23,7 +23,9 @@ import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.ui.activity.AppBrandingActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
+import com.fongmi.android.tv.ui.dialog.AggregateSearchDialog;
 import com.fongmi.android.tv.ui.dialog.GroupRuleDialog;
+import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.ui.dialog.SpeedSettingDialog;
 import com.fongmi.android.tv.ui.dialog.SliderNumberDialog;
 import com.fongmi.android.tv.utils.Notify;
@@ -63,6 +65,7 @@ public class SettingPersonalFragment extends BaseFragment {
 
     @Override
     protected void initEvent() {
+        mBinding.aggregateSearch.setOnClickListener(this::setAggregateSearch);
         mBinding.searchThread.setOnClickListener(this::setSearchThread);
         mBinding.following.setOnClickListener(this::setFollowing);
         mBinding.autoBackup.setOnClickListener(this::setAutoBackup);
@@ -93,6 +96,7 @@ public class SettingPersonalFragment extends BaseFragment {
     }
 
     private void setText() {
+        mBinding.aggregateSearchText.setText(AggregateSearchDialog.summary(requireContext()));
         mBinding.searchThreadText.setText(String.valueOf(Setting.getSearchThread()));
         mBinding.followingText.setText(getSwitch(FollowingSettings.isEnabled()));
         mBinding.autoBackupText.setText(getSwitch(isAutoBackupEnabled()));
@@ -121,6 +125,10 @@ public class SettingPersonalFragment extends BaseFragment {
 
     private String getSpeedText(float speed) {
         return String.format(Locale.US, "%.2f", speed);
+    }
+
+    private void setAggregateSearch(View view) {
+        AggregateSearchDialog.show(this, () -> SiteDialog.create().search().show(this), this::setText);
     }
 
     private void setSearchThread(View view) {
