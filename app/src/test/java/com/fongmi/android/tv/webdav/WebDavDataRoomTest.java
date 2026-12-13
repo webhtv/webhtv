@@ -92,6 +92,16 @@ public class WebDavDataRoomTest {
             WebDavSnapshot from=new WebDavDataAdapter(remote).capture(history);
             WebDavApplyResult result=adapter.apply(from.items,Collections.emptySet(),adapter.capture(history));
             assertEquals(result.warnings.toString(),1,result.applied.size());
+            JsonObject metadata = new JsonObject();
+            metadata.addProperty("year", "2019");
+            metadata.addProperty("tmdbId", 42);
+            metadata.addProperty("mediaType", "tv");
+            metadata.addProperty("tmdbSeasonNumber", 2);
+            metadata.addProperty("tmdbEpisodeNumber", 8);
+            store.putPcHistory(metadata, store.pcHistories().get(0));
+            JsonObject pcRow = store.pcHistories().get(0);
+            for (String field : metadata.keySet()) assertEquals(metadata.get(field), pcRow.get(field));
+            assertFalse(store.rows("History").get(0).has("tmdbId"));
             int cid=integer(store.rows("Config").get(0),"id");assertNotEquals(7,cid);assertEquals(cid,integer(store.rows("History").get(0),"cid"));
             WebDavSnapshot captured=adapter.capture(history);String binding=captured.items.values().iterator().next().binding;
             assertFalse(binding.isEmpty());assertTrue(captured.activeBindings.contains(binding));

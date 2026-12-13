@@ -34,6 +34,8 @@
 
 ## C141：Android 与 PC WebDAV v2 互通（2026-12-12）
 
+- 2026-12-13 [Android 端同剧历史聚合与 PC 元数据回传](C141-android-pc-webdav-interop.md#2026-12-13-android-端同剧历史聚合)。
+
 - **Android 实现、最终源码的 346 项 Android WebDAV 回归、Mobile Java 编译和模拟器 5561 双包跨端验收均通过。** 最终 APK source fingerprint `5b1afeb474af858c9e883147e6448fd4b812be2eede86a3d6ee8c3d4d46b5d07`；412 并发重试、历史精确墓碑、零写 idle、候选不自动激活和设备/用户数据清理见唯一记录 [C141-android-pc-webdav-interop.md](C141-android-pc-webdav-interop.md)。守卫内本地闭合，不推送。
 
 ## C140 · dev1 合并 Silent1566 最新改动（2026-12-10）

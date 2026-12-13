@@ -1,6 +1,8 @@
 package com.fongmi.android.tv.webdav;
 
 import com.fongmi.android.tv.db.dao.ConfigDao;
+import com.fongmi.android.tv.playback.vod.EpisodeLabel;
+import com.fongmi.android.tv.playback.vod.EpisodeLabelParser;
 import com.fongmi.android.tv.player.PlaybackAutoContextStore;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -153,7 +155,8 @@ class WebDavPcDataAdapter {
             }
         }
         if (selection.history && state.historyAllowed) {
-            state.histories = store.rows("History");
+            state.histories = store instanceof WebDavDataAndroidStore android
+                    ? android.pcHistories() : store.rows("History");
             state.events = new ArrayList<>(store.historyDeletions().values());
         }
         if (selection.favorites) {
@@ -323,9 +326,10 @@ class WebDavPcDataAdapter {
                 changes.addProperty("duration", item.durationMs());
                 changes.addProperty("createTime", item.updatedAt());
                 changes.addProperty("vodRemarks", item.episodeName());
+                addMetadata(changes, row, item, false);
                 if (!sameFields(row, changes)) {
                     check.run();
-                    store.put("History", changes, row);
+                    putHistory(changes, row);
                     out.downloaded++;
                 }
                 out.history.put(key, item);
@@ -370,7 +374,8 @@ class WebDavPcDataAdapter {
                 changes.addProperty("duration", item.durationMs());
                 changes.addProperty("createTime", item.updatedAt());
                 check.run();
-                store.put("History", changes, row);
+                addMetadata(changes, row, item, true);
+                putHistory(changes, row);
                 out.downloaded++;
                 out.history.put(key, item);
                 out.bindings.put("h:" + key, importedBinding(fresh.state, config, text(row, "key"), new Route(item.siteKey(), item.vodId()), item).toString());
@@ -400,7 +405,8 @@ class WebDavPcDataAdapter {
             if (store.historyBlocked(changes, config)) { out.skipped++; continue; }
             rawHistoryKeys.add(rawKey);
             check.run();
-            store.put("History", changes, null);
+            addMetadata(changes, new JsonObject(), item, false);
+            putHistory(changes, null);
             out.downloaded++;
             out.history.put(key, item);
             out.bindings.put("h:" + key, importedBinding(fresh.state, config, rawKey, new Route(item.siteKey(), item.vodId()), item).toString());
@@ -529,6 +535,43 @@ class WebDavPcDataAdapter {
         return value == TIME_UNSET ? 0L : value;
     }
 
+    private void putHistory(JsonObject changes, JsonObject previous) throws Exception {
+        if (store instanceof WebDavDataAndroidStore android) android.putPcHistory(changes, previous);
+        else store.put("History", changes, previous);
+    }
+
+    private static String year(String value) {
+        return value.matches("[0-9]{4}") ? value : "";
+    }
+
+    private static void addMetadata(JsonObject changes, JsonObject row, HistoryItem item, boolean switched) {
+        int localId = integer(row, "tmdbId");
+        String type = text(row, "mediaType");
+        if (switched && (integer(row, "tmdbSeasonNumber") != 0 || integer(row, "tmdbEpisodeNumber") != 0)) {
+            changes.addProperty("tmdbSeasonNumber", -1);
+            changes.addProperty("tmdbEpisodeNumber", 0);
+        }
+        if (item.tmdbId() > Integer.MAX_VALUE || localId > 0 && item.tmdbId() > 0 && item.tmdbId() != localId
+                || !type.isEmpty() && !item.mediaType().isEmpty() && !type.equals(item.mediaType())) return;
+        String incomingYear = year(item.vodYear());
+        String localYear = text(row, "year");
+        if (!incomingYear.isEmpty()) {
+            if (!localYear.isEmpty() && !localYear.equals(incomingYear)) return;
+            if (localYear.isEmpty()) changes.addProperty("year", incomingYear);
+        }
+        if (item.tmdbId() > 0 && !item.mediaType().isEmpty()) {
+            if (localId == 0) changes.addProperty("tmdbId", item.tmdbId());
+            if (type.isEmpty()) changes.addProperty("mediaType", item.mediaType());
+            type = item.mediaType();
+        }
+        if (!"tv".equals(type) || !switched && integer(row, "tmdbEpisodeNumber") > 0) return;
+        EpisodeLabel label = EpisodeLabelParser.parse(item.episodeName());
+        if (label.isApiSafe() && label.season() != null && label.number() > 0) {
+            changes.addProperty("tmdbSeasonNumber", label.season());
+            changes.addProperty("tmdbEpisodeNumber", label.number());
+        }
+    }
+
     private static HistoryItem history(JsonObject row, Route route, JsonObject source, String episodeId) {
         String title = text(row, "vodName"), flag = text(row, "vodFlag"), episode = text(row, "vodRemarks");
         long position = normalizeDurationMs(number(row, "position"));
@@ -538,7 +581,8 @@ class WebDavPcDataAdapter {
                 || position < 0 || duration < 0 || updated <= 0) return null;
         return new HistoryItem(sourceDigest(source), route.site(), route.vod(), title, safePicture(text(row, "vodPic")),
                 flag, episode, episodeId, position, duration, updated,
-                duration > 0 && position >= duration - 5000L, "", 0, "");
+                duration > 0 && position >= duration - 5000L, year(text(row, "year")),
+                Math.max(0, integer(row, "tmdbId")), text(row, "mediaType"));
     }
 
     private static FavoriteItem favorite(JsonObject row, Route route) {

@@ -2,6 +2,17 @@
 
 ## Recovery anchor
 
+### 2026-12-13 Android 端同剧历史聚合
+
+- 经用户确认执行第一阶段，基线 `793600208c13357445004c67886d8e98a13eb797`。仅改 Android 端 PC 读写和展示，保持 v2 键、v3 字段、原始行与删除事件边界。
+- 2026-12-13 查阅本地 `WebDavPcSyncCodec.historyKey`、`WebDavPcDataAdapter.applyHistory`、`HistoryDisplayPolicy.project` 和相应测试（直接证据）。PC v2 已带可选年份、类型和 ID，Android 投影遗漏这些列。参考 [TMDB 分集接口](https://developer.themoviedb.org/reference/tv-episode-details) 的剧、季、集层次，PC 资料沿用 §2。此次修正本地投影，未升级第三方组件，外部合并、性能论文和 ABI 评估不适用。
+- 保持现状会留下重复卡，改协议或按名称覆盖会影响旧端与分集进度。选择 PC 专用列与展示聚合，先用可靠的 TMDB 身份，缺失时要求同配置、站点、完整片名、海报和单集证据，排除歧义。保留最新整行，弱匹配不扩大删除。关闭聚合恢复独立展示。
+- 验收覆盖新建、跨集、重复同步、旧数据、换集续播和删除范围。无迁移或新网络访问，回滚可还原本次提交。
+- 已实现 PC 专用列读写和旧记录展示聚合。相同配置、站源、片名与海报的剧集需至少一条明确季号，季号、年份或 ID 冲突则保留。弱匹配仅选择最新原始行，手动删除后旧行可重新显示。
+- 修复前实测卡片为 2 张，年份为空。首次联合回归 466 项因临时盘不足等失败 43 项。Robolectric 使用 conscryptMode=OFF 和工作盘临时目录，失败类复跑 173 项剩代理接口问题，恢复原接口后最终 12 类 166 项全部通过，Mobile ARM64 Debug Java 编译通过。未使用用户真实 WebDAV 数据，未部署设备。
+
+### 原互通任务记录
+
 - **状态**：指定设备和代码审查均通过；346 项最终回归通过。原 guard active，正在执行本地提交/tag；未推送。
 - **目标**：在不升级现有 PC 客户端的前提下，Android 通过同一 WebDAV 目录与 PC v2 共享可验证的观看历史/续播、可移植订阅地址和点播收藏。
 - **基线**：Android `dev1@663c801d56e60258bab24cdf441d55645125f94c`；PC `dev1@35e6de6db9e4dd000b044ed11084c9f65e653deb`。Android 工作区已有 MPV 测试改动、`.scratch-goal/`、`ProxyChunkedResponsePolicy.java` 和对应测试，均为保护项。

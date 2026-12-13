@@ -95,6 +95,31 @@ public class WebDavPcDataAdapterTest {
         }
     }
 
+    @Test public void exactMetadataBackfillThenEpisodeSwitchReplacesOldEpisodeCoordinates() throws Exception {
+        store.add("Config", config(73, SOURCE, "Catalogue", 1000));
+        store.add("History", history(73, "show", EPISODE, 1200));
+        HistoryItem seven = new HistoryItem(SOURCE_DIGEST, "demo", "show", "Synthetic film", "", "direct",
+                "S02E07", EPISODE_DIGEST, 15000, 94000, 2000, false, "2019", 42, "tv");
+        WebDavPcDataAdapter.ApplyResult first = adapter.apply(capture(HISTORY), document(seven), HISTORY, OPEN);
+        JsonObject row = store.tables.get("History").get(0);
+        assertEquals(2, row.get("tmdbSeasonNumber").getAsInt());
+        assertEquals(7, row.get("tmdbEpisodeNumber").getAsInt());
+        assertEquals(42, row.get("tmdbId").getAsInt());
+        assertEquals(EPISODE, row.get("episodeUrl").getAsString());
+        HistoryItem eight = new HistoryItem(SOURCE_DIGEST, "demo", "show", "Synthetic film", "", "direct",
+                "S02E08(2.3 GB)", WebDavPcSyncCodec.episodeDigest("eight"), 25000, 94000, 3000, false, "", 0, "");
+        WebDavPcDataAdapter.ApplyResult next = adapter.apply(capture(HISTORY, first.confirmed), document(eight), HISTORY, OPEN);
+        assertEquals(1, next.downloaded);
+        assertEquals(8, row.get("tmdbEpisodeNumber").getAsInt());
+        assertEquals(42, row.get("tmdbId").getAsInt());
+        HistoryItem nine = new HistoryItem(SOURCE_DIGEST, "demo", "show", "Synthetic film", "", "direct",
+                "第9集", WebDavPcSyncCodec.episodeDigest("nine"), 12000, 94000, 4000, false, "", 0, "");
+        adapter.apply(capture(HISTORY, next.confirmed), document(nine), HISTORY, OPEN);
+        assertEquals(-1, row.get("tmdbSeasonNumber").getAsInt());
+        assertEquals(0, row.get("tmdbEpisodeNumber").getAsInt());
+        assertEquals("2019", row.get("year").getAsString());
+    }
+
     @Test public void importsNewAndCrossEpisodePcHistoryForLanAndPublicSourcesWithoutDigestUrl() throws Exception {
         String lanUrl = "http://192.168.50.3:8080/tv.json?token=secret-lan";
         String lanDigest = WebDavPcSyncCodec.sourceDigest(lanUrl);
@@ -107,9 +132,9 @@ public class WebDavPcDataAdapterTest {
         HistoryItem olderEpisode = new HistoryItem(SOURCE_DIGEST, "demo", "show", "Synthetic film", "", "lineA", "Episode 1", EPISODE_DIGEST,
                 15_000L, 94_000L, 2000, false, "", 0, "");
         HistoryItem newerEpisode = new HistoryItem(SOURCE_DIGEST, "demo", "show", "Synthetic film", "", "lineB", "Episode 2", nextEpisodeDigest,
-                42_000L, 95_000L, 2600, false, "", 0, "");
+                42_000L, 95_000L, 2600, false, "2023", 42, "tv");
         HistoryItem newLanWork = new HistoryItem(lanDigest, "lan-site", "ep-lan", "LAN Drama", "", "lan-line", "第8集", nextEpisodeDigest,
-                18_000L, 84_000L, 2700, false, "", 0, "");
+                18_000L, 84_000L, 2700, false, "2019", 765, "tv");
         HistoryItem dormantWork = new HistoryItem(WebDavPcSyncCodec.sourceDigest("https://dormant.example.net/vod"),
                 "demo", "dormant-show", "Dormant", "", "direct", "Ep 1", EPISODE_DIGEST, 5_000L, 90_000L, 2800, false, "", 0, "");
         WebDavPcSyncDocument remote = document(olderEpisode, newerEpisode, newLanWork, dormantWork);
@@ -121,6 +146,8 @@ public class WebDavPcDataAdapterTest {
         assertEquals("demo@@@show@@@73", upgraded.get("key").getAsString());
         assertEquals("lineB", upgraded.get("vodFlag").getAsString());
         assertEquals("Episode 2", upgraded.get("vodRemarks").getAsString());
+        assertEquals("2023", WebDavDataCodec.text(upgraded, "year"));
+        assertEquals(42, upgraded.get("tmdbId").getAsInt());
         assertEquals("", upgraded.get("episodeUrl").getAsString());
         assertEquals(42_000L, upgraded.get("position").getAsLong());
         assertEquals(2600L, upgraded.get("createTime").getAsLong());
@@ -131,6 +158,8 @@ public class WebDavPcDataAdapterTest {
         assertEquals("lan-site@@@ep-lan@@@74", created.get("key").getAsString());
         assertEquals(74, created.get("cid").getAsInt());
         assertEquals("LAN Drama", created.get("vodName").getAsString());
+        assertEquals("tv", created.get("mediaType").getAsString());
+        assertEquals(765, created.get("tmdbId").getAsInt());
         assertEquals("lan-line", created.get("vodFlag").getAsString());
         assertEquals("第8集", created.get("vodRemarks").getAsString());
         assertEquals("", created.get("episodeUrl").getAsString());
