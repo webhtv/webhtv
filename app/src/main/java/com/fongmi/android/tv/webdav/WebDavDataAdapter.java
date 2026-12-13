@@ -232,9 +232,8 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 boolean selected = kind.equals("pref") ? prefSelected(text(row, "name"), owner, scope) : scope.contains(owner) || partial;
                 if (owner == null || basis.module != owner || !selected || !key.equals(identity(kind, row, source))) throw new IllegalArgumentException("Item outside selected scope");
                 if (owner == WebDavModule.HISTORY && !historyAllowed()) throw new IllegalStateException("History disabled");
-                Set<WebDavModule> itemScope = Collections.singleton(owner);
-                WebDavSnapshot now = captureInside(itemScope);
-                if (!(partial ? now.canRead(key, owner) : now.completeModules.contains(owner)) || !same(prior, now.items.get(key), true))
+                WebDavItem current = captureOneItem(kind, owner, key, row);
+                if (!same(prior, current, true))
                     throw new IllegalStateException("Local value changed");
                 requireAllowed();
                 if (kind.equals("pref")) {
@@ -269,14 +268,80 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 store.put(kind, local, existing);
                     }
                 }
-                WebDavSnapshot confirmed = captureInside(itemScope);
-                WebDavItem after = confirmed.items.get(key);
-                if (!same(desired, after, false) || partial && (!confirmed.canRead(key, owner) || !sameBinding(prior, after)))
+                WebDavItem after = captureOneItem(kind, owner, key, row);
+                if (!same(desired, after, false) || partial && (after == null || after.binding.isEmpty() || !sameBinding(prior, after)))
                     throw new IllegalStateException("Stored value not confirmed");
                 requireAllowed();
                 applied.add(key);
             });
-        } catch (Exception e) { applied.remove(key); warnings.add("Data item pending (" + key.substring(0, Math.min(24, key.length())) + "): " + safeReason(e)); }
+        } catch (Exception e) {
+            applied.remove(key);
+            if (warnings.size() < 5 && (e instanceof IllegalStateException || e instanceof IllegalArgumentException)) {
+                try { android.util.Log.w("WebDAV", "apply_pending key=" + key.substring(0, Math.min(18, key.length())) + " msg=" + e.getMessage()); } catch (Throwable ignored) { }
+            }
+            warnings.add("Data item pending (" + key.substring(0, Math.min(24, key.length())) + "): " + safeReason(e));
+        }
+    }
+    private WebDavItem captureOneItem(String kind, WebDavModule owner, String key, JsonObject portableRow) throws Exception {
+        String generation = store.generation();
+        if (kind.equals("pref")) {
+            String name = text(portableRow, "name");
+            Map<String, ?> prefs = store.preferences();
+            if (!prefs.containsKey(name)) return null;
+            JsonObject typedRow = typed(name, prefs.get(name));
+            return new WebDavItem(key, owner, bytes(envelope("pref", typedRow, null, false)), 0, generation);
+        }
+        if (kind.equals("relay")) {
+            for (JsonObject candidate : store.relays()) {
+                if (key.equals(identity("relay", candidate, null)))
+                    return new WebDavItem(key, WebDavModule.REMOTE_RELAY, bytes(envelope("relay", candidate, null, false)), 0, "");
+            }
+            return null;
+        }
+        Map<Integer, JsonObject> configs = Collections.emptyMap();
+        if (kind.equals("History") || kind.equals("Keep") || kind.equals("Track")) {
+            configs = new LinkedHashMap<>();
+            for (JsonObject config : store.rows("Config")) configs.put(integer(config, "id"), config);
+        }
+        WebDavItem matched = null;
+        for (JsonObject original : store.rows(kind)) {
+            if (kind.equals("Config") && integer(original, "type") == 0
+                    && number(original, "time") == com.fongmi.android.tv.db.dao.ConfigDao.PC_CANDIDATE_TIME) continue;
+            JsonObject copy = new JsonObject();
+            for (String column : COLUMNS.get(kind)) copy.add(column, original.get(column));
+            JsonObject src = null; boolean suffix = false; String binding = generation;
+            if (kind.equals("Config") || kind.equals("Track") || kind.equals("Device")) copy.remove("id");
+            if (kind.equals("History") || kind.equals("Keep") && integer(copy, "type") == 0) {
+                JsonObject config = configs.get(integer(copy, "cid"));
+                if (config == null || text(config, "url").isEmpty()) {
+                    if (owner != WebDavModule.HISTORY) throw new IllegalStateException("Missing source");
+                    continue;
+                }
+                src = source(config); binding = sourceBinding(generation, config);
+                suffix = stripSuffix(copy, integer(original, "cid"));
+                copy.remove("cid");
+            } else if (kind.equals("Keep")) {
+                copy.remove("cid");
+            } else if (kind.equals("Track")) {
+                String rawKey = text(copy, "key"); int at = rawKey.lastIndexOf(SYMBOL);
+                if (at >= 0) {
+                    try {
+                        int cid = Integer.parseInt(rawKey.substring(at + SYMBOL.length()));
+                        JsonObject config = configs.get(cid);
+                        if (config == null || text(config, "url").isEmpty()) throw new IllegalStateException("Missing track source");
+                        src = source(config); binding = sourceBinding(generation, config); suffix = stripSuffix(copy, cid);
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
+            if (kind.equals("Config") && text(copy, "url").isEmpty()) throw new IllegalStateException("Missing source URL");
+            if (kind.equals("Device") && (text(copy, "uuid").isEmpty() || text(copy, "name").isEmpty())) throw new IllegalStateException("Missing device identity");
+            if (!key.equals(identity(kind, copy, src))) continue;
+            JsonObject payload = envelope(kind, copy, src, suffix);
+            WebDavItem item = new WebDavItem(key, owner, bytes(payload), number(copy, "time") + number(copy, "createTime"), binding);
+            if (matched != null) throw new IllegalStateException("Ambiguous portable identity");
+            matched = item;
+        }
+        return matched;
     }
     private String safeReason(Exception e) {
         if (e instanceof IllegalStateException || e instanceof IllegalArgumentException) return "local change, protected data, or invalid payload";
