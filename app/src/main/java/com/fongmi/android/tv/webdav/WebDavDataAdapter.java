@@ -266,18 +266,47 @@ public final class WebDavDataAdapter implements WebDavAdapter {
 
     @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
         Set<String> applied = new LinkedHashSet<>(); List<String> warnings = new ArrayList<>();
-        List<String> keys = new ArrayList<>(deletes);
-        keys.sort((a, b) -> Boolean.compare(a.startsWith("db/config/"), b.startsWith("db/config/")));
-        for (String key : keys) applyOne(expected, key, null, applied, warnings);
-        keys = new ArrayList<>(upserts.keySet());
-        keys.sort((a, b) -> Boolean.compare(!a.startsWith("db/config/"), !b.startsWith("db/config/")));
-        for (String key : keys) applyOne(expected, key, upserts.get(key), applied, warnings);
+        List<String> deleteKeys = new ArrayList<>(deletes);
+        deleteKeys.sort((a, b) -> Boolean.compare(a.startsWith("db/config/"), b.startsWith("db/config/")));
+        List<String> upsertKeys = new ArrayList<>(upserts.keySet());
+        upsertKeys.sort((a, b) -> Boolean.compare(!a.startsWith("db/config/"), !b.startsWith("db/config/")));
+        List<String> dbDeletes = new ArrayList<>(), otherDeletes = new ArrayList<>();
+        for (String key : deleteKeys) { if (key.startsWith("db/")) dbDeletes.add(key); else otherDeletes.add(key); }
+        List<String> dbUpserts = new ArrayList<>(), otherUpserts = new ArrayList<>();
+        for (String key : upsertKeys) { if (key.startsWith("db/")) dbUpserts.add(key); else otherUpserts.add(key); }
+        for (String key : otherDeletes) applyOne(expected, key, null, applied, warnings);
+        if (dbDeletes.size() + dbUpserts.size() > 1) {
+            Set<String> batchApplied = new LinkedHashSet<>(applied);
+            try {
+                store.transaction(() -> {
+                    for (String key : dbDeletes) applyOneInside(expected, key, null, batchApplied);
+                    for (String key : dbUpserts) applyOneInside(expected, key, upserts.get(key), batchApplied);
+                });
+                applied.addAll(batchApplied);
+            } catch (Exception fallback) {
+                for (String key : dbDeletes) applyOne(expected, key, null, applied, warnings);
+                for (String key : dbUpserts) applyOne(expected, key, upserts.get(key), applied, warnings);
+            }
+        } else {
+            for (String key : dbDeletes) applyOne(expected, key, null, applied, warnings);
+            for (String key : dbUpserts) applyOne(expected, key, upserts.get(key), applied, warnings);
+        }
+        for (String key : otherUpserts) applyOne(expected, key, upserts.get(key), applied, warnings);
         return new WebDavApplyResult(applied, warnings);
     }
     private void applyOne(WebDavSnapshot expected, String key, WebDavItem desired, Set<String> applied, List<String> warnings) {
         if (!key.startsWith("db/") && !key.startsWith("pref/") && !key.startsWith("relay/")) return;
         try {
-            store.transaction(() -> {
+            store.transaction(() -> applyOneInside(expected, key, desired, applied));
+        } catch (Exception e) {
+            applied.remove(key);
+            if (warnings.size() < 5 && (e instanceof IllegalStateException || e instanceof IllegalArgumentException)) {
+                try { android.util.Log.w("WebDAV", "apply_pending key=" + key.substring(0, Math.min(18, key.length())) + " msg=" + e.getMessage()); } catch (Throwable ignored) { }
+            }
+            warnings.add("Data item pending (" + key.substring(0, Math.min(24, key.length())) + "): " + safeReason(e));
+        }
+    }
+    private void applyOneInside(WebDavSnapshot expected, String key, WebDavItem desired, Set<String> applied) throws Exception {
                 requireAllowed();
                 if (incognito()) throw new IllegalStateException("Privacy mode enabled");
                 Set<WebDavModule> scope = new LinkedHashSet<>(expected.completeModules);
@@ -346,14 +375,6 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                     throw new IllegalStateException("Stored value not confirmed");
                 requireAllowed();
                 applied.add(key);
-            });
-        } catch (Exception e) {
-            applied.remove(key);
-            if (warnings.size() < 5 && (e instanceof IllegalStateException || e instanceof IllegalArgumentException)) {
-                try { android.util.Log.w("WebDAV", "apply_pending key=" + key.substring(0, Math.min(18, key.length())) + " msg=" + e.getMessage()); } catch (Throwable ignored) { }
-            }
-            warnings.add("Data item pending (" + key.substring(0, Math.min(24, key.length())) + "): " + safeReason(e));
-        }
     }
     private WebDavItem captureOneItem(String kind, WebDavModule owner, String key, JsonObject portableRow) throws Exception {
         String generation = store.generation();

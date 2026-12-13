@@ -9,6 +9,34 @@ import static org.junit.Assert.*;
 import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 
 public class WebDavDataAdapterTest {
+    @Test public void batchDbApplyUsesSingleTransactionAndFallsBackPerItemOnFailure() throws Exception {
+        Store local = new Store(), remote = new Store();
+        config(local, 1, "https://example.invalid/source", 0);
+        config(remote, 7, "https://example.invalid/source", 0);
+        for (int i = 0; i < 20; i++) {
+            history(remote, 7);
+            remote.tables.get("History").get(i).addProperty("key", "site@@@ep-" + i + "@@@7");
+        }
+        WebDavSnapshot expected = capture(local, WebDavModule.HISTORY);
+        WebDavSnapshot incoming = capture(remote, WebDavModule.HISTORY);
+        local.transactions = 0;
+        WebDavApplyResult batch = new WebDavDataAdapter(local).apply(incoming.items, Collections.emptySet(), expected);
+        assertEquals(batch.warnings.toString(), 20, batch.applied.size());
+        assertEquals(1, local.transactions);
+        assertEquals(20, local.tables.get("History").size());
+        Store partial = new Store();
+        config(partial, 1, "https://example.invalid/source", 0);
+        WebDavSnapshot partialExpected = capture(partial, WebDavModule.HISTORY);
+        Map<String, WebDavItem> mixed = new LinkedHashMap<>(incoming.items);
+        mixed.put("db/history/invalid-key", new WebDavItem("db/history/invalid-key", WebDavModule.HISTORY, "{}".getBytes(StandardCharsets.UTF_8), 1, ""));
+        partial.transactions = 0;
+        WebDavApplyResult isolated = new WebDavDataAdapter(partial).apply(mixed, Collections.emptySet(), partialExpected);
+        assertEquals(20, isolated.applied.size());
+        assertEquals(1, isolated.warnings.size());
+        assertTrue(partial.transactions > 1);
+        assertEquals(20, partial.tables.get("History").size());
+    }
+
     @Test public void digestKeepsExactLowercaseSha256AcrossLocales() throws Exception {
         Locale before = Locale.getDefault();
         try {
@@ -286,8 +314,10 @@ public class WebDavDataAdapterTest {
         final Map<String,Object> prefs = new LinkedHashMap<>();
         final List<JsonObject> relay = new ArrayList<>(); final Map<String,WebDavJsonMaster.HistoryDeletion> events=new TreeMap<>();
         int next = 100; boolean blocked; String generation = "database:one";
+        int transactions;
         Store() { for (String table : COLUMNS.keySet()) tables.put(table,new ArrayList<>()); prefs.put("viewing_record_sync_enabled", true); }
         public void transaction(Work work) throws Exception {
+            transactions++;
             Map<String,List<JsonObject>> before = new LinkedHashMap<>();
             for (String table:tables.keySet()) before.put(table,rows(table));
             try { work.run(); } catch(Exception e) { tables.clear();tables.putAll(before);throw e; }
