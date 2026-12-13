@@ -284,6 +284,8 @@ public final class WebDavTransport {
     private interface ResponseReader<T> { T read(Response response) throws IOException; }
 
     private <T> T exchange(Stage stage, Request request, WebDavCrypto.Check check, ResponseReader<T> reader) throws IOException {
+        int maxAttempts = stage == Stage.READ_INDEX && "GET".equals(request.method()) ? 2 : 1;
+        for (int attempt = 0; ; attempt++) {
         Call call = null;
         int status = 0;
         try {
@@ -303,10 +305,15 @@ public final class WebDavTransport {
             throw e;
         } catch (IOException e) {
             Reason reason = cancellationRequested() ? Reason.CANCELLED : WebDavDiagnostic.networkReason(e);
+            if (attempt + 1 < maxAttempts && reason == Reason.NETWORK && status == 0 && !cancellationRequested()) {
+                logNetwork(stage, e);
+                continue;
+            }
             if (reason == Reason.NETWORK) logNetwork(stage, e);
             throw failure(stage, reason, status, Etag.NOT_CHECKED);
         } finally {
             if (call != null) active.compareAndSet(call, null);
+        }
         }
     }
 
