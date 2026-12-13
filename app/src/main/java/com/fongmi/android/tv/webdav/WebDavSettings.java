@@ -111,6 +111,9 @@ public final class WebDavSettings {
     }
     public static void save(Options value) throws Exception {
         Options checked = validate(value);
+        synchronized (WebDavSettings.class) {
+            if (checked.equals(get())) return;
+        }
         WebDavSyncManager.get().cancel();
         boolean modeChanged;
         synchronized (WebDavSettings.class) {
