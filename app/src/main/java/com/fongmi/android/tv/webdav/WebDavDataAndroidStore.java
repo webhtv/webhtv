@@ -102,6 +102,8 @@ final class WebDavDataAndroidStore implements WebDavDataStore {
     @Override public void preference(String key, Object value, Object expected, Runnable guard) {
         SharedPreferences target = prefs();
         synchronized (target) {
+        Object current = target.getAll().get(key);
+        if (Objects.equals(current, value) && Objects.equals(current, expected)) { guard.run(); return; }
         SharedPreferences.Editor edit = target.edit();
         if (value == null) edit.remove(key);
         else if (value instanceof String) edit.putString(key, (String)value);
