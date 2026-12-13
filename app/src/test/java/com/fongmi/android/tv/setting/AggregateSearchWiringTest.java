@@ -71,6 +71,13 @@ public class AggregateSearchWiringTest {
         assertTrue(mbCollectMenu.contains("android:id=\"@+id/action_aggregate\""));
         assertTrue(mbCollect.contains("SearchResultAggregator.aggregate("));
         assertTrue(mbCollect.contains("AggregateSourceDialog.show(this,"));
+
+        String sourceRowXml = read("app/src/main/res/layout/adapter_aggregate_source.xml");
+        String sourceDialog = read("app/src/main/java/com/fongmi/android/tv/ui/dialog/AggregateSourceDialog.java");
+        assertTrue("aggregate source row must not hardcode focusableInTouchMode=true for mobile first-tap",
+                !sourceRowXml.contains("focusableInTouchMode=\"true\""));
+        assertTrue("aggregate source row must gate focusableInTouchMode by !Util.isMobile()",
+                sourceDialog.contains("setFocusableInTouchMode(!Util.isMobile())"));
     }
 
     @Test

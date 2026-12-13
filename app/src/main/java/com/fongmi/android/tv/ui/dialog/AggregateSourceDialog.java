@@ -25,6 +25,7 @@ import com.fongmi.android.tv.databinding.DialogAggregateSourceBinding;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
@@ -191,6 +192,7 @@ public class AggregateSourceDialog extends BaseAlertDialog {
             Holder(@NonNull AdapterAggregateSourceBinding binding) {
                 super(binding.getRoot());
                 this.binding = binding;
+                binding.getRoot().setFocusableInTouchMode(!Util.isMobile());
                 binding.name.setMarqueeRepeatLimit(-1);
                 binding.getRoot().setOnFocusChangeListener((v, hasFocus) -> {
                     binding.name.setEllipsize(hasFocus ? TextUtils.TruncateAt.MARQUEE : TextUtils.TruncateAt.END);

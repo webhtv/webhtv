@@ -41,4 +41,7 @@
   - `mobileArm64_v8aDebug` 编译 + 6 个测试类 **66/66 通过**（0 失败，含 `SearchResultAggregatorTest:7`、`SearchScopePolicyTest:4`、`AggregateSearchWiringTest:3`、`SearchResultLayoutTest:15`、`SearchScopePopupLayoutTest:4`、`GlobalHistoryResumeSourceTest:33`）。
   - `git diff --check` 通过，无空白字符违规。
   - 顺带记录的无关基线项（均未触及对应文件）：`SearchFieldFocusStateTest` 因宿主机 Robolectric 缺少 `conscrypt_jni` 失败；`TmdbDetailActivityLayoutTest` 中 8 项基线断言失败（190/198 通过，且与 `CollectActivity` 相关的全部断言通过）。
+- **5555 模拟器真机实测验证（2026-12-13，`192.168.50.3:5555`，`mobileArm64_v8aDebug`）**：
+  - 实测捕获并修复 1 处真实触屏缺陷：`adapter_aggregate_source.xml` 静态声明 `focusableInTouchMode="true"` 导致手机端弹窗列表首次点击仅获焦不触发 `onClick`；已对齐仓库 `4a9b8f6ad` 约定改为 `clickable="true"` + `setFocusableInTouchMode(!Util.isMobile())`，并补充 `AggregateSearchWiringTest` 源码守卫。
+  - 修复重装后完成全链路实测：设置页「聚合搜索」入口与摘要 (`全站 · 平铺` / `全站 · 合并同名`)、`AggregateSearchDialog` 双开关与「管理参与搜索站点 (226/238)」跳转 `SiteDialog`、`search_aggregate=false` 时搜索页默认「当前站」且单站结果自动隐藏合并按钮、`search_aggregate=true` 时默认「全部」、226 站并发搜索《云秀行》合并为 `15个源` 卡片、`已聚合`↔`聚合` 一键平铺/合并切换、`AggregateSourceDialog` 展示全部 15 个来源，以及手机端首次单击 `热播[采][广]` 立即进入 `TmdbDetailActivity`（零崩溃）。
 - **回滚**：通过本次 `task_guard` 生成的原子提交与 `recovery/AGG-SEARCH-01/*` 恢复 tag 可一键 `git revert` 回滚，且两个新增偏好键默认值与旧行为完全一致，无数据库 schema 变更。
