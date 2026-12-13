@@ -1,7 +1,9 @@
 package com.fongmi.android.tv.playback;
 
+import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.PlaybackDeleteTombstone;
 import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.db.dao.HistoryDeletionEventDao;
 import com.fongmi.android.tv.db.dao.PlaybackDeleteTombstoneDao;
 
 import java.nio.charset.StandardCharsets;
@@ -21,27 +23,40 @@ public final class PlaybackDeleteTombstoneStore {
     private PlaybackDeleteTombstoneStore() {
     }
 
-    public static synchronized List<PlaybackDeleteTombstone> snapshot() {
-        PlaybackDeleteTombstoneDao dao = dao();
-        preservePortableEvents(dao.findAll());
-        dao.deleteBefore(System.currentTimeMillis() - RETENTION_MS);
-        return new ArrayList<>(dao.findAll());
+    public static List<PlaybackDeleteTombstone> snapshot() {
+        AppDatabase db = AppDatabase.get();
+        // History writes already own the Room transaction. Never take a second monitor around database I/O.
+        if (db.inTransaction()) return snapshot(db);
+        return db.runInTransaction(() -> snapshot(db));
     }
 
-    public static synchronized void record(PlaybackProgressDeleteInput input, int cid, RemoteSyncConfig filter) {
-        if (input == null) return;
-        List<PlaybackDeleteTombstone> items = new ArrayList<>();
-        append(items, input, cid, filter);
-        preservePortableEvents(items, cid);
-        persist(items);
+    private static List<PlaybackDeleteTombstone> snapshot(AppDatabase db) {
+        PlaybackDeleteTombstoneDao dao = db.getPlaybackDeleteTombstoneDao();
+        List<PlaybackDeleteTombstone> all = dao.findAll();
+        if (all.isEmpty()) return all;
+        long cutoff = System.currentTimeMillis() - RETENTION_MS;
+        // The DAO orders newest first. Archive old entries before pruning them.
+        int active = all.size();
+        while (active > 0 && all.get(active - 1).deletedAt < cutoff) active--;
+        if (active < all.size()) {
+            preservePortableEvents(all.subList(active, all.size()), -1);
+            dao.deleteBefore(cutoff);
+        }
+        return active == all.size() ? all : new ArrayList<>(all.subList(0, active));
     }
 
-    public static synchronized void recordAll(List<PlaybackProgressDeleteInput> inputs, int cid, RemoteSyncConfig filter) {
+    public static void record(PlaybackProgressDeleteInput input, int cid, RemoteSyncConfig filter) {
+        if (input != null) recordAll(List.of(input), cid, filter);
+    }
+
+    public static void recordAll(List<PlaybackProgressDeleteInput> inputs, int cid, RemoteSyncConfig filter) {
         if (inputs == null || inputs.isEmpty()) return;
         List<PlaybackDeleteTombstone> items = new ArrayList<>();
-        for (PlaybackProgressDeleteInput input : inputs) append(items, input, cid, filter);
-        preservePortableEvents(items, cid);
-        persist(items);
+        for (PlaybackProgressDeleteInput input : inputs) if (input != null) append(items, input, cid, filter);
+        if (items.isEmpty()) return;
+        AppDatabase db = AppDatabase.get();
+        if (db.inTransaction()) persist(items, cid);
+        else db.runInTransaction(() -> persist(items, cid));
     }
 
     public static long latest(List<PlaybackDeleteTombstone> tombstones, String configKey, int cid,
@@ -141,15 +156,13 @@ public final class PlaybackDeleteTombstoneStore {
         return !empty(tombstone.historyKey) && Objects.equals(tombstone.historyKey, historyKey);
     }
 
-    private static void persist(List<PlaybackDeleteTombstone> items) {
-        if (items == null || items.isEmpty()) return;
+    private static void persist(List<PlaybackDeleteTombstone> items, int cid) {
+        preservePortableEvents(items, cid);
         PlaybackDeleteTombstoneDao dao = dao();
-        preservePortableEvents(items);
         for (PlaybackDeleteTombstone item : items) {
             PlaybackDeleteTombstone existing = dao.find(item.id);
             if (newest(existing, item) == item) dao.insertOrUpdate(item);
         }
-        dao.deleteBefore(System.currentTimeMillis() - RETENTION_MS);
     }
 
     static PlaybackDeleteTombstone newest(PlaybackDeleteTombstone existing, PlaybackDeleteTombstone incoming) {
@@ -158,18 +171,27 @@ public final class PlaybackDeleteTombstoneStore {
         return incoming;
     }
 
-    private static void preservePortableEvents(List<PlaybackDeleteTombstone> tombstones) { preservePortableEvents(tombstones, -1); }
+    private static boolean matchesConfig(Config config, String identity) {
+        String key = PlaybackConfigIdentity.normalizeKey(identity);
+        if (key.isEmpty()) return false;
+        if (key.equals(PlaybackConfigIdentity.normalizeKey(config.getInterfaceKey()))) return true;
+        for (String url : config.getUrls()) if (key.equals(PlaybackConfigIdentity.keyForUrl(url))) return true;
+        return config.getLegacyConfigKeys().contains(key);
+    }
+
     private static void preservePortableEvents(List<PlaybackDeleteTombstone> tombstones, int cid) {
-        if (tombstones == null || tombstones.isEmpty()) return;
-        com.fongmi.android.tv.db.AppDatabase database = AppDatabase.get();
-        List<com.fongmi.android.tv.bean.Config> configs = database.getConfigDao().findAll();
-        com.fongmi.android.tv.db.dao.HistoryDeletionEventDao eventDao = database.getHistoryDeletionEventDao();
+        AppDatabase database = AppDatabase.get();
+        List<Config> configs = database.getConfigDao().findAll();
+        HistoryDeletionEventDao eventDao = database.getHistoryDeletionEventDao();
         for (PlaybackDeleteTombstone tombstone : tombstones) {
-            com.fongmi.android.tv.bean.Config source = null;
-            for (com.fongmi.android.tv.bean.Config config : configs) {
-                if (cid >= 0 ? config.getId() == cid : Objects.equals(tombstone.configKey, configIdentity(PlaybackConfigIdentity.keyForUrl(config.getUrl()), config.getId()))) {
-                    if (source != null) { source=null; break; }
-                    source=config;
+            Config source = null;
+            for (Config config : configs) {
+                if (cid >= 0 ? config.getId() == cid : matchesConfig(config, tombstone.configKey)) {
+                    if (source != null) {
+                        source = null;
+                        break;
+                    }
+                    source = config;
                 }
             }
             if (source == null || empty(source.getSyncIdentity())) continue;
