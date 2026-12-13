@@ -34,9 +34,7 @@ final class WebDavDataCodec {
     static String digest(String value) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder out = new StringBuilder();
-            for (byte b : bytes) out.append(String.format(Locale.ROOT, "%02x", b & 255));
-            return out.toString();
+            return WebDavJournal.hex(bytes);
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
     static JsonObject source(JsonObject config) {

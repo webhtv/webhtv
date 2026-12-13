@@ -9,6 +9,56 @@ import static org.junit.Assert.*;
 import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 
 public class WebDavDataAdapterTest {
+    @Test public void digestKeepsExactLowercaseSha256AcrossLocales() throws Exception {
+        Locale before = Locale.getDefault();
+        try {
+            for (Locale locale : Arrays.asList(Locale.ROOT, Locale.forLanguageTag("ar"), Locale.forLanguageTag("tr"))) {
+                Locale.setDefault(locale);
+                for (String value : Arrays.asList("", "abc", "来源/一@@@2", "\u0000\u00ff")) {
+                    byte[] expected = java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : expected) hex.append(String.format(Locale.ROOT, "%02x", b & 255));
+                    assertEquals(hex.toString(), digest(value));
+                }
+            }
+        } finally { Locale.setDefault(before); }
+    }
+
+    @Test public void sameAddressWithDifferentSourceIdentityCannotBeSilentlyAcknowledged() throws Exception {
+        Store local = new Store(), remote = new Store();
+        config(local, 1, "https://example.invalid/source", 0);
+        config(remote, 7, "https://example.invalid/source", 0);
+        local.tables.get("Config").get(0).addProperty("syncIdentity", "device-local");
+        remote.tables.get("Config").get(0).addProperty("syncIdentity", "device-remote");
+        history(remote, 7);
+        WebDavSnapshot incoming = capture(remote, WebDavModule.HISTORY);
+        WebDavApplyResult result = new WebDavDataAdapter(local).apply(incoming.items, Collections.emptySet(), capture(local, WebDavModule.HISTORY));
+        assertEquals(0, result.applied.size());
+        assertEquals(1, result.warnings.size());
+        assertTrue(local.tables.get("History").isEmpty());
+        assertEquals("device-local", text(local.tables.get("Config").get(0), "syncIdentity"));
+    }
+
+    @Test public void oneHistoryUpdateLeavesOtherRowsAndSourceSuffixesUntouched() throws Exception {
+        Store local = new Store(), remote = new Store();
+        config(local, 1, "https://example.invalid/source", 0);
+        config(remote, 7, "https://example.invalid/source", 0);
+        for (int i = 0; i < 300; i++) {
+            history(local, 1);
+            local.tables.get("History").get(i).addProperty("key", "site@@@episode-" + i + "@@@1");
+        }
+        history(remote, 7);
+        remote.tables.get("History").get(0).addProperty("key", "site@@@episode-123@@@7");
+        remote.tables.get("History").get(0).addProperty("position", 999);
+        WebDavSnapshot before = capture(local, WebDavModule.HISTORY), incoming = capture(remote, WebDavModule.HISTORY);
+        WebDavApplyResult result = new WebDavDataAdapter(local).apply(incoming.items, Collections.emptySet(), before);
+        assertEquals(result.warnings.toString(), 1, result.applied.size());
+        assertEquals(300, local.tables.get("History").size());
+        for (JsonObject row : local.tables.get("History")) {
+            assertEquals(text(row, "key").equals("site@@@episode-123@@@1") ? 999 : 6, number(row, "position"));
+        }
+    }
+
     @Test public void stableUuidKeepsPortableKeysAcrossUrlChanges() throws Exception {
         Store store = new Store(); config(store, 7, "https://source/old", 0); history(store, 7);
         JsonObject config = store.tables.get("Config").get(0);

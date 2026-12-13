@@ -305,6 +305,10 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         }
         WebDavItem matched = null;
         for (JsonObject original : store.rows(kind)) {
+            if (kind.equals("History")) {
+                String target = text(portableRow, "key"), raw = text(original, "key");
+                if (!raw.equals(target) && !raw.equals(target + SYMBOL + integer(original, "cid"))) continue;
+            }
             if (kind.equals("Config") && integer(original, "type") == 0
                     && number(original, "time") == com.fongmi.android.tv.db.dao.ConfigDao.PC_CANDIDATE_TIME) continue;
             JsonObject copy = new JsonObject();
