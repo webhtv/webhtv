@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.adapter;
 
+import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.KeyEvent;
@@ -16,6 +17,7 @@ import com.fongmi.android.tv.databinding.AdapterSearchBinding;
 import com.fongmi.android.tv.databinding.AdapterSearchListBinding;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.SearchResultAggregator;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -89,6 +91,29 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         int start = this.items.size();
         this.items.addAll(source.subList(start, target));
         notifyItemRangeInserted(start, target - start);
+    }
+
+    public void syncSource(List<Vod> updated, int minVisibleCount) {
+        source.clear();
+        if (updated != null) source.addAll(updated);
+        int target = Math.min(source.size(), Math.max(this.items.size(), minVisibleCount));
+        int oldSize = this.items.size();
+        int common = Math.min(oldSize, target);
+        for (int i = 0; i < common; i++) {
+            Vod current = this.items.get(i);
+            Vod next = source.get(i);
+            if (!current.isSameItem(next) || !current.isSameContent(next)) {
+                this.items.set(i, next);
+                notifyItemChanged(i);
+            }
+        }
+        if (target > oldSize) {
+            this.items.addAll(source.subList(oldSize, target));
+            notifyItemRangeInserted(oldSize, target - oldSize);
+        } else if (target < oldSize) {
+            this.items.subList(target, oldSize).clear();
+            notifyItemRangeRemoved(target, oldSize - target);
+        }
     }
 
     public void clear() {
@@ -179,6 +204,7 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         private void initView(Vod item) {
             binding.name.setText(item.getName());
             binding.site.setText(item.getSiteName());
+            binding.site.setTypeface(SearchResultAggregator.isAggregatedId(item.getId()) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             binding.remark.setText(item.getRemarks());
             binding.site.setVisibility(item.getSiteVisible());
             binding.remark.setVisibility(item.getRemarkVisible());
@@ -211,6 +237,7 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         private void initView(Vod item) {
             binding.name.setText(item.getName());
             binding.site.setText(item.getSiteName());
+            binding.site.setTypeface(SearchResultAggregator.isAggregatedId(item.getId()) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             binding.remark.setText(item.getRemarks());
             binding.site.setVisibility(item.getSiteVisible());
             binding.remark.setVisibility(item.getRemarkVisible());
