@@ -287,7 +287,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         collectParams.topMargin = horizontal ? 0 : -ResUtil.dp2px(8);
         mBinding.collect.setLayoutParams(collectParams);
         setCollectLayoutManager(horizontal);
-        mBinding.collect.setPadding(ResUtil.dp2px(8), 0, horizontal ? ResUtil.dp2px(8) : 0, ResUtil.dp2px(8));
+        mBinding.collect.setPadding(ResUtil.dp2px(horizontal ? 12 : 8), ResUtil.dp2px(horizontal ? 4 : 0), horizontal ? ResUtil.dp2px(12) : 0, ResUtil.dp2px(horizontal ? 4 : 8));
 
         LinearLayoutCompat.LayoutParams resultParams = (LinearLayoutCompat.LayoutParams) mBinding.resultContainer.getLayoutParams();
         resultParams.width = horizontal ? ViewGroup.LayoutParams.MATCH_PARENT : 0;

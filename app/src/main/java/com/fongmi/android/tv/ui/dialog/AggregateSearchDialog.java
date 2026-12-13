@@ -21,6 +21,7 @@ import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.SearchScopePolicy;
+import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
@@ -110,6 +111,7 @@ public class AggregateSearchDialog extends BaseAlertDialog {
     protected void initView() {
         defaultAll = Setting.isAggregateSearch();
         mergeResult = Setting.isAggregateSearchMerge();
+        binding.manageSites.setFocusableInTouchMode(!Util.isMobile());
         updateButton(binding.defaultAll, defaultAll);
         updateButton(binding.mergeResult, mergeResult);
         updateSiteCount();
@@ -143,8 +145,8 @@ public class AggregateSearchDialog extends BaseAlertDialog {
     }
 
     private void updateButton(MaterialButton button, boolean enabled) {
+        button.setChecked(enabled);
         button.setText(enabled ? R.string.setting_enable : R.string.setting_disable);
-        button.setAlpha(enabled ? 1.0f : 0.65f);
     }
 
     private void updateSiteCount() {
@@ -153,9 +155,12 @@ public class AggregateSearchDialog extends BaseAlertDialog {
         int total = SearchScopePolicy.countVisibleSites(sites);
         int searchable = SearchScopePolicy.countSearchableSites(sites);
         if (total > 0) {
-            binding.manageSites.setText(getString(R.string.setting_aggregate_search_sites_count, searchable, total));
+            binding.manageSitesCount.setText(searchable + " / " + total);
+            binding.manageSitesCount.setVisibility(View.VISIBLE);
+            binding.manageSites.setContentDescription(getString(R.string.setting_aggregate_search_sites_count, searchable, total));
         } else {
-            binding.manageSites.setText(R.string.setting_aggregate_search_sites);
+            binding.manageSitesCount.setVisibility(View.GONE);
+            binding.manageSites.setContentDescription(getString(R.string.setting_aggregate_search_sites));
         }
     }
 

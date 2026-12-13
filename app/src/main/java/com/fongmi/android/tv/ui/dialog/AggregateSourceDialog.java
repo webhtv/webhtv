@@ -105,7 +105,7 @@ public class AggregateSourceDialog extends BaseAlertDialog {
         window.getDecorView().setPadding(0, 0, 0, 0);
         params.width = (int) (DialogSafeArea.width(requireActivity(), window) * (land ? 0.54f : 0.92f));
         int maxHeight = (int) (DialogSafeArea.height(requireActivity(), window) * (land ? 0.80f : 0.76f));
-        int desiredHeight = ResUtil.dp2px(164) + Math.max(1, items.size()) * ResUtil.dp2px(92);
+        int desiredHeight = ResUtil.dp2px(176) + Math.max(1, items.size()) * ResUtil.dp2px(88);
         params.height = Math.min(maxHeight, desiredHeight);
         window.setAttributes(params);
         window.setLayout(params.width, params.height);
@@ -117,7 +117,7 @@ public class AggregateSourceDialog extends BaseAlertDialog {
         binding.subtitle.setText(getString(R.string.search_aggregate_sources_subtitle, items.size()));
         binding.recycler.setItemAnimator(null);
         binding.recycler.setLayoutManager(new LinearLayoutManager(requireContext()));
-        binding.recycler.setAdapter(adapter = new SourceAdapter(items, item -> {
+        binding.recycler.setAdapter(adapter = new SourceAdapter(title, items, item -> {
             dismissAllowingStateLoss();
             if (listener != null) listener.onSelect(item);
         }));
@@ -136,10 +136,12 @@ public class AggregateSourceDialog extends BaseAlertDialog {
 
     private static final class SourceAdapter extends RecyclerView.Adapter<SourceAdapter.Holder> {
 
+        private final String dialogTitle;
         private final List<Vod> data = new ArrayList<>();
         private final Listener listener;
 
-        SourceAdapter(List<Vod> initial, Listener listener) {
+        SourceAdapter(String dialogTitle, List<Vod> initial, Listener listener) {
+            this.dialogTitle = dialogTitle == null ? "" : dialogTitle.trim();
             if (initial != null) data.addAll(initial);
             this.listener = listener;
         }
@@ -177,7 +179,7 @@ public class AggregateSourceDialog extends BaseAlertDialog {
 
         @Override
         public void onBindViewHolder(@NonNull Holder holder, int position) {
-            holder.bind(data.get(position), listener);
+            holder.bind(dialogTitle, data.get(position), listener);
         }
 
         @Override
@@ -193,17 +195,20 @@ public class AggregateSourceDialog extends BaseAlertDialog {
                 super(binding.getRoot());
                 this.binding = binding;
                 binding.getRoot().setFocusableInTouchMode(!Util.isMobile());
-                binding.name.setMarqueeRepeatLimit(-1);
+                binding.site.setMarqueeRepeatLimit(-1);
                 binding.getRoot().setOnFocusChangeListener((v, hasFocus) -> {
-                    binding.name.setEllipsize(hasFocus ? TextUtils.TruncateAt.MARQUEE : TextUtils.TruncateAt.END);
-                    binding.name.setSelected(hasFocus);
+                    binding.site.setEllipsize(hasFocus ? TextUtils.TruncateAt.MARQUEE : TextUtils.TruncateAt.END);
+                    binding.site.setSelected(hasFocus);
                 });
             }
 
-            void bind(Vod item, Listener listener) {
-                binding.name.setText(item.getName());
-                binding.site.setText(item.getSiteName());
-                binding.site.setVisibility(item.getSiteVisible());
+            void bind(String dialogTitle, Vod item, Listener listener) {
+                String siteName = item.getSiteName();
+                String vodName = item.getName();
+                binding.site.setText(TextUtils.isEmpty(siteName) ? vodName : siteName);
+                boolean showVariantName = !TextUtils.isEmpty(vodName) && !vodName.equalsIgnoreCase(dialogTitle) && !TextUtils.isEmpty(siteName);
+                binding.name.setText(vodName);
+                binding.name.setVisibility(showVariantName ? View.VISIBLE : View.GONE);
                 binding.remark.setText(item.getRemarks());
                 binding.remark.setVisibility(item.getRemarkVisible());
                 binding.getRoot().setOnClickListener(v -> {

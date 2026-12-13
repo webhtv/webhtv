@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.adapter;
 
+import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.KeyEvent;
@@ -16,6 +17,7 @@ import com.fongmi.android.tv.databinding.AdapterSearchBinding;
 import com.fongmi.android.tv.databinding.AdapterSearchListBinding;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.SearchResultAggregator;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -202,6 +204,7 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         private void initView(Vod item) {
             binding.name.setText(item.getName());
             binding.site.setText(item.getSiteName());
+            binding.site.setTypeface(SearchResultAggregator.isAggregatedId(item.getId()) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             binding.remark.setText(item.getRemarks());
             binding.site.setVisibility(item.getSiteVisible());
             binding.remark.setVisibility(item.getRemarkVisible());
@@ -234,6 +237,7 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         private void initView(Vod item) {
             binding.name.setText(item.getName());
             binding.site.setText(item.getSiteName());
+            binding.site.setTypeface(SearchResultAggregator.isAggregatedId(item.getId()) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             binding.remark.setText(item.getRemarks());
             binding.site.setVisibility(item.getSiteVisible());
             binding.remark.setVisibility(item.getRemarkVisible());

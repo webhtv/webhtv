@@ -78,6 +78,18 @@ public class AggregateSearchWiringTest {
                 !sourceRowXml.contains("focusableInTouchMode=\"true\""));
         assertTrue("aggregate source row must gate focusableInTouchMode by !Util.isMobile()",
                 sourceDialog.contains("setFocusableInTouchMode(!Util.isMobile())"));
+
+        String collectChipXml = read("app/src/mobile/res/layout/adapter_collect.xml");
+        assertTrue("mobile collect chip must use pill drawable matching home tabs",
+                collectChipXml.contains("@drawable/shape_item_round"));
+        assertTrue("mobile collect chip must disable extra font padding to avoid bottom descender clipping",
+                collectChipXml.contains("android:includeFontPadding=\"false\""));
+        assertTrue("mobile collect chip must keep selector_text for wallpaper contrast",
+                collectChipXml.contains("@color/selector_text"));
+
+        String aggDialogXml = read("app/src/main/res/layout/dialog_aggregate_search.xml");
+        assertTrue("aggregate search toggles must use checkable primary-checked state styling",
+                aggDialogXml.contains("android:checkable=\"true\"") && aggDialogXml.contains("@color/dialog_toggle_button_bg"));
     }
 
     @Test
