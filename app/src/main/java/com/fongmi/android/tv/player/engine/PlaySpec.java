@@ -8,6 +8,7 @@ import androidx.media3.common.MediaMetadata;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.bean.Drm;
 import com.fongmi.android.tv.bean.Result;
+import androidx.media3.common.C;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlaybackRoute;
@@ -228,8 +229,13 @@ public class PlaySpec {
     public void setSub(Sub sub) {
         if (sub == null || sub.isEmpty()) return;
         if (subs == null) subs = new ArrayList<>();
-        subs.remove(sub);
+        subs.removeIf(item -> item == null || item.isEmpty() || sub.equals(item));
+        clearForcedSubtitles();
         subs.add(0, sub);
+    }
+
+    private void clearForcedSubtitles() {
+        for (Sub item : subs) if (item.isForced()) item.setFlag(C.SELECTION_FLAG_AUTOSELECT);
     }
 
     public void setDanmaku(Danmaku item) {

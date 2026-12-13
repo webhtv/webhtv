@@ -31,5 +31,6 @@
     <string name="subtitle_search_episode">Episode</string>
     <string name="subtitle_search_episode_invalid">Enter an episode number or a season and episode, such as 5 or S02E05.</string>
     <string name="subtitle_search_failed_sources">Could not search %1$s</string>
+    <string name="error_subtitle_add">Unable to add the subtitle to the current video</string>
 
 </resources>

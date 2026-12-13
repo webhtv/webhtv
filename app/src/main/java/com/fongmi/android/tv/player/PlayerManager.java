@@ -193,6 +193,7 @@ public class PlayerManager implements ParseCallback {
     private SubtitleReload subtitleReload;
     private Track pendingSecondarySubtitle;
     private boolean skipPersistedTextTrackRestore;
+    private long subtitleSelectionRevision;
     private final PlaybackAutoContextStore playbackAutoContextStore;
     private final PlaybackTelemetryCoordinator playbackTelemetryCoordinator;
     private final PlaybackProfileAbCoordinator playbackProfileAbCoordinator;
@@ -651,6 +652,8 @@ public class PlayerManager implements ParseCallback {
 
     private void stopSubtitlePlayback() {
         playbackStopped = true;
+        subtitleSelectionRevision++;
+        if (engine != null) engine.cancelPendingSubtitleSelection();
         if (subtitleReload != null) prepareSeq++;
         releaseSubtitles();
         notifyPlaybackTraceListeners();
@@ -1069,22 +1072,51 @@ public class PlayerManager implements ParseCallback {
 
     public void setSub(Sub sub) {
         if (sub == null || sub.isEmpty() || spec == null || engine == null || !isSubtitlePlaybackActive()) return;
-        long position = isVod() ? getPosition() : C.TIME_UNSET;
-        Track secondary = currentSecondarySubtitle();
-        boolean inserted = spec.getSubs() == null || !spec.getSubs().contains(sub);
+        engine.cancelPendingSubtitleSelection();
+        PlaySpec current = spec;
+        String playbackId = getSubtitlePlaybackId();
+        long revision = ++subtitleSelectionRevision;
         File file = new File(sub.getUrl());
         File pin = file.isAbsolute() && retainedSubtitles.add(file) ? file : null;
         if (pin != null) SubtitleArchive.retain(pin);
-        subtitleOwner = spec;
-        SubtitleReload reload = new SubtitleReload(spec, sub, pin, inserted, position, secondary);
+        subtitleOwner = current;
+        PlayerEngine.SubtitleAddition addition = engine.addSubtitle(sub, added -> {
+            if (spec != current || !playbackId.equals(getSubtitlePlaybackId())
+                    || subtitleSelectionRevision != revision || !isSubtitlePlaybackActive()) {
+                releaseSubtitlePin(pin);
+                return;
+            }
+            if (added) {
+                current.setSub(sub);
+                mpvExplicitSubtitlePreference = true;
+                if (callback != null) callback.onTracksChanged();
+            } else {
+                releaseSubtitlePin(pin);
+                Notify.show(R.string.error_subtitle_add);
+            }
+        });
+        if (addition == PlayerEngine.SubtitleAddition.SUBMITTED) return;
+        if (addition == PlayerEngine.SubtitleAddition.REJECTED) {
+            releaseSubtitlePin(pin);
+            Notify.show(R.string.error_subtitle_add);
+            return;
+        }
+        long position = isVod() ? getPosition() : C.TIME_UNSET;
+        Track secondary = currentSecondarySubtitle();
+        boolean inserted = current.getSubs() == null || !current.getSubs().contains(sub);
+        SubtitleReload reload = new SubtitleReload(current, sub, pin, inserted, position, secondary);
         subtitleReload = reload;
         try {
-            spec.setSub(sub);
+            current.setSub(sub);
             setMediaItem();
         } catch (RuntimeException e) {
             rollbackSubtitle(reload);
             throw e;
         }
+    }
+
+    private void releaseSubtitlePin(@Nullable File pin) {
+        if (pin != null && retainedSubtitles.remove(pin)) SubtitleArchive.release(pin);
     }
 
     private Track currentSecondarySubtitle() {
@@ -1531,6 +1563,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setTrack(List<Track> tracks) {
+        if (tracks != null && tracks.stream().anyMatch(track -> track != null && track.getType() == C.TRACK_TYPE_TEXT)) {
+            subtitleSelectionRevision++;
+            if (engine != null) engine.cancelPendingSubtitleSelection();
+        }
         mpvExplicitSubtitlePreference = hasRequestedSubtitle(tracks);
         if (mpvExplicitSubtitlePreference && engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
             mpv.retainSubtitleSurfaceForCurrentItem();
@@ -1673,6 +1709,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void resetTrack() {
+        subtitleSelectionRevision++;
+        if (engine != null) engine.cancelPendingSubtitleSelection();
         engine.resetTrack();
     }
 

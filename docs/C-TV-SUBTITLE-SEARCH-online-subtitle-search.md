@@ -6,9 +6,9 @@
 - 基线：`Silent1566@72cdffe646537cb136695c3e4f02ae7135236d86`；保护既有脏路径 `app/.cxx/`（35 项）。
 - 上游对照冻结：`https://github.com/FongMi/TV`，`fongmi@e31a664b0fe55dcce2a60de711247c4599d6168d`（2026-12-10，v5.9.3），访问日期 2026-12-13。
 - 守卫会话：`C-TV-SUBTITLE-SEARCH`（mode=`upstream`）。
-- 当前阶段为在线字幕搜索、MPV 外挂加载与同一字幕重选。5557 上的 MPV / HLS 手机端已完成实际选轨验证，详见 Checkpoint 3。
-- 本次修复的回滚基线为 `f7d00f29f00017e20fd712c963d93c4e5bb4aaa6`。可单独回退 `C-TV-SUBTITLE-SEARCH-ASS-RESELECT` 对应的提交。恢复标签位于 `recovery/C-TV-SUBTITLE-SEARCH-ASS-RESELECT/`。
-- 下一步为后续排期时单独评估 MPV 播放中动态添加字幕，降低切换时的缓冲。
+- 当前阶段：在线字幕搜索、服务管理、MPV 播放中零重载动态热挂/同源秒切/失败提示及 Exo 安全回退均已完成验收，详见 Checkpoint 4。
+- 回滚基线：`2fb99bc472b52b4a3e519e62b449bacb363e55dd`；本次动态热挂提交及 `recovery/C-TV-SUBTITLE-DYNAMIC-ADD/<timestamp>` 恢复标签可单步回退。
+- 下一步：在线字幕搜索与动态加载模块已闭环，后续按计划推进下一功能模块（点播目录、显式选集、相对封面与首页刷新）；Exo 免重载侧载待未来 Media3 升级阶段评估。
 
 ## 上游来源提交台账（完整 40 位 ID）
 
@@ -84,3 +84,17 @@
 - 重选同一 URL 原来不会更新列表顺序。21:45 重新点 SRT 后仍选中 ASS。`PlaySpec.setSub` 现在先移除同 URL 的旧项，再把本次选择置顶。`SubtitleArchive` 仅在应用管理的直接下载 `.ass` 文件精确匹配上述 UTF-16LE 残缺开头和脚本声明时补头。校验 HTTP 原始长度，补入的字节也计入 32 MiB 限额。保留原缓存，重新下载时生效。
 - 两个新增回归测试修复前均失败。修复后手机、电视 Arm64 Debug 各 8 类 47 项通过，无跳过、失败或错误。涵盖缓存、重选、MPV 加载及队列、原有外挂和同名文件、搜索归属与请求。
 - 手机包 SHA-256 `c22c2fed64665d212cb6efc408788b224b5bf3a6f5ff94b300be41b8dbbf422e` 与 5557 安装文件相同。原位更新前后 UID 和首次安装时间相同。线上迅雷搜索后，22:18 选 SRT、22:32 选 ASS、22:39 重选同一 SRT 均成功。选轨页与 MPV 最终快照一致，暂停位置为 218463 ms，字幕列表只保留这两条。线上 ASS 是另一个文件，损坏样本通过上述对照与独立回归用例验证。未验证所有提供方、DASH 或字幕时间轴匹配。
+
+## Checkpoint 4：2026-12-14 补齐播放中动态热挂字幕、同源复用秒切与失败明确提示
+
+- **上下游与双引擎边界**：
+  - 对照上游 `FongMi/TV@e31a664b0fe55dcce2a60de711247c4599d6168d` 的 `PlayerEngine.SubtitleAddition`（`SUBMITTED` / `MEDIA_ITEM_CONFIGURATION` / `REJECTED`）、`PlayerManager.setSub` 与 `PlaySpec.clearForcedSubtitles()`。
+  - 核查本地锁定的 17 个 `third_party/maven/androidx/media3/*/*/*.aar`：均不含上游新版 `FongMi/media` 的 `addSideloadedSubtitle` / `getSideloadedSubtitleSupport` 接口。因此 `ExoPlayerEngine` 与 `IjkPlayerEngine` 沿用 `MEDIA_ITEM_CONFIGURATION` 安全回退（不改 Media3 制品，保留位置/暂停/倍速/副字幕恢复及 E4-LIBASS），`MpvPlayer` / `MpvPlayerEngine` 实现真正的零重载动态热挂。
+- **实现要点**：
+  1. `PlayerEngine` 新增 `SubtitleAddition`、`addSubtitle(Sub, Consumer<Boolean>)` 与 `cancelPendingSubtitleSelection()`；`PlaySpec.setSub()` 补齐 `clearForcedSubtitles()` 将旧强制字幕降级为 `C.SELECTION_FLAG_AUTOSELECT`。
+  2. `MpvPlayer` 新增 `canAddSubtitle()`、`addSubtitle()` 与 `cancelPendingSubtitleSelection()`：播放中命中 `loadedExternalSubtitleIds` 或 `track-list` 中 `external-filename` 已加载的同源字幕时直接 `setMpvTrack` 秒切（零 `sub-add`、零重复轨、零重载）；新外挂字幕临时清空/恢复 `demuxer` 与 `demuxer-lavf-format` 后执行 `sub-add <path> select [title] [lang]`，并在 `refreshTracks()` 中持续从 `external-filename` 同步映射。实机日志捕捉到异步 `track-list` 到达前 `resolveAddedSubtitleTrackId` 可能回落到旧 `beforeIds` 的竞态，已修正为严格排除 `beforeIds` 并交由 `scheduleTrackRefresh("sub-add")` 收敛。
+  3. `PlayerManager.setSub()` 接入 `SubtitleAddition` 分支与 `subtitleSelectionRevision` 过期守卫：热挂成功直接更新 `spec` 并回调 `onTracksChanged()`（零 `setMediaItem`）；失败或 `REJECTED` 时不污染 `spec`、成对释放新增的 `SubtitleArchive` 缓存引用并弹出 `R.string.error_subtitle_add` 提示。
+- **验证**：
+  - 红-绿验证：`PlaySpec.clearForcedSubtitles()` 新断言修复前红灯（`PlayerSetSubContractTest:80`），修复后通过。
+  - 双端编译与 8 类定向单测全部通过：`testLeanbackArm64_v8aDebugUnitTest` **50/50**、`testMobileArm64_v8aDebugUnitTest` **50/50**（0 失败 / 0 错误 / 0 跳过）。
+  - 5557 模拟器（`192.168.50.3:5557`）MPV + HLS《X战警2》实机日志证实：连续执行 **热挂 SRT → 热挂 ASS → 重选原 SRT（`dynamic sub-select reused existing id=1`）→ 热挂损坏 ASS（`dynamic sub-add failed err=-12`）** 全程 **0 次 `setMediaItem` / 0 次 `start mpv` / 0 次 `context released`**，无重复轨道，失败后当前 SRT 轨保持不变；修复竞态后的最终包（SHA-256 `ef1248229a88ccfcb7694ac1a43567eb6cc17abb3235e22ac9bf976bc363643c`）已原位更新安装至 5557。

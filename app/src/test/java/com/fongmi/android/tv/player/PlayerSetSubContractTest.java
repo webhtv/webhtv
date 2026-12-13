@@ -76,6 +76,8 @@ public class PlayerSetSubContractTest {
         assertEquals("first-again.srt", spec.getSubs().get(0).getName());
         assertEquals("/cache/second.ass", spec.getSubs().get(1).getUrl());
         assertEquals("zh", spec.getSubs().get(0).getLang());
+        assertTrue(spec.getSubs().get(0).isForced());
+        assertEquals(C.SELECTION_FLAG_AUTOSELECT, spec.getSubs().get(1).getFlag());
     }
 
     @Test
@@ -105,6 +107,7 @@ public class PlayerSetSubContractTest {
                             speed.set(PlaybackParameters.DEFAULT);
                             return null;
                         }
+                        if ("addSubtitle".equals(m.getName())) return PlayerEngine.SubtitleAddition.MEDIA_ITEM_CONFIGURATION;
                         if ("getDecode".equals(m.getName())) return PlayerEngine.HARD;
                         if ("isVod".equals(m.getName())) return true;
                         if (m.getReturnType() == boolean.class) return false;
@@ -189,5 +192,108 @@ public class PlayerSetSubContractTest {
         List<com.fongmi.android.tv.bean.Track> filtered = PlayerManager.filterOutTextTracks(List.of(disabledText, audio));
         assertEquals(1, filtered.size());
         assertEquals(C.TRACK_TYPE_AUDIO, filtered.get(0).getType());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void dynamicAddSubtitleUpdatesSpecWithoutReloadAndHandlesFailureOrStaleCallback() throws Exception {
+        PlayerManager manager = new PlayerManager(null);
+        Object originalEngine = ReflectionHelpers.getField(manager, "engine");
+        Object originalPlayer = ReflectionHelpers.getField(manager, "player");
+        AtomicInteger startCalls = new AtomicInteger();
+        AtomicInteger tracksChangedCalls = new AtomicInteger();
+        AtomicInteger cancelCalls = new AtomicInteger();
+        AtomicReference<PlayerEngine.SubtitleAddition> nextMode = new AtomicReference<>(PlayerEngine.SubtitleAddition.SUBMITTED);
+        AtomicReference<java.util.function.Consumer<Boolean>> pendingCallback = new AtomicReference<>();
+        java.io.File cacheRoot = com.github.catvod.utils.Path.cache("subtitle");
+        cacheRoot.mkdirs();
+        java.io.File subA = new java.io.File(cacheRoot, "dynamic-a.srt");
+        java.io.File subB = new java.io.File(cacheRoot, "dynamic-b.ass");
+        java.io.File subC = new java.io.File(cacheRoot, "dynamic-c.srt");
+        java.nio.file.Files.writeString(subA.toPath(), "1\n00:00:01,000 --> 00:00:02,000\nA\n");
+        java.nio.file.Files.writeString(subB.toPath(), "bad");
+        java.nio.file.Files.writeString(subC.toPath(), "1\n00:00:01,000 --> 00:00:02,000\nC\n");
+        try {
+            Result r = new Result();
+            r.setUrl("https://fixture.test/hls.m3u8");
+            PlaySpec spec = PlaySpec.from(r, "vod-dyn", null);
+            ReflectionHelpers.setField(manager, "spec", spec);
+            ReflectionHelpers.setField(manager, "callback", Proxy.newProxyInstance(
+                    PlayerManager.Callback.class.getClassLoader(),
+                    new Class<?>[]{PlayerManager.Callback.class},
+                    (p, m, a) -> {
+                        if ("onTracksChanged".equals(m.getName())) tracksChangedCalls.incrementAndGet();
+                        return null;
+                    }));
+            PlayerEngine engine = (PlayerEngine) Proxy.newProxyInstance(
+                    PlayerEngine.class.getClassLoader(),
+                    new Class<?>[]{PlayerEngine.class},
+                    (p, m, a) -> {
+                        if ("start".equals(m.getName())) { startCalls.incrementAndGet(); return null; }
+                        if ("addSubtitle".equals(m.getName())) {
+                            pendingCallback.set((java.util.function.Consumer<Boolean>) a[1]);
+                            return nextMode.get();
+                        }
+                        if ("cancelPendingSubtitleSelection".equals(m.getName())) { cancelCalls.incrementAndGet(); return null; }
+                        if ("getDecode".equals(m.getName())) return PlayerEngine.HARD;
+                        if ("isVod".equals(m.getName())) return true;
+                        if (m.getReturnType() == boolean.class) return false;
+                        if (m.getReturnType() == int.class) return 0;
+                        if (m.getReturnType() == long.class) return 0L;
+                        return null;
+                    });
+            ReflectionHelpers.setField(manager, "engine", engine);
+            java.util.Map<java.nio.file.Path, Integer> retained = ReflectionHelpers.getStaticField(
+                    com.fongmi.android.tv.utils.SubtitleArchive.class, "retained");
+            java.nio.file.Path pathA = subA.toPath().toAbsolutePath().normalize();
+            java.nio.file.Path pathB = subB.toPath().toAbsolutePath().normalize();
+            java.nio.file.Path pathC = subC.toPath().toAbsolutePath().normalize();
+
+            manager.setSub(Sub.from(subA.getAbsolutePath()));
+            assertEquals(0, startCalls.get());
+            assertTrue(spec.getSubs().isEmpty());
+            pendingCallback.get().accept(true);
+            assertEquals(0, startCalls.get());
+            assertEquals(1, spec.getSubs().size());
+            assertEquals(subA.getAbsolutePath(), spec.getSubs().get(0).getUrl());
+            assertEquals(1, tracksChangedCalls.get());
+            assertEquals(Integer.valueOf(1), retained.get(pathA));
+
+            manager.setSub(Sub.from(subB.getAbsolutePath()));
+            assertEquals(Integer.valueOf(1), retained.get(pathB));
+            pendingCallback.get().accept(false);
+            assertEquals(0, startCalls.get());
+            assertEquals(1, spec.getSubs().size());
+            assertEquals(null, retained.get(pathB));
+
+            manager.setSub(Sub.from(subB.getAbsolutePath()));
+            var staleCb = pendingCallback.get();
+            manager.setSub(Sub.from(subC.getAbsolutePath()));
+            var freshCb = pendingCallback.get();
+            staleCb.accept(true);
+            assertEquals(1, spec.getSubs().size());
+            assertEquals(null, retained.get(pathB));
+            freshCb.accept(true);
+            assertEquals(2, spec.getSubs().size());
+            assertEquals(subC.getAbsolutePath(), spec.getSubs().get(0).getUrl());
+            assertTrue(spec.getSubs().get(0).isForced());
+            assertEquals(C.SELECTION_FLAG_AUTOSELECT, spec.getSubs().get(1).getFlag());
+            assertEquals(Integer.valueOf(1), retained.get(pathC));
+            assertTrue(cancelCalls.get() >= 3);
+
+            nextMode.set(PlayerEngine.SubtitleAddition.REJECTED);
+            manager.setSub(Sub.from(subB.getAbsolutePath()));
+            assertEquals(0, startCalls.get());
+            assertEquals(2, spec.getSubs().size());
+            assertEquals(null, retained.get(pathB));
+        } finally {
+            ReflectionHelpers.setField(manager, "engine", originalEngine);
+            ReflectionHelpers.setField(manager, "player", originalPlayer);
+            manager.release();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            java.nio.file.Files.deleteIfExists(subA.toPath());
+            java.nio.file.Files.deleteIfExists(subB.toPath());
+            java.nio.file.Files.deleteIfExists(subC.toPath());
+        }
     }
 }

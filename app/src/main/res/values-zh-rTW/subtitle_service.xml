@@ -25,5 +25,6 @@
     <string name="subtitle_search_episode">集數</string>
     <string name="subtitle_search_episode_invalid">請輸入集數，例如 5 或 S02E05。</string>
     <string name="subtitle_search_failed_sources">搜尋失敗：%1$s</string>
+    <string name="error_subtitle_add">無法為目前的影片加入字幕</string>
 
 </resources>
