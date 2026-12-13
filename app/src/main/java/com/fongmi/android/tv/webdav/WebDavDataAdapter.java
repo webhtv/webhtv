@@ -232,8 +232,8 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 boolean selected = kind.equals("pref") ? prefSelected(text(row, "name"), owner, scope) : scope.contains(owner) || partial;
                 if (owner == null || basis.module != owner || !selected || !key.equals(identity(kind, row, source))) throw new IllegalArgumentException("Item outside selected scope");
                 if (owner == WebDavModule.HISTORY && !historyAllowed()) throw new IllegalStateException("History disabled");
-                scope.add(owner);
-                WebDavSnapshot now = captureInside(scope);
+                Set<WebDavModule> itemScope = Collections.singleton(owner);
+                WebDavSnapshot now = captureInside(itemScope);
                 if (!(partial ? now.canRead(key, owner) : now.completeModules.contains(owner)) || !same(prior, now.items.get(key), true))
                     throw new IllegalStateException("Local value changed");
                 requireAllowed();
@@ -269,7 +269,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 store.put(kind, local, existing);
                     }
                 }
-                WebDavSnapshot confirmed = captureInside(scope);
+                WebDavSnapshot confirmed = captureInside(itemScope);
                 WebDavItem after = confirmed.items.get(key);
                 if (!same(desired, after, false) || partial && (!confirmed.canRead(key, owner) || !sameBinding(prior, after)))
                     throw new IllegalStateException("Stored value not confirmed");

@@ -48,6 +48,11 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     private String[] conflictForm;
     private WebDavSettings.Options conflictOptions;
     private boolean selecting, ownsOperation, storeAvailable, permissionPending;
+    private final WebDavSyncManager.Callback backgroundObserver = result -> {
+        if (binding == null || !isAdded() || ownsOperation) return;
+        setWorking(false);
+        render(result);
+    };
     public static WebDavSyncDialog create() { return new WebDavSyncDialog(); }
     public void show(Activity activity) {
         if (!(activity instanceof FragmentActivity)) return;
@@ -109,6 +114,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         refreshHistorySyncState();
         if (Setting.isIncognito()) binding.status.setText(R.string.webdav_privacy_paused);
         else if (WebDavSyncManager.get().isRunning()) binding.status.setText(R.string.webdav_busy);
+        WebDavSyncManager.get().addCompletionListener(backgroundObserver);
         updateAll();
     }
     @Override public void onResume() {
@@ -710,6 +716,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         super.onDismiss(dialog);
     }
     @Override public void onDestroyView() {
+        WebDavSyncManager.get().removeCompletionListener(backgroundObserver);
         dismissRebuildConfirmation();
         operationGeneration++;
         viewGeneration++;

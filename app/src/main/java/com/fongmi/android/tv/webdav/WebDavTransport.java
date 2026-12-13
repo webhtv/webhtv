@@ -263,7 +263,9 @@ public final class WebDavTransport {
         } catch (Failure e) {
             throw e;
         } catch (IOException e) {
-            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : Reason.NETWORK, response.code(), etag);
+            Reason reason = cancellationRequested() ? Reason.CANCELLED : Reason.NETWORK;
+            if (reason == Reason.NETWORK) logNetwork(stage, e);
+            throw failure(stage, reason, response.code(), etag);
         }
     }
 
@@ -300,7 +302,9 @@ public final class WebDavTransport {
         } catch (Failure e) {
             throw e;
         } catch (IOException e) {
-            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : WebDavDiagnostic.networkReason(e), status, Etag.NOT_CHECKED);
+            Reason reason = cancellationRequested() ? Reason.CANCELLED : WebDavDiagnostic.networkReason(e);
+            if (reason == Reason.NETWORK) logNetwork(stage, e);
+            throw failure(stage, reason, status, Etag.NOT_CHECKED);
         } finally {
             if (call != null) active.compareAndSet(call, null);
         }
@@ -360,5 +364,8 @@ public final class WebDavTransport {
 
     private static Failure failure(Stage stage, Reason reason, int status, Etag etag) {
         return new Failure(new WebDavDiagnostic(stage, reason, status, etag));
+    }
+    private static void logNetwork(Stage stage, IOException e) {
+        try { android.util.Log.w("WebDAV", "stage=" + stage + " reason=NETWORK io=" + e.getClass().getSimpleName()); } catch (Throwable ignored) { }
     }
 }
