@@ -2,17 +2,26 @@ package com.fongmi.chaquo;
 
 import android.content.Context;
 
+import androidx.annotation.Keep;
+
 import com.chaquo.python.PyObject;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.UriUtil;
 import com.github.catvod.utils.Util;
 import com.google.gson.Gson;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 public class Spider extends com.github.catvod.crawler.Spider {
 
@@ -23,6 +32,8 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private final PyObject entryOwner;
     private final String api;
     private final Gson gson;
+    private final Set<DanmakuSubscription> danmakuSubscriptions = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean destroyed = new AtomicBoolean();
 
     public Spider(PyObject app, PyObject obj, String api) {
         this(app, obj, api, null);
@@ -161,7 +172,74 @@ public class Spider extends com.github.catvod.crawler.Spider {
     }
 
     @Override
+    public AutoCloseable danmaku(String id, Consumer<JSONObject> emit) {
+        if (id == null || id.isBlank()) throw new IllegalArgumentException("Danmaku ID is required");
+        if (emit == null) throw new IllegalArgumentException("Danmaku listener is required");
+        if (destroyed.get()) throw new IllegalStateException("Spider is destroyed");
+        Emitter emitter = new Emitter(emit);
+        DanmakuSubscription subscription = new DanmakuSubscription(emitter);
+        danmakuSubscriptions.add(subscription);
+        if (destroyed.get()) { subscription.close(); throw new IllegalStateException("Spider is destroyed"); }
+        PyObject stop;
+        try {
+            stop = app.callAttr("danmaku", obj, id, emitter);
+            if (stop == null) throw new IllegalStateException("Spider returned no stop function");
+            subscription.install(stop);
+            return subscription;
+        } catch (RuntimeException | Error error) {
+            subscription.close();
+            throw error;
+        }
+    }
+
+    private final class DanmakuSubscription implements AutoCloseable {
+        private final Emitter emitter;
+        private final AtomicBoolean closed = new AtomicBoolean();
+        private final AtomicReference<PyObject> stop = new AtomicReference<>();
+        DanmakuSubscription(Emitter emitter) { this.emitter = emitter; }
+        void install(PyObject function) {
+            stop.set(function);
+            if (closed.get()) stopOnce();
+        }
+        private void stopOnce() {
+            PyObject function = stop.getAndSet(null);
+            if (function != null) function.call();
+        }
+        @Override public void close() {
+            if (!closed.compareAndSet(false, true)) return;
+            emitter.close();
+            danmakuSubscriptions.remove(this);
+            stopOnce();
+        }
+    }
+
+    @Keep
+    public static final class Emitter {
+
+        private final AtomicReference<Consumer<JSONObject>> listener;
+
+        private Emitter(Consumer<JSONObject> listener) {
+            this.listener = new AtomicReference<>(listener);
+        }
+
+        public void emit(String json) throws JSONException {
+            if (json == null) return;
+            Consumer<JSONObject> current = listener.get();
+            if (current != null) current.accept(new JSONObject(json));
+        }
+
+        private void close() {
+            listener.set(null);
+        }
+    }
+
+    @Override
     public void destroy() {
+        if (!destroyed.compareAndSet(false, true)) return;
+        DanmakuSubscription[] subscriptions = danmakuSubscriptions.toArray(new DanmakuSubscription[0]);
+        for (DanmakuSubscription subscription : subscriptions) {
+            try { subscription.close(); } catch (RuntimeException ignored) { }
+        }
         try {
             if (entryOwner == null) app.callAttr("destroy", obj);
             else app.callAttr("destroy", obj, entryOwner);
