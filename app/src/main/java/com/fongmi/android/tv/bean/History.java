@@ -781,6 +781,15 @@ public class History implements Diffable<History> {
         return updateTime;
     }
 
+    public void setUpdateTime(long updateTime) {
+        this.updateTime = updateTime;
+    }
+
+    public History markSynced() {
+        this.updateTime = System.currentTimeMillis();
+        return this;
+    }
+
     public long getOpening() {
         return opening;
     }
@@ -1307,14 +1316,35 @@ public class History implements Diffable<History> {
     }
 
     public History save() {
+        return persist(false, false);
+    }
+
+    public boolean saveSnapshot(boolean mergeByName) {
+        boolean[] written = {false};
+        persist(true, mergeByName, written);
+        return written[0];
+    }
+
+    private History persist(boolean rejectStale, boolean mergeByName) {
+        return persist(rejectStale, mergeByName, null);
+    }
+
+    private History persist(boolean rejectStale, boolean mergeByName, boolean[] written) {
         enrichTmdbId();
-        updateTime = System.currentTimeMillis();
+        if (!rejectStale) updateTime = Math.max(updateTime, System.currentTimeMillis());
         History[] before = {null};
         boolean[] saved = {false};
-        TmdbSeasonProgressStore.runInTransaction(() -> {
+        Runnable write = () -> TmdbSeasonProgressStore.runInTransaction(() -> {
             long deletedAt = latestDeletion(PlaybackDeleteTombstoneStore.snapshot(), getKey());
             if (!writeSurvivesDeletion(getCreateTime(), deletedAt)) return null;
             before[0] = find(getCid(), getKey());
+            if (rejectStale && isOlderThanPersisted(before[0])) return null;
+            if (mergeByName && canMergeByName()) {
+                List<History> items = findByName(getCid(), getVodName());
+                for (History item : items) {
+                    if (!isOlderThanPersisted(item) && item.shouldMerge(this, false)) item.copyTo(this).delete();
+                }
+            }
             if (before[0] != null) setVodName(preferStableVodName(before[0].getVodName(), vodName));
             if (mediaIdentityChanged(before[0], this)) {
                 AppDatabase.get().getTmdbSeasonProgressDao().deleteBySource(getCid(), getKey());
@@ -1324,9 +1354,23 @@ public class History implements Diffable<History> {
             saved[0] = true;
             return null;
         });
+        if (mergeByName && canMergeByName()) {
+            synchronized (PlaybackProgressWriter.class) {
+                write.run();
+            }
+        } else {
+            write.run();
+        }
+        if (written != null) written[0] = saved[0];
         if (saved[0] && recommendationSignalsChanged(before[0], this)) notifyChanged();
         if (saved[0]) FollowingStore.project(this);
         return this;
+    }
+
+    private boolean isOlderThanPersisted(History persisted) {
+        if (persisted == null) return false;
+        long incoming = Math.max(getCreateTime(), getUpdateTime());
+        return incoming > 0 && persisted.getCreateTime() > incoming;
     }
 
     public History delete() {

@@ -1372,7 +1372,7 @@ public class Setting {
     }
 
     public static boolean isEpisodeHistory() {
-        return Prefers.getBoolean("episode_history", true);
+        return Prefers.getBoolean("episode_history", false);
     }
 
     public static void putEpisodeHistory(boolean episodeHistory) {
@@ -1681,6 +1681,22 @@ public class Setting {
 
     public static void putSearchSimilarity(int percent) {
         Prefers.put("search_similarity", Math.max(0, Math.min(100, percent)));
+    }
+
+    public static boolean isAggregateSearch() {
+        return Prefers.getBoolean("search_aggregate", true);
+    }
+
+    public static void putAggregateSearch(boolean enabled) {
+        Prefers.put("search_aggregate", enabled);
+    }
+
+    public static boolean isAggregateSearchMerge() {
+        return Prefers.getBoolean("search_aggregate_merge", false);
+    }
+
+    public static void putAggregateSearchMerge(boolean enabled) {
+        Prefers.put("search_aggregate_merge", enabled);
     }
 
     public static String getCalendarSource() {

@@ -14,6 +14,12 @@
         app:showAsAction="always|withText" />
 
     <item
+        android:id="@+id/action_aggregate"
+        android:title="@string/search_aggregate_off"
+        android:visible="false"
+        app:showAsAction="ifRoom|withText" />
+
+    <item
         android:id="@+id/action_column"
         android:icon="@drawable/ic_site_double_column"
         android:title="@string/search_column"
