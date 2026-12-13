@@ -104,6 +104,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     @Override
     protected void initEvent() {
         binding.secondary.setOnClickListener(this::onSecondary);
+        binding.search.setOnClickListener(this::onSearch);
         binding.offset.setOnClickListener(this::onOffset);
         binding.choose.setOnClickListener(this::onChoose);
         binding.subtitle.setOnClickListener(this::onSubtitle);
@@ -118,6 +119,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         binding.recycler.post(() -> binding.recycler.scrollToPosition(adapter.getSelected()));
         binding.recycler.setVisibility(adapter.getItemCount() == 0 ? View.GONE : View.VISIBLE);
         binding.offset.setVisibility(hasText() || hasAudio() ? View.VISIBLE : View.GONE);
+        binding.search.setVisibility(hasChoose() ? View.VISIBLE : View.GONE);
         binding.choose.setVisibility(hasChoose() ? View.VISIBLE : View.GONE);
         binding.subtitle.setVisibility(hasText() ? View.VISIBLE : View.GONE);
     }
@@ -134,6 +136,11 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
 
     private void onOffset(View view) {
         OffsetDialog.create().player(player).type(type).show(requireActivity());
+    }
+
+    private void onSearch(View view) {
+        SubtitleSearchDialog.create().player(player).show(requireActivity());
+        dismiss();
     }
 
     private void onChoose(View view) {

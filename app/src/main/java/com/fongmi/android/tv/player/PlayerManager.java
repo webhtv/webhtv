@@ -115,6 +115,7 @@ import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.utils.LocalProxyDebug;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.SubtitleArchive;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.crawler.SpiderDebug;
@@ -123,13 +124,16 @@ import com.google.common.net.HttpHeaders;
 
 import is.xyz.mpv.MPVLib;
 
+import java.io.File;
 import java.io.IOException;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.LongConsumer;
@@ -181,6 +185,13 @@ public class PlayerManager implements ParseCallback {
     private final BroadcastReceiver noisyReceiver;
     private final PlaybackBufferingTracker playbackBufferingTracker;
     private final PlaybackTrace playbackTrace;
+    private volatile java.util.concurrent.CopyOnWriteArraySet<Runnable> playbackTraceListeners;
+    private final Set<File> retainedSubtitles = new HashSet<>();
+    private PlaySpec subtitleOwner;
+    private volatile boolean playbackStopped;
+    private long preparedItemGeneration;
+    private SubtitleReload subtitleReload;
+    private Track pendingSecondarySubtitle;
     private final PlaybackAutoContextStore playbackAutoContextStore;
     private final PlaybackTelemetryCoordinator playbackTelemetryCoordinator;
     private final PlaybackProfileAbCoordinator playbackProfileAbCoordinator;
@@ -371,6 +382,12 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void release() {
+        stopSubtitlePlayback();
+        var listeners = playbackTraceListeners;
+        if (listeners != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) listeners.clear();
+            else App.post(listeners::clear);
+        }
         mpvVideoOutputRecovery.clear();
         prepareSeq++;
         lutApplySeq++;
@@ -551,6 +568,8 @@ public class PlayerManager implements ParseCallback {
             beginPreparedMpvItem();
             spec = next;
             bindPlaybackTrace();
+            preparedItemGeneration++;
+            notifyPlaybackTraceListeners();
             initTrack = false;
             applySubtitleStyle();
         }
@@ -566,6 +585,8 @@ public class PlayerManager implements ParseCallback {
         beginPreparedMpvItem();
         spec = next;
         bindPlaybackTrace();
+        preparedItemGeneration++;
+        notifyPlaybackTraceListeners();
         initTrack = false;
         applySubtitleStyle();
         return true;
@@ -593,6 +614,53 @@ public class PlayerManager implements ParseCallback {
 
     public String getPlaybackTraceId() {
         return playbackTrace.current();
+    }
+
+    public void addPlaybackTraceListener(Runnable listener) {
+        if (listener == null) return;
+        if (playbackTraceListeners == null) {
+            synchronized (this) {
+                if (playbackTraceListeners == null) playbackTraceListeners = new java.util.concurrent.CopyOnWriteArraySet<>();
+            }
+        }
+        playbackTraceListeners.add(listener);
+    }
+
+    public void removePlaybackTraceListener(Runnable listener) {
+        var listeners = playbackTraceListeners;
+        if (listeners != null && listener != null) listeners.remove(listener);
+    }
+
+    public boolean isSubtitlePlaybackActive() {
+        return !playbackStopped && !isReleased() && !isEmpty();
+    }
+
+    public String getSubtitlePlaybackId() {
+        return getPlaybackTraceId() + ":" + preparedItemGeneration;
+    }
+
+    private void notifyPlaybackTraceListeners() {
+        var listeners = playbackTraceListeners;
+        if (listeners == null || listeners.isEmpty()) return;
+        for (Runnable listener : listeners) {
+            if (Looper.myLooper() == Looper.getMainLooper()) listener.run();
+            else App.post(() -> { if (listeners.contains(listener)) listener.run(); });
+        }
+    }
+
+    private void stopSubtitlePlayback() {
+        playbackStopped = true;
+        if (subtitleReload != null) prepareSeq++;
+        releaseSubtitles();
+        notifyPlaybackTraceListeners();
+    }
+
+    private void releaseSubtitles() {
+        retainedSubtitles.forEach(SubtitleArchive::release);
+        retainedSubtitles.clear();
+        subtitleOwner = null;
+        subtitleReload = null;
+        pendingSecondarySubtitle = null;
     }
 
     public PlaybackAutoContext getPlaybackAutoContext() {
@@ -996,10 +1064,51 @@ public class PlayerManager implements ParseCallback {
         return Util.timeMs(Math.max(0, getDuration()));
     }
 
+    private record SubtitleReload(PlaySpec owner, Sub sub, File pin, boolean inserted, long position, Track secondary) {}
+
     public void setSub(Sub sub) {
-        if (sub == null || sub.isEmpty()) return;
-        if (spec != null) spec.setSub(sub);
-        setMediaItem();
+        if (sub == null || sub.isEmpty() || spec == null || engine == null || !isSubtitlePlaybackActive()) return;
+        long position = isVod() ? getPosition() : C.TIME_UNSET;
+        Track secondary = currentSecondarySubtitle();
+        boolean inserted = spec.getSubs() == null || !spec.getSubs().contains(sub);
+        File file = new File(sub.getUrl());
+        File pin = file.isAbsolute() && retainedSubtitles.add(file) ? file : null;
+        if (pin != null) SubtitleArchive.retain(pin);
+        subtitleOwner = spec;
+        SubtitleReload reload = new SubtitleReload(spec, sub, pin, inserted, position, secondary);
+        subtitleReload = reload;
+        try {
+            spec.setSub(sub);
+            setMediaItem();
+        } catch (RuntimeException e) {
+            rollbackSubtitle(reload);
+            throw e;
+        }
+    }
+
+    private Track currentSecondarySubtitle() {
+        if (!supportsSecondarySubtitle()) return null;
+        for (Tracks.Group group : getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                Format format = group.getTrackFormat(i);
+                if (!isSecondarySubtitleSelected(format)) continue;
+                Track track = new Track(C.TRACK_TYPE_TEXT, format.label, PlayerHelper.describeFormat(format));
+                track.setSelected(true);
+                return track;
+            }
+        }
+        return pendingSecondarySubtitle;
+    }
+
+    private void rollbackSubtitle(SubtitleReload reload) {
+        if (subtitleReload != reload) return;
+        subtitleReload = null;
+        pendingSecondarySubtitle = null;
+        if (reload.pin() != null && retainedSubtitles.remove(reload.pin())) SubtitleArchive.release(reload.pin());
+        if (reload.inserted() && reload.owner().getSubs() != null && reload.owner().getSubs().contains(reload.sub())) {
+            reload.owner().getSubs().remove(reload.sub());
+        }
     }
 
     public void setFormat(String format) {
@@ -1449,6 +1558,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void stop() {
+        stopSubtitlePlayback();
         stopNativeAudioSession();
         clearDanmaku("stop");
         engine.stop();
@@ -1456,6 +1566,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clearMediaItems() {
+        stopSubtitlePlayback();
         stopNativeAudioSession();
         clearDanmaku("clear_media_items");
         mpvAutoGpuPinnedForSession = false;
@@ -1537,6 +1648,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clear() {
+        stopSubtitlePlayback();
         prepareSeq++;
         lutApplySeq++;
         clearExoDecoderResourceRecovery(true);
@@ -5613,7 +5725,10 @@ public class PlayerManager implements ParseCallback {
     private void setMediaItem(long timeout) {
         if (spec == null || spec.getUrl() == null) return;
         int seq = ++prepareSeq;
-        if (rejectMpvDrmMedia()) return;
+        if (rejectMpvDrmMedia()) {
+            if (subtitleReload != null) rollbackSubtitle(subtitleReload);
+            return;
+        }
         if (LocalProxyDebug.shouldAwaitReady(spec.getUrl())) {
             awaitLocalProxyAndSetMediaItem(seq, timeout);
             return;
@@ -5640,6 +5755,17 @@ public class PlayerManager implements ParseCallback {
 
     private void setMediaItemNow(long timeout, boolean notifyPrepare) {
         if (spec == null || spec.getUrl() == null || engine == null) return;
+        playbackStopped = false;
+        SubtitleReload reload = subtitleReload;
+        try {
+            prepareMediaItem(timeout, notifyPrepare, reload);
+        } catch (RuntimeException e) {
+            if (reload != null) rollbackSubtitle(reload);
+            throw e;
+        }
+    }
+
+    private void prepareMediaItem(long timeout, boolean notifyPrepare, @Nullable SubtitleReload reload) {
         prepareExoFrameSchedulingForNewPlayback();
         spec.setPlaybackTraceId(playbackTrace.ensure());
         spec.refreshPlaybackRoute();
@@ -5651,15 +5777,20 @@ public class PlayerManager implements ParseCallback {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "setMediaItem timeout=%d notify=%s spec=%s", timeout, notifyPrepare, debugSpec());
         resetNetworkProtectionSession("new-media");
         App.removeCallbacks(runnable);
-        setDanmakus(spec.getDanmakus());
+        if (reload == null) setDanmakus(spec.getDanmakus());
         prepareLutPipeline();
         initTrack = false;
         waitingLutBeforePlay = false;
         applySubtitleStyle();
         playbackTrace.mark(PlaybackTrace.Stage.PREPARE, "player=" + playerType + " decode=" + engine.getDecode());
-        long initialPositionMs = pendingInitialStartPositionMs;
+        long initialPositionMs = reload == null ? pendingInitialStartPositionMs : reload.position();
+        if (reload != null) pendingSecondarySubtitle = reload.secondary();
         pendingInitialStartPositionMs = C.TIME_UNSET;
         engine.start(spec.checkUa(), initialPositionMs, playWhenReady);
+        if (reload != null) {
+            subtitleReload = null;
+            applyEffectiveSpeed(userPlaybackSpeed, "subtitle-reload");
+        }
         publishPlaybackTelemetry();
         schedulePlaybackTelemetry();
         scheduleMpvAutoOutputEvaluation();
@@ -6680,6 +6811,9 @@ public class PlayerManager implements ParseCallback {
         clearExoDecoderResourceRecovery(true);
         lastIjkTimelinePublicationKey = null;
         playbackTrace.begin();
+        if (subtitleOwner != spec || !finishCurrentSession) releaseSubtitles();
+        playbackStopped = false;
+        notifyPlaybackTraceListeners();
         long now = SystemClock.elapsedRealtime();
         playbackAutoSession = playbackAutoContextStore.beginSession(playbackTrace.current(), now);
         rtspLiveLagController.beginSession(playbackAutoSession);
@@ -6713,6 +6847,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void bindPlaybackTrace() {
+        if (subtitleOwner != null && subtitleOwner != spec) releaseSubtitles();
         if (spec != null) spec.setPlaybackTraceId(playbackTrace.current());
     }
 
@@ -8127,6 +8262,11 @@ public class PlayerManager implements ParseCallback {
             if (!tracks.isEmpty() && !initTrack) {
                 playbackTrace.mark(PlaybackTrace.Stage.TRACKS, trackSummary(tracks));
                 restoreTrackSelection(Track.find(getKey()));
+                if (pendingSecondarySubtitle != null && engine.supportsSecondarySubtitle()) {
+                    Track secondary = pendingSecondarySubtitle;
+                    pendingSecondarySubtitle = null;
+                    engine.setSecondarySubtitleTrack(secondary);
+                }
                 if (engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
                     mpv.completeInitialSubtitleTrackRestore();
                 }

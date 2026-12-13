@@ -11,6 +11,18 @@ import static org.junit.Assert.assertTrue;
 public class BackupPreferenceFilterTest {
 
     @Test
+    public void subtitleServicesBelongToSettingsForBothBackupFormats() {
+        SyncOptions settings = new SyncOptions().spider(false).settings(true);
+        SyncOptions spider = new SyncOptions().spider(true).settings(false);
+        for (String key : new String[]{"subtitle_service_xunlei_enabled", "subtitle_service_subsource_token", "subtitle_search_token"}) {
+            assertTrue(key, Backup.include(key, settings));
+            assertFalse(key, Backup.include(key, spider));
+            assertEquals("settings", Backup.webDavPreferenceOwner(key));
+        }
+        assertEquals("spider", Backup.webDavPreferenceOwner("subtitle_provider_custom"));
+    }
+
+    @Test
     public void webHomeExtensionPreferencesFollowWebHomeOption() {
         SyncOptions webHomeOnly = new SyncOptions().config(false).spider(false).webHome(true).settings(false);
         SyncOptions spiderOnly = new SyncOptions().config(false).spider(true).webHome(false).settings(false);

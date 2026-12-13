@@ -112,3 +112,5 @@
 - C-TV-VOD-CONTROLLER：[VOD 请求、导航与播放结果详情协调](C-TV-VOD-CONTROLLER-request-coordination.md)。前两阶段已合入；2026-12-05 第三阶段适配 ef58e5551f9a9d8679821b38422c06373185a04e 的详情回填/选集保持已验证（Mobile 91、Leanback 123 次测试，零失败），专题两父本地 merge，不含 E-SP14、入口/历史 ID 迁移或旧事件删除。
 
 - C-TV-DANMAKU-SETTINGS：[完整上游弹幕接入](C-TV-DANMAKU-SETTINGS-danmaku-four-tab-settings.md)。2026-12-13 全部弹幕续项已通过Lead验收：Mobile127/Leanback157单过滤器测试零失败，双端Java编译、12张四页/字体/内容截图、三路独立复审通过。覆盖临时偏移、内容浏览/跳播、外部字体、Spider直播、站点开关与来源所有权；专题分支以真实双亲merge接入Silent1566，恢复标签见唯一任务记录。无native/整仓变更，无push；实机未测。
+
+- C-TV-SUBTITLE-SEARCH：[在线字幕搜索与服务管理接入](C-TV-SUBTITLE-SEARCH-online-subtitle-search.md)。2026-12-13 已完成并验收：Leanback 62 / Mobile 62 项定向单测零失败、双端 Java 编译、中夜间双端渲染图与独立复审整改（内置缓存软上限淘汰与在用文件引用保护、播放切集即时取消、Service 瘦身与 Backup settings 归属）全部通过；不改原生/Media3 锁文件，实机公网与真实引擎双字幕重载待后续实测。
