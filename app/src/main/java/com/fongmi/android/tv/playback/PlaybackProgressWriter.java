@@ -152,88 +152,96 @@ public final class PlaybackProgressWriter {
         return batch;
     }
 
-    private static synchronized PlaybackProgressApplyResult applyInternal(PlaybackProgressInput input,
-                                                                           List<PlaybackDeleteTombstone> tombstones,
-                                                                           boolean remote) {
-        if (Setting.isIncognito()) return PlaybackProgressApplyResult.failed(input, "隐身模式不允许写入");
-        if (input == null) return PlaybackProgressApplyResult.failed((PlaybackProgressInput) null, "请求体不能为空");
-        input.normalize();
-        int cid = targetCid(input);
-        if (cid <= 0) return PlaybackProgressApplyResult.skipped(input, input.historyKey, "接口不匹配", 0);
-        long remoteUpdatedAt = input.updatedAt;
-        long deletedAt = PlaybackDeleteTombstoneStore.latest(tombstones, input.configKey, cid,
-                input.historyKey, input.siteKey, input.vodId,
-                input.mediaType, input.tmdbId, input.seasonNumber);
-        if (remote) {
-            // The caller's snapshot may have been taken just before a local delete.
-            // Re-read while holding the writer lock so an in-flight tombstone wins.
-            deletedAt = Math.max(deletedAt, PlaybackDeleteTombstoneStore.latest(
-                    PlaybackDeleteTombstoneStore.snapshot(), input.configKey, cid,
+    private static PlaybackProgressApplyResult applyInternal(PlaybackProgressInput input,
+                                                             List<PlaybackDeleteTombstone> tombstones,
+                                                             boolean remote) {
+        History appliedHistory;
+        PlaybackProgressApplyResult result;
+        synchronized (PlaybackProgressWriter.class) {
+            if (Setting.isIncognito()) return PlaybackProgressApplyResult.failed(input, "隐身模式不允许写入");
+            if (input == null) return PlaybackProgressApplyResult.failed((PlaybackProgressInput) null, "请求体不能为空");
+            input.normalize();
+            int cid = targetCid(input);
+            if (cid <= 0) return PlaybackProgressApplyResult.skipped(input, input.historyKey, "接口不匹配", 0);
+            long remoteUpdatedAt = input.updatedAt;
+            long deletedAt = PlaybackDeleteTombstoneStore.latest(tombstones, input.configKey, cid,
                     input.historyKey, input.siteKey, input.vodId,
-                    input.mediaType, input.tmdbId, input.seasonNumber));
-        }
-        if (remote && remoteUpdatedAt <= 0 && deletedAt > 0) {
-            return PlaybackProgressApplyResult.skipped(input, input.historyKey, "记录已删除且远端缺少更新时间", deletedAt);
-        }
-        String error = input.validate(!remote || deletedAt <= 0);
-        if (!TextUtils.isEmpty(error)) return PlaybackProgressApplyResult.failed(input, error);
-        if (input.updatedAt <= 0) input.updatedAt = System.currentTimeMillis();
-        if (deletedAt > 0 && input.updatedAt <= deletedAt) {
-            return PlaybackProgressApplyResult.skipped(input, input.historyKey, "记录已被删除", deletedAt);
-        }
-        String requestedKey = input.targetHistoryKey(cid);
-        synchronized (TmdbSeasonProgressStore.class) {
-        History local = findLocal(cid, input, requestedKey);
-        TmdbSeasonProgress targetSnapshot = remote && input.hasTmdbEpisodeIdentity()
-                ? TmdbSeasonProgressStore.find(cid, input.mediaType, input.tmdbId, input.seasonNumber)
-                : null;
-        RemoteSeasonUpsertMode seasonMode = remote && input.hasTmdbEpisodeIdentity()
-                ? planRemoteSeasonUpsert(input, local, targetSnapshot)
-                : null;
-        if (seasonMode == RemoteSeasonUpsertMode.SKIP) {
-            long freshAt = targetSnapshot == null
-                    ? local == null ? 0 : local.getCreateTime()
-                    : targetSnapshot.updatedAt;
-            return PlaybackProgressApplyResult.skipped(input,
-                    local == null ? requestedKey : local.getKey(), "stale season progress", freshAt);
-        }
-        if (seasonMode == null && local != null && input.updatedAt <= local.getCreateTime()) {
-            return PlaybackProgressApplyResult.skipped(input, local.getKey(), "远端记录不新于本地", local.getCreateTime());
-        }
-        // Keep an existing local key when matching a legacy/base history key. This
-        // avoids creating a duplicate `site@@@vod@@@cid` row solely because the
-        // remote payload carries a portable cid-qualified key.
-        String key = local == null ? requestedKey : local.getKey();
-        History history = local == null ? new History() : local.copy();
-        boolean sameEpisode = isSameEpisode(local, input);
-        history.setKey(key);
-        history.setCid(cid);
-        history.setVodName(History.preferStableVodName(history.getVodName(), input.vodName));
-        history.setVodPic(input.vodPic);
-        history.setVodFlag(input.flag);
-        applySourceBindingKey(history, input);
-        history.setVodRemarks(input.episodeName);
-        history.setEpisodeUrl(resolveEpisodeUrl(local, input, sameEpisode));
-        applyEpisodePosition(history, local, input, sameEpisode);
-        history.setPosition(input.positionMs);
-        history.setDuration(input.durationMs);
-        applySpeed(history, input.speed, input.speedOverride);
-        history.setCreateTime(input.updatedAt);
-        boolean snapshotOnly = seasonMode == RemoteSeasonUpsertMode.SNAPSHOT_ONLY;
-        TmdbSeasonProgressStore.runInTransaction(() -> {
-            if (!snapshotOnly) {
-                if (hasMediaIdentityChanged(local, history)) {
-                    AppDatabase.get().getTmdbSeasonProgressDao().deleteBySource(cid, history.getKey());
-                }
-                AppDatabase.get().getHistoryDao().insertOrUpdate(history);
+                    input.mediaType, input.tmdbId, input.seasonNumber);
+            if (remote) {
+                // The caller's snapshot may have been taken just before a local delete.
+                // Re-read while holding the writer lock so an in-flight tombstone wins.
+                deletedAt = Math.max(deletedAt, PlaybackDeleteTombstoneStore.latest(
+                        PlaybackDeleteTombstoneStore.snapshot(), input.configKey, cid,
+                        input.historyKey, input.siteKey, input.vodId,
+                        input.mediaType, input.tmdbId, input.seasonNumber));
             }
-            TmdbSeasonProgressStore.write(history);
-            return null;
-        });
-        FollowingStore.project(history);
-        RefreshEvent.history();
-        return local == null ? PlaybackProgressApplyResult.created(input, history.getKey()) : PlaybackProgressApplyResult.updated(input, history.getKey());
+            if (remote && remoteUpdatedAt <= 0 && deletedAt > 0) {
+                return PlaybackProgressApplyResult.skipped(input, input.historyKey, "记录已删除且远端缺少更新时间", deletedAt);
+            }
+            String error = input.validate(!remote || deletedAt <= 0);
+            if (!TextUtils.isEmpty(error)) return PlaybackProgressApplyResult.failed(input, error);
+            if (input.updatedAt <= 0) input.updatedAt = System.currentTimeMillis();
+            if (deletedAt > 0 && input.updatedAt <= deletedAt) {
+                return PlaybackProgressApplyResult.skipped(input, input.historyKey, "记录已被删除", deletedAt);
+            }
+            String requestedKey = input.targetHistoryKey(cid);
+            synchronized (TmdbSeasonProgressStore.class) {
+                History local = findLocal(cid, input, requestedKey);
+                TmdbSeasonProgress targetSnapshot = remote && input.hasTmdbEpisodeIdentity()
+                        ? TmdbSeasonProgressStore.find(cid, input.mediaType, input.tmdbId, input.seasonNumber)
+                        : null;
+                RemoteSeasonUpsertMode seasonMode = remote && input.hasTmdbEpisodeIdentity()
+                        ? planRemoteSeasonUpsert(input, local, targetSnapshot)
+                        : null;
+                if (seasonMode == RemoteSeasonUpsertMode.SKIP) {
+                    long freshAt = targetSnapshot == null
+                            ? local == null ? 0 : local.getCreateTime()
+                            : targetSnapshot.updatedAt;
+                    return PlaybackProgressApplyResult.skipped(input,
+                            local == null ? requestedKey : local.getKey(), "stale season progress", freshAt);
+                }
+                if (seasonMode == null && local != null && input.updatedAt <= local.getCreateTime()) {
+                    return PlaybackProgressApplyResult.skipped(input, local.getKey(), "远端记录不新于本地", local.getCreateTime());
+                }
+                // Keep an existing local key when matching a legacy/base history key. This
+                // avoids creating a duplicate `site@@@vod@@@cid` row solely because the
+                // remote payload carries a portable cid-qualified key.
+                String key = local == null ? requestedKey : local.getKey();
+                History history = local == null ? new History() : local.copy();
+                boolean sameEpisode = isSameEpisode(local, input);
+                history.setKey(key);
+                history.setCid(cid);
+                history.setVodName(History.preferStableVodName(history.getVodName(), input.vodName));
+                history.setVodPic(input.vodPic);
+                history.setVodFlag(input.flag);
+                applySourceBindingKey(history, input);
+                history.setVodRemarks(input.episodeName);
+                history.setEpisodeUrl(resolveEpisodeUrl(local, input, sameEpisode));
+                applyEpisodePosition(history, local, input, sameEpisode);
+                history.setPosition(input.positionMs);
+                history.setDuration(input.durationMs);
+                applySpeed(history, input.speed, input.speedOverride);
+                history.setCreateTime(input.updatedAt);
+                boolean snapshotOnly = seasonMode == RemoteSeasonUpsertMode.SNAPSHOT_ONLY;
+                TmdbSeasonProgressStore.runInTransaction(() -> {
+                    if (!snapshotOnly) {
+                        if (hasMediaIdentityChanged(local, history)) {
+                            AppDatabase.get().getTmdbSeasonProgressDao().deleteBySource(cid, history.getKey());
+                        }
+                        AppDatabase.get().getHistoryDao().insertOrUpdate(history);
+                    }
+                    TmdbSeasonProgressStore.write(history);
+                    return null;
+                });
+                appliedHistory = history;
+                result = local == null
+                        ? PlaybackProgressApplyResult.created(input, history.getKey())
+                        : PlaybackProgressApplyResult.updated(input, history.getKey());
+            }
         }
+        FollowingStore.project(appliedHistory);
+        RefreshEvent.history();
+        return result;
     }
 
     /**
@@ -355,53 +363,65 @@ public final class PlaybackProgressWriter {
         history.setSourceBindingKey(input.sourceBindingKey);
     }
 
-    static synchronized PlaybackProgressApplyResult deleteInternal(
-            PlaybackProgressDeleteInput input,
-            RemoteSyncConfig filter,
-            boolean remote,
-            boolean userInitiated) {
-        if (!userInitiated && Setting.isIncognito()) {
-            return PlaybackProgressApplyResult.failed(input, "隐身模式不允许清理");
+    private record DeleteOutcome(PlaybackProgressApplyResult result, boolean notifyRefresh, boolean notifyDeleted, int cid) {
+        static DeleteOutcome plain(PlaybackProgressApplyResult result) {
+            return new DeleteOutcome(result, false, false, 0);
         }
-        if (input == null) return PlaybackProgressApplyResult.failed((PlaybackProgressDeleteInput) null, "请求体不能为空");
-        input.normalize();
-        if (input.hasMalformedSeasonScope()) {
-            return PlaybackProgressApplyResult.failed(input, "季度删除缺少有效的 TMDB 电视剧季度身份");
-        }
-        if (!matchesFilter(input, filter)) return PlaybackProgressApplyResult.skipped(input, input.historyKey, "站点不匹配");
-        int cid = targetCid(input, userInitiated);
-        if (!canDeleteCid(cid, userInitiated)) return PlaybackProgressApplyResult.skipped(input, input.historyKey, "接口不匹配");
-        if (remote && input.deletedAt <= 0) return PlaybackProgressApplyResult.failed(input, "远端删除记录缺少deletedAt");
-        if (!remote && input.isAllScope() && !input.confirm) return PlaybackProgressApplyResult.failed(input, "全量清理需要confirm=true");
-        if (input.isSiteScope() && TextUtils.isEmpty(input.siteKey)) return PlaybackProgressApplyResult.failed(input, "按站点清理需要siteKey");
-        if (requiresSourceIdentity(input) && TextUtils.isEmpty(input.historyKey)
-                && (TextUtils.isEmpty(input.siteKey) || TextUtils.isEmpty(input.vodId))) {
-            return PlaybackProgressApplyResult.failed(input, "historyKey、siteKey+vodId或siteKey不能为空");
-        }
-        return TmdbSeasonProgressStore.runInTransaction(
-                () -> deleteInternalTransaction(input, filter, remote, userInitiated));
     }
 
-    private static PlaybackProgressApplyResult deleteInternalTransaction(
+    static PlaybackProgressApplyResult deleteInternal(
             PlaybackProgressDeleteInput input,
             RemoteSyncConfig filter,
             boolean remote,
             boolean userInitiated) {
-        if (!userInitiated && Setting.isIncognito()) return PlaybackProgressApplyResult.failed(input, "隐身模式不允许清理");
-        if (input == null) return PlaybackProgressApplyResult.failed((PlaybackProgressDeleteInput) null, "请求体不能为空");
+        DeleteOutcome outcome;
+        synchronized (PlaybackProgressWriter.class) {
+            if (!userInitiated && Setting.isIncognito()) {
+                return PlaybackProgressApplyResult.failed(input, "隐身模式不允许清理");
+            }
+            if (input == null) return PlaybackProgressApplyResult.failed((PlaybackProgressDeleteInput) null, "请求体不能为空");
+            input.normalize();
+            if (input.hasMalformedSeasonScope()) {
+                return PlaybackProgressApplyResult.failed(input, "季度删除缺少有效的 TMDB 电视剧季度身份");
+            }
+            if (!matchesFilter(input, filter)) return PlaybackProgressApplyResult.skipped(input, input.historyKey, "站点不匹配");
+            int cid = targetCid(input, userInitiated);
+            if (!canDeleteCid(cid, userInitiated)) return PlaybackProgressApplyResult.skipped(input, input.historyKey, "接口不匹配");
+            if (remote && input.deletedAt <= 0) return PlaybackProgressApplyResult.failed(input, "远端删除记录缺少deletedAt");
+            if (!remote && input.isAllScope() && !input.confirm) return PlaybackProgressApplyResult.failed(input, "全量清理需要confirm=true");
+            if (input.isSiteScope() && TextUtils.isEmpty(input.siteKey)) return PlaybackProgressApplyResult.failed(input, "按站点清理需要siteKey");
+            if (requiresSourceIdentity(input) && TextUtils.isEmpty(input.historyKey)
+                    && (TextUtils.isEmpty(input.siteKey) || TextUtils.isEmpty(input.vodId))) {
+                return PlaybackProgressApplyResult.failed(input, "historyKey、siteKey+vodId或siteKey不能为空");
+            }
+            outcome = TmdbSeasonProgressStore.runInTransaction(
+                    () -> deleteInternalTransaction(input, filter, remote, userInitiated));
+        }
+        if (outcome.notifyRefresh) RefreshEvent.history();
+        if (outcome.notifyDeleted) PlaybackEventCollector.get().onHistoryDeleted(input, outcome.cid);
+        return outcome.result;
+    }
+
+    private static DeleteOutcome deleteInternalTransaction(
+            PlaybackProgressDeleteInput input,
+            RemoteSyncConfig filter,
+            boolean remote,
+            boolean userInitiated) {
+        if (!userInitiated && Setting.isIncognito()) return DeleteOutcome.plain(PlaybackProgressApplyResult.failed(input, "隐身模式不允许清理"));
+        if (input == null) return DeleteOutcome.plain(PlaybackProgressApplyResult.failed((PlaybackProgressDeleteInput) null, "请求体不能为空"));
         input.normalize();
         if (input.hasMalformedSeasonScope()) {
-            return PlaybackProgressApplyResult.failed(input, "季度删除缺少有效的 TMDB 电视剧季度身份");
+            return DeleteOutcome.plain(PlaybackProgressApplyResult.failed(input, "季度删除缺少有效的 TMDB 电视剧季度身份"));
         }
-        if (!matchesFilter(input, filter)) return PlaybackProgressApplyResult.skipped(input, input.historyKey, "站点不匹配");
+        if (!matchesFilter(input, filter)) return DeleteOutcome.plain(PlaybackProgressApplyResult.skipped(input, input.historyKey, "站点不匹配"));
         int cid = targetCid(input, userInitiated);
-        if (!canDeleteCid(cid, userInitiated)) return PlaybackProgressApplyResult.skipped(input, input.historyKey, "接口不匹配");
-        if (remote && input.deletedAt <= 0) return PlaybackProgressApplyResult.failed(input, "远端删除记录缺少deletedAt");
-        if (!remote && input.isAllScope() && !input.confirm) return PlaybackProgressApplyResult.failed(input, "全量清理需要confirm=true");
-        if (input.isSiteScope() && TextUtils.isEmpty(input.siteKey)) return PlaybackProgressApplyResult.failed(input, "按站点清理需要siteKey");
+        if (!canDeleteCid(cid, userInitiated)) return DeleteOutcome.plain(PlaybackProgressApplyResult.skipped(input, input.historyKey, "接口不匹配"));
+        if (remote && input.deletedAt <= 0) return DeleteOutcome.plain(PlaybackProgressApplyResult.failed(input, "远端删除记录缺少deletedAt"));
+        if (!remote && input.isAllScope() && !input.confirm) return DeleteOutcome.plain(PlaybackProgressApplyResult.failed(input, "全量清理需要confirm=true"));
+        if (input.isSiteScope() && TextUtils.isEmpty(input.siteKey)) return DeleteOutcome.plain(PlaybackProgressApplyResult.failed(input, "按站点清理需要siteKey"));
         if (requiresSourceIdentity(input) && TextUtils.isEmpty(input.historyKey)
                 && (TextUtils.isEmpty(input.siteKey) || TextUtils.isEmpty(input.vodId))) {
-            return PlaybackProgressApplyResult.failed(input, "historyKey、siteKey+vodId或siteKey不能为空");
+            return DeleteOutcome.plain(PlaybackProgressApplyResult.failed(input, "historyKey、siteKey+vodId或siteKey不能为空"));
         }
         if (input.deletedAt <= 0) input.deletedAt = System.currentTimeMillis();
 
@@ -423,16 +443,15 @@ public final class PlaybackProgressWriter {
                     histories.removeIf(item -> !filter.matchesSite(item.getSiteKey()));
                 }
                 if (hasNewerSeasonState(histories, snapshots, input.seasonNumber, cutoff)) {
-                    return PlaybackProgressApplyResult.skipped(
-                            input, resultKey(input), "本地季度进度更新于删除事件");
+                    return DeleteOutcome.plain(PlaybackProgressApplyResult.skipped(
+                            input, resultKey(input), "本地季度进度更新于删除事件"));
                 }
             }
             int affected = deleteSeason(cid, input, filter);
-            if (affected > 0 && !userInitiated) RefreshEvent.history();
-            if (userInitiated) PlaybackEventCollector.get().onHistoryDeleted(input, cid);
-            return affected > 0
+            PlaybackProgressApplyResult result = affected > 0
                     ? PlaybackProgressApplyResult.deleted(input, resultKey(input), affected)
                     : PlaybackProgressApplyResult.skipped(input, resultKey(input), "本地记录不存在");
+            return new DeleteOutcome(result, affected > 0 && !userInitiated, userInitiated, cid);
         }
         List<PlaybackDeleteTombstone> tombstones = PlaybackDeleteTombstoneStore.snapshot();
         HistoryDao dao = AppDatabase.get().getHistoryDao();
@@ -478,12 +497,13 @@ public final class PlaybackProgressWriter {
 
         // The history screens update their adapters themselves; avoid a second refresh
         // event while a user deletion is being animated. API/remote callers still need
-        // to notify other history consumers.
-        if (affected > 0 && !userInitiated) RefreshEvent.history();
-        if (userInitiated) PlaybackEventCollector.get().onHistoryDeleted(input, cid);
-        if (affected > 0) return PlaybackProgressApplyResult.deleted(input, resultKey(input), affected);
-        if (newer > 0) return PlaybackProgressApplyResult.skipped(input, resultKey(input), "本地记录更新于删除事件");
-        return PlaybackProgressApplyResult.skipped(input, resultKey(input), "本地记录不存在");
+        // to notify other history consumers after the transaction commits.
+        PlaybackProgressApplyResult result = affected > 0
+                ? PlaybackProgressApplyResult.deleted(input, resultKey(input), affected)
+                : newer > 0
+                        ? PlaybackProgressApplyResult.skipped(input, resultKey(input), "本地记录更新于删除事件")
+                        : PlaybackProgressApplyResult.skipped(input, resultKey(input), "本地记录不存在");
+        return new DeleteOutcome(result, affected > 0 && !userInitiated, userInitiated, cid);
     }
 
     static boolean shouldRestoreAnotherSeason(PlaybackProgressDeleteInput input) {

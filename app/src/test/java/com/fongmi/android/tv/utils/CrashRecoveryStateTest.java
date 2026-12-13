@@ -457,4 +457,80 @@ public class CrashRecoveryStateTest {
         assertTrue("repeat acknowledgement is idempotent",state.acknowledge("java:A"));
         assertNull(state.begin(run("after",30,300),29,List.of()));
     }
+
+    @Test
+    public void aReusedTidInAnotherProcessIsNotALockOwner() {
+        String dump = "----- pid 100 at noon -----\n\"main\" prio=5 tid=1 Blocked\n"
+                + "  - waiting to lock <0x1> held by thread 22\n\n----- end 100 -----\n"
+                + "----- pid 200 at noon -----\n\"worker\" prio=5 tid=22 Runnable\n"
+                + "  at wrong.Process.work()\n" + "x".repeat(5000);
+        String reduced = CrashRecoveryState.traceText(dump.getBytes(StandardCharsets.UTF_8), 6);
+        assertTrue(reduced.contains("held by thread 22"));
+        assertFalse(reduced.contains("wrong.Process"));
+    }
+
+    @Test
+    public void anrTracePreservesLockOwnerThreadWhenMainThreadIsBlocked() {
+        StringBuilder trace = new StringBuilder();
+        trace.append("Subject: Input dispatching timed out (TmdbDetailActivity is not responding. Waited 5002ms for KeyEvent).\n");
+        trace.append("----- pid 1574 at 2026-12-13 20:25:09.353+0800 -----\n");
+        trace.append("DALVIK THREADS (125):\n");
+        trace.append("\"main\" prio=5 tid=1 Blocked\n");
+        trace.append("  at com.fongmi.android.tv.playback.TmdbSeasonProgressStore.runInTransaction(TmdbSeasonProgressStore.java:108)\n");
+        trace.append("  - waiting to lock <0x00bc2868> (a java.lang.Class<com.fongmi.android.tv.playback.TmdbSeasonProgressStore>) held by thread 22\n");
+        trace.append("  at com.fongmi.android.tv.bean.History.save(History.java:1314)\n");
+        trace.append("  at com.fongmi.android.tv.ui.activity.TmdbDetailActivity.saveInlineHistory(TmdbDetailActivity.java:12342)\n");
+        for (int i = 0; i < 40; i++) {
+            trace.append("  at android.view.ViewRootImpl.dispatchFrame").append(i).append("(ViewRootImpl.java:").append(1000 + i).append(")\n");
+        }
+        trace.append("\n");
+        for (int tid = 2; tid <= 21; tid++) {
+            trace.append("\"Binder:").append(tid).append("\" prio=5 tid=").append(tid).append(" Native\n");
+            for (int f = 0; f < 10; f++) {
+                trace.append("  at android.os.BinderProxy.transactNative(Native method) // padding-").append(tid).append('-').append(f).append("\n");
+            }
+            trace.append("\n");
+        }
+        trace.append("\"pool-4-thread-5\" prio=5 tid=22 Runnable\n");
+        trace.append("  at com.fongmi.android.tv.playback.PlaybackProgressWriter.applyInternal(PlaybackProgressWriter.java:223)\n");
+        trace.append("  - locked <0x00bc2868> (a java.lang.Class<com.fongmi.android.tv.playback.TmdbSeasonProgressStore>)\n");
+        trace.append("  at com.fongmi.android.tv.playback.PlaybackRemoteSyncer.sync(PlaybackRemoteSyncer.java:144)\n\n");
+
+        String reduced = CrashRecoveryState.traceText(trace.toString().getBytes(StandardCharsets.UTF_8), 6);
+
+        assertTrue("ANR trace must stay bounded to 4096 chars", reduced.length() <= 4096);
+        assertTrue("ANR trace must retain blocked main thread frame", reduced.contains("TmdbSeasonProgressStore.runInTransaction"));
+        assertTrue("ANR trace must retain lock owner thread header (tid=22)", reduced.contains("tid=22"));
+        assertTrue("ANR trace must retain lock owner stack frame", reduced.contains("PlaybackProgressWriter.applyInternal"));
+    }
+
+    @Test
+    public void anrTraceFollowsLockChainWithoutLoopingOnDeadlockCycle() {
+        StringBuilder trace = new StringBuilder();
+        trace.append("Subject: Input dispatching timed out\n");
+        trace.append("\"main\" prio=5 tid=1 Blocked\n");
+        trace.append("  - waiting to lock <0x1> held by thread 22\n");
+        for (int i = 0; i < 60; i++) {
+            trace.append("  at android.os.Looper.frame").append(i).append("(Looper.java:100)\n");
+        }
+        trace.append("\n");
+        for (int tid = 2; tid <= 21; tid++) {
+            trace.append("\"worker-").append(tid).append("\" prio=5 tid=").append(tid).append(" Waiting\n");
+            trace.append("  at java.lang.Object.wait(Native method) // filler filler filler filler filler filler filler\n\n");
+        }
+        trace.append("\"worker-22\" prio=5 tid=22 Blocked\n");
+        trace.append("  - waiting to lock <0x2> held by thread 35\n");
+        trace.append("  at com.example.HolderA.step(HolderA.java:10)\n\n");
+        trace.append("\"worker-35\" prio=5 tid=35 Blocked\n");
+        trace.append("  - waiting to lock <0x1> held by thread 1\n");
+        trace.append("  at com.example.HolderB.step(HolderB.java:20)\n\n");
+
+        String reduced = CrashRecoveryState.traceText(trace.toString().getBytes(StandardCharsets.UTF_8), 6);
+
+        assertTrue(reduced.length() <= 4096);
+        assertTrue(reduced.contains("tid=22"));
+        assertTrue(reduced.contains("HolderA.step"));
+        assertTrue(reduced.contains("tid=35"));
+        assertTrue(reduced.contains("HolderB.step"));
+    }
 }

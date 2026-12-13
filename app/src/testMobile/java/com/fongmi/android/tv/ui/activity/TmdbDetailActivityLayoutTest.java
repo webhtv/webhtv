@@ -3932,4 +3932,38 @@ public class TmdbDetailActivityLayoutTest {
         assertTrue("leaving inline detail must stop playback before finish", stop >= 0 && finish > stop);
     }
 
+    @Test
+    public void inlineHistoryWritesNeverBlockMainThreadAndUseSerializedSnapshots() throws Exception {
+        String source = readJava("com", "fongmi", "android", "tv", "ui", "activity", "TmdbDetailActivity.java");
+        String saveBody = javaBlockAt(source, "private void saveInlineHistory()");
+        String syncBody = javaBlockAt(source, "private void syncInlineHistory()");
+        String resetBody = javaBlockAt(source, "private void resetInlineHistoryIfNearEnding()");
+        String subtitleBody = javaBlockAt(source, "private void persistHistorySubtitleSource()");
+        String refreshTitleBody = javaBlockAt(source, "private void refreshCurrentHistoryEpisodeTitle()");
+
+        assertFalse("saveInlineHistory must not block main thread with synchronous history.merge().save()",
+                saveBody.contains("history.merge().save()"));
+        assertTrue("saveInlineHistory must markSynced, copy a snapshot, and persist via HistoryWriteQueue",
+                saveBody.contains("history.markSynced()")
+                        && saveBody.contains("history.copy()")
+                        && saveBody.contains("snapshot.saveSnapshot(true)")
+                        && saveBody.contains("HistoryWriteQueue.execute("));
+        assertTrue("syncInlineHistory must markSynced and persist an isolated snapshot via HistoryWriteQueue",
+                syncBody.contains("history.markSynced()")
+                        && syncBody.contains("history.copy()")
+                        && syncBody.contains("HistoryWriteQueue.execute(")
+                        && !syncBody.contains("Task.execute("));
+        assertTrue("resetInlineHistoryIfNearEnding must persist an isolated snapshot via HistoryWriteQueue",
+                resetBody.contains("history.copy()")
+                        && resetBody.contains("HistoryWriteQueue.execute(")
+                        && !resetBody.contains("Task.execute("));
+        assertTrue("persistHistorySubtitleSource must share HistoryWriteQueue ordering",
+                subtitleBody.contains("HistoryWriteQueue.execute(")
+                        && !subtitleBody.contains("Task.execute("));
+        assertFalse("refreshCurrentHistoryEpisodeTitle must not block main thread with saved.save()",
+                refreshTitleBody.contains("saved.save()"));
+        assertTrue("refreshCurrentHistoryEpisodeTitle must persist snapshot via HistoryWriteQueue",
+                refreshTitleBody.contains("HistoryWriteQueue.execute("));
+    }
+
 }

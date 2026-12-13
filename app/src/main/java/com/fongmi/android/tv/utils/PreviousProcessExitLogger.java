@@ -20,6 +20,9 @@ import java.nio.charset.StandardCharsets;
 public final class PreviousProcessExitLogger {
 
     private static final String KEY_LAST_EXIT_TIMESTAMP = "debug_last_process_exit_timestamp";
+    private static final int TRACE_BYTES = 8192;
+    private static final int ANR_TRACE_BYTES = 256 * 1024;
+    private static final int MAX_ANR_TRACE_CHARS = 8192;
 
     private PreviousProcessExitLogger() {
     }
@@ -75,16 +78,17 @@ public final class PreviousProcessExitLogger {
                 DebugLogStore.event(event().unknown("traceAvailable", DiagnosticEvent.Status.UNAVAILABLE));
                 return;
             }
+            boolean text = exit.getReason() == ApplicationExitInfo.REASON_ANR;
+            int limit = text ? ANR_TRACE_BYTES : TRACE_BYTES;
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             byte[] part = new byte[1024];
             int read;
-            while (bytes.size() < 8192 && (read = input.read(part, 0, Math.min(part.length, 8192 - bytes.size()))) > 0) bytes.write(part, 0, read);
-            boolean text = exit.getReason() == ApplicationExitInfo.REASON_ANR;
+            while (bytes.size() < limit && (read = input.read(part, 0, Math.min(part.length, limit - bytes.size()))) > 0) bytes.write(part, 0, read);
             DebugLogStore.event(event().observed("traceAvailable", true).observed("bytes", bytes.size())
                     .observed("format", text ? "anr-text-prefix" : "platform-trace; binary content not exported")
-                    .observed("truncated", bytes.size() == 8192));
+                    .observed("truncated", bytes.size() == limit));
             if (text) {
-                String trace = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+                String trace = CrashRecoveryState.reduceAnrTrace(new String(bytes.toByteArray(), StandardCharsets.UTF_8), MAX_ANR_TRACE_CHARS);
                 int chunks = (trace.length() + 999) / 1000;
                 for (int i = 0; i < chunks; i++) DebugLogStore.event(event().observed("chunk", i).observed("chunkCount", chunks)
                         .message(trace.substring(i * 1000, Math.min(trace.length(), (i + 1) * 1000))));
