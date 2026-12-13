@@ -1,11 +1,18 @@
 package com.fongmi.android.tv.player.danmaku;
 
+import android.net.Uri;
+
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28)
 public class DanmakuUrlPolicyTest {
 
     @Test
@@ -69,5 +76,50 @@ public class DanmakuUrlPolicyTest {
         assertTrue(DanmakuUrlPolicy.isDirectHost("fe80::1"));
         assertFalse(DanmakuUrlPolicy.isDirectHost("172.32.0.1"));
         assertFalse(DanmakuUrlPolicy.isDirectHost("example.com"));
+    }
+
+    @Test
+    public void buildsAndParsesSpiderSourceWithoutTreatingAuthorityAsDnsHost() {
+        String url = DanmakuUrlPolicy.spiderUrl("site key:1", "room/一");
+
+        assertEquals("spider://site%20key%3A1/room%2F%E4%B8%80", url);
+        DanmakuUrlPolicy.SpiderSource source = DanmakuUrlPolicy.parseSpider(Uri.parse(url));
+        assertEquals("site key:1", source.siteKey());
+        assertEquals("room/一", source.id());
+    }
+
+    @Test
+    public void classifiesOnlyValidSpiderSourcesAsSupportedSpider() {
+        DanmakuUrlPolicy.SourceType source = DanmakuUrlPolicy.classify("spider://not-a-dns-host/room%2Fone");
+
+        assertEquals(DanmakuUrlPolicy.SourceType.SPIDER, source);
+        assertTrue(source.isSpider());
+        assertTrue(source.isSupported());
+        assertFalse(source.isLive());
+        assertFalse(source.isStatic());
+        assertTrue(DanmakuUrlPolicy.logSummary("spider://site/room").contains("scheme=spider"));
+        assertEquals(DanmakuUrlPolicy.SourceType.UNSUPPORTED, DanmakuUrlPolicy.classify("spider://site/room?token=secret"));
+    }
+
+    @Test
+    public void rejectsSpiderUrisWithExtraSegmentsQueryFragmentOrMissingParts() {
+        assertInvalidSpider("http://site/room");
+        assertInvalidSpider("spider:///room");
+        assertInvalidSpider("spider://site");
+        assertInvalidSpider("spider://site/room/extra");
+        assertInvalidSpider("spider://site/room/");
+        assertInvalidSpider("spider://site//room");
+        assertInvalidSpider("spider://site///room///");
+        assertInvalidSpider("spider://site/room?token=secret");
+        assertInvalidSpider("spider://site/room#fragment");
+    }
+
+    private static void assertInvalidSpider(String value) {
+        try {
+            DanmakuUrlPolicy.parseSpider(Uri.parse(value));
+            throw new AssertionError("Expected invalid spider source: " + value);
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("Invalid"));
+        }
     }
 }

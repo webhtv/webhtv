@@ -2,8 +2,11 @@ package com.fongmi.android.tv.api;
 
 import static org.junit.Assert.*;
 import android.os.Looper;
+import com.fongmi.android.tv.bean.Danmaku;
+import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.setting.DanmakuSetting;
-import com.fongmi.android.tv.ui.activity.VideoDanmakuOwnershipTest.TestApp;
+import com.fongmi.android.tv.player.engine.PlaySpecDanmakuTest.TestApp;
+import com.google.gson.JsonParser;
 import com.github.catvod.net.OkHttp;
 import okhttp3.*;
 import okhttp3.mockwebserver.*;
@@ -204,6 +207,89 @@ public class DanmakuApiOwnershipTest {
         @org.robolectric.annotation.Implementation protected List<String> queryTitles(com.fongmi.android.tv.title.MediaTitleRequest request, int limit) { return new ArrayList<>(Arrays.asList("original1", "original2")); }
         @org.robolectric.annotation.Implementation protected List<String> queryCleanedTitles(com.fongmi.android.tv.title.MediaTitleRequest request, int limit) { return new ArrayList<>(Collections.singletonList("clean")); }
         @org.robolectric.annotation.Implementation protected List<String> queryAiFallbackTitles(com.fongmi.android.tv.title.MediaTitleRequest request, int limit) { aiQueries++; return new ArrayList<>(Collections.singletonList("ai")); }
+    }
+
+    @Test public void scopedManualCleanupDoesNotCancelAutomaticOwnedCall() throws Exception {
+        CountDownLatch manualReceived = new CountDownLatch(1), releaseManual = new CountDownLatch(1);
+        CountDownLatch ownedReceived = new CountDownLatch(1), releaseOwned = new CountDownLatch(1), idle = new CountDownLatch(1);
+        server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
+                String body = request.getBody().readUtf8();
+                if (body.contains("name=manual")) {
+                    manualReceived.countDown(); releaseManual.await(5, TimeUnit.SECONDS);
+                } else if (body.contains("name=owned")) {
+                    ownedReceived.countDown(); releaseOwned.await(5, TimeUnit.SECONDS);
+                }
+                return new MockResponse().setBody("[{\"url\":\"" + server.url("/auto.xml") + "\"}]");
+            }
+        });
+        DanmakuApi manualApi = new DanmakuApi();
+        Call manual = manualApi.newScopedCall("manual", "1");
+        assertNotNull(manual);
+        manual.enqueue(new Callback() {
+            @Override public void onFailure(Call call, IOException e) { }
+            @Override public void onResponse(Call call, Response response) { response.close(); }
+        });
+        assertTrue(manualReceived.await(5, TimeUnit.SECONDS));
+        List<String> found = new ArrayList<>();
+        Call owned = DanmakuApi.searchOwned("owned", "2", "owner-live", item -> found.add(item.getUrl()));
+        assertTrue(ownedReceived.await(5, TimeUnit.SECONDS));
+        client.dispatcher().setIdleCallback(idle::countDown);
+        manualApi.cancelScoped();
+        assertTrue("scoped manual cleanup must cancel its own manual call", manual.isCanceled());
+        assertFalse("scoped manual cleanup must not cancel in-flight automatic owned call", owned.isCanceled());
+        releaseManual.countDown();
+        releaseOwned.countDown();
+        assertTrue(idle.await(5, TimeUnit.SECONDS));
+        drain();
+        assertEquals(Collections.singletonList(server.url("/auto.xml").toString()), found);
+    }
+
+    @Test public void readResponseRejectsNonSuccessHttpStatus() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(500).setBody("Internal Server Error"));
+        Call call = new DanmakuApi().newScopedCall("error", "1");
+        assertNotNull(call);
+        try (Response response = call.execute()) {
+            try {
+                DanmakuApi.readResponse(response);
+                fail("expected IOException for HTTP 500");
+            } catch (IOException expected) {
+                assertTrue(expected.getMessage().contains("HTTP 500"));
+            }
+        }
+    }
+    @Test public void autoSearchExcludesOnlyDisabledSiteWhileManualSearchRemainsEnabled() throws Exception {
+        DanmakuSetting.putLoad(true);
+        DanmakuSetting.putAuto(true);
+        DanmakuSetting.putSpiderFirst(false);
+        Site disabled = Site.objectFrom(JsonParser.parseString("{\"key\":\"off\",\"name\":\"Off\",\"danmaku\":0}"), "");
+        Site defaultSite = Site.objectFrom(JsonParser.parseString("{\"key\":\"def\",\"name\":\"Def\"}"), "");
+        Site nonZero = Site.objectFrom(JsonParser.parseString("{\"key\":\"nz\",\"name\":\"NZ\",\"danmaku\":2}"), "");
+        assertFalse("site danmaku=0 must disable automatic search", DanmakuApi.canAutoSearch(disabled, Collections.emptyList()));
+        assertFalse(DanmakuApi.canSearchCandidates(disabled));
+        assertTrue("site without danmaku flag defaults to enabled", DanmakuApi.canAutoSearch(defaultSite, Collections.emptyList()));
+        assertTrue("site with nonzero danmaku flag stays enabled", DanmakuApi.canAutoSearch(nonZero, Collections.emptyList()));
+        assertTrue("null/absent site preserves automatic search", DanmakuApi.canAutoSearch(null, Collections.emptyList()));
+        assertTrue("legacy canAutoSearch(List) remains compatible", DanmakuApi.canAutoSearch(Collections.emptyList()));
+
+        server.enqueue(new MockResponse().setBody("[{\"url\":\"" + server.url("/manual.xml") + "\"}]"));
+        Call manual = new DanmakuApi().newScopedCall("manual", "1");
+        assertNotNull("manual search must remain available even when a site disables auto search", manual);
+        try (Response response = manual.execute()) {
+            assertEquals(1, DanmakuApi.arrayFrom(DanmakuApi.readResponse(response)).size());
+        }
+    }
+
+    @Test public void autoSearchWithSiteStillRespectsSpiderFirst() {
+        DanmakuSetting.putLoad(true);
+        DanmakuSetting.putAuto(true);
+        DanmakuSetting.putSpiderFirst(true);
+        Site enabled = Site.objectFrom(JsonParser.parseString("{\"key\":\"on\",\"name\":\"On\",\"danmaku\":1}"), "");
+        List<Danmaku> spiderDanmakus = Collections.singletonList(Danmaku.from("https://dm.test/spider.xml"));
+        assertFalse(DanmakuApi.canAutoSearch(enabled, spiderDanmakus));
+        assertTrue("site priority still permits appending a candidate", DanmakuApi.canSearchCandidates(enabled));
+        assertTrue(DanmakuApi.canAutoSearch(enabled, Collections.emptyList()));
+        assertFalse(DanmakuApi.canAutoSearch(spiderDanmakus));
     }
 
     private static void drain() { ((ShadowLooper) org.robolectric.shadow.api.Shadow.extract(Looper.getMainLooper())).idle(); }
