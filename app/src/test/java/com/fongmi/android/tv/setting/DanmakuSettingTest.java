@@ -3,11 +3,14 @@ package com.fongmi.android.tv.setting;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Typeface;
 import android.text.Layout;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -23,11 +26,15 @@ import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.utils.SliderUtil;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.Init;
+import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Prefers;
 import com.google.android.material.slider.Slider;
 
+import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
@@ -39,8 +46,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.function.LongConsumer;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28, application = DanmakuSettingTest.TestApp.class)
@@ -50,6 +61,8 @@ public class DanmakuSettingTest {
     private static final long MAX_TIME_OFFSET_MS = 300000L;
     private static final String PANEL_CLASS = "com.fongmi.android.tv.ui.dialog.DanmakuSettingPanel";
     private static final String[] PAGE_NAMES = {"appearance", "timing", "density", "display"};
+
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
     public static class TestApp extends App {
         @Override
@@ -61,10 +74,27 @@ public class DanmakuSettingTest {
     private DialogDanmakuSettingBinding binding;
     private Object panel;
     private Method showTab;
+    private OffsetPlayer player;
 
     @Before
-    public void setUp() {
+    public void setUp() throws Exception {
         Prefers.getPrefers().edit().clear().commit();
+        Path.setRootOverride(temporary.newFolder("tv-root"));
+        player = null;
+    }
+
+    @After
+    public void tearDown() {
+        Path.setRootOverride(null);
+    }
+
+    private File fontFixture() throws Exception {
+        File file = temporary.newFile("fixture-" + System.nanoTime() + ".ttf");
+        try (java.io.InputStream input = getClass().getResourceAsStream("/fonts/Arvo-Regular.ttf")) {
+            assertNotNull("Robolectric bundled font fixture missing", input);
+            Files.copy(input, file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        return file;
     }
 
     @Test
@@ -95,7 +125,7 @@ public class DanmakuSettingTest {
         DanmakuSetting.putShowPositioned(false);
         DanmakuSetting.putShowSubtitle(false);
         DanmakuSetting.putShowSpecial(false);
-        DanmakuSetting.putTimeOffsetMs(1500L);
+        Prefers.put("danmaku_time_offset", 1500L);
 
         DanmakuConfig config = DanmakuSetting.getConfig();
         assertEquals(320, config.maxOnScreen);
@@ -112,7 +142,7 @@ public class DanmakuSettingTest {
         assertFalse(config.showPositioned);
         assertFalse(config.showSubtitle);
         assertFalse(config.showSpecial);
-        assertEquals(1500L, config.timeOffsetMs);
+        assertEquals(0L, config.timeOffsetMs);
     }
 
     @Test
@@ -148,27 +178,13 @@ public class DanmakuSettingTest {
             assertEquals(150, DanmakuSetting.getDefaultMaxOnScreen());
             assertEquals(0.5f, DanmakuSetting.getDefaultScrollAreaRatio(), 1e-4f);
         }
-        assertEquals(DanmakuSetting.getDefaultMaxOnScreen(), DanmakuSetting.getMaxOnScreen());
-        assertEquals(DanmakuSetting.getDefaultScrollAreaRatio(), DanmakuSetting.getScrollAreaRatio(), 1e-4f);
-
-        DanmakuSetting.putMaxOnScreen(320);
+        DanmakuSetting.putMaxOnScreen(400);
         DanmakuSetting.putScrollAreaRatio(0.9f);
-        DanmakuSetting.putScrollGapRatio(2.0f);
-        DanmakuSetting.putLineSpacing(1.9f);
-        DanmakuSetting.putMaxScrollLines(13);
-        DanmakuSetting.putMaxTopLines(7);
-        DanmakuSetting.putMaxBottomLines(5);
+        DanmakuSetting.putMaxScrollLines(11);
         DanmakuSetting.resetDensity();
-
-        assertEquals(DanmakuSetting.getDefaultMaxOnScreen(), DanmakuSetting.getMaxOnScreen());
-        assertEquals(DanmakuSetting.getDefaultScrollAreaRatio(), DanmakuSetting.getScrollAreaRatio(), 1e-4f);
-        assertEquals(defaults.scrollGapRatio, DanmakuSetting.getScrollGapRatio(), 1e-4f);
-        assertEquals(defaults.lineSpacing, DanmakuSetting.getLineSpacing(), 1e-4f);
-        assertEquals(defaults.maxScrollLines, DanmakuSetting.getMaxScrollLines());
-        assertEquals(defaults.maxTopLines, DanmakuSetting.getMaxTopLines());
-        assertEquals(defaults.maxBottomLines, DanmakuSetting.getMaxBottomLines());
         assertEquals(DanmakuSetting.getDefaultMaxOnScreen(), DanmakuSetting.getConfig().maxOnScreen);
         assertEquals(DanmakuSetting.getDefaultScrollAreaRatio(), DanmakuSetting.getConfig().scrollAreaRatio, 1e-4f);
+        assertEquals(defaults.maxScrollLines, DanmakuSetting.getMaxScrollLines());
 
         DanmakuSetting.putShowScroll(false);
         DanmakuSetting.putShowTop(false);
@@ -181,37 +197,54 @@ public class DanmakuSettingTest {
         assertEquals(defaults.showReverse, DanmakuSetting.isShowReverse());
 
         DanmakuSetting.putTextScale(2.5f);
+        DanmakuSetting.putFontKey("custom.ttf");
         DanmakuSetting.resetAppearance();
         assertEquals(defaults.textScale, DanmakuSetting.getTextScale(), 1e-4f);
+        assertEquals("", DanmakuSetting.getFontKey());
     }
 
     @Test
-    public void persistentTimeOffsetSurvivesConfigRebuildAndResetsWithTiming() {
-        assertEquals(0L, DanmakuSetting.getTimeOffsetMs());
+    public void historicalOffsetNeverReappliesAndTimingResetNeverWritesIt() {
+        Prefers.put("danmaku_time_offset", 4000L);
         assertEquals(0L, DanmakuSetting.getConfig().timeOffsetMs);
-
-        DanmakuSetting.putTimeOffsetMs(4000L);
-        assertEquals(4000L, DanmakuSetting.getTimeOffsetMs());
-        assertEquals(4000L, DanmakuSetting.getConfig().timeOffsetMs);
-        assertEquals(4000L, DanmakuSetting.getConfig().timeOffsetMs);
-
-        DanmakuSetting.putTimeOffsetMs(MAX_TIME_OFFSET_MS);
-        assertEquals(MAX_TIME_OFFSET_MS, DanmakuSetting.getTimeOffsetMs());
-        DanmakuSetting.putTimeOffsetMs(MAX_TIME_OFFSET_MS + 1L);
-        assertEquals(MAX_TIME_OFFSET_MS, DanmakuSetting.getTimeOffsetMs());
-        DanmakuSetting.putTimeOffsetMs(-MAX_TIME_OFFSET_MS);
-        assertEquals(-MAX_TIME_OFFSET_MS, DanmakuSetting.getTimeOffsetMs());
-        DanmakuSetting.putTimeOffsetMs(-MAX_TIME_OFFSET_MS - 1L);
-        assertEquals(-MAX_TIME_OFFSET_MS, DanmakuSetting.getTimeOffsetMs());
-
-        DanmakuSetting.putTimeOffsetMs(2400L);
         DanmakuSetting.putDurationMs(12000L);
         DanmakuSetting.putFixedDurationMs(7000L);
         DanmakuSetting.resetTiming();
-        assertEquals(0L, DanmakuSetting.getTimeOffsetMs());
+        assertEquals(4000L, Prefers.getLong("danmaku_time_offset", 0L));
         assertEquals(0L, DanmakuSetting.getConfig().timeOffsetMs);
         assertEquals(DanmakuConfig.DEFAULT.durationMs, DanmakuSetting.getDurationMs());
         assertEquals(DanmakuConfig.DEFAULT.fixedDurationMs, DanmakuSetting.getFixedDurationMs());
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void fontSelectionFlowsIntoConfigAndFallsBackToDefaultWhenMissingOrInvalid() throws Exception {
+        File fontDir = com.fongmi.android.tv.player.danmaku.DanmakuFonts.getPrimaryDirectory();
+        assertTrue(fontDir.isDirectory() || fontDir.mkdirs());
+        File fixture = fontFixture();
+        assertTrue("native font fixture missing: " + fixture, fixture.isFile());
+        File installed = new File(fontDir, "DejaVuSans.ttf");
+        Files.copy(fixture.toPath(), installed.toPath());
+
+        DanmakuSetting.putFontKey("DejaVuSans.ttf");
+        awaitFontResolution();
+        assertNotSame(Typeface.DEFAULT, DanmakuSetting.getConfig().typeface);
+
+        assertTrue(installed.delete());
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(1001));
+        DanmakuSetting.getConfig();
+        awaitFontResolution();
+        assertSame(Typeface.DEFAULT, DanmakuSetting.getConfig().typeface);
+
+        DanmakuSetting.putFontKey("../outside.ttf");
+        awaitFontResolution();
+        assertSame(Typeface.DEFAULT, DanmakuSetting.getConfig().typeface);
+    }
+
+    private static void awaitFontResolution() throws Exception {
+        java.util.concurrent.Future<?> pending = org.robolectric.util.ReflectionHelpers.getStaticField(DanmakuSetting.class, "fontTask");
+        if (pending != null) pending.get(3, java.util.concurrent.TimeUnit.SECONDS);
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
     }
 
     @Test
@@ -299,8 +332,6 @@ public class DanmakuSettingTest {
             assertOnlyPageVisible(index);
             for (int other = 0; other < tabs.length; other++) {
                 assertEquals("tab " + other + " selected state after programmatic showTab(" + index + ")", other == index, tabs[other].isSelected());
-                // Mobile tabs take their highlight from the XML state_selected selector; leanback has no checked-state
-                // propagation for programmatic switches, so the panel drives the colour explicitly.
                 if (!Util.isLeanback()) continue;
                 assertEquals("highlight colour for tab " + other + " after programmatic showTab(" + index + ")", other == index ? 0xFFB9C6FF : 0x99FFFFFF, tabs[other].getCurrentTextColor());
             }
@@ -308,8 +339,8 @@ public class DanmakuSettingTest {
     }
 
     @Test
-    public void uiSlidersKeepIndependentCapsAndPersistentOffsetRange() throws Exception {
-        DanmakuSetting.putTimeOffsetMs(4000L);
+    public void uiSlidersKeepIndependentCapsAndTemporaryOffsetRange() throws Exception {
+        player = OffsetPlayer.create(4000L);
         DanmakuSetting.putMaxOnScreen(120);
         DanmakuSetting.putScrollAreaRatio(0.6f);
         DanmakuSetting.putMaxScrollLines(7);
@@ -329,18 +360,62 @@ public class DanmakuSettingTest {
         assertSlider(binding.appearance.textSizeSlider, 0.5f, 3f, 0.1f, DanmakuSetting.getTextScale());
         assertSlider(binding.appearance.alphaSlider, 0f, 0.9f, 0.05f, DanmakuSetting.getTransparency());
 
-        DanmakuSetting.putTimeOffsetMs(MAX_TIME_OFFSET_MS + 1L);
-        assertEquals(MAX_TIME_OFFSET_MS, DanmakuSetting.getTimeOffsetMs());
-        bindPanel();
+        player.setDanmakuTimeOffsetMs(MAX_TIME_OFFSET_MS + 1L);
+        assertEquals(MAX_TIME_OFFSET_MS, player.getDanmakuTimeOffsetMs());
         assertSlider(binding.timing.timeOffsetSlider, -300000f, 300000f, 1000f, 300000f);
         assertEquals("300.0s", binding.timing.timeOffsetValue.getText().toString());
+    }
+
+    @Test
+    public void uiOffsetListenerUpdatesSynchronouslyAndStopsAfterRelease() throws Exception {
+        player = OffsetPlayer.create(7000L);
+        bindPanel();
+        assertEquals(1, player.listeners.size());
+        assertEquals(7000f, binding.timing.timeOffsetSlider.getValue(), 1e-4f);
+        assertEquals("7.0s", binding.timing.timeOffsetValue.getText().toString());
+
+        player.setDanmakuTimeOffsetMs(0L);
+        assertEquals(0f, binding.timing.timeOffsetSlider.getValue(), 1e-4f);
+        assertEquals("0.0s", binding.timing.timeOffsetValue.getText().toString());
+
+        Method release = panel.getClass().getDeclaredMethod("release");
+        release.setAccessible(true);
+        release.invoke(panel);
+        assertTrue(player.listeners.isEmpty());
+
+        player.setDanmakuTimeOffsetMs(9000L);
+        assertEquals(0f, binding.timing.timeOffsetSlider.getValue(), 1e-4f);
+        assertEquals("0.0s", binding.timing.timeOffsetValue.getText().toString());
+    }
+
+    @Test
+    public void timingPageResetClearsTemporaryOffsetWhileAppearanceResetPreservesIt() throws Exception {
+        player = OffsetPlayer.create(-9000L);
+        DanmakuSetting.putTextScale(2.5f);
+        DanmakuSetting.putDurationMs(12000L);
+        bindPanel();
+
+        assertTrue(tabs()[0].performClick());
+        assertTrue(binding.reset.performClick());
+        assertEquals(DanmakuConfig.DEFAULT.textScale, DanmakuSetting.getTextScale(), 1e-4f);
+        assertEquals(-9000L, player.getDanmakuTimeOffsetMs());
+        assertEquals(-9000f, binding.timing.timeOffsetSlider.getValue(), 1e-4f);
+
+        DanmakuSetting.putTextScale(2.2f);
+        assertTrue(tabs()[1].performClick());
+        assertTrue(binding.reset.performClick());
+        assertEquals(0L, player.getDanmakuTimeOffsetMs());
+        assertEquals(0f, binding.timing.timeOffsetSlider.getValue(), 1e-4f);
+        assertEquals("0.0s", binding.timing.timeOffsetValue.getText().toString());
+        assertEquals(DanmakuConfig.DEFAULT.durationMs, DanmakuSetting.getDurationMs());
+        assertEquals(2.2f, DanmakuSetting.getTextScale(), 1e-4f);
     }
 
     @Test
     public void uiResetAppliesToCurrentPageThenAllPagesOnLongPress() throws Exception {
         DanmakuSetting.putTextScale(2.5f);
         DanmakuSetting.putDurationMs(11000L);
-        DanmakuSetting.putTimeOffsetMs(12000L);
+        player = OffsetPlayer.create(12000L);
         DanmakuSetting.putMaxOnScreen(320);
         DanmakuSetting.putScrollAreaRatio(0.8f);
         DanmakuSetting.putMaxScrollLines(9);
@@ -357,7 +432,7 @@ public class DanmakuSettingTest {
         assertEquals(DanmakuConfig.DEFAULT.maxScrollLines, DanmakuSetting.getMaxScrollLines());
         assertEquals(2.5f, DanmakuSetting.getTextScale(), 1e-4f);
         assertEquals(11000L, DanmakuSetting.getDurationMs());
-        assertEquals(12000L, DanmakuSetting.getTimeOffsetMs());
+        assertEquals(12000L, player.getDanmakuTimeOffsetMs());
         assertFalse(DanmakuSetting.isShowScroll());
         assertEquals(12000f, binding.timing.timeOffsetSlider.getValue(), 1e-4f);
         assertEquals(View.VISIBLE, pages()[2].getVisibility());
@@ -370,7 +445,7 @@ public class DanmakuSettingTest {
         assertEquals(DanmakuConfig.DEFAULT.showTop, DanmakuSetting.isShowTop());
         assertEquals(DanmakuSetting.getDefaultMaxOnScreen(), DanmakuSetting.getMaxOnScreen());
         assertEquals(DanmakuSetting.getDefaultScrollAreaRatio(), DanmakuSetting.getScrollAreaRatio(), 1e-4f);
-        assertEquals(0L, DanmakuSetting.getTimeOffsetMs());
+        assertEquals(0L, player.getDanmakuTimeOffsetMs());
         assertEquals(0f, binding.timing.timeOffsetSlider.getValue(), 1e-4f);
         assertEquals("0.0s", binding.timing.timeOffsetValue.getText().toString());
         assertEquals(DanmakuConfig.DEFAULT.showScroll, binding.display.showScrollSwitch.isChecked());
@@ -379,12 +454,20 @@ public class DanmakuSettingTest {
     @Test
     @Config(sdk = 28, application = DanmakuSettingTest.TestApp.class, qualifiers = "zh-rCN-w600dp-h760dp-night-420dpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    public void uiCapturesFourPagesInChineseNight() throws Exception {
+    public void uiCapturesFourPagesAndFontStateInChineseNight() throws Exception {
         Configuration configuration = RuntimeEnvironment.getApplication().getResources().getConfiguration();
         assertEquals(Configuration.UI_MODE_NIGHT_YES, configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK);
         assertEquals("zh", configuration.getLocales().get(0).getLanguage());
         assertEquals("CN", configuration.getLocales().get(0).getCountry());
 
+        File fontDir = new File(Path.tv(), "fonts");
+        assertTrue(fontDir.isDirectory() || fontDir.mkdirs());
+        File fixture = fontFixture();
+        if (fixture.isFile()) {
+            Files.copy(fixture.toPath(), new File(fontDir, "DejaVuSans.ttf").toPath());
+        }
+
+        player = OffsetPlayer.create(0L);
         bindPanel();
         View root = binding.getRoot();
         float density = root.getResources().getDisplayMetrics().density;
@@ -402,18 +485,50 @@ public class DanmakuSettingTest {
             layout(root, width, height);
             assertTabTitlesAreNotClipped(tabs, index);
             assertTrue("page " + PAGE_NAMES[index] + " has no size", pages()[index].getWidth() > 0 && pages()[index].getHeight() > 0);
-            Bitmap bitmap = Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888);
-            try {
-                root.draw(new Canvas(bitmap));
-                assertRenderHasContent(bitmap, flavor + "/" + PAGE_NAMES[index]);
-                File file = new File(directory, "danmaku-" + flavor + "-zh-night-" + PAGE_NAMES[index] + ".png");
-                try (FileOutputStream output = new FileOutputStream(file)) {
-                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output));
+            if (index == 0) {
+                assertTrue("font chips missing", binding.appearance.fontGroup.getChildCount() >= 2);
+                for (int child = 0; child < binding.appearance.fontGroup.getChildCount(); child++) {
+                    TextView chip = (TextView) binding.appearance.fontGroup.getChildAt(child);
+                    assertFalse("font chip label missing", chip.getText().toString().isBlank());
+                    assertNotNull("font chip text layout missing", chip.getLayout());
+                    assertTrue("font chip text width missing", chip.getLayout().getLineWidth(0) > 0);
+                    Bitmap chipBitmap = Bitmap.createBitmap(chip.getWidth(), chip.getHeight(), Bitmap.Config.ARGB_8888);
+                    try {
+                        chip.draw(new Canvas(chipBitmap));
+                        int visibleGlyphPixels = 0;
+                        for (int y = 0; y < chipBitmap.getHeight(); y += 2) for (int x = 0; x < chipBitmap.getWidth(); x += 2) {
+                            int pixel = chipBitmap.getPixel(x, y);
+                            if (((pixel >>> 24) & 255) > 180 && ((pixel >> 16) & 255) > 150 && ((pixel >> 8) & 255) > 180 && (pixel & 255) > 180) visibleGlyphPixels++;
+                        }
+                        assertTrue("font chip glyph not visible in captured theme: text=" + chip.getText() + " color=" + Integer.toHexString(chip.getCurrentTextColor()) + " bounds=" + chip.getWidth() + "x" + chip.getHeight() + " glyphs=" + visibleGlyphPixels, visibleGlyphPixels > 0);
+                    } finally { chipBitmap.recycle(); }
+                    assertTrue("font chip text clipped height", chip.getHeight() >= chip.getTotalPaddingTop() + chip.getTotalPaddingBottom() + chip.getLayout().getHeight());
                 }
-                assertTrue(file.getPath() + " is empty", file.length() > 0);
-            } finally {
-                bitmap.recycle();
             }
+            renderToFile(root, new File(directory, "danmaku-" + flavor + "-zh-night-" + PAGE_NAMES[index] + ".png"), flavor + "/" + PAGE_NAMES[index]);
+        }
+
+        if (binding.appearance.fontGroup.getChildCount() >= 3) {
+            assertTrue(tabs[0].performClick());
+            View externalChip = binding.appearance.fontGroup.getChildAt(1);
+            assertTrue(externalChip.performClick());
+            assertTrue("selected external font chip must be selected", binding.appearance.fontGroup.getChildAt(1).isSelected());
+            layout(root, width, height);
+            renderToFile(root, new File(directory, "danmaku-" + flavor + "-zh-night-font.png"), flavor + "/font");
+        }
+    }
+
+    private void renderToFile(View root, File file, String label) throws Exception {
+        Bitmap bitmap = Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            root.draw(new Canvas(bitmap));
+            assertRenderHasContent(bitmap, label);
+            try (FileOutputStream output = new FileOutputStream(file)) {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output));
+            }
+            assertTrue(file.getPath() + " is empty", file.length() > 0);
+        } finally {
+            bitmap.recycle();
         }
     }
 
@@ -423,12 +538,62 @@ public class DanmakuSettingTest {
         Class<?> type = Class.forName(PANEL_CLASS);
         Constructor<?> constructor = type.getDeclaredConstructor(DialogDanmakuSettingBinding.class, PlayerManager.class);
         constructor.setAccessible(true);
-        panel = constructor.newInstance(binding, null);
+        panel = constructor.newInstance(binding, player);
         Method bind = type.getDeclaredMethod("bind");
         bind.setAccessible(true);
         bind.invoke(panel);
         showTab = type.getDeclaredMethod("showTab", int.class);
         showTab.setAccessible(true);
+    }
+
+    public static final class OffsetPlayer extends PlayerManager {
+        private long offset;
+        List<LongConsumer> listeners;
+
+        private OffsetPlayer() {
+            super(null);
+        }
+
+        static OffsetPlayer create(long offset) throws Exception {
+            Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+            var field = unsafe.getDeclaredField("theUnsafe");
+            field.setAccessible(true);
+            OffsetPlayer result = (OffsetPlayer) unsafe.getMethod("allocateInstance", Class.class).invoke(field.get(null), OffsetPlayer.class);
+            result.offset = offset;
+            result.listeners = new ArrayList<>();
+            return result;
+        }
+
+        @Override
+        public boolean isReleased() {
+            return false;
+        }
+
+        @Override
+        public long getDanmakuTimeOffsetMs() {
+            return offset;
+        }
+
+        @Override
+        public void setDanmakuTimeOffsetMs(long value) {
+            offset = Math.max(-300000L, Math.min(300000L, value));
+            for (LongConsumer listener : List.copyOf(listeners)) listener.accept(offset);
+        }
+
+        @Override
+        public void addDanmakuTimeOffsetListener(LongConsumer listener) {
+            if (!listeners.contains(listener)) listeners.add(listener);
+            listener.accept(offset);
+        }
+
+        @Override
+        public void removeDanmakuTimeOffsetListener(LongConsumer listener) {
+            listeners.remove(listener);
+        }
+
+        @Override
+        public void setDanmakuConfig(DanmakuConfig config) {
+        }
     }
 
     private TextView[] tabs() {

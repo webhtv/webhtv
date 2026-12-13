@@ -172,7 +172,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
-public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.Listener, TrackDialog.Listener, ControlDialog.Listener, ArrayAdapter.OnClickListener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, Clock.Callback {
+public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.Listener, TrackDialog.Listener, ControlDialog.Listener, DanmakuDialog.Host, ArrayAdapter.OnClickListener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, Clock.Callback {
 
     private static final long LYRICS_OFFSET_MIN_MS = -5000L;
     private static final long LYRICS_OFFSET_MAX_MS = 5000L;
@@ -290,10 +290,26 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         }
     }
 
-    private void invalidateAutoDanmaku() {
+    @Override
+    public void invalidateAutoDanmaku() {
         mAutoDanmaku = null;
         if (mAutoDanmakuCall != null) mAutoDanmakuCall.cancel();
         mAutoDanmakuCall = null;
+    }
+
+    @Override
+    public PlayerManager currentDanmakuPlayer() {
+        if (service() == null || mDanmakuRetired || isRedirect() || isPlaybackExiting()
+                || isFinishing() || isDestroyed()) return null;
+        PlayerManager manager = service().player();
+        return manager != null && !manager.isReleased() && !manager.isEmpty() && isOwner()
+                && !com.fongmi.android.tv.player.PlaybackTrace.NONE.equals(manager.getPlaybackTraceId())
+                ? manager : null;
+    }
+
+    @Override
+    public boolean isDanmakuFullscreen() {
+        return isFullscreen();
     }
 
     private boolean ownsAutoDanmaku(AutoDanmakuToken token) {
@@ -317,7 +333,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (episode == null) return;
         String trace = manager.getPlaybackTraceId();
         if (com.fongmi.android.tv.player.PlaybackTrace.NONE.equals(trace) || TextUtils.equals(beforeTrace, trace)
-                || !DanmakuApi.canAutoSearch(result.getDanmaku())) return;
+                || !DanmakuApi.canAutoSearch(VodConfig.get().getSite(result.getKey()), result.getDanmaku())) return;
         AutoDanmakuToken token = new AutoDanmakuToken(service(), manager, result, getHistoryKey(), episode,
                 getEpisodePlayFlag(getFlag(), episode), mHistory.getVodName());
         mAutoDanmaku = token;
@@ -3729,7 +3745,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void onDanmaku() {
-        DanmakuDialog.create().player(player()).show(this);
+        DanmakuDialog.create().onManualSelection(this::invalidateAutoDanmaku).player(player()).show(this);
         hideControl();
     }
 

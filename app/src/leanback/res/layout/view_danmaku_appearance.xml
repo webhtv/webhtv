@@ -400,4 +400,24 @@
         android:textColor="?attr/colorError"
         android:visibility="gone" />
 
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/fontLabel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="24dp"
+        android:paddingTop="8dp"
+        android:text="@string/danmaku_font"
+        android:textAppearance="?attr/textAppearanceBodyLarge" />
+
+    <com.google.android.material.chip.ChipGroup
+        android:id="@+id/fontGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="24dp"
+        android:paddingTop="6dp"
+        app:chipSpacingHorizontal="8dp"
+        app:chipSpacingVertical="6dp"
+        app:selectionRequired="false"
+        app:singleSelection="false" />
+
 </androidx.appcompat.widget.LinearLayoutCompat>

@@ -1,15 +1,35 @@
 package com.fongmi.android.tv.setting;
 
 import android.net.Uri;
+import android.graphics.Typeface;
 import android.text.TextUtils;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.media3.ui.danmaku.DanmakuConfig;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.player.danmaku.DanmakuFonts;
 import com.fongmi.android.tv.utils.Util;
+import com.fongmi.android.tv.utils.Task;
+import android.os.SystemClock;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Future;
+import java.util.function.BiConsumer;
 import com.github.catvod.utils.Prefers;
 
 public class DanmakuSetting {
+
+    private static final Object FONT_LOCK = new Object();
+    private static final CopyOnWriteArrayList<BiConsumer<String, Typeface>> FONT_LISTENERS = new CopyOnWriteArrayList<>();
+    private static final long FONT_REVISION_INTERVAL_MS = 1000L;
+    private static String resolvedFontKey = "";
+    private static Typeface resolvedTypeface = Typeface.DEFAULT;
+    private static long fontGeneration;
+    private static long lastFontValidationMs = Long.MIN_VALUE;
+    private static boolean fontLoading;
+    private static Future<?> fontTask;
 
     private static final float MIN_TEXT_SCALE = 0.5f;
     private static final float MAX_TEXT_SCALE = 3.0f;
@@ -23,8 +43,6 @@ public class DanmakuSetting {
     private static final long MAX_DURATION_MS = 15000L;
     private static final long MIN_FIXED_DURATION_MS = 2000L;
     private static final long MAX_FIXED_DURATION_MS = 10000L;
-    private static final long MIN_TIME_OFFSET_MS = -300000L;
-    private static final long MAX_TIME_OFFSET_MS = 300000L;
     private static final int MIN_MAX_ON_SCREEN = 10;
     private static final int MAX_MAX_ON_SCREEN = 500;
     private static final float MIN_SCROLL_AREA_RATIO = 0.1f;
@@ -175,12 +193,101 @@ public class DanmakuSetting {
         Prefers.put("danmaku_fixed_duration", Math.clamp(value, MIN_FIXED_DURATION_MS, MAX_FIXED_DURATION_MS));
     }
 
-    public static long getTimeOffsetMs() {
-        return Math.clamp(Prefers.getLong("danmaku_time_offset", 0L), MIN_TIME_OFFSET_MS, MAX_TIME_OFFSET_MS);
+    public static String getFontKey() {
+        return Prefers.getString("danmaku_font", "");
     }
 
-    public static void putTimeOffsetMs(long value) {
-        Prefers.put("danmaku_time_offset", Math.clamp(value, MIN_TIME_OFFSET_MS, MAX_TIME_OFFSET_MS));
+    public static void putFontKey(@Nullable String key) {
+        String value = key == null ? "" : key.trim();
+        Prefers.put("danmaku_font", value);
+        synchronized (FONT_LOCK) {
+            if (fontTask != null) fontTask.cancel(true);
+            fontGeneration++;
+            resolvedFontKey = value;
+            resolvedTypeface = Typeface.DEFAULT;
+            lastFontValidationMs = Long.MIN_VALUE;
+            fontLoading = false;
+        }
+        Typeface face = getTypeface();
+        postFontTypeface(value, face, currentFontGeneration());
+    }
+
+    @NonNull
+    public static Typeface getTypeface() {
+        String key = getFontKey();
+        synchronized (FONT_LOCK) {
+            if (!resolvedFontKey.equals(key)) {
+                if (fontTask != null) fontTask.cancel(true);
+                fontGeneration++;
+                resolvedFontKey = key;
+                resolvedTypeface = Typeface.DEFAULT;
+                fontLoading = false;
+                lastFontValidationMs = Long.MIN_VALUE;
+            }
+            if (key.isEmpty()) return Typeface.DEFAULT;
+            long now = SystemClock.elapsedRealtime();
+            if (!fontLoading && (lastFontValidationMs == Long.MIN_VALUE || now - lastFontValidationMs >= FONT_REVISION_INTERVAL_MS)) {
+                fontLoading = true;
+                lastFontValidationMs = now;
+                long token = fontGeneration;
+                fontTask = Task.submit(() -> resolveFontTypeface(key, token));
+            }
+            return resolvedTypeface;
+        }
+    }
+
+    public static void addFontTypefaceListener(BiConsumer<String, Typeface> listener) {
+        if (listener == null || !FONT_LISTENERS.addIfAbsent(listener)) return;
+        String key = getFontKey();
+        getTypeface();
+        long token = currentFontGeneration();
+        App.post(() -> {
+            Typeface current = currentResolvedFont(key, token);
+            if (current != null && FONT_LISTENERS.contains(listener)) listener.accept(key, current);
+        });
+    }
+
+    public static void removeFontTypefaceListener(BiConsumer<String, Typeface> listener) {
+        FONT_LISTENERS.remove(listener);
+    }
+
+    private static long currentFontGeneration() {
+        synchronized (FONT_LOCK) { return fontGeneration; }
+    }
+
+    private static boolean isCurrentFont(String key, long token) {
+        synchronized (FONT_LOCK) {
+            return token == fontGeneration && resolvedFontKey.equals(key) && getFontKey().equals(key);
+        }
+    }
+
+    private static void resolveFontTypeface(String key, long token) {
+        Typeface face;
+        try { face = DanmakuFonts.resolveTypeface(key); }
+        catch (RuntimeException error) { face = Typeface.DEFAULT; }
+        synchronized (FONT_LOCK) {
+            if (!isCurrentFont(key, token)) return;
+            resolvedTypeface = face;
+            fontLoading = false;
+        }
+        postFontTypeface(key, face, token);
+    }
+
+    private static void postFontTypeface(String key, Typeface face, long token) {
+        App.post(() -> {
+            Typeface current = currentResolvedFont(key, token);
+            if (current == null) return;
+            for (BiConsumer<String, Typeface> listener : FONT_LISTENERS) {
+                if (FONT_LISTENERS.contains(listener)) listener.accept(key, current);
+            }
+        });
+    }
+
+    @Nullable
+    private static Typeface currentResolvedFont(String key, long token) {
+        synchronized (FONT_LOCK) {
+            return isCurrentFont(key, token) ? resolvedTypeface : null;
+        }
     }
 
     public static int getMaxOnScreen() {
@@ -342,13 +449,13 @@ public class DanmakuSetting {
         putProjectionOffsetY(config.projectionOffsetYMultiplier);
         putProjectionTransparency(config.projectionTransparency);
         putColorMode(config.colorMode);
+        putFontKey("");
     }
 
     public static void resetTiming() {
         DanmakuConfig config = DanmakuConfig.DEFAULT;
         putDurationMs(config.durationMs);
         putFixedDurationMs(config.fixedDurationMs);
-        putTimeOffsetMs(config.timeOffsetMs);
     }
 
     public static void resetDensity() {
@@ -377,6 +484,7 @@ public class DanmakuSetting {
         return new DanmakuConfig.Builder()
                 .setTextScale(getTextScale())
                 .setTransparency(getTransparency())
+                .setTypeface(getTypeface())
                 .setTextBold(isTextBold())
                 .setStyleMode(getStyleMode())
                 .setShadowTransparency(getShadowTransparency())
@@ -387,7 +495,6 @@ public class DanmakuSetting {
                 .setColorMode(getColorMode())
                 .setDurationMs(getDurationMs())
                 .setFixedDurationMs(getFixedDurationMs())
-                .setTimeOffsetMs(getTimeOffsetMs())
                 .setMaxOnScreen(getMaxOnScreen())
                 .setScrollAreaRatio(getScrollAreaRatio())
                 .setScrollGapRatio(getScrollGapRatio())

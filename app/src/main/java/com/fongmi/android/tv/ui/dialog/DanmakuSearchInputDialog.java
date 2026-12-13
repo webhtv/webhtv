@@ -13,6 +13,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Bundle;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
@@ -67,6 +68,9 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     private final ResultAdapter adapter;
     private final Map<String, List<Danmaku>> groups;
     private TextInputEditText input;
+    private TextInputEditText episodeView;
+    private String savedKeyword;
+    private String savedEpisode;
     private MaterialButton search;
     private HorizontalScrollView sourceScroll;
     private LinearLayout sourceTabs;
@@ -75,6 +79,8 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     private CircularProgressIndicator progress;
     private TextView empty;
     private PlayerManager player;
+    private Runnable onManualSelection;
+    private String ownerTrace;
     private volatile Call activeCall;
     private boolean selected;
     private boolean restoreParent;
@@ -90,7 +96,15 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     }
 
     public DanmakuSearchInputDialog player(PlayerManager player) {
+        String nextTrace = player == null ? null : player.getPlaybackTraceId();
+        if (this.player != player || !TextUtils.equals(ownerTrace, nextTrace)) retireSearch();
         this.player = player;
+        this.ownerTrace = nextTrace;
+        return this;
+    }
+
+    public DanmakuSearchInputDialog onManualSelection(Runnable callback) {
+        this.onManualSelection = callback;
         return this;
     }
 
@@ -107,7 +121,19 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable android.os.Bundle savedInstanceState) {
+        if (savedInstanceState != null) {
+            savedKeyword = savedInstanceState.getString("danmaku_keyword", savedKeyword);
+            savedEpisode = savedInstanceState.getString("danmaku_episode", savedEpisode);
+        }
         input = createInput();
+        if (savedKeyword != null) input.setText(savedKeyword);
+        episodeView = createInput();
+        episodeView.setId(View.generateViewId());
+        episodeView.setHint(R.string.play_episodes);
+        episodeView.setContentDescription(getString(R.string.play_episodes));
+        episodeView.setBackground(round(Color.parseColor("#F8FAFD"), 12, Color.parseColor("#DADCE0")));
+        episodeView.setPadding(dp(14), 0, dp(14), 0);
+        episodeView.setText(savedEpisode == null ? metadataEpisode() : savedEpisode);
         Dialog dialog = new Dialog(requireContext());
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(createContentView());
@@ -123,6 +149,10 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     @Override
     public void onStart() {
         super.onStart();
+        if (getActivity() instanceof DanmakuDialog.Host host) {
+            onManualSelection = host::invalidateAutoDanmaku;
+            player(host.currentDanmakuPlayer());
+        }
         Dialog dialog = getDialog();
         Window window = dialog == null ? null : dialog.getWindow();
         if (window == null) return;
@@ -141,11 +171,14 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
         super.onDismiss(dialog);
         FragmentActivity activity = getActivity();
         if (selected || !restoreParent || activity == null || activity.isFinishing()) return;
-        DanmakuDialog.create().player(player).show(activity);
+        DanmakuDialog.create().onManualSelection(onManualSelection).player(player).show(activity);
     }
 
     @Override
     public void onDestroyView() {
+        if (input != null && input.getText() != null) savedKeyword = input.getText().toString();
+        savedEpisode = getEpisode();
+        ownerTrace = null;
         super.onDestroyView();
         Call call = activeCall;
         activeCall = null;
@@ -153,11 +186,43 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
         danmakuApi.cancelScoped();
     }
 
+    @Override public void onSaveInstanceState(@NonNull Bundle outState) {
+        outState.putString("danmaku_keyword", input == null || input.getText() == null ? savedKeyword : input.getText().toString());
+        outState.putString("danmaku_episode", getEpisode());
+        super.onSaveInstanceState(outState);
+    }
+
+    private void retireSearch() {
+        Call previous = activeCall;
+        activeCall = null;
+        if (previous != null) previous.cancel();
+        danmakuApi.cancelScoped();
+        groups.clear();
+        adapter.clear();
+        selectedSource = null;
+        if (sourceTabs != null) sourceTabs.removeAllViews();
+        if (progress != null) progress.setVisibility(GONE);
+        if (search != null) search.setEnabled(true);
+    }
+
+    private boolean isCurrentSearch() {
+        if (player != null && !player.isReleased() && ownerTrace != null
+                && TextUtils.equals(ownerTrace, player.getPlaybackTraceId())) return true;
+        Call stale = activeCall;
+        activeCall = null;
+        if (stale != null) stale.cancel();
+        danmakuApi.cancelScoped();
+        return false;
+    }
+
     private void onItemClick(Danmaku item) {
+        if (!isCurrentSearch()) return;
+        if (onManualSelection != null) onManualSelection.run();
+        if (!isCurrentSearch()) return;
         selected = true;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "search dialog item click selected=%s name=%s url=%s", item.isSelected(), item.getName(), item.getUrl());
         player.setDanmaku(item.isSelected() ? Danmaku.empty() : item);
-        dismiss();
+        if (isAdded()) dismiss();
     }
 
     private TextInputEditText createInput() {
@@ -186,6 +251,7 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
         root.setBackground(round(Color.WHITE, 24, Color.TRANSPARENT));
         root.addView(createHeader(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)));
         root.addView(createSearchRow(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(episodeView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
 
         sourceTabs = new LinearLayout(requireContext());
         sourceTabs.setOrientation(LinearLayout.HORIZONTAL);
@@ -287,7 +353,18 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
         recycler.setId(View.generateViewId());
         recycler.setClipChildren(false);
         recycler.setClipToPadding(false);
-        input.setNextFocusDownId(recycler.getId());
+        input.setNextFocusDownId(episodeView.getId());
+        episodeView.setNextFocusUpId(input.getId());
+        episodeView.setNextFocusDownId(search.getId());
+        episodeView.setOnEditorActionListener((view, actionId, event) -> { if (actionId != EditorInfo.IME_ACTION_SEARCH) return false; search(); return true; });
+        episodeView.setOnKeyListener((view,keyCode,event) -> {
+            if (!KeyUtil.isActionDown(event)) return false;
+            if (KeyUtil.isDownKey(event)) return search.requestFocus();
+            if (KeyUtil.isUpKey(event)) return input.requestFocus();
+            return false;
+        });
+        input.setOnKeyListener((view,keyCode,event) -> KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && episodeView.requestFocus());
+        search.setNextFocusUpId(episodeView.getId());
         search.setNextFocusDownId(recycler.getId());
         frame.addView(recycler, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
@@ -315,12 +392,15 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
             search();
             return true;
         });
-        input.setOnKeyListener((view, keyCode, event) -> KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && focusResult());
+        input.setOnKeyListener((view, keyCode, event) -> KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && episodeView.requestFocus());
         search.setOnKeyListener((view, keyCode, event) -> KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && focusResult());
         search.setOnClickListener(v -> search());
     }
 
     private void search() {
+        retireSearch();
+        if (player == null || player.isReleased()) return;
+        ownerTrace = player.getPlaybackTraceId();
         String keyword = input.getText() == null ? "" : input.getText().toString().trim();
         if (TextUtils.isEmpty(keyword)) {
             input.setError(getString(R.string.error_empty));
@@ -342,6 +422,10 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     }
 
     private String getEpisode() {
+        return episodeView == null ? (savedEpisode == null ? metadataEpisode() : savedEpisode) : episodeView.getText().toString().trim();
+    }
+
+    private String metadataEpisode() {
         CharSequence episode = player == null || player.getMetadata() == null ? "" : player.getMetadata().artist;
         return episode == null ? "" : episode.toString().trim();
     }
@@ -365,6 +449,7 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     }
 
     private void showError(String message) {
+        if (!isCurrentSearch()) return;
         if (TextUtils.isEmpty(message)) message = getString(R.string.error_empty);
         if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "search dialog failed error=%s", message);
         hideProgress();
@@ -377,6 +462,7 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     }
 
     private void onSuccess(List<Danmaku> items) {
+        if (!isCurrentSearch()) return;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "search dialog success count=%d", items.size());
         hideProgress();
         syncCurrentState(items);
@@ -528,11 +614,11 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
             List<Danmaku> items = DanmakuApi.arrayFrom(body);
             if (items.isEmpty()) throw new Exception(ResUtil.getString(R.string.error_empty));
             App.post(() -> {
-                if (call == activeCall) onSuccess(items);
+                if (call == activeCall && isCurrentSearch()) onSuccess(items);
             });
         } catch (Exception e) {
             App.post(() -> {
-                if (call == activeCall) showError(e.getMessage());
+                if (call == activeCall && isCurrentSearch()) showError(e.getMessage());
             });
         }
     }
@@ -541,7 +627,7 @@ public final class DanmakuSearchInputDialog extends DialogFragment implements Ca
     public void onFailure(@NonNull Call call, @NonNull IOException e) {
         if (call != activeCall) return;
         App.post(() -> {
-            if (call == activeCall) showError(e.getMessage());
+            if (call == activeCall && isCurrentSearch()) showError(e.getMessage());
         });
     }
 

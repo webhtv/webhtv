@@ -6,6 +6,7 @@ import android.view.ViewGroup;
 import android.widget.CompoundButton;
 import android.widget.TextView;
 
+import androidx.annotation.Nullable;
 import androidx.media3.ui.danmaku.DanmakuConfig;
 
 import com.fongmi.android.tv.R;
@@ -32,15 +33,25 @@ final class DanmakuSettingPanel {
     private static final ColorStateList TAB_INACTIVE = ColorStateList.valueOf(0x99FFFFFF);
 
     private final DialogDanmakuSettingBinding binding;
-    private final PlayerManager player;
+    @Nullable private final PlayerManager player;
+    private final DanmakuFontSelector fontSelector;
+    private final LongConsumer timeOffsetListener = this::onTimeOffsetChanged;
     private int currentTab;
+    private boolean released;
+    private boolean listenerRegistered;
 
-    DanmakuSettingPanel(DialogDanmakuSettingBinding binding, PlayerManager player) {
+    DanmakuSettingPanel(DialogDanmakuSettingBinding binding, @Nullable PlayerManager player) {
+        this(binding, player, null);
+    }
+
+    DanmakuSettingPanel(DialogDanmakuSettingBinding binding, @Nullable PlayerManager player, @Nullable DanmakuFontSelector fontSelector) {
         this.binding = binding;
         this.player = player;
+        this.fontSelector = fontSelector != null ? fontSelector : new DanmakuFontSelector(null, this::onFontSelected);
     }
 
     void bind() {
+        released = false;
         bindAppearance();
         bindTiming();
         bindDensity();
@@ -51,6 +62,26 @@ final class DanmakuSettingPanel {
         binding.tabAppearance.requestFocus();
         binding.reset.setOnClickListener(this::onReset);
         binding.reset.setOnLongClickListener(this::onResetLong);
+        if (isPlayerAvailable() && !listenerRegistered) {
+            listenerRegistered = true;
+            player.addDanmakuTimeOffsetListener(timeOffsetListener);
+        }
+    }
+
+    void release() {
+        if (released) return;
+        released = true;
+        if (listenerRegistered && player != null) {
+            listenerRegistered = false;
+            player.removeDanmakuTimeOffsetListener(timeOffsetListener);
+        }
+        fontSelector.release();
+    }
+
+    void onFontSelected(String fontKey) {
+        if (released) return;
+        DanmakuSetting.putFontKey(fontKey);
+        applyConfig();
     }
 
     private void bindAppearance() {
@@ -67,13 +98,44 @@ final class DanmakuSettingPanel {
         setupChoice(DanmakuSetting.getColorMode(), this::colorChipForMode, this::colorModeForChip, this::onColorModeChanged, appearance.colorDefault, appearance.colorColorful, appearance.colorGradient);
         updateStyleSubSettings(DanmakuSetting.getStyleMode());
         updateColorOverrideHint(DanmakuSetting.getColorMode());
+        fontSelector.bind(appearance.fontGroup, DanmakuSetting.getFontKey());
     }
 
     private void bindTiming() {
         var timing = binding.timing;
-        setupMs(timing.timeOffsetSlider, timing.timeOffsetValue, DanmakuSetting.getTimeOffsetMs(), DanmakuSetting::putTimeOffsetMs);
+        setupTimeOffset(timing.timeOffsetSlider, timing.timeOffsetValue, getPlayerTimeOffsetMs());
         setupMs(timing.durationSlider, timing.durationValue, DanmakuSetting.getDurationMs(), DanmakuSetting::putDurationMs);
         setupMs(timing.fixedDurationSlider, timing.fixedDurationValue, DanmakuSetting.getFixedDurationMs(), DanmakuSetting::putFixedDurationMs);
+    }
+
+    private void setupTimeOffset(Slider slider, TextView label, long initialMs) {
+        Function<Float, String> formatter = value -> String.format(Locale.getDefault(), "%.1fs", value / 1000f);
+        float clamped = SliderUtil.snap(slider, initialMs);
+        slider.clearOnChangeListeners();
+        slider.setLabelFormatter(formatter::apply);
+        SliderUtil.setValue(slider, clamped);
+        label.setText(formatter.apply(clamped));
+        slider.addOnChangeListener((source, value, fromUser) -> {
+            if (!fromUser || released) return;
+            label.setText(formatter.apply(value));
+            if (isPlayerAvailable()) player.setDanmakuTimeOffsetMs((long) value);
+        });
+    }
+
+    private void onTimeOffsetChanged(long offsetMs) {
+        if (released) return;
+        Slider slider = binding.timing.timeOffsetSlider;
+        float clamped = SliderUtil.snap(slider, offsetMs);
+        SliderUtil.setValue(slider, clamped);
+        binding.timing.timeOffsetValue.setText(String.format(Locale.getDefault(), "%.1fs", clamped / 1000f));
+    }
+
+    private long getPlayerTimeOffsetMs() {
+        return isPlayerAvailable() ? player.getDanmakuTimeOffsetMs() : 0L;
+    }
+
+    private boolean isPlayerAvailable() {
+        return player != null && !player.isReleased();
     }
 
     private void bindDensity() {
@@ -132,7 +194,7 @@ final class DanmakuSettingPanel {
     }
 
     private void tintText(View view) {
-        if (view == binding.reset || view == binding.tabAppearance || view == binding.tabTiming || view == binding.tabDensity || view == binding.tabDisplay) return;
+        if (view == binding.reset || view == binding.tabAppearance || view == binding.tabTiming || view == binding.tabDensity || view == binding.tabDisplay || view == binding.appearance.fontGroup) return;
         if (view instanceof MaterialButton) return;
         if (view instanceof TextView) ((TextView) view).setTextColor(ResUtil.getColor(R.color.white_90));
         if (view instanceof ViewGroup) {
@@ -181,6 +243,7 @@ final class DanmakuSettingPanel {
 
     private void resetTiming() {
         DanmakuSetting.resetTiming();
+        if (isPlayerAvailable()) player.setDanmakuTimeOffsetMs(0L);
         bindTiming();
         applyConfig();
     }
@@ -201,6 +264,7 @@ final class DanmakuSettingPanel {
     private void resetAll() {
         DanmakuSetting.resetAppearance();
         DanmakuSetting.resetTiming();
+        if (isPlayerAvailable()) player.setDanmakuTimeOffsetMs(0L);
         DanmakuSetting.resetDensity();
         DanmakuSetting.resetDisplay();
         bindAppearance();
@@ -259,7 +323,7 @@ final class DanmakuSettingPanel {
     }
 
     private void applyConfig() {
-        if (player != null) player.setDanmakuConfig(DanmakuSetting.getConfig());
+        if (isPlayerAvailable()) player.setDanmakuConfig(DanmakuSetting.getConfig());
     }
 
     private int styleChipForMode(int mode) {
@@ -311,7 +375,7 @@ final class DanmakuSettingPanel {
         SliderUtil.setValue(slider, clamped);
         label.setText(formatter.apply(clamped));
         slider.addOnChangeListener((source, value, fromUser) -> {
-            if (!fromUser) return;
+            if (!fromUser || released) return;
             setter.accept(value);
             label.setText(formatter.apply(value));
             applyConfig();
@@ -322,6 +386,7 @@ final class DanmakuSettingPanel {
         button.setOnCheckedChangeListener(null);
         button.setChecked(value);
         button.setOnCheckedChangeListener((source, checked) -> {
+            if (released) return;
             setter.accept(checked);
             if (after != null) after.run();
             applyConfig();
@@ -337,6 +402,7 @@ final class DanmakuSettingPanel {
         for (TextView choice : choices) {
             setChoiceSelected(choice, choice.getId() == selectedId);
             choice.setOnClickListener(view -> {
+                if (released) return;
                 for (TextView item : choices) setChoiceSelected(item, item == view);
                 onChange.accept(modeForView.applyAsInt(view.getId()));
                 applyConfig();

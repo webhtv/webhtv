@@ -215,6 +215,46 @@ def action(ru, action):
     return formatJo
 
 
+def danmaku(ru, id, emitter):
+    emit_fn = getattr(emitter, "emit", None)
+    if not callable(emit_fn):
+        raise TypeError("Danmaku emitter must expose emit(json)")
+    closed = False
+
+    def emit_item(item):
+        if closed:
+            return
+        if isinstance(item, dict):
+            payload = json.dumps(item, ensure_ascii=False, allow_nan=False)
+        elif isinstance(item, str):
+            parsed = json.loads(item)
+            if not isinstance(parsed, dict):
+                raise TypeError("Danmaku callback requires a JSON object")
+            payload = json.dumps(parsed, ensure_ascii=False, allow_nan=False)
+        else:
+            raise TypeError("Danmaku callback requires a JSON object")
+        if not closed:
+            emit_fn(payload)
+
+    try:
+        stop = ru.danmaku(id, emit_item)
+    except BaseException:
+        closed = True
+        raise
+    if not callable(stop):
+        closed = True
+        raise TypeError("danmaku must return a stop function")
+
+    def close():
+        nonlocal closed
+        if closed:
+            return
+        closed = True
+        stop()
+
+    return close
+
+
 def destroy(ru):
     ru.destroy()
 
