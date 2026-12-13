@@ -151,7 +151,7 @@ import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
 import com.fongmi.android.tv.ui.dialog.MultiThreadProxyDialog;
 import com.fongmi.android.tv.ui.dialog.QuickSearchDialog;
 import com.fongmi.android.tv.ui.dialog.SubtitleDialog;
-import com.fongmi.android.tv.ui.dialog.SubtitleManualSearchDialog;
+import com.fongmi.android.tv.ui.dialog.SubtitleSearchDialog;
 import com.fongmi.android.tv.ui.dialog.TmdbSearchDialog;
 import com.fongmi.android.tv.ui.dialog.TitleDialog;
 import com.fongmi.android.tv.ui.dialog.TrackDialog;
@@ -7774,12 +7774,12 @@ private boolean runtimeHasSourceBundle;
 
     @Override
     public void onSubtitleClick() {
-        SubtitleDialog.create().view(mBinding.exo.getSubtitleView()).player(player()).search(() -> SubtitleManualSearchDialog.show(this, subtitlePlaybackSession, this)).show(this);
+        SubtitleDialog.create().view(mBinding.exo.getSubtitleView()).player(player()).search(this::showSubtitleSearch).show(this);
         App.post(this::hideControl, 100);
     }
 
     private void showSubtitleSearch() {
-        SubtitleManualSearchDialog.show(this, subtitlePlaybackSession, this);
+        SubtitleSearchDialog.create().player(player()).show(this);
     }
 
     @Override

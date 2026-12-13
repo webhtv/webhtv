@@ -11,6 +11,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivitySettingSubtitleBinding;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.SubtitleServiceSetting;
 import com.fongmi.android.tv.subtitle.provider.SubtitleProviderRegistry;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.SubtitleSettingsDialog;
@@ -43,6 +44,7 @@ public class SettingSubtitleActivity extends BaseActivity {
         mBinding.subtitleAutoMatchText.setText(getSwitch(Setting.isSubtitleAutoMatchEnabled()));
         mBinding.subtitleLanguageText.setText(getSubtitleLanguageText());
         mBinding.subtitleAssrtTokenText.setText(getSubtitleSourceText());
+        updateSubtitleServicesText();
     }
 
     @Override
@@ -50,6 +52,17 @@ public class SettingSubtitleActivity extends BaseActivity {
         mBinding.subtitleAutoMatch.setOnClickListener(this::setSubtitleAutoMatch);
         mBinding.subtitleLanguage.setOnClickListener(this::onSubtitleLanguage);
         mBinding.subtitleAssrtToken.setOnClickListener(this::onSubtitleSource);
+        mBinding.subtitleServices.setOnClickListener(view -> SubtitleServicesActivity.start(this));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateSubtitleServicesText();
+    }
+
+    private void updateSubtitleServicesText() {
+        mBinding.subtitleServicesText.setText(getString(R.string.subtitle_service_summary, SubtitleServiceSetting.getReadyOptions().size()));
     }
 
     private void setSubtitleAutoMatch(View view) {

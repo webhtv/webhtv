@@ -56,7 +56,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:background="@drawable/selector_glass_icon_action"
-            android:contentDescription="@string/subtitle_manual_search"
+            android:contentDescription="@string/subtitle_search_action"
             android:focusable="true"
             android:padding="6dp"
             android:src="@drawable/ic_action_search"

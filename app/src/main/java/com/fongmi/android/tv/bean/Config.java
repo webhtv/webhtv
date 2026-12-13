@@ -70,6 +70,8 @@ public class Config {
     @Ignore
     @SerializedName("danmaku")
     private String danmaku;
+    @Ignore
+    private transient Service service;
 
     public static List<Config> arrayFrom(String str) {
         Type listType = TypeToken.getParameterized(List.class, Config.class).getType();
@@ -452,6 +454,14 @@ public class Config {
 
     public void setDanmaku(String danmaku) {
         this.danmaku = danmaku;
+    }
+
+    public Service getService() {
+        return service == null ? Service.EMPTY : service;
+    }
+
+    public void setService(Service service) {
+        this.service = service;
     }
 
     public Config type(int type) {

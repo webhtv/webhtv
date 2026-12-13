@@ -376,7 +376,8 @@ public class Backup {
     }
 
     private static boolean isAppPref(String key) {
-        return APP_PREFS.contains(key)
+        return key.startsWith("subtitle_service_") || key.equals("subtitle_search_token")
+                || APP_PREFS.contains(key)
                 // 三个 update_github_proxy* 是已废弃的旧键，但必须继续随「设置」备份走：
                 // 从旧版备份恢复时它们要落盘，Setting.migrateLegacyGithubProxy() 才会触发
                 // 并把用户当年的代理选择迁到 github_proxy。剔掉它们等于把那个选择丢弃而非迁移。

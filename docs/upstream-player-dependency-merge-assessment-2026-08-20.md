@@ -32,6 +32,10 @@
 
 - [合并决策、七项提交台账与验证](C142-upstream-sync-silent1566-merge.md)。来源 webhtv/webhtv:Silent1566@72cdffe646537cb136695c3e4f02ae7135236d86。
 
+## C143 · dev2 合并 Silent1566 在线字幕搜索与 MPV 动态热挂字幕（2026-12-14）
+
+- [合并决策、四项提交台账、冲突裁决与验证](C143-upstream-sync-silent1566-merge.md)。来源 `webhtv/webhtv:Silent1566@19e651dca42ef8a9fd5fcc5cce953efb3e798f24`（基线 `198791e076ed103816d9e6a7ce7da31d24bae111`，共同祖先 `72cdffe646537cb136695c3e4f02ae7135236d86`）；字幕查询统一以上游九源搜索与动态热挂为准。双端编译及 22 类定向单测通过（Leanback 173/173、Mobile 164/164，0 失败），双端中夜间渲染图复核通过，无原生/锁文件改动，不推送。
+
 ## C141：Android 与 PC WebDAV v2 互通（2026-12-12）
 
 - **Android 实现、最终源码的 346 项 Android WebDAV 回归、Mobile Java 编译和模拟器 5561 双包跨端验收均通过。** 最终 APK source fingerprint `5b1afeb474af858c9e883147e6448fd4b812be2eede86a3d6ee8c3d4d46b5d07`；412 并发重试、历史精确墓碑、零写 idle、候选不自动激活和设备/用户数据清理见唯一记录 [C141-android-pc-webdav-interop.md](C141-android-pc-webdav-interop.md)。守卫内本地闭合，不推送。
@@ -5301,6 +5305,8 @@ C3 的触发来源主要是 media `990abc2368fd74779f525ee345734470659f3d53`（`
 - C-TV-VOD-CONTROLLER：[VOD 请求、导航与播放结果详情协调](C-TV-VOD-CONTROLLER-request-coordination.md)。前两阶段已合入；2026-12-05 第三阶段适配 ef58e5551f9a9d8679821b38422c06373185a04e 的详情回填/选集保持已验证（Mobile 91、Leanback 123 次测试，零失败），专题两父本地 merge，不含 E-SP14、入口/历史 ID 迁移或旧事件删除。
 
 - C-TV-DANMAKU-SETTINGS：[完整上游弹幕接入](C-TV-DANMAKU-SETTINGS-danmaku-four-tab-settings.md)。2026-12-13 全部弹幕续项已通过Lead验收：Mobile127/Leanback157单过滤器测试零失败，双端Java编译、12张四页/字体/内容截图、三路独立复审通过。覆盖临时偏移、内容浏览/跳播、外部字体、Spider直播、站点开关与来源所有权；专题分支以真实双亲merge接入Silent1566，恢复标签见唯一任务记录。无native/整仓变更，无push；实机未测。
+
+- C-TV-SUBTITLE-SEARCH：[在线字幕搜索与服务管理接入](C-TV-SUBTITLE-SEARCH-online-subtitle-search.md)。2026-12-13 已完成并验收：Leanback 62 / Mobile 62 项定向单测零失败、双端 Java 编译、中夜间双端渲染图与独立复审整改（内置缓存软上限淘汰与在用文件引用保护、播放切集即时取消、Service 瘦身与 Backup settings 归属）全部通过；不改原生/Media3 锁文件，实机公网与真实引擎双字幕重载待后续实测。
 
 ## C137：2026-12-06 dev1 合并 Silent1566 最新点播与播放器修复
 

@@ -53,6 +53,7 @@ import com.fongmi.android.tv.ui.fragment.SettingFragment;
 import com.fongmi.android.tv.ui.fragment.SettingPersonalFragment;
 import com.fongmi.android.tv.ui.fragment.SettingPlayerFragment;
 import com.fongmi.android.tv.ui.fragment.SettingSubtitleFragment;
+import com.fongmi.android.tv.ui.fragment.SubtitleServicesFragment;
 import com.fongmi.android.tv.ui.fragment.VodFragment;
 import com.fongmi.android.tv.utils.CrashRestartMode;
 import com.fongmi.android.tv.utils.PreviousProcessCrashRecovery;
@@ -84,6 +85,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private boolean wideWindow;
     private int currentPosition;
     private boolean returnVodFromEnhance;
+    private int subtitleServicesReturnPosition = 2;
 
     @Override
     protected ViewBinding getBinding() {
@@ -181,6 +183,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             case 8 -> SettingAiFragment.newInstance();
             case 9 -> SettingAdFragment.newInstance();
             case 10 -> SettingDetailFragment.newInstance();
+            case 11 -> SubtitleServicesFragment.newInstance();
             default -> null;
         });
         if (savedInstanceState == null) change(0);
@@ -279,6 +282,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         setNavigationVisible(true);
         if (position < 2) selectNavigation(position);
         else changeFragment(position);
+    }
+
+    public void openSubtitleServices(int returnPosition) {
+        subtitleServicesReturnPosition = returnPosition;
+        change(11);
     }
 
     public void setNavigationVisible(boolean visible) {
@@ -516,6 +524,8 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         } else if (returnVodFromEnhance && mManager.isVisible(3)) {
             returnVodFromEnhance = false;
             change(0);
+        } else if (mManager.isVisible(11)) {
+            change(subtitleServicesReturnPosition);
         } else if (isSettingSubPageVisible()) {
             change(1);
         } else if (mManager.isVisible(1)) {

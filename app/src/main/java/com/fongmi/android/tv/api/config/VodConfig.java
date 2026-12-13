@@ -17,6 +17,7 @@ import com.fongmi.android.tv.bean.GroupRule;
 import com.fongmi.android.tv.bean.HlsAdRule;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Rule;
+import com.fongmi.android.tv.bean.Service;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.TmdbConfig;
 import com.fongmi.android.tv.event.ConfigEvent;
@@ -86,6 +87,10 @@ public class VodConfig extends BaseConfig {
         return get().getSites().indexOf(get().getHome());
     }
 
+    public Service getService() {
+        return config == null ? Service.EMPTY : config.getService();
+    }
+
     public static boolean hasParse() {
         return !get().getParses().isEmpty();
     }
@@ -135,6 +140,7 @@ public class VodConfig extends BaseConfig {
     }
 
     public VodConfig clear(String reason) {
+        if (config != null) config.setService(Service.EMPTY);
         ads = null;
         doh = null;
         home = null;
@@ -297,6 +303,7 @@ public class VodConfig extends BaseConfig {
         config.setLogo(Json.safeString(object, "logo"));
         config.setNotice(Json.safeString(object, "notice"));
         config.setDanmaku(Json.safeString(object, "danmaku"));
+        config.setService(Service.objectFrom(object.get("service")));
     }
 
     void onConfigFailure(Config config, Callback callback, Throwable error) {

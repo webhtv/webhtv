@@ -54,7 +54,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/subtitle_manual_search"
+            android:contentDescription="@string/subtitle_search_action"
             android:src="@drawable/ic_action_search"
             app:tint="?attr/webhtvColorOnWallpaper"
             android:visibility="gone"

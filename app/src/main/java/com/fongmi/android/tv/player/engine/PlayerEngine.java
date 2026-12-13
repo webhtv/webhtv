@@ -10,7 +10,10 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 
+import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Track;
+
+import java.util.function.Consumer;
 import com.fongmi.android.tv.player.AudioPlaybackDiagnostics;
 import com.fongmi.android.tv.player.PlaybackRoute;
 import com.fongmi.android.tv.player.PlaybackResourceClassifier;
@@ -107,6 +110,19 @@ public interface PlayerEngine {
     boolean isLive();
 
     boolean isVod();
+
+    enum SubtitleAddition {
+        SUBMITTED,
+        MEDIA_ITEM_CONFIGURATION,
+        REJECTED
+    }
+
+    default SubtitleAddition addSubtitle(Sub sub, Consumer<Boolean> onCompleted) {
+        return SubtitleAddition.MEDIA_ITEM_CONFIGURATION;
+    }
+
+    default void cancelPendingSubtitleSelection() {
+    }
 
     void setTrack(List<Track> tracks);
 

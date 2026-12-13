@@ -9,6 +9,7 @@ import androidx.media3.common.MediaMetadata;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.bean.Drm;
 import com.fongmi.android.tv.bean.Result;
+import androidx.media3.common.C;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlaybackRoute;
@@ -236,19 +237,18 @@ public class PlaySpec {
     public void setSub(Sub sub) {
         if (subs == null) subs = new ArrayList<>();
         if (sub == null || sub.isEmpty()) return;
-        subs.remove(sub);
-        subs.forEach(item -> item.setFlag(nonDefaultSelectionFlag(item.getRawFlag())));
-        sub.setFlag(defaultSelectionFlag(sub.getRawFlag()));
+        subs.removeIf(item -> item == null || item.isEmpty() || sub.equals(item));
+        clearForcedSubtitles();
+        if (sub.getRawFlag() == 0) sub.setFlag(C.SELECTION_FLAG_DEFAULT);
         subs.add(0, sub);
     }
 
-    private int defaultSelectionFlag(int flag) {
-        return flag == 0 ? C.SELECTION_FLAG_DEFAULT : flag | C.SELECTION_FLAG_DEFAULT;
-    }
-
-    private int nonDefaultSelectionFlag(int flag) {
-        int result = (flag == 0 ? C.SELECTION_FLAG_AUTOSELECT : flag) & ~C.SELECTION_FLAG_DEFAULT;
-        return result == 0 ? C.SELECTION_FLAG_AUTOSELECT : result;
+    private void clearForcedSubtitles() {
+        for (Sub item : subs) {
+            if (item.getRawFlag() == 0 || (item.getRawFlag() & (C.SELECTION_FLAG_DEFAULT | C.SELECTION_FLAG_FORCED)) != 0) {
+                item.setFlag(C.SELECTION_FLAG_AUTOSELECT);
+            }
+        }
     }
 
     public void setDanmaku(Danmaku item) {
