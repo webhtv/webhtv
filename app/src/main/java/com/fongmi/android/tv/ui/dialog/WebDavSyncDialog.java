@@ -487,7 +487,9 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
             if ("recovery_metadata".equals(result.message)) summary += "\n" + context.getString(R.string.webdav_rebuild_metadata_warning);
             if (result.diagnostic != null) summary += "\n" + diagnosticDetails(context, result.diagnostic);
             String counts = result.countsConfirmed
-                    ? context.getString(R.string.webdav_result, result.uploaded, result.downloaded, result.deleted)
+                    ? result.uploaded == 0 && result.downloaded == 0 && result.deleted == 0
+                        ? context.getString(R.string.webdav_result_none)
+                        : context.getString(R.string.webdav_result, result.uploaded, result.downloaded, result.deleted)
                     : context.getString(R.string.webdav_result_unknown);
             counts += "\n" + (result.transferCountsConfirmed
                     ? context.getString(R.string.webdav_result_transfers, result.uploadedFiles, result.downloadedFiles)
