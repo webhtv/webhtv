@@ -234,7 +234,7 @@ public final class WebDavSyncManager {
                     File directory = new File(App.get().getNoBackupFilesDir(), "webdav/" + namespace(options, epoch));
                     char[] passphrase = options.passphrase.toCharArray();
                     try {
-                        aggregate = new Aggregate(token, historySelected, history);
+                        aggregate = new Aggregate(token, historySelected, history, directory);
                         WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password, options.encrypted);
                         transport.setRequestsAllowed(aggregate::allowed);
                         engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId());
@@ -417,9 +417,13 @@ public final class WebDavSyncManager {
         private final boolean historySelected;
         private final long capturedHistoryEpoch;
         private boolean invalidated;
-        private final WebDavDataAdapter data = new WebDavDataAdapter();
+        private final WebDavDataAdapter data;
         private final WebDavFileAdapter files = new WebDavFileAdapter();
         Aggregate(long token, boolean historySelected, long capturedHistoryEpoch) {
+            this(token, historySelected, capturedHistoryEpoch, null);
+        }
+        Aggregate(long token, boolean historySelected, long capturedHistoryEpoch, File directory) {
+            data = new WebDavDataAdapter(directory);
             this.token = token;
             this.historySelected = historySelected;
             this.capturedHistoryEpoch = capturedHistoryEpoch;
@@ -460,6 +464,12 @@ public final class WebDavSyncManager {
         }
         @Override public boolean historyDeleted(WebDavItem item, Map<String, WebDavJsonMaster.HistoryDeletion> events) throws Exception {
             guard(); return data.historyDeleted(item, events);
+        }
+        @Override public boolean prepareSourceAliases(Map<String, WebDavItem> incoming, WebDavSnapshot expected) throws Exception {
+            guard(); return data.prepareSourceAliases(incoming, expected);
+        }
+        @Override public boolean keepReferencedSource(String key, WebDavSnapshot expected) throws Exception {
+            guard(); return data.keepReferencedSource(key, expected);
         }
         @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
             guard();

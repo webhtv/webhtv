@@ -248,6 +248,12 @@ public final class WebDavEngine {
             try (Stages stages = new Stages(directory)) {
                 stage = Stage.DOWNLOAD_DATA;
                 Map<String, WebDavItem> upserts = stageDownloads(plan, remoteMaster, local, crypto, stages);
+                if (adapter.prepareSourceAliases(upserts, initial)) {
+                    stage = Stage.CAPTURE_LOCAL;
+                    initial = adapter.capture(selected);
+                    local = inspect(initial, selected);
+                    continue;
+                }
                 applyPortableHistoryDeletes(plan, upserts, portableDeletes, journal);
                 Set<String> deletes = deletes(plan, local);
                 if (plan.changed) {
@@ -451,7 +457,11 @@ public final class WebDavEngine {
             Version base = previous == null ? null : previous.version;
             boolean localEdit = here != null && (base == null || !here.matches(base)
                     || hasUnacknowledgedOwnEdit(stored, base, journal.actor));
-            if (localEdit && alreadyRepresented(here, stored, base, journal.actor)) localEdit = false;
+            boolean referencedSource = here != null && !versions.isEmpty()
+                    && Collections.max(versions, WebDavEngine::compareVersions).deleted()
+                    && adapter.keepReferencedSource(key, initial);
+            if (referencedSource) localEdit = true;
+            if (localEdit && !referencedSource && alreadyRepresented(here, stored, base, journal.actor)) localEdit = false;
             boolean localDelete = here == null && base != null && !base.deleted()
                     && WebDavModule.enables(key, module, journal.complete) && !previous.binding.isEmpty() && initial.activeBindings.contains(previous.binding);
             if (here == null && base != null && !base.deleted() && !localDelete && there != null && !allDeleted(versions))
@@ -459,7 +469,8 @@ public final class WebDavEngine {
             Version candidate = null;
             if (localEdit || localDelete && (!module.recordLike() || !allDeleted(versions))
                     && !alreadyRepresented(null, stored, base, journal.actor)) {
-                SortedMap<String, Long> clock = nextClock(base == null ? Collections.emptyList() : Collections.singletonList(base), stored, journal.actor);
+                SortedMap<String, Long> clock = nextClock(referencedSource ? versions
+                        : base == null ? Collections.emptyList() : Collections.singletonList(base), stored, journal.actor);
                 candidate = here == null ? new Version(newId(), clock, null, null, 0, System.currentTimeMillis(), false)
                         : new Version(newId(), clock, newId(), here.hash, here.size, here.item.modifiedAt, here.item.file != null);
                 if (base != null) versions.removeIf(v -> v.id.equals(base.id));

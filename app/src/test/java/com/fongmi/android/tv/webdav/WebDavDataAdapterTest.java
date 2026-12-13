@@ -24,7 +24,7 @@ public class WebDavDataAdapterTest {
         } finally { Locale.setDefault(before); }
     }
 
-    @Test public void sameAddressWithDifferentSourceIdentityCannotBeSilentlyAcknowledged() throws Exception {
+    @Test public void sameAddressWithDifferentSourceIdentityRequiresVerifiedProjection() throws Exception {
         Store local = new Store(), remote = new Store();
         config(local, 1, "https://example.invalid/source", 0);
         config(remote, 7, "https://example.invalid/source", 0);
@@ -37,6 +37,16 @@ public class WebDavDataAdapterTest {
         assertEquals(1, result.warnings.size());
         assertTrue(local.tables.get("History").isEmpty());
         assertEquals("device-local", text(local.tables.get("Config").get(0), "syncIdentity"));
+        WebDavDataAdapter adapter = new WebDavDataAdapter(local);
+        assertTrue(adapter.prepareSourceAliases(incoming.items, capture(local, WebDavModule.HISTORY)));
+        WebDavApplyResult mapped = adapter.apply(incoming.items, Collections.emptySet(), adapter.capture(Collections.singleton(WebDavModule.HISTORY)));
+        assertEquals(mapped.warnings.toString(), 1, mapped.applied.size());
+        WebDavSnapshot after = adapter.capture(Collections.singleton(WebDavModule.HISTORY));
+        WebDavItem foreign = incoming.items.values().iterator().next();
+        assertArrayEquals(foreign.data, after.items.get(foreign.key).data);
+        assertEquals(1, local.tables.get("Config").size());
+        assertEquals(1, local.tables.get("History").size());
+        assertFalse(adapter.prepareSourceAliases(incoming.items, after));
     }
 
     @Test public void oneHistoryUpdateLeavesOtherRowsAndSourceSuffixesUntouched() throws Exception {

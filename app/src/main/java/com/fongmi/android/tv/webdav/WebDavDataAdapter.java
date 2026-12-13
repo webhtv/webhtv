@@ -8,12 +8,15 @@ import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 /** Portable rows and preferences; never invokes the destructive legacy backup restore. */
 public final class WebDavDataAdapter implements WebDavAdapter {
     private final WebDavDataStore store;
+    private final WebDavSourceAliases aliases;
     private java.util.function.BooleanSupplier applyAllowed = () -> true;
     void setApplyAllowed(java.util.function.BooleanSupplier allowed) { applyAllowed = Objects.requireNonNull(allowed); }
     private void requireAllowed() { if (!applyAllowed.getAsBoolean()) throw new IllegalStateException("Apply cancelled"); }
     private static final String SYMBOL = "@@@";
     public WebDavDataAdapter() { this(new WebDavDataAndroidStore()); }
-    WebDavDataAdapter(WebDavDataStore store) { this.store = store; }
+    WebDavDataAdapter(WebDavDataStore store) { this(store, null); }
+    WebDavDataAdapter(java.io.File directory) { this(new WebDavDataAndroidStore(), directory); }
+    WebDavDataAdapter(WebDavDataStore store, java.io.File directory) { this.store = store; this.aliases = new WebDavSourceAliases(directory); }
 
     @Override public WebDavSnapshot capture(Set<WebDavModule> selected) throws Exception {
         final WebDavSnapshot[] result = new WebDavSnapshot[1];
@@ -28,6 +31,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         Set<String> bindings = new LinkedHashSet<>();
         boolean orphanHistory = false;
         String generation = store.generation();
+        aliases.load(generation);
         if (!generation.isEmpty()) bindings.add(generation);
         Map<Integer, JsonObject> configs = new LinkedHashMap<>();
         try {
@@ -122,6 +126,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
             try { bindings.add("history-events/" + digest(GSON.toJson(new TreeMap<>(store.historyDeletions())))); }
             catch (Exception e) { complete.remove(WebDavModule.HISTORY); warnings.add("History deletion capture incomplete"); }
         }
+        aliases.project(items, partialHistory);
         return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory);
     }
 
@@ -189,7 +194,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
             String[] parts=key.split(SYMBOL,-1); String site=parts.length>0?parts[0]:"", vod=parts.length>1?parts[1]:"";
             for(WebDavJsonMaster.HistoryDeletion event:events.values()) {
                 if(event==null || integer(source,"type")!=event.configType) continue;
-                String id=text(source,"syncIdentity"); if(id.isEmpty() || !id.equals(event.sourceId) || number(row,"createTime")>event.deletedAt) continue;
+                String id=text(source,"syncIdentity"); if(id.isEmpty() || !aliases.sameSource(id, event.sourceId, event.configType) || number(row,"createTime")>event.deletedAt) continue;
                 if("all".equals(event.scope) || "site".equals(event.scope) && Objects.equals(event.siteKey,site)
                         || "item".equals(event.scope) && ((event.siteKey != null && !event.siteKey.isEmpty() && Objects.equals(event.siteKey,site) && Objects.equals(event.vodId,vod)) || (event.historyKey != null && !event.historyKey.isEmpty() && Objects.equals(event.historyKey,key)))) return true;
             }
@@ -202,6 +207,63 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         for (WebDavItem item : b.items.values()) if (item.module == WebDavModule.HISTORY && !same(item,a.items.get(item.key),true)) return false;
         return true;
     }
+    @Override public boolean prepareSourceAliases(Map<String, WebDavItem> incoming, WebDavSnapshot expected) throws Exception {
+        final boolean[] changed = {false};
+        store.transaction(() -> {
+            requireAllowed();
+            if (incognito()) throw new IllegalStateException("Privacy mode enabled");
+            String generation = store.generation();
+            if (generation.isEmpty() || !expected.activeBindings.contains(generation)) return;
+            aliases.load(generation);
+            Map<String, JsonObject> mapped = aliases.copy();
+            for (WebDavItem item : incoming.values()) {
+                requireAllowed();
+                if (!item.key.startsWith("db/") || item.data == null || !expected.completeModules.contains(item.module)) continue;
+                if (item.module == WebDavModule.HISTORY && !historyAllowed()) continue;
+                JsonObject payload = decode(item), source = payload.getAsJsonObject("source"), row = payload.getAsJsonObject("row");
+                String kind = text(payload, "kind");
+                boolean configuration = kind.equals("Config");
+                if (row == null || !configuration && (source == null || !(kind.equals("History") || kind.equals("Keep") || kind.equals("Track")))) continue;
+                if (item.module != module(kind) || !item.key.equals(identity(kind, row, source))) throw new IllegalArgumentException("Invalid source projection");
+                if (configuration) source = source(row);
+                JsonObject config = resolveSource(source);
+                if (config == null || !expected.activeBindings.contains(sourceBinding(generation, config))) continue;
+                localRow(kind, row, configuration ? null : source, payload, false);
+                String localKey = configuration ? identity(kind, config, null) : identity(kind, row, source(config));
+                if (localKey.equals(item.key)) continue;
+                if (mapped.containsKey(localKey)) throw new IllegalStateException("Chained source mapping is not allowed");
+                JsonObject entry = new JsonObject();
+                entry.addProperty("localKey", localKey);
+                entry.addProperty("localSourceId", text(config, "syncIdentity"));
+                entry.add("source", source.deepCopy());
+                JsonObject previous = mapped.get(item.key);
+                JsonObject active = previous == null ? null : previous.deepCopy();
+                if (active != null) active.remove("retired");
+                if (active != null && !active.equals(entry)) throw new IllegalStateException("Source mapping changed");
+                if (previous == null || previous.has("retired")) { mapped.put(item.key, entry); changed[0] = true; }
+            }
+            requireAllowed();
+            if (changed[0]) aliases.save(mapped);
+        });
+        return changed[0];
+    }
+
+    @Override public boolean keepReferencedSource(String key, WebDavSnapshot expected) throws Exception {
+        if (!key.startsWith("db/config/") || !expected.completeModules.contains(WebDavModule.CONFIG)) return false;
+        WebDavItem prior = expected.items.get(key);
+        if (prior == null) return false;
+        final boolean[] keep = {false};
+        store.transaction(() -> {
+            requireAllowed(); if (incognito()) return;
+            JsonObject row = decode(prior).getAsJsonObject("row");
+            WebDavItem current = captureOneItem("Config", WebDavModule.CONFIG, key, row);
+            if (!same(prior, current, true)) return;
+            JsonObject existing = resolveSource(row);
+            keep[0] = existing != null && referenced(integer(existing, "id"));
+        });
+        return keep[0];
+    }
+
     @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
         Set<String> applied = new LinkedHashSet<>(); List<String> warnings = new ArrayList<>();
         List<String> keys = new ArrayList<>(deletes);
@@ -233,6 +295,11 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 if (owner == null || basis.module != owner || !selected || !key.equals(identity(kind, row, source))) throw new IllegalArgumentException("Item outside selected scope");
                 if (owner == WebDavModule.HISTORY && !historyAllowed()) throw new IllegalStateException("History disabled");
                 WebDavItem current = captureOneItem(kind, owner, key, row);
+                if (!same(prior, current, true) && desired != null && same(desired, current, false)
+                        && (prior == null ? expected.activeBindings.contains(current.binding) : sameBinding(prior, current))
+                        && applied.stream().anyMatch(done -> aliases.localKey(done).equals(aliases.localKey(key)))) {
+                    requireAllowed(); applied.add(key); return;
+                }
                 if (!same(prior, current, true))
                     throw new IllegalStateException("Local value changed");
                 requireAllowed();
@@ -242,8 +309,14 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                     if (desired == null) throw new IllegalStateException("Relay deletion would remove local trust");
                     store.relay(row, prior == null ? null : decode(prior).getAsJsonObject("row"), this::requireAllowed);
                 } else {
-                    JsonObject local = localRow(kind, row, source, payload, desired != null && !partial);
-                    JsonObject existing = findExisting(kind, local);
+                    if (desired == null && aliases.get(key) != null) {
+                        requireAllowed(); aliases.retire(key); applied.add(key); return;
+                    }
+                    if (desired == null && current == null) { applied.add(key); return; }
+                JsonObject local = localRow(kind, row, source, payload, desired != null && !partial);
+                JsonObject existing = findExisting(kind, local);
+                if (kind.equals("Config") && aliases.get(key) != null && existing != null)
+                    local.add("syncIdentity", existing.get("syncIdentity"));
                     if (partial) {
                         JsonObject old = decode(prior);
                         JsonObject mapped = localRow(kind, old.getAsJsonObject("row"), old.getAsJsonObject("source"), old, false);
@@ -284,6 +357,9 @@ public final class WebDavDataAdapter implements WebDavAdapter {
     }
     private WebDavItem captureOneItem(String kind, WebDavModule owner, String key, JsonObject portableRow) throws Exception {
         String generation = store.generation();
+        aliases.load(generation);
+        JsonObject alias = aliases.get(key);
+        if (alias != null) return aliases.project(key, captureOneItem(kind, owner, text(alias, "localKey"), portableRow));
         if (kind.equals("pref")) {
             String name = text(portableRow, "name");
             Map<String, ?> prefs = store.preferences();

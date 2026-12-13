@@ -15,6 +15,79 @@ import static org.junit.Assert.*;
 
 
 public class WebDavEngineTest {
+    @Test public void newerForeignHistoryAppliesAndThenStaysIdleWithNativeSibling() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store remote = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(remote, 7, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(local, 3, "https://catalog.example/source", 0);
+            remote.tables.get("Config").get(0).addProperty("syncIdentity", "remote-source");
+            local.tables.get("Config").get(0).addProperty("syncIdentity", "local-source");
+            WebDavDataAdapterTest.history(remote, 7); WebDavDataAdapterTest.history(local, 3);
+            remote.tables.get("History").get(0).addProperty("createTime", 1000);
+            remote.tables.get("History").get(0).addProperty("position", 12000);
+            File remoteDir = temp.newFolder(), localDir = temp.newFolder();
+            WebDavEngine target = new WebDavEngine(localDir, new WebDavDataAdapter(local,localDir), cloud.transport(), "test".toCharArray(), "receiver");
+            assertSynced(target.run(HISTORY_ONLY,NONE));
+            assertSynced(new WebDavEngine(remoteDir,new WebDavDataAdapter(remote,remoteDir),cloud.transport(),"test".toCharArray(),"sender").run(HISTORY_ONLY,NONE));
+            WebDavRunResult first=target.run(HISTORY_ONLY,NONE);
+            assertTrue(first.warnings.toString(),first.success);
+            assertEquals(12000,WebDavDataCodec.number(local.tables.get("History").get(0),"position"));
+            WebDavRunResult settled=target.run(HISTORY_ONLY,NONE);
+            assertSynced(settled);
+            cloud.resetCounts();
+            WebDavRunResult idle=target.run(HISTORY_ONLY,NONE);
+            assertSynced(idle); assertEquals(0,idle.uploaded); assertEquals(0,idle.downloaded); assertEquals(0,cloud.puts);
+        }
+    }
+
+    @Test public void referencedConfigSurvivesCloudTombstoneAndSettlesOnce() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store senderStore = new WebDavDataAdapterTest.Store(), receiverStore = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(senderStore, 7, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(receiverStore, 3, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.history(receiverStore, 3);
+            Set<WebDavModule> selected = Collections.singleton(CONFIG);
+            File a = temp.newFolder(), b = temp.newFolder();
+            WebDavEngine sender = new WebDavEngine(a, new WebDavDataAdapter(senderStore,a), cloud.transport(), "test".toCharArray(), "sender");
+            WebDavEngine receiver = new WebDavEngine(b, new WebDavDataAdapter(receiverStore,b), cloud.transport(), "test".toCharArray(), "receiver");
+            assertSynced(sender.run(selected, NONE)); assertSynced(receiver.run(selected, NONE));
+            senderStore.tables.get("Config").clear();
+            assertSynced(sender.run(selected, NONE));
+            WebDavRunResult kept = receiver.run(selected, NONE);
+            assertTrue(kept.warnings.toString() + " / " + kept.message, kept.success);
+            assertEquals(1, receiverStore.tables.get("Config").size());
+            assertEquals(1, receiverStore.tables.get("History").size());
+            cloud.resetCounts();
+            WebDavRunResult repeat = receiver.run(selected, NONE);
+            assertSynced(repeat); assertEquals(0, repeat.uploaded); assertEquals(0, repeat.deleted); assertEquals(0, cloud.puts);
+        }
+    }
+
+    @Test public void sourceAliasesConvergeAcrossRunsAndRestartWithoutChangingLocalIdentity() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store remote = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(remote, 7, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(local, 3, "https://catalog.example/source", 0);
+            remote.tables.get("Config").get(0).addProperty("syncIdentity", "remote-source");
+            local.tables.get("Config").get(0).addProperty("syncIdentity", "local-source");
+            WebDavDataAdapterTest.history(remote, 7); WebDavDataAdapterTest.history(local, 3);
+            local.tables.get("History").get(0).addProperty("createTime", 1000);
+            local.tables.get("History").get(0).addProperty("position", 12000);
+            File remoteDir = temp.newFolder(), localDir = temp.newFolder();
+            WebDavEngine sender = new WebDavEngine(remoteDir, new WebDavDataAdapter(remote, remoteDir), cloud.transport(), "test".toCharArray(), "sender");
+            assertSynced(sender.run(HISTORY_ONLY, NONE));
+            WebDavDataAdapter receiver = new WebDavDataAdapter(local, localDir);
+            WebDavEngine target = new WebDavEngine(localDir, receiver, cloud.transport(), "test".toCharArray(), "receiver");
+            assertSynced(target.run(HISTORY_ONLY, NONE));
+            assertEquals("local-source", WebDavDataCodec.text(local.tables.get("Config").get(0), "syncIdentity"));
+            assertEquals(1, local.tables.get("History").size());
+            assertEquals(12000, WebDavDataCodec.number(local.tables.get("History").get(0), "position"));
+            cloud.resetCounts();
+            WebDavRunResult again = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "receiver").run(HISTORY_ONLY, NONE);
+            assertSynced(again); assertEquals(0, again.uploaded); assertEquals(0, again.downloaded); assertEquals(0, cloud.puts);
+        }
+    }
+
     private static final Set<WebDavModule> SETTINGS_ONLY = Collections.singleton(SETTINGS);
     private static final Set<WebDavModule> HISTORY_ONLY = Collections.singleton(HISTORY);
     private static final Set<WebDavModule> WEB_HOME_ONLY = Collections.singleton(WEB_HOME);
