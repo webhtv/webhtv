@@ -5,11 +5,14 @@ from __future__ import annotations
 import contextlib
 import io
 import pathlib
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from scripts import check_repo_invariants as invariants
+from scripts import run_logged_check as runner
 
 
 class TestSourceSetDependencies(unittest.TestCase):
@@ -77,6 +80,74 @@ class TestSourceSetDependencies(unittest.TestCase):
         code, _ = self.check('test', 'import org.robolectric.Robolectric;',
                              "testImplementation 'org.robolectric:robolectric:4.16'")
         self.assertEqual(0, code)
+
+
+class TestLoggedVerificationExitStatus(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.log = pathlib.Path(directory.name) / 'check.log'
+
+    def invoke(self, *args):
+        return subprocess.run(
+            [sys.executable, runner.__file__, '--log', str(self.log), *args],
+            capture_output=True, text=True, check=False)
+
+    def test_failed_build_survives_tail_and_cleanup(self):
+        marker = self.log.with_suffix('.cleaned')
+        result = self.invoke(
+            '--tail', '1', '--cleanup', sys.executable, '-c',
+            'import pathlib, sys; pathlib.Path(sys.argv[1]).touch()', str(marker),
+            '--', sys.executable, '-c',
+            "import sys; print('5 tests completed, 2 failed', flush=True); "
+            "print('BUILD FAILED in 16s', file=sys.stderr); sys.exit(1)")
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertTrue(marker.is_file())
+        self.assertEqual('BUILD FAILED in 16s', result.stdout.strip())
+        self.assertEqual(['5 tests completed, 2 failed', 'BUILD FAILED in 16s'],
+                         self.log.read_text(encoding='utf-8').splitlines())
+
+    def test_cleanup_failure_is_visible_without_overwriting_build_failure(self):
+        for main_rc, expected in [(0, 9), (7, 7)]:
+            with self.subTest(main_rc=main_rc):
+                result = self.invoke('--cleanup', sys.executable, '-c', 'raise SystemExit(9)',
+                                     '--', sys.executable, '-c', f'raise SystemExit({main_rc})')
+                self.assertEqual(expected, result.returncode, result.stderr)
+                self.assertIn('cleanup', result.stderr)
+                self.assertIn('9', result.stderr)
+
+    def test_missing_cleanup_program_preserves_primary_exit(self):
+        result = self.invoke('--cleanup', str(self.log.with_suffix('.missing')),
+                             '--', sys.executable, '-c', 'raise SystemExit(7)')
+        self.assertEqual(7, result.returncode, result.stderr)
+        self.assertIn('cleanup', result.stderr)
+
+    def instrument(self, output):
+        result = self.invoke('--mode', 'instrument', '--tail', '0', '--', sys.executable,
+                             '-c', 'import sys; sys.stdout.write(sys.argv[1])', output)
+        self.assertEqual(output, self.log.read_text(encoding='utf-8'))
+        self.assertEqual('', result.stdout)
+        return result
+
+    def test_instrument_rejects_zero_exit_with_failed_or_incomplete_run(self):
+        for output, reason in [
+            ('FAILURES!!!\nTests run: 4,  Failures: 1', 'FAILURES!!!'),
+            ('Time: 3.2', 'missing'),
+            ('OK (0 tests)', '0 tests'),
+            ('OK (1 test)\nOK (3 tests)', 'multiple'),
+            ('OK (4 tests)\nINSTRUMENTATION_RESULT: shortMsg=Process crashed.', 'crashed'),
+            ('OK (4 tests)\nINSTRUMENTATION_ABORTED: runner', 'INSTRUMENTATION_ABORTED'),
+        ]:
+            with self.subTest(output=output):
+                result = self.instrument(output)
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn(reason, result.stderr)
+
+    def test_instrument_accepts_positive_summary(self):
+        for output in ('Time: 3.2\n\nOK (4 tests)\n', 'OK (1 test)'):
+            with self.subTest(output=output):
+                result = self.instrument(output)
+                self.assertEqual(0, result.returncode, result.stderr)
 
 
 if __name__ == '__main__':
