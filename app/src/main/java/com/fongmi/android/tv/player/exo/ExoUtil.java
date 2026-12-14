@@ -1204,6 +1204,10 @@ public class ExoUtil {
         return configs;
     }
 
+    public static MediaItem.SubtitleConfiguration buildSubtitleConfig(Sub sub) {
+        return buildSubConfig(sub, 0, false);
+    }
+
     private static MediaItem.SubtitleConfiguration buildSubConfig(Sub sub, int index, boolean exoLocal) {
         Uri uri = Uri.parse(exoLocal ? sub.getUrl() : UrlUtil.convert(sub.getUrl()));
         String mimeType = sub.getFormat();

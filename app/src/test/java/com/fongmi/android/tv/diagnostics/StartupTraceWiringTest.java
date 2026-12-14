@@ -16,7 +16,7 @@ public class StartupTraceWiringTest {
                 "ThemeController.applyNightModeToApp();", "AppBranding.applyLauncherIcon(this);", "DebugLogStore.restoreEnabled();",
                 "PlaybackRecoveryMonitor.logPreviousResult(this);", "Setting.logDebugEnvironment(\"restore\");", "PreviousProcessExitLogger.log(this);",
                 "Notify.createChannel();", "ProxySetting.apply();", "registerActivityLifecycleCallbacks(this);", "registerContentHandlers();",
-                "resumeBackgroundServices();", "warmDeviceIdentity();", "warmSubtitleProviders();", "warmMediaBadgePatterns();",
+                "resumeBackgroundServices();", "warmDeviceIdentity();", "warmMediaBadgePatterns();",
                 "Task.execute(PluginBootstrap::installAndReloadQuietly);", "post(() -> CacheScheduler.get().start(), 30_000L);",
                 "startupOk = true;", "finally", "StartupTrace.end(\"app.on_create\", startupStart, startupOk);");
         String entry = body.substring(0, body.indexOf("try {"));
@@ -24,7 +24,6 @@ public class StartupTraceWiringTest {
         assertFalse(entry.contains("StartupTrace.begin"));
         String app = read("main", "App.java");
         assertTrue(method(app, "private void warmDeviceIdentity()").contains("Task.execute(Device::warmIdentity);"));
-        assertTrue(method(app, "private void warmSubtitleProviders()").contains("Task.execute(SubtitleProviderRegistry::get);"));
         ordered(method(app, "private void warmMediaBadgePatterns()"), "if (!PlayerSetting.isDisplayMediaBadges()) return;", "Task.execute(MediaBadgeCatalog::patterns);");
         ordered(method(app, "public static void resumeBackgroundServices()"), "OriginSessionBootstrap.isWorker()) return;", "removeCallbacks(get().backgroundServicesStarter);", "DanmakuSearchListFocusFixer.start();", "post(get().backgroundServicesStarter, 1200);");
     }

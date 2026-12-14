@@ -622,9 +622,23 @@ public class PlayerManagerTest {
                         return null;
                     }
                     if (method.getName().equals("resetTrack")) return null;
+                    if (method.getName().equals("cancelPendingSubtitleSelection")) return null;
+                    if (method.getName().equals("addSubtitle")) return PlayerEngine.SubtitleAddition.MEDIA_ITEM_CONFIGURATION;
+                    if (method.getName().equals("isVod")) return false;
+                    if (method.getName().equals("supportsSecondarySubtitle")) return false;
                     throw new AssertionError("Unexpected engine call: " + method.getName());
                 });
         setField(manager, "engine", engine);
+        androidx.media3.common.Player player = (androidx.media3.common.Player) java.lang.reflect.Proxy.newProxyInstance(
+                androidx.media3.common.Player.class.getClassLoader(), new Class<?>[]{androidx.media3.common.Player.class},
+                (proxy, method, args) -> {
+                    if (method.getReturnType() == boolean.class) return false;
+                    if (method.getReturnType() == int.class) return 0;
+                    if (method.getReturnType() == long.class) return 0L;
+                    if (method.getReturnType() == float.class) return 1f;
+                    return null;
+                });
+        setField(manager, "player", player);
         setField(manager, "subtitleApplyTimer", new RecordingTimer(new ArrayList<>(), selections));
         PlayerManager.Callback callback = (PlayerManager.Callback) java.lang.reflect.Proxy.newProxyInstance(
                 PlayerManager.Callback.class.getClassLoader(), new Class<?>[]{PlayerManager.Callback.class},

@@ -95,6 +95,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 import is.xyz.mpv.MPVLib;
 
@@ -391,6 +392,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     private boolean initialTrackSelectionGateRequested;
     private boolean initialTrackSelectionGateActive;
     private String initialSubtitleTrackId;
+    private final Map<String, String> loadedExternalSubtitleIds = new java.util.LinkedHashMap<>();
+    private long pendingSubtitleGeneration;
     private boolean pendingOsdSurfaceAttach;
     private volatile long pendingOsdSurfaceRequestId;
     private long pendingSurfaceLoadGeneration = C.INDEX_UNSET;
@@ -580,6 +583,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         subtitleDiagnosticFile = externalFiles == null ? null : new File(externalFiles, "mpv-subtitle-debug.log");
         if (subtitleDiagnosticFile != null && subtitleDiagnosticFile.length() > 2 * 1024 * 1024) subtitleDiagnosticFile.delete();
         playbackParameters = PlaybackParameters.DEFAULT;
+        loadedExternalSubtitleIds.clear();
+        pendingSubtitleGeneration++;
         currentTracks = Tracks.EMPTY;
         selectedVideoTrackDiagnostics = VideoTrackDiagnostics.empty();
         availableVideoTrackDiagnostics = VideoTrackDiagnostics.empty();
@@ -682,6 +687,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         resetVideoMetadataCache();
         resetCacheState();
         propertyCache.clear();
+        loadedExternalSubtitleIds.clear();
+        pendingSubtitleGeneration++;
         currentTracks = Tracks.EMPTY;
         selectedVideoTrackDiagnostics = VideoTrackDiagnostics.empty();
         availableVideoTrackDiagnostics = VideoTrackDiagnostics.empty();
@@ -804,6 +811,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     @Override
     protected ListenableFuture<?> handleStop() {
         diagnostics.end(MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_STOP, 0);
+        loadedExternalSubtitleIds.clear();
+        pendingSubtitleGeneration++;
         stopInternal(true);
         stopMainThreadWatchdog();
         return Futures.immediateVoidFuture();
@@ -814,6 +823,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         diagnostics.end(MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_QUIT, 0);
         prepareTerminalRelease();
         released = true;
+        loadedExternalSubtitleIds.clear();
+        pendingSubtitleGeneration++;
         startMainThreadWatchdog();
         videoSizeProbeListener = null;
         cancelScheduledTrackRefresh();
@@ -2436,6 +2447,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 resourceClassification = PlaybackResourceClassifier.classifyRequest(currentPlayableUri, mime, mime);
                 cachedPositionMs = 0;
                 cachedDurationMs = C.TIME_UNSET;
+                loadedExternalSubtitleIds.clear();
+                pendingSubtitleGeneration++;
                 currentTracks = Tracks.EMPTY;
                 resetVideoMetadataCache();
                 resetCacheState();
@@ -3936,26 +3949,233 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         return true;
     }
 
+    public void cancelPendingSubtitleSelection() {
+        pendingSubtitleGeneration++;
+    }
+
+    public boolean addSubtitle(@Nullable MediaItem.SubtitleConfiguration subtitle, @Nullable Consumer<Boolean> onCompleted) {
+        if (!canAddSubtitle() || subtitle == null || subtitle.uri == null) return false;
+        String path;
+        try {
+            path = playableUri(subtitle.uri);
+        } catch (Throwable error) {
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv", "dynamic sub-add uri error msg=%s", error.getMessage());
+            return false;
+        }
+        if (TextUtils.isEmpty(path)) return false;
+        long generation = ++pendingSubtitleGeneration;
+        String existingId = findLoadedExternalSubtitleId(path);
+        if (!TextUtils.isEmpty(existingId)) {
+            safeSetPropertyBoolean("sub-visibility", true);
+            setMpvTrack(C.TRACK_TYPE_TEXT, existingId);
+            syncOsdSurfaceRequirementFromMpv();
+            refreshTracks();
+            invalidateState();
+            SpiderDebug.log("mpv", "dynamic sub-select reused existing id=%s", existingId);
+            deliverSubtitleAddition(generation, onCompleted, true);
+            return true;
+        }
+        java.util.Set<String> beforeIds = collectSubtitleTrackIds();
+        int result = runExternalSubAdd(path, subtitle, true);
+        if (result < 0) {
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv", "dynamic sub-add failed err=%d", result);
+            deliverSubtitleAddition(generation, onCompleted, false);
+            return true;
+        }
+        safeSetPropertyBoolean("sub-visibility", true);
+        syncOsdSurfaceRequirementFromMpv();
+        refreshTracks();
+        String addedId = resolveAddedSubtitleTrackId(beforeIds);
+        if (!TextUtils.isEmpty(addedId)) {
+            rememberLoadedExternalSubtitle(path, addedId);
+            setMpvTrack(C.TRACK_TYPE_TEXT, addedId);
+            refreshTracks();
+        } else {
+            scheduleTrackRefresh("sub-add");
+        }
+        invalidateState();
+        SpiderDebug.log("mpv", "dynamic sub-add ok id=%s", addedId);
+        deliverSubtitleAddition(generation, onCompleted, true);
+        return true;
+    }
+
+    public boolean canAddSubtitle() {
+        return initialized && !released && fileLoaded
+                && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING);
+    }
+
+    private void deliverSubtitleAddition(long generation, @Nullable Consumer<Boolean> onCompleted, boolean added) {
+        if (onCompleted == null || released || generation != pendingSubtitleGeneration) return;
+        onCompleted.accept(added);
+    }
+
+    private int runExternalSubAdd(String path, MediaItem.SubtitleConfiguration sub, boolean select) {
+        String previousDemuxer = nativeStringProperty("demuxer", "");
+        String previousLavfFormat = nativeStringProperty("demuxer-lavf-format", "");
+        boolean resetDemuxer = !TextUtils.isEmpty(previousDemuxer) || currentLikelyHls || currentLikelyDash;
+        boolean resetLavfFormat = !TextUtils.isEmpty(previousLavfFormat) || currentLikelyHls || currentLikelyDash;
+        String fdFormat = path.startsWith("fd://")
+                ? MpvSubtitleSourcePolicy.lavfFormat(sub == null || sub.uri == null ? null : sub.uri.toString(), sub == null ? null : sub.mimeType)
+                : null;
+        boolean configuredFdDemuxer = !TextUtils.isEmpty(fdFormat);
+        if (resetDemuxer) safeSetPropertyString("demuxer", "");
+        if (resetLavfFormat) safeSetPropertyString("demuxer-lavf-format", "");
+        if (configuredFdDemuxer) configureSubtitleDemuxer(fdFormat);
+        try {
+            return mpvCommand(buildSubAddCommand(path, sub, select));
+        } catch (Throwable error) {
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv", "sub-add error select=%s msg=%s", select, error.getMessage());
+            return -1;
+        } finally {
+            if (configuredFdDemuxer) resetSubtitleDemuxer();
+            if (resetLavfFormat) safeSetPropertyString("demuxer-lavf-format", previousLavfFormat);
+            if (resetDemuxer) safeSetPropertyString("demuxer", previousDemuxer);
+        }
+    }
+
     private void addSubtitleConfigurations() {
         if (mediaItem == null || mediaItem.localConfiguration == null || mediaItem.localConfiguration.subtitleConfigurations.isEmpty()) return;
-        for (MediaItem.SubtitleConfiguration sub : mediaItem.localConfiguration.subtitleConfigurations) {
-            Uri uri = sub.uri;
-            String mode = MpvSubtitleSourcePolicy.addMode(sub.selectionFlags);
-            String format = null;
-            try {
-                String source = playableSubtitleUri(uri);
-                if (source.startsWith("fd://")) {
-                    format = MpvSubtitleSourcePolicy.lavfFormat(uri == null ? null : uri.toString(), sub.mimeType);
-                    if (!TextUtils.isEmpty(format)) configureSubtitleDemuxer(format);
+        List<MediaItem.SubtitleConfiguration> subs = mediaItem.localConfiguration.subtitleConfigurations;
+        int forcedIndex = findFirstForcedSubtitleIndex(subs);
+        String previousDemuxer = nativeStringProperty("demuxer", "");
+        String previousLavfFormat = nativeStringProperty("demuxer-lavf-format", "");
+        boolean resetDemuxer = !TextUtils.isEmpty(previousDemuxer) || currentLikelyHls || currentLikelyDash;
+        boolean resetLavfFormat = !TextUtils.isEmpty(previousLavfFormat) || currentLikelyHls || currentLikelyDash;
+        if (resetDemuxer) safeSetPropertyString("demuxer", "");
+        if (resetLavfFormat) safeSetPropertyString("demuxer-lavf-format", "");
+        int added = 0;
+        boolean selectedForced = false;
+        try {
+            for (int i = 0; i < subs.size(); i++) {
+                MediaItem.SubtitleConfiguration sub = subs.get(i);
+                boolean select = forcedIndex >= 0 ? i == forcedIndex : (sub.selectionFlags & C.SELECTION_FLAG_DEFAULT) != 0;
+                String fdFormat = null;
+                try {
+                    String path = playableUri(sub.uri);
+                    if (path.startsWith("fd://")) {
+                        fdFormat = MpvSubtitleSourcePolicy.lavfFormat(sub.uri == null ? null : sub.uri.toString(), sub.mimeType);
+                        if (!TextUtils.isEmpty(fdFormat)) configureSubtitleDemuxer(fdFormat);
+                    }
+                    java.util.Set<String> beforeIds = collectSubtitleTrackIds();
+                    int result = mpvCommand(buildSubAddCommand(path, sub, select));
+                    if (result >= 0) {
+                        added++;
+                        if (select) selectedForced = true;
+                        String addedId = resolveAddedSubtitleTrackId(beforeIds);
+                        if (!TextUtils.isEmpty(addedId)) rememberLoadedExternalSubtitle(path, addedId);
+                    } else if (SpiderDebug.isEnabled()) {
+                        SpiderDebug.log("mpv", "sub-add failed index=%d select=%s err=%d", i, select, result);
+                    }
+                } catch (Throwable error) {
+                    if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv", "sub-add error index=%d msg=%s", i, error.getMessage());
+                } finally {
+                    if (!TextUtils.isEmpty(fdFormat)) resetSubtitleDemuxer();
                 }
-                MPVLib.command(subtitleAddCommand(source, mode, sub.label, sub.language));
-                if ("select".equals(mode) && booleanProperty("sub-visibility", true)) safeSetPropertyBoolean("sub-visibility", true);
-            } catch (Throwable e) {
-                Log.e(TAG, "add external subtitle failed uri=" + uri, e);
-            } finally {
-                if (!TextUtils.isEmpty(format)) resetSubtitleDemuxer();
+            }
+        } finally {
+            if (resetLavfFormat) safeSetPropertyString("demuxer-lavf-format", previousLavfFormat);
+            if (resetDemuxer) safeSetPropertyString("demuxer", previousDemuxer);
+        }
+        if (selectedForced) safeSetPropertyBoolean("sub-visibility", true);
+        if (added > 0) {
+            if (config != null && config.deferStartupTrackRefresh() && !playbackRestarted) scheduleTrackRefresh("sub-add");
+            else refreshTracks();
+        }
+    }
+
+    static String normalizeSubtitlePath(@Nullable String path) {
+        if (path == null) return "";
+        String trimmed = path.trim();
+        if (trimmed.startsWith("file://")) {
+            String parsed = Uri.parse(trimmed).getPath();
+            trimmed = !TextUtils.isEmpty(parsed) && trimmed.startsWith("file:///") ? parsed : trimmed.substring("file://".length());
+        }
+        if (trimmed == null || trimmed.isEmpty()) return "";
+        try {
+            File file = new File(trimmed);
+            if (trimmed.startsWith("/") || file.isAbsolute()) return file.getCanonicalPath();
+        } catch (IOException ignored) {
+        }
+        return trimmed;
+    }
+
+    private void rememberLoadedExternalSubtitle(String path, String trackId) {
+        String key = normalizeSubtitlePath(path);
+        if (!key.isEmpty() && !TextUtils.isEmpty(trackId)) loadedExternalSubtitleIds.put(key, trackId);
+    }
+
+    @Nullable
+    private String findLoadedExternalSubtitleId(String path) {
+        String key = normalizeSubtitlePath(path);
+        if (key.isEmpty()) return null;
+        String remembered = loadedExternalSubtitleIds.get(key);
+        if (!TextUtils.isEmpty(remembered) && hasSubtitleTrackId(remembered)) return remembered;
+        int count = Math.max(0, intProperty("track-list/count", 0));
+        for (int i = 0; i < count; i++) {
+            if (!"sub".equals(stringProperty("track-list/" + i + "/type", ""))) continue;
+            if (!booleanProperty("track-list/" + i + "/external", false)) continue;
+            String ext = normalizeSubtitlePath(stringProperty("track-list/" + i + "/external-filename", ""));
+            if (key.equals(ext)) {
+                String id = propertyStringOrInt("track-list/" + i + "/id");
+                if (!TextUtils.isEmpty(id)) {
+                    loadedExternalSubtitleIds.put(key, id);
+                    return id;
+                }
             }
         }
+        return null;
+    }
+
+    private boolean hasSubtitleTrackId(String targetId) {
+        if (TextUtils.isEmpty(targetId)) return false;
+        if (collectSubtitleTrackIds().contains(targetId)) return true;
+        for (Tracks.Group group : currentTracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (targetId.equals(group.getTrackFormat(i).id)) return true;
+            }
+        }
+        return false;
+    }
+
+    private java.util.Set<String> collectSubtitleTrackIds() {
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+        int count = Math.max(0, intProperty("track-list/count", 0));
+        for (int i = 0; i < count; i++) {
+            if (!"sub".equals(stringProperty("track-list/" + i + "/type", ""))) continue;
+            String id = propertyStringOrInt("track-list/" + i + "/id");
+            if (!TextUtils.isEmpty(id)) ids.add(id);
+        }
+        return ids;
+    }
+
+    @Nullable
+    private String resolveAddedSubtitleTrackId(java.util.Set<String> beforeIds) {
+        for (String id : collectSubtitleTrackIds()) {
+            if (!beforeIds.contains(id)) return id;
+        }
+        String currentSub = propertyStringOrInt("current-tracks/sub/id");
+        if (!TextUtils.isEmpty(currentSub) && !isDisabledTrackChoice(currentSub) && !beforeIds.contains(currentSub)) return currentSub;
+        String sid = propertyStringOrInt("sid");
+        return !TextUtils.isEmpty(sid) && !isDisabledTrackChoice(sid) && !"auto".equals(sid) && !beforeIds.contains(sid) ? sid : null;
+    }
+
+    static int findFirstForcedSubtitleIndex(List<MediaItem.SubtitleConfiguration> subs) {
+        if (subs == null) return -1;
+        for (int i = 0; i < subs.size(); i++) {
+            MediaItem.SubtitleConfiguration sub = subs.get(i);
+            if (sub != null && (sub.selectionFlags & C.SELECTION_FLAG_FORCED) != 0) return i;
+        }
+        return -1;
+    }
+
+    static String[] buildSubAddCommand(String playableUri, MediaItem.SubtitleConfiguration sub, boolean select) {
+        String flag = select ? "select" : "auto";
+        String title = sub == null || sub.label == null ? "" : sub.label;
+        String lang = sub == null || sub.language == null ? "" : sub.language;
+        if (!lang.isEmpty()) return new String[]{"sub-add", playableUri, flag, title, lang};
+        if (!title.isEmpty()) return new String[]{"sub-add", playableUri, flag, title};
+        return new String[]{"sub-add", playableUri, flag};
     }
 
     private void configureSubtitleDemuxer(String format) {
@@ -3969,27 +4189,6 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         } finally {
             MPVLib.command(new String[]{"set", "sub-demuxer", ""});
         }
-    }
-
-    private String playableSubtitleUri(Uri uri) throws IOException {
-        String path = uri == null ? null : uri.getPath();
-        String scheme = uri == null ? null : uri.getScheme();
-        if (!MpvSubtitleSourcePolicy.requiresFileDescriptor(scheme, path)) return playableUri(uri);
-        ParcelFileDescriptor fd = null;
-        try {
-            fd = ParcelFileDescriptor.open(new File(path), ParcelFileDescriptor.MODE_READ_ONLY);
-            contentFds.add(fd);
-            return "fd://" + fd.getFd();
-        } catch (Exception e) {
-            if (fd != null) try { fd.close(); } catch (IOException ignored) {}
-            throw e;
-        }
-    }
-
-    private String[] subtitleAddCommand(String source, String mode, @Nullable String title, @Nullable String language) {
-        if (!TextUtils.isEmpty(language)) return new String[]{"sub-add", source, mode, TextUtils.isEmpty(title) ? "" : title, language};
-        if (!TextUtils.isEmpty(title)) return new String[]{"sub-add", source, mode, title};
-        return new String[]{"sub-add", source, mode};
     }
 
     private void setVideoOutput(Object output) {
@@ -5999,6 +6198,10 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             TrackInfo info = readTrackInfo(i, typeIndex);
             if (info == null) continue;
             infos.add(info);
+            if (info.type == C.TRACK_TYPE_TEXT && booleanProperty("track-list/" + i + "/external", false)) {
+                String extPath = stringProperty("track-list/" + i + "/external-filename", "");
+                if (!TextUtils.isEmpty(extPath) && !TextUtils.isEmpty(info.id)) rememberLoadedExternalSubtitle(extPath, info.id);
+            }
         }
         replayDeferredVideoDecoderFailure();
         if (infos.isEmpty()) {

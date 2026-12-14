@@ -38,6 +38,6 @@ final class MpvSubtitleSourcePolicy {
     }
 
     static String addMode(int selectionFlags) {
-        return (selectionFlags & C.SELECTION_FLAG_DEFAULT) != 0 ? "select" : "auto";
+        return (selectionFlags & (C.SELECTION_FLAG_DEFAULT | C.SELECTION_FLAG_FORCED)) != 0 ? "select" : "auto";
     }
 }

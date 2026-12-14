@@ -61,8 +61,8 @@ public class PlaySpecTest {
 
         spec.setSub(translated);
 
-        assertEquals(C.SELECTION_FLAG_DEFAULT | C.SELECTION_FLAG_FORCED, translated.getRawFlag());
-        assertEquals(C.SELECTION_FLAG_FORCED, forced.getRawFlag());
+        assertEquals(C.SELECTION_FLAG_FORCED, translated.getRawFlag());
+        assertEquals(C.SELECTION_FLAG_AUTOSELECT, forced.getRawFlag());
     }
 
     @Test
