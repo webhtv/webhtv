@@ -26,7 +26,7 @@ public class CrashActivityIsolationTest {
         assertTrue(resources.indexOf("if (crashPageProcess)") < resources.indexOf("Setting.getLanguage()"));
         assertTrue("only the crash page process may skip the language override",
                 attach.contains("crashPageProcess = errorProcess"));
-        String create = section(app, "public void onCreate()", "private void warmSubtitleProviders");
+        String create = section(app, "public void onCreate()", "private void warmDeviceIdentity");
         assertTrue(create.indexOf("if (lightweightProcess) return") < create.indexOf("PlaybackMemoryMonitor.process().initialize"));
     }
 

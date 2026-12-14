@@ -2,15 +2,6 @@ package com.fongmi.android.tv.subtitle.provider;
 
 import android.util.Log;
 
-import com.fongmi.android.tv.App;
-import com.fongmi.android.tv.subtitle.source.SubtitleScriptRuntimeFactory;
-import com.fongmi.android.tv.subtitle.source.SubtitleSourceManager;
-import com.github.catvod.utils.Asset;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-
 import com.fongmi.android.tv.subtitle.model.SubtitleAsset;
 import com.fongmi.android.tv.subtitle.model.SubtitleCandidate;
 import com.fongmi.android.tv.subtitle.model.SubtitleContext;
@@ -34,11 +25,10 @@ public final class SubtitleProviderRegistry {
     private static final SubtitleProviderRegistry INSTANCE = new SubtitleProviderRegistry();
 
     private final Map<String, SubtitleProvider> providers;
-    private SubtitleSourceManager builtinSourceManager;
 
     public SubtitleProviderRegistry() {
         this.providers = new LinkedHashMap<>();
-        if (!installBuiltinSources()) registerLegacyProviders();
+        register(new UpstreamSubtitleServiceProvider());
     }
 
     public static SubtitleProviderRegistry get() {
@@ -50,32 +40,7 @@ public final class SubtitleProviderRegistry {
         if (providers != null) for (SubtitleProvider provider : providers) register(provider);
     }
 
-    private boolean installBuiltinSources() {
-        if (App.get() == null) return false;
-        try {
-            JsonObject manifest = JsonParser.parseString(Asset.read("subtitle_sources/builtin/manifest.json")).getAsJsonObject();
-            JsonArray subtitles = manifest.has("subtitles") && manifest.get("subtitles").isJsonArray()
-                    ? manifest.getAsJsonArray("subtitles") : new JsonArray();
-            builtinSourceManager = new SubtitleSourceManager(this, new SubtitleScriptRuntimeFactory());
-            return !builtinSourceManager.install("builtin", manifest.toString(), "assets://subtitle_sources/builtin/manifest.json").isEmpty();
-        } catch (Throwable error) {
-            try {
-                Log.w(TAG, "builtin subtitle sources unavailable; using legacy providers", error);
-            } catch (Throwable ignored) {
-            }
-            builtinSourceManager = null;
-            return false;
-        }
-    }
-
-    private void registerLegacyProviders() {
-        register(new AssrtSubtitleProvider());
-        register(new XunleiSubtitleProvider());
-        register(new ShooterSubtitleProvider());
-    }
-
     public void destroy() {
-        if (builtinSourceManager != null) builtinSourceManager.destroy();
     }
 
     public void register(SubtitleProvider provider) {

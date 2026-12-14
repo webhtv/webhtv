@@ -67,6 +67,90 @@ public class SubtitleServiceSettingTest {
     }
 
     @Test
+    public void migratesNestedAssrtOnceAndPreservesLegacyPreferencesAfterClear() {
+        var prefs = Prefers.getPrefers();
+        String environment = "{\"assrt\":{\"ASSRT_TOKEN\":\" nested \"},\"ASSRT_TOKEN\":\"root\"}";
+        prefs.edit().putString("subtitle_source_environment", environment).putString("subtitle_assrt_token", "older").apply();
+
+        Option migrated = SubtitleServiceSetting.getOption(Service.ASSRT);
+        assertTrue(migrated.isReady());
+        assertEquals("nested", migrated.token());
+        assertEquals("nested", prefs.getString("subtitle_search_token", null));
+        assertTrue(prefs.getBoolean("subtitle_service_assrt_enabled", false));
+        assertTrue(prefs.getBoolean("subtitle_service_legacy_assrt_migrated", false));
+
+        SubtitleServiceSetting.put(Service.ASSRT, true, "");
+        assertEquals("", SubtitleServiceSetting.getToken(Service.ASSRT));
+        assertFalse(SubtitleServiceSetting.getOption(Service.ASSRT).isReady());
+        assertEquals(environment, prefs.getString("subtitle_source_environment", null));
+        assertEquals("older", prefs.getString("subtitle_assrt_token", null));
+    }
+
+    @Test
+    public void migratesRootAssrtOnDirectReadAndRespectsDisable() {
+        Prefers.getPrefers().edit().putString("subtitle_source_environment", "{\"ASSRT_TOKEN\":\" root \"}")
+                .putString("subtitle_assrt_token", "older").apply();
+        assertEquals("root", SubtitleServiceSetting.getToken(Service.ASSRT));
+        assertTrue(SubtitleServiceSetting.getOption(Service.ASSRT).isReady());
+        SubtitleServiceSetting.put(Service.ASSRT, false, null);
+        assertFalse(SubtitleServiceSetting.getOption(Service.ASSRT).enabled());
+        assertEquals("root", SubtitleServiceSetting.getToken(Service.ASSRT));
+    }
+
+    @Test
+    public void malformedEnvironmentFallsBackToStandaloneAssrtWithoutMutatingIt() {
+        var prefs = Prefers.getPrefers();
+        prefs.edit().putString("subtitle_source_environment", "{").putString("subtitle_assrt_token", " old ").apply();
+        assertEquals("old", SubtitleServiceSetting.getToken(Service.ASSRT));
+        assertTrue(SubtitleServiceSetting.getOption(Service.ASSRT).isReady());
+        assertEquals(" old ", prefs.getString("subtitle_assrt_token", null));
+        assertEquals("{", prefs.getString("subtitle_source_environment", null));
+    }
+
+    @Test
+    public void invalidLegacyAssrtIsCheckedOnlyOnce() {
+        var prefs = Prefers.getPrefers();
+        prefs.edit().putString("subtitle_source_environment", "{\"assrt\":{\"ASSRT_TOKEN\":\"令牌\"},\"ASSRT_TOKEN\":123}")
+                .putString("subtitle_assrt_token", "密钥").apply();
+        assertFalse(SubtitleServiceSetting.getOption(Service.ASSRT).isReady());
+        assertFalse(prefs.contains("subtitle_search_token"));
+        assertFalse(prefs.contains("subtitle_service_assrt_enabled"));
+        assertTrue(prefs.getBoolean("subtitle_service_legacy_assrt_migrated", false));
+        prefs.edit().putString("subtitle_assrt_token", "late").apply();
+        assertEquals("", SubtitleServiceSetting.getToken(Service.ASSRT));
+    }
+
+    @Test
+    public void existingUpstreamTokenBlocksLegacyAssrt() {
+        var prefs = Prefers.getPrefers();
+        prefs.edit().putString("subtitle_search_token", "current").putString("subtitle_assrt_token", "old").apply();
+        assertEquals("current", SubtitleServiceSetting.getOption(Service.ASSRT).token());
+        assertFalse(prefs.contains("subtitle_service_assrt_enabled"));
+        assertTrue(prefs.getBoolean("subtitle_service_legacy_assrt_migrated", false));
+    }
+
+    @Test
+    public void explicitlyConfiguredAssrtBlocksMigrationEvenWithoutLocalToken() {
+        var prefs = Prefers.getPrefers();
+        for (boolean enabled : new boolean[]{false, true}) {
+            prefs.edit().clear().putBoolean("subtitle_service_assrt_enabled", enabled).putString("subtitle_assrt_token", "old").apply();
+            assertEquals(enabled, SubtitleServiceSetting.getOption(Service.ASSRT).enabled());
+            assertEquals("", SubtitleServiceSetting.getToken(Service.ASSRT));
+            assertTrue(prefs.getBoolean("subtitle_service_legacy_assrt_migrated", false));
+        }
+    }
+
+    @Test
+    public void disableBeforeFirstReadPreventsLegacyAssrtImport() {
+        var prefs = Prefers.getPrefers();
+        prefs.edit().putString("subtitle_assrt_token", "old").apply();
+        SubtitleServiceSetting.put(Service.ASSRT, false, null);
+        assertTrue(prefs.getBoolean("subtitle_service_legacy_assrt_migrated", false));
+        assertEquals("", SubtitleServiceSetting.getToken(Service.ASSRT));
+        assertFalse(SubtitleServiceSetting.getOption(Service.ASSRT).isReady());
+    }
+
+    @Test
     public void clearingConfigDropsInheritedTokensButPreservesAppOverrides() {
         var config = VodConfig.get().getConfig();
         config.setService(com.fongmi.android.tv.bean.Service.objectFrom(JsonParser.parseString("""

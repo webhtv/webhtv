@@ -32,6 +32,10 @@
 
 - [合并决策、七项提交台账与验证](C142-upstream-sync-silent1566-merge.md)。来源 webhtv/webhtv:Silent1566@72cdffe646537cb136695c3e4f02ae7135236d86。
 
+## C144 · 统一在线字幕服务（2026-12-14）
+
+- [自动匹配、手动搜索共用服务与验收](C144-unify-upstream-subtitle-services.md)。基于 C143，双端设置移除旧「字幕源」与启动期 Python 预热，自动匹配接入上游 9 源 `SubtitleServiceSetting`/`SubtitleApi`/`SubtitleArchive` 并补齐旧 ASSRT 一次性迁移与清空保护；双端 26 类定向回归通过（Leanback 209/209、Mobile 207/207，0 失败），不改播放器内核与依赖，不推送。
+
 ## C143 · dev2 合并 Silent1566 在线字幕搜索与 MPV 动态热挂字幕（2026-12-14）
 
 - [合并决策、四项提交台账、冲突裁决与验证](C143-upstream-sync-silent1566-merge.md)。来源 `webhtv/webhtv:Silent1566@19e651dca42ef8a9fd5fcc5cce953efb3e798f24`（基线 `198791e076ed103816d9e6a7ce7da31d24bae111`，共同祖先 `72cdffe646537cb136695c3e4f02ae7135236d86`）；字幕查询统一以上游九源搜索与动态热挂为准。双端编译及 22 类定向单测通过（Leanback 173/173、Mobile 164/164，0 失败），双端中夜间渲染图复核通过，无原生/锁文件改动，不推送。

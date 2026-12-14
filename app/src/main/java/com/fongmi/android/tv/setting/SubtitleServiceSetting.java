@@ -9,6 +9,9 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.github.catvod.utils.Prefers;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 
 import java.text.Collator;
 import java.util.Arrays;
@@ -18,6 +21,7 @@ import java.util.List;
 public final class SubtitleServiceSetting {
 
     private static final String ASSRT_TOKEN = "subtitle_search_token";
+    private static final String LEGACY_ASSRT_MIGRATED = "subtitle_service_legacy_assrt_migrated";
 
     private SubtitleServiceSetting() {
     }
@@ -58,8 +62,9 @@ public final class SubtitleServiceSetting {
         return service.isTokenValid(getEffectiveToken(service, localToken, configuredToken));
     }
 
-    public static void put(Service service, boolean enabled, @Nullable String editedToken) {
+    public static synchronized void put(Service service, boolean enabled, @Nullable String editedToken) {
         SharedPreferences.Editor editor = Prefers.getPrefers().edit().putBoolean(service.preference("enabled"), enabled);
+        if (service == Service.ASSRT) editor.putBoolean(LEGACY_ASSRT_MIGRATED, true);
         if (service.needsToken && editedToken != null) {
             String key = getTokenKey(service);
             String token = editedToken.trim();
@@ -70,7 +75,41 @@ public final class SubtitleServiceSetting {
     }
 
     public static String getToken(Service service) {
+        if (service == Service.ASSRT) migrateLegacyAssrtIfNeeded();
         return service.needsToken ? Prefers.getString(getTokenKey(service)).trim() : "";
+    }
+
+    private static synchronized void migrateLegacyAssrtIfNeeded() {
+        SharedPreferences prefs = Prefers.getPrefers();
+        if (prefs.getBoolean(LEGACY_ASSRT_MIGRATED, false)) return;
+        SharedPreferences.Editor editor = prefs.edit().putBoolean(LEGACY_ASSRT_MIGRATED, true);
+        String enabledKey = Service.ASSRT.preference("enabled");
+        if (!prefs.contains(enabledKey) && Prefers.getString(ASSRT_TOKEN).trim().isEmpty()) {
+            String token = readLegacyAssrtToken();
+            if (Service.ASSRT.isTokenValid(token)) editor.putString(ASSRT_TOKEN, token).putBoolean(enabledKey, true);
+        }
+        editor.apply();
+    }
+
+    private static String readLegacyAssrtToken() {
+        try {
+            JsonElement root = JsonParser.parseString(Prefers.getString("subtitle_source_environment"));
+            if (root.isJsonObject()) {
+                String nested = environmentToken(root.getAsJsonObject().get("assrt"));
+                if (Service.ASSRT.isTokenValid(nested)) return nested;
+                String token = environmentToken(root);
+                if (Service.ASSRT.isTokenValid(token)) return token;
+            }
+        } catch (JsonParseException ignored) {
+        }
+        return Prefers.getString("subtitle_assrt_token").trim();
+    }
+
+    private static String environmentToken(@Nullable JsonElement environment) {
+        if (environment == null || !environment.isJsonObject()) return "";
+        JsonElement token = environment.getAsJsonObject().get("ASSRT_TOKEN");
+        if (token == null || !token.isJsonPrimitive() || !token.getAsJsonPrimitive().isString()) return "";
+        return token.getAsString().trim();
     }
 
     private static String getTokenKey(Service service) {

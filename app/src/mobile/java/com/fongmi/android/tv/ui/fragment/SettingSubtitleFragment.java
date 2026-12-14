@@ -13,7 +13,6 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.FragmentSettingSubtitleBinding;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.setting.SubtitleServiceSetting;
-import com.fongmi.android.tv.subtitle.provider.SubtitleProviderRegistry;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.SubtitleSettingsDialog;
@@ -44,7 +43,6 @@ public class SettingSubtitleFragment extends BaseFragment {
         subtitleLanguageValues = ResUtil.getStringArray(R.array.select_subtitle_language_value);
         mBinding.subtitleAutoMatchText.setText(getSwitch(Setting.isSubtitleAutoMatchEnabled()));
         mBinding.subtitleLanguageText.setText(getSubtitleLanguageText());
-        mBinding.subtitleAssrtTokenText.setText(getSubtitleSourceText());
         updateSubtitleServicesText();
     }
 
@@ -52,7 +50,6 @@ public class SettingSubtitleFragment extends BaseFragment {
     protected void initEvent() {
         mBinding.subtitleAutoMatch.setOnClickListener(this::setSubtitleAutoMatch);
         mBinding.subtitleLanguage.setOnClickListener(this::onSubtitleLanguage);
-        mBinding.subtitleAssrtToken.setOnClickListener(this::onSubtitleSource);
         mBinding.subtitleServices.setOnClickListener(view -> { if (getActivity() instanceof HomeActivity home) home.openSubtitleServices(6); });
     }
 
@@ -72,10 +69,6 @@ public class SettingSubtitleFragment extends BaseFragment {
         });
     }
 
-    private void onSubtitleSource(View view) {
-        SubtitleSettingsDialog.showSourceSummary(requireActivity(), SubtitleProviderRegistry.get().providers(), () -> mBinding.subtitleAssrtTokenText.setText(getSubtitleSourceText()));
-    }
-
     private String getSubtitleLanguageText() {
         int index = getSubtitleLanguageIndex();
         return subtitleLanguageLabels != null && index >= 0 && index < subtitleLanguageLabels.length ? subtitleLanguageLabels[index] : Setting.getSubtitlePreferredLanguage();
@@ -85,10 +78,6 @@ public class SettingSubtitleFragment extends BaseFragment {
         if (subtitleLanguageValues == null) return 0;
         for (int i = 0; i < subtitleLanguageValues.length; i++) if (TextUtils.equals(subtitleLanguageValues[i], Setting.getSubtitlePreferredLanguage())) return i;
         return 0;
-    }
-
-    private String getSubtitleSourceText() {
-        return getString(R.string.player_subtitle_source_count, SubtitleProviderRegistry.get().providerNames().size());
     }
 
     @Override

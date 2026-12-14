@@ -40,6 +40,8 @@ import org.robolectric.util.ReflectionHelpers;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28, application = DanmakuSettingTest.TestApp.class)
@@ -188,5 +190,23 @@ public class SubtitleUiTest {
             try (FileOutputStream stream = new FileOutputStream(output)) { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)); }
             assertTrue(output.length() > 0);
         } finally { bitmap.recycle(); }
+    }
+
+    @Test
+    public void subtitleSettingsExposeOnlyUpstreamServicesInBothFlavors() throws Exception {
+        Path src = Files.isDirectory(Path.of("src/leanback")) ? Path.of("src") : Path.of("app/src");
+        for (String layout : new String[]{"leanback/res/layout/activity_setting_subtitle.xml", "mobile/res/layout/fragment_setting_subtitle.xml"}) {
+            String xml = Files.readString(src.resolve(layout));
+            assertTrue(layout, xml.contains("@+id/subtitleServices"));
+            assertFalse(layout, xml.contains("@+id/subtitleAssrtToken"));
+            assertFalse(layout, xml.contains("@string/player_subtitle_source"));
+        }
+        for (String controller : new String[]{"leanback/java/com/fongmi/android/tv/ui/activity/SettingSubtitleActivity.java",
+                "mobile/java/com/fongmi/android/tv/ui/fragment/SettingSubtitleFragment.java"}) {
+            String java = Files.readString(src.resolve(controller));
+            assertFalse(controller, java.contains("SubtitleProviderRegistry"));
+            assertFalse(controller, java.contains("subtitleAssrtToken"));
+            assertTrue(controller, java.contains("subtitleServices.setOnClickListener"));
+        }
     }
 }
