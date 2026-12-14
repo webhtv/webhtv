@@ -412,22 +412,36 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             getSeekView().setPlayer(mController);
             onControllerReady(mController);
             mController.addListener(this);
-            syncPlaybackState();
         } catch (Exception ignored) {
+            return;
         }
+        syncPlaybackState();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "controller connected cost=%dms key=%s", System.currentTimeMillis() - start, getPlaybackKey());
     }
 
+    private Player currentPlaybackPlayer() {
+        if (mService == null || !serviceInitialized || !mService.isBindingOwner(mBindingReplaced)
+                || isFinishing() || isDestroyed() || isPlaybackExiting() || isRedirect() || !isOwner()) return null;
+        return player().getPlayer();
+    }
+
     private void syncPlaybackState() {
-        if (mService == null || !isOwner()) return;
-        PlayerManager manager = player();
-        Player current = manager == null ? null : manager.getPlayer();
-        if (current == null) return;
-        onPlaybackStateChanged(current.getPlaybackState());
+        if (!started || (mControllerFuture != null && mController == null)) return;
+        Player current = currentPlaybackPlayer();
+        if (current == null || player().isEmpty()) return;
+        int state = current.getPlaybackState();
+        // Restoring an ended snapshot must not advance the episode again.
+        if (state == Player.STATE_READY || state == Player.STATE_BUFFERING) onPlaybackStateChanged(state);
+        if (current != currentPlaybackPlayer()) return;
         onIsPlayingChanged(current.isPlaying());
+        if (current != currentPlaybackPlayer()) return;
+        restoreVideoSize(current);
+        if (current == currentPlaybackPlayer()) onTracksChanged();
+    }
+
+    private void restoreVideoSize(Player current) {
         VideoSize size = current.getVideoSize();
-        if (size != null) onVideoSizeChanged(size);
-        onTracksChanged();
+        if (size != null && size.width > 0 && size.height > 0) applyVideoSize(size);
     }
 
     private PendingIntent buildSessionIntent() {
@@ -686,17 +700,15 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
         @Override
         public void onPrepare() {
-            if (!isOwner()) return;
-            PlayerManager manager = player();
-            Player current = manager == null ? null : manager.getPlayer();
-            VideoSize size = current == null ? null : current.getVideoSize();
-            if (size != null) onVideoSizeChanged(size);
-            PlaybackActivity.this.onPrepare();
+            Player current = currentPlaybackPlayer();
+            if (current == null) return;
+            if (started) restoreVideoSize(current);
+            if (current == currentPlaybackPlayer()) PlaybackActivity.this.onPrepare();
         }
 
         @Override
         public void onTracksChanged() {
-            if (isOwner()) PlaybackActivity.this.onTracksChanged();
+            if (currentPlaybackPlayer() != null) PlaybackActivity.this.onTracksChanged();
         }
 
         @Override
@@ -773,7 +785,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     @Override
     public void onIsPlayingChanged(boolean isPlaying) {
-        if (!isOwner()) return;
+        Player current = currentPlaybackPlayer();
+        if (current == null || current.isPlaying() != isPlaying) return;
         if (isPlaying) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else if (!isBuffering()) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "playing changed isPlaying=%s state=%d %s", isPlaying, mController == null ? -1 : mController.getPlaybackState(), lifecycleState());
@@ -787,14 +800,21 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     @Override
     public void onPlaybackStateChanged(int state) {
-        if (mService != null && isOwner()) surfaceDiagnostics.bind(getExoView(), player().getPlaybackTraceId());
+        Player current = currentPlaybackPlayer();
+        if (current == null || current.getPlaybackState() != state) return;
+        surfaceDiagnostics.bind(getExoView(), player().getPlaybackTraceId());
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "state changed state=%d %s", state, lifecycleState());
-        if (isOwner()) onStateChanged(state);
+        onStateChanged(state);
     }
 
     @Override
     public void onVideoSizeChanged(@NonNull VideoSize size) {
-        if (!isOwner()) return;
+        Player current = currentPlaybackPlayer();
+        if (current == null || !size.equals(current.getVideoSize())) return;
+        applyVideoSize(size);
+    }
+
+    private void applyVideoSize(VideoSize size) {
         logSurfaceState("onVideoSizeChanged size=" + size.width + "x" + size.height + " ratio=" + size.pixelWidthHeightRatio);
         publishRenderTarget(getExoView().getVideoSurfaceView());
         syncVideoSurfaceSize(size);
@@ -932,6 +952,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     @Override
     protected void onStart() {
         super.onStart();
+        if (started) return;
         started = true;
         activateService();
     }

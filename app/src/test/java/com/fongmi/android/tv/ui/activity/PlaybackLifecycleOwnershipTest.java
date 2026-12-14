@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
@@ -39,7 +40,6 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
 
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -185,17 +185,13 @@ public class PlaybackLifecycleOwnershipTest {
 
     @Test
     public void playerManagerReadsLiveVideoSizeFromCurrentPlayer() {
-        PlayerManager manager = new PlayerManager(null);
+        PlayerManager manager = newService("key").player();
         assertEquals(0, manager.getVideoWidth());
         assertEquals(0, manager.getVideoHeight());
-
-        Player stubPlayer = createStubPlayer(Player.STATE_READY, true, new VideoSize(1920, 1080));
-        ReflectionHelpers.setField(manager, "player", stubPlayer);
+        setSnapshot(manager, Player.STATE_READY, new VideoSize(1920, 1080));
         assertEquals(1920, manager.getVideoWidth());
         assertEquals(1080, manager.getVideoHeight());
-
-        Player rotatedPlayer = createStubPlayer(Player.STATE_READY, true, new VideoSize(720, 1280));
-        ReflectionHelpers.setField(manager, "player", rotatedPlayer);
+        setSnapshot(manager, Player.STATE_READY, new VideoSize(720, 1280));
         assertEquals(720, manager.getVideoWidth());
         assertEquals(1280, manager.getVideoHeight());
         assertTrue(manager.isPortrait());
@@ -204,70 +200,95 @@ public class PlaybackLifecycleOwnershipTest {
 
     @Test
     public void playbackActivityRestoresStateAndVideoSizeOnReactivationAndPrepareForOwnerOnly() {
-        TestPlaybackService service = new TestPlaybackService();
-        PlayerManager manager = new PlayerManager(null);
-        Player stubPlayer = createStubPlayer(Player.STATE_READY, true, new VideoSize(1280, 720));
-        ReflectionHelpers.setField(manager, "player", stubPlayer);
-        ReflectionHelpers.setField(service, "player", manager);
-        PlaybackService.LocalBinder binder = service.new LocalBinder();
-
-        ActivityController<TestPlaybackActivity> firstCtrl = Robolectric.buildActivity(TestPlaybackActivity.class).create().start();
+        TestPlaybackService service = newService("key");
+        setSnapshot(service.player(), Player.STATE_READY, new VideoSize(1280, 720));
+        ActivityController<TestPlaybackActivity> firstCtrl = newHost("key").create().start().resume();
         TestPlaybackActivity first = firstCtrl.get();
-        first.playbackKey = null;
-        first.onServiceConnected(new ComponentName(first, TestPlaybackService.class), binder);
-
+        connect(first, service);
         first.stateChanges.clear();
         first.playingChanges.clear();
         first.sizeChanges.clear();
         first.tracksChangedCount = 0;
-        first.onStop();
-        first.onStart();
-
-        assertTrue("Expected STATE_READY synced on reactivation", first.stateChanges.contains(Player.STATE_READY));
-        assertTrue("Expected playing=true synced on reactivation", first.playingChanges.contains(Boolean.TRUE));
-        assertEquals("Expected video size synced on reactivation", 1, first.sizeChanges.size());
+        firstCtrl.pause().stop().start().resume();
+        assertTrue(first.stateChanges.contains(Player.STATE_READY));
+        assertTrue(first.playingChanges.contains(Boolean.TRUE));
+        assertEquals(1, first.sizeChanges.size());
         assertEquals(1280, first.sizeChanges.get(0).width);
         assertEquals(720, first.sizeChanges.get(0).height);
-        assertEquals("Expected tracks synced on reactivation", 1, first.tracksChangedCount);
+        assertEquals(1, first.tracksChangedCount);
 
         first.sizeChanges.clear();
         PlaybackService.PlayerCallback callback = ReflectionHelpers.getField(first, "mPlayerCallback");
         callback.onPrepare();
-        assertEquals("Expected video size restored on onPrepare", 1, first.sizeChanges.size());
+        assertEquals(1, first.sizeChanges.size());
         assertEquals(1280, first.sizeChanges.get(0).width);
 
-        ActivityController<TestPlaybackActivity> secondCtrl = Robolectric.buildActivity(TestPlaybackActivity.class).create().start();
-        TestPlaybackActivity second = secondCtrl.get();
-        second.onServiceConnected(new ComponentName(second, TestPlaybackService.class), binder);
-
+        connect(newHost("key").create().start().get(), service);
         first.sizeChanges.clear();
         first.tracksChangedCount = 0;
         callback.onPrepare();
-        assertTrue("Non-owner must not receive size sync on onPrepare", first.sizeChanges.isEmpty());
+        callback.onTracksChanged();
+        assertTrue(first.sizeChanges.isEmpty());
+        assertEquals(0, first.tracksChangedCount);
     }
 
-    private static Player createStubPlayer(int state, boolean playing, VideoSize videoSize) {
-        return (Player) Proxy.newProxyInstance(
-                Player.class.getClassLoader(),
-                new Class<?>[]{Player.class},
-                (proxy, method, args) -> {
-                    switch (method.getName()) {
-                        case "getPlaybackState": return state;
-                        case "isPlaying": return playing;
-                        case "getVideoSize": return videoSize;
-                        case "getCurrentPosition":
-                        case "getDuration":
-                        case "getBufferedPosition":
-                        case "getContentPosition": return 0L;
-                        case "isCurrentMediaItemLive":
-                        case "isPlayingAd":
-                        case "getPlayWhenReady": return false;
-                        case "toString": return "StubPlayer";
-                        case "hashCode": return System.identityHashCode(proxy);
-                        case "equals": return proxy == args[0];
-                        default: return null;
-                    }
-                });
+    @Test
+    public void restoringEndedPlaybackDoesNotDispatchAnotherEndTransition() {
+        TestPlaybackService service = newService("key");
+        setSnapshot(service.player(), Player.STATE_READY, new VideoSize(1280, 720));
+        ActivityController<TestPlaybackActivity> host = newHost("key").create().start().resume();
+        TestPlaybackActivity activity = host.get();
+        connect(activity, service);
+        setSnapshot(service.player(), Player.STATE_ENDED, new VideoSize(1280, 720));
+        activity.onPlaybackStateChanged(Player.STATE_ENDED);
+        host.pause().stop().start().resume();
+        assertEquals(1, Collections.frequency(activity.stateChanges, Player.STATE_ENDED));
+    }
+
+    @Test
+    public void callbacksRequireActiveBindingEvenForSameKey() {
+        TestPlaybackService service = newService("key");
+        setSnapshot(service.player(), Player.STATE_READY, new VideoSize(1280, 720));
+        TestPlaybackActivity host = newHost("key").create().get();
+        connect(host, service);
+        PlaybackService.PlayerCallback callback = ReflectionHelpers.getField(host, "mPlayerCallback");
+        callback.onTracksChanged();
+        callback.onPrepare();
+        host.onVideoSizeChanged(new VideoSize(720, 1280));
+        host.onPlaybackStateChanged(Player.STATE_ENDED);
+        assertEquals(0, host.tracksChangedCount);
+        assertTrue(host.sizeChanges.isEmpty());
+        assertTrue(host.stateChanges.isEmpty());
+    }
+
+    @Test
+    public void delayedSizeCannotReplaceCurrentPlayerDimensions() {
+        TestPlaybackService service = newService("key");
+        setSnapshot(service.player(), Player.STATE_READY, new VideoSize(720, 1280));
+        TestPlaybackActivity host = newHost("key").create().start().get();
+        connect(host, service);
+        host.onVideoSizeChanged(new VideoSize(1920, 1080));
+        assertEquals(720, host.sizeChanges.get(host.sizeChanges.size() - 1).width);
+    }
+
+
+    private static void setSnapshot(PlayerManager manager, int state, VideoSize size) {
+        ReflectionHelpers.setField(manager, "player", new ForwardingPlayer(manager.getPlayer()) {
+            @Override
+            public int getPlaybackState() {
+                return state;
+            }
+
+            @Override
+            public boolean isPlaying() {
+                return state == Player.STATE_READY;
+            }
+
+            @Override
+            public VideoSize getVideoSize() {
+                return size;
+            }
+        });
     }
 
     public static class TestApp extends App {
