@@ -78,8 +78,20 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     public void replaceBinding(Runnable callback) {
-        if (onNewBinding != null) onNewBinding.run();
+        if (onNewBinding != null && onNewBinding != callback) onNewBinding.run();
         onNewBinding = callback;
+    }
+
+    public void clearBinding(Runnable callback) {
+        if (onNewBinding == callback) onNewBinding = null;
+    }
+
+    public boolean hasBindingOwner() {
+        return onNewBinding != null;
+    }
+
+    public boolean isBindingOwner(Runnable callback) {
+        return onNewBinding == callback;
     }
 
     public PlayerManager player() {
@@ -185,12 +197,20 @@ public class PlaybackService extends MediaLibraryService implements MediaLibrary
     }
 
     @Override
+    public void onRebind(Intent intent) {
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service rebind action=%s local=%s external=%s %s", intent == null ? null : intent.getAction(), isLocalBind(intent), isExternalBind(intent), serviceState());
+        if (isExternalBind(intent)) externalBound = true;
+        super.onRebind(intent);
+    }
+
+    @Override
     public boolean onUnbind(Intent intent) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service unbind action=%s local=%s external=%s before %s", intent == null ? null : intent.getAction(), isLocalBind(intent), isExternalBind(intent), serviceState());
         if (isExternalBind(intent)) releaseExternal();
         if (isLocalBind(intent)) tryShutdown();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service unbind after %s", serviceState());
-        return super.onUnbind(intent);
+        boolean rebind = super.onUnbind(intent);
+        return isExternalBind(intent) || rebind;
     }
 
     @Override

@@ -61,6 +61,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private ListenableFuture<MediaController> mControllerFuture;
     private MediaController mController;
     private PlaybackService mService;
+    private final Runnable mBindingReplaced = this::onPlaybackBindingReplaced;
+    private boolean serviceInitialized;
+    private boolean started;
     private boolean audioOnly;
     private boolean redirect;
     private boolean playbackExiting;
@@ -160,6 +163,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected boolean isOwner() {
+        if (mService != null && mService.hasBindingOwner() && !mService.isBindingOwner(mBindingReplaced)) return false;
         String key = getPlaybackKey();
         return key == null || (mService != null && key.equals(player().getKey()));
     }
@@ -624,7 +628,11 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private void releaseBinding() {
         if (!bound) return;
         bound = false;
-        if (mService != null) mService.removePlayerCallback(mPlayerCallback);
+        if (mService != null) {
+            mService.clearBinding(mBindingReplaced);
+            mService.removePlayerCallback(mPlayerCallback);
+        }
+        serviceInitialized = false;
         getSeekView().setProgressPlayer(null);
         unbindService(this);
         mService = null;
@@ -854,15 +862,17 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
                 : new PlaybackAutoContext.DisplayMode(mode.id(), mode.width(), mode.height(), mode.refreshRateMilliHz());
     }
 
-    @Override
-    public void onServiceConnected(ComponentName name, IBinder binder) {
+    private boolean canActivate() {
+        return mService != null && started && !isFinishing() && !isDestroyed();
+    }
+
+    private void activateService() {
+        if (!canActivate()) return;
         long start = System.currentTimeMillis();
-        mService = ((PlaybackService.LocalBinder) binder).getService();
-        mService.replaceBinding(this::onPlaybackBindingReplaced);
+        mService.replaceBinding(mBindingReplaced);
         mService.setSessionActivity(buildSessionIntent());
         mService.setPlaybackForeground(true);
-        mService.setNavigationCallback(getNavigationCallback(), getPlaybackKey());
-        mService.addPlayerCallback(mPlayerCallback);
+        if (!isRedirect()) mService.setNavigationCallback(getNavigationCallback(), getPlaybackKey());
         getSeekView().setProgressPlayer(player().getPlayer());
         player().setLutAllowed(isLutAllowed());
         player().setDanmakuForeground(true);
@@ -870,22 +880,40 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         applyExoOutputMode();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "service connected cost=%dms key=%s", System.currentTimeMillis() - start, getPlaybackKey());
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service connected %s", lifecycleState());
-        onServiceConnected();
+        if (!serviceInitialized) {
+            serviceInitialized = true;
+            onServiceConnected();
+        }
+    }
+
+    @Override
+    public void onServiceConnected(ComponentName name, IBinder binder) {
+        mService = ((PlaybackService.LocalBinder) binder).getService();
+        mService.addPlayerCallback(mPlayerCallback);
+        activateService();
     }
 
     @Override
     public void onServiceDisconnected(ComponentName name) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service disconnected name=%s %s", name, lifecycleState());
+        serviceInitialized = false;
         getSeekView().setProgressPlayer(null);
         mService = null;
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        activateService();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
-        if (mService != null) {
+        if (mService != null && isOwner()) {
             mService.setPlaybackForeground(true);
-            if (isOwner()) player().setDanmakuForeground(true);
+            player().setDanmakuForeground(true);
         }
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "activity resume %s", lifecycleState());
         playbackExiting = false;
@@ -906,9 +934,10 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     @Override
     protected void onStop() {
-        if (mService != null) {
+        started = false;
+        if (mService != null && isOwner()) {
             mService.setPlaybackForeground(false);
-            if (isOwner()) player().setDanmakuForeground(false);
+            player().setDanmakuForeground(false);
         }
         restoreExoOutputMode();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "activity stop backgroundOff=%s %s", PlayerSetting.isBackgroundOff(), lifecycleState());

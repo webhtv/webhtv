@@ -93,6 +93,7 @@
 - 预计需要的验证 / 未完成门槛：未运行：带Headers/data/普通https/content封面、通知与媒体浏览、进程重启、16MiB逐出、超大压缩图、取消、历史返回和墙纸模式。；必要官方Media3 BitmapLoader/notification资料及安全边界补证未完成，实施前完成，不声称该候选ready。
 
 ### C-TV-PLAYBACK-OWNERSHIP — 通用：迟到service/result与历史预载身份（暂缓整框架）
+- 2026-12-14 #12 与 #153 的联合适配见[播放服务生命周期与媒体浏览](C-TV-PLAYBACK-OWNERSHIP-service-lifecycle.md)。其余候选独立评估。
 - 所属审查分类：early（实际Exo/MPV/common按适配所有权分阶段）
 - 建议：优先验证12的本地late-binding窗口；3/8/33/34仅不变量参考，暂缓controller整迁移；无可量化性能收益主张。
 - 涉及仓库及完整 commit ID：
