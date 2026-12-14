@@ -43,6 +43,18 @@ public class WebDavFileAdapterTest {
             assertEquals(0,Objects.requireNonNull(a.shared.list()).length);assertFalse(a.stage.exists());
         }
     }
+    @Test public void absentMpvConfigIsImplicitRootWithoutWarningOrMkdir()throws Exception{
+        Access a=new Access();
+        try(WebDavFileAdapter d=new WebDavFileAdapter(a)){
+            WebDavSnapshot s=d.capture(EnumSet.of(WebDavModule.MPV_CONFIG));
+            assertEquals(Collections.singletonMap("file/mpv",WebDavModule.MPV_CONFIG),s.absentImplicitRoots);
+            assertTrue(s.warnings.toString(),s.warnings.isEmpty());
+            assertTrue(s.items.isEmpty());
+            assertTrue(s.activeBindings.isEmpty());
+            assertEquals(EnumSet.of(WebDavModule.MPV_CONFIG),s.completeModules);
+            assertFalse(new File(a.app,"files/mpv").exists());
+        }
+    }
     @Test public void explicitDefaultIdenticalSelectionKeepsAbsentWarnings()throws Exception{
         Access a=new Access();a.explicit.addAll(Arrays.asList("TV","TVBox","TVData"));
         try(WebDavFileAdapter d=new WebDavFileAdapter(a)){

@@ -210,7 +210,32 @@ public final class WebDavEngine {
         boolean historyComplete = selected.contains(WebDavModule.HISTORY) && initial.completeModules.contains(WebDavModule.HISTORY);
         if (historyComplete) portableDeletes = adapter.historyDeletions(initial);
         check();
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        int totalUploaded = 0, totalDownloaded = 0, totalDeleted = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass > 0) {
+                fetched = fetchIndex();
+                if (rebuild && fetched.bytes != null) throw refresh();
+                if (transport.encrypted() && fetched.bytes != null && !Arrays.equals(salt, salt(fetched.bytes))) {
+                    if (journal.generation != 0) throw new IOException("Remote encryption vault changed during sync");
+                    salt = salt(fetched.bytes);
+                    crypto = crypto(salt);
+                    WebDavJournal replacement = new WebDavJournal(directory, namespace, salt, deviceId, transport.encrypted());
+                    replacement.actor = journal.actor;
+                    journal = replacement;
+                    initialized = false;
+                }
+                if (!rebuild) { remoteMaster = verify(fetched, journal, crypto); remote = remoteMaster.state; }
+                stage = Stage.CAPTURE_LOCAL;
+                initial = adapter.capture(selected);
+                local = inspect(initial, selected);
+                portableDeletes = Collections.emptyMap();
+                historyComplete = selected.contains(WebDavModule.HISTORY) && initial.completeModules.contains(WebDavModule.HISTORY);
+                if (historyComplete) portableDeletes = adapter.historyDeletions(initial);
+                check();
+            }
+            boolean aliasesPreparedInPass = false;
+            boolean followUpNeeded = false;
+            for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             check();
             if (attempt != 0) {
                 fetched = fetchIndex();
@@ -249,6 +274,7 @@ public final class WebDavEngine {
                 stage = Stage.DOWNLOAD_DATA;
                 Map<String, WebDavItem> upserts = stageDownloads(plan, remoteMaster, local, crypto, stages);
                 if (adapter.prepareSourceAliases(upserts, initial)) {
+                    aliasesPreparedInPass = true;
                     stage = Stage.CAPTURE_LOCAL;
                     initial = adapter.capture(selected);
                     local = inspect(initial, selected);
@@ -276,7 +302,27 @@ public final class WebDavEngine {
                 WebDavTransport.Fetched confirmation = transport.fetch(this::check);
                 if (!Arrays.equals(accepted, confirmation.bytes) || !plan.changed && !Objects.equals(fetched.etag, confirmation.etag)) continue;
                 check();
-                WebDavRunResult result = applyAndAcknowledge(selected, initial, local, plan, journal, crypto, accepted, upserts, deletes, rebuild, commit);
+                ApplyOutcome outcome = applyAndAcknowledge(selected, initial, local, plan, journal, crypto, accepted, upserts, deletes, rebuild, commit);
+                WebDavRunResult result = outcome.result;
+                if (pass == 0 && !rebuild && !result.success && result.conflicts.isEmpty()) {
+                    boolean newlyPrepared = false;
+                    if (!outcome.unappliedDbUpserts.isEmpty()) {
+                        try { newlyPrepared = adapter.prepareSourceAliases(outcome.unappliedDbUpserts, outcome.after); }
+                        catch (IllegalStateException | IllegalArgumentException ignored) { check(); }
+                    }
+                    boolean aliasConvergencePending = newlyPrepared
+                            || (outcome.aliasesPrepared && !outcome.unappliedDbUpserts.isEmpty())
+                            || (aliasesPreparedInPass && !outcome.unacknowledgedDbKeys.isEmpty());
+                    if (aliasConvergencePending) {
+                        check();
+                        initialized = true;
+                        totalUploaded += result.uploaded;
+                        totalDownloaded += result.downloaded;
+                        totalDeleted += result.deleted;
+                        followUpNeeded = true;
+                        break;
+                    }
+                }
                 if (result.success) {
                     try { cleanupRetired(publication, confirmation, crypto); }
                     catch (IOException cleanupError) {
@@ -287,8 +333,15 @@ public final class WebDavEngine {
                                 result.conflicts, warnings, result.message);
                     }
                 }
+                if (totalUploaded > 0 || totalDownloaded > 0 || totalDeleted > 0) {
+                    result = new WebDavRunResult(result.success, totalUploaded + result.uploaded,
+                            totalDownloaded + result.downloaded, totalDeleted + result.deleted,
+                            result.conflicts, result.warnings, result.message);
+                }
                 return result;
             }
+            }
+            if (!followUpNeeded) throw new IOException("The remote sync index changed repeatedly; retry sync");
         }
         throw new IOException("The remote sync index changed repeatedly; retry sync");
     }
@@ -657,7 +710,7 @@ public final class WebDavEngine {
                 if (adapter.historyDeleted(item, Collections.singletonMap(event.id, event))) deletedAt = Math.max(deletedAt, event.deletedAt);
             Version deleted = new Version(newId(), nextClock(current.versions, current.versions, journal.actor), null, null, 0, deletedAt, false);
             for (Version version : current.versions) plan.uploads.remove(version.id);
-            plan.state.entries.put(key, new Entry(WebDavModule.HISTORY, Collections.singletonList(deleted)));
+            plan.state.entries.put(key, new Entry(WebDavModule.HISTORY, new ArrayList<>(Collections.singletonList(deleted))));
             plan.desired.put(key, deleted);
             plan.acknowledgements.put(key, new Baseline(WebDavModule.HISTORY, deleted, prior.binding));
             plan.historyChanges.add(key);
@@ -935,12 +988,26 @@ public final class WebDavEngine {
         }
     }
 
-    private WebDavRunResult applyAndAcknowledge(Set<WebDavModule> selected, WebDavSnapshot initial, Map<String, Local> local, Plan plan,
+    private static final class ApplyOutcome {
+        final WebDavRunResult result;
+        final WebDavSnapshot after;
+        final Map<String, WebDavItem> unappliedDbUpserts;
+        final Set<String> unacknowledgedDbKeys;
+        final boolean aliasesPrepared;
+        ApplyOutcome(WebDavRunResult result, WebDavSnapshot after, Map<String, WebDavItem> unappliedDbUpserts,
+                Set<String> unacknowledgedDbKeys, boolean aliasesPrepared) {
+            this.result = result; this.after = after; this.unappliedDbUpserts = unappliedDbUpserts;
+            this.unacknowledgedDbKeys = unacknowledgedDbKeys; this.aliasesPrepared = aliasesPrepared;
+        }
+    }
+
+    private ApplyOutcome applyAndAcknowledge(Set<WebDavModule> selected, WebDavSnapshot initial, Map<String, Local> local, Plan plan,
             WebDavJournal journal, WebDavCrypto crypto, byte[] accepted, Map<String, WebDavItem> upserts, Set<String> deletes,
             boolean rebuild, RecoveryCommit commit) throws Exception {
         Set<String> requested = new HashSet<>(upserts.keySet());
         requested.addAll(deletes);
         Set<String> applied = Collections.emptySet();
+        boolean aliasesPrepared = false;
         if (!requested.isEmpty()) {
             check();
             stage = Stage.APPLY_LOCAL;
@@ -948,6 +1015,7 @@ public final class WebDavEngine {
             check();
             if (result == null || !requested.containsAll(result.applied)) throw invalid();
             applied = result.applied;
+            aliasesPrepared = result.aliasesPrepared;
             plan.warnings.addAll(result.warnings);
         }
         stage = Stage.CAPTURE_LOCAL;
@@ -955,6 +1023,7 @@ public final class WebDavEngine {
         Map<String, Local> observed = inspect(after, selected);
         boolean exact = true;
         int downloaded = 0, deleted = 0;
+        Set<String> unacknowledgedDbKeys = new LinkedHashSet<>();
         for (Map.Entry<String, Baseline> ack : plan.acknowledgements.entrySet()) {
             check();
             String key = ack.getKey();
@@ -968,6 +1037,7 @@ public final class WebDavEngine {
                     || (row.version.deleted() ? now != null : now == null || !now.matches(row.version))
                     || (before != null && now != null && !before.item.binding.equals(now.item.binding))) {
                 exact = false;
+                if (key.startsWith("db/")) unacknowledgedDbKeys.add(key);
                 continue;
             }
             if (row.version.deleted() && before == null && !journal.baselines.containsKey(key)
@@ -987,8 +1057,13 @@ public final class WebDavEngine {
         stage = Stage.SAVE_LOCAL_STATE;
         if (!rebuild) journal.save(crypto, this::check);
         else if (success) commit.run(() -> journal.save(crypto, this::check));
-        return new WebDavRunResult(success, plan.published, downloaded, deleted, Collections.emptyList(), warnings,
+        Map<String, WebDavItem> unappliedDbUpserts = new LinkedHashMap<>();
+        for (Map.Entry<String, WebDavItem> entry : upserts.entrySet()) {
+            if (entry.getKey().startsWith("db/") && !applied.contains(entry.getKey())) unappliedDbUpserts.put(entry.getKey(), entry.getValue());
+        }
+        WebDavRunResult runResult = new WebDavRunResult(success, plan.published, downloaded, deleted, Collections.emptyList(), warnings,
                 success ? "WebDAV sync complete" : "WebDAV sync completed with warnings");
+        return new ApplyOutcome(runResult, after, unappliedDbUpserts, unacknowledgedDbKeys, aliasesPrepared);
     }
 
     private static byte[] salt(byte[] encrypted) throws IOException { return WebDavCrypto.readSalt(new ByteArrayInputStream(encrypted)); }

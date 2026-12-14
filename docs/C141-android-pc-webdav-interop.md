@@ -2,6 +2,15 @@
 
 ## Recovery anchor
 
+### 2026-12-14 首次恢复单轮收敛（配置先行重建来源映射 + mpvConfig 隐式缺省目录）
+- 现场日志（5555 `11:03:02` vs `11:03:54`）确认首次大量恢复时首轮报 **212 条警告**、52 秒后第二轮自动同步才变 0 警告：1 条为新装机缺少 `files/mpv` 目录触发的无条件 `mpvConfig: absent source; deletion inference disabled`，210 条为云端同时包含新 `Config` 与旧 `syncIdentity` 的 `History(205)/Keep(4)/Track(1)`（且本地 `source-aliases-v1.json` 全部 210 条均在云端存在同址 `localKey`），1 条为未确认汇总告警；另因批事务在首个未映射记录回滚而退化为逐条事务。
+- 改动（基线 `cfe650c00`）：
+  - `WebDavDataAdapter.apply` 在存在 `db/config/` 更新时分阶段提交：先按 `modifiedAt` 降序批量提交 `db/config/`（且禁止无别名覆盖已有非空 `syncIdentity`），随后在单事务内仅对本次成功应用的配置补齐 `activeBindings` 并重建 `source-aliases-v1.json`，再将剩余 `db/` 记录按 `modifiedAt` 降序分主记录/同 `localKey` 兄弟记录批量应用；同批次已通过关联 `localKey` 确认且载荷一致的兄弟记录以 O(1) `appliedLocalKeys` 确认，并在新建别名暴露便携式历史删除事件时阻止复活。
+  - `WebDavApplyResult` 与 `WebDavSyncManager.Aggregate` 透传包内 `aliasesPrepared` 标记；`WebDavEngine.execute` 在单次 `run()` 内支持最多 1 次有界内部收敛（仅当非 `rebuild`、无冲突、存在新学习别名或别名引起未确认 DB 条目时触发，累加计数并继续保持单一在途态，不提前下发中间部分完成结果；真实失败如本地播放删除拦截仍直接保留告警），并顺带修复 `applyPortableHistoryDeletes` 使用不可变 `singletonList` 导致 `packageUploads` 清理抛 `UnsupportedOperationException` 的既有缺陷。
+  - `WebDavFileAdapter.capture` 将不存在的内置 `files/mpv` 归入 `absentImplicitRoots("file/mpv")`（仍执行路径与可读性校验）：无 `file/mpv/` 基线的新装机不再误报告警，已同步过 `file/mpv/` 基线后目录消失仍严格保留 `mpvConfig: absent source; deletion inference disabled` 并禁用删除推断。
+- 验证：先补 10 项 TDD 回归（含真实 Room 数据库、同址一致/分歧兄弟记录、同址双 Config、仅选历史、便携式历史删除不复活、真实拦截告警保留、以及 `files/mpv` 新装机无告警与建基线后消失必告警），修复前 8 项新行为红测与 1 项 Room 红测均按预期失败；最终代码上完整 WebDAV 套件 **27 类 394/394 零失败/错误/跳过**，Mobile ARM64 Debug Java 编译与 Leanback ARM64 Debug APK 构建通过；新 APK 通过 `adb push` + `pm install -r` 覆盖安装至 5555（保留用户数据，未清空本地/云端），冷启动后连续 2 轮手动同步均经历「正在同步…」→ 零警告完整成功（4.28s / 4.09s，含 UI 采集开销；注：5555 验证的是已收敛的真实环境，空库首次恢复收敛由上述含真实 Room 的自动化回归验证）。
+- 下一步：原子提交并打本地恢复标签，不推送。
+
 ### 2026-12-14 手动同步值比较与实机验证（完成）
 - 用户要求由代理操作 5555 独立验收，不再仅凭旧测试宣称修好。基线 `957d368a4`，工作区干净。实机断点确认点击未改设置的「保存并同步」仍调用 `WebDavSettings.save → WebDavSyncManager.cancel`；`Options` 没有 equals/hashCode，先前 `checked.equals(get())` 无变更保护实际一直为 false。
 - 仅补不可变设置值对象的完整值比较（12 个字段）与对应直接保存回归。使用 `==` 的运行代际检查保持不变，真实修改、后台和隐私取消保护不调整。验收为冷启动进入设置、点击后保持在途文案、完整完成、连续两轮零告警；不清空本地或云端。

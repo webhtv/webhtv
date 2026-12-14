@@ -488,6 +488,7 @@ public final class WebDavSyncManager {
             guard();
             Set<String> applied = new HashSet<>();
             List<String> warnings = new ArrayList<>();
+            boolean aliasesPrepared = false;
             for (WebDavAdapter adapter : new WebDavAdapter[]{data, files}) {
                 guard();
                 Map<String, WebDavItem> owned = new LinkedHashMap<>();
@@ -505,8 +506,9 @@ public final class WebDavSyncManager {
                 }
                 WebDavApplyResult result = adapter.apply(owned, removed, expected);
                 applied.addAll(result.applied); warnings.addAll(result.warnings);
+                aliasesPrepared |= result.aliasesPrepared;
             }
-            return new WebDavApplyResult(applied, warnings);
+            return new WebDavApplyResult(applied, warnings, aliasesPrepared);
         }
         private boolean ownedByFiles(String key) { return key.startsWith("file/") || key.startsWith("secret/gitToken/"); }
     }

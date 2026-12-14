@@ -76,6 +76,34 @@ public class WebDavDataAdapterTest {
         assertEquals(1, local.tables.get("History").size());
         assertFalse(adapter.prepareSourceAliases(incoming.items, after));
     }
+    @Test public void freshApplyCommitsConfigsRebuildsAliasesAndAppliesSiblingsInBatchTransactions() throws Exception {
+        Store nativeRemote = new Store(), foreignRemote = new Store(), local = new Store();
+        config(nativeRemote, 1, "https://example.invalid/source", 0);
+        config(foreignRemote, 7, "https://example.invalid/source", 0);
+        nativeRemote.tables.get("Config").get(0).addProperty("syncIdentity", "native-id");
+        foreignRemote.tables.get("Config").get(0).addProperty("syncIdentity", "foreign-id");
+        for (int i = 0; i < 10; i++) {
+            history(nativeRemote, 1); nativeRemote.tables.get("History").get(i).addProperty("key", "site@@@ep-" + i + "@@@1");
+            history(foreignRemote, 7); foreignRemote.tables.get("History").get(i).addProperty("key", "site@@@ep-" + i + "@@@7");
+        }
+        Set<WebDavModule> scope = EnumSet.of(WebDavModule.CONFIG, WebDavModule.HISTORY);
+        Map<String, WebDavItem> incoming = new LinkedHashMap<>();
+        incoming.putAll(new WebDavDataAdapter(nativeRemote).capture(scope).items);
+        incoming.putAll(new WebDavDataAdapter(foreignRemote).capture(Collections.singleton(WebDavModule.HISTORY)).items);
+        WebDavDataAdapter adapter = new WebDavDataAdapter(local);
+        WebDavSnapshot expected = adapter.capture(scope);
+        local.transactions = 0;
+        WebDavApplyResult result = adapter.apply(incoming, Collections.emptySet(), expected);
+        assertEquals(result.warnings.toString(), incoming.size(), result.applied.size());
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty());
+        assertTrue("expected batch transactions without per-item fallback, got " + local.transactions, local.transactions <= 4);
+        assertEquals(1, local.tables.get("Config").size());
+        assertEquals("native-id", text(local.tables.get("Config").get(0), "syncIdentity"));
+        assertEquals(10, local.tables.get("History").size());
+        WebDavSnapshot after = adapter.capture(scope);
+        for (Map.Entry<String, WebDavItem> entry : incoming.entrySet())
+            assertArrayEquals(entry.getKey(), entry.getValue().data, after.items.get(entry.getKey()).data);
+    }
 
     @Test public void oneHistoryUpdateLeavesOtherRowsAndSourceSuffixesUntouched() throws Exception {
         Store local = new Store(), remote = new Store();
