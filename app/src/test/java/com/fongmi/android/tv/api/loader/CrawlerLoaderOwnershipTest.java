@@ -69,6 +69,17 @@ public class CrawlerLoaderOwnershipTest {
                 BaseLoader.currentPreloadRevision(site));
     }
 
+    @Test public void baseLoaderClearAndQueryDoNotStartPythonOrQuickJsBeforeUse() {
+        PythonFactory.constructions.set(0);
+        JavaScriptFactory.constructions.set(0);
+        BaseLoader base = BaseLoader.get();
+        base.clear();
+        if (Cleanup.pending != null) Cleanup.pending.run();
+        assertTrue(base.activePluginKeys().isEmpty());
+        assertEquals(0, PythonFactory.constructions.get());
+        assertEquals(0, JavaScriptFactory.constructions.get());
+    }
+
     @Test public void missingJarIsRetriedInsteadOfCachingFallback() {
         AtomicInteger attempts = new AtomicInteger();
         JarLoader jar = new JarLoader() {
@@ -133,7 +144,8 @@ public class CrawlerLoaderOwnershipTest {
     @Implements(com.fongmi.chaquo.Loader.class)
     public static class PythonFactory {
         static com.fongmi.chaquo.Spider next;
-        @Implementation protected void __constructor__() {}
+        static final AtomicInteger constructions = new AtomicInteger();
+        @Implementation protected void __constructor__() { constructions.incrementAndGet(); }
         @Implementation protected com.fongmi.chaquo.Spider spider(String api, boolean trackVersion) { return next; }
     }
 
@@ -141,7 +153,8 @@ public class CrawlerLoaderOwnershipTest {
     public static class JavaScriptFactory {
         static com.fongmi.quickjs.crawler.Spider next;
         static final ArrayDeque<Module> modules = new ArrayDeque<>();
-        @Implementation protected void __constructor__() {}
+        static final AtomicInteger constructions = new AtomicInteger();
+        @Implementation protected void __constructor__() { constructions.incrementAndGet(); }
         @Implementation protected com.fongmi.quickjs.crawler.Spider spider(String api, DexClassLoader dex, Module module) {
             modules.add(module);
             return next;

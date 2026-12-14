@@ -59,7 +59,10 @@ public class BaseLoader {
     }
 
     public static String currentPreloadRevision(Site site) {
-        if (site.getType() == 3 && isPy(site.getApi())) return get().owners.pyLoader.currentPreloadRevision(site.getKey(), site.getApi());
+        if (site.getType() == 3 && isPy(site.getApi())) {
+            PyLoader py = get().owners.pyIfStarted();
+            return py != null ? py.currentPreloadRevision(site.getKey(), site.getApi()) : null;
+        }
         if (site.getType() == 4) return PyLoader.digest((site.getApi() + "\n" + site.getExt()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return null;
     }
@@ -68,13 +71,15 @@ public class BaseLoader {
 
     public byte[] verifiedPreloadScript(Site site) {
         OwnerSet current = owners;
-        return supportsPythonPreload(site) ? current.pyLoader.verifiedPreloadScript(site.getKey(), site.getApi()) : null;
+        if (!supportsPythonPreload(site)) return null;
+        PyLoader py = current.pyIfStarted();
+        return py != null ? py.verifiedPreloadScript(site.getKey(), site.getApi()) : null;
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
         OwnerSet current = owners;
-        if (isPy(api)) return current.pyLoader.getSpider(key, api, ext);
-        else if (isJs(api)) return current.jsLoader.getSpider(key, api, ext, jar);
+        if (isPy(api)) return current.py().getSpider(key, api, ext);
+        else if (isJs(api)) return current.js().getSpider(key, api, ext, jar);
         else if (isCsp(api)) return current.jarLoader.getSpider(key, api, ext, jar);
         else return new SpiderNull();
     }
@@ -89,16 +94,22 @@ public class BaseLoader {
 
     public void setRecent(String key, String api, String jar) {
         OwnerSet current = owners;
-        if (isJs(api)) current.jsLoader.setRecent(key);
-        else if (isPy(api)) current.pyLoader.setRecent(key);
+        if (isJs(api)) current.js().setRecent(key);
+        else if (isPy(api)) current.py().setRecent(key);
         else if (isCsp(api)) current.jarLoader.setRecent(Util.md5(jar));
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {
         OwnerSet current = owners;
         if (params.containsKey("siteKey")) return getSpider(params.get("siteKey")).proxy(params);
-        if ("js".equals(params.get("do"))) return current.jsLoader.proxy(params);
-        if ("py".equals(params.get("do"))) return current.pyLoader.proxy(params);
+        if ("js".equals(params.get("do"))) {
+            JsLoader js = current.jsIfStarted();
+            return js != null ? js.proxy(params) : null;
+        }
+        if ("py".equals(params.get("do"))) {
+            PyLoader py = current.pyIfStarted();
+            return py != null ? py.proxy(params) : null;
+        }
         return current.jarLoader.proxy(params);
     }
 
@@ -118,8 +129,10 @@ public class BaseLoader {
         java.util.HashSet<String> keys = new java.util.HashSet<>();
         OwnerSet current = owners;
         keys.addAll(current.jarLoader.activeKeys());
-        keys.addAll(current.jsLoader.activeKeys());
-        keys.addAll(current.pyLoader.activeKeys());
+        JsLoader js = current.jsIfStarted();
+        if (js != null) keys.addAll(js.activeKeys());
+        PyLoader py = current.pyIfStarted();
+        if (py != null) keys.addAll(py.activeKeys());
         return java.util.Set.copyOf(keys);
     }
 
@@ -133,23 +146,63 @@ public class BaseLoader {
 
     private static final class OwnerSet {
         private final JarLoader jarLoader = new JarLoader();
-        private final PyLoader pyLoader;
-        private final JsLoader jsLoader;
+        private volatile PyLoader pyLoader;
+        private volatile JsLoader jsLoader;
+        private boolean retired;
 
         private OwnerSet(OwnerSet previous) {
-            pyLoader = previous == null ? new PyLoader() : new PyLoader(previous.pyLoader);
-            jsLoader = new JsLoader(jarLoader, previous == null ? null : previous.jsLoader);
+            if (previous != null) {
+                PyLoader prevPy = previous.pyLoader;
+                JsLoader prevJs = previous.jsLoader;
+                if (prevPy != null) pyLoader = new PyLoader(prevPy);
+                if (prevJs != null) jsLoader = new JsLoader(jarLoader, prevJs);
+            }
+        }
+
+        private PyLoader pyIfStarted() { return pyLoader; }
+        private JsLoader jsIfStarted() { return jsLoader; }
+
+        private PyLoader py() {
+            PyLoader current = pyLoader;
+            if (current != null) return current;
+            synchronized (this) {
+                if (pyLoader == null) {
+                    PyLoader created = new PyLoader();
+                    if (retired) created.clear();
+                    pyLoader = created;
+                }
+                return pyLoader;
+            }
+        }
+
+        private JsLoader js() {
+            JsLoader current = jsLoader;
+            if (current != null) return current;
+            synchronized (this) {
+                if (jsLoader == null) {
+                    JsLoader created = new JsLoader(jarLoader, null);
+                    if (retired) created.clear();
+                    jsLoader = created;
+                }
+                return jsLoader;
+            }
         }
 
         private Runnable retire() {
-            Runnable jar = jarLoader.retire();
-            Runnable py = pyLoader.retire();
-            Runnable js = jsLoader.retire();
+            Runnable jar;
+            Runnable py;
+            Runnable js;
+            synchronized (this) {
+                retired = true;
+                jar = jarLoader.retire();
+                py = pyLoader != null ? pyLoader.retire() : null;
+                js = jsLoader != null ? jsLoader.retire() : null;
+            }
             return () -> {
                 Throwable failure = null;
                 try { jar.run(); } catch (Throwable error) { failure = SpiderRegistry.accumulate(failure, error); }
-                try { py.run(); } catch (Throwable error) { failure = SpiderRegistry.accumulate(failure, error); }
-                try { js.run(); } catch (Throwable error) { failure = SpiderRegistry.accumulate(failure, error); }
+                if (py != null) try { py.run(); } catch (Throwable error) { failure = SpiderRegistry.accumulate(failure, error); }
+                if (js != null) try { js.run(); } catch (Throwable error) { failure = SpiderRegistry.accumulate(failure, error); }
                 if (failure != null) try { SpiderDebug.log("loader", failure); } catch (Throwable ignored) {}
             };
         }
