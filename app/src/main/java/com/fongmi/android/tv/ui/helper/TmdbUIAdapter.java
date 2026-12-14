@@ -842,9 +842,9 @@ public class TmdbUIAdapter {
                 TmdbItem matched = getCachedMatch(vod);
                 if (matched != null) {
                     SpiderDebug.log("tmdb", "auto match cache hit title=%s cost=%dms", matched.getTitle(), System.currentTimeMillis() - start);
-                    // 手动选择由用户拍板，分季变体过滤只针对自动匹配的误命中。
+                    // 手动选择由用户拍板，分季变体及动画/集数不兼容过滤只针对自动匹配的误命中。
                     if (!isManualMatch(vod) && isCachedSplitSeasonMismatch(videoName, vod, matched)) {
-                        SpiderDebug.log("tmdb", "auto match cache skipped split-season variant title=%s id=%d name=%s", matched.getTitle(), matched.getTmdbId(), videoName);
+                        SpiderDebug.log("tmdb", "auto match cache skipped incompatible match title=%s id=%d name=%s", matched.getTitle(), matched.getTmdbId(), videoName);
                         matched = null;
                     }
                 }
@@ -1891,7 +1891,8 @@ public class TmdbUIAdapter {
     private boolean isCachedSplitSeasonMismatch(String videoName, Vod vod, TmdbItem item) {
         try {
             JsonObject detail = tmdbService.detail(item, tmdbConfig, false);
-            return TmdbMatchPolicy.isUnwantedSplitSeasonVariant(matchSourceText(videoName, vod), detail);
+            return TmdbMatchPolicy.isUnwantedSplitSeasonVariant(matchSourceText(videoName, vod), detail)
+                    || TmdbMatchPolicy.isAutoMatchIncompatible(videoName, vod, item, detail);
         } catch (Throwable ignored) {
             return false;
         }
