@@ -7,6 +7,11 @@
 ## 独立应用功能（不改变 Exo / MPV 上游任务顺序）
 
 - [C-WEBDAV-AUTO-MERGE-20261211](C-WEBDAV-AUTO-MERGE-20261211.md)：dev1 合入 Silent1566；功能提交 `b9f61c83338594fa8fbea5e5c0eff2a7d2b553b9`，分支合并点 `2166d295bb23817dfbff3356d18ddcf6ca829056`。两端的偏好归属适配及本地验证见任务记录。
+- C-TV-PLAYBACK-OWNERSHIP：[播放服务生命周期与媒体浏览](C-TV-PLAYBACK-OWNERSHIP-service-lifecycle.md)。仅 #12 与 #153，双端播放页激活与外部浏览重绑。
+
+- C-TV-VOD-CATALOG：[点播目录筛选、显式选集、相对封面、简介裁剪与首页刷新](C-TV-VOD-CATALOG-directory-explicit-episode-home-refresh.md)。
+
+- `C-WEBDAV-FULL`：[当前项目全模块加密 WebDAV 同步](C-WEBDAV-FULL-encrypted-sync.md)。2026-12-06 用户明确当前项目、同级独立入口、全模块、冲突保护、端到端加密和仅前台自动；已完成组合回归与 TV 实机验证，不涉及播放器依赖或二进制更新。
 
 - 来源 C-WEBDAV-FULL：[当前项目全模块 WebDAV 同步](C-WEBDAV-FULL-encrypted-sync.md)。2026-12-09 更新为默认明文、可选端到端加密、旧 namespace 不迁移；dev1 最新分支集成及 Room v49 数据保护见 C140 (C140-upstream-sync-silent1566-merge.md)。
 
@@ -28,9 +33,9 @@
 - 源码合并：第三轮目标为 `fish2018/webhtv:main@fc62397591701b2232ae7de4f50a032bd7742064`；2026-09-19 第五轮目标为 `2623cb812ea842b676bc7d8db699c1a7e70b8e1e`，唯一文档冲突已按本地索引结构解决，详见 [C4-main-upstream-merge.md](C4-main-upstream-merge.md)。
 - 下一步：完成定向验证后由当前 guard 原子提交本轮已验证改动并创建本地恢复 tag，不推送，详见 [E9-3-exo-dv5-vulkan-renderer.md](E9-3-exo-dv5-vulkan-renderer.md) 与 [P9-MPV-BLURAY-MENU.md](P9-MPV-BLURAY-MENU.md)。
 
-## C142 · dev2 合并 Silent1566 弹幕与预载更新（2026-12-13）
+## C145 · dev1 合并 Silent1566 最新 10 项增量提交（2026-12-14）
 
-- [合并决策、七项提交台账与验证](C142-upstream-sync-silent1566-merge.md)。来源 webhtv/webhtv:Silent1566@72cdffe646537cb136695c3e4f02ae7135236d86。
+- 记录：[C145-upstream-sync-silent1566-merge.md](C145-upstream-sync-silent1566-merge.md)。在 `dev1` 快进同步 `origin/beta@ce58d239f79517045bb3537e6c390fc92ef76dda`（已包含 C143/C144 统一字幕服务，零重复字幕改动）后，语义合入 `Silent1566@42c5d4f98a229f6448f02a2fd99d3e948e75a3cb` 相对 `19e651dca42ef8a9fd5fcc5cce953efb3e798f24` 的 10 个增量提交。治理与仓库不变式全过，双端 ARM64 编译与定向回归 **443/443 全绿**（catvod 8 + Leanback 247 + Mobile 188），独立复审与自查缺陷全部闭环，5561 模拟器原位安装（SHA-256 `4e63f520...`）实测通过；本地双父提交与 `recovery/C145-upstream-sync-silent1566/` 恢复标签，不推送。
 
 ## C144 · 统一在线字幕服务（2026-12-14）
 
@@ -39,6 +44,10 @@
 ## C143 · dev2 合并 Silent1566 在线字幕搜索与 MPV 动态热挂字幕（2026-12-14）
 
 - [合并决策、四项提交台账、冲突裁决与验证](C143-upstream-sync-silent1566-merge.md)。来源 `webhtv/webhtv:Silent1566@19e651dca42ef8a9fd5fcc5cce953efb3e798f24`（基线 `198791e076ed103816d9e6a7ce7da31d24bae111`，共同祖先 `72cdffe646537cb136695c3e4f02ae7135236d86`）；字幕查询统一以上游九源搜索与动态热挂为准。双端编译及 22 类定向单测通过（Leanback 173/173、Mobile 164/164，0 失败），双端中夜间渲染图复核通过，无原生/锁文件改动，不推送。
+
+## C142 · dev2 合并 Silent1566 弹幕与预载更新（2026-12-13）
+
+- [合并决策、七项提交台账与验证](C142-upstream-sync-silent1566-merge.md)。来源 webhtv/webhtv:Silent1566@72cdffe646537cb136695c3e4f02ae7135236d86。
 
 ## C141：Android 与 PC WebDAV v2 互通（2026-12-12）
 

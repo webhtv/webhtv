@@ -32,3 +32,14 @@ Keep work correct, narrow, reversible, and fast. Nested `AGENTS.md` files may ad
 - Before implementing a material new feature, architectural/API change, or upstream merge, complete a decision-ready design review (comparing `no change`, upstream, and narrow WebHTV-adapted options with acceptance criteria and rollback) in `docs/<TASK-ID>-<slug>.md`.
 - For FFmpeg, Media3/nextlib, Exo, mpv, libplacebo, JNI, native binaries, locks, or patches—or short triggers like `下一个任务`, `继续上游播放器依赖合并计划`, `梳理新的上游更新`—load and follow `.codex/skills/upstream-integration-governor/SKILL.md` (expected branch: `fongmi-sync`; assessment-only first unless implementation is explicitly approved).
 - `.codex/skills/upstream-integration-governor/` is canonical; `webhome-devkit/skills/upstream-integration-governor/` is a distribution mirror enforced by `bash .codex/scripts/check_governance.sh`.
+
+### Rule-to-Enforcement Table
+
+| Rule | Enforced by |
+| --- | --- |
+| Do not leave AGP/CMake `.cxx/` caches polluting `git status` or `task_guard` | `.gitignore` (`.cxx/`) + `python3 scripts/check_repo_invariants.py` (local & `.github/workflows/ci-checks.yml`) |
+| `task_guard.sh finish` must stage explicitly declared `--scope` files even under gitignored `docs/` while rejecting out-of-scope and protected drift | `.codex/scripts/task_guard.sh` (`list_scoped_ignored_new` + `git check-ignore --no-index`) |
+| `BaseLoader.get()`, `clear()`, and non-Python/JS queries must not eagerly start Chaquopy/QuickJS native runtimes | `BaseLoader.OwnerSet` lazy `py()`/`js()` + `CrawlerLoaderOwnershipTest` (`typeFourRevisionHashesApiAndExtensionWithoutStartingLoaders`, `baseLoaderClearAndQueryDoNotStartPythonOrQuickJsBeforeUse`) |
+| Shared Robolectric/JVM tests must live once in `app/src/test`, not byte-duplicated in `testLeanback` and `testMobile` | `python3 scripts/check_repo_invariants.py` (`check_duplicate_flavor_tests`, local & CI) |
+| Tests must not `import javax.tools.*` directly (missing on Android compile classpath) | `python3 scripts/check_repo_invariants.py` (`check_javax_tools_imports`, local & CI) |
+| Canonical `.codex/skills/upstream-integration-governor/` and `webhome-devkit/skills/upstream-integration-governor/` must stay byte-identical | `python3 scripts/check_repo_invariants.py` (`check_skill_mirror`, local & CI) |

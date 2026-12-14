@@ -100,13 +100,18 @@ public class PlaybackOwnershipSourceTest {
     @Test
     public void itemSwitchesInvalidateInFlightPlayerRequests() throws Exception {
         String viewModel = read("app/src/main/java/com/fongmi/android/tv/model/SiteViewModel.java");
+        String controller = read("app/src/main/java/com/fongmi/android/tv/playback/vod/VodPlaybackController.java");
 
-        assertTrue("SiteViewModel must expose a player-content cancellation hook",
-                viewModel.contains("public void cancelPlayerContent()"));
-        assertTrue("cancellation must invalidate the old task id",
-                viewModel.indexOf("taskIds.get(TaskType.PLAYER).incrementAndGet();") >= 0);
+        int cancelMethod = viewModel.indexOf("public void cancelPlayerContent()");
+        assertTrue("SiteViewModel must expose a player-content cancellation hook", cancelMethod > 0);
+        String cancelBody = viewModel.substring(cancelMethod, viewModel.indexOf("\n    }", cancelMethod));
+        assertTrue("cancellation must invalidate the pending playback controller request",
+                cancelBody.contains("playback.invalidate();") && cancelBody.contains("cancelPlayerFuture();"));
         assertTrue("cancellation must clear stale LiveData",
-                viewModel.indexOf("player.setValue(null);") >= 0);
+                cancelBody.contains("player.setValue(null);"));
+        assertTrue("playback controller must reject stale deliveries after invalidation",
+                controller.contains("pending = null;")
+                        && controller.contains("if (pending == null || playback.request() != pending) return false;"));
         for (String path : new String[] {
                 "app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java",
                 "app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java"
@@ -173,14 +178,15 @@ public class PlaybackOwnershipSourceTest {
                     guard.contains("player().isReleased()")
                             && guard.contains("player().isEmpty()")
                             && guard.contains("player().getPlaybackState() != Player.STATE_READY")
-                            && guard.contains("!isOwner()"));
-
-            int seekFallback = source.indexOf("private void hideSeekProgressIfReady()");
-            int seekClose = source.indexOf("showPlaybackContent();", seekFallback);
-            String seekGuard = source.substring(seekFallback, seekClose);
-            assertTrue(path + " must keep the seek fallback owner-scoped",
-                    seekGuard.contains("!isOwner()"));
+                            && guard.contains("!isOwner()")
+                            && guard.contains("canHideSeekProgress()"));
         }
+        String playback = read(PLAYBACK);
+        int seekReconcile = playback.indexOf("private void reconcileSeekProgress()");
+        assertTrue("PlaybackActivity must provide shared seek-progress reconciliation", seekReconcile > 0);
+        String seekGuard = playback.substring(seekReconcile, playback.indexOf("\n    }", seekReconcile));
+        assertTrue("seek fallback must remain owner- and controller-scoped",
+                seekGuard.contains("seekProgressController != mController") && seekGuard.contains("!isOwner()"));
     }
 
     @Test
@@ -191,7 +197,9 @@ public class PlaybackOwnershipSourceTest {
         assertTrue("mobile switch callbacks must use the captured request context",
                 mobile.contains("isCurrentPlayerContentRequest(requestId, generation, key, flag, episode)"));
         assertTrue("mobile decode failures must not clear a newer request",
-                mobile.contains("if (!isCurrentPlayerContentRequest(requestId, generation, key, flag, episode)) return;"));
+                mobile.contains("|| !canApplyPlayerContentRequest(requestId, generation, key, flag, episode)) return;"));
+        assertTrue("mobile kernel switch failures must not clear a newer request",
+                mobile.contains("|| !isCurrentPlayerContentRequest(requestId, generation, key, flag, episode)) return;"));
         assertTrue("leanback switch callbacks must use the captured request context",
                 leanback.contains("isCurrentPlayerContentRequest(requestId, generation, key, flag, episode)"));
         assertTrue("leanback failures must not clear a newer request",
@@ -308,7 +316,8 @@ public class PlaybackOwnershipSourceTest {
         assertTrue("mobile switch callbacks must use the captured request context",
                 mobile.contains("isCurrentPlayerContentRequest(requestId, generation, key, flag, episode)"));
         assertTrue("mobile switch failures must not clear a newer request",
-                mobile.contains("if (!isCurrentPlayerContentRequest(requestId, generation, key, flag, episode)) return;"));
+                mobile.contains("|| !isCurrentPlayerContentRequest(requestId, generation, key, flag, episode)) return;")
+                        && mobile.contains("|| !canApplyPlayerContentRequest(requestId, generation, key, flag, episode)) return;"));
         assertTrue("leanback switch callbacks must use the captured request context",
                 leanback.contains("isCurrentPlayerContentRequest(requestId, generation, key, flag, episode)"));
         assertTrue("leanback switch failures must not clear a newer request",

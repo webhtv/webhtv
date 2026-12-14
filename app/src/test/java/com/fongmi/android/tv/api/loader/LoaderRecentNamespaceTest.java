@@ -11,7 +11,6 @@ import org.junit.Test;
 import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * {@code ?do=js} / {@code ?do=py} 子路由的 **真实行为** 覆盖。
@@ -33,7 +32,7 @@ public class LoaderRecentNamespaceTest {
     @Test
     public void jsProxyResolvesRecentToTheNamespacedSlot() throws Exception {
         JsLoader loader = allocate(JsLoader.class);
-        ConcurrentHashMap<String, Spider> spiders = seedSpiders(loader, JsLoader.class);
+        Map<String, Spider> spiders = seedSpiders(loader, JsLoader.class);
 
         spiders.put(BaseLoader.slot("", "same"), fake("active"));
         spiders.put(BaseLoader.slot("cfgAlpha", "same"), fake("alpha"));
@@ -55,7 +54,7 @@ public class LoaderRecentNamespaceTest {
     @Test
     public void pyProxyResolvesRecentToTheNamespacedSlot() throws Exception {
         PyLoader loader = allocate(PyLoader.class);
-        ConcurrentHashMap<String, Spider> spiders = seedSpiders(loader, PyLoader.class);
+        Map<String, Spider> spiders = seedSpiders(loader, PyLoader.class);
 
         spiders.put(BaseLoader.slot("", "same"), fake("active"));
         spiders.put(BaseLoader.slot("cfgAlpha", "same"), fake("alpha"));
@@ -82,7 +81,7 @@ public class LoaderRecentNamespaceTest {
     @Test
     public void jsProxyReturnsNullWhenRecentBelongsToAnotherNamespace() throws Exception {
         JsLoader loader = allocate(JsLoader.class);
-        ConcurrentHashMap<String, Spider> spiders = seedSpiders(loader, JsLoader.class);
+        Map<String, Spider> spiders = seedSpiders(loader, JsLoader.class);
 
         spiders.put(BaseLoader.slot("", "same"), fake("active"));
         loader.setRecent("cfgBeta", "same");
@@ -95,7 +94,7 @@ public class LoaderRecentNamespaceTest {
     @Test
     public void pyProxyReturnsNullWhenRecentBelongsToAnotherNamespace() throws Exception {
         PyLoader loader = allocate(PyLoader.class);
-        ConcurrentHashMap<String, Spider> spiders = seedSpiders(loader, PyLoader.class);
+        Map<String, Spider> spiders = seedSpiders(loader, PyLoader.class);
 
         spiders.put(BaseLoader.slot("", "same"), fake("active"));
         loader.setRecent("cfgBeta", "same");
@@ -128,10 +127,12 @@ public class LoaderRecentNamespaceTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static ConcurrentHashMap<String, Spider> seedSpiders(Object loader, Class<?> type) throws Exception {
-        ConcurrentHashMap<String, Spider> spiders = new ConcurrentHashMap<>();
-        set(type, loader, "spiders", spiders);
-        return spiders;
+    private static Map<String, Spider> seedSpiders(Object loader, Class<?> type) throws Exception {
+        SpiderRegistry registry = new SpiderRegistry();
+        set(type, loader, "spiders", registry);
+        Field spiders = SpiderRegistry.class.getDeclaredField("spiders");
+        spiders.setAccessible(true);
+        return (Map<String, Spider>) spiders.get(registry);
     }
 
     private static void set(Class<?> type, Object target, String name, Object value) throws Exception {

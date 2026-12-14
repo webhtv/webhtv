@@ -6,6 +6,7 @@ import com.github.catvod.crawler.SpiderNull;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 final class SpiderInit {
@@ -17,14 +18,23 @@ final class SpiderInit {
 
     static Spider load(ConcurrentHashMap<String, Spider> spiders, String key,
                        Callable<Spider> factory, Initializer initializer, Consumer<Throwable> log) {
-        Spider result = spiders.computeIfAbsent(key, ignored -> create(factory, initializer, log));
+        Spider result = spiders.computeIfAbsent(key, ignored -> create(factory, initializer, log, () -> false));
         return result != null ? result : new SpiderNull();
     }
 
     static Spider create(Callable<Spider> factory, Initializer initializer, Consumer<Throwable> log) {
+        return create(factory, initializer, log, () -> false);
+    }
+
+    static Spider create(Callable<Spider> factory, Initializer initializer, Consumer<Throwable> log,
+                         BooleanSupplier closed) {
         Spider spider = null;
         try {
             spider = Objects.requireNonNull(factory.call(), "Spider factory returned null");
+            if (closed.getAsBoolean()) {
+                destroyLate(spider, log);
+                return null;
+            }
             initializer.init(spider);
             return spider;
         } catch (Throwable failure) {
@@ -35,13 +45,20 @@ final class SpiderInit {
                     suppress(failure, cleanup);
                 }
             }
-            try {
-                log.accept(failure);
-            } catch (Throwable diagnostic) {
-                suppress(failure, diagnostic);
-                printBestEffort(failure);
-            }
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            report(failure, log);
             return null;
+        }
+    }
+
+    static void destroyLate(Spider spider, Consumer<Throwable> log) {
+        try { spider.destroy(); } catch (Throwable failure) { report(failure, log); }
+    }
+
+    static void report(Throwable failure, Consumer<Throwable> log) {
+        try { log.accept(failure); } catch (Throwable diagnostic) {
+            suppress(failure, diagnostic);
+            printBestEffort(failure);
         }
     }
 

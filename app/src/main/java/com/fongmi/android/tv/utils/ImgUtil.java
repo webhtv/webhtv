@@ -145,7 +145,8 @@ public class ImgUtil {
             hasReferer = true;
         }
         if (url.contains("@User-Agent=")) builder.addHeader(HttpHeaders.USER_AGENT, param = url.split("@User-Agent=")[1].split("@")[0]);
-        url = param == null ? url : url.split("@")[0];
+        int directive = ImageHeaderPolicy.firstDirective(url);
+        url = directive < 0 ? url : url.substring(0, directive);
         String referer = ImageHeaderPolicy.doubanImageReferer(url, hasReferer);
         if (!TextUtils.isEmpty(referer)) builder.addHeader(HttpHeaders.REFERER, referer);
         return TextUtils.isEmpty(url) ? null : new GlideUrl(url, builder.build());

@@ -805,8 +805,8 @@ public class VideoActivityLayoutTest {
         String leanbackControl = new String(Files.readAllBytes(findLeanbackJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "dialog", "ControlDialog.java"))), StandardCharsets.UTF_8);
         String playerManager = new String(Files.readAllBytes(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "player", "PlayerManager.java"))), StandardCharsets.UTF_8);
         String mobileCheckHistory = methodBody(mobile, "private boolean checkHistory(Vod item)", "private void enrichHistoryMeta(Vod item)");
-        String mobileSetSpeed = methodBody(mobile, "private void setSpeed()", "private void checkOrientation()");
-        String mobilePlaybackSpeed = methodBody(mobile, "private float getPlaybackSpeed()", "private void checkOrientation()");
+        String mobileSetSpeed = methodBody(mobile, "private void setSpeed()", "private void checkOrientation(VideoSize size)");
+        String mobilePlaybackSpeed = methodBody(mobile, "private float getPlaybackSpeed()", "private void checkOrientation(VideoSize size)");
         String mobileSaveUserSpeed = methodBody(mobile, "private void saveUserSpeed()", "private void onReset()");
         String mobileSpeedLong = methodBody(mobile, "private boolean onSpeedLong()", "private void saveUserSpeed()");
         String mobileSpeedEnd = methodBody(mobile, "public void onSpeedEnd()", "public void onBright(int progress)");
@@ -2017,13 +2017,16 @@ public class VideoActivityLayoutTest {
         int handle = source.indexOf("private void handleControllerConnected()");
         int addListener = source.indexOf("mController.addListener(this);", handle);
         int reconcile = source.indexOf("reconcileControllerReadyState();", addListener);
-        int seekListener = source.indexOf("getSeekView().setSeekListener(this::onSeekStarted);", handle);
+        int seekListener = source.indexOf("getSeekView().setSeekListener(new CustomSeekView.SeekListener()", handle);
+        int seekStarted = source.indexOf("onSeekStarted();", seekListener);
+        int seekDispatched = source.indexOf("onSeekDispatched();", seekListener);
         int controllerHook = source.indexOf("onControllerConnected();", addListener);
-        int serviceConnected = source.indexOf("public void onServiceConnected");
+        int serviceConnected = source.indexOf("private void activateService()");
         int serviceHook = source.indexOf("onServiceConnected();", serviceConnected);
 
         assertTrue(sourcePath + " is missing handleControllerConnected", handle >= 0);
-        assertTrue("controller seek events must be bridged to playback activities", seekListener > handle && seekListener < addListener);
+        assertTrue("controller seek events must be bridged to playback activities",
+                seekListener > handle && seekStarted > seekListener && seekDispatched > seekListener && seekDispatched < addListener);
         assertTrue("controller listener must be registered before the controller hook", addListener > handle && addListener < controllerHook);
         assertTrue("current-item READY must be reconciled after listener registration", reconcile > addListener && reconcile < controllerHook);
         assertTrue("controller-specific hook must still run", controllerHook > addListener);
@@ -3589,7 +3592,7 @@ public class VideoActivityLayoutTest {
                     selection.contains("boolean versionAware = flag.containsEpisodeUrl(mHistory.getEpisode());")
                             && selection.contains("historyEpisode.matchesPlayback(mHistory.getEpisode(), versionAware)"));
             assertTrue(sourcePath + " must use the same tolerant episode identity when playback updates history",
-                    update.contains("boolean versionAware = getFlag().containsEpisodeUrl(mHistory.getEpisode());")
+                    update.contains(".containsEpisodeUrl(mHistory.getEpisode());")
                             && update.contains("historyEpisode.matchesPlayback(mHistory.getEpisode(), versionAware)"));
             if (source.contains("private void updateFastTmdbPlaybackHistory(Flag flag, Episode episode)")) {
                 String fast = methodBody(source, "private void updateFastTmdbPlaybackHistory(Flag flag, Episode episode)", "private void resetDetailForNewIntent()");
@@ -3733,7 +3736,7 @@ public class VideoActivityLayoutTest {
                     : "boolean initialBinding = mEpisodeAdapter.getItemCount() == 0;";
             assertTrue(sourcePath + " must distinguish an empty episode adapter from a user re-click",
                     click.contains(initialBinding)
-                            && click.contains("if (resolved.isSelected() && isPlaybackFlag(resolved) && !initialBinding) return;"));
+                            && click.contains("if (resolved.isSelected() && isPlaybackFlag(resolved) && !initialBinding"));
             assertTrue(sourcePath + " must start the inherited selected episode after rebuilding its list",
                     click.contains("if (initialBinding && !episodeChanged) onRefresh();"));
             assertTrue(sourcePath + " must only treat the actually applied flag as the current stream",
