@@ -263,7 +263,9 @@ public final class WebDavTransport {
         } catch (Failure e) {
             throw e;
         } catch (IOException e) {
-            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : Reason.NETWORK, response.code(), etag);
+            Reason reason = cancellationRequested() ? Reason.CANCELLED : Reason.NETWORK;
+            if (reason == Reason.NETWORK) logNetwork(stage, e);
+            throw failure(stage, reason, response.code(), etag);
         }
     }
 
@@ -282,6 +284,8 @@ public final class WebDavTransport {
     private interface ResponseReader<T> { T read(Response response) throws IOException; }
 
     private <T> T exchange(Stage stage, Request request, WebDavCrypto.Check check, ResponseReader<T> reader) throws IOException {
+        int maxAttempts = stage == Stage.READ_INDEX && "GET".equals(request.method()) ? 2 : 1;
+        for (int attempt = 0; ; attempt++) {
         Call call = null;
         int status = 0;
         try {
@@ -300,9 +304,16 @@ public final class WebDavTransport {
         } catch (Failure e) {
             throw e;
         } catch (IOException e) {
-            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : WebDavDiagnostic.networkReason(e), status, Etag.NOT_CHECKED);
+            Reason reason = cancellationRequested() ? Reason.CANCELLED : WebDavDiagnostic.networkReason(e);
+            if (attempt + 1 < maxAttempts && reason == Reason.NETWORK && status == 0 && !cancellationRequested()) {
+                logNetwork(stage, e);
+                continue;
+            }
+            if (reason == Reason.NETWORK) logNetwork(stage, e);
+            throw failure(stage, reason, status, Etag.NOT_CHECKED);
         } finally {
             if (call != null) active.compareAndSet(call, null);
+        }
         }
     }
 
@@ -360,5 +371,8 @@ public final class WebDavTransport {
 
     private static Failure failure(Stage stage, Reason reason, int status, Etag etag) {
         return new Failure(new WebDavDiagnostic(stage, reason, status, etag));
+    }
+    private static void logNetwork(Stage stage, IOException e) {
+        try { android.util.Log.w("WebDAV", "stage=" + stage + " reason=NETWORK io=" + e.getClass().getSimpleName()); } catch (Throwable ignored) { }
     }
 }

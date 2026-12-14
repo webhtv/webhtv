@@ -15,6 +15,256 @@ import static org.junit.Assert.*;
 
 
 public class WebDavEngineTest {
+    @Test public void newerForeignHistoryAppliesAndThenStaysIdleWithNativeSibling() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store remote = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(remote, 7, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(local, 3, "https://catalog.example/source", 0);
+            remote.tables.get("Config").get(0).addProperty("syncIdentity", "remote-source");
+            local.tables.get("Config").get(0).addProperty("syncIdentity", "local-source");
+            WebDavDataAdapterTest.history(remote, 7); WebDavDataAdapterTest.history(local, 3);
+            remote.tables.get("History").get(0).addProperty("createTime", 1000);
+            remote.tables.get("History").get(0).addProperty("position", 12000);
+            File remoteDir = temp.newFolder(), localDir = temp.newFolder();
+            WebDavEngine target = new WebDavEngine(localDir, new WebDavDataAdapter(local,localDir), cloud.transport(), "test".toCharArray(), "receiver");
+            assertSynced(target.run(HISTORY_ONLY,NONE));
+            assertSynced(new WebDavEngine(remoteDir,new WebDavDataAdapter(remote,remoteDir),cloud.transport(),"test".toCharArray(),"sender").run(HISTORY_ONLY,NONE));
+            WebDavRunResult first=target.run(HISTORY_ONLY,NONE);
+            assertTrue(first.warnings.toString(),first.success);
+            assertEquals(12000,WebDavDataCodec.number(local.tables.get("History").get(0),"position"));
+            WebDavRunResult settled=target.run(HISTORY_ONLY,NONE);
+            assertSynced(settled);
+            cloud.resetCounts();
+            WebDavRunResult idle=target.run(HISTORY_ONLY,NONE);
+            assertSynced(idle); assertEquals(0,idle.uploaded); assertEquals(0,idle.downloaded); assertEquals(0,cloud.puts);
+        }
+    }
+
+    @Test public void referencedConfigSurvivesCloudTombstoneAndSettlesOnce() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store senderStore = new WebDavDataAdapterTest.Store(), receiverStore = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(senderStore, 7, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(receiverStore, 3, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.history(receiverStore, 3);
+            Set<WebDavModule> selected = Collections.singleton(CONFIG);
+            File a = temp.newFolder(), b = temp.newFolder();
+            WebDavEngine sender = new WebDavEngine(a, new WebDavDataAdapter(senderStore,a), cloud.transport(), "test".toCharArray(), "sender");
+            WebDavEngine receiver = new WebDavEngine(b, new WebDavDataAdapter(receiverStore,b), cloud.transport(), "test".toCharArray(), "receiver");
+            assertSynced(sender.run(selected, NONE)); assertSynced(receiver.run(selected, NONE));
+            senderStore.tables.get("Config").clear();
+            assertSynced(sender.run(selected, NONE));
+            WebDavRunResult kept = receiver.run(selected, NONE);
+            assertTrue(kept.warnings.toString() + " / " + kept.message, kept.success);
+            assertEquals(1, receiverStore.tables.get("Config").size());
+            assertEquals(1, receiverStore.tables.get("History").size());
+            cloud.resetCounts();
+            WebDavRunResult repeat = receiver.run(selected, NONE);
+            assertSynced(repeat); assertEquals(0, repeat.uploaded); assertEquals(0, repeat.deleted); assertEquals(0, cloud.puts);
+        }
+    }
+
+    @Test public void sourceAliasesConvergeAcrossRunsAndRestartWithoutChangingLocalIdentity() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store remote = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(remote, 7, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(local, 3, "https://catalog.example/source", 0);
+            remote.tables.get("Config").get(0).addProperty("syncIdentity", "remote-source");
+            local.tables.get("Config").get(0).addProperty("syncIdentity", "local-source");
+            WebDavDataAdapterTest.history(remote, 7); WebDavDataAdapterTest.history(local, 3);
+            local.tables.get("History").get(0).addProperty("createTime", 1000);
+            local.tables.get("History").get(0).addProperty("position", 12000);
+            File remoteDir = temp.newFolder(), localDir = temp.newFolder();
+            WebDavEngine sender = new WebDavEngine(remoteDir, new WebDavDataAdapter(remote, remoteDir), cloud.transport(), "test".toCharArray(), "sender");
+            assertSynced(sender.run(HISTORY_ONLY, NONE));
+            WebDavDataAdapter receiver = new WebDavDataAdapter(local, localDir);
+            WebDavEngine target = new WebDavEngine(localDir, receiver, cloud.transport(), "test".toCharArray(), "receiver");
+            assertSynced(target.run(HISTORY_ONLY, NONE));
+            assertEquals("local-source", WebDavDataCodec.text(local.tables.get("Config").get(0), "syncIdentity"));
+            assertEquals(1, local.tables.get("History").size());
+            assertEquals(12000, WebDavDataCodec.number(local.tables.get("History").get(0), "position"));
+            cloud.resetCounts();
+            WebDavRunResult again = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "receiver").run(HISTORY_ONLY, NONE);
+            assertSynced(again); assertEquals(0, again.uploaded); assertEquals(0, again.downloaded); assertEquals(0, cloud.puts);
+        }
+    }
+    @Test public void freshRestoreConvergesConfigsAndIdenticalForeignSiblingsInSingleRun() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store nativeRemote = new WebDavDataAdapterTest.Store(), foreignRemote = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(nativeRemote, 1, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(foreignRemote, 7, "https://catalog.example/source", 0);
+            nativeRemote.tables.get("Config").get(0).addProperty("syncIdentity", "native-source");
+            foreignRemote.tables.get("Config").get(0).addProperty("syncIdentity", "foreign-source");
+            WebDavDataAdapterTest.history(nativeRemote, 1);
+            WebDavDataAdapterTest.history(foreignRemote, 7);
+            WebDavDataAdapterTest.history(foreignRemote, 7);
+            foreignRemote.tables.get("History").get(1).addProperty("key", "site@@@sole-foreign@@@7");
+            nativeRemote.tables.get("Keep").add(WebDavDataAdapterTest.row("{'key':'site@@@vod@@@1','siteName':'site','vodName':'v','vodPic':'pic','createTime':2,'type':0,'cid':1}"));
+            foreignRemote.tables.get("Keep").add(WebDavDataAdapterTest.row("{'key':'site@@@vod@@@7','siteName':'site','vodName':'v','vodPic':'pic','createTime':2,'type':0,'cid':7}"));
+            nativeRemote.tables.get("Track").add(WebDavDataAdapterTest.row("{'id':5,'type':2,'key':'site@@@vod@@@1','name':'English','format':'vtt','selected':1}"));
+            foreignRemote.tables.get("Track").add(WebDavDataAdapterTest.row("{'id':9,'type':2,'key':'site@@@vod@@@7','name':'English','format':'vtt','selected':1}"));
+            Set<WebDavModule> all = EnumSet.of(CONFIG, HISTORY, KEEP, TRACKS);
+            Set<WebDavModule> dependent = EnumSet.of(HISTORY, KEEP, TRACKS);
+            File dirA = temp.newFolder(), dirB = temp.newFolder(), localDir = temp.newFolder();
+            assertSynced(new WebDavEngine(dirA, new WebDavDataAdapter(nativeRemote, dirA), cloud.transport(), "test".toCharArray(), "native").run(all, NONE));
+            assertSynced(new WebDavEngine(dirB, new WebDavDataAdapter(foreignRemote, dirB), cloud.transport(), "test".toCharArray(), "foreign").run(dependent, NONE));
+            WebDavEngine fresh = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh");
+            WebDavRunResult first = fresh.run(all, NONE);
+            assertTrue(first.warnings.toString() + " / " + first.message, first.success);
+            assertTrue(first.warnings.toString(), first.warnings.isEmpty());
+            assertEquals(1, local.tables.get("Config").size());
+            assertEquals("native-source", WebDavDataCodec.text(local.tables.get("Config").get(0), "syncIdentity"));
+            assertEquals(2, local.tables.get("History").size());
+            assertEquals(1, local.tables.get("Keep").size());
+            assertEquals(1, local.tables.get("Track").size());
+            assertSynced(new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(all, NONE));
+            cloud.resetCounts();
+            WebDavRunResult again = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(all, NONE);
+            assertSynced(again); assertEquals(0, again.uploaded); assertEquals(0, again.downloaded); assertEquals(0, cloud.puts);
+        }
+    }
+    @Test public void freshRestoreConvergesDivergentForeignSiblingsKeepingNewerProgressInSingleRun() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store nativeRemote = new WebDavDataAdapterTest.Store(), foreignRemote = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(nativeRemote, 1, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(foreignRemote, 7, "https://catalog.example/source", 0);
+            nativeRemote.tables.get("Config").get(0).addProperty("syncIdentity", "native-source");
+            foreignRemote.tables.get("Config").get(0).addProperty("syncIdentity", "foreign-source");
+            WebDavDataAdapterTest.history(nativeRemote, 1);
+            nativeRemote.tables.get("History").get(0).addProperty("key", "site@@@drama-a@@@1");
+            nativeRemote.tables.get("History").get(0).addProperty("createTime", 2000);
+            nativeRemote.tables.get("History").get(0).addProperty("position", 8000);
+            WebDavDataAdapterTest.history(foreignRemote, 7);
+            foreignRemote.tables.get("History").get(0).addProperty("key", "site@@@drama-a@@@7");
+            foreignRemote.tables.get("History").get(0).addProperty("createTime", 1000);
+            foreignRemote.tables.get("History").get(0).addProperty("position", 5000);
+            WebDavDataAdapterTest.history(nativeRemote, 1);
+            nativeRemote.tables.get("History").get(1).addProperty("key", "site@@@drama-b@@@1");
+            nativeRemote.tables.get("History").get(1).addProperty("createTime", 1000);
+            nativeRemote.tables.get("History").get(1).addProperty("position", 4000);
+            WebDavDataAdapterTest.history(foreignRemote, 7);
+            foreignRemote.tables.get("History").get(1).addProperty("key", "site@@@drama-b@@@7");
+            foreignRemote.tables.get("History").get(1).addProperty("createTime", 3000);
+            foreignRemote.tables.get("History").get(1).addProperty("position", 9000);
+            Set<WebDavModule> scope = EnumSet.of(CONFIG, HISTORY);
+            File dirA = temp.newFolder(), dirB = temp.newFolder(), localDir = temp.newFolder();
+            assertSynced(new WebDavEngine(dirA, new WebDavDataAdapter(nativeRemote, dirA), cloud.transport(), "test".toCharArray(), "native").run(scope, NONE));
+            assertTrue(new WebDavEngine(dirB, legacyAdapter(foreignRemote), cloud.transport(), "test".toCharArray(), "foreign").run(HISTORY_ONLY, NONE).uploaded > 0);
+            WebDavEngine fresh = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh");
+            WebDavRunResult first = fresh.run(scope, NONE);
+            assertTrue(first.warnings.toString() + " / " + first.message, first.success);
+            assertTrue(first.warnings.toString(), first.warnings.isEmpty());
+            Map<String, Long> positions = new HashMap<>();
+            for (com.google.gson.JsonObject row : local.tables.get("History")) positions.put(WebDavDataCodec.text(row, "key").split("@@@")[1], WebDavDataCodec.number(row, "position"));
+            assertEquals(Long.valueOf(8000L), positions.get("drama-a"));
+            assertEquals(Long.valueOf(9000L), positions.get("drama-b"));
+            cloud.resetCounts();
+            WebDavRunResult idle = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(scope, NONE);
+            assertSynced(idle); assertEquals(0, idle.uploaded); assertEquals(0, idle.downloaded); assertEquals(0, cloud.puts);
+        }
+    }
+    @Test public void freshRestoreWithDuplicateUrlConfigsPreservesNewerIdentityInSingleRun() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store a = new WebDavDataAdapterTest.Store(), b = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(a, 1, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(b, 7, "https://catalog.example/source", 0);
+            a.tables.get("Config").get(0).addProperty("syncIdentity", "newer-id"); a.tables.get("Config").get(0).addProperty("time", 2000);
+            b.tables.get("Config").get(0).addProperty("syncIdentity", "older-id"); b.tables.get("Config").get(0).addProperty("time", 1000);
+            WebDavDataAdapterTest.history(b, 7);
+            Set<WebDavModule> scope = EnumSet.of(CONFIG, HISTORY);
+            File dirA = temp.newFolder(), dirB = temp.newFolder(), localDir = temp.newFolder();
+            assertSynced(new WebDavEngine(dirA, new WebDavDataAdapter(a, dirA), cloud.transport(), "test".toCharArray(), "dev-a").run(Collections.singleton(CONFIG), NONE));
+            assertTrue(new WebDavEngine(dirB, legacyAdapter(b), cloud.transport(), "test".toCharArray(), "dev-b").run(scope, NONE).uploaded > 0);
+            WebDavRunResult first = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(scope, NONE);
+            assertTrue(first.warnings.toString() + " / " + first.message, first.success);
+            assertTrue(first.warnings.toString(), first.warnings.isEmpty());
+            assertEquals(1, local.tables.get("Config").size());
+            assertEquals("newer-id", WebDavDataCodec.text(local.tables.get("Config").get(0), "syncIdentity"));
+            assertEquals(1, local.tables.get("History").size());
+            cloud.resetCounts();
+            WebDavRunResult idle = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(scope, NONE);
+            assertSynced(idle); assertEquals(0, idle.uploaded); assertEquals(0, idle.downloaded); assertEquals(0, cloud.puts);
+        }
+    }
+    @Test public void freshRestoreHistoryOnlyConvergesForeignSiblingsInSingleRun() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store a = new WebDavDataAdapterTest.Store(), b = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(a, 1, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(b, 7, "https://catalog.example/source", 0);
+            a.tables.get("Config").get(0).addProperty("syncIdentity", "id-a");
+            b.tables.get("Config").get(0).addProperty("syncIdentity", "id-b");
+            WebDavDataAdapterTest.history(a, 1); WebDavDataAdapterTest.history(b, 7);
+            File dirA = temp.newFolder(), dirB = temp.newFolder(), localDir = temp.newFolder();
+            assertSynced(new WebDavEngine(dirA, new WebDavDataAdapter(a, dirA), cloud.transport(), "test".toCharArray(), "dev-a").run(HISTORY_ONLY, NONE));
+            assertSynced(new WebDavEngine(dirB, new WebDavDataAdapter(b, dirB), cloud.transport(), "test".toCharArray(), "dev-b").run(HISTORY_ONLY, NONE));
+            WebDavRunResult first = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(HISTORY_ONLY, NONE);
+            assertTrue(first.warnings.toString() + " / " + first.message, first.success);
+            assertTrue(first.warnings.toString(), first.warnings.isEmpty());
+            assertEquals(1, local.tables.get("Config").size());
+            assertEquals(1, local.tables.get("History").size());
+            cloud.resetCounts();
+            WebDavRunResult idle = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(HISTORY_ONLY, NONE);
+            assertSynced(idle); assertEquals(0, idle.uploaded); assertEquals(0, idle.downloaded); assertEquals(0, cloud.puts);
+        }
+    }
+    @Test public void freshRestoreWithPortableHistoryDeletionNeverResurrectsForeignHistory() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            String nativeId = "11111111-1111-4111-a111-111111111111", foreignId = "22222222-2222-4222-a222-222222222222", eventId = "33333333-3333-4333-a333-333333333333";
+            WebDavDataAdapterTest.Store a = new WebDavDataAdapterTest.Store(), b = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(a, 1, "https://catalog.example/source", 0); a.tables.get("Config").get(0).addProperty("syncIdentity", nativeId);
+            a.events.put(eventId, new WebDavJsonMaster.HistoryDeletion(eventId, nativeId, 0, "all", "", "", "", 500));
+            WebDavDataAdapterTest.config(b, 7, "https://catalog.example/source", 0); b.tables.get("Config").get(0).addProperty("syncIdentity", foreignId);
+            WebDavDataAdapterTest.history(b, 7); b.tables.get("History").get(0).addProperty("createTime", 100);
+            Set<WebDavModule> scope = EnumSet.of(CONFIG, HISTORY);
+            File dirA = temp.newFolder(), dirB = temp.newFolder(), localDir = temp.newFolder();
+            assertSynced(new WebDavEngine(dirA, new WebDavDataAdapter(a, dirA), cloud.transport(), "test".toCharArray(), "dev-a").run(scope, NONE));
+            assertSynced(new WebDavEngine(dirB, new WebDavDataAdapter(b, dirB), cloud.transport(), "test".toCharArray(), "dev-b").run(HISTORY_ONLY, NONE));
+            WebDavRunResult first = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(scope, NONE);
+            assertTrue(first.warnings.toString() + " / " + first.message, first.success);
+            assertTrue(first.warnings.toString(), first.warnings.isEmpty());
+            assertEquals(1, local.tables.get("Config").size());
+            assertTrue(local.tables.get("History").isEmpty());
+        }
+    }
+    @Test public void freshRestoreStillReportsGenuineBlockedHistoryWarning() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavDataAdapterTest.Store remote = new WebDavDataAdapterTest.Store(), local = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(remote, 1, "https://catalog.example/source", 0);
+            remote.tables.get("Config").get(0).addProperty("syncIdentity", "native-source");
+            WebDavDataAdapterTest.history(remote, 1);
+            Set<WebDavModule> scope = EnumSet.of(CONFIG, HISTORY);
+            File dirA = temp.newFolder(), localDir = temp.newFolder();
+            assertSynced(new WebDavEngine(dirA, new WebDavDataAdapter(remote, dirA), cloud.transport(), "test".toCharArray(), "dev-a").run(scope, NONE));
+            local.blocked = true;
+            WebDavRunResult result = new WebDavEngine(localDir, new WebDavDataAdapter(local, localDir), cloud.transport(), "test".toCharArray(), "fresh").run(scope, NONE);
+            assertFalse(result.success);
+            assertFalse(result.warnings.isEmpty());
+            assertTrue(local.tables.get("History").isEmpty());
+        }
+    }
+    @Test public void freshRestoreWithAbsentMpvConfigSucceedsAndWarnsOnlyIfPreviouslySyncedDirVanishes() throws Exception {
+        try (Cloud cloud = new Cloud()) {
+            WebDavFileAdapterTest.Access senderAccess = new WebDavFileAdapterTest.Access(), receiverAccess = new WebDavFileAdapterTest.Access();
+            senderAccess.put(true, "files/mpv/mpv.conf", "vo=gpu\n".getBytes(StandardCharsets.UTF_8));
+            Set<WebDavModule> mpvOnly = Collections.singleton(MPV_CONFIG);
+            File dirA = temp.newFolder(), dirB = temp.newFolder();
+            try (WebDavFileAdapter senderFiles = new WebDavFileAdapter(senderAccess); WebDavFileAdapter receiverFiles = new WebDavFileAdapter(receiverAccess)) {
+                assertSynced(new WebDavEngine(dirA, senderFiles, cloud.transport(), "test".toCharArray(), "sender").run(mpvOnly, NONE));
+                WebDavEngine receiver = new WebDavEngine(dirB, receiverFiles, cloud.transport(), "test".toCharArray(), "receiver");
+                WebDavRunResult first = receiver.run(mpvOnly, NONE);
+                assertTrue(first.warnings.toString() + " / " + first.message, first.success);
+                assertTrue(first.warnings.toString(), first.warnings.isEmpty());
+                assertEquals(1, first.downloaded);
+                assertTrue(new File(receiverAccess.app, "files/mpv/mpv.conf").isFile());
+                assertTrue(new File(receiverAccess.app, "files/mpv/mpv.conf").delete());
+                assertTrue(new File(receiverAccess.app, "files/mpv").delete());
+                WebDavRunResult missingAfterBaseline = receiver.run(mpvOnly, NONE);
+                assertFalse(missingAfterBaseline.success);
+                assertTrue(missingAfterBaseline.warnings.toString(), missingAfterBaseline.warnings.contains("mpvConfig: absent source; deletion inference disabled"));
+                assertEquals(0, missingAfterBaseline.deleted);
+            }
+        }
+    }
+
     private static final Set<WebDavModule> SETTINGS_ONLY = Collections.singleton(SETTINGS);
     private static final Set<WebDavModule> HISTORY_ONLY = Collections.singleton(HISTORY);
     private static final Set<WebDavModule> WEB_HOME_ONLY = Collections.singleton(WEB_HOME);
@@ -23,6 +273,13 @@ public class WebDavEngineTest {
     private static final String CACHE = "pref/cache/" + String.join("", Collections.nCopies(64, "a"));
     private static final String REC = "db/history/a";
     @Rule public TemporaryFolder temp = new TemporaryFolder();
+    private static WebDavAdapter legacyAdapter(WebDavDataAdapterTest.Store store) {
+        WebDavDataAdapter delegate = new WebDavDataAdapter(store);
+        return new WebDavAdapter() {
+            @Override public WebDavSnapshot capture(Set<WebDavModule> modules) throws Exception { return delegate.capture(modules); }
+            @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception { return delegate.apply(upserts, deletes, expected); }
+        };
+    }
 
     private static void assertSynced(WebDavRunResult result) {
         assertTrue(result.message, result.success);

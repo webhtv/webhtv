@@ -12,6 +12,7 @@ import java.net.URI;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -44,6 +45,20 @@ public final class WebDavSettings {
             EnumSet<WebDavModule> copy = EnumSet.noneOf(WebDavModule.class);
             if (modules != null) copy.addAll(modules);
             this.modules = Collections.unmodifiableSet(copy);
+        }
+        @Override public boolean equals(Object value) {
+            if (this == value) return true;
+            if (!(value instanceof Options)) return false;
+            Options other = (Options)value;
+            return anonymous == other.anonymous && automatic == other.automatic && encrypted == other.encrypted
+                    && pcSharing == other.pcSharing && pcHistory == other.pcHistory
+                    && pcSubscriptions == other.pcSubscriptions && pcFavorites == other.pcFavorites
+                    && url.equals(other.url) && username.equals(other.username) && password.equals(other.password)
+                    && passphrase.equals(other.passphrase) && modules.equals(other.modules);
+        }
+        @Override public int hashCode() {
+            return Objects.hash(url, username, password, passphrase, anonymous, automatic, encrypted, modules,
+                    pcSharing, pcHistory, pcSubscriptions, pcFavorites);
         }
     }
     private static Options cached;
@@ -111,6 +126,9 @@ public final class WebDavSettings {
     }
     public static void save(Options value) throws Exception {
         Options checked = validate(value);
+        synchronized (WebDavSettings.class) {
+            if (checked.equals(get())) return;
+        }
         WebDavSyncManager.get().cancel();
         boolean modeChanged;
         synchronized (WebDavSettings.class) {

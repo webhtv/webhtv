@@ -31,6 +31,7 @@ public final class WebDavSyncManager {
     public interface Callback { void onComplete(WebDavRunResult result); }
     private static final WebDavSyncManager INSTANCE = new WebDavSyncManager();
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.CopyOnWriteArrayList<Callback> completionListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile boolean foreground, running;
     private boolean pendingConflicts;
@@ -41,6 +42,7 @@ public final class WebDavSyncManager {
     private volatile long generation;
     private long lastRun;
     private boolean observing;
+    private Boolean lastHistoryEnabled, lastIncognito;
     private volatile WebDavEngine engine;
     private WebDavPcTransport pcTransport;
     private boolean pcTransfersHistory;
@@ -58,6 +60,16 @@ public final class WebDavSyncManager {
         synchronized (this) {
             boolean history = "viewing_record_sync_enabled".equals(key);
             boolean privacy = "incognito".equals(key);
+            if (running && prefs != null && history) {
+                boolean currentHistory = ViewingRecordSyncStore.isEnabled();
+                if (Boolean.valueOf(currentHistory).equals(lastHistoryEnabled)) return;
+                lastHistoryEnabled = currentHistory;
+            }
+            if (running && prefs != null && privacy) {
+                boolean currentIncognito = Setting.isIncognito();
+                if (Boolean.valueOf(currentIncognito).equals(lastIncognito)) return;
+                lastIncognito = currentIncognito;
+            }
             if (history) {
                 historyEpoch.incrementAndGet();
                 if (pcTransfersHistory && pcTransport != null) pcTransport.cancel();
@@ -87,6 +99,8 @@ public final class WebDavSyncManager {
     private WebDavSyncManager() { }
     public static WebDavSyncManager get() { return INSTANCE; }
     public boolean isRunning() { return running; }
+    public void addCompletionListener(Callback listener) { if (listener != null) completionListeners.addIfAbsent(listener); }
+    public void removeCompletionListener(Callback listener) { if (listener != null) completionListeners.remove(listener); }
     public synchronized void cancel() {
         generation++;
         main.removeCallbacks(automatic);
@@ -106,6 +120,8 @@ public final class WebDavSyncManager {
             if (lifecycle != lifecycleEpoch.get() || foreground) return;
             foreground = true;
             if (!observing) {
+                lastHistoryEnabled = ViewingRecordSyncStore.isEnabled();
+                lastIncognito = Setting.isIncognito();
                 Prefers.getPrefers().registerOnSharedPreferenceChangeListener(preferences);
                 AppDatabase.get().getInvalidationTracker().addObserver(database);
                 observing = true;
@@ -231,7 +247,7 @@ public final class WebDavSyncManager {
                     File directory = new File(App.get().getNoBackupFilesDir(), "webdav/" + namespace(options, epoch));
                     char[] passphrase = options.passphrase.toCharArray();
                     try {
-                        aggregate = new Aggregate(token, historySelected, history);
+                        aggregate = new Aggregate(token, historySelected, history, directory);
                         WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password, options.encrypted);
                         transport.setRequestsAllowed(aggregate::allowed);
                         engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId());
@@ -337,6 +353,7 @@ public final class WebDavSyncManager {
             }
         }
         if (callback != null) callback.onComplete(current || committed ? result : interrupted());
+        else if (current) { for (Callback listener : completionListeners) listener.onComplete(result); }
         if (pendingDirty.getAndSet(false)) schedule();
     }
     private static void logDebugSummary(WebDavRunResult result) {
@@ -350,6 +367,7 @@ public final class WebDavSyncManager {
                     .append(" v3Conflicts=").append(result.conflicts.size())
                     .append(" v3Warnings=").append(result.warnings.size());
             if (result.diagnostic != null) line.append(" v3Diag=").append(result.diagnostic.logLine());
+            if (!result.warnings.isEmpty()) line.append(" v3WarnTop=").append(summarizeWarnings(result.warnings));
             WebDavPcRunResult pc = result.pc;
             line.append(" pcRan=").append(pc != null);
             if (pc != null) {
@@ -371,6 +389,24 @@ public final class WebDavSyncManager {
                     .append(" pcFavorites=").append(options.pcFavorites);
             DebugLogStore.add("webdav", line.toString());
         } catch (Throwable ignored) { }
+    }
+    private static String summarizeWarnings(List<String> warnings) {
+        Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        for (String warning : warnings) {
+            String key = warning == null ? "" : warning.replaceAll("\s+", " ").trim();
+            if (key.length() > 72) key = key.substring(0, 72);
+            counts.put(key, counts.containsKey(key) ? counts.get(key) + 1 : 1);
+        }
+        StringBuilder out = new StringBuilder();
+        int shown = 0;
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            if (shown >= 3) break;
+            if (out.length() > 0) out.append(" | ");
+            out.append(entry.getKey());
+            if (entry.getValue() > 1) out.append(" x").append(entry.getValue());
+            shown++;
+        }
+        return out.toString();
     }
     private void complete(Callback callback, WebDavRunResult result) {
         long token = generation;
@@ -394,9 +430,13 @@ public final class WebDavSyncManager {
         private final boolean historySelected;
         private final long capturedHistoryEpoch;
         private boolean invalidated;
-        private final WebDavDataAdapter data = new WebDavDataAdapter();
+        private final WebDavDataAdapter data;
         private final WebDavFileAdapter files = new WebDavFileAdapter();
         Aggregate(long token, boolean historySelected, long capturedHistoryEpoch) {
+            this(token, historySelected, capturedHistoryEpoch, null);
+        }
+        Aggregate(long token, boolean historySelected, long capturedHistoryEpoch, File directory) {
+            data = new WebDavDataAdapter(directory);
             this.token = token;
             this.historySelected = historySelected;
             this.capturedHistoryEpoch = capturedHistoryEpoch;
@@ -438,10 +478,17 @@ public final class WebDavSyncManager {
         @Override public boolean historyDeleted(WebDavItem item, Map<String, WebDavJsonMaster.HistoryDeletion> events) throws Exception {
             guard(); return data.historyDeleted(item, events);
         }
+        @Override public boolean prepareSourceAliases(Map<String, WebDavItem> incoming, WebDavSnapshot expected) throws Exception {
+            guard(); return data.prepareSourceAliases(incoming, expected);
+        }
+        @Override public boolean keepReferencedSource(String key, WebDavSnapshot expected) throws Exception {
+            guard(); return data.keepReferencedSource(key, expected);
+        }
         @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
             guard();
             Set<String> applied = new HashSet<>();
             List<String> warnings = new ArrayList<>();
+            boolean aliasesPrepared = false;
             for (WebDavAdapter adapter : new WebDavAdapter[]{data, files}) {
                 guard();
                 Map<String, WebDavItem> owned = new LinkedHashMap<>();
@@ -459,8 +506,9 @@ public final class WebDavSyncManager {
                 }
                 WebDavApplyResult result = adapter.apply(owned, removed, expected);
                 applied.addAll(result.applied); warnings.addAll(result.warnings);
+                aliasesPrepared |= result.aliasesPrepared;
             }
-            return new WebDavApplyResult(applied, warnings);
+            return new WebDavApplyResult(applied, warnings, aliasesPrepared);
         }
         private boolean ownedByFiles(String key) { return key.startsWith("file/") || key.startsWith("secret/gitToken/"); }
     }
