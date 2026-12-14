@@ -270,7 +270,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         if (item.isFolder()) FolderActivity.start(requireActivity(), item.getSiteKey(), Result.folder(item));
         else {
             String pic = item.getPic().isEmpty() ? getPic() : item.getPic();
-            VideoActivity.collect(requireActivity(), item.getSiteKey(), item.getId(), item.getName(), pic, getWallPic());
+            VideoActivity.collect(requireActivity(), item.getSiteKey(), item, pic, getWallPic());
         }
     }
 

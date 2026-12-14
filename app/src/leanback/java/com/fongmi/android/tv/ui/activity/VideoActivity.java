@@ -392,6 +392,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     private View mDialogReturnFocus;
     private Result mPendingDetail;
     private Result mPendingPlayer;
+    private boolean mPendingExplicitEpisodeHistoryMatch;
     private String mContextWallUrl;
     private String mContextWallLockedUrl;
     private String playHealthKey;
@@ -472,6 +473,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         start(activity, history.getSiteKey(), history.getVodId(), history.getVodName(), history.getVodPic(), null, false, true, history.getWallPic());
     }
 
+    public static void collect(Activity activity, String key, Vod item) {
+        collect(activity, key, item, item.getPic(), null);
+    }
+
+    public static void collect(Activity activity, String key, Vod item, String pic, String wallPic) {
+        start(activity, key, item.getId(), item.getName(), pic, null, true, false, wallPic, null, item.getPlayId());
+    }
+
     public static void collect(Activity activity, String key, String id, String name, String pic) {
         start(activity, key, id, name, pic, null, true, false);
     }
@@ -482,6 +491,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     public static void start(Activity activity, String url) {
         start(activity, SiteApi.PUSH, url, url);
+    }
+
+    public static void start(Activity activity, String key, Vod item, String mark) {
+        start(activity, key, item.getId(), item.getName(), item.getPic(), item.getPlayId().isEmpty() ? mark : null, false, false, null, null, item.getPlayId());
     }
 
     public static void start(Activity activity, String key, String id, String name) {
@@ -513,6 +526,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     public static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, boolean cast, String wallPic, String content) {
+        start(activity, key, id, name, pic, mark, collect, cast, wallPic, content, null);
+    }
+
+    private static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, boolean cast, String wallPic, String content, String playId) {
         long launch = System.currentTimeMillis();
         SpiderDebug.log("video-flow", "launch request key=%s id=%s name=%s collect=%s cast=%s", key, id, name, collect, cast);
         ImgUtil.preload(activity, pic);
@@ -522,6 +539,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         intent.putExtra("collect", collect);
         intent.putExtra("cast", cast);
         intent.putExtra("mark", mark);
+        intent.putExtra("playId", playId);
         intent.putExtra("name", name);
         intent.putExtra("pic", pic);
         intent.putExtra("wallPic", wallPic);
@@ -550,6 +568,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
 
     private String getContent() {
         return Objects.toString(getIntent().getStringExtra("content"), "");
+    }
+
+    private String getPlayId() {
+        return Objects.toString(getIntent().getStringExtra("playId"), "");
+    }
+
+    private void clearPlayId() {
+        getIntent().removeExtra("playId");
     }
 
     private String getMark() {
@@ -674,11 +700,16 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     protected void onNewIntent(Intent intent) {
         String oldId = getId();
+        String oldKey = getKey();
         super.onNewIntent(intent);
         String id = Objects.toString(intent.getStringExtra("id"), "");
-        if (TextUtils.isEmpty(id) || id.equals(oldId)) return;
+        String key = Objects.toString(intent.getStringExtra("key"), "");
+        if (TextUtils.isEmpty(id) || (id.equals(oldId) && TextUtils.equals(key, oldKey) && TextUtils.isEmpty(intent.getStringExtra("playId")) && getPlayId().isEmpty())) return;
+        mPendingExplicitEpisodeHistoryMatch = false;
         invalidateVodRequests();
         saveHistory();
+        if (TextUtils.isEmpty(intent.getStringExtra("playId"))) clearPlayId();
+        if (TextUtils.isEmpty(intent.getStringExtra("mark"))) getIntent().removeExtra("mark");
         getIntent().putExtras(intent);
         detailRequested = false;
         checkId();
@@ -1323,6 +1354,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void getDetail(Vod item) {
+        mPendingExplicitEpisodeHistoryMatch = false;
         invalidateVodRequests();
         invalidateAutoDanmaku();
         cancelKeySeek();
@@ -1332,6 +1364,11 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("pic", item.getPic());
         getIntent().putExtra("id", item.getId());
+        if (item.getPlayId().isEmpty()) clearPlayId();
+        else {
+            getIntent().putExtra("playId", item.getPlayId());
+            getIntent().removeExtra("mark");
+        }
         mBinding.scroll.scrollTo(0, 0);
         mClock.setCallback(null);
         clearLyrics();
@@ -1358,6 +1395,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void setEmpty(boolean finish) {
+        if (!getPlayId().isEmpty()) {
+            showMissingEpisodeError(R.string.error_episode_not_found);
+            return;
+        }
         if (isFromCollect() || finish) {
             finish();
         } else if (getName().isEmpty()) {
@@ -1541,6 +1582,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     public void onItemClick(Flag item) {
         if (isFinishing() || isDestroyed() || mFlagAdapter.getItemCount() == 0 || item.isSelected()) return;
+        if (!getPlayId().isEmpty()) clearPlayId();
+        selectFlag(item);
+        seamless(item);
+    }
+
+    private void selectFlag(Flag item) {
         int oldPosition = mFlagAdapter.getSelectedPosition();
         mFlagAdapter.setSelected(item);
         int newPosition = mFlagAdapter.getSelectedPosition();
@@ -1548,7 +1595,6 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         notifyItemsChanged(mBinding.flag, mFlagAdapter, oldPosition, newPosition);
         setEpisodeAdapter(item.getEpisodes());
         setQualityVisible(false);
-        seamless(item);
     }
 
     private void setEpisodeAdapter(List<Episode> items) {
@@ -1601,6 +1647,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void selectEpisode(Episode item, boolean scrollToEpisode) {
+        if (!getPlayId().isEmpty()) {
+            mPendingExplicitEpisodeHistoryMatch = true;
+            clearPlayId();
+        }
         int oldPosition = mEpisodeAdapter.getSelectedPosition();
         mFlagAdapter.toggle(item);
         int newPosition = mEpisodeAdapter.indexOf(item);
@@ -3583,6 +3633,11 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void onRefresh(boolean savePrevious) {
+        if (!getPlayId().isEmpty()) {
+            mPendingExplicitEpisodeHistoryMatch = false;
+            showMissingEpisodeError(R.string.error_episode_not_found);
+            return;
+        }
         mVodEpisodeQueue.cancel();
         cancelKeySeek();
         Flag targetFlag = mFlagAdapter.getItemCount() == 0 ? null : getFlag();
@@ -3596,8 +3651,10 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mClock.setCallback(null);
         clearLyrics();
         clearKaraokeState();
-        if (mFlagAdapter.getItemCount() == 0) return;
-        if (mEpisodeAdapter.getItemCount() == 0) return;
+        if (mFlagAdapter.getItemCount() == 0 || mEpisodeAdapter.getItemCount() == 0) {
+            mPendingExplicitEpisodeHistoryMatch = false;
+            return;
+        }
         Flag flag = getFlag();
         Episode episode = getEpisode();
         getPlayer(flag, episode, flag == targetFlag && episode == targetEpisode ? prepared : null);
@@ -3772,6 +3829,21 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mBinding.progress.getRoot().setVisibility(View.GONE);
         App.removeCallbacks(mR3);
         Traffic.reset();
+    }
+
+    private void showMissingEpisodeError(int resId) {
+        mPendingExplicitEpisodeHistoryMatch = false;
+        mVodEpisodeQueue.cancel();
+        NextEpisodePreload.discardReady();
+        mViewModel.cancelPlayerContent();
+        mPendingPlayer = null;
+        if (service() != null) {
+            player().stop();
+            player().clear();
+        }
+        mClock.setCallback(null);
+        mBinding.progressLayout.showContent();
+        showError(getString(resId));
     }
 
     private void showError(String text) {
@@ -3975,7 +4047,18 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         boolean empty = item.getFlags().isEmpty();
         mBinding.flag.setVisibility(empty ? View.GONE : View.VISIBLE);
         if (empty) {
-            startFlow();
+            if (!getPlayId().isEmpty()) showMissingEpisodeError(R.string.error_episode_not_found);
+            else startFlow();
+        } else if (!getPlayId().isEmpty()) {
+            var match = VodPlaybackController.resolveExplicitEpisode(mFlagAdapter.getItems(), mHistory.getFlag(), getPlayId());
+            selectFlag(match == null ? mHistory.getFlag() : match.flag());
+            if (match != null) {
+                mPendingExplicitEpisodeHistoryMatch = true;
+                clearPlayId();
+                selectEpisode(match.episode(), true);
+            }
+            if (mHistory.isRevSort()) reverseEpisode(true);
+            if (match == null) showMissingEpisodeError(R.string.error_episode_not_found);
         } else {
             onItemClick(mHistory.getFlag());
             if (mHistory.isRevSort()) reverseEpisode(true);
@@ -3986,7 +4069,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         mHistory = History.find(getHistoryKey());
         mHistory = mHistory == null ? createHistory(item) : mHistory;
         if (!TextUtils.isEmpty(getWallPic())) mHistory.setWallPic(getWallPic());
-        if (!TextUtils.isEmpty(getMark())) mHistory.setVodRemarks(getMark());
+        if (getPlayId().isEmpty() && !TextUtils.isEmpty(getMark())) mHistory.setVodRemarks(getMark());
         if (Setting.isIncognito() && mHistory.getKey().equals(getHistoryKey())) mHistory.delete();
         mBinding.control.action.opening.setText(mHistory.getOpening() <= 0 ? getString(R.string.play_op) : Util.timeMs(mHistory.getOpening()));
         mBinding.control.action.ending.setText(mHistory.getEnding() <= 0 ? getString(R.string.play_ed) : Util.timeMs(mHistory.getEnding()));
@@ -4080,7 +4163,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void updateHistory(Episode item, boolean sampleCurrent) {
-        boolean sameEpisode = item.matchesName(mHistory.getEpisode());
+        boolean matchById = mPendingExplicitEpisodeHistoryMatch;
+        mPendingExplicitEpisodeHistoryMatch = false;
+        boolean sameEpisode = VodPlaybackController.matchesHistoryEpisode(mHistory, item, matchById);
         boolean sameFlag = TextUtils.equals(mHistory.getVodFlag(), getFlag().getFlag());
         if (sampleCurrent && (!sameEpisode || !sameFlag) && service() != null) {
             updatePlaybackHistoryPosition();

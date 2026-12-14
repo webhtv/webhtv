@@ -543,6 +543,7 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 | C-TV-DANMAKU-SETTINGS | [弹幕四页设置与完整接入](C-TV-DANMAKU-SETTINGS-danmaku-four-tab-settings.md) | 全部弹幕续项已通过Lead验收：Mobile127/Leanback157，双端Java编译，12张中夜间截图与三路独立复审；临时偏移/内容/字体/Spider直播/站点opt-out/来源隔离均适配，采用专题分支真实双亲merge；无native升级/整仓merge或push，实机待测 |
 | C-TV-DANMAKU-CONTENT-UI | [内容页加载与可读性](C-TV-DANMAKU-CONTENT-UI.md) | 已验收：修复防御式快照引用比较导致的永久加载与多次重复过滤，改为阅读优先中性深色面板与宽屏横排搜索；Mobile131/Leanback161通过，4张渲染图复核，不改Media3制品 |
 | C-TV-SUBTITLE-SEARCH | [在线字幕搜索与服务管理](C-TV-SUBTITLE-SEARCH-online-subtitle-search.md) | 已验收：9 个字幕来源、VOD 配置继承、安全下载解压与在用缓存保护、双端搜索与设置 UI、点播重载保进度/暂停/倍速与 VTT 上传；Leanback 62 / Mobile 62 定向单测、双端编译与双端渲染图通过，不改原生/Media3 制品 |
+| C-TV-VOD-CATALOG | [点播目录、显式选集、相对封面与首页刷新](C-TV-VOD-CATALOG-directory-explicit-episode-home-refresh.md) | 已验收：显式选集 `vod_play_id`、目录筛选保留导航栈、按站刷新首页分类与分页清理、XML/JSON 相对封面自动补全与简介首尾空白裁剪；保留 WebHome、E-SP14、`wallPic` 与既有 `Action` 分支；Leanback 110 / Mobile 113 定向单测、双端编译与独立复审整改全通过，不改原生/Media3 制品 |
 
 本文为五任务索引；各任务自己的设计、实现、验收和回滚只写入上表唯一文件。进度与具体提交在最终集成后统一归档，不以源提交直接cherry-pick作为实施。
 

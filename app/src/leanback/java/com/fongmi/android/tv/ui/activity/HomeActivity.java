@@ -293,14 +293,15 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     private void setViewModel() {
         mViewModel = new ViewModelProvider(this).get(SiteViewModel.class);
+        mViewModel.getAction().observe(this, result -> Notify.show(result.getMsg()));
         mViewModel.getResult().observe(this, result -> {
             boolean categoryResult = isHomeCategoryResult(result);
-            mAdapter.remove("progress");
             if (!categoryResult) {
                 Cache.clear().put(result);
                 setTypes(mHomeResult = result);
             }
             mResult = result;
+            clearRecommendRows();
             addVideo(result);
         });
     }
@@ -406,9 +407,26 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         mResult = Result.empty();
         mHomeResult = Result.empty();
         loadingHomeCategory = false;
-        clearRecommendRows();
-        mAdapter.add("progress");
+        if (mAdapter.indexOf("progress") == -1) {
+            clearRecommendRows();
+            mAdapter.add("progress");
+        }
         mViewModel.homeContent();
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onHomeContent(RefreshEvent.HomeContent event) {
+        Site site = getHome();
+        if (!event.matchesSite(site.getKey())) return;
+        if (mWeb != null && mWeb.isVisible()) {
+            if (!mWeb.load(site, true)) getVideo(true);
+            return;
+        }
+        if (loadingHomeCategory) {
+            loadingHomeCategory = false;
+            mAdapter.remove("progress");
+        }
+        mViewModel.refreshHomeContent(site);
     }
 
     private void showWebOverlay() {
@@ -605,7 +623,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     @Override
     public void onItemClick(Class item) {
         Result result = mHomeResult == null || mHomeResult.getTypes().isEmpty() ? mResult : mHomeResult;
-        VodActivity.start(this, getHome().getKey(), result, mTypeAdapter.indexOf(item));
+        VodActivity.startHome(this, getHome().getKey(), result, mTypeAdapter.indexOf(item));
     }
 
     @Override
@@ -617,7 +635,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     public void onItemClick(Vod item) {
         if (item.isAction()) mViewModel.action(getHome().getKey(), item.getAction());
         else if (getHome().isIndex()) CollectActivity.start(this, item.getName());
-        else VideoActivity.start(this, getHome().getKey(), item.getId(), item.getName(), item.getPic());
+        else VideoActivity.start(this, getHome().getKey(), item, null);
     }
 
     @Override

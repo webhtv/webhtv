@@ -1258,6 +1258,7 @@
     <string name="error_play_stage_output">音视频输出失败，请重新进入播放或切换解码方式</string>
     <string name="error_play_stage_drm">DRM 鉴权或受保护媒体处理失败，请更换线路或播放器</string>
     <string name="error_play_stage_unknown">播放失败，请重试或切换播放器</string>
+    <string name="error_episode_not_found">找不到指定的播放项目，请重新选集</string>
     <string name="error_play_flag">暂无线路数据</string>
     <string name="error_play_timeout">连接超时</string>
     <string name="error_play_tvbus">错误代码：<xliff:g name="name">%s</xliff:g></string>

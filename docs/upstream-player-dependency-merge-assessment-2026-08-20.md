@@ -114,3 +114,5 @@
 - C-TV-DANMAKU-SETTINGS：[完整上游弹幕接入](C-TV-DANMAKU-SETTINGS-danmaku-four-tab-settings.md)。2026-12-13 全部弹幕续项已通过Lead验收：Mobile127/Leanback157单过滤器测试零失败，双端Java编译、12张四页/字体/内容截图、三路独立复审通过。覆盖临时偏移、内容浏览/跳播、外部字体、Spider直播、站点开关与来源所有权；专题分支以真实双亲merge接入Silent1566，恢复标签见唯一任务记录。无native/整仓变更，无push；实机未测。
 
 - C-TV-SUBTITLE-SEARCH：[在线字幕搜索与服务管理接入](C-TV-SUBTITLE-SEARCH-online-subtitle-search.md)。2026-12-13 已完成并验收：Leanback 62 / Mobile 62 项定向单测零失败、双端 Java 编译、中夜间双端渲染图与独立复审整改（内置缓存软上限淘汰与在用文件引用保护、播放切集即时取消、Service 瘦身与 Backup settings 归属）全部通过；不改原生/Media3 锁文件，实机公网与真实引擎双字幕重载待后续实测。
+
+- C-TV-VOD-CATALOG：[点播目录筛选、显式选集、相对封面、简介裁剪与首页刷新](C-TV-VOD-CATALOG-directory-explicit-episode-home-refresh.md)。2026-12-14 已完成并验收：窄适配 `e31a664b0fe55dcce2a60de711247c4599d6168d` 五条功能提交（`2d0cfc700f`/`d5699909b6`/`0c12562ba9`/`227aa75fba`/`ec07d4cd34`），双端 ARM64 Debug 编译及 Leanback 110 / Mobile 113（共 223 项）定向单测零失败，独立复审全部整改闭环；不改原生/Media3/Room 契约，实机联机未测。

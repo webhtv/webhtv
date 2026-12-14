@@ -245,6 +245,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private AlertDialog mKaraokeResultDialog;
     private boolean mSuppressKaraokeResultAction;
     private boolean mRestoringConfigurationPlayback;
+    private boolean mPendingExplicitEpisodeHistoryMatch;
     private boolean mSkipKaraokeTrackAutoLoad;
     private BottomSheetDialog mLyricsResultDialog;
     private BottomSheetDialog mAudioQueueDialog;
@@ -509,6 +510,18 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         start(activity, history.getSiteKey(), history.getVodId(), history.getVodName(), history.getVodPic(), null, history.getWallPic());
     }
 
+    public static void collect(Activity activity, String key, Vod item) {
+        collect(activity, key, item, item.getPic(), null);
+    }
+
+    public static void collect(Activity activity, String key, Vod item, String pic, String wallPic) {
+        start(activity, key, item.getId(), item.getName(), pic, null, true, wallPic, item.getContent(), item.getPlayId());
+    }
+
+    public static void start(Activity activity, String key, Vod item, String mark) {
+        start(activity, key, item.getId(), item.getName(), item.getPic(), item.getPlayId().isEmpty() ? mark : null, false, null, item.getContent(), item.getPlayId());
+    }
+
     public static void collect(Activity activity, String key, String id, String name, String pic) {
         start(activity, key, id, name, pic, null, true);
     }
@@ -550,11 +563,16 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     public static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, String wallPic, String content) {
+        start(activity, key, id, name, pic, mark, collect, wallPic, content, null);
+    }
+
+    private static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, String wallPic, String content, String playId) {
         ImgUtil.preload(activity, pic);
         if (Setting.isPlaybackArtworkWall() && !TextUtils.isEmpty(wallPic) && !TextUtils.equals(wallPic, pic)) ImgUtil.preload(activity, wallPic);
         Intent intent = new Intent(activity, VideoActivity.class);
         intent.putExtra("collect", collect);
         intent.putExtra("mark", mark);
+        intent.putExtra("playId", playId);
         intent.putExtra("name", name);
         intent.putExtra("pic", pic);
         intent.putExtra("wallPic", wallPic);
@@ -578,6 +596,14 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     private String getContent() {
         return Objects.toString(getIntent().getStringExtra("content"), "");
+    }
+
+    private String getPlayId() {
+        return Objects.toString(getIntent().getStringExtra("playId"), "");
+    }
+
+    private void clearPlayId() {
+        getIntent().removeExtra("playId");
     }
 
     private String getMark() {
@@ -717,12 +743,17 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     protected void onNewIntent(Intent intent) {
         mAudioMiniExpanding = mAudioMiniMode;
         String oldId = getId();
+        String oldKey = getKey();
         super.onNewIntent(intent);
         String id = Objects.toString(intent.getStringExtra("id"), "");
-        if (TextUtils.isEmpty(id) || id.equals(oldId)) return;
+        String key = Objects.toString(intent.getStringExtra("key"), "");
+        if (TextUtils.isEmpty(id) || (id.equals(oldId) && TextUtils.equals(key, oldKey) && TextUtils.isEmpty(intent.getStringExtra("playId")) && getPlayId().isEmpty())) return;
+        mPendingExplicitEpisodeHistoryMatch = false;
         invalidateVodRequests();
         mBinding.swipeLayout.setRefreshing(true);
         saveHistory();
+        if (TextUtils.isEmpty(intent.getStringExtra("playId"))) clearPlayId();
+        if (TextUtils.isEmpty(intent.getStringExtra("mark"))) getIntent().removeExtra("mark");
         getIntent().putExtras(intent);
         setOrient();
         checkId();
@@ -1496,6 +1527,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void getDetail(Vod item) {
+        mPendingExplicitEpisodeHistoryMatch = false;
         invalidateVodRequests();
         invalidateAutoDanmaku();
         revealManualSearch = false;
@@ -1504,6 +1536,11 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("pic", item.getPic());
         getIntent().putExtra("id", item.getId());
+        if (item.getPlayId().isEmpty()) clearPlayId();
+        else {
+            getIntent().putExtra("playId", item.getPlayId());
+            getIntent().removeExtra("mark");
+        }
         mBinding.swipeLayout.setRefreshing(true);
         mBinding.swipeLayout.setEnabled(false);
         mBinding.scroll.scrollTo(0, 0);
@@ -1528,6 +1565,10 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void setEmpty(boolean finish) {
+        if (!getPlayId().isEmpty()) {
+            showMissingEpisodeError(R.string.error_episode_not_found);
+            return;
+        }
         if (isFromCollect() || finish) {
             finish();
         } else if (getName().isEmpty()) {
@@ -1537,6 +1578,22 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
             App.post(mR4, 10000);
             checkSearch(false);
         }
+    }
+
+    private void showMissingEpisodeError(int resId) {
+        mPendingExplicitEpisodeHistoryMatch = false;
+        mVodEpisodeQueue.cancel();
+        NextEpisodePreload.discardReady();
+        mViewModel.cancelPlayerContent();
+        mPendingPlayerResult = null;
+        if (service() != null) {
+            player().stop();
+            player().clear();
+        }
+        mClock.setCallback(null);
+        mBinding.swipeLayout.setRefreshing(false);
+        mBinding.progressLayout.showContent();
+        showError(getString(resId));
     }
 
     private void showEmpty() {
@@ -1741,18 +1798,27 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     @Override
     public void onItemClick(Flag item) {
+        if (!getPlayId().isEmpty()) clearPlayId();
         if (item.isSelected()) return;
+        selectFlag(item);
+        seamless(item);
+    }
+
+    private void selectFlag(Flag item) {
         mFlagAdapter.setSelected(item);
         scrollToPosition(mBinding.flag, mFlagAdapter.getPosition());
         setEpisodeAdapter(item.getEpisodes());
         scrollEpisodeToSelected();
         setQualityVisible(false);
-        seamless(item);
     }
 
     @Override
     public void onItemClick(Episode item) {
-        if (shouldEnterFullscreen(item)) return;
+        if (!getPlayId().isEmpty()) {
+            mPendingExplicitEpisodeHistoryMatch = true;
+            clearPlayId();
+        }
+        if (!mPendingExplicitEpisodeHistoryMatch && shouldEnterFullscreen(item)) return;
         syncCurrentAudioPlaylistMetadata();
         Flag flag = getFlag();
         if (mFlagAdapter != null) mFlagAdapter.toggle(item);
@@ -4250,6 +4316,11 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void onRefresh(boolean savePrevious) {
+        if (!getPlayId().isEmpty()) {
+            mPendingExplicitEpisodeHistoryMatch = false;
+            showMissingEpisodeError(R.string.error_episode_not_found);
+            return;
+        }
         mVodEpisodeQueue.cancel();
         Flag targetFlag = mFlagAdapter.getItemCount() == 0 ? null : getFlag();
         Episode targetEpisode = targetFlag == null || mEpisodeAdapter.getItemCount() == 0 ? null : getEpisode();
@@ -4262,8 +4333,10 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mClock.setCallback(null);
         clearLyrics();
         clearKaraokeState();
-        if (mFlagAdapter.isEmpty()) return;
-        if (mEpisodeAdapter.isEmpty()) return;
+        if (mFlagAdapter.isEmpty() || mEpisodeAdapter.isEmpty()) {
+            mPendingExplicitEpisodeHistoryMatch = false;
+            return;
+        }
         Flag flag = getFlag();
         Episode episode = getEpisode();
         if (flag != null) getPlayer(flag, episode, flag == targetFlag && episode == targetEpisode ? prepared : null);
@@ -4793,10 +4866,25 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         boolean empty = item.getFlags().isEmpty();
         mBinding.flag.setVisibility(empty ? View.GONE : View.VISIBLE);
         boolean preservePlayback = mRestoringConfigurationPlayback && service() != null && !player().isEmpty();
-        if (empty) {
-            if (!preservePlayback) startFlow();
-        } else if (preservePlayback) {
-            restoreFlagSelectionWithoutPlayback();
+        if (preservePlayback) {
+            if (!empty) restoreFlagSelectionWithoutPlayback();
+        } else if (!getPlayId().isEmpty()) {
+            var match = empty ? null : VodPlaybackController.resolveExplicitEpisode(mFlagAdapter.getItems(), mHistory.getFlag(), getPlayId());
+            if (match == null) {
+                if (!empty) {
+                    selectFlag(mHistory.getFlag());
+                    if (mHistory.isRevSort()) reverseEpisode(true);
+                }
+                showMissingEpisodeError(R.string.error_episode_not_found);
+            } else {
+                selectFlag(match.flag());
+                mPendingExplicitEpisodeHistoryMatch = true;
+                clearPlayId();
+                onItemClick(match.episode());
+                if (mHistory.isRevSort()) reverseEpisode(true);
+            }
+        } else if (empty) {
+            startFlow();
         } else {
             onItemClick(mHistory.getFlag());
             if (mHistory.isRevSort()) reverseEpisode(true);
@@ -4820,7 +4908,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mHistory = History.find(getHistoryKey());
         mHistory = mHistory == null ? createHistory(item) : mHistory;
         if (!TextUtils.isEmpty(getWallPic())) mHistory.setWallPic(getWallPic());
-        if (!TextUtils.isEmpty(getMark())) mHistory.setVodRemarks(getMark());
+        if (getPlayId().isEmpty() && !TextUtils.isEmpty(getMark())) mHistory.setVodRemarks(getMark());
         if (Setting.isIncognito() && mHistory.getKey().equals(getHistoryKey())) mHistory.delete();
         mBinding.control.action.opening.setText(mHistory.getOpening() <= 0 ? getString(R.string.play_op) : Util.timeMs(mHistory.getOpening()));
         mBinding.control.action.ending.setText(mHistory.getEnding() <= 0 ? getString(R.string.play_ed) : Util.timeMs(mHistory.getEnding()));
@@ -4912,7 +5000,9 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private void updateHistory(Episode item, boolean sampleCurrent) {
         Flag flag = getFlag();
         String vodFlag = flag == null ? "" : flag.getFlag();
-        boolean sameEpisode = item.matchesName(mHistory.getEpisode());
+        boolean matchById = mPendingExplicitEpisodeHistoryMatch;
+        mPendingExplicitEpisodeHistoryMatch = false;
+        boolean sameEpisode = VodPlaybackController.matchesHistoryEpisode(mHistory, item, matchById);
         boolean sameFlag = TextUtils.equals(mHistory.getVodFlag(), vodFlag);
         if (sampleCurrent && (!sameEpisode || !sameFlag) && service() != null) {
             updatePlaybackHistoryPosition();
