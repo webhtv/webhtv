@@ -1385,6 +1385,11 @@
     <string name="debug_log_footer_clear">清空</string>
     <string name="debug_log_entry_detail_title">日誌詳情</string>
     <string name="debug_log_copy_entry">複製本條</string>
+    <string name="debug_log_minimize">懸浮球</string>
+    <string name="debug_log_minimized_hint">已縮放為懸浮按鈕，任意介面單擊可隨時放大查看日誌</string>
+    <string name="debug_log_floating_label">日誌</string>
+    <string name="debug_log_floating_desc">展開調試日誌</string>
+    <string name="debug_log_floating_close">關閉懸浮日誌按鈕</string>
     <string name="manage_page_web">瀏覽器頁面</string>
     <string name="manage_page_dialog_message">管理頁面已啟動。\n\n局域網地址：\n%1$s\n\n本機地址：\n%2$s\n\n管理檔案或設定時請保持頁面打開。瀏覽器頁面關閉一段時間後服務會自動停止，也可以手動停止。</string>
     <string name="manage_page_open_browser">打開瀏覽器</string>

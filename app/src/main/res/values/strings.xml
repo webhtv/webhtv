@@ -1404,6 +1404,11 @@
     <string name="debug_log_footer_clear">Clear</string>
     <string name="debug_log_entry_detail_title">Log entry details</string>
     <string name="debug_log_copy_entry">Copy entry</string>
+    <string name="debug_log_minimize">Float</string>
+    <string name="debug_log_minimized_hint">Minimized to floating button. Tap it on any screen to expand.</string>
+    <string name="debug_log_floating_label">Logs</string>
+    <string name="debug_log_floating_desc">Expand debug logs</string>
+    <string name="debug_log_floating_close">Hide floating log button</string>
     <string name="manage_page_web">Web page</string>
     <string name="manage_page_dialog_message">Management page is running.\n\nLAN URL:\n%1$s\n\nLocal URL:\n%2$s\n\nKeep this page open while managing files or settings. The service stops automatically after the browser page is closed for a while, or you can stop it manually.</string>
     <string name="manage_page_open_browser">Open browser</string>

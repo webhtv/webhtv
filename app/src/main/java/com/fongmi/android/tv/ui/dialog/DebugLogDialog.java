@@ -43,6 +43,7 @@ import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.debug.DebugLogAdapter;
 import com.fongmi.android.tv.ui.debug.DebugLogEntry;
 import com.fongmi.android.tv.ui.debug.DebugLogExporter;
+import com.fongmi.android.tv.ui.debug.DebugLogFloatingController;
 import com.fongmi.android.tv.ui.debug.DebugLogParser;
 import com.fongmi.android.tv.ui.debug.DebugLogShareAccess;
 import com.fongmi.android.tv.utils.Notify;
@@ -183,6 +184,7 @@ public final class DebugLogDialog extends BaseAlertDialog {
         if (!paused) refreshLogs(allEntries.isEmpty());
         refreshControlsStatus();
         refreshLanInfo();
+        DebugLogFloatingController.get().onDialogShown();
         handler.removeCallbacks(pollRunnable);
         handler.postDelayed(pollRunnable, POLL_INTERVAL_MS);
     }
@@ -197,6 +199,7 @@ public final class DebugLogDialog extends BaseAlertDialog {
     public void onDismiss(@NonNull DialogInterface dialog) {
         handler.removeCallbacks(pollRunnable);
         if (onChange != null) onChange.run();
+        DebugLogFloatingController.get().onDialogDismissed(getActivity());
         super.onDismiss(dialog);
     }
 
@@ -224,6 +227,12 @@ public final class DebugLogDialog extends BaseAlertDialog {
 
     @Override
     protected void initEvent() {
+        binding.btnMinimize.setOnClickListener(v -> {
+            FragmentActivity host = getActivity();
+            DebugLogFloatingController.get().minimizeFromDialog(host);
+            Notify.show(R.string.debug_log_minimized_hint);
+            dismiss();
+        });
         binding.tabGroup.addOnButtonCheckedListener((group, checkedId, checked) -> {
             if (!checked) return;
             showTab(checkedId);

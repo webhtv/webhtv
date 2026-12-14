@@ -1401,6 +1401,11 @@
     <string name="debug_log_footer_clear">清空</string>
     <string name="debug_log_entry_detail_title">日志详情</string>
     <string name="debug_log_copy_entry">复制本条</string>
+    <string name="debug_log_minimize">悬浮球</string>
+    <string name="debug_log_minimized_hint">已缩放为悬浮按钮，任意界面单击可随时放大查看日志</string>
+    <string name="debug_log_floating_label">日志</string>
+    <string name="debug_log_floating_desc">展开调试日志</string>
+    <string name="debug_log_floating_close">关闭悬浮日志按钮</string>
     <string name="manage_page_web">浏览器页面</string>
     <string name="manage_page_dialog_message">管理页面已启动。\n\n局域网地址：\n%1$s\n\n本机地址：\n%2$s\n\n管理文件或设置时请保持页面打开。浏览器页面关闭一段时间后服务会自动停止，也可以手动停止。</string>
     <string name="manage_page_open_browser">打开浏览器</string>
