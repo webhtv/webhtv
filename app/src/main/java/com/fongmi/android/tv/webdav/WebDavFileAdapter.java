@@ -70,6 +70,11 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
                 absentImplicitRoots.put("file/shared/" + source.path, source.module);
                 continue;
             }
+            if (!present && source.kind.equals("mpv")) {
+                WebDavFileIO.fingerprint(file);
+                absentImplicitRoots.put("file/mpv", source.module);
+                continue;
+            }
             if (!present && !(source.login && source.app && preferenceName("app/" + source.path) != null && !access.preferences(preferenceName("app/" + source.path)).isEmpty())) {
                 WebDavFileIO.fingerprint(file);
                 if (source.login) { String absentBinding = binding(source, learned); if (!absentBinding.isEmpty()) active.add(absentBinding); }

@@ -12,6 +12,75 @@ import static org.junit.Assert.assertFalse;
 
 public class HistoryDisplayPolicyTest {
 
+    private static History drive(String vod, String label, long time) {
+        History item = history("", 0, time, "alist@@@" + vod + "@@@73");
+        item.setCid(73);
+        item.setVodName("我的奇妙男友2之恋恋不忘");
+        item.setVodPic("https://img.example.org/poster.jpg");
+        item.setVodRemarks(label);
+        item.setPosition(time * 100);
+        return item;
+    }
+
+    @Test
+    public void driveHistoryUsesLatestRouteWithoutChangingEitherEpisode() {
+        History seven = drive("a", "(2.48GB) 7. 失踪案件", 100);
+        History eight = drive("b", "S02E08(2.3 GB)", 200);
+        List<History> rows = List.of(seven, eight);
+        List<History> initial = HistoryDisplayPolicy.project(rows, true);
+        assertEquals(1, initial.size());
+        assertEquals(eight.getKey(), initial.get(0).getKey());
+        assertEquals(2, HistoryDisplayPolicy.project(rows, false).size());
+        seven.setCreateTime(300);
+        List<History> replay = HistoryDisplayPolicy.project(rows, true);
+        assertEquals(1, replay.size());
+        assertEquals(seven.getKey(), replay.get(0).getKey());
+        assertEquals(10000, replay.get(0).getPosition());
+        assertEquals("(2.48GB) 7. 失踪案件", replay.get(0).getVodRemarks());
+        assertEquals(20000, eight.getPosition());
+        assertEquals("", HistoryDisplayPolicy.tmdbIdentity(seven));
+    }
+
+    @Test
+    public void missingIdentityCanJoinOneShowButCannotBridgeDifferentSeries() {
+        History seven = drive("a", "第7集", 100);
+        History eight = drive("b", "S02E08", 200);
+        eight.setMediaType("tv");
+        eight.setTmdbId(42);
+        eight.setTmdbSeasonNumber(2);
+        eight.setTmdbEpisodeNumber(8);
+        assertEquals(1, HistoryDisplayPolicy.project(List.of(seven, eight), true).size());
+        seven.setMediaType("tv");
+        seven.setTmdbId(43);
+        assertEquals(2, HistoryDisplayPolicy.project(List.of(seven, eight), true).size());
+        seven.setTmdbId(42);
+        seven.setKey("other@@@a@@@73");
+        assertEquals(2, HistoryDisplayPolicy.project(List.of(seven, eight), true).size());
+    }
+
+    @Test
+    public void driveHistoryRequiresConsistentEvidence() {
+        History a = drive("a", "S02E08", 200);
+        History b = drive("b", "第7集", 100);
+        History other = drive("c", "S01E02", 300);
+        assertEquals(3, HistoryDisplayPolicy.project(List.of(a, b, other), true).size());
+        for (History conflict : List.of(other, drive("d", "预告", 1), drive("e", "特别篇", 2))) {
+            assertEquals(2, HistoryDisplayPolicy.project(List.of(a, conflict), true).size());
+        }
+        b.setVodName("我的奇妙男友之恋恋不忘");
+        assertEquals(2, HistoryDisplayPolicy.project(List.of(a, b), true).size());
+        b.setVodName(a.getVodName());
+        b.setCid(74);
+        assertEquals(2, HistoryDisplayPolicy.project(List.of(a, b), true).size());
+        b.setCid(73);
+        b.setYear("2019");
+        a.setYear("2024");
+        assertEquals(2, HistoryDisplayPolicy.project(List.of(a, b), true).size());
+        a.setYear("2019");
+        b.setVodPic("");
+        assertEquals(2, HistoryDisplayPolicy.project(List.of(a, b), true).size());
+    }
+
     @Test
     public void aggregationUsesMediaTypeAndTmdbId() {
         History movie = history("movie", 42, 100, "movie-key");

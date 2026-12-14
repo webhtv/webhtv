@@ -48,6 +48,12 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     private String[] conflictForm;
     private WebDavSettings.Options conflictOptions;
     private boolean selecting, ownsOperation, storeAvailable, permissionPending;
+    private final WebDavSyncManager.Callback backgroundObserver = result -> {
+        if (binding == null || !isAdded() || ownsOperation) return;
+        if (result == null || "cancelled".equals(result.message) || "busy".equals(result.message)) return;
+        setWorking(false);
+        render(result);
+    };
     public static WebDavSyncDialog create() { return new WebDavSyncDialog(); }
     public void show(Activity activity) {
         if (!(activity instanceof FragmentActivity)) return;
@@ -109,11 +115,13 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         refreshHistorySyncState();
         if (Setting.isIncognito()) binding.status.setText(R.string.webdav_privacy_paused);
         else if (WebDavSyncManager.get().isRunning()) binding.status.setText(R.string.webdav_busy);
+        WebDavSyncManager.get().addCompletionListener(backgroundObserver);
         updateAll();
     }
     @Override public void onResume() {
         super.onResume();
         refreshHistorySyncState();
+        if (WebDavSyncManager.get().isRunning()) binding.status.setText(ownsOperation ? R.string.webdav_running : R.string.webdav_busy);
     }
     @Override protected void initEvent() {
         binding.anonymous.setOnCheckedChangeListener((button, checked) -> updateAnonymous());
@@ -465,6 +473,8 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     private void render(WebDavRunResult result) {
         android.content.Context context = binding.getRoot().getContext();
         refreshHistorySyncState();
+        // A completion posted before a newer run started must not replace the in-flight copy.
+        if (WebDavSyncManager.get().isRunning()) { binding.status.setText(R.string.webdav_running); return; }
         boolean androidComplete = result.androidSyncRan && result.success && result.conflicts.isEmpty() && result.warnings.isEmpty() && !result.historyPaused;
         boolean fullComplete = androidComplete && (result.pc == null || !result.pc.historyPaused);
         String status;
@@ -477,7 +487,9 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
             if ("recovery_metadata".equals(result.message)) summary += "\n" + context.getString(R.string.webdav_rebuild_metadata_warning);
             if (result.diagnostic != null) summary += "\n" + diagnosticDetails(context, result.diagnostic);
             String counts = result.countsConfirmed
-                    ? context.getString(R.string.webdav_result, result.uploaded, result.downloaded, result.deleted)
+                    ? result.uploaded == 0 && result.downloaded == 0 && result.deleted == 0
+                        ? context.getString(R.string.webdav_result_none)
+                        : context.getString(R.string.webdav_result, result.uploaded, result.downloaded, result.deleted)
                     : context.getString(R.string.webdav_result_unknown);
             counts += "\n" + (result.transferCountsConfirmed
                     ? context.getString(R.string.webdav_result_transfers, result.uploadedFiles, result.downloadedFiles)
@@ -710,6 +722,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         super.onDismiss(dialog);
     }
     @Override public void onDestroyView() {
+        WebDavSyncManager.get().removeCompletionListener(backgroundObserver);
         dismissRebuildConfirmation();
         operationGeneration++;
         viewGeneration++;

@@ -206,6 +206,7 @@ public class WebDavTransportTest {
     @Test public void transportIoFailureReportsNetworkWithoutExceptionText() throws Exception {
         try (MockWebServer server = new MockWebServer()) {
             server.enqueue(new MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START));
+            server.enqueue(new MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START));
             WebDavTransport dav = transport(server);
             IOException error = assertThrows(IOException.class, () -> dav.fetch(() -> {}));
             WebDavDiagnostic diagnostic = WebDavDiagnostic.from(error);
@@ -214,6 +215,18 @@ public class WebDavTransportTest {
             assertEquals(WebDavDiagnostic.Reason.NETWORK, diagnostic.reason);
             assertEquals(0, diagnostic.httpStatus);
             assertFalse(error.toString().contains(server.url("/dav/").toString()));
+        }
+    }
+
+    @Test public void readIndexRetriesOnceOnTransientDisconnect() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START));
+            server.enqueue(new MockResponse().setResponseCode(200).addHeader("ETag", "\"v1\"").setBody("ok"));
+            WebDavTransport dav = transport(server);
+            WebDavTransport.Fetched fetched = dav.fetch(() -> {});
+            assertEquals("\"v1\"", fetched.etag);
+            assertArrayEquals("ok".getBytes(java.nio.charset.StandardCharsets.UTF_8), fetched.bytes);
+            assertEquals(2, server.getRequestCount());
         }
     }
 

@@ -15,6 +15,23 @@ import java.util.EnumSet;
 import java.util.Set;
 import static org.junit.Assert.*;
 public class WebDavSettingsTest {
+    @Test public void independentlyCreatedOptionsHaveValueEqualityWithoutExposingCredentials() {
+        WebDavSettings.Options a=new WebDavSettings.Options("https://example.test/dav/","user","private","",false,true,false,EnumSet.of(WebDavModule.HISTORY),true,true,true,true);
+        WebDavSettings.Options b=new WebDavSettings.Options(a.url,a.username,a.password,a.passphrase,a.anonymous,a.automatic,a.encrypted,EnumSet.copyOf(a.modules),a.pcSharing,a.pcHistory,a.pcSubscriptions,a.pcFavorites);
+        assertTrue("separate objects with unchanged fields must compare equal",a.equals(b));
+        assertEquals(a.hashCode(),b.hashCode());
+        assertFalse(a.equals(null));
+        assertFalse(a.equals("not options"));
+        for (int changed=0;changed<12;changed++) {
+            WebDavSettings.Options other=new WebDavSettings.Options(changed==0?a.url+"other":a.url,changed==1?"other":a.username,
+                    changed==2?"different":a.password,changed==3?"different":a.passphrase,
+                    changed==4?!a.anonymous:a.anonymous,changed==5?!a.automatic:a.automatic,changed==6?!a.encrypted:a.encrypted,
+                    changed==7?EnumSet.of(WebDavModule.KEEP):a.modules,changed==8?!a.pcSharing:a.pcSharing,
+                    changed==9?!a.pcHistory:a.pcHistory,changed==10?!a.pcSubscriptions:a.pcSubscriptions,changed==11?!a.pcFavorites:a.pcFavorites);
+            assertFalse("field "+changed+" cannot be ignored",a.equals(other));
+        }
+    }
+
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
     private WebDavSettings.Options options(String url, String user, boolean anonymous) {
         return new WebDavSettings.Options(url,user,"server-secret","shared secret",anonymous,false,EnumSet.allOf(WebDavModule.class));

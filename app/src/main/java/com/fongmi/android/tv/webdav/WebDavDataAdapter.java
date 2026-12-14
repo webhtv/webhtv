@@ -8,12 +8,15 @@ import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 /** Portable rows and preferences; never invokes the destructive legacy backup restore. */
 public final class WebDavDataAdapter implements WebDavAdapter {
     private final WebDavDataStore store;
+    private final WebDavSourceAliases aliases;
     private java.util.function.BooleanSupplier applyAllowed = () -> true;
     void setApplyAllowed(java.util.function.BooleanSupplier allowed) { applyAllowed = Objects.requireNonNull(allowed); }
     private void requireAllowed() { if (!applyAllowed.getAsBoolean()) throw new IllegalStateException("Apply cancelled"); }
     private static final String SYMBOL = "@@@";
     public WebDavDataAdapter() { this(new WebDavDataAndroidStore()); }
-    WebDavDataAdapter(WebDavDataStore store) { this.store = store; }
+    WebDavDataAdapter(WebDavDataStore store) { this(store, null); }
+    WebDavDataAdapter(java.io.File directory) { this(new WebDavDataAndroidStore(), directory); }
+    WebDavDataAdapter(WebDavDataStore store, java.io.File directory) { this.store = store; this.aliases = new WebDavSourceAliases(directory); }
 
     @Override public WebDavSnapshot capture(Set<WebDavModule> selected) throws Exception {
         final WebDavSnapshot[] result = new WebDavSnapshot[1];
@@ -28,6 +31,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         Set<String> bindings = new LinkedHashSet<>();
         boolean orphanHistory = false;
         String generation = store.generation();
+        aliases.load(generation);
         if (!generation.isEmpty()) bindings.add(generation);
         Map<Integer, JsonObject> configs = new LinkedHashMap<>();
         try {
@@ -122,6 +126,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
             try { bindings.add("history-events/" + digest(GSON.toJson(new TreeMap<>(store.historyDeletions())))); }
             catch (Exception e) { complete.remove(WebDavModule.HISTORY); warnings.add("History deletion capture incomplete"); }
         }
+        aliases.project(items, partialHistory);
         return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory);
     }
 
@@ -189,7 +194,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
             String[] parts=key.split(SYMBOL,-1); String site=parts.length>0?parts[0]:"", vod=parts.length>1?parts[1]:"";
             for(WebDavJsonMaster.HistoryDeletion event:events.values()) {
                 if(event==null || integer(source,"type")!=event.configType) continue;
-                String id=text(source,"syncIdentity"); if(id.isEmpty() || !id.equals(event.sourceId) || number(row,"createTime")>event.deletedAt) continue;
+                String id=text(source,"syncIdentity"); if(id.isEmpty() || !aliases.sameSource(id, event.sourceId, event.configType) || number(row,"createTime")>event.deletedAt) continue;
                 if("all".equals(event.scope) || "site".equals(event.scope) && Objects.equals(event.siteKey,site)
                         || "item".equals(event.scope) && ((event.siteKey != null && !event.siteKey.isEmpty() && Objects.equals(event.siteKey,site) && Objects.equals(event.vodId,vod)) || (event.historyKey != null && !event.historyKey.isEmpty() && Objects.equals(event.historyKey,key)))) return true;
             }
@@ -202,20 +207,215 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         for (WebDavItem item : b.items.values()) if (item.module == WebDavModule.HISTORY && !same(item,a.items.get(item.key),true)) return false;
         return true;
     }
-    @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
-        Set<String> applied = new LinkedHashSet<>(); List<String> warnings = new ArrayList<>();
-        List<String> keys = new ArrayList<>(deletes);
-        keys.sort((a, b) -> Boolean.compare(a.startsWith("db/config/"), b.startsWith("db/config/")));
-        for (String key : keys) applyOne(expected, key, null, applied, warnings);
-        keys = new ArrayList<>(upserts.keySet());
-        keys.sort((a, b) -> Boolean.compare(!a.startsWith("db/config/"), !b.startsWith("db/config/")));
-        for (String key : keys) applyOne(expected, key, upserts.get(key), applied, warnings);
-        return new WebDavApplyResult(applied, warnings);
+    @Override public boolean prepareSourceAliases(Map<String, WebDavItem> incoming, WebDavSnapshot expected) throws Exception {
+        final boolean[] changed = {false};
+        store.transaction(() -> {
+            changed[0] = prepareSourceAliasesInside(incoming, expected, false);
+        });
+        return changed[0];
     }
-    private void applyOne(WebDavSnapshot expected, String key, WebDavItem desired, Set<String> applied, List<String> warnings) {
+    private boolean prepareSourceAliasesInside(Map<String, WebDavItem> incoming, WebDavSnapshot expected, boolean lenient) throws Exception {
+        requireAllowed();
+        if (incognito()) throw new IllegalStateException("Privacy mode enabled");
+        String generation = store.generation();
+        if (generation.isEmpty() || !expected.activeBindings.contains(generation)) return false;
+        aliases.load(generation);
+        Map<String, JsonObject> mapped = aliases.copy();
+        boolean changed = false;
+        for (WebDavItem item : incoming.values()) {
+            requireAllowed();
+            if (incognito()) throw new IllegalStateException("Privacy mode enabled");
+            try {
+                if (!item.key.startsWith("db/") || item.data == null || !expected.completeModules.contains(item.module)) continue;
+                if (item.module == WebDavModule.HISTORY && !historyAllowed()) continue;
+                JsonObject payload = decode(item), source = payload.getAsJsonObject("source"), row = payload.getAsJsonObject("row");
+                String kind = text(payload, "kind");
+                boolean configuration = kind.equals("Config");
+                if (row == null || !configuration && (source == null || !(kind.equals("History") || kind.equals("Keep") || kind.equals("Track")))) continue;
+                if (item.module != module(kind) || !item.key.equals(identity(kind, row, source))) throw new IllegalArgumentException("Invalid source projection");
+                if (configuration) source = source(row);
+                JsonObject config = resolveSource(source);
+                if (config == null || !expected.activeBindings.contains(sourceBinding(generation, config))) continue;
+                localRow(kind, row, configuration ? null : source, payload, false);
+                String localKey = configuration ? identity(kind, config, null) : identity(kind, row, source(config));
+                if (localKey.equals(item.key)) continue;
+                if (mapped.containsKey(localKey)) throw new IllegalStateException("Chained source mapping is not allowed");
+                JsonObject entry = new JsonObject();
+                entry.addProperty("localKey", localKey);
+                entry.addProperty("localSourceId", text(config, "syncIdentity"));
+                entry.add("source", source.deepCopy());
+                JsonObject previous = mapped.get(item.key);
+                JsonObject active = previous == null ? null : previous.deepCopy();
+                if (active != null) active.remove("retired");
+                if (active != null && !active.equals(entry)) throw new IllegalStateException("Source mapping changed");
+                if (previous == null || previous.has("retired")) { mapped.put(item.key, entry); changed = true; }
+            } catch (IllegalStateException | IllegalArgumentException failure) {
+                if (!lenient || !applyAllowed.getAsBoolean() || incognito()) throw failure;
+            }
+        }
+        requireAllowed();
+        if (changed) aliases.save(mapped);
+        return changed;
+    }
+    private static final class PostConfigAliases {
+        final WebDavSnapshot expected;
+        final boolean changed;
+        final Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes;
+        PostConfigAliases(WebDavSnapshot expected, boolean changed, Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes) {
+            this.expected = expected; this.changed = changed; this.historyDeletes = historyDeletes;
+        }
+    }
+    private PostConfigAliases prepareAliasesAfterConfigApply(Map<String, WebDavItem> candidates, WebDavSnapshot expected, Set<String> appliedConfigs) throws Exception {
+        final PostConfigAliases[] holder = {new PostConfigAliases(expected, false, Collections.emptyMap())};
+        store.transaction(() -> {
+            requireAllowed();
+            if (incognito()) throw new IllegalStateException("Privacy mode enabled");
+            String generation = store.generation();
+            WebDavSnapshot effective = expected;
+            if (!generation.isEmpty() && expected.activeBindings.contains(generation)) {
+                aliases.load(generation);
+                Set<String> appliedConfigLocalKeys = new HashSet<>();
+                for (String key : appliedConfigs) { appliedConfigLocalKeys.add(key); appliedConfigLocalKeys.add(aliases.localKey(key)); }
+                Set<String> bindings = new LinkedHashSet<>(expected.activeBindings);
+                for (JsonObject config : store.rows("Config")) {
+                    if (integer(config, "type") == 0 && number(config, "time") == com.fongmi.android.tv.db.dao.ConfigDao.PC_CANDIDATE_TIME) continue;
+                    if (!appliedConfigLocalKeys.contains(identity("Config", config, null))) continue;
+                    String binding = sourceBinding(generation, config);
+                    if (!binding.isEmpty()) bindings.add(binding);
+                }
+                effective = new WebDavSnapshot(expected.items, expected.completeModules, expected.warnings, bindings, expected.partialHistory, expected.absentImplicitRoots);
+            }
+            boolean changed = prepareSourceAliasesInside(candidates, effective, true);
+            Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes = Collections.emptyMap();
+            if (changed) {
+                for (String key : candidates.keySet()) {
+                    if (key.startsWith("db/history/")) { historyDeletes = store.historyDeletions(); break; }
+                }
+            }
+            holder[0] = new PostConfigAliases(effective, changed, historyDeletes);
+        });
+        return holder[0];
+    }
+
+    @Override public boolean keepReferencedSource(String key, WebDavSnapshot expected) throws Exception {
+        if (!key.startsWith("db/config/") || !expected.completeModules.contains(WebDavModule.CONFIG)) return false;
+        WebDavItem prior = expected.items.get(key);
+        if (prior == null) return false;
+        final boolean[] keep = {false};
+        store.transaction(() -> {
+            requireAllowed(); if (incognito()) return;
+            JsonObject row = decode(prior).getAsJsonObject("row");
+            WebDavItem current = captureOneItem("Config", WebDavModule.CONFIG, key, row);
+            if (!same(prior, current, true)) return;
+            JsonObject existing = resolveSource(row);
+            keep[0] = existing != null && referenced(integer(existing, "id"));
+        });
+        return keep[0];
+    }
+
+    @Override public WebDavApplyResult apply(Map<String, WebDavItem> upserts, Set<String> deletes, WebDavSnapshot expected) throws Exception {
+        Set<String> applied = new LinkedHashSet<>(); Set<String> appliedLocalKeys = new HashSet<>(); List<String> warnings = new ArrayList<>();
+        boolean aliasesPrepared = false;
+        List<String> deleteKeys = new ArrayList<>(deletes);
+        deleteKeys.sort((a, b) -> Boolean.compare(a.startsWith("db/config/"), b.startsWith("db/config/")));
+        List<String> upsertKeys = new ArrayList<>(upserts.keySet());
+        upsertKeys.sort((a, b) -> Boolean.compare(!a.startsWith("db/config/"), !b.startsWith("db/config/")));
+        List<String> dbDeletes = new ArrayList<>(), otherDeletes = new ArrayList<>();
+        for (String key : deleteKeys) { if (key.startsWith("db/")) dbDeletes.add(key); else otherDeletes.add(key); }
+        List<String> configUpserts = new ArrayList<>(), otherDbUpserts = new ArrayList<>(), otherUpserts = new ArrayList<>();
+        for (String key : upsertKeys) {
+            if (key.startsWith("db/config/")) configUpserts.add(key);
+            else if (key.startsWith("db/")) otherDbUpserts.add(key);
+            else otherUpserts.add(key);
+        }
+        Comparator<String> newestFirst = (a, b) -> {
+            WebDavItem ia = upserts.get(a), ib = upserts.get(b);
+            int byTime = Long.compare(ib == null ? 0 : ib.modifiedAt, ia == null ? 0 : ia.modifiedAt);
+            return byTime != 0 ? byTime : a.compareTo(b);
+        };
+        configUpserts.sort(newestFirst);
+        otherDbUpserts.sort(newestFirst);
+        for (String key : otherDeletes) applyOne(expected, key, null, applied, appliedLocalKeys, warnings, Collections.emptyMap());
+        if (configUpserts.isEmpty()) {
+            applyDependentDbUpserts(expected, dbDeletes, otherDbUpserts, upserts, applied, appliedLocalKeys, warnings, Collections.emptyMap());
+        } else {
+            applyDbBatch(expected, dbDeletes, configUpserts, upserts, applied, appliedLocalKeys, warnings, Collections.emptyMap());
+            Set<String> appliedConfigs = new LinkedHashSet<>();
+            List<String> failedConfigs = new ArrayList<>();
+            for (String key : configUpserts) { if (applied.contains(key)) appliedConfigs.add(key); else failedConfigs.add(key); }
+            WebDavSnapshot effectiveExpected = expected;
+            Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes = Collections.emptyMap();
+            if (!appliedConfigs.isEmpty() && (!otherDbUpserts.isEmpty() || !failedConfigs.isEmpty())) {
+                if (!applyAllowed.getAsBoolean()) return new WebDavApplyResult(applied, warnings, false);
+                Map<String, WebDavItem> candidates = new LinkedHashMap<>();
+                for (String key : failedConfigs) candidates.put(key, upserts.get(key));
+                for (String key : otherDbUpserts) candidates.put(key, upserts.get(key));
+                try {
+                    PostConfigAliases post = prepareAliasesAfterConfigApply(candidates, expected, appliedConfigs);
+                    effectiveExpected = post.expected;
+                    aliasesPrepared = post.changed;
+                    historyDeletes = post.historyDeletes;
+                } catch (IllegalStateException cancelled) {
+                    if (!applyAllowed.getAsBoolean()) return new WebDavApplyResult(applied, warnings, false);
+                    throw cancelled;
+                }
+            }
+            if (!otherDbUpserts.isEmpty()) {
+                applyDependentDbUpserts(effectiveExpected, Collections.emptyList(), otherDbUpserts, upserts, applied, appliedLocalKeys, warnings, historyDeletes);
+            }
+        }
+        for (String key : otherUpserts) applyOne(expected, key, upserts.get(key), applied, appliedLocalKeys, warnings, Collections.emptyMap());
+        return new WebDavApplyResult(applied, warnings, aliasesPrepared);
+    }
+    private void applyDependentDbUpserts(WebDavSnapshot expected, List<String> dbDeletes, List<String> dbUpserts, Map<String, WebDavItem> upserts,
+            Set<String> applied, Set<String> appliedLocalKeys, List<String> warnings, Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes) {
+        List<String> primary = new ArrayList<>(), secondary = new ArrayList<>();
+        Set<String> seenLocalKeys = new HashSet<>();
+        for (String key : dbUpserts) {
+            if (seenLocalKeys.add(aliases.localKey(key))) primary.add(key);
+            else secondary.add(key);
+        }
+        applyDbBatch(expected, dbDeletes, primary, upserts, applied, appliedLocalKeys, warnings, historyDeletes);
+        if (!secondary.isEmpty()) {
+            applyDbBatch(expected, Collections.emptyList(), secondary, upserts, applied, appliedLocalKeys, warnings, historyDeletes);
+        }
+    }
+    private void applyDbBatch(WebDavSnapshot expected, List<String> dbDeletes, List<String> dbUpserts, Map<String, WebDavItem> upserts,
+            Set<String> applied, Set<String> appliedLocalKeys, List<String> warnings, Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes) {
+        if (dbDeletes.size() + dbUpserts.size() > 1) {
+            Set<String> batchApplied = new LinkedHashSet<>(applied);
+            Set<String> batchLocalKeys = new HashSet<>(appliedLocalKeys);
+            try {
+                store.transaction(() -> {
+                    for (String key : dbDeletes) applyOneInside(expected, key, null, batchApplied, batchLocalKeys, historyDeletes);
+                    for (String key : dbUpserts) applyOneInside(expected, key, upserts.get(key), batchApplied, batchLocalKeys, historyDeletes);
+                });
+                applied.addAll(batchApplied);
+                appliedLocalKeys.addAll(batchLocalKeys);
+            } catch (Exception fallback) {
+                for (String key : dbDeletes) applyOne(expected, key, null, applied, appliedLocalKeys, warnings, historyDeletes);
+                for (String key : dbUpserts) applyOne(expected, key, upserts.get(key), applied, appliedLocalKeys, warnings, historyDeletes);
+            }
+        } else {
+            for (String key : dbDeletes) applyOne(expected, key, null, applied, appliedLocalKeys, warnings, historyDeletes);
+            for (String key : dbUpserts) applyOne(expected, key, upserts.get(key), applied, appliedLocalKeys, warnings, historyDeletes);
+        }
+    }
+    private void applyOne(WebDavSnapshot expected, String key, WebDavItem desired, Set<String> applied, Set<String> appliedLocalKeys,
+            List<String> warnings, Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes) {
         if (!key.startsWith("db/") && !key.startsWith("pref/") && !key.startsWith("relay/")) return;
         try {
-            store.transaction(() -> {
+            store.transaction(() -> applyOneInside(expected, key, desired, applied, appliedLocalKeys, historyDeletes));
+        } catch (Exception e) {
+            applied.remove(key);
+            if (warnings.size() < 5 && (e instanceof IllegalStateException || e instanceof IllegalArgumentException)) {
+                try { android.util.Log.w("WebDAV", "apply_pending key=" + key.substring(0, Math.min(18, key.length())) + " msg=" + e.getMessage()); } catch (Throwable ignored) { }
+            }
+            warnings.add("Data item pending (" + key.substring(0, Math.min(24, key.length())) + "): " + safeReason(e));
+        }
+    }
+    private void applyOneInside(WebDavSnapshot expected, String key, WebDavItem desired, Set<String> applied, Set<String> appliedLocalKeys,
+            Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes) throws Exception {
                 requireAllowed();
                 if (incognito()) throw new IllegalStateException("Privacy mode enabled");
                 Set<WebDavModule> scope = new LinkedHashSet<>(expected.completeModules);
@@ -232,9 +432,13 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 boolean selected = kind.equals("pref") ? prefSelected(text(row, "name"), owner, scope) : scope.contains(owner) || partial;
                 if (owner == null || basis.module != owner || !selected || !key.equals(identity(kind, row, source))) throw new IllegalArgumentException("Item outside selected scope");
                 if (owner == WebDavModule.HISTORY && !historyAllowed()) throw new IllegalStateException("History disabled");
-                scope.add(owner);
-                WebDavSnapshot now = captureInside(scope);
-                if (!(partial ? now.canRead(key, owner) : now.completeModules.contains(owner)) || !same(prior, now.items.get(key), true))
+                WebDavItem current = captureOneItem(kind, owner, key, row);
+                if (!same(prior, current, true) && desired != null && same(desired, current, false)
+                        && (prior == null ? expected.activeBindings.contains(current.binding) : sameBinding(prior, current))
+                        && appliedLocalKeys.contains(aliases.localKey(key))) {
+                    requireAllowed(); applied.add(key); appliedLocalKeys.add(aliases.localKey(key)); return;
+                }
+                if (!same(prior, current, true))
                     throw new IllegalStateException("Local value changed");
                 requireAllowed();
                 if (kind.equals("pref")) {
@@ -243,8 +447,18 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                     if (desired == null) throw new IllegalStateException("Relay deletion would remove local trust");
                     store.relay(row, prior == null ? null : decode(prior).getAsJsonObject("row"), this::requireAllowed);
                 } else {
-                    JsonObject local = localRow(kind, row, source, payload, desired != null && !partial);
-                    JsonObject existing = findExisting(kind, local);
+                    if (desired == null && aliases.get(key) != null) {
+                        requireAllowed(); aliases.retire(key); applied.add(key); appliedLocalKeys.add(aliases.localKey(key)); return;
+                    }
+                    if (desired == null && current == null) { applied.add(key); appliedLocalKeys.add(aliases.localKey(key)); return; }
+                JsonObject local = localRow(kind, row, source, payload, desired != null && !partial);
+                JsonObject existing = findExisting(kind, local);
+                if (kind.equals("Config") && existing != null) {
+                    if (aliases.get(key) != null) local.add("syncIdentity", existing.get("syncIdentity"));
+                    else if (desired != null && !text(existing, "syncIdentity").isEmpty()
+                            && !text(existing, "syncIdentity").equals(text(local, "syncIdentity")))
+                        throw new IllegalStateException("Source identity mismatch; alias required");
+                }
                     if (partial) {
                         JsonObject old = decode(prior);
                         JsonObject mapped = localRow(kind, old.getAsJsonObject("row"), old.getAsJsonObject("source"), old, false);
@@ -255,7 +469,8 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                         if (existing != null && kind.equals("Config") && referenced(integer(existing, "id"))) throw new IllegalStateException("Source still referenced by local records");
                         if (existing != null) store.delete(kind, existing);
                     } else {
-                        if (kind.equals("History") && store.historyBlocked(local, source)) throw new IllegalStateException("Local playback deletion protects this record");
+                        if (kind.equals("History") && (store.historyBlocked(local, source) || !historyDeletes.isEmpty() && historyDeleted(desired, historyDeletes)))
+                            throw new IllegalStateException("Local playback deletion protects this record");
                         if (existing != null && (kind.equals("History") || kind.equals("Keep")) && integer(existing, "cid") != integer(local, "cid")) throw new IllegalStateException("Record key belongs to another source");
                         if (kind.equals("Config") && (!storedAliases(local).isEmpty() || existing != null && (!storedAliases(existing).isEmpty() || !text(existing,"url").equals(text(local,"url"))))) {
                     Set<String> aliases = storedAliases(local);
@@ -269,14 +484,80 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 store.put(kind, local, existing);
                     }
                 }
-                WebDavSnapshot confirmed = captureInside(scope);
-                WebDavItem after = confirmed.items.get(key);
-                if (!same(desired, after, false) || partial && (!confirmed.canRead(key, owner) || !sameBinding(prior, after)))
+                WebDavItem after = captureOneItem(kind, owner, key, row);
+                if (!same(desired, after, false) || partial && (after == null || after.binding.isEmpty() || !sameBinding(prior, after)))
                     throw new IllegalStateException("Stored value not confirmed");
                 requireAllowed();
                 applied.add(key);
-            });
-        } catch (Exception e) { applied.remove(key); warnings.add("Data item pending (" + key.substring(0, Math.min(24, key.length())) + "): " + safeReason(e)); }
+                appliedLocalKeys.add(aliases.localKey(key));
+    }
+    private WebDavItem captureOneItem(String kind, WebDavModule owner, String key, JsonObject portableRow) throws Exception {
+        String generation = store.generation();
+        aliases.load(generation);
+        JsonObject alias = aliases.get(key);
+        if (alias != null) return aliases.project(key, captureOneItem(kind, owner, text(alias, "localKey"), portableRow));
+        if (kind.equals("pref")) {
+            String name = text(portableRow, "name");
+            Map<String, ?> prefs = store.preferences();
+            if (!prefs.containsKey(name)) return null;
+            JsonObject typedRow = typed(name, prefs.get(name));
+            return new WebDavItem(key, owner, bytes(envelope("pref", typedRow, null, false)), 0, generation);
+        }
+        if (kind.equals("relay")) {
+            for (JsonObject candidate : store.relays()) {
+                if (key.equals(identity("relay", candidate, null)))
+                    return new WebDavItem(key, WebDavModule.REMOTE_RELAY, bytes(envelope("relay", candidate, null, false)), 0, "");
+            }
+            return null;
+        }
+        Map<Integer, JsonObject> configs = Collections.emptyMap();
+        if (kind.equals("History") || kind.equals("Keep") || kind.equals("Track")) {
+            configs = new LinkedHashMap<>();
+            for (JsonObject config : store.rows("Config")) configs.put(integer(config, "id"), config);
+        }
+        WebDavItem matched = null;
+        for (JsonObject original : store.rows(kind)) {
+            if (kind.equals("History")) {
+                String target = text(portableRow, "key"), raw = text(original, "key");
+                if (!raw.equals(target) && !raw.equals(target + SYMBOL + integer(original, "cid"))) continue;
+            }
+            if (kind.equals("Config") && integer(original, "type") == 0
+                    && number(original, "time") == com.fongmi.android.tv.db.dao.ConfigDao.PC_CANDIDATE_TIME) continue;
+            JsonObject copy = new JsonObject();
+            for (String column : COLUMNS.get(kind)) copy.add(column, original.get(column));
+            JsonObject src = null; boolean suffix = false; String binding = generation;
+            if (kind.equals("Config") || kind.equals("Track") || kind.equals("Device")) copy.remove("id");
+            if (kind.equals("History") || kind.equals("Keep") && integer(copy, "type") == 0) {
+                JsonObject config = configs.get(integer(copy, "cid"));
+                if (config == null || text(config, "url").isEmpty()) {
+                    if (owner != WebDavModule.HISTORY) throw new IllegalStateException("Missing source");
+                    continue;
+                }
+                src = source(config); binding = sourceBinding(generation, config);
+                suffix = stripSuffix(copy, integer(original, "cid"));
+                copy.remove("cid");
+            } else if (kind.equals("Keep")) {
+                copy.remove("cid");
+            } else if (kind.equals("Track")) {
+                String rawKey = text(copy, "key"); int at = rawKey.lastIndexOf(SYMBOL);
+                if (at >= 0) {
+                    try {
+                        int cid = Integer.parseInt(rawKey.substring(at + SYMBOL.length()));
+                        JsonObject config = configs.get(cid);
+                        if (config == null || text(config, "url").isEmpty()) throw new IllegalStateException("Missing track source");
+                        src = source(config); binding = sourceBinding(generation, config); suffix = stripSuffix(copy, cid);
+                    } catch (NumberFormatException ignored) { }
+                }
+            }
+            if (kind.equals("Config") && text(copy, "url").isEmpty()) throw new IllegalStateException("Missing source URL");
+            if (kind.equals("Device") && (text(copy, "uuid").isEmpty() || text(copy, "name").isEmpty())) throw new IllegalStateException("Missing device identity");
+            if (!key.equals(identity(kind, copy, src))) continue;
+            JsonObject payload = envelope(kind, copy, src, suffix);
+            WebDavItem item = new WebDavItem(key, owner, bytes(payload), number(copy, "time") + number(copy, "createTime"), binding);
+            if (matched != null) throw new IllegalStateException("Ambiguous portable identity");
+            matched = item;
+        }
+        return matched;
     }
     private String safeReason(Exception e) {
         if (e instanceof IllegalStateException || e instanceof IllegalArgumentException) return "local change, protected data, or invalid payload";

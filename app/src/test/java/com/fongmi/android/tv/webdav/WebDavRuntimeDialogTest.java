@@ -18,6 +18,18 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28, application=Application.class)
 public class WebDavRuntimeDialogTest {
+    @Test @Config(shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void savingAnUnchangedFormDoesNotCancelOrReplaceSavedOptions() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            RecoveryManagerShadow.busy=true;
+            Object result=invoke(f.dialog,"save",new Class<?>[0]);
+            assertEquals("unchanged form must save without I/O",Boolean.TRUE,result);
+            assertEquals(0,RecoveryManagerShadow.cancels);
+            assertTrue(RecoveryManagerShadow.busy);
+            assertSame(f.options,f.cached.get(null));
+        }
+    }
+
     @org.junit.Before public void initPreferences() {
         com.github.catvod.Init.set(RuntimeEnvironment.getApplication());
         com.fongmi.android.tv.playback.ViewingRecordSyncStore.setEnabled(true);
@@ -63,6 +75,70 @@ public class WebDavRuntimeDialogTest {
     public void recoveryMetadataWarningHasChineseCopy() throws Exception {
         assertRecoveryMetadataWarning("未能保存上次成功时间");
     }
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void inFlightSyncKeepsRunningCopyInsteadOfStaleCancelledResult() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            RecoveryManagerShadow.busy=true;
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},cancelledResult());
+            String status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(f.dialog.getString(R.string.webdav_running)));
+            assertFalse(status,status.contains(f.dialog.getString(R.string.webdav_cancelled)));
+        }
+    }
+
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void resumedDialogRestoresInFlightCopy() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            f.start();
+            assertTrue("fixture must hold an in-flight run",RecoveryManagerShadow.busy);
+            f.view.status.setText("stale-completion");
+            f.dialog.onResume();
+            String status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(f.dialog.getString(R.string.webdav_running)));
+        }
+    }
+
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void backgroundCancelledCompletionDoesNotReplaceLastResult() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            WebDavRunResult committed=new WebDavRunResult(true,7,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"WebDAV sync complete");
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},committed.withTransfers(1,2));
+            String before=f.view.status.getText().toString();
+            WebDavSyncManager.Callback observer=(WebDavSyncManager.Callback)f.dialogField("backgroundObserver").get(f.dialog);
+            observer.onComplete(cancelledResult());
+            assertEquals(before,f.view.status.getText().toString());
+        }
+    }
+
+    private static WebDavRunResult cancelledResult() {
+        return WebDavRunResult.failed("cancelled",new WebDavDiagnostic(WebDavDiagnostic.Stage.UNKNOWN,
+                WebDavDiagnostic.Reason.CANCELLED,0,WebDavDiagnostic.Etag.NOT_CHECKED));
+    }
+
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void zeroChangeSuccessSaysNothingNeededInsteadOfThreeZeros() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            WebDavRunResult idle=new WebDavRunResult(true,0,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"WebDAV sync complete");
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},idle.withTransfers(1,4));
+            String status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(f.dialog.getString(R.string.webdav_result_none)));
+            assertFalse("a zero-change run must not read as three zero counters",
+                    status.contains(f.dialog.getString(R.string.webdav_result,0,0,0)));
+            assertTrue(status,status.contains(f.dialog.getString(R.string.webdav_result_transfers,1,4)));
+        }
+    }
+
+    @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class})
+    public void changedRecordsStillReportExactCounts() throws Exception {
+        try (RecoveryFixture f=new RecoveryFixture()) {
+            WebDavRunResult changed=new WebDavRunResult(true,2,5,1,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"WebDAV sync complete");
+            invoke(f.dialog,"render",new Class<?>[]{WebDavRunResult.class},changed.withTransfers(3,7));
+            String status=f.view.status.getText().toString();
+            assertTrue(status,status.contains(f.dialog.getString(R.string.webdav_result,2,5,1)));
+            assertFalse(status,status.contains(f.dialog.getString(R.string.webdav_result_none)));
+        }
+    }
+
     private void assertRecoveryMetadataWarning(String expected) throws Exception {
         try (RecoveryFixture fixture=new RecoveryFixture()) {
             WebDavRunResult committed=new WebDavRunResult(true,7,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"recovery_metadata");
@@ -728,10 +804,12 @@ public class WebDavRuntimeDialogTest {
         assertTrue(binding.status.getText().toString().contains("Uploaded 7 · Downloaded 2 · Deleted 1"));
     }
     @Test @Config(qualifiers="en",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class}) public void englishRecordsAndFileContentTransfersUseSeparateUnits() throws Exception {
-        assertRecordAndTransferCounts("Records: Uploaded 606", "File-content transfers this run: Uploads 1 · Downloads 2");
+        android.content.Context ctx=RuntimeEnvironment.getApplication();
+        assertRecordAndTransferCounts(ctx.getString(R.string.webdav_result,606,0,0), ctx.getString(R.string.webdav_result_transfers,1,2));
     }
     @Test @Config(qualifiers="zh-rCN",shadows={RecoveryManagerShadow.class,RecoveryPermissionShadow.class}) public void chineseRecordsAndFileContentTransfersUseSeparateUnits() throws Exception {
-        assertRecordAndTransferCounts("条目：已上传 606 条", "本轮文件内容传输：上传 1 次 · 下载 2 次");
+        android.content.Context ctx=RuntimeEnvironment.getApplication();
+        assertRecordAndTransferCounts(ctx.getString(R.string.webdav_result,606,0,0), ctx.getString(R.string.webdav_result_transfers,1,2));
     }
     private void assertRecordAndTransferCounts(String records, String transfers) throws Exception {
         try (RecoveryFixture fixture=new RecoveryFixture()) {
@@ -752,7 +830,8 @@ public class WebDavRuntimeDialogTest {
         WebDavRunResult zero=new WebDavRunResult(true,0,0,0,java.util.Collections.emptyList(),java.util.Collections.emptyList(),"").withTransfers(0,0);
         invoke(dialog,"render",new Class<?>[]{WebDavRunResult.class},zero);
         status=view.status.getText().toString();
-        assertTrue(status,status.contains(context.getString(R.string.webdav_result,0,0,0)));
+        assertTrue(status,status.contains(context.getString(R.string.webdav_result_none)));
+        assertFalse(status,status.contains(context.getString(R.string.webdav_result,0,0,0)));
         assertTrue(status,status.contains(context.getString(R.string.webdav_result_transfers,0,0)));
 
         invoke(dialog,"render",new Class<?>[]{WebDavRunResult.class},legacy);
