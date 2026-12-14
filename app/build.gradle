@@ -86,6 +86,11 @@ android {
 
     testOptions {
         unitTests.includeAndroidResources = true
+        unitTests.all {
+            // conscrypt-android (AAR) shadows Robolectric's desktop conscrypt-openjdk-uber on
+            // the JVM unit-test classpath, causing UnsatisfiedLinkError for libconscrypt_jni.
+            systemProperty 'robolectric.conscryptMode', 'OFF'
+        }
     }
 
     // ASS rendering is part of normal builds; package the matching prebuilt ABI.
