@@ -12,51 +12,66 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class PyLoader {
 
-    private final ConcurrentHashMap<String, Spider> spiders;
+    private final SpiderRegistry spiders;
     private final Loader loader;
     private volatile String recent;
     private record Revision(Spider spider, String api, String digest) {}
     private final ConcurrentHashMap<String, Revision> revisions = new ConcurrentHashMap<>();
 
     public PyLoader() {
-        spiders = new ConcurrentHashMap<>();
-        loader = new Loader();
+        this(new Loader());
     }
 
-    public void clear() {
-        spiders.values().forEach(Spider::destroy);
-        spiders.clear();
+    PyLoader(PyLoader previous) {
+        this(previous.loader);
+    }
+
+    private PyLoader(Loader loader) {
+        spiders = new SpiderRegistry();
+        this.loader = loader;
+    }
+
+    Runnable retire() {
+        Runnable cleanup = spiders.retire();
         revisions.clear();
         recent = null;
+        return cleanup;
     }
 
+    public void clear() { retire().run(); }
+
     public void setRecent(String recent) {
-        this.recent = recent;
+        synchronized (spiders) {
+            if (!spiders.isClosed()) this.recent = recent;
+        }
     }
 
     public java.util.Set<String> activeKeys() {
-        return java.util.Set.copyOf(spiders.keySet());
+        return spiders.activeKeys();
     }
 
     public Spider getSpider(String key, String api, String ext) {
-        return SpiderInit.load(spiders, key, () -> loader.spider(api, PreloadSetting.isNextEpisodePreload()), spider -> {
+        return spiders.get(key, () -> loader.spider(api, PreloadSetting.isNextEpisodePreload()), spider -> {
             spider.siteKey = key;
             spider.init(App.get(), normalizeExt(ext));
         }, Throwable::printStackTrace);
     }
 
     byte[] verifiedPreloadScript(String key, String api) {
-        Spider active = spiders.get(key);
+        Spider active = spiders.getIfPresent(key);
         if (!(active instanceof com.fongmi.chaquo.Spider python)) return null;
         byte[] script = loader.verifiedPreloadScript(python, api);
-        if (script == null) { revisions.remove(key); return null; }
-        revisions.put(key, new Revision(active, api, digest(script)));
+        Revision revision = script == null ? null : new Revision(active, api, digest(script));
+        if (!spiders.ifActive(key, active, () -> {
+            if (revision == null) revisions.remove(key);
+            else revisions.put(key, revision);
+        })) return null;
         return script;
     }
 
     String currentPreloadRevision(String key, String api) {
         Revision revision = revisions.get(key);
-        return revision != null && revision.spider() == spiders.get(key) && revision.api().equals(api)
+        return revision != null && revision.spider() == spiders.getIfPresent(key) && revision.api().equals(api)
                 ? revision.digest() : null;
     }
 
@@ -79,7 +94,7 @@ public class PyLoader {
 
     public Object[] proxy(Map<String, String> params) throws Exception {
         if (recent == null) return null;
-        Spider spider = spiders.get(recent);
+        Spider spider = spiders.getIfPresent(recent);
         return spider != null ? spider.proxy(params) : null;
     }
 }

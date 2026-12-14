@@ -46,6 +46,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private final ThreadPoolExecutor executor;
     private final DexClassLoader dex;
     private final String api;
+    private final Module module;
 
     private QuickJSContext ctx;
     private JSObject jsObject;
@@ -58,9 +59,14 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private final Set<CompletableFuture<Object>> pendingCalls = ConcurrentHashMap.newKeySet();
 
     public Spider(String api, DexClassLoader dex) {
+        this(api, dex, Module.get());
+    }
+
+    public Spider(String api, DexClassLoader dex, Module module) {
         this.executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), runnable -> { Thread t = new Thread(runnable, "quickjs-spider"); t.setDaemon(true); return t; }, new ThreadPoolExecutor.AbortPolicy());
         this.api = api;
         this.dex = dex;
+        this.module = module != null ? module : Module.get();
     }
 
     private <T> Future<T> submit(Callable<T> callable) {
@@ -260,7 +266,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
 
             @Override
             public byte[] getModuleBytecode(String moduleName) {
-                return ctx.compileModule(Module.get().fetch(moduleName), moduleName);
+                return ctx.compileModule(module.fetch(moduleName), moduleName);
             }
         });
     }
@@ -277,7 +283,7 @@ public class Spider extends com.github.catvod.crawler.Spider {
     private void createObj() {
         String spider = "__JS_SPIDER__";
         String global = "globalThis." + spider;
-        String content = Module.get().fetch(api);
+        String content = module.fetch(api);
         cat = content.contains("__jsEvalReturn");
         ctx.evaluateModule(content.replace(spider, global), api);
         ctx.evaluateModule(String.format(Asset.read("js/lib/spider.js"), api));

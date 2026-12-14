@@ -116,3 +116,16 @@ Before changing code, locks, build scripts, patches, artifacts, or runtime behav
 ## 9. Enforcement boundary
 
 `AGENTS.md` is an instruction layer, not a security boundary. The task guard only enforces declared paths, protected initial dirty files, branch/HEAD stability, atomic task commits, and recovery tags when invoked. It does not enforce elapsed time, cycle counts, changed-file limits, checkpoints, replans, or state archives. Git hooks are not the primary mechanism because ordinary clones do not reliably enable tracked hooks and client hooks can be bypassed. CI remains the correct place for organization-wide mandatory checks.
+
+### Rule-to-Enforcement Table
+
+| Rule | Enforced by |
+| --- | --- |
+| Do not leave AGP/CMake `.cxx/` caches polluting `git status` or `task_guard` | `.gitignore` (`.cxx/`) + `python3 scripts/check_repo_invariants.py` (local & `.github/workflows/ci-checks.yml`) |
+| `task_guard.sh finish` must stage explicitly declared `--scope` files even under gitignored `docs/` while rejecting out-of-scope and protected drift | `.codex/scripts/task_guard.sh` (`list_scoped_ignored_new` + `git check-ignore --no-index`) |
+| `BaseLoader.get()`, `clear()`, and non-Python/JS queries must not eagerly start Chaquopy/QuickJS native runtimes | `BaseLoader.OwnerSet` lazy `py()`/`js()` + `CrawlerLoaderOwnershipTest` (`typeFourRevisionHashesApiAndExtensionWithoutStartingLoaders`, `baseLoaderClearAndQueryDoNotStartPythonOrQuickJsBeforeUse`) |
+| Shared Robolectric/JVM tests must live once in `app/src/test`, not byte-duplicated in `testLeanback` and `testMobile` | `python3 scripts/check_repo_invariants.py` (`check_duplicate_flavor_tests`, local & CI) |
+| JVM and AndroidTest sources must not `import javax.tools.*` directly (missing on Android compile classpath) | `python3 scripts/check_repo_invariants.py` (`check_javax_tools_imports`, local & CI) |
+| Framework imports must match their test source-set dependencies; native tests use the existing `InstrumentationRegistry`/`startActivitySync` pattern unless additional artifacts are declared | `check_test_framework_dependencies` + `scripts/tests/test_agent_verification.py` (local & CI); checks shared Robolectric and AndroidTest core/ext-junit imports |
+| Keep the original exit status when tailing logs or cleaning up. For `adb shell am instrument`, also require a positive test count and no failure marker. | `python3 scripts/run_logged_check.py --log FILE [--mode instrument] [--cleanup COMMAND ...] -- COMMAND ...` and `scripts/tests/test_agent_verification.py` (local & CI) |
+| Canonical `.codex/skills/upstream-integration-governor/` and `webhome-devkit/skills/upstream-integration-governor/` must stay byte-identical | `python3 scripts/check_repo_invariants.py` (`check_skill_mirror`, local & CI) |

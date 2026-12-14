@@ -6425,7 +6425,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         setSizeText();
         updateVideoHeight();
         applyResizeMode(getScale());
-        checkOrientation();
+        checkOrientation(size);
         logVideoFrame("onSizeChanged after size=" + size.width + "x" + size.height);
     }
 
@@ -6514,11 +6514,11 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         if (position > 0) player().seekTo(position);
     }
 
-    private void checkOrientation() {
-        if (isFullscreen() && !isRotate() && player().isPortrait()) {
+    private void checkOrientation(VideoSize size) {
+        if (isFullscreen() && !isRotate() && size.height > size.width) {
             setRequestedOrientation(PlaybackOrientation.getPortraitVideoSizeOrientation());
             setRotate(true);
-        } else if (isFullscreen() && isRotate() && player().isLandscape()) {
+        } else if (isFullscreen() && isRotate() && size.width > size.height) {
             setRequestedOrientation(PlaybackOrientation.getLandscapeVideoSizeOrientation());
             setRotate(false);
         }

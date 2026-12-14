@@ -14,9 +14,11 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.ui.PlayerView;
 import androidx.viewbinding.ViewBinding;
 
@@ -181,6 +183,114 @@ public class PlaybackLifecycleOwnershipTest {
         assertEquals("Service must shut down once last client leaves", 1, service.shutdownCalls);
     }
 
+    @Test
+    public void playerManagerReadsLiveVideoSizeFromCurrentPlayer() {
+        PlayerManager manager = newService("key").player();
+        assertEquals(0, manager.getVideoWidth());
+        assertEquals(0, manager.getVideoHeight());
+        setSnapshot(manager, Player.STATE_READY, new VideoSize(1920, 1080));
+        assertEquals(1920, manager.getVideoWidth());
+        assertEquals(1080, manager.getVideoHeight());
+        setSnapshot(manager, Player.STATE_READY, new VideoSize(720, 1280));
+        assertEquals(720, manager.getVideoWidth());
+        assertEquals(1280, manager.getVideoHeight());
+        assertTrue(manager.isPortrait());
+        assertFalse(manager.isLandscape());
+    }
+
+    @Test
+    public void playbackActivityRestoresStateAndVideoSizeOnReactivationAndPrepareForOwnerOnly() {
+        TestPlaybackService service = newService("key");
+        setSnapshot(service.player(), Player.STATE_READY, new VideoSize(1280, 720));
+        ActivityController<TestPlaybackActivity> firstCtrl = newHost("key").create().start().resume();
+        TestPlaybackActivity first = firstCtrl.get();
+        connect(first, service);
+        first.stateChanges.clear();
+        first.playingChanges.clear();
+        first.sizeChanges.clear();
+        first.tracksChangedCount = 0;
+        firstCtrl.pause().stop().start().resume();
+        assertTrue(first.stateChanges.contains(Player.STATE_READY));
+        assertTrue(first.playingChanges.contains(Boolean.TRUE));
+        assertEquals(1, first.sizeChanges.size());
+        assertEquals(1280, first.sizeChanges.get(0).width);
+        assertEquals(720, first.sizeChanges.get(0).height);
+        assertEquals(1, first.tracksChangedCount);
+
+        first.sizeChanges.clear();
+        PlaybackService.PlayerCallback callback = ReflectionHelpers.getField(first, "mPlayerCallback");
+        callback.onPrepare();
+        assertEquals(1, first.sizeChanges.size());
+        assertEquals(1280, first.sizeChanges.get(0).width);
+
+        connect(newHost("key").create().start().get(), service);
+        first.sizeChanges.clear();
+        first.tracksChangedCount = 0;
+        callback.onPrepare();
+        callback.onTracksChanged();
+        assertTrue(first.sizeChanges.isEmpty());
+        assertEquals(0, first.tracksChangedCount);
+    }
+
+    @Test
+    public void restoringEndedPlaybackDoesNotDispatchAnotherEndTransition() {
+        TestPlaybackService service = newService("key");
+        setSnapshot(service.player(), Player.STATE_READY, new VideoSize(1280, 720));
+        ActivityController<TestPlaybackActivity> host = newHost("key").create().start().resume();
+        TestPlaybackActivity activity = host.get();
+        connect(activity, service);
+        setSnapshot(service.player(), Player.STATE_ENDED, new VideoSize(1280, 720));
+        activity.onPlaybackStateChanged(Player.STATE_ENDED);
+        host.pause().stop().start().resume();
+        assertEquals(1, Collections.frequency(activity.stateChanges, Player.STATE_ENDED));
+    }
+
+    @Test
+    public void callbacksRequireActiveBindingEvenForSameKey() {
+        TestPlaybackService service = newService("key");
+        setSnapshot(service.player(), Player.STATE_READY, new VideoSize(1280, 720));
+        TestPlaybackActivity host = newHost("key").create().get();
+        connect(host, service);
+        PlaybackService.PlayerCallback callback = ReflectionHelpers.getField(host, "mPlayerCallback");
+        callback.onTracksChanged();
+        callback.onPrepare();
+        host.onVideoSizeChanged(new VideoSize(720, 1280));
+        host.onPlaybackStateChanged(Player.STATE_ENDED);
+        assertEquals(0, host.tracksChangedCount);
+        assertTrue(host.sizeChanges.isEmpty());
+        assertTrue(host.stateChanges.isEmpty());
+    }
+
+    @Test
+    public void delayedSizeCannotReplaceCurrentPlayerDimensions() {
+        TestPlaybackService service = newService("key");
+        setSnapshot(service.player(), Player.STATE_READY, new VideoSize(720, 1280));
+        TestPlaybackActivity host = newHost("key").create().start().get();
+        connect(host, service);
+        host.onVideoSizeChanged(new VideoSize(1920, 1080));
+        assertEquals(720, host.sizeChanges.get(host.sizeChanges.size() - 1).width);
+    }
+
+
+    private static void setSnapshot(PlayerManager manager, int state, VideoSize size) {
+        ReflectionHelpers.setField(manager, "player", new ForwardingPlayer(manager.getPlayer()) {
+            @Override
+            public int getPlaybackState() {
+                return state;
+            }
+
+            @Override
+            public boolean isPlaying() {
+                return state == Player.STATE_READY;
+            }
+
+            @Override
+            public VideoSize getVideoSize() {
+                return size;
+            }
+        });
+    }
+
     public static class TestApp extends App {
         @Override
         public void onCreate() {
@@ -221,6 +331,10 @@ public class PlaybackLifecycleOwnershipTest {
     public static class TestPlaybackActivity extends PlaybackActivity {
         String playbackKey = "key";
         int serviceConnectedCount;
+        int tracksChangedCount;
+        final List<Integer> stateChanges = new ArrayList<>();
+        final List<Boolean> playingChanges = new ArrayList<>();
+        final List<VideoSize> sizeChanges = new ArrayList<>();
         final PlaybackService.NavigationCallback navCallback = new PlaybackService.NavigationCallback() { };
         private FrameLayout root;
         private PlayerView exoView;
@@ -278,6 +392,22 @@ public class PlaybackLifecycleOwnershipTest {
 
         @Override
         public void onStateChanged(int state) {
+            stateChanges.add(state);
+        }
+
+        @Override
+        protected void onPlayingChanged(boolean isPlaying) {
+            playingChanges.add(isPlaying);
+        }
+
+        @Override
+        protected void onSizeChanged(VideoSize size) {
+            sizeChanges.add(size);
+        }
+
+        @Override
+        protected void onTracksChanged() {
+            tracksChangedCount++;
         }
     }
 }

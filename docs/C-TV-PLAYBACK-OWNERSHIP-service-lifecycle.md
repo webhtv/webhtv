@@ -38,3 +38,31 @@ PlaybackActivity.initView 可延迟首帧绑定。原 onServiceConnected 直接 
 - 未测范围：离线 JVM/Robolectric 验收，未在真机/车机上实测 Android Auto 外部浏览器重绑与真机多任务切页。
 - 回滚锚点：基线 `6bd82bf27d3877a9a32af9efc48532c02e7d05a0`，合入后可直接 `git revert` 本次原子提交。
 - 下一步：已通过 `task_guard.sh finish` 完成本地原子提交与恢复标签。
+
+## Checkpoint 2（2026-12-14 #151 播放状态与尺寸归属恢复）
+
+- 目标与范围：窄适配 FongMi/TV #151（`6e9dd1bb3065d205dfe4774add9578ea2e52ea2f`），仅修改 `PlayerManager.java`、`PlaybackActivity.java`、`mobile/VideoActivity.java`、`PlaybackLifecycleOwnershipTest.java` 及本记录/总台账；不引入上游新 `TrackManager`、`BrowserWebView` 或 `ExoCommand`。
+- 关键改动：
+  - `PlayerManager.getVideoWidth()` / `getVideoHeight()` 直接读取当前 `player.getVideoSize()`（移除过期的 `videoSize` 缓存字段），`start(...)` 入口补 `stopParse()` 防止过期解析覆盖新起播。
+  - `PlaybackActivity` 新增 `syncPlaybackState()`（在 `onControllerConnected()` 与 `activateService()` 后同步当前播放状态、播放中标志、已知视频尺寸与轨道），在 `mPlayerCallback.onPrepare()` 中为当前 owner 恢复已知视频尺寸；`isIdle()`/`isEnded()`/`isBuffering()` 改为优先读当前活跃 `player` 并判空；`surfaceHolderSize()` 补 `frame`/`surface` 空保护。
+  - `mobile/VideoActivity.onSizeChanged(VideoSize)` 将实时 `size` 直接传入 `checkOrientation(VideoSize)`，避免依赖过期尺寸。
+- 红-绿验证：修复前 `playerManagerReadsLiveVideoSizeFromCurrentPlayer` 失败（返回 0 而非 1920），且 `surfaceHolderSize()` 在未创建 Surface 时触发 `NullPointerException`；修复后双端全绿。
+- 最终离线验证（JDK 21 / Gradle 9.5.1 / ARM64）：
+  - `:app:compileLeanbackArm64_v8aDebugJavaWithJavac` 与 `:app:compileMobileArm64_v8aDebugJavaWithJavac` 通过。
+  - `PlaybackLifecycleOwnershipTest`：Leanback **5/5**、Mobile **5/5**（0 失败 / 0 错误 / 0 跳过）。
+  - `python3 scripts/check_repo_invariants.py`：`PASS: all repository invariants satisfied`。
+- 未测范围：离线 JVM/Robolectric 验收，未做真机横竖屏切换与多任务后台恢复实播。
+- 回滚锚点：基线 `4faa8f0dddd0ab1aa6bced23f4c44172f2110116`，可直接 `git revert` 本次原子提交。
+
+### #151 复核与补测（2026-12-14）
+
+初版 `19d5cf62cd67411cc530f4f47fe872e12f00aefc` 的恢复路径会重放片尾。双端 VideoActivity.onStateChanged 调用 checkEnded(true)，LiveActivity 和电视 CastActivity 也会处理结束。新增 Robolectric 用例复现一次片尾收到三次、未激活同键页收到轨道、迟到 1920 覆盖当前 720 和返回重复同步。
+
+- A 级依据 [FongMi/TV #151](https://github.com/FongMi/TV/commit/6e9dd1bb3065d205dfe4774add9578ea2e52ea2f) 将播放归属、尺寸同步和片尾处理一起调整，六处均为生产文件。本地保留现有视图绑定、音频后台及 PiP 策略。
+- A 级依据 `third_party/media-lock.json` 锁定的 `fish2018/webhtv@e3e922d5c01bc0b564849940fe589daf37360d15`，`libraries/common/.../Player.java` 约定未知尺寸为零，`libraries/ui/.../PlayerView.java` 绑定已播放的视频时主动读取尺寸，`libraries/test_session_current/.../MediaControllerTest.getVideoSize_returnsVideoSizeOfPlayerInSession` 验证了会话尺寸读取。只读现有依赖源码，未运行其仪器测试。
+- 保持初版会重复派发，照搬上游依赖独立的结束分发器。本次在共享 PlaybackActivity 校验服务绑定与媒体键，从当前播放器恢复已知尺寸，跳过合成片尾并保留正常结束事件。只在激活时补发界面状态，保持现有轨道偏好、播放进度和输出策略。无新增依赖、ABI 或持久化改动。验收要求双端通过同键接管、迟到尺寸、片尾一次与后台返回回归。
+- 保持初版会重复派发，照搬上游依赖独立的结束分发器。本次在共享 PlaybackActivity 校验服务绑定与媒体键，从当前播放器恢复已知尺寸，跳过合成片尾并保留正常结束事件。只在激活时补发界面状态，保持现有轨道偏好、播放进度和输出策略。无新增依赖、ABI 或持久化改动。验收要求双端通过同键接管、迟到尺寸、片尾一次与后台返回回归。
+
+- 离线验证（JDK 21 / Gradle 9.5.1 / ARM64）：Leanback 4 类 **60/60**（`PlaybackLifecycleOwnershipTest` 8、`TvSeekOwnershipIntegrationTest` 5、`VideoDanmakuOwnershipTest` 23、`VideoPlaybackDetailsTest` 24），Mobile 2 类 **27/27**（`PlaybackLifecycleOwnershipTest` 8、`VideoPlaybackDetailsTest` 19），总计 **87/87**；双端 ARM64 Debug 编译、`check_repo_invariants.py` 与 `verify_upstream_checkpoint.sh --strict` 均通过。
+- 未测范围：真机/模拟器实播、多任务横竖屏切换与片尾连续切集。
+- 回滚锚点：本次提交可在本地 `git revert`，与 `19d5cf62cd67411cc530f4f47fe872e12f00aefc` 共同覆盖 #151；基线 `4faa8f0dddd0ab1aa6bced23f4c44172f2110116`。
