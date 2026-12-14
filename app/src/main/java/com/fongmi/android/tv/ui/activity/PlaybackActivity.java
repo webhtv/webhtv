@@ -169,15 +169,22 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected boolean isIdle() {
-        return mController.getPlaybackState() == Player.STATE_IDLE;
+        return isPlaybackState(Player.STATE_IDLE);
     }
 
     protected boolean isEnded() {
-        return mController.getPlaybackState() == Player.STATE_ENDED;
+        return isPlaybackState(Player.STATE_ENDED);
     }
 
     protected boolean isBuffering() {
-        return mController.getPlaybackState() == Player.STATE_BUFFERING;
+        return isPlaybackState(Player.STATE_BUFFERING);
+    }
+
+    private boolean isPlaybackState(int state) {
+        PlayerManager manager = mService == null ? null : player();
+        Player current = manager == null ? mController : manager.getPlayer();
+        if (current == null) current = mController;
+        return current != null && current.getPlaybackState() == state;
     }
 
     protected boolean isPaused() {
@@ -405,9 +412,22 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             getSeekView().setPlayer(mController);
             onControllerReady(mController);
             mController.addListener(this);
+            syncPlaybackState();
         } catch (Exception ignored) {
         }
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "controller connected cost=%dms key=%s", System.currentTimeMillis() - start, getPlaybackKey());
+    }
+
+    private void syncPlaybackState() {
+        if (mService == null || !isOwner()) return;
+        PlayerManager manager = player();
+        Player current = manager == null ? null : manager.getPlayer();
+        if (current == null) return;
+        onPlaybackStateChanged(current.getPlaybackState());
+        onIsPlayingChanged(current.isPlaying());
+        VideoSize size = current.getVideoSize();
+        if (size != null) onVideoSizeChanged(size);
+        onTracksChanged();
     }
 
     private PendingIntent buildSessionIntent() {
@@ -530,7 +550,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private static String surfaceHolderSize(View view) {
         if (!(view instanceof SurfaceView surfaceView)) return "n/a";
         android.graphics.Rect frame = surfaceView.getHolder().getSurfaceFrame();
-        return frame.width() + "x" + frame.height() + "/valid=" + surfaceView.getHolder().getSurface().isValid();
+        android.view.Surface surface = surfaceView.getHolder().getSurface();
+        String size = frame == null ? "null" : frame.width() + "x" + frame.height();
+        return size + "/valid=" + (surface != null && surface.isValid());
     }
 
     private void syncShutter() {
@@ -664,7 +686,12 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
         @Override
         public void onPrepare() {
-            if (isOwner()) PlaybackActivity.this.onPrepare();
+            if (!isOwner()) return;
+            PlayerManager manager = player();
+            Player current = manager == null ? null : manager.getPlayer();
+            VideoSize size = current == null ? null : current.getVideoSize();
+            if (size != null) onVideoSizeChanged(size);
+            PlaybackActivity.this.onPrepare();
         }
 
         @Override
@@ -884,6 +911,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             serviceInitialized = true;
             onServiceConnected();
         }
+        syncPlaybackState();
     }
 
     @Override

@@ -38,3 +38,18 @@ PlaybackActivity.initView 可延迟首帧绑定。原 onServiceConnected 直接 
 - 未测范围：离线 JVM/Robolectric 验收，未在真机/车机上实测 Android Auto 外部浏览器重绑与真机多任务切页。
 - 回滚锚点：基线 `6bd82bf27d3877a9a32af9efc48532c02e7d05a0`，合入后可直接 `git revert` 本次原子提交。
 - 下一步：已通过 `task_guard.sh finish` 完成本地原子提交与恢复标签。
+
+## Checkpoint 2（2026-12-14 #151 播放状态与尺寸归属恢复）
+
+- 目标与范围：窄适配 FongMi/TV #151（`6e9dd1bb3065d205dfe4774add9578ea2e52ea2f`），仅修改 `PlayerManager.java`、`PlaybackActivity.java`、`mobile/VideoActivity.java`、`PlaybackLifecycleOwnershipTest.java` 及本记录/总台账；不引入上游新 `TrackManager`、`BrowserWebView` 或 `ExoCommand`。
+- 关键改动：
+  - `PlayerManager.getVideoWidth()` / `getVideoHeight()` 直接读取当前 `player.getVideoSize()`（移除过期的 `videoSize` 缓存字段），`start(...)` 入口补 `stopParse()` 防止过期解析覆盖新起播。
+  - `PlaybackActivity` 新增 `syncPlaybackState()`（在 `onControllerConnected()` 与 `activateService()` 后同步当前播放状态、播放中标志、已知视频尺寸与轨道），在 `mPlayerCallback.onPrepare()` 中为当前 owner 恢复已知视频尺寸；`isIdle()`/`isEnded()`/`isBuffering()` 改为优先读当前活跃 `player` 并判空；`surfaceHolderSize()` 补 `frame`/`surface` 空保护。
+  - `mobile/VideoActivity.onSizeChanged(VideoSize)` 将实时 `size` 直接传入 `checkOrientation(VideoSize)`，避免依赖过期尺寸。
+- 红-绿验证：修复前 `playerManagerReadsLiveVideoSizeFromCurrentPlayer` 失败（返回 0 而非 1920），且 `surfaceHolderSize()` 在未创建 Surface 时触发 `NullPointerException`；修复后双端全绿。
+- 最终离线验证（JDK 21 / Gradle 9.5.1 / ARM64）：
+  - `:app:compileLeanbackArm64_v8aDebugJavaWithJavac` 与 `:app:compileMobileArm64_v8aDebugJavaWithJavac` 通过。
+  - `PlaybackLifecycleOwnershipTest`：Leanback **5/5**、Mobile **5/5**（0 失败 / 0 错误 / 0 跳过）。
+  - `python3 scripts/check_repo_invariants.py`：`PASS: all repository invariants satisfied`。
+- 未测范围：离线 JVM/Robolectric 验收，未做真机横竖屏切换与多任务后台恢复实播。
+- 回滚锚点：基线 `4faa8f0dddd0ab1aa6bced23f4c44172f2110116`，可直接 `git revert` 本次原子提交。
