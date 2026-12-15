@@ -1,0 +1,1068 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/shape_shell_proxy_dialog"
+    android:orientation="vertical"
+    android:paddingStart="14dp"
+    android:paddingTop="12dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="12dp">
+
+    <androidx.appcompat.widget.LinearLayoutCompat
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="@string/setting_debug_log"
+                android:textColor="@color/webhtv_color_on_surface"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/headerStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textColor="@color/webhtv_color_on_surface_variant"
+                android:textSize="12sp"
+                tools:text="记录中 · 218 条 · 64 KB" />
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/recordingBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/shape_debug_log_badge"
+            android:includeFontPadding="false"
+            android:paddingStart="9dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="4dp"
+            android:textColor="@color/webhtv_color_on_success_container"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            tools:text="记录中" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnMinimize"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="34dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:text="@string/debug_log_minimize"
+            android:textColor="@color/dialog_outlined_button_text"
+            android:textSize="12sp"
+            app:backgroundTint="@color/dialog_outlined_button_bg"
+            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+    </androidx.appcompat.widget.LinearLayoutCompat>
+
+    <com.google.android.material.button.MaterialButtonToggleGroup
+        android:id="@+id/tabGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        app:selectionRequired="true"
+        app:singleSelection="true">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/tabLogs"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:minHeight="38dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:singleLine="true"
+            android:text="@string/debug_log_tab_logs"
+            android:textColor="@color/dialog_toggle_button_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/dialog_toggle_button_bg"
+            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/tabControls"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:minHeight="38dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:singleLine="true"
+            android:text="@string/debug_log_tab_controls"
+            android:textColor="@color/dialog_toggle_button_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/dialog_toggle_button_bg"
+            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/tabExport"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:minHeight="38dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:singleLine="true"
+            android:text="@string/debug_log_tab_export"
+            android:textColor="@color/dialog_toggle_button_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/dialog_toggle_button_bg"
+            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+    </com.google.android.material.button.MaterialButtonToggleGroup>
+
+    <FrameLayout
+        android:id="@+id/pages"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="1">
+
+        <!-- Tab 1: Live In-App Log Viewer -->
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/pageLogs"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fillViewport="false"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <com.google.android.material.button.MaterialButtonToggleGroup
+                    android:id="@+id/filterGroup"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/chipAll"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:minWidth="52dp"
+                        android:minHeight="34dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/debug_log_filter_all"
+                        android:textColor="@color/dialog_toggle_button_text"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/dialog_toggle_button_bg"
+                        app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/chipError"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:minWidth="52dp"
+                        android:minHeight="34dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/debug_log_filter_error"
+                        android:textColor="@color/dialog_toggle_button_text"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/dialog_toggle_button_bg"
+                        app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/chipDiag"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:minWidth="52dp"
+                        android:minHeight="34dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/debug_log_filter_diag"
+                        android:textColor="@color/dialog_toggle_button_text"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/dialog_toggle_button_bg"
+                        app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/chipPlayer"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:minWidth="52dp"
+                        android:minHeight="34dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/debug_log_filter_player"
+                        android:textColor="@color/dialog_toggle_button_text"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/dialog_toggle_button_bg"
+                        app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/chipNetwork"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:minWidth="52dp"
+                        android:minHeight="34dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/debug_log_filter_network"
+                        android:textColor="@color/dialog_toggle_button_text"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/dialog_toggle_button_bg"
+                        app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/chipConsole"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:minWidth="52dp"
+                        android:minHeight="34dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/debug_log_filter_console"
+                        android:textColor="@color/dialog_toggle_button_text"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/dialog_toggle_button_bg"
+                        app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/chipApi"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:minWidth="52dp"
+                        android:minHeight="34dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/debug_log_filter_api"
+                        android:textColor="@color/dialog_toggle_button_text"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/dialog_toggle_button_bg"
+                        app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/chipSystem"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:minWidth="52dp"
+                        android:minHeight="34dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:text="@string/debug_log_filter_system"
+                        android:textColor="@color/dialog_toggle_button_text"
+                        android:textSize="12sp"
+                        app:backgroundTint="@color/dialog_toggle_button_bg"
+                        app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                </com.google.android.material.button.MaterialButtonToggleGroup>
+
+            </HorizontalScrollView>
+
+            <androidx.appcompat.widget.LinearLayoutCompat
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/shape_debug_log_panel"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="4dp">
+
+                    <EditText
+                        android:id="@+id/searchInput"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@android:color/transparent"
+                        android:hint="@string/debug_log_search_hint"
+                        android:imeOptions="actionSearch"
+                        android:importantForAutofill="no"
+                        android:inputType="textNoSuggestions"
+                        android:singleLine="true"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textColorHint="@color/webhtv_color_on_surface_variant"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnClearSearch"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="×"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="16sp"
+                        android:visibility="gone" />
+
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPause"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="36dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:singleLine="true"
+                    android:text="@string/debug_log_pause"
+                    android:textColor="@color/dialog_outlined_button_text"
+                    android:textSize="12sp"
+                    app:backgroundTint="@color/dialog_outlined_button_bg"
+                    app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRawMode"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="4dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="36dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:singleLine="true"
+                    android:text="@string/debug_log_mode_raw"
+                    android:textColor="@color/dialog_outlined_button_text"
+                    android:textSize="12sp"
+                    app:backgroundTint="@color/dialog_outlined_button_bg"
+                    app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBottom"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="4dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="36dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:singleLine="true"
+                    android:text="@string/debug_log_scroll_bottom"
+                    android:textColor="@color/dialog_outlined_button_text"
+                    android:textSize="12sp"
+                    app:backgroundTint="@color/dialog_outlined_button_bg"
+                    app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+            </androidx.appcompat.widget.LinearLayoutCompat>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/shape_debug_log_panel"
+                android:padding="6dp">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/logList"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:scrollbars="vertical" />
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/emptyState"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="20dp"
+                    android:visibility="gone">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/emptyMessage"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:lineSpacingMultiplier="1.2"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="14sp"
+                        tools:text="暂无匹配日志" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnEmptyAction"
+                        style="@style/Widget.Material3.Button"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="12dp"
+                        android:textColor="@color/dialog_primary_button_text"
+                        android:visibility="gone"
+                        app:backgroundTint="@color/dialog_primary_button_bg"
+                        tools:text="立即开启采集" />
+
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+            </FrameLayout>
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+        <!-- Tab 2: Capture & Diagnostics Controls -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/pageControls"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:overScrollMode="never"
+            android:visibility="gone">
+
+            <androidx.appcompat.widget.LinearLayoutCompat
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="4dp">
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/shape_debug_log_panel"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchCapture"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:focusable="true"
+                        android:text="@string/debug_log_capture_toggle"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingMultiplier="1.2"
+                        android:text="@string/debug_log_capture_hint"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="12sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchVerbose"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:focusable="true"
+                        android:text="@string/debug_log_verbose_toggle"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="14sp" />
+
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/shape_debug_log_panel"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/debug_log_diag_section_title"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/diagStatusText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="12sp"
+                        tools:text="暂无播放 · 标准记录" />
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnMark"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_mark_incident"
+                            android:textColor="@color/dialog_primary_button_text"
+                            android:textSize="12sp"
+                            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnDeepStart"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_deep_start"
+                            android:textColor="@color/dialog_tonal_button_text"
+                            android:textSize="12sp"
+                            app:backgroundTint="@color/dialog_tonal_button_bg" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnDeepStop"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_deep_stop"
+                            android:textColor="@color/dialog_outlined_button_text"
+                            android:textSize="12sp"
+                            app:backgroundTint="@color/dialog_outlined_button_bg"
+                            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    </androidx.appcompat.widget.LinearLayoutCompat>
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/felStatusText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="12sp"
+                        tools:text="FEL 绑定对照：当前播放不支持对照" />
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:id="@+id/felActions"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnFelStart"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_fel_start"
+                            android:textColor="@color/dialog_outlined_button_text"
+                            android:textSize="12sp"
+                            app:backgroundTint="@color/dialog_outlined_button_bg"
+                            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnFelStop"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_fel_stop"
+                            android:textColor="@color/dialog_outlined_button_text"
+                            android:textSize="12sp"
+                            app:backgroundTint="@color/dialog_outlined_button_bg"
+                            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    </androidx.appcompat.widget.LinearLayoutCompat>
+
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/shape_debug_log_panel"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/debug_log_categories_title"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:id="@+id/categoryContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="vertical" />
+
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/shape_debug_log_panel"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/debug_log_storage_title"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/healthSummaryText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingMultiplier="1.25"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="12sp"
+                        tools:text="内存窗口：218 条 · 轮转磁盘：64 KB / 16 MB" />
+
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+            </androidx.appcompat.widget.LinearLayoutCompat>
+
+        </androidx.core.widget.NestedScrollView>
+
+        <!-- Tab 3: Export, Share & LAN QR Console -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/pageExport"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fillViewport="true"
+            android:overScrollMode="never"
+            android:visibility="gone">
+
+            <androidx.appcompat.widget.LinearLayoutCompat
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="4dp">
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/shape_debug_log_panel"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/debug_log_direct_export_title"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:lineSpacingMultiplier="1.2"
+                        android:text="@string/debug_log_direct_export_hint"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="12sp" />
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnShareTxt"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_share_txt"
+                            android:textColor="@color/dialog_primary_button_text"
+                            android:textSize="13sp"
+                            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnShareZip"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_share_zip"
+                            android:textColor="@color/dialog_tonal_button_text"
+                            android:textSize="13sp"
+                            app:backgroundTint="@color/dialog_tonal_button_bg" />
+
+                    </androidx.appcompat.widget.LinearLayoutCompat>
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSaveLocal"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_save_local"
+                            android:textColor="@color/dialog_outlined_button_text"
+                            android:textSize="13sp"
+                            app:backgroundTint="@color/dialog_outlined_button_bg"
+                            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCopyLogs"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_copy_recent"
+                            android:textColor="@color/dialog_outlined_button_text"
+                            android:textSize="13sp"
+                            app:backgroundTint="@color/dialog_outlined_button_bg"
+                            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    </androidx.appcompat.widget.LinearLayoutCompat>
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/exportFeedback"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:lineSpacingMultiplier="1.2"
+                        android:textColor="@color/webhtv_color_primary"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/shape_debug_log_panel"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/debug_log_lan_title"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchLanShare"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:focusable="true"
+                        android:text="@string/debug_log_lan_share_toggle"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="14sp" />
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/lanShareStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="@string/debug_log_lan_share_off"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="12sp" />
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:id="@+id/lanQrImage"
+                            android:layout_width="116dp"
+                            android:layout_height="116dp"
+                            android:background="@color/webhtv_color_surface_container_lowest"
+                            android:contentDescription="@string/debug_log_qr_desc"
+                            android:padding="6dp"
+                            android:scaleType="fitCenter" />
+
+                        <androidx.appcompat.widget.LinearLayoutCompat
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <com.google.android.material.textview.MaterialTextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:lineSpacingMultiplier="1.2"
+                                android:text="@string/debug_log_lan_qr_hint"
+                                android:textColor="@color/webhtv_color_on_surface_variant"
+                                android:textSize="12sp" />
+
+                            <com.google.android.material.textview.MaterialTextView
+                                android:id="@+id/lanUrlText"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:fontFamily="monospace"
+                                android:textColor="@color/webhtv_color_on_surface"
+                                android:textIsSelectable="true"
+                                android:textSize="12sp"
+                                tools:text="局域网：http://192.168.50.3:9978/debug/logs" />
+
+                            <com.google.android.material.textview.MaterialTextView
+                                android:id="@+id/localUrlText"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:fontFamily="monospace"
+                                android:textColor="@color/webhtv_color_on_surface_variant"
+                                android:textIsSelectable="true"
+                                android:textSize="11sp"
+                                tools:text="本机：http://127.0.0.1:9978/debug/logs" />
+
+                        </androidx.appcompat.widget.LinearLayoutCompat>
+
+                    </androidx.appcompat.widget.LinearLayoutCompat>
+
+                    <androidx.appcompat.widget.LinearLayoutCompat
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCopyLan"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_copy_url"
+                            android:textColor="@color/dialog_outlined_button_text"
+                            android:textSize="12sp"
+                            app:backgroundTint="@color/dialog_outlined_button_bg"
+                            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnCopyTxtUrl"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_copy_txt_url"
+                            android:textColor="@color/dialog_outlined_button_text"
+                            android:textSize="12sp"
+                            app:backgroundTint="@color/dialog_outlined_button_bg"
+                            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnOpenBrowser"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:paddingStart="6dp"
+                            android:paddingEnd="6dp"
+                            android:singleLine="true"
+                            android:text="@string/debug_log_open_browser"
+                            android:textColor="@color/dialog_outlined_button_text"
+                            android:textSize="12sp"
+                            app:backgroundTint="@color/dialog_outlined_button_bg"
+                            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+                    </androidx.appcompat.widget.LinearLayoutCompat>
+
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+            </androidx.appcompat.widget.LinearLayoutCompat>
+
+        </androidx.core.widget.NestedScrollView>
+
+    </FrameLayout>
+
+    <androidx.appcompat.widget.LinearLayoutCompat
+        android:id="@+id/actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFooterMark"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:singleLine="true"
+            android:text="@string/debug_log_footer_mark"
+            android:textColor="@color/dialog_tonal_button_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/dialog_tonal_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFooterExport"
+            style="@style/Widget.Material3.Button"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:singleLine="true"
+            android:text="@string/debug_log_footer_export"
+            android:textColor="@color/dialog_primary_button_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFooterClear"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:singleLine="true"
+            android:text="@string/debug_log_footer_clear"
+            android:textColor="@color/dialog_outlined_button_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/dialog_outlined_button_bg"
+            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFooterClose"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:singleLine="true"
+            android:text="@string/dialog_negative"
+            android:textColor="@color/dialog_outlined_button_text"
+            android:textSize="13sp"
+            app:backgroundTint="@color/dialog_outlined_button_bg"
+            app:strokeColor="@color/dialog_outlined_button_stroke" />
+
+    </androidx.appcompat.widget.LinearLayoutCompat>
+
+</androidx.appcompat.widget.LinearLayoutCompat>

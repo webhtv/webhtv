@@ -18,7 +18,9 @@ import java.util.List;
 
 public class DebugLogStore {
     private static final String PREF_ENABLED = "debug_log";
+    private static final String PREF_VERBOSE = "debug_log_verbose";
     private static volatile boolean enabled;
+    private static volatile boolean verbose;
     private static volatile DiagnosticLogBuffer buffer;
     private static final String PREF_CATEGORIES = "debug_log_categories";
     private static volatile int categories = DiagnosticCategories.ALL;
@@ -27,6 +29,12 @@ public class DebugLogStore {
     private static volatile boolean crashSessionTemporary;
 
     public static boolean isEnabled() { return enabled; }
+    public static boolean isVerbose() { return enabled && verbose; }
+    public static synchronized void setVerbose(boolean value) {
+        verbose = value;
+        Prefers.put(PREF_VERBOSE, value);
+        if (enabled) beginCollection(value ? "verbose-on" : "verbose-off");
+    }
     public static int categories() { return categories; }
     public static boolean categoryEnabled(DiagnosticCategories.Category category) {
         return enabled && DiagnosticCategories.accepts(categories, category);
@@ -97,13 +105,20 @@ public class DebugLogStore {
         if (value) create().start(false);
         enabled = value;
         Prefers.put(PREF_ENABLED, value);
+        verbose = value && Prefers.getBoolean(PREF_VERBOSE, false);
         if (value) beginCollection("enable");
         else if (buffer != null) buffer.disable();
     }
 
+    static boolean resolveStartupEnabled(boolean hasStoredPreference, boolean storedEnabled) {
+        return !hasStoredPreference || storedEnabled;
+    }
+
     public static synchronized void restoreEnabled() {
         categories = Prefers.getInt(PREF_CATEGORIES, DiagnosticCategories.ALL) & DiagnosticCategories.ALL;
-        enabled = Prefers.getBoolean(PREF_ENABLED);
+        boolean hasPref = Prefers.getPrefers().contains(PREF_ENABLED);
+        enabled = resolveStartupEnabled(hasPref, Prefers.getBoolean(PREF_ENABLED, true));
+        verbose = enabled && Prefers.getBoolean(PREF_VERBOSE, false);
         if (!enabled) return;
         create().start(true);
         beginCollection("restore");
@@ -123,7 +138,8 @@ public class DebugLogStore {
     public static synchronized boolean beginCrashSession() {
         crashSession = true;
         categories = Prefers.getInt(PREF_CATEGORIES, DiagnosticCategories.ALL) & DiagnosticCategories.ALL;
-        boolean temporary = !Prefers.getBoolean(PREF_ENABLED);
+        boolean hasPref = Prefers.getPrefers().contains(PREF_ENABLED);
+        boolean temporary = !resolveStartupEnabled(hasPref, Prefers.getBoolean(PREF_ENABLED, true));
         crashSessionTemporary = temporary;
         if (!enabled) {
             if (buffer == null) {
@@ -227,6 +243,11 @@ public class DebugLogStore {
     public static long bytes() {
         DiagnosticLogBuffer current = buffer;
         return current == null ? 0 : current.health().get("diskBytes").getAsLong();
+    }
+
+    public static com.google.gson.JsonObject health() {
+        DiagnosticLogBuffer current = buffer;
+        return current == null ? null : current.health();
     }
 
     public static long version() { return buffer == null ? 0 : buffer.version(); }
