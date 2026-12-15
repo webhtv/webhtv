@@ -22,14 +22,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public final class WebDavSyncManager {
     public interface Callback { void onComplete(WebDavRunResult result); }
     private static final WebDavSyncManager INSTANCE = new WebDavSyncManager();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile boolean foreground, running;
     private boolean pendingConflicts;
     private final java.util.concurrent.atomic.AtomicLong historyEpoch = new java.util.concurrent.atomic.AtomicLong();
@@ -56,6 +53,7 @@ public final class WebDavSyncManager {
             boolean privacy = "incognito".equals(key);
             if (history) historyEpoch.incrementAndGet();
             if (privacy) cancel();
+            if (!history && !privacy && SyncCoordinator.isApplying(SyncCoordinator.CHANNEL_WEBDAV)) return;
             pendingDirty.set(true);
             long token = generation;
             main.post(() -> {
@@ -74,6 +72,7 @@ public final class WebDavSyncManager {
         @Override public void onInvalidated(@NonNull Set<String> tables) { changed(); }
     };
     private synchronized void changed() {
+        if (SyncCoordinator.isApplying(SyncCoordinator.CHANNEL_WEBDAV)) return;
         pendingDirty.set(true);
         postSchedule();
     }
@@ -178,7 +177,7 @@ public final class WebDavSyncManager {
         long token = generation;
         long history = historyEpoch.get();
         boolean historySelected = options.modules.contains(WebDavModule.HISTORY) && ViewingRecordSyncStore.isEnabled();
-        executor.execute(() -> execute(options, resolutions, callback, token, historySelected, history, rebuild));
+        SyncCoordinator.SERIAL.execute(() -> execute(options, resolutions, callback, token, historySelected, history, rebuild));
     }
     private void execute(WebDavSettings.Options options, Map<String, WebDavConflict.Choice> resolutions, Callback callback, long token, boolean historySelected, long history, boolean rebuild) {
         WebDavRunResult result;
@@ -201,7 +200,9 @@ public final class WebDavSyncManager {
                         aggregate = new Aggregate(token, historySelected, history);
                         WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password, options.encrypted);
                         transport.setRequestsAllowed(aggregate::allowed);
-                        engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId());
+                        SyncReplicaStore replicas = new SyncReplicaStore(new File(App.get().getNoBackupFilesDir(), "sync"),
+                                () -> WebDavCredentialStore.key("webhtv.sync.replica.v1"));
+                        engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId(), replicas);
                     } finally { java.util.Arrays.fill(passphrase, '\0'); }
                     engineOptions = options;
                     engineEpoch = epoch;

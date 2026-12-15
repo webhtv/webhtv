@@ -1,6 +1,6 @@
 # C-LAN-MESH — 去中心化局域网网格共享架构与协议设计
 
-> 状态：设计方案已定稿，尚未开始代码实现
+> 状态：Phase 1（共享同步内核抽离与 WebDAV 零回归）已完成验收并准备进入 Phase 2。
 > 适用分支：`wt/silent1566-dev1`
 > 基线：`5c84181bf9fda3e4657e2151bf1e7d2f44a3a164`
 > 文档类型：架构与协议设计 + 分期实施与测试验收规范
@@ -9,16 +9,34 @@
 ## Recovery anchor
 
 - **Objective / Acceptance**：设计并分期落地 WebHTV 去中心化局域网网格共享（LAN Mesh）模式，实现同局域网多设备无中心自动发现、全量 13 模块（含配置、登录态、脚本目录等）端到端加密互同步，并与现有 WebDAV v3 同步共享统一因果内核无缝并存。
-- **Plan status**：设计调研与用户决策访谈已全部收敛，设计文档已完成落盘；Phase 1 / 2 / 3 尚未开始编码。
+- **Plan status**：2026-12-15 Phase 1 已实现并通过全量验证（双端 Java 编译 + 19 suites / 247 tests 全绿 + 仓库不变量与验证脚本全绿）；准备启动 Phase 2（LAN Mesh 加密协议、发现与反熵引擎）。
 - **Settled decisions (2026-12-15)**：
   1. 同步范围：全量 13 个 `WebDavModule`（`CONFIG`、`HISTORY`、`KEEP`、`TRACKS`、`DEVICES`、`SEARCH`、`WEB_HOME`、`SETTINGS`、`SPIDER`、`LOGIN_STATE`、`REMOTE_RELAY`、`MPV_CONFIG`、`WALLPAPER`）。
   2. 入网与加密：独立同步组密钥（二维码扫码 / 6 位 SPAKE2 邀请码 / 手动强口令）+ 全程应用级端到端 AES-256-GCM 加密与防重放，与 WebDAV 凭据解耦。
   3. 与 WebDAV 并存：共享统一本地因果副本（向量时钟）与全局互斥调度；WebDAV 与 LAN Mesh 各自独立开关、独立模块勾选；WebDAV v3 云端线协议与反回退保护 100% 不变。
   4. 生命周期：全端前台实时同步 + 切后台 15s 冲刷；提供可选“常驻后台节点”前台服务开关（推荐 TV 端开启、手机端默认关闭）。
-- **Current files / symbols**：`docs/C-LAN-MESH-decentralized-sync.md`（仅文档，未改动任何 `app/src` 代码或依赖锁）。
-- **Unverified worktree edits**：无生产代码改动。
+- **Current files / symbols**：`SyncCoordinator`、`SyncMergeKernel`、`SyncReplicaStore`、`FileStatCache`、`WebDavEngine`、`WebDavSyncManager`、`WebDavFileAdapter`、`WebDavCredentialStore` 及对应单测。
+- **Unverified worktree edits**：无（Phase 1 全部改动已验证并由 `C-LAN-MESH-P1` 原子提交）。
 - **Unresolved risks**：`SPIDER` 大目录首次合入带宽与磁盘压力；学习型 `LOGIN_STATE` 路径偏好先于文件落盘的二次补齐；多端高频重装下的 `MAX_ACTORS=32` 槽位治理；路由器屏蔽 mDNS 下的三级发现可靠性。
-- **Exactly one next action**：待用户明确批准启动 Phase 1 后，先新建 Phase 1 task guard，抽离共享同步核心层并跑通全部既有 101+ WebDAV 单测及新增跨通道因果一致性单测。
+- **Exactly one next action**：启动 Phase 2（`C-LAN-MESH-P2`）：新增 `com.fongmi.android.tv.lanmesh` 协议/加密/发现/反熵引擎并接入 `Nano.java` 与 `Server.java`，以多节点 JVM 集成测试验收。
+
+### Phase 1 执行记录（2026-12-15）
+
+基线 `e880d387d9c9c13a0644b281b3e2c4d2b5f9f8ad`。本阶段只涉及 `webdav/` 的实现、共享 JVM 测试及本文。分支 `wt/silent1566-dev1`，起始工作树干净。
+
+沿用 §2 的方案比较与 §9 的门槛。以 `WebDavEngine.plan`、`applyAndAcknowledge`、`WebDavJournal.verify` 和 `WebDavFileIO.stage` 为改造边界。复现用例 `bridgePreservesOriginalOperationAfterRestart` 首次运行失败，中间设备把作者换成自己的 UUID。
+
+原作者的操作与本机已经观察到的时钟分别保存。仅在核验落盘后确认副本，云端独立维护清单回退检查和重建许可。设备间只交换可验证的版本，不跨仓库复用 ZIP 引用。缓存命中仅用于预检，上传和覆盖前仍核对内容。
+
+- **验收实现与复审修复**：
+  - 新增 `SyncMergeKernel`（因果前沿、确定性裁决、历史删除事件合并）、`SyncCoordinator`（单线程调度、进程文件锁 `.sync-lock`、按通道隔离的回声抑制 `applying/isApplying`）、`SyncReplicaStore`（`AndroidKeyStore` 加密落盘的设备级因果副本，先校验后原子更新）、`FileStatCache`（单次同步复用经内容指纹复验的暂存快照）。
+  - `WebDavEngine` 与 `WebDavSyncManager` 接入共享副本与互斥调度；保留 WebDAV v3 云端线协议、`WebDavJournal` 清单回退校验及显式重建机制。
+  - 复审中发现并修复：显式重建后时钟回退导致副本校验失败、子集模块同步覆盖 `replica.complete` 其他模块、同通道回声抑制缺失、`SyncReplicaStore` 目录创建与入参校验边界。
+- **验收结果（2026-12-15 20:36 CST）**：
+  - `:app:compileMobileArm64_v8aDebugJavaWithJavac` 与 `:app:compileLeanbackArm64_v8aDebugJavaWithJavac` 通过。
+  - `:app:testLeanbackArm64_v8aDebugUnitTest --tests 'com.fongmi.android.tv.webdav.*'` **19 suites / 247 tests，0 failures / 0 errors / 0 skipped**（含跨通道转发保原作者、大条目删除重建、并发编辑收敛、显式重建、子集模块保留与历史删除传递、锁与密文篡改、回声抑制、同大小同时间戳文件复验）。
+  - `python3 scripts/check_repo_invariants.py` PASS；`test_agent_verification.py` **30/30 OK**。
+- **回退**：回退 `C-LAN-MESH-P1` 原子提交即可恢复基线，不影响既有 WebDAV 云端格式与日志；代码回退无法还原已同步的用户数据。
 
 ---
 
