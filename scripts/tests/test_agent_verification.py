@@ -236,6 +236,42 @@ class TestLoggedVerificationExitStatus(unittest.TestCase):
                 result = self.instrument(output)
                 self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_gradle_rejects_trailing_tests_filter_with_multiple_test_tasks(self):
+        # Exact historical mistake: --tests at the end left Leanback running the full suite.
+        result = self.invoke(
+            '--tail', '0', '--',
+            'bash', './gradlew',
+            ':app:compileLeanbackArm64_v8aDebugJavaWithJavac',
+            ':app:testLeanbackArm64_v8aDebugUnitTest',
+            ':app:testMobileArm64_v8aDebugUnitTest',
+            '--tests', 'com.fongmi.android.tv.player.exo.ExoDecoderPrewarmingTest',
+            '--offline')
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn(':app:testLeanbackArm64_v8aDebugUnitTest', result.stderr)
+        self.assertIn('--tests', result.stderr)
+
+    def test_gradle_rejects_leading_tests_filter_before_test_task(self):
+        result = self.invoke(
+            '--tail', '0', '--',
+            './gradlew', '--tests', 'com.fongmi.FooTest', ':app:testDebugUnitTest')
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn(':app:testDebugUnitTest', result.stderr)
+
+    def test_gradle_allows_per_task_tests_filters_and_unfiltered_runs(self):
+        self.assertIsNone(runner.gradle_test_filter_error([
+            'bash', './gradlew',
+            ':app:compileLeanbackArm64_v8aDebugJavaWithJavac',
+            ':app:testLeanbackArm64_v8aDebugUnitTest', '--tests', 'FooTest', '--tests', 'BarTest',
+            ':app:testMobileArm64_v8aDebugUnitTest', '--tests=FooTest',
+            '--offline',
+        ]))
+        self.assertIsNone(runner.gradle_test_filter_error([
+            'bash', './gradlew',
+            ':app:testLeanbackArm64_v8aDebugUnitTest',
+            ':app:testMobileArm64_v8aDebugUnitTest',
+            '--offline',
+        ]))
+
 
 if __name__ == '__main__':
     unittest.main()
