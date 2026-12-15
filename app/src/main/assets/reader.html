@@ -934,14 +934,21 @@ function readerNotifyOverlay(){
  * 也不会把上下键变成调亮度，焦点能正常往下走。 */
 var tvFocusEl = null;
 
-function tvOverlayRoot(){
+/** 当前参与焦点的浮层根节点：面板优先；只有阅读工具栏时，上栏和下栏都要算。 */
+function tvOverlayRoots(){
     var ids = ['chapterDrawer','settingPanel','ttsPanel','autoScrollPanel','comicSettingPanel'];
     for(var i = 0; i < ids.length; i++){
         var el = $(ids[i]);
-        if(el && el.classList.contains('show')) return el;
+        if(el && el.classList.contains('show')) return [el];
     }
-    if(typeof uiVisible !== 'undefined' && uiVisible && $('bottomBar').classList.contains('show')) return $('bottomBar');
-    return null;
+    if(typeof uiVisible !== 'undefined' && uiVisible){
+        // 上下两条工具栏是一层：只收下栏会漏掉右上角的朗读/收藏/换源/书签，焦点永远上不去。
+        var bars = [$('topBar'), $('bottomBar')].filter(function(bar){
+            return bar && bar.classList.contains('show');
+        });
+        if(bars.length) return bars;
+    }
+    return [];
 }
 function tvVisible(el){
     if(!el || el.disabled) return false;
@@ -951,11 +958,22 @@ function tvVisible(el){
     return st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0;
 }
 function tvCollect(){
-    var root = tvOverlayRoot();
+    var roots = tvOverlayRoots();
     var items = [];
-    if(root){
-        var nodes = root.querySelectorAll('button, input, textarea, .drawer-tab, .chapter-item, .bookmark-item, .pill-opt, .pill-btn, .more-link, .chapter-icon-btn, .panel-close, .comic-func-btn, .theme-dot');
-        for(var i = 0; i < nodes.length; i++) if(tvVisible(nodes[i])) items.push(nodes[i]);
+    if(roots.length){
+        var nodes = [];
+        roots.forEach(function(root){
+            var list = root.querySelectorAll('button, select, input, textarea, .drawer-tab, .chapter-item, .bookmark-item, .pill-opt, .pill-btn, .more-link, .chapter-icon-btn, .panel-close, .comic-func-btn, .theme-dot');
+            for(var i = 0; i < list.length; i++) nodes.push(list[i]);
+        });
+        for(var i = 0; i < nodes.length; i++){
+            var el = nodes[i];
+            // 进度条（seek-page）只是页面位置指示，电视上没有任何可操作行为，
+            // 却因为是 input 被收进焦点链，抢走方向键——直接排除。
+            if(el.classList.contains('seek-page')) continue;
+            if(el.hasAttribute && el.hasAttribute('data-tv-skip')) continue;
+            if(tvVisible(el)) items.push(el);
+        }
         items.sort(function(a, b){
             var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
             var dy = Math.round(ra.top) - Math.round(rb.top);
@@ -969,8 +987,16 @@ function tvRows(items){
     var rows = [], cur = null, rowTop = null;
     items.forEach(function(el){
         var top = Math.round(el.getBoundingClientRect().top);
-        if(rowTop === null || Math.abs(top - rowTop) > 12){ cur = []; rows.push(cur); rowTop = top; }
+        var isClose = el.classList.contains('panel-close');
+        // 面板右上角的关闭按钮单独成行：它和首行控件高度接近，按 12px 阈值会被并进同一行，
+        // 结果焦点停在亮度滑块上时左右键只会调值，永远走不到右上角。
+        if(!cur || rowTop === null || Math.abs(top - rowTop) > 12 || isClose){
+            cur = [];
+            rows.push(cur);
+            rowTop = top;
+        }
         cur.push(el);
+        if(isClose) rowTop = null;
     });
     return rows;
 }
@@ -997,7 +1023,11 @@ function tvFocusPreferred(preferred){
     setTimeout(function(){
         var items = tvCollect();
         if(!items.length){ tvFocusEl = null; return; }
-        var target = preferred && items.indexOf(preferred) >= 0 ? preferred : items[0];
+        var target = preferred && items.indexOf(preferred) >= 0 ? preferred : null;
+        if(!target){
+            // 打开面板时不要先把焦点停在右上角 ✕ 上，停到第一行实际控件更自然
+            target = items.filter(function(el){ return !el.classList.contains('panel-close'); })[0] || items[0];
+        }
         tvFocus(target);
     }, 20);
 }
@@ -1006,7 +1036,11 @@ function tvDrawerFocus(tab){
     var items = tvCollect();
     var first = null;
     if(tab === 'bookmark') first = items.filter(function(el){ return el.classList.contains('bookmark-item'); })[0];
-    if(tab === 'chapter') first = items.filter(function(el){ return el.classList.contains('chapter-item'); })[0];
+    if(tab === 'chapter'){
+        // 目录默认停在当前章节：整本几百上千章，停在第一章等于每次都要重新翻。
+        var chapters = items.filter(function(el){ return el.classList.contains('chapter-item'); });
+        first = chapters.filter(function(el){ return el.classList.contains('active'); })[0] || chapters[0];
+    }
     if(!first) first = items.filter(function(el){ return el.classList.contains('drawer-tab') && el.getAttribute('data-tab') === tab; })[0];
     tvFocusPreferred(first);
 }
@@ -1016,6 +1050,16 @@ window.__readerTvNav = function(code){
     if(!items.length) return;
     var rows = tvRows(items);
     if(!tvFocusEl || items.indexOf(tvFocusEl) < 0) { tvFocus(rows[0][0]); return; }
+    // 下拉框（字体）：左右直接换选项，OK 不弹系统列表
+    if((code === 'left' || code === 'right') && tvFocusEl.tagName === 'SELECT'){
+        var si = tvFocusEl.selectedIndex + (code === 'right' ? 1 : -1);
+        si = Math.max(0, Math.min(tvFocusEl.options.length - 1, si));
+        if(si !== tvFocusEl.selectedIndex){
+            tvFocusEl.selectedIndex = si;
+            tvFocusEl.dispatchEvent(new Event('change', {bubbles:true}));
+        }
+        return;
+    }
     // 亮度滑块这类 range 控件：左右才是调值，上下仍然换行
     if((code === 'left' || code === 'right') && tvFocusEl.tagName === 'INPUT' && tvFocusEl.type === 'range'){
         var step = parseFloat(tvFocusEl.step || '1') || 1;
@@ -1036,6 +1080,11 @@ window.__readerTvNav = function(code){
     else if(code === 'left' && c > 0) target = rows[r][c-1];
     else if(code === 'right' && c >= 0 && c < rows[r].length - 1) target = rows[r][c+1];
     else if(code === 'ok'){ try { tvFocusEl.click(); } catch(e){} return; }
+    if(!target && code === 'up'){
+        // 已经在最上面一行还按上：兜底停在面板右上角的关闭按钮
+        var closeBtn = items.filter(function(el){ return el.classList.contains('panel-close'); })[0];
+        if(closeBtn && tvFocusEl !== closeBtn) target = closeBtn;
+    }
     if(target) tvFocus(target);
 };
 
@@ -1045,6 +1094,25 @@ window.__readerTvPrev = function(){ pagePrev(); };
 window.__readerTvNext = function(){ pageNext(); };
 window.__readerTvFont = function(delta){ fontSize += (delta || 0); applyFontSize(); };
 window.__readerCloseOverlay = function(){ closeAllPanels(); };
+/**
+ * 电视端菜单键第二次按下：不打开语音朗读面板，直接用上次的音源/音色开始朗读。
+ * （第一次按菜单键出来的是阅读设置，第二次就开读；朗读中再按则停止。）
+ */
+window.__readerTvQuickTts = function(){
+    // 只接「阅读设置」这一层：目录/朗读/自动阅读面板开着时菜单键不抢动作，
+    // 避免用户按 OK 打开目录后再按菜单就被强行开读。
+    var settingsOpen = $('settingPanel').classList.contains('show');
+    if(!settingsOpen && !uiVisible) return;
+    var busy = (ttsState === 'playing' || ttsState === 'paused');
+    closeAllPanels();
+    if(uiVisible) hideUI();
+    if(busy){ ttsStop(); showToast('已停止朗读'); return; }
+    // 朗读面板没打开过时，音色表、在线引擎表单都还是空的：
+    // 先按持久化配置同步一遍，保证 payload 里的音色/引擎规则和上次一致。
+    try { ttsInitSettings(); } catch(e){}
+    ttsStart();
+    showToast('开始朗读');
+};
 
 function readerHandleBack(){
     if(hasOpenOverlay()){ closeAllPanels(); return true; }
@@ -1494,23 +1562,29 @@ function parseParagraphs(){
             var el = div.children[i];
             // <br> 是排版用的换行，textContent 会把它吞掉当空格；先转成 \n，再按行拆成独立段，
             // 这样分页续排、朗读、定位拿到的都是带换行的真实文本。
-            var t = blockTextWithBreaks(el).trim();
+            var raw = blockTextWithBreaks(el);
+            var t = raw.trim();
             if(!t) continue;
             if(t.indexOf('\n') >= 0 && !el.querySelector('img')){
-                t.split(/\n+/).forEach(function(line){
+                raw.split('\n').forEach(function(line){
                     line = line.trim();
-                    if(line) out.push({ text: line, html: '' });
+                    if(line) out.push({ text: line, html: '', indent: 'css' });
                 });
+            } else if(el.children.length === 0){
+                // 纯文本段落：按 Legado 原样保留篇首的全角缩进，由渲染侧原样输出，
+                // 不再叠加 CSS 的 text-indent（否则 "　　" + 2em 会变成四格，和原生不一致）。
+                out.push({ text: t, html: el.innerHTML, indent: 'legado' });
             } else {
-                out.push({ text: t, html: el.innerHTML });
+                // 带内联标签（含图片）的块保持原 HTML，同样不做二次缩进
+                out.push({ text: t, html: el.innerHTML, indent: 'legado' });
             }
         }
-        if(out.length === 0 && div.textContent.trim()) out.push({ text: div.textContent.trim(), html: '' });
+        if(out.length === 0 && div.textContent.trim()) out.push({ text: div.textContent.trim(), html: '', indent: 'css' });
     } else {
         text.split(/\n+/).forEach(function(para){
             para = para.replace(/\r/g,'').trim();
             if(!para) return;
-            out.push({ text: para, html: '' });
+            out.push({ text: para, html: '', indent: 'css' });
         });
     }
     return out;
@@ -1541,17 +1615,22 @@ function renderPaged(){
     var page = null;
     var pageHasText = false;
 
-    function createParagraph(text, html, continuation, blockIndex){
+    function createParagraph(text, html, continuation, blockIndex, indent){
         var p = document.createElement('p');
-        if(html && !continuation) p.innerHTML = html;
+        var keepHtml = !!html && !continuation;
+        if(keepHtml) p.innerHTML = html;
         else p.textContent = text;
         p.style.fontSize = fontSize + 'px';
         p.style.lineHeight = lineHeight;
         p.style.marginBottom = paraSpacing + 'px';
         p.style.letterSpacing = letterSpacing + 'px';
         p.style.fontWeight = fontWeight;
-        // Legado 段落自带全角缩进（"　　xx"），再吃 CSS 的 2em 就是四格缩进；本地 TXT 没有前导全角空格，仍按 2em。
-        if(continuation || /^\u3000+/.test(text)) p.style.textIndent = '0';
+        // 缩进按数据来源区分：
+        // - Legado 在线正文的段落已经带 "　　" 前缀，原样输出即与原生一致，CSS 不能再加缩进；
+        // - 本地 TXT 没有前缀，按 2em 补首行缩进；
+        // - 跨页续排的行属于同一段落的延续，两种来源都不缩进（原生也是这么续的）。
+        var noIndent = continuation || keepHtml || indent === 'legado';
+        p.style.textIndent = noIndent ? '0' : '2em';
         if(blockIndex != null) p.dataset.block = String(blockIndex);
         return p;
     }
@@ -1624,7 +1703,7 @@ function renderPaged(){
     for(var i = 0; i < blocks.length; i++){
         var block = blocks[i];
         if(!page) startPage(i);
-        var p = createParagraph(block.text, block.html, false, i);
+        var p = createParagraph(block.text, block.html, false, i, block.indent);
         page.appendChild(p);
         if(fits()){
             pageHasText = true;
@@ -2147,7 +2226,7 @@ function ttsStartFrom(paragraphs, startIndex){
     }
     var payload = {
         source: ttsSource,
-        voice: ttsCurrentVoice(),
+        voice: ttsCurrentVoice() || getSet(ttsVoicePrefKey(ttsSource), ''),
         rate: ttsSpeed,
         pitch: ttsPitch,
         timer: ttsTimer,

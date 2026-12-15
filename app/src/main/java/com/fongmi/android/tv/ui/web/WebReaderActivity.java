@@ -2044,6 +2044,11 @@ public class WebReaderActivity extends AppCompatActivity {
                 case android.view.KeyEvent.KEYCODE_NUMPAD_ENTER:
                     evalReader("__readerTvNav('ok')");
                     return true;
+                // 面板打开时菜单键＝用上次的音源/音色直接开读：第一次按菜单出设置，第二次开读。
+                case android.view.KeyEvent.KEYCODE_MENU:
+                case android.view.KeyEvent.KEYCODE_BUTTON_MODE:
+                    evalReader("__readerTvQuickTts()");
+                    return true;
                 default:
                     return false;
             }
