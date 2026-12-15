@@ -1095,23 +1095,29 @@ window.__readerTvNext = function(){ pageNext(); };
 window.__readerTvFont = function(delta){ fontSize += (delta || 0); applyFontSize(); };
 window.__readerCloseOverlay = function(){ closeAllPanels(); };
 /**
- * 电视端菜单键第二次按下：不打开语音朗读面板，直接用上次的音源/音色开始朗读。
- * （第一次按菜单键出来的是阅读设置，第二次就开读；朗读中再按则停止。）
+ * 直接开读：不打开语音朗读面板，用上次的音源/音色从当前页起始段落读起。
+ * 顶栏喇叭按钮和电视端“第二次菜单键”共用这一条路径；朗读中再触发则停止。
  */
-window.__readerTvQuickTts = function(){
-    // 只接「阅读设置」这一层：目录/朗读/自动阅读面板开着时菜单键不抢动作，
-    // 避免用户按 OK 打开目录后再按菜单就被强行开读。
-    var settingsOpen = $('settingPanel').classList.contains('show');
-    if(!settingsOpen && !uiVisible) return;
+function ttsQuickStart(){
     var busy = (ttsState === 'playing' || ttsState === 'paused');
-    closeAllPanels();
-    if(uiVisible) hideUI();
     if(busy){ ttsStop(); showToast('已停止朗读'); return; }
     // 朗读面板没打开过时，音色表、在线引擎表单都还是空的：
     // 先按持久化配置同步一遍，保证 payload 里的音色/引擎规则和上次一致。
     try { ttsInitSettings(); } catch(e){}
     ttsStart();
     showToast('开始朗读');
+}
+/**
+ * 电视端菜单键第二次按下＝直接开读（第一次按菜单键出来的是阅读设置）。
+ */
+window.__readerTvQuickTts = function(){
+    // 只接「阅读设置」这一层：目录/朗读/自动阅读面板开着时菜单键不抢动作，
+    // 避免用户按 OK 打开目录后再按菜单就被强行开读。
+    var settingsOpen = $('settingPanel').classList.contains('show');
+    if(!settingsOpen && !uiVisible) return;
+    closeAllPanels();
+    if(uiVisible) hideUI();
+    ttsQuickStart();
 };
 
 function readerHandleBack(){
@@ -1145,7 +1151,11 @@ $('btnBack').addEventListener('click', function(){
     else if(window.history && history.length > 0) history.back();
 });
 $('btnChapterTop').addEventListener('click', function(){ openDrawer('bookmark'); });
-$('btnTtsTop').addEventListener('click', function(){ showPanel('ttsPanel'); });
+// 顶栏喇叭＝直接开读/停止，不再重复底部“朗读”按钮的“打开朗读面板”行为
+$('btnTtsTop').addEventListener('click', function(){
+    hideUI();
+    ttsQuickStart();
+});
 $('btnSwitchSource').addEventListener('click', function(){
     if(window.AndroidReader && typeof AndroidReader.readerSwitchSource === 'function'){
         try { AndroidReader.readerSwitchSource(); } catch(e){}
