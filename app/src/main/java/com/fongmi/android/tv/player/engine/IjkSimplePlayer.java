@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.player.engine;
 
+import android.graphics.SurfaceTexture;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -24,6 +25,7 @@ import androidx.media3.common.SimpleBasePlayer;
 import androidx.media3.common.TrackGroup;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.mpvplayer.MpvHlsProxy;
@@ -49,6 +51,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import tv.danmaku.ijk.media.player.IMediaPlayer;
@@ -60,6 +63,7 @@ import tv.danmaku.ijk.media.player.misc.ITrackInfo;
 class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener {
 
     private static final long STATE_REFRESH_INTERVAL_MS = 1000;
+    private static final long SUBTITLE_REFRESH_INTERVAL_MS = 250;
 
     private static final Commands COMMANDS = new Commands.Builder()
             .add(COMMAND_PLAY_PAUSE)
@@ -88,16 +92,21 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     private SurfaceHolder surfaceHolder;
     private Surface surface;
     private Object videoOutput;
+    private TextureView pendingTextureView;
     private PlaybackParameters playbackParameters;
     private PlaybackException playerError;
     private Tracks currentTracks;
     private Format selectedVideoFormat;
     private Format selectedAudioFormat;
     private VideoSize videoSize;
+    private IjkSubtitleTrack subtitleTrack;
+    private CueGroup currentCues;
+    private Future<?> subtitleLoad;
     private int playbackState;
     private int bufferingPercent;
     private long bufferingPositionMs;
     private int decode;
+    private int subtitleSerial;
     private long pendingSeekPositionMs;
     private long pendingSeekRequestedAtMs;
     private boolean playWhenReady;
@@ -140,6 +149,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         super(Looper.getMainLooper());
         this.decode = decode;
         ijk = new IjkMediaPlayer();
+        ijk.setLogEnabled(SpiderDebug.isEnabled());
         ijk.setListener(this);
         ijk.setOnNativeInvokeListener(this::onNativeInvoke);
         hlsProxy = new MpvHlsProxy(PlayerSetting.IJK);
@@ -147,6 +157,8 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         playbackParameters = PlaybackParameters.DEFAULT;
         currentTracks = Tracks.EMPTY;
         videoSize = VideoSize.UNKNOWN;
+        subtitleTrack = IjkSubtitleTrack.EMPTY;
+        currentCues = CueGroup.EMPTY_TIME_ZERO;
         playbackState = Player.STATE_IDLE;
         pendingSeekPositionMs = C.TIME_UNSET;
         pendingSeekRequestedAtMs = C.TIME_UNSET;
@@ -175,6 +187,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
                 .setRepeatMode(repeatOne ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF)
                 .setPlaybackParameters(playbackParameters)
                 .setVideoSize(videoSize)
+                .setCurrentCues(currentCues)
                 .setNewlyRenderedFirstFrame(firstFrameEvent)
                 .setVolume(volume)
                 .setPlaylist(mediaItem == null ? ImmutableList.of() : ImmutableList.of(mediaItemData()))
@@ -321,6 +334,10 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         }
     }
 
+    boolean hasRenderedFirstFrame() {
+        return renderedFirstFrameSeen;
+    }
+
     IjkDecodePressurePolicy.DecodeSnapshot getDecodePressureSnapshot() {
         try {
             float decodeFps = ijk.getVideoDecodeFramesPerSecond();
@@ -382,6 +399,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     @Override
     protected ListenableFuture<?> handleSetMediaItems(List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
+        clearSubtitles();
         invalidateResourceObservation();
         mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(0);
         setPendingSeek(mediaItem != null && startPositionMs > 0 ? startPositionMs : C.TIME_UNSET);
@@ -402,6 +420,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     @Override
     protected ListenableFuture<?> handleAddMediaItems(int index, List<MediaItem> mediaItems) {
+        clearSubtitles();
         invalidateResourceObservation();
         mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(0);
         return Futures.immediateVoidFuture();
@@ -409,6 +428,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     @Override
     protected ListenableFuture<?> handleReplaceMediaItems(int fromIndex, int toIndex, List<MediaItem> mediaItems) {
+        clearSubtitles();
         if (mediaItems.isEmpty()) invalidateResourceObservation();
         mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(0);
         return Futures.immediateVoidFuture();
@@ -416,6 +436,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     @Override
     protected ListenableFuture<?> handleRemoveMediaItems(int fromIndex, int toIndex) {
+        clearSubtitles();
         invalidateResourceObservation();
         mediaItem = null;
         playbackState = Player.STATE_IDLE;
@@ -510,6 +531,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
             ijk.seekTo(positionMs);
         }
+        updateCurrentCues(positionMs);
         requestPreload(positionMs);
         invalidateState();
         return Futures.immediateVoidFuture();
@@ -556,8 +578,13 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         refreshTracks();
         if (pendingSeekPositionMs != C.TIME_UNSET) {
             ijk.seekTo(pendingSeekPositionMs);
+            updateCurrentCues(pendingSeekPositionMs);
+            pendingSeekPositionMs = C.TIME_UNSET;
+        } else {
+            updateCurrentCues(position());
         }
         requestPreload(Math.max(0, position()));
+        rebindVideoOutput("prepared");
         if (playWhenReady) ijk.start();
         invalidateState();
         startStateRefresh();
@@ -569,6 +596,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         setPendingSeek(C.TIME_UNSET);
         playbackState = Player.STATE_ENDED;
         loading = false;
+        currentCues = CueGroup.EMPTY_TIME_ZERO;
         stopStateRefresh();
         invalidateState();
     }
@@ -588,6 +616,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         playbackState = Player.STATE_IDLE;
         loading = false;
         stopStateRefresh();
+        clearSubtitles();
         playerError = new PlaybackException(
                 "IJK playback failed stage=" + openStage.label(),
                 null,
@@ -728,6 +757,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             lastErrorSnapshot = IjkPlayerEngine.ErrorSnapshot.none();
             resetOpenDiagnostics();
             ijk.reset();
+            startSubtitleLoad(mediaItem);
             hlsProxy.clear();
             invalidateResourceObservation();
             ijk.setWakeMode(App.get(), PowerManager.PARTIAL_WAKE_LOCK);
@@ -778,6 +808,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             ijk.setLooping(repeatOne);
             ijk.setSpeed(playbackParameters.speed);
             ijk.prepareAsync();
+            rebindVideoOutput("prepare");
             invalidateState();
             startStateRefresh();
         } catch (Throwable e) {
@@ -802,6 +833,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
                     longUrlProxied);
             playbackState = Player.STATE_IDLE;
             loading = false;
+            clearSubtitles();
             prepared = false;
             stopStateRefresh();
             invalidateState();
@@ -824,6 +856,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         selectedVideoFormat = null;
         selectedAudioFormat = null;
         videoSize = VideoSize.UNKNOWN;
+        clearSubtitles();
         prepared = false;
         newlyRenderedFirstFrame = false;
         renderedFirstFrameSeen = false;
@@ -834,7 +867,8 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     }
 
     private void startStateRefresh() {
-        App.post(stateRefreshRunnable, STATE_REFRESH_INTERVAL_MS);
+        App.removeCallbacks(stateRefreshRunnable);
+        App.post(stateRefreshRunnable, subtitleTrack.isEmpty() ? STATE_REFRESH_INTERVAL_MS : SUBTITLE_REFRESH_INTERVAL_MS);
     }
 
     private void invalidateResourceObservation() {
@@ -849,10 +883,45 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     private void refreshPlaybackState() {
         if (mediaItem == null || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || playerError != null) return;
+        updateCurrentCues(position());
         requestPreload(Math.max(0, position()));
         invalidateState();
         diagnosticSnapshot();
         startStateRefresh();
+    }
+
+    private void startSubtitleLoad(MediaItem item) {
+        clearSubtitles();
+        if (item.localConfiguration == null || item.localConfiguration.subtitleConfigurations.isEmpty()) return;
+        int serial = ++subtitleSerial;
+        List<MediaItem.SubtitleConfiguration> configs = item.localConfiguration.subtitleConfigurations;
+        Map<String, String> headers = ExoUtil.extractHeaders(item);
+        subtitleLoad = Task.submit(() -> {
+            IjkSubtitleTrack loaded = IjkSubtitleTrack.load(configs, headers);
+            App.post(() -> {
+                if (serial != subtitleSerial || mediaItem != item) return;
+                subtitleLoad = null;
+                subtitleTrack = loaded;
+                updateCurrentCues(position());
+                invalidateState();
+                if (playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED) startStateRefresh();
+            });
+        });
+    }
+
+    private void clearSubtitles() {
+        subtitleSerial++;
+        if (subtitleLoad != null) subtitleLoad.cancel(true);
+        subtitleLoad = null;
+        subtitleTrack = IjkSubtitleTrack.EMPTY;
+        currentCues = CueGroup.EMPTY_TIME_ZERO;
+    }
+
+    private boolean updateCurrentCues(long positionMs) {
+        CueGroup next = subtitleTrack.getCueGroup(positionMs);
+        if (currentCues.cues.equals(next.cues)) return false;
+        currentCues = next;
+        return true;
     }
 
     private void diagnosticSnapshot() {
@@ -887,21 +956,35 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     }
 
     private void setVideoOutput(Object output) {
-        detachSurfaceHolder();
-        if (output instanceof SurfaceView view) {
-            setSurfaceHolder(view.getHolder());
-        } else if (output instanceof TextureView view && view.getSurfaceTexture() != null) {
-            releaseOwnedSurface();
-            surface = new Surface(view.getSurfaceTexture());
-            ownsSurface = true;
-        } else if (output instanceof SurfaceHolder holder) {
-            setSurfaceHolder(holder);
-        } else if (output instanceof Surface s) {
-            releaseOwnedSurface();
-            surface = s;
-            ownsSurface = false;
+        try {
+            detachSurfaceHolder();
+            if (output instanceof SurfaceView view) {
+                setSurfaceHolder(view.getHolder());
+            } else if (output instanceof TextureView view) {
+                SurfaceTexture texture = view.getSurfaceTexture();
+                releaseOwnedSurface();
+                if (texture != null) {
+                    surface = new Surface(texture);
+                    ownsSurface = true;
+                    pendingTextureView = null;
+                } else {
+                    surface = null;
+                    ownsSurface = false;
+                    pendingTextureView = view;
+                }
+            } else if (output instanceof SurfaceHolder holder) {
+                setSurfaceHolder(holder);
+            } else if (output instanceof Surface s) {
+                releaseOwnedSurface();
+                surface = s;
+                ownsSurface = false;
+            }
+            bindVideoOutput();
+        } catch (Throwable e) {
+            SpiderDebug.log("ijk",
+                    "set video output failed errorType=%s action=keep-current",
+                    e.getClass().getSimpleName());
         }
-        bindVideoOutput();
     }
 
     private void setSurfaceHolder(SurfaceHolder holder) {
@@ -911,29 +994,51 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         ownsSurface = false;
     }
 
-    private void bindVideoOutput() {
+    private boolean bindVideoOutput() {
         try {
             if (surfaceHolder != null) {
                 surface = surfaceHolder.getSurface();
                 if (surface != null && surface.isValid()) {
-                    SpiderDebug.log("ijk", "bind display holder=%s surface=%s", surfaceHolder, surface);
                     ijk.setDisplay(surfaceHolder);
+                    return true;
                 }
             } else if (surface != null && surface.isValid()) {
-                SpiderDebug.log("ijk", "bind surface surface=%s", surface);
                 ijk.setSurface(surface);
+                return true;
             }
         } catch (Throwable e) {
             SpiderDebug.log("ijk",
                     "bind surface failed errorType=%s action=keep-current",
                     e.getClass().getSimpleName());
         }
+        return false;
+    }
+
+    private void rebindVideoOutput(String reason) {
+        if (pendingTextureView != null) {
+            SurfaceTexture texture = pendingTextureView.getSurfaceTexture();
+            if (texture != null) {
+                releaseOwnedSurface();
+                surface = new Surface(texture);
+                ownsSurface = true;
+                pendingTextureView = null;
+                SpiderDebug.log("ijk", "texture view became available reason=%s", reason);
+            }
+        }
+        boolean hasHolder = surfaceHolder != null;
+        boolean hasSurface = surface != null && surface.isValid();
+        if (!hasHolder && !hasSurface) return;
+        String action = bindVideoOutput() ? "rebound" : "none";
+        SpiderDebug.log("ijk",
+                "surface rebind reason=%s holder=%s valid=%s action=%s",
+                reason, hasHolder, hasSurface, action);
     }
 
     private void clearVideoOutput() {
         detachSurfaceHolder();
         releaseOwnedSurface();
         surface = null;
+        pendingTextureView = null;
         try {
             ijk.setDisplay(null);
         } catch (Throwable ignored) {

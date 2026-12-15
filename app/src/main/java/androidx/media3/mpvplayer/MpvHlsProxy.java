@@ -97,6 +97,7 @@ public final class MpvHlsProxy extends NanoHTTPD {
     private final Map<Integer, Session> sessions;
     private final Map<Integer, SessionStats> sessionStats;
     private final Map<String, Target> targets;
+    private final Map<String, byte[]> keyMaterial;
     private final AtomicLong nextId;
     private final java.util.Set<String> preloading;
     private final MpvHlsPreloadGate preloadGate;
@@ -132,6 +133,7 @@ public final class MpvHlsProxy extends NanoHTTPD {
         sessions = new ConcurrentHashMap<>();
         sessionStats = new ConcurrentHashMap<>();
         targets = new ConcurrentHashMap<>();
+        keyMaterial = new ConcurrentHashMap<>();
         nextId = new AtomicLong();
         preloading = ConcurrentHashMap.newKeySet();
         preloadGate = new MpvHlsPreloadGate();
@@ -762,6 +764,11 @@ public final class MpvHlsProxy extends NanoHTTPD {
                     type == null ? null : type.toString(),
                     target.role() == HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT);
             recordItemResponse(target.sessionId, response.code(), target.url);
+            if (target.decryptable() && response.isSuccessful()) {
+                Response decrypted = serveDecryptedSegment(owner, target, body, response, foreground);
+                foregroundHandedOff = true;
+                return decrypted;
+            }
             long contentLength = body.contentLength();
             String mime = mayStripPngPrefix ? MIME_TS : mediaMimeFor(target.url, finalUrl, type);
             InputStream source = body.byteStream();
@@ -798,6 +805,71 @@ public final class MpvHlsProxy extends NanoHTTPD {
             }
         } finally {
             if (!foregroundHandedOff) foreground.close();
+        }
+    }
+
+    private Response serveDecryptedSegment(
+            Session session,
+            Target target,
+            ResponseBody body,
+            okhttp3.Response response,
+            ForegroundLease foreground) throws IOException {
+        HlsPlaylistRewriter.EncryptionKey key = target.key();
+        byte[] material = key == null ? null : keyBytes(session, key);
+        if (material == null) {
+            SpiderDebug.log(TAG, "aes128 key unavailable id=%s url=%s",
+                    target.url, shortUrl(target.url));
+            body.close();
+            response.close();
+            foreground.close();
+            return error(Status.INTERNAL_ERROR, "key unavailable");
+        }
+        byte[] ciphertext;
+        try (response; body) {
+            ciphertext = body.bytes();
+        }
+        byte[] iv = key.explicitIv() != null
+                ? key.explicitIv()
+                : HlsSegmentDecryptor.sequenceIv(target.mediaSequence());
+        byte[] plain = HlsSegmentDecryptor.decrypt(material, iv, ciphertext);
+        if (plain == null) {
+            SpiderDebug.log(TAG, "aes128 decrypt failed bytes=%d seq=%d url=%s",
+                    ciphertext.length, target.mediaSequence(), shortUrl(target.url));
+            foreground.close();
+            return error(Status.INTERNAL_ERROR, "decrypt failed");
+        }
+        foreground.close();
+        SpiderDebug.log(TAG, "aes128 segment bytes=%d->%d seq=%d url=%s",
+                ciphertext.length, plain.length, target.mediaSequence(), shortUrl(target.url));
+        Response result = newFixedLengthResponse(Status.OK, MIME_TS,
+                new ByteArrayInputStream(plain), plain.length);
+        addStreamingHeaders(result, response, null);
+        return result;
+    }
+
+    @Nullable
+    private byte[] keyBytes(Session session, HlsPlaylistRewriter.EncryptionKey key) {
+        String uri = key.uri();
+        if (uri == null || uri.isEmpty()) return null;
+        byte[] cached = keyMaterial.get(uri);
+        if (cached != null) return cached;
+        try (okhttp3.Response response = fetch(session, uri, null, false)) {
+            if (!response.isSuccessful()) {
+                SpiderDebug.log(TAG, "aes128 key http=%d url=%s", response.code(), shortUrl(uri));
+                return null;
+            }
+            ResponseBody body = response.body();
+            if (body == null) return null;
+            byte[] bytes = body.bytes();
+            if (bytes.length != 16) {
+                SpiderDebug.log(TAG, "aes128 key size=%d url=%s", bytes.length, shortUrl(uri));
+                return null;
+            }
+            keyMaterial.put(uri, bytes);
+            return bytes;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "aes128 key failed errorType=%s", e.getClass().getSimpleName());
+            return null;
         }
     }
 
@@ -848,15 +920,28 @@ public final class MpvHlsProxy extends NanoHTTPD {
     }
 
     private String rewritePlaylist(String playlistUrl, String text, int session, @Nullable HlsPlaylistRewriter.Variant inheritedVariant) {
+        HlsPlaylistRewriter.EncryptionKey declared = kernel == PlayerSetting.IJK
+                ? HlsPlaylistRewriter.findAes128Key(text) : null;
+        HlsPlaylistRewriter.EncryptionKey segmentKey = declared == null
+                || text.toUpperCase(Locale.US).contains("#EXT-X-BYTERANGE")
+                ? null
+                : new HlsPlaylistRewriter.EncryptionKey(
+                        declared.method(), resolve(playlistUrl, declared.uri()),
+                        declared.explicitIv());
+        boolean decryptSegments = segmentKey != null;
+        if (decryptSegments) {
+            SpiderDebug.log(TAG, "aes128 decrypt session=%d iv=%s", session,
+                    segmentKey.explicitIv() != null ? "explicit" : "sequence");
+        }
         HlsPlaylistRewriter.Result result = HlsPlaylistRewriter.rewrite(text, inheritedVariant, (uri, cacheable, context) -> {
             String targetUrl = resolve(playlistUrl, uri);
             HlsPlaylistRewriter.Variant targetVariant = context.variant();
             String rewrittenUrl = proxyItemUrl(
                     targetUrl, session, cacheable, targetVariant,
                     context.role(), context.startSeconds(),
-                    context.durationSeconds());
+                    context.durationSeconds(), context.mediaSequence(), segmentKey);
             return new HlsPlaylistRewriter.MappedUri(targetUrl, rewrittenUrl);
-        });
+        }, decryptSegments);
         recordPlaylistDetails(session, playlistUrl, text, result, inheritedVariant);
         if (!result.variants().isEmpty()) {
             SpiderDebug.log(TAG, "master playlist preserved variants session=%d variants=%d", session, result.variants().size());
@@ -871,12 +956,16 @@ public final class MpvHlsProxy extends NanoHTTPD {
             @Nullable HlsPlaylistRewriter.Variant variant,
             HlsPlaylistRewriter.UriRole role,
             double startSeconds,
-            double durationSeconds) {
+            double durationSeconds,
+            long mediaSequence,
+            @Nullable HlsPlaylistRewriter.EncryptionKey key) {
         String id = MpvHlsTargetIdentity.stableId(
                 session, targetUrl, cacheable, variant, role);
+        HlsPlaylistRewriter.EncryptionKey segmentKey =
+                role == HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT ? key : null;
         targets.put(id, new Target(
                 session, targetUrl, System.currentTimeMillis(), cacheable,
-                variant, role, startSeconds, durationSeconds));
+                variant, role, startSeconds, durationSeconds, segmentKey, mediaSequence));
         return baseUrl() + "/mpv/item?s=" + session + "&id=" + id;
     }
 
@@ -1644,7 +1733,22 @@ public final class MpvHlsProxy extends NanoHTTPD {
             @Nullable HlsPlaylistRewriter.Variant variant,
             HlsPlaylistRewriter.UriRole role,
             double startSeconds,
-            double durationSeconds) {
+            double durationSeconds,
+            @Nullable HlsPlaylistRewriter.EncryptionKey key,
+            long mediaSequence) {
+
+        Target(
+                int sessionId,
+                String url,
+                long createdAtMs,
+                boolean cacheable,
+                @Nullable HlsPlaylistRewriter.Variant variant,
+                HlsPlaylistRewriter.UriRole role,
+                double startSeconds,
+                double durationSeconds) {
+            this(sessionId, url, createdAtMs, cacheable, variant, role,
+                    startSeconds, durationSeconds, null, -1);
+        }
 
         private Target {
             role = role == null
@@ -1655,6 +1759,10 @@ public final class MpvHlsProxy extends NanoHTTPD {
 
         private double endSeconds() {
             return startSeconds + durationSeconds;
+        }
+
+        private boolean decryptable() {
+            return key != null && key.aes128() && mediaSequence >= 0;
         }
     }
 
