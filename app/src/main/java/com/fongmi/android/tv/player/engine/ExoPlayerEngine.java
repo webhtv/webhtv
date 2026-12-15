@@ -46,6 +46,7 @@ import com.fongmi.android.tv.player.exo.TrackUtil;
 import com.fongmi.android.tv.setting.ExoPerformanceSetting;
 import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.crawler.SpiderDebug;
 
@@ -83,6 +84,7 @@ public class ExoPlayerEngine implements PlayerEngine {
     private boolean tunnelingEnabledForSession;
     private boolean decoderRuntimeEnabledForPlayer;
     private boolean dv7Hdr10FallbackEnabledForPlayer;
+    private boolean decoderPrewarmingEnabledForPlayer;
     private boolean dolbyVisionP81RuntimeFailureObserved;
     private boolean dolbyVisionFallbackPreparedForNextStart;
     private PlaySpec dolbyVisionFallbackSpec;
@@ -161,6 +163,8 @@ public class ExoPlayerEngine implements PlayerEngine {
                 PlaybackPerformanceSetting.isAuto(PlayerSetting.EXO);
         this.dv7Hdr10FallbackEnabledForPlayer =
                 PlaybackPerformanceSetting.isDv7Hdr10FallbackEnabled();
+        this.decoderPrewarmingEnabledForPlayer =
+                PreloadSetting.shouldPrewarmDecoder();
         this.frameSchedulingSettings =
                 ExoFrameSchedulingPlayerSettings.capture(decode);
         this.frameSchedulingSessionLock =
@@ -181,7 +185,8 @@ public class ExoPlayerEngine implements PlayerEngine {
                     dolbyVisionPlaybackState,
                     compressedAudioDirectPolicy,
                     assSession,
-                    subtitleSession);
+                    subtitleSession,
+                    decoderPrewarmingEnabledForPlayer);
         } catch (RuntimeException | Error e) {
             if (assSession != null) assSession.release();
             subtitleSession.release();
@@ -405,6 +410,8 @@ public class ExoPlayerEngine implements PlayerEngine {
                 PlaybackPerformanceSetting.isAuto(PlayerSetting.EXO);
         dv7Hdr10FallbackEnabledForPlayer =
                 PlaybackPerformanceSetting.isDv7Hdr10FallbackEnabled();
+        decoderPrewarmingEnabledForPlayer =
+                PreloadSetting.shouldPrewarmDecoder();
         frameSchedulingOutput = ExoDecoderRuntimeProfiles.currentOutput(
                 tunnelingEnabledForSession);
         assSession = ExoAssSession.createIfEnabled(App.get(), tunnelingEnabledForSession);
@@ -418,7 +425,8 @@ public class ExoPlayerEngine implements PlayerEngine {
                 dolbyVisionPlaybackState,
                 compressedAudioDirectPolicy,
                 assSession,
-                subtitleSession);
+                subtitleSession,
+                decoderPrewarmingEnabledForPlayer);
         frameSchedulingSettings = schedulingSettings;
         frameSchedulingSessionLock.onRendererRebuilt(
                 schedulingSettings.decision());
@@ -442,6 +450,11 @@ public class ExoPlayerEngine implements PlayerEngine {
         return dv7Hdr10FallbackEnabledForPlayer
                 != PlaybackPerformanceSetting
                 .isDv7Hdr10FallbackEnabled();
+    }
+
+    public boolean requiresDecoderPrewarmingRebuild() {
+        return decoderPrewarmingEnabledForPlayer
+                != PreloadSetting.shouldPrewarmDecoder();
     }
 
     /**

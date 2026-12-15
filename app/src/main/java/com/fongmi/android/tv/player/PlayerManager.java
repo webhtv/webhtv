@@ -5132,9 +5132,12 @@ public class PlayerManager implements ParseCallback {
         if (isExo()) {
             resetNetworkProtectionSession("performance-settings-changed");
             scheduleNetworkProtection(0);
-            if (engine instanceof ExoPlayerEngine exo
-                    && exo.requiresDv7Hdr10FallbackRebuild()) {
-                rebuildAndRestartExo("dv7-fallback-setting-changed");
+            if (engine instanceof ExoPlayerEngine exo) {
+                if (exo.requiresDv7Hdr10FallbackRebuild()) {
+                    rebuildAndRestartExo("dv7-fallback-setting-changed");
+                } else if (exo.requiresDecoderPrewarmingRebuild()) {
+                    rebuildAndRestartExo("decoder-prewarming-setting-changed");
+                }
             }
             return;
         }
@@ -5949,7 +5952,9 @@ public class PlayerManager implements ParseCallback {
 
     private void prepareExoFrameSchedulingForNewPlayback() {
         if (!(engine instanceof ExoPlayerEngine exo)) return;
-        if (!exo.prepareFrameSchedulingForNextPlayback()) return;
+        boolean needsRebuild = exo.prepareFrameSchedulingForNextPlayback();
+        if (exo.requiresDecoderPrewarmingRebuild()) needsRebuild = true;
+        if (!needsRebuild) return;
         rebuildPlayer(false);
     }
 
