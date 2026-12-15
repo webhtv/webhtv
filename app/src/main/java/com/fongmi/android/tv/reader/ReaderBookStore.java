@@ -100,6 +100,16 @@ public final class ReaderBookStore {
         scheduleSave();
     }
 
+    public synchronized void updateCache(String id, int cachedChapters, long cacheBytes) {
+        ReaderBook book = find(id);
+        if (book == null) return;
+        book.cachedChapters = Math.max(0, cachedChapters);
+        book.cacheBytes = Math.max(0, cacheBytes);
+        book.cachedAt = cachedChapters > 0 ? System.currentTimeMillis() : 0;
+        dirty = true;
+        scheduleSave();
+    }
+
     public synchronized void rename(String id, String title) {
         ReaderBook book = find(id);
         if (book == null || title == null || title.trim().isEmpty()) return;

@@ -259,12 +259,9 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
                 List<History> history = History.get();
                 if (!history.isEmpty()) {
                     History first = history.get(0);
-                    String siteKey = first.getSiteKey();
-                    Task.execute(() -> {
-                        Site site = VodConfig.get().getSite(siteKey);
-                        if (!site.isEmpty()) site.spider();
-                        App.post(() -> VideoActivity.startFullscreen(this, first));
-                    });
+                    // 和点击历史走同一分流：本地小说回阅读器，视频才走播放器，
+                    // 在线小说也要先交给 NovelRouter，不能直接 startFullscreen。
+                    HistoryResumeCoordinator.open(this, first, () -> VideoActivity.startFullscreen(this, first));
                 }
                 break;
             default:

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <item name="reader_toast_timer" type="id" />
     <item name="tmdb_episode_still_request_key" type="id" />
     <item name="update_fullscreen_inset" type="id" />
     <item name="loadHost" type="id" />

@@ -56,16 +56,25 @@ public final class HistoryResumeCoordinator {
         VideoActivity.startFromOriginHistory(activity, history);
     }
     public static void open(Activity activity, History history) {
+        open(activity, history, () -> VideoActivity.startFromHistory(activity, history));
+    }
+
+    /**
+     * 历史分流入口。videoStart 只决定「确认不是小说后」视频怎么打开：
+     * 点击历史用普通入口，默认启动-最近需要继续全屏，就传 startFullscreen。
+     * 小说/阅读记录仍由 ReaderHistory / NovelRouter 提前接管，不会走 videoStart。
+     */
+    public static void open(Activity activity, History history, Runnable videoStart) {
         if (activity == null || history == null) return;
+        Runnable startVideo = videoStart != null ? videoStart : () -> VideoActivity.startFromHistory(activity, history);
         // 本地书架历史直接回阅读器，绝不能进入视频续播或站点解析。
         if (ReaderHistory.openLocal(activity, history)) return;
         // 本地记录即使书被删也只提示，不静默回落成视频/搜索。
         if (ReaderHistory.isLocalHistory(history)) return;
         REQUESTS.incrementAndGet();
         if (!Setting.isGlobalHistoryEnabled() || history.isCurrentSourceAvailable()) {
-            if (NovelRouter.openHistory(activity, history, VodConfig.getCid(),
-                    () -> VideoActivity.startFromHistory(activity, history))) return;
-            VideoActivity.startFromHistory(activity, history);
+            if (NovelRouter.openHistory(activity, history, VodConfig.getCid(), startVideo::run)) return;
+            startVideo.run();
             return;
         }
         // 跨配置历史：原源在先，原源不可用或起播前失败才按全局历史续播设置回落。

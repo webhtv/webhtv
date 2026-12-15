@@ -1,0 +1,25 @@
+plugins {
+    alias libs.plugins.android.library
+}
+
+android {
+    namespace 'com.script'
+    compileSdk libs.versions.compileSdk.get().toInteger()
+
+    defaultConfig {
+        minSdk libs.versions.minSdk.get().toInteger()
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+dependencies {
+    implementation libs.kotlin.stdlib
+    // 运行期 Rhino 由 app 统一提供（newpipe 依赖 1.8.x），这里只编译期引用，避免重复类
+    compileOnly libs.rhino
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+}

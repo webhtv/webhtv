@@ -1,6 +1,8 @@
 package com.fongmi.android.tv.ui.web;
 
 import android.annotation.SuppressLint;
+import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
@@ -17,7 +19,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -26,11 +27,16 @@ import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.service.ReaderTtsService;
 import com.fongmi.android.tv.ui.novel.NovelReaderHost;
+import com.fongmi.android.tv.ui.novel.ReaderToast;
 import com.fongmi.android.tv.ui.novel.NovelRouter;
 import com.fongmi.android.tv.ui.novel.ReaderHistory;
+import com.fongmi.android.tv.ui.dialog.LegadoSourceSwitchDialog;
 import com.fongmi.android.tv.reader.LocalBookContent;
 import com.fongmi.android.tv.reader.ReaderBook;
 import com.fongmi.android.tv.reader.ReaderBookStore;
+import com.fongmi.android.tv.reader.source.LegadoBookService;
+import com.fongmi.android.tv.reader.source.LegadoSearchSession;
+import com.fongmi.android.tv.reader.source.LegadoSourceStore;
 import com.github.catvod.crawler.SpiderDebug;
 
 import org.json.JSONArray;
@@ -62,7 +68,22 @@ public class WebReaderActivity extends AppCompatActivity {
     public static final String EXTRA_LOCAL_PATH = "localPath"; // 本地文件绝对路径（本地阅读模式）
     public static final String EXTRA_READER_BOOK_ID = "readerBookId"; // 书架书目 id
     public static final String EXTRA_READER_CHAPTER = "readerChapter"; // 书架打开时的章节下标
+    public static final String EXTRA_PREVIEW_BOOK = "previewBook"; // 详情页读取但未收藏的临时书目
     public static final String EXTRA_CACHE_KEY = "cacheKey";   // 大数据经静态缓存传递，避开 Binder 1MB 限制
+
+    /** 未加入书架的阅读只活在进程内，退出阅读时再询问是否收藏。 */
+    private static final java.util.concurrent.ConcurrentHashMap<String, ReaderBook> PREVIEW_BOOKS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static void startPreview(Context context, ReaderBook book) {
+        if (book == null) return;
+        String key = "preview_" + System.nanoTime();
+        PREVIEW_BOOKS.put(key, book);
+        Intent intent = new Intent(context, WebReaderActivity.class);
+        intent.putExtra(EXTRA_PREVIEW_BOOK, key);
+        intent.putExtra(EXTRA_READER_CHAPTER, 0);
+        context.startActivity(intent);
+    }
 
     /**
      * 章节列表 / 正文 payload 经进程内静态缓存传递，不走 Intent。
@@ -144,9 +165,16 @@ public class WebReaderActivity extends AppCompatActivity {
     private volatile int index = 0;               // volatile：JS 桥线程与主线程都会写读
     private String localPath = "";
     private ReaderBook readerBook;
+    private boolean previewBook;
+    private boolean addShelfAsked;
+    private LegadoSearchSession sourceSearchSession;
+    private LegadoSourceSwitchDialog sourceSwitchDialog;
     private String cacheKey = "";
     private boolean pageFinished = false;
     private String pendingJson = null;
+    /** 电视端遥控键接管：面板/抽屉打开时把方向键交还给页面（WebView 自己走焦点）。 */
+    private boolean tvDevice;
+    private volatile boolean webOverlayOpen;
 
     /** 阅读进度：JS 滚动时上报到内存，onPause / onDestroy 落库。 */
     private ReaderHistory.Record record;
@@ -221,13 +249,15 @@ public class WebReaderActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_web_reader);
+        tvDevice = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
         applyImmersive();
 
-        // 兼容 Android 13+ enableOnBackInvokedCallback：无论手势返回还是系统返回键，都直接关闭阅读页
+        // Android 13+ 开了 enableOnBackInvokedCallback 后，系统手势/返回键走这个回调，
+        // 不会再调用 Activity.onBackPressed()。这里必须先交给 HTML 收浮层，浮层关完才退出阅读。
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                finish();
+                handleReaderBack();
             }
         });
 
@@ -257,7 +287,23 @@ public class WebReaderActivity extends AppCompatActivity {
         if (localPath == null) localPath = "";
         String readerBookId = it.getStringExtra(EXTRA_READER_BOOK_ID);
         if (readerBookId == null) readerBookId = "";
-        if (!readerBookId.isEmpty()) {
+        String previewKey = it.getStringExtra(EXTRA_PREVIEW_BOOK);
+        if (previewKey == null) previewKey = "";
+        if (!previewKey.isEmpty()) {
+            readerBook = PREVIEW_BOOKS.get(previewKey);
+            if (readerBook != null) {
+                // 用户可能刚在详情页收藏过：书架里已有同 id 就按书架书读，不再提示收藏。
+                ReaderBook stored = ReaderBookStore.get().find(readerBook.id);
+                if (stored != null) readerBook = stored;
+                else previewBook = true;
+                localPath = readerBook.path == null ? "" : readerBook.path;
+                index = it.getIntExtra(EXTRA_READER_CHAPTER, 0);
+                siteKey = readerBook.siteKey();
+                vodId = readerBook.vodId();
+                vodName = readerBook.title == null ? "" : readerBook.title;
+                vodPic = readerBook.cover == null ? "" : readerBook.cover;
+            }
+        } else if (!readerBookId.isEmpty()) {
             readerBook = ReaderBookStore.get().find(readerBookId);
             if (readerBook != null) {
                 localPath = readerBook.path == null ? "" : readerBook.path;
@@ -279,7 +325,7 @@ public class WebReaderActivity extends AppCompatActivity {
                 index = readerBook.lastChapter;
                 restoreAnchor = readerBook.lastAnchor;
                 restoreTotal = readerBook.lastTotal;
-                lastProgress = new Progress("local://" + readerBook.id + "/" + index,
+                lastProgress = new Progress(readerBook.chapterScheme() + index,
                         chapterName(index), (int) restoreAnchor, (int) restoreTotal);
             }
         } else if (record.canUse()) {
@@ -289,6 +335,8 @@ public class WebReaderActivity extends AppCompatActivity {
         webView = findViewById(R.id.web_view);
         progress = findViewById(R.id.progress);
         loading = findViewById(R.id.loading);
+        // 换源入口已并入 reader.html 顶栏：原生浮层按钮会盖住 WebView 顶栏的收藏/朗读图标，
+        // 点击区域落在浮层上就成了“点朗读却换源”。
         TextView loadingText = findViewById(R.id.loading_text);
         loadingText.setText(vodName.isEmpty()
                 ? getString(R.string.reader_opening_default)
@@ -345,7 +393,9 @@ public class WebReaderActivity extends AppCompatActivity {
                 if (pendingJson != null) {
                     inject(pendingJson);
                     pendingJson = null;
-                } else if (!localPath.isEmpty()) {
+                } else if (readerBook != null || !localPath.isEmpty()) {
+                    // 书架书目必须走 buildReaderBookJson：它按目录一章一章取正文。
+                    // 以前 readerBook 的 localPath 为空，会误走 payload 分支，chapters 直接为空。
                     loadLocalFileAsync();
                 } else {
                     buildDataJsonAsync();
@@ -448,6 +498,7 @@ public class WebReaderActivity extends AppCompatActivity {
             resolveChapterSelf(url);
             return;
         }
+        pushReaderMode();
         restoreScroll();
         hideLoading();
     }
@@ -714,7 +765,17 @@ public class WebReaderActivity extends AppCompatActivity {
             data.put("current", safe);
             data.put("chapters", buildBookChaptersJson(book));
             data.put("title", safe < book.chapterCount() ? chapterName(safe) : (book.title == null ? "" : book.title));
-            data.put("content", LocalBookContent.chapter(book, safe));
+            // 正文失败不能把整本书的目录一起丢掉：读者至少还能看到章节并手动切章。
+            String content = "";
+            try {
+                content = book.isLegado()
+                        ? LegadoBookService.chapterContent(book, safe)
+                        : LocalBookContent.chapter(book, safe);
+            } catch (Throwable e) {
+                SpiderDebug.log(TAG, "readerBookContent failed id=%s at=%d", book.id, safe);
+                SpiderDebug.log(TAG, e);
+            }
+            data.put("content", content);
             data.put("restore", restoreAnchor > 0);
             return data.toString();
         } catch (Throwable e) {
@@ -729,7 +790,7 @@ public class WebReaderActivity extends AppCompatActivity {
             JSONObject o = new JSONObject();
             try {
                 o.put("name", chapterName(i));
-                o.put("url", "local://" + book.id + "/" + i);
+                o.put("url", book.chapterScheme() + i);
             } catch (Throwable ignore) {}
             arr.put(o);
         }
@@ -1190,14 +1251,79 @@ public class WebReaderActivity extends AppCompatActivity {
 
     /* ---------------- JS bridge（HTML 里可调 AndroidReader.xxx） ---------------- */
 
+    /** 换源入口（与详情页/阅读器共用同一套换源窗口）。 */
+    @JavascriptInterface
+    public void readerSwitchSource() {
+        runOnUiThread(this::switchSource);
+    }
+
+    /**
+     * 顶栏收藏星：Legado 书 = 书架成员资格。
+     * 未收藏则直接加入书架；已收藏先确认再删除（删除会一并清掉这本书的本地缓存）。
+     */
+    @JavascriptInterface
+    public void toggleShelf() {
+        runOnUiThread(() -> {
+            if (readerBook == null || !readerBook.isLegado()) return;
+            if (ReaderBookStore.get().find(readerBook.id) == null) {
+                try {
+                    LegadoBookService.saveToShelf(readerBook);
+                    ReaderToast.show(this, "已加入书架");
+                } catch (Throwable e) {
+                    ReaderToast.show(this, e.getMessage() == null ? "加入书架失败" : e.getMessage());
+                }
+                pushReaderMode();
+                return;
+            }
+            String title = TextUtils.isEmpty(readerBook.title) ? "这本书" : "《" + readerBook.title + "》";
+            new AlertDialog.Builder(this)
+                    .setTitle("从书架中删除")
+                    .setMessage(title + "将从书架中删除，本地已缓存的正文也会清除。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("删除", (d, w) -> {
+                        ReaderHistory.deleteBook(readerBook);
+                        ReaderToast.show(this, "已从书架删除");
+                        pushReaderMode();
+                    })
+                    .show();
+        });
+    }
+
+    /** 把「是否书源书 / 是否在书架」推给页面，顶栏据此显示换源与实心星。 */
+    private void pushReaderMode() {
+        if (webView == null) return;
+        boolean legado = readerBook != null && readerBook.isLegado();
+        boolean shelf = false;
+        try {
+            shelf = readerBook != null && ReaderBookStore.get().find(readerBook.id) != null;
+        } catch (Throwable ignore) {
+        }
+        evalJs("window.__onReaderMode && window.__onReaderMode({legado:" + legado + ",inShelf:" + shelf + "})");
+    }
+
     @JavascriptInterface
     public void back() {
-        runOnUiThread(this::finish);
+        runOnUiThread(this::confirmExit);
+    }
+
+    /** 跟随系统深浅色：与系统夜间模式保持一致（reader.html 轮询调用）。 */
+    @JavascriptInterface
+    public boolean isSystemNightMode() {
+        return (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
     }
 
     @JavascriptInterface
     public void toast(String msg) {
-        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+        showContrastToast(msg);
+    }
+
+    /**
+     * 阅读页提示统一走应用内实底浮层，不再依赖系统 Toast 的半透明背景。
+     */
+    private void showContrastToast(CharSequence message) {
+        ReaderToast.show(this, message);
     }
 
     /**
@@ -1311,7 +1437,7 @@ public class WebReaderActivity extends AppCompatActivity {
                 chapterFailed(false);
                 return;
             }
-            if (readerBook != null && chapterUrl != null && chapterUrl.startsWith("local://" + readerBook.id + "/")) {
+            if (readerBook != null && chapterUrl != null && chapterUrl.startsWith(readerBook.chapterScheme())) {
                 loadReaderBookChapter(chapterUrl);
                 return;
             }
@@ -1370,7 +1496,7 @@ public class WebReaderActivity extends AppCompatActivity {
     }
 
     private void chapterFailedWithToast(boolean ownHostRequest) {
-        Toast.makeText(this, R.string.reader_chapter_failed, Toast.LENGTH_SHORT).show();
+        showContrastToast(getString(R.string.reader_chapter_failed));
         chapterFailed(ownHostRequest);
     }
 
@@ -1447,10 +1573,13 @@ public class WebReaderActivity extends AppCompatActivity {
     private void loadReaderBookChapter(String chapterUrl) {
         new Thread(() -> {
             try {
-                int at = Integer.parseInt(chapterUrl.substring(chapterUrl.lastIndexOf('/') + 1));
+                int at = readerBook.chapterIndex(chapterUrl);
+                if (at < 0) at = Integer.parseInt(chapterUrl.substring(chapterUrl.lastIndexOf('/') + 1));
                 JSONObject d = new JSONObject();
                 d.put("kind", 1);
-                d.put("content", LocalBookContent.chapter(readerBook, at));
+                d.put("content", readerBook.isLegado()
+                        ? LegadoBookService.chapterContent(readerBook, at)
+                        : LocalBookContent.chapter(readerBook, at));
                 d.put("title", chapterName(at));
                 d.put("pdfFile", "");
                 d.put("images", new JSONArray());
@@ -1881,16 +2010,247 @@ public class WebReaderActivity extends AppCompatActivity {
         });
     }
 
+    /**
+     * reader.html 里任何面板/抽屉/遮罩显隐都会回调这里（MutationObserver 统一上报）。
+     * 面板打开时方向键必须交给页面自己走焦点，所以原生只在没有浮层时接管遥控键。
+     */
+    @JavascriptInterface
+    public void setOverlayState(boolean open) {
+        webOverlayOpen = open;
+    }
+
+    /** 电视遥控键：OK=目录/书签、菜单=设置、左右=翻页、上下=字号；有浮层时方向键用于焦点导航。 */
+    private boolean handleTvKey(int keyCode) {
+        if (!tvDevice || webView == null || !pageFinished) return false;
+        // 有浮层/面板/底部设置时，方向键交给页面自己维护的高亮焦点：
+        // 上下换行、左右行内移动、OK 点击。不能再交给 WebView 原生焦点——
+        // 亮度滑块会吞掉上下键，导致“上下左右都在调亮度、焦点下不来”。
+        if (webOverlayOpen) {
+            switch (keyCode) {
+                case android.view.KeyEvent.KEYCODE_DPAD_UP:
+                    evalReader("__readerTvNav('up')");
+                    return true;
+                case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+                    evalReader("__readerTvNav('down')");
+                    return true;
+                case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                    evalReader("__readerTvNav('left')");
+                    return true;
+                case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                    evalReader("__readerTvNav('right')");
+                    return true;
+                case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+                case android.view.KeyEvent.KEYCODE_ENTER:
+                case android.view.KeyEvent.KEYCODE_NUMPAD_ENTER:
+                    evalReader("__readerTvNav('ok')");
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        switch (keyCode) {
+            case android.view.KeyEvent.KEYCODE_DPAD_CENTER:
+            case android.view.KeyEvent.KEYCODE_ENTER:
+            case android.view.KeyEvent.KEYCODE_NUMPAD_ENTER:
+                evalReader("__readerTvChapter()");
+                return true;
+            case android.view.KeyEvent.KEYCODE_MENU:
+            case android.view.KeyEvent.KEYCODE_BUTTON_MODE:
+                evalReader("__readerTvSettings()");
+                return true;
+            case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                evalReader("__readerTvPrev()");
+                return true;
+            case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                evalReader("__readerTvNext()");
+                return true;
+            case android.view.KeyEvent.KEYCODE_DPAD_UP:
+                evalReader("__readerTvFont(1)");
+                return true;
+            case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+                evalReader("__readerTvFont(-1)");
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void evalReader(String call) {
+        if (webView == null) return;
+        // 吞掉异常：页面还没注入完 / 函数未定义时不能崩
+        webView.evaluateJavascript("(function(){try{window." + call + "}catch(e){}})()", null);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        // 必须在 dispatch 阶段拦截：WebView 会把方向键当成滚动自己吃掉，onKeyDown 根本轮不到。
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
+                && handleTvKey(event.getKeyCode())) {
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     @Override
     public void onBackPressed() {
-        // 直接关闭阅读页返回播放器（兼容旧 API；新 API 走 OnBackPressedDispatcher）
+        handleReaderBack();
+    }
+
+    /** 先让 HTML 关闭已打开的设置/目录/书签等浮层；没有浮层时才退出阅读。 */
+    private void handleReaderBack() {
+        if (webView == null) {
+            confirmExit();
+            return;
+        }
+        webView.evaluateJavascript(
+                "(function(){try{return !!(window.readerHandleBack&&window.readerHandleBack())}catch(e){return false}})()",
+                value -> {
+                    // evaluateJavascript 返回的是 JSON 字面量，布尔 true 会带引号（"true"）。
+                    // 直接和 "true" 比较永远不成立，导致有浮层时也退出阅读。
+                    String result = value == null ? "" : value.replace("\"", "").trim();
+                    SpiderDebug.log(TAG, "readerBack result=%s", result);
+                    if (!"true".equals(result)) confirmExit();
+                });
+    }
+
+    /** 未收藏的临时阅读退出前询问一次；确认后才落书架，阅读本身不自动收藏。 */
+    private void confirmExit() {
+        if (!previewBook || addShelfAsked || isFinishing()) {
+            finish();
+            return;
+        }
+        addShelfAsked = true;
+        new AlertDialog.Builder(this)
+                .setTitle("加入书架")
+                .setMessage("这本书还没有加入书架，是否加入？")
+                .setPositiveButton("加入书架", (d, w) -> addPreviewToShelf())
+                .setNegativeButton("不加入", (d, w) -> finish())
+                .setOnCancelListener(d -> finish())
+                .show();
+    }
+
+    private void addPreviewToShelf() {
+        try {
+            if (readerBook == null) {
+                finish();
+                return;
+            }
+            LegadoBookService.saveToShelf(readerBook);
+            Progress p = lastProgress;
+            if (!p.chapterUrl.isEmpty()) {
+                ReaderBookStore.get().updateProgress(readerBook.id, index, p.anchor, p.total);
+            }
+            previewBook = false;
+            ReaderToast.show(this, "已加入书架");
+        } catch (Throwable e) {
+            ReaderToast.show(this, e.getMessage() == null ? "加入书架失败" : e.getMessage());
+        }
         finish();
+    }
+
+    /* ---------------- 书源切换 ---------------- */
+
+    private void switchSource() {
+        if (readerBook == null || !readerBook.isLegado()) return;
+        // 换源统一走按“源”即时刷新的窗口，不再使用静态缓存分组列表。
+        searchOtherSources();
+    }
+
+    private void showSourceChooser(LegadoSearchSession.Group group) {
+        List<LegadoBookService.BookItem> sources = group.sources();
+        if (sources.size() <= 1) {
+            ReaderToast.show(this, "没有找到其他书源");
+            return;
+        }
+        String[] names = new String[sources.size()];
+        for (int i = 0; i < sources.size(); i++) {
+            LegadoBookService.BookItem item = sources.get(i);
+            names[i] = item.sourceName + (TextUtils.isEmpty(item.lastChapter) ? "" : "  ·  " + item.lastChapter);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择书源")
+                .setItems(names, (d, which) -> {
+                    LegadoBookService.BookItem item = sources.get(which);
+                    if (readerBook != null && TextUtils.equals(item.bookUrl, readerBook.bookUrl)) return;
+                    loadOtherSource(item);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 进程内没有可用缓存时按书名重搜；列表按书源即时刷新，显示源名和最新章节。 */
+    private void searchOtherSources() {
+        if (readerBook == null) return;
+        sourceSwitchDialog = new LegadoSourceSwitchDialog(
+                this, readerBook.title, readerBook.bookUrl, this::loadOtherSource);
+        sourceSwitchDialog.show();
+    }
+
+    private void loadOtherSource(LegadoBookService.BookItem item) {
+        if (loading != null) {
+            loading.setVisibility(View.VISIBLE);
+            TextView text = findViewById(R.id.loading_text);
+            if (text != null) text.setText("正在切换书源");
+        }
+        RESOLVE_EXECUTOR.execute(() -> {
+            try {
+                com.fongmi.android.tv.reader.source.LegadoSource source =
+                        LegadoSourceStore.get().find(item.sourceId);
+                LegadoBookService.BookDetail detail = LegadoBookService.loadDetail(source, item);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    switchBook(detail.book);
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    hideLoading();
+                    ReaderToast.show(WebReaderActivity.this,
+                            e.getMessage() == null ? "换源失败" : e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void switchBook(ReaderBook book) {
+        if (book == null || book.chapterCount() == 0) {
+            hideLoading();
+            ReaderToast.show(this, "目录为空，换源失败");
+            return;
+        }
+        // 先在旧书落一次进度，再整本替换；优先按当前章节名对齐，找不到再沿用章节序号。
+        persistProgress();
+        String oldChapter = readerBook != null && readerBook.chapters != null
+                && index >= 0 && index < readerBook.chapters.size()
+                ? readerBook.chapters.get(index).title() : "";
+        int keep = Math.max(0, Math.min(index, book.chapterCount() - 1));
+        if (!TextUtils.isEmpty(oldChapter)) {
+            for (int i = 0; i < book.chapters.size(); i++) {
+                if (TextUtils.equals(oldChapter, book.chapters.get(i).title())) {
+                    keep = i;
+                    break;
+                }
+            }
+        }
+        readerBook = book;
+        ReaderBook stored = ReaderBookStore.get().find(book.id);
+        previewBook = stored == null;
+        if (stored != null) readerBook = stored;
+        siteKey = readerBook.siteKey();
+        vodId = readerBook.vodId();
+        vodName = readerBook.title == null ? "" : readerBook.title;
+        vodPic = readerBook.cover == null ? "" : readerBook.cover;
+        index = keep;
+        restoreAnchor = 0;
+        restoreTotal = 0;
+        pendingRestoreUrl = null;
+        record = new ReaderHistory.Record(siteKey, vodId, flag, vodName, vodPic);
+        loadLocalFileAsync();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // 重新登记：onPause 里交还前台时会把注册清掉（见 markClosed 的注释），
         // 只在 onCreate 注册的话，两个阅读器叠栈时下层那个再次回到前台就永久失去注册，
         // 之后它自己的切章会另起一个阅读器实例压在自己上面。
         NovelRouter.currentReader = this;
@@ -1926,7 +2286,9 @@ public class WebReaderActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (sourceSwitchDialog != null) sourceSwitchDialog.dismiss();
         persistProgress();
+        // sourceSearchSession 只用于进程内缓存查询，监听由换源窗口自行解绑。
         // 清理阅读器静态引用 + 标记关闭时间，避免残留的 playerContent 回调在返回后重新拉起阅读器。
         // 只在自己仍是「当前阅读器」时清：两个阅读器叠栈时，旧实例销毁不能把前台新实例的注册抹掉。
         // onPause 已处理返回场景，这里兜住系统回收等不经过 finish() 的销毁。

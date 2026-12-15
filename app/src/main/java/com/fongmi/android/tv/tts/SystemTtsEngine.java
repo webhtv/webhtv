@@ -49,6 +49,12 @@ final class SystemTtsEngine implements TtsEngine {
     private boolean lastUtteranceQueued;
     /** 队列里已经全部入队，只等最后一段 onDone 触发队列完成。 */
     private boolean queueExhausted;
+    /** 初始化还没回、但已经有了首播请求：init 回调里直接开播，不再让用户手动重试。 */
+    private List<TtsTextSplitter.Chunk> pendingChunks;
+    private int pendingFrom;
+    /** 初始化已经发起过（区别于「从未 prepare」），用于判断 speak 应该排队等 init 还是直接报错。 */
+    private boolean initStarted;
+    private boolean initFailed;
 
     SystemTtsEngine(Context context) {
         this.context = context;
@@ -85,8 +91,13 @@ final class SystemTtsEngine implements TtsEngine {
         applyOptions(options);
         // 引擎初始化是异步的；重复 prepare（换音色/改语速）时复用已建好的实例
         if (textToSpeech == null) {
+            initStarted = true;
+            initFailed = false;
             textToSpeech = new TextToSpeech(context.getApplicationContext(), status -> {
                 if (status != TextToSpeech.SUCCESS) {
+                    // 初始化失败只影响本次朗读：明确 fatal，UI 提示换音源，不留下“等一会儿就好”的假象
+                    initFailed = true;
+                    pendingChunks = null;
                     SpiderDebug.log(TAG, "system tts init failed status=%d", status);
                     if (listener != null) listener.onTtsError(-1, "系统 TTS 初始化失败", true);
                     return;
@@ -95,6 +106,9 @@ final class SystemTtsEngine implements TtsEngine {
                 configure();
                 collectVoices();
                 if (listener != null) listener.onTtsVoices(voices());
+                // 初始化期间挂起的首播请求在这里兜底：TextToSpeech 建实例要几百毫秒，
+                // 面板一打开就点播放必然落在 init 之前，以前只报“正在初始化”让用户再点一次。
+                flushPending();
             });
         } else if (ready) {
             configure();
@@ -169,10 +183,33 @@ final class SystemTtsEngine implements TtsEngine {
         voices.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
     }
 
+    /** 初始化完成后补播挂起的那一次请求。 */
+    private void flushPending() {
+        List<TtsTextSplitter.Chunk> list = pendingChunks;
+        int from = pendingFrom;
+        pendingChunks = null;
+        if (list == null || list.isEmpty()) return;
+        SpiderDebug.log(TAG, "system tts init ready, flush pending from=%d chunks=%d", from, list.size());
+        speak(list, from);
+    }
+
     @Override
     public void speak(List<TtsTextSplitter.Chunk> list, int fromIndex) {
         if (textToSpeech == null || !ready) {
-            // 初始化尚未完成：记下请求，初始化回调里不会自动重放，因此明确报错让 UI 提示重试
+            if (initFailed) {
+                if (listener != null) listener.onTtsError(fromIndex, "系统 TTS 初始化失败", true);
+                return;
+            }
+            if (initStarted && !released && list != null && !list.isEmpty()) {
+                // 初始化还在路上：挂起本次请求，init 回调里自动开播（不再要求用户再点一次或切音色）
+                pendingChunks = list;
+                pendingFrom = Math.max(0, fromIndex);
+                SpiderDebug.log(TAG, "system tts speak before init, pending from=%d chunks=%d", pendingFrom, list.size());
+                if (listener != null) {
+                    listener.onTtsStart(pendingFrom, list.get(Math.min(pendingFrom, list.size() - 1)).text);
+                }
+                return;
+            }
             if (listener != null) {
                 listener.onTtsError(fromIndex, available() ? "系统语音正在初始化，请稍候重试" : "设备未安装系统 TTS 引擎", !available());
             }
@@ -253,6 +290,7 @@ final class SystemTtsEngine implements TtsEngine {
         speaking.set(false);
         paused.set(false);
         queueExhausted = false;
+        pendingChunks = null;
         try {
             if (textToSpeech != null) textToSpeech.stop();
         } catch (Throwable ignore) {
@@ -296,6 +334,7 @@ final class SystemTtsEngine implements TtsEngine {
         }
         textToSpeech = null;
         ready = false;
+        pendingChunks = null;
     }
 
     private final class Progress extends UtteranceProgressListener {

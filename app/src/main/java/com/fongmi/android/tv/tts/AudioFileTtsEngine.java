@@ -214,6 +214,9 @@ abstract class AudioFileTtsEngine implements TtsEngine {
             if (file == null) {
                 // 合成失败：记为失败并跳过，连续失败则判定引擎不可用
                 consecutiveErrors++;
+                // 在线音源失败必须落日志：UI 只显示一句话，出问题时日志要能说清是哪个引擎、什么原因
+                SpiderDebug.log(TAG, "synth failed engine=%s index=%d consecutive=%d reason=%s",
+                        id(), index, consecutiveErrors, lastFetchError);
                 if (listener != null) {
                     listener.onTtsError(index, "在线语音合成失败：" + lastFetchError + "，已跳过该段",
                             consecutiveErrors >= MAX_CONSECUTIVE_ERRORS);

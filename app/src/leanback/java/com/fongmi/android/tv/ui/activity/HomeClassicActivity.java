@@ -525,15 +525,9 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
                                 i, history.get(i).getKey(), history.get(i).getVodName(), history.get(i).getCreateTime());
                     }
                     String siteKey = first.getSiteKey();
-                    Task.execute(() -> {
-                        Site site = VodConfig.get().getSite(siteKey);
-                        // 站点在当前配置里已经不存在时不能启动：VideoActivity 会退化成
-                        // startCastSearch(getName())，拿历史里的旧片名去全站搜索，
-                        // 搜出来的第一条是不确定的 —— 这就是「下次开机默认启动变成了别的片子」
-                        if (site.isEmpty()) return;
-                        site.spider();
-                        App.post(() -> VideoActivity.startFullscreen(this, first));
-                    });
+                    // 和点击历史走同一分流：本地小说回阅读器，在线小说走 NovelRouter，
+                    // 只有视频才进播放器；不能在这里直接 startFullscreen。
+                    HistoryResumeCoordinator.open(this, first, () -> VideoActivity.startFullscreen(this, first));
                 }
                 break;
             default:

@@ -41,6 +41,10 @@ https://github.com/user-attachments/assets/984c274f-8a9b-4857-b641-d251e061f5cc
 }
 ```
 
+## 开源声明
+
+本项目整体以 GPL-3.0 分发（见 `LICENSE.md`）。小说书源解析内核（规则解析、目录、正文、替换净化）移植自开源项目 **Legado / 开源阅读**（https://github.com/gedoor/legado，GPL-3.0），对应模块为 `legado-core`、`legado-rhino`。为嵌入本项目的宿主环境，仅改动了 Room/Android 组件依赖与宿主衔接代码，解析逻辑保持原样。完整声明与修改范围见 `THIRD_PARTY_NOTICES.md`。
+
 ## 文档
 
 按功能模块拆分的接入文档见 [**开发者接入文档**](docs/integration/README.md)，覆盖总配置、点播源、Spider、Result/Vod、直播/EPG/回看、解析器、字幕、弹幕、播放结果、本地代理和扩展包。字段说明以当前仓库实际代码为准。

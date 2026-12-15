@@ -14,11 +14,14 @@ import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.reader.ReaderBook;
 import com.fongmi.android.tv.reader.ReaderBookStore;
+import com.fongmi.android.tv.reader.source.LegadoOfflineCache;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.web.WebReaderActivity;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Task;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -26,8 +29,8 @@ import java.util.Objects;
  *
  * 复用 History 表，因此阅读记录会和影视记录一起出现在历史列表里：
  * - episodeUrl / vodRemarks：上次读到的章节 URL 与章节名，用于重进时定位章节
- * - position / duration：章节内锚点序号与锚点总数（锚点即小说的段落、漫画的页）。
- *   position/duration 恰好等于「已读比例」，历史列表的进度条无需特殊处理；
+ * - position / duration：书架书统一为全书总进度百分比（position 0~100，duration=100）；
+ *   站内在线小说仍是章节内锚点序号与锚点总数。历史列表的进度条始终按比例绘制；
  *   读到最后一个锚点时 position 记为 duration，让「读完」显示 100%。
  *   恢复时用 {@link #toAnchor(long, long)} 换回锚点序号。
  *
@@ -101,36 +104,114 @@ public final class ReaderHistory {
     }
 
     /**
-     * 保存阅读进度。本地书架把「当前页/总页数」写进 position/duration，
-     * 历史列表直接显示页码；在线小说仍用段落锚点，保持原语义。
+     * 保存阅读进度。
+     *
+     * 本地书架 / Legado 在线书统一写「全书总进度百分比」：
+     * duration 固定 100，position 为 0~100 的总百分比，历史卡片直接显示百分比，
+     * 不再只按当前章节的页数算（否则每一章都会从 0% 重新开始）。
+     * 站内在线小说没有完整书目时，仍沿用章节内锚点语义。
      */
     public static void save(Record record, String chapterName, String chapterUrl, int anchor, int total,
                             int page, int pageCount) {
         if (Setting.isIncognito() || record == null || !record.canUse()) return;
         if (total <= 0) return;
-        boolean localPage = isLocalSite(record.siteKey) && pageCount > 0;
-        long duration = localPage ? pageCount : total;
-        long position = localPage
-                ? Math.max(1, Math.min(pageCount, page)) : toPosition(anchor, duration);
+        // 阅读历史只属于书架成员：详情页试读 / 已从书架删掉的书都不落历史，
+        // 顺便把以前留下的无效条目清掉，避免“最近观看”里全是打不开的本地书。
+        if (isReaderSite(record.siteKey) && ReaderBookStore.get().find(record.vodId) == null) {
+            String site = record.siteKey;
+            String id = record.vodId;
+            Task.execute(() -> {
+                History stale = find(site, id);
+                if (stale != null) stale.delete();
+            });
+            return;
+        }
+        long duration = total;
+        long position = toPosition(anchor, duration);
+        if (isReaderSite(record.siteKey)) {
+            ReaderBook book = ReaderBookStore.get().find(record.vodId);
+            if (book != null && book.chapterCount() > 0) {
+                int chapter = book.chapterIndex(chapterUrl);
+                if (chapter < 0) chapter = Math.max(0, Math.min(book.chapterCount() - 1, book.lastChapter));
+                double within = pageCount > 0
+                        ? Math.max(0.0, Math.min(1.0, page * 1.0 / pageCount))
+                        : Math.max(0.0, Math.min(1.0, (anchor + 1.0) / total));
+                int percent = (int) Math.round(((chapter + within) / book.chapterCount()) * 100);
+                duration = 100L;
+                position = Math.max(0L, Math.min(100L, percent));
+            }
+        }
         int cid = VodConfig.getCid();
-        Task.execute(() -> saveSync(cid, record, chapterName, chapterUrl, position, duration));
+        long finalPosition = position;
+        long finalDuration = duration;
+        Task.execute(() -> saveSync(cid, record, chapterName, chapterUrl, finalPosition, finalDuration));
+    }
+
+    /**
+     * 历史列表里只保留「还在书架」的阅读记录。
+     *
+     * 阅读记录和影视记录共用历史表；本地书 / Legado 书的身份是书架 id，
+     * 书一旦从书架删除（含批量删除、ZIP 重导入这类不走 deleteBook 的路径），
+     * 对应历史就是一条永远打不开的墓碑条目，这里过滤掉并清理落库。
+     * 站内在线小说（普通 siteKey）不在此列，仍按原样保留。
+     */
+    public static List<History> filterShelfBooks(@Nullable List<History> items) {
+        if (items == null || items.isEmpty()) return items;
+        List<History> kept = new ArrayList<>(items.size());
+        List<History> stale = null;
+        for (History item : items) {
+            if (item == null) continue;
+            if (!isReaderSite(item.getSiteKey())) {
+                kept.add(item);
+                continue;
+            }
+            String id = localBookId(item);
+            if (!TextUtils.isEmpty(id) && ReaderBookStore.get().find(id) != null) kept.add(item);
+            else {
+                if (stale == null) stale = new ArrayList<>();
+                stale.add(item);
+            }
+        }
+        if (stale != null) {
+            List<History> dead = stale;
+            Task.execute(() -> {
+                for (History item : dead) {
+                    try {
+                        item.delete();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                App.post(RefreshEvent::history);
+            });
+        }
+        return kept;
     }
 
     public static boolean isLocalSite(String siteKey) {
         return siteKey != null && siteKey.startsWith("local://");
     }
 
+    public static boolean isLegadoSite(String siteKey) {
+        return siteKey != null && siteKey.startsWith("legado://");
+    }
+
+    /** 本地书和 Legado 在线书都走阅读器，共用页码/百分比进度。 */
+    public static boolean isReaderSite(String siteKey) {
+        return isLocalSite(siteKey) || isLegadoSite(siteKey);
+    }
+
     public static String localBookId(@Nullable History history) {
         if (history == null || !isLocalHistory(history)) return "";
         String site = history.getSiteKey();
         if (isLocalSite(site)) return site.substring("local://".length());
+        if (isLegadoSite(site)) return site.substring("legado://".length());
         return Objects.toString(history.getVodId(), "");
     }
 
     public static boolean isLocalHistory(@Nullable History history) {
-        // episodeUrl 的 local:// 是本地书架独有的章节身份；旧记录即使没写 mediaType 也能识别。
-        return history != null && history.getEpisodeUrl() != null
-                && history.getEpisodeUrl().startsWith("local://");
+        // episodeUrl 的 local:// / legado:// 是阅读器独有的章节身份；旧记录即使没写 mediaType 也能识别。
+        String url = history == null ? null : history.getEpisodeUrl();
+        return url != null && (url.startsWith("local://") || url.startsWith("legado://"));
     }
 
     /**
@@ -145,7 +226,7 @@ public final class ReaderHistory {
             Notify.show(R.string.reader_book_missing);
             return true;
         }
-        int chapter = historyChapter(history, book.lastChapter);
+        int chapter = historyChapter(history, book);
         Intent intent = new Intent(activity, WebReaderActivity.class);
         intent.putExtra(WebReaderActivity.EXTRA_READER_BOOK_ID, book.id);
         intent.putExtra(WebReaderActivity.EXTRA_READER_CHAPTER, chapter);
@@ -158,15 +239,25 @@ public final class ReaderHistory {
         if (book == null || TextUtils.isEmpty(book.id)) return;
         ReaderBookStore.get().remove(book.id);
         Task.execute(() -> {
+            if (book.isLegado()) LegadoOfflineCache.delete(book.id);
             History history = find(book.siteKey(), book.id);
             if (history != null) history.delete();
             App.post(RefreshEvent::history);
         });
     }
 
-    private static int historyChapter(History history, int fallback) {
+    private static int historyChapter(History history, ReaderBook book) {
+        int fallback = book == null ? 0 : book.lastChapter;
         String url = history.getEpisodeUrl();
         if (url == null) return Math.max(0, fallback);
+        if (book != null && book.isLegado()) {
+            int own = book.chapterIndex(url);
+            if (own >= 0) return Math.min(book.chapterCount() - 1, own);
+            for (int i = 0; i < book.chapterCount(); i++) {
+                if (url.equals(book.chapters.get(i).url())) return i;
+            }
+            return Math.max(0, Math.min(book.chapterCount() - 1, fallback));
+        }
         int slash = url.lastIndexOf('/');
         if (slash < 0 || slash + 1 >= url.length()) return Math.max(0, fallback);
         try {

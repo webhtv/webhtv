@@ -1,0 +1,30 @@
+plugins {
+    alias libs.plugins.android.library
+}
+
+android {
+    namespace 'io.legado.core'
+    compileSdk libs.versions.compileSdk.get().toInteger()
+
+    defaultConfig {
+        minSdk libs.versions.minSdk.get().toInteger()
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }}
+
+dependencies {
+    implementation libs.kotlin.stdlib
+    implementation libs.jsoup
+    implementation libs.jsoupxpath
+    implementation libs.json.path
+    implementation libs.gson
+    implementation 'org.apache.commons:commons-text:1.12.0'
+    implementation libs.rhino
+    implementation project(':legado-rhino')
+    implementation 'androidx.annotation:annotation:1.9.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+}

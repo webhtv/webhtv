@@ -222,16 +222,18 @@ public class History implements Diffable<History> {
     }
 
     public static List<History> getForDisplay() {
-        if (!Setting.isGlobalHistoryEnabled()) return get();
+        if (!Setting.isGlobalHistoryEnabled()) return com.fongmi.android.tv.ui.novel.ReaderHistory.filterShelfBooks(get());
         boolean aggregate = Setting.isHistoryAggregationEffective();
-        return HistoryDisplayPolicy.project(AppDatabase.get().getHistoryDao().findAll(),
-                aggregate ? AppDatabase.get().getTmdbSeasonProgressDao().findAll() : Collections.emptyList(), aggregate);
+        return com.fongmi.android.tv.ui.novel.ReaderHistory.filterShelfBooks(
+                HistoryDisplayPolicy.project(AppDatabase.get().getHistoryDao().findAll(),
+                        aggregate ? AppDatabase.get().getTmdbSeasonProgressDao().findAll() : Collections.emptyList(), aggregate));
     }
 
     public static List<History> getAll() {
         boolean aggregate = Setting.isHistoryAggregationEffective();
-        return HistoryDisplayPolicy.project(AppDatabase.get().getHistoryDao().findAll(),
-                aggregate ? AppDatabase.get().getTmdbSeasonProgressDao().findAll() : Collections.emptyList(), aggregate);
+        return com.fongmi.android.tv.ui.novel.ReaderHistory.filterShelfBooks(
+                HistoryDisplayPolicy.project(AppDatabase.get().getHistoryDao().findAll(),
+                        aggregate ? AppDatabase.get().getTmdbSeasonProgressDao().findAll() : Collections.emptyList(), aggregate));
     }
 
     public static List<History> get(int cid) {
@@ -1124,7 +1126,12 @@ public class History implements Diffable<History> {
     }
 
     public String getSiteName() {
-        if (isLocalReader()) return ResUtil.getString(R.string.history_source_local);
+        if (isLocalReader()) {
+            // 本地书架和 Legado 在线书都走阅读器，但来源要分清：本地书籍 / 在线书籍
+            String url = getEpisodeUrl();
+            return ResUtil.getString(url != null && url.startsWith("legado://")
+                    ? R.string.history_source_legado : R.string.history_source_local);
+        }
         if (getCid() != VodConfig.getCid()) return ResUtil.getString(R.string.history_other_config);
         // 推送截图替换占位图后，历史左上角明确标成“推送”，和普通站点来源区分开。
         if (SiteApi.PUSH.equals(getSiteKey())) return isPushSnapshot() ? ResUtil.getString(R.string.push) : "";
@@ -1207,8 +1214,8 @@ public class History implements Diffable<History> {
         long duration = Math.max(0, getDuration());
         long position = Math.max(0, Math.min(getPosition(), duration));
         if (isLocalReader()) {
-            // 本地阅读历史把 position/duration 存成「当前页/总页数」，不是视频时间。
-            // 列表宽度有限，页码/总页数容易截断，只保留百分比。
+            // 书架阅读历史把 position/duration 存成「全书总进度百分比」(duration=100)，
+            // 不是视频时间；旧记录仍是当前页/总页数，按比例换算后同样只显示百分比。
             long page = Math.max(1, Math.min(position, duration));
             long percent = Math.round(page * 100.0 / duration);
             return percent + "%";
@@ -1216,10 +1223,11 @@ public class History implements Diffable<History> {
         return Util.timeMs(position) + " / " + Util.timeMs(duration);
     }
 
-    /** 本地书架阅读记录：来源是 local://，且由阅读器写入。 */
+    /** 阅读记录：本地书架用 local://，Legado 在线书用 legado://。 */
     public boolean isLocalReader() {
-        // 本地书架章节 URL 独有 local://；旧记录没写 mediaType 时也按本地阅读处理。
-        return getEpisodeUrl() != null && getEpisodeUrl().startsWith("local://");
+        // 章节 URL 独有 local:// / legado://；旧记录没写 mediaType 时也按阅读处理。
+        String url = getEpisodeUrl();
+        return url != null && (url.startsWith("local://") || url.startsWith("legado://"));
     }
 
     public int getRevPlayText() {

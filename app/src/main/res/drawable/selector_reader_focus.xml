@@ -2,11 +2,11 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <solid android:color="?attr/colorControlHighlight" />
+            <solid android:color="@color/reader_focus_fill" />
             <corners android:radius="12dp" />
             <stroke
-                android:width="1.5dp"
-                android:color="?attr/colorPrimary" />
+                android:width="2.5dp"
+                android:color="@color/reader_focus_ring" />
         </shape>
     </item>
     <item android:state_pressed="true">

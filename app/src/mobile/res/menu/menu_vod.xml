@@ -88,6 +88,19 @@
                 android:icon="@drawable/ic_control_download_shadow"
                 android:title="@string/download_manager_title"
                 app:iconTint="#2D4C55" />
+
+            <!-- 从底栏移入折叠菜单，放在最底部；显隐逻辑与原底栏一致。 -->
+            <item
+                android:id="@+id/following"
+                android:icon="@drawable/ic_nav_following"
+                android:title="@string/nav_following"
+                android:visible="false" />
+
+            <item
+                android:id="@+id/lab"
+                android:icon="@drawable/ic_nav_lab"
+                android:title="@string/app_lab"
+                android:visible="false" />
         </menu>
     </item>
 

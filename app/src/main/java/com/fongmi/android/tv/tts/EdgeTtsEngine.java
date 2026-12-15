@@ -8,7 +8,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -35,7 +34,7 @@ import okio.ByteString;
  * 1) 连接 {@code wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1}，
  *    查询参数带 {@code ConnectionId}、{@code Sec-MS-GEC}、{@code Sec-MS-GEC-Version} 与
  *    {@code TrustedClientToken}；
- * 2) {@code Sec-MS-GEC} = SHA-256(「Windows epoch 秒数按 300 秒取整 ×10^7」+ TrustedClientToken) 的大写十六进制；
+ * 2) {@code Sec-MS-GEC} = v2 令牌（{@code CS64-SHA256}），见 {@link EdgeDrm}；
  * 3) 先发 {@code speech.config} 文本帧，再发 {@code ssml} 文本帧；
  * 4) 服务端以二进制帧返回音频（前 2 字节大端为 header 长度，header 含 {@code X-RequestId}），
  *    以 {@code turn.end} 文本帧结束本轮。
@@ -55,8 +54,7 @@ final class EdgeTtsEngine extends AudioFileTtsEngine {
     private static final String WSS_PATH = "/consumer/speech/synthesize/readaloud/edge/v1";
     static final String DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural";
     private static final String CHROMIUM_FULL_VERSION = "143.0.3650.75";
-    private static final String SEC_MS_GEC_VERSION = "1-" + CHROMIUM_FULL_VERSION;
-    private static final long WIN_EPOCH_SECONDS = 11644473600L;
+    private static final String SEC_MS_GEC_VERSION = "2-" + CHROMIUM_FULL_VERSION;
     private static final String OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
 
     private static final long CONNECT_TIMEOUT_MS = 12000L;
@@ -212,6 +210,7 @@ final class EdgeTtsEngine extends AudioFileTtsEngine {
                 .header("Pragma", "no-cache")
                 .header("Cache-Control", "no-cache")
                 .header("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
+                .header("Cookie", "muid=" + muid() + ";")
                 .build();
         WebSocket created = CLIENT.newWebSocket(request, new SocketListener(opened));
         if (!opened.await(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
@@ -239,24 +238,21 @@ final class EdgeTtsEngine extends AudioFileTtsEngine {
                 + major + ".0.0.0 Safari/537.36 Edg/" + major + ".0.0.0";
     }
 
-    /** Sec-MS-GEC：Windows epoch 秒数按 300 秒取整后转 100 纳秒刻度，拼 Token 求 SHA-256 大写十六进制。 */
+    /**
+     * Sec-MS-GEC：2026-10 起微软改用 v2 令牌（CS64-SHA256），v1 一律 403。
+     * 具体算法与常量在 {@link EdgeDrm} 里逐位对齐上游 edge-tts 的 drm.py。
+     */
     static String secMsGec() {
-        long ticks = System.currentTimeMillis() / 1000L + WIN_EPOCH_SECONDS;
-        ticks -= ticks % 300L;
-        ticks *= 10_000_000L;
-        return sha256(ticks + TRUSTED_CLIENT_TOKEN);
+        return EdgeDrm.secMsGec();
     }
 
-    private static String sha256(String value) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = digest.digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder(bytes.length * 2);
-            for (byte b : bytes) sb.append(String.format(Locale.US, "%02X", b));
-            return sb.toString();
-        } catch (Throwable e) {
-            return "";
-        }
+    /** 握手要带 MUID Cookie，否则同样会被拒。 */
+    private static String muid() {
+        byte[] bytes = new byte[16];
+        new java.security.SecureRandom().nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte b : bytes) sb.append(String.format(Locale.US, "%02X", b & 0xFF));
+        return sb.toString();
     }
 
     private static String connectId() {

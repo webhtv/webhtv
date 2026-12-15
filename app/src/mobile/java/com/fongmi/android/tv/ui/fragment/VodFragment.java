@@ -34,15 +34,20 @@ import com.fongmi.android.tv.event.CastEvent;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.event.StateEvent;
+import com.fongmi.android.tv.following.FollowingPlaybackBridge;
+import com.fongmi.android.tv.following.FollowingSettings;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.impl.ConfigListener;
 import com.fongmi.android.tv.impl.FilterListener;
 import com.fongmi.android.tv.impl.SiteListener;
+import com.fongmi.android.tv.lab.LabActivity;
+import com.fongmi.android.tv.lab.LabConfig;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.setting.AppBranding;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.activity.DownloadManagerActivity;
+import com.fongmi.android.tv.ui.activity.FollowingActivity;
 import com.fongmi.android.tv.ui.activity.HistoryActivity;
 import com.fongmi.android.tv.ui.activity.KeepActivity;
 import com.fongmi.android.tv.ui.activity.SearchActivity;
@@ -72,6 +77,8 @@ import com.fongmi.android.tv.web.HomeWebController;
 import com.fongmi.android.tv.web.WebHomeChrome;
 import com.fongmi.android.tv.web.WebHomeChromeStartup;
 import com.fongmi.android.tv.web.WebHomeViewport;
+import com.google.android.material.badge.BadgeDrawable;
+import com.google.android.material.badge.BadgeUtils;
 import com.google.gson.JsonObject;
 
 import org.greenrobot.eventbus.EventBus;
@@ -88,6 +95,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private SiteViewModel mViewModel;
     private HomeWebController mWeb;
     private TypeAdapter mAdapter;
+    private BadgeDrawable followingBadge;
     private Result mResult;
     private String mChromeMode = WebHomeChrome.NORMAL;
     private int mHomeWebTopMargin;
@@ -310,6 +318,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         else if (item.getItemId() == R.id.web_player) WebPlayerDialog.show(requireActivity());
         else if (item.getItemId() == R.id.smb_service) com.fongmi.android.tv.ui.activity.SmbBrowserActivity.startShare(requireActivity());
         else if (item.getItemId() == R.id.download_manager) DownloadManagerActivity.start(requireActivity());
+        else if (item.getItemId() == R.id.following) FollowingActivity.start(requireActivity(), null);
+        else if (item.getItemId() == R.id.lab) LabActivity.start(requireActivity());
         else if (item.getItemId() == R.id.web_home_fullscreen) onWebHomeFullscreen();
         else return false;
         return true;
@@ -365,6 +375,41 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         if (fullscreen != null) fullscreen.setVisible(Setting.isWebHomeFullscreen() && mWeb != null && mWeb.isVisible());
         MenuItem download = menu.findItem(R.id.download_config);
         if (download != null) download.setVisible(ConfigDownload.shouldShow(VodConfig.getUrl()));
+        MenuItem following = menu.findItem(R.id.following);
+        if (following != null) following.setVisible(FollowingSettings.isEnabled());
+        MenuItem lab = menu.findItem(R.id.lab);
+        if (lab != null) lab.setVisible(LabConfig.get().getNavEntry());
+        updateFollowingBadge();
+    }
+
+    /**
+     * 关注未读角标同步到首页“更多（三点）”上；底栏已不放关注项。
+     * 角标挂在 Toolbar 的 top-end，视觉位置就是最右侧三点按钮。
+     */
+    private void updateFollowingBadge() {
+        if (mBinding == null || mBinding.toolbar == null) return;
+        if (followingBadge == null) {
+            followingBadge = BadgeDrawable.create(requireContext());
+            BadgeUtils.attachBadgeDrawable(followingBadge, mBinding.toolbar, R.id.more_actions, null);
+        }
+        if (!FollowingSettings.isEnabled()) {
+            followingBadge.setVisible(false);
+            return;
+        }
+        applyFollowingBadge(FollowingPlaybackBridge.cachedUnreadCount());
+        FollowingPlaybackBridge.refreshUnreadCountAsync(unread -> {
+            if (isAdded() && !isDetached() && getActivity() != null) applyFollowingBadge(unread);
+        });
+    }
+
+    private void applyFollowingBadge(int unread) {
+        if (followingBadge == null) return;
+        if (unread > 0) {
+            followingBadge.setNumber(unread);
+            followingBadge.setVisible(true);
+        } else {
+            followingBadge.setVisible(false);
+        }
     }
 
     private void downloadConfig() {
@@ -652,6 +697,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     public void onDestroyView() {
         requestNormalChrome();
         if (mWeb != null) mWeb.destroy();
+        followingBadge = null;
         EventBus.getDefault().unregister(this);
         super.onDestroyView();
     }
@@ -660,6 +706,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     public void onResume() {
         super.onResume();
         if (mWeb != null) mWeb.onResume();
+        updateToolbarMenu();
     }
 
     @Override

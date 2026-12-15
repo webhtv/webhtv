@@ -1002,14 +1002,9 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
                     SpiderDebug.log("startup", "recent alt[%d] key=%s name=%s time=%d",
                             i, history.get(i).getKey(), history.get(i).getVodName(), history.get(i).getCreateTime());
                 }
-                String siteKey = first.getSiteKey();
-                Task.execute(() -> {
-                    Site site = VodConfig.get().getSite(siteKey);
-                    // 站点已不在当前配置里就不启动：否则会退化成拿旧片名全站搜索，搜到的第一条不确定。
-                    if (site.isEmpty()) return;
-                    site.spider();
-                    App.post(() -> VideoActivity.startFullscreen(this, first));
-                });
+                // 和点击历史走同一分流：本地小说回阅读器，在线小说走 NovelRouter，
+                // 只有视频才进播放器；不能在这里直接 startFullscreen。
+                HistoryResumeCoordinator.open(this, first, () -> VideoActivity.startFullscreen(this, first));
                 break;
             default:
                 break;

@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.activity;
 
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -14,13 +15,21 @@ import com.fongmi.android.tv.databinding.ActivityReaderShelfBinding;
 import com.fongmi.android.tv.reader.LocalBookImporter;
 import com.fongmi.android.tv.reader.ReaderBook;
 import com.fongmi.android.tv.reader.ReaderBookStore;
+import com.fongmi.android.tv.reader.source.LegadoBookService;
+import com.fongmi.android.tv.reader.source.LegadoOfflineCache;
+import com.fongmi.android.tv.reader.source.LegadoShelfImporter;
+import com.fongmi.android.tv.reader.source.LegadoSourceStore;
 import com.fongmi.android.tv.ui.adapter.ReaderBookAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.novel.ReaderHistory;
 import com.fongmi.android.tv.ui.web.WebReaderActivity;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -28,11 +37,17 @@ import java.util.concurrent.Executors;
 public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapter.OnClickListener {
 
     private static final int REQUEST_PICK_FILE = 1001;
+    private static final int REQUEST_PICK_SOURCE = 1002;
     private static final ExecutorService IMPORT_EXECUTOR = Executors.newSingleThreadExecutor();
 
     private ActivityReaderShelfBinding mBinding;
     private ReaderBookAdapter mAdapter;
+    private final List<ReaderBook> allBooks = new ArrayList<>();
+    private final Set<String> selectedIds = new LinkedHashSet<>();
+    private boolean selectionMode;
+    private String filterText = "";
     private int importPercent = -1;
+    private volatile boolean caching;
 
     @Override
     protected ViewBinding getBinding() {
@@ -47,6 +62,20 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         mBinding.recycler.setAdapter(mAdapter);
         mBinding.back.setOnClickListener(v -> finish());
         mBinding.importBook.setOnClickListener(v -> pickFile());
+        mBinding.sources.setOnClickListener(v -> openSources());
+        mBinding.sourceSearch.setOnClickListener(v -> openSearch());
+        mBinding.filter.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                filterText = s == null ? "" : s.toString().trim().toLowerCase(Locale.getDefault());
+                applyFilter();
+            }
+        });
+        mBinding.selectMode.setOnClickListener(v -> setSelectionMode(!selectionMode));
+        mBinding.selectAll.setOnClickListener(v -> selectAllVisible());
+        mBinding.invert.setOnClickListener(v -> invertVisible());
+        mBinding.deleteSelected.setOnClickListener(v -> deleteSelected());
         refresh();
     }
 
@@ -59,11 +88,14 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
 
     private void refresh() {
         List<ReaderBook> books = ReaderBookStore.get().recent(500);
-        mAdapter.setItems(books);
-        mBinding.empty.setVisibility(books.isEmpty() ? View.VISIBLE : View.GONE);
+        allBooks.clear();
+        allBooks.addAll(books);
+        selectedIds.retainAll(bookIds(books));
+        applyFilter();
         mBinding.loading.setVisibility(View.GONE);
+        if (selectionMode && allBooks.isEmpty()) setSelectionMode(false);
         mBinding.recycler.post(() -> {
-            if (!books.isEmpty()) {
+            if (!allBooks.isEmpty()) {
                 View first = mBinding.recycler.getLayoutManager() == null ? null
                         : ((LinearLayoutManager) mBinding.recycler.getLayoutManager()).findViewByPosition(0);
                 if (first != null) first.requestFocus();
@@ -71,6 +103,112 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
                 mBinding.importBook.requestFocus();
             }
         });
+    }
+
+    private static Set<String> bookIds(List<ReaderBook> books) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (ReaderBook book : books) if (book != null && book.id != null) ids.add(book.id);
+        return ids;
+    }
+
+    private void applyFilter() {
+        List<ReaderBook> visible = new ArrayList<>();
+        for (ReaderBook book : allBooks) {
+            if (book == null) continue;
+            if (filterText.isEmpty() || matches(book, filterText)) visible.add(book);
+        }
+        mAdapter.setSelectionMode(selectionMode);
+        mAdapter.setSelectedIds(selectedIds);
+        mAdapter.setItems(visible);
+        if (visible.isEmpty()) {
+            mBinding.emptyText.setText(allBooks.isEmpty() ? R.string.reader_shelf_empty_title : R.string.reader_shelf_filter_empty);
+            mBinding.empty.setVisibility(View.VISIBLE);
+        } else {
+            mBinding.empty.setVisibility(View.GONE);
+        }
+        updateBatchBar();
+    }
+
+    private boolean matches(ReaderBook book, String keyword) {
+        return contains(book.title, keyword) || contains(book.author, keyword);
+    }
+
+    private boolean contains(String value, String keyword) {
+        return value != null && value.toLowerCase(Locale.getDefault()).contains(keyword);
+    }
+
+    private void setSelectionMode(boolean enabled) {
+        selectionMode = enabled;
+        if (!enabled) selectedIds.clear();
+        mAdapter.setSelectionMode(selectionMode);
+        mAdapter.setSelectedIds(selectedIds);
+        mBinding.selectMode.setText(selectionMode ? R.string.reader_source_select_done : R.string.reader_source_select_mode);
+        updateBatchBar();
+    }
+
+    private void updateBatchBar() {
+        mBinding.batchBar.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
+        mBinding.batchCount.setText(getString(R.string.reader_source_batch_count, selectedIds.size(), allBooks.size()));
+        mBinding.selectAll.setText(R.string.reader_source_select_all);
+    }
+
+    private void toggleSelected(ReaderBook book) {
+        if (book == null || book.id == null) return;
+        if (!selectedIds.remove(book.id)) selectedIds.add(book.id);
+        setSelectionMode(true);
+        mAdapter.setSelectedIds(selectedIds);
+    }
+
+    private List<ReaderBook> visibleBooks() {
+        List<ReaderBook> visible = new ArrayList<>();
+        for (ReaderBook book : allBooks) {
+            if (book != null && (filterText.isEmpty() || matches(book, filterText))) visible.add(book);
+        }
+        return visible;
+    }
+
+    private void selectAllVisible() {
+        for (ReaderBook book : visibleBooks()) if (book.id != null) selectedIds.add(book.id);
+        setSelectionMode(true);
+        mAdapter.setSelectedIds(selectedIds);
+    }
+
+    private void invertVisible() {
+        for (ReaderBook book : visibleBooks()) {
+            if (book == null || book.id == null) continue;
+            if (!selectedIds.remove(book.id)) selectedIds.add(book.id);
+        }
+        setSelectionMode(true);
+        mAdapter.setSelectedIds(selectedIds);
+    }
+
+    private void deleteSelected() {
+        if (selectedIds.isEmpty()) {
+            Toast.makeText(this, R.string.reader_shelf_select_none, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<ReaderBook> targets = new ArrayList<>();
+        for (ReaderBook book : allBooks) {
+            if (book != null && book.id != null && selectedIds.contains(book.id)) targets.add(book);
+        }
+        new WebHtvAlertDialogBuilder(this)
+                .setTitle(R.string.reader_shelf_delete)
+                .setMessage(getString(R.string.reader_shelf_batch_delete_message, targets.size()))
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .setPositiveButton(R.string.reader_shelf_delete, (dialog, which) -> IMPORT_EXECUTOR.execute(() -> {
+                    for (ReaderBook book : targets) {
+                        LegadoOfflineCache.clear(book.id);
+                        ReaderHistory.deleteBook(book);
+                    }
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        selectedIds.clear();
+                        selectionMode = false;
+                        refresh();
+                        Toast.makeText(this, R.string.reader_shelf_deleted, Toast.LENGTH_SHORT).show();
+                    });
+                }))
+                .show();
     }
 
     private void pickFile() {
@@ -81,13 +219,18 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_PICK_FILE || resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null) return;
         Uri uri = data.getData();
         if (uri == null || uri.getPath() == null) return;
-        importFile(uri.getPath());
+        if (requestCode == REQUEST_PICK_FILE) importFile(uri.getPath());
+        else if (requestCode == REQUEST_PICK_SOURCE) importSources(uri.getPath());
     }
 
     private void importFile(String path) {
+        if (LegadoShelfImporter.looksLikeShelf(path)) {
+            importShelf(path);
+            return;
+        }
         importPercent = -1;
         mBinding.loading.setVisibility(View.VISIBLE);
         mBinding.loadingProgress.setIndeterminate(true);
@@ -120,6 +263,142 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         });
     }
 
+    /** Legado 备份里的书架（bookshelf.json）导入：只落书目，章节等打开时再拉。 */
+    private void importShelf(String path) {
+        mBinding.loading.setVisibility(View.VISIBLE);
+        mBinding.loadingProgress.setIndeterminate(true);
+        mBinding.loadingText.setText("正在导入书单");
+        IMPORT_EXECUTOR.execute(() -> {
+            try {
+                LegadoShelfImporter.Result result = LegadoShelfImporter.importFile(path);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mBinding.loading.setVisibility(View.GONE);
+                    String text = "导入书单：新增 " + result.added + "，更新 " + result.updated
+                            + (result.skipped > 0 ? "，跳过 " + result.skipped + "（书源不存在）" : "");
+                    Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+                    refresh();
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mBinding.loading.setVisibility(View.GONE);
+                    Toast.makeText(this, "导入书单失败：" + (e.getMessage() == null
+                            ? e.getClass().getSimpleName() : e.getMessage()), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void openSources() {
+        startActivity(new Intent(this, LegadoSourceActivity.class));
+    }
+
+    private void openSearch() {
+        if (LegadoSourceStore.get().count() == 0) {
+            Toast.makeText(this, R.string.reader_source_no_source, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        startActivity(new Intent(this, LegadoSearchActivity.class));
+    }
+
+    private void importSources(String path) {
+        mBinding.loading.setVisibility(View.VISIBLE);
+        mBinding.loadingProgress.setIndeterminate(true);
+        mBinding.loadingText.setText(R.string.reader_source_importing);
+        IMPORT_EXECUTOR.execute(() -> {
+            try {
+                LegadoSourceStore.ImportResult result = LegadoSourceStore.get().importFile(path);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mBinding.loading.setVisibility(View.GONE);
+                    Toast.makeText(this, getString(R.string.reader_source_import_result,
+                            result.added, result.updated, result.skipped), Toast.LENGTH_LONG).show();
+                    openSources();
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mBinding.loading.setVisibility(View.GONE);
+                    Toast.makeText(this, getString(R.string.reader_source_import_failed,
+                            e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    @Override
+    public void onCacheClick(ReaderBook book) {
+        if (book == null || !book.isLegado()) return;
+        if (caching) {
+            Toast.makeText(this, R.string.reader_cache_running_short, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int cached = LegadoOfflineCache.cachedCount(book.id);
+        if (cached > 0) {
+            // 和 Legado 一样，单本书可以手动清缓存：源站正文出错时能丢掉错内容重拉。
+            new AlertDialog.Builder(this)
+                    .setTitle(book.title == null ? "缓存" : book.title)
+                    .setItems(new String[]{"继续缓存剩余章节", "清除本书缓存（已缓存 " + cached + " 章）"},
+                            (d, which) -> {
+                                if (which == 0) cacheAll(book);
+                                else clearCache(book);
+                            })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        cacheAll(book);
+    }
+
+    private void clearCache(ReaderBook book) {
+        LegadoOfflineCache.clear(book.id);
+        Toast.makeText(this, "已清除缓存", Toast.LENGTH_SHORT).show();
+        refresh();
+    }
+
+    private void cacheAll(ReaderBook book) {
+        if (LegadoOfflineCache.cachedCount(book.id) >= book.chapterCount()) {
+            Toast.makeText(this, R.string.reader_cache_full, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        caching = true;
+        int total = book.chapterCount();
+        mBinding.loading.setVisibility(View.VISIBLE);
+        mBinding.loadingProgress.setIndeterminate(false);
+        mBinding.loadingProgress.setMax(Math.max(1, total));
+        mBinding.loadingProgress.setProgress(0);
+        mBinding.loadingText.setText(getString(R.string.reader_cache_title, book.title == null ? "" : book.title));
+        IMPORT_EXECUTOR.execute(() -> {
+            int done;
+            String error = null;
+            try {
+                done = LegadoOfflineCache.cacheAll(book, (finished, count) -> {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        mBinding.loadingProgress.setProgress(finished);
+                        mBinding.loadingText.setText(getString(R.string.reader_cache_running, finished, count));
+                    });
+                    return true;
+                });
+            } catch (Throwable e) {
+                done = LegadoOfflineCache.cachedCount(book.id);
+                error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
+            final int finished = done;
+            final String failure = error;
+            runOnUiThread(() -> {
+                caching = false;
+                if (isFinishing() || isDestroyed()) return;
+                mBinding.loading.setVisibility(View.GONE);
+                if (failure != null) Toast.makeText(this, getString(R.string.reader_cache_failed, failure), Toast.LENGTH_LONG).show();
+                else if (finished >= total) Toast.makeText(this, getString(R.string.reader_cache_done, finished), Toast.LENGTH_SHORT).show();
+                else Toast.makeText(this, getString(R.string.reader_cache_partial, finished, total), Toast.LENGTH_LONG).show();
+                refresh();
+            });
+        });
+    }
+
     @Override
     public void onDeleteClick(ReaderBook book) {
         if (book == null) return;
@@ -129,6 +408,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
                 .setMessage(getString(R.string.reader_shelf_delete_message, title))
                 .setNegativeButton(R.string.dialog_cancel, null)
                 .setPositiveButton(R.string.reader_shelf_delete, (dialog, which) -> {
+                    LegadoOfflineCache.clear(book.id);
                     ReaderHistory.deleteBook(book);
                     refresh();
                     Toast.makeText(this, R.string.reader_shelf_deleted, Toast.LENGTH_SHORT).show();
@@ -139,10 +419,68 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     @Override
     public void onItemClick(ReaderBook book) {
         if (book == null) return;
+        if (selectionMode) {
+            toggleSelected(book);
+            return;
+        }
         ReaderBookStore.get().markOpen(book.id);
+        if (book.isLegado() && book.chapterCount() == 0) {
+            openImported(book);
+            return;
+        }
+        openBook(book);
+    }
+
+    /** 备份导入的书只有书目，第一次打开时补详情和目录。 */
+    private void openImported(ReaderBook book) {
+        com.fongmi.android.tv.reader.source.LegadoSource source =
+                LegadoSourceStore.get().find(book.sourceId);
+        if (source == null) {
+            Toast.makeText(this, R.string.reader_source_no_source, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LegadoBookService.BookItem item = new LegadoBookService.BookItem();
+        item.sourceId = book.sourceId;
+        item.sourceName = source.displayName();
+        item.name = book.title;
+        item.author = book.author;
+        item.bookUrl = book.bookUrl;
+        item.coverUrl = book.cover;
+        item.intro = book.intro;
+        item.lastChapter = book.latestChapterTitle;
+        item.variable = book.variable;
+        mBinding.loading.setVisibility(View.VISIBLE);
+        mBinding.loadingProgress.setIndeterminate(true);
+        mBinding.loadingText.setText("正在读取目录");
+        IMPORT_EXECUTOR.execute(() -> {
+            try {
+                LegadoBookService.BookDetail detail = LegadoBookService.loadDetail(source, item);
+                ReaderBookStore.get().upsert(detail.book);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mBinding.loading.setVisibility(View.GONE);
+                    openBook(detail.book);
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mBinding.loading.setVisibility(View.GONE);
+                    Toast.makeText(this, e.getMessage() == null ? "目录读取失败" : e.getMessage(),
+                            Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void openBook(ReaderBook book) {
         Intent intent = new Intent(this, WebReaderActivity.class);
         intent.putExtra(WebReaderActivity.EXTRA_READER_BOOK_ID, book.id);
         intent.putExtra(WebReaderActivity.EXTRA_READER_CHAPTER, book.lastChapter);
         startActivity(intent);
+    }
+
+    @Override
+    public void onSelectClick(ReaderBook book) {
+        toggleSelected(book);
     }
 }
