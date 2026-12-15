@@ -419,7 +419,7 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
 .novel-chapter-title { text-align:center; font-size:1.35em; font-weight:800; margin:8px 0 26px; color:var(--fg); }
 .novel-content p { text-indent:2em; margin:0 0 0.8em; font-size:18px; line-height:2.0; color:var(--fg); font-family:var(--reader-font); letter-spacing:0.02em; }
 .novel-html { font-size:17px; line-height:1.85; color:var(--fg); }
-.novel-html p, .novel-html div { margin-bottom:0.6em; }
+.novel-html p, .novel-html div { margin-bottom:0.6em; text-indent:0; } /* Legado 段落自带全角缩进，这里不能再叠 CSS 缩进 */
 .novel-html img { max-width:100%; height:auto; border-radius:8px; }
 .novel-html pre { white-space:pre-wrap; background:rgba(128,128,128,0.12); padding:12px; border-radius:10px; font-size:14px; }
 .novel-html table { border-collapse:collapse; width:100%; }
@@ -434,7 +434,7 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
 .comic-img-wrap .comic-img { width:100%; display:block; }
 .comic-img-label { position:absolute; top:8px; right:8px; background:rgba(0,0,0,0.5); color:var(--reader-color-50); font-size:11px; padding:2px 8px; border-radius:10px; pointer-events:none; }
 .novel-html { font-size:17px; line-height:1.85; color:var(--fg); }
-.novel-html p, .novel-html div { margin-bottom:0.6em; }
+.novel-html p, .novel-html div { margin-bottom:0.6em; text-indent:0; }
 .novel-html img { max-width:100%; height:auto; border-radius:8px; }
 .novel-html pre { white-space:pre-wrap; background:rgba(128,128,128,0.12); padding:12px; border-radius:10px; font-size:14px; }
 .novel-html table { border-collapse:collapse; width:100%; }
@@ -1492,8 +1492,18 @@ function parseParagraphs(){
         div.innerHTML = sanitizeHtml(text);
         for(var i = 0; i < div.children.length; i++){
             var el = div.children[i];
-            var t = el.textContent.trim();
-            if(t) out.push({ text: t, html: el.innerHTML });
+            // <br> 是排版用的换行，textContent 会把它吞掉当空格；先转成 \n，再按行拆成独立段，
+            // 这样分页续排、朗读、定位拿到的都是带换行的真实文本。
+            var t = blockTextWithBreaks(el).trim();
+            if(!t) continue;
+            if(t.indexOf('\n') >= 0 && !el.querySelector('img')){
+                t.split(/\n+/).forEach(function(line){
+                    line = line.trim();
+                    if(line) out.push({ text: line, html: '' });
+                });
+            } else {
+                out.push({ text: t, html: el.innerHTML });
+            }
         }
         if(out.length === 0 && div.textContent.trim()) out.push({ text: div.textContent.trim(), html: '' });
     } else {
@@ -1540,7 +1550,8 @@ function renderPaged(){
         p.style.marginBottom = paraSpacing + 'px';
         p.style.letterSpacing = letterSpacing + 'px';
         p.style.fontWeight = fontWeight;
-        if(continuation) p.style.textIndent = '0';
+        // Legado 段落自带全角缩进（"　　xx"），再吃 CSS 的 2em 就是四格缩进；本地 TXT 没有前导全角空格，仍按 2em。
+        if(continuation || /^\u3000+/.test(text)) p.style.textIndent = '0';
         if(blockIndex != null) p.dataset.block = String(blockIndex);
         return p;
     }
@@ -2813,6 +2824,16 @@ function appendChapterNav(){
     if(navAppended) return;
     if(!DATA.chapters || DATA.chapters.length <= 1) return;
     navAppended = true;
+}
+
+/** 块内文本，<br> 按真实换行处理（textContent 会把换行丢掉，导致行连成一片）。 */
+function blockTextWithBreaks(el){
+    var c = el.cloneNode(true);
+    var brs = c.querySelectorAll ? c.querySelectorAll('br') : [];
+    for(var i = 0; i < brs.length; i++){
+        brs[i].parentNode.replaceChild(document.createTextNode('\n'), brs[i]);
+    }
+    return c.textContent || '';
 }
 
 function looksLikeHtml(s){ return /<[a-z][\s\S]*>/i.test(s); }

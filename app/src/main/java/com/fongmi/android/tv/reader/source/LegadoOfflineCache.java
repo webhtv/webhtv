@@ -20,8 +20,10 @@ import java.nio.charset.StandardCharsets;
  */
 public final class LegadoOfflineCache {
 
-    // v2：旧版本的 reader_offline 里可能存了 "" / 空白章节，换目录一次性作废旧缓存。
-    private static final String ROOT_NAME = "reader_offline_v2";
+    // v3：v2 里的正文章节是“整章挤成一段”的旧渲染结果，换根目录一次性作废，避免继续显示旧格式。
+    private static final String ROOT_NAME = "reader_offline_v3";
+    private static final String[] LEGACY_ROOTS = {"reader_offline_v2", "reader_offline"};
+    private static boolean legacyCleared = false;
 
     private LegadoOfflineCache() {
     }
@@ -29,7 +31,25 @@ public final class LegadoOfflineCache {
     public static File root() {
         File root = new File(App.get().getFilesDir(), ROOT_NAME);
         if (!root.exists()) root.mkdirs();
+        clearLegacy();
         return root;
+    }
+
+    /** 旧格式缓存已经不兼容，第一次用到缓存时顺手清掉，不占用户的存储。 */
+    private static void clearLegacy() {
+        if (legacyCleared) return;
+        legacyCleared = true;
+        // 旧缓存可能很大，清理放到后台，不要卡住打开章节。
+        new Thread(() -> {
+            for (String name : LEGACY_ROOTS) delete(new File(App.get().getFilesDir(), name));
+        }, "reader-cache-legacy").start();
+    }
+
+    private static void delete(File file) {
+        if (file == null || !file.exists()) return;
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) delete(child);
+        file.delete();
     }
 
     public static File dir(String bookId) {

@@ -303,9 +303,9 @@ public final class LegadoBookService {
                 .get(logicBook.getName(), source.url)
                 .getContent(logicBook, chapter, content, false, true,
                         LegadoFlowFacade.chineseConverterType() != 0, false);
-        // 原版 BookContent 返回的是 HtmlFormatter.formatKeepImg 结果：段落以 \n　　\n 分隔，可能夹 <img>。
-        // 阅读模板按 HTML 渲染，这里只做“原样文本 -> 安全段落”包装，不再解实体、不再压缩空白。
-        content = legadoContentHtml(String.join("\n", processed.getContents()));
+        // 原版 BookContent 返回的是逐段列表（每段已带缩进，可能夹 <img>），段落之间没有可依赖的分隔符。
+        // 阅读模板按 HTML 渲染，这里按列表逐段包一层 <p>，不再拼接后猜分隔符，也不压缩段内空白。
+        content = legadoContentHtml(processed.getContents());
         LegadoTrace.stage("content-result", source, "len=" + (content == null ? 0 : content.length()) + " " + tag);
         if (blankContent(content)) throw new IllegalStateException("正文为空" + tag);
         return content;
@@ -313,13 +313,16 @@ public final class LegadoBookService {
 
     private static final java.util.regex.Pattern LEGADO_IMG = java.util.regex.Pattern.compile("<img[^>]*>", java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    /** 原版 BookContent 给的是 HtmlFormatter.formatKeepImg 文本，段落以 "\n　　\n" 分隔；只做渲染包装，不改任何字符。 */
-    private static String legadoContentHtml(String value) {
-        if (TextUtils.isEmpty(value)) return "";
-        String normalized = value.replace("\r\n", "\n").replace('\r', '\n');
+    /**
+     * 原版 BookContent 给的是逐段文本（HtmlFormatter.formatKeepImg 只保留 <img>）。
+     * 一段对应阅读页的一段：逐段包 <p>，段内换行（少数站点正文带 <br> 归一后留下的 \n）转成 <br/>。
+     */
+    private static String legadoContentHtml(java.util.List<String> paragraphs) {
+        if (paragraphs == null || paragraphs.isEmpty()) return "";
         StringBuilder out = new StringBuilder();
-        for (String paragraph : normalized.split("\n\u3000\u3000\n", -1)) {
-            if (paragraph.isEmpty()) continue;
+        for (String value : paragraphs) {
+            if (TextUtils.isEmpty(value)) continue;
+            String paragraph = value.replace("\r\n", "\n").replace('\r', '\n');
             out.append("<p>");
             java.util.regex.Matcher matcher = LEGADO_IMG.matcher(paragraph);
             int last = 0;

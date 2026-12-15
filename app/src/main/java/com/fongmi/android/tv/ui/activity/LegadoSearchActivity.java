@@ -197,6 +197,8 @@ public class LegadoSearchActivity extends BaseActivity
         if (categories.isEmpty()) return;
         android.widget.GridLayout grid = new android.widget.GridLayout(this);
         grid.setColumnCount(3);
+        final android.widget.TextView[] firstChip = new android.widget.TextView[1];
+        final android.widget.TextView[] activeChip = new android.widget.TextView[1];
         grid.setPadding(dp(12), dp(8), dp(12), dp(8));
         for (int i = 0; i < categories.size(); i++) {
             TextView chip = new TextView(this);
@@ -216,6 +218,8 @@ public class LegadoSearchActivity extends BaseActivity
             params.columnSpec = android.widget.GridLayout.spec(i % 3, 1f);
             params.setMargins(dp(4), dp(4), dp(4), dp(4));
             grid.addView(chip, params);
+            if (firstChip[0] == null) firstChip[0] = chip;
+            if (active) activeChip[0] = chip;
             final int index = i;
             chip.setOnClickListener(v -> {
                 selectCategory(index, true);
@@ -231,6 +235,11 @@ public class LegadoSearchActivity extends BaseActivity
                 .setView(scroll)
                 .setNegativeButton("取消", null)
                 .create();
+        categoryDialog.setOnShowListener(d -> {
+            // 电视端：进来先停当前分类（没有就停第一个），方向键在分类之间移动。
+            android.widget.TextView target = activeChip[0] != null ? activeChip[0] : firstChip[0];
+            if (target != null) target.post(target::requestFocus);
+        });
         categoryDialog.show();
     }
 
@@ -397,17 +406,27 @@ public class LegadoSearchActivity extends BaseActivity
         }
     }
 
-    /** 电视遥控菜单键：搜索中直接停止搜索（手机端菜单键不存在，不受影响）。 */
-    private boolean isStopSearchKey(int keyCode) {
+    /**
+     * 电视遥控菜单键：搜索中按它等于“停止搜索”，浏览页按它等于顶部“更多”（分类列表）。
+     * 手机端没有这个键，不受影响。
+     */
+    private boolean isMenuKey(int keyCode) {
         return keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_BUTTON_MODE;
     }
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (isStopSearchKey(keyCode) && selectedSource == null && session.snapshot().running) {
-            session.stop();
-            ReaderToast.show(this, getString(R.string.reader_source_stop));
-            return true;
+        if (isMenuKey(keyCode)) {
+            if (selectedSource != null) {
+                // 浏览页：菜单键与“更多”按钮同一个动作，弹出换行排列的完整分类列表。
+                showCategoryPicker();
+                return true;
+            }
+            if (session.snapshot().running) {
+                session.stop();
+                ReaderToast.show(this, getString(R.string.reader_source_stop));
+                return true;
+            }
         }
         return super.onKeyDown(keyCode, event);
     }
@@ -415,7 +434,7 @@ public class LegadoSearchActivity extends BaseActivity
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
         // 菜单键已经被当成“停止搜索”消费，抬起事件也要吞掉，否则某些遥控会再弹系统菜单
-        if (isStopSearchKey(keyCode)) return true;
+        if (isMenuKey(keyCode)) return true;
         return super.onKeyUp(keyCode, event);
     }
 
