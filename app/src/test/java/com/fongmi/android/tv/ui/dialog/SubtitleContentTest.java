@@ -76,7 +76,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class SubtitleContentTest {
 
     @Test
-    public void trackDialogShowsContentEntryOnlyForTextTracksAndReservesTranslateSlot() throws Exception {
+    public void trackDialogShowsContentAndTranslationOnlyForTextTracks() throws Exception {
         FragmentActivity activity = Robolectric.buildActivity(FragmentActivity.class).create().start().resume().get();
         activity.setTheme(R.style.Theme_App);
         FakeSubtitlePlayer player = FakeSubtitlePlayer.create("ep1", "https://example.com/1.m3u8", 0L, 0L, 60_000L);
@@ -87,7 +87,7 @@ public class SubtitleContentTest {
         DialogTrackBinding textBinding = ReflectionHelpers.getField(textDialog, "binding");
         assertEquals(View.VISIBLE, textBinding.content.getVisibility());
         assertEquals(View.VISIBLE, textBinding.actions.getVisibility());
-        assertEquals(View.GONE, textBinding.translateSlot.getVisibility());
+        assertEquals(View.VISIBLE, textBinding.translate.getVisibility());
         textBinding.content.performClick();
         activity.getSupportFragmentManager().executePendingTransactions();
         List<Fragment> fragments = activity.getSupportFragmentManager().getFragments();
@@ -106,12 +106,14 @@ public class SubtitleContentTest {
         activity.getSupportFragmentManager().beginTransaction().add(audioDialog, "audio-track").commitNow();
         DialogTrackBinding audioBinding = ReflectionHelpers.getField(audioDialog, "binding");
         assertEquals(View.GONE, audioBinding.content.getVisibility());
+        assertEquals(View.GONE, audioBinding.translate.getVisibility());
 
         TrackDialog videoDialog = TrackDialog.create().player(player).type(C.TRACK_TYPE_VIDEO);
         videoDialog.setShowsDialog(false);
         activity.getSupportFragmentManager().beginTransaction().add(videoDialog, "video-track").commitNow();
         DialogTrackBinding videoBinding = ReflectionHelpers.getField(videoDialog, "binding");
         assertEquals(View.GONE, videoBinding.content.getVisibility());
+        assertEquals(View.GONE, videoBinding.translate.getVisibility());
         assertEquals(View.GONE, videoBinding.actions.getVisibility());
     }
 

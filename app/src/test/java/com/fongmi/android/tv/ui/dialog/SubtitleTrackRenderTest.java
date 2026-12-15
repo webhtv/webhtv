@@ -80,7 +80,7 @@ public class SubtitleTrackRenderTest {
         binding.secondary.setVisibility(View.VISIBLE);
         binding.actions.setVisibility(View.VISIBLE);
         binding.content.setVisibility(View.VISIBLE);
-        binding.translateSlot.setVisibility(View.GONE);
+        binding.translate.setVisibility(View.VISIBLE);
         binding.search.setVisibility(View.VISIBLE);
         binding.choose.setVisibility(View.VISIBLE);
         binding.subtitle.setVisibility(View.VISIBLE);
@@ -105,9 +105,10 @@ public class SubtitleTrackRenderTest {
         assertTrue("title must stay spacious on narrow phone", binding.title.getWidth() >= widthPx / 2);
         assertTrue("title must not ellipsize", binding.title.getLayout() != null && binding.title.getLayout().getEllipsisCount(0) == 0);
         assertTrue("content entry must have visible bounds", binding.content.getWidth() > 0 && binding.content.getHeight() > 0);
-        assertEquals("phase-2 translate slot reserved and hidden", View.GONE, binding.translateSlot.getVisibility());
-        assertTrue("all actions plus phase-2 slot headroom fit inside viewport",
-                binding.offset.getRight() + Math.round(48 * density) <= binding.actions.getWidth() - binding.actions.getPaddingEnd());
+        assertEquals("translate action visible", View.VISIBLE, binding.translate.getVisibility());
+        assertTrue("translate action has visible bounds", binding.translate.getWidth() > 0 && binding.translate.getHeight() > 0);
+        assertTrue("all 6 actions fit inside viewport without overflow",
+                binding.offset.getRight() <= binding.actions.getWidth() - binding.actions.getPaddingEnd());
 
         if (focusContentAction) {
             int unfocusedPixel = sampleBorderPixel(binding.content);
@@ -115,6 +116,10 @@ public class SubtitleTrackRenderTest {
             assertTrue("content entry must take TV focus", binding.content.requestFocus());
             int focusedPixel = sampleBorderPixel(binding.content);
             assertNotEquals("TV focus border must visibly change", unfocusedPixel, focusedPixel);
+            int translateBorder = sampleBorderPixel(binding.translate);
+            binding.translate.setFocusableInTouchMode(true);
+            assertTrue("translate must take TV focus", binding.translate.requestFocus());
+            assertNotEquals("translate focus border must visibly change", translateBorder, sampleBorderPixel(binding.translate));
         }
 
         File directory = new File("build/reports/subtitle-ui");

@@ -71,12 +71,20 @@
             app:tint="@color/white_90"
             tools:visibility="visible" />
 
-        <FrameLayout
-            android:id="@+id/translateSlot"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+        <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/translate"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:layout_marginEnd="10dp"
-            android:visibility="gone" />
+            android:background="@drawable/selector_player_child_sheet_button"
+            android:clickable="true"
+            android:contentDescription="@string/subtitle_translate_action"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_action_translate"
+            android:visibility="gone"
+            app:tint="@color/white_90"
+            tools:visibility="visible" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/search"

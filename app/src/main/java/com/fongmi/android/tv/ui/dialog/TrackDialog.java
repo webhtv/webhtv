@@ -109,6 +109,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     protected void initEvent() {
         binding.secondary.setOnClickListener(this::onSecondary);
         binding.content.setOnClickListener(this::onContent);
+        binding.translate.setOnClickListener(this::onTranslate);
         binding.search.setOnClickListener(this::onSearch);
         binding.offset.setOnClickListener(this::onOffset);
         binding.choose.setOnClickListener(this::onChoose);
@@ -128,6 +129,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         boolean showChoose = hasChoose();
         boolean showSubtitle = hasText();
         binding.content.setVisibility(showContent ? View.VISIBLE : View.GONE);
+        binding.translate.setVisibility(showContent ? View.VISIBLE : View.GONE);
         binding.offset.setVisibility(showOffset ? View.VISIBLE : View.GONE);
         binding.search.setVisibility(showChoose ? View.VISIBLE : View.GONE);
         binding.choose.setVisibility(showChoose ? View.VISIBLE : View.GONE);
@@ -150,6 +152,13 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         if (activity == null || player == null) return;
         dismissAllowingStateLoss();
         SubtitleContentDialog.create().player(player).restoreParent(true).show(activity);
+    }
+
+    private void onTranslate(View view) {
+        FragmentActivity activity = getActivity();
+        if (activity == null || player == null) return;
+        dismissAllowingStateLoss();
+        TrackTranslationDialog.create().player(player).restoreParent(true).show(activity);
     }
 
     private void onOffset(View view) {

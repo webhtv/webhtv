@@ -73,12 +73,20 @@
             android:visibility="gone"
             tools:visibility="visible" />
 
-        <FrameLayout
-            android:id="@+id/translateSlot"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+        <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/translate"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
             android:layout_marginEnd="10dp"
-            android:visibility="gone" />
+            android:background="@drawable/selector_dialog_glass_chip"
+            android:clickable="true"
+            android:contentDescription="@string/subtitle_translate_action"
+            android:focusable="true"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_action_translate"
+            android:visibility="gone"
+            tools:visibility="visible" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/search"

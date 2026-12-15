@@ -379,6 +379,16 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     private final Map<String, String> loadedExternalSubtitleIds = new java.util.LinkedHashMap<>();
     private final SubtitleSources subtitleSources = new SubtitleSources();
     private long pendingSubtitleGeneration;
+    private static final String SUB_TEXT_PROPERTY = "sub-text";
+    private static final String SECONDARY_SUB_TEXT_PROPERTY = "secondary-sub-text";
+    private volatile String currentPrimarySubtitleText = "";
+    private volatile String currentSecondarySubtitleText = "";
+    private final AtomicLong primarySubtitleTextGeneration = new AtomicLong();
+    private final AtomicLong secondarySubtitleTextGeneration = new AtomicLong();
+    @Nullable private volatile Consumer<String> primarySubtitleTextListener;
+    @Nullable private volatile Consumer<String> secondarySubtitleTextListener;
+    private boolean primarySubtitleTextObserved;
+    private boolean secondarySubtitleTextObserved;
     private boolean pendingOsdSurfaceAttach;
     private volatile long pendingOsdSurfaceRequestId;
     private long pendingSurfaceLoadGeneration = C.INDEX_UNSET;
@@ -636,6 +646,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
 
     @Override
     protected ListenableFuture<?> handleSetMediaItems(List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
+        clearSubtitleText();
         cancelProtectedVod();
         clearVodQueueEventFence();
         restoreHlsAdBoundary();
@@ -734,6 +745,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             mediaItem = null;
             invalidateState();
         } else {
+            clearSubtitleText();
             mediaItem = mediaItems.get(0);
         }
         return Futures.immediateVoidFuture();
@@ -817,6 +829,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         } finally {
             discMenuStateListeners.clear();
             customButtonStateListeners.clear();
+            primarySubtitleTextListener = null;
+            secondarySubtitleTextListener = null;
             stopMainThreadWatchdog();
         }
         return Futures.immediateVoidFuture();
@@ -2668,9 +2682,31 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         observe("disc-menu-active", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
         observe(MpvConfigStore.CUSTOM_BUTTON_STATE_PROPERTY, MPVLib.MpvFormat.MPV_FORMAT_STRING);
         observe(VOD_QUEUE_PROPERTY, MPVLib.MpvFormat.MPV_FORMAT_STRING);
+        if (primarySubtitleTextListener != null) {
+            primarySubtitleTextObserved = true;
+            observe(SUB_TEXT_PROPERTY, MPVLib.MpvFormat.MPV_FORMAT_STRING);
+        }
+        if (secondarySubtitleTextListener != null) {
+            secondarySubtitleTextObserved = true;
+            observe(SECONDARY_SUB_TEXT_PROPERTY, MPVLib.MpvFormat.MPV_FORMAT_STRING);
+        }
     }
 
     private void dispatchProperty(String property, @Nullable Object value) {
+        if (SUB_TEXT_PROPERTY.equals(property) || SECONDARY_SUB_TEXT_PROPERTY.equals(property)) {
+            boolean secondary = SECONDARY_SUB_TEXT_PROPERTY.equals(property);
+            Consumer<String> listener = secondary ? secondarySubtitleTextListener : primarySubtitleTextListener;
+            if (listener == null) return;
+            AtomicLong generationCounter = secondary ? secondarySubtitleTextGeneration : primarySubtitleTextGeneration;
+            long generation = generationCounter.get();
+            PropertyUpdate update = new PropertyUpdate(propertyGeneration.get(), value, 0L);
+            postToMain(() -> {
+                if (generation != generationCounter.get()
+                        || listener != (secondary ? secondarySubtitleTextListener : primarySubtitleTextListener)) return;
+                applyPropertyUpdate(property, update);
+            });
+            return;
+        }
         boolean evidenceClock = VOD_QUEUE_PROPERTY.equals(property) || isTimePositionProperty(property)
                 || "video-frame-submitted".equals(property);
         PropertyUpdate update = new PropertyUpdate(propertyGeneration.get(), value, evidenceClock ? System.nanoTime() : 0L);
@@ -3045,7 +3081,24 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             }
             // Native clears vid after decoder-init failure; that is not user intent.
             case "vid" -> scheduleTrackRefresh(property);
-            case "aid", "sid", "secondary-sid", "sub-visibility", "current-tracks/video/id", "current-tracks/audio/id", "current-tracks/sub/id", "current-tracks/sub2/id" -> scheduleTrackRefresh(property);
+            case "aid", "current-tracks/video/id", "current-tracks/audio/id", "current-tracks/sub/id", "current-tracks/sub2/id" -> scheduleTrackRefresh(property);
+            case "sid" -> {
+                if ("no".equals(value)) updateSubtitleText(false, "");
+                scheduleTrackRefresh(property);
+            }
+            case "secondary-sid" -> {
+                if ("no".equals(value)) updateSubtitleText(true, "");
+                scheduleTrackRefresh(property);
+            }
+            case "sub-visibility" -> {
+                if (Boolean.FALSE.equals(value)) {
+                    updateSubtitleText(false, "");
+                    updateSubtitleText(true, "");
+                }
+                scheduleTrackRefresh(property);
+            }
+            case SUB_TEXT_PROPERTY -> updateSubtitleText(false, value instanceof String text ? text : "");
+            case SECONDARY_SUB_TEXT_PROPERTY -> updateSubtitleText(true, value instanceof String text ? text : "");
             case "chapter" -> {
                 if (value instanceof Number number) currentChapter = number.intValue();
                 if (!shouldDeferStartupMetadataRefresh()) refreshChapters();
@@ -3364,6 +3417,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 mainHandler.removeCallbacks(mediaReplacementStopTimeoutRunnable);
                 loadStarted = true;
                 subtitleSources.clear();
+                clearSubtitleText();
                 pendingQueuedSubtitles = false;
                 playbackState = Player.STATE_BUFFERING;
                 loading = true;
@@ -3534,6 +3588,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             invalidateState();
             return;
         }
+        clearSubtitleText();
         lastEndFileReason = reason;
         lastEndFileError = error;
         lastEndFileErrorText = errorText;
@@ -3923,6 +3978,67 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     public SubtitleSelection getSubtitleSelection(String playbackId, long revision) {
         if (!fileLoaded || released || stopping) return new SubtitleSelection(this, playbackId, revision, null, null);
         return subtitleSources.selection(this, playbackId, revision, propertySnapshot);
+    }
+
+    public String getCurrentSubtitleText(boolean secondary) {
+        if (released || stopping) return "";
+        return secondary ? currentSecondarySubtitleText : currentPrimarySubtitleText;
+    }
+
+    public void observeSubtitleText(boolean secondary, @Nullable Consumer<String> listener) {
+        if (secondary) {
+            secondarySubtitleTextGeneration.incrementAndGet();
+            secondarySubtitleTextListener = listener;
+            if (listener == null) {
+                currentSecondarySubtitleText = "";
+                return;
+            }
+            if (initialized && !released && !secondarySubtitleTextObserved) {
+                secondarySubtitleTextObserved = true;
+                observe(SECONDARY_SUB_TEXT_PROPERTY, MPVLib.MpvFormat.MPV_FORMAT_STRING);
+            }
+        } else {
+            primarySubtitleTextGeneration.incrementAndGet();
+            primarySubtitleTextListener = listener;
+            if (listener == null) {
+                currentPrimarySubtitleText = "";
+                return;
+            }
+            if (initialized && !released && !primarySubtitleTextObserved) {
+                primarySubtitleTextObserved = true;
+                observe(SUB_TEXT_PROPERTY, MPVLib.MpvFormat.MPV_FORMAT_STRING);
+            }
+        }
+    }
+
+    private void updateSubtitleText(boolean secondary, @Nullable String raw) {
+        if (released || stopping) return;
+        String text = raw == null ? "" : raw.trim();
+        if (secondary) {
+            if (text.equals(currentSecondarySubtitleText)) return;
+            currentSecondarySubtitleText = text;
+            Consumer<String> listener = secondarySubtitleTextListener;
+            if (listener != null) listener.accept(text);
+        } else {
+            if (text.equals(currentPrimarySubtitleText)) return;
+            currentPrimarySubtitleText = text;
+            Consumer<String> listener = primarySubtitleTextListener;
+            if (listener != null) listener.accept(text);
+        }
+    }
+
+    private void clearSubtitleText() {
+        primarySubtitleTextGeneration.incrementAndGet();
+        secondarySubtitleTextGeneration.incrementAndGet();
+        currentPrimarySubtitleText = "";
+        currentSecondarySubtitleText = "";
+        Consumer<String> primary = primarySubtitleTextListener;
+        Consumer<String> secondary = secondarySubtitleTextListener;
+        if (primary == null && secondary == null) return;
+        postToMain(() -> {
+            if (primary != null && primary == primarySubtitleTextListener) primary.accept("");
+            if (secondary != null && secondary == secondarySubtitleTextListener) secondary.accept("");
+        });
     }
 
     static final class SubtitleSources {
@@ -4762,6 +4878,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         currentChapter = C.INDEX_UNSET;
         resetFailureSignals();
         hlsProxy.clear();
+        clearSubtitleText();
         mainHandler.removeCallbacks(endFileValidationRunnable);
         mainHandler.removeCallbacks(loadStartRetryRunnable);
         if (resetState) playbackState = Player.STATE_IDLE;
@@ -4815,6 +4932,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             mainHandler.removeCallbacks(mediaReplacementStopTimeoutRunnable);
             mediaReplacementCoordinator.reset();
             initialized = false;
+            primarySubtitleTextObserved = false;
+            secondarySubtitleTextObserved = false;
             setCustomButtonStates("");
             autoHlsBitrateState.onNativeContextReleased();
             surfaceAttached = false;
