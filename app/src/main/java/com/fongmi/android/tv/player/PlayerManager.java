@@ -102,6 +102,7 @@ import com.fongmi.android.tv.player.mpv.MpvVulkanBackendPolicy;
 import com.fongmi.android.tv.player.mpv.MpvVulkanFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvSoftwareFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressurePolicy;
+import com.fongmi.android.tv.player.subtitle.SubtitleSelection;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.ExoPerformanceSetting;
 import com.fongmi.android.tv.setting.IjkPerformanceSetting;
@@ -194,6 +195,7 @@ public class PlayerManager implements ParseCallback {
     private Track pendingSecondarySubtitle;
     private boolean skipPersistedTextTrackRestore;
     private long subtitleSelectionRevision;
+    private long secondarySubtitleRevision;
     private final PlaybackAutoContextStore playbackAutoContextStore;
     private final PlaybackTelemetryCoordinator playbackTelemetryCoordinator;
     private final PlaybackProfileAbCoordinator playbackProfileAbCoordinator;
@@ -938,6 +940,17 @@ public class PlayerManager implements ParseCallback {
         return engine != null && engine.isPrimarySubtitleSelected(format);
     }
 
+    public SubtitleSelection getSubtitleSelection() {
+        String playbackId = getSubtitlePlaybackId();
+        long revision = subtitleSelectionRevision + secondarySubtitleRevision;
+        if (isSubtitlePlaybackActive()) {
+            if (player instanceof MpvPlayer mpv) return mpv.getSubtitleSelection(playbackId, revision);
+            if (isExo()) return SubtitleSelection.fromExo(player, playbackId, revision, getCurrentMediaItem(),
+                    getCurrentTracks(), this::isPrimarySubtitleSelected, this::isSecondarySubtitleSelected);
+        }
+        return new SubtitleSelection(player, playbackId, revision, null, null);
+    }
+
     public String getAudioPassThroughText() {
         if (!PlayerSetting.isAudioPassThrough()) return "关";
         if (!isMpv()) return "开";
@@ -1576,6 +1589,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setSecondarySubtitleTrack(Track track) {
+        secondarySubtitleRevision++;
         if (track != null && !track.isDisabled()
                 && engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
             mpv.retainSubtitleSurfaceForCurrentItem();

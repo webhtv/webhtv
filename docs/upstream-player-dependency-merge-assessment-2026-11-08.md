@@ -1,5 +1,7 @@
 # FongMi/TV 新提交合入评估（2026-11-08）
 
+- 双端外挂文本字幕内容浏览：[C-TV-SUBTITLE-CONTENT](C-TV-SUBTITLE-CONTENT-external-text.md)。
+
 ## Recovery anchor
 
 - 当前目标：评估记录基线之后全部 TV 增量已评估完毕；用户进一步批准其中 6 个源提交对应的 5 个窄适配单元，已在独立工作树实现、完成联合验证，并已合入本分支。不升级依赖/native、不改锁/二进制。

@@ -13,14 +13,16 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="24dp"
-        android:paddingTop="24dp"
-        android:paddingBottom="16dp">
+        android:paddingTop="20dp"
+        android:paddingBottom="12dp">
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
+            android:singleLine="true"
             android:textColor="@color/white"
             android:textSize="16sp"
             tools:text="選擇字幕" />
@@ -29,56 +31,107 @@
             android:id="@+id/secondary"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/selector_dialog_glass_chip"
+            android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:paddingHorizontal="12dp"
+            android:paddingVertical="0dp"
+            android:maxLines="1"
             android:text="@string/play_track_secondary_subtitle"
-            android:textColor="@color/white"
+            android:textColor="@color/selector_dialog_glass_chip_text"
             android:textSize="13sp"
             android:visibility="gone"
             tools:visibility="visible" />
 
+    </androidx.appcompat.widget.LinearLayoutCompat>
+
+    <androidx.appcompat.widget.LinearLayoutCompat
+        android:id="@+id/actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="24dp"
+        android:paddingBottom="14dp"
+        android:visibility="gone"
+        tools:visibility="visible">
+
         <androidx.appcompat.widget.AppCompatImageView
-            android:id="@+id/search"
+            android:id="@+id/content"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/selector_dialog_glass_chip"
+            android:clickable="true"
+            android:contentDescription="@string/subtitle_content_action"
+            android:focusable="true"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_action_content"
+            android:visibility="gone"
+            tools:visibility="visible" />
+
+        <FrameLayout
+            android:id="@+id/translateSlot"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_marginEnd="10dp"
+            android:visibility="gone" />
+
+        <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/search"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/selector_dialog_glass_chip"
+            android:clickable="true"
             android:contentDescription="@string/subtitle_search_action"
             android:focusable="true"
+            android:padding="8dp"
+            android:scaleType="centerInside"
             android:src="@drawable/ic_action_search"
             android:visibility="gone"
             tools:visibility="visible" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/choose"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/selector_dialog_glass_chip"
+            android:clickable="true"
             android:focusable="true"
+            android:padding="8dp"
+            android:scaleType="centerInside"
             android:src="@drawable/ic_action_choose"
             android:visibility="gone"
             tools:visibility="visible" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/subtitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/selector_dialog_glass_chip"
+            android:clickable="true"
             android:focusable="true"
+            android:padding="8dp"
+            android:scaleType="centerInside"
             android:src="@drawable/ic_action_subtitle"
             android:visibility="gone"
             tools:visibility="visible" />
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/offset"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
+            android:background="@drawable/selector_dialog_glass_chip"
+            android:clickable="true"
             android:focusable="true"
+            android:padding="8dp"
+            android:scaleType="centerInside"
             android:src="@drawable/ic_action_offset"
             android:visibility="gone"
             tools:visibility="visible" />

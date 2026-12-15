@@ -75,6 +75,10 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         return !secondarySubtitle && type == C.TRACK_TYPE_TEXT && player.isVod();
     }
 
+    private boolean hasContent() {
+        return !secondarySubtitle && type == C.TRACK_TYPE_TEXT && player != null;
+    }
+
     private boolean hasText() {
         return !secondarySubtitle && type == C.TRACK_TYPE_TEXT && player.haveTrack(type);
     }
@@ -104,6 +108,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     @Override
     protected void initEvent() {
         binding.secondary.setOnClickListener(this::onSecondary);
+        binding.content.setOnClickListener(this::onContent);
         binding.search.setOnClickListener(this::onSearch);
         binding.offset.setOnClickListener(this::onOffset);
         binding.choose.setOnClickListener(this::onChoose);
@@ -118,10 +123,16 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         binding.secondary.setVisibility(hasSecondarySubtitle() ? View.VISIBLE : View.GONE);
         binding.recycler.post(() -> binding.recycler.scrollToPosition(adapter.getSelected()));
         binding.recycler.setVisibility(adapter.getItemCount() == 0 ? View.GONE : View.VISIBLE);
-        binding.offset.setVisibility(hasText() || hasAudio() ? View.VISIBLE : View.GONE);
-        binding.search.setVisibility(hasChoose() ? View.VISIBLE : View.GONE);
-        binding.choose.setVisibility(hasChoose() ? View.VISIBLE : View.GONE);
-        binding.subtitle.setVisibility(hasText() ? View.VISIBLE : View.GONE);
+        boolean showContent = hasContent();
+        boolean showOffset = hasText() || hasAudio();
+        boolean showChoose = hasChoose();
+        boolean showSubtitle = hasText();
+        binding.content.setVisibility(showContent ? View.VISIBLE : View.GONE);
+        binding.offset.setVisibility(showOffset ? View.VISIBLE : View.GONE);
+        binding.search.setVisibility(showChoose ? View.VISIBLE : View.GONE);
+        binding.choose.setVisibility(showChoose ? View.VISIBLE : View.GONE);
+        binding.subtitle.setVisibility(showSubtitle ? View.VISIBLE : View.GONE);
+        binding.actions.setVisibility(showContent || showOffset || showChoose || showSubtitle ? View.VISIBLE : View.GONE);
     }
 
     private String getTitle() {
@@ -132,6 +143,13 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     private void onSecondary(View view) {
         secondarySubtitle = !secondarySubtitle;
         refreshTrackList();
+    }
+
+    private void onContent(View view) {
+        FragmentActivity activity = getActivity();
+        if (activity == null || player == null) return;
+        dismissAllowingStateLoss();
+        SubtitleContentDialog.create().player(player).restoreParent(true).show(activity);
     }
 
     private void onOffset(View view) {
