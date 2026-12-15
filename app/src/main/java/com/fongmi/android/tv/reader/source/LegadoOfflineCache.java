@@ -45,13 +45,6 @@ public final class LegadoOfflineCache {
         }, "reader-cache-legacy").start();
     }
 
-    private static void delete(File file) {
-        if (file == null || !file.exists()) return;
-        File[] children = file.listFiles();
-        if (children != null) for (File child : children) delete(child);
-        file.delete();
-    }
-
     public static File dir(String bookId) {
         File dir = new File(root(), safe(bookId));
         if (!dir.exists()) dir.mkdirs();

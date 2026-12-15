@@ -2055,7 +2055,23 @@ function ttsHighlight(index, doScroll){
     qsa('.tts-highlight').forEach(function(el){ if(el !== p.el) el.classList.remove('tts-highlight'); });
     p.el.classList.add('tts-highlight');
     ttsLastEl = p.el;
-    if(doScroll && ttsFollow && !pageMode) p.el.scrollIntoView({behavior:'smooth', block:'center'});
+    if(doScroll && ttsFollow){
+        // 分页模式下朗读跨页只挪高亮不翻页，用户看到色块跑到下一页、正文还停在旧页。
+        // 这里跟着朗读推进把页切过去（直接切页，不走翻页动画，避免连续段互相打断）。
+        if(pageMode) ttsSyncPage();
+        else p.el.scrollIntoView({behavior:'smooth', block:'center'});
+    }
+}
+/** 朗读推进到别的页时，把当前页同步到高亮所在页。 */
+function ttsSyncPage(){
+    if(!pageMode || !ttsLastEl) return;
+    if(pageAnimLock) return;           // 手动翻页动画中先让位，下一次高亮再同步
+    var target = -1;
+    for(var i = 0; i < pages.length; i++){
+        if(pages[i].contains(ttsLastEl)){ target = i; break; }
+    }
+    if(target < 0 || target === currentPage) return;
+    showPage(target, 'none');
 }
 
 /* ---------- 音源 / 音色 ---------- */
