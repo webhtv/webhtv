@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/colorSurface"
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
@@ -11,21 +11,20 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="12dp">
+        android:paddingHorizontal="16dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp">
 
-        <TextView
+        <ImageButton
             android:id="@+id/back"
-            android:layout_width="wrap_content"
+            android:layout_width="44dp"
             android:layout_height="44dp"
-            android:background="@drawable/selector_reader_focus"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingHorizontal="16dp"
-            android:text="@string/reader_shelf_back"
-            android:textColor="?attr/colorOnSurface"
-            android:textSize="15sp" />
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/reader_shelf_back"
+            android:scaleType="center"
+            android:src="@drawable/ic_action_back"
+            android:tint="?attr/webhtvColorOnWallpaper" />
 
         <TextView
             android:layout_width="0dp"
@@ -33,37 +32,38 @@
             android:layout_marginStart="12dp"
             android:layout_weight="1"
             android:text="@string/reader_source_title"
-            android:textColor="?attr/colorOnSurface"
-            android:textSize="22sp"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="20sp"
             android:textStyle="bold" />
 
-        <TextView
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/replace_rule"
+            style="@style/Widget.WebHTV.Button.Tonal"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="40dp"
             android:layout_marginEnd="8dp"
-            android:background="@drawable/selector_reader_focus"
-            android:clickable="true"
             android:focusable="true"
-            android:gravity="center"
-            android:paddingHorizontal="14dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="16dp"
             android:text="@string/replace_rule_entry"
-            android:textColor="?attr/colorPrimary"
-            android:textSize="15sp" />
+            android:textSize="14sp" />
 
-        <TextView
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/import_source"
+            style="@style/Widget.WebHTV.Button.Tonal"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:background="@drawable/selector_reader_focus"
-            android:clickable="true"
+            android:layout_height="40dp"
             android:focusable="true"
-            android:gravity="center"
-            android:paddingHorizontal="18dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="16dp"
             android:text="@string/reader_source_import"
-            android:textColor="?attr/colorPrimary"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:textSize="14sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -79,14 +79,14 @@
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:background="?attr/colorSurfaceVariant"
+            android:background="?attr/webhtvColorItemOverlay"
             android:hint="@string/reader_source_filter_hint"
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:paddingHorizontal="14dp"
             android:singleLine="true"
-            android:textColor="?attr/colorOnSurface"
-            android:textColorHint="?attr/colorOnSurfaceVariant"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textColorHint="?attr/webhtvColorOnWallpaperVariant"
             android:textSize="14sp" />
 
         <TextView
@@ -125,7 +125,7 @@
             android:gravity="center"
             android:paddingHorizontal="40dp"
             android:text="@string/reader_source_empty"
-            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textColor="?attr/webhtvColorOnWallpaperVariant"
             android:textSize="15sp"
             android:visibility="gone" />
 
@@ -153,7 +153,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:gravity="center"
-                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textColor="?attr/webhtvColorOnWallpaperVariant"
                 android:textSize="13sp" />
         </LinearLayout>
     </FrameLayout>
@@ -178,7 +178,7 @@
             android:gravity="center"
             android:paddingHorizontal="12dp"
             android:text="@string/reader_source_select_all"
-            android:textColor="?attr/colorOnSurface"
+            android:textColor="?attr/webhtvColorOnWallpaper"
             android:textSize="14sp" />
 
         <TextView
@@ -188,7 +188,7 @@
             android:layout_weight="1"
             android:gravity="center_vertical"
             android:paddingHorizontal="10dp"
-            android:textColor="?attr/colorOnSurfaceVariant"
+            android:textColor="?attr/webhtvColorOnWallpaperVariant"
             android:textSize="13sp" />
 
         <TextView
@@ -201,7 +201,7 @@
             android:gravity="center"
             android:paddingHorizontal="12dp"
             android:text="@string/reader_source_invert"
-            android:textColor="?attr/colorOnSurface"
+            android:textColor="?attr/webhtvColorOnWallpaper"
             android:textSize="14sp" />
 
         <TextView

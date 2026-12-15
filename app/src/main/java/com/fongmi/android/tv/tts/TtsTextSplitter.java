@@ -21,6 +21,8 @@ public final class TtsTextSplitter {
 
     private static final String SENTENCE_END = "。！？!?；;…\n";
     private static final String SOFT_BREAK = "，,、：:";
+    /** 断句后应归到前一片的尾随符号（右引号、右括号、省略/破折号）。 */
+    private static final String TRAILING_MARKS = "”’」』）)】》…—";
 
     private TtsTextSplitter() {
     }
@@ -102,6 +104,10 @@ public final class TtsTextSplitter {
             char c = paragraph.charAt(i);
             cur.append(c);
             if (SENTENCE_END.indexOf(c) >= 0) {
+                // 句末标点后面紧跟的右引号/右括号属于这句话，一起收进来
+                while (i + 1 < paragraph.length() && TRAILING_MARKS.indexOf(paragraph.charAt(i + 1)) >= 0) {
+                    cur.append(paragraph.charAt(++i));
+                }
                 sentences.add(cur.toString().trim());
                 cur.setLength(0);
             }
@@ -119,20 +125,39 @@ public final class TtsTextSplitter {
         return out;
     }
 
-    /** 超长句：优先在逗号等软停顿处切，实在没有就按长度硬切。 */
+    /**
+     * 超长句：先找窗口内最后一个标点（逗号、顿号、冒号，以及句末标点）断开，
+     * 真的整句没有标点才按长度硬切。
+     *
+     * 旧实现只要累计到 maxChars 就无条件切，句子再长也会在字与字中间断开，
+     * 朗读听起来就是「一句话被切两半」。现在改成「在窗口后半段里回退到最近的标点」。
+     */
     private static List<String> hardSplit(String sentence, int maxChars) {
         List<String> out = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        for (int i = 0; i < sentence.length(); i++) {
-            char c = sentence.charAt(i);
-            cur.append(c);
-            boolean soft = SOFT_BREAK.indexOf(c) >= 0;
-            if (cur.length() >= maxChars || (soft && cur.length() >= maxChars / 2)) {
-                out.add(cur.toString().trim());
-                cur.setLength(0);
+        int start = 0;
+        int length = sentence.length();
+        while (start < length) {
+            int remaining = length - start;
+            if (remaining <= maxChars) {
+                out.add(sentence.substring(start).trim());
+                break;
             }
+            int limit = start + maxChars;
+            int cut = -1;
+            // 只在窗口后半段找断点，避免切出来的片段过短
+            for (int i = limit - 1; i > start + maxChars / 2; i--) {
+                char c = sentence.charAt(i);
+                if (SENTENCE_END.indexOf(c) >= 0 || SOFT_BREAK.indexOf(c) >= 0) {
+                    cut = i + 1;
+                    break;
+                }
+            }
+            if (cut <= start) cut = limit;
+            // 断点后紧跟的右引号/右括号归到前一片，别让下一句以「”」开头
+            while (cut < length && TRAILING_MARKS.indexOf(sentence.charAt(cut)) >= 0) cut++;
+            out.add(sentence.substring(start, cut).trim());
+            start = cut;
         }
-        if (cur.length() > 0) out.add(cur.toString().trim());
         List<String> trimmed = new ArrayList<>(out.size());
         for (String s : out) if (!s.isEmpty()) trimmed.add(s);
         return trimmed;

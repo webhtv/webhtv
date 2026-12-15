@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/colorSurface"
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
@@ -11,21 +11,19 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="20dp"
-        android:paddingTop="12dp">
+        android:paddingHorizontal="16dp"
+        android:paddingTop="6dp">
 
-        <TextView
+        <ImageButton
             android:id="@+id/back"
-            android:layout_width="wrap_content"
+            android:layout_width="44dp"
             android:layout_height="44dp"
-            android:background="@drawable/selector_reader_focus"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:paddingHorizontal="16dp"
-            android:text="@string/reader_shelf_back"
-            android:textColor="?attr/colorOnSurface"
-            android:textSize="15sp" />
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/reader_shelf_back"
+            android:scaleType="center"
+            android:src="@drawable/ic_action_back"
+            android:tint="?attr/webhtvColorOnWallpaper" />
 
         <TextView
             android:id="@+id/title"
@@ -36,7 +34,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="书籍详情"
-            android:textColor="?attr/colorOnSurface"
+            android:textColor="?attr/webhtvColorOnWallpaper"
             android:textSize="20sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -82,7 +80,7 @@
                             android:id="@+id/name"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:textColor="?attr/colorOnSurface"
+                            android:textColor="?attr/webhtvColorOnWallpaper"
                             android:textSize="22sp"
                             android:textStyle="bold" />
 
@@ -91,7 +89,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:textColor="?attr/colorOnSurfaceVariant"
+                            android:textColor="?attr/webhtvColorOnWallpaperVariant"
                             android:textSize="14sp" />
 
                         <TextView
@@ -107,7 +105,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
-                            android:textColor="?attr/colorOnSurfaceVariant"
+                            android:textColor="?attr/webhtvColorOnWallpaperVariant"
                             android:textSize="12sp" />
 
                         <TextView
@@ -115,7 +113,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
-                            android:textColor="?attr/colorOnSurfaceVariant"
+                            android:textColor="?attr/webhtvColorOnWallpaperVariant"
                             android:textSize="12sp" />
 
                         <TextView
@@ -123,7 +121,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
-                            android:textColor="?attr/colorOnSurfaceVariant"
+                            android:textColor="?attr/webhtvColorOnWallpaperVariant"
                             android:textSize="12sp" />
                     </LinearLayout>
                 </LinearLayout>
@@ -133,7 +131,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
                     android:text="简介"
-                    android:textColor="?attr/colorOnSurface"
+                    android:textColor="?attr/webhtvColorOnWallpaper"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
@@ -143,7 +141,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:lineSpacingExtra="4dp"
-                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textColor="?attr/webhtvColorOnWallpaperVariant"
                     android:textSize="14sp" />
             </LinearLayout>
         </ScrollView>
@@ -152,7 +150,7 @@
             android:id="@+id/loading"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="?attr/colorSurface"
+            android:background="?attr/webhtvColorOverlayDark"
             android:gravity="center"
             android:orientation="vertical">
 
@@ -167,7 +165,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:text="正在读取详情"
-                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textColor="?attr/webhtvColorOnWallpaperVariant"
                 android:textSize="14sp" />
         </LinearLayout>
     </FrameLayout>
@@ -180,47 +178,48 @@
         android:paddingHorizontal="20dp"
         android:paddingVertical="10dp">
 
-        <TextView
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/switch_source"
+            style="@style/Widget.WebHTV.Button.Outlined"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
-            android:background="@drawable/selector_reader_focus"
-            android:clickable="true"
             android:focusable="true"
-            android:gravity="center"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
             android:paddingHorizontal="18dp"
             android:text="换源"
-            android:textColor="?attr/colorOnSurface"
             android:textSize="15sp" />
 
-        <TextView
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/read"
+            style="@style/Widget.WebHTV.Button.Tonal"
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_marginStart="10dp"
             android:layout_weight="1"
-            android:background="@drawable/selector_reader_focus"
-            android:clickable="true"
             android:focusable="true"
-            android:gravity="center"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
             android:text="阅读"
-            android:textColor="?attr/colorPrimary"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:textSize="16sp" />
 
-        <TextView
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/add"
+            style="@style/Widget.WebHTV.Button.Tonal"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="10dp"
-            android:background="@drawable/selector_reader_focus"
-            android:clickable="true"
             android:focusable="true"
-            android:gravity="center"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
             android:paddingHorizontal="18dp"
             android:text="加入书架"
-            android:textColor="?attr/colorPrimary"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:textSize="15sp" />
     </LinearLayout>
 </LinearLayout>

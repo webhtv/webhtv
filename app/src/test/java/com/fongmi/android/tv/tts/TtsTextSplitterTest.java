@@ -90,6 +90,34 @@ public class TtsTextSplitterTest {
     }
 
     @Test
+    public void overlongSentenceBreaksOnPunctuationNotMidClause() {
+        // 每 5 个字一个逗号，窗口 20 字：必须在逗号处断开，不能按长度硬切
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 60; i++) {
+            sb.append("甲乙丙丁戊，");
+            if (i % 5 == 4) sb.append("。");
+        }
+        List<TtsTextSplitter.Chunk> chunks = TtsTextSplitter.split(
+                java.util.Collections.singletonList(sb.toString()), 20);
+        for (TtsTextSplitter.Chunk chunk : chunks) {
+            String text = chunk.text;
+            assertTrue("单片不得超过上限: " + text.length(), text.length() <= 20);
+            // 每片结尾都应是标点，说明没有在字中间断句
+            char last = text.charAt(text.length() - 1);
+            assertTrue("片段必须在标点处收尾: " + text,
+                    "，,、：:。！？!?；;…".indexOf(last) >= 0);
+        }
+    }
+
+    @Test
+    public void closingQuoteStaysWithTheSentence() {
+        List<TtsTextSplitter.Chunk> chunks = TtsTextSplitter.split(
+                java.util.Arrays.asList("他说：“走吧。”她点头。"), TtsTextSplitter.MAX_CHUNK);
+        assertEquals("他说：“走吧。”", chunks.get(0).text);
+        assertEquals("她点头。", chunks.get(1).text);
+    }
+
+    @Test
     public void emptyInputProducesNoChunks() {
         assertTrue(TtsTextSplitter.split(null, 20).isEmpty());
         assertTrue(TtsTextSplitter.split(java.util.Collections.emptyList(), 20).isEmpty());

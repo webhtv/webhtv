@@ -963,7 +963,7 @@ function tvCollect(){
     if(roots.length){
         var nodes = [];
         roots.forEach(function(root){
-            var list = root.querySelectorAll('button, select, input, textarea, .drawer-tab, .chapter-item, .bookmark-item, .pill-opt, .pill-btn, .more-link, .chapter-icon-btn, .panel-close, .comic-func-btn, .theme-dot');
+            var list = root.querySelectorAll('button, select, input, textarea, .drawer-tab, .chapter-item, .bookmark-item, .pill-opt, .pill-btn, .more-link, .chapter-icon-btn, .chapter-nav-btn, .panel-close, .comic-func-btn, .theme-dot');
             for(var i = 0; i < list.length; i++) nodes.push(list[i]);
         });
         for(var i = 0; i < nodes.length; i++){
@@ -1642,6 +1642,8 @@ function renderPaged(){
         var noIndent = continuation || keepHtml || indent === 'legado';
         p.style.textIndent = noIndent ? '0' : '2em';
         if(blockIndex != null) p.dataset.block = String(blockIndex);
+        // 跨页续排：同一段被切成两个 <p>，朗读必须把它们当一段读完，不能按两段起新句
+        if(continuation) p.dataset.cont = '1';
         return p;
     }
 
@@ -2126,12 +2128,27 @@ function ttsSetStatus(s){ var el = $('ttsStatus'); if(el) el.textContent = s; }
 function ttsSetPlayGlyph(playing){ $('btnTtsPlay').textContent = playing ? '⏸' : '▶'; }
 function ttsVoicePrefKey(source){ return 'novel_ttsVoice_' + source; }
 
+/**
+ * 朗读段落列表。分页模式下一段放不下会被切成多个 <p>（续排），
+ * 这些片段在 DOM 上是独立元素，但在朗读语义里仍是同一段：
+ * 这里按 dataset.cont 把续排片段拼回一段，避免引擎在句中被当成新段而停顿、断句。
+ */
 function ttsGetParagraphs(){
     var els = novelBlocks();
     var out = [];
+    var cur = null;
     for(var i = 0; i < els.length; i++){
-        var t = (els[i].textContent || '').trim();
-        if(t) out.push({el: els[i], text: t});
+        var el = els[i];
+        var t = (el.textContent || '').trim();
+        if(!t) continue;
+        var cont = el.dataset && el.dataset.cont === '1';
+        if(cont && cur){
+            cur.text += t;
+            cur.els.push(el);
+            continue;
+        }
+        cur = { el: el, els: [el], text: t };
+        out.push(cur);
     }
     return out;
 }
@@ -2141,8 +2158,12 @@ function ttsClearHighlight(){
 function ttsHighlight(index, doScroll){
     var p = ttsParagraphs[index];
     if(!p) return;
-    qsa('.tts-highlight').forEach(function(el){ if(el !== p.el) el.classList.remove('tts-highlight'); });
-    p.el.classList.add('tts-highlight');
+    var parts = p.els && p.els.length ? p.els : [p.el];
+    qsa('.tts-highlight').forEach(function(el){
+        if(parts.indexOf(el) < 0) el.classList.remove('tts-highlight');
+    });
+    parts.forEach(function(el){ el.classList.add('tts-highlight'); });
+    // 续排段落跨页时，色块标在整段的所有片段上，翻页跟着段落首片走，不会停在半句
     ttsLastEl = p.el;
     if(doScroll && ttsFollow){
         // 分页模式下朗读跨页只挪高亮不翻页，用户看到色块跑到下一页、正文还停在旧页。
@@ -2268,7 +2289,10 @@ function ttsCurrentStartIndex(paragraphs){
         var pg = pages[Math.max(0, Math.min(currentPage, pages.length - 1))];
         var first = pg ? pg.querySelector('p') : null;
         if(first){
-            for(var i = 0; i < paragraphs.length; i++) if(paragraphs[i].el === first) return i;
+            for(var i = 0; i < paragraphs.length; i++){
+                var pp = paragraphs[i];
+                if(pp.el === first || (pp.els && pp.els.indexOf(first) >= 0)) return i;
+            }
         }
         return 0;
     }
