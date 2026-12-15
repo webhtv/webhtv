@@ -83,9 +83,13 @@ public class PlaySpec {
         this.drm = drm;
         this.subs = subs;
         this.format = format;
-        this.headers = headers;
+        this.headers = copyHeaders(headers);
         this.danmakus = initDanmakus(danmakus, resetDanmakuSelection);
         this.metadata = metadata;
+    }
+
+    private static Map<String, String> copyHeaders(Map<String, String> headers) {
+        return headers == null ? null : new HashMap<>(headers);
     }
 
     private static List<Danmaku> initDanmakus(List<Danmaku> items, boolean resetSelection) {
@@ -129,7 +133,7 @@ public class PlaySpec {
     }
 
     public void setHeaders(Map<String, String> headers) {
-        this.headers = headers;
+        this.headers = copyHeaders(headers);
     }
 
     public String getFormat() {
