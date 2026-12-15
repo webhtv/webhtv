@@ -19,8 +19,9 @@
             android:layout_width="44dp"
             android:layout_height="44dp"
             android:layout_marginStart="4dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/selector_tv_focus_ring"
             android:contentDescription="@string/reader_shelf_back"
+            android:focusable="true"
             android:scaleType="center"
             android:src="@drawable/ic_action_back"
             android:tint="?attr/webhtvColorOnWallpaper" />
@@ -181,6 +182,7 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/switch_source"
             style="@style/Widget.WebHTV.Button.Outlined"
+            android:foreground="@drawable/selector_tv_focus_ring"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:focusable="true"
@@ -195,6 +197,7 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/read"
             style="@style/Widget.WebHTV.Button.Tonal"
+            android:foreground="@drawable/selector_tv_focus_ring"
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_marginStart="10dp"
@@ -210,6 +213,7 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/add"
             style="@style/Widget.WebHTV.Button.Tonal"
+            android:foreground="@drawable/selector_tv_focus_ring"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="10dp"

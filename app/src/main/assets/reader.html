@@ -179,7 +179,7 @@ body { background:var(--bg); color:var(--fg); }
 }
 .top-bar { top:0; min-height:52px; padding:4px 10px; transform:translateY(-110%); transition:transform 0.28s cubic-bezier(0.2,0.8,0.2,1); }
 .top-bar.show { transform:translateY(0); }
-.top-bar .inner { display:flex; align-items:center; gap:8px; min-height:44px; }
+.top-bar .inner { display:flex; align-items:center; gap:6px; min-height:44px; }
 .top-title { flex:1; text-align:center; font-size:16px; font-weight:700; color:var(--fg); overflow:visible; white-space:normal; word-break:break-word; line-height:1.3; }
 /* 常驻章节标题：工具栏收起也不消失，长标题自动换行（不用跑马灯） */
 .reader-title-bar { position:fixed; left:0; right:0; top:0; z-index:899; pointer-events:none; padding:6px 52px 10px; background:linear-gradient(to bottom, var(--bg) 66%, rgba(0,0,0,0)); }
@@ -190,8 +190,10 @@ body.comic-active .reader-title-bar { display:none; }
 .color-dot { width:24px; height:24px; border-radius:50%; border:2px solid rgba(128,128,128,0.35); cursor:pointer; flex-shrink:0; }
 .color-dot.active { outline:2px solid var(--accent); outline-offset:2px; }
 .icon-btn {
-    width:40px; height:40px; border:none; border-radius:50%; background:rgba(128,128,128,0.14);
-    color:var(--fg); font-size:18px; display:flex; align-items:center; justify-content:center;
+    /* 顶栏右上角一排图标按钮做细一点：按钮本身不需要 40px 触摸热区那么大，
+       收窄后把省下来的宽度让给中间的章节标题，长标题能少换一行。 */
+    width:32px; height:32px; border:none; border-radius:50%; background:rgba(128,128,128,0.14);
+    color:var(--fg); font-size:15px; display:flex; align-items:center; justify-content:center;
     cursor:pointer; flex-shrink:0; transition:transform 0.15s, background 0.15s;
 }
 .icon-btn:active { transform:scale(0.9); background:rgba(128,128,128,0.28); }
@@ -453,7 +455,7 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
 /* ===== 分页阅读（影视+风格翻页） ===== */
 .page-viewport {
     position:fixed; top:0; left:0; width:100%; height:100%; overflow:hidden;
-    z-index:8; background:var(--bg); perspective:1600px;
+    z-index:8; background:var(--bg);
     touch-action:none; -webkit-touch-callout:none; user-select:none; -webkit-user-select:none;
 }
 .page-viewport .page {
@@ -461,8 +463,6 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
     padding:var(--page-pad-top,52px) 26px var(--page-pad-bottom,28px); box-sizing:border-box; overflow:hidden;
     background:var(--bg); color:var(--fg); display:none;
     background-image:linear-gradient(90deg, rgba(0,0,0,0.055), rgba(255,255,255,0) 10%, rgba(255,255,255,0) 90%, rgba(0,0,0,0.07));
-    transform-style:preserve-3d; -webkit-transform-style:preserve-3d;
-    backface-visibility:hidden; -webkit-backface-visibility:hidden;
 }
 .page-viewport .page.active { display:block; }
 .page-viewport .page .page-chapter {
@@ -483,45 +483,10 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
 .curl-fold.lt {
     background:linear-gradient(225deg, rgba(0,0,0,0.28), rgba(0,0,0,0.05) 55%, rgba(0,0,0,0) 80%);
 }
-/* ===== 平移（slide）：前进向左滑，后退向右滑 ===== */
-.page.anim-slide-out { animation:pgSlideOut 0.34s ease-out forwards; z-index:1; }
-.page.anim-slide-in  { animation:pgSlideIn  0.34s ease-out forwards; z-index:2; }
-.page.anim-slide-back-out { animation:pgSlideBackOut 0.34s ease-out forwards; z-index:2; }
-.page.anim-slide-back-in  { animation:pgSlideBackIn  0.34s ease-out forwards; z-index:1; }
-@keyframes pgSlideOut { from { transform:translateX(0); } to { transform:translateX(-100%); } }
-@keyframes pgSlideIn  { from { transform:translateX(100%); } to { transform:translateX(0); } }
-@keyframes pgSlideBackOut { from { transform:translateX(0); } to { transform:translateX(100%); } }
-@keyframes pgSlideBackIn  { from { transform:translateX(-100%); } to { transform:translateX(0); } }
-
-/* ===== 覆盖（cover）：前进新页从右侧盖上来；后退旧页向右滑走，露出上一页 ===== */
-.page.anim-cover-in  { animation:pgCoverIn  0.38s ease-out forwards; z-index:3; }
-.page.anim-cover-back-out { animation:pgCoverBackOut 0.38s ease-out forwards; z-index:3; }
-.page.anim-cover-back-in  { z-index:1; }
-@keyframes pgCoverIn {
-    from { transform:translateX(100%); box-shadow:-16px 0 40px rgba(0,0,0,0.35); }
-    to   { transform:translateX(0);    box-shadow:-6px 0 18px rgba(0,0,0,0.18); }
-}
-@keyframes pgCoverBackOut {
-    from { transform:translateX(0); box-shadow:-6px 0 18px rgba(0,0,0,0.2); }
-    to   { transform:translateX(100%); box-shadow:-18px 0 40px rgba(0,0,0,0.32); }
-}
-
-/* ===== 仿真（simulate）：纸张绕书脊翻起，前进翻下一页，后退把上一页翻回来 ===== */
-.page.anim-simulate-out { animation:pgSimOut 0.5s ease-in forwards; transform-origin:left center; z-index:3; box-shadow:12px 0 26px rgba(0,0,0,0.26); }
-.page.anim-simulate-in  { animation:pgSimIn  0.5s ease-out forwards; z-index:2; }
-.page.anim-simulate-back-in { animation:pgSimBackIn 0.5s ease-out forwards; transform-origin:left center; z-index:3; box-shadow:12px 0 26px rgba(0,0,0,0.26); }
-@keyframes pgSimOut {
-    from { transform:rotateY(0); opacity:1; }
-    to   { transform:rotateY(-178deg); opacity:1; }
-}
-@keyframes pgSimIn {
-    from { transform:translateX(12%); opacity:1; }
-    to   { transform:translateX(0); opacity:1; }
-}
-@keyframes pgSimBackIn {
-    from { transform:rotateY(-178deg); opacity:1; }
-    to   { transform:rotateY(0); opacity:1; }
-}
+/* ===== 翻页动画 =====
+   位移/裁角全部由 JS 的 applyTurn(p) 按进度算（跟手拖动与点按共用同一套），
+   这里不再写 keyframes：两套动画各自定义时长和方向，正是之前「拖动和点翻看起来不一样」的原因。
+   覆盖的投影由 applyTurn 内联设置，仿真折痕见 .curl-fold。 */
 
 /* ===== Toast / Loading / 切换提示 ===== */
 .toast {
@@ -619,7 +584,7 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
         <span class="row-label">翻页</span>
         <div class="pill-group" id="pageAnimGroup">
             <div class="pill-opt active" data-anim="none">无动画</div>
-            <div class="pill-opt" data-anim="slide">平移</div>
+            <div class="pill-opt" data-anim="slide">滑动</div>
             <div class="pill-opt" data-anim="cover">覆盖</div>
             <div class="pill-opt" data-anim="simulate">仿真</div>
             <div class="pill-opt" data-anim="scroll">上下</div>
@@ -1738,62 +1703,173 @@ function renderPaged(){
     reportProgress();
 }
 
-/** 显示第 idx 页（带动画） */
+/**
+ * 显示第 idx 页（带动画）。翻页动画只有一个入口：一个「翻页状态机」。
+ *
+ * 旧实现是两套并行：点按/按键走 CSS keyframes，手指拖动走内联 transform，
+ * 两套的时长、方向、层级各写一份，拖动中途反向还会漏掉未清理的页（多页叠在一起），
+ * 于是「滑动翻页」看起来乱七八糟。这里统一成：turn 记录（from/to/方向/进度），
+ * applyTurn(p) 按当前模式算 transform 或 clip，拖动只是把 p 跟着手指改，
+ * 松手只是把 p 动画到 0 或 1，点按/按键则是让 p 从 0 跑到 1 —— 视觉完全一致。
+ */
+var turn = null;          // 进行中的翻页：{dir, from, to, toIdx, anim, p}
+var rubberOffset = 0;     // 章节首尾处的手指阻尼位移（没有可翻的页时给一点反馈）
+function pageWidth(){
+    var vp = document.querySelector('.page-viewport');
+    var w = vp ? vp.clientWidth : 0;
+    return w > 0 ? w : window.innerWidth;
+}
+
+/** 清掉所有页上的临时样式，翻页结束/切换模式时复用，避免残留 transform/clip 叠在一起 */
+function clearPageStyles(){
+    qsa('.page').forEach(function(pg){
+        pg.style.transform = '';
+        pg.style.clipPath = '';
+        pg.style.webkitClipPath = '';
+        pg.style.boxShadow = '';
+        pg.style.zIndex = '';
+        pg.style.transition = '';
+        pg.style.willChange = '';
+    });
+    curlReset();
+}
+
+/** 建立一次翻页；返回是否成功（章节边界返回 false） */
+function turnStart(dir, anim){
+    if(turn || pageAnimLock || pages.length < 2) return false;
+    var tIdx = currentPage + dir;
+    if(tIdx < 0 || tIdx >= pages.length) return false;
+    var from = pages[currentPage];
+    var to = pages[tIdx];
+    to.classList.add('active');
+    to.style.willChange = 'transform';
+    from.style.willChange = 'transform';
+    // 覆盖/滑动：前进时新页压在上面；后退时当前页压在上面滑走。仿真始终是当前页在上层。
+    if(anim === 'simulate'){ from.style.zIndex = '2'; to.style.zIndex = '1'; }
+    else if(dir === 1){ to.style.zIndex = '2'; from.style.zIndex = '1'; }
+    else { from.style.zIndex = '2'; to.style.zIndex = '1'; }
+    turn = { dir: dir, from: from, to: to, toIdx: tIdx, anim: anim || pageAnim, p: 0 };
+    applyTurn(0);
+    return true;
+}
+
+/** 按进度 p（0=停在当前页，1=完全翻到目标页）摆放两页 */
+function applyTurn(p){
+    if(!turn) return;
+    p = Math.max(0, Math.min(1, p));
+    turn.p = p;
+    var W = pageWidth();
+    var from = turn.from, to = turn.to, dir = turn.dir;
+    if(turn.anim === 'simulate'){ curlApply(p, dir); return; }
+    if(turn.anim === 'cover'){
+        if(dir === 1){
+            // 覆盖：旧页原地不动，新页从右边盖上来
+            to.style.transform = 'translate3d(' + (W * (1 - p)) + 'px,0,0)';
+            to.style.boxShadow = p > 0.01 ? '-10px 0 26px rgba(0,0,0,0.28)' : '';
+        } else {
+            // 覆盖回退：当前页向右滑走，上一页在下面不动
+            from.style.transform = 'translate3d(' + (W * p) + 'px,0,0)';
+        }
+        return;
+    }
+    // 滑动：两页并排一起平移，和 Legado 的「滑动」一致
+    if(dir === 1){
+        from.style.transform = 'translate3d(' + (-W * p) + 'px,0,0)';
+        to.style.transform = 'translate3d(' + (W * (1 - p)) + 'px,0,0)';
+    } else {
+        from.style.transform = 'translate3d(' + (W * p) + 'px,0,0)';
+        to.style.transform = 'translate3d(' + (-W * (1 - p)) + 'px,0,0)';
+    }
+}
+
+/** 把 p 动画到 target（easeOutCubic），结束后回调 */
+function turnAnimate(target, ms, done){
+    if(!turn) { if(done) done(); return; }
+    var start = turn.p;
+    var t0 = performance.now();
+    function step(now){
+        var k = Math.min(1, (now - t0) / ms);
+        var e = 1 - Math.pow(1 - k, 3);
+        if(turn) applyTurn(start + (target - start) * e);
+        if(k < 1) requestAnimationFrame(step);
+        else if(done) done();
+    }
+    requestAnimationFrame(step);
+}
+
+/** 翻页完成：落定目标页，清掉临时样式 */
+function finishTurn(idx){
+    clearPageStyles();
+    qsa('.page').forEach(function(pg, i){ pg.classList.toggle('active', i === idx); });
+    currentPage = idx;
+    turn = null;
+    pageAnimLock = false;
+    updatePageInfo();
+    reportProgress();
+}
+
+/** 松手够远了：动画翻过去 */
+function turnCommit(){
+    if(!turn) return;
+    var s = turn;
+    pageAnimLock = true;
+    turnAnimate(1, s.anim === 'simulate' ? 320 : 260, function(){
+        if(turn === s) finishTurn(s.toIdx);
+    });
+}
+
+/** 松手不够远：回弹到当前页 */
+function turnCancel(){
+    if(!turn) return;
+    var s = turn;
+    pageAnimLock = true;
+    turnAnimate(0, 220, function(){
+        s.to.classList.remove('active');
+        clearPageStyles();
+        turn = null;
+        pageAnimLock = false;
+    });
+}
+
+/** 章节边界处的阻尼反馈：拖不动，但有轻微跟手，松手回弹 */
+function rubberFollow(dx){
+    var cur = pages[currentPage];
+    if(!cur) return;
+    rubberOffset = dx * 0.22;
+    cur.style.transform = 'translate3d(' + rubberOffset + 'px,0,0)';
+}
+function rubberReset(){
+    var cur = pages[currentPage];
+    if(!cur) return;
+    rubberOffset = 0;
+    cur.style.transition = 'transform 0.22s ease';
+    cur.style.transform = '';
+    setTimeout(function(){ if(cur) cur.style.transition = ''; }, 240);
+}
+
 function showPage(idx, anim){
     if(pageAnimLock) return;
+    if(!pages.length) return;
     if(idx < 0 || idx >= pages.length) return;
     if(idx === currentPage) return;
-    pageAnimLock = true;
-    var old = pages[currentPage];
-    var nw = pages[idx];
-    var a = anim || (pageAnim === 'scroll' ? 'slide' : pageAnim);
-    var dir = idx > currentPage ? 1 : -1;   // 1=往后翻（下一页） -1=往前翻（上一页）
-    nw.classList.add('active');
-    if(a === 'none'){
-        old.classList.remove('active');
-        pageAnimLock = false;
+    var a = anim || pageAnim;
+    // 无动画、上下滚动、以及跨多页的跳转（进度条拖动/朗读跟页/重排）都直接切页：
+    // 长距离做翻页动画反而会让中间那些页一闪而过，比直接切更乱。
+    if(a === 'none' || a === 'scroll' || Math.abs(idx - currentPage) !== 1){
+        clearPageStyles();
+        turn = null;
+        qsa('.page').forEach(function(pg, i){ pg.classList.toggle('active', i === idx); });
         currentPage = idx;
         updatePageInfo();
         reportProgress();
         return;
     }
-    // 动画期间旧页保持 active（可见），结束后再隐藏。
-    if(a === 'cover'){
-        if(dir === 1){
-            // 前进：旧页原地不动，新页从右边盖上来
-            nw.classList.add('anim-cover-in');
-        } else {
-            // 后退：当前页向右滑走，上一页在下面露出来
-            nw.classList.add('anim-cover-back-in');
-            old.classList.add('anim-cover-back-out');
-        }
-    } else if(a === 'simulate'){
-        if(dir === 1){
-            // 前进：当前页绕左书脊翻走，露出下一页
-            old.classList.add('anim-simulate-out');
-            nw.classList.add('anim-simulate-in');
-        } else {
-            // 后退：上一页从左侧翻回来，盖住当前页
-            nw.classList.add('anim-simulate-back-in');
-        }
-    } else if(dir === 1){
-        old.classList.add('anim-slide-out');
-        nw.classList.add('anim-slide-in');
-    } else {
-        old.classList.add('anim-slide-back-out');
-        nw.classList.add('anim-slide-back-in');
-    }
-    currentPage = idx;
-    setTimeout(function(){
-        qsa('.page').forEach(function(pg){
-            pg.classList.remove('anim-slide-out','anim-slide-in','anim-slide-back-out','anim-slide-back-in','anim-cover-out','anim-cover-in','anim-cover-back-out','anim-cover-back-in','anim-simulate-out','anim-simulate-in','anim-simulate-back-in','anim-none-out','anim-none-in');
-        });
-        qsa('.page').forEach(function(pg, i){ pg.classList.toggle('active', i === currentPage); });
-        curlReset();
-        pageAnimLock = false;
-        updatePageInfo();
-        reportProgress();
-    }, 560);
+    var dir = idx > currentPage ? 1 : -1;
+    if(!turnStart(dir, a)) return;
+    pageAnimLock = true;
+    turnAnimate(1, a === 'simulate' ? 340 : 260, function(){
+        finishTurn(idx);
+    });
 }
 
 /** 上一页 / 下一页（分页模式） */
@@ -1823,12 +1899,8 @@ function smoothScrollTo(y){
     catch(e){ window.scrollTo(0, y); }
 }
 
-/* ===================== 触摸手势：滑动翻页 + 长按书签 ===================== */
-var pressTimer = null;
-var swipe = null;            // 当前滑动状态
-var swipeDir = 0;            // 滑动方向：1=下一页 -1=上一页
-var swipeTarget = -1;        // 滑动目标页
-/* 两指捏合调字号：手机端快速缩放，捏合过程中只做“临时预览”，松手才真正重排分页 */
+/* ===================== 触摸手势：跟手翻页 + 长按书签 + 双指缩放 ===================== */
+var swipe = null;            // 当前拖动：{x,y,dx,dy,active,dir,boundary}
 var pinch = null;
 var pinchPreview = 0;
 
@@ -1848,6 +1920,7 @@ $('reader').addEventListener('touchstart', function(e){
         // 两指按下即进入缩放手势：取消长按书签与单指翻页，免得住手时误翻页
         clearTimeout(pressTimer); pressTimer = null;
         swipe = null; swipeConsumed = true;
+        if(turn && !pageAnimLock) turnCancel();
         if(!pageMode || document.body.classList.contains('comic-active')){ pinch = null; return; }
         pinch = touchDistance(e.touches);
         pinchPreview = fontSize;
@@ -1856,12 +1929,13 @@ $('reader').addEventListener('touchstart', function(e){
     var t = e.target.closest('p, .novel-html > *, .page p');
     if(t) pressTimer = setTimeout(function(){ bookmarkAddAt(t); }, 600);
     swipeConsumed = false;
-    // 分页模式下记录手势起点（滑动翻页）
-    if(pageMode && pages.length > 1){
+    // 无动画模式不跟手：手指拖动没有任何位移，避免「拖一半再跳一下」
+    if(pageMode && pages.length > 1 && pageAnim !== 'none' && !pageAnimLock){
         var c = e.changedTouches[0];
-        swipe = { x: c.clientX, y: c.clientY, dx: 0, dy: 0, active: false };
+        swipe = { x: c.clientX, y: c.clientY, dx: 0, dy: 0, active: false, dir: 0, boundary: false, t: e.timeStamp };
     }
 }, {passive:true});
+
 $('reader').addEventListener('touchmove', function(e){
     clearTimeout(pressTimer);
     if(pinch){
@@ -1880,15 +1954,21 @@ $('reader').addEventListener('touchmove', function(e){
     swipe.dx = c.clientX - swipe.x;
     swipe.dy = c.clientY - swipe.y;
     if(!swipe.active && (Math.abs(swipe.dx) > 10 || Math.abs(swipe.dy) > 10)){
-        // 水平位移占优 → 进入翻页手势；垂直位移占优 → 忽略（保持点击）
-        swipe.active = Math.abs(swipe.dx) > Math.abs(swipe.dy);
+        // 明显偏水平的才算翻页，避免上下滑动时页面跟着抖
+        swipe.active = Math.abs(swipe.dx) > Math.abs(swipe.dy) * 1.2;
     }
-    if(swipe.active){
-        e.preventDefault();
-        swipeConsumed = true;
-        dragFollow(swipe.dx);
+    if(!swipe.active) return;
+    e.preventDefault();
+    swipeConsumed = true;
+    if(swipe.boundary){ rubberFollow(swipe.dx); return; }
+    if(!swipe.dir){
+        if(Math.abs(swipe.dx) < 8) return;
+        swipe.dir = swipe.dx < 0 ? 1 : -1;
+        if(!turnStart(swipe.dir, pageAnim)){ swipe.boundary = true; swipe.dir = 0; rubberFollow(swipe.dx); return; }
     }
+    applyTurn(-swipe.dir * swipe.dx / pageWidth());
 }, {passive:false});
+
 $('reader').addEventListener('touchend', function(e){
     clearTimeout(pressTimer);
     if(pinch){
@@ -1903,19 +1983,29 @@ $('reader').addEventListener('touchend', function(e){
         swipe = null; swipeConsumed = false;
         return;
     }
-    if(!swipe){ swipe = null; return; }
+    if(!swipe){ swipeConsumed = false; return; }
     var s = swipe; swipe = null;
     if(!pageMode || !s.active){ swipeConsumed = false; return; }
     swipeConsumed = true;
-    var w = window.innerWidth;
-    if(s.dx < -w * 0.25) swipeFinish(1);        // 左滑 → 下一页
-    else if(s.dx > w * 0.25) swipeFinish(-1);   // 右滑 → 上一页
-    else swipeBounce();                          // 不够 → 回弹
+    if(s.boundary){
+        rubberReset();
+        // 章节边界：一页读完了继续滑 → 直接进下一章 / 上一章（保持原有行为）
+        if(s.dx < -window.innerWidth * 0.25 && DATA.current < DATA.chapters.length - 1) goChapter(DATA.current + 1);
+        else if(s.dx > window.innerWidth * 0.25 && DATA.current > 0) goChapter(DATA.current - 1, -1);
+        return;
+    }
+    if(!turn) return;
+    if(turn.p >= 0.28) turnCommit();
+    else turnCancel();
 });
+
 $('reader').addEventListener('touchcancel', function(){
     clearTimeout(pressTimer);
     if(pinch){ pinch = null; pinchPreview = fontSize; applyFontSize(); swipe = null; swipeConsumed = false; return; }
-    if(swipe && swipe.active){ swipeBounce(); }
+    if(swipe && swipe.active){
+        if(swipe.boundary) rubberReset();
+        else if(turn) turnCancel();
+    }
     swipe = null;
     swipeConsumed = false;
 });
@@ -1932,160 +2022,66 @@ document.addEventListener('selectstart', function(e){
     if(pageMode) e.preventDefault();
 }, {passive:false});
 
-/* ===================== 仿真卷角（页角翻开露出下一页，legado 风格） ===================== */
+/* ===================== 仿真卷角（和 Legado 的仿真翻页同思路：页角掀起，露出下面一页） ===================== */
 var curlFoldEl = null;
-var lastCurlProgress = 0;
 function ensureCurlFold(){
     var vp = document.querySelector('.page-viewport');
-    if(!vp) return;
+    if(!vp) return null;
     if(!curlFoldEl){
         curlFoldEl = document.createElement('div');
         curlFoldEl.className = 'curl-fold';
     }
     if(curlFoldEl.parentNode !== vp) vp.appendChild(curlFoldEl);
+    return curlFoldEl;
 }
-function curlUpdate(progress, dir){
-    var W = window.innerWidth, H = window.innerHeight;
-    var cur = pages[currentPage];
-    ensureCurlFold();
-    progress = Math.max(0.02, Math.min(1.15, progress));
-    lastCurlProgress = progress;
-    var px, py, clip;
-    if(dir === 1){ // 右下角卷起
-        px = W - progress * W;
-        py = H - progress * H;
-        var bx = px + (W - px) * 0.5;
-        var by = py + (H - py) * 0.5;
-        clip = 'polygon(0 0, ' + W + 'px 0, ' + W + 'px ' + by + 'px, ' + px + 'px ' + py + 'px, ' + bx + 'px ' + H + 'px, 0 ' + H + 'px)';
-        curlFoldEl.className = 'curl-fold';
-        var fx = (px + W) / 2, fy = (py + H) / 2;
-        var len = Math.hypot(W - px, H - py);
-        var ang = Math.atan2(H - py, W - px) * 180 / Math.PI;
-        curlFoldEl.style.cssText = 'display:block; left:' + fx + 'px; top:' + fy + 'px; width:10px; height:' + len + 'px; transform:translate(-50%,-50%) rotate(' + ang + 'deg);';
-    } else { // 左下角卷起
-        px = progress * W;
-        py = H - progress * H;
-        var bx2 = px * 0.5;
-        var by2 = py + (H - py) * 0.5;
-        clip = 'polygon(0 0, ' + W + 'px 0, ' + W + 'px ' + H + 'px, ' + bx2 + 'px ' + H + 'px, ' + px + 'px ' + py + 'px, 0 ' + by2 + 'px)';
-        curlFoldEl.className = 'curl-fold lt';
-        var fx2 = px * 0.5, fy2 = (py + H) / 2;
-        var len2 = Math.hypot(px, H - py);
-        var ang2 = Math.atan2(H - py, -px) * 180 / Math.PI;
-        curlFoldEl.style.cssText = 'display:block; left:' + fx2 + 'px; top:' + fy2 + 'px; width:10px; height:' + len2 + 'px; transform:translate(-50%,-50%) rotate(' + ang2 + 'deg);';
+/**
+ * 卷角：按进度 p 把当前页裁掉一个角，露出下面的目标页，并沿裁边画一条折痕阴影。
+ * p=0 不裁（原样），p=1 整个角裁完（目标页全露出）。
+ */
+function curlApply(p, dir){
+    if(!turn) return;
+    var fold = ensureCurlFold();
+    var from = turn.from;
+    var W = pageWidth(), H = window.innerHeight;
+    p = Math.max(0, Math.min(1, p));
+    if(p <= 0.001){
+        from.style.clipPath = '';
+        from.style.webkitClipPath = '';
+        if(fold) fold.style.display = 'none';
+        return;
     }
-    cur.style.clipPath = clip;
+    // 折线两端：底边上的 ax 与侧边上的 by，随 p 一起向页内收
+    var ax = dir === 1 ? (W - p * W) : (p * W);
+    var by = H - p * H;
+    var side = dir === 1 ? W : 0;
+    // 按方向手写两份多边形：裁掉的是「底角 + 侧边一段」的三角形
+    var clip;
+    if(dir === 1){
+        clip = 'polygon(0px 0px, ' + W + 'px 0px, ' + W + 'px ' + by + 'px, ' + ax + 'px ' + H + 'px, 0px ' + H + 'px)';
+    } else {
+        clip = 'polygon(0px 0px, ' + W + 'px 0px, ' + W + 'px ' + H + 'px, ' + ax + 'px ' + H + 'px, 0px ' + by + 'px)';
+    }
+    from.style.clipPath = clip;
+    from.style.webkitClipPath = clip;
+    if(fold){
+        var len = Math.hypot(side - ax, H - by);
+        var ang = Math.atan2(H - by, side - ax) * 180 / Math.PI;
+        var cx = (ax + side) / 2, cy = (H + by) / 2;
+        fold.className = dir === 1 ? 'curl-fold' : 'curl-fold lt';
+        fold.style.display = 'block';
+        fold.style.left = cx + 'px';
+        fold.style.top = cy + 'px';
+        fold.style.width = '12px';
+        fold.style.height = len + 'px';
+        fold.style.transform = 'translate(-50%,-50%) rotate(' + ang + 'deg)';
+    }
 }
 function curlReset(){
-    qsa('.page').forEach(function(pg){ pg.style.clipPath = ''; });
+    qsa('.page').forEach(function(pg){
+        pg.style.clipPath = '';
+        pg.style.webkitClipPath = '';
+    });
     if(curlFoldEl) curlFoldEl.style.display = 'none';
-}
-function curlAnimate(from, to, dir, done, ms){
-    var t0 = Date.now();
-    var dur = ms || 340;
-    (function step(){
-        var k = Math.min(1, (Date.now() - t0) / dur);
-        var e = 1 - Math.pow(1 - k, 3);
-        curlUpdate(from + (to - from) * e, dir);
-        if(k < 1) setTimeout(step, 16);
-        else if(done) done();
-    })();
-}
-
-/** 跟手拖动：当前页随手指移动，目标页从侧边跟随进入 */
-function dragFollow(dx){
-    if(pageAnimLock || pages.length < 2) return;
-    var dir = dx < 0 ? 1 : -1;                 // 左滑下一页 / 右滑上一页
-    var cur = pages[currentPage];
-    var tIdx = currentPage + dir;
-    if(tIdx < 0 || tIdx >= pages.length){      // 边界：轻微跟随不越界
-        cur.style.transition = 'none';
-        if(pageAnim === 'simulate'){
-            curlUpdate(Math.abs(dx) / window.innerWidth * 0.6, dir);
-        } else {
-            cur.style.transform = 'translateX(' + (dx * 0.3) + 'px)';
-        }
-        return;
-    }
-    var target = pages[tIdx];
-    cur.style.transition = 'none';
-    target.style.transition = 'none';
-    target.classList.add('active');
-    if(pageAnim === 'simulate'){
-        // 卷角：页角随手指位移翻开
-        curlUpdate(Math.abs(dx) / window.innerWidth, dir);
-    } else {
-        cur.style.transform = 'translateX(' + dx + 'px)';
-        target.style.transform = 'translateX(' + (dx + dir * window.innerWidth) + 'px)';
-    }
-    swipeDir = dir;
-    swipeTarget = tIdx;
-}
-
-/** 松手翻页：当前页移出、目标页归位，结束后更新状态 */
-function swipeFinish(dir){
-    var cur = pages[currentPage];
-    var tIdx = currentPage + dir;
-    if(tIdx < 0 || tIdx >= pages.length){
-        // 章节边界：最后一页继续左滑 → 加载下一章；第一页继续右滑 → 上一章（影视+行为）
-        if(dir === 1 && DATA.current < DATA.chapters.length - 1){ goChapter(DATA.current + 1); return; }
-        if(dir === -1 && DATA.current > 0){ goChapter(DATA.current - 1, -1); return; }
-        swipeBounce();
-        return;
-    }
-    var target = pages[tIdx];
-    if(pageAnim === 'simulate'){
-        // 卷角：页角继续翻到底，下一页完全露出
-        target.classList.add('active');
-        currentPage = tIdx;
-        pageAnimLock = true;
-        curlAnimate(lastCurlProgress, 1.15, dir, function(){
-            qsa('.page').forEach(function(pg){
-                pg.classList.toggle('active', pg === target);
-            });
-            curlReset();
-            pageAnimLock = false;
-            updatePageInfo();
-            reportProgress();
-        }, 360);
-        return;
-    }
-    cur.style.transition = 'transform 0.3s ease';
-    target.style.transition = 'transform 0.3s ease';
-    if(pageAnim === 'cover'){
-        // 覆盖：前进时旧页留在原地被盖住；后退时旧页向右滑走，露出上一页。
-        cur.style.transform = dir === 1 ? 'translateX(0)' : 'translateX(' + window.innerWidth + 'px)';
-    } else {
-        cur.style.transform = 'translateX(' + (-dir * window.innerWidth) + 'px)';
-    }
-    target.style.transform = 'translateX(0)';
-    currentPage = tIdx;
-    pageAnimLock = true;
-    setTimeout(function(){
-        qsa('.page').forEach(function(pg){
-            pg.style.transition = '';
-            pg.style.transform = '';
-            pg.classList.toggle('active', pg === target);
-        });
-        pageAnimLock = false;
-        updatePageInfo();
-        reportProgress();
-    }, 320);
-}
-
-/** 松手回弹：回到当前页 */
-function swipeBounce(){
-    var cur = pages[currentPage];
-    if(pageAnim === 'simulate'){
-        curlAnimate(lastCurlProgress, 0.02, swipeDir || 1, function(){ curlReset(); }, 320);
-        return;
-    }
-    cur.style.transition = 'transform 0.3s ease';
-    cur.style.transform = 'translateX(0)';
-    setTimeout(function(){
-        cur.style.transition = '';
-        cur.style.transform = '';
-    }, 320);
 }
 
 /* 进度条（拖动跳进度） */
@@ -2176,6 +2172,7 @@ function ttsHighlight(index, doScroll){
 function ttsSyncPage(){
     if(!pageMode || !ttsLastEl) return;
     if(pageAnimLock) return;           // 手动翻页动画中先让位，下一次高亮再同步
+    if(swipe && swipe.active) return;  // 手指正在拖动翻页，别和手势抢页
     var target = -1;
     for(var i = 0; i < pages.length; i++){
         if(pages[i].contains(ttsLastEl)){ target = i; break; }
@@ -2915,6 +2912,11 @@ function renderContent(){
     var r = $('reader');
     r.innerHTML = '';
     r.className = '';
+    // 换章/换阅读模式会重建所有页：进行中的翻页状态必须作废，
+    // 否则 turn 还指向已经销毁的页，下一次点按翻页会被 turnStart 里的「已有进行中翻页」直接挡掉。
+    turn = null;
+    pageAnimLock = false;
+    curlReset();
     setComicActive(DATA.kind === 2);
     navAppended = false;
     if(DATA.kind === 1){

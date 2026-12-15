@@ -28,6 +28,7 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/check"
                 style="@style/Widget.Material3.Button.TonalButton"
+            android:foreground="@drawable/selector_tv_focus_ring"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
                 android:focusable="true"
@@ -41,6 +42,7 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/readAll"
                 style="@style/Widget.Material3.Button.TonalButton"
+            android:foreground="@drawable/selector_tv_focus_ring"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
                 android:layout_marginStart="8dp"
@@ -56,6 +58,7 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/filter"
                 style="@style/Widget.Material3.Button.TonalButton"
+            android:foreground="@drawable/selector_tv_focus_ring"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
                 android:focusable="true"
@@ -71,6 +74,7 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/alistImport"
                 style="@style/Widget.Material3.Button.TonalButton"
+            android:foreground="@drawable/selector_tv_focus_ring"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
                 android:focusable="true"

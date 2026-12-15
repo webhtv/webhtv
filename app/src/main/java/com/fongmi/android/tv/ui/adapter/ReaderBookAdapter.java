@@ -9,6 +9,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.databinding.ItemReaderBookBinding;
 import com.fongmi.android.tv.reader.ReaderBook;
+import com.fongmi.android.tv.reader.source.ReaderCacheSession;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -56,6 +57,18 @@ public class ReaderBookAdapter extends RecyclerView.Adapter<ReaderBookAdapter.Ho
         return items.size();
     }
 
+    /** 只重绑某一本书：缓存每完成一章就调一次，避免整表重绑打断滚动。 */
+    public void notifyCache(String bookId) {
+        if (bookId == null) return;
+        for (int i = 0; i < items.size(); i++) {
+            ReaderBook book = items.get(i);
+            if (book != null && bookId.equals(book.id)) {
+                notifyItemChanged(i);
+                return;
+            }
+        }
+    }
+
     @NonNull
     @Override
     public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -93,11 +106,34 @@ public class ReaderBookAdapter extends RecyclerView.Adapter<ReaderBookAdapter.Ho
             if (listener != null) listener.onDeleteClick(book);
         });
         boolean online = book.isLegado();
-        holder.binding.cache.setVisibility(online && !selectionMode ? View.VISIBLE : View.GONE);
+        holder.binding.cacheBox.setVisibility(online && !selectionMode ? View.VISIBLE : View.GONE);
         holder.binding.delete.setVisibility(selectionMode ? View.GONE : View.VISIBLE);
-        holder.binding.cache.setText(book.cachedChapters > 0 ? "继续缓存" : "缓存");
-        holder.binding.cache.setOnClickListener(v -> {
-            if (listener != null && online) listener.onCacheClick(book);
+        bindCache(holder, book);
+    }
+
+    /**
+     * 缓存按钮的三态：缓存中显示「细进度条 + 已缓存/总章节」，整本缓存完显示「已缓存」，
+     * 其余显示「缓存 / 继续缓存」。进度取自进程内的会话状态，切走 App、息屏回来仍能续上。
+     */
+    private void bindCache(Holder holder, ReaderBook book) {
+        int total = book.chapterCount();
+        boolean running = ReaderCacheSession.isRunning(book.id);
+        int done = running ? ReaderCacheSession.done() : Math.min(book.cachedChapters, Math.max(0, total));
+        int totalForBar = running ? Math.max(1, ReaderCacheSession.total()) : Math.max(0, total);
+        holder.binding.cacheBar.setVisibility(running ? View.VISIBLE : View.GONE);
+        if (running) {
+            holder.binding.cacheBar.setMax(Math.max(1, totalForBar));
+            holder.binding.cacheBar.setProgress(Math.min(done, Math.max(1, totalForBar)));
+            holder.binding.cache.setText(done + "/" + totalForBar);
+        } else if (total > 0 && book.cachedChapters >= total) {
+            holder.binding.cache.setText(R.string.reader_shelf_cached);
+        } else if (book.cachedChapters > 0) {
+            holder.binding.cache.setText(R.string.reader_shelf_cache_continue);
+        } else {
+            holder.binding.cache.setText(R.string.reader_shelf_cache);
+        }
+        holder.binding.cacheBox.setOnClickListener(v -> {
+            if (listener != null && book.isLegado()) listener.onCacheClick(book);
         });
     }
 

@@ -3502,6 +3502,9 @@
     <string name="reader_shelf_sources">Book sources</string>
     <string name="reader_shelf_source_search">Find books</string>
     <string name="reader_shelf_cache">Cache</string>
+    <string name="reader_shelf_cached">Cached</string>
+    <string name="reader_shelf_cache_continue">Cache rest</string>
+    <string name="reader_shelf_cache_empty">This book has no chapters to cache</string>
     <string name="reader_shelf_filter_hint">Search title or author</string>
     <string name="reader_shelf_filter_empty">No matching books</string>
     <string name="reader_shelf_select_none">Select books first</string>

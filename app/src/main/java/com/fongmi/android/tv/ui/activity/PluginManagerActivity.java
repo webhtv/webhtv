@@ -34,6 +34,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.ui.helper.TvFocusRing;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivityPluginManagerBinding;
@@ -128,6 +129,7 @@ public class PluginManagerActivity extends BaseActivity {
             ViewCompat.requestApplyInsets(root);
         }
         mBinding.toolbar.setNavigationOnClickListener(view -> finish());
+        TvFocusRing.decorateNavigation(mBinding.toolbar);
         mAdapter = new EntryAdapter(new EntryAdapter.Listener() {
             @Override
             public void onToggle(PluginSourceConfig.Entry entry, boolean enabled) {

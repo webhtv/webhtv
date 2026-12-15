@@ -15,6 +15,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.bumptech.glide.Glide;
+import com.fongmi.android.tv.ui.helper.TvFocusRing;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivityLabDetailBinding;
@@ -70,6 +71,7 @@ public class LabDetailActivity extends AppCompatActivity implements LabCommandAd
         itemName = getIntent().getStringExtra(EXTRA_ITEM);
         mBinding.toolbar.setTitleTextColor(Color.WHITE);
         mBinding.toolbar.setNavigationOnClickListener(v -> finish());
+        TvFocusRing.decorateNavigation(mBinding.toolbar);
         mBinding.btnDownload.setOnClickListener(v -> onDownload());
         mBinding.btnUninstall.setOnClickListener(v -> onUninstall());
         mBinding.btnTerminal.setOnClickListener(v -> {

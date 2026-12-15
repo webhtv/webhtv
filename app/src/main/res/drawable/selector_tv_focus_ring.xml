@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    电视端通用的遥控聚焦环：只描边、不铺底色。
+
+    用于两类控件：
+      - 顶部返回图标等 ImageButton：当 android:background 用（原来的
+        ?attr/selectableItemBackgroundBorderless 只有按下态，遥控聚焦时画面完全没变化）；
+      - MaterialButton 类按钮：当 android:foreground 用（按钮自身的 background 是
+        MaterialShapeDrawable，直接换成 selector 会把 Tonal / Outlined 的底色和描边一起弄丢），
+        foreground 叠在上面只画一圈环，按钮本身的配色不受影响。
+
+    圆角取 22dp：38~44dp 高的按钮都能被描成胶囊形，和 Material3 按钮自身的圆角贴合。
+    颜色走主题角色，和列表项焦点环（selector_reader_focus）保持同一套强调色。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+            <stroke
+                android:width="2dp"
+                android:color="?attr/colorPrimary" />
+            <corners android:radius="22dp" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="?attr/colorControlHighlight" />
+            <corners android:radius="22dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+            <corners android:radius="22dp" />
+        </shape>
+    </item>
+</selector>

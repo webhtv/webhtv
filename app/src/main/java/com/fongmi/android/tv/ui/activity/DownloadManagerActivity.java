@@ -18,6 +18,7 @@ import androidx.appcompat.widget.Toolbar;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.ui.helper.TvFocusRing;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.databinding.ActivityDownloadManagerBinding;
@@ -79,6 +80,7 @@ public class DownloadManagerActivity extends BaseActivity implements DownloadAda
     protected void initView(Bundle savedInstanceState) {
         setSupportActionBar(mBinding.toolbar);
         setTitle(R.string.download_manager_title);
+        TvFocusRing.decorateNavigation(mBinding.toolbar);
         mBinding.recycler.setLayoutManager(new LinearLayoutManager(this));
         mBinding.recycler.setAdapter(mAdapter = new DownloadAdapter(this));
         mBinding.pathRow.setOnClickListener(v -> FileChooser.from(dirLauncher).showDirectory());

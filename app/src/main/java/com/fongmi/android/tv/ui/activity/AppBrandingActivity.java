@@ -8,6 +8,7 @@ import android.widget.TextView;
 import androidx.appcompat.widget.LinearLayoutCompat;
 import androidx.viewbinding.ViewBinding;
 
+import com.fongmi.android.tv.ui.helper.TvFocusRing;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivityAppBrandingBinding;
 import com.fongmi.android.tv.service.ManageService;
@@ -33,6 +34,7 @@ public class AppBrandingActivity extends BaseActivity {
         selectedIconMode = AppBranding.getIconMode(this);
         updateSelection();
         mBinding.toolbar.setNavigationOnClickListener(v -> finish());
+        TvFocusRing.decorateNavigation(mBinding.toolbar);
     }
 
     @Override

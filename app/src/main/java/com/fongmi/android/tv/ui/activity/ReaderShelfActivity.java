@@ -19,6 +19,7 @@ import com.fongmi.android.tv.reader.source.LegadoBookService;
 import com.fongmi.android.tv.reader.source.LegadoOfflineCache;
 import com.fongmi.android.tv.reader.source.LegadoShelfImporter;
 import com.fongmi.android.tv.reader.source.LegadoSourceStore;
+import com.fongmi.android.tv.reader.source.ReaderCacheSession;
 import com.fongmi.android.tv.ui.adapter.ReaderBookAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.novel.ReaderHistory;
@@ -47,7 +48,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     private boolean selectionMode;
     private String filterText = "";
     private int importPercent = -1;
-    private volatile boolean caching;
+    private boolean pollingCache;
 
     @Override
     protected ViewBinding getBinding() {
@@ -84,7 +85,47 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         super.onResume();
         // 从阅读器返回时刷新「读至第几章」，否则列表还是打开前的进度。
         if (mAdapter != null) refresh();
+        // 缓存可能在后台还在跑（切走 App / 息屏前开始的），回来接着把按钮上的进度刷出来
+        if (ReaderCacheSession.isRunning()) startCachePolling();
     }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopCachePolling();
+    }
+
+    /**
+     * 缓存进度轮询。后台线程只负责把进度写进 {@link ReaderCacheSession}，
+     * 这里在页面可见时按会话状态刷新那一行按钮——页面被重建时旧的 runOnUiThread 回调已经失效，
+     * 轮询能在新页面上把进度接上。
+     */
+    private void startCachePolling() {
+        if (pollingCache) return;
+        pollingCache = true;
+        mBinding.recycler.post(cachePoller);
+    }
+
+    private void stopCachePolling() {
+        pollingCache = false;
+        mBinding.recycler.removeCallbacks(cachePoller);
+    }
+
+    private final Runnable cachePoller = new Runnable() {
+        @Override
+        public void run() {
+            if (!pollingCache) return;
+            String running = ReaderCacheSession.runningBookId();
+            if (running == null) {
+                // 缓存结束：把书架统计与「已缓存」标签落实下来，然后停止轮询
+                pollingCache = false;
+                if (!isFinishing() && !isDestroyed()) refresh();
+                return;
+            }
+            if (mAdapter != null) mAdapter.notifyCache(running);
+            mBinding.recycler.postDelayed(this, 600);
+        }
+    };
 
     private void refresh() {
         List<ReaderBook> books = ReaderBookStore.get().recent(500);
@@ -330,11 +371,22 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     @Override
     public void onCacheClick(ReaderBook book) {
         if (book == null || !book.isLegado()) return;
-        if (caching) {
+        if (ReaderCacheSession.isRunning()) {
             Toast.makeText(this, R.string.reader_cache_running_short, Toast.LENGTH_SHORT).show();
             return;
         }
+        // 磁盘上的真实缓存数才是「缓存到哪了」的依据，书架里的统计字段可能还没刷新
         int cached = LegadoOfflineCache.cachedCount(book.id);
+        int total = book.chapterCount();
+        if (total > 0 && cached >= total) {
+            // 已缓存完：只保留清除入口，不再给「继续缓存」这种让人以为没缓存完的选项
+            new WebHtvAlertDialogBuilder(this)
+                    .setTitle(book.title == null ? "缓存" : book.title)
+                    .setItems(new String[]{"清除本书缓存（已缓存 " + cached + " 章）"}, (d, which) -> clearCache(book))
+                    .setNegativeButton(R.string.dialog_cancel, null)
+                    .show();
+            return;
+        }
         if (cached > 0) {
             // 和 Legado 一样，单本书可以手动清缓存：源站正文出错时能丢掉错内容重拉。
             new AlertDialog.Builder(this)
@@ -357,27 +409,33 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         refresh();
     }
 
+    /**
+     * 整本缓存。进度不再走共用 loading 遮罩：进度条画在书架列表的那颗缓存按钮里，
+     * 由 {@link ReaderCacheSession} 记在进程内，切走 App、息屏回来照旧能看到缓存到第几章。
+     */
     private void cacheAll(ReaderBook book) {
-        if (LegadoOfflineCache.cachedCount(book.id) >= book.chapterCount()) {
-            Toast.makeText(this, R.string.reader_cache_full, Toast.LENGTH_SHORT).show();
+        int total = book.chapterCount();
+        if (total <= 0) {
+            Toast.makeText(this, R.string.reader_shelf_cache_empty, Toast.LENGTH_SHORT).show();
             return;
         }
-        caching = true;
-        int total = book.chapterCount();
-        mBinding.loading.setVisibility(View.VISIBLE);
-        mBinding.loadingProgress.setIndeterminate(false);
-        mBinding.loadingProgress.setMax(Math.max(1, total));
-        mBinding.loadingProgress.setProgress(0);
-        mBinding.loadingText.setText(getString(R.string.reader_cache_title, book.title == null ? "" : book.title));
+        if (LegadoOfflineCache.cachedCount(book.id) >= total) {
+            Toast.makeText(this, R.string.reader_cache_full, Toast.LENGTH_SHORT).show();
+            refresh();
+            return;
+        }
+        ReaderCacheSession.start(book.id, total);
+        mAdapter.notifyDataSetChanged();
+        startCachePolling();
         IMPORT_EXECUTOR.execute(() -> {
             int done;
             String error = null;
             try {
                 done = LegadoOfflineCache.cacheAll(book, (finished, count) -> {
+                    ReaderCacheSession.update(finished, count);
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()) return;
-                        mBinding.loadingProgress.setProgress(finished);
-                        mBinding.loadingText.setText(getString(R.string.reader_cache_running, finished, count));
+                        mAdapter.notifyCache(book.id);
                     });
                     return true;
                 });
@@ -387,14 +445,13 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
             }
             final int finished = done;
             final String failure = error;
+            ReaderCacheSession.finish();
             runOnUiThread(() -> {
-                caching = false;
                 if (isFinishing() || isDestroyed()) return;
-                mBinding.loading.setVisibility(View.GONE);
+                refresh();
                 if (failure != null) Toast.makeText(this, getString(R.string.reader_cache_failed, failure), Toast.LENGTH_LONG).show();
                 else if (finished >= total) Toast.makeText(this, getString(R.string.reader_cache_done, finished), Toast.LENGTH_SHORT).show();
                 else Toast.makeText(this, getString(R.string.reader_cache_partial, finished, total), Toast.LENGTH_LONG).show();
-                refresh();
             });
         });
     }

@@ -31,6 +31,7 @@
             app:strokeColor="@color/focus_ring_secondary"
             app:strokeWidth="2dp"
             style="@style/Widget.WebHTV.Button.Tonal"
+            android:foreground="@drawable/selector_tv_focus_ring"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/plugin_manager_import" />
@@ -42,6 +43,7 @@
             app:strokeColor="@color/focus_ring_secondary"
             app:strokeWidth="2dp"
             style="@style/Widget.WebHTV.Button.Tonal"
+            android:foreground="@drawable/selector_tv_focus_ring"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
@@ -54,6 +56,7 @@
             app:strokeColor="@color/focus_ring_secondary"
             app:strokeWidth="2dp"
             style="@style/Widget.WebHTV.Button.Tonal"
+            android:foreground="@drawable/selector_tv_focus_ring"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
@@ -104,6 +107,7 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/emptyImport"
                 style="@style/Widget.WebHTV.Button.Tonal"
+            android:foreground="@drawable/selector_tv_focus_ring"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
