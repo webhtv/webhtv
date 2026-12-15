@@ -1,15 +1,20 @@
 package com.fongmi.android.tv.playback.vod;
 
 import com.fongmi.android.tv.bean.Episode;
+import com.fongmi.android.tv.bean.Flag;
+import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.playback.PlaybackResult;
+import com.github.catvod.utils.Trans;
 
 import java.util.List;
 import java.util.function.Consumer;
 
 /** Coordinates foreground VOD request delivery and selection. */
 public final class VodPlaybackController {
+    public record ExplicitEpisodeMatch(Flag flag, Episode episode) {}
+
     private VodPlayRequest pending;
 
     public static int episodeOffset(boolean next, boolean reversePlayback) {
@@ -28,6 +33,46 @@ public final class VodPlaybackController {
     public static Episode relativeEpisode(List<Episode> episodes, int offset) {
         if (episodes == null || episodes.isEmpty()) return null;
         return EpisodeNavigator.relative(episodes, selectedEpisodePosition(episodes), offset);
+    }
+
+    public static ExplicitEpisodeMatch resolveExplicitEpisode(List<Flag> flags, Flag preferredFlag, String playId) {
+        if (flags == null || flags.isEmpty() || playId == null || playId.isEmpty()) return null;
+        Flag preferred = resolvePreferredFlag(flags, preferredFlag);
+        ExplicitEpisodeMatch exact = findPlayId(flags, preferred, playId, true);
+        if (exact != null) return exact;
+        return findPlayId(flags, preferred, Trans.s2t(playId), false);
+    }
+
+    private static Flag resolvePreferredFlag(List<Flag> flags, Flag preferredFlag) {
+        if (preferredFlag != null) {
+            for (Flag flag : flags) if (flag != null && flag.equals(preferredFlag)) return flag;
+        }
+        return flags.get(0);
+    }
+
+    private static ExplicitEpisodeMatch findPlayId(List<Flag> flags, Flag preferred, String value, boolean matchId) {
+        ExplicitEpisodeMatch hit = matchPlayId(preferred, value, matchId);
+        if (hit != null) return hit;
+        for (Flag flag : flags) {
+            if (flag == preferred) continue;
+            hit = matchPlayId(flag, value, matchId);
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    private static ExplicitEpisodeMatch matchPlayId(Flag flag, String value, boolean matchId) {
+        if (flag == null || value == null || value.isEmpty()) return null;
+        Episode episode = matchId
+                ? flag.getEpisodes().stream().filter(item -> value.equals(item.getUrl())).findFirst().orElse(null)
+                : flag.findByName(value);
+        return episode == null ? null : new ExplicitEpisodeMatch(flag, episode);
+    }
+
+    public static boolean matchesHistoryEpisode(History history, Episode episode, boolean matchById) {
+        if (history == null || episode == null) return false;
+        if (matchById) return !episode.getUrl().isEmpty() && episode.getUrl().equals(history.getEpisodeUrl());
+        return episode.matchesName(history.getEpisode());
     }
 
     public void requestPlayer(VodPlayRequest request) {

@@ -49,6 +49,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
@@ -59,6 +60,8 @@ public class SiteApi {
 
     public static final String PUSH = "push_agent";
     public static final String PREPARED_TRANSPORT = "com.fongmi.android.tv.extra.PREPARED_TRANSPORT";
+    private static final Pattern PIC_HEADERS = Pattern.compile("@(?:Headers|Cookie|Referer|User-Agent)=");
+    private static final Pattern URI_SCHEME = Pattern.compile("[a-zA-Z][a-zA-Z0-9+.-]*:");
     private static final Map<Result, Boolean> PREPARED_MEDIA = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final Map<PreparedVodPlayer, Boolean> RAW_ONLY_PREPARED = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final Map<PreparedVodPlayer, LocalProxyPreloadPolicy.Origin> LOCAL_PROXY_RAW = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
@@ -95,11 +98,82 @@ public class SiteApi {
     }
 
     public static String call(@NonNull Site site, @NonNull ArrayMap<String, String> params) throws IOException {
-        if (!site.getExt().isEmpty()) params.put("extend", site.getExt());
-        Call call = site.getExt().length() <= 1000 ? OkHttp.newCall(site.getApi(), site.getHeader(), params) : OkHttp.newCall(site.getApi(), site.getHeader(), OkHttp.toBody(params));
-        try (Response response = call.execute()) {
+        try (Response response = newCall(site, params).execute()) {
             return response.body().string();
         }
+    }
+
+    private static Call newCall(Site site, ArrayMap<String, String> params) {
+        String extend = site.getExt();
+        if (!extend.isEmpty()) params.put("extend", extend);
+        return extend.length() <= 1000 ? OkHttp.newCall(site.getApi(), site.getHeader(), params) : OkHttp.newCall(site.getApi(), site.getHeader(), OkHttp.toBody(params));
+    }
+
+    private static Result callResult(Site site, ArrayMap<String, String> params, String action) throws IOException {
+        try (Response response = newCall(site, params).execute()) {
+            return readResult(site, response, action);
+        }
+    }
+
+    private static Result readResult(Site site, Response response, String action) throws IOException {
+        String body = response.body().string();
+        SpiderDebug.log(action, body);
+        return parseResult(site, response.request().url(), body);
+    }
+
+    static Result parseResult(Site site, HttpUrl base, String body) {
+        int type = site.getType();
+        Result result = Result.fromType(type, body);
+        if (type == 0 || type == 1) for (Vod vod : result.getList()) resolvePic(vod, base);
+        return result;
+    }
+
+    private static String requireHomeBody(Response response) throws IOException {
+        if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
+        return response.body() == null ? "" : response.body().string();
+    }
+
+    private static Result parseStrictHomeResult(Site site, HttpUrl base, String body) throws Exception {
+        if (body == null || body.trim().isEmpty()) throw new IOException("Empty home response");
+        int type = site.getType();
+        Result result;
+        if (type == 0) {
+            var root = org.simpleframework.xml.stream.NodeBuilder.read(new java.io.StringReader(body));
+            if (root == null || !"rss".equalsIgnoreCase(root.getName())) throw new IOException("Invalid home XML");
+            result = new org.simpleframework.xml.core.Persister().read(Result.class, root, false);
+            if (result == null) throw new IOException("Empty home XML");
+            result.trans();
+        } else {
+            result = App.gson().fromJson(body, Result.class);
+            if (result == null) throw new IOException("Empty home JSON");
+            result.trans();
+        }
+        if (type == 0 || type == 1) for (Vod vod : result.getList()) resolvePic(vod, base);
+        return result;
+    }
+
+    static Result parseSpiderHomeResult(String body) throws IOException {
+        if (body == null || body.trim().isEmpty()) return Result.empty();
+        try {
+            Result result = App.gson().fromJson(body, Result.class);
+            if (result == null) throw new IOException("Invalid spider home JSON");
+            return result.trans();
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("Invalid spider home JSON", e);
+        }
+    }
+
+    static void resolvePic(Vod vod, HttpUrl base) {
+        if (vod == null || base == null) return;
+        String pic = vod.getPic();
+        if (pic.isEmpty() || URI_SCHEME.matcher(pic).lookingAt()) return;
+        Matcher matcher = PIC_HEADERS.matcher(pic);
+        int end = matcher.find() ? matcher.start() : pic.length();
+        if (end == 0) return;
+        HttpUrl resolved = base.resolve(pic.substring(0, end));
+        if (resolved != null) vod.setPic(resolved + pic.substring(end));
     }
 
     private static boolean isSpider(@NonNull Site site) {
@@ -142,25 +216,32 @@ public class SiteApi {
             Prefers.put("crash", false);
             SpiderDebug.log("home", home);
             SpiderDebug.log("homeVideo", video);
-            Result result = Result.fromJson(home);
             List<Vod> list = Result.fromJson(video).getList();
+            Result result;
+            try {
+                result = parseSpiderHomeResult(home);
+            } catch (IOException e) {
+                if (list.isEmpty()) throw e;
+                result = Result.empty();
+            }
             if (!list.isEmpty()) result.setList(list);
             setTypes(site, result);
             return result;
         } else if (site.getType() == 4) {
             ArrayMap<String, String> params = new ArrayMap<>();
             params.put("filter", "true");
-            String homeContent = call(site.fetchExt(), params);
-            SpiderDebug.log("home", homeContent);
-            Result result = Result.fromJson(homeContent);
-            setTypes(site, result);
-            return result;
+            try (Response response = newCall(site.fetchExt(), params).execute()) {
+                String homeContent = requireHomeBody(response);
+                SpiderDebug.log("home", homeContent);
+                Result result = parseStrictHomeResult(site, response.request().url(), homeContent);
+                setTypes(site, result);
+                return result;
+            }
         } else {
             try (Response response = OkHttp.newCall(site.getApi(), site.getHeader()).execute()) {
-                String homeContent = response.body().string();
+                String homeContent = requireHomeBody(response);
                 SpiderDebug.log("home", homeContent);
-                Result result = Result.fromType(site.getType(), homeContent);
-                fetchPic(site, result);
+                Result result = fetchPic(site, parseStrictHomeResult(site, response.request().url(), homeContent));
                 setTypes(site, result);
                 return result;
             }
@@ -195,9 +276,7 @@ public class SiteApi {
             params.put("ac", ac(site.getType()));
             params.put("t", tid);
             params.put("pg", page);
-            String categoryContent = call(site, params);
-            SpiderDebug.log("category", categoryContent);
-            return Result.fromType(site.getType(), categoryContent);
+            return callResult(site, params, "category");
         }
     }
 
@@ -240,10 +319,12 @@ public class SiteApi {
             ArrayMap<String, String> params = new ArrayMap<>();
             params.put("ac", ac(site.getType()));
             params.put("ids", requestId);
-            String detailContent = call(site, params);
-            TmdbSourceCredentialIngress.Ingress ingress = TmdbSourceCredentialIngress.extractRootAndStrip(detailContent);
-            SpiderDebug.log("detail", ingress.getSanitizedJson());
-            result = Result.fromType(site.getType(), ingress.getSanitizedJson());
+            try (Response response = newCall(site, params).execute()) {
+                String detailContent = response.body() == null ? "" : response.body().string();
+                TmdbSourceCredentialIngress.Ingress ingress = TmdbSourceCredentialIngress.extractRootAndStrip(detailContent);
+                SpiderDebug.log("detail", ingress.getSanitizedJson());
+                result = parseResult(site, response.request().url(), ingress.getSanitizedJson());
+            }
         }
         Source.get().parse(result.getVod().setFlags());
         result = applyPushTitle(push, result);
@@ -1419,9 +1500,7 @@ public class SiteApi {
             params.put("quick", String.valueOf(quick));
             params.put("extend", "");
             if (hasPage) params.put("pg", page);
-            String searchContent = call(site, params);
-            SpiderDebug.log("search", searchContent);
-            Result result = fetchPic(site, Result.fromType(site.getType(), searchContent));
+            Result result = fetchPic(site, callResult(site, params, "search"));
             for (Vod vod : result.getList()) vod.setSite(site);
             return result;
         }
@@ -1447,7 +1526,8 @@ public class SiteApi {
         params.put("ac", ac(site.getType()));
         params.put("ids", TextUtils.join(",", ids));
         try (Response response = OkHttp.newCall(site.getApi(), site.getHeader(), params).execute()) {
-            result.setList(Result.fromType(site.getType(), response.body().string()).getList());
+            if (!response.isSuccessful()) return result;
+            result.setList(parseResult(site, response.request().url(), response.body().string()).getList());
             return result;
         }
     }

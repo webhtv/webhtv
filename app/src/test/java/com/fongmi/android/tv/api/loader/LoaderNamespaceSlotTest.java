@@ -18,7 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Map;
 
 /**
  * 锁定桥接解析的缓存隔离：桥接出来的 Site 必须带着 configKey 作为命名空间进 loader 槽位，
@@ -34,7 +34,7 @@ public class LoaderNamespaceSlotTest {
     @Test
     public void sameSiteKeyUnderDifferentConfigKeysHitsIndependentLoaderSlots() throws Exception {
         JarLoader loader = new JarLoader();
-        ConcurrentHashMap<String, Spider> spiders = map(loader, "spiders");
+        Map<String, Spider> spiders = map(loader, "spiders");
         String jar = "";
 
         // 三条配置里的同名 siteKey：命名空间取自真实 Site（桥接时由 VodSiteCatalog 打上 configKey）。
@@ -113,10 +113,13 @@ public class LoaderNamespaceSlotTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static ConcurrentHashMap<String, Spider> map(JarLoader loader, String name) throws Exception {
+    private static Map<String, Spider> map(JarLoader loader, String name) throws Exception {
         Field field = JarLoader.class.getDeclaredField(name);
         field.setAccessible(true);
-        return (ConcurrentHashMap<String, Spider>) field.get(loader);
+        SpiderRegistry registry = (SpiderRegistry) field.get(loader);
+        Field spiders = SpiderRegistry.class.getDeclaredField("spiders");
+        spiders.setAccessible(true);
+        return (Map<String, Spider>) spiders.get(registry);
     }
 
     private static String read(String relative) {
