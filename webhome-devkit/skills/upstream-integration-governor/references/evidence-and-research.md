@@ -1,154 +1,45 @@
 # Evidence and Research Standard
 
-Use this reference for every upstream merge candidate and every material new player/dependency requirement. It is the evidence standard for claims about correctness, best practice, compatibility, performance, security, or maintainability; a stage may omit a source category only with a recorded inapplicability reason.
+Use for upstream merge candidates and material player/dependency requirements when an unresolved claim affects adoption, design, grouping, validation, or rollback.
 
-## Contents
+## 1. Decision-Shaped Question & Stop Conditions
 
-1. Research question
-2. Evidence hierarchy
-3. Search procedure
-4. Best-practice evaluation
-5. Performance evidence
-6. Research stop conditions
-7. Evidence record template
-8. Foundational sources
+- State one decision-shaped question, the hypothesis, counter-hypothesis, and what evidence distinguishes them (do not browse "everything about" a commit).
+- Use at most 3 query reformulations per question; normally stop after 5 applicable primary sources + 2 independent corroborations, or earlier once primary code/docs and local evidence agree.
+- If required sources are unreachable (use configured proxy when needed) or need a sample/device/user decision, record an explicit gate instead of speculating.
 
-## 1. Start with a decision-shaped question
+## 2. Evidence Grades
 
-Do not search for “everything about” a commit. State the question that could change the WebHTV decision, for example:
-
-- Does this parser change fix an input WebHTV can receive, and does the current fork already cover it?
-- Is the upstream Android Surface lifecycle safe under WebHTV's dual-Surface and rapid-recreate behavior?
-- Does a claimed decoder optimization improve startup or frame delivery without reducing steady-state quality?
-- Does a dependency upgrade preserve ABI, license, supply-chain provenance, and both ARM artifact sets?
-
-Record the current hypothesis, the counter-hypothesis, and what evidence would distinguish them.
-
-## 2. Grade evidence by authority and reproducibility
-
-Use the strongest available evidence; lower tiers may identify questions but should not overrule stronger direct evidence.
-
-| Grade | Evidence | Typical use |
+| Grade | Source | Use |
 | --- | --- | --- |
-| A | Applicable specification/platform documentation; exact upstream/local source and tests; reproducible WebHTV experiment with retained raw data | Establish behavior, contract, compatibility, or measured result |
-| B | Maintainer commit/PR/issue explanation, release note linked to code, mature related-project implementation | Explain intent, known constraints, and real-world design tradeoffs |
-| C | Reproducible third-party report, benchmark with method/data, independently corroborated technical post | Expand device/input coverage or expose edge cases |
-| D | Single blog, forum post, social post, or anecdote without reproducible evidence | Lead for further verification only |
-| E | Unsupported assertion, generated summary, commit title alone, or “newer is better” | Do not use as a decision basis |
+| A | Spec/platform docs; exact upstream/local source & tests; reproducible WebHTV experiment with raw data | Establish behavior, contract, compatibility, or measured result |
+| B | Maintainer commit/PR/issue explanation, code-linked release note, mature related-project code | Explain intent, constraints, and tradeoffs |
+| C | Reproducible third-party benchmark/report or corroborated technical post | Expand device/input coverage and edge cases |
+| D | Single blog/forum/anecdote without reproducible data | Lead for verification only |
+| E | Unsupported claim, commit title alone, or "newer is better" | Never use as decision basis |
 
-For a high-risk native, concurrency, security, ABI, or performance stage, seek at least one Grade A source plus independent code/test or reproducible project evidence. If unavailable, label the stage experimental or blocked on evidence.
+High-risk native, concurrency, security, ABI, or performance stages require at least one Grade A source plus independent code/test or reproducible evidence; otherwise mark experimental or blocked.
 
-## 3. Search in risk-driven layers
+## 3. Risk-Driven Search Layers
 
-### Layer 1: exact code and history
+1. **Exact code & history:** inspect full diff, parents, merge/revert/force-push status (compare patch-id/tree when rewritten), tests, build reachability, and local callers/fixes.
+2. **Primary project evidence:** PRs, issues, release notes, maintainer discussions, follow-up fixes/reverts across coupled repos (FFmpeg, Media3, mpv, libplacebo, JNI, App).
+3. **Platform, standards & supply chain:** Android/codec/graphics/audio/network docs, pinned provenance, licenses, CVE/fuzz history, and workload-matched papers when algorithmic/concurrency/rendering claims matter.
+4. **Field evidence:** device-specific bug reports and mature downstream projects; verify anecdotes before changing production behavior.
 
-- Inspect the full commit, parent, surrounding history, merge/revert status, and final target tree.
-- Compare local code, later local fixes, patch-id where useful, and all direct/indirect consumers.
-- Read changed tests and build configuration. Confirm the compiled path actually enables the code.
-- For force-pushed or rebased histories, record old/new hashes and compare patch identity and tree behavior instead of assuming ancestry.
+## 4. Comparing Alternatives & Performance Evidence
 
-### Layer 2: primary project evidence
+- Always compare `no change`, unmodified upstream, and a narrow WebHTV-adapted design across: correctness, preserved contracts, failure isolation/diagnostics, lifecycle/concurrency/memory, performance/power/quality, malformed-input security, ABI/linker namespace safety, provenance/license, maintainability, and rollback.
+- Performance claims require: defined metric & pre-set acceptance threshold, baseline/candidate commits + artifact hashes, identical device/OS/settings/sample, warm-up + >=3 comparable runs when noisy, median/percentile + spread (not best run), raw logs, and quality/sync/fallback verification.
 
-- Search PRs, issues, mailing lists, release notes, developer guides, and maintainer discussion using exact symbols, error strings, commit hashes, format names, and device/vendor names.
-- Check open follow-up bugs and later fix/revert commits. A merged commit can still be unsuitable or incomplete.
-- Inspect related repositories when behavior spans FFmpeg, Media3, mpv, libplacebo, JNI, build tooling, or the App layer.
+## 5. Evidence Record Template
 
-### Layer 3: platform, standards, and supply chain
-
-- Check Android, codec/container, graphics, audio, network, and language/toolchain documentation relevant to the changed contract.
-- Check dependency provenance, pinned inputs, build reproducibility, licenses, vulnerability/fuzzing history, and artifact identity.
-- Search papers for algorithmic, concurrency, scheduling, rendering, security, or performance claims where academic evidence can materially change the design. Confirm the paper's workload and assumptions match Android playback.
-
-### Layer 4: field evidence
-
-- Search high-quality posts, bug reports, device forums, and downstream project code for device-specific failures and operational constraints.
-- Treat snippets and anecdotes as hypotheses. Reproduce them or corroborate them with stronger sources before changing production behavior.
-
-### Useful query families
-
-- Exact full commit hash and shortened hash
-- Changed function/class/symbol plus `bug`, `regression`, `crash`, `performance`, `Android`, device/GPU/codec name
-- Error/log string plus upstream repository
-- Feature/format plus `issue`, `pull request`, `revert`, `fix`, `benchmark`, `fuzz`, `CVE`
-- Platform API plus lifecycle/thread/ownership terms
-- Competing implementation plus the same input or failure mode
-
-## 4. Decide whether upstream is best for WebHTV
-
-“Best practice” is contextual. Score or explain each alternative against:
-
-- Correctness for WebHTV's actual inputs and devices
-- Preservation of existing public and implicit contracts
-- Failure isolation and diagnosability
-- Lifecycle, concurrency, memory, and resource ownership
-- Performance, power, thermal behavior, and quality
-- Security, malformed-input handling, and fuzzability
-- ABI/API compatibility and binary/linker namespace safety
-- Build reproducibility, source provenance, license, and artifact traceability
-- Maintainability and future upstream alignment
-- Rollout observability and rollback cost
-
-Always include the no-change alternative. Prefer a narrow adapted solution when it retains upstream correctness while preserving proven WebHTV safeguards. Do not call a custom solution superior without direct code reasoning and evidence.
-
-## 5. Performance evidence requirements
-
-Before claiming improvement or no regression, define:
-
-- Hypothesis and metric: startup, seek, rebuffer, dropped frames, render lateness, CPU, memory, allocations, I/O, network throughput, battery, thermal state, or another observable
-- Baseline/candidate commits and artifact hashes
-- Same device, OS, power/thermal/network conditions, player path, settings, and sample/input
-- Warm-up policy and repeated comparable runs; use at least three when device noise matters and add runs if variance overlaps the acceptance threshold
-- Median/percentile and spread, not only the best run
-- Product-relevant acceptance threshold chosen before seeing the result
-- Raw logs/traces and known confounders
-
-If visual/audio quality changes, performance numbers alone are insufficient. Record quality, sync, recovery behavior, and user-visible fallback.
-
-## 6. Stop research deliberately
-
-Continue research while an unresolved fact could change adoption, design, stage grouping, validation, or rollback. Stop when:
-
-- Primary documentation/code and local reproducible evidence agree;
-- Additional results only repeat the same claim without increasing authority or applicability; or
-- The remaining uncertainty requires a specific sample, device, maintainer answer, or user decision.
-
-When stopping on uncertainty, record it as a gate. Do not fill the gap with speculation. This prevents both shallow conclusions and unbounded browsing.
-
-## 7. Evidence record template
+Keep a per-stage evidence table (`claim | source | grade | WebHTV applicability | decision impact`) and label inferences distinctly from sourced facts:
 
 ```markdown
 ### Evidence: <claim/question>
-
-- Source type/grade:
-- URL or repository path:
-- Accessed/revision/commit:
-- Supported claim:
-- Relevant excerpt or code location:
-- Applicability to WebHTV:
-- Caveats/conflicts:
-- Resulting decision impact:
+- Source type/grade / URL or path / Accessed or commit:
+- Supported claim & code location:
+- Applicability to WebHTV & caveats:
+- Decision impact:
 ```
-
-For each stage, keep an evidence table with `claim`, `source`, `grade`, `WebHTV applicability`, and `decision impact`. Clearly label inference rather than presenting it as sourced fact.
-
-## 8. Foundational sources reviewed for this workflow
-
-These sources establish the baseline methodology. Re-check current revisions when a material decision depends on them.
-
-| Source | URL | Applied principle |
-| --- | --- | --- |
-| Git tag documentation | https://git-scm.com/docs/git-tag | Annotated tags represent meaningful release/milestone objects; do not silently move published tags |
-| Git bisect documentation | https://git-scm.com/docs/git-bisect | Preserve known-good/known-bad anchors and testable intermediate commits |
-| Git worktree documentation | https://git-scm.com/docs/git-worktree | Isolate integration work without disturbing the main worktree |
-| GitHub release management | https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository | Connect immutable release/tag records to notes and artifacts |
-| FFmpeg developer guide | https://ffmpeg.org/developer.html | Explain what/why, cite discussions, split logical changes, avoid breaking code, and test adequately |
-| FFmpeg FATE | https://ffmpeg.org/fate.html | Use deterministic regression coverage for codec/container behavior |
-| mpv contribution guide | https://github.com/mpv-player/mpv/blob/master/DOCS/contribute.md | Match project conventions and justify/test behavioral changes |
-| AndroidX Media README | https://github.com/androidx/media/blob/release/README.md | Keep module versions consistent and opt into unstable APIs deliberately |
-| Android testing guide | https://developer.android.com/studio/test | Choose local/instrumented/device tests according to behavior and environment |
-| Linux kernel patch guidance | https://kernel.org/doc/html/latest/process/submitting-patches.html | One logical change per patch, buildable intermediate states, quantified optimization claims, provenance and testing records |
-| SLSA v1.0 | https://slsa.dev/spec/v1.0/ | Retain verifiable build inputs and provenance for binary artifacts |
-| OpenSSF Scorecard checks | https://raw.githubusercontent.com/ossf/scorecard/main/docs/checks.md | Pin dependencies, protect review/history, verify CI and binary/source integrity |
-| OSS-Fuzz documentation | https://google.github.io/oss-fuzz/ | Treat fuzzing and malformed-input coverage as important parser/decoder security evidence |
-
-Research baseline date: 2026-08-21.

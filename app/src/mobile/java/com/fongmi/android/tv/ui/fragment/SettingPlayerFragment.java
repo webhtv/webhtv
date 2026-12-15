@@ -145,6 +145,10 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
             PreloadSetting.putNextEpisodePreload(!PreloadSetting.isNextEpisodePreload());
             setNextEpisodePreloadText();
         });
+        mBinding.preloadDecoder.setOnClickListener(view -> {
+            PreloadSetting.putDecoderPrewarmingEnabled(!PreloadSetting.isDecoderPrewarmingEnabled());
+            setNextEpisodePreloadText();
+        });
         mBinding.preloadThread.setOnClickListener(this::onPreloadThread);
         mBinding.preloadSize.setOnClickListener(this::onPreloadSize);
         mBinding.preloadTime.setOnClickListener(this::onPreloadTime);
@@ -402,8 +406,11 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
 
     private void setNextEpisodePreloadText() {
         int kernel = PlayerSetting.getPlayer();
+        boolean next = PreloadSetting.isNextEpisodePreload();
         mBinding.nextEpisodePreload.setVisibility(kernel == PlayerSetting.EXO || kernel == PlayerSetting.MPV ? View.VISIBLE : View.GONE);
-        mBinding.nextEpisodePreloadText.setText(getSwitch(PreloadSetting.isNextEpisodePreload()));
+        mBinding.nextEpisodePreloadText.setText(getSwitch(next));
+        mBinding.preloadDecoder.setVisibility(kernel == PlayerSetting.EXO && next ? View.VISIBLE : View.GONE);
+        mBinding.preloadDecoderText.setText(getSwitch(PreloadSetting.isDecoderPrewarmingEnabled()));
     }
 
     private void setPreloadText() {

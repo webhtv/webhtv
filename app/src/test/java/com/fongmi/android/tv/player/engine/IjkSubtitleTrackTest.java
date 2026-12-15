@@ -7,9 +7,12 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.text.CueGroup;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
 
 import java.nio.charset.StandardCharsets;
 
+@RunWith(RobolectricTestRunner.class)
 public class IjkSubtitleTrackTest {
 
     @Test

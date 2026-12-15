@@ -39,11 +39,11 @@ public class IjkRuntimeProfileControllerTest {
         assertFalse(watchdog.evaluate(
                 SESSION_A,
                 new IjkFirstFrameWatchdog.RuntimeSample(true, true, false),
-                ELAPSED + 5_000).timedOut());
+                ELAPSED + 5_999).timedOut());
         assertTrue(watchdog.evaluate(
                 SESSION_A,
                 new IjkFirstFrameWatchdog.RuntimeSample(true, true, false),
-                ELAPSED + 10_000).timedOut());
+                ELAPSED + 6_000).timedOut());
         assertFalse(watchdog.evaluate(
                 SESSION_A,
                 new IjkFirstFrameWatchdog.RuntimeSample(true, true, false),
