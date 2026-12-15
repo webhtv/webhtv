@@ -124,7 +124,7 @@ public class SettingEnhanceActivity extends BaseActivity {
     private void setText() {
         if (!canSetText()) return;
         safeSet("driveCheck", mBinding.driveCheckText, () -> getSwitch(Setting.isDriveCheck()));
-        safeSet("debugLog", mBinding.debugLogText, () -> getSwitch(Setting.isDebugLog()));
+        safeSet("debugLog", mBinding.debugLogText, () -> DebugLogDialog.summary(this));
         safeSet("siteHealthSort", mBinding.siteHealthSortText, () -> getSwitch(Setting.isSiteHealthSort()));
         safeSet("webHomeExtension", mBinding.webHomeExtensionText, () -> {
             WebHomeExtensionRegistry.Snapshot webHomeExtension = WebHomeExtensionRegistry.get().snapshot();
@@ -204,10 +204,7 @@ public class SettingEnhanceActivity extends BaseActivity {
     }
 
     private void setDebugLog(View view) {
-        Setting.putDebugLog(!Setting.isDebugLog());
-        mBinding.debugLogText.setText(getSwitch(Setting.isDebugLog()));
-        if (!Setting.isDebugLog()) return;
-        DebugLogDialog.show(this);
+        DebugLogDialog.show(this, this::setText);
     }
 
     private void setPlaybackArtworkWall(View view) {

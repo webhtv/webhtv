@@ -103,6 +103,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
         PlaybackMemoryMonitor.process().initialize(this);
         PlaybackSystemConditionMonitor.process().initialize(this);
         Setting.applyLanguage();
+        SpiderDebug.setLogcatMirror(BuildConfig.DEBUG);
         DebugLogStore.restoreEnabled();
         if (DebugLogStore.isEnabled()) {
             PlaybackRecoveryMonitor.logPreviousResult(this);
@@ -151,10 +152,12 @@ public class App extends Application implements Application.ActivityLifecycleCal
     @Override
     public void onActivityResumed(@NonNull Activity activity) {
         if (activity != activity()) this.activity = activity;
+        com.fongmi.android.tv.ui.debug.DebugLogFloatingController.get().onActivityResumed(activity);
     }
 
     @Override
     public void onActivityPaused(@NonNull Activity activity) {
+        com.fongmi.android.tv.ui.debug.DebugLogFloatingController.get().onActivityPaused(activity);
         if (activity == activity()) this.activity = null;
     }
 
@@ -164,6 +167,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     @Override
     public void onActivityDestroyed(@NonNull Activity activity) {
+        com.fongmi.android.tv.ui.debug.DebugLogFloatingController.get().onActivityDestroyed(activity);
     }
 
     @Override
