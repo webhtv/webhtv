@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -448,6 +450,44 @@ class TestUpstreamCheckpointVerifier(unittest.TestCase):
             self.assertEqual(1, res.returncode, res.stdout + res.stderr)
             self.assertIn('plans/', res.stderr)
             self.assertIn('DOES-NOT-EXIST.md', res.stderr)
+
+    def test_runs_without_ripgrep_on_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            for tool in ('bash', 'git', 'grep', 'sed', 'sort', 'tr', 'wc', 'tail', 'dirname'):
+                resolved = shutil.which(tool)
+                if resolved:
+                    os.symlink(resolved, bin_dir / tool)
+            env = dict(os.environ, PATH=str(bin_dir))
+            linked = root / 'linked.md'
+            linked.write_text('# Linked\n', encoding='utf-8')
+            good = root / 'good.md'
+            good.write_text(chr(10).join([
+                '# Assessment',
+                '## Checkpoint 1: ok',
+                '- Recovery anchor: ' + 'a' * 40,
+                '- Next action: review [linked](linked.md)',
+            ]) + chr(10), encoding='utf-8')
+            res_ok = subprocess.run(['bash', str(self.SCRIPT), '--require-commit', 'a' * 40, str(good)],
+                                    env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
+            self.assertNotIn('rg:', res_ok.stderr)
+            bad = root / 'bad.md'
+            bad.write_text(chr(10).join([
+                '# Assessment',
+                '## Checkpoint 1: bad',
+                '- Recovery anchor: ' + 'b' * 40,
+                '- Next action: inspect [missing](DOES-NOT-EXIST.md) and plans/parallel.md ',
+            ]) + chr(10), encoding='utf-8')
+            res_bad = subprocess.run(['bash', str(self.SCRIPT), str(bad)],
+                                     env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(1, res_bad.returncode, res_bad.stdout + res_bad.stderr)
+            self.assertNotIn('rg:', res_bad.stderr)
+            self.assertIn('plans/', res_bad.stderr)
+            self.assertIn('DOES-NOT-EXIST.md', res_bad.stderr)
+            self.assertIn('trailing whitespace', res_bad.stderr)
 
 if __name__ == '__main__':
     unittest.main()
