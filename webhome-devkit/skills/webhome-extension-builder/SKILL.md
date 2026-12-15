@@ -17,6 +17,7 @@ Before writing a non-trivial script, read the relevant source material:
 - `assets/templates/*.js`: copy or adapt the relevant template source instead of recreating the skeleton from memory.
 - `assets/examples/*.js` and `*.manifest.json`: consult for full real-world patterns after choosing a strategy.
 - `scripts/probe_webhome_target.py`: run on unknown remote targets before choosing direct homepage fetching, injected extension work, or an authorized backend path.
+- `scripts/check_webhome_compat.py`: static old-WebView compatibility scanner (ES2017/CSS/safe-area redlines); run on every generated or edited `.js` extension.
 
 ## Input Handling
 
@@ -78,20 +79,9 @@ UI and TV rules:
 - On TV, make actionable non-link elements focusable, use `:focus` styles, map OK/Enter to native `.click()` for custom focusables, and guard text inputs with readonly until confirmation.
 - Focus styling must not change layout dimensions; use outline, background, box-shadow, or small transform.
 
-## Compatibility Rules
+## Compatibility Gate
 
-Assume old Android WebViews and keep generated JavaScript at ES2017 or below. Do not emit:
-
-- Optional chaining `?.`, nullish coalescing `??`, logical assignment, class fields, private fields, `catch {}` without binding.
-- Regex lookbehind, named capture groups, or dotAll `s` regex literals.
-- `replaceAll`, `Promise.allSettled`, `Object.fromEntries`, `Array.flat/flatMap`, `structuredClone`, or unguarded `AbortController`.
-
-CSS must avoid fragile modern selectors and values:
-
-- Do not use `:is()`, `:where()`, `:has()`, or `:focus-visible`.
-- Avoid flex `gap` in injected panels unless a margin fallback is already present.
-- Provide fallbacks for `aspect-ratio`, `clamp()`, `inset`, `backdrop-filter`, and viewport units.
-- Use `var(--fm-web-height, 100vh)` instead of bare full-screen height when sizing WebHome overlays.
+Run `python3 scripts/check_webhome_compat.py <extension.js>` before finishing and fix every reported error (ES2017 syntax, forbidden CSS selectors, safe-area addition) plus justify or add fallbacks for warnings. Beyond what the scanner catches, avoid class fields/`#private`, regex dotAll `s`, and bare `100vh` overlays without `var(--fm-web-height, 100vh)`.
 
 ## Packaging
 
@@ -135,7 +125,7 @@ When editing files in a repo, create the JS and manifest files directly, then va
 
 Verify before finishing:
 
-- Script has no syntax/API/CSS redline listed above.
+- `python3 scripts/check_webhome_compat.py <extension.js>` passes with 0 errors and all warnings addressed.
 - No broad link interception; no account, cookie, or private data exfiltration.
 - No WAF/challenge bypass logic, stealth automation patching, CAPTCHA solving, clearance-cookie harvesting, or per-account token leakage.
 - `GM_getValue`/`GM_setValue`, `fm.req`, `fm.play`, `fm.pan.play`, and `fm.vodInline` calls are awaited or caught.

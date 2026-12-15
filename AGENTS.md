@@ -1,47 +1,32 @@
 # WebHTV Agent Contract
 
-Keep work correct, narrow, reversible, and fast. Nested `AGENTS.md` files may add path-specific rules but may not weaken safety, scope, or rollback rules here.
+Keep work correct, narrow, reversible, and fast. Nested `AGENTS.md` files may add path-specific rules without weakening safety, scope, or rollback rules here.
 
-## 1. Bounded lane & task guard
+## 1. Bounded Execution & Scope
 
-- Before the first edit, state: completion sentence, allowed paths, protected pre-existing dirty paths, local time/timezone, realistic wall-clock estimate for this agent, and cheapest decisive verification.
-- Default small bugs to `quick-fix`. Do not widen declared paths or behavior without explicit user approval.
-- Before code edits, start a guard session: `bash .codex/scripts/task_guard.sh start --id <task-id> --mode <lane> --scope <path>...` (exempt when editing only `AGENTS.md`, `.codex/skills/**`, or `.codex/scripts/**`).
-- For governance-maintenance edits, keep changes bounded to one root cause and run `bash .codex/scripts/check_governance.sh`.
+- Before the first code edit, state: completion sentence, allowed paths, protected pre-existing dirty paths, current local time/timezone, realistic agent wall-clock estimate (split by phase when build/device waits differ) with expected finish time, and the cheapest decisive verification. Never quote human person-days.
+- Start code-edit tasks with `bash .codex/scripts/task_guard.sh start --id <task-id> --mode <quick-fix|standard|assessment|upstream> --scope <path>...`. Exempt only governance-only maintenance (`AGENTS.md`, `.codex/skills/**`, `.codex/scripts/**`, or their review doc): diagnose from the observed failure/diff, apply one bounded patch, run one combined validation, and stop.
+- Default a small bug to `quick-fix`. Modify only declared paths; never touch pre-existing dirty files or fix unrelated failing tests/warnings unless they block the task and the user approves widening scope.
+- Classify command failures before escalating: fix local invocation/mode errors once in-scope (e.g. `bash ./gradlew`); escalate only genuine sandbox/network/permission denials. After two failed attempts on the same hypothesis, switch to a materially different approach.
+- Under a user time constraint, reserve roughly the final quarter for verification, docs, commit, and tag; do not re-run unchanged passing checks or expand research once evidence settles the design. Never trade away correctness, compatibility, security, or rollback to meet the clock.
 
-## 2. Closed scope
+## 2. Verification & Closure
 
-- Modify only declared paths needed for the completion sentence. No unrelated refactors, formatting sweeps, or speculative abstractions.
-- Preserve every pre-existing dirty file; never include it in task scope or commits unless explicitly assigned.
-- Report unrelated test failures or nearby defects; do not fix them unless they block the requested result and the user approves.
+- Start with the cheapest check that can falsify the change; capture full output once (`python3 scripts/run_logged_check.py`) instead of re-running commands to re-filter output. Do not run full Gradle matrices, all ABIs, or native rebuilds unless the changed contract requires them.
+- One task-guard session equals one atomic commit + unique local annotated recovery tag (`bash .codex/scripts/task_guard.sh finish --verified <evidence> --commit-message <message>`). Never hand-stage unrelated dirty work, push, move published tags, or rewrite history without explicit authorization.
+- **Explicit closure fast path:** when the user confirms tested behavior (e.g. "没问题"/"通过") and asks to commit/tag, close immediately without extra builds, logs, or reassurance checks (at most one minimal task-doc update if required, then `task_guard.sh finish`). If the same message authorizes a push, push only the named/current branch and new tag.
 
-## 3. Minimal verification & closure
+## 3. Context Recovery
 
-- Verify with the cheapest deterministic check that can falsify the change; run each final check once unless a relevant edit or inconclusive result requires a retry.
-- After two failed attempts on the same hypothesis, discard it and change approach.
-- Finish code changes atomically via `bash .codex/scripts/task_guard.sh finish --verified <evidence> --commit-message <message>` (creates `recovery/<task-id>/<timestamp>`). Never hand-stage unrelated dirty files.
-- **Explicit closure fast path:** when the user accepts tested behavior and asks to commit/tag, stop optional verification immediately and close with `task_guard.sh finish`. Never push, move published tags, or rewrite history without explicit authorization.
+- Create `docs/<task-id>-<slug>.md` with a concise `Recovery anchor` (objective, acceptance criteria, current files/symbols, completed results, unverified edits, unresolved risks, single next action) only for work likely to cross compaction/session boundaries or risky long-running stages.
+- On resume, reconcile in order: `git status`/HEAD/scoped diff -> task recovery anchor -> compaction summary, then execute the single next action without redoing completed work or reconstructing hashes from memory.
 
-## 4. Context recovery
+## 4. Upstream, Player Dependencies & Material Design Gate
 
-- For tasks likely to cross compaction or sessions, maintain one `docs/<task-id>-<slug>.md` with a `Recovery anchor` (objective, acceptance criteria, files/symbols, completed evidence, unverified edits, risks, and one next action).
-- On resumption, reconcile in order: `git status`/HEAD/diff -> task document -> compaction summary, then execute the documented next action.
+- Material new features, architecture/performance/playback/security/API/binary changes, and upstream merge candidates require a decision-ready best-practice review in `docs/<TASK-ID>-<slug>.md` (comparing `no change`, unmodified upstream, and WebHTV-adapted options with real source citations, acceptance criteria, and rollback) and explicit user approval before editing. Exempt: narrow localized fixes and simple text/config changes.
+- For FFmpeg, Media3/nextlib, Exo, mpv, mpv-android, libplacebo, JNI, native binaries, locks, patches, or player packaging — and for short requests like `下一个任务`, `继续上游播放器依赖合并计划`, or `梳理新的上游更新` — load and follow `.codex/skills/upstream-integration-governor/SKILL.md` (canonical; mirror `webhome-devkit/skills/upstream-integration-governor/` is enforced byte-identical by CI).
+- Upstream selection is read-only unless the user explicitly approves implementation; preserve `Exo -> MPV -> common` ordering, stable task IDs (`E*`/`E-SP*`/`P*`/`C*`), one unique `docs/<TASK-ID>-<slug>.md` per started task, and full 40-character commit IDs in ledgers.
 
-## 5. Design research & upstream player work
+## 5. Automated Enforcement (CI & Local)
 
-- Before implementing a material new feature, architectural/API change, or upstream merge, complete a decision-ready design review (comparing `no change`, upstream, and narrow WebHTV-adapted options with acceptance criteria and rollback) in `docs/<TASK-ID>-<slug>.md`.
-- For FFmpeg, Media3/nextlib, Exo, mpv, libplacebo, JNI, native binaries, locks, or patches—or short triggers like `下一个任务`, `继续上游播放器依赖合并计划`, `梳理新的上游更新`—load and follow `.codex/skills/upstream-integration-governor/SKILL.md` (expected branch: `fongmi-sync`; assessment-only first unless implementation is explicitly approved).
-- `.codex/skills/upstream-integration-governor/` is canonical; `webhome-devkit/skills/upstream-integration-governor/` is a distribution mirror enforced by `bash .codex/scripts/check_governance.sh`.
-
-### Rule-to-Enforcement Table
-
-| Rule | Enforced by |
-| --- | --- |
-| Do not leave AGP/CMake `.cxx/` caches polluting `git status` or `task_guard` | `.gitignore` (`.cxx/`) + `python3 scripts/check_repo_invariants.py` (local & `.github/workflows/ci-checks.yml`) |
-| `task_guard.sh finish` must stage explicitly declared `--scope` files even under gitignored `docs/` while rejecting out-of-scope and protected drift | `.codex/scripts/task_guard.sh` (`list_scoped_ignored_new` + `git check-ignore --no-index`) |
-| `BaseLoader.get()`, `clear()`, and non-Python/JS queries must not eagerly start Chaquopy/QuickJS native runtimes | `BaseLoader.OwnerSet` lazy `py()`/`js()` + `CrawlerLoaderOwnershipTest` (`typeFourRevisionHashesApiAndExtensionWithoutStartingLoaders`, `baseLoaderClearAndQueryDoNotStartPythonOrQuickJsBeforeUse`) |
-| Shared Robolectric/JVM tests must live once in `app/src/test`, not byte-duplicated in `testLeanback` and `testMobile` | `python3 scripts/check_repo_invariants.py` (`check_duplicate_flavor_tests`, local & CI) |
-| JVM and AndroidTest sources must not `import javax.tools.*` directly (missing on Android compile classpath) | `python3 scripts/check_repo_invariants.py` (`check_javax_tools_imports`, local & CI) |
-| Framework imports must match their test source-set dependencies; native tests use the existing `InstrumentationRegistry`/`startActivitySync` pattern unless additional artifacts are declared | `check_test_framework_dependencies` + `scripts/tests/test_agent_verification.py` (local & CI); checks shared Robolectric and AndroidTest core/ext-junit imports |
-| Keep the original exit status when tailing logs or cleaning up. For `adb shell am instrument`, also require a positive test count and no failure marker. | `python3 scripts/run_logged_check.py --log FILE [--mode instrument] [--cleanup COMMAND ...] -- COMMAND ...` and `scripts/tests/test_agent_verification.py` (local & CI) |
-| Canonical `.codex/skills/upstream-integration-governor/` and `webhome-devkit/skills/upstream-integration-governor/` must stay byte-identical | `python3 scripts/check_repo_invariants.py` (`check_skill_mirror`, local & CI) |
+Run `python3 scripts/check_repo_invariants.py` and `python3 -m unittest discover -s scripts/tests -p 'test_agent_verification.py'` (mirrors `.github/workflows/ci-checks.yml`). Rules already enforced by code, tests, or `.codex/scripts/task_guard.sh` live in those executables rather than repeated here.

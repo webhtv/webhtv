@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.player.engine;
 
+import android.graphics.SurfaceTexture;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -93,6 +94,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     private SurfaceHolder surfaceHolder;
     private Surface surface;
     private Object videoOutput;
+    private TextureView pendingTextureView;
     private PlaybackParameters playbackParameters;
     private PlaybackException playerError;
     private Tracks currentTracks;
@@ -332,6 +334,10 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             }
             return IjkRealtimeRecoveryPolicy.QueueSnapshot.unknown();
         }
+    }
+
+    boolean hasRenderedFirstFrame() {
+        return renderedFirstFrameSeen;
     }
 
     IjkDecodePressurePolicy.DecodeSnapshot getDecodePressureSnapshot() {
@@ -957,21 +963,35 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     }
 
     private void setVideoOutput(Object output) {
-        detachSurfaceHolder();
-        if (output instanceof SurfaceView view) {
-            setSurfaceHolder(view.getHolder());
-        } else if (output instanceof TextureView view && view.getSurfaceTexture() != null) {
-            releaseOwnedSurface();
-            surface = new Surface(view.getSurfaceTexture());
-            ownsSurface = true;
-        } else if (output instanceof SurfaceHolder holder) {
-            setSurfaceHolder(holder);
-        } else if (output instanceof Surface s) {
-            releaseOwnedSurface();
-            surface = s;
-            ownsSurface = false;
+        try {
+            pendingTextureView = null;
+            detachSurfaceHolder();
+            if (output instanceof SurfaceView view) {
+                setSurfaceHolder(view.getHolder());
+            } else if (output instanceof TextureView view) {
+                SurfaceTexture texture = view.getSurfaceTexture();
+                releaseOwnedSurface();
+                if (texture != null) {
+                    surface = new Surface(texture);
+                    ownsSurface = true;
+                } else {
+                    surface = null;
+                    ownsSurface = false;
+                    pendingTextureView = view;
+                }
+            } else if (output instanceof SurfaceHolder holder) {
+                setSurfaceHolder(holder);
+            } else if (output instanceof Surface s) {
+                releaseOwnedSurface();
+                surface = s;
+                ownsSurface = false;
+            }
+            bindVideoOutput();
+        } catch (Throwable e) {
+            SpiderDebug.log("ijk",
+                    "set video output failed errorType=%s action=keep-current",
+                    e.getClass().getSimpleName());
         }
-        bindVideoOutput();
     }
 
     private void setSurfaceHolder(SurfaceHolder holder) {
@@ -1008,6 +1028,16 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
      * while decoding and audio continue normally (sound with no picture).
      */
     private void rebindVideoOutput(String reason) {
+        if (pendingTextureView != null) {
+            SurfaceTexture texture = pendingTextureView.getSurfaceTexture();
+            if (texture != null) {
+                releaseOwnedSurface();
+                surface = new Surface(texture);
+                ownsSurface = true;
+                pendingTextureView = null;
+                SpiderDebug.log("ijk", "texture view became available reason=%s", reason);
+            }
+        }
         boolean hasHolder = surfaceHolder != null;
         boolean hasSurface = surface != null && surface.isValid();
         if (!hasHolder && !hasSurface) return;
@@ -1021,6 +1051,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         detachSurfaceHolder();
         releaseOwnedSurface();
         surface = null;
+        pendingTextureView = null;
         try {
             ijk.setDisplay(null);
         } catch (Throwable ignored) {

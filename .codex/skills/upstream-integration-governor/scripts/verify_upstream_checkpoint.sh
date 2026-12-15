@@ -115,6 +115,28 @@ else
     fail "assessment contains no full 40-character commit IDs"
   fi
 
+  plans_refs="$(rg -n 'plans/[^[:space:])`"]+' "$assessment" || true)"
+  if [[ -n "$plans_refs" ]]; then
+    fail "assessment references parallel plans/ file(s); put task plans inside docs/<TASK-ID>-<slug>.md"
+    printf '%s\n' "$plans_refs" >&2
+  else
+    pass "no parallel plans/ references in $assessment"
+  fi
+
+  assessment_dir="$(dirname "$assessment")"
+  missing_links=0
+  while IFS= read -r rel_md; do
+    [[ -n "$rel_md" ]] || continue
+    [[ "$rel_md" == http://* || "$rel_md" == https://* ]] && continue
+    if [[ ! -f "$assessment_dir/$rel_md" ]]; then
+      fail "broken markdown link in $assessment: $rel_md"
+      missing_links=$((missing_links + 1))
+    fi
+  done < <({ rg -o '\]\([^)#]+\.md' "$assessment" || true; } | sed 's/^\](//' | sort -u)
+  if ((missing_links == 0)); then
+    pass "all local markdown links in $assessment resolve"
+  fi
+
   if [[ -n "$required_commits" ]]; then
     while IFS= read -r commit; do
       if [[ ! "$commit" =~ ^[0-9a-fA-F]{40}$ ]]; then
