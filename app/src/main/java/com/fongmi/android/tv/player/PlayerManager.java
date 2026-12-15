@@ -4726,7 +4726,6 @@ public void resetTrack(int type) {
         return evaluateIjkFirstFrameWatchdog(facts, sample, now);
     }
 
-
     private boolean evaluateIjkFirstFrameWatchdog(
             IjkRuntimeProfileController.Facts facts,
             IjkRuntimeProfileController.RuntimeSample sample,
@@ -6143,9 +6142,12 @@ public void resetTrack(int type) {
         if (isExo()) {
             resetNetworkProtectionSession("performance-settings-changed");
             scheduleNetworkProtection(0);
-            if (engine instanceof ExoPlayerEngine exo
-                    && exo.requiresDv7Hdr10FallbackRebuild()) {
-                rebuildAndRestartExo("dv7-fallback-setting-changed");
+            if (engine instanceof ExoPlayerEngine exo) {
+                if (exo.requiresDv7Hdr10FallbackRebuild()) {
+                    rebuildAndRestartExo("dv7-fallback-setting-changed");
+                } else if (exo.requiresDecoderPrewarmingRebuild()) {
+                    rebuildAndRestartExo("decoder-prewarming-setting-changed");
+                }
             }
             return;
         }
@@ -7203,7 +7205,9 @@ public void resetTrack(int type) {
 
     private void prepareExoFrameSchedulingForNewPlayback() {
         if (!(engine instanceof ExoPlayerEngine exo)) return;
-        if (!exo.prepareFrameSchedulingForNextPlayback()) return;
+        boolean needsRebuild = exo.prepareFrameSchedulingForNextPlayback();
+        if (exo.requiresDecoderPrewarmingRebuild()) needsRebuild = true;
+        if (!needsRebuild) return;
         rebuildPlayer(false);
     }
 
@@ -9641,10 +9645,9 @@ public void resetTrack(int type) {
                 cancelBufferingStallWatchdog();
                 completeMpvDirectFirstFrame(state);
                 manualPlayerSwitchPending = false;
-                ijkRuntimeProfileController.onPrepared(
-                        playbackAutoSession, SystemClock.elapsedRealtime());
-                ijkFirstFrameWatchdog.onPrepared(
-                        playbackAutoSession, SystemClock.elapsedRealtime());
+                long nowReady = SystemClock.elapsedRealtime();
+                ijkRuntimeProfileController.onPrepared(playbackAutoSession, nowReady);
+                ijkFirstFrameWatchdog.onPrepared(playbackAutoSession, nowReady);
                 onMpvHlsPlaybackReady(SystemClock.elapsedRealtime());
                 if (isIjk()) {
                     completeIjkBufferManagedReload(

@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import filecmp
+import hashlib
+import json
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+FULL_HASH_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
 
 def check_skill_mirror(errors: list[str]) -> None:
@@ -33,6 +36,26 @@ def check_skill_mirror(errors: list[str]) -> None:
             errors.append(
                 f"Skill mirror byte mismatch: {rel}. "
                 "Copy from canonical .codex/skills/upstream-integration-governor/ to webhome-devkit/skills/upstream-integration-governor/."
+            )
+
+
+def check_webhome_shared_scripts(errors: list[str]) -> None:
+    hp = ROOT / "webhome-devkit/skills/webhome-homepage-builder/scripts"
+    ext = ROOT / "webhome-devkit/skills/webhome-extension-builder/scripts"
+    if not hp.is_dir() or not ext.is_dir():
+        return
+    for name in ("check_webhome_compat.py", "probe_webhome_target.py"):
+        a = hp / name
+        b = ext / name
+        if not a.is_file() or not b.is_file():
+            errors.append(
+                f"WebHome shared script missing: {name} must exist in both "
+                "webhome-homepage-builder/scripts and webhome-extension-builder/scripts."
+            )
+        elif not filecmp.cmp(a, b, shallow=False):
+            errors.append(
+                f"WebHome shared script drift: {name} differs between homepage and extension skills. "
+                f"Copy {a.relative_to(ROOT)} to {b.relative_to(ROOT)}."
             )
 
 
@@ -133,7 +156,6 @@ def check_test_framework_dependencies(errors: list[str]) -> None:
                         f"{guidance}declare that dependency in app/build.gradle; another flavor is not enough.")
 
 
-
 def check_javax_tools_imports(errors: list[str]) -> None:
     pattern = re.compile(r"^\s*import\s+javax\.tools\.", re.MULTILINE)
     for src_dir in test_source_sets():
@@ -152,18 +174,159 @@ def check_gitignore_cxx(errors: list[str]) -> None:
         errors.append(".gitignore must include `.cxx/` so AGP/CMake caches do not pollute git status or task_guard.")
 
 
+def _strip_java_comments(source: str) -> str:
+    def blank(match: re.Match[str]) -> str:
+        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
+
+    return re.sub(r"/\*.*?\*/|//[^\n]*", blank, source, flags=re.DOTALL)
+
+
+def _extract_brace_block(source: str, open_idx: int) -> str:
+    depth = 0
+    in_str = None
+    escaped = False
+    for idx in range(open_idx, len(source)):
+        ch = source[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[open_idx:idx + 1]
+    return source[open_idx:]
+
+
+def check_renderers_factory_secondary_forwarding(errors: list[str]) -> None:
+    main_java = ROOT / "app/src/main/java"
+    if not main_java.is_dir():
+        return
+    method_re = re.compile(r"\bRenderersFactory\s+[A-Za-z_]\w*\s*\([^)]*\)\s*\{", re.DOTALL)
+    assign_lambda_re = re.compile(r"\bRenderersFactory\s+[A-Za-z_]\w*\s*=\s*\([^)]*\)\s*->")
+    return_lambda_re = re.compile(r"\breturn\s*\([^)]*\)\s*->")
+    anon_re = re.compile(r"\bnew\s+RenderersFactory\s*\(\s*\)\s*\{")
+    secondary_re = re.compile(r"\bcreateSecondaryRenderer\s*\(")
+    for java_file in sorted(main_java.rglob("*.java")):
+        raw = java_file.read_text(encoding="utf-8", errors="ignore")
+        if "RenderersFactory" not in raw:
+            continue
+        text = _strip_java_comments(raw)
+        rel = java_file.relative_to(ROOT)
+        for match in assign_lambda_re.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            errors.append(
+                f"{rel}:{line}: RenderersFactory lambda silently drops default createSecondaryRenderer(). "
+                "Use an explicit `new RenderersFactory()` overriding createSecondaryRenderer(...) or extend DefaultRenderersFactory."
+            )
+        for match in method_re.finditer(text):
+            body = _extract_brace_block(text, match.end() - 1)
+            for lam in return_lambda_re.finditer(body):
+                line = text.count("\n", 0, match.end() - 1 + lam.start()) + 1
+                errors.append(
+                    f"{rel}:{line}: RenderersFactory method returns a lambda, silently dropping createSecondaryRenderer(). "
+                    "Use an explicit `new RenderersFactory()` overriding createSecondaryRenderer(...) to forward to the wrapped factory."
+                )
+        for match in anon_re.finditer(text):
+            body = _extract_brace_block(text, match.end() - 1)
+            if not secondary_re.search(body):
+                line = text.count("\n", 0, match.start()) + 1
+                errors.append(
+                    f"{rel}:{line}: anonymous `new RenderersFactory()` omits createSecondaryRenderer(...). "
+                    "Override createSecondaryRenderer(...) and forward it to the wrapped RenderersFactory so Exo prewarming stays intact."
+                )
+
+
+def check_lockfile_integrity(errors: list[str]) -> None:
+    third_party = ROOT / "third_party"
+    if not third_party.is_dir():
+        return
+    for lock_file in sorted(third_party.glob("*lock*.json")):
+        rel_lock = lock_file.relative_to(ROOT)
+        try:
+            data = json.loads(lock_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f"{rel_lock}: invalid JSON lockfile ({exc}).")
+            continue
+
+        def walk(obj: object, prefix: str = "") -> None:
+            if isinstance(obj, dict):
+                local_key = next((k for k in ("path", "archive", "header") if isinstance(obj.get(k), str) and obj[k].startswith("third_party/")), None)
+                if local_key is not None:
+                    rel_target = obj[local_key]
+                    target = ROOT / rel_target
+                    if not target.is_file():
+                        errors.append(f"{rel_lock}{prefix}: referenced local artifact missing: {rel_target}.")
+                    elif isinstance(obj.get("sha256"), str):
+                        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+                        expected = obj["sha256"].lower()
+                        if actual != expected:
+                            errors.append(
+                                f"{rel_lock}{prefix}: sha256 mismatch for {rel_target} "
+                                f"(expected {expected}, actual {actual}). Update the lockfile or restore the artifact."
+                            )
+                for key, val in obj.items():
+                    if isinstance(val, str) and (key in ("commit", "revision") or key.endswith("_commit") or key.endswith("_revision")):
+                        if key == "ffmpeg4_config_revision":
+                            continue
+                        if not FULL_HASH_RE.fullmatch(val):
+                            errors.append(
+                                f"{rel_lock}{prefix}.{key}: expected full 40-character commit hash, got {val!r}."
+                            )
+                    else:
+                        walk(val, f"{prefix}.{key}")
+            elif isinstance(obj, list):
+                for idx, item in enumerate(obj):
+                    if isinstance(item, str) and item.startswith("third_party/"):
+                        if not (ROOT / item).is_file():
+                            errors.append(f"{rel_lock}{prefix}[{idx}]: referenced local artifact missing: {item}.")
+                    else:
+                        walk(item, f"{prefix}[{idx}]")
+
+        walk(data)
+
+
+def check_governance_trailing_whitespace(errors: list[str]) -> None:
+    targets: list[pathlib.Path] = []
+    agents = ROOT / "AGENTS.md"
+    if agents.is_file():
+        targets.append(agents)
+    skill_dir = ROOT / ".codex/skills/upstream-integration-governor"
+    if skill_dir.is_dir():
+        targets.extend(sorted(p for p in skill_dir.rglob("*") if p.is_file()))
+    for path in targets:
+        for lineno, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if line.endswith((" ", "\t")):
+                errors.append(
+                    f"{path.relative_to(ROOT)}:{lineno}: trailing whitespace in governance file. Strip trailing spaces/tabs."
+                )
+                break
+
+
 def main() -> int:
     errors: list[str] = []
     check_skill_mirror(errors)
+    check_webhome_shared_scripts(errors)
     check_duplicate_flavor_tests(errors)
     check_javax_tools_imports(errors)
     check_test_framework_dependencies(errors)
+    check_renderers_factory_secondary_forwarding(errors)
+    check_lockfile_integrity(errors)
+    check_governance_trailing_whitespace(errors)
     check_gitignore_cxx(errors)
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    print("PASS: all repository invariants satisfied (skill mirror, flavor test dedup, test classpaths, .cxx gitignore).")
+    print("PASS: all repository invariants satisfied (skill mirror, webhome scripts, flavor test dedup, test classpaths, RenderersFactory, lockfiles, governance hygiene, .cxx gitignore).")
     return 0
 
 

@@ -974,3 +974,21 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 **Recovery anchor（2026-12-12，验收完成闭合）**：Silent1566 公共提交 648bf0d9deb8f5285173b7c54ec55b594a6694a4 与安全补强 bfd579c5e1efebd3ec9020c8bdfff773ec6fe9ba 均已提交并带恢复标签；dev1 隔离分支 fix/short-drama-preload-dev1（base c1d5de659a22e60d0129a6abf8a3aedfb472bfe8）144 项定向测试与 Mobile Java 编译全通过、两项 P2 复审缺口已 RED→GREEN 闭环，由本 guard 原子提交并生成恢复标签；证据归档 ../dottyback-evidence/E-SP14-preload-20261212/dev1/。未安装、未清设备数据、未 push。
 
 回退：公共补强与 dev1 适配各自整笔 revert，保留既有 WebDAV 提交和用户数据；不移动已发布标签。
+
+### Exo 下一集解码预热窄适配（2026-12-14，来源 `4bbdbce114e41dc5c2da748d24c19ad1a19cebca`）
+
+- **上游来源与证据（A 级，访问日期 2026-12-14）**：
+  - FongMi/TV [`4bbdbce114e41dc5c2da748d24c19ad1a19cebca`](https://github.com/FongMi/TV/commit/4bbdbce114e41dc5c2da748d24c19ad1a19cebca)（`Add decoder prewarming option for episode preload`）：新增 `preload_decoder_prewarming` 开关并控制 `DefaultRenderersFactory.experimentalSetEnableMediaCodecVideoRendererPrewarming(boolean)`。
+  - 本地锁定 Media3 源码（`third_party/maven/androidx/media3/media3-exoplayer/1.11.0-alpha01-fongmi/media3-exoplayer-1.11.0-alpha01-fongmi-sources.jar`）：已核验 `DefaultRenderersFactory.java:309–313, 931–1005`、`RenderersFactory.java:62–70`、`ExoPlayerImplInternal.java` 与 `RendererHolder.java`，确认本仓已包含完整的 `MediaCodecVideoRenderer` 二级预热渲染器链路，无需升级 Media3 或原生制品；同时确认 `DefaultRenderersFactory.buildSecondaryVideoRenderer` 仅匹配 `renderer.getClass() == MediaCodecVideoRenderer.class`，若覆盖 `buildVideoRenderers` 则必须同步覆盖 `buildSecondaryVideoRenderer`，且外层 `RenderersFactory` 包装不得丢弃 `createSecondaryRenderer` 默认转发。
+  - 其他外部材料适用性说明：本次为锁定 Media3 官方实验 API 在既有 `E-SP14` 队列内的开关接线，核心语义已由本地 Media3 源码与上游提交完整决定，无额外独立基准/论文可替代目标 TV 盒子实机测量，故不宣称无条件提速。
+- **三路对比与 WebHTV 适配裁决**：
+  - **不改**：无法通过设置启用 Exo 视频解码器预热。
+  - **原样合入上游**：在 WebHTV 会静默失效并引入回归——① 本地 `ExoUtil.withAssObserver` 与 `ExoSubtitleSession.wrapRenderersFactory` 均以 Lambda 包装 `RenderersFactory`，会丢弃 `createSecondaryRenderer` 导致始终返回 `null`；② 本地 Exo 自动硬解默认使用 `ExoRuntimeAwareVideoRenderer`（子类），上游直接调用 `DefaultRenderersFactory` 无法为其创建二级渲染器且不会沿用本地硬解优先 `getVideoCodecSelector`；③ 上游默认开启 `preload_decoder_prewarming=true` 会影响低端盒子的双 MediaCodec 并发配额与既有 `E-SP14` 行为契约。
+  - **选定窄适配**：`PreloadSetting` 新增 `preload_decoder_prewarming`（默认 `false`），实际生效门控 `shouldPrewarmDecoder() = isNextEpisodePreload() && isDecoderPrewarmingEnabled()`；双端播放器设置页（`SettingPlayerActivity` / `SettingPlayerFragment`）仅在 Exo 且开启「下一集预载」时显示「解码预热」项；`ExoUtil.withAssObserver` 与 `ExoSubtitleSession.wrapRenderersFactory` 改为显式匿名类并透传 `createSecondaryRenderer`；`FfmpegRenderersFactory` 覆盖 `buildSecondaryVideoRenderer`，按本地硬解优先与诊断选择器分别为 `ExoRuntimeAwareVideoRenderer` 和 `MediaCodecVideoRenderer` 构建匹配二级渲染器，明确排除 `ExoDv5GpuRenderer`、`DolbyVisionHdr10FallbackRenderer` 与 `FfmpegVideoRenderer`；`ExoPlayerEngine` 记录 `decoderPrewarmingEnabledForPlayer` 并提供 `requiresDecoderPrewarmingRebuild()`，由 `PlayerManager.prepareExoFrameSchedulingForNewPlayback()` 与 `applyPerformanceSettings()` 在开关变更时触发 Exo 重建。
+- **验证结果（2026-12-14，JDK 21 / Gradle 9.5.1 / 离线 ARM64）**：
+  - 红测：`build/exo-prewarm-red.log`（`run_logged_check.py` 退出码 `1`，确认缺失接口前失败）。
+  - 双端编译：`:app:compileLeanbackArm64_v8aDebugJavaWithJavac` 与 `:app:compileMobileArm64_v8aDebugJavaWithJavac` 通过。
+  - 共享定向单测（总计 90/90，Leanback ARM64 45/45 + Mobile ARM64 45/45，0 失败 / 0 错误 / 0 跳过；日志 `build/exo-prewarm-green.log`）：`ExoDecoderPrewarmingTest`（4）、`PreloadDefaultsPolicyTest`（3）、`ExoPreparedVodAdvanceTest`（19）、`NextEpisodeSkipPreloadTest`（6）、`PlaybackLifecycleOwnershipTest`（8）、`ExoFrameSchedulingPlayerSettingsTest`（3）、`ExoFrameSchedulingRendererSettingsTest`（2）。
+  - 仓库不变量：`python3 scripts/check_repo_invariants.py` 通过（`0 error`）。
+  - 未测范围：未做真机/5561 模拟器 Exo 双集开启解码预热实播与首帧耗时对比；不升级 Media3/native 制品，未推送远端。
+- **Recovery anchor（2026-12-14，E-SP14-exo-decoder-prewarming）**：基线 `Silent1566@53ee59f6694d9b86dffbda3d300f3dc58b0549b7`；回退可直接单笔 `git revert` 本次原子提交（标签 `recovery/E-SP14-exo-decoder-prewarming/*`），不动依赖与原生库；下一步如需验收真实切集首帧收益，可在 5561 模拟器开启「下一集预载」+「解码预热」做同源对照实测。
