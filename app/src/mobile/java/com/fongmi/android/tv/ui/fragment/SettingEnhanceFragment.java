@@ -194,7 +194,7 @@ public class SettingEnhanceFragment extends BaseFragment {
         safeSet("comicSource", mBinding.comicSourceText, () -> getSwitch(!ComicSourceConfig.get().getDisplayRules().isEmpty()));
         safeSet("audioSource", mBinding.audioSourceText, () -> getSwitch(!AudioConfig.objectFrom(Setting.getAudioConfig()).getDisplayRules().isEmpty()));
         safeSet("shortDramaSource", mBinding.shortDramaSourceText, () -> getSwitch(!ShortDramaConfig.objectFrom(Setting.getShortDramaConfig()).getDisplayRules().isEmpty()));
-        safeSet("debugLog", mBinding.debugLogText, () -> getSwitch(Setting.isDebugLog()));
+        safeSet("debugLog", mBinding.debugLogText, () -> DebugLogDialog.summary(requireContext()));
         safeSet("siteHealthSort", mBinding.siteHealthSortText, this::getSiteHealthText);
         safeSet("webHomeExtension", mBinding.webHomeExtensionText, () -> {
             WebHomeExtensionRegistry.Snapshot webHomeExtension = WebHomeExtensionRegistry.get().snapshot();
@@ -311,10 +311,7 @@ public class SettingEnhanceFragment extends BaseFragment {
     }
 
     private void setDebugLog(View view) {
-        Setting.putDebugLog(!Setting.isDebugLog());
-        setSummary(mBinding.debugLogText, getSwitch(Setting.isDebugLog()));
-        if (!Setting.isDebugLog()) return;
-        DebugLogDialog.show(this);
+        DebugLogDialog.show(this, this::setText);
     }
 
     private void setSiteName(View view) {

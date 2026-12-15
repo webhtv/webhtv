@@ -51,9 +51,92 @@ def check_duplicate_flavor_tests(errors: list[str]) -> None:
             )
 
 
+def test_source_sets() -> list[pathlib.Path]:
+    return sorted(path for path in (ROOT / 'app/src').iterdir()
+                  if path.is_dir() and path.name.startswith(('test', 'androidTest')))
+
+
+def load_version_catalog_libraries() -> dict[str, str]:
+    catalog_path = ROOT / 'gradle/libs.versions.toml'
+    if not catalog_path.is_file():
+        return {}
+    libraries: dict[str, str] = {}
+    in_libraries = False
+    for raw_line in catalog_path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.split('#', 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith('['):
+            in_libraries = (line == '[libraries]')
+            continue
+        if not in_libraries:
+            continue
+        m = re.match(r'^([A-Za-z0-9_-]+)\s*=\s*(.+)$', line)
+        if not m:
+            continue
+        alias = 'libs.' + re.sub(r'[-_]+', '.', m.group(1))
+        rhs = m.group(2).strip()
+        module_match = re.search(r'module\s*=\s*["\']([^"\']+)["\']', rhs)
+        if module_match:
+            libraries[alias] = module_match.group(1)
+            continue
+        group_match = re.search(r'group\s*=\s*["\']([^"\']+)["\']', rhs)
+        name_match = re.search(r'name\s*=\s*["\']([^"\']+)["\']', rhs)
+        if group_match and name_match:
+            libraries[alias] = f'{group_match.group(1)}:{name_match.group(1)}'
+            continue
+        str_match = re.match(r'^["\']([^"\']+)["\']$', rhs)
+        if str_match:
+            libraries[alias] = str_match.group(1)
+    return libraries
+
+
+def check_test_framework_dependencies(errors: list[str]) -> None:
+    gradle = (ROOT / 'app/build.gradle').read_text(encoding='utf-8')
+    gradle = re.sub(r"/\*.*?\*/", "", gradle, flags=re.DOTALL)
+    gradle = re.sub(r"^\s*//.*$", "", gradle, flags=re.MULTILINE)
+    declarations = re.findall(
+        r"""^\s*(\w+Implementation)\s+(?:\(\s*)?["']([^"']+)["']""",
+        gradle, flags=re.MULTILINE)
+    catalog = load_version_catalog_libraries()
+    for scope, alias in re.findall(
+            r"^\s*(\w+Implementation)\s+(?:\(\s*)?(libs\.[A-Za-z0-9_.]+)",
+            gradle, flags=re.MULTILINE):
+        coordinate = catalog.get(alias)
+        if coordinate:
+            declarations.append((scope, coordinate))
+    for source_set in test_source_sets():
+        for java in sorted(source_set.rglob('*.java')):
+            text = java.read_text(encoding='utf-8')
+            requirements = []
+            if source_set.name.startswith('androidTest'):
+                requirements = [
+                    ('androidx.test.core.', 'androidx.test:core'),
+                    ('androidx.test.ext.junit.', 'androidx.test.ext:junit'),
+                ]
+                scopes = {'androidTestImplementation', source_set.name + 'Implementation'}
+            else:
+                requirements = [('org.robolectric.', 'org.robolectric:robolectric')]
+                scopes = {'testImplementation', source_set.name + 'Implementation'}
+            for package, artifact in requirements:
+                match = re.search(r"^\s*import\s+(?:static\s+)?" + re.escape(package),
+                                  text, flags=re.MULTILINE)
+                if match and not any(scope in scopes and (coordinate == artifact or coordinate.startswith(artifact + ':'))
+                                     for scope, coordinate in declarations):
+                    line = text.count(chr(10), 0, match.start()) + 1
+                    guidance = ('Use the existing InstrumentationRegistry/startActivitySync fixture or '
+                                if source_set.name.startswith('androidTest') else '')
+                    target_scope = "androidTestImplementation" if source_set.name.startswith("androidTest") else "testImplementation"
+                    errors.append(
+                        f"{java.relative_to(ROOT)}:{line}: `{package}` requires `{artifact}` on "
+                        f"`{target_scope}` (or `{source_set.name}Implementation`). "
+                        f"{guidance}declare that dependency in app/build.gradle; another flavor is not enough.")
+
+
+
 def check_javax_tools_imports(errors: list[str]) -> None:
     pattern = re.compile(r"^\s*import\s+javax\.tools\.", re.MULTILINE)
-    for src_dir in (ROOT / "app/src").glob("test*"):
+    for src_dir in test_source_sets():
         for java_file in sorted(src_dir.rglob("*.java")):
             text = java_file.read_text(encoding="utf-8", errors="ignore")
             if pattern.search(text):
@@ -74,12 +157,13 @@ def main() -> int:
     check_skill_mirror(errors)
     check_duplicate_flavor_tests(errors)
     check_javax_tools_imports(errors)
+    check_test_framework_dependencies(errors)
     check_gitignore_cxx(errors)
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    print("PASS: all repository invariants satisfied (skill mirror, flavor test dedup, javax.tools, .cxx gitignore).")
+    print("PASS: all repository invariants satisfied (skill mirror, flavor test dedup, test classpaths, .cxx gitignore).")
     return 0
 
 
