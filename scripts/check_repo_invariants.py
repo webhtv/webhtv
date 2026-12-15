@@ -110,12 +110,84 @@ def check_gitignore_cxx(errors: list[str]) -> None:
         errors.append(".gitignore must include `.cxx/` so AGP/CMake caches do not pollute git status or task_guard.")
 
 
+def _strip_java_comments(source: str) -> str:
+    def blank(match: re.Match[str]) -> str:
+        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
+
+    return re.sub(r"/\*.*?\*/|//[^\n]*", blank, source, flags=re.DOTALL)
+
+
+def _extract_brace_block(source: str, open_idx: int) -> str:
+    depth = 0
+    in_str = None
+    escaped = False
+    for idx in range(open_idx, len(source)):
+        ch = source[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return source[open_idx:idx + 1]
+    return source[open_idx:]
+
+
+def check_renderers_factory_secondary_forwarding(errors: list[str]) -> None:
+    main_java = ROOT / "app/src/main/java"
+    if not main_java.is_dir():
+        return
+    method_re = re.compile(r"\bRenderersFactory\s+[A-Za-z_]\w*\s*\([^)]*\)\s*\{", re.DOTALL)
+    assign_lambda_re = re.compile(r"\bRenderersFactory\s+[A-Za-z_]\w*\s*=\s*\([^)]*\)\s*->")
+    return_lambda_re = re.compile(r"\breturn\s*\([^)]*\)\s*->")
+    anon_re = re.compile(r"\bnew\s+RenderersFactory\s*\(\s*\)\s*\{")
+    secondary_re = re.compile(r"\bcreateSecondaryRenderer\s*\(")
+    for java_file in sorted(main_java.rglob("*.java")):
+        raw = java_file.read_text(encoding="utf-8", errors="ignore")
+        if "RenderersFactory" not in raw:
+            continue
+        text = _strip_java_comments(raw)
+        rel = java_file.relative_to(ROOT)
+        for match in assign_lambda_re.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            errors.append(
+                f"{rel}:{line}: RenderersFactory lambda silently drops default createSecondaryRenderer(). "
+                "Use an explicit `new RenderersFactory()` overriding createSecondaryRenderer(...) or extend DefaultRenderersFactory."
+            )
+        for match in method_re.finditer(text):
+            body = _extract_brace_block(text, match.end() - 1)
+            for lam in return_lambda_re.finditer(body):
+                line = text.count("\n", 0, match.end() - 1 + lam.start()) + 1
+                errors.append(
+                    f"{rel}:{line}: RenderersFactory method returns a lambda, silently dropping createSecondaryRenderer(). "
+                    "Use an explicit `new RenderersFactory()` overriding createSecondaryRenderer(...) to forward to the wrapped factory."
+                )
+        for match in anon_re.finditer(text):
+            body = _extract_brace_block(text, match.end() - 1)
+            if not secondary_re.search(body):
+                line = text.count("\n", 0, match.start()) + 1
+                errors.append(
+                    f"{rel}:{line}: anonymous `new RenderersFactory()` omits createSecondaryRenderer(...). "
+                    "Override createSecondaryRenderer(...) and forward it to the wrapped RenderersFactory so Exo prewarming stays intact."
+                )
+
+
 def main() -> int:
     errors: list[str] = []
     check_skill_mirror(errors)
     check_duplicate_flavor_tests(errors)
     check_javax_tools_imports(errors)
     check_test_framework_dependencies(errors)
+    check_renderers_factory_secondary_forwarding(errors)
     check_gitignore_cxx(errors)
     if errors:
         for err in errors:

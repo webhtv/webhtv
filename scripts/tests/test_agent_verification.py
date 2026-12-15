@@ -82,6 +82,93 @@ class TestSourceSetDependencies(unittest.TestCase):
         self.assertEqual(0, code)
 
 
+class TestRenderersFactorySecondaryForwarding(unittest.TestCase):
+    def check_main(self, rel_path: str, source: str) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for path in ('.codex/skills/upstream-integration-governor',
+                         'webhome-devkit/skills/upstream-integration-governor'):
+                (root / path).mkdir(parents=True)
+            (root / '.gitignore').write_text('.cxx/' + chr(10), encoding='utf-8')
+            (root / 'app/src').mkdir(parents=True)
+            (root / 'app/build.gradle').write_text('', encoding='utf-8')
+            java = root / 'app/src/main/java' / rel_path
+            java.parent.mkdir(parents=True)
+            java.write_text(source, encoding='utf-8')
+            output = io.StringIO()
+            with patch.object(invariants, 'ROOT', root):
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    code = invariants.main()
+            return code, output.getvalue()
+
+    def test_rejects_historical_with_ass_observer_lambda(self):
+        source = chr(10).join([
+            'import androidx.media3.exoplayer.RenderersFactory;',
+            'class ExoUtil {',
+            '    private static RenderersFactory withAssObserver(RenderersFactory factory, Object session) {',
+            '        if (session == null) return factory;',
+            '        return (handler, video, audio, text, metadata) -> {',
+            '            return factory.createRenderers(handler, video, audio, text, metadata);',
+            '        };',
+            '    }',
+            '}',
+        ])
+        code, message = self.check_main('com/fongmi/android/tv/player/exo/ExoUtil.java', source)
+        self.assertEqual(1, code)
+        self.assertIn('createSecondaryRenderer', message)
+
+    def test_rejects_historical_subtitle_session_lambda(self):
+        source = chr(10).join([
+            'import androidx.media3.exoplayer.RenderersFactory;',
+            'public final class ExoSubtitleSession {',
+            '    public RenderersFactory wrapRenderersFactory(RenderersFactory factory) {',
+            '        return (eventHandler, video, audio, primaryText, metadata) -> {',
+            '            return factory.createRenderers(eventHandler, video, audio, primaryText, metadata);',
+            '        };',
+            '    }',
+            '}',
+        ])
+        code, message = self.check_main('com/fongmi/android/tv/player/exo/subtitle/ExoSubtitleSession.java', source)
+        self.assertEqual(1, code)
+        self.assertIn('createSecondaryRenderer', message)
+
+    def test_rejects_anonymous_renderers_factory_without_secondary_override(self):
+        source = chr(10).join([
+            'import androidx.media3.exoplayer.RenderersFactory;',
+            'class Wrapper {',
+            '    RenderersFactory wrap(RenderersFactory factory) {',
+            '        return new RenderersFactory() {',
+            '            @Override public Renderer[] createRenderers(Handler h, Object v, Object a, Object t, Object m) {',
+            '                return factory.createRenderers(h, v, a, t, m);',
+            '            }',
+            '        };',
+            '    }',
+            '}',
+        ])
+        code, message = self.check_main('com/fongmi/android/tv/player/exo/Wrapper.java', source)
+        self.assertEqual(1, code)
+        self.assertIn('createSecondaryRenderer', message)
+
+    def test_accepts_anonymous_renderers_factory_forwarding_secondary(self):
+        source = chr(10).join([
+            'import androidx.media3.exoplayer.RenderersFactory;',
+            'class Wrapper {',
+            '    RenderersFactory wrap(RenderersFactory factory) {',
+            '        return new RenderersFactory() {',
+            '            @Override public Renderer[] createRenderers(Handler h, Object v, Object a, Object t, Object m) {',
+            '                return factory.createRenderers(h, v, a, t, m);',
+            '            }',
+            '            @Override public Renderer createSecondaryRenderer(Renderer r, Handler h, Object v, Object a, Object t, Object m) {',
+            '                return factory.createSecondaryRenderer(r, h, v, a, t, m);',
+            '            }',
+            '        };',
+            '    }',
+            '}',
+        ])
+        code, message = self.check_main('com/fongmi/android/tv/player/exo/Wrapper.java', source)
+        self.assertEqual(0, code, message)
+
+
 class TestLoggedVerificationExitStatus(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
