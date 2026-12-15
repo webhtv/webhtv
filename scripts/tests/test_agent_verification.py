@@ -273,5 +273,156 @@ class TestLoggedVerificationExitStatus(unittest.TestCase):
         ]))
 
 
+
+class TestLockfileIntegrity(unittest.TestCase):
+    def check_lock(self, lock_content: str, files: dict[str, bytes] | None = None) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for path in ('.codex/skills/upstream-integration-governor',
+                         'webhome-devkit/skills/upstream-integration-governor'):
+                (root / path).mkdir(parents=True)
+            (root / '.gitignore').write_text('.cxx/' + chr(10), encoding='utf-8')
+            (root / 'app/src').mkdir(parents=True)
+            (root / 'app/build.gradle').write_text('', encoding='utf-8')
+            lock_path = root / 'third_party/media-lock.json'
+            lock_path.parent.mkdir(parents=True)
+            lock_path.write_text(lock_content, encoding='utf-8')
+            for rel, data in (files or {}).items():
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            output = io.StringIO()
+            with patch.object(invariants, 'ROOT', root):
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    code = invariants.main()
+            return code, output.getvalue()
+
+    def test_rejects_missing_lockfile_patch_file(self):
+        lock = '{"fongmi_media": {"commit": "' + 'a' * 40 + '", "patches": [{"path": "third_party/patches/missing.patch", "sha256": "' + '0' * 64 + '"}]}}'
+        code, msg = self.check_lock(lock)
+        self.assertEqual(1, code, msg)
+        self.assertIn('third_party/patches/missing.patch', msg)
+
+    def test_rejects_mismatched_lockfile_patch_sha256(self):
+        lock = '{"fongmi_media": {"commit": "' + 'a' * 40 + '", "patches": [{"path": "third_party/patches/demo.patch", "sha256": "' + '0' * 64 + '"}]}}'
+        code, msg = self.check_lock(lock, {'third_party/patches/demo.patch': b'diff --git a/x b/x\n'})
+        self.assertEqual(1, code, msg)
+        self.assertIn('sha256', msg.lower())
+        self.assertIn('third_party/patches/demo.patch', msg)
+
+    def test_rejects_abbreviated_commit_in_lockfile(self):
+        lock = '{"fongmi_media": {"commit": "e3e922d5c0"}}'
+        code, msg = self.check_lock(lock)
+        self.assertEqual(1, code, msg)
+        self.assertIn('40-character', msg)
+
+    def test_accepts_valid_lockfile_with_matching_patch_sha256_and_full_commit(self):
+        import hashlib
+        payload = b'diff --git a/x b/x\n'
+        digest = hashlib.sha256(payload).hexdigest()
+        lock = '{"fongmi_media": {"commit": "' + 'a' * 40 + '", "patches": [{"path": "third_party/patches/demo.patch", "sha256": "' + digest + '"}]}}'
+        code, msg = self.check_lock(lock, {'third_party/patches/demo.patch': payload})
+        self.assertEqual(0, code, msg)
+
+
+class TestGovernanceHygieneAndWebHomeScripts(unittest.TestCase):
+    def run_invariants(self, root: pathlib.Path) -> tuple[int, str]:
+        output = io.StringIO()
+        with patch.object(invariants, 'ROOT', root):
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                code = invariants.main()
+        return code, output.getvalue()
+
+    def make_minimal_root(self, directory: str) -> pathlib.Path:
+        root = pathlib.Path(directory)
+        for path in ('.codex/skills/upstream-integration-governor',
+                     'webhome-devkit/skills/upstream-integration-governor'):
+            (root / path).mkdir(parents=True)
+        (root / '.gitignore').write_text('.cxx/' + chr(10), encoding='utf-8')
+        (root / 'app/src').mkdir(parents=True)
+        (root / 'app/build.gradle').write_text('', encoding='utf-8')
+        return root
+
+    def test_rejects_trailing_whitespace_in_agents_md(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.make_minimal_root(directory)
+            (root / 'AGENTS.md').write_text('# Title   \n', encoding='utf-8')
+            code, msg = self.run_invariants(root)
+            self.assertEqual(1, code, msg)
+            self.assertIn('trailing whitespace', msg.lower())
+
+    def test_rejects_drifted_webhome_compat_script(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.make_minimal_root(directory)
+            hp = root / 'webhome-devkit/skills/webhome-homepage-builder/scripts'
+            ext = root / 'webhome-devkit/skills/webhome-extension-builder/scripts'
+            hp.mkdir(parents=True)
+            ext.mkdir(parents=True)
+            (hp / 'probe_webhome_target.py').write_text('same\n', encoding='utf-8')
+            (ext / 'probe_webhome_target.py').write_text('same\n', encoding='utf-8')
+            (hp / 'check_webhome_compat.py').write_text('v1\n', encoding='utf-8')
+            (ext / 'check_webhome_compat.py').write_text('v2\n', encoding='utf-8')
+            code, msg = self.run_invariants(root)
+            self.assertEqual(1, code, msg)
+            self.assertIn('check_webhome_compat.py', msg)
+
+
+class TestWebHomeCompatScanner(unittest.TestCase):
+    SCANNER = pathlib.Path(__file__).resolve().parents[2] / 'webhome-devkit/skills/webhome-homepage-builder/scripts/check_webhome_compat.py'
+
+    def scan(self, filename: str, content: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / filename
+            target.write_text(content, encoding='utf-8')
+            return subprocess.run([sys.executable, str(self.SCANNER), str(target)],
+                                  capture_output=True, text=True, check=False)
+
+    def test_rejects_safe_area_addition_in_both_orders(self):
+        for expr in (
+            'padding-bottom: calc(var(--fm-safe-bottom) + env(safe-area-inset-bottom));',
+            'padding-top: calc(env(safe-area-inset-top, 0px) + var(--fm-safe-top, 0px));',
+        ):
+            with self.subTest(expr=expr):
+                res = self.scan('page.html', f'<style>.x {{ {expr} }}</style>')
+                self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+                self.assertIn('max(var(--fm-safe-', res.stdout)
+        ok = self.scan('page.html', '<style>.x { padding-top: max(var(--fm-safe-top, 0px), env(safe-area-inset-top, 0px)); }</style>')
+        self.assertEqual(0, ok.returncode, ok.stdout + ok.stderr)
+
+    def test_rejects_bigint_literal_and_focus_visible(self):
+        res = self.scan('ext.js', 'var x = 1n;\nvar css = "a:focus-visible { outline: 2px solid red; }";\n')
+        self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+        self.assertIn('BigInt', res.stdout)
+        self.assertIn('focus-visible', res.stdout)
+
+    def test_ignores_js_comments_and_skips_html_bootstrap_warnings_for_js(self):
+        clean_js = '// Do NOT use optional chaining (?.), nullish coalescing (??), ||=\nvar ok = 1;\n'
+        res_clean = self.scan('ext.js', clean_js)
+        self.assertEqual(0, res_clean.returncode, res_clean.stdout + res_clean.stderr)
+        self.assertIn('0 error(s), 0 warning(s)', res_clean.stdout)
+        bad_js = 'var v = obj?.prop;\n'
+        res_bad = self.scan('ext.js', bad_js)
+        self.assertEqual(1, res_bad.returncode, res_bad.stdout + res_bad.stderr)
+        self.assertIn('optional chaining', res_bad.stdout)
+
+
+class TestUpstreamCheckpointVerifier(unittest.TestCase):
+    SCRIPT = pathlib.Path(__file__).resolve().parents[2] / '.codex/skills/upstream-integration-governor/scripts/verify_upstream_checkpoint.sh'
+
+    def test_rejects_plans_reference_and_broken_doc_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            doc = pathlib.Path(directory) / 'assessment.md'
+            doc.write_text(chr(10).join([
+                '# Assessment',
+                '## Checkpoint 1: test',
+                '- Recovery anchor: ' + 'a' * 40,
+                '- Next action: inspect [missing](DOES-NOT-EXIST.md) and plans/parallel.md',
+            ]) + chr(10), encoding='utf-8')
+            res = subprocess.run(['bash', str(self.SCRIPT), str(doc)],
+                                 capture_output=True, text=True, check=False)
+            self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+            self.assertIn('plans/', res.stderr)
+            self.assertIn('DOES-NOT-EXIST.md', res.stderr)
+
 if __name__ == '__main__':
     unittest.main()
