@@ -32,18 +32,19 @@ public class TimeshiftPlayer extends ForwardingSimpleBasePlayer {
     protected State getState() {
         State state = super.getState();
         if (timeshift == null || !timeshift.isActive()) return state;
-        List<MediaItemData> playlist = state.getPlaylist();
-        MediaItem currentItem = getPlayer().getCurrentMediaItem();
+        Player wrapped = getPlayer();
+        MediaItem currentItem = wrapped.getCurrentMediaItem();
         if (currentItem == null) currentItem = MediaItem.EMPTY;
         long start = timeshift.getWindowStartMs();
         long duration = timeshift.getDuration();
         long durationUs = Util.msToUs(duration);
-        MediaItemData baseItem = playlist.isEmpty()
-                ? new MediaItemData.Builder(windowUid).setMediaItem(currentItem).build()
-                : playlist.get(0);
-        MediaItemData item = baseItem.buildUpon()
-                .setUid(windowUid)
+        // Build directly without state.getPlaylist(): Media3 throws when materializing a finished
+        // VOD HLS timeline that has #EXT-X-PROGRAM-DATE-TIME (windowStartTimeMs) with null liveConfiguration.
+        MediaItemData item = new MediaItemData.Builder(windowUid)
                 .setMediaItem(currentItem)
+                .setTracks(wrapped.getCurrentTracks())
+                .setMediaMetadata(wrapped.getMediaMetadata())
+                .setManifest(wrapped.getCurrentManifest())
                 .setLiveConfiguration(MediaItem.LiveConfiguration.UNSET)
                 .setIsDynamic(true)
                 .setIsSeekable(true)

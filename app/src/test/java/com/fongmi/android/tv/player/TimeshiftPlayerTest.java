@@ -269,4 +269,51 @@ public class TimeshiftPlayerTest {
             playback.clear();
         }
     }
+
+    @Test
+    public void finishedReplayWithProgramDateTimeTimelineDoesNotCrashGetState() throws Exception {
+        AtomicLong now = new AtomicLong(100_000L);
+        MediaItem replayItem = MediaItem.fromUri("https://media.test/replay.m3u8");
+        // Mirrors ExoPlayer HlsMediaSource for a VOD replay playlist containing both
+        // #EXT-X-PROGRAM-DATE-TIME (windowStartTimeMs != TIME_UNSET) and #EXT-X-ENDLIST (liveConfiguration == null).
+        Timeline vodWithPdtTimeline = new androidx.media3.exoplayer.source.SinglePeriodTimeline(
+                /* presentationStartTimeMs= */ 50_000L,
+                /* windowStartTimeMs= */ 50_000L,
+                /* elapsedRealtimeEpochOffsetMs= */ C.TIME_UNSET,
+                /* periodDurationUs= */ 6_000_000L,
+                /* windowDurationUs= */ 6_000_000L,
+                /* windowPositionInPeriodUs= */ 0L,
+                /* windowDefaultStartPositionUs= */ 0L,
+                /* isSeekable= */ true,
+                /* isDynamic= */ false,
+                /* suppressPositionProjection= */ false,
+                /* manifest= */ null,
+                /* mediaItem= */ replayItem,
+                /* liveConfiguration= */ null);
+        TimeshiftPlaybackTest.TestPlayer raw = new TimeshiftPlaybackTest.TestPlayer();
+        raw.position = 2_000L;
+        raw.buffered = 4_000L;
+        raw.item = replayItem;
+        raw.refresh();
+        Player pdtPlayer = new ForwardingPlayer(raw) {
+            @Override public Timeline getCurrentTimeline() { return vodWithPdtTimeline; }
+            @Override public MediaItem getCurrentMediaItem() { return replayItem; }
+        };
+        PlaySpec spec = TimeshiftPlaybackTest.spec("https://provider.test/resolve?time={time}");
+        try (TimeshiftPlaybackTest.ControlledCalls calls = new TimeshiftPlaybackTest.ControlledCalls()) {
+            TimeshiftPlayback playback = new TimeshiftPlayback(new TimeshiftPlayback.Host() {
+                @Override public Player getPlayer() { return pdtPlayer; }
+                @Override public Object getPlaybackOwner() { return spec; }
+                @Override public void applyTimeshift(Result result) { }
+            }, calls, now::get, App::post);
+            TimeshiftPlayer wrapper = new TimeshiftPlayer(pdtPlayer, playback);
+            playback.start(spec);
+            wrapper.refresh();
+            ShadowLooper.shadowMainLooper().idle();
+            assertEquals(60_000L, wrapper.getDuration());
+            assertEquals(12_000L, wrapper.getCurrentPosition());
+            assertEquals(replayItem, wrapper.getCurrentMediaItem());
+            playback.clear();
+        }
+    }
 }

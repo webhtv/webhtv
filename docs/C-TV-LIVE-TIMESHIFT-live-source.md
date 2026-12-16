@@ -12,10 +12,10 @@
 - Baseline: Silent1566@f075e5eacede59f77d1469ee96fa7b0b046773ba; 2026-12-16 15:25 CST; initial dirty paths: none. At this checkpoint origin/Silent1566 matches HEAD.
 - Authority: 用户续办直播时移及直播源兼容，当前明确无需询问审批；已选择推荐的 JSON timeshift 契约。新提交不自动推送，不覆盖正常设备安装或清数据。
 - Scope: 三个实现边界（含终审后扩展接入的 PlaybackActivity.java）、8 组定向测试，本文与父评估索引；task_guard C-TV-LIVE-TIMESHIFT/upstream。
-- Completed: 数据、运行时与双端控制均已完成两轮收敛并通过独立只读终审（timeshift-final-review: ready，首轮 8 项缺陷全部闭合）；Lead 联合双端 Java 编译、Leanback 134 项（含 4 项反向 flavor Assume 跳过）与 Mobile 62 项（含 11 项反向 flavor Assume 跳过）定向测试、仓库不变量与 34 项治理单测全部通过。
-- Unverified: 未执行真实线上时移服务商联调、真机/遥控器 Exo/MPV/IJK 解码与长播稳定性、或全量 Gradle/native ABI 矩阵；不据此声称真机或通用服务商兼容已验证。
-- Risks: 所有审查中发现的 8 项生产/测试缺陷均已定向修补并经复审闭合，无已知未路由阻塞。
-- Next action: 执行 task_guard.sh finish 原子提交并创建本地注释 recovery 标签；不自动推送。
+- Completed: 基础实现已提交 `05a2a2cb8b320adebbe3ead9f5140571ea2d0472`（标签 `recovery/C-TV-LIVE-TIMESHIFT/20261216235536-05a2a2cb8b32`）；随后在 5561 模拟器双端真机测试中暴露并修复了带 `#EXT-X-PROGRAM-DATE-TIME` + `#EXT-X-ENDLIST` 的回放 HLS 触发 Media3 `SimpleBasePlayer$State.getPlaylist()` 崩溃的真实缺陷，双端 5561 模拟器实测与回归测试全部通过。
+- Unverified: 未执行真实线上时移服务商联调、遥控器物理按键/长播稳定性、MPV/IJK 真机解码路径或全量 Gradle/native ABI 矩阵；不据此外推。
+- Risks: 模拟器暴露的 `TimeshiftPlayer.getState()` PDT 回放崩溃已定向修复并补充 JVM + 双端真机回归，无已知未路由阻塞。
+- Next action: 执行 quick-fix 原子提交与注释 recovery 标签，交付 5561 双端实测结果；不自动推送。
 
 ## Settled decisions and global constraints
 
@@ -113,6 +113,20 @@ Next action: collect runtime's successful compilation and behavior verification,
 - Scoped re-review (`timeshift-final-review`) returned `status: ready` with all 8 findings verified closed and zero remaining blockers.
 - Upstream provenance: FongMi/TV `43bf0b0f1d4673a81c815d72df50e547bb4bc4e6` and `939747b3f174aef9f9b91e6b7b1a71117104eed2` (adapted narrowly to WebHTV; no dependency, lockfile, ABI, or native binary changes).
 - Uncovered verification explicitly kept out of scope: real provider live/timeshift endpoints, on-device/remote Exo/MPV/IJK decoding & long-play stability, full Gradle/native ABI matrix. No push or device installation performed.
+
+## Checkpoint 4 — 2026-12-17 01:05 CST / 5561 模拟器双端实机验证与 PDT 崩溃修复
+
+- 测试环境：ADB `192.168.50.3:5561`（HD1910，Android API 28，x86_64 + ARM64 兼容），独立隔离包 `com.fongmi.android.tv.timeshiftproof` + `.test`（经 `aapt2` 验证包名；`com.silent.android.webhtv` 未覆盖、未清数据），主机双源环回 HTTP 服务（18971/18972，经 `adb reverse` 接入）与 `ffmpeg` 合成的 H.264/AAC HLS 直播流与回放流（含 `#EXT-X-PROGRAM-DATE-TIME` + `#EXT-X-ENDLIST`）。证据保存在 `/tmp/webhtv-live-timeshift-emulator-20261217/evidence/`。
+- **模拟器暴露的真实生产缺陷（已修复）**：在 5561 模拟器实测进入带 `#EXT-X-PROGRAM-DATE-TIME` 与 `#EXT-X-ENDLIST` 的回放 HLS 时，ExoPlayer 产生的 `Timeline.Window` 同时具备 `windowStartTimeMs != C.TIME_UNSET` 与 `liveConfiguration == null`，导致 `TimeshiftPlayer.getState()` 调用 `state.getPlaylist()` 触发 Media3 `IllegalArgumentException: windowStartTimeMs can only be set if liveConfiguration != null` 进程崩溃。
+- **TDD 修复 (`C-TV-LIVE-TIMESHIFT-FIX-PDT`)**：
+  - 先在 `TimeshiftPlayerTest#finishedReplayWithProgramDateTimeTimelineDoesNotCrashGetState` 精准复现 `IllegalArgumentException`（RED：`/tmp/webhtv-live-timeshift-pdt-red.log`）。
+  - 最小修复 `TimeshiftPlayer.java`：不再调用 `state.getPlaylist()` 物化底层 VOD 窗口，直接基于 `getPlayer()` 的 `currentMediaItem` / `currentTracks` / `mediaMetadata` / `currentManifest` 构造合成的时移 `MediaItemData`。
+  - 双 flavor JVM 回归全绿（`/tmp/webhtv-live-timeshift-pdt-final-jvm.log`，`BUILD SUCCESSFUL in 49s`：`TimeshiftPlayerTest`、`TimeshiftPlaybackTest`、`PlayerManagerTimeshiftTest`、`LiveTimeshiftControlTest`）；`check_repo_invariants.py`、`test_agent_verification.py`（34/34 OK）均通过。
+- **5561 模拟器双端真机验收结果（修复后）**：
+  - **Leanback ARM64 Debug**：`OK (4 tests)`，耗时 `10.968s`（`/tmp/webhtv-live-timeshift-emulator-20261217/evidence/leanback-instrument-3.log`）。
+  - **Mobile ARM64 Debug**：`OK (4 tests)`，耗时 `10.518s`（`/tmp/webhtv-live-timeshift-emulator-20261217/evidence/mobile-instrument-3.log`）。
+  - 实测覆盖项：1) JSON 直播源（Basic 认证 + `LiveParser` → 收藏克隆 → `LiveApi` → `PlaySpec` → `PlaybackService` + `ExoPlayerEngine`）离屏 Surface 渲染真实首帧、`MediaController` 与 `CustomSeekView` 同步呈现 ~02:00 滑动窗口、`controller.seekTo(30_000L)` 切入带 PDT 的回放流并渲染新首帧、`controller.seekToDefaultPosition()` 发 `{time}=0` 返回直播流并渲染首帧；2) 302 跨源重定向至 18972 返回 401 时不泄露 `Authorization` 与 `Cookie`，且原直播继续播放；3) EPG 回看清除 `timeshift` 且按 VOD 可 seek，普通无时移直播不可 seek；4) 慢解析途中调用 `stop()` 取消在途请求，3s 后保持 `STATE_IDLE` 不误启播。
+- 清理核验：已卸载 `com.fongmi.android.tv.timeshiftproof` 与 `.test`，撤除 18971/18972 `adb reverse`，确认 `com.silent.android.webhtv` 完好。
 
 ## Rollback and delivery
 
