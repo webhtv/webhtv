@@ -248,6 +248,16 @@ public final class LegadoBookService {
 
     public static String chapterContent(ReaderBook book, int index) throws Exception {
         if (book == null || index < 0 || index >= book.chapterCount()) throw new IllegalArgumentException("章节不存在");
+        // 阅读侧请求打标记：整本缓存的循环会在这里让路，避免和读者抢同一个书源站点
+        ReaderCacheSession.beginRead();
+        try {
+            return chapterContentLocked(book, index);
+        } finally {
+            ReaderCacheSession.endRead();
+        }
+    }
+
+    private static String chapterContentLocked(ReaderBook book, int index) throws Exception {
         String cached = LegadoOfflineCache.read(book.id, index);
         // 旧版本可能把只含 <br>/空白的内容写进缓存；这种缓存必须丢弃重拉，否则永远显示空白。
         if (!blankContent(cached)) return cached;

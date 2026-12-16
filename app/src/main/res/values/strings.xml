@@ -3552,6 +3552,12 @@
     <string name="reader_source_loading_book">Loading book…</string>
     <string name="reader_source_in_shelf">Already in bookshelf</string>
     <string name="reader_cache_running_short">Caching…</string>
+    <string name="reader_cache_parallel_limit">This source is already caching a book. One book per source at a time.</string>
+    <string name="reader_cache_stop_confirm">Cached %1$d / %2$d. Stop after the chapter currently being cached finishes?</string>
+    <string name="reader_cache_stop_now">Stop after this chapter</string>
+    <string name="reader_cache_stopping">Waiting for the current chapter to finish…</string>
+    <string name="reader_cache_stopped">Cache stopped: %1$d / %2$d</string>
+    <string name="reader_shelf_cache_stopping">Stopping %1$d/%2$d</string>
     <string name="reader_source_loading">Loading sources…</string>
     <string name="replace_rule_title">替换净化</string>
     <string name="replace_rule_import">导入</string>

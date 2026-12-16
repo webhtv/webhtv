@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
-import android.widget.Toast;
 
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.viewbinding.ViewBinding;
@@ -40,6 +39,16 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     private static final int REQUEST_PICK_FILE = 1001;
     private static final int REQUEST_PICK_SOURCE = 1002;
     private static final ExecutorService IMPORT_EXECUTOR = Executors.newSingleThreadExecutor();
+    /**
+     * 整本缓存的线程池：不同书源的书各占一条线程同时缓存，不设上限（同一书源仍由
+     * {@link ReaderCacheSession#start} 拦成单个任务，避免同站点并发被限速/封 IP）。
+     * 不跟 IMPORT_EXECUTOR 共用，否则「一边导入一边缓存」又会互相排队。
+     */
+    private static final ExecutorService CACHE_EXECUTOR = Executors.newCachedThreadPool(r -> {
+        Thread thread = new Thread(r, "reader-cache");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private ActivityReaderShelfBinding mBinding;
     private ReaderBookAdapter mAdapter;
@@ -115,17 +124,54 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         @Override
         public void run() {
             if (!pollingCache) return;
-            String running = ReaderCacheSession.runningBookId();
-            if (running == null) {
-                // 缓存结束：把书架统计与「已缓存」标签落实下来，然后停止轮询
+            java.util.List<String> running = ReaderCacheSession.runningBookIds();
+            if (running.isEmpty()) {
+                // 全部缓存结束：把书架统计与「已缓存」标签落实下来，然后停止轮询
                 pollingCache = false;
                 if (!isFinishing() && !isDestroyed()) refresh();
                 return;
             }
-            if (mAdapter != null) mAdapter.notifyCache(running);
+            // 多本并行时要逐行刷新，只刷 runningBookId() 会漏掉同时在跑的其它书
+            if (mAdapter != null) for (String id : running) mAdapter.notifyCache(id);
             mBinding.recycler.postDelayed(this, 600);
         }
     };
+
+    /* ---------------- 页面提示（Snackbar） ---------------- */
+
+    /**
+     * 书架页提示统一走 Snackbar。
+     *
+     * 系统 Toast 在这台设备上是不带底色的浮字，和书架列表的文字叠在一起根本看不清；
+     * Snackbar 有实心底板、贴在页面底部，不会和列表内容糊在一起。
+     */
+    private void toast(CharSequence text) {
+        showBar(text, com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
+    }
+
+    private void toast(int resId) {
+        showBar(getString(resId), com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
+    }
+
+    private void toastLong(CharSequence text) {
+        showBar(text, com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+    }
+
+    private void toastLong(int resId) {
+        showBar(getString(resId), com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+    }
+
+    private void showBar(CharSequence text, int duration) {
+        if (text == null || isFinishing() || isDestroyed()) return;
+        View root = mBinding.getRoot();
+        // 导入/缓存回调大多已经 runOnUiThread，但调用方可能来自后台线程，
+        // Snackbar 只能在主线程 show，这里统一兜住。
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            root.post(() -> showBar(text, duration));
+            return;
+        }
+        com.google.android.material.snackbar.Snackbar.make(root, text, duration).show();
+    }
 
     private void refresh() {
         List<ReaderBook> books = ReaderBookStore.get().recent(500);
@@ -225,7 +271,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
 
     private void deleteSelected() {
         if (selectedIds.isEmpty()) {
-            Toast.makeText(this, R.string.reader_shelf_select_none, Toast.LENGTH_SHORT).show();
+            toast(R.string.reader_shelf_select_none);
             return;
         }
         List<ReaderBook> targets = new ArrayList<>();
@@ -246,7 +292,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
                         selectedIds.clear();
                         selectionMode = false;
                         refresh();
-                        Toast.makeText(this, R.string.reader_shelf_deleted, Toast.LENGTH_SHORT).show();
+                        toast(R.string.reader_shelf_deleted);
                     });
                 }))
                 .show();
@@ -293,12 +339,12 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
                 mBinding.loading.setVisibility(View.GONE);
                 if (result.books().isEmpty()) {
                     String error = result.errors().isEmpty() ? getString(R.string.reader_shelf_import_none) : result.errors().get(0);
-                    Toast.makeText(this, getString(R.string.reader_shelf_import_failed, error), Toast.LENGTH_LONG).show();
+                    toastLong(getString(R.string.reader_shelf_import_failed, error));
                     return;
                 }
                 int chapters = 0;
                 for (ReaderBook book : result.books()) chapters += book.chapterCount();
-                Toast.makeText(this, getString(R.string.reader_shelf_import_result, result.books().size(), chapters), Toast.LENGTH_LONG).show();
+                toastLong(getString(R.string.reader_shelf_import_result, result.books().size(), chapters));
                 refresh();
             });
         });
@@ -317,15 +363,15 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
                     mBinding.loading.setVisibility(View.GONE);
                     String text = "导入书单：新增 " + result.added + "，更新 " + result.updated
                             + (result.skipped > 0 ? "，跳过 " + result.skipped + "（书源不存在）" : "");
-                    Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+                    toastLong(text);
                     refresh();
                 });
             } catch (Throwable e) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     mBinding.loading.setVisibility(View.GONE);
-                    Toast.makeText(this, "导入书单失败：" + (e.getMessage() == null
-                            ? e.getClass().getSimpleName() : e.getMessage()), Toast.LENGTH_LONG).show();
+                    toastLong("导入书单失败：" + (e.getMessage() == null
+                            ? e.getClass().getSimpleName() : e.getMessage()));
                 });
             }
         });
@@ -337,7 +383,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
 
     private void openSearch() {
         if (LegadoSourceStore.get().count() == 0) {
-            Toast.makeText(this, R.string.reader_source_no_source, Toast.LENGTH_SHORT).show();
+            toast(R.string.reader_source_no_source);
             return;
         }
         startActivity(new Intent(this, LegadoSearchActivity.class));
@@ -353,16 +399,16 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     mBinding.loading.setVisibility(View.GONE);
-                    Toast.makeText(this, getString(R.string.reader_source_import_result,
-                            result.added, result.updated, result.skipped), Toast.LENGTH_LONG).show();
+                    toastLong(getString(R.string.reader_source_import_result,
+                            result.added, result.updated, result.skipped));
                     openSources();
                 });
             } catch (Throwable e) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     mBinding.loading.setVisibility(View.GONE);
-                    Toast.makeText(this, getString(R.string.reader_source_import_failed,
-                            e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()), Toast.LENGTH_LONG).show();
+                    toastLong(getString(R.string.reader_source_import_failed,
+                            e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
                 });
             }
         });
@@ -371,8 +417,24 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     @Override
     public void onCacheClick(ReaderBook book) {
         if (book == null || !book.isLegado()) return;
-        if (ReaderCacheSession.isRunning()) {
-            Toast.makeText(this, R.string.reader_cache_running_short, Toast.LENGTH_SHORT).show();
+        // 这本书正在缓存 → 点按钮＝收尾：把正在缓存的这一章缓存完就停。
+        // 别的书在缓存不影响这本书：不同书源可以再起一个缓存线程并行跑，同一书源会被 start() 拦住。
+        if (ReaderCacheSession.isRunning(book.id)) {
+            if (ReaderCacheSession.stopRequested(book.id)) {
+                toast(R.string.reader_cache_stopping);
+                return;
+            }
+            new WebHtvAlertDialogBuilder(this)
+                    .setTitle(book.title == null ? "缓存" : book.title)
+                    .setMessage(getString(R.string.reader_cache_stop_confirm,
+                            ReaderCacheSession.done(book.id), ReaderCacheSession.total(book.id)))
+                    .setPositiveButton(R.string.reader_cache_stop_now, (d, which) -> {
+                        ReaderCacheSession.requestStop(book.id);
+                        mAdapter.notifyCache(book.id);
+                        toast(R.string.reader_cache_stopping);
+                    })
+                    .setNegativeButton(R.string.dialog_cancel, null)
+                    .show();
             return;
         }
         // 磁盘上的真实缓存数才是「缓存到哪了」的依据，书架里的统计字段可能还没刷新
@@ -405,7 +467,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
 
     private void clearCache(ReaderBook book) {
         LegadoOfflineCache.clear(book.id);
-        Toast.makeText(this, "已清除缓存", Toast.LENGTH_SHORT).show();
+        toast("已清除缓存");
         refresh();
     }
 
@@ -416,23 +478,29 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     private void cacheAll(ReaderBook book) {
         int total = book.chapterCount();
         if (total <= 0) {
-            Toast.makeText(this, R.string.reader_shelf_cache_empty, Toast.LENGTH_SHORT).show();
+            toast(R.string.reader_shelf_cache_empty);
             return;
         }
         if (LegadoOfflineCache.cachedCount(book.id) >= total) {
-            Toast.makeText(this, R.string.reader_cache_full, Toast.LENGTH_SHORT).show();
+            toast(R.string.reader_cache_full);
             refresh();
             return;
         }
-        ReaderCacheSession.start(book.id, total);
+        if (!ReaderCacheSession.start(book.id, book.sourceId, total)) {
+            // 这本书已在缓存，或它所属的书源已经有一个缓存任务在跑（同源并发容易被封）
+            toast(ReaderCacheSession.isRunning(book.id)
+                    ? R.string.reader_cache_running_short
+                    : R.string.reader_cache_parallel_limit);
+            return;
+        }
         mAdapter.notifyDataSetChanged();
         startCachePolling();
-        IMPORT_EXECUTOR.execute(() -> {
+        CACHE_EXECUTOR.execute(() -> {
             int done;
             String error = null;
             try {
                 done = LegadoOfflineCache.cacheAll(book, (finished, count) -> {
-                    ReaderCacheSession.update(finished, count);
+                    ReaderCacheSession.update(book.id, finished, count);
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         mAdapter.notifyCache(book.id);
@@ -445,13 +513,16 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
             }
             final int finished = done;
             final String failure = error;
-            ReaderCacheSession.finish();
+            // 停止标记要在 finish() 之前取走：finish 会把它清掉
+            final boolean stopped = ReaderCacheSession.stopRequested(book.id);
+            ReaderCacheSession.finish(book.id);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 refresh();
-                if (failure != null) Toast.makeText(this, getString(R.string.reader_cache_failed, failure), Toast.LENGTH_LONG).show();
-                else if (finished >= total) Toast.makeText(this, getString(R.string.reader_cache_done, finished), Toast.LENGTH_SHORT).show();
-                else Toast.makeText(this, getString(R.string.reader_cache_partial, finished, total), Toast.LENGTH_LONG).show();
+                if (stopped) toast(getString(R.string.reader_cache_stopped, finished, total));
+                else if (failure != null) toastLong(getString(R.string.reader_cache_failed, failure));
+                else if (finished >= total) toast(getString(R.string.reader_cache_done, finished));
+                else toastLong(getString(R.string.reader_cache_partial, finished, total));
             });
         });
     }
@@ -468,7 +539,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
                     LegadoOfflineCache.clear(book.id);
                     ReaderHistory.deleteBook(book);
                     refresh();
-                    Toast.makeText(this, R.string.reader_shelf_deleted, Toast.LENGTH_SHORT).show();
+                    toast(R.string.reader_shelf_deleted);
                 })
                 .show();
     }
@@ -493,7 +564,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         com.fongmi.android.tv.reader.source.LegadoSource source =
                 LegadoSourceStore.get().find(book.sourceId);
         if (source == null) {
-            Toast.makeText(this, R.string.reader_source_no_source, Toast.LENGTH_SHORT).show();
+            toast(R.string.reader_source_no_source);
             return;
         }
         LegadoBookService.BookItem item = new LegadoBookService.BookItem();
@@ -522,8 +593,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     mBinding.loading.setVisibility(View.GONE);
-                    Toast.makeText(this, e.getMessage() == null ? "目录读取失败" : e.getMessage(),
-                            Toast.LENGTH_LONG).show();
+                    toastLong(e.getMessage() == null ? "目录读取失败" : e.getMessage());
                 });
             }
         });

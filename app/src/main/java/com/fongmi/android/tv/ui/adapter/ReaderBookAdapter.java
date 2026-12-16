@@ -119,13 +119,16 @@ public class ReaderBookAdapter extends RecyclerView.Adapter<ReaderBookAdapter.Ho
     private void bindCache(Holder holder, ReaderBook book) {
         int total = book.chapterCount();
         boolean running = ReaderCacheSession.isRunning(book.id);
-        int done = running ? ReaderCacheSession.done() : Math.min(book.cachedChapters, Math.max(0, total));
-        int totalForBar = running ? Math.max(1, ReaderCacheSession.total()) : Math.max(0, total);
+        int done = running ? ReaderCacheSession.done(book.id) : Math.min(book.cachedChapters, Math.max(0, total));
+        int totalForBar = running ? Math.max(1, ReaderCacheSession.total(book.id)) : Math.max(0, total);
         holder.binding.cacheBar.setVisibility(running ? View.VISIBLE : View.GONE);
         if (running) {
             holder.binding.cacheBar.setMax(Math.max(1, totalForBar));
             holder.binding.cacheBar.setProgress(Math.min(done, Math.max(1, totalForBar)));
-            holder.binding.cache.setText(done + "/" + totalForBar);
+            // 用户已经要求收尾时把按钮文案切成「停止中」，不然进度一直涨会让人以为停不下来
+            holder.binding.cache.setText(ReaderCacheSession.stopRequested(book.id)
+                    ? holder.binding.cache.getContext().getString(R.string.reader_shelf_cache_stopping, done, totalForBar)
+                    : done + "/" + totalForBar);
         } else if (total > 0 && book.cachedChapters >= total) {
             holder.binding.cache.setText(R.string.reader_shelf_cached);
         } else if (book.cachedChapters > 0) {

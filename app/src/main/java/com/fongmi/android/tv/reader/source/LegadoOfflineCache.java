@@ -106,6 +106,9 @@ public final class LegadoOfflineCache {
         int total = book.chapterCount();
         int done = 0;
         for (int i = 0; i < total; i++) {
+            // 每章开跑之前先让路：阅读侧正文请求（含用户切章、翻页预取）没落地就等着，
+            // 用户点了「完成本章后停止」则直接在这里收尾，不再开下一章。
+            if (!ReaderCacheSession.awaitReaderIdle(book.id)) break;
             if (!hasChapter(book.id, i)) {
                 try {
                     String content = LegadoBookService.downloadChapter(book, i);

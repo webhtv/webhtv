@@ -3541,5 +3541,11 @@
     <string name="reader_source_loading_book">正在加载书籍…</string>
     <string name="reader_source_in_shelf">已在书架中</string>
     <string name="reader_cache_running_short">正在缓存…</string>
+    <string name="reader_cache_parallel_limit">同一书源同时只缓存一本，等这本缓存完再加</string>
+    <string name="reader_cache_stop_confirm">已缓存 %1$d / %2$d 章。把正在缓存的这一章缓存完就停止？</string>
+    <string name="reader_cache_stop_now">完成本章后停止</string>
+    <string name="reader_cache_stopping">正在等当前章节缓存完…</string>
+    <string name="reader_cache_stopped">已停止缓存：%1$d / %2$d</string>
+    <string name="reader_shelf_cache_stopping">停止中 %1$d/%2$d</string>
     <string name="reader_source_loading">正在读取书源…</string>
 </resources>
