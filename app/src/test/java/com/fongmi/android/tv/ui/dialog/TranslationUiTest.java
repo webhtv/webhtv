@@ -25,6 +25,7 @@ import com.fongmi.android.tv.setting.SubtitleTranslationSetting;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.utils.Prefers;
 
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -54,7 +55,7 @@ public class TranslationUiTest {
     @Config(sdk = 28, application = DanmakuSettingTest.TestApp.class, qualifiers = "zh-rCN-w360dp-h640dp-night-420dpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void captureMobileTranslationDialogs() throws Exception {
-        if (Util.isLeanback()) return;
+        Assume.assumeFalse("Mobile screenshot must run in mobile flavor", Util.isLeanback());
         captureTrackTranslation("track-translation-mobile-zh-night.png", 360, 560, false);
         captureTranslationServices("translation-services-mobile-zh-night.png", 360, 560, false);
     }
@@ -63,7 +64,7 @@ public class TranslationUiTest {
     @Config(sdk = 28, application = DanmakuSettingTest.TestApp.class, qualifiers = "zh-rCN-w600dp-h480dp-night-420dpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void captureLeanbackTranslationDialogs() throws Exception {
-        if (!Util.isLeanback()) return;
+        Assume.assumeTrue("Leanback screenshot must run in leanback flavor", Util.isLeanback());
         captureTrackTranslation("track-translation-leanback-zh-night.png", 420, 480, true);
         captureTranslationServices("translation-services-leanback-zh-night.png", 520, 480, true);
     }

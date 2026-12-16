@@ -36,3 +36,4 @@ Run `python3 scripts/check_repo_invariants.py` and `python3 -m unittest discover
 | Rule | Enforcement |
 | --- | --- |
 | Checkpoint verification must work with declared base commands, without optional developer tools. | `TestUpstreamCheckpointVerifier` runs valid and invalid inputs with an isolated executable PATH; the same suite runs locally and in CI. |
+| Flavor-specific UI tests must use explicit assumptions instead of silent early returns. | `check_no_silent_flavor_test_returns` rejects `Util.isLeanback()` early returns in `@Test` methods; opposite-flavor tests must report skipped. |

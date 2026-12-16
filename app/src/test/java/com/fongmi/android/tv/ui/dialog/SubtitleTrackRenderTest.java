@@ -25,6 +25,7 @@ import com.fongmi.android.tv.ui.adapter.TrackAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.Util;
 
+import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -46,7 +47,7 @@ public class SubtitleTrackRenderTest {
     @Config(sdk = 28, application = DanmakuSettingTest.TestApp.class, qualifiers = "zh-rCN-w360dp-h640dp-night-420dpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void captureMobileNarrowTrackAfter() throws Exception {
-        if (Util.isLeanback()) return;
+        Assume.assumeFalse("Mobile screenshot must run in mobile flavor", Util.isLeanback());
         captureTrack("track-mobile-zh-night-after.png", 360, 640, false);
     }
 
@@ -54,7 +55,7 @@ public class SubtitleTrackRenderTest {
     @Config(sdk = 28, application = DanmakuSettingTest.TestApp.class, qualifiers = "zh-rCN-w600dp-h480dp-night-420dpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void captureLeanbackTrackAfter() throws Exception {
-        if (!Util.isLeanback()) return;
+        Assume.assumeTrue("Leanback screenshot must run in leanback flavor", Util.isLeanback());
         captureTrack("track-leanback-zh-night-after.png", 600, 480, true);
     }
 

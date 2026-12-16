@@ -84,6 +84,39 @@ class TestSourceSetDependencies(unittest.TestCase):
         self.assertEqual(0, code)
 
 
+class TestFlavorTestCoverage(unittest.TestCase):
+    def test_rejects_silent_flavor_return_in_all_test_source_sets(self):
+        for source_set in ('test', 'testLeanback', 'testMobile', 'androidTest'):
+            for condition in ('Util.isLeanback()', '!Util.isLeanback()'):
+                with self.subTest(source_set=source_set, condition=condition):
+                    source = '@org.junit.Test public void renders() { if (' + condition + ') { return; } }'
+                    code, message = TestSourceSetDependencies().check(source_set, source)
+                    self.assertEqual(1, code)
+                    self.assertIn('RegressionTest.java', message)
+                    self.assertIn('renders', message)
+                    self.assertIn('Assume', message)
+                    self.assertNotIn('RuntimeEnvironment.setQualifiers', message)
+
+    def test_accepts_variant_aware_assertions_and_explicit_assumptions(self):
+        for body in ('assertTrue(Util.isLeanback());',
+                     'Assume.assumeTrue(Util.isLeanback()); assertTrue(visible);'):
+            code, _ = TestSourceSetDependencies().check('test', '@Test public void renders() { ' + body + ' }')
+            self.assertEqual(0, code)
+
+    def test_ignores_helpers_comments_and_string_literals(self):
+        source = chr(10).join([
+            'public void helper() { if (Util.isLeanback()) return; }',
+            '@Test public void renders() {',
+            '// if (Util.isLeanback()) return;',
+            '/* if (!Util.isLeanback()) return; */',
+            'String example = "if (Util.isLeanback()) return;";',
+            'assertTrue(visible);',
+            '}',
+        ])
+        code, _ = TestSourceSetDependencies().check('test', source)
+        self.assertEqual(0, code)
+
+
 class TestRenderersFactorySecondaryForwarding(unittest.TestCase):
     def check_main(self, rel_path: str, source: str) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as directory:
