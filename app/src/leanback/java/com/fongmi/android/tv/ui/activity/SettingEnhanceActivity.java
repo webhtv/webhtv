@@ -163,7 +163,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         safeSet("siteName", mBinding.siteNameText, () -> getString(R.string.setting_site_name_summary, SiteNameStore.count()));
         safeSet("audioSource", mBinding.audioSourceText, () -> getSwitch(!AudioConfig.objectFrom(Setting.getAudioConfig()).getDisplayRules().isEmpty()));
         safeSet("shortDramaSource", mBinding.shortDramaSourceText, () -> getSwitch(!ShortDramaConfig.objectFrom(Setting.getShortDramaConfig()).getDisplayRules().isEmpty()));
-        safeSet("debugLog", mBinding.debugLogText, () -> getSwitch(Setting.isDebugLog()));
+        safeSet("debugLog", mBinding.debugLogText, () -> DebugLogDialog.summary(this));
         safeSet("siteHealthSort", mBinding.siteHealthSortText, this::getSiteHealthText);
         safeSet("webHomeExtension", mBinding.webHomeExtensionText, () -> {
             WebHomeExtensionRegistry.Snapshot webHomeExtension = WebHomeExtensionRegistry.get().snapshot();
@@ -285,10 +285,7 @@ public class SettingEnhanceActivity extends BaseActivity {
     }
 
     private void setDebugLog(View view) {
-        Setting.putDebugLog(!Setting.isDebugLog());
-        setSummary(mBinding.debugLogText, getSwitch(Setting.isDebugLog()));
-        if (!Setting.isDebugLog()) return;
-        DebugLogDialog.show(this);
+        DebugLogDialog.show(this, this::setText);
     }
 
     private void setSiteName(View view) {

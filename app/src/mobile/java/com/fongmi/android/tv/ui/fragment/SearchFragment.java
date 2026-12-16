@@ -49,6 +49,7 @@ import com.fongmi.android.tv.ui.custom.CustomTextListener;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.SearchScopePolicy;
 import com.fongmi.android.tv.utils.SearchSuggest;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.net.OkHttp;
@@ -149,7 +150,7 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
 
     @Override
     protected void initView() {
-        mCurrentSite = !TextUtils.isEmpty(getSiteKey());
+        mCurrentSite = SearchScopePolicy.shouldDefaultToCurrentSite(getSiteKey(), Setting.isAggregateSearch(), getHome());
         mGroup = "";
         setRecyclerView();
         checkKeyword();

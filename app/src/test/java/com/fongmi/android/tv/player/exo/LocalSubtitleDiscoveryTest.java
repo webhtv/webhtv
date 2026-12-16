@@ -160,7 +160,7 @@ public class LocalSubtitleDiscoveryTest {
         spec.setSub(manual);
         assertEquals(1, exoTracks(spec).size());
         assertEquals(Uri.parse(manual.getUrl()), exoTracks(spec).get(0).uri);
-        assertEquals(C.SELECTION_FLAG_DEFAULT | C.SELECTION_FLAG_FORCED, exoTracks(spec).get(0).selectionFlags);
+        assertEquals(C.SELECTION_FLAG_FORCED, exoTracks(spec).get(0).selectionFlags);
     }
 
     @Test

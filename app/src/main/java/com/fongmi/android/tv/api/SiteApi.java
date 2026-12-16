@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.api;
 
+import android.net.Uri;
 import android.os.SystemClock;
 import android.text.TextUtils;
 
@@ -18,6 +19,7 @@ import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.event.CatWebEvent;
 import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.player.PlaybackInputDiagnostics;
+import com.fongmi.android.tv.player.danmaku.DanmakuUrlPolicy;
 import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy;
 import com.fongmi.android.tv.player.exo.LocalProxyPreloadTask;
@@ -35,6 +37,7 @@ import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Prefers;
 import com.github.catvod.utils.Util;
+import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -46,6 +49,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
@@ -56,6 +60,8 @@ public class SiteApi {
 
     public static final String PUSH = "push_agent";
     public static final String PREPARED_TRANSPORT = "com.fongmi.android.tv.extra.PREPARED_TRANSPORT";
+    private static final Pattern PIC_HEADERS = Pattern.compile("@(?:Headers|Cookie|Referer|User-Agent)=");
+    private static final Pattern URI_SCHEME = Pattern.compile("[a-zA-Z][a-zA-Z0-9+.-]*:");
     private static final Map<Result, Boolean> PREPARED_MEDIA = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final Map<PreparedVodPlayer, Boolean> RAW_ONLY_PREPARED = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final Map<PreparedVodPlayer, LocalProxyPreloadPolicy.Origin> LOCAL_PROXY_RAW = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
@@ -92,15 +98,95 @@ public class SiteApi {
     }
 
     public static String call(@NonNull Site site, @NonNull ArrayMap<String, String> params) throws IOException {
-        if (!site.getExt().isEmpty()) params.put("extend", site.getExt());
-        Call call = site.getExt().length() <= 1000 ? OkHttp.newCall(site.getApi(), site.getHeader(), params) : OkHttp.newCall(site.getApi(), site.getHeader(), OkHttp.toBody(params));
-        try (Response response = call.execute()) {
+        try (Response response = newCall(site, params).execute()) {
             return response.body().string();
         }
     }
 
+    private static Call newCall(Site site, ArrayMap<String, String> params) {
+        String extend = site.getExt();
+        if (!extend.isEmpty()) params.put("extend", extend);
+        return extend.length() <= 1000 ? OkHttp.newCall(site.getApi(), site.getHeader(), params) : OkHttp.newCall(site.getApi(), site.getHeader(), OkHttp.toBody(params));
+    }
+
+    private static Result callResult(Site site, ArrayMap<String, String> params, String action) throws IOException {
+        try (Response response = newCall(site, params).execute()) {
+            return readResult(site, response, action);
+        }
+    }
+
+    private static Result readResult(Site site, Response response, String action) throws IOException {
+        String body = response.body().string();
+        SpiderDebug.log(action, body);
+        return parseResult(site, response.request().url(), body);
+    }
+
+    static Result parseResult(Site site, HttpUrl base, String body) {
+        int type = site.getType();
+        Result result = Result.fromType(type, body);
+        if (type == 0 || type == 1) for (Vod vod : result.getList()) resolvePic(vod, base);
+        return result;
+    }
+
+    private static String requireHomeBody(Response response) throws IOException {
+        if (!response.isSuccessful()) throw new IOException("HTTP " + response.code());
+        return response.body() == null ? "" : response.body().string();
+    }
+
+    private static Result parseStrictHomeResult(Site site, HttpUrl base, String body) throws Exception {
+        if (body == null || body.trim().isEmpty()) throw new IOException("Empty home response");
+        int type = site.getType();
+        Result result;
+        if (type == 0) {
+            var root = org.simpleframework.xml.stream.NodeBuilder.read(new java.io.StringReader(body));
+            if (root == null || !"rss".equalsIgnoreCase(root.getName())) throw new IOException("Invalid home XML");
+            result = new org.simpleframework.xml.core.Persister().read(Result.class, root, false);
+            if (result == null) throw new IOException("Empty home XML");
+            result.trans();
+        } else {
+            result = App.gson().fromJson(body, Result.class);
+            if (result == null) throw new IOException("Empty home JSON");
+            result.trans();
+        }
+        if (type == 0 || type == 1) for (Vod vod : result.getList()) resolvePic(vod, base);
+        return result;
+    }
+
+    static Result parseSpiderHomeResult(String body) throws IOException {
+        if (body == null || body.trim().isEmpty()) return Result.empty();
+        try {
+            Result result = App.gson().fromJson(body, Result.class);
+            if (result == null) throw new IOException("Invalid spider home JSON");
+            return result.trans();
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("Invalid spider home JSON", e);
+        }
+    }
+
+    static void resolvePic(Vod vod, HttpUrl base) {
+        if (vod == null || base == null) return;
+        String pic = vod.getPic();
+        if (pic.isEmpty() || URI_SCHEME.matcher(pic).lookingAt()) return;
+        Matcher matcher = PIC_HEADERS.matcher(pic);
+        int end = matcher.find() ? matcher.start() : pic.length();
+        if (end == 0) return;
+        HttpUrl resolved = base.resolve(pic.substring(0, end));
+        if (resolved != null) vod.setPic(resolved + pic.substring(end));
+    }
+
     private static boolean isSpider(@NonNull Site site) {
         return site.getType() == 3;
+    }
+
+    @NonNull
+    public static AutoCloseable danmaku(@NonNull Uri uri, @NonNull Consumer<JSONObject> emit) throws Exception {
+        if (emit == null) throw new IllegalArgumentException("Danmaku listener is required");
+        DanmakuUrlPolicy.SpiderSource source = DanmakuUrlPolicy.parseSpider(uri);
+        AutoCloseable subscription = BaseLoader.get().getSpider(source.siteKey()).danmaku(source.id(), emit);
+        if (subscription == null) throw new IllegalStateException("Spider danmaku requires a subscription handle");
+        return subscription;
     }
 
     private static String ac(int type) {
@@ -130,25 +216,32 @@ public class SiteApi {
             Prefers.put("crash", false);
             SpiderDebug.log("home", home);
             SpiderDebug.log("homeVideo", video);
-            Result result = Result.fromJson(home);
             List<Vod> list = Result.fromJson(video).getList();
+            Result result;
+            try {
+                result = parseSpiderHomeResult(home);
+            } catch (IOException e) {
+                if (list.isEmpty()) throw e;
+                result = Result.empty();
+            }
             if (!list.isEmpty()) result.setList(list);
             setTypes(site, result);
             return result;
         } else if (site.getType() == 4) {
             ArrayMap<String, String> params = new ArrayMap<>();
             params.put("filter", "true");
-            String homeContent = call(site.fetchExt(), params);
-            SpiderDebug.log("home", homeContent);
-            Result result = Result.fromJson(homeContent);
-            setTypes(site, result);
-            return result;
+            try (Response response = newCall(site.fetchExt(), params).execute()) {
+                String homeContent = requireHomeBody(response);
+                SpiderDebug.log("home", homeContent);
+                Result result = parseStrictHomeResult(site, response.request().url(), homeContent);
+                setTypes(site, result);
+                return result;
+            }
         } else {
             try (Response response = OkHttp.newCall(site.getApi(), site.getHeader()).execute()) {
-                String homeContent = response.body().string();
+                String homeContent = requireHomeBody(response);
                 SpiderDebug.log("home", homeContent);
-                Result result = Result.fromType(site.getType(), homeContent);
-                fetchPic(site, result);
+                Result result = fetchPic(site, parseStrictHomeResult(site, response.request().url(), homeContent));
                 setTypes(site, result);
                 return result;
             }
@@ -183,9 +276,7 @@ public class SiteApi {
             params.put("ac", ac(site.getType()));
             params.put("t", tid);
             params.put("pg", page);
-            String categoryContent = call(site, params);
-            SpiderDebug.log("category", categoryContent);
-            return Result.fromType(site.getType(), categoryContent);
+            return callResult(site, params, "category");
         }
     }
 
@@ -228,10 +319,12 @@ public class SiteApi {
             ArrayMap<String, String> params = new ArrayMap<>();
             params.put("ac", ac(site.getType()));
             params.put("ids", requestId);
-            String detailContent = call(site, params);
-            TmdbSourceCredentialIngress.Ingress ingress = TmdbSourceCredentialIngress.extractRootAndStrip(detailContent);
-            SpiderDebug.log("detail", ingress.getSanitizedJson());
-            result = Result.fromType(site.getType(), ingress.getSanitizedJson());
+            try (Response response = newCall(site, params).execute()) {
+                String detailContent = response.body() == null ? "" : response.body().string();
+                TmdbSourceCredentialIngress.Ingress ingress = TmdbSourceCredentialIngress.extractRootAndStrip(detailContent);
+                SpiderDebug.log("detail", ingress.getSanitizedJson());
+                result = parseResult(site, response.request().url(), ingress.getSanitizedJson());
+            }
         }
         Source.get().parse(result.getVod().setFlags());
         result = applyPushTitle(push, result);
@@ -412,10 +505,10 @@ public class SiteApi {
                     try { result.setUrl(source.fetch(result, playerType)); }
                     catch (Exception failure) { if (usePrepared) releaseLocalProxyPrepared(prepared); throw failure; }
                     result.setHeader(site.getHeader());
+                    result.setKey(key);
                     PlaybackInputDiagnostics.processed(result);
                     if (usePrepared) {
                         adoptLocalProxyPrepared(prepared);
-                        result.setKey(key);
                         if (com.fongmi.android.tv.BuildConfig.DEBUG) android.util.Log.i("E-SP14-RESOLVE", "candidate_consumed");
                     }
                     return result;
@@ -428,6 +521,7 @@ public class SiteApi {
             return fallbackPushPlayer(flag, requestId, playerType, fallbackReason, source);
         } else if (site.isEmpty() && "push_agent".equals(key)) {
             Result result = new Result();
+            result.setKey(key);
             result.setUrl(id);
             result.setParse(0);
             result.setFlag(flag);
@@ -443,6 +537,7 @@ public class SiteApi {
             result.setHeader(site.getHeader());
             result.setPlayUrl(site.getPlayUrl());
             result.setParse(Sniffer.isVideoFormat(requestId) && result.getPlayUrl().isEmpty() ? 0 : 1);
+            result.setKey(key);
             PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.DIRECT);
             result.setUrl(source.fetch(result, playerType));
             PlaybackInputDiagnostics.processed(result);
@@ -481,6 +576,7 @@ public class SiteApi {
 
     private static Result pushPlayer(String flag, String url, int playerType, Source source) throws Exception {
         Result result = new Result();
+        result.setKey(PUSH);
         result.setUrl(url);
         result.setParse(shouldSniffPushUrl(url) ? 1 : 0);
         result.setFlag(flag);
@@ -663,7 +759,8 @@ public class SiteApi {
             var dns = player.dns();
             var builder = new okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
                     .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-                    .callTimeout(3, TimeUnit.SECONDS).dns(host -> preparedMediaAddresses(dns.lookup(host), null));
+                    .callTimeout(3, TimeUnit.SECONDS).dns(host -> preparedMediaAddresses(dns.lookup(host), null))
+                    .addNetworkInterceptor(SiteApi::checkPreparedConnection);
             // Match playback's request rules without inheriting its TLS or connection pool.
             builder.interceptors().addAll(player.interceptors());
             OkHttp.withoutRedirects(builder);
@@ -942,6 +1039,7 @@ public class SiteApi {
                                 || address.isLinkLocalAddress())) throw new java.net.UnknownHostException("Prepared API destination refused");
                         return addresses;
                     })
+                    .addNetworkInterceptor(SiteApi::checkPreparedConnection)
                     .addInterceptor(chain -> followPreparedRedirects(chain, origin)).build();
             Call call = client.newCall(request);
             ownCall.accept(call);
@@ -1201,10 +1299,55 @@ public class SiteApi {
                 && unsupportedPreparedAddress(com.google.common.net.InetAddresses.forString(host))) return false;
         String path = com.google.common.base.Ascii.toLowerCase(url.pathSegments().get(0));
         return !path.startsWith("proxy") && url.queryParameter("do") == null
-                && url.port() != com.github.catvod.Proxy.getPort()
+                && !isThisDeviceProxyEndpoint(url)
                 && !host.contains("youtube.com") && !host.contains("youtu.be")
                 && !host.equals("localhost") && !host.endsWith(".localhost") && !host.startsWith("127.")
                 && !host.equals("0.0.0.0") && !host.equals("::1") && !host.startsWith("::ffff:");
+    }
+
+    private static boolean isThisDeviceProxyEndpoint(HttpUrl url) {
+        int proxyPort = com.github.catvod.Proxy.getPort();
+        if (proxyPort <= 0 || url.port() != proxyPort) return false;
+        String host = url.host();
+        if (!com.google.common.net.InetAddresses.isInetAddress(host)) return false;
+        var addresses = cachedDeviceAddresses();
+        return !addresses.known() || addresses.values().contains(com.google.common.net.InetAddresses.forString(host));
+    }
+
+    private record DeviceAddresses(java.util.Set<java.net.InetAddress> values, long sampledAt, boolean known) {}
+    private static volatile DeviceAddresses deviceAddresses = new DeviceAddresses(java.util.Set.of(), -1, false);
+
+    private static synchronized DeviceAddresses cachedDeviceAddresses() {
+        long now = SystemClock.elapsedRealtime();
+        var cached = deviceAddresses;
+        if (cached.sampledAt() >= 0 && now >= cached.sampledAt() && now - cached.sampledAt() < 30_000) return cached;
+        var values = new java.util.HashSet<java.net.InetAddress>();
+        try {
+            var interfaces = java.net.NetworkInterface.getNetworkInterfaces();
+            if (interfaces != null) {
+                while (interfaces.hasMoreElements()) {
+                    values.addAll(java.util.Collections.list(interfaces.nextElement().getInetAddresses()));
+                }
+                return deviceAddresses = new DeviceAddresses(java.util.Set.copyOf(values), now, true);
+            }
+        } catch (java.net.SocketException ignored) {
+        }
+        return deviceAddresses = new DeviceAddresses(java.util.Set.of(), now, false);
+    }
+
+    public static Response checkPreparedConnection(okhttp3.Interceptor.Chain chain) throws IOException {
+        var connection = chain.connection();
+        if (connection == null) throw new PreparedTransportRefused();
+        var endpoint = connection.route().socketAddress();
+        if (endpoint.getPort() == com.github.catvod.Proxy.getPort()) {
+            try {
+                if (endpoint.getAddress() == null || java.net.NetworkInterface.getByInetAddress(endpoint.getAddress()) != null)
+                    throw new PreparedTransportRefused();
+            } catch (java.net.SocketException unavailable) {
+                throw new PreparedTransportRefused();
+            }
+        }
+        return chain.proceed(chain.request());
     }
 
     private static boolean isConfiguredDirect(HttpUrl url) {
@@ -1232,7 +1375,8 @@ public class SiteApi {
                                                             @Nullable String mediaId) {
         var dns = player.dns();
         var builder = OkHttp.withoutRedirects(player.newBuilder()).proxy(java.net.Proxy.NO_PROXY).connectionPool(new okhttp3.ConnectionPool())
-                .dns(host -> preparedMediaAddresses(dns.lookup(host), mediaId));
+                .dns(host -> preparedMediaAddresses(dns.lookup(host), mediaId))
+                .addNetworkInterceptor(SiteApi::checkPreparedConnection);
         isolatePreparedInterceptors(builder, episode);
         builder.interceptors().add(0, chain -> chain.proceed(scopeEpisodeHeaders(chain.request(), episode)));
         return builder.addInterceptor(chain -> {
@@ -1356,9 +1500,7 @@ public class SiteApi {
             params.put("quick", String.valueOf(quick));
             params.put("extend", "");
             if (hasPage) params.put("pg", page);
-            String searchContent = call(site, params);
-            SpiderDebug.log("search", searchContent);
-            Result result = fetchPic(site, Result.fromType(site.getType(), searchContent));
+            Result result = fetchPic(site, callResult(site, params, "search"));
             for (Vod vod : result.getList()) vod.setSite(site);
             return result;
         }
@@ -1384,7 +1526,8 @@ public class SiteApi {
         params.put("ac", ac(site.getType()));
         params.put("ids", TextUtils.join(",", ids));
         try (Response response = OkHttp.newCall(site.getApi(), site.getHeader(), params).execute()) {
-            result.setList(Result.fromType(site.getType(), response.body().string()).getList());
+            if (!response.isSuccessful()) return result;
+            result.setList(parseResult(site, response.request().url(), response.body().string()).getList());
             return result;
         }
     }

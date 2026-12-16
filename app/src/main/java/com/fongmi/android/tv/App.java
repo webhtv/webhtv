@@ -36,7 +36,6 @@ import com.fongmi.android.tv.setting.AppBranding;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.ProxySetting;
 import com.fongmi.android.tv.setting.Setting;
-import com.fongmi.android.tv.subtitle.provider.SubtitleProviderRegistry;
 import com.fongmi.android.tv.theme.ThemeController;
 import com.fongmi.android.tv.utils.CrashReport;
 import com.fongmi.android.tv.utils.DanmakuSearchListFocusFixer;
@@ -225,6 +224,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
             Setting.applyLanguage();
             ThemeController.applyNightModeToApp();
             AppBranding.applyLauncherIcon(this);
+            SpiderDebug.setLogcatMirror(BuildConfig.DEBUG);
             DebugLogStore.restoreEnabled();
             startupDebugRestored = true;
             if (DebugLogStore.isEnabled()) {
@@ -238,7 +238,6 @@ public class App extends Application implements Application.ActivityLifecycleCal
             registerContentHandlers();
             resumeBackgroundServices();
             warmDeviceIdentity();
-            warmSubtitleProviders();
             warmMediaBadgePatterns();
             // 插件装载会读盘并初始化脚本引擎（阻塞），必须离开主线程；失败也已在本层吞掉。
             Task.execute(PluginBootstrap::installAndReloadQuietly);
@@ -247,18 +246,6 @@ public class App extends Application implements Application.ActivityLifecycleCal
         } finally {
             if (startupDebugRestored) StartupTrace.end("app.on_create", startupStart, startupOk);
         }
-    }
-
-    /**
-     * 字幕提供方注册表的首次初始化会同步启动 CPython 并导入 webhtv_logging / app 模块
-     * （设备实测约 0.9s，debuggerd 抓栈显示主线程停在 libpython3.10.so）。
-     * 它过去发生在播放页 Activity 的构造期
-     * （VideoActivity / TmdbDetailActivity -> SubtitlePlaybackSession -> DefaultController
-     * -> SubtitleMatchService -> SubtitleProviderRegistry.get()），正好压在首帧窗口里。
-     * 现在提前到 App 启动的后台线程，用户从首页点进播放页时这份成本已经付完。
-     */
-    private void warmSubtitleProviders() {
-        Task.execute(SubtitleProviderRegistry::get);
     }
 
     /**
@@ -498,10 +485,12 @@ public class App extends Application implements Application.ActivityLifecycleCal
         if (activity != activity()) this.activity = activity;
         PluginHostEvents.appForeground();
         PluginController.safeOnResumed(activity);
+        com.fongmi.android.tv.ui.debug.DebugLogFloatingController.get().onActivityResumed(activity);
     }
 
     @Override
     public void onActivityPaused(@NonNull Activity activity) {
+        com.fongmi.android.tv.ui.debug.DebugLogFloatingController.get().onActivityPaused(activity);
         if (activity == activity()) this.activity = null;
         PluginHostEvents.appBackground();
     }
@@ -515,6 +504,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
     public void onActivityDestroyed(@NonNull Activity activity) {
         PluginHostEvents.activityDestroyed(activity);
         PluginController.safeOnDestroyed(activity);
+        com.fongmi.android.tv.ui.debug.DebugLogFloatingController.get().onActivityDestroyed(activity);
     }
 
     @Override

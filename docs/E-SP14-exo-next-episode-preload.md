@@ -940,3 +940,55 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - 证据：/tmp/webhtv-5561-advance.qbKEcX/ 下的 mpv-terminal-red.log、mpv-terminal-green.log、mpv-terminal-device-build.log、mpv-terminal-live-exo.log、mpv-terminal-picture-mpv.log。只读复核指出的首帧不足由直接视频画面对比关闭；无未处理的验收缺陷。
 
 **Recovery anchor（MPV 末尾续接，验收完成）**：Silent1566；EXO独立提交61316d09b92d380de33e4fc4f4222b2414fff745。MPV修复红绿及102项定向JVM测试、ARM64与mobile构建、5561同包双引擎真实切集均通过。保持预加载、缓存预算、ABI和用户数据；保护35个原app/.cxx/路径。通过本任务唯一的本地recovery/E-SP14-mpv-terminal-coverage/标签定位提交；如需回退，独立revert该MPV提交。无后续任务。
+
+### 短剧 HTTP / 多线程代理预载准入修复（2026-12-12）
+
+- 已定：先修 Silent1566 公共逻辑，再补 dev1 MultiThreadProxy 适配；LAN 与公网 HTTP(S) 均支持，不要求与当前源同局域网 origin。
+- 已定：明确非计费网络不因 Data Saver 暂停预载；计费/计费状态未知继续保护；省电、温控、内存、真实前台缓冲、首帧、两次解析及结果新鲜度限制保持。
+- 排除：仅按端口拒绝远端源、无条件放行任意 loopback、从 URL 文本伪造代理归属、通过增大缓存/关闭保护绕过失败。
+- 验收：真实注册对应的远端可准入，注销/超时/改写 URL 不能继承信任；本机服务 DNS 别名在发送 HTTP 前拒绝；定向回归及两 UI 变体 Java 编译通过后提交/tag。
+
+#### 实施及审查决策
+
+- 第一阶段公共提交：648bf0d9deb8f5285173b7c54ec55b594a6694a4；初验 130 项通过，恢复标签 recovery/E-SP14-short-drama-preload-fix/20261212170734-648bf0d9deb8。不将这次通过扩大为手机自然切集验证。
+- SiteApi 的远端同端口识别与 VodMpvQueueTransport 的 RFC1918/CGNAT/IPv6 ULA 支持保留 loopback/any-local/link-local/multicast 等拒绝；不改依赖、native、缓存预算或播放器策略。
+- dev1 以活动 MultiThreadProxy 注册解析上游用于准入，不改变播放器当前 MediaItem/请求地址；peekUrl 不延长注册 TTL。完整 scheme/host/port/path 与 credentials/query/fragment 检查排除非注册地址。
+- 初审 High/Medium 已路由修复：本机 DNS 别名不再只依赖 URL 字面判断；checkPreparedConnection 在实际连接的网络拦截器、HTTP 发送前检查本机地址及服务端口，四个 prepared 客户端统一调用。允许 TCP/TLS 建连尝试，但不允许受保护服务收到 speculative HTTP；不替换用户 DNS、socket 或 TLS factory。
+- 主线程形状检查使用 30 秒不可变本机接口快照，不反复调用 Util.getIp/WifiManager；实际连接仍用新鲜接口归属检查，不将快照作为发送许可。
+- 地址测试取 fixture 实际绑定接口，并选择非本机远端地址；不依赖开发机持有某个固定 LAN IP，也不静默跳过本机拒绝断言。
+
+#### 已完成证据与待验状态
+
+- /tmp/phase2-preload-boundary-red.log：恢复旧 route 判断后，wrapped MPV 以 unsupported_current_route 正确 RED；注册 URL 别名用例也 RED。恢复适配并补严格 URL 字段后 GREEN。
+- /tmp/phase2-endpoint-red.log：真实 MockWebServer 的 media/type-four DNS 别名请求均 RED；/tmp/phase2-endpoint-green.log：修复后与 wrapped MPV、注册生命周期用例同批 GREEN。
+- dev1 夹具修正：使用合法 playback trace 和真实 cachedCacheDurationMs/cachedCacheEndMs；为源测试明确设置/恢复 in-memory VodConfig，避免无关数据库初始化。没有关闭断言、放宽 HTTP/解析期限或修改数据库实现。
+- 之前误拆换行的后台命令跑了未授权的全套用例；shell exit 0、旧 SQLite/Conscrypt 环境错误均不是本任务的通过证据。最终仅采用精确过滤的完整回归结果。
+- 最终验证（2026-12-12）：dottyback 定向 107 项、dev1 隔离分支 141 项，均 0 failures/errors/skipped；两个工作区 Mobile ARM64 Java 编译均通过，Leanback Java 编译随定向 JVM 任务通过。命令及 XML 在 ../dottyback-evidence/E-SP14-preload-20261212/；不累计历史重跑或把跨分支重复用例合并为独立总数。
+- 公共安全补强独立复审 run2/3 接受，补强提交 bfd579c5e1efebd3ec9020c8bdfff773ec6fe9ba、恢复标签 recovery/E-SP14-preload-endpoint-safety/20261212182834-bfd579c5e1ef：四个 prepared 客户端、连接复用、逐跳重定向与快照失效均已检查，无剩余阻断。当前 network interceptor 顺序符合实际 ResponseInterceptor 行为，不为未来假设扩展改动。
+- 代理适配复审 run1/3 的两项 P2 已在 run2/3 修复并由 Lead 独立验收通过：NextEpisodePreload 在 legacy Python helper 分支前识别保留的 127.0.0.1 /v1/stream/ 路径，未解析到有效注册时直接拒收；Job 捕获 RegisteredProxyRoute(streamUrl, targetUrl) 并在 Job.available()（含 publishPrepared()）无刷新复核，reset() 清除，未引入任何后台 Player getter 调用。
+- 最终验证（2026-12-12 复验）：P2 回归 RED 3/3 按预期失败（/tmp/preload-proxy-rework-red.log）→ 聚焦 9 项 GREEN（/tmp/preload-proxy-rework-green.log）→ dev1 隔离分支最终全量定向 144 项全通过（VodMpvQueueTransportTest 46、ExtensionlessMp4PreloadTest 65、AutoPreloadPolicyTest 27、ExoPreloadSystemConditionBridgeTest 3、MultiThreadProxyTest 3，0 failures/errors/skipped），Mobile ARM64 Java 编译通过（/tmp/preload-final-dev1-v2.log）。
+- 官方一手依据（B级，master 文档非锁定版本，2026-12-12）：https://raw.githubusercontent.com/square/okhttp/master/docs/features/interceptors.md 的 Network Interceptors 说明能取得 Connection，并逐跳观察 redirect/retry；实际适配以本地 OkHttp 5.4 与真实 listener RED→GREEN 为准，不声称通用最佳实践或无条件无缝。
+- dev1 最终测试有 Robolectric TempDirectory 清理阶段 DirectoryNotEmptyException；XML 全绿、Gradle exit0，分类为测试运行库临时目录清理告警，不改生产代码、不借此重复已通过的验证。
+- 原 dev1 已提交其他工作并前进至 96d0b4d85f0fa3b968329317b1faf7cc46cc4231，工作树 clean、无 active guard；相对隔离基线本任务 15 路径均无变更。此前“活动 WebDAV 任务”状态已过时，继续保留其已提交工作；待代理复审通过后才安全整合。
+
+**Recovery anchor（2026-12-12，验收完成闭合）**：Silent1566 公共提交 648bf0d9deb8f5285173b7c54ec55b594a6694a4 与安全补强 bfd579c5e1efebd3ec9020c8bdfff773ec6fe9ba 均已提交并带恢复标签；dev1 隔离分支 fix/short-drama-preload-dev1（base c1d5de659a22e60d0129a6abf8a3aedfb472bfe8）144 项定向测试与 Mobile Java 编译全通过、两项 P2 复审缺口已 RED→GREEN 闭环，由本 guard 原子提交并生成恢复标签；证据归档 ../dottyback-evidence/E-SP14-preload-20261212/dev1/。未安装、未清设备数据、未 push。
+
+回退：公共补强与 dev1 适配各自整笔 revert，保留既有 WebDAV 提交和用户数据；不移动已发布标签。
+
+### Exo 下一集解码预热窄适配（2026-12-14，来源 `4bbdbce114e41dc5c2da748d24c19ad1a19cebca`）
+
+- **上游来源与证据（A 级，访问日期 2026-12-14）**：
+  - FongMi/TV [`4bbdbce114e41dc5c2da748d24c19ad1a19cebca`](https://github.com/FongMi/TV/commit/4bbdbce114e41dc5c2da748d24c19ad1a19cebca)（`Add decoder prewarming option for episode preload`）：新增 `preload_decoder_prewarming` 开关并控制 `DefaultRenderersFactory.experimentalSetEnableMediaCodecVideoRendererPrewarming(boolean)`。
+  - 本地锁定 Media3 源码（`third_party/maven/androidx/media3/media3-exoplayer/1.11.0-alpha01-fongmi/media3-exoplayer-1.11.0-alpha01-fongmi-sources.jar`）：已核验 `DefaultRenderersFactory.java:309–313, 931–1005`、`RenderersFactory.java:62–70`、`ExoPlayerImplInternal.java` 与 `RendererHolder.java`，确认本仓已包含完整的 `MediaCodecVideoRenderer` 二级预热渲染器链路，无需升级 Media3 或原生制品；同时确认 `DefaultRenderersFactory.buildSecondaryVideoRenderer` 仅匹配 `renderer.getClass() == MediaCodecVideoRenderer.class`，若覆盖 `buildVideoRenderers` 则必须同步覆盖 `buildSecondaryVideoRenderer`，且外层 `RenderersFactory` 包装不得丢弃 `createSecondaryRenderer` 默认转发。
+  - 其他外部材料适用性说明：本次为锁定 Media3 官方实验 API 在既有 `E-SP14` 队列内的开关接线，核心语义已由本地 Media3 源码与上游提交完整决定，无额外独立基准/论文可替代目标 TV 盒子实机测量，故不宣称无条件提速。
+- **三路对比与 WebHTV 适配裁决**：
+  - **不改**：无法通过设置启用 Exo 视频解码器预热。
+  - **原样合入上游**：在 WebHTV 会静默失效并引入回归——① 本地 `ExoUtil.withAssObserver` 与 `ExoSubtitleSession.wrapRenderersFactory` 均以 Lambda 包装 `RenderersFactory`，会丢弃 `createSecondaryRenderer` 导致始终返回 `null`；② 本地 Exo 自动硬解默认使用 `ExoRuntimeAwareVideoRenderer`（子类），上游直接调用 `DefaultRenderersFactory` 无法为其创建二级渲染器且不会沿用本地硬解优先 `getVideoCodecSelector`；③ 上游默认开启 `preload_decoder_prewarming=true` 会影响低端盒子的双 MediaCodec 并发配额与既有 `E-SP14` 行为契约。
+  - **选定窄适配**：`PreloadSetting` 新增 `preload_decoder_prewarming`（默认 `false`），实际生效门控 `shouldPrewarmDecoder() = isNextEpisodePreload() && isDecoderPrewarmingEnabled()`；双端播放器设置页（`SettingPlayerActivity` / `SettingPlayerFragment`）仅在 Exo 且开启「下一集预载」时显示「解码预热」项；`ExoUtil.withAssObserver` 与 `ExoSubtitleSession.wrapRenderersFactory` 改为显式匿名类并透传 `createSecondaryRenderer`；`FfmpegRenderersFactory` 覆盖 `buildSecondaryVideoRenderer`，按本地硬解优先与诊断选择器分别为 `ExoRuntimeAwareVideoRenderer` 和 `MediaCodecVideoRenderer` 构建匹配二级渲染器，明确排除 `ExoDv5GpuRenderer`、`DolbyVisionHdr10FallbackRenderer` 与 `FfmpegVideoRenderer`；`ExoPlayerEngine` 记录 `decoderPrewarmingEnabledForPlayer` 并提供 `requiresDecoderPrewarmingRebuild()`，由 `PlayerManager.prepareExoFrameSchedulingForNewPlayback()` 与 `applyPerformanceSettings()` 在开关变更时触发 Exo 重建。
+- **验证结果（2026-12-14，JDK 21 / Gradle 9.5.1 / 离线 ARM64）**：
+  - 红测：`build/exo-prewarm-red.log`（`run_logged_check.py` 退出码 `1`，确认缺失接口前失败）。
+  - 双端编译：`:app:compileLeanbackArm64_v8aDebugJavaWithJavac` 与 `:app:compileMobileArm64_v8aDebugJavaWithJavac` 通过。
+  - 共享定向单测（总计 90/90，Leanback ARM64 45/45 + Mobile ARM64 45/45，0 失败 / 0 错误 / 0 跳过；日志 `build/exo-prewarm-green.log`）：`ExoDecoderPrewarmingTest`（4）、`PreloadDefaultsPolicyTest`（3）、`ExoPreparedVodAdvanceTest`（19）、`NextEpisodeSkipPreloadTest`（6）、`PlaybackLifecycleOwnershipTest`（8）、`ExoFrameSchedulingPlayerSettingsTest`（3）、`ExoFrameSchedulingRendererSettingsTest`（2）。
+  - 仓库不变量：`python3 scripts/check_repo_invariants.py` 通过（`0 error`）。
+  - 未测范围：未做真机/5561 模拟器 Exo 双集开启解码预热实播与首帧耗时对比；不升级 Media3/native 制品，未推送远端。
+- **Recovery anchor（2026-12-14，E-SP14-exo-decoder-prewarming）**：基线 `Silent1566@53ee59f6694d9b86dffbda3d300f3dc58b0549b7`；回退可直接单笔 `git revert` 本次原子提交（标签 `recovery/E-SP14-exo-decoder-prewarming/*`），不动依赖与原生库；下一步如需验收真实切集首帧收益，可在 5561 模拟器开启「下一集预载」+「解码预热」做同源对照实测。

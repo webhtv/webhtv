@@ -6,6 +6,7 @@ final class MpvHlsAdBoundaryState {
 
     private HlsAdTimeline.Range range;
     private long pendingTargetMs = -1;
+    private long recentTargetMs = -1;
     private String committedUri;
     private HlsAdTimeline committedTimeline;
 
@@ -19,7 +20,7 @@ final class MpvHlsAdBoundaryState {
     }
 
     boolean canYieldNativeEndEvents(boolean nativeClipOptionsActive) {
-        return range == null && !pending() && !nativeClipOptionsActive;
+        return range == null && !pending() && recentTargetMs < 0 && !nativeClipOptionsActive;
     }
 
     HlsAdTimeline.Range nextNativeRange(HlsAdTimeline timeline, long positionMs, boolean queueOwnsEndEvents) {
@@ -38,9 +39,31 @@ final class MpvHlsAdBoundaryState {
         if (range == null || seeking || pendingTargetMs >= 0
                 || positionMs < Math.max(0, range.startMs() - LAST_FRAME_TOLERANCE_MS)
                 || positionMs > range.startMs() + LAST_FRAME_TOLERANCE_MS) return -1;
-        pendingTargetMs = range.endMs();
+        skipStarted(range.endMs());
         range = null;
         return pendingTargetMs;
+    }
+
+    long consumeEndFile(long positionMs, boolean seeking) {
+        return consumeEof(positionMs, seeking);
+    }
+
+    void skipStarted(long targetMs) {
+        pendingTargetMs = targetMs;
+        recentTargetMs = targetMs;
+    }
+
+    boolean suppressesEof(long positionMs, long durationMs) {
+        if (durationMs > 0 && positionMs >= Math.max(0, durationMs - LAST_FRAME_TOLERANCE_MS)) {
+            return false;
+        }
+        if (pending()) return true;
+        return recentTargetMs >= 0 && positionMs <= recentTargetMs + LAST_FRAME_TOLERANCE_MS;
+    }
+
+    void playbackPositionChanged(long positionMs) {
+        if (!pending() && recentTargetMs >= 0
+                && positionMs > recentTargetMs + LAST_FRAME_TOLERANCE_MS) recentTargetMs = -1;
     }
 
     boolean pending() {
@@ -55,5 +78,6 @@ final class MpvHlsAdBoundaryState {
     void clear() {
         range = null;
         pendingTargetMs = -1;
+        recentTargetMs = -1;
     }
 }

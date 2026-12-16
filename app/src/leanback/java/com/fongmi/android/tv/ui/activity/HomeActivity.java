@@ -754,14 +754,15 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
 
     private void setViewModel() {
         mViewModel = new ViewModelProvider(this).get(SiteViewModel.class);
+        mViewModel.getAction().observe(this, result -> Notify.show(result.getMsg()));
         mViewModel.getResult().observe(this, result -> {
             boolean categoryResult = isHomeCategoryResult(result);
-            mAdapter.remove("progress");
             if (!categoryResult) {
                 Cache.clear().put(result);
                 setTypes(mHomeResult = result);
             }
             mResult = result;
+            clearRecommendRows();
             addVideo(result);
             // 如果用户手动点击了"点播"按钮，数据加载完成后自动进入分类页
             if (pendingOpenVod && !result.getTypes().isEmpty()) {
@@ -936,9 +937,26 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
         mHomeResult = Result.empty();
         loadingHomeCategory = false;
         if (!Setting.isHomeVodAutoLoad()) mBinding.typeRecycler.setVisibility(View.GONE);
-        clearRecommendRows();
-        mAdapter.add("progress");
+        if (mAdapter.indexOf("progress") == -1) {
+            clearRecommendRows();
+            mAdapter.add("progress");
+        }
         mViewModel.homeContent();
+    }
+
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onHomeContent(RefreshEvent.HomeContent event) {
+        Site site = getHome();
+        if (!event.matchesSite(site.getKey())) return;
+        if (mWeb != null && mWeb.isVisible()) {
+            if (!mWeb.load(site, true)) getVideo(true);
+            return;
+        }
+        if (loadingHomeCategory) {
+            loadingHomeCategory = false;
+            mAdapter.remove("progress");
+        }
+        mViewModel.refreshHomeContent(site);
     }
 
     private void showWebOverlay() {
@@ -1300,7 +1318,7 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
             }
         }
         Result result = mHomeResult == null || mHomeResult.getTypes().isEmpty() ? mResult : mHomeResult;
-        VodActivity.start(this, getHome().getKey(), result, result.getTypes().indexOf(item));
+        VodActivity.startHome(this, getHome().getKey(), result, result.getTypes().indexOf(item));
     }
 
     @Override
@@ -1330,7 +1348,7 @@ public class HomeActivity extends BaseActivity implements ExitConfirmDialog.List
     public void onItemClick(Vod item) {
         if (item.isAction()) com.fongmi.android.tv.content.ActionCardHelper.handleAction(this, getHome().getKey(), item.getAction());
         else if (getHome().isIndex()) CollectActivity.start(this, item.getName());
-        else VideoActivity.start(this, getHome().getKey(), item.getId(), item.getName(), item.getPic());
+        else VideoActivity.start(this, getHome().getKey(), item, null);
     }
 
     @Override

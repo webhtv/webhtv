@@ -28,12 +28,14 @@ import com.github.catvod.utils.Prefers;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import com.google.gson.ToNumberPolicy;
 import com.google.gson.annotations.SerializedName;
 
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +56,8 @@ public class Backup {
     private List<Keep> keep;
     @SerializedName("config")
     private List<Config> config;
+    private transient Set<Config> configsMissingSyncIdentity = Collections.newSetFromMap(new IdentityHashMap<>());
+    private transient Set<Config> configsMissingSyncAddressAliases = Collections.newSetFromMap(new IdentityHashMap<>());
     @SerializedName("history")
     private List<History> history;
     @SerializedName("tmdbSeasonProgress")
@@ -114,11 +118,32 @@ public class Backup {
     public static Backup objectFrom(String json) {
         try {
             Gson gson = new GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.LAZILY_PARSED_NUMBER).create();
-            Backup backup = gson.fromJson(json, Backup.class);
-            return backup == null ? new Backup() : backup;
+            JsonElement source = JsonParser.parseString(json);
+            Backup backup = gson.fromJson(source, Backup.class);
+            if (backup == null) return new Backup();
+            backup.configsMissingSyncIdentity = Collections.newSetFromMap(new IdentityHashMap<>());
+            backup.configsMissingSyncAddressAliases = Collections.newSetFromMap(new IdentityHashMap<>());
+            JsonElement rows = source.isJsonObject() ? source.getAsJsonObject().get("config") : null;
+            if (rows != null && rows.isJsonArray()) {
+                List<Config> configs = backup.getConfig();
+                for (int i = 0; i < rows.getAsJsonArray().size() && i < configs.size(); i++) {
+                    JsonElement row = rows.getAsJsonArray().get(i);
+                    Config config = configs.get(i);
+                    if (config == null || !row.isJsonObject()) continue;
+                    if (missingBackupField(row, "syncIdentity")) backup.configsMissingSyncIdentity.add(config);
+                    if (missingBackupField(row, "syncAddressAliasesJson")) backup.configsMissingSyncAddressAliases.add(config);
+                }
+            }
+            return backup;
         } catch (Exception e) {
             return new Backup();
         }
+    }
+
+    private static boolean missingBackupField(JsonElement row, String name) {
+        if (!row.isJsonObject()) return true;
+        JsonElement value = row.getAsJsonObject().get(name);
+        return value == null || value.isJsonNull() || value.isJsonPrimitive() && value.getAsString().isEmpty();
     }
 
     public void restore() {
@@ -130,13 +155,13 @@ public class Backup {
     }
 
     private void restoreAll(boolean preserveMissingWebHomePrefs) {
+        List<Config> currentConfigs = AppDatabase.get().getConfigDao().findAll();
+        List<Config> restoreConfigs = mergeConfigSyncMetadata(getConfig(), currentConfigs);
         AppDatabase.get().clearAllTables();
         AppDatabase.get().getSiteDao().insertOrUpdate(getSite());
         AppDatabase.get().getLiveDao().insertOrUpdate(getLive());
         AppDatabase.get().getKeepDao().insertOrUpdate(getKeep());
-        AppDatabase.get().getConfigDao().insertOrUpdate(getConfig());
-        // 恢复是直接写 DAO 的整表替换，绕开了 Config 的写路径，必须自己失效播放身份缓存，
-        // 否则 KEY_CACHE/NAME_CACHE 会一直回放恢复前的 cid→interfaceKey 映射。
+        AppDatabase.get().getConfigDao().insertOrUpdate(restoreConfigs);
         PlaybackConfigIdentity.invalidateAll();
         AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
         restoreTmdbSeasonProgress(Collections.emptyMap());
@@ -161,6 +186,7 @@ public class Backup {
     private void restoreSelectedData(SyncOptions options, boolean force) {
         Map<Integer, Integer> cids = new HashMap<>();
         if (options.isConfig()) {
+            List<Config> currentConfigs = AppDatabase.get().getConfigDao().findAll();
             if (force) {
                 AppDatabase.get().getSiteDao().delete();
                 AppDatabase.get().getLiveDao().delete();
@@ -168,7 +194,7 @@ public class Backup {
             }
             AppDatabase.get().getSiteDao().insertOrUpdate(getSite());
             AppDatabase.get().getLiveDao().insertOrUpdate(getLive());
-            cids.putAll(restoreConfig());
+            cids.putAll(restoreConfig(currentConfigs));
             PlaybackConfigIdentity.invalidateAll();
         }
         if (options.isKeep()) {
@@ -196,15 +222,18 @@ public class Backup {
         ConfigEvent.common();
     }
 
-    private Map<Integer, Integer> restoreConfig() {
+    private Map<Integer, Integer> restoreConfig(List<Config> currentConfigs) {
         Map<Integer, Integer> cids = new HashMap<>();
         for (Config item : getConfig()) {
             int source = item.getId();
-            Config current = TextUtils.isEmpty(item.getInterfaceKey()) ? null
-                    : AppDatabase.get().getConfigDao().findByInterfaceKey(item.getInterfaceKey(), item.getType());
+            Config current = findConfigForRestore(item, currentConfigs);
+            if (current == null && !TextUtils.isEmpty(item.getInterfaceKey()))
+                current = AppDatabase.get().getConfigDao().findByInterfaceKey(item.getInterfaceKey(), item.getType());
             if (current == null) current = AppDatabase.get().getConfigDao().find(item.getUrl(), item.getType());
             if (current != null) {
-                item.interfaceKey(current.getInterfaceKey()).mergeUrls(current.getUrls()).addLegacyConfigKeys(current.getLegacyConfigKeys()).addAddressMatchAliases(current.getAddressMatchAliases());
+                mergeConfigSyncMetadata(item, current);
+                item.interfaceKey(current.getInterfaceKey()).mergeUrls(current.getUrls())
+                        .addLegacyConfigKeys(current.getLegacyConfigKeys()).addAddressMatchAliases(current.getAddressMatchAliases());
             } else {
                 item.ensureInterfaceKey();
             }
@@ -268,6 +297,33 @@ public class Backup {
         return result;
     }
 
+    private List<Config> mergeConfigSyncMetadata(List<Config> configs, List<Config> currentConfigs) {
+        for (Config item : configs) mergeConfigSyncMetadata(item, findConfigForRestore(item, currentConfigs));
+        return configs;
+    }
+
+    private void mergeConfigSyncMetadata(Config item, Config current) {
+        if (current == null) return;
+        if (configsMissingSyncIdentity.contains(item)) item.setSyncIdentity(current.getSyncIdentity());
+        if (configsMissingSyncAddressAliases.contains(item) || !current.getSyncAddressAliases().isEmpty()) {
+            item.addSyncAddressAliases(current.getSyncAddressAliases());
+        }
+    }
+
+    private static Config findConfigForRestore(Config item, List<Config> currentConfigs) {
+        if (currentConfigs == null || item == null) return null;
+        for (Config current : currentConfigs) {
+            if (current != null && current.getType() == item.getType()
+                    && !TextUtils.isEmpty(item.getInterfaceKey())
+                    && item.getInterfaceKey().equals(current.getInterfaceKey())) return current;
+        }
+        for (Config current : currentConfigs) {
+            if (current != null && current.getType() == item.getType()
+                    && TextUtils.equals(current.getUrl(), item.getUrl())) return current;
+        }
+        return null;
+    }
+
     private static Map<String, ?> filter(Map<String, ?> source, SyncOptions options) {
         Map<String, Object> result = new HashMap<>();
         for (Map.Entry<String, ?> entry : source.entrySet()) {
@@ -320,7 +376,8 @@ public class Backup {
     }
 
     private static boolean isAppPref(String key) {
-        return APP_PREFS.contains(key)
+        return key.startsWith("subtitle_service_") || key.equals("subtitle_search_token")
+                || APP_PREFS.contains(key)
                 // 三个 update_github_proxy* 是已废弃的旧键，但必须继续随「设置」备份走：
                 // 从旧版备份恢复时它们要落盘，Setting.migrateLegacyGithubProxy() 才会触发
                 // 并把用户当年的代理选择迁到 github_proxy。剔掉它们等于把那个选择丢弃而非迁移。

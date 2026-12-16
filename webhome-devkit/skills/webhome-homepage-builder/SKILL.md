@@ -169,21 +169,10 @@ When reviewing an existing homepage, lead with compatibility blockers, then SDK 
 
 ## Required Validation
 
-Run:
+Run `python3 scripts/check_webhome_compat.py path/to/home.html` (0 errors; every warning justified or paired with a fallback). Also verify non-static behaviors:
 
-```bash
-python3 /path/to/webhome-homepage-builder/scripts/check_webhome_compat.py path/to/home.html
-```
-
-Also verify:
-
-- No `?.`, `??`, logical assignment, `catch {}`, regex lookbehind/named capture, or `<script type="module">`.
-- No unguarded `replaceAll`, `Promise.allSettled`, `Object.fromEntries`, `structuredClone`, `AbortController`, or `globalThis`.
-- No `:is()`, `:where()`, `:has()`, or `:focus-visible`.
-- `flex gap`, `aspect-ratio`, `clamp/min/max`, `inset`, `backdrop-filter`, `100dvh`, and `env()` have fallbacks or feature detection.
-- App requests use `fm.req`/`fm.res`; SDK promises catch failures.
+- App requests use `fm.req`/`fm.res`; SDK promises catch failures; no class fields/`#private` or regex dotAll `s`.
 - No WAF/challenge bypass logic, stealth automation patching, CAPTCHA solving, clearance-cookie harvesting, account cookie embedding, or per-account token leakage.
-- TV can move focus, activate controls, edit text intentionally, and return from each local panel.
-- Search-result focus validates card Up, close/clear Down, close/clear Up, and category-tab Down paths.
+- TV can move focus, activate controls, edit text intentionally, and return from each local panel (including search-result card Up -> close/clear -> category tab and reverse).
 - Mobile detail keeps the upper still sharp, feathers only the bottom seam, and synopsis text has no unexplained right gutter or "more" overlap.
-- Debug logs show no `SyntaxError`, WebView render crash, or SDK call failures.
+- App debug logs show no `SyntaxError`, WebView render crash, or SDK call failures.

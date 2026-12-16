@@ -15,8 +15,12 @@ import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RenderersFactory;
+import androidx.media3.exoplayer.audio.AudioRendererEventListener;
+import androidx.media3.exoplayer.metadata.MetadataOutput;
+import androidx.media3.exoplayer.text.TextOutput;
 import androidx.media3.exoplayer.text.TextRenderer;
 import androidx.media3.exoplayer.trackselection.TrackSelector;
+import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
 
@@ -44,17 +48,37 @@ public final class ExoSubtitleSession {
     }
 
     public RenderersFactory wrapRenderersFactory(RenderersFactory factory) {
-        return (eventHandler, video, audio, primaryText, metadata) -> {
-            Renderer[] original = factory.createRenderers(eventHandler, video, audio, primaryText, metadata);
-            if (selector == null) throw new IllegalStateException("Create the subtitle selector first");
-            selector.setSecondaryRendererIndex(original.length);
-            // Keep a real TextRenderer so Media3 still handles offset, final-stream and scheduling.
-            // The existing observer supplies stream identity, protecting against queued old Cues.
-            TextRenderer secondary = new TextRenderer(cueGroup -> { }, null);
-            secondary.setObserver(new SecondaryObserver(selector));
-            Renderer[] result = Arrays.copyOf(original, original.length + 1);
-            result[original.length] = secondary;
-            return result;
+        return new RenderersFactory() {
+            @Override
+            public Renderer[] createRenderers(
+                    Handler eventHandler,
+                    VideoRendererEventListener video,
+                    AudioRendererEventListener audio,
+                    TextOutput primaryText,
+                    MetadataOutput metadata) {
+                Renderer[] original = factory.createRenderers(eventHandler, video, audio, primaryText, metadata);
+                if (selector == null) throw new IllegalStateException("Create the subtitle selector first");
+                selector.setSecondaryRendererIndex(original.length);
+                // Keep a real TextRenderer so Media3 still handles offset, final-stream and scheduling.
+                // The existing observer supplies stream identity, protecting against queued old Cues.
+                TextRenderer secondary = new TextRenderer(cueGroup -> { }, null);
+                secondary.setObserver(new SecondaryObserver(selector));
+                Renderer[] result = Arrays.copyOf(original, original.length + 1);
+                result[original.length] = secondary;
+                return result;
+            }
+
+            @Override
+            @Nullable
+            public Renderer createSecondaryRenderer(
+                    Renderer renderer,
+                    Handler eventHandler,
+                    VideoRendererEventListener video,
+                    AudioRendererEventListener audio,
+                    TextOutput primaryText,
+                    MetadataOutput metadata) {
+                return factory.createSecondaryRenderer(renderer, eventHandler, video, audio, primaryText, metadata);
+            }
         };
     }
 

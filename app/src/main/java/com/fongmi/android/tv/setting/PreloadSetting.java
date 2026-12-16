@@ -10,6 +10,18 @@ public class PreloadSetting {
         com.github.catvod.utils.Prefers.put("exo_next_episode_preload", enabled);
     }
 
+    public static boolean isDecoderPrewarmingEnabled() {
+        return com.github.catvod.utils.Prefers.getBoolean("preload_decoder_prewarming", false);
+    }
+
+    public static void putDecoderPrewarmingEnabled(boolean enabled) {
+        com.github.catvod.utils.Prefers.put("preload_decoder_prewarming", enabled);
+    }
+
+    public static boolean shouldPrewarmDecoder() {
+        return isNextEpisodePreload() && isDecoderPrewarmingEnabled();
+    }
+
     public static final int MIN_THREADS = 1;
     public static final int MAX_THREADS = 4;
     public static final int DEFAULT_THREADS = 1;

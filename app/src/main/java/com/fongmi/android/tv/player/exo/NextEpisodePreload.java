@@ -64,12 +64,18 @@ public final class NextEpisodePreload {
     private volatile boolean foregroundAdmitted;
     private volatile LocalProxyPreloadPolicy.Coverage localProxyCoverage;
     private volatile String localProxyOrigin;
+    private RegisteredProxyRoute registeredProxyRoute;
     private volatile long sampledAt;
     private NextEpisodePolicy.Sample diagnosticSample;
     private long diagnosticCreated = -1;
     private boolean autoObservedPlayable;
     private final NextEpisodeResolution.Recovery recovery = new NextEpisodeResolution.Recovery();
     private record Resolved(PlaybackAutoContext.SessionToken session, MediaItem current, SiteApi.PreparedVodPlayer payload, PlaylistDraft playlistResult) {}
+    private record RegisteredProxyRoute(String streamUrl, String targetUrl) {
+        boolean isCurrent() {
+            return targetUrl.equals(com.fongmi.android.tv.server.proxy.MultiThreadProxy.resolveRegisteredTargetUrl(streamUrl));
+        }
+    }
 
     private final NextEpisodeResolution<Resolved> resolved = new NextEpisodeResolution<>();
     private SiteApi.PreparedVodPlayer heldRaw;
@@ -150,7 +156,13 @@ public final class NextEpisodePreload {
                 : duration > 0 && !seekPending && mpvBufferBlockReason(nativeSample) == null;
         var local = item.localConfiguration;
         String uri = local == null ? "" : local.uri.toString();
-        var proxyOrigin = python && local != null && local.drmConfiguration == null
+        String registeredProxyTarget = com.fongmi.android.tv.server.proxy.MultiThreadProxy.resolveRegisteredTargetUrl(uri);
+        HttpUrl currentUrl = HttpUrl.parse(uri);
+        boolean appStream = currentUrl != null && "127.0.0.1".equals(currentUrl.host())
+                && currentUrl.encodedPath().startsWith(com.fongmi.android.tv.server.proxy.MultiThreadProxyServer.STREAM_PATH_PREFIX);
+        registeredProxyRoute = registeredProxyTarget == null ? null : new RegisteredProxyRoute(uri, registeredProxyTarget);
+        String routeUri = registeredProxyTarget != null ? registeredProxyTarget : uri;
+        var proxyOrigin = python && !appStream && registeredProxyTarget == null && local != null && local.drmConfiguration == null
                 && !exo.isCurrentMediaItemLive() ? LocalProxyPreloadPolicy.proxyOrigin(uri) : null;
         var resource = PlaybackBytePositionDataSource.latestResourceClassification();
         boolean progressive = resource != null
@@ -169,9 +181,9 @@ public final class NextEpisodePreload {
         localProxyCoverage = coverage;
         tail |= proxyCacheComplete;
         boolean directRouteAllowed = !(python || typeFour) || local != null && local.drmConfiguration == null
-                && !exo.isCurrentMediaItemLive() && (queueAllowed ? SiteApi.isRemotePreparedHttpShape(uri)
-                : SiteApi.isRemoteDirectUrlShape(uri));
-        boolean routeAllowed = LocalProxyPreloadPolicy.allowCurrentRoute(
+                && !exo.isCurrentMediaItemLive() && (queueAllowed ? SiteApi.isRemotePreparedHttpShape(routeUri)
+                : SiteApi.isRemoteDirectUrlShape(routeUri));
+        boolean routeAllowed = (!appStream || registeredProxyTarget != null) && LocalProxyPreloadPolicy.allowCurrentRoute(
                 directRouteAllowed, uri, python, proxyCacheComplete);
         boolean protectedQueueAllowed = queueAllowed && (proxyOrigin == null || proxyCacheComplete);
         Job owned = active != null && active.owner == this ? active : null;
@@ -657,6 +669,7 @@ public final class NextEpisodePreload {
         autoPolicy = new AutoPreloadPolicy();
         foregroundAdmitted = false;
         localProxyOrigin = null;
+        registeredProxyRoute = null;
         localProxyCoverage = null;
         autoObservedPlayable = false;
         diagnosticSample = null;
@@ -764,6 +777,7 @@ public final class NextEpisodePreload {
         private final boolean typeFour;
         private final boolean mpv;
         private final String localProxyOrigin;
+        private final RegisteredProxyRoute registeredProxyRoute;
         private final VodResolveClient resolver;
         private final SiteApi.PreparedVodPlayer reuse;
         private final ExoPreloadTrafficCoordinator.Registration registration;
@@ -804,6 +818,7 @@ public final class NextEpisodePreload {
             this.typeFour = typeFour;
             this.mpv = mpv;
             this.localProxyOrigin = owner.localProxyOrigin;
+            this.registeredProxyRoute = owner.registeredProxyRoute;
             this.playlistAllowed = playlistAllowed;
             this.reuse = reuse;
             long now = android.os.SystemClock.elapsedRealtime();
@@ -1152,6 +1167,7 @@ public final class NextEpisodePreload {
         private boolean available() {
             long now = android.os.SystemClock.elapsedRealtime();
             return !cancelled && owner.foregroundAdmitted && now >= owner.sampledAt && now - owner.sampledAt <= 1_500
+                    && (registeredProxyRoute == null || registeredProxyRoute.isCurrent())
                     && (localProxyOrigin == null || owner.localProxyCoverage != null
                     && owner.localProxyCoverage.isCurrent()
                     && (localProxyRawCreated < 0 || NextEpisodeResolution.isFresh(localProxyRawCreated, now)))

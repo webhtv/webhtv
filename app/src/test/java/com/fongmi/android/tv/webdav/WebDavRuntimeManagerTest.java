@@ -103,13 +103,13 @@ public class WebDavRuntimeManagerTest {
     @Test public void returningFromHomeCompletesCancelledFlightExactlyOnce() throws Exception {
         long generation=(long)field("generation"); set("running",true);
         manager.onBackground(); set("foreground",true);
-        Method finish=WebDavSyncManager.class.getDeclaredMethod("finish",long.class,WebDavSyncManager.Callback.class,WebDavRunResult.class); finish.setAccessible(true);
+        Method finish=WebDavSyncManager.class.getDeclaredMethod("finish",long.class,WebDavSyncManager.Callback.class,WebDavRunResult.class,boolean.class); finish.setAccessible(true);
         AtomicInteger calls=new AtomicInteger();
         WebDavConflict stale=new WebDavConflict("key",WebDavModule.CONFIG,"a","b","hidden");
         finish.invoke(manager,generation,(WebDavSyncManager.Callback)result->{
             assertEquals("cancelled",result.message); assertFalse(result.success); assertTrue(result.conflicts.isEmpty());
             assertFalse(manager.isRunning()); calls.incrementAndGet();
-        },new WebDavRunResult(true,7,0,0,Collections.singletonList(stale),Collections.emptyList(),"safe"));
+        },new WebDavRunResult(true,7,0,0,Collections.singletonList(stale),Collections.emptyList(),"safe"),false);
         assertEquals(1,calls.get());
     }
     @Test public void dirtyDuringFlightSchedulesOneDebouncedFollowup() throws Exception {
@@ -121,14 +121,14 @@ public class WebDavRuntimeManagerTest {
             Method changed=WebDavSyncManager.class.getDeclaredMethod("changed"); changed.setAccessible(true); changed.invoke(manager);
             ShadowLooper looper=ShadowLooper.shadowMainLooper(); looper.idle();
             assertTrue(((java.util.concurrent.atomic.AtomicBoolean)field("pendingDirty")).get());
-            Method finish=WebDavSyncManager.class.getDeclaredMethod("finish",long.class,WebDavSyncManager.Callback.class,WebDavRunResult.class); finish.setAccessible(true);
+            Method finish=WebDavSyncManager.class.getDeclaredMethod("finish",long.class,WebDavSyncManager.Callback.class,WebDavRunResult.class,boolean.class); finish.setAccessible(true);
             WebDavRunResult result=new WebDavRunResult(true,0,0,0,Collections.emptyList(),Collections.emptyList(),"safe");
-            finish.invoke(manager,field("generation"),null,result);
+            finish.invoke(manager,field("generation"),null,result,false);
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean)field("pendingDirty")).get());
             assertEquals(looper.getNextScheduledTaskTime(),looper.getLastScheduledTaskTime());
             assertEquals(start+60000L,looper.getNextScheduledTaskTime().toMillis());
             manager.cancel();
-            finish.invoke(manager,field("generation"),null,result);
+            finish.invoke(manager,field("generation"),null,result,false);
             assertEquals(0L,looper.getNextScheduledTaskTime().toMillis());
         } finally { manager.cancel(); cached.set(null,previous); }
     }

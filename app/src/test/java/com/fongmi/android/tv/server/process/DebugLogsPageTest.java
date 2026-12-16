@@ -58,6 +58,19 @@ public class DebugLogsPageTest {
                 source.contains("e.kind='ai';e.state=low.includes('failed')"));
     }
 
+    @Test
+    public void lanShareGateProtectsDiagnoseAndAllowsCrashSession() throws Exception {
+        Path sourcePath = findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "server", "process", "DebugLogs.java"));
+        String source = new String(Files.readAllBytes(sourcePath), StandardCharsets.UTF_8);
+        int shareGate = source.indexOf("if (isShareProtected(url)");
+        int diagnoseRoute = source.indexOf("if (url.startsWith(\"/debug/diagnose\")) return diagnose();");
+        assertTrue("LAN share gate must run before /debug/diagnose", shareGate >= 0 && diagnoseRoute > shareGate);
+        assertTrue("isShareProtected must include /debug/diagnose",
+                source.contains("url.startsWith(\"/debug/diagnose\") || url.startsWith(\"/debug/diag/\")"));
+        assertTrue("crash session must remain accessible over LAN for CrashActivity",
+                source.contains("!DebugLogStore.isCrashSession()"));
+    }
+
     private static Path findMainJavaPath() {
         Path moduleRelative = Path.of("src", "main", "java");
         if (Files.exists(moduleRelative)) return moduleRelative;

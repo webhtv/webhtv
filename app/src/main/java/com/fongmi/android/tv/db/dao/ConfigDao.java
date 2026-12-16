@@ -11,6 +11,8 @@ import java.util.List;
 @Dao
 public abstract class ConfigDao extends BaseDao<Config> {
 
+    public static final long PC_CANDIDATE_TIME = Long.MIN_VALUE;
+
     @Query("SELECT * FROM Config")
     public abstract List<Config> findAll();
 
@@ -27,7 +29,7 @@ public abstract class ConfigDao extends BaseDao<Config> {
     @Query("SELECT * FROM Config WHERE interfaceKey = :interfaceKey AND type = :type LIMIT 1")
     public abstract Config findByInterfaceKey(String interfaceKey, int type);
 
-    @Query("SELECT * FROM Config WHERE type = :type ORDER BY time DESC LIMIT 1")
+    @Query("SELECT * FROM Config WHERE type = :type AND time != " + PC_CANDIDATE_TIME + " ORDER BY time DESC LIMIT 1")
     public abstract Config findOne(int type);
 
     @Query("SELECT * FROM Config WHERE url = :url AND type = :type")
