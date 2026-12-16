@@ -219,7 +219,9 @@ public class FileUtil {
     }
 
     public static Uri getShareUri(String path) {
-        return getShareUri(new File(path.replace("file://", "")));
+        if (path == null) return null;
+        File file = com.github.catvod.utils.Path.local(path);
+        return file != null ? getShareUri(file) : null;
     }
 
     public static Uri getShareUri(File file) {
@@ -236,5 +238,23 @@ public class FileUtil {
         String[] units = new String[]{"bytes", "KB", "MB", "GB", "TB"};
         int digitGroups = (int) (Math.log10(size) / Math.log10(1024));
         return new DecimalFormat("#,##0.#").format(size / Math.pow(1024, digitGroups)) + " " + units[digitGroups];
+    }
+
+    public static void deleteEpgDir() {
+        synchronized (com.fongmi.android.tv.api.parser.EpgParser.SYNC_LOCK) {
+            File epgDir = new File(Path.files(), "epg");
+            if (!epgDir.exists()) return;
+            deleteRecursive(epgDir);
+        }
+    }
+
+    private static boolean deleteRecursive(File file) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) deleteRecursive(child);
+            }
+        }
+        return file.delete();
     }
 }

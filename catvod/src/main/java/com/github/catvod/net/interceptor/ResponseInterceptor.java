@@ -38,6 +38,12 @@ public class ResponseInterceptor implements Interceptor {
         headers.addAll(items);
     }
 
+    public ResponseInterceptor isolatedPlayback() {
+        var isolated = new ResponseInterceptor();
+        isolated.addAll(headers);
+        return isolated;
+    }
+
     public void clear() {
         headers.clear();
         redirectMap.clear();

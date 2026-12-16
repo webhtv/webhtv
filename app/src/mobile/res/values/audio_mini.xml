@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="audio_mini_minimize">Mini player</string>
+    <string name="audio_mini_expand">Open player, %1$s</string>
+    <string name="audio_mini_previous">Previous track</string>
+    <string name="audio_mini_next">Next track</string>
+    <string name="audio_mini_close">Close player</string>
+</resources>

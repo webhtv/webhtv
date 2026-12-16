@@ -1,0 +1,274 @@
+package com.fongmi.android.tv.webdav;
+
+import okhttp3.*;
+import okio.BufferedSink;
+import java.io.*;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
+
+import static com.fongmi.android.tv.webdav.WebDavDiagnostic.*;
+
+public final class WebDavTransport {
+    private static final MediaType BINARY = MediaType.get("application/octet-stream");
+    private static final Pattern INVALID_PATH = Pattern.compile("%(?:2f|5c|25|[01][0-9a-f]|7f)");
+    private static final String MANIFEST = "dottyback-encrypted-v1";
+    static final int MAX_MANIFEST = 16 * 1024 * 1024;
+    private final OkHttpClient client;
+    private final HttpUrl base;
+    private final String user;
+    private final String authorization;
+    private final AtomicReference<Call> active = new AtomicReference<>();
+    private volatile boolean canceled;
+    private volatile BooleanSupplier requestsAllowed = () -> true;
+
+    void setRequestsAllowed(BooleanSupplier guard) { requestsAllowed = Objects.requireNonNull(guard); }
+
+    void checkAllowed() throws InterruptedIOException {
+        if (canceled || !requestsAllowed.getAsBoolean()) throw new InterruptedIOException("WebDAV sync canceled");
+    }
+
+    public WebDavTransport(String baseUrl, String username, String password) {
+        this(new OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS).writeTimeout(25, TimeUnit.SECONDS).build(),
+                baseUrl, username, password);
+    }
+
+    WebDavTransport(OkHttpClient client, String baseUrl, String username, String password) {
+        base = endpoint(baseUrl);
+        if (username == null || password == null || username.length() > 1024 || password.length() > 8192
+                || username.indexOf(':') >= 0 || hasControl(username) || hasControl(password)
+                || username.isEmpty() && !password.isEmpty()) throw new IllegalArgumentException("Invalid WebDAV credentials");
+        user = username;
+        authorization = username.isEmpty() ? null : Credentials.basic(username, password, StandardCharsets.UTF_8);
+        int timeout = client.callTimeoutMillis();
+        this.client = client.newBuilder().followRedirects(false).followSslRedirects(false)
+                .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
+                .retryOnConnectionFailure(false).cache(null).cookieJar(CookieJar.NO_COOKIES)
+                .callTimeout(timeout == 0 ? 300_000 : Math.min(timeout, 300_000), TimeUnit.MILLISECONDS).build();
+    }
+
+    private static HttpUrl endpoint(String value) {
+        if (value == null || value.length() > 8192 || hasControl(value) || value.indexOf(0x5c) >= 0) throw urlError();
+        String input = value.trim();
+        URI raw;
+        try { raw = URI.create(input); } catch (IllegalArgumentException e) { throw urlError(); }
+        if (raw.getRawAuthority() == null || raw.getRawAuthority().contains("@") || raw.getRawQuery() != null
+                || raw.getRawFragment() != null || raw.getRawPath() == null) throw urlError();
+        String path = raw.getRawPath().toLowerCase(Locale.ROOT);
+        if (INVALID_PATH.matcher(path).find()) throw urlError();
+        for (String segment : path.split("/", -1)) {
+            String name = segment.replace("%2e", ".").replace("%3b", ";").split(";", -1)[0];
+            if (name.equals(".") || name.equals("..")) throw urlError();
+        }
+        HttpUrl url = HttpUrl.parse(input);
+        if (url == null) throw urlError();
+        return url.encodedPath().endsWith("/") ? url : url.newBuilder().addPathSegment("").build();
+    }
+
+    private static boolean hasControl(String value) {
+        for (int i = 0; i < value.length(); i++) if (Character.isISOControl(value.charAt(i))) return true;
+        return false;
+    }
+
+    private static IllegalArgumentException urlError() {
+        return new IllegalArgumentException("A valid HTTP or HTTPS WebDAV collection URL is required");
+    }
+
+    byte[] namespace() throws Exception {
+        return MessageDigest.getInstance("SHA-256").digest((base + "\n" + user).getBytes(StandardCharsets.UTF_8));
+    }
+
+    static final class Fetched {
+        final byte[] bytes;
+        final String etag;
+        Fetched(byte[] bytes, String etag) { this.bytes = bytes; this.etag = etag; }
+    }
+
+    Fetched fetch(WebDavCrypto.Check check) throws IOException {
+        return getManifest(MANIFEST, true, Stage.READ_INDEX, check);
+    }
+
+    private Fetched getManifest(String name, boolean allowMissing, Stage stage, WebDavCrypto.Check check) throws IOException {
+        return exchange(stage, request(name).get().build(), check, response -> {
+            if (allowMissing && response.code() == 404) return new Fetched(null, null);
+            if (response.code() != 200) throw http(stage, response.code());
+            String tag = strongEtag(response, stage);
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            readBody(response, bytes, WebDavCrypto.maxSealed(MAX_MANIFEST), stage, Etag.STRONG, check);
+            return new Fetched(bytes.toByteArray(), tag);
+        });
+    }
+
+    boolean publish(byte[] cipher, String previous, WebDavCrypto.Check check) throws IOException {
+        if (cipher.length > WebDavCrypto.maxSealed(MAX_MANIFEST)) throw failure(Stage.PUBLISH_INDEX, Reason.FORMAT, 0, Etag.NOT_CHECKED);
+        RequestBody payload = RequestBody.create(cipher, BINARY);
+        if (previous != null) {
+            if (!isStrong(previous)) throw failure(Stage.PUBLISH_INDEX, Reason.ETAG, 0, etag(previous));
+            return exchange(Stage.PUBLISH_INDEX, request(MANIFEST).header("If-Match", previous).put(payload).build(), check, response -> {
+                int code = response.code();
+                if (code == 412) return false;
+                if (code != 200 && code != 201 && code != 204) throw http(Stage.PUBLISH_INDEX, code);
+                return true;
+            });
+        }
+        String temporary = UUID.randomUUID().toString();
+        boolean created = exchange(Stage.WRITE_TEMP_INDEX, request(temporary).header("If-None-Match", "*").put(payload).build(), check, response -> {
+            if (response.code() == 412) return false;
+            if (response.code() != 201) throw http(Stage.WRITE_TEMP_INDEX, response.code());
+            return true;
+        });
+        if (!created) return false;
+        Fetched verified = getManifest(temporary, false, Stage.VERIFY_TEMP_INDEX, check);
+        if (!Arrays.equals(verified.bytes, cipher)) throw failure(Stage.VERIFY_TEMP_INDEX, Reason.VERIFY_MISMATCH, 200, Etag.STRONG);
+        Request move = request(temporary).method("MOVE", null).header("Destination", resource(MANIFEST).toString())
+                .header("Overwrite", "F").header("If-Match", verified.etag).build();
+        return exchange(Stage.PUBLISH_INDEX, move, check, response -> {
+            if (response.code() == 412) return false;
+            if (response.code() != 201) throw http(Stage.PUBLISH_INDEX, response.code());
+            return true;
+        });
+    }
+
+    void putObject(String id, File ciphertext, WebDavCrypto.Check check) throws IOException {
+        checkId(id, Stage.UPLOAD_DATA);
+        final long size = ciphertext.length();
+        RequestBody body = new RequestBody() {
+            @Override public MediaType contentType() { return BINARY; }
+            @Override public long contentLength() { return size; }
+            @Override public boolean isOneShot() { return true; }
+            @Override public void writeTo(BufferedSink sink) throws IOException {
+                try (InputStream in = new FileInputStream(ciphertext)) {
+                    copy(in, sink.outputStream(), size, Stage.UPLOAD_DATA, 0, Etag.NOT_CHECKED, check);
+                }
+            }
+        };
+        exchange(Stage.UPLOAD_DATA, request(id).header("If-None-Match", "*").put(body).build(), check, response -> {
+            if (response.code() != 201) throw http(Stage.UPLOAD_DATA, response.code());
+            return null;
+        });
+    }
+
+    void getObject(String id, File ciphertext, long limit, WebDavCrypto.Check check) throws IOException {
+        checkId(id, Stage.DOWNLOAD_DATA);
+        exchange(Stage.DOWNLOAD_DATA, request(id).get().build(), check, response -> {
+            if (response.code() != 200) throw http(Stage.DOWNLOAD_DATA, response.code());
+            try (OutputStream out = new FileOutputStream(ciphertext)) { readBody(response, out, limit, Stage.DOWNLOAD_DATA, Etag.NOT_CHECKED, check); }
+            return null;
+        });
+    }
+
+    private void readBody(Response response, OutputStream out, long limit, Stage stage, Etag etag, WebDavCrypto.Check check) throws IOException {
+        ResponseBody body = response.body();
+        String encoding = response.header("Content-Encoding");
+        if (body == null || body.contentLength() > limit || encoding != null && !encoding.equalsIgnoreCase("identity"))
+            throw failure(stage, Reason.FORMAT, response.code(), etag);
+        try (InputStream in = body.byteStream()) {
+            copy(in, out, limit, stage, response.code(), etag, check);
+        } catch (Failure e) {
+            throw e;
+        } catch (IOException e) {
+            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : Reason.NETWORK, response.code(), etag);
+        }
+    }
+
+    private static void copy(InputStream in, OutputStream out, long limit, Stage stage, int status, Etag etag, WebDavCrypto.Check check) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        long size = 0;
+        for (;;) {
+            checked(stage, status, etag, check);
+            int n = in.read(buffer);
+            if (n < 0) return;
+            if (n == 0 || (size += n) > limit) throw failure(stage, Reason.FORMAT, status, etag);
+            out.write(buffer, 0, n);
+        }
+    }
+
+    private interface ResponseReader<T> { T read(Response response) throws IOException; }
+
+    private <T> T exchange(Stage stage, Request request, WebDavCrypto.Check check, ResponseReader<T> reader) throws IOException {
+        Call call = null;
+        int status = 0;
+        try {
+            checked(stage, status, Etag.NOT_CHECKED, check);
+            checkAllowed();
+            call = client.newCall(request);
+            if (!active.compareAndSet(null, call)) throw failure(stage, Reason.UNKNOWN, 0, Etag.NOT_CHECKED);
+            checkAllowed();
+            try (Response response = call.execute()) {
+                status = response.code();
+                checked(stage, status, Etag.NOT_CHECKED, check);
+                T value = reader.read(response);
+                checked(stage, status, Etag.NOT_CHECKED, check);
+                return value;
+            }
+        } catch (Failure e) {
+            throw e;
+        } catch (IOException e) {
+            throw failure(stage, cancellationRequested() ? Reason.CANCELLED : WebDavDiagnostic.networkReason(e), status, Etag.NOT_CHECKED);
+        } finally {
+            if (call != null) active.compareAndSet(call, null);
+        }
+    }
+
+    private boolean cancellationRequested() { return canceled || !requestsAllowed.getAsBoolean(); }
+
+    private static void checked(Stage stage, int status, Etag etag, WebDavCrypto.Check check) throws IOException {
+        try { check.run(); }
+        catch (Failure e) { throw e; }
+        catch (IOException e) { throw failure(stage, Reason.CANCELLED, status, etag); }
+    }
+
+    void cancel() {
+        canceled = true;
+        Call call = active.get();
+        if (call != null) call.cancel();
+    }
+
+    private Request.Builder request(String name) {
+        Request.Builder builder = new Request.Builder().url(resource(name)).header("Accept-Encoding", "identity")
+                .header("Cache-Control", "no-cache, no-store");
+        return authorization == null ? builder : builder.header("Authorization", authorization);
+    }
+
+    private HttpUrl resource(String name) { return base.newBuilder().addPathSegment(name).build(); }
+
+    private static void checkId(String value, Stage stage) throws IOException {
+        if (!WebDavProtocolState.isId(value)) throw failure(stage, Reason.FORMAT, 0, Etag.NOT_CHECKED);
+    }
+
+    private static String strongEtag(Response response, Stage stage) throws IOException {
+        List<String> values = response.headers("ETag");
+        Etag category = values.isEmpty() ? Etag.MISSING : values.size() != 1 ? Etag.INVALID : etag(values.get(0));
+        if (category != Etag.STRONG) throw failure(stage, Reason.ETAG, response.code(), category);
+        return values.get(0);
+    }
+
+    private static Etag etag(String tag) {
+        if (tag == null) return Etag.MISSING;
+        if (isStrong(tag)) return Etag.STRONG;
+        if (tag.startsWith("W/") && isStrong(tag.substring(2))) return Etag.WEAK;
+        return Etag.INVALID;
+    }
+
+    private static boolean isStrong(String tag) {
+        if (tag == null || tag.length() < 2 || tag.length() > 1024 || tag.charAt(0) != '"'
+                || tag.charAt(tag.length() - 1) != '"') return false;
+        for (int i = 1; i < tag.length() - 1; i++) {
+            char c = tag.charAt(i);
+            if (c != '!' && (c < '#' || c > '~')) return false;
+        }
+        return true;
+    }
+
+    private static Failure http(Stage stage, int code) { return failure(stage, Reason.HTTP, code, Etag.NOT_CHECKED); }
+
+    private static Failure failure(Stage stage, Reason reason, int status, Etag etag) {
+        return new Failure(new WebDavDiagnostic(stage, reason, status, etag));
+    }
+}

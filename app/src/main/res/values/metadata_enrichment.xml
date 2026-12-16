@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_biography_source">Wikipedia · %1$s</string>
+    <string name="metadata_biography_attribution">Article &amp; authors</string>
+    <string name="metadata_biography_license">CC BY-SA 4.0</string>
+    <string name="metadata_biography_modified">Plain-text introduction; formatting adapted</string>
+    <string name="metadata_biography_unmodified">Source introduction</string>
+    <string name="metadata_biography_wikidata">Wikidata description</string>
+    <string name="metadata_rating_imdb">IMDb (via OMDb)</string>
+    <string name="setting_metadata_imdb">IMDb rating supplement</string>
+    <string name="setting_metadata_wikidata">Wikidata enrichment</string>
+    <string name="metadata_enrichment_terms">Supplement sources &amp; licenses</string>
+    <string name="metadata_enrichment_terms_body">IMDb ratings via OMDb require an OMDb key. OMDb content: CC BY-NC 4.0 (noncommercial). Wikidata: CC0. Wikipedia introductions: CC BY-SA 4.0; article and author attribution is available in person details. Exact ID matches only.</string>
+</resources>

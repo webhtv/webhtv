@@ -6,6 +6,25 @@ final class MpvHlsAdBoundaryState {
 
     private HlsAdTimeline.Range range;
     private long pendingTargetMs = -1;
+    private String committedUri;
+    private HlsAdTimeline committedTimeline;
+
+    void bindCommittedTimeline(String uri, HlsAdTimeline timeline) {
+        committedUri = uri;
+        committedTimeline = uri == null ? null : timeline;
+    }
+
+    HlsAdTimeline committedTimeline(String uri) {
+        return uri != null && uri.equals(committedUri) ? committedTimeline : null;
+    }
+
+    boolean canYieldNativeEndEvents(boolean nativeClipOptionsActive) {
+        return range == null && !pending() && !nativeClipOptionsActive;
+    }
+
+    HlsAdTimeline.Range nextNativeRange(HlsAdTimeline timeline, long positionMs, boolean queueOwnsEndEvents) {
+        return queueOwnsEndEvents ? null : timeline.nextRange(positionMs);
+    }
 
     HlsAdTimeline.Range range() {
         return range;

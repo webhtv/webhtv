@@ -17,7 +17,9 @@ import com.fongmi.android.tv.player.extractor.Strm;
 import com.fongmi.android.tv.player.extractor.TVBus;
 import com.fongmi.android.tv.player.extractor.Thunder;
 import com.fongmi.android.tv.player.extractor.Video;
+import com.fongmi.android.tv.player.extractor.WebViewResolver;
 import com.fongmi.android.tv.player.extractor.Youtube;
+import com.fongmi.android.tv.player.exo.LocalSubtitleScanner;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.github.catvod.crawler.SpiderDebug;
 import com.fongmi.android.tv.utils.Task;
@@ -46,6 +48,7 @@ public class Source {
         extractors.add(new Thunder());
         extractors.add(new TVBus());
         extractors.add(new Video());
+        extractors.add(new WebViewResolver());
         extractors.add(new Youtube());
     }
 
@@ -85,10 +88,14 @@ public class Source {
     }
 
     public String fetch(Result result) throws Exception {
-        return fetch(result, PlayerSetting.getPlayer());
+        return fetch(result, PlayerSetting.getActivePlayer(), false);
     }
 
     public String fetch(Result result, int playerType) throws Exception {
+        return fetch(result, playerType, true);
+    }
+
+    private String fetch(Result result, int playerType, boolean explicitPlayer) throws Exception {
         Uri uri = result.getUrl().uri();
         String url = result.getUrl().v();
         int originalParse = result.getParse();
@@ -132,6 +139,10 @@ public class Source {
         } else if (dash) {
             sanitized = avoidStaleLocalManifest(sanitized);
         }
+        boolean discover = explicitPlayer && playerType == PlayerSetting.EXO && !result.needParse()
+                && result.getPlayUrl().isEmpty() && result.getSubs().isEmpty();
+        String locator = discover && sanitized != null ? sanitized.trim() : "";
+        result.setExoLocalSubtitles(locator, discover ? LocalSubtitleScanner.scan(locator) : List.of());
         return sanitized;
     }
 

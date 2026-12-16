@@ -5,10 +5,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 SOURCE_DIR="${IJK_BUILD_DIR:-$ROOT_DIR/third_party/sources/ijkplayer-android}"
 IJK_REPO="https://github.com/ShikinChen/ijkplayer-android.git"
 IJK_REVISION="be89479c77c52acfb023d3b3acefccc5d8b9a101"
-FF4_CONFIG_REVISION="96598d75"
+FF4_CONFIG_REVISION="96598d75d381a4e8c3137795a7b490253a26ec80"
 FFMPEG_REPO="https://github.com/ShikinChen/FFmpeg.git"
-FFMPEG_TAG="ff4.0--ijk0.8.8--20210426--001"
-OPENSSL_COMMIT="openssl-3.2"
+FFMPEG_REVISION="e88b5afbf9ca543a098ede6dd6765ef0e629836d"
+OPENSSL_BRANCH="openssl-3.2"
+OPENSSL_REVISION="14ddbcee237cb99b3921c352852b4d4fadbb8e6c"
 IJK_PATCH="$ROOT_DIR/third_party/patches/ijk-vod-buffer-capacity.patch"
 IJK_LINK_PATCH="$ROOT_DIR/third_party/patches/ijk-ffmpeg4-link.patch"
 IJK_BUFFER_PATCH="$ROOT_DIR/third_party/patches/ijk-vod-buffer-capacity-ff4.patch"
@@ -18,6 +19,7 @@ FFMPEG_PATCH="$ROOT_DIR/third_party/patches/ijk-ffmpeg4-ndk28.patch"
 ABI="arm64-v8a"
 INSTALL=0
 CLEAN=0
+IJK_MODULE="${IJK_MODULE:-module-default.sh}"
 
 usage() {
   cat <<'USAGE'
@@ -25,6 +27,10 @@ Usage: scripts/build_ijk_native.sh [options]
 
 Options:
   --abi arm64-v8a|armeabi-v7a  ABI to build (default: arm64-v8a)
+  --module MODULE              FFmpeg module config (default: module-default.sh)
+                               module-default.sh: full decoders/demuxers, legacy
+                               AVI/WMV/ASF/RM/RMVB/VOB support
+                               module-lite.sh: previous small build
   --install                    Copy generated .so files into app/src/main/jniLibs
   --clean                      Remove the locked source checkout before building
   -h, --help                   Show this help
@@ -34,6 +40,7 @@ Environment:
   ANDROID_NDK_HOME                 NDK root for the selected ABI
   IJK_ALLOW_OLD_NDK=1              Allow an explicit non-locked compatibility build
   IJK_BUILD_DIR                    Optional source/build directory
+  IJK_MODULE                       Same as --module
 
 Recommended NDK:
   arm64-v8a     28.2.13676358 (shared with DVD; MPV/JNI use r29)
@@ -44,6 +51,7 @@ USAGE
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi) ABI="${2:?Missing ABI}"; shift ;;
+    --module) IJK_MODULE="${2:?Missing module config}"; shift ;;
     --install) INSTALL=1 ;;
     --clean) CLEAN=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -57,6 +65,12 @@ case "$ABI" in
   armeabi-v7a) IJK_ARCH="armv7a"; EXPECTED_NDK="28.2.13676358" ;;
   *) echo "Unsupported ABI: $ABI" >&2; exit 1 ;;
 esac
+
+case "$IJK_MODULE" in
+  module-default.sh|module-lite.sh) ;;
+  *) echo "Unsupported module config: $IJK_MODULE (use module-default.sh or module-lite.sh)" >&2; exit 1 ;;
+esac
+echo "IJK FFmpeg module config: $IJK_MODULE"
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 if [[ -z "$SDK_ROOT" && -f "$ROOT_DIR/local.properties" ]]; then
@@ -103,6 +117,7 @@ git -C "$SOURCE_DIR" submodule update --init --recursive
 git -C "$SOURCE_DIR" checkout "$FF4_CONFIG_REVISION" -- \
   config/module.sh \
   config/module-lite.sh \
+  config/module-default.sh \
   android/ijkplayer/ijkplayer-arm64 \
   android/ijkplayer/ijkplayer-armv7a \
   ijkmedia/ijkplayer
@@ -117,17 +132,31 @@ git -C "$SOURCE_DIR" apply "$IJK_CORE_PATCH"
 git -C "$SOURCE_DIR" apply --check "$IJK_ERROR_PATCH"
 git -C "$SOURCE_DIR" apply "$IJK_ERROR_PATCH"
 
+# The upstream checkout keeps config/module.sh as a symlink to module-lite.sh.
+# Replace it with a real file so selecting module-default.sh does not mutate
+# module-lite.sh through the symlink.
+rm -f "$SOURCE_DIR/config/module.sh"
+cp "$SOURCE_DIR/config/$IJK_MODULE" "$SOURCE_DIR/config/module.sh"
+# FFmpeg 4.0 removed ffserver and the macOS VDA hwaccel. Upstream
+# module-default.sh still passes both switches, which configure rejects.
+sed -i -e '/--disable-ffserver/d' -e '/--disable-vda/d' "$SOURCE_DIR/config/module.sh"
+grep -q 'disable-demuxers' "$SOURCE_DIR/config/module.sh" || {
+  echo "Selected module config does not look valid: $IJK_MODULE" >&2
+  exit 1
+}
+
 # Keep the newer Android/NDK build fixes, but restore the proven FFmpeg 4.0
 # configuration used by WebHTV's IJK ABI.
 git -C "$SOURCE_DIR" show "$FF4_CONFIG_REVISION:init-android.sh" > "$SOURCE_DIR/init-android.sh"
 sed -i.bak "s#https://github.com/Bilibili/FFmpeg.git#$FFMPEG_REPO#g" "$SOURCE_DIR/init-android.sh"
-sed -i.bak "s#IJK_FFMPEG_COMMIT=.*#IJK_FFMPEG_COMMIT=$FFMPEG_TAG#" "$SOURCE_DIR/init-android.sh"
+sed -i.bak "s#IJK_FFMPEG_COMMIT=.*#IJK_FFMPEG_COMMIT=$FFMPEG_REVISION#" "$SOURCE_DIR/init-android.sh"
+sed -i.bak "s#^IJK_OPENSSL_COMMIT=.*#IJK_OPENSSL_COMMIT=$OPENSSL_REVISION#" "$SOURCE_DIR/init-android-openssl.sh"
 for arch in armv5 armv7a arm64 x86 x86_64; do
   if [[ "$arch" != "$IJK_ARCH" ]]; then
     sed -i.bak "/^pull_fork \"$arch\"$/d" "$SOURCE_DIR/init-android.sh"
   fi
 done
-rm -f "$SOURCE_DIR/init-android.sh.bak"
+rm -f "$SOURCE_DIR/init-android.sh.bak" "$SOURCE_DIR/init-android-openssl.sh.bak"
 for app_mk in \
   "$SOURCE_DIR/android/ijkplayer/ijkplayer-arm64/src/main/jni/Application.mk" \
   "$SOURCE_DIR/android/ijkplayer/ijkplayer-armv7a/src/main/jni/Application.mk"; do
@@ -147,20 +176,25 @@ export ANDROID_NDK_HOME="$NDK_ROOT"
 cd "$SOURCE_DIR"
 ./init-android.sh
 FFMPEG_DIR="$SOURCE_DIR/android/contrib/ffmpeg-$IJK_ARCH"
-git -C "$FFMPEG_DIR" reset --hard "$FFMPEG_TAG"
+git -C "$FFMPEG_DIR" reset --hard "$FFMPEG_REVISION"
 git -C "$FFMPEG_DIR" clean -fdx
 git -C "$FFMPEG_DIR" apply --check "$FFMPEG_PATCH"
 git -C "$FFMPEG_DIR" apply "$FFMPEG_PATCH"
 # init-android-openssl.sh edits a tracked OpenSSL config file for clang
-# detection. Reset that checkout before each ABI build so a previous ABI's
+# detection. Reset the exact checkout before each ABI build so a previous ABI's
 # generated Makefile cannot trigger OpenSSL's one-time configdata rebuild.
 OPENSSL_DIR="$SOURCE_DIR/extra/openssl"
 if [[ -d "$OPENSSL_DIR/.git" ]]; then
-  git -C "$OPENSSL_DIR" reset --hard "$OPENSSL_COMMIT"
+  git -C "$OPENSSL_DIR" fetch origin "$OPENSSL_BRANCH"
+  git -C "$OPENSSL_DIR" reset --hard "$OPENSSL_REVISION"
   git -C "$OPENSSL_DIR" clean -fdx
 fi
 ./init-android-openssl.sh
 cd android/contrib
+# Upstream compile-ffmpeg.sh invokes the worker with `sh`, but the worker uses
+# bash-only `source`. Ubuntu's /bin/sh is dash and aborts at do-detect-env.sh.
+sed -i.bak 's|sh tools/do-compile-ffmpeg.sh|bash tools/do-compile-ffmpeg.sh|g' compile-ffmpeg.sh
+rm -f compile-ffmpeg.sh.bak
 ./compile-ffmpeg.sh "$IJK_ARCH"
 cd ..
 ./compile-ijk.sh "$IJK_ARCH"

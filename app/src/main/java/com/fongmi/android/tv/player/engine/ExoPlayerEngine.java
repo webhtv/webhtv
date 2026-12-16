@@ -12,11 +12,13 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.MediaSource;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
@@ -24,8 +26,12 @@ import com.fongmi.android.tv.bean.Track;
 import com.fongmi.android.tv.player.AudioPlaybackDiagnostics;
 import com.fongmi.android.tv.player.PlaybackTrace;
 import com.fongmi.android.tv.player.PlaybackResourceClassifier;
+import com.fongmi.android.tv.player.audio.PlaybackMediaClock;
+import com.fongmi.android.tv.player.audio.PlaybackMediaSignalHub;
 import com.fongmi.android.tv.player.exo.ErrorMsgProvider;
 import com.fongmi.android.tv.player.exo.ExoAudioOutputState;
+import com.fongmi.android.tv.player.exo.ExoAudioSpeedTransition;
+import com.fongmi.android.tv.player.exo.ExoSpeedAudioRenderer;
 import com.fongmi.android.tv.player.exo.ExoDecoderRuntimeProfiles;
 import com.fongmi.android.tv.player.exo.ExoDecoderRuntimeSession;
 import com.fongmi.android.tv.player.exo.ExoCompressedAudioDirectPolicy;
@@ -55,7 +61,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class ExoPlayerEngine implements PlayerEngine {
 
@@ -64,9 +71,24 @@ public class ExoPlayerEngine implements PlayerEngine {
     private final Set<String> attemptedFormats;
     private final ExoDecoderRuntimeSession decoderRuntimeSession;
     private final ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy;
+    private final ExoAudioSpeedTransition audioSpeedTransition = new ExoAudioSpeedTransition();
     private final ExoDolbyVisionPlaybackState dolbyVisionPlaybackState;
     private final ExoFrameSchedulingSessionLock frameSchedulingSessionLock;
+    private final PlaybackMediaSignalHub mediaSignals;
+    private final PlaybackMediaClock mediaClock;
+    private final AtomicBoolean pcmFallbackInProgress = new AtomicBoolean();
+    private final AtomicLong pcmFallbackRequestSeq = new AtomicLong();
+    private final AtomicLong pcmFallbackScheduledAttempt =
+            new AtomicLong(Long.MIN_VALUE);
+    private volatile long audioOutputAttemptGeneration;
     private PlaySpec spec;
+    private PlaySpec queuedSpec;
+    private String queuedMediaId;
+    private PlaySpec queuedVod;
+    private String queuedVodId;
+    private com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease queuedProxyLease;
+    private com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease activeProxyLease;
+    private ExoPlayer.PreloadConfiguration previousVodPreload;
     private String activeFormat;
     private ExoPlayer player;
     private ExoAssSession assSession;
@@ -134,6 +156,8 @@ public class ExoPlayerEngine implements PlayerEngine {
 
         @Override
         public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+            if (queuedProxyLease != null && newPosition.mediaItem != null
+                    && Objects.equals(queuedVodId, newPosition.mediaItem.mediaId)) queuedProxyLease.beginTransition(queuedVodId);
             if (player.isPlaying() && firstFrameRendered) armTunnelingProgressWatchdog();
         }
 
@@ -143,12 +167,42 @@ public class ExoPlayerEngine implements PlayerEngine {
             App.removeCallbacks(tunnelingWatchdogRunnable);
             cancelTunnelingProgressWatchdog();
             cancelDecoderRuntimeStableWindow();
+            logPlaybackError(error);
         }
     };
 
+    /**
+     * 失败原因必须无条件进 logcat：release 构建里 SpiderDebug 默认关闭，直播排障
+     * （EXO 落到黑屏、随后被降级到其它内核）时曾拿不到 errorCode 与 cause 链。
+     */
+    private static void logPlaybackError(PlaybackException error) {
+        StringBuilder chain = new StringBuilder();
+        int depth = 0;
+        for (Throwable t = error.getCause(); t != null && depth++ < 8 && chain.length() < 512;
+             t = t.getCause() == t ? null : t.getCause()) {
+            if (chain.length() > 0) chain.append(" <- ");
+            chain.append(t.getClass().getSimpleName());
+            if (t.getMessage() != null) chain.append('(').append(t.getMessage().replace('\n', ' ')).append(')');
+        }
+        android.util.Log.e("TV-exo-error", "code=" + error.getErrorCodeName() + " message=" + error.getMessage()
+                + " causeChain=" + chain, error);
+    }
+
     public ExoPlayerEngine(int decode, Player.Listener listener) {
+        this(decode, listener, null, null);
+    }
+
+    public ExoPlayerEngine(
+            int decode,
+            Player.Listener listener,
+            PlaybackMediaSignalHub mediaSignals,
+            PlaybackMediaClock mediaClock) {
+        this.mediaSignals = mediaSignals;
+        this.mediaClock = mediaClock;
         this.decoderRuntimeSession = ExoDecoderRuntimeProfiles.process().newSession();
         this.compressedAudioDirectPolicy = new ExoCompressedAudioDirectPolicy(App.get());
+        this.compressedAudioDirectPolicy.setInitializationFailureListener(
+                this::onVendorDirectInitializationFailure);
         this.dolbyVisionPlaybackState = new ExoDolbyVisionPlaybackState();
         this.decoderRuntimeEnabledForPlayer =
                 PlaybackPerformanceSetting.isAuto(PlayerSetting.EXO);
@@ -174,7 +228,9 @@ public class ExoPlayerEngine implements PlayerEngine {
                     dolbyVisionPlaybackState,
                     compressedAudioDirectPolicy,
                     assSession,
-                    subtitleSession);
+                    subtitleSession,
+                    mediaSignals,
+                    mediaClock);
         } catch (RuntimeException | Error e) {
             if (assSession != null) assSession.release();
             subtitleSession.release();
@@ -192,6 +248,153 @@ public class ExoPlayerEngine implements PlayerEngine {
     }
 
     @Override
+    public boolean appendVodPlaylistItem(PlaySpec next, String mediaId) {
+        return appendVodPlaylistItem(next, mediaId, null);
+    }
+
+    public boolean appendVodPlaylistItem(PlaySpec next, String mediaId,
+            com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease localLease) {
+        if (player == null || next == null || queuedVod != null || spec == null || spec.getDrm() != null
+                || !com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay()
+                || spec.isParseSource() || next.getDrm() != null || next.isParseSource()
+                || !com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
+                || (localLease == null ? !com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                        : !localLease.matches(next.getUrl(), mediaId))
+                || player.getMediaItemCount() != 1 || player.getCurrentMediaItemIndex() != 0
+                || player.getCurrentMediaItem() == null || mediaId.equals(player.getCurrentMediaItem().mediaId)
+                || player.isCurrentMediaItemLive() || player.isPlayingAd() || player.getShuffleModeEnabled()
+                || player.getRepeatMode() != Player.REPEAT_MODE_OFF || player.getVideoFormat() == null
+                || MimeTypes.VIDEO_DOLBY_VISION.equals(player.getVideoFormat().sampleMimeType)) return false;
+        var hdr = dolbyVisionPlaybackState.snapshot();
+        if (hdr.hdr10FallbackActive() || hdr.p81ConversionActive()) return false;
+        try {
+            MediaItem item = ExoUtil.getExoMediaItem(next, decode).buildUpon().setMediaId(mediaId).build();
+            var source = localLease == null ? ExoUtil.createQueuedVodSource(item, assSession)
+                    : ExoUtil.createQueuedVodSource(item, assSession, localLease);
+            queuedProxyLease = localLease;
+            queuedVod = next;
+            queuedVodId = mediaId;
+            previousVodPreload = player.getPreloadConfiguration();
+            player.addMediaSource(source);
+            player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
+            return true;
+        } catch (RuntimeException refused) {
+            cancelVodPlaylistItem();
+            return false;
+        }
+    }
+
+    public boolean hasRenderedVodFrame() {
+        return firstFrameRendered;
+    }
+
+    @Override
+    public VodAdvanceResult advancePreparedVod(PlaySpec next, String mediaId,
+            @androidx.annotation.Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
+        if (transport != null || player == null || next == null || spec == null
+                || mediaId == null || mediaId.isBlank() || spec.getDrm() != null || next.getDrm() != null
+                || spec.isParseSource() || next.isParseSource() || next.getUrl() == null || next.getUrl().isBlank()
+                || (!com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
+                        && (queuedProxyLease == null || queuedVod != next || !queuedProxyLease.matches(next.getUrl(), mediaId)))
+                || player.getCurrentMediaItem() == null || mediaId.equals(player.getCurrentMediaItem().mediaId)
+                || player.isCurrentMediaItemLive() || player.isPlayingAd() || player.getShuffleModeEnabled()
+                || player.getRepeatMode() != Player.REPEAT_MODE_OFF || player.getVideoFormat() == null
+                || MimeTypes.VIDEO_DOLBY_VISION.equals(player.getVideoFormat().sampleMimeType)) {
+            return VodAdvanceResult.REJECTED;
+        }
+        var hdr = dolbyVisionPlaybackState.snapshot();
+        if (hdr.hdr10FallbackActive() || hdr.p81ConversionActive()) return VodAdvanceResult.REJECTED;
+        if (queuedVod != null || queuedVodId != null) {
+            if (queuedVod != next || !Objects.equals(queuedVodId, mediaId)
+                    || player.getMediaItemCount() != 2 || player.getCurrentMediaItemIndex() != 0
+                    || !mediaId.equals(player.getMediaItemAt(1).mediaId)) return VodAdvanceResult.REJECTED;
+            if (queuedProxyLease != null && !queuedProxyLease.beginTransition(mediaId)) return VodAdvanceResult.REJECTED;
+            try {
+                player.seekToDefaultPosition(1);
+                return VodAdvanceResult.PENDING_TRANSITION;
+            } catch (RuntimeException refused) {
+                MediaItem current = player.getCurrentMediaItem();
+                return current != null && mediaId.equals(current.mediaId)
+                        ? VodAdvanceResult.PENDING_TRANSITION : VodAdvanceResult.REJECTED;
+            }
+        }
+        if (player.getMediaItemCount() != 1 || player.getCurrentMediaItemIndex() != 0) {
+            return VodAdvanceResult.REJECTED;
+        }
+        start(next, 0, true);
+        return VodAdvanceResult.STARTED;
+    }
+
+    @Override
+    public boolean commitVodPlaylistItem(PlaySpec next, String mediaId) {
+        if (player == null || queuedVod != next || !Objects.equals(queuedVodId, mediaId)
+                || player.getMediaItemCount() != 2 || player.getCurrentMediaItemIndex() != 1
+                || player.getCurrentMediaItem() == null || !mediaId.equals(player.getCurrentMediaItem().mediaId)) return false;
+        if (queuedProxyLease != null && !queuedProxyLease.activate(mediaId)) return false;
+        closeActiveProxyLease();
+        activeProxyLease = queuedProxyLease;
+        queuedProxyLease = null;
+        restoreVodPreloadConfiguration();
+        queuedVod = null;
+        queuedVodId = null;
+        spec = next;
+        activeFormat = next.getFormat();
+        resetAttemptedFormats();
+        subtitleSession.reset();
+        resourceClassification = PlaybackResourceClassifier.classifyRequest(next.getUrl(), next.getFormat(), activeFormat);
+        playWhenReady = player.getPlayWhenReady();
+        firstFrameRendered = false;
+        compressedAudioDirectPolicy.prepareForPlayback(spec.getUrl(), false);
+        cancelTunnelingProgressWatchdog();
+        cancelDecoderRuntimeStableWindow();
+        armTunnelingWatchdog();
+        preCache.stop("vod-queue-transition");
+        player.removeMediaItems(0, 1);
+        return true;
+    }
+
+    @Override
+    public boolean claimVodQueueRefusal(Throwable error) {
+        return queuedVod != null && queuedVodId != null
+                && com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(error, queuedVodId)
+                && (queuedProxyLease != null
+                        || com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(queuedVod.getParseResult(), error));
+    }
+
+    public boolean claimLocalProxyPlaybackRefusal(Throwable error, String mediaId) {
+        if (activeProxyLease == null || !com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(error, mediaId)) return false;
+        closeActiveProxyLease();
+        return true;
+    }
+
+    @Override
+    public void cancelVodPlaylistItem() {
+        if (queuedVod == null) return;
+        restoreVodPreloadConfiguration();
+        if (player != null) {
+            int nextIndex = player.getCurrentMediaItemIndex() + 1;
+            if (nextIndex >= 0 && nextIndex < player.getMediaItemCount()
+                    && Objects.equals(queuedVodId, player.getMediaItemAt(nextIndex).mediaId)) {
+                player.removeMediaItem(nextIndex);
+            }
+        }
+        queuedVod = null;
+        queuedVodId = null;
+        if (queuedProxyLease != null) queuedProxyLease.close();
+        queuedProxyLease = null;
+    }
+
+    private void closeActiveProxyLease() {
+        if (activeProxyLease != null) activeProxyLease.close();
+        activeProxyLease = null;
+    }
+
+    private void restoreVodPreloadConfiguration() {
+        if (player != null && previousVodPreload != null) player.setPreloadConfiguration(previousVodPreload);
+        previousVodPreload = null;
+    }
+
+    @Override
     public Player getPlayer() {
         return player;
     }
@@ -206,6 +409,10 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void release() {
+        invalidateAudioSpeedTransition();
+        audioOutputAttemptGeneration++;
+        cancelVodPlaylistItem();
+        closeActiveProxyLease();
         compressedAudioDirectPolicy.resetOutputProgress();
         Runnable cacheRelease = null;
         if (cacheSessionActive) {
@@ -229,8 +436,11 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public Player rebuild(Player.Listener listener) {
+        invalidateAudioSpeedTransition();
+        cancelVodPlaylistItem();
         ExoFrameSchedulingPlayerSettings schedulingSettings =
                 settingsForRebuild();
+        audioOutputAttemptGeneration++;
         compressedAudioDirectPolicy.resetOutputProgress();
         preCache.stop("engine-rebuild");
         cancelTunnelingWatchdog();
@@ -261,7 +471,9 @@ public class ExoPlayerEngine implements PlayerEngine {
                 dolbyVisionPlaybackState,
                 compressedAudioDirectPolicy,
                 assSession,
-                subtitleSession);
+                subtitleSession,
+                mediaSignals,
+                mediaClock);
         frameSchedulingSettings = schedulingSettings;
         frameSchedulingSessionLock.onRendererRebuilt(
                 schedulingSettings.decision());
@@ -488,6 +700,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, boolean playWhenReady) {
+        if (this.spec != spec) closeActiveProxyLease();
         prepareDolbyVisionForStart(spec);
         finishDecoderRuntimeAttempt();
         lockCompatibleFrameSchedulingDecision();
@@ -505,6 +718,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, long position, boolean playWhenReady) {
+        if (this.spec != spec) closeActiveProxyLease();
         prepareDolbyVisionForStart(spec);
         finishDecoderRuntimeAttempt();
         lockCompatibleFrameSchedulingDecision();
@@ -518,6 +732,101 @@ public class ExoPlayerEngine implements PlayerEngine {
         resetAttemptedFormats();
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "start decode=%d format=%s position=%d play=%s headers=%s urlLen=%d", decode, spec.getFormat(), position, playWhenReady, spec.getHeaders() == null ? 0 : spec.getHeaders().size(), spec.getUrl() == null ? 0 : spec.getUrl().length());
         startInternal(position, playWhenReady);
+    }
+
+    @Override
+    public boolean supportsPlaylistQueue() {
+        return player != null && PreCache.isPlaylistPreloadEnabled()
+                && ExoUtil.supportsPlaylistPreload(player)
+                && !player.isCurrentMediaItemLive()
+                && !player.getShuffleModeEnabled()
+                && player.getRepeatMode() == Player.REPEAT_MODE_OFF
+                && !dolbyVisionPlaybackState.snapshot().hdr10FallbackActive()
+                && !dolbyVisionPlaybackState.snapshot().p81ConversionActive()
+                && !dolbyVisionPlaybackState.isHdr10FallbackRequested()
+                && !dolbyVisionPlaybackState.isP81ConversionAttempted();
+    }
+
+    @Override
+    public boolean appendPlaylistItem(PlaySpec queuedSpec, String mediaId) {
+        if (!supportsPlaylistQueue() || queuedSpec == null || mediaId == null || mediaId.isBlank()) return false;
+        // Only an empty next slot is appendable. Consumed items are removed at commit,
+        // never by a later append (which could transiently grow the playlist to three).
+        if (queuedMediaId != null || player.getCurrentMediaItemIndex() != 0
+                || player.getMediaItemCount() != 1
+                || mediaId.equals(player.getCurrentMediaItem().mediaId)
+                || queuedSpec.getDrm() != null || queuedSpec.isParseSource()) return false;
+        try {
+            MediaItem item = ExoUtil.getMediaItem(queuedSpec, decode, mediaId);
+            // The future extractor must not mutate the active renderer's DV state.
+            MediaSource source = ExoUtil.createMediaSource(item, new ExoDolbyVisionPlaybackState());
+            // Queue success is intentionally only this append. Do not call stop, clear,
+            // setMediaItem, setMediaSource, prepare, or rebuild the active player here.
+            player.addMediaSource(source);
+            this.queuedSpec = queuedSpec.copyWithFormat(queuedSpec.getFormat());
+            this.queuedMediaId = mediaId;
+            return true;
+        } catch (RuntimeException error) {
+            PlaybackTrace.log(
+                    "player-engine",
+                    getPlaybackTraceId(),
+                    "playlist append failed mediaId=%s error=%s",
+                    mediaId,
+                    error.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    @Override
+    public boolean removePlaylistItemsAfterCurrent() {
+        if (player == null) return false;
+        preCache.setPlaylistPreloadDurationMs(player, 0);
+        queuedSpec = null;
+        queuedMediaId = null;
+        int currentIndex = player.getCurrentMediaItemIndex();
+        int itemCount = player.getMediaItemCount();
+        if (currentIndex < 0 || currentIndex >= itemCount) return false;
+        if (currentIndex + 1 < itemCount) player.removeMediaItems(currentIndex + 1, itemCount);
+        return true;
+    }
+
+    @Override
+    public boolean setPlaylistPreloadDurationMs(long durationMs) {
+        if (player == null) return false;
+        if (durationMs > 0 && (!supportsPlaylistQueue() || queuedMediaId == null)) return false;
+        return preCache.setPlaylistPreloadDurationMs(player, durationMs);
+    }
+
+    @Override
+    public boolean commitPlaylistTransition(PlaySpec nextSpec) {
+        if (player == null || nextSpec == null || queuedSpec == null
+                || player.getCurrentMediaItem() == null
+                || !Objects.equals(queuedMediaId, player.getCurrentMediaItem().mediaId)
+                || !Objects.equals(queuedSpec.getKey(), nextSpec.getKey())
+                || !Objects.equals(queuedSpec.getUrl(), nextSpec.getUrl())
+                || !Objects.equals(queuedSpec.getHeaders(), nextSpec.getHeaders())
+                || player.getCurrentMediaItemIndex() != 1
+                || player.getMediaItemCount() != 2) return false;
+        preCache.setPlaylistPreloadDurationMs(player, 0);
+        spec = nextSpec;
+        queuedSpec = null;
+        queuedMediaId = null;
+        attemptedFormats.clear();
+        attemptedFormats.add(nextSpec.getFormat());
+        prepareDolbyVisionForStart(nextSpec);
+        activeFormat = nextSpec.getFormat();
+        playWhenReady = player.getPlayWhenReady();
+        resourceClassification = PlaybackResourceClassifier.classifyRequest(
+                nextSpec.getUrl(), nextSpec.getFormat(), nextSpec.getFormat());
+        preCache.onMediaItemTransition(
+                player,
+                player.getCurrentMediaItem(),
+                nextSpec.getPlaybackTraceId(),
+                nextSpec.getPlaybackRoute());
+        // This is a playlist mutation, not a new playback start. It also makes the
+        // slot available before the UI can enqueue the following episode.
+        player.removeMediaItems(0, 1);
+        return true;
     }
 
     @Override
@@ -549,6 +858,8 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public void stop() {
+        audioOutputAttemptGeneration++;
+        cancelVodPlaylistItem();
         compressedAudioDirectPolicy.resetOutputProgress();
         preCache.stop("player-stop");
         cancelDecoderRuntimeStableWindow();
@@ -566,12 +877,12 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public boolean isLive() {
-        return player.getDuration() < TimeUnit.MINUTES.toMillis(1) || player.isCurrentMediaItemLive();
+        return TimelineStreamKindPolicy.isLive(player.getDuration(), player.isCurrentMediaItemLive());
     }
 
     @Override
     public boolean isVod() {
-        return player.getDuration() > TimeUnit.MINUTES.toMillis(1) && !player.isCurrentMediaItemLive();
+        return TimelineStreamKindPolicy.isVod(player.getDuration(), player.isCurrentMediaItemLive());
     }
 
     @Override
@@ -753,6 +1064,68 @@ public class ExoPlayerEngine implements PlayerEngine {
                 output.sampleRate(), output.tunneling(), reason);
     }
 
+    public boolean isTunnelingEnabledForSession() {
+        return tunnelingEnabledForSession;
+    }
+
+    /**
+     * Forwards the rate the app is applying so the compressed-direct policy can refuse a vendor
+     * output that cannot implement it. Must happen before the player applies the parameters: the
+     * format/output claim is decided during configuration, not by the rate value seen later.
+     */
+    public void setPlaybackSpeed(float speed) {
+        compressedAudioDirectPolicy.setSpeedPcmEnabled(!tunnelingEnabledForSession);
+        compressedAudioDirectPolicy.setPlaybackSpeed(speed);
+    }
+
+    public boolean applyPlaybackParametersForSpeed(PlaybackParameters parameters, Runnable rejected) {
+        compressedAudioDirectPolicy.setSpeedPcmEnabled(!tunnelingEnabledForSession);
+        ExoAudioSpeedTransition.Request request = audioSpeedTransition.request(parameters);
+        if (tunnelingEnabledForSession) return false;
+        ExoSpeedAudioRenderer audio = compressedAudioDirectPolicy.getSpeedAudioRenderer();
+        if (audio == null || (!audio.needsPcmTransition() && !audioSpeedTransition.pending())) {
+            compressedAudioDirectPolicy.setPlaybackSpeed(parameters.speed);
+            return false;
+        }
+        audioSpeedTransition.begin(request);
+        ExoPlayer expectedPlayer = player;
+        long expectedAttempt = audioOutputAttemptGeneration;
+        audio.setSpeedListener(new ExoSpeedAudioRenderer.Listener() {
+            @Override
+            public void onReady(ExoAudioSpeedTransition.Request ready) {
+                App.post(() -> {
+                    if (player != expectedPlayer || audioOutputAttemptGeneration != expectedAttempt
+                            || !audioSpeedTransition.complete(ready)) return;
+                    expectedPlayer.setPlaybackParameters(ready.parameters());
+                    PlaybackTrace.log("exo-audio-direct", getPlaybackTraceId(),
+                            "speed pcm-configured=%.3f generation=%d", ready.parameters().speed, ready.generation());
+                });
+            }
+
+            @Override
+            public void onUnavailable(ExoAudioSpeedTransition.Request unavailable) {
+                App.post(() -> {
+                    if (player != expectedPlayer || audioOutputAttemptGeneration != expectedAttempt
+                            || !audioSpeedTransition.complete(unavailable)) return;
+                    PlaybackTrace.log("exo-audio-direct", getPlaybackTraceId(),
+                            "speed pcm-unavailable=%.3f generation=%d", unavailable.parameters().speed,
+                            unavailable.generation());
+                    rejected.run();
+                });
+            }
+        });
+        expectedPlayer.createMessage(audio).setType(ExoSpeedAudioRenderer.MSG_SET_AUDIO_SPEED)
+                .setPayload(request).send();
+        return true;
+    }
+
+    private void invalidateAudioSpeedTransition() {
+        audioSpeedTransition.invalidate();
+        compressedAudioDirectPolicy.setPcmSpeedTransitionPending(false);
+        ExoSpeedAudioRenderer audio = compressedAudioDirectPolicy.getSpeedAudioRenderer();
+        if (audio != null) audio.setSpeedListener(null);
+    }
+
     private boolean isAudioDiagnosticsFailure(PlaybackException error, Format selectedAudio) {
         if (error == null) return false;
         if (isAudioOutputFailure(error)) return true;
@@ -847,10 +1220,14 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     @Override
     public ErrorAction handleError(PlaybackException e) {
-        if ((isAudioOutputFailure(e)
-                || compressedAudioDirectPolicy.requestPcmFallbackForStuckPlayback(e))
-                && compressedAudioDirectPolicy.consumePcmFallbackRequest()) {
-            if (retryAudioOutputWithPcm()) {
+        boolean directAudioFailure = isAudioOutputFailure(e)
+                || compressedAudioDirectPolicy.requestPcmFallbackForStuckPlayback(e);
+        boolean requestedFallback = directAudioFailure
+                && compressedAudioDirectPolicy.consumePcmFallbackRequest();
+        boolean fallbackAlreadyPending = pcmFallbackInProgress.get()
+                || pcmFallbackScheduledAttempt.get() == audioOutputAttemptGeneration;
+        if (directAudioFailure && (requestedFallback || fallbackAlreadyPending)) {
+            if (requestPcmFallback()) {
                 PlaybackTrace.log(
                         "player-engine",
                         getPlaybackTraceId(),
@@ -868,12 +1245,52 @@ public class ExoPlayerEngine implements PlayerEngine {
         return action;
     }
 
-    private boolean retryAudioOutputWithPcm() {
+    private void onVendorDirectInitializationFailure() {
+        compressedAudioDirectPolicy.consumePcmFallbackRequest();
+        long attempt = audioOutputAttemptGeneration;
+        long request = pcmFallbackRequestSeq.incrementAndGet();
+        pcmFallbackScheduledAttempt.set(attempt);
+        App.post(() -> {
+            if (request != pcmFallbackRequestSeq.get()
+                    || attempt != audioOutputAttemptGeneration
+                    || pcmFallbackScheduledAttempt.get() != attempt) return;
+            pcmFallbackScheduledAttempt.compareAndSet(attempt, Long.MIN_VALUE);
+            retryAudioOutputWithPcm();
+        });
+    }
+
+    /**
+     * One-shot recovery for a standard offload output that accepted payload but was never consumed.
+     *
+     * <p>The generic startup timeout can only switch the decode mode or the kernel, and neither of
+     * those changes the output mode that is actually failing, so this has to run before it. The
+     * configuration stays disabled for this engine, which keeps the next selection on the PCM path.
+     */
+    public boolean recoverStalledOffloadOutputWithPcm() {
         if (player == null || spec == null) return false;
-        long position = Math.max(0, player.getCurrentPosition());
-        boolean shouldPlay = playWhenReady;
-        preCache.stop("audio-output-pcm-fallback");
+        if (!compressedAudioDirectPolicy.requestOffloadStallRecovery()) return false;
+        PlaybackTrace.log(
+                "player-engine",
+                getPlaybackTraceId(),
+                "offload output accepted payload without consuming it; restarted current item with PCM");
+        return requestPcmFallback();
+    }
+
+    private boolean requestPcmFallback() {
+        if (pcmFallbackInProgress.get()
+                || pcmFallbackScheduledAttempt.get() == audioOutputAttemptGeneration) {
+            return true;
+        }
+        return retryAudioOutputWithPcm();
+    }
+
+    private boolean retryAudioOutputWithPcm() {
+        if (!pcmFallbackInProgress.compareAndSet(false, true)) return false;
         try {
+            if (player == null || spec == null) return false;
+            long position = Math.max(0, player.getCurrentPosition());
+            boolean shouldPlay = playWhenReady;
+            preCache.stop("audio-output-pcm-fallback");
             startInternal(position, shouldPlay, true);
             if (SpiderDebug.isEnabled()) {
                 SpiderDebug.log(
@@ -892,6 +1309,8 @@ public class ExoPlayerEngine implements PlayerEngine {
                     error.getClass().getSimpleName(),
                     error.getMessage());
             return false;
+        } finally {
+            pcmFallbackInProgress.set(false);
         }
     }
 
@@ -988,7 +1407,13 @@ public class ExoPlayerEngine implements PlayerEngine {
     }
 
     private void startInternal(long position, boolean playWhenReady, boolean pcmRetry) {
+        invalidateAudioSpeedTransition();
+        audioOutputAttemptGeneration++;
+        cancelVodPlaylistItem();
         compressedAudioDirectPolicy.prepareForPlayback(spec.getUrl(), pcmRetry);
+        preCache.setPlaylistPreloadDurationMs(player, 0);
+        queuedSpec = null;
+        queuedMediaId = null;
         this.playWhenReady = playWhenReady;
         firstFrameRendered = false;
         cancelTunnelingProgressWatchdog();
@@ -1011,11 +1436,14 @@ public class ExoPlayerEngine implements PlayerEngine {
         PlaybackTrace.log("player-engine", getPlaybackTraceId(), "prepare position=%d decode=%d format=%s originalFormat=%s play=%s", position, decode, activeFormat, spec.getFormat(), playWhenReady);
         ExoPerformanceSetting.beginAutoSession();
         if (!playWhenReady) player.pause();
-        MediaItem item = ExoUtil.getMediaItem(spec.copyWithFormat(activeFormat), decode);
+        MediaItem item = ExoUtil.getExoMediaItem(spec.forExo(activeFormat), decode);
         item = com.fongmi.android.tv.player.exo.ExoDiagnosticCollector.prepare(player, item, spec.getPlaybackTraceId());
         subtitleSession.reset();
-        player.setMediaItem(item, position);
-        preCache.start(player, item, spec.getPlaybackTraceId(), spec.getPlaybackRoute());
+        item = com.fongmi.android.tv.player.exo.NextEpisodePreload.enableStartupCache(item, position);
+        var live = spec.getAuth() == null ? null : new MediaSourceFactory.LiveSession(spec.getAuth());
+        if (live == null) player.setMediaItem(item, position);
+        else player.setMediaSource(live.createMediaSource(item, dolbyVisionPlaybackState, assSession), position);
+        preCache.start(player, item, spec.getPlaybackTraceId(), spec.getPlaybackRoute(), live);
         player.prepare();
         if (playWhenReady) player.play();
     }
@@ -1061,7 +1489,8 @@ public class ExoPlayerEngine implements PlayerEngine {
                 format,
                 secure,
                 analytics.droppedFrames(),
-                PlaybackAnalyticsListener.getFrameTimingSnapshot().codecErrorCount());
+                PlaybackAnalyticsListener.getFrameTimingSnapshot().codecErrorCount(),
+                PlaybackAnalyticsListener.playTimeMs());
     }
 
     private ExoDecoderRuntimeSession.Evidence decoderRuntimeEvidence(
@@ -1078,7 +1507,8 @@ public class ExoPlayerEngine implements PlayerEngine {
                 failure.format(),
                 secure,
                 analytics.droppedFrames(),
-                PlaybackAnalyticsListener.getFrameTimingSnapshot().codecErrorCount());
+                PlaybackAnalyticsListener.getFrameTimingSnapshot().codecErrorCount(),
+                PlaybackAnalyticsListener.playTimeMs());
     }
 
     private static boolean isSecureDecoderName(String decoderName) {

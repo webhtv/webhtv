@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>webhtv网页播放器</title>
+<link rel="stylesheet" href="/webplayer/assets/style.css?v=202612081420">
+</head>
+<body>
+<div id="app">
+    <header class="bar">
+        <button id="btnHome" class="ghost" title="回到首页">首页</button>
+        <button id="btnLive" class="ghost" title="直播频道">直播</button>
+        <button id="btnFile" class="ghost" title="手机本地视频">本地</button>
+        <button id="btnSmb" class="ghost" title="SMB 共享">SMB</button>
+        <button id="btnHistory" class="ghost" title="播放历史">历史</button>
+        <button id="btnFavorites" class="ghost" title="我的收藏">收藏</button>
+        <button id="btnSettings" class="ghost" title="网页播放器设置">设置</button>
+        <div id="sitePick" class="site-pick">
+            <button id="siteBtn" class="ghost site-btn" title="切换站点（可输入拼音或汉字筛选）">
+                <span id="siteLabel">站点</span><span class="caret">▾</span>
+            </button>
+            <div id="sitePanel" class="site-panel" hidden>
+                <div id="sourceBar" class="source-bar">
+                    <button id="sourceBtn" class="ghost source-btn" title="切换接口（只影响网页端，不改手机端当前源）">接口：默认</button>
+                    <button id="repoBtn" class="ghost source-btn" title="多仓">多仓</button>
+                </div>
+                <input id="siteFilter" type="search" placeholder="输入站点名、拼音或首字母筛选" autocomplete="off" spellcheck="false">
+                <div id="siteList" class="site-list"></div>
+            </div>
+        </div>
+        <form id="searchForm" class="search">
+            <input id="searchInput" type="search" placeholder="搜索影片…" autocomplete="off">
+            <button type="submit" class="ghost">搜索</button>
+        </form>
+    </header>
+
+    <div id="banner" class="banner" hidden></div>
+
+    <div id="webhome" class="webhome" hidden>
+        <div class="webhome-head">
+            <span id="webhomeTitle" class="webhome-title">WebHome</span>
+            <div class="webhome-actions">
+                <button id="webhomeReload" class="ghost" type="button">刷新</button>
+                <input id="webhomeMediaFilter" class="webhome-filter" type="text" value="m3u8" autocomplete="off" spellcheck="false" title="媒体关键词：空值不限制，# 分隔多个关键词，任一命中即成功，! 开头为排除词">
+                <button id="webhomeSniff" class="ghost" type="button">嗅探</button>
+                <button id="webhomeEpisodes" class="ghost" type="button">剧集</button>
+                <button id="webhomeOpen" class="ghost" type="button">新窗</button>
+                <button id="webhomeClose" class="ghost" type="button">关闭</button>
+            </div>
+        </div>
+        <div id="webhomeMsg" class="webhome-msg" hidden></div>
+        <iframe id="webhomeFrame" class="webhome-frame" title="WebHome 页面" sandbox="allow-scripts allow-forms allow-same-origin" allow="fullscreen; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+    </div>
+
+    <main id="main">
+        <div id="cats" class="cats"></div>
+        <div id="filters" class="filters" hidden></div>
+        <div id="grid" class="grid"></div>
+        <div id="pager" class="pager" hidden>
+            <button id="prevPage" class="ghost">上一页</button>
+            <span id="pageInfo"></span>
+            <button id="nextPage" class="ghost">下一页</button>
+        </div>
+        <div id="detail" class="detail" hidden></div>
+    </main>
+
+    <div id="player" class="player" hidden>
+        <div class="player-head">
+            <button id="btnBack" class="ghost">返回</button>
+            <span id="playerTitle" class="player-title"></span>
+        </div>
+        <div id="stage" class="stage">
+            <video id="video" playsinline webkit-playsinline preload="none"></video>
+            <div id="dim" class="dim"></div>
+            <div id="osd" class="osd">
+                <div class="osd-left"><span id="osdRes" class="osd-res"></span></div>
+                <div class="osd-right">
+                    <span id="osdClock" class="osd-clock"></span>
+                    <span id="osdProgress" class="osd-progress"></span>
+                </div>
+            </div>
+            <div id="ctrl" class="ctrl">
+                <div class="seek-row">
+                    <input id="seek" class="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="进度">
+                    <span id="timeLabel" class="time-label">0:00 / 0:00</span>
+                </div>
+                <div class="ctrl-row">
+                    <button id="btnPlay" class="primary" type="button">播放</button>
+                    <button id="btnEpisodes" class="ghost" type="button">选集</button>
+                    <button id="btnPrev" class="ghost" type="button">上一集</button>
+                    <button id="btnNext" class="ghost" type="button">下一集</button>
+                    <button id="btnIntro" class="ghost" type="button" title="把当前位置记为本剧片头">片头</button>
+                    <button id="btnOutro" class="ghost" type="button" title="把当前位置记为本剧片尾起点">片尾</button>
+                    <select id="speedSelect" class="speed-select" title="播放速度">
+                        <option value="0.5">0.5×</option>
+                        <option value="0.75">0.75×</option>
+                        <option value="1" selected>1×</option>
+                        <option value="1.25">1.25×</option>
+                        <option value="1.5">1.5×</option>
+                        <option value="2">2×</option>
+                        <option value="3">3×</option>
+                    </select>
+                    <button id="btnFull" class="ghost" type="button">全屏</button>
+                    <button id="btnLink" class="ghost" type="button">链接</button>
+                    <button id="btnRotate" class="ghost" type="button" title="全屏时手动切换横竖屏">旋转</button>
+                </div>
+            </div>
+            <div id="linkBox" class="link-box" hidden>
+                <div class="link-head">
+                    <span>当前播放</span>
+                    <button id="linkClose" class="ghost" type="button">关闭</button>
+                </div>
+                <p id="linkMeta" class="link-meta"></p>
+                <p id="linkUrl" class="link-url"></p>
+                <div class="fallback-actions">
+                    <button id="linkCopy" class="primary" type="button">复制地址</button>
+                </div>
+            </div>
+            <div id="episodeSheet" class="episode-sheet" hidden>
+                <div class="episode-sheet-head"><span id="epSheetTitle">选集</span><button id="epSheetClose" class="ghost" type="button">关闭</button></div>
+                <div id="epSheetLines" class="episode-sheet-lines" hidden></div>
+                <div id="epSheetList" class="episode-sheet-list"></div>
+            </div>
+            <div id="gestureHud" class="gesture-hud" hidden></div>
+            <div id="playerTip" class="player-tip" hidden></div>
+            <div id="fallback" class="fallback" hidden>
+                <p id="fallbackText" class="fallback-text"></p>
+                <p id="fallbackUrl" class="fallback-url" hidden></p>
+                <div class="fallback-actions">
+                    <button id="fbCopy" class="ghost" type="button" hidden>复制线路地址</button>
+                    <button id="fbOpen" class="primary" type="button">用本机播放器打开</button>
+                    <button id="fbRetry" class="ghost" type="button">仍在网页里试</button>
+                    <button id="fbNative" class="ghost" type="button" hidden>原生解码试试</button>
+                    <button id="fbM3u" class="ghost" type="button" hidden>下载 m3u 交给播放器</button>
+                </div>
+                <label class="fallback-remember"><input id="fbRemember" type="checkbox"> 以后自动交给本机播放器</label>
+            </div>
+        </div>
+        <div id="playerLines" class="player-lines" hidden></div>
+        <div id="episodes" class="episodes"></div>
+    </div>
+
+    <div id="settingsBox" class="settings-box" hidden>
+        <div class="link-head"><span>网页播放器设置</span><button id="settingsClose" class="ghost" type="button">关闭</button></div>
+        <label class="settings-row"><input id="setAutoFull" type="checkbox"> 播放时自动全屏</label>
+        <div class="settings-title">搜索范围（单选）</div>
+        <label class="settings-row">范围 <select id="setSearchScope" class="settings-select"></select></label>
+        <div class="settings-title">屏显项（多选，播放时一直显示）</div>
+        <label class="settings-row"><input id="setOsdRes" type="checkbox"> 分辨率</label>
+        <label class="settings-row"><input id="setOsdTime" type="checkbox"> 时间</label>
+        <label class="settings-row"><input id="setOsdProgress" type="checkbox"> 进度（仅点播）</label>
+        <div class="settings-title">播放按钮（勾选显示，用箭头排序）</div>
+        <div id="setPlayButtons" class="settings-list"></div>
+        <div class="settings-title">首页按钮（勾选显示，用箭头排序；设置不可隐藏）</div>
+        <div id="setHomeButtons" class="settings-list"></div>
+        <button id="settingsReset" class="ghost" type="button">恢复默认</button>
+    </div>
+
+    <div id="loading" class="loading" hidden>加载中…</div>
+</div>
+<script src="/webplayer/assets/hls.min.js"></script>
+<script src="/webplayer/assets/flv.min.js"></script>
+<script src="/webplayer/assets/mpegts.js"></script>
+<script src="/webplayer/assets/app.js?v=202612081600"></script>
+</body>
+</html>

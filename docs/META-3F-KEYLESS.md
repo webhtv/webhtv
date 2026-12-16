@@ -1,0 +1,66 @@
+# META-3F-KEYLESS — 无 TMDB 凭据时的多源详情修复
+
+## 范围与决策
+
+- 用户报告：清空 TMDB Key 后仍提示加载/配置 TMDB，豆瓣人物与大背景未补齐。保留 Key 为空、总开关与字段规则，不恢复凭据、不清数据。
+- 用户已选择：同一条目的有尺寸证据的横向剧照可作为背景；来源类型未知时允许本次查询的唯一同名同年电影/剧集候选补齐人物，歧义仍拒绝。
+- Lane: quick-fix；基线 dev2 / fbcf29a05f8f873154e14b7febc3402232ed6446；无预存脏文件。设备仅 192.168.50.3:5557，覆盖安装。
+
+## 证据与设计
+
+本轮是已有多源链路的局部修正，无新公共接口、依赖或播放器变更。以本地实现与测试为一手证据；无上游候选/协议升级，广泛 upstream/论文调研不适用。
+
+- `MetadataRepository.java:301-348`：人物查询拒绝 UNKNOWN 类型；标量匹配 `:620-633` 已允许唯一同名同年候选。`MetadataPeopleCoreTest.java:395-403` 保证人物不能用旧标量缓存掩盖本次查询失败。
+- `MetadataAccess.java:44-55`：只识别有限的电影/剧集标签；设备中当前影片《今天是太阳雨》的类型是“剧情 爱情”。改用本次严格 people 查询返回的唯一、明确类型候选，不把题材猜成媒体类型。
+- `DoubanMetadataProvider.java:237-247,294-317`：海报与剧照已存在，背景始终为空。沿用同一 subject 的剧照输送与 URL 校验；只选有明确宽高且横向的图片，不拉伸竖图、不新增图片下载探测。
+- `TmdbDetailActivity.java:7093-7191`：已合并多源人物/剧照，但状态文字优先要求 TMDB 凭据；XML 的加载文字也专指 TMDB。通用详情使用通用文字，只有确实 TMDB 专用的动作保留 TMDB 配置提示。
+
+备选：不改会继续缺背景/人物；仅改文案掩盖数据缺口；采用现有提供方/仓库/展示接口的窄修正，不增加缓存协议或全新抽象。保留匹配安全、来源禁用、生命周期失效和失败不缓存等现有约束。
+
+## 并行任务书与验收
+
+1. PEOPLE（run 1/3）：仓库与其 people 测试，未知类型仅从 fresh 唯一候选推断；拒绝缺年、歧义、未知候选类型和空/错 fresh 查询；已知类型行为不变。
+2. ARTWORK（run 1/3）：豆瓣 provider、现有 service Photos helper 及其测试，可靠横图填 backdrop；竖图、未知尺寸、坏 URL/响应不选；维持海报/剧照行为与缓存边界。
+3. UI（run 1/3）：共享详情 Activity、三套 strings 和新增 wiring 测试；加载文字来源中立，多源内容可用时不提示配置 TMDB；TMDB 专用动作保持约束。
+4. Lead acceptance（run 0）：独立 diff 审查；目标 JUnit、TV ARM64 build；5557 无 Key 前后验证，偏好保持不变；guard finish 原子提交和恢复标签。
+
+## 实施与审查进展
+
+- PEOPLE run 1/3 完成：fresh 唯一同名同年候选推断类型；31 项人物测试。跨来源手动 TMDB 固定匹配不可用且无可信快照时仍拒绝，设备本次资源已按配置/站点/id 哈希确认无手动固定匹配。新豆瓣派生背景遵守 BACKDROP 排除，其他标量固定匹配优先级不变。
+- UI run 1/3 完成：三套中立加载/空态文案；6 项新测试，既有 source-only/comments 相邻 7 项通过。
+- ARTWORK run 1/3 clean hand_back（字段固定匹配越界风险），run 2/3 提交可靠尺寸与同条目 owner_uri 校验、单次网络照片缓存，provider/service 共 63 项通过。
+- REVIEW run 1/3 发现两项新增 P2：文字字段也请求照片；照片失败随成功标量缓存一天。已拒绝首版验收；ARTWORK run 3/3 在原有三个文件内修复惰性背景获取与独立重试，不扩展公共 MetadataProvider 接口。新增真实仓库回归红灯 75 tests/4 failures；改后 75 tests 全绿。独立复审 run 2/3 确认两项消除，无新增问题。
+- Lead 返工后综合门禁：121 tests / 0 failure / 0 error（32 provider、37 service、31 people、6 field resolution、8 repository、7 content）；ARM64 build 成功（41s），日志 lead-final-verification.log。UI 无相关改动，保留先前 6 新测试及 7 相邻测试成功证据，不重复构建矩阵。覆盖安装 5557 已 Success，Key/token 为空、8 项相关偏好值与最初基线一致。
+- Lead 首次综合验收：121 tests / 0 failure / 0 error；TV ARM64 debug APK 构建成功（1m25s）。对应代码仍需上述返工，不能作为最终交付证明。日志在私有目录 lead-verification.log。
+- 原有 GenericDetailRenderingWiringTest:63 对直接 vod.getActor 的断言在 HEAD 与工作区均已过时（两者都调用 displayActors）；未编辑该文件，范围选择已询问用户，选项工具超时后改为编号问询，尚待答复。
+- live subject 36689621：唯一 suggestion 类型 movie；credits 有 8 项；photos HTTP 301 到同 id 的 tv 地址，200 返回 owner_uri 同 id、首张 large 1600×1200。只允许同 id movie/tv 跳转，不放宽匹配。
+
+## 2026-12-06 真机核查与补充修正
+
+- 5557 正常进入《今天是太阳雨》详情，after/resume 捕获结果含豆瓣标记的人员和评论，但背景来源未被隔离。结构化个人 Key 与 Token 均空，保护快照中 7 项偏好保持不变。00:33:49.423 的设备日志记录订阅根配置候选 `present=true, userReady=false, scopeAvailable=true`，随后接纳 `accept=true`；是订阅临时凭据而非恢复个人设置，单次读取缓存不等于请求 TMDB 网络。
+- 同一标题两次从播放历史打开：TMDB 详情命中本地缓存 2 / 3 ms；从缓存命中到 origin `applyLoaded` 相隔 49,695 / 32,785 ms；此后渲染区段 1,078 / 539 ms。历史路径要等 origin worker 的 `PLAY_READY` 才交付详情；记录无法拆开初始化、原站详情、播放解析、重试，也无同条件 PC 计时。未改播放历史路径或 TMDB 凭据策略。
+- 实际 credits 响应的 `category` 是本片分类，`roles` 是人物职业列表。L1 仅在 `DoubanMetadataProvider.java` 及其现有测试中优先使用本片分类和 `character`，分类未知回退旧解析，避免把演员的其他职业混入本片主创。不按姓名合并跨来源 ID。回归先失败（预期 3 条、实际 5 条），再通过。01:21 CST 目标测试 145/145，`assembleLeanbackArm64_v8aDebug` 成功；最新 APK 未覆盖安装，5557 仍为 00:21 覆盖版。旧 `GenericDetailRenderingWiringTest` 基线失效断言不在本轮范围。无 Session 子代理 allowlist 记录。
+
+## 5557 验收进度
+
+- 最新 Leanback ARM64 debug APK 覆盖安装成功，正常启动，无数据清理。正常站点详情《两京十五日》显示主体字段、分源评分、海报和背景；人工固定仍显示 TMDB，未重配。剧照从所选第二张打开。此场景是混合来源，不用作无 Key 豆瓣证明。
+- protected entries compared=7, changed=0, personal credential populated=False。实际订阅与设置未改变；证据存于私有缓存。
+- 同源码隔离包与回环站点《今天是太阳雨》：无有效 TMDB Key、无 TMDB bundle、无人工固定。回放同片公开豆瓣候选、条目、演职员和照片响应，经实际 provider 解析和详情渲染通过。演员与主创带豆瓣来源；BACKDROP 关闭使用应用壁纸，启用后实际绘制同片横剧照、并与图库同一 URL；站点海报不变。相同 1920×1080、原生主题的前后图为私有缓存 `device/keyless-backdrop-off.png` 与 `device/keyless-backdrop-on.png`。回放用的临时夹具未修改受版本控制的测试入口。
+- 实时限制：该片调试时两次隔离运行未补齐，直接调豆瓣候选返回零；主机同轮访问也返回空数组。没有用不确定候选强行补字段，不能把回放通过算作实时接口通过。相同查询早先的唯一候选及照片已捕获，是上面回放的依据。
+- 设备交互另有原生详情、独立详情两个确定性用例通过：演员/主创分行、第二张照片定位、独立查看器前后切换、返回、人物简介、评论入口，以及关闭元数据后只撤销外部内容。已回正常包启动页；隔离设置未写入生产包。
+
+| 字段或入口 | 验收证据 |
+| --- | --- |
+| TITLE / OVERVIEW / YEAR / GENRE / REGION | 《两京十五日》常规详情显示；字段解析与配置测试覆盖来源优先、全关和原始值保留。YEAR 为四位年，完整发行日期不是可配置字段。 |
+| POSTER / BACKDROP / PHOTOS | 正常包海报与背景分离、图库可打开；隔离回放验证仅切换背景规则、海报不变、图库和背景同片；provider 测试拒绝错条目/无可靠横图尺寸，图片失败可重试。 |
+| ACTORS / DIRECTORS / PEOPLE | 隔离回放验证无 Key 时演员、主创和来源；本片 category 优先于人物职业；设备人物入口及单测中的简介/照片/作品分段、来源切换、重试。 |
+| RATING | 正常详情 TMDB 8.2/10、豆瓣 6.6/10 各有来源标记；聚合与优先、顺序和尺度由聚焦测试验证，不用单一现场评分猜模式。 |
+| COMMENTS | 设备内嵌预览及进入评论页；Robolectric 验证分标签取数、加载更多和失败按原偏移重试。 |
+| 字段设置、人工固定与 TMDB 资格 | 编辑器测试逐字段覆盖来源开关、排序、支持的模式、全关闭、回写；真实固定保持 TMDB；无 Key 仍允许一般补齐，站点限制和 TMDB 专用入口按既有政策。未为枚举设置组合切换生产订阅或清空真实绑定。 |
+
+- 最终聚焦证据：145 项原门禁 + 字段编辑 10 项、评论 wiring 3 项、人物对话框 7 项、评论对话框 11 项，共 176 项通过；Leanback ARM64 构建与覆盖安装通过，5557 两个确定性交互用例和一个无 Key 真实响应回放通过。
+
+## Recovery anchor
+
+- 目标与回退：保留字段规则和人工绑定；在无有效 TMDB 凭据时安全补齐可信豆瓣数据。dev2 快修，基线 fbcf29a05f8f873154e14b7febc3402232ed6446，无预存脏文件；交付代码为 `fa9f93c0b7e347104df0d993f2d8648c8806f92a`，代码恢复标签为 `recovery/META-3F-KEYLESS/20261206015439-fa9f93c0b7e3`。
+- 范围内验收完成：176 项聚焦单测、ARM64 构建、5557 正常包与隔离用例；未恢复 Key、清数据、改生产字段配置或做性能重构。实时上游空候选限制及既存无关测试问题见上文。

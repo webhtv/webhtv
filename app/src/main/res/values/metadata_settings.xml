@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_metadata">Metadata</string>
+    <string name="setting_metadata_group_online">Online Enhancement</string>
+    <string name="setting_metadata_enabled">External metadata enhancement</string>
+    <string name="setting_metadata_douban">Douban (unofficial)</string>
+    <string name="setting_metadata_bangumi">Bangumi</string>
+    <string name="setting_metadata_privacy_hint">Field selections determine which sources are used, including IMDb for ratings. When online enhancement is on, media titles or identifiers may be sent to the selected sources; Wikidata is controlled separately below. Douban uses an unofficial endpoint with limited availability.</string>
+    <string name="setting_metadata_group_tmdb">Native TMDB</string>
+    <string name="setting_metadata_tmdb_hint">TMDB configuration is also used for metadata matching. Turning off online enhancement does not disable native TMDB. Match mode and history aggregation keep their existing behavior.</string>
+    <string name="setting_metadata_group_supplemental">Supplemental features</string>
+</resources>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:layout_marginTop="20dp">
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/fieldTitle" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:accessibilityHeading="true" android:textSize="18sp" android:textStyle="bold" android:textColor="?attr/colorOnSurface" />
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/modeLabel" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="4dp" android:textSize="14sp" android:textColor="?attr/colorOnSurfaceVariant" />
+    <RadioGroup android:id="@+id/modeControls" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <com.google.android.material.radiobutton.MaterialRadioButton android:id="@+id/priority"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+            android:focusable="true" android:focusableInTouchMode="false"
+            android:background="@drawable/selector_dialog_surface_row"
+            android:text="@string/metadata_fields_priority" android:textSize="14sp" android:textColor="?attr/colorOnSurface" />
+        <com.google.android.material.radiobutton.MaterialRadioButton android:id="@+id/aggregate"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+            android:focusable="true" android:focusableInTouchMode="false"
+            android:background="@drawable/selector_dialog_surface_row"
+            android:text="@string/metadata_fields_aggregate" android:textSize="14sp" android:textColor="?attr/colorOnSurface" />
+    </RadioGroup>
+    <com.google.android.material.textview.MaterialTextView android:id="@+id/emptyHint"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="14sp"
+        android:layout_marginVertical="4dp" android:text="@string/metadata_fields_empty" android:textColor="?attr/colorOnSurfaceVariant" />
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/sources"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:nestedScrollingEnabled="false" android:overScrollMode="never" android:focusable="false" />
+</LinearLayout>
