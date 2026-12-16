@@ -332,12 +332,29 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected boolean seekTo(long deltaMs) {
+        if (mService == null || mController == null) return false;
         long targetMs = Math.max(0, player().getPosition() + deltaMs);
         long durationMs = player().getDuration();
         boolean seekToEnd = durationMs > 0 && targetMs >= durationMs;
-        mController.seekTo(seekToEnd ? durationMs : targetMs);
-        if (!seekToEnd) mController.play();
+        if (seekToEnd && isTimeshiftActive()) {
+            mController.seekToDefaultPosition();
+        } else {
+            mController.seekTo(seekToEnd ? durationMs : targetMs);
+            if (!seekToEnd) mController.play();
+        }
         return seekToEnd;
+    }
+
+    private boolean isTimeshiftActive() {
+        return mService != null && player().getTimeshift() != null && player().getTimeshift().isActive();
+    }
+
+    private void syncSeekProgressPlayer() {
+        syncSeekProgressPlayer(mService == null ? null : player().getPlayer());
+    }
+
+    private void syncSeekProgressPlayer(Player directPlayer) {
+        getSeekView().setProgressPlayer(isTimeshiftActive() ? null : directPlayer);
     }
 
     protected void startPlayer(String key, Result result, boolean useParse, long timeout, MediaMetadata metadata) {
@@ -412,6 +429,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         try {
             mController = mControllerFuture.get();
             getSeekView().setPlayer(mController);
+            if (mService != null && isOwner()) syncSeekProgressPlayer();
             onControllerReady(mController);
             mController.addListener(this);
         } catch (Exception ignored) {
@@ -769,10 +787,15 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         }
 
         @Override
+        public void onTimeshiftChanged() {
+            if (mService != null && isOwner()) syncSeekProgressPlayer();
+        }
+
+        @Override
         public void onPlayerRebuild(Player player, boolean resetVideoSurface) {
             if (isOwner()) {
                 nativeOutputPending = player().shouldKeepVideoShutterClosed();
-                getSeekView().setProgressPlayer(player);
+                syncSeekProgressPlayer(player);
                 if (resetVideoSurface) resetVideoSurfaceForDecoderSwitch();
                 setRender();
                 applyResizeMode(requestedResizeMode);
@@ -929,7 +952,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         mService.setSessionActivity(buildSessionIntent());
         mService.setPlaybackForeground(true);
         if (!isRedirect()) mService.setNavigationCallback(getNavigationCallback(), getPlaybackKey());
-        getSeekView().setProgressPlayer(player().getPlayer());
+        syncSeekProgressPlayer();
         player().setLutAllowed(isLutAllowed());
         player().setDanmakuForeground(true);
         publishRenderTarget(getExoView().getVideoSurfaceView());
