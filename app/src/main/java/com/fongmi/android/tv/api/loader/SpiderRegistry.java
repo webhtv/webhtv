@@ -5,6 +5,7 @@ import com.github.catvod.crawler.SpiderNull;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,9 +18,12 @@ import java.util.function.Consumer;
 final class SpiderRegistry {
     private final Map<String, Spider> spiders = new HashMap<>();
     private final Map<String, FutureTask<Spider>> loading = new HashMap<>();
+    private final ThreadLocal<Set<String>> initializing = new ThreadLocal<>();
     private boolean closed;
 
     Spider get(String key, Callable<Spider> factory, SpiderInit.Initializer initializer, Consumer<Throwable> log) {
+        Set<String> current = initializing.get();
+        if (current != null && current.contains(key)) throw new IllegalStateException("Recursive update");
         FutureTask<Spider> task;
         synchronized (this) {
             if (closed) return new SpiderNull();
@@ -45,13 +49,24 @@ final class SpiderRegistry {
     }
 
     private Spider createAndPublish(String key, Callable<Spider> factory, SpiderInit.Initializer initializer, Consumer<Throwable> log) {
-        Spider spider = SpiderInit.create(factory, initializer, log, this::isClosed);
-        if (spider == null) return null;
-        synchronized (this) {
-            if (!closed) { spiders.put(key, spider); return spider; }
+        Set<String> active = initializing.get();
+        if (active == null) {
+            active = new HashSet<>();
+            initializing.set(active);
         }
-        SpiderInit.destroyLate(spider, log);
-        return null;
+        active.add(key);
+        try {
+            Spider spider = SpiderInit.create(factory, initializer, log, this::isClosed);
+            if (spider == null) return null;
+            synchronized (this) {
+                if (!closed) { spiders.put(key, spider); return spider; }
+            }
+            SpiderInit.destroyLate(spider, log);
+            return null;
+        } finally {
+            active.remove(key);
+            if (active.isEmpty()) initializing.remove();
+        }
     }
 
     synchronized boolean isClosed() { return closed; }

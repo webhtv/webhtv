@@ -296,6 +296,31 @@ public class CrawlerLoaderOwnershipTest {
         } finally { executor.shutdownNow(); registry.clear(); }
     }
 
+    @Test public void sameThreadRecursiveLookupFailsFastInsteadOfWaitingOnItsOwnFlight() throws Exception {
+        SpiderRegistry registry = new SpiderRegistry();
+        List<Throwable> errors = new ArrayList<>();
+        FakeSpider spider = new FakeSpider(null);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Spider> result = executor.submit(() -> registry.get("recursive", () -> spider,
+                    value -> registry.get("recursive", () -> new FakeSpider(null), ignored -> {}, errors::add), errors::add));
+
+            assertTrue("recursive lookup must not wait for its own unfinished task",
+                    result.get(2, TimeUnit.SECONDS) instanceof SpiderNull);
+            assertEquals(1, errors.size());
+            assertTrue(errors.get(0) instanceof IllegalStateException);
+            assertEquals(1, spider.destroyed);
+            assertTrue(registry.activeKeys().isEmpty());
+
+            FakeSpider recovered = new FakeSpider(null);
+            assertSame(recovered, registry.get("recursive", () -> recovered, ignored -> {}, errors::add));
+        } finally {
+            registry.clear();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
     @Test public void differentKeysInitializeWithoutHoldingGlobalMetadataLock() throws Exception {
         SpiderRegistry registry = new SpiderRegistry();
         CountDownLatch bothEntered = new CountDownLatch(2);
