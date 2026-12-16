@@ -3,7 +3,7 @@ package com.fongmi.android.tv.webdav;
 import java.io.IOException;
 import java.util.*;
 
-final class WebDavJsonMaster {
+public final class WebDavJsonMaster {
     final WebDavProtocolState state;
     final SortedMap<String, PackageInfo> packages;
     final SortedMap<String, Long> retired;
@@ -33,11 +33,11 @@ final class WebDavJsonMaster {
         }
     }
 
-    static final class HistoryDeletion {
-        final String id, sourceId, scope, historyKey, siteKey, vodId;
-        final int configType;
-        final long deletedAt;
-        HistoryDeletion(String id, String sourceId, int configType, String scope, String historyKey, String siteKey, String vodId, long deletedAt) {
+    public static final class HistoryDeletion {
+        public final String id, sourceId, scope, historyKey, siteKey, vodId;
+        public final int configType;
+        public final long deletedAt;
+        public HistoryDeletion(String id, String sourceId, int configType, String scope, String historyKey, String siteKey, String vodId, long deletedAt) {
             this.id=id; this.sourceId=sourceId; this.configType=configType; this.scope=scope;
             this.historyKey=historyKey; this.siteKey=siteKey; this.vodId=vodId; this.deletedAt=deletedAt;
         }

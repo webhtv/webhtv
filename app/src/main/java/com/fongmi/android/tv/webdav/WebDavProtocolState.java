@@ -6,17 +6,17 @@ import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.regex.Pattern;
 
-final class WebDavProtocolState {
-    static final int MAX_ITEMS = 24_000;
-    static final int MAX_VARIANTS = 16;
-    static final int MAX_ACTORS = 32;
-    static final long MAX_FILE = 512L * 1024 * 1024;
-    static final long MAX_DATA = 8L * 1024 * 1024;
-    static final long MAX_CAPTURE = 1024L * 1024 * 1024;
-    static final long MAX_STAGED_DATA = 32L * 1024 * 1024;
-    static final int HASH_SIZE = 32;
-    static final int MAX_INLINE = 8 * 1024;
-    static final int MAX_INLINE_TOTAL = 4 * 1024 * 1024;
+public final class WebDavProtocolState {
+    public static final int MAX_ITEMS = 24_000;
+    public static final int MAX_VARIANTS = 16;
+    public static final int MAX_ACTORS = 32;
+    public static final long MAX_FILE = 512L * 1024 * 1024;
+    public static final long MAX_DATA = 8L * 1024 * 1024;
+    public static final long MAX_CAPTURE = 1024L * 1024 * 1024;
+    public static final long MAX_STAGED_DATA = 32L * 1024 * 1024;
+    public static final int HASH_SIZE = 32;
+    public static final int MAX_INLINE = 8 * 1024;
+    public static final int MAX_INLINE_TOTAL = 4 * 1024 * 1024;
     private static final int FORMAT = 0x44415602;
     private static final Pattern ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Map<String, WebDavModule> MODULES = new HashMap<>();
@@ -25,40 +25,40 @@ final class WebDavProtocolState {
     final SortedMap<String, Entry> entries = new TreeMap<>();
     long generation;
 
-    static final class Entry {
-        final WebDavModule module;
-        final List<Version> versions;
-        Entry(WebDavModule module, List<Version> versions) { this.module = module; this.versions = versions; }
+    public static final class Entry {
+        public final WebDavModule module;
+        public final List<Version> versions;
+        public Entry(WebDavModule module, List<Version> versions) { this.module = module; this.versions = versions; }
     }
 
-    static final class Version {
-        final String id;
-        final SortedMap<String, Long> clock;
-        final String object;
-        final byte[] hash;
-        final long size, modifiedAt;
-        final boolean file;
-        final byte[] inline;
+    public static final class Version {
+        public final String id;
+        public final SortedMap<String, Long> clock;
+        public final String object;
+        public final byte[] hash;
+        public final long size, modifiedAt;
+        public final boolean file;
+        public final byte[] inline;
 
-        Version(String id, SortedMap<String, Long> clock, String object, byte[] hash, long size, long modifiedAt, boolean file) {
+        public Version(String id, SortedMap<String, Long> clock, String object, byte[] hash, long size, long modifiedAt, boolean file) {
             this(id, clock, object, hash, size, modifiedAt, file, null);
         }
 
-        Version(String id, SortedMap<String, Long> clock, String object, byte[] hash, long size, long modifiedAt, boolean file, byte[] inline) {
+        public Version(String id, SortedMap<String, Long> clock, String object, byte[] hash, long size, long modifiedAt, boolean file, byte[] inline) {
             this.id = id; this.clock = clock; this.object = object; this.hash = hash;
             this.size = size; this.modifiedAt = modifiedAt; this.file = file; this.inline = inline;
         }
 
-        boolean deleted() { return object == null; }
-        Version withClock(SortedMap<String, Long> clock) {
+        public boolean deleted() { return object == null; }
+        public Version withClock(SortedMap<String, Long> clock) {
             return new Version(newId(), clock, object, hash, size, modifiedAt, file, inline);
         }
     }
 
-    static String newId() { return UUID.randomUUID().toString(); }
-    static boolean isId(String value) { return value != null && ID.matcher(value).matches(); }
+    public static String newId() { return UUID.randomUUID().toString(); }
+    public static boolean isId(String value) { return value != null && ID.matcher(value).matches(); }
 
-    static boolean dominates(Map<String, Long> a, Map<String, Long> b) {
+    public static boolean dominates(Map<String, Long> a, Map<String, Long> b) {
         boolean greater = a.size() > b.size();
         for (Map.Entry<String, Long> part : b.entrySet()) {
             long compare = a.getOrDefault(part.getKey(), 0L);
@@ -68,7 +68,7 @@ final class WebDavProtocolState {
         return greater;
     }
 
-    static SortedMap<String, Long> join(Collection<Version> versions) throws IOException {
+    public static SortedMap<String, Long> join(Collection<Version> versions) throws IOException {
         SortedMap<String, Long> clock = new TreeMap<>();
         for (Version v : versions) for (Map.Entry<String, Long> part : v.clock.entrySet()) {
             clock.merge(part.getKey(), part.getValue(), Math::max);
@@ -77,11 +77,11 @@ final class WebDavProtocolState {
         return clock;
     }
 
-    static boolean sameContent(Version a, Version b) {
+    public static boolean sameContent(Version a, Version b) {
         return a.deleted() == b.deleted() && a.file == b.file && a.size == b.size && Arrays.equals(a.hash, b.hash);
     }
 
-    static boolean validKey(String key) {
+    public static boolean validKey(String key) {
         if (key == null || key.isEmpty() || key.length() > 8192) return false;
         for (int i = 0; i < key.length(); i++) if (Character.isISOControl(key.charAt(i))) return false;
         return true;
@@ -169,7 +169,7 @@ final class WebDavProtocolState {
         }
     }
 
-    static int inlineSize(Collection<Version> versions) {
+    public static int inlineSize(Collection<Version> versions) {
         int total = 0;
         for (Version version : versions) if (version.inline != null) total += version.inline.length;
         return total;
@@ -182,7 +182,7 @@ final class WebDavProtocolState {
         } catch (NoSuchAlgorithmException impossible) { throw new IOException(impossible); }
     }
 
-    static void writeVersion(DataOutputStream out, Version version) throws IOException {
+    public static void writeVersion(DataOutputStream out, Version version) throws IOException {
         out.writeUTF(version.id);
         writeClock(out, version.clock);
         out.writeLong(version.modifiedAt);
@@ -194,7 +194,7 @@ final class WebDavProtocolState {
         }
     }
 
-    static Version readVersion(DataInputStream in) throws IOException {
+    public static Version readVersion(DataInputStream in) throws IOException {
         String id = in.readUTF();
         if (!isId(id)) throw invalid();
         SortedMap<String, Long> clock = readClock(in);
@@ -211,7 +211,7 @@ final class WebDavProtocolState {
         return new Version(id, clock, object, hash, size, time, kind == 2);
     }
 
-    static void writeClock(DataOutputStream out, SortedMap<String, Long> clock) throws IOException {
+    public static void writeClock(DataOutputStream out, SortedMap<String, Long> clock) throws IOException {
         out.writeInt(bound(clock.size(), MAX_ACTORS, "causal actors"));
         for (Map.Entry<String, Long> part : clock.entrySet()) {
             out.writeUTF(part.getKey());
@@ -219,7 +219,7 @@ final class WebDavProtocolState {
         }
     }
 
-    static SortedMap<String, Long> readClock(DataInputStream in) throws IOException {
+    public static SortedMap<String, Long> readClock(DataInputStream in) throws IOException {
         int n = bound(in.readInt(), MAX_ACTORS, "causal actors");
         SortedMap<String, Long> clock = new TreeMap<>();
         for (int i = 0; i < n; i++) {
@@ -230,27 +230,27 @@ final class WebDavProtocolState {
         return clock;
     }
 
-    static void writeKey(DataOutputStream out, String key) throws IOException {
+    public static void writeKey(DataOutputStream out, String key) throws IOException {
         if (!validKey(key)) throw invalid();
         out.writeUTF(key);
     }
 
-    static String readKey(DataInputStream in) throws IOException {
+    public static String readKey(DataInputStream in) throws IOException {
         String key = in.readUTF();
         if (!validKey(key)) throw invalid();
         return key;
     }
 
-    static WebDavModule readModule(DataInputStream in) throws IOException {
+    public static WebDavModule readModule(DataInputStream in) throws IOException {
         WebDavModule module = MODULES.get(in.readUTF());
         if (module == null) throw invalid();
         return module;
     }
 
-    static int bound(int value, int max, String what) throws IOException {
+    public static int bound(int value, int max, String what) throws IOException {
         if (value < 0 || value > max) throw new IOException("Sync limit exceeded: " + what);
         return value;
     }
 
-    static IOException invalid() { return new IOException("Invalid encrypted sync data"); }
+    public static IOException invalid() { return new IOException("Invalid encrypted sync data"); }
 }

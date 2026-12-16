@@ -10,6 +10,7 @@ import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.databinding.ActivityScanBinding;
 import com.fongmi.android.tv.ui.base.BaseActivity;
+import com.fongmi.android.tv.ui.dialog.LanMeshDialog;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
 import com.fongmi.android.tv.utils.Util;
 import com.google.zxing.BarcodeFormat;
@@ -48,9 +49,24 @@ public class ScanActivity extends BaseActivity implements BarcodeCallback {
 
     @Override
     public void barcodeResult(BarcodeResult result) {
-        if (!result.getText().startsWith("http")) return;
-        RemoteTrustDialog.onScanResult(result.getText());
-        setResult(RESULT_OK, new Intent().putExtra("address", result.getText()));
+        String text = result.getText();
+        if (text == null) return;
+        if (getIntent().getBooleanExtra("meshPairing", false)) {
+            if (LanMeshDialog.onScanResult(text)) {
+                setResult(RESULT_OK);
+                finish();
+            } else {
+                mBinding.scanner.decodeSingle(this);
+            }
+            return;
+        }
+        if (text.startsWith("webhtv-mesh:")) {
+            mBinding.scanner.decodeSingle(this);
+            return;
+        }
+        if (!text.startsWith("http")) return;
+        RemoteTrustDialog.onScanResult(text);
+        setResult(RESULT_OK, new Intent().putExtra("address", text));
         finish();
     }
 

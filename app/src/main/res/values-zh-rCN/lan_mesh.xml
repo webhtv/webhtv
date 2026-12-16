@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lan_mesh_title">局域网共享</string>
+    <string name="lan_mesh_summary_off">未加入同步组</string>
+    <string name="lan_mesh_summary_paused">已暂停（无痕模式）</string>
+    <string name="lan_mesh_summary_disabled">已关闭 · %1$s</string>
+    <string name="lan_mesh_summary_active">已开启 · %1$d 台在线</string>
+    <string name="lan_mesh_notification_running">局域网共享节点运行中</string>
+    <string name="lan_mesh_notification_group">同步组 %1$s · %2$d 台在线</string>
+    <string name="lan_mesh_subtitle">同局域网多设备无中心端到端加密互同步，互为节点，无需中心服务器。</string>
+    <string name="lan_mesh_enabled">开启局域网共享</string>
+    <string name="lan_mesh_persistent">常驻后台节点（推荐在电视/盒子开启，手机建议关闭以省电）</string>
+    <string name="lan_mesh_coexistence_banner">已与 WebDAV 共享因果时钟，不会重复上传。</string>
+    <string name="lan_mesh_file_perm_warning">未授予文件管理权限：当前仅同步数据库项，授予文件权限后自动同步脚本/登录态目录。</string>
+    <string name="lan_mesh_group_section">同步组与安全配对</string>
+    <string name="lan_mesh_group_name_hint">同步组名称（例如：家庭电视组）</string>
+    <string name="lan_mesh_passphrase_hint">强口令（至少 8 位）或 43 位邀请密钥</string>
+    <string name="lan_mesh_create_group">创建同步组</string>
+    <string name="lan_mesh_join_passphrase">口令加入</string>
+    <string name="lan_mesh_join_invite_key">邀请密钥加入</string>
+    <string name="lan_mesh_scan_qr">扫码加入</string>
+    <string name="lan_mesh_copy_invite">复制邀请密钥</string>
+    <string name="lan_mesh_leave_group">退出同步组（保留本机数据）</string>
+    <string name="lan_mesh_invite_copied">已复制邀请密钥（仅限可信私密渠道分享）</string>
+    <string name="lan_mesh_group_info">同步组：%1$s · 指纹：%2$s · 端口：%3$d</string>
+    <string name="lan_mesh_peers_section">局域网节点</string>
+    <string name="lan_mesh_peers_empty">暂无已认证节点。请在同局域网另一台同组设备打开应用，或手动添加节点 IP。</string>
+    <string name="lan_mesh_peer_online">在线</string>
+    <string name="lan_mesh_peer_offline">离线</string>
+    <string name="lan_mesh_manual_host_hint">手动添加节点 IP:端口（如 192.168.1.20:9978）</string>
+    <string name="lan_mesh_add_peer">添加节点并同步</string>
+    <string name="lan_mesh_modules_section">同步模块（与 WebDAV 独立勾选）</string>
+    <string name="lan_mesh_save">保存设置</string>
+    <string name="lan_mesh_sync_now">立即同步</string>
+    <string name="lan_mesh_close">关闭</string>
+    <string name="lan_mesh_last_sync">最近同步：%1$s · 接收 %2$d / 删除 %3$d / 文件 %4$d</string>
+    <string name="lan_mesh_never">最近同步：从未同步</string>
+    <string name="lan_mesh_scan_unavailable">当前设备不支持扫码，请使用邀请密钥或口令加入</string>
+    <string name="lan_mesh_joined_qr">已通过扫码加入同步组：%1$s</string>
+    <string name="lan_mesh_left_done">已退出同步组，本机数据已保留</string>
+    <string name="lan_mesh_confirm_join">请核对同步组“%1$s”和勾选的内容，再点“邀请密钥加入”。</string>
+    <string name="lan_mesh_invalid_invite">无效的同步组邀请</string>
+    <string name="lan_mesh_web_setup_title">手机扫码 / 网页管理配置</string>
+    <string name="lan_mesh_web_setup_hint">用手机浏览器扫码或访问下方地址，即可在网页里设置同步组、粘贴邀请密钥和勾选同步模块（免电视遥控打字）：</string>
+    <string name="lan_mesh_pair_qr_hint">同组配对二维码（用另一台设备的 WebHTV → 局域网共享 → 扫码加入）</string>
+</resources>

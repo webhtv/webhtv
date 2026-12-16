@@ -41,6 +41,7 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
 
     private final Access access;
     private final List<File> stages = new ArrayList<>();
+    private final FileStatCache cache = new FileStatCache();
     private final List<File> successfulRecovery = new ArrayList<>();
 
     private long stagedBytes;
@@ -251,9 +252,15 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
         return "file:" + access.generation(root) + ":" + WebDavFileIO.copy(new ByteArrayInputStream(scope.getBytes(StandardCharsets.UTF_8)), null);
     }
 
-    private File stage(File file) throws IOException {
+    private File stage(File file) throws Exception {
+        String identity = access.generation(file);
+        File previous = cache.lookup(file, identity);
+        if (previous != null) return previous;
         if ((stagedBytes += file.length()) > 1024L * 1024 * 1024) throw new IOException("File staging exceeds 1 GiB; narrow selected paths");
-        File result = newStage(); WebDavFileIO.stage(file, result); return result;
+        File result = newStage();
+        String digest = WebDavFileIO.stage(file, result);
+        cache.remember(file, identity, digest, result);
+        return result;
     }
     private File newStage() throws IOException {
         File root = access.staging(); if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Cannot create private sync staging");
@@ -304,7 +311,13 @@ public final class WebDavFileAdapter implements WebDavAdapter, AutoCloseable {
             for (File file : successfulRecovery) if (file.exists()) file.delete();
         successfulRecovery.clear();
     }
-    @Override public synchronized void close() { successfulRecovery.clear(); for (File stage : stages) if (stage.exists()) stage.delete(); stages.clear(); stagedBytes = 0; }
+    @Override public synchronized void close() {
+        cache.clear();
+        successfulRecovery.clear();
+        for (File stage : stages) if (stage.exists()) stage.delete();
+        stages.clear();
+        stagedBytes = 0;
+    }
 
     private static final class Source {
         final boolean app, login; final String kind, path; final WebDavModule module; final File root;

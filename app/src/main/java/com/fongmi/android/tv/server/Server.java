@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.server;
 
+import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.player.PlaybackRouteRegistry;
 import com.fongmi.android.tv.utils.Task;
@@ -11,6 +12,7 @@ public class Server {
     private volatile PlaybackService service;
     private volatile Nano nano;
     private volatile boolean manage;
+    private Process mesh;
     private PlaybackRouteRegistry.Registration routeRegistration;
 
     private static class Loader {
@@ -53,6 +55,22 @@ public class Server {
         return "http://" + (local ? "127.0.0.1" : Util.getIp()) + ":" + Proxy.getPort();
     }
 
+    public synchronized int startLanMesh(Process handler) {
+        java.util.Objects.requireNonNull(handler);
+        start();
+        if (nano == null) return 0;
+        mesh = handler;
+        nano.setMesh(handler);
+        return nano.getListeningPort();
+    }
+
+    public synchronized void stopLanMesh(Process handler) {
+        if (mesh != handler) return;
+        mesh = null;
+        if (nano != null) nano.setMesh(null);
+        if (!manage && service == null) stop();
+    }
+
     public synchronized void startManage() {
         manage = true;
         start();
@@ -60,7 +78,7 @@ public class Server {
 
     public synchronized void stopManage() {
         manage = false;
-        if (service == null) stop();
+        if (service == null && mesh == null) stop();
     }
 
     public synchronized void start() {
@@ -68,6 +86,7 @@ public class Server {
         for (int i = 9978; i < 9999; i++) {
             try {
                 nano = new Nano(i);
+                if (mesh != null) nano.setMesh(mesh);
                 nano.start(500);
                 Proxy.set(i);
                 if (routeRegistration != null) routeRegistration.close();
@@ -83,6 +102,7 @@ public class Server {
         Nano expected = nano;
         Task.execute(() -> {
             synchronized (this) {
+                if (mesh != null) return;
                 if (manage || service != null || nano != expected) return;
                 stopNow();
             }
@@ -92,6 +112,8 @@ public class Server {
     public synchronized void shutdown() {
         manage = false;
         service = null;
+        mesh = null;
+        if (nano != null) nano.setMesh(null);
         stopNow();
     }
 
