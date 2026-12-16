@@ -38,6 +38,7 @@ Run `python3 scripts/check_repo_invariants.py` and `python3 -m unittest discover
 | Declared scope, protected initial dirty paths, atomic commit and recovery tag | `.codex/scripts/task_guard.sh` |
 | Preserve verification failure status and bind each Gradle `--tests` filter to its test task | `scripts/run_logged_check.py` + `TestLoggedVerificationExitStatus` |
 | Mandatory verification shell scripts use baseline `grep`, not unprovisioned `rg` | `check_repo_invariants.py::check_verification_script_portability` + historical no-ripgrep regressions in `test_agent_verification.py` (local and CI) |
+| Player `BottomSheetBehavior` sizing/position follows measured parent bounds, never raw display-height offsets in flavor/activity clones | `check_repo_invariants.py::check_player_sheet_parent_bounds` (local and CI); `PlayerSheetLayout` + attached Robolectric geometry tests |
 | Test framework imports must have matching source-set dependencies; shared tests have one source | `check_repo_invariants.py` (test dependency and flavor-duplication checks) |
 | Renderer wrappers forward secondary renderers; lockfiles name intact artifacts and full commits | `check_repo_invariants.py` (renderer and lockfile checks) |
 | Mirrored skills and shared WebHome scripts do not drift | `check_repo_invariants.py` (mirror and shared-script checks) |

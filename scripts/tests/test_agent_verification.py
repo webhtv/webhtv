@@ -646,3 +646,81 @@ class TestFelChecksWithoutRipgrep(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+class TestBottomSheetWindowBounds(unittest.TestCase):
+    def check(self, files: dict[str, str]) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for path in ('.codex/skills/upstream-integration-governor',
+                         'webhome-devkit/skills/upstream-integration-governor',
+                         'app/src/main/java', 'app/src/mobile/java', 'app/src/leanback/java'):
+                (root / path).mkdir(parents=True, exist_ok=True)
+            (root / '.gitignore').write_text('.cxx/' + chr(10), encoding='utf-8')
+            (root / 'app/build.gradle').write_text('', encoding='utf-8')
+            for rel_path, source in files.items():
+                path = root / rel_path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source, encoding='utf-8')
+            output = io.StringIO()
+            with patch.object(invariants, 'ROOT', root):
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    code = invariants.main()
+            return code, output.getvalue()
+
+    def test_rejects_all_four_historical_display_height_offsets(self):
+        cases = {
+            "app/src/mobile/java/PlayerSettings.java": chr(10).join([
+                "class PlayerSettings {",
+                "  void layout() { behavior.setExpandedOffset(Math.max(0, ResUtil.getScreenHeight(context) - height)); }",
+                "}",
+            ]),
+            "app/src/leanback/java/PlayerSettings.java": chr(10).join([
+                "class PlayerSettings {",
+                "  void layout() { behavior.setExpandedOffset(Math.max(0, ResUtil.getScreenHeight(context) - height)); }",
+                "}",
+            ]),
+            "app/src/mobile/java/VideoActivity.java": chr(10).join([
+                "class VideoActivity {",
+                "  void drawer() { behavior.setExpandedOffset(Math.max(0, ResUtil.getScreenHeight(this) - height - bottomMargin)); }",
+                "  void lyrics() { behavior.setExpandedOffset(Math.max(0, ResUtil.getScreenHeight(this) - height)); }",
+                "}",
+            ]),
+            "app/src/leanback/java/VideoActivity.java": chr(10).join([
+                "class VideoActivity {",
+                "  void drawer() { behavior.setExpandedOffset(Math.max(0, ResUtil.getScreenHeight(this) - height - bottomMargin)); }",
+                "  void lyrics() { behavior.setExpandedOffset(Math.max(0, ResUtil.getScreenHeight(this) - height)); }",
+                "}",
+            ]),
+        }
+        code, message = self.check(cases)
+        self.assertEqual(1, code, message)
+        expected = (("app/src/mobile/java/PlayerSettings.java", 2),
+                    ("app/src/leanback/java/PlayerSettings.java", 2),
+                    ("app/src/mobile/java/VideoActivity.java", 2),
+                    ("app/src/mobile/java/VideoActivity.java", 3),
+                    ("app/src/leanback/java/VideoActivity.java", 2),
+                    ("app/src/leanback/java/VideoActivity.java", 3))
+        for path, line in expected:
+            with self.subTest(path=path, line=line):
+                self.assertIn(f"{path}:{line}: direct BottomSheetBehavior.setExpandedOffset", message)
+        self.assertIn("PlayerSheetLayout", message)
+
+    def test_allows_shared_zero_offset_owner_and_comments(self):
+        code, message = self.check({
+            "app/src/main/java/com/fongmi/android/tv/ui/dialog/PlayerSheetLayout.java": chr(10).join([
+                "class PlayerSheetLayout {",
+                "  void expand() { behavior.setExpandedOffset(0); }",
+                "}",
+            ]),
+            "app/src/mobile/java/PlayerCallSite.java": chr(10).join([
+                "class PlayerCallSite {",
+                "  // old behavior.setExpandedOffset(displayHeight - height)",
+                "  void show() { PlayerSheetLayout.expandWithinParent(sheet, behavior, height); }",
+                "}",
+            ]),
+            "app/src/leanback/java/PlayerCallSite.java": chr(10).join([
+                "class PlayerCallSite {",
+                "  void show() { PlayerSheetLayout.expandWithinParent(sheet, behavior, height); }",
+                "}",
+            ]),
+        })
+        self.assertEqual(0, code, message)

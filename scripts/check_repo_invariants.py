@@ -369,6 +369,27 @@ def check_verification_script_portability(errors: list[str]) -> None:
         scan(path.read_text(encoding='utf-8'), path)
 
 
+def check_player_sheet_parent_bounds(errors: list[str]) -> None:
+    owner = pathlib.Path("app/src/main/java/com/fongmi/android/tv/ui/dialog/PlayerSheetLayout.java")
+    invocation = re.compile(r"\bsetExpandedOffset\s*\(")
+    for flavor in ("main", "mobile", "leanback"):
+        java_root = ROOT / "app/src" / flavor / "java"
+        if not java_root.is_dir():
+            continue
+        for java_file in sorted(java_root.rglob("*.java")):
+            if java_file.relative_to(ROOT) == owner:
+                continue
+            source = java_file.read_text(encoding="utf-8", errors="ignore")
+            if "setExpandedOffset" not in source:
+                continue
+            source_without_comments = _strip_java_comments(source)
+            for match in invocation.finditer(source_without_comments):
+                line = source_without_comments.count("\n", 0, match.start()) + 1
+                errors.append(
+                    f"{java_file.relative_to(ROOT)}:{line}: direct BottomSheetBehavior.setExpandedOffset bypasses the measured parent window. "
+                    "Use PlayerSheetLayout.expandWithinParent(...) from the shared dialog module.")
+
+
 def check_governance_trailing_whitespace(errors: list[str]) -> None:
     targets: list[pathlib.Path] = []
     agents = ROOT / "AGENTS.md"
@@ -397,12 +418,13 @@ def main() -> int:
     check_lockfile_integrity(errors)
     check_governance_trailing_whitespace(errors)
     check_verification_script_portability(errors)
+    check_player_sheet_parent_bounds(errors)
     check_gitignore_cxx(errors)
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    print("PASS: all repository invariants satisfied (skill mirror, webhome scripts, flavor test dedup, test classpaths, RenderersFactory, lockfiles, governance hygiene, verification portability, .cxx gitignore).")
+    print("PASS: all repository invariants satisfied (skill mirror, webhome scripts, flavor test dedup, test classpaths, RenderersFactory, lockfiles, governance hygiene, verification portability, parent-bounded player sheets, .cxx gitignore).")
     return 0
 
 
