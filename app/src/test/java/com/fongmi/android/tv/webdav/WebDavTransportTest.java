@@ -24,6 +24,238 @@ public class WebDavTransportTest {
                 "https://example.test/dav/\nuser\nencrypted-v3".getBytes(java.nio.charset.StandardCharsets.UTF_8)), encrypted.namespace());
     }
 
+    private static final String NUTSTORE = "https://dav.jianguoyun.com/dav/";
+    private static final String NUTSTORE_ANCESTORS_409 = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            + "<d:error xmlns:d=\"DAV:\" xmlns:s=\"http://ns.jianguoyun.com\">"
+            + "<s:exception>AncestorsNotFound</s:exception></d:error>";
+
+    private static OkHttpClient localClient(MockWebServer server) {
+        return new OkHttpClient.Builder().addInterceptor(chain -> chain.proceed(chain.request().newBuilder()
+                .url(server.url(chain.request().url().encodedPath())).build())).build();
+    }
+
+    @Test public void nutstoreRootCreatesCollectionBeforeFirstPlainObjectAndPublishesInsideIt() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+                private boolean created;
+
+                @Override public MockResponse dispatch(RecordedRequest request) {
+                    if ("MKCOL".equals(request.getMethod()) && "/dav/WebHTV/".equals(request.getPath())) {
+                        created = true;
+                        return new MockResponse().setResponseCode(201);
+                    }
+                    if (!created || !request.getPath().startsWith("/dav/WebHTV/")) return new MockResponse().setResponseCode(404);
+                    if ("GET".equals(request.getMethod())) return new MockResponse().setBody("index").setHeader("ETag", "\"temp\"");
+                    return new MockResponse().setResponseCode(201);
+                }
+            });
+            WebDavTransport dav = new WebDavTransport(localClient(server), NUTSTORE, "test", "protected", false);
+            assertNull(dav.fetch(() -> {}).bytes);
+            String id = WebDavProtocolState.newId();
+            java.io.File object = java.io.File.createTempFile("dav-plain-", ".bin");
+            try {
+                java.nio.file.Files.write(object.toPath(), new byte[] {1, 2, 3});
+                dav.putObject(id, object, () -> {});
+            } finally {
+                java.nio.file.Files.deleteIfExists(object.toPath());
+            }
+            assertTrue(dav.publish("index".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, () -> {}));
+            assertEquals(6, server.getRequestCount());
+            assertEquals("/dav/WebHTV/dottyback-plain-v3", server.takeRequest().getPath());
+            RecordedRequest mkcol = server.takeRequest();
+            assertEquals("MKCOL", mkcol.getMethod());
+            assertEquals("/dav/WebHTV/", mkcol.getPath());
+            assertEquals(okhttp3.Credentials.basic("test", "protected"), mkcol.getHeader("Authorization"));
+            RecordedRequest put = server.takeRequest();
+            assertEquals("PUT", put.getMethod());
+            assertEquals("/dav/WebHTV/" + id, put.getPath());
+            assertEquals("*", put.getHeader("If-None-Match"));
+            assertEquals(server.takeRequest().getPath(), server.takeRequest().getPath());
+            RecordedRequest move = server.takeRequest();
+            assertEquals("MOVE", move.getMethod());
+            assertEquals(NUTSTORE + "WebHTV/dottyback-plain-v3", move.getHeader("Destination"));
+            assertEquals(2, dav.uploadedFiles());
+        }
+    }
+
+    @Test public void nutstoreAcceptsExistingCollectionForFirstEncryptedIndex() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(404));
+            server.enqueue(new MockResponse().setResponseCode(405));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setBody("x").setHeader("ETag", "\"temp\""));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            WebDavTransport dav = new WebDavTransport(localClient(server), "https://dav.jianguoyun.com/dav", "", "");
+            assertNull(dav.fetch(() -> {}).bytes);
+            assertTrue(dav.publish(new byte[] {'x'}, null, () -> {}));
+            assertEquals("/dav/WebHTV/dottyback-encrypted-v3", server.takeRequest().getPath());
+            assertEquals("MKCOL", server.takeRequest().getMethod());
+            assertEquals("PUT", server.takeRequest().getMethod());
+            assertEquals(1, dav.uploadedFiles());
+        }
+    }
+
+    @Test public void nutstoreCollectionFailureStopsBeforePut() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(403));
+            server.enqueue(new MockResponse().setResponseCode(500));
+            WebDavTransport dav = new WebDavTransport(localClient(server), NUTSTORE, "", "");
+            IOException error = assertThrows(IOException.class, () -> dav.publish(new byte[] {1}, null, () -> {}));
+            assertEquals(403, WebDavDiagnostic.from(error).httpStatus);
+            assertEquals(1, server.getRequestCount());
+            assertEquals("MKCOL", server.takeRequest().getMethod());
+            assertEquals(0, dav.uploadedFiles());
+        }
+    }
+
+    @Test public void nutstoreExistingIndexSkipsCollectionAndOtherEndpointsKeepTheirPaths() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("x").setHeader("ETag", "\"old\""));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            for (int i = 0; i < 3; i++) server.enqueue(new MockResponse().setResponseCode(404));
+            server.enqueue(new MockResponse().setResponseCode(404));
+            server.enqueue(new MockResponse().setResponseCode(404));
+            OkHttpClient client = localClient(server);
+            WebDavTransport dav = new WebDavTransport(client, NUTSTORE, "", "");
+            assertNotNull(dav.fetch(() -> {}).bytes);
+            java.io.File object = java.io.File.createTempFile("dav-object-", ".bin");
+            try {
+                dav.putObject(WebDavProtocolState.newId(), object, () -> {});
+            } finally {
+                java.nio.file.Files.deleteIfExists(object.toPath());
+            }
+            assertEquals(2, server.getRequestCount());
+            assertEquals("GET", server.takeRequest().getMethod());
+            assertEquals("PUT", server.takeRequest().getMethod());
+            new WebDavTransport(client, NUTSTORE + "mine/", "", "").fetch(() -> {});
+            new WebDavTransport(client, "https://example.test/dav/", "", "").fetch(() -> {});
+            new WebDavPcTransport(client, NUTSTORE, "", "").fetch(() -> {});
+            new WebDavPcTransport(client, NUTSTORE + "mine/", "", "").fetch(() -> {});
+            new WebDavPcTransport(client, "https://example.test/dav/", "", "").fetch(() -> {});
+            assertEquals("/dav/mine/dottyback-encrypted-v3", server.takeRequest().getPath());
+            assertEquals("/dav/dottyback-encrypted-v3", server.takeRequest().getPath());
+            assertEquals("/dav/WebHTV/webhtv-pc-sync-v1.json", server.takeRequest().getPath());
+            assertEquals("/dav/mine/webhtv-pc-sync-v1.json", server.takeRequest().getPath());
+            assertEquals("/dav/webhtv-pc-sync-v1.json", server.takeRequest().getPath());
+        }
+    }
+
+    @Test public void nutstoreMissingCollectionGet409BareEtagAndMoveConflict() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(409).setBody(NUTSTORE_ANCESTORS_409));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setBody("index").setHeader("ETag", "nutstore-bare-temp-1"));
+            server.enqueue(new MockResponse().setResponseCode(409));
+            server.enqueue(new MockResponse().setBody("remote").setHeader("ETag", "nutstore-bare-live-2"));
+            server.enqueue(new MockResponse().setResponseCode(204));
+            WebDavTransport dav = new WebDavTransport(localClient(server), NUTSTORE, "test", "protected", false);
+            assertNull(dav.fetch(() -> {}).bytes);
+            assertFalse(dav.publish("index".getBytes(java.nio.charset.StandardCharsets.UTF_8), null, () -> {}));
+            WebDavTransport.Fetched fetched = dav.fetch(() -> {});
+            assertEquals("nutstore-bare-live-2", fetched.etag);
+            assertTrue(dav.publish("merged".getBytes(java.nio.charset.StandardCharsets.UTF_8), fetched.etag, () -> {}));
+            assertEquals("/dav/WebHTV/dottyback-plain-v3", server.takeRequest().getPath());
+            RecordedRequest mkcol = server.takeRequest();
+            assertEquals("MKCOL", mkcol.getMethod());
+            assertEquals("/dav/WebHTV/", mkcol.getPath());
+            RecordedRequest putTemp = server.takeRequest();
+            assertEquals("PUT", putTemp.getMethod());
+            RecordedRequest verify = server.takeRequest();
+            assertEquals(putTemp.getPath(), verify.getPath());
+            RecordedRequest move = server.takeRequest();
+            assertEquals("MOVE", move.getMethod());
+            assertEquals("nutstore-bare-temp-1", move.getHeader("If-Match"));
+            assertEquals("GET", server.takeRequest().getMethod());
+            RecordedRequest update = server.takeRequest();
+            assertEquals("PUT", update.getMethod());
+            assertEquals("/dav/WebHTV/dottyback-plain-v3", update.getPath());
+            assertEquals("nutstore-bare-live-2", update.getHeader("If-Match"));
+        }
+    }
+
+    @Test public void nutstoreNestedMissingSubdirectoryCreatesAncestorsInOrder() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(409).setBody(NUTSTORE_ANCESTORS_409));
+            server.enqueue(new MockResponse().setResponseCode(409).setBody(NUTSTORE_ANCESTORS_409));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setBody("x").setHeader("ETag", "bare-nested-1"));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            WebDavTransport dav = new WebDavTransport(localClient(server), NUTSTORE + "nested/sync/", "u", "p", true);
+            assertNull(dav.fetch(() -> {}).bytes);
+            assertTrue(dav.publish(new byte[] {'x'}, null, () -> {}));
+            assertEquals("/dav/nested/sync/dottyback-encrypted-v3", server.takeRequest().getPath());
+            RecordedRequest mkcolLeafFirst = server.takeRequest();
+            assertEquals("MKCOL", mkcolLeafFirst.getMethod());
+            assertEquals("/dav/nested/sync/", mkcolLeafFirst.getPath());
+            RecordedRequest mkcolParent = server.takeRequest();
+            assertEquals("MKCOL", mkcolParent.getMethod());
+            assertEquals("/dav/nested/", mkcolParent.getPath());
+            RecordedRequest mkcolLeafRetry = server.takeRequest();
+            assertEquals("MKCOL", mkcolLeafRetry.getMethod());
+            assertEquals("/dav/nested/sync/", mkcolLeafRetry.getPath());
+            assertEquals("PUT", server.takeRequest().getMethod());
+            assertEquals("GET", server.takeRequest().getMethod());
+            RecordedRequest move = server.takeRequest();
+            assertEquals("MOVE", move.getMethod());
+            assertEquals(NUTSTORE + "nested/sync/dottyback-encrypted-v3", move.getHeader("Destination"));
+            assertEquals("bare-nested-1", move.getHeader("If-Match"));
+        }
+    }
+
+    @Test public void nutstorePcSharingUsesWebHtvCollectionCreatesItAndSupportsBareEtag() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            byte[] payload = WebDavPcSyncCodec.encode(WebDavPcSyncDocument.empty());
+            server.enqueue(new MockResponse().setResponseCode(409).setBody(NUTSTORE_ANCESTORS_409));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            server.enqueue(new MockResponse().setBody(new okio.Buffer().write(payload)).setHeader("ETag", "pc-bare-temp"));
+            server.enqueue(new MockResponse().setResponseCode(201));
+            WebDavPcTransport pc = new WebDavPcTransport(localClient(server), NUTSTORE, "u", "p");
+            assertNull(pc.fetch(() -> {}).bytes);
+            assertTrue(pc.publish(payload, null, () -> {}));
+            assertEquals("/dav/WebHTV/webhtv-pc-sync-v1.json", server.takeRequest().getPath());
+            RecordedRequest mkcol = server.takeRequest();
+            assertEquals("MKCOL", mkcol.getMethod());
+            assertEquals("/dav/WebHTV/", mkcol.getPath());
+            RecordedRequest put = server.takeRequest();
+            assertTrue(put.getPath().startsWith("/dav/WebHTV/webhtv-pc-sync-upload-"));
+            assertEquals(put.getPath(), server.takeRequest().getPath());
+            RecordedRequest move = server.takeRequest();
+            assertEquals("MOVE", move.getMethod());
+            assertEquals(NUTSTORE + "WebHTV/webhtv-pc-sync-v1.json", move.getHeader("Destination"));
+            assertEquals("pc-bare-temp", move.getHeader("If-Match"));
+        }
+    }
+
+    @Test public void nutstoreNonAncestor409AndUnsafeEtagsStillFailClosed() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(409).setBody("other conflict"));
+            server.enqueue(new MockResponse().setBody("x").setHeader("ETag", "W/bare-weak"));
+            server.enqueue(new MockResponse().setBody("x").setHeader("ETag", "W/\"quoted-weak\""));
+            server.enqueue(new MockResponse().setBody("x").setHeader("ETag", "*"));
+            server.enqueue(new MockResponse().setBody("x").setHeader("ETag", "bad etag,value"));
+            server.enqueue(new MockResponse().setResponseCode(409).setBody(NUTSTORE_ANCESTORS_409));
+            WebDavTransport dav = new WebDavTransport(localClient(server), NUTSTORE, "", "");
+            IOException conflict = assertThrows(IOException.class, () -> dav.fetch(() -> {}));
+            assertEquals(409, WebDavDiagnostic.from(conflict).httpStatus);
+            assertEquals(WebDavDiagnostic.Stage.READ_INDEX, WebDavDiagnostic.from(conflict).stage);
+            WebDavDiagnostic.Etag[] expected = {WebDavDiagnostic.Etag.WEAK, WebDavDiagnostic.Etag.WEAK,
+                    WebDavDiagnostic.Etag.INVALID, WebDavDiagnostic.Etag.INVALID};
+            for (WebDavDiagnostic.Etag category : expected) {
+                IOException error = assertThrows(IOException.class, () -> dav.fetch(() -> {}));
+                WebDavDiagnostic diagnostic = WebDavDiagnostic.from(error);
+                assertEquals(WebDavDiagnostic.Reason.ETAG, diagnostic.reason);
+                assertEquals(category, diagnostic.etag);
+            }
+            WebDavTransport other = new WebDavTransport(localClient(server), "https://example.test/dav/", "", "");
+            IOException other409 = assertThrows(IOException.class, () -> other.fetch(() -> {}));
+            assertEquals(409, WebDavDiagnostic.from(other409).httpStatus);
+        }
+    }
+
     @Test public void productionRejectsUnsafeAndCredentialUrls() {
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("ftp://host/dav", "", ""));
         assertThrows(IllegalArgumentException.class, () -> new WebDavTransport("https://user:secret@host/dav", "", ""));
