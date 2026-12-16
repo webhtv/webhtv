@@ -7,6 +7,7 @@ import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ItemReaderBookBinding;
 import com.fongmi.android.tv.reader.ReaderBook;
 import com.fongmi.android.tv.reader.source.ReaderCacheSession;
