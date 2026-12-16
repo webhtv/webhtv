@@ -12,10 +12,15 @@ import android.content.IntentFilter;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.text.TextUtils;
+import android.view.KeyEvent;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -126,6 +131,9 @@ public class ReaderTtsService extends Service implements ReaderTtsController.Lis
     private WebCallback webCallback;
     private PowerManager.WakeLock wakeLock;
     private Object focusRequest;
+    private MediaSession mediaSession;
+    /** 媒体按键去重时刻：部分 ROM 会把一次按键的 DOWN/UP 都派发过来，重复处理会连续开关。 */
+    private long lastMediaButtonAt;
     private boolean focusHeld;
     private boolean foreground;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -176,6 +184,7 @@ public class ReaderTtsService extends Service implements ReaderTtsController.Lis
         instance = this;
         controller = new ReaderTtsController(this);
         controller.setListener(this);
+        setupMediaSession();
         WebCallback pending = pendingWebCallback;
         if (pending != null) {
             webCallback = pending;
@@ -348,6 +357,7 @@ public class ReaderTtsService extends Service implements ReaderTtsController.Lis
             controller = null;
         }
         abandonFocus();
+        releaseMediaSession();
         releaseWakeLock();
         // 兜住退出路径上的残留通知：任何原因导致服务销毁时都清掉朗读通知条
         try {
@@ -394,6 +404,7 @@ public class ReaderTtsService extends Service implements ReaderTtsController.Lis
         // 否则通知栏会残留一条标题写着「正在朗读」的失效控制条，
         // 而且服务随后退出也不会把它清掉（用户只能手动划掉）。
         if (!stopped) updateNotification(state, paragraph, total, message, title);
+        updateMediaSession(state, title);
         WebCallback callback = webCallback;
         if (callback != null) callback.onTtsState(state, paragraph, total, message, title);
     }
@@ -414,6 +425,184 @@ public class ReaderTtsService extends Service implements ReaderTtsController.Lis
     public void onTtsVoices(List<TtsVoice> voices) {
         WebCallback callback = webCallback;
         if (callback != null) callback.onTtsVoices(voices);
+    }
+
+    /* ---------------- 耳机 / 蓝牙 播放键 ---------------- */
+
+    /**
+     * 朗读期间注册媒体会话，让耳机线的播放键、蓝牙耳机/蓝牙音箱的播放暂停键能控制朗读。
+     *
+     * 之前没有会话：朗读用的是自己起的 AudioTrack/MediaPlayer，系统里没有任何「正在播放媒体」的活动会话，
+     * 按耳机键时系统根本不知道该给谁，按键要么没反应、要么被打给别的播放器。
+     * 现在按「系统推荐的唯一入口」来：朗读进行中（播放或暂停）把会话设为活动，
+     * 停播/出错收尾时立即取消活动，避免占着媒体按键抢走视频播放的控制权。
+     */
+    private void setupMediaSession() {
+        try {
+            mediaSession = new MediaSession(this, "webhtv-reader-tts");
+            mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+            mediaSession.setCallback(new MediaSession.Callback() {
+                @Override
+                public void onPlay() {
+                    resumeFromKey();
+                }
+
+                @Override
+                public void onPause() {
+                    pauseFromKey();
+                }
+
+                @Override
+                public void onStop() {
+                    stopFromKey();
+                }
+
+                @Override
+                public void onSkipToNext() {
+                    nextParagraph();
+                }
+
+                @Override
+                public void onSkipToPrevious() {
+                    prevParagraph();
+                }
+
+                @Override
+                public boolean onMediaButtonEvent(Intent mediaButtonEvent) {
+                    // 有些 ROM 不把耳机键翻译成 onPlay/onPause，而是直接甩原始 KeyEvent 过来；
+                    // 我们自己认的键要连 UP 一起吃掉，否则框架会把 UP 再翻译成一次 onPlay/onPause，
+                    // 一次按键就变成开关各执行一遍（按了暂停又立刻恢复）。
+                    if (mediaButtonEvent != null && Intent.ACTION_MEDIA_BUTTON.equals(mediaButtonEvent.getAction())) {
+                        Object extra = mediaButtonEvent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                        if (extra instanceof KeyEvent) {
+                            KeyEvent key = (KeyEvent) extra;
+                            if (ownsMediaKey(key.getKeyCode())) {
+                                dispatchMediaKey(key);
+                                return true;
+                            }
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonEvent);
+                }
+            });
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "media session setup failed %s", e.getMessage());
+            mediaSession = null;
+        }
+    }
+
+    private void releaseMediaSession() {
+        MediaSession session = mediaSession;
+        mediaSession = null;
+        if (session == null) return;
+        try {
+            session.setActive(false);
+            session.release();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    /** 这些键归朗读自己处理：播放暂停、上一段/下一段、停止。 */
+    private boolean ownsMediaKey(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD:
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * 耳机线的播放键（KEYCODE_HEADSETHOOK / KEYCODE_MEDIA_PLAY_PAUSE）＝播放/暂停切换；
+     * 耳机双击常映射成下一首 → 下一段；停止键＝结束朗读。
+     */
+    private void dispatchMediaKey(KeyEvent event) {
+        if (event.getAction() != KeyEvent.ACTION_DOWN) return;
+        if (event.getRepeatCount() > 0) return;
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                // 个别 ROM 会把一次按键派发两遍 DOWN，按时间窗去重，避免按一下开关两次
+                if (SystemClock.elapsedRealtime() - lastMediaButtonAt < 400L) return;
+                lastMediaButtonAt = SystemClock.elapsedRealtime();
+                toggleFromKey();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                resumeFromKey();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                pauseFromKey();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD:
+                nextParagraph();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD:
+                prevParagraph();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                stopFromKey();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void toggleFromKey() {
+        SpiderDebug.log(TAG, "media key toggle state=%s", controller == null ? "null" : controller.state());
+        if (controller != null) controller.toggle();
+    }
+
+    private void pauseFromKey() {
+        if (controller != null) controller.pause();
+    }
+
+    private void resumeFromKey() {
+        if (controller != null) controller.resume();
+    }
+
+    private void stopFromKey() {
+        if (controller != null) controller.stop(null);
+        stopSelf();
+    }
+
+    /** 把朗读状态同步给媒体会话：只有播放/暂停才算「活动会话」，其余状态立即让出媒体按键。 */
+    private void updateMediaSession(String state, String title) {
+        MediaSession session = mediaSession;
+        if (session == null) return;
+        try {
+            boolean active = ReaderTtsController.STATE_PLAYING.equals(state) || ReaderTtsController.STATE_PAUSED.equals(state);
+            int playback;
+            if (ReaderTtsController.STATE_PLAYING.equals(state)) playback = PlaybackState.STATE_PLAYING;
+            else if (ReaderTtsController.STATE_PAUSED.equals(state)) playback = PlaybackState.STATE_PAUSED;
+            else if (ReaderTtsController.STATE_ERROR.equals(state)) playback = PlaybackState.STATE_ERROR;
+            else playback = PlaybackState.STATE_STOPPED;
+            long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                    | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
+                    | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(actions)
+                    .setState(playback, PlaybackState.PLAYBACK_POSITION_UNKNOWN, active ? 1f : 0f)
+                    .build());
+            if (!TextUtils.isEmpty(title)) {
+                session.setMetadata(new MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                        .putString(MediaMetadata.METADATA_KEY_ALBUM, getString(R.string.reader_tts_channel))
+                        .build());
+            }
+            session.setActive(active);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "media session update failed %s", e.getMessage());
+        }
     }
 
     /* ---------------- 前台服务 / 通知 ---------------- */
@@ -496,6 +685,7 @@ public class ReaderTtsService extends Service implements ReaderTtsController.Lis
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setContentIntent(openAppPending())
                 .setVibrate(null)
                 .setSound(null)
                 .addAction(0, getString(R.string.reader_tts_prev), servicePending(ACTION_PREV, 1))
@@ -505,6 +695,23 @@ public class ReaderTtsService extends Service implements ReaderTtsController.Lis
                 .addAction(0, getString(R.string.reader_tts_timer_action), servicePending(ACTION_TIMER, 4))
                 .addAction(0, getString(R.string.reader_tts_stop), servicePending(ACTION_STOP, 5));
         return builder.build();
+    }
+
+    /**
+     * 点通知条本身＝回到 App 当前界面（朗读时那就是阅读页）。
+     *
+     * 之前这条通知没有 contentIntent，点它只会把通知栏收起、什么都不发生。
+     * 用启动 Intent 把已有任务提到前台即可：朗读期间阅读页一定还活在这个任务里，
+     * 不需要重新拼一套章节参数去新建阅读页（那会把正在读的书重开一遍）。
+     */
+    private PendingIntent openAppPending() {
+        // 启动入口在 leanback / mobile 两个 source set 里声明，不同端不同类，只能按包名查启动 Intent
+        Intent intent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (intent == null) return null;
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getActivity(this, 6, intent, flags);
     }
 
     private PendingIntent servicePending(String action, int requestCode) {
