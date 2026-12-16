@@ -13,7 +13,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-final class WebDavCredentialStore {
+public final class WebDavCredentialStore {
     private static final String ALIAS = "webhtv.webdav.settings.v1";
     private static final byte[] AAD = {87, 68, 83, 1};
     private final AtomicFile file = new AtomicFile(new File(App.get().getNoBackupFilesDir(), "webdav-settings.enc"));
@@ -40,7 +40,7 @@ final class WebDavCredentialStore {
         return key(ALIAS);
     }
 
-    static SecretKey key(String alias) throws Exception {
+    public static SecretKey key(String alias) throws Exception {
         if (android.os.Build.VERSION.SDK_INT < 23) throw new IllegalStateException("Secure storage requires Android 6 or later");
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
@@ -51,7 +51,7 @@ final class WebDavCredentialStore {
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return generator.generateKey();
     }
-    static byte[] seal(byte[] plain, SecretKey key) throws Exception {
+    public static byte[] seal(byte[] plain, SecretKey key) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key);
         cipher.updateAAD(AAD);
@@ -62,7 +62,7 @@ final class WebDavCredentialStore {
         System.arraycopy(encrypted, 0, result, 16, encrypted.length);
         return result;
     }
-    static byte[] open(byte[] encrypted, SecretKey key) throws Exception {
+    public static byte[] open(byte[] encrypted, SecretKey key) throws Exception {
         if (encrypted.length < 32 || !Arrays.equals(AAD, Arrays.copyOf(encrypted, 4))) throw new IllegalStateException("Invalid encrypted settings");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, encrypted, 4, 12));

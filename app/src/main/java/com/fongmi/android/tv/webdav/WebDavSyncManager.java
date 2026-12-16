@@ -201,7 +201,9 @@ public final class WebDavSyncManager {
                         WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password, options.encrypted);
                         transport.setRequestsAllowed(aggregate::allowed);
                         SyncReplicaStore replicas = new SyncReplicaStore(new File(App.get().getNoBackupFilesDir(), "sync"),
-                                () -> WebDavCredentialStore.key("webhtv.sync.replica.v1"));
+                                () -> WebDavCredentialStore.key("webhtv.sync.replica.v1"),
+                                new File(App.get().getNoBackupFilesDir(), "lan-mesh-cache/objects"),
+                                com.fongmi.android.tv.lanmesh.LanMeshScope::cacheAllowed);
                         engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId(), replicas);
                     } finally { java.util.Arrays.fill(passphrase, '\0'); }
                     engineOptions = options;

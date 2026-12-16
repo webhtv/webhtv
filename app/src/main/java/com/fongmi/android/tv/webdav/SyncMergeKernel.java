@@ -5,10 +5,10 @@ import java.util.*;
 
 import static com.fongmi.android.tv.webdav.WebDavProtocolState.*;
 
-final class SyncMergeKernel {
+public final class SyncMergeKernel {
     private SyncMergeKernel() {}
 
-    static SortedMap<String, Long> nextClock(Collection<Version> previous, List<Version> current, String actor) throws IOException {
+    public static SortedMap<String, Long> nextClock(Collection<Version> previous, List<Version> current, String actor) throws IOException {
         SortedMap<String, Long> clock = join(previous);
         long counter = clock.getOrDefault(actor, 0L);
         for (Version version : current) counter = Math.max(counter, version.clock.getOrDefault(actor, 0L));
@@ -18,7 +18,7 @@ final class SyncMergeKernel {
         return clock;
     }
 
-    static List<Version> causalFrontier(List<Version> versions) {
+    public static List<Version> causalFrontier(List<Version> versions) {
         List<Version> frontier = new ArrayList<>();
         for (Version version : versions) {
             boolean dominated = false;
@@ -38,7 +38,7 @@ final class SyncMergeKernel {
         return a > 0 ? Long.compare(a, b) : 0;
     }
 
-    static int compareVersions(Version a, Version b) {
+    public static int compareVersions(Version a, Version b) {
         int result = Boolean.compare(a.deleted(), b.deleted());
         if (result == 0) result = compareModifiedAt(a.modifiedAt, b.modifiedAt);
         if (result == 0 && !a.deleted()) {
@@ -49,7 +49,7 @@ final class SyncMergeKernel {
         return result != 0 ? result : a.id.compareTo(b.id);
     }
 
-    static SortedMap<String, WebDavJsonMaster.HistoryDeletion> mergeHistoryDeletions(
+    public static SortedMap<String, WebDavJsonMaster.HistoryDeletion> mergeHistoryDeletions(
             Map<String, WebDavJsonMaster.HistoryDeletion> first, Map<String, WebDavJsonMaster.HistoryDeletion> second) throws IOException {
         SortedMap<String, WebDavJsonMaster.HistoryDeletion> merged = new TreeMap<>();
         for (Map<String, WebDavJsonMaster.HistoryDeletion> events : Arrays.asList(first, second)) {
@@ -65,14 +65,14 @@ final class SyncMergeKernel {
         return merged;
     }
 
-    static boolean sameHistoryDeletion(WebDavJsonMaster.HistoryDeletion first, WebDavJsonMaster.HistoryDeletion second) {
+    public static boolean sameHistoryDeletion(WebDavJsonMaster.HistoryDeletion first, WebDavJsonMaster.HistoryDeletion second) {
         return first != null && second != null && Objects.equals(first.id, second.id) && Objects.equals(first.sourceId, second.sourceId)
                 && first.configType == second.configType && Objects.equals(first.scope, second.scope)
                 && Objects.equals(first.historyKey, second.historyKey) && Objects.equals(first.siteKey, second.siteKey)
                 && Objects.equals(first.vodId, second.vodId) && first.deletedAt == second.deletedAt;
     }
 
-    static List<Version> merge(List<Version> stored, Version incoming) throws IOException {
+    public static List<Version> merge(List<Version> stored, Version incoming) throws IOException {
         List<Version> combined = new ArrayList<>(stored);
         for (Version v : stored) {
             if (!v.id.equals(incoming.id)) continue;

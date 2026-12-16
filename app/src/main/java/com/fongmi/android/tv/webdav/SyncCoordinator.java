@@ -10,23 +10,23 @@ import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
-final class SyncCoordinator {
-    static final String CHANNEL_WEBDAV = "webdav";
-    static final String CHANNEL_LAN_MESH = "lanmesh";
-    static final Executor SERIAL = Executors.newSingleThreadExecutor();
+public final class SyncCoordinator {
+    public static final String CHANNEL_WEBDAV = "webdav";
+    public static final String CHANNEL_LAN_MESH = "lanmesh";
+    public static final Executor SERIAL = Executors.newSingleThreadExecutor();
     private static final Map<String, Integer> APPLYING = new HashMap<>();
 
     private SyncCoordinator() {}
 
-    interface Operation<T> { T run() throws Exception; }
+    public interface Operation<T> { T run() throws Exception; }
 
-    static boolean isApplying(String channel) {
+    public static boolean isApplying(String channel) {
         synchronized (APPLYING) {
             return APPLYING.getOrDefault(channel, 0) > 0;
         }
     }
 
-    static <T> T applying(String channel, Operation<T> operation) throws Exception {
+    public static <T> T applying(String channel, Operation<T> operation) throws Exception {
         synchronized (APPLYING) {
             APPLYING.put(channel, APPLYING.getOrDefault(channel, 0) + 1);
         }
@@ -41,7 +41,7 @@ final class SyncCoordinator {
         }
     }
 
-    static <T> T exclusive(File directory, Operation<T> operation) throws Exception {
+    public static <T> T exclusive(File directory, Operation<T> operation) throws Exception {
         if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory())
             throw new IOException("Cannot create private sync state directory");
         try (RandomAccessFile guard = new RandomAccessFile(new File(directory, ".sync-lock"), "rw");

@@ -1,6 +1,6 @@
 # C-LAN-MESH — 去中心化局域网网格共享架构与协议设计
 
-> 状态：Phase 1（共享同步内核抽离与 WebDAV 零回归）已完成验收并准备进入 Phase 2。
+> 状态：Phase 1、Phase 2 已实现并通过全部 JVM 与双端编译验收；准备进入 Phase 3（后台服务、双端 UI 与模拟器联调）。
 > 适用分支：`wt/silent1566-dev1`
 > 基线：`5c84181bf9fda3e4657e2151bf1e7d2f44a3a164`
 > 文档类型：架构与协议设计 + 分期实施与测试验收规范
@@ -9,16 +9,30 @@
 ## Recovery anchor
 
 - **Objective / Acceptance**：设计并分期落地 WebHTV 去中心化局域网网格共享（LAN Mesh）模式，实现同局域网多设备无中心自动发现、全量 13 模块（含配置、登录态、脚本目录等）端到端加密互同步，并与现有 WebDAV v3 同步共享统一因果内核无缝并存。
-- **Plan status**：2026-12-15 Phase 1 已实现并通过全量验证（双端 Java 编译 + 19 suites / 247 tests 全绿 + 仓库不变量与验证脚本全绿）；准备启动 Phase 2（LAN Mesh 加密协议、发现与反熵引擎）。
+- **Plan status**：2026-12-16 Phase 2（`C-LAN-MESH-P2`）全部核心与安全、发现、反熵、HTTP、WebDAV 并发缓存及同步管理器已完成并通过 R6 联合验收（双端 Java 编译 + `lanmesh` 11 suites / 57 tests + `webdav` 19 suites / 247 tests 全部 0 失败 + 不变量 30/30 OK）；即将启动 Phase 3（后台常驻服务、Mobile/Leanback UI 与双模拟器联调）。
 - **Settled decisions (2026-12-15)**：
   1. 同步范围：全量 13 个 `WebDavModule`（`CONFIG`、`HISTORY`、`KEEP`、`TRACKS`、`DEVICES`、`SEARCH`、`WEB_HOME`、`SETTINGS`、`SPIDER`、`LOGIN_STATE`、`REMOTE_RELAY`、`MPV_CONFIG`、`WALLPAPER`）。
   2. 入网与加密：独立同步组密钥（二维码扫码 / 6 位 SPAKE2 邀请码 / 手动强口令）+ 全程应用级端到端 AES-256-GCM 加密与防重放，与 WebDAV 凭据解耦。
   3. 与 WebDAV 并存：共享统一本地因果副本（向量时钟）与全局互斥调度；WebDAV 与 LAN Mesh 各自独立开关、独立模块勾选；WebDAV v3 云端线协议与反回退保护 100% 不变。
   4. 生命周期：全端前台实时同步 + 切后台 15s 冲刷；提供可选“常驻后台节点”前台服务开关（推荐 TV 端开启、手机端默认关闭）。
-- **Current files / symbols**：`SyncCoordinator`、`SyncMergeKernel`、`SyncReplicaStore`、`FileStatCache`、`WebDavEngine`、`WebDavSyncManager`、`WebDavFileAdapter`、`WebDavCredentialStore` 及对应单测。
-- **Unverified worktree edits**：无（Phase 1 全部改动已验证并由 `C-LAN-MESH-P1` 原子提交）。
-- **Unresolved risks**：`SPIDER` 大目录首次合入带宽与磁盘压力；学习型 `LOGIN_STATE` 路径偏好先于文件落盘的二次补齐；多端高频重装下的 `MAX_ACTORS=32` 槽位治理；路由器屏蔽 mDNS 下的三级发现可靠性。
-- **Exactly one next action**：启动 Phase 2（`C-LAN-MESH-P2`）：新增 `com.fongmi.android.tv.lanmesh` 协议/加密/发现/反熵引擎并接入 `Nano.java` 与 `Server.java`，以多节点 JVM 集成测试验收。
+- **Current files / symbols**：`LanMeshCrypto`、`LanMeshSessions`、`LanMeshSettings`、`LanMeshCredentialStore`、`LanMeshPeerStore`、`LanMeshDiscovery`、`LanMeshProtocol`、`LanMeshEngine`、`LanMeshScope`、`LanMeshWire`、`LanMeshProcess`、`LanMeshClient`、`LanMeshSyncManager`、`SyncAggregateAdapter`、`Nano.java`、`Server.java`、`SyncReplicaStore`、`WebDavEngine`、`WebDavSyncManager` 及 11 个 `lanmesh` 测试套件。
+- **Unverified worktree edits**：无（Phase 2 全部改动经 R6 验收后由 `C-LAN-MESH-P2` 原子提交）。
+- **Unresolved risks**：Android 9 模拟器（API 28）真机 mDNS/UDP 组播转发取决于宿主网络策略，需同时验证发现与已知/手动 IP 直连及 TV 遥控焦点。
+- **Exactly one next action**：启动 Phase 3（`C-LAN-MESH-P3`）：实现 `LanMeshService`、`LanMeshBootReceiver`、`LanMeshDialog`、双端设置入口与扫码接入，跑通 Robolectric UI 测试、双端 Debug APK 构建及 `192.168.50.3:5555` + `192.168.50.3:5561` 隔离包联调验收。
+
+### Phase 2 执行与接口契约（2026-12-15 21:24 CST）
+
+- Guard：`C-LAN-MESH-P2` 已在上述 Phase 1 提交上启动，初始无无关脏文件；本轮不另建 guard，不碰活跃子任务的写入范围。任务书 run 1/3：mesh-security（crypto/settings/sessions/tests）、mesh-replica（protocol/engine/tests）、mesh-discovery（discovery/peer store/tests）；Lead 保留 HTTP、Server、设计记录和最终验收。
+- 预计：核心与发现 40–55 分钟，界面/后台与设备 30–45 分钟；最便宜的关键证据是 3 个本地节点 + MockWebServer WebDAV 的安全负向与原作者因果传递测试。
+- 安全复审：当前手写 `LanMeshSpake2` 的 BigInteger 运算和自定义确认派生不能当作经过验证的 RFC9382 实现，不进入网络入口。独立随机组密钥 + QR/高熵手动邀请必须可用；短数字口令仅在有经过审计的实现与向量证据后开放。这是纠正原设计中的过度承诺，不削弱同组认证和加密门槛。
+- 固定会话接口：LanMeshSessions 的 ClientHandshake.request/accept、ClientSession.packet/response、Server.hello/open/respond；Packet 为 sessionId/sequence/payload，Frame 返回已验证的 peerId/peerName/plaintext。认证先于处理，双向上下文绑定、响应一次性、15 分钟 TTL，最多 64 个会话，关组必须清理。
+- 固定反熵接口：LanMeshEngine(workDir, replicas, adapter, initialActorId, allowed)；snapshot(selected) 返回 Index，sync(Remote, selected) 返回 SyncResult，object(key, versionId, offset, limit) 返回至多 1 MiB 内容。Remote 有 index/object。LanMeshProtocol 严格编解码 Index、digest/moduleDigests，不导出本机路径与来源绑定。
+- 固定发现接口：LanMeshDiscovery(context, secret, actorId, name, httpPort, Listener)；start/updateSequence/close；Listener.found(host,port) 仅提供未认证的私网候选，身份必须由会话握手确认。
+- **Phase 2 验收结果（2026-12-16 00:54 CST）**：
+  - **安全设计修正**：按 RFC 9382 §7 审计移除了非恒定时间的手写 `LanMeshSpake2`，不开放短数字口令网络端点；提供 256-bit 随机组密钥、QR URI (`webhtv-mesh://join?...`)、43 字符高熵手动邀请密钥 (`buildManualInviteKey`/`joinWithManualInviteKey`) 与强口令离线派生三种安全入组方式。
+  - **并发接力与缓存边界**：`SyncReplicaStore` 新增受 `LanMeshScope.cacheAllowed` 门禁控制的 `needsPayload`/`remember` 与 SHA-256 校验，仅在局域网共享启用且内容允许时缓存 WebDAV 并发兄弟版本，避免共享关闭时落盘或被同长度损坏文件欺骗；`LanMeshSyncManager` 仅在完成相互认证握手后才将发现节点标记为在线并落盘，发现候选永不直接授信。
+  - **构建与全量单测**：`:app:compileMobileArm64_v8aDebugJavaWithJavac` 与 `:app:compileLeanbackArm64_v8aDebugJavaWithJavac` 通过；`:app:testLeanbackArm64_v8aDebugUnitTest --tests 'com.fongmi.android.tv.lanmesh.*' --tests 'com.fongmi.android.tv.webdav.*'` **共 30 suites / 304 tests，0 failures / 0 errors / 0 skipped**（`lanmesh` 11 suites / 57 tests + `webdav` 19 suites / 247 tests，日志 `app/build/reports/mesh-p2-acceptance.log`）。
+  - **仓库不变量**：`python3 scripts/check_repo_invariants.py` PASS；`test_agent_verification.py` **30/30 OK**；`git diff --check` 无空白异常。
 
 ### Phase 1 执行记录（2026-12-15）
 

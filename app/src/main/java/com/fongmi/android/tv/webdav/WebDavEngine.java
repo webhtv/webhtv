@@ -40,7 +40,7 @@ public final class WebDavEngine {
         this(stateDir, adapter, transport, passphrase, deviceId, null);
     }
 
-    WebDavEngine(File stateDir, WebDavAdapter adapter, WebDavTransport transport, char[] passphrase, String deviceId, SyncReplicaStore replicas) {
+    public WebDavEngine(File stateDir, WebDavAdapter adapter, WebDavTransport transport, char[] passphrase, String deviceId, SyncReplicaStore replicas) {
         this.replicas = replicas;
         directory = Objects.requireNonNull(stateDir);
         this.adapter = Objects.requireNonNull(adapter);
@@ -595,10 +595,14 @@ public final class WebDavEngine {
                 WebDavJsonMaster.PackageInfo source = master.packages.get(v.object);
                 // A changed fork preference can carry an older ZIP member under the previous wire owner.
                 boolean repack = source != null && source.module != output.module;
-                if (!apply && !repack) continue;
+                boolean cacheSibling = replicas != null && output.versions.size() > 1 && !v.id.equals(row.getValue().id)
+                        && (v.inline != null || source != null) && (current == null || !current.matches(v))
+                        && replicas.needsPayload(key, target.module, v.hash, v.size);
+                if (!apply && !repack && !cacheSibling) continue;
                 if ((total += v.size) > MAX_CAPTURE || !v.file && (memory += v.size) > MAX_STAGED_DATA)
                     throw new IOException("Downloaded sync payload exceeds size limit");
                 if (v.inline != null) {
+                    if (cacheSibling) replicas.remember(key, target.module, v.hash, v.inline, null);
                     if (apply) upserts.put(key, new WebDavItem(key, target.module, v.inline, v.modifiedAt, target.binding));
                     continue;
                 }
@@ -650,6 +654,8 @@ public final class WebDavEngine {
                         }
                     }
                     if (!MessageDigest.isEqual(v.hash, digest.digest())) throw invalid();
+                    if (replicas != null && !plan.desired.get(key).id.equals(v.id))
+                        replicas.remember(key, target.module, v.hash, item.data, item.file);
                     Local current = local.get(key);
                     if (plan.desired.get(key).id.equals(v.id) && (current == null || !current.matches(v))) upserts.put(key, item);
                     if (descriptor.module != ref.module || !memberId.equals(v.id)) plan.uploads.put(v.id, new Local(item, v.hash, v.size));

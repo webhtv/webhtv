@@ -9,32 +9,93 @@ import com.fongmi.android.tv.webdav.WebDavJournal.Baseline;
 
 import static com.fongmi.android.tv.webdav.WebDavProtocolState.*;
 
-final class SyncReplicaStore {
+public final class SyncReplicaStore {
     private static final int FORMAT = 0x53525001;
-    interface Key { SecretKey get() throws Exception; }
+    public interface Key { SecretKey get() throws Exception; }
 
     private final File path;
     private final Key key;
+    private final File payloadObjectsDir;
+    private final java.util.function.BiPredicate<String, WebDavModule> cacheAllowed;
 
-    SyncReplicaStore(File directory, Key key) {
-        path = new File(directory, "replica.enc");
-        this.key = key;
+    public SyncReplicaStore(File directory, Key key) {
+        this(directory, key, null);
     }
 
-    File directory() { return path.getParentFile(); }
+    public SyncReplicaStore(File directory, Key key, File payloadObjectsDir) {
+        this(directory, key, payloadObjectsDir, (name, module) -> true);
+    }
 
-    static final class State {
-        final String actor;
-        long localSeq;
-        final Map<String, Baseline> baselines = new TreeMap<>();
-        final Map<String, List<Version>> frontiers = new TreeMap<>();
-        final Set<WebDavModule> complete = EnumSet.noneOf(WebDavModule.class);
-        byte[] historyDigest = new byte[0];
+    public SyncReplicaStore(File directory, Key key, File payloadObjectsDir,
+            java.util.function.BiPredicate<String, WebDavModule> cacheAllowed) {
+        this.cacheAllowed = Objects.requireNonNull(cacheAllowed);
+        path = new File(directory, "replica.enc");
+        this.key = key;
+        this.payloadObjectsDir = payloadObjectsDir;
+    }
+
+    public File directory() { return path.getParentFile(); }
+
+    public boolean needsPayload(String name, WebDavModule module, byte[] hash, long size) {
+        if (payloadObjectsDir == null || !cacheAllowed.test(name, module) || hash == null || hash.length != HASH_SIZE) return false;
+        try {
+            return !verified(new File(payloadObjectsDir, WebDavJournal.hex(hash) + ".obj"), hash, size);
+        } catch (IOException unavailable) { return false; }
+    }
+
+    public void remember(String name, WebDavModule module, byte[] hash, byte[] data, File staged) {
+        if (payloadObjectsDir == null || !cacheAllowed.test(name, module)) return;
+        try { cacheVerifiedPayload(hash, data, staged); }
+        catch (IOException unavailable) { /* A missing relay object is withheld from the mesh index. */ }
+    }
+
+    public void cacheVerifiedPayload(byte[] hash, byte[] inlineBytes, File stagedFile) throws IOException {
+        if (payloadObjectsDir == null || hash == null || hash.length != HASH_SIZE) return;
+        if (inlineBytes == null && (stagedFile == null || !stagedFile.isFile())) return;
+        if (!payloadObjectsDir.isDirectory() && !payloadObjectsDir.mkdirs() && !payloadObjectsDir.isDirectory()) return;
+        File target = new File(payloadObjectsDir, WebDavJournal.hex(hash) + ".obj");
+        long expectedSize = inlineBytes != null ? inlineBytes.length : stagedFile.length();
+        if (verified(target, hash, expectedSize)) return;
+        File tmp = File.createTempFile("cache-", ".tmp", payloadObjectsDir);
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                if (inlineBytes != null) {
+                    out.write(inlineBytes);
+                } else {
+                    try (FileInputStream in = new FileInputStream(stagedFile)) {
+                        byte[] buf = new byte[32 * 1024];
+                        int n;
+                        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                    }
+                }
+                out.getFD().sync();
+            }
+            if (!verified(tmp, hash, expectedSize)) throw new IOException("Invalid relay payload");
+            if (!tmp.renameTo(target)) throw new IOException("Cannot commit relay payload");
+        } finally {
+            if (tmp.exists()) tmp.delete();
+        }
+    }
+
+    private static boolean verified(File file, byte[] hash, long size) throws IOException {
+        if (!file.isFile() || file.length() != size) return false;
+        try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
+            return WebDavJournal.hex(hash).equals(WebDavFileIO.copy(in, null));
+        }
+    }
+
+    public static final class State {
+        public final String actor;
+        public long localSeq;
+        public final Map<String, Baseline> baselines = new TreeMap<>();
+        public final Map<String, List<Version>> frontiers = new TreeMap<>();
+        public final Set<WebDavModule> complete = EnumSet.noneOf(WebDavModule.class);
+        public byte[] historyDigest = new byte[0];
         private boolean changed;
 
-        State(String actor) { this.actor = actor; }
+        public State(String actor) { this.actor = actor; }
 
-        void acknowledge(String name, Baseline observed, List<Version> versions) throws IOException {
+        public void acknowledge(String name, Baseline observed, List<Version> versions) throws IOException {
             List<Version> prior = frontiers.get(name);
             List<Version> merged = new ArrayList<>(versions);
             if (prior != null && !observed.module.recordLike()) {
@@ -50,14 +111,14 @@ final class SyncReplicaStore {
             else for (int i = 0; i < prior.size(); i++) if (!prior.get(i).id.equals(merged.get(i).id)) changed = true;
         }
 
-        Version operation(String name) {
+        public Version operation(String name) {
             Baseline row = baselines.get(name);
             if (row == null) return null;
             for (Version v : frontiers.get(name)) if (v.id.equals(row.version.id)) return v;
             return null;
         }
 
-        void history(Map<String, WebDavJsonMaster.HistoryDeletion> events) throws Exception {
+        public void history(Map<String, WebDavJsonMaster.HistoryDeletion> events) throws Exception {
             // Bodies already live in Room. Only the set of observed event IDs affects the change sequence.
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             for (String id : new TreeSet<>(events.keySet())) {
@@ -70,7 +131,7 @@ final class SyncReplicaStore {
         }
     }
 
-    State load(String initialActor, WebDavCrypto.Check check) throws Exception {
+    public State load(String initialActor, WebDavCrypto.Check check) throws Exception {
         if (!path.exists()) { if (!isId(initialActor)) throw invalid(); return new State(initialActor); }
         if (path.length() > WebDavJournal.MAX_JOURNAL + 32L) throw invalid();
         byte[] sealed = new byte[(int) path.length()];
@@ -115,7 +176,7 @@ final class SyncReplicaStore {
         } finally { Arrays.fill(bytes, (byte) 0); }
     }
 
-    void save(State state, WebDavCrypto.Check check) throws Exception {
+    public void save(State state, WebDavCrypto.Check check) throws Exception {
         if (!isId(state.actor) || state.changed && state.localSeq == Long.MAX_VALUE) throw invalid();
         long seq = state.changed ? state.localSeq + 1 : state.localSeq;
         WebDavJournal.LimitedBytes buffer = new WebDavJournal.LimitedBytes(WebDavJournal.MAX_JOURNAL);
