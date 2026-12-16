@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -79,6 +81,39 @@ class TestSourceSetDependencies(unittest.TestCase):
     def test_shared_robolectric_allows_shared_dependency(self):
         code, _ = self.check('test', 'import org.robolectric.Robolectric;',
                              "testImplementation 'org.robolectric:robolectric:4.16'")
+        self.assertEqual(0, code)
+
+
+class TestFlavorTestCoverage(unittest.TestCase):
+    def test_rejects_silent_flavor_return_in_all_test_source_sets(self):
+        for source_set in ('test', 'testLeanback', 'testMobile', 'androidTest'):
+            for condition in ('Util.isLeanback()', '!Util.isLeanback()'):
+                with self.subTest(source_set=source_set, condition=condition):
+                    source = '@org.junit.Test public void renders() { if (' + condition + ') { return; } }'
+                    code, message = TestSourceSetDependencies().check(source_set, source)
+                    self.assertEqual(1, code)
+                    self.assertIn('RegressionTest.java', message)
+                    self.assertIn('renders', message)
+                    self.assertIn('Assume', message)
+                    self.assertNotIn('RuntimeEnvironment.setQualifiers', message)
+
+    def test_accepts_variant_aware_assertions_and_explicit_assumptions(self):
+        for body in ('assertTrue(Util.isLeanback());',
+                     'Assume.assumeTrue(Util.isLeanback()); assertTrue(visible);'):
+            code, _ = TestSourceSetDependencies().check('test', '@Test public void renders() { ' + body + ' }')
+            self.assertEqual(0, code)
+
+    def test_ignores_helpers_comments_and_string_literals(self):
+        source = chr(10).join([
+            'public void helper() { if (Util.isLeanback()) return; }',
+            '@Test public void renders() {',
+            '// if (Util.isLeanback()) return;',
+            '/* if (!Util.isLeanback()) return; */',
+            'String example = "if (Util.isLeanback()) return;";',
+            'assertTrue(visible);',
+            '}',
+        ])
+        code, _ = TestSourceSetDependencies().check('test', source)
         self.assertEqual(0, code)
 
 
@@ -409,20 +444,36 @@ class TestWebHomeCompatScanner(unittest.TestCase):
 class TestUpstreamCheckpointVerifier(unittest.TestCase):
     SCRIPT = pathlib.Path(__file__).resolve().parents[2] / '.codex/skills/upstream-integration-governor/scripts/verify_upstream_checkpoint.sh'
 
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        # Exercise the CLI without optional tools from the developer's PATH.
+        for name in ('bash', 'git', 'grep', 'dirname', 'sed', 'sort', 'tail', 'tr', 'wc'):
+            executable = shutil.which(name)
+            self.assertIsNotNone(executable, f'Missing required command: {name}')
+            (self.root / name).symlink_to(pathlib.Path(executable).absolute())
+
+    def verify(self, action):
+        doc = self.root / 'assessment.md'
+        commit = 'a' * 40
+        doc.write_text(f'## Checkpoint 1: test\n- Recovery anchor: {commit}\n- Next action: {action}\n',
+                       encoding='utf-8')
+        return subprocess.run(['bash', str(self.SCRIPT), '--require-commit', commit, str(doc)],
+                              env={**os.environ, 'PATH': str(self.root), 'LC_ALL': 'C'},
+                              capture_output=True, text=True)
+
+    def test_accepts_valid_checkpoint_with_base_tools(self):
+        (self.root / 'task.md').write_text('# Task\n', encoding='utf-8')
+        res = self.verify('inspect [task](task.md)')
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertNotIn('command not found', res.stderr)
+
     def test_rejects_plans_reference_and_broken_doc_link(self):
-        with tempfile.TemporaryDirectory() as directory:
-            doc = pathlib.Path(directory) / 'assessment.md'
-            doc.write_text(chr(10).join([
-                '# Assessment',
-                '## Checkpoint 1: test',
-                '- Recovery anchor: ' + 'a' * 40,
-                '- Next action: inspect [missing](DOES-NOT-EXIST.md) and plans/parallel.md',
-            ]) + chr(10), encoding='utf-8')
-            res = subprocess.run(['bash', str(self.SCRIPT), str(doc)],
-                                 capture_output=True, text=True, check=False)
-            self.assertEqual(1, res.returncode, res.stdout + res.stderr)
-            self.assertIn('plans/', res.stderr)
-            self.assertIn('DOES-NOT-EXIST.md', res.stderr)
+        res = self.verify('inspect [missing](DOES-NOT-EXIST.md) and plans/parallel.md')
+        self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+        self.assertIn('plans/', res.stderr)
+        self.assertIn('DOES-NOT-EXIST.md', res.stderr)
 
 if __name__ == '__main__':
     unittest.main()

@@ -21,11 +21,13 @@ import androidx.media3.common.Format;
 import androidx.media3.common.MediaEdition;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.effect.ColorLut;
 import androidx.media3.ui.danmaku.DanmakuConfig;
 import androidx.media3.ui.danmaku.DanmakuController;
@@ -43,6 +45,7 @@ import com.fongmi.android.tv.impl.ParseCallback;
 import com.fongmi.android.tv.player.codec.CodecCapabilityInspector;
 import com.fongmi.android.tv.player.engine.ExoPlayerEngine;
 import com.fongmi.android.tv.player.exo.ass.ExoAssSession;
+import com.fongmi.android.tv.player.exo.subtitle.ExoSubtitleSession;
 import com.fongmi.android.tv.player.engine.IjkPlayerEngine;
 import com.fongmi.android.tv.player.engine.MpvPlayerEngine;
 import com.fongmi.android.tv.player.engine.PlaySpec;
@@ -103,6 +106,10 @@ import com.fongmi.android.tv.player.mpv.MpvVulkanBackendPolicy;
 import com.fongmi.android.tv.player.mpv.MpvVulkanFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvSoftwareFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressurePolicy;
+import com.fongmi.android.tv.player.subtitle.LiveSubtitleTranslation;
+import com.fongmi.android.tv.player.subtitle.SubtitleSelection;
+import com.fongmi.android.tv.player.subtitle.SubtitleSource;
+import com.fongmi.android.tv.player.subtitle.SubtitleTranslation;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.ExoPerformanceSetting;
 import com.fongmi.android.tv.setting.IjkPerformanceSetting;
@@ -113,6 +120,8 @@ import com.fongmi.android.tv.setting.PlaybackPerformanceCatalog;
 import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
 import com.fongmi.android.tv.setting.PlaybackProfileAbSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.setting.SubtitleTranslationSetting;
+import com.fongmi.android.tv.ui.custom.LiveSubtitleOverlay;
 import com.fongmi.android.tv.utils.LocalProxyDebug;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -121,12 +130,14 @@ import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Path;
 import com.google.common.net.HttpHeaders;
 
 import is.xyz.mpv.MPVLib;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -135,6 +146,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 import java.util.function.LongConsumer;
@@ -188,6 +200,12 @@ public class PlayerManager implements ParseCallback {
     private final PlaybackTrace playbackTrace;
     private volatile java.util.concurrent.CopyOnWriteArraySet<Runnable> playbackTraceListeners;
     private final Set<File> retainedSubtitles = new HashSet<>();
+    private final CopyOnWriteArrayList<Runnable> translationListeners = new CopyOnWriteArrayList<>();
+    private final LiveSubtitleOverlay liveSubtitleOverlay = new LiveSubtitleOverlay();
+    private final SubtitleTranslation subtitleTranslation = new SubtitleTranslation();
+    private final LiveSubtitleTranslation liveSubtitleTranslation = new LiveSubtitleTranslation();
+    @Nullable private volatile TranslationSession translationSession;
+    @Nullable private SubtitleTranslation.TranslatedTrack lastTranslatedSubtitle;
     private PlaySpec subtitleOwner;
     private volatile boolean playbackStopped;
     private long preparedItemGeneration;
@@ -195,6 +213,7 @@ public class PlayerManager implements ParseCallback {
     private Track pendingSecondarySubtitle;
     private boolean skipPersistedTextTrackRestore;
     private long subtitleSelectionRevision;
+    private long secondarySubtitleRevision;
     private final PlaybackAutoContextStore playbackAutoContextStore;
     private final PlaybackTelemetryCoordinator playbackTelemetryCoordinator;
     private final PlaybackProfileAbCoordinator playbackProfileAbCoordinator;
@@ -387,6 +406,8 @@ public class PlayerManager implements ParseCallback {
 
     public void release() {
         stopSubtitlePlayback();
+        translationListeners.clear();
+        liveSubtitleOverlay.unbind(null);
         var listeners = playbackTraceListeners;
         if (listeners != null) {
             if (Looper.myLooper() == Looper.getMainLooper()) listeners.clear();
@@ -517,8 +538,260 @@ public class PlayerManager implements ParseCallback {
         return engine instanceof ExoPlayerEngine exo ? exo.getAssSession() : null;
     }
 
-    public com.fongmi.android.tv.player.exo.subtitle.ExoSubtitleSession getSubtitleSession() {
+    public ExoSubtitleSession getSubtitleSession() {
         return engine instanceof ExoPlayerEngine exo ? exo.getSubtitleSession() : null;
+    }
+
+    public LiveSubtitleOverlay getLiveSubtitleOverlay() {
+        return liveSubtitleOverlay;
+    }
+
+    public boolean startWholeSubtitleTranslation(SubtitleSource source, String language) {
+        if (!isSubtitlePlaybackActive() || !SubtitleTranslation.supports(source) || TextUtils.isEmpty(language)) return false;
+        stopSubtitleTranslation();
+        TranslationSession session = new TranslationSession(false, false);
+        translationSession = session;
+        boolean started = subtitleTranslation.start(source, language, source.label(), session::isCurrent,
+                new SubtitleTranslation.Callback() {
+                    @Override
+                    public void onProgress(SubtitleTranslation.Progress progress, @Nullable SubtitleTranslationSetting.Service service) {
+                        session.post(PlayerManager.this::notifySubtitleTranslationListeners);
+                    }
+
+                    @Override
+                    public void onComplete(SubtitleTranslation.TranslatedTrack track) {
+                        if (!session.isCurrent()) return;
+                        // The engine pins its file only until this worker callback returns.
+                        try {
+                            SubtitleTranslation.TranslatedTrack copy = archiveTranslation(track);
+                            App.post(() -> {
+                                if (!session.isCurrent()) {
+                                    SubtitleArchive.release(copy.file());
+                                    return;
+                                }
+                                translationSession = null;
+                                releaseLastTranslatedSubtitle();
+                                lastTranslatedSubtitle = copy;
+                                String mime = TextUtils.isEmpty(copy.mimeType()) ? MimeTypes.TEXT_VTT : copy.mimeType();
+                                String label = TextUtils.isEmpty(copy.label()) ? copy.file().getName() : copy.label();
+                                String lang = copy.language() == null ? "" : copy.language();
+                                setSub(Sub.from(label, copy.file().getAbsolutePath(), lang, mime));
+                                notifySubtitleTranslationListeners();
+                            });
+                        } catch (IOException | RuntimeException error) {
+                            onError(ResUtil.getString(R.string.error_subtitle_add));
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        session.post(() -> {
+                            stopSubtitleTranslation();
+                            Notify.show(message);
+                        });
+                    }
+                });
+        if (!started) translationSession = null;
+        notifySubtitleTranslationListeners();
+        return started;
+    }
+
+    private static SubtitleTranslation.TranslatedTrack archiveTranslation(SubtitleTranslation.TranslatedTrack track) throws IOException {
+        if (track == null || track.file() == null || !track.file().isFile()) {
+            throw new IOException("Missing translated subtitle");
+        }
+        File directory = Path.cache("subtitle/translation-player");
+        if (Files.isSymbolicLink(directory.getParentFile().toPath()) || Files.isSymbolicLink(directory.toPath())) {
+            throw new IOException("Invalid subtitle archive");
+        }
+        Files.createDirectories(directory.toPath());
+        String extension = MimeTypes.TEXT_SSA.equals(track.mimeType()) ? ".ass" : ".vtt";
+        File file = new File(directory, UUID.randomUUID() + extension);
+        // Pin the unique destination before it becomes visible to concurrent archive pruning.
+        SubtitleArchive.retain(file);
+        try {
+            Files.copy(track.file().toPath(), file.toPath());
+            return new SubtitleTranslation.TranslatedTrack(file, track.mimeType(), track.label(), track.language());
+        } catch (IOException | RuntimeException error) {
+            SubtitleArchive.release(file);
+            try { Files.deleteIfExists(file.toPath()); } catch (IOException ignored) { }
+            throw error;
+        }
+    }
+
+    public boolean startLiveSubtitleTranslation(boolean secondary, String language) {
+        if (!canLiveTranslateSubtitle(secondary) || TextUtils.isEmpty(language) || player == null) return false;
+        stopSubtitleTranslation();
+        TranslationSession session = new TranslationSession(true, secondary);
+        translationSession = session;
+        if (player instanceof MpvPlayer mpv) {
+            mpv.observeSubtitleText(secondary, session::accept);
+            session.input = mpv.getCurrentSubtitleText(secondary);
+        } else if (secondary) {
+            ExoSubtitleSession subtitles = getSubtitleSession();
+            if (subtitles == null) { stopSubtitleTranslation(); return false; }
+            subtitles.setSecondaryCueListener(session::accept);
+            session.input = subtitles.getCurrentSecondaryText();
+        } else {
+            CueGroup cues = player.getCurrentCues();
+            session.input = cues == null ? "" : ExoSubtitleSession.extractPlainText(cues.cues);
+        }
+        boolean started = liveSubtitleTranslation.start(language, session::isCurrent, () -> session.input,
+                session::display, () -> session.post(() -> {
+                    if (liveSubtitleTranslation.isRunning()) notifySubtitleTranslationListeners();
+                    else stopSubtitleTranslation();
+                }), message -> session.post(() -> {
+                    if (!liveSubtitleTranslation.isRunning()) stopSubtitleTranslation();
+                    Notify.show(message);
+                }));
+        if (!started) stopSubtitleTranslation();
+        return started;
+    }
+
+    public boolean setLiveSubtitleTranslationLanguage(String language) {
+        TranslationSession session = translationSession;
+        if (!isLiveSubtitleTranslationRunning() || language == null) return false;
+        String trimmed = language.trim();
+        if (trimmed.isEmpty()) return false;
+        if (!trimmed.equals(liveSubtitleTranslation.getLanguage())) session.revision++;
+        return liveSubtitleTranslation.setLanguage(trimmed);
+    }
+
+    public void stopSubtitleTranslation() {
+        TranslationSession session = translationSession;
+        if (session == null) return;
+        translationSession = null;
+        subtitleTranslation.cancel();
+        liveSubtitleTranslation.cancel();
+        if (session.live) {
+            if (session.player instanceof MpvPlayer mpv) mpv.observeSubtitleText(session.secondary, null);
+            else if (session.secondary && session.subtitles != null) session.subtitles.setSecondaryCueListener(null);
+        }
+        liveSubtitleOverlay.clear();
+        notifySubtitleTranslationListeners();
+    }
+
+    private void resetSubtitleTranslation() {
+        boolean hadResult = lastTranslatedSubtitle != null;
+        releaseLastTranslatedSubtitle();
+        if (translationSession != null) stopSubtitleTranslation();
+        else {
+            liveSubtitleOverlay.clear();
+            if (hadResult) notifySubtitleTranslationListeners();
+        }
+    }
+
+    private void releaseLastTranslatedSubtitle() {
+        if (lastTranslatedSubtitle != null) SubtitleArchive.release(lastTranslatedSubtitle.file());
+        lastTranslatedSubtitle = null;
+    }
+
+    public boolean isWholeSubtitleTranslationRunning() {
+        TranslationSession session = translationSession;
+        return session != null && !session.live && session.isCurrent();
+    }
+
+    public boolean isLiveSubtitleTranslationRunning() {
+        TranslationSession session = translationSession;
+        return session != null && session.live && session.isCurrent() && liveSubtitleTranslation.isRunning();
+    }
+
+    public boolean hasActiveSubtitleTranslation() {
+        return isWholeSubtitleTranslationRunning() || isLiveSubtitleTranslationRunning();
+    }
+
+    public @Nullable SubtitleTranslation.Progress getSubtitleTranslationProgress() {
+        return isWholeSubtitleTranslationRunning() ? subtitleTranslation.getProgress() : null;
+    }
+
+    public @Nullable SubtitleTranslationSetting.Service getActiveSubtitleTranslationService() {
+        if (isWholeSubtitleTranslationRunning()) return subtitleTranslation.getActiveService();
+        return isLiveSubtitleTranslationRunning() ? liveSubtitleTranslation.getActiveService() : null;
+    }
+
+    public @Nullable String getLiveSubtitleTranslationLanguage() {
+        return isLiveSubtitleTranslationRunning() ? liveSubtitleTranslation.getLanguage() : null;
+    }
+
+    public @Nullable SubtitleTranslation.TranslatedTrack getLastTranslatedSubtitle() {
+        return lastTranslatedSubtitle;
+    }
+
+    public boolean canLiveTranslateSubtitle(boolean secondary) {
+        if (!isSubtitlePlaybackActive() || engine == null || player == null || !(isExo() || player instanceof MpvPlayer)) return false;
+        if (secondary && !supportsSecondarySubtitle()) return false;
+        if (secondary && !(player instanceof MpvPlayer) && getSubtitleSession() == null) return false;
+        Tracks tracks = getCurrentTracks();
+        if (tracks == null) return false;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                Format format = group.getTrackFormat(i);
+                String mime = MimeTypes.APPLICATION_MEDIA3_CUES.equals(format.sampleMimeType) ? format.codecs : format.sampleMimeType;
+                if (MimeTypes.APPLICATION_PGS.equals(mime) || MimeTypes.APPLICATION_VOBSUB.equals(mime)
+                        || MimeTypes.APPLICATION_DVBSUBS.equals(mime)
+                        || (mime != null && mime.startsWith("image/"))) continue;
+                if (secondary ? isSecondarySubtitleSelected(format) : isPrimarySubtitleSelected(format)) return true;
+            }
+        }
+        return false;
+    }
+
+    public void addSubtitleTranslationListener(Runnable listener) {
+        if (listener != null) translationListeners.addIfAbsent(listener);
+    }
+
+    public void removeSubtitleTranslationListener(Runnable listener) {
+        translationListeners.remove(listener);
+    }
+
+    private void notifySubtitleTranslationListeners() {
+        if (translationListeners.isEmpty()) return;
+        for (Runnable listener : translationListeners) {
+            if (Looper.myLooper() == Looper.getMainLooper()) listener.run();
+            else App.post(() -> { if (translationListeners.contains(listener)) listener.run(); });
+        }
+    }
+
+    private final class TranslationSession {
+        final Player player = PlayerManager.this.player;
+        final ExoSubtitleSession subtitles = getSubtitleSession();
+        final PlaySpec owner = spec;
+        final String playbackId = getSubtitlePlaybackId();
+        final boolean live;
+        final boolean secondary;
+        volatile String input = "";
+        volatile long revision;
+
+        TranslationSession(boolean live, boolean secondary) {
+            this.live = live;
+            this.secondary = secondary;
+        }
+
+        boolean isCurrent() {
+            return translationSession == this && owner == spec && player == PlayerManager.this.player
+                    && playbackId.equals(getSubtitlePlaybackId()) && isSubtitlePlaybackActive();
+        }
+
+        void accept(String text) {
+            if (!isCurrent() || input.equals(text)) return;
+            revision++;
+            input = text;
+            liveSubtitleTranslation.onInputChanged();
+        }
+
+        void display(String text) {
+            long expected = revision;
+            post(() -> {
+                if (expected == revision) liveSubtitleOverlay.setText(text);
+            });
+        }
+
+        void post(Runnable action) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                if (isCurrent()) action.run();
+            } else App.post(() -> { if (isCurrent()) action.run(); });
+        }
     }
 
     public Tracks getCurrentTracks() {
@@ -597,6 +870,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void beginPreparedMpvItem() {
+        resetSubtitleTranslation();
+        releaseSubtitles();
         if (!(engine instanceof MpvPlayerEngine)) return;
         if (engine.isHard()) mpvSoftwareFallback.restoreHardwareForNewItem();
         mpvSoftwareFallback.beginItem();
@@ -654,6 +929,7 @@ public class PlayerManager implements ParseCallback {
 
     private void stopSubtitlePlayback() {
         playbackStopped = true;
+        resetSubtitleTranslation();
         subtitleSelectionRevision++;
         if (engine != null) engine.cancelPendingSubtitleSelection();
         if (subtitleReload != null) prepareSeq++;
@@ -941,6 +1217,17 @@ public class PlayerManager implements ParseCallback {
         return engine != null && engine.isPrimarySubtitleSelected(format);
     }
 
+    public SubtitleSelection getSubtitleSelection() {
+        String playbackId = getSubtitlePlaybackId();
+        long revision = subtitleSelectionRevision + secondarySubtitleRevision;
+        if (isSubtitlePlaybackActive()) {
+            if (player instanceof MpvPlayer mpv) return mpv.getSubtitleSelection(playbackId, revision);
+            if (isExo()) return SubtitleSelection.fromExo(player, playbackId, revision, getCurrentMediaItem(),
+                    getCurrentTracks(), this::isPrimarySubtitleSelected, this::isSecondarySubtitleSelected);
+        }
+        return new SubtitleSelection(player, playbackId, revision, null, null);
+    }
+
     public String getAudioPassThroughText() {
         if (!PlayerSetting.isAudioPassThrough()) return "关";
         if (!isMpv()) return "开";
@@ -950,6 +1237,7 @@ public class PlayerManager implements ParseCallback {
 
     public void setSubtitleStyle(float textSize, float position) {
         if (engine != null) engine.setSubtitleStyle(textSize, position);
+        liveSubtitleOverlay.applyStyle();
     }
 
     public String getSpeedText() {
@@ -1076,6 +1364,7 @@ public class PlayerManager implements ParseCallback {
 
     public void setSub(Sub sub) {
         if (sub == null || sub.isEmpty() || spec == null || engine == null || !isSubtitlePlaybackActive()) return;
+        stopSubtitleTranslation();
         engine.cancelPendingSubtitleSelection();
         PlaySpec current = spec;
         String playbackId = getSubtitlePlaybackId();
@@ -1568,6 +1857,7 @@ public class PlayerManager implements ParseCallback {
 
     public void setTrack(List<Track> tracks) {
         if (tracks != null && tracks.stream().anyMatch(track -> track != null && track.getType() == C.TRACK_TYPE_TEXT)) {
+            stopSubtitleTranslation();
             subtitleSelectionRevision++;
             if (engine != null) engine.cancelPendingSubtitleSelection();
         }
@@ -1579,6 +1869,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setSecondarySubtitleTrack(Track track) {
+        stopSubtitleTranslation();
+        secondarySubtitleRevision++;
         if (track != null && !track.isDisabled()
                 && engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
             mpv.retainSubtitleSurfaceForCurrentItem();
@@ -1713,6 +2005,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void resetTrack() {
+        stopSubtitleTranslation();
         subtitleSelectionRevision++;
         if (engine != null) engine.cancelPendingSubtitleSelection();
         engine.resetTrack();
@@ -1967,6 +2260,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void rebuildPlayer(boolean resetVideoSurface) {
+        stopSubtitleTranslation();
         stopNativeAudioSession();
         player = engine.rebuild(listener);
         restoreIjkStagedBufferConfig();
@@ -5960,6 +6254,7 @@ public class PlayerManager implements ParseCallback {
 
     private void applySubtitleStyle() {
         if (engine != null) engine.setSubtitleStyle(PlayerSetting.getSubtitleTextSize(), PlayerSetting.getSubtitlePosition());
+        liveSubtitleOverlay.applyStyle();
     }
 
     private void startNativeAudioSession(boolean shouldPlay) {
@@ -6957,6 +7252,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void beginPlaybackTrace(String reason, boolean finishCurrentSession) {
+        resetSubtitleTranslation();
         if (finishCurrentSession) {
             endPlaybackTelemetrySession("replace-" + reason);
         }
@@ -8285,6 +8581,14 @@ public class PlayerManager implements ParseCallback {
     }
 
     private final Player.Listener listener = new Player.Listener() {
+
+        @Override
+        public void onCues(@NonNull CueGroup group) {
+            TranslationSession session = translationSession;
+            if (session != null && session.live && !session.secondary && isExo()) {
+                session.accept(ExoSubtitleSession.extractPlainText(group.cues));
+            }
+        }
 
         @Override
         public void onIsPlayingChanged(boolean isPlaying) {

@@ -14,12 +14,13 @@ public class BackupPreferenceFilterTest {
     public void subtitleServicesBelongToSettingsForBothBackupFormats() {
         SyncOptions settings = new SyncOptions().spider(false).settings(true);
         SyncOptions spider = new SyncOptions().spider(true).settings(false);
-        for (String key : new String[]{"subtitle_service_xunlei_enabled", "subtitle_service_subsource_token", "subtitle_search_token"}) {
+        for (String key : new String[]{"subtitle_service_xunlei_enabled", "subtitle_service_subsource_token", "subtitle_search_token", "subtitle_translation_target_language", "subtitle_translation_deepl_key", "subtitle_translation_priority"}) {
             assertTrue(key, Backup.include(key, settings));
             assertFalse(key, Backup.include(key, spider));
             assertEquals("settings", Backup.webDavPreferenceOwner(key));
         }
         assertEquals("spider", Backup.webDavPreferenceOwner("subtitle_provider_custom"));
+        assertEquals("spider", Backup.webDavPreferenceOwner("translation_provider_custom"));
     }
 
     @Test

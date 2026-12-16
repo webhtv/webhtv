@@ -268,7 +268,7 @@ public class Backup {
     }
 
     private static boolean isAppPref(String key) {
-        return key.startsWith("subtitle_service_") || key.equals("subtitle_search_token")
+        return key.startsWith("subtitle_service_") || key.startsWith("subtitle_translation_") || key.equals("subtitle_search_token")
                 || APP_PREFS.contains(key) || key.startsWith("danmaku_") || key.startsWith("playback_performance_") || key.startsWith("perf_exo_") || key.startsWith("perf_mpv_") || key.startsWith("perf_ijk_") || key.startsWith("perf_kernel_");
     }
 

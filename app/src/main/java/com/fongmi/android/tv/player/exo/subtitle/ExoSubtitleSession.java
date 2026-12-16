@@ -32,6 +32,7 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** One player's secondary subtitle state; the Activity owns only the currently attached View. */
 public final class ExoSubtitleSession {
@@ -40,6 +41,8 @@ public final class ExoSubtitleSession {
     @Nullable private PlayerView host;
     @Nullable private SubtitleView view;
     private List<Cue> cues = Collections.emptyList();
+    @Nullable private volatile Consumer<String> secondaryCueListener;
+    private volatile String currentSecondaryText = "";
     private volatile boolean released;
 
     public TrackSelector wrapTrackSelector(TrackSelector delegate) {
@@ -134,12 +137,38 @@ public final class ExoSubtitleSession {
         released = true;
         handler.removeCallbacksAndMessages(null);
         cues = Collections.emptyList();
+        currentSecondaryText = "";
+        Consumer<String> listener = secondaryCueListener;
+        secondaryCueListener = null;
+        if (listener != null) listener.accept("");
         detach();
+    }
+
+    public void setSecondaryCueListener(@Nullable Consumer<String> listener) {
+        secondaryCueListener = listener;
+    }
+
+    public String getCurrentSecondaryText() {
+        return currentSecondaryText;
+    }
+
+    public static String extractPlainText(@Nullable List<Cue> input) {
+        if (input == null || input.isEmpty()) return "";
+        StringBuilder text = new StringBuilder();
+        for (Cue cue : input) {
+            if (cue == null || cue.text == null) continue;
+            String line = cue.text.toString().trim();
+            if (line.isEmpty()) continue;
+            if (text.length() > 0) text.append('\n');
+            text.append(line);
+        }
+        return text.toString();
     }
 
     private void clearCues() {
         cues = Collections.emptyList();
         updateView();
+        notifySecondaryText("");
     }
 
     private void updateView() {
@@ -166,7 +195,15 @@ public final class ExoSubtitleSession {
             if (released || selector != source || source.request() != request) return;
             cues = SecondarySubtitleCues.atTop(group.cues);
             updateView();
+            notifySecondaryText(extractPlainText(group.cues));
         });
+    }
+
+    private void notifySecondaryText(String text) {
+        String normalized = text == null ? "" : text;
+        currentSecondaryText = normalized;
+        Consumer<String> listener = secondaryCueListener;
+        if (listener != null) listener.accept(normalized);
     }
 
     private final class SecondaryObserver implements TextRenderer.Observer {
