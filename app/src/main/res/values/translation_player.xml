@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subtitle_translate_action">Translate subtitle</string>
+    <string name="translation_player_title">Subtitle Translation</string>
+    <string name="translation_player_target_language">Target Language</string>
+    <string name="translation_player_whole_section">Full-Track Translation (External Subtitles)</string>
+    <string name="translation_player_whole_primary">Translate primary subtitle: %1$s</string>
+    <string name="translation_player_whole_secondary">Translate secondary subtitle: %1$s</string>
+    <string name="translation_player_whole_empty">No translatable external subtitle track is active.</string>
+    <string name="translation_player_live_section">Live Line-by-Line Translation</string>
+    <string name="translation_player_live_primary">Live translate primary subtitle</string>
+    <string name="translation_player_live_secondary">Live translate secondary subtitle</string>
+    <string name="translation_player_live_unavailable">No text subtitle track available for live translation.</string>
+    <string name="translation_player_status_whole">Translating %1$d / %2$d</string>
+    <string name="translation_player_status_service">%1$s · %2$s</string>
+    <string name="translation_player_status_whole_pending">Translating subtitle…</string>
+    <string name="translation_player_status_live">Live translating (%1$s) · %2$s</string>
+    <string name="translation_player_status_live_pending">Live translating (%1$s)…</string>
+    <string name="translation_player_stop">Stop Translation</string>
+    <string name="translation_player_export">Export Translated Subtitle</string>
+    <string name="translation_player_export_success">Saved to Downloads: %1$s</string>
+    <string name="translation_player_export_failed">Could not export translated subtitle.</string>
+    <string name="translation_player_settings">Translation Service Settings</string>
+    <string name="translation_player_no_service">No translation service is ready. Configure one in settings.</string>
+</resources>

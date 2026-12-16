@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subtitle_content_action">字幕内容</string>
+    <string name="subtitle_content_title">字幕内容</string>
+    <string name="subtitle_content_search_hint">筛选字幕关键词</string>
+    <string name="subtitle_content_clear">清除筛选</string>
+    <string name="subtitle_content_following">跟随中</string>
+    <string name="subtitle_content_browsing">自由浏览</string>
+    <string name="subtitle_content_retry">重试</string>
+    <string name="subtitle_content_loading">正在加载字幕内容…</string>
+    <string name="subtitle_content_no_track">未选择字幕</string>
+    <string name="subtitle_content_unsupported">当前字幕暂不支持浏览内容</string>
+    <string name="subtitle_content_empty">当前字幕暂无内容</string>
+    <string name="subtitle_content_load_failed">字幕加载失败，点击重试</string>
+    <string name="subtitle_content_no_match">无匹配字幕</string>
+    <string name="subtitle_content_count">共 %1$d 条</string>
+    <string name="subtitle_content_count_filtered">%1$d / %2$d 条</string>
+</resources>
