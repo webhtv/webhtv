@@ -22,6 +22,8 @@ import com.fongmi.android.tv.setting.PlayerButtonSetting;
 import com.fongmi.android.tv.setting.LiveSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SubtitleServiceSetting;
+import com.fongmi.android.tv.setting.SubtitleTranslationSetting;
+import com.fongmi.android.tv.ui.dialog.TranslationServicesDialog;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.setting.Setting;
@@ -114,6 +116,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.renderText.setText((render = ResUtil.getStringArray(R.array.select_render))[PlayerSetting.getRender()]);
         mBinding.captionText.setText((caption = ResUtil.getStringArray(R.array.select_caption))[PlayerSetting.isCaption() ? 1 : 0]);
         updateSubtitleServicesText();
+        updateTranslationServicesText();
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
         hidePerformanceRows();
     }
@@ -168,6 +171,8 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.exo4kCompat.setOnClickListener(this::onPerformance);
         mBinding.caption.setOnClickListener(this::setCaption);
         mBinding.subtitleServices.setOnClickListener(view -> { if (getActivity() instanceof HomeActivity home) home.openSubtitleServices(2); });
+        mBinding.translationServices.setOnClickListener(view -> TranslationServicesDialog.show(getChildFragmentManager()));
+        getChildFragmentManager().setFragmentResultListener(TranslationServicesDialog.RESULT, getViewLifecycleOwner(), (key, result) -> updateTranslationServicesText());
         mBinding.caption.setOnLongClickListener(this::onCaption);
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.musicNotification.setOnClickListener(this::setMusicNotification);
@@ -558,6 +563,16 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
 
     private void updateSubtitleServicesText() {
         if (mBinding != null) mBinding.subtitleServicesText.setText(getString(R.string.subtitle_service_summary, SubtitleServiceSetting.getReadyOptions().size()));
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        updateTranslationServicesText();
+    }
+
+    private void updateTranslationServicesText() {
+        if (mBinding != null) mBinding.translationServicesText.setText(getString(R.string.translation_services_summary, SubtitleTranslationSetting.getReadyConfigs().size()));
     }
 
     private void setCaption(View view) {

@@ -2,6 +2,10 @@
 
 审计日期：2026-08-20（Asia/Shanghai）
 
+- 外挂与实时文字字幕翻译：[C-TV-SUBTITLE-TRANSLATION](C-TV-SUBTITLE-TRANSLATION-text.md)。
+
+- 双端外挂文本字幕内容浏览：[C-TV-SUBTITLE-CONTENT](C-TV-SUBTITLE-CONTENT-external-text.md)。
+
 > 2026-12-09：E-SP14-SKIP-TRACE 诊断完成、不是生产修复。真实Activity对照四次路径测试通过，但有skip录像推进间隔759/784ms（停帧+黑画面），无skip约34ms，体验不等同；临时日志/新隔离包已撤回，正式包与队列保护未变。结果/时基限度/回退见 [E-SP14唯一任务记录](E-SP14-exo-next-episode-preload.md#当前诊断e-sp14-skip-trace2026-12-09-1033-cst)。
 
 ## 独立应用功能（不改变 Exo / MPV 上游任务顺序）

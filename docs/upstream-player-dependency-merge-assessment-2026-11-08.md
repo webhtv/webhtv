@@ -1,5 +1,9 @@
 # FongMi/TV 新提交合入评估（2026-11-08）
 
+- 外挂与实时文字字幕翻译：[C-TV-SUBTITLE-TRANSLATION](C-TV-SUBTITLE-TRANSLATION-text.md)。
+
+- 双端外挂文本字幕内容浏览：[C-TV-SUBTITLE-CONTENT](C-TV-SUBTITLE-CONTENT-external-text.md)。
+
 ## Recovery anchor
 
 - 当前目标：评估记录基线之后全部 TV 增量已评估完毕；用户进一步批准其中 6 个源提交对应的 5 个窄适配单元，已在独立工作树实现、完成联合验证，并已合入本分支。不升级依赖/native、不改锁/二进制。
@@ -566,3 +570,9 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 - 联合定向测试最终一次（代码末态 4a4907c8）：9类102项0失败/0错误/0跳过，Leanback/Mobile Debug Java及Mobile UnitTestJavaCompile通过；日志 tree reports/TV-SMALL-FIXES-FINAL-4a4907c8.log。整批判定为 Spec PASS / Quality approved（F2/F3/F4均ADDRESSED），R1列入已知未修风险。
 - 原工作区Silent1566及其app/.cxx和未提交旧评估报告保持原样；所有提交/tag仅本地，未推送/未安装候选。
 - 独立审查已路由并修复：失败诊断打印可逃逸(F1)；Robo测试错误放common导致Mobile单测编译回归。其它STRM保基线协议观察未扩大scope。
+
+## C-SYNC-SILENT1566-20261216：dev2 同步指定 Silent1566 最新字幕增量
+
+- 唯一任务记录：[C-SYNC-SILENT1566-20261216](C-SYNC-SILENT1566-20261216-upstream-merge.md)。
+- 本地基线 `d304ac00d06d7d46cbe934e817594d9254bc1d92`；上游 `f075e5eacede59f77d1469ee96fa7b0b046773ba`；共同祖先 `d5d9ce1215f1cd58ef4f83f05683c9f182ebeb6c`。
+- 状态：已完成本地合入与验收（双端 ARM64 Debug 单测 232/223 通过、治理 36/36 通过、5557/emulator-5556 实机安装与设置/翻译服务弹窗验证通过，0 崩溃）；无原生/依赖改动，未推送。

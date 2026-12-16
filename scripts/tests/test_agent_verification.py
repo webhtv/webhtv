@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -107,6 +108,39 @@ class TestSourceSetDependencies(unittest.TestCase):
         code, _ = self.check('androidTest', 'import androidx.test.core.app.ActivityScenario;',
                              '// androidTestImplementation libs.androidx.test.core', catalog=catalog)
         self.assertEqual(1, code)
+
+
+class TestFlavorTestCoverage(unittest.TestCase):
+    def test_rejects_silent_flavor_return_in_all_test_source_sets(self):
+        for source_set in ('test', 'testLeanback', 'testMobile', 'androidTest'):
+            for condition in ('Util.isLeanback()', '!Util.isLeanback()'):
+                with self.subTest(source_set=source_set, condition=condition):
+                    source = '@org.junit.Test public void renders() { if (' + condition + ') { return; } }'
+                    code, message = TestSourceSetDependencies().check(source_set, source)
+                    self.assertEqual(1, code)
+                    self.assertIn('RegressionTest.java', message)
+                    self.assertIn('renders', message)
+                    self.assertIn('Assume', message)
+                    self.assertNotIn('RuntimeEnvironment.setQualifiers', message)
+
+    def test_accepts_variant_aware_assertions_and_explicit_assumptions(self):
+        for body in ('assertTrue(Util.isLeanback());',
+                     'Assume.assumeTrue(Util.isLeanback()); assertTrue(visible);'):
+            code, _ = TestSourceSetDependencies().check('test', '@Test public void renders() { ' + body + ' }')
+            self.assertEqual(0, code)
+
+    def test_ignores_helpers_comments_and_string_literals(self):
+        source = chr(10).join([
+            'public void helper() { if (Util.isLeanback()) return; }',
+            '@Test public void renders() {',
+            '// if (Util.isLeanback()) return;',
+            '/* if (!Util.isLeanback()) return; */',
+            'String example = "if (Util.isLeanback()) return;";',
+            'assertTrue(visible);',
+            '}',
+        ])
+        code, _ = TestSourceSetDependencies().check('test', source)
+        self.assertEqual(0, code)
 
 
 class TestRenderersFactorySecondaryForwarding(unittest.TestCase):
@@ -435,31 +469,75 @@ class TestWebHomeCompatScanner(unittest.TestCase):
 
 class TestUpstreamCheckpointVerifier(unittest.TestCase):
     SCRIPT = pathlib.Path(__file__).resolve().parents[2] / '.codex/skills/upstream-integration-governor/scripts/verify_upstream_checkpoint.sh'
+    BASE_TOOLS = ('bash', 'git', 'grep', 'dirname', 'sed', 'sort', 'tail', 'tr', 'wc')
+
+    @classmethod
+    def _windows_git_usr_bin(cls) -> pathlib.Path | None:
+        git_exe = shutil.which('git')
+        if not git_exe:
+            return None
+        resolved = pathlib.Path(git_exe).resolve()
+        for candidate in (resolved.parent.parent / 'usr' / 'bin', resolved.parent.parent.parent / 'usr' / 'bin', resolved.parent):
+            if (candidate / 'bash.exe').is_file() and (candidate / 'grep.exe').is_file():
+                return candidate
+        return None
+
+    def _prepare_isolated_bin(self, bin_dir: pathlib.Path) -> str:
+        if os.name == 'nt':
+            usr_bin = self._windows_git_usr_bin()
+            self.assertIsNotNone(usr_bin, 'Missing Git Bash usr/bin required to run checkpoint verifier on Windows')
+            bash_exe = usr_bin / 'bash.exe'
+            for name in self.BASE_TOOLS:
+                executable = shutil.which(name) if name == 'git' else str(usr_bin / f'{name}.exe')
+                self.assertTrue(executable and pathlib.Path(executable).is_file(), f'Missing required command: {name}')
+                target = pathlib.Path(executable).resolve().as_posix()
+                wrapper = bin_dir / name
+                wrapper.write_text(
+                    f'#!/bin/sh\nexec {shlex.quote(target)} "$@"\n',
+                    encoding='utf-8',
+                    newline='\n',
+                )
+            return str(bash_exe)
+        for name in self.BASE_TOOLS:
+            executable = shutil.which(name)
+            self.assertIsNotNone(executable, f'Missing required command: {name}')
+            (bin_dir / name).symlink_to(pathlib.Path(executable).absolute())
+        return 'bash'
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        # Exercise the CLI without optional tools from the developer's PATH.
+        self.bash = self._prepare_isolated_bin(self.root)
+
+    def verify(self, action):
+        doc = self.root / 'assessment.md'
+        commit = 'a' * 40
+        doc.write_text(f'## Checkpoint 1: test\n- Recovery anchor: {commit}\n- Next action: {action}\n',
+                       encoding='utf-8')
+        return subprocess.run([self.bash, str(self.SCRIPT), '--require-commit', commit, str(doc)],
+                              env={**os.environ, 'PATH': str(self.root), 'LC_ALL': 'C'},
+                              capture_output=True, text=True)
+
+    def test_accepts_valid_checkpoint_with_base_tools(self):
+        (self.root / 'task.md').write_text('# Task\n', encoding='utf-8')
+        res = self.verify('inspect [task](task.md)')
+        self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+        self.assertNotIn('command not found', res.stderr)
 
     def test_rejects_plans_reference_and_broken_doc_link(self):
-        with tempfile.TemporaryDirectory() as directory:
-            doc = pathlib.Path(directory) / 'assessment.md'
-            doc.write_text(chr(10).join([
-                '# Assessment',
-                '## Checkpoint 1: test',
-                '- Recovery anchor: ' + 'a' * 40,
-                '- Next action: inspect [missing](DOES-NOT-EXIST.md) and plans/parallel.md',
-            ]) + chr(10), encoding='utf-8')
-            res = subprocess.run(['bash', str(self.SCRIPT), str(doc)],
-                                 capture_output=True, text=True, check=False)
-            self.assertEqual(1, res.returncode, res.stdout + res.stderr)
-            self.assertIn('plans/', res.stderr)
-            self.assertIn('DOES-NOT-EXIST.md', res.stderr)
+        res = self.verify('inspect [missing](DOES-NOT-EXIST.md) and plans/parallel.md')
+        self.assertEqual(1, res.returncode, res.stdout + res.stderr)
+        self.assertIn('plans/', res.stderr)
+        self.assertIn('DOES-NOT-EXIST.md', res.stderr)
 
     def test_runs_without_ripgrep_on_path(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             bin_dir = root / 'bin'
             bin_dir.mkdir()
-            for tool in ('bash', 'git', 'grep', 'sed', 'sort', 'tr', 'wc', 'tail', 'dirname'):
-                resolved = shutil.which(tool)
-                if resolved:
-                    os.symlink(resolved, bin_dir / tool)
+            bash_cmd = self._prepare_isolated_bin(bin_dir)
             env = dict(os.environ, PATH=str(bin_dir))
             linked = root / 'linked.md'
             linked.write_text('# Linked\n', encoding='utf-8')
@@ -470,7 +548,7 @@ class TestUpstreamCheckpointVerifier(unittest.TestCase):
                 '- Recovery anchor: ' + 'a' * 40,
                 '- Next action: review [linked](linked.md)',
             ]) + chr(10), encoding='utf-8')
-            res_ok = subprocess.run(['bash', str(self.SCRIPT), '--require-commit', 'a' * 40, str(good)],
+            res_ok = subprocess.run([bash_cmd, str(self.SCRIPT), '--require-commit', 'a' * 40, str(good)],
                                     env=env, capture_output=True, text=True, check=False)
             self.assertEqual(0, res_ok.returncode, res_ok.stdout + res_ok.stderr)
             self.assertNotIn('rg:', res_ok.stderr)
@@ -481,7 +559,7 @@ class TestUpstreamCheckpointVerifier(unittest.TestCase):
                 '- Recovery anchor: ' + 'b' * 40,
                 '- Next action: inspect [missing](DOES-NOT-EXIST.md) and plans/parallel.md ',
             ]) + chr(10), encoding='utf-8')
-            res_bad = subprocess.run(['bash', str(self.SCRIPT), str(bad)],
+            res_bad = subprocess.run([bash_cmd, str(self.SCRIPT), str(bad)],
                                      env=env, capture_output=True, text=True, check=False)
             self.assertEqual(1, res_bad.returncode, res_bad.stdout + res_bad.stderr)
             self.assertNotIn('rg:', res_bad.stderr)

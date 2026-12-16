@@ -30,3 +30,10 @@ Keep work correct, narrow, reversible, and fast. Nested `AGENTS.md` files may ad
 ## 5. Automated Enforcement (CI & Local)
 
 Run `python3 scripts/check_repo_invariants.py` and `python3 -m unittest discover -s scripts/tests -p 'test_agent_verification.py'` (mirrors `.github/workflows/ci-checks.yml`). Rules already enforced by code, tests, or `.codex/scripts/task_guard.sh` live in those executables rather than repeated here.
+
+### Rule-to-Enforcement Table
+
+| Rule | Enforcement |
+| --- | --- |
+| Checkpoint verification must work with declared base commands, without optional developer tools. | `TestUpstreamCheckpointVerifier` runs valid and invalid inputs with an isolated executable PATH; the same suite runs locally and in CI. |
+| Flavor-specific UI tests must use explicit assumptions instead of silent early returns. | `check_no_silent_flavor_test_returns` rejects `Util.isLeanback()` early returns in `@Test` methods; opposite-flavor tests must report skipped. |
