@@ -266,7 +266,7 @@ public final class LanMeshSyncManager {
                 lastDeleted,
                 lastFiles,
                 lastMessage,
-                peerStore().all());
+                options.hasGroup() ? peerStore().all() : Collections.emptyList());
     }
 
     private synchronized void finishBackgroundFlush() {
@@ -310,7 +310,7 @@ public final class LanMeshSyncManager {
 
     private synchronized LanMeshPeerStore peerStore() {
         if (peerStore == null) {
-            peerStore = new LanMeshPeerStore(new File(App.get().getNoBackupFilesDir(), "lan-mesh-peers.json"));
+            peerStore = new LanMeshPeerStore(new File(com.github.catvod.Init.context().getNoBackupFilesDir(), "lan-mesh-peers.json"));
         }
         return peerStore;
     }
@@ -596,13 +596,13 @@ public final class LanMeshSyncManager {
                 lastFiles = files;
                 lastMessage = message == null ? "" : message;
             }
-            reschedule = token == generation && pendingDirty.getAndSet(false) && isActiveLocked();
+            reschedule = pendingDirty.getAndSet(false) && isActiveLocked();
         }
         notifyListeners();
         postCallback(callback, success, message);
         if (reschedule) {
             main.removeCallbacks(debouncedSync);
-            main.postDelayed(debouncedSync, DEBOUNCE_MS);
+            main.postDelayed(debouncedSync, token == generation ? DEBOUNCE_MS : 0L);
         }
     }
 
@@ -652,16 +652,39 @@ public final class LanMeshSyncManager {
 
     private static final class ScopedAdapter implements com.fongmi.android.tv.webdav.WebDavAdapter, LanMeshEngine.Scope, AutoCloseable {
         private final SyncAggregateAdapter delegate;
+        private com.fongmi.android.tv.webdav.WebDavFileAdapter fallbackFiles;
         ScopedAdapter(SyncAggregateAdapter delegate) { this.delegate = delegate; }
         @Override public boolean accepts(String key, WebDavModule module) {
+            if (key.startsWith("file/shared/") && !storageAvailable()) return false;
             return LanMeshScope.accepts(key, module, EnumSet.allOf(WebDavModule.class));
         }
-        @Override public com.fongmi.android.tv.webdav.WebDavSnapshot capture(Set<WebDavModule> modules) throws Exception { return delegate.capture(modules); }
+        @Override public com.fongmi.android.tv.webdav.WebDavSnapshot capture(Set<WebDavModule> modules) throws Exception {
+            if (storageAvailable()) return delegate.capture(modules);
+            var first = new com.fongmi.android.tv.webdav.WebDavDataAdapter().capture(modules);
+            Set<WebDavModule> privateFiles = EnumSet.noneOf(WebDavModule.class);
+            if (modules.contains(WebDavModule.MPV_CONFIG)) privateFiles.add(WebDavModule.MPV_CONFIG);
+            if (modules.contains(WebDavModule.WALLPAPER)) privateFiles.add(WebDavModule.WALLPAPER);
+            if (fallbackFiles == null) fallbackFiles = new com.fongmi.android.tv.webdav.WebDavFileAdapter();
+            {
+                var second = fallbackFiles.capture(privateFiles);
+                var items = new java.util.LinkedHashMap<>(first.items);
+                items.putAll(second.items);
+                var complete = EnumSet.noneOf(WebDavModule.class);
+                complete.addAll(first.completeModules);
+                for (var module : privateFiles) if (!second.completeModules.contains(module)) complete.remove(module);
+                var bindings = new HashSet<>(first.activeBindings); bindings.addAll(second.activeBindings);
+                var warnings = new ArrayList<>(first.warnings); warnings.addAll(second.warnings);
+                return new com.fongmi.android.tv.webdav.WebDavSnapshot(items, complete, warnings, bindings);
+            }
+        }
         @Override public com.fongmi.android.tv.webdav.WebDavApplyResult apply(java.util.Map<String, com.fongmi.android.tv.webdav.WebDavItem> upserts, Set<String> deletes, com.fongmi.android.tv.webdav.WebDavSnapshot expected) throws Exception { return delegate.apply(upserts, deletes, expected); }
         @Override public java.util.Map<String, com.fongmi.android.tv.webdav.WebDavJsonMaster.HistoryDeletion> historyDeletions(com.fongmi.android.tv.webdav.WebDavSnapshot expected) throws Exception { return delegate.historyDeletions(expected); }
         @Override public boolean mergeHistoryDeletions(java.util.Map<String, com.fongmi.android.tv.webdav.WebDavJsonMaster.HistoryDeletion> events, com.fongmi.android.tv.webdav.WebDavSnapshot expected) throws Exception { return delegate.mergeHistoryDeletions(events, expected); }
         @Override public boolean historyDeleted(com.fongmi.android.tv.webdav.WebDavItem item, java.util.Map<String, com.fongmi.android.tv.webdav.WebDavJsonMaster.HistoryDeletion> events) throws Exception { return delegate.historyDeleted(item, events); }
-        @Override public void close() { delegate.close(); }
+        @Override public void close() {
+            if (fallbackFiles != null) fallbackFiles.close();
+            delegate.close();
+        }
     }
 
     private String resolveActorId(SyncReplicaStore store) throws Exception {
@@ -673,7 +696,22 @@ public final class LanMeshSyncManager {
         EnumSet<WebDavModule> copy = EnumSet.noneOf(WebDavModule.class);
         if (source != null) copy.addAll(source);
         if (!ViewingRecordSyncStore.isEnabled()) copy.remove(WebDavModule.HISTORY);
+        if (!storageAvailable()) {
+            copy.remove(WebDavModule.SPIDER);
+            copy.remove(WebDavModule.WEB_HOME);
+            copy.remove(WebDavModule.LOGIN_STATE);
+        }
         return copy;
+    }
+
+    private static boolean storageAvailable() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) return android.os.Environment.isExternalStorageManager();
+            android.content.Context context = com.github.catvod.Init.context();
+            return context != null
+                    && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        } catch (RuntimeException unavailable) { return false; }
     }
 
     private static LanMeshSettings.Options safeOptions() {

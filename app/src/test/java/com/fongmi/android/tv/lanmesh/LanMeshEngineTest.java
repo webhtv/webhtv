@@ -168,6 +168,21 @@ public class LanMeshEngineTest {
         return index.entries().get(key).versions.get(0);
     }
 
+    @Test public void firstCaptureCreatesMissingCacheBeforeCheckingFreeSpace() throws Exception {
+        File root = temp.newFolder();
+        File work = new File(root,"new-cache");
+        Adapter data = new Adapter();
+        data.put("synthetic/config", WebDavModule.CONFIG, new byte[]{1,2,3},1,"source");
+        SecretKey key = key();
+        SyncReplicaStore replicas = new SyncReplicaStore(new File(root,"replicas"),()->key);
+        try (LanMeshEngine engine = new LanMeshEngine(work,replicas,data,actor(),()->true)) {
+            assertFalse(work.exists());
+            LanMeshProtocol.Index captured = engine.snapshot(EnumSet.of(WebDavModule.CONFIG));
+            assertTrue(captured.entries().containsKey("synthetic/config"));
+            assertTrue(new File(work,"objects").isDirectory());
+        }
+    }
+
     @Test public void syncsAllModulesChunksLargeFilesAndRelaysOfflineAfterOriginStops() throws Exception {
         Node a = node(temp.newFolder("a"));
         Node b = node(temp.newFolder("b"));

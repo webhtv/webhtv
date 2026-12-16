@@ -1,6 +1,6 @@
 # C-LAN-MESH — 去中心化局域网网格共享架构与协议设计
 
-> 状态：Phase 1、Phase 2 已实现并通过全部 JVM 与双端编译验收；准备进入 Phase 3（后台服务、双端 UI 与模拟器联调）。
+> 状态：Phase 1、Phase 2、Phase 3 全部实现并通过双端编译、JVM/Robolectric 单测及双 Android 9 模拟器实机联调验收。
 > 适用分支：`wt/silent1566-dev1`
 > 基线：`5c84181bf9fda3e4657e2151bf1e7d2f44a3a164`
 > 文档类型：架构与协议设计 + 分期实施与测试验收规范
@@ -9,16 +9,36 @@
 ## Recovery anchor
 
 - **Objective / Acceptance**：设计并分期落地 WebHTV 去中心化局域网网格共享（LAN Mesh）模式，实现同局域网多设备无中心自动发现、全量 13 模块（含配置、登录态、脚本目录等）端到端加密互同步，并与现有 WebDAV v3 同步共享统一因果内核无缝并存。
-- **Plan status**：2026-12-16 Phase 2（`C-LAN-MESH-P2`）全部核心与安全、发现、反熵、HTTP、WebDAV 并发缓存及同步管理器已完成并通过 R6 联合验收（双端 Java 编译 + `lanmesh` 11 suites / 57 tests + `webdav` 19 suites / 247 tests 全部 0 失败 + 不变量 30/30 OK）；即将启动 Phase 3（后台常驻服务、Mobile/Leanback UI 与双模拟器联调）。
+- **Plan status**：2026-12-16 Phase 1（`cceb0272b6b8`）、Phase 2（`79ab3dbeda26`）与 Phase 3（`C-LAN-MESH-P3`）已全部实现并通过完整验收（含双模拟器实机加密同步、QR 解码、TV 焦点、无痕暂停与退出保留本地数据验证）。
 - **Settled decisions (2026-12-15)**：
   1. 同步范围：全量 13 个 `WebDavModule`（`CONFIG`、`HISTORY`、`KEEP`、`TRACKS`、`DEVICES`、`SEARCH`、`WEB_HOME`、`SETTINGS`、`SPIDER`、`LOGIN_STATE`、`REMOTE_RELAY`、`MPV_CONFIG`、`WALLPAPER`）。
   2. 入网与加密：独立同步组密钥（二维码扫码 / 6 位 SPAKE2 邀请码 / 手动强口令）+ 全程应用级端到端 AES-256-GCM 加密与防重放，与 WebDAV 凭据解耦。
   3. 与 WebDAV 并存：共享统一本地因果副本（向量时钟）与全局互斥调度；WebDAV 与 LAN Mesh 各自独立开关、独立模块勾选；WebDAV v3 云端线协议与反回退保护 100% 不变。
   4. 生命周期：全端前台实时同步 + 切后台 15s 冲刷；提供可选“常驻后台节点”前台服务开关（推荐 TV 端开启、手机端默认关闭）。
-- **Current files / symbols**：`LanMeshCrypto`、`LanMeshSessions`、`LanMeshSettings`、`LanMeshCredentialStore`、`LanMeshPeerStore`、`LanMeshDiscovery`、`LanMeshProtocol`、`LanMeshEngine`、`LanMeshScope`、`LanMeshWire`、`LanMeshProcess`、`LanMeshClient`、`LanMeshSyncManager`、`SyncAggregateAdapter`、`Nano.java`、`Server.java`、`SyncReplicaStore`、`WebDavEngine`、`WebDavSyncManager` 及 11 个 `lanmesh` 测试套件。
-- **Unverified worktree edits**：无（Phase 2 全部改动经 R6 验收后由 `C-LAN-MESH-P2` 原子提交）。
-- **Unresolved risks**：Android 9 模拟器（API 28）真机 mDNS/UDP 组播转发取决于宿主网络策略，需同时验证发现与已知/手动 IP 直连及 TV 遥控焦点。
-- **Exactly one next action**：启动 Phase 3（`C-LAN-MESH-P3`）：实现 `LanMeshService`、`LanMeshBootReceiver`、`LanMeshDialog`、双端设置入口与扫码接入，跑通 Robolectric UI 测试、双端 Debug APK 构建及 `192.168.50.3:5555` + `192.168.50.3:5561` 隔离包联调验收。
+- **Current files / symbols**：Phase 1–3 全套同步内核与 LAN Mesh 模块、`LanMeshService`、`LanMeshBootReceiver`、`LanMeshDialog`、Mobile/Leanback 设置入口、`ScanActivity` 扫码预填确认及 12 个 `lanmesh` 测试套件。
+- **Unverified worktree edits**：无（Phase 3 全部改动经最终回归与双模拟器实机验证后由 `C-LAN-MESH-P3` 原子提交）。
+- **Unresolved risks**：受限于双模拟器处于独立虚拟子网（两者 `wlan0` 均为 `172.16.1.4`），实机跨节点端到端同步通过 ADB 端口转发验证，mDNS/UDP 广播跨机发现已由 20 项 JVM 端口/协议单测验证，真实物理路由器同网段 mDNS 表现仍取决于用户路由器组播策略（已配 L2 UDP 与 L3 历史/手动 IP 三级兜底）。
+- **Exactly one next action**：无未完成阶段；后续如需开启 6 位短码 PAKE 配对，需先引入经审计的恒定时间 RFC 9382 库并补齐测试向量。
+
+### Phase 3 实施、实机联调与最终验收（2026-12-16 18:05 CST）
+
+- **交付内容**：
+  - 新增 `LanMeshService`（`FOREGROUND_SERVICE_DATA_SYNC|CONNECTED_DEVICE` 前台常驻节点、Wi-Fi/以太网状态监听、`WakeLock`/`WifiLock` 管理）与 `LanMeshBootReceiver`（开机自启恢复）。
+  - 新增 `LanMeshDialog` 与 `dialog_lan_mesh.xml`、三语资源（`values`/`values-zh-rCN`/`values-zh-rTW/lan_mesh.xml`），接入 Leanback `SettingEnhanceActivity`、Mobile `SettingEnhanceFragment`、`App.java` 生命周期与 `ScanActivity` 扫码预填确认流程（仅当共享弹窗主动发起扫码时接收邀请并预填组名等待人工点击确认）。
+- **联调与独立复审修复的 5 项实机/并发缺陷**：
+  1. `LanMeshSyncManager.status()` 在未入组或 Robolectric 环境中访问 `App.get()` 触发 NPE → 改为仅入组时通过 `Init.context()` 按需加载 `LanMeshPeerStore`。
+  2. 浅色弹窗中 `QRCode.getBitmap()` 默认白底透明/反色不可识别 → 改为白底黑块标准 `MARGIN=4` 位图，并通过 ZXing `MultiFormatReader` 解码断言验证。
+  3. Android 9 拒绝存储权限时 `WebDavFileAdapter` 抛 `Shared storage unavailable` 且降级分支提前关闭暂存文件 → `LanMeshSyncManager` 自动裁剪外置共享模块并保留 `fallbackFiles` 暂存生命周期至引擎关闭，确保无存储权限仍可同步数据库与私有文件。
+  4. 独立安全复审发现的 `finishSync` 过时任务竞态（旧 `token != generation` 结束时未消费新 `pendingDirty` 导致网络恢复/切组后首轮同步延迟）→ 修复为在 `isActiveLocked()` 时立即补调当前代同步，并补充 `staleFlightSchedulesPendingCurrentGeneration` 单测。
+  5. 首次安装尚未创建 `no_backup/lan-mesh-cache/objects` 时 `workDir.getUsableSpace()` 返回 `0` 误报磁盘不足 → 在 `ensureLocalWriteBudget` / `ensureDownloadBudget` 前先调用 `ensureObjectsDirectory()`，并补充 `firstCaptureCreatesMissingCacheBeforeCheckingFreeSpace` 单测。
+- **实机与自动化验收结果（2026-12-16 18:05 CST）**：
+  - **单元与 UI 测试**：`:app:testLeanbackArm64_v8aDebugUnitTest --tests 'com.fongmi.android.tv.lanmesh.*'` **12 suites / 63 tests，0 failures / 0 errors / 0 skipped**（日志 `app/build/reports/mesh-p3-final-acceptance.log`）。
+  - **双端 Debug 构建**：`:app:assembleMobileArm64_v8aDebug` 与 `:app:assembleLeanbackArm64_v8aDebug` 均 `BUILD SUCCESSFUL`。
+  - **双 Android 9 模拟器实机验收（隔离包 `com.fongmi.android.tv.meshverify`，`192.168.50.3:5555` TV + `192.168.50.3:5561` Mobile）**：
+    - 双向加密同步（经 ADB 端口转发跨虚拟 NAT）：TV→Mobile 成功同步合成搜索词 `TV-paired-6` 及 130,019 B 私有 MPV 配置文件（字节级一致）；Mobile 修改 `Phone-fixture-2` 后成功反向回传 TV（`pair6-source.log`、`pair6-phone.log` 均 `OK (1 test)`）。
+    - 界面/焦点/QR/隐私/退出：双端挂载 `LanMeshDialog` 实测 ZXing 解码 QR 成功、TV 遥控焦点可达、开启无痕模式后节点立即暂停、退出同步组后清组密钥且 130,019 B 本地数据完好保留（`ui-diagnostic-tv.log`、`privacy-mobile-final3.log` 均 `OK (1 test)`）。
+    - 验收后已清除全部临时 ADB 转发并卸载 `.meshverify` 测试包，两台模拟器原有 `com.fongmi.android.tv` 应用与数据完好无损。
+  - **仓库不变量**：`python3 scripts/check_repo_invariants.py` PASS；`test_agent_verification.py` **30/30 OK**；`git diff --check` 清洁。
 
 ### Phase 2 执行与接口契约（2026-12-15 21:24 CST）
 

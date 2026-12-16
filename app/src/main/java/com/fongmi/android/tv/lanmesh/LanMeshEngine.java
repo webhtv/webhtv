@@ -528,6 +528,7 @@ public final class LanMeshEngine implements AutoCloseable {
     }
 
     private void ensureDownloadBudget(Map<String, Planned> plan) throws Exception {
+        ensureObjectsDirectory();
         Map<String, Long> refs = new TreeMap<>();
         for (Planned row : plan.values()) for (Version version : row.versions) if (!version.deleted()) {
             String hash = hex(version.hash);
@@ -726,6 +727,7 @@ public final class LanMeshEngine implements AutoCloseable {
     }
 
     private void ensureLocalWriteBudget(Map<String, Local> local) throws Exception {
+        ensureObjectsDirectory();
         Map<String, Local> missing = new TreeMap<>();
         for (Local item : local.values()) if (!cacheValid(objectFile(item.hash), item.hash, item.size, new HashMap<>())) missing.put(item.hashKey(), item);
         long extra = 0;
