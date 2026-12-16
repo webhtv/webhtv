@@ -110,6 +110,22 @@
             android:textColorHint="?attr/webhtvColorOnWallpaperVariant"
             android:textSize="14sp" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/cache_all_books"
+            style="@style/Widget.WebHTV.Button.Tonal"
+            android:foreground="@drawable/selector_tv_focus_ring"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginStart="10dp"
+            android:focusable="true"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="12dp"
+            android:text="@string/reader_cache_all"
+            android:textSize="13sp" />
+
         <TextView
             android:id="@+id/select_mode"
             android:layout_width="wrap_content"
@@ -179,12 +195,17 @@
 
         <LinearLayout
             android:id="@+id/loading"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:background="@drawable/shape_reader_loading_panel"
+            android:clickable="true"
+            android:elevation="8dp"
+            android:focusable="true"
             android:gravity="center"
             android:orientation="vertical"
-            android:paddingHorizontal="40dp"
+            android:paddingHorizontal="32dp"
+            android:paddingVertical="22dp"
             android:visibility="gone">
 
             <ProgressBar

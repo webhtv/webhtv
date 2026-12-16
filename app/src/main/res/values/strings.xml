@@ -3530,8 +3530,6 @@
     <string name="reader_source_explore_empty">This source has no browse categories</string>
     <string name="reader_cache_title">Cache “%1$s”</string>
     <string name="reader_cache_running">Caching %1$d / %2$d</string>
-    <string name="reader_cache_done">Cache finished: %1$d chapters</string>
-    <string name="reader_cache_partial">Cache stopped at %1$d / %2$d</string>
     <string name="reader_cache_full">All chapters are already cached</string>
     <string name="reader_cache_failed">Cache failed: %1$s</string>
     <string name="reader_cache_manual_only">Read chapters are cached automatically and kept; the cache button pre-downloads the whole book, and cached books can be cleared separately</string>
@@ -3551,8 +3549,12 @@
     <string name="reader_source_add">Add</string>
     <string name="reader_source_loading_book">Loading book…</string>
     <string name="reader_source_in_shelf">Already in bookshelf</string>
-    <string name="reader_cache_running_short">Caching…</string>
-    <string name="reader_cache_parallel_limit">This source is already caching a book. One book per source at a time.</string>
+    <string name="reader_cache_all">Cache all</string>
+    <string name="reader_cache_queued">Queued %1$d books; same source is processed one at a time</string>
+    <string name="reader_cache_queue_empty">Nothing to cache</string>
+    <string name="reader_cache_cancel_queued">Removed from queue</string>
+    <string name="reader_cache_stalled">Cache paused at %1$d / %2$d: network or chapter content unavailable, try again later</string>
+    <string name="reader_shelf_cache_waiting">Waiting</string>
     <string name="reader_cache_stop_confirm">Cached %1$d / %2$d. Stop after the chapter currently being cached finishes?</string>
     <string name="reader_cache_stop_now">Stop after this chapter</string>
     <string name="reader_cache_stopping">Waiting for the current chapter to finish…</string>

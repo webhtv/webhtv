@@ -113,12 +113,14 @@ public class ReaderBookAdapter extends RecyclerView.Adapter<ReaderBookAdapter.Ho
     }
 
     /**
-     * 缓存按钮的三态：缓存中显示「细进度条 + 已缓存/总章节」，整本缓存完显示「已缓存」，
-     * 其余显示「缓存 / 继续缓存」。进度取自进程内的会话状态，切走 App、息屏回来仍能续上。
+     * 缓存按钮的几种状态：缓存中显示「细进度条 + 已缓存/总章节」，同源排队中显示「等待」，
+     * 整本缓存完显示「已缓存」，其余显示「缓存 / 继续缓存」。
+     * 进度取自进程内的会话状态，切走 App、息屏回来仍能续上。
      */
     private void bindCache(Holder holder, ReaderBook book) {
         int total = book.chapterCount();
         boolean running = ReaderCacheSession.isRunning(book.id);
+        boolean queued = ReaderCacheSession.isQueued(book.id);
         int done = running ? ReaderCacheSession.done(book.id) : Math.min(book.cachedChapters, Math.max(0, total));
         int totalForBar = running ? Math.max(1, ReaderCacheSession.total(book.id)) : Math.max(0, total);
         holder.binding.cacheBar.setVisibility(running ? View.VISIBLE : View.GONE);
@@ -129,6 +131,9 @@ public class ReaderBookAdapter extends RecyclerView.Adapter<ReaderBookAdapter.Ho
             holder.binding.cache.setText(ReaderCacheSession.stopRequested(book.id)
                     ? holder.binding.cache.getContext().getString(R.string.reader_shelf_cache_stopping, done, totalForBar)
                     : done + "/" + totalForBar);
+        } else if (queued) {
+            // 同一书源前面还有任务在跑：按钮显示「等待」，不需要用户再点一次
+            holder.binding.cache.setText(R.string.reader_shelf_cache_waiting);
         } else if (total > 0 && book.cachedChapters >= total) {
             holder.binding.cache.setText(R.string.reader_shelf_cached);
         } else if (book.cachedChapters > 0) {

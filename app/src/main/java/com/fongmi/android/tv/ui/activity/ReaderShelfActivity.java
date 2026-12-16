@@ -18,6 +18,7 @@ import com.fongmi.android.tv.reader.source.LegadoBookService;
 import com.fongmi.android.tv.reader.source.LegadoOfflineCache;
 import com.fongmi.android.tv.reader.source.LegadoShelfImporter;
 import com.fongmi.android.tv.reader.source.LegadoSourceStore;
+import com.fongmi.android.tv.reader.source.ReaderCacheRunner;
 import com.fongmi.android.tv.reader.source.ReaderCacheSession;
 import com.fongmi.android.tv.ui.adapter.ReaderBookAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
@@ -39,17 +40,6 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     private static final int REQUEST_PICK_FILE = 1001;
     private static final int REQUEST_PICK_SOURCE = 1002;
     private static final ExecutorService IMPORT_EXECUTOR = Executors.newSingleThreadExecutor();
-    /**
-     * 整本缓存的线程池：不同书源的书各占一条线程同时缓存，不设上限（同一书源仍由
-     * {@link ReaderCacheSession#start} 拦成单个任务，避免同站点并发被限速/封 IP）。
-     * 不跟 IMPORT_EXECUTOR 共用，否则「一边导入一边缓存」又会互相排队。
-     */
-    private static final ExecutorService CACHE_EXECUTOR = Executors.newCachedThreadPool(r -> {
-        Thread thread = new Thread(r, "reader-cache");
-        thread.setDaemon(true);
-        return thread;
-    });
-
     private ActivityReaderShelfBinding mBinding;
     private ReaderBookAdapter mAdapter;
     private final List<ReaderBook> allBooks = new ArrayList<>();
@@ -74,6 +64,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         mBinding.importBook.setOnClickListener(v -> pickFile());
         mBinding.sources.setOnClickListener(v -> openSources());
         mBinding.sourceSearch.setOnClickListener(v -> openSearch());
+        mBinding.cacheAllBooks.setOnClickListener(v -> cacheShelf());
         mBinding.filter.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
@@ -95,7 +86,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         // 从阅读器返回时刷新「读至第几章」，否则列表还是打开前的进度。
         if (mAdapter != null) refresh();
         // 缓存可能在后台还在跑（切走 App / 息屏前开始的），回来接着把按钮上的进度刷出来
-        if (ReaderCacheSession.isRunning()) startCachePolling();
+        if (ReaderCacheSession.hasTasks()) startCachePolling();
     }
 
     @Override
@@ -124,15 +115,16 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         @Override
         public void run() {
             if (!pollingCache) return;
-            java.util.List<String> running = ReaderCacheSession.runningBookIds();
-            if (running.isEmpty()) {
-                // 全部缓存结束：把书架统计与「已缓存」标签落实下来，然后停止轮询
+            flushNotices();
+            java.util.List<String> ids = ReaderCacheSession.bookIds();
+            if (ids.isEmpty()) {
+                // 队列清空：把书架统计与「已缓存」标签落实下来，然后停止轮询
                 pollingCache = false;
                 if (!isFinishing() && !isDestroyed()) refresh();
                 return;
             }
-            // 多本并行时要逐行刷新，只刷 runningBookId() 会漏掉同时在跑的其它书
-            if (mAdapter != null) for (String id : running) mAdapter.notifyCache(id);
+            // 多本并行时要逐行刷新；排队中的也要刷，否则按钮不会切成「等待」
+            if (mAdapter != null) for (String id : ids) mAdapter.notifyCache(id);
             mBinding.recycler.postDelayed(this, 600);
         }
     };
@@ -173,12 +165,19 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         com.google.android.material.snackbar.Snackbar.make(root, text, duration).show();
     }
 
+    /** 把后台缓存结束时留下的提示（被停止 / 连续无进展）弹一次。 */
+    private void flushNotices() {
+        if (isFinishing() || isDestroyed()) return;
+        for (String notice : ReaderCacheSession.drainNotices()) toastLong(notice);
+    }
+
     private void refresh() {
         List<ReaderBook> books = ReaderBookStore.get().recent(500);
         allBooks.clear();
         allBooks.addAll(books);
         selectedIds.retainAll(bookIds(books));
         applyFilter();
+        flushNotices();
         mBinding.loading.setVisibility(View.GONE);
         if (selectionMode && allBooks.isEmpty()) setSelectionMode(false);
         mBinding.recycler.post(() -> {
@@ -417,8 +416,13 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     @Override
     public void onCacheClick(ReaderBook book) {
         if (book == null || !book.isLegado()) return;
-        // 这本书正在缓存 → 点按钮＝收尾：把正在缓存的这一章缓存完就停。
-        // 别的书在缓存不影响这本书：不同书源可以再起一个缓存线程并行跑，同一书源会被 start() 拦住。
+        // 排队中点一下＝撤出队列；正在缓存点一下＝把当前这一章缓存完就停。
+        if (ReaderCacheSession.isQueued(book.id)) {
+            ReaderCacheRunner.cancel(book.id);
+            mAdapter.notifyCache(book.id);
+            toast(R.string.reader_cache_cancel_queued);
+            return;
+        }
         if (ReaderCacheSession.isRunning(book.id)) {
             if (ReaderCacheSession.stopRequested(book.id)) {
                 toast(R.string.reader_cache_stopping);
@@ -474,6 +478,9 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
     /**
      * 整本缓存。进度不再走共用 loading 遮罩：进度条画在书架列表的那颗缓存按钮里，
      * 由 {@link ReaderCacheSession} 记在进程内，切走 App、息屏回来照旧能看到缓存到第几章。
+     *
+     * <p>同书源已经有任务在跑时不再提示「同一书源同时只缓存一本」，直接排到该源队尾：
+     * 按钮自己切成「等待」，等前面那本结束自动接棒，用户不需要反复点。</p>
      */
     private void cacheAll(ReaderBook book) {
         int total = book.chapterCount();
@@ -486,45 +493,33 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
             refresh();
             return;
         }
-        if (!ReaderCacheSession.start(book.id, book.sourceId, total)) {
-            // 这本书已在缓存，或它所属的书源已经有一个缓存任务在跑（同源并发容易被封）
-            toast(ReaderCacheSession.isRunning(book.id)
-                    ? R.string.reader_cache_running_short
-                    : R.string.reader_cache_parallel_limit);
+        // 入队即返回：同源空闲立刻开跑，同源在忙就排队（不提示、不报错）
+        ReaderCacheRunner.enqueue(book);
+        mAdapter.notifyCache(book.id);
+        startCachePolling();
+    }
+
+    /**
+     * 一键缓存：书架上所有还没缓存完的在线书一起入队。
+     * 不同书源各自并行，同一书源自动排队，非人为中断由 {@link ReaderCacheRunner} 自己续。
+     */
+    private void cacheShelf() {
+        int queued = 0;
+        for (ReaderBook book : allBooks) {
+            if (book == null || !book.isLegado()) continue;
+            int total = book.chapterCount();
+            if (total <= 0) continue;
+            if (ReaderCacheSession.isRunning(book.id) || ReaderCacheSession.isQueued(book.id)) continue;
+            if (book.cachedChapters >= total) continue;
+            if (ReaderCacheRunner.enqueue(book) != ReaderCacheSession.STATE_EXISTS) queued++;
+        }
+        if (queued == 0) {
+            toast(R.string.reader_cache_queue_empty);
             return;
         }
         mAdapter.notifyDataSetChanged();
         startCachePolling();
-        CACHE_EXECUTOR.execute(() -> {
-            int done;
-            String error = null;
-            try {
-                done = LegadoOfflineCache.cacheAll(book, (finished, count) -> {
-                    ReaderCacheSession.update(book.id, finished, count);
-                    runOnUiThread(() -> {
-                        if (isFinishing() || isDestroyed()) return;
-                        mAdapter.notifyCache(book.id);
-                    });
-                    return true;
-                });
-            } catch (Throwable e) {
-                done = LegadoOfflineCache.cachedCount(book.id);
-                error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            }
-            final int finished = done;
-            final String failure = error;
-            // 停止标记要在 finish() 之前取走：finish 会把它清掉
-            final boolean stopped = ReaderCacheSession.stopRequested(book.id);
-            ReaderCacheSession.finish(book.id);
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                refresh();
-                if (stopped) toast(getString(R.string.reader_cache_stopped, finished, total));
-                else if (failure != null) toastLong(getString(R.string.reader_cache_failed, failure));
-                else if (finished >= total) toast(getString(R.string.reader_cache_done, finished));
-                else toastLong(getString(R.string.reader_cache_partial, finished, total));
-            });
-        });
+        toast(getString(R.string.reader_cache_queued, queued));
     }
 
     @Override

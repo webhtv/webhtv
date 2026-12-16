@@ -3519,8 +3519,6 @@
     <string name="reader_source_explore_empty">这个书源没有浏览分类</string>
     <string name="reader_cache_title">缓存《%1$s》</string>
     <string name="reader_cache_running">正在缓存 %1$d / %2$d</string>
-    <string name="reader_cache_done">缓存完成：%1$d 章</string>
-    <string name="reader_cache_partial">缓存中断：%1$d / %2$d</string>
     <string name="reader_cache_full">所有章节都已缓存</string>
     <string name="reader_cache_failed">缓存失败：%1$s</string>
     <string name="reader_cache_manual_only">已读章节会自动缓存并保留；缓存按钮可整本预下载，已缓存时可单独清除本书缓存</string>
@@ -3540,8 +3538,12 @@
     <string name="reader_source_add">加入书架</string>
     <string name="reader_source_loading_book">正在加载书籍…</string>
     <string name="reader_source_in_shelf">已在书架中</string>
-    <string name="reader_cache_running_short">正在缓存…</string>
-    <string name="reader_cache_parallel_limit">同一书源同时只缓存一本，等这本缓存完再加</string>
+    <string name="reader_cache_all">缓存全部</string>
+    <string name="reader_cache_queued">已加入缓存队列：%1$d 本，同书源自动排队</string>
+    <string name="reader_cache_queue_empty">没有需要缓存的书</string>
+    <string name="reader_cache_cancel_queued">已取消排队</string>
+    <string name="reader_cache_stalled">缓存暂停：已缓存 %1$d / %2$d，网络或该章取不到正文，可稍后再试</string>
+    <string name="reader_shelf_cache_waiting">等待</string>
     <string name="reader_cache_stop_confirm">已缓存 %1$d / %2$d 章。把正在缓存的这一章缓存完就停止？</string>
     <string name="reader_cache_stop_now">完成本章后停止</string>
     <string name="reader_cache_stopping">正在等当前章节缓存完…</string>

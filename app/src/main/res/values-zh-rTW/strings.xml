@@ -3390,6 +3390,5 @@
     <string name="reader_source_add">加入書架</string>
     <string name="reader_source_loading_book">正在載入書籍…</string>
     <string name="reader_source_in_shelf">已在書架中</string>
-    <string name="reader_cache_running_short">正在快取…</string>
     <string name="reader_source_loading">正在讀取書源…</string>
 </resources>
