@@ -19,6 +19,9 @@ public final class WebDavTransport {
     private static final Pattern INVALID_PATH = Pattern.compile("%(?:2f|5c|25|[01][0-9a-f]|7f)");
     private static final String ENCRYPTED_MANIFEST = "dottyback-encrypted-v3";
     private static final String PLAIN_MANIFEST = "dottyback-plain-v3";
+    private static final Pattern NUTSTORE_MISSING_PARENT = Pattern.compile(
+            "<([\\w.-]+:)?exception>\\s*AncestorsNotFound\\s*</([\\w.-]+:)?exception>");
+    private static final Pattern NUTSTORE_BARE_ETAG = Pattern.compile("[A-Za-z0-9._+:=-]{1,1024}");
     private final boolean encrypted;
     private int uploadedFiles, downloadedFiles;
 
@@ -29,7 +32,7 @@ public final class WebDavTransport {
     static final long MAX_PACKAGE_BYTES = WebDavCrypto.maxSealed(WebDavBundleCodec.MAX_PACKAGE_BYTES);
     private final OkHttpClient client;
     private final HttpUrl base;
-    private final HttpUrl v3Base;
+    private final boolean nutstore;
     private boolean needsCollection;
     private final String user;
     private final String authorization;
@@ -57,10 +60,12 @@ public final class WebDavTransport {
 
     WebDavTransport(OkHttpClient client, String baseUrl, String username, String password, boolean encrypted) {
         this.encrypted = encrypted;
-        base = endpoint(baseUrl);
+        HttpUrl endpoint = endpoint(baseUrl);
+        nutstore = endpoint.isHttps() && endpoint.host().equals("dav.jianguoyun.com")
+                && endpoint.port() == 443 && endpoint.encodedPath().startsWith("/dav/");
         // Nutstore supports folders, not loose files, at its WebDAV root.
-        needsCollection = base.toString().equals("https://dav.jianguoyun.com/dav/");
-        v3Base = needsCollection ? base.newBuilder().addPathSegment("WebHTV").addPathSegment("").build() : base;
+        needsCollection = nutstore && endpoint.encodedPath().equals("/dav/");
+        base = needsCollection ? endpoint.newBuilder().addPathSegment("WebHTV").addPathSegment("").build() : endpoint;
         if (username == null || password == null || username.length() > 1024 || password.length() > 8192
                 || username.indexOf(':') >= 0 || hasControl(username) || hasControl(password)
                 || username.isEmpty() && !password.isEmpty()) throw new IllegalArgumentException("Invalid WebDAV credentials");
@@ -101,7 +106,7 @@ public final class WebDavTransport {
     }
 
     byte[] namespace() throws Exception {
-        return MessageDigest.getInstance("SHA-256").digest((v3Base + "\n" + user + "\n" + (encrypted ? "encrypted-v3" : "plain-v3")).getBytes(StandardCharsets.UTF_8));
+        return MessageDigest.getInstance("SHA-256").digest((base + "\n" + user + "\n" + (encrypted ? "encrypted-v3" : "plain-v3")).getBytes(StandardCharsets.UTF_8));
     }
 
     private String manifest() { return encrypted ? ENCRYPTED_MANIFEST : PLAIN_MANIFEST; }
@@ -126,18 +131,22 @@ public final class WebDavTransport {
     }
 
     Fetched fetch(WebDavCrypto.Check check) throws IOException {
-        Fetched fetched = fetchNamed(manifestFile(), check);
-        if (fetched.bytes != null) needsCollection = false;
-        return fetched;
+        return fetchNamed(manifestFile(), check);
     }
 
     Fetched fetchNamed(NamedFile file, WebDavCrypto.Check check) throws IOException {
-        return getNamed(resource(file, file.name), file.maxBytes, true, Stage.READ_INDEX, check);
+        Fetched fetched = getNamed(resource(file.name), file.maxBytes, true, Stage.READ_INDEX, check);
+        if (fetched.bytes != null) needsCollection = false;
+        return fetched;
     }
 
     private Fetched getNamed(HttpUrl url, long limit, boolean allowMissing, Stage stage, WebDavCrypto.Check check) throws IOException {
         return exchange(stage, request(url).get().build(), check, response -> {
             if (allowMissing && response.code() == 404) return new Fetched(null, null);
+            if (allowMissing && missingParent(response)) {
+                needsCollection = true;
+                return new Fetched(null, null);
+            }
             if (response.code() != 200) throw http(stage, response.code());
             String tag = strongEtag(response, stage);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -147,13 +156,35 @@ public final class WebDavTransport {
         });
     }
 
+    private boolean missingParent(Response response) throws IOException {
+        if (!nutstore || response.code() != 409) return false;
+        try (ResponseBody error = response.peekBody(8192)) {
+            return NUTSTORE_MISSING_PARENT.matcher(error.string()).find();
+        }
+    }
+
     private void ensureCollection(Stage stage, WebDavCrypto.Check check) throws IOException {
         if (!needsCollection) return;
-        exchange(stage, request(v3Base).method("MKCOL", null).build(), check, response -> {
-            if (response.code() != 201 && response.code() != 405) throw http(stage, response.code());
-            return null;
-        });
+        Deque<HttpUrl> pending = new ArrayDeque<>();
+        HttpUrl folder = base;
+        // Walk up only for missing parents, never create /dav/ or retry a failed child twice.
+        while (!makeCollection(folder, stage, check)) {
+            if (folder.pathSize() <= 3 || pending.size() >= 32) throw http(stage, 409);
+            pending.push(folder);
+            folder = folder.resolve("../");
+        }
+        while (!pending.isEmpty()) {
+            if (!makeCollection(pending.pop(), stage, check)) throw http(stage, 409);
+        }
         needsCollection = false;
+    }
+
+    private boolean makeCollection(HttpUrl folder, Stage stage, WebDavCrypto.Check check) throws IOException {
+        return exchange(stage, request(folder).method("MKCOL", null).build(), check, response -> {
+            if (response.code() == 201 || response.code() == 405) return true;
+            if (missingParent(response)) return false;
+            throw http(stage, response.code());
+        });
     }
 
     boolean publish(byte[] cipher, String previous, WebDavCrypto.Check check) throws IOException {
@@ -162,7 +193,7 @@ public final class WebDavTransport {
 
     boolean publishNamed(NamedFile file, byte[] bytes, String previous, WebDavCrypto.Check check) throws IOException {
         if (bytes.length > file.maxBytes) throw failure(Stage.PUBLISH_INDEX, Reason.FORMAT, 0, Etag.NOT_CHECKED);
-        HttpUrl target = resource(file, file.name);
+        HttpUrl target = resource(file.name);
         if (previous != null) {
             if (!isStrong(previous)) throw failure(Stage.PUBLISH_INDEX, Reason.ETAG, 0, etag(previous));
             RequestBody payload = namedPayload(file, bytes, Stage.PUBLISH_INDEX, check);
@@ -174,8 +205,8 @@ public final class WebDavTransport {
                 return true;
             });
         }
-        if (!file.pc) ensureCollection(Stage.WRITE_TEMP_INDEX, check);
-        HttpUrl temporary = resource(file, file.temporaryName());
+        ensureCollection(Stage.WRITE_TEMP_INDEX, check);
+        HttpUrl temporary = resource(file.temporaryName());
         RequestBody payload = namedPayload(file, bytes, Stage.WRITE_TEMP_INDEX, check);
         boolean created = exchange(Stage.WRITE_TEMP_INDEX, request(temporary).header("If-None-Match", "*").put(payload).build(), check, response -> {
             int code = response.code();
@@ -193,7 +224,7 @@ public final class WebDavTransport {
         try {
             moved = exchange(Stage.PUBLISH_INDEX, move, check, response -> {
                 int code = response.code();
-                if (file.conflict(code)) return false;
+                if (file.conflict(code) || nutstore && code == 409) return false;
                 if (file.pc ? !writeSucceeded(code) : code != 201) throw http(Stage.PUBLISH_INDEX, code);
                 return true;
             });
@@ -351,7 +382,7 @@ public final class WebDavTransport {
     }
 
     private Request.Builder request(String name) {
-        return request(v3Base.newBuilder().addPathSegment(name).build());
+        return request(resource(name));
     }
 
     private Request.Builder request(HttpUrl url) {
@@ -360,29 +391,30 @@ public final class WebDavTransport {
         return authorization == null ? builder : builder.header("Authorization", authorization);
     }
 
-    private HttpUrl resource(NamedFile file, String name) {
-        return (file.pc ? base : v3Base).newBuilder().addPathSegment(name).build();
+    private HttpUrl resource(String name) {
+        return base.newBuilder().addPathSegment(name).build();
     }
 
     private static void checkId(String value, Stage stage) throws IOException {
         if (!WebDavProtocolState.isId(value)) throw failure(stage, Reason.FORMAT, 0, Etag.NOT_CHECKED);
     }
 
-    private static String strongEtag(Response response, Stage stage) throws IOException {
+    private String strongEtag(Response response, Stage stage) throws IOException {
         List<String> values = response.headers("ETag");
         Etag category = values.isEmpty() ? Etag.MISSING : values.size() != 1 ? Etag.INVALID : etag(values.get(0));
         if (category != Etag.STRONG) throw failure(stage, Reason.ETAG, response.code(), category);
         return values.get(0);
     }
 
-    private static Etag etag(String tag) {
+    private Etag etag(String tag) {
         if (tag == null) return Etag.MISSING;
         if (isStrong(tag)) return Etag.STRONG;
         if (tag.startsWith("W/") && isStrong(tag.substring(2))) return Etag.WEAK;
         return Etag.INVALID;
     }
 
-    private static boolean isStrong(String tag) {
+    private boolean isStrong(String tag) {
+        if (nutstore && tag != null && NUTSTORE_BARE_ETAG.matcher(tag).matches()) return true;
         if (tag == null || tag.length() < 2 || tag.length() > 1024 || tag.charAt(0) != '"'
                 || tag.charAt(tag.length() - 1) != '"') return false;
         for (int i = 1; i < tag.length() - 1; i++) {
