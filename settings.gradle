@@ -3,9 +3,7 @@ pluginManagement {
         maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
         gradlePluginPortal()
         mavenCentral()
-        google {
-            allowInsecureContinueWhenDisabled.set(true)
-        }
+        google()
         maven {
             url = "https://maven.aliyun.com/repository/google"
             content {
