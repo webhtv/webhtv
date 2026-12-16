@@ -164,9 +164,10 @@ public final class NextEpisodePreload {
         boolean externalLoopback = SiteApi.externalLoopbackOrigin(uri) != null;
         boolean always = PreloadSetting.isNextEpisodeAlwaysPreload();
         boolean directRouteAllowed = local != null && local.drmConfiguration == null && !exo.isCurrentMediaItemLive()
-                && (externalLoopback || (python || typeFour || jar || always)
-                ? SiteApi.isRemotePreparedHttpShape(uri)
-                : (SiteApi.isRemoteDirectUrlShape(uri) || SiteApi.isFileUrl(uri)));
+                && (externalLoopback
+                || ((python || typeFour || jar || always) && SiteApi.isRemotePreparedHttpShape(uri))
+                || SiteApi.isRemoteDirectUrlShape(uri)
+                || SiteApi.isFileUrl(uri));
         boolean routeAllowed = LocalProxyPreloadPolicy.allowCurrentRoute(
                 directRouteAllowed, uri, python, proxyCacheComplete);
         boolean protectedQueueAllowed = queueAllowed && (proxyOrigin == null || proxyCacheComplete);
@@ -213,7 +214,10 @@ public final class NextEpisodePreload {
         var saved = resolved.peek(key(target), now);
         boolean usable = saved != null && SiteApi.canReuseExoPlaylistResult(saved.payload());
         if (heldRaw != null && !SiteApi.canReuseExoPlaylistResult(heldRaw)) {
-            if (offsetCandidate != null && offsetCandidate.prepared() == heldRaw) offsetCandidate = null;
+            if (offsetCandidate != null && offsetCandidate.prepared() == heldRaw
+                    && (!always || !SiteApi.matchesQueuedExoVodScope(heldRaw))) {
+                offsetCandidate = null;
+            }
             clearResolved();
             saved = null;
             usable = false;
@@ -481,13 +485,16 @@ public final class NextEpisodePreload {
 
     @Nullable public OffsetPreloadCandidate peekOffsetCandidate(Player activePlayer, Target target, long now) {
         var c = offsetCandidate;
+        boolean fresh = PreloadSetting.isNextEpisodeAlwaysPreload()
+                || NextEpisodeResolution.isFresh(c == null ? -1 : c.createdAtMs(), now);
         if (activePlayer == null || activePlayer != player || target == null || !target.equals(candidate)
                 || activePlayer.getCurrentMediaItem() != current || !PreloadSetting.isNextEpisodePreload() || c == null
                 || c.current() != current || !c.session().equals(PlaybackAutoContextStore.process().snapshot().session())
-                || !NextEpisodeResolution.isFresh(c.createdAtMs(), now) || !SiteApi.matchesQueuedExoVodScope(c.prepared())) return null;
+                || !fresh || !SiteApi.matchesQueuedExoVodScope(c.prepared())) return null;
         return c;
     }
 
+    public boolean isForegroundAdmitted() { return foregroundAdmitted; }
     public void clearOffsetCandidate() { offsetCandidate = null; }
 
     @Nullable public OffsetPreloadCandidate takeOffsetCandidate(Player activePlayer, Target target, long now) {
@@ -901,7 +908,7 @@ public final class NextEpisodePreload {
             try {
                 if (!available()) return;
                 startedAt = android.os.SystemClock.elapsedRealtime();
-                if (reuse == null && (python || typeFour || jar)) {
+                if (reuse == null) {
                     if (!timingPolicy.startedResolve(late)) return;
                     owner.attempted = true;
                 }

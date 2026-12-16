@@ -1403,6 +1403,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private final NextEpisodePreload mNextEpisodePreload = new NextEpisodePreload();
+    private Result mApplyingOffsetPreloadResult;
     private final com.fongmi.android.tv.playback.vod.VodEpisodeQueue mVodEpisodeQueue =
             new com.fongmi.android.tv.playback.vod.VodEpisodeQueue(this::canCommitVodEpisodeQueue,
                     this::saveVodQueuePredecessor, this::applyVodEpisodeQueue, this::fallbackVodEpisodeQueue);
@@ -1486,6 +1487,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
             mNextEpisodePreload.clearOffsetCandidate();
             return;
         }
+        owner.setOffsetPreloadLoadingAllowed(mNextEpisodePreload.isForegroundAdmitted());
         var candidate = mNextEpisodePreload.peekOffsetCandidate(nativePlayer, target, now);
         if (candidate == null) return;
         if (com.fongmi.android.tv.api.SiteApi.isLocalProxyPreparedResult(candidate.prepared())) return;
@@ -1523,6 +1525,13 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mBinding.control.title.setSelected(true);
         updateHistory(next, false);
         resetNextEpisodePreload();
+        mApplyingOffsetPreloadResult = slot.result();
+        try {
+            mViewModel.adoptOffsetPreloadResult(slot.result());
+        } finally {
+            mApplyingOffsetPreloadResult = null;
+        }
+        onTracksChanged();
         return true;
     }
 
@@ -1781,7 +1790,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     private void setPlayer(Result result) {
         if (result == null) return;
-        boolean prepared = mVodEpisodeQueue.isApplying(result);
+        boolean prepared = mVodEpisodeQueue.isApplying(result) || result == mApplyingOffsetPreloadResult;
         if (prepared && (service() == null || !player().isCurrentVodResult(result))) return;
         invalidateAutoDanmaku();
         if (isFinishing() || isDestroyed()) return;

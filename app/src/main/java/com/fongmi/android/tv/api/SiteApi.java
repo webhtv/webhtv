@@ -786,6 +786,10 @@ public class SiteApi {
         var prepared = new PreparedVodPlayer(site, site.getType(), key, site.getApi(), site.getExt(),
                 flag, id, VodConfig.getCid(), Map.copyOf(site.getHeader()), List.copyOf(VodConfig.get().getFlags()),
                 SystemClock.elapsedRealtime(), raw, null, revision);
+        String loopbackOrigin = externalLoopbackOrigin(direct.getRealUrl());
+        if (loopbackOrigin != null) {
+            EXTERNAL_LOOPBACK_RAW.put(prepared, loopbackOrigin);
+        }
         return prepared.matches(site, key, flag, id, PlayerSetting.EXO) ? prepared : null;
     }
 

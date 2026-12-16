@@ -124,3 +124,31 @@
 - **Completed**：P0/P1/P2 实现、双端接线、方案文档、最终双端 Java 编译、Mobile 154 tests + Leanback 128 tests 全部通过；P0 子任务报告 ready。
 - **Unverified edits**：无未验证源码改动；仅缺真机/模拟器实播与 UI 截图。
 - **Next action**：执行 `task_guard.sh check`，随后 `task_guard.sh finish --verified ... --commit-message ...` 生成单一原子提交与恢复标签；不 push。
+
+## 9. 模拟器实播调试与发现修复（2026-12-17 Asia/Shanghai，`E-SP15-emulator-verify`）
+
+在 Mobile（`emulator-5562`，ARM64，SDK 28）与 Leanback（`emulator-5558`，ARM64，SDK 28）两台模拟器上对真实 `ExoPlayerEngine`、Media3 `PreloadMediaSource`、真实 `VideoActivity` 与真实设置页进行了端到端调试验证。
+
+### 9.1 模拟器调试阶段暴露并修复的 5 个真 Bug
+1. **`ExoOffsetPreloader` 死锁门控（`admittedAtMs == 0`）**：原实现 `admittedAtMs` 未在 `preload()` 中初始化且 `VideoActivity` 未周期调用 `setOffsetPreloadLoadingAllowed`，导致 `canLoad()` 恒为 `false`，真实运行中 `PreloadMediaSource` 永远无法继续加载。已修复为启动时初始化、每次 `syncNextEpisodeOffsetPreload` 续租（5 秒宽限），并将 `DefaultTrackSelector` 生命周期绑定至 `Slot`；交接完成（`finishHandoff`）时调用 `releasePreloadMediaSource()` 以免切离后泄漏 `PlayerId.PRELOAD` 所有权。
+2. **`NextEpisodePreload.directRouteAllowed` 运算符优先级缺陷**：`externalLoopback || (python||...) ? isRemotePreparedHttpShape(uri) : ...` 把 `externalLoopback` 错带入三元条件，导致所有 `127.0.0.1` 外部回环源在真机被 `isRemotePreparedHttpShape` 拒绝。已修复为显式短路 `externalLoopback || ...`。
+3. **超过 50 秒片头（如 90s / 91.6s）被 Media3 `DefaultLoadControl` 误拒**：实机 90s 片头测试证实 Media3 `PreloadMediaSource` 把绝对位置 `mediaPeriod.getBufferedPositionUs()`（如 `91_600_000us`）传给 `LoadControl.shouldContinueLoading`，导致 `DefaultLoadControl` 默认 50s 上限直接拒绝拉流。已实现 `OffsetPreloadLoadControl`（减去 `windowStartUs` 计算相对缓冲，按 10s 目标 + 码率估算字节预算上限 `estimatedOffsetPreloadByteBudget` 严格限流）。
+4. **偏移切集后 `SiteViewModel` 未同步 `Result`**：原 `advanceOffsetPreloadedNext` 未将 `slot.result()` 写入 `SiteViewModel`，导致切集后若发生过期链接 403，`onReload(RELOAD_PREPARED_REFUSED)` 会因 `isCurrentVodResult(mViewModel.getPlayer().getValue())` 为 `false` 而跳过自愈重拉。已新增 `SiteViewModel.adoptOffsetPreloadResult` 并在双端 `VideoActivity` 接线（通过 `mApplyingOffsetPreloadResult` 避免二次冷启动）。
+5. **直连/外部回环源 `preloadDirectPlayer` 与 `ALWAYS` 候选 TTL**：为 `preloadDirectPlayer` 补齐 `EXTERNAL_LOOPBACK_RAW` 登记，并在 `Job.run()` 统一计数 `startedResolve`；`ALWAYS` 模式下 `offsetCandidate` 不因 30s TTL 自动销毁（仍受 scope 校验、临近片尾刷新与 403 一次性自愈保护）。
+
+### 9.2 模拟器实测结果（双端 6/6 全绿）
+- **测试套件**：`app/src/androidTest/java/com/fongmi/android/tv/player/exo/ExoOffsetPreloadDeviceTest.java`（构建日志 `build/e-sp15-both-androidtest-final.log`，`BUILD SUCCESSFUL`）。
+- **Mobile（`emulator-5562`）**：`OK (6 tests)`（20.74s）：
+  - `offsetPreloadBuffersAtOpeningOffsetAndActivatesFastOnRealExo`：6s 片头预载后切集 `usedByPlayer=true`、额外 HTTP 请求 `0`（`nextReqBefore=3 -> nextReqAfter=3`）、首帧 `84ms`、起播位置 `6014ms`、完整时长 `26600ms` 保留且支持回拖至片头 `1000ms`；
+  - `openingAtNinetySecondsPreloadsTenSecondsAndStopsBeforeEof`（160s MP4、90s 片头）：突破 50s 限制成功预载并在 EOF 前截停（`loadedToEnd=false`，`2866134 / 4655218 bytes`），`usedByPlayer=true`，首帧 `116ms`，落点 `90051ms`，总长 `158600ms`；
+  - `expiredPreloadedUrlClaimsOneShotRecoveryAndNeverLoops`：HTTP 403（`code=2004`）首次 `claimOffsetPreloadRefusal=true`、二次 `false`（无死循环）；
+  - `alwaysModeAdmitsExternalLoopbackWithoutFifteenSecondWait`：外部回环 + 带片尾跳过，约 `1.3s` 即完成候选解析（无需等 15s）；
+  - `realVideoActivityPreloadsAtOpeningAndCutsOverAtEndingSkip`：真实 `VideoActivity` 设片头 6s / 片尾 4s，播放 E01 期间已预载 E02，到达片尾自动切集落地 E02 `posMs=6387`、`historyEpisode=E02`；
+  - `playerSettingsDisplaysAndTogglesNextEpisodePreloadMode`：设置项布局/开关切档通过。
+- **Leanback（`emulator-5558`）**：`OK (6 tests)`（21.49s）：
+  - 6s 片头切集首帧 `82ms`（`usedByPlayer=true`，`nextReqBefore=3 -> nextReqAfter=3`，`posMs=6019`）；
+  - 90s 片头切集首帧 `97ms`（`loadedToEnd=false`，`usedByPlayer=true`，`posMs=90017`）；
+  - 真实 `SettingPlayerActivity` 打开验证「下一集预载策略」行可见、点击切换 始终预载 <-> 标准 文案联动、总开关关闭时隐藏/开启时重现均通过。
+- **JVM 聚焦回归**：`ExoOffsetPreloaderTest` 12/12、`ExoThroughputCoordinatorTest` 12/12、`ExoPreparedVodAdvanceTest` 19/19、`ExoDecoderPrewarmingTest` 4/4、`NextEpisodePolicyTest` 9/9、`NextEpisodeSkipPreloadTest` 6/6，共 62/62 全部通过（日志 `build/e-sp15-verify-jvm-final.log`）。
+- **非锁仓库不变量**：`check_repo_invariants.py` 除既有 `third_party/*lock.json` 基线哈希外 0 报错（`check_no_silent_flavor_test_returns` 与 RenderersFactory 检查全通过）。
+- **已确认但未在模拟器覆盖的边界**：模拟器验证使用本地 NanoHTTPD MP4 Range 服务与真实 `ExoPlayerEngine`/`VideoActivity`，未连接用户私有 `FishMuou` 第三方 JAR 网盘后端，因此 JAR 网盘单槽代理并发兼容仍需真实源实测观察（异常时可切「标准」挡位）。
