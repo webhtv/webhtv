@@ -914,6 +914,15 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
 
     @Override // tv.danmaku.ijk.media.player.IMediaPlayer
     public void setLogEnabled(boolean z6) {
+        applyNativeLogLevel(z6);
+    }
+
+    private void applyNativeLogLevel(boolean enabled) {
+        try {
+            native_setLogLevel(enabled ? IJK_LOG_DEBUG : IJK_LOG_SILENT);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "IJK log level is unavailable in current native library", e);
+        }
     }
 
     @Override // tv.danmaku.ijk.media.player.IMediaPlayer

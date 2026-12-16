@@ -65,6 +65,7 @@ import com.fongmi.android.tv.player.ijk.IjkBufferController;
 import com.fongmi.android.tv.player.ijk.IjkBufferPolicy;
 import com.fongmi.android.tv.player.ijk.IjkDecodePressureController;
 import com.fongmi.android.tv.player.ijk.IjkDecodePressurePolicy;
+import com.fongmi.android.tv.player.ijk.IjkFirstFrameWatchdog;
 import com.fongmi.android.tv.player.ijk.IjkRealtimeRecoveryController;
 import com.fongmi.android.tv.player.ijk.IjkRealtimeRecoveryPolicy;
 import com.fongmi.android.tv.player.ijk.IjkRuntimeProfileController;
@@ -239,6 +240,7 @@ public class PlayerManager implements ParseCallback {
     private final IjkDecodePressureController ijkDecodePressureController;
     private final IjkRealtimeRecoveryController ijkRealtimeRecoveryController;
     private final IjkRuntimeProfileController ijkRuntimeProfileController;
+    private final IjkFirstFrameWatchdog ijkFirstFrameWatchdog;
     private final ForwardBufferTrend networkProtectionTrend;
     private final LiveDanmakuBatcher liveDanmakuBatcher;
     private final LiveDanmakuBuffer liveDanmakuBuffer;
@@ -376,6 +378,7 @@ public class PlayerManager implements ParseCallback {
                 new IjkRealtimeRecoveryController();
         this.ijkRuntimeProfileController =
                 IjkRuntimeProfiles.process().newController();
+        this.ijkFirstFrameWatchdog = new IjkFirstFrameWatchdog();
         this.mpvResourceMemoryRegistration = PlaybackMemoryCoordinator.process().addListener(update ->
                 App.post(() -> onMpvResourceMemoryUpdate(update)));
         this.ijkBufferMemoryRegistration = PlaybackMemoryCoordinator.process().addListener(update ->
@@ -3982,19 +3985,103 @@ public class PlayerManager implements ParseCallback {
         publishIjkRuntimeObservation(observation, now);
     }
 
-    private void evaluateIjkRuntimeProfile(
+    private boolean evaluateIjkRuntimeProfile(
             PlaybackTelemetry.RuntimeObservation runtime,
             long nowElapsedMs) {
-        if (!playbackAutoSession.active()) return;
+        if (!playbackAutoSession.active()) return false;
         long now = Math.max(0, nowElapsedMs);
+        IjkRuntimeProfileController.Facts facts = currentIjkRuntimeFacts(now);
+        IjkRuntimeProfileController.RuntimeSample sample =
+                currentIjkRuntimeSample(runtime, now);
         IjkRuntimeProfileController.Observation observation =
                 ijkRuntimeProfileController.observe(
                         playbackAutoSession,
-                        currentIjkRuntimeFacts(now),
-                        currentIjkRuntimeSample(runtime, now),
+                        facts,
+                        sample,
                         now,
                         System.currentTimeMillis());
         publishIjkRuntimeObservation(observation, now);
+        if (experimentAllowed(
+                PlaybackExperimentPolicy.Action.IJK_RUNTIME_KERNEL_FALLBACK)) {
+            IjkRuntimeProfileController.Decision decision =
+                    ijkRuntimeProfileController.handleFirstFrameTimeout(
+                            playbackAutoSession,
+                            facts,
+                            sample,
+                            now,
+                            System.currentTimeMillis());
+            if (decision != null) {
+                publishIjkRuntimeFailureDecision(decision, now);
+                if (decision.requestsSwitch()) {
+                    boolean switched = switchIjkRuntimeFallback(decision);
+                    if (!switched) {
+                        ijkRuntimeProfileController.onSwitchStartFailed(
+                                playbackAutoSession,
+                                System.currentTimeMillis());
+                        publishIjkRuntimeSwitchStartFailure(
+                                "switch-start-failed");
+                    }
+                    if (switched) return true;
+                }
+            }
+        }
+        return evaluateIjkFirstFrameWatchdog(facts, sample, now);
+    }
+
+    private boolean evaluateIjkFirstFrameWatchdog(
+            IjkRuntimeProfileController.Facts facts,
+            IjkRuntimeProfileController.RuntimeSample sample,
+            long nowElapsedMs) {
+        IjkFirstFrameWatchdog.Decision decision =
+                ijkFirstFrameWatchdog.evaluate(
+                        playbackAutoSession,
+                        new IjkFirstFrameWatchdog.RuntimeSample(
+                                sample.active(),
+                                hasVideoTrackForFirstFrame(facts),
+                                sample.outputFrameRateUsable()),
+                        nowElapsedMs);
+        if (!decision.timedOut()) return false;
+        int decode = engine == null ? PlayerEngine.HARD : engine.getDecode();
+        PlaybackTrace.log(
+                "ijk-first-frame-watchdog",
+                playbackTrace.current(),
+                "action=timeout activeMs=%d decode=%d",
+                decision.activeDurationMs(),
+                decode);
+        App.removeCallbacks(runnable);
+        completeIjkBufferManagedReload(
+                false, "first-frame-timeout", nowElapsedMs, true);
+        ijkRealtimeRecoveryController.onPlaybackError(playbackAutoSession);
+        ijkDecodePressureController.onPlaybackError(playbackAutoSession);
+        PlaybackException error = new PlaybackException(
+                ResUtil.getString(R.string.error_play_stage_output),
+                null,
+                PlaybackException.ERROR_CODE_DECODING_FAILED);
+        if (retryHardDecodeSwitch(error)) {
+            PlaybackTrace.log(
+                    "ijk-first-frame-watchdog",
+                    playbackTrace.current(),
+                    "action=fallback result=soft-decode");
+            return true;
+        }
+        finishPlaybackProfileAbSession(
+                "first-frame-timeout", nowElapsedMs);
+        callback.onError(ResUtil.getString(R.string.error_play_stage_output));
+        return true;
+    }
+
+    private boolean hasVideoTrackForFirstFrame(
+            IjkRuntimeProfileController.Facts facts) {
+        if (engine != null) {
+            try {
+                Tracks tracks = engine.getCurrentTracks();
+                if (tracks != null && tracks.containsType(C.TRACK_TYPE_VIDEO)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return facts.hasVideoTrackEvidence();
     }
 
     private void finishIjkRuntimeProfileSession(
@@ -6130,6 +6217,7 @@ public class PlayerManager implements ParseCallback {
         skipPersistedTextTrackRestore = reload != null;
         if (reload != null) pendingSecondarySubtitle = reload.secondary();
         pendingInitialStartPositionMs = C.TIME_UNSET;
+        beginPlaybackAttempt();
         engine.start(spec.checkUa(), initialPositionMs, playWhenReady);
         if (reload != null) {
             subtitleReload = null;
@@ -6141,6 +6229,19 @@ public class PlayerManager implements ParseCallback {
         startNativeAudioSession(playWhenReady);
         App.post(runnable, timeout);
         if (notifyPrepare) callback.onPrepare();
+    }
+
+    private void beginPlaybackAttempt() {
+        if (!playbackAutoSession.active()) return;
+        long now = SystemClock.elapsedRealtime();
+        boolean ijkRuntimeCoversFirstFrame =
+                ijkRuntimeProfileController.snapshot().managed()
+                        && experimentAllowed(PlaybackExperimentPolicy.Action
+                        .IJK_RUNTIME_KERNEL_FALLBACK);
+        ijkRuntimeProfileController.onPlaybackAttemptStarted(
+                playbackAutoSession, currentIjkRuntimeSample(null, now));
+        ijkFirstFrameWatchdog.beginAttempt(
+                playbackAutoSession, isIjk() && !ijkRuntimeCoversFirstFrame);
     }
 
     private void prepareExoFrameSchedulingForNewPlayback() {
@@ -7177,6 +7278,7 @@ public class PlayerManager implements ParseCallback {
         ijkDecodePressureController.beginSession(playbackAutoSession);
         ijkRealtimeRecoveryController.beginSession(playbackAutoSession);
         ijkRuntimeProfileController.beginSession(playbackAutoSession);
+        ijkFirstFrameWatchdog.beginSession(playbackAutoSession);
         ijkBufferManagedReload = false;
         pendingIjkBufferDecision = null;
         pendingIjkDecodePressureDecision = null;
@@ -7449,7 +7551,7 @@ public class PlayerManager implements ParseCallback {
         playbackTelemetryCoordinator.publishRuntime(
                 playbackAutoSession, observation, now);
         observePlaybackProfileAb(observation, now);
-        evaluateIjkRuntimeProfile(observation, now);
+        if (evaluateIjkRuntimeProfile(observation, now)) return;
         evaluateExoRtspLiveLag(observation, now);
         if (phaseOverride != PlaybackAutoContext.PlaybackPhase.ERROR) {
             evaluateIjkBuffer(IjkBufferController.Trigger.RUNTIME, now);
@@ -8164,6 +8266,7 @@ public class PlayerManager implements ParseCallback {
         ijkDecodePressureController.endSession(playbackAutoSession);
         ijkRealtimeRecoveryController.endSession(playbackAutoSession);
         ijkRuntimeProfileController.endSession(playbackAutoSession);
+        ijkFirstFrameWatchdog.endSession(playbackAutoSession);
         ijkBufferManagedReload = false;
         pendingIjkBufferDecision = null;
         pendingIjkDecodePressureDecision = null;
@@ -8520,7 +8623,9 @@ public class PlayerManager implements ParseCallback {
             publishPlaybackAutoContext(state != Player.STATE_IDLE);
             if (state == Player.STATE_READY) {
                 completeMpvDirectFirstFrame(state);
-                ijkRuntimeProfileController.onPrepared(playbackAutoSession);
+                long nowReady = SystemClock.elapsedRealtime();
+                ijkRuntimeProfileController.onPrepared(playbackAutoSession, nowReady);
+                ijkFirstFrameWatchdog.onPrepared(playbackAutoSession, nowReady);
                 onMpvHlsPlaybackReady(SystemClock.elapsedRealtime());
                 if (isIjk()) {
                     completeIjkBufferManagedReload(
@@ -8656,6 +8761,7 @@ public class PlayerManager implements ParseCallback {
             }
             publishPlaybackAutoContext(true);
             onIjkRuntimeFirstFrame(SystemClock.elapsedRealtime());
+            ijkFirstFrameWatchdog.onFirstFrame(playbackAutoSession);
             publishPlaybackTelemetry();
             if (isExo()) callback.onExoFirstFrame();
         }
