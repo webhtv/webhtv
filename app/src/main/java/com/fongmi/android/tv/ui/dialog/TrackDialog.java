@@ -106,6 +106,10 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         return !secondarySubtitle && type == C.TRACK_TYPE_TEXT && player.isVod();
     }
 
+    private boolean hasContent() {
+        return !secondarySubtitle && type == C.TRACK_TYPE_TEXT && player != null;
+    }
+
     private boolean hasText() {
         return !secondarySubtitle && type == C.TRACK_TYPE_TEXT &&
                (player.haveTrack(type) || player.getSelectedSubtitleSub() != null);
@@ -124,7 +128,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     }
 
     private boolean hasRealtimeAi() {
-        return !secondarySubtitle && type == C.TRACK_TYPE_TEXT && player.isExo();
+        return !secondarySubtitle && type == C.TRACK_TYPE_TEXT && player != null && player.isExo();
     }
 
     private boolean hasAiRegenerate() {
@@ -153,9 +157,11 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     @Override
     protected void initEvent() {
         binding.secondary.setOnClickListener(this::onSecondary);
+        binding.content.setOnClickListener(this::onContent);
+        binding.translate.setOnClickListener(this::onTranslate);
+        binding.search.setOnClickListener(this::onSearch);
         binding.offset.setOnClickListener(this::onOffset);
         binding.choose.setOnClickListener(this::onChoose);
-        binding.search.setOnClickListener(this::onSearch);
         binding.ai.setOnClickListener(this::onAiTranslate);
         binding.realtimeAi.setOnClickListener(this::onRealtimeAi);
         binding.realtimeLanguage.setOnClickListener(this::onRealtimeLanguage);
@@ -171,17 +177,29 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         binding.secondary.setVisibility(hasSecondarySubtitle() ? View.VISIBLE : View.GONE);
         binding.recycler.post(() -> binding.recycler.scrollToPosition(adapter.getSelected()));
         binding.recycler.setVisibility(adapter.getItemCount() == 0 ? View.GONE : View.VISIBLE);
-        binding.offset.setVisibility(hasText() || hasAudio() ? View.VISIBLE : View.GONE);
-        binding.choose.setVisibility(hasChoose() ? View.VISIBLE : View.GONE);
-        binding.search.setVisibility(hasSearch() ? View.VISIBLE : View.GONE);
-        binding.ai.setVisibility(hasAi() ? View.VISIBLE : View.GONE);
-        binding.realtimeAi.setVisibility(hasRealtimeAi() ? View.VISIBLE : View.GONE);
+        boolean showContent = hasContent();
+        boolean showOffset = hasText() || hasAudio();
+        boolean showChoose = hasChoose();
+        boolean showSearch = hasSearch();
+        boolean showSubtitle = hasText();
+        boolean showAi = hasAi();
+        boolean showRealtimeAi = hasRealtimeAi();
+        boolean showAiRegenerate = hasAiRegenerate();
+        binding.content.setVisibility(showContent ? View.VISIBLE : View.GONE);
+        binding.translate.setVisibility(showContent ? View.VISIBLE : View.GONE);
+        binding.offset.setVisibility(showOffset ? View.VISIBLE : View.GONE);
+        binding.choose.setVisibility(showChoose ? View.VISIBLE : View.GONE);
+        binding.search.setVisibility(showSearch ? View.VISIBLE : View.GONE);
+        binding.ai.setVisibility(showAi ? View.VISIBLE : View.GONE);
+        binding.realtimeAi.setVisibility(showRealtimeAi ? View.VISIBLE : View.GONE);
         binding.realtimeLanguage.setVisibility(hasRealtimeAi() ? View.VISIBLE : View.GONE);
         updateRealtimeLanguage();
         updateRealtimeButton();
         binding.aiRegenerate.setVisibility(hasAiRegenerate() ? View.VISIBLE : View.GONE);
         binding.aiStatus.setVisibility(View.GONE);
-        binding.subtitle.setVisibility(hasText() ? View.VISIBLE : View.GONE);
+        binding.subtitle.setVisibility(showSubtitle ? View.VISIBLE : View.GONE);
+        binding.actions.setVisibility(showContent || showOffset || showChoose || showSearch || showSubtitle ? View.VISIBLE : View.GONE);
+        binding.aiActions.setVisibility(showAi || showRealtimeAi || showAiRegenerate ? View.VISIBLE : View.GONE);
         if (type == C.TRACK_TYPE_TEXT) {
             activeAiDialog = new WeakReference<>(this);
             restoreAiState();
@@ -204,6 +222,21 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
         RealtimeSubtitleController.get().setListener(null);
         super.onDestroyView();
         binding = null;
+    }
+
+    private void onContent(View view) {
+        FragmentActivity activity = getActivity();
+        if (activity == null || player == null) return;
+        dismissAllowingStateLoss();
+        SubtitleContentDialog.create().player(player).restoreParent(true).show(activity);
+    }
+
+    private void onTranslate(View view) {
+        FragmentActivity activity = getActivity();
+        if (activity == null || player == null) return;
+        stopRealtimeAi();
+        dismissAllowingStateLoss();
+        TrackTranslationDialog.create().player(player).restoreParent(true).show(activity);
     }
 
     private void onOffset(View view) {
@@ -617,7 +650,7 @@ public final class TrackDialog extends BaseBottomSheetDialog implements TrackAda
     }
 
     private Format activeVideoFormat(Tracks tracks) {
-        if (secondarySubtitle || type != C.TRACK_TYPE_VIDEO) return null;
+        if (secondarySubtitle || type != C.TRACK_TYPE_VIDEO || tracks == null || tracks.isEmpty()) return null;
         return TrackUtil.uniqueActiveFormat(tracks, type, player.getVideoFormat());
     }
 

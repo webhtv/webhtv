@@ -181,6 +181,45 @@ def _strip_java_comments(source: str) -> str:
     return re.sub(r"/\*.*?\*/|//[^\n]*", blank, source, flags=re.DOTALL)
 
 
+def _strip_java_comments_and_strings(source: str) -> str:
+    def blank(match: re.Match[str]) -> str:
+        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
+
+    return re.sub(
+        r"""/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""",
+        blank,
+        source,
+        flags=re.DOTALL,
+    )
+
+
+def check_no_silent_flavor_test_returns(errors: list[str]) -> None:
+    test_method_re = re.compile(
+        r"@(?:org\.junit\.)?Test\b(?:\s*@[A-Za-z_][\w.]*(?:\([^)]*\))?|\s+(?:public|protected|private|final|static|synchronized))*\s+void\s+([A-Za-z_]\w*)\s*\([^)]*\)(?:\s+throws\s+[\w.,\s]+)?\s*\{",
+        re.DOTALL,
+    )
+    silent_return_re = re.compile(
+        r"\bif\s*\(\s*!?\s*(?:[A-Za-z_][\w.]*\.)?Util\.isLeanback\s*\(\s*\)\s*\)\s*(?:\{\s*return\s*;\s*\}|return\s*;)"
+    )
+    for src_dir in test_source_sets():
+        for java_file in sorted(src_dir.rglob("*.java")):
+            raw = java_file.read_text(encoding="utf-8", errors="ignore")
+            if "isLeanback" not in raw or "Test" not in raw:
+                continue
+            text = _strip_java_comments_and_strings(raw)
+            rel = java_file.relative_to(ROOT)
+            for match in test_method_re.finditer(text):
+                method_name = match.group(1)
+                open_idx = match.end() - 1
+                body = _extract_brace_block(text, open_idx)
+                for hit in silent_return_re.finditer(body):
+                    line = text.count("\n", 0, open_idx + hit.start()) + 1
+                    errors.append(
+                        f"{rel}:{line}: @Test `{method_name}` silently returns on Util.isLeanback() and reports a false pass. "
+                        "Use org.junit.Assume.assumeTrue/assumeFalse so an inapplicable flavor is reported as skipped."
+                    )
+
+
 def _extract_brace_block(source: str, open_idx: int) -> str:
     depth = 0
     in_str = None
@@ -318,6 +357,7 @@ def main() -> int:
     check_duplicate_flavor_tests(errors)
     check_javax_tools_imports(errors)
     check_test_framework_dependencies(errors)
+    check_no_silent_flavor_test_returns(errors)
     check_renderers_factory_secondary_forwarding(errors)
     check_lockfile_integrity(errors)
     check_governance_trailing_whitespace(errors)
