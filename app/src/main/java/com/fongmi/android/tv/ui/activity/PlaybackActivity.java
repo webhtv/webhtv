@@ -66,6 +66,7 @@ import com.fongmi.android.tv.ui.dialog.DiscMenuDialog;
 import com.fongmi.android.tv.ui.dialog.VideoAspectModeDialog;
 import com.fongmi.android.tv.ui.novel.NovelRouter;
 import com.fongmi.android.tv.ui.custom.CustomSeekView;
+import com.fongmi.android.tv.ui.custom.LiveSubtitleOverlay;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.github.catvod.crawler.SpiderDebug;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -103,6 +104,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private ExoOutputModeManager exoOutputModeManager;
     private ExoAssSession attachedAssSession;
     private ExoSubtitleSession attachedSubtitleSession;
+    private LiveSubtitleOverlay attachedLiveSubtitleOverlay;
     private final com.fongmi.android.tv.player.SurfaceDiagnosticCollector surfaceDiagnostics =
             new com.fongmi.android.tv.player.SurfaceDiagnosticCollector();
 
@@ -953,6 +955,11 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             attachedSubtitleSession = subtitleSession;
         }
         if (attachedSubtitleSession != null) attachedSubtitleSession.attach(getExoView());
+        if (attachedLiveSubtitleOverlay != null && attachedLiveSubtitleOverlay != player().getLiveSubtitleOverlay()) {
+            attachedLiveSubtitleOverlay.unbind(getExoView());
+        }
+        attachedLiveSubtitleOverlay = player().getLiveSubtitleOverlay();
+        attachedLiveSubtitleOverlay.bind(getExoView());
         onSurfaceAttached();
         logSurfaceState("attach done");
     }
@@ -1076,6 +1083,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         attachedAssSession = null;
         if (attachedSubtitleSession != null) attachedSubtitleSession.detach();
         attachedSubtitleSession = null;
+        if (attachedLiveSubtitleOverlay != null) attachedLiveSubtitleOverlay.unbind(getExoView());
+        attachedLiveSubtitleOverlay = null;
     }
 
     private void resetVideoSurfaceForDecoderSwitch() {

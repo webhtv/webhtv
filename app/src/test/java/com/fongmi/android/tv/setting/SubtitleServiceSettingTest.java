@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.SubtitleQuery;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Service.Group;
 import com.fongmi.android.tv.setting.SubtitleServiceSetting.Option;
 import com.fongmi.android.tv.setting.SubtitleServiceSetting.Service;
 import com.github.catvod.Init;
@@ -155,11 +156,20 @@ public class SubtitleServiceSettingTest {
         var config = VodConfig.get().getConfig();
         config.setService(com.fongmi.android.tv.bean.Service.objectFrom(JsonParser.parseString("""
                 {"subtitle":{"assrt":" from-config ","subdl":"default","subsource":123},
-                 "translation":{"subtitle":{"targetLanguage":"zh"}},"unknown":true}
+                 "translation":{"subtitle":{"targetLanguage":"zh-TW","priority":["GEMINI","OPENAI"],"GEMINI":{"key":"inherited-key","model":"gemini-2.5-flash"}},"audio":{"OPENAI":{"key":"audio-only"}}},"unknown":true}
                 """)));
         assertEquals("from-config", SubtitleServiceSetting.getOption(Service.ASSRT).token());
         assertEquals("", SubtitleServiceSetting.getOption(Service.SUBSOURCE).token());
-        assertFalse(App.gson().toJsonTree(config.getService()).getAsJsonObject().has("translation"));
+        Group translation = config.getService().getSubtitleTranslation();
+        assertEquals("zh-TW", translation.getTargetLanguage());
+        assertEquals(List.of("GEMINI", "OPENAI"), translation.getPriority());
+        assertEquals("inherited-key", translation.getProvider("gemini").getKey());
+        assertEquals("", translation.getProvider("OPENAI").getKey());
+        var serialized = App.gson().toJsonTree(config.getService()).getAsJsonObject();
+        assertTrue(serialized.has("translation"));
+        assertTrue(serialized.getAsJsonObject("translation").has("subtitle"));
+        assertFalse(serialized.getAsJsonObject("translation").has("audio"));
+        assertFalse(serialized.has("unknown"));
         SubtitleServiceSetting.put(Service.SUBDL, true, "local");
         VodConfig.get().clear();
         assertFalse(SubtitleServiceSetting.getOption(Service.ASSRT).isReady());
@@ -168,6 +178,22 @@ public class SubtitleServiceSettingTest {
         VodConfig.get().config(new com.fongmi.android.tv.bean.Config());
         SubtitleServiceSetting.put(Service.SUBDL, true, "");
         assertFalse(SubtitleServiceSetting.getOption(Service.SUBDL).isReady());
+    }
+
+    @Test
+    public void malformedProvidersAndUnknownTranslationFieldsAreDiscarded() {
+        var bean = com.fongmi.android.tv.bean.Service.objectFrom(JsonParser.parseString("""
+                {"translation":{"subtitle":{"targetLanguage":false,"priority":{},"OPENAI":{"key":{"unknown":"discard"},
+                "model":" text ","unknown":"discard"},"OTHER":{"key":"discard"}},"audio":{"key":"discard"}}}
+                """));
+        Group group = bean.getSubtitleTranslation();
+        assertEquals("", group.getTargetLanguage());
+        assertTrue(group.getPriority().isEmpty());
+        assertEquals("text", group.getProvider("OPENAI").getModel());
+        assertEquals("", group.getProvider("OPENAI").getKey());
+        assertEquals(com.fongmi.android.tv.bean.Service.Provider.EMPTY, group.getProvider("OTHER"));
+        assertFalse(App.gson().toJson(bean).contains("discard"));
+        assertEquals(Group.EMPTY, com.fongmi.android.tv.bean.Service.EMPTY.getSubtitleTranslation());
     }
 
     @Test

@@ -42,3 +42,5 @@ Run `python3 scripts/check_repo_invariants.py` and `python3 -m unittest discover
 | Test framework imports must have matching source-set dependencies; shared tests have one source | `check_repo_invariants.py` (test dependency and flavor-duplication checks) |
 | Renderer wrappers forward secondary renderers; lockfiles name intact artifacts and full commits | `check_repo_invariants.py` (renderer and lockfile checks) |
 | Mirrored skills and shared WebHome scripts do not drift | `check_repo_invariants.py` (mirror and shared-script checks) |
+| Checkpoint verification must work with declared base commands, without optional developer tools. | `TestUpstreamCheckpointVerifier` runs valid and invalid inputs with an isolated executable PATH; the same suite runs locally and in CI. |
+| Flavor-specific UI tests must use explicit assumptions instead of silent early returns. | `check_no_silent_flavor_test_returns` rejects `Util.isLeanback()` early returns in `@Test` methods; opposite-flavor tests must report skipped. |
