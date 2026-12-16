@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scrollView"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/shape_one_key_sync_dialog"
+    android:descendantFocusability="afterDescendants"
     android:fillViewport="true"
+    android:focusable="false"
+    android:focusableInTouchMode="false"
     android:importantForAutofill="noExcludeDescendants"
     android:saveEnabled="false">
 
@@ -97,6 +101,63 @@
             android:visibility="gone" />
 
         <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/pairQrHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_horizontal"
+            android:text="@string/lan_mesh_pair_qr_hint"
+            android:textColor="#5F6368"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/webSetupSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="#F1F3F4"
+            android:orientation="vertical"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/lan_mesh_web_setup_title"
+                android:textColor="#202124"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/lan_mesh_web_setup_hint"
+                android:textColor="#5F6368"
+                android:textSize="12sp" />
+
+            <ImageView
+                android:id="@+id/webSetupQr"
+                android:layout_width="148dp"
+                android:layout_height="148dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="8dp"
+                android:contentDescription="@string/lan_mesh_web_setup_title" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/webSetupUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_horizontal"
+                android:textColor="#0B57D0"
+                android:textIsSelectable="false"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+        <com.google.android.material.textview.MaterialTextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
@@ -110,11 +171,16 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:background="@drawable/selector_git_cloud_inline_focus"
             android:hint="@string/lan_mesh_group_name_hint"
             android:imeOptions="flagNoPersonalizedLearning|actionNext"
             android:importantForAutofill="noExcludeDescendants"
             android:inputType="text"
             android:minHeight="48dp"
+            android:nextFocusDown="@id/passphrase"
+            android:nextFocusUp="@id/persistent"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:saveEnabled="false"
             android:singleLine="true"
             android:textColor="#202124"
@@ -125,11 +191,16 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:background="@drawable/selector_git_cloud_inline_focus"
             android:hint="@string/lan_mesh_passphrase_hint"
             android:imeOptions="flagNoPersonalizedLearning|actionDone"
             android:importantForAutofill="noExcludeDescendants"
             android:inputType="textPassword"
             android:minHeight="48dp"
+            android:nextFocusDown="@id/createGroup"
+            android:nextFocusUp="@id/groupName"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:saveEnabled="false"
             android:singleLine="true"
             android:textColor="#202124"
@@ -221,11 +292,15 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:background="@drawable/selector_git_cloud_inline_focus"
             android:hint="@string/lan_mesh_manual_host_hint"
             android:imeOptions="flagNoPersonalizedLearning|actionDone"
             android:importantForAutofill="noExcludeDescendants"
             android:inputType="textUri"
             android:minHeight="48dp"
+            android:nextFocusDown="@id/addPeer"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:saveEnabled="false"
             android:singleLine="true"
             android:textColor="#202124"

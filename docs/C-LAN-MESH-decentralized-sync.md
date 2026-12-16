@@ -20,6 +20,17 @@
 - **Unresolved risks**：受限于双模拟器处于独立虚拟子网（两者 `wlan0` 均为 `172.16.1.4`），实机跨节点端到端同步通过 ADB 端口转发验证，mDNS/UDP 广播跨机发现已由 20 项 JVM 端口/协议单测验证，真实物理路由器同网段 mDNS 表现仍取决于用户路由器组播策略（已配 L2 UDP 与 L3 历史/手动 IP 三级兜底）。
 - **Exactly one next action**：无未完成阶段；后续如需开启 6 位短码 PAKE 配对，需先引入经审计的恒定时间 RFC 9382 库并补齐测试向量。
 
+### TV 遥控焦点完善与网页管理页/扫码配置（`C-LAN-MESH-TV-WEB`，2026-12-16 20:15 CST）
+
+- **TV 遥控焦点链修复**：
+  - 在 `dialog_lan_mesh.xml` 与 `LanMeshDialog.java` 中关闭 `NestedScrollView` 与 `design_bottom_sheet` 焦点抢占，给所有输入框加上 `@drawable/selector_git_cloud_inline_focus` 焦点框、动态上下 `nextFocusUp/Down` 链表、`EditText` 的 `KEYCODE_DPAD_DOWN/UP` 显式跳转（自动收起软键盘并滚入可视区域）及 `IME_ACTION_NEXT/DONE` 支持。
+  - `192.168.50.3:5555` 实机逐键实测 `DPAD_DOWN`：`enabled → persistent → groupName → passphrase → createGroup → joinPassphrase → joinInviteKey` 全部顺畅可达且蓝框高亮清晰。
+- **扫码直达网页管理配置 & 管理页面独立「共享」标签**：
+  - 打开 `LanMeshDialog` 时自动启动本地管理服务并在卡片内展示清晰黑白二维码与局域网地址 `http://<IP>:<端口>/manage.html?view=lanMesh`，手机/电脑扫码或浏览器打开即可免遥控打字完成配置；关闭弹窗自动释放 `stopManage()`。
+  - `Manage.java` 新增局域网地址强制校验（非私网拒绝 `403`）的 `/manage/lan-mesh`、`/invite`（仅 POST 返回密钥/URI）、`/create`、`/join`、`/save`、`/sync`、`/peer`、`/leave` 路由，支持本机及远端转发管理。
+  - `manage.html` / `manage.js` 新增「共享」标签页及 `?view=lanMesh` 直达路由。
+- **验收结果**：`lanmesh` **12 suites / 65 tests / 0 fail**；Leanback + Mobile ARM64 Debug APK 构建通过；`192.168.50.3:5555` 实机覆盖安装验证 DPAD 焦点链 + 截图 + `/manage.html?view=lanMesh` HTTP 200 + `/manage/lan-mesh` JSON 正常；不变量校验 30/30 OK。
+
 ### Phase 3 实施、实机联调与最终验收（2026-12-16 18:05 CST）
 
 - **交付内容**：

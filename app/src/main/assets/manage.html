@@ -359,11 +359,91 @@
                     </div>
                 </div>
             </section>
+
+            <section id="viewLanMesh" class="manage-view">
+                <div class="workspace-panel">
+                    <div class="workspace-hero">
+                        <div class="workspace-hero-main">
+                            <div class="manage-title">局域网共享</div>
+                            <div class="manage-subtitle" id="lanMeshSummary">读取中</div>
+                        </div>
+                        <div class="hero-actions">
+                            <button id="lanMeshSyncBtn" class="md-btn md-btn-filled" onclick="lanMeshSyncNow()" type="button">立即同步</button>
+                            <button class="md-btn md-btn-tonal" onclick="loadLanMeshManage(true)" type="button">刷新</button>
+                        </div>
+                    </div>
+                    <div class="manage-card">
+                        <div class="card-line">
+                            <div>
+                                <div class="manage-card-title">开关与同步组</div>
+                                <div class="manage-subtitle" id="lanMeshStatusLine">同局域网多设备无中心端到端加密互同步</div>
+                            </div>
+                        </div>
+                        <div style="display:grid;gap:10px;margin-top:12px;">
+                            <label class="option-check"><input id="lanMeshEnabled" type="checkbox"><span><strong>开启局域网共享</strong><small>关闭后暂停收发，不影响本机数据</small></span></label>
+                            <label class="option-check"><input id="lanMeshPersistent" type="checkbox"><span><strong>常驻后台节点</strong><small>推荐在电视/盒子开启，手机建议关闭以省电</small></span></label>
+                            <label class="form-label" for="lanMeshGroupName">同步组名称</label>
+                            <input id="lanMeshGroupName" class="md-input" type="text" placeholder="例如：家庭电视组" autocomplete="off" />
+                            <label class="form-label" for="lanMeshSecret">强口令（至少 8 位）、43 位邀请密钥或二维码链接（webhtv-mesh://...）</label>
+                            <input id="lanMeshSecret" class="md-input" type="password" placeholder="输入强口令、邀请密钥或粘贴 webhtv-mesh:// 链接" autocomplete="off" />
+                            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">
+                                <button class="md-btn md-btn-filled md-btn-compact" onclick="lanMeshCreateGroup()" type="button">创建同步组</button>
+                                <button class="md-btn md-btn-tonal md-btn-compact" onclick="lanMeshJoinGroup('passphrase')" type="button">口令加入</button>
+                                <button class="md-btn md-btn-tonal md-btn-compact" onclick="lanMeshJoinGroup('inviteKey')" type="button">邀请密钥 / 链接加入</button>
+                                <button id="lanMeshCopyInviteBtn" class="md-btn md-btn-tonal md-btn-compact" onclick="lanMeshCopyInvite()" type="button" style="display:none;">复制邀请密钥</button>
+                                <button id="lanMeshLeaveBtn" class="md-btn md-btn-tonal md-btn-compact" onclick="lanMeshLeaveGroup()" type="button" style="display:none;">退出同步组</button>
+                            </div>
+                            <div id="lanMeshInviteBox" style="display:none;padding:10px;border-radius:10px;background:rgba(11,87,208,0.08);word-break:break-all;font-size:12px;"></div>
+                        </div>
+                    </div>
+                    <div class="manage-card">
+                        <div class="card-line">
+                            <div>
+                                <div class="manage-card-title">局域网节点</div>
+                                <div class="manage-subtitle">自动发现同组设备，或手动添加 IP:端口</div>
+                            </div>
+                        </div>
+                        <div id="lanMeshPeers" style="margin-top:10px;display:grid;gap:8px;"></div>
+                        <div class="action-row" style="margin-top:12px;">
+                            <input id="lanMeshManualPeer" class="md-input" type="text" placeholder="例如：192.168.1.20:9978" autocomplete="off" />
+                            <button class="md-btn md-btn-tonal" onclick="lanMeshAddPeer()" type="button">添加节点并同步</button>
+                        </div>
+                    </div>
+                    <div class="manage-card">
+                        <div class="card-line">
+                            <div>
+                                <div class="manage-card-title">同步模块（与 WebDAV 独立勾选）</div>
+                                <div class="manage-subtitle">更改开关或模块后点“保存设置”生效</div>
+                            </div>
+                            <div class="card-actions">
+                                <button class="file-action" onclick="lanMeshToggleAllModules()" type="button" id="lanMeshSelectAllBtn">全选/反选</button>
+                                <button class="md-btn md-btn-filled md-btn-compact" onclick="lanMeshSaveSettings()" type="button">保存设置</button>
+                            </div>
+                        </div>
+                        <div id="lanMeshModules" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:12px;">
+                            <label class="option-check"><input type="checkbox" data-mesh-module="config"><span><strong>配置与站源</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="history"><span><strong>观看历史</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="keep"><span><strong>收藏</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="tracks"><span><strong>轨道偏好</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="devices"><span><strong>设备列表</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="search"><span><strong>搜索记录</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="webHome"><span><strong>WebHome 主页</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="settings"><span><strong>应用设置</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="spider"><span><strong>Jar/脚本目录</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="loginState"><span><strong>登录态</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="remoteRelay"><span><strong>远程托管</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="mpvConfig"><span><strong>MPV 配置</strong></span></label>
+                            <label class="option-check"><input type="checkbox" data-mesh-module="wallpaper"><span><strong>壁纸</strong></span></label>
+                        </div>
+                    </div>
+                </div>
+            </section>
         </main>
 
         <nav class="md-nav-bar manage-nav">
             <button id="navFiles" class="md-nav-item active" onclick="showManageView('files')"><span class="md-nav-label">文件</span></button>
             <button id="navSync" class="md-nav-item" onclick="showManageView('sync')"><span class="md-nav-label">同步</span></button>
+            <button id="navLanMesh" class="md-nav-item" onclick="showManageView('lanMesh')"><span class="md-nav-label">共享</span></button>
             <button id="navLoginState" class="md-nav-item" onclick="showManageView('loginState')"><span class="md-nav-label">登录态</span></button>
             <button id="navCsp" class="md-nav-item" onclick="showManageView('csp')"><span class="md-nav-label">站点</span></button>
             <button id="navProxy" class="md-nav-item" onclick="showManageView('proxy')"><span class="md-nav-label">Proxy</span></button>

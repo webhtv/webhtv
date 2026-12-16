@@ -40,4 +40,7 @@
     <string name="lan_mesh_left_done">已退出同步組，本機資料已保留</string>
     <string name="lan_mesh_confirm_join">請核對同步組「%1$s」和勾選的內容，再點「邀請金鑰加入」。</string>
     <string name="lan_mesh_invalid_invite">無效的同步組邀請</string>
+    <string name="lan_mesh_web_setup_title">手機掃碼 / 網頁管理設定</string>
+    <string name="lan_mesh_web_setup_hint">用手機瀏覽器掃碼或造訪下方網址，即可在網頁中設定同步組、貼上邀請金鑰與勾選同步模組（免電視遙控打字）：</string>
+    <string name="lan_mesh_pair_qr_hint">同組配對二維碼（用另一台裝置的 WebHTV → 區域網路共享 → 掃碼加入）</string>
 </resources>

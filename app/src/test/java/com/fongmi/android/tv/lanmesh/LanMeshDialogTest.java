@@ -204,4 +204,86 @@ public class LanMeshDialogTest {
         receiver.onReceive(app, new Intent("unrelated.action"));
         receiver.onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
     }
+
+    @Test
+    public void tvDpadFocusNavigatesAcrossEditTextsAndControls() throws Exception {
+        var controller = Robolectric.buildActivity(FragmentActivity.class);
+        controller.get().setTheme(com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
+        var activity = controller.create().start().resume().get();
+        LanMeshDialog dialog = LanMeshDialog.create();
+        dialog.show(activity);
+        ShadowLooper.shadowMainLooper().idle();
+
+        View root = dialog.requireView();
+        assertFalse(root.findViewById(R.id.scrollView).isFocusable());
+        EditText groupName = root.findViewById(R.id.groupName);
+        EditText passphrase = root.findViewById(R.id.passphrase);
+        View createGroup = root.findViewById(R.id.createGroup);
+        assertEquals(R.id.passphrase, groupName.getNextFocusDownId());
+        assertEquals(R.id.persistent, groupName.getNextFocusUpId());
+        assertEquals(R.id.createGroup, passphrase.getNextFocusDownId());
+        assertEquals(R.id.groupName, passphrase.getNextFocusUpId());
+
+        groupName.requestFocus();
+        assertTrue(groupName.isFocused());
+        groupName.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN));
+        assertTrue("DPAD_DOWN from groupName must move focus to passphrase", passphrase.isFocused());
+        passphrase.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN));
+        assertTrue("DPAD_DOWN from passphrase must move focus to createGroup", createGroup.isFocused());
+        passphrase.requestFocus();
+        passphrase.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_UP));
+        assertTrue("DPAD_UP from passphrase must return focus to groupName", groupName.isFocused());
+
+        dialog.dismiss();
+        controller.pause().stop().destroy();
+    }
+
+    @Test
+    public void manageLanMeshEndpointsEnforceLanOnlyAndConfigureGroup() throws Exception {
+        com.fongmi.android.tv.server.process.Manage manage = new com.fongmi.android.tv.server.process.Manage();
+        fi.iki.elonen.NanoHTTPD.Response denied = manage.doResponse(mockSession("8.8.8.8", fi.iki.elonen.NanoHTTPD.Method.GET, java.util.Collections.emptyMap()), "/manage/lan-mesh", java.util.Collections.emptyMap());
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.FORBIDDEN, denied.getStatus());
+
+        java.util.Map<String, String> createParams = new java.util.HashMap<>();
+        createParams.put("groupName", "WebGroup");
+        createParams.put("persistentService", "1");
+        createParams.put("modules", "config,keep,search");
+        fi.iki.elonen.NanoHTTPD.Response created = manage.doResponse(mockSession("192.168.1.50", fi.iki.elonen.NanoHTTPD.Method.POST, createParams), "/manage/lan-mesh/create", java.util.Collections.emptyMap());
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.OK, created.getStatus());
+        String createdJson = readResponse(created);
+        assertTrue(createdJson.contains("\"groupName\":\"WebGroup\""));
+        assertFalse("State GET/POST must not include raw inviteKey", createdJson.contains("inviteKey"));
+
+        fi.iki.elonen.NanoHTTPD.Response inviteGet = manage.doResponse(mockSession("192.168.1.50", fi.iki.elonen.NanoHTTPD.Method.GET, java.util.Collections.emptyMap()), "/manage/lan-mesh/invite", java.util.Collections.emptyMap());
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.METHOD_NOT_ALLOWED, inviteGet.getStatus());
+
+        fi.iki.elonen.NanoHTTPD.Response invitePost = manage.doResponse(mockSession("192.168.1.50", fi.iki.elonen.NanoHTTPD.Method.POST, java.util.Collections.emptyMap()), "/manage/lan-mesh/invite", java.util.Collections.emptyMap());
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.OK, invitePost.getStatus());
+        String inviteJson = readResponse(invitePost);
+        assertTrue(inviteJson.contains("\"inviteKey\":"));
+        assertTrue(inviteJson.contains("webhtv-mesh://join"));
+
+        fi.iki.elonen.NanoHTTPD.Response left = manage.doResponse(mockSession("192.168.1.50", fi.iki.elonen.NanoHTTPD.Method.POST, java.util.Collections.emptyMap()), "/manage/lan-mesh/leave", java.util.Collections.emptyMap());
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.OK, left.getStatus());
+        assertFalse(LanMeshSettings.get().hasGroup());
+    }
+
+    private static String readResponse(fi.iki.elonen.NanoHTTPD.Response response) throws Exception {
+        try (java.io.InputStream in = response.getData()) {
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    private static fi.iki.elonen.NanoHTTPD.IHTTPSession mockSession(String ip, fi.iki.elonen.NanoHTTPD.Method method, java.util.Map<String, String> params) {
+        return (fi.iki.elonen.NanoHTTPD.IHTTPSession) java.lang.reflect.Proxy.newProxyInstance(
+                fi.iki.elonen.NanoHTTPD.IHTTPSession.class.getClassLoader(),
+                new Class<?>[]{fi.iki.elonen.NanoHTTPD.IHTTPSession.class},
+                (proxy, m, args) -> switch (m.getName()) {
+                    case "getRemoteIpAddress" -> ip;
+                    case "getMethod" -> method;
+                    case "getParms" -> params;
+                    case "getHeaders" -> java.util.Collections.emptyMap();
+                    default -> null;
+                });
+    }
 }

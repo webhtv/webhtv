@@ -6,11 +6,15 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -24,6 +28,7 @@ import com.fongmi.android.tv.lanmesh.LanMeshService;
 import com.fongmi.android.tv.lanmesh.LanMeshSettings;
 import com.fongmi.android.tv.lanmesh.LanMeshSyncManager;
 import com.fongmi.android.tv.playback.ViewingRecordSyncStore;
+import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.Notify;
 
@@ -49,6 +54,7 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
     private ViewTreeObserver.OnTouchModeChangeListener scrimFocusListener;
     private final Map<WebDavModule, MaterialCheckBox> modules = new EnumMap<>(WebDavModule.class);
     private boolean selecting;
+    private boolean manageStarted;
     private Runnable onDismissed;
 
     private final LanMeshSyncManager.StatusListener statusListener = this::renderStatus;
@@ -102,6 +108,11 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
     protected void setBehavior(BottomSheetDialog dialog) {
         super.setBehavior(dialog);
         dialog.setCanceledOnTouchOutside(false);
+        View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheet != null && Util.isLeanback()) {
+            sheet.setFocusable(false);
+            sheet.setFocusableInTouchMode(false);
+        }
         if (Util.isLeanback() && binding != null) {
             preserveTvFocusOnScrim(dialog, binding.getRoot());
             binding.enabled.requestFocus();
@@ -148,10 +159,14 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
         modules.put(WebDavModule.MPV_CONFIG, binding.mpvConfig);
         modules.put(WebDavModule.WALLPAPER, binding.wallpaper);
 
+        binding.scrollView.setFocusable(false);
+        binding.scrollView.setFocusableInTouchMode(false);
         applyOptions(safeOptions());
         binding.historyWarning.setVisibility(ViewingRecordSyncStore.isEnabled() ? View.GONE : View.VISIBLE);
         updateCoexistenceAndPermissionWarnings();
         if (Util.isLeanback()) binding.scanQr.setVisibility(View.GONE);
+        renderWebSetupQr();
+        wireTvFocusChain();
         LanMeshSyncManager.get().addListener(statusListener);
     }
 
@@ -180,11 +195,18 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
         binding.save.setOnClickListener(v -> onSave());
         binding.syncNow.setOnClickListener(v -> onSyncNow());
         binding.close.setOnClickListener(v -> dismiss());
+        setupEditTextDpad(binding.groupName, binding.passphrase);
+        setupEditTextDpad(binding.passphrase, binding.createGroup);
+        setupEditTextDpad(binding.manualPeer, binding.addPeer);
     }
 
     @Override
     public void onDestroyView() {
         LanMeshSyncManager.get().removeListener(statusListener);
+        if (manageStarted) {
+            manageStarted = false;
+            try { Server.get().stopManage(); } catch (Throwable ignored) {}
+        }
         if (scrimFocusListener != null && binding != null) {
             binding.getRoot().getViewTreeObserver().removeOnTouchModeChangeListener(scrimFocusListener);
             scrimFocusListener = null;
@@ -209,6 +231,7 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
         binding.leaveGroup.setVisibility(hasGroup ? View.VISIBLE : View.GONE);
         binding.syncNow.setEnabled(hasGroup);
         renderQr(options, LanMeshSyncManager.get().status().listeningPort);
+        wireTvFocusChain();
     }
 
     private void renderStatus(LanMeshSyncManager.Status st) {
@@ -244,12 +267,14 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
         }
         binding.syncNow.setEnabled(!st.syncing && !st.groupName.isEmpty());
         updateCoexistenceAndPermissionWarnings();
+        wireTvFocusChain();
     }
 
     private void renderQr(LanMeshSettings.Options options, int port) {
         if (binding == null) return;
         if (!options.hasGroup()) {
             binding.qrCode.setVisibility(View.GONE);
+            binding.pairQrHint.setVisibility(View.GONE);
             binding.qrCode.setImageBitmap(null);
             return;
         }
@@ -262,10 +287,124 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
             if (bmp != null) {
                 binding.qrCode.setImageBitmap(bmp);
                 binding.qrCode.setVisibility(View.VISIBLE);
+                binding.pairQrHint.setVisibility(View.VISIBLE);
             }
         } catch (Throwable ignored) {
             binding.qrCode.setVisibility(View.GONE);
+            binding.pairQrHint.setVisibility(View.GONE);
         }
+    }
+
+    private void renderWebSetupQr() {
+        if (binding == null) return;
+        try {
+            Server.get().startManage();
+            manageStarted = true;
+            String base = Server.get().getAddress(false);
+            if (base == null || base.contains(":0") || base.contains("http://:")) {
+                binding.webSetupSection.setVisibility(View.GONE);
+                return;
+            }
+            String url = base + "/manage.html?view=lanMesh";
+            Bitmap bmp = invitationBitmap(url);
+            binding.webSetupUrl.setText(url);
+            if (bmp != null) {
+                binding.webSetupQr.setImageBitmap(bmp);
+                binding.webSetupQr.setVisibility(View.VISIBLE);
+            } else {
+                binding.webSetupQr.setVisibility(View.GONE);
+            }
+            binding.webSetupSection.setVisibility(View.VISIBLE);
+        } catch (Throwable ignored) {
+            binding.webSetupSection.setVisibility(View.GONE);
+        }
+    }
+
+    private java.util.List<View> focusableControls() {
+        java.util.List<View> all = java.util.Arrays.asList(
+                binding.enabled, binding.persistent,
+                binding.groupName, binding.passphrase,
+                binding.createGroup, binding.joinPassphrase, binding.joinInviteKey,
+                binding.scanQr, binding.copyInvite, binding.leaveGroup,
+                binding.manualPeer, binding.addPeer,
+                binding.selectAll,
+                binding.config, binding.history, binding.keep, binding.tracks,
+                binding.devices, binding.search, binding.webHome, binding.settings,
+                binding.spider, binding.loginState, binding.remoteRelay,
+                binding.mpvConfig, binding.wallpaper,
+                binding.save, binding.syncNow, binding.close
+        );
+        java.util.List<View> visible = new java.util.ArrayList<>(all.size());
+        for (View v : all) {
+            if (v != null && v.getVisibility() == View.VISIBLE && v.isEnabled()) visible.add(v);
+        }
+        return visible;
+    }
+
+    private void wireTvFocusChain() {
+        if (binding == null) return;
+        java.util.List<View> chain = focusableControls();
+        for (int i = 0; i < chain.size(); i++) {
+            View current = chain.get(i);
+            View prev = i > 0 ? chain.get(i - 1) : null;
+            View next = i + 1 < chain.size() ? chain.get(i + 1) : null;
+            current.setNextFocusUpId(prev != null ? prev.getId() : current.getId());
+            current.setNextFocusDownId(next != null ? next.getId() : current.getId());
+            current.setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus && binding != null) scrollControlIntoView(v);
+            });
+        }
+    }
+
+    private void setupEditTextDpad(EditText edit, View nextOnAction) {
+        edit.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                java.util.List<View> chain = focusableControls();
+                int idx = chain.indexOf(v);
+                int targetIdx = keyCode == KeyEvent.KEYCODE_DPAD_DOWN ? idx + 1 : idx - 1;
+                if (idx >= 0 && targetIdx >= 0 && targetIdx < chain.size()) {
+                    hideKeyboard(v);
+                    View target = chain.get(targetIdx);
+                    target.requestFocus();
+                    scrollControlIntoView(target);
+                    return true;
+                }
+            }
+            return false;
+        });
+        edit.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_NEXT && nextOnAction != null && nextOnAction.getVisibility() == View.VISIBLE) {
+                nextOnAction.requestFocus();
+                scrollControlIntoView(nextOnAction);
+                return true;
+            }
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                hideKeyboard(v);
+                if (nextOnAction != null && nextOnAction.getVisibility() == View.VISIBLE) {
+                    nextOnAction.requestFocus();
+                    scrollControlIntoView(nextOnAction);
+                }
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private void scrollControlIntoView(View target) {
+        if (binding == null || target == null) return;
+        binding.scrollView.post(() -> {
+            if (binding == null || !isAdded()) return;
+            android.graphics.Rect rect = new android.graphics.Rect(0, 0, target.getWidth(), target.getHeight());
+            target.requestRectangleOnScreen(rect, false);
+        });
+    }
+
+    private void hideKeyboard(View v) {
+        try {
+            InputMethodManager imm = (InputMethodManager) v.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+        } catch (Throwable ignored) {}
     }
 
     private static Bitmap invitationBitmap(String uri) throws com.google.zxing.WriterException {

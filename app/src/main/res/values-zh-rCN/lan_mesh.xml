@@ -40,4 +40,7 @@
     <string name="lan_mesh_left_done">已退出同步组，本机数据已保留</string>
     <string name="lan_mesh_confirm_join">请核对同步组“%1$s”和勾选的内容，再点“邀请密钥加入”。</string>
     <string name="lan_mesh_invalid_invite">无效的同步组邀请</string>
+    <string name="lan_mesh_web_setup_title">手机扫码 / 网页管理配置</string>
+    <string name="lan_mesh_web_setup_hint">用手机浏览器扫码或访问下方地址，即可在网页里设置同步组、粘贴邀请密钥和勾选同步模块（免电视遥控打字）：</string>
+    <string name="lan_mesh_pair_qr_hint">同组配对二维码（用另一台设备的 WebHTV → 局域网共享 → 扫码加入）</string>
 </resources>

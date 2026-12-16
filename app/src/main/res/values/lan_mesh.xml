@@ -40,4 +40,7 @@
     <string name="lan_mesh_left_done">Left sync group; local data preserved</string>
     <string name="lan_mesh_confirm_join">Review the group “%1$s” and selected data, then choose Join by Invite Key.</string>
     <string name="lan_mesh_invalid_invite">Invalid group invitation</string>
+    <string name="lan_mesh_web_setup_title">Configure via Phone / Browser</string>
+    <string name="lan_mesh_web_setup_hint">Scan with your phone browser or open the address below to set up LAN Sharing without typing on TV:</string>
+    <string name="lan_mesh_pair_qr_hint">Group pairing QR (scan from another WebHTV app → LAN Sharing → Scan QR to Join)</string>
 </resources>
