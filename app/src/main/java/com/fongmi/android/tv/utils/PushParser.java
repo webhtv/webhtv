@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 public final class PushParser {
 
     private static final Pattern PUSH_URL = Pattern.compile("(?i)(https?|thunder|magnet|video):\\S+");
-    private static final Pattern ED2K_URL = Pattern.compile("(?i)ed2k://\\|file\\|.*?\\|\\d+\\|[0-9a-f]{32}\\|/?");
+    private static final Pattern ED2K_URL = Pattern.compile("(?i)ed2k://\\|file\\|.*?\\|\\d+\\|[0-9a-f]{32}\\|(?:[^\\s|/][^\\s|]*\\|)*/?(?:\\|sources,[^\\s|]+\\|/)?");
     private static final Pattern COMMON_HEADER = Pattern.compile("(?i)^(user-agent|referer|referrer|cookie|origin|authorization|range|accept|content-type)\\s*[:=].+");
     private static final Pattern NETWORK_LOCATION = Pattern.compile("(?i)^(https?|file|content|smb|nfs|ftp|rtsp|video)://\\S+$");
     private static final Pattern WINDOWS_PATH = Pattern.compile("(?i)^[a-z]:[\\\\/].+");

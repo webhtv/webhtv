@@ -99,6 +99,25 @@ public class PushParserTest {
     }
 
     @Test
+    public void fromTextKeepsExtendedEd2kFieldsAndTitle() {
+        String hash = "D9637A2C5CEE0302C7BC0C84FC358E25";
+        for (String name : new String[]{"movie.mkv", "movie with spaces.mkv"}) {
+            for (String suffix : new String[]{"h=ABCDEFGHIJKLMNOPQRSTUVWXYZ234567|/", "/|sources,192.168.1.2:4662|/", "h=ABCDEFGHIJKLMNOPQRSTUVWXYZ234567|/|sources,192.168.1.2:4662|/"}) {
+                String link = "ed2k://|file|" + name + "|123|" + hash + "|" + suffix;
+                PushParser.Parsed plain = PushParser.fromText(link);
+                assertEquals(link, plain.getUrl());
+                assertEquals("", plain.getTitle());
+                java.util.regex.Matcher sniffed = Sniffer.AI_PUSH.matcher("推送 " + link + " | 电影标题");
+                assertTrue(sniffed.find());
+                assertEquals(link, sniffed.group());
+                PushParser.Parsed titled = PushParser.fromText("推送 " + link + " | 电影标题");
+                assertEquals(link, titled.getUrl());
+                assertEquals("电影标题", titled.getTitle());
+            }
+        }
+    }
+
+    @Test
     public void fromTextStripsPushScheme() {
         PushParser.Parsed parsed = PushParser.fromText("push://https://cdn.test/movie.mp4|莫离");
 

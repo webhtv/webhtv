@@ -16,7 +16,7 @@ public enum WebDavModule {
     public String id() { return id; }
     public boolean recordLike() { return this == HISTORY || this == KEEP; }
 
-    static boolean enables(String key, WebDavModule owner, Set<WebDavModule> modules) {
+    public static boolean enables(String key, WebDavModule owner, Set<WebDavModule> modules) {
         if (!canonical(key, owner)) return false;
         if (modules.contains(syncOwner(key, owner))) return true;
         if (sharedCsp(key)) return modules.contains(WEB_HOME) || modules.contains(SPIDER);
@@ -25,7 +25,7 @@ public enum WebDavModule {
         return false;
     }
 
-    static boolean canonical(String key, WebDavModule owner) {
+    public static boolean canonical(String key, WebDavModule owner) {
         if (key == null || owner == null) return false;
         if (sharedCsp(key)) return owner == CONFIG;
         if (key.equals("pref/cache") || key.startsWith("pref/cache/"))
@@ -35,7 +35,12 @@ public enum WebDavModule {
         return true;
     }
 
-    static WebDavModule syncOwner(String key, WebDavModule owner) {
+    public static boolean wireEnables(String key, WebDavModule owner, Set<WebDavModule> modules) {
+        return enables(key, owner, modules)
+                || canonical(key, owner) && owner == SPIDER && syncOwner(key, owner) == SETTINGS && modules.contains(SPIDER);
+    }
+
+    public static WebDavModule syncOwner(String key, WebDavModule owner) {
         return owner == SPIDER && legacySettings(key) ? SETTINGS : owner;
     }
 

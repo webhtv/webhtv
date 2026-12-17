@@ -25,14 +25,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public final class WebDavSyncManager {
     public interface Callback { void onComplete(WebDavRunResult result); }
     private static final WebDavSyncManager INSTANCE = new WebDavSyncManager();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.CopyOnWriteArrayList<Callback> completionListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService executor = SyncCoordinator.SERIAL;
     private volatile boolean foreground, running;
     private boolean pendingConflicts;
     private final java.util.concurrent.atomic.AtomicLong historyEpoch = new java.util.concurrent.atomic.AtomicLong();
@@ -75,6 +74,7 @@ public final class WebDavSyncManager {
                 if (pcTransfersHistory && pcTransport != null) pcTransport.cancel();
             }
             if (privacy) cancel();
+            if (!history && !privacy && SyncCoordinator.isApplying(SyncCoordinator.CHANNEL_WEBDAV)) return;
             pendingDirty.set(true);
             long token = generation;
             main.post(() -> {
@@ -93,6 +93,7 @@ public final class WebDavSyncManager {
         @Override public void onInvalidated(@NonNull Set<String> tables) { changed(); }
     };
     private synchronized void changed() {
+        if (SyncCoordinator.isApplying(SyncCoordinator.CHANNEL_WEBDAV)) return;
         pendingDirty.set(true);
         postSchedule();
     }
@@ -250,7 +251,11 @@ public final class WebDavSyncManager {
                         aggregate = new Aggregate(token, historySelected, history, directory);
                         WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password, options.encrypted);
                         transport.setRequestsAllowed(aggregate::allowed);
-                        engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId());
+                        SyncReplicaStore replicas = new SyncReplicaStore(new File(App.get().getNoBackupFilesDir(), "sync"),
+                                () -> WebDavCredentialStore.key("webhtv.sync.replica.v1"),
+                                new File(App.get().getNoBackupFilesDir(), "lan-mesh-cache/objects"),
+                                com.fongmi.android.tv.lanmesh.LanMeshScope::cacheAllowed);
+                        engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId(), replicas);
                     } finally { java.util.Arrays.fill(passphrase, '\0'); }
                     engineOptions = options;
                     engineEpoch = epoch;

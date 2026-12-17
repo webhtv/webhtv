@@ -691,7 +691,9 @@ class TestFelChecksWithoutRipgrep(unittest.TestCase):
         for tool in ('bash', 'grep'):
             resolved = shutil.which(tool)
             self.assertIsNotNone(resolved, tool)
-            os.symlink(resolved, bin_dir / tool)
+            name = tool + ('.exe' if os.name == 'nt' else '')
+            os.symlink(resolved, bin_dir / name)
+        self.bash = str(bin_dir / ('bash.exe' if os.name == 'nt' else 'bash'))
         self.env = dict(os.environ, PATH=str(bin_dir), LC_ALL='C')
         self.hwdec = self.root / 'video/out/hwdec'
         self.hwdec.mkdir(parents=True)
@@ -708,7 +710,7 @@ class TestFelChecksWithoutRipgrep(unittest.TestCase):
             '' if missing == 'finish' else finish,
         ]), encoding='utf-8')
         command = chr(10).join(['set -euo pipefail', 'mpv_source=$1', *self.checks])
-        return subprocess.run(['bash', '-c', command, 'fel-checks', str(self.root)],
+        return subprocess.run([self.bash, '-c', command, 'fel-checks', str(self.root).replace(os.sep, '/')],
                               env=self.env, capture_output=True, text=True, check=False)
 
     def test_exact_current_fel_checks_pass_without_ripgrep(self):

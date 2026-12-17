@@ -94,6 +94,29 @@ public class WebDavFileAdapterTest {
         Access a=new Access();a.put(false,"TV/CustomCsp/a.js");a.put(false,"TV/other");a.put(true,"files/mpv/mpv.conf");a.learned.add("app/files/mpv");
         try(WebDavFileAdapter d=new WebDavFileAdapter(a)){for(WebDavModule m:Arrays.asList(WebDavModule.CONFIG,WebDavModule.WEB_HOME)){WebDavSnapshot s=d.capture(EnumSet.of(m));assertEquals(1,s.items.size());assertEquals(WebDavModule.CONFIG,s.items.values().iterator().next().module);}assertTrue(d.capture(EnumSet.of(WebDavModule.LOGIN_STATE)).items.isEmpty());assertTrue(d.capture(EnumSet.of(WebDavModule.HISTORY)).items.isEmpty());}
     }
+    @Test public void unchangedFileReusesVerifiedStageButEqualStatsCannotHideEdit() throws Exception {
+        Access a = new Access();
+        String key = "file/shared/TV/blob";
+        Set<WebDavModule> scope = EnumSet.of(WebDavModule.SPIDER);
+        a.put(false, "TV/blob", new byte[]{1,2,3});
+        File source = new File(a.shared, "TV/blob");
+        long before = source.lastModified();
+        try (WebDavFileAdapter adapter = new WebDavFileAdapter(a)) {
+            WebDavItem first = adapter.capture(scope).items.get(key);
+            WebDavItem second = adapter.capture(scope).items.get(key);
+            assertEquals(first.file, second.file);
+            a.put(false, "TV/blob", new byte[]{4,5,6});
+            assertTrue(source.setLastModified(before));
+            WebDavItem third = adapter.capture(scope).items.get(key);
+            assertNotEquals(first.file, third.file);
+            assertArrayEquals(new byte[]{4,5,6}, Files.readAllBytes(third.file.toPath()));
+            assertArrayEquals(new byte[]{1,2,3}, Files.readAllBytes(first.file.toPath()));
+            Files.write(third.file.toPath(), new byte[]{9,9,9});
+            assertArrayEquals(new byte[]{4,5,6}, Files.readAllBytes(adapter.capture(scope).items.get(key).file.toPath()));
+        }
+        assertEquals(0, Objects.requireNonNull(a.stage.list()).length);
+    }
+
     @Test public void immutableSnapshotRejectsConcurrentLocalBytes()throws Exception{
         Access a=new Access();a.put(false,"TV/blob",new byte[]{0,-1,13});
         try(WebDavFileAdapter d=new WebDavFileAdapter(a)){WebDavSnapshot s=d.capture(EnumSet.of(WebDavModule.SPIDER));String key="file/shared/TV/blob";a.put(false,"TV/blob",new byte[]{5,6});assertArrayEquals(new byte[]{0,-1,13},Files.readAllBytes(s.items.get(key).file.toPath()));WebDavApplyResult r=d.apply(Collections.singletonMap(key,new WebDavItem(key,WebDavModule.SPIDER,new byte[]{7},0,"")),Collections.emptySet(),s);assertTrue(r.applied.isEmpty());assertFalse(r.warnings.isEmpty());assertArrayEquals(new byte[]{5,6},Files.readAllBytes(new File(a.shared,"TV/blob").toPath()));}

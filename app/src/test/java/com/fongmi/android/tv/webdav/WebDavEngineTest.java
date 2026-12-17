@@ -1665,6 +1665,225 @@ public class WebDavEngineTest {
         }
     }
 
+    private final javax.crypto.SecretKey replicaKey = generateReplicaKey();
+
+    private static javax.crypto.SecretKey generateReplicaKey() {
+        try {
+            javax.crypto.KeyGenerator generator = javax.crypto.KeyGenerator.getInstance("AES");
+            generator.init(256);
+            return generator.generateKey();
+        } catch (java.security.GeneralSecurityException error) { throw new AssertionError(error); }
+    }
+
+    private WebDavEngine bridgeEngine(File device, Cloud channel, Store store, String name) {
+        SyncReplicaStore replicas = new SyncReplicaStore(new File(device, "sync"), () -> replicaKey);
+        return new WebDavEngine(new File(device, name), store, channel.plainTransport(), new char[0], "b", replicas);
+    }
+
+    @Test public void bridgeSubsetRunPreservesOtherCompleteModulesAndRelaysHistoryDeletes() throws Exception {
+        try (Cloud peer = new Cloud(); Cloud dav = new Cloud()) {
+            Store source = new Store(), bridge = new Store(), destination = new Store();
+            File device = temp.newFolder();
+            File root = new File(device, "sync");
+            WebDavEngine a = plainEngine(temp.newFolder(), peer, source, "a");
+            WebDavEngine bPeer = bridgeEngine(device, peer, bridge, "peer");
+            WebDavEngine bDav = bridgeEngine(device, dav, bridge, "dav");
+            WebDavEngine c = plainEngine(temp.newFolder(), dav, destination, "c");
+            Set<WebDavModule> both = EnumSet.of(SETTINGS, HISTORY);
+            source.put(PREF, SETTINGS, "keep-me", 1);
+            source.put(REC, HISTORY, "ep1", 100);
+            assertSynced(a.run(both, NONE));
+            assertSynced(bPeer.run(both, NONE));
+            assertSynced(bDav.run(HISTORY_ONLY, NONE));
+            SyncReplicaStore store = new SyncReplicaStore(root, () -> replicaKey);
+            Set<WebDavModule> completed = store.load(UUID.randomUUID().toString(), () -> {}).complete;
+            assertTrue(completed.contains(SETTINGS));
+            assertTrue(completed.contains(HISTORY));
+            assertSynced(c.run(HISTORY_ONLY, NONE));
+            assertEquals("ep1", destination.value(REC));
+            String deleteId = UUID.randomUUID().toString();
+            source.events.put(deleteId, new WebDavJsonMaster.HistoryDeletion(deleteId, UUID.randomUUID().toString(), 0, "item", REC, "site", "vod", 200));
+            source.items.remove(REC);
+            assertSynced(a.run(HISTORY_ONLY, NONE));
+            assertSynced(bPeer.run(HISTORY_ONLY, NONE));
+            assertNull(bridge.value(REC));
+            assertTrue(bridge.events.containsKey(deleteId));
+            assertSynced(bDav.run(HISTORY_ONLY, NONE));
+            assertSynced(c.run(HISTORY_ONLY, NONE));
+            assertNull(destination.value(REC));
+            assertTrue(destination.events.containsKey(deleteId));
+            assertIdle(bDav, HISTORY_ONLY, dav, bridge);
+        }
+    }
+
+    @Test public void bridgeTamperingOrParallelRunCannotPublish() throws Exception {
+        try (Cloud dav = new Cloud()) {
+            File device = temp.newFolder();
+            File root = new File(device, "sync");
+            Store data = new Store();
+            data.put(PREF, SETTINGS, "base", 1);
+            WebDavEngine b = bridgeEngine(device, dav, data, "dav");
+            assertSynced(b.run(SETTINGS_ONLY, NONE));
+            SyncReplicaStore replica = new SyncReplicaStore(root, () -> replicaKey);
+            long seq = replica.load("", () -> {}).localSeq;
+            assertIdle(b, SETTINGS_ONLY, dav, data);
+            assertEquals(seq, replica.load("", () -> {}).localSeq);
+            data.put(PREF, SETTINGS, "edit", 2);
+            SyncCoordinator.exclusive(root, () -> {
+                assertThrows(IOException.class, () -> b.run(SETTINGS_ONLY, NONE));
+                return null;
+            });
+            File state = new File(root, "replica.enc");
+            byte[] bytes = java.nio.file.Files.readAllBytes(state.toPath());
+            assertFalse(new String(bytes, StandardCharsets.ISO_8859_1).contains(PREF));
+            bytes[bytes.length - 1] ^= 1;
+            java.nio.file.Files.write(state.toPath(), bytes);
+            WebDavDiagnostic tampered = assertThrows(WebDavDiagnostic.Failure.class,
+                    () -> b.run(SETTINGS_ONLY, NONE)).diagnostic;
+            assertEquals(WebDavDiagnostic.Stage.READ_LOCAL_STATE, tampered.stage);
+            assertEquals(1, dav.state(false).generation);
+        }
+    }
+
+    @Test public void bridgeRebuildUsesCurrentContentWithoutResurrectingOldFrontier() throws Exception {
+        try (Cloud dav = new Cloud()) {
+            Store store = new Store();
+            File device = temp.newFolder();
+            WebDavEngine engine = bridgeEngine(device, dav, store, "dav");
+            store.put(PREF, SETTINGS, "old", 1);
+            assertSynced(engine.run(SETTINGS_ONLY, NONE));
+            store.put(PREF, SETTINGS, "before loss", 2);
+            assertSynced(engine.run(SETTINGS_ONLY, NONE));
+            WebDavProtocolState.Version prior = dav.state(false).entries.get(PREF).versions.get(0);
+            dav.content.clear();
+            assertThrows(WebDavDiagnostic.Failure.class, () -> engine.run(SETTINGS_ONLY, NONE));
+            store.put(PREF, SETTINGS, "fresh", 2);
+            assertSynced(engine.rebuild(SETTINGS_ONLY));
+            WebDavProtocolState.Version current = dav.state(false).entries.get(PREF).versions.get(0);
+            assertTrue(WebDavProtocolState.dominates(current.clock, prior.clock));
+            assertIdle(engine, SETTINGS_ONLY, dav, store);
+            assertEquals("fresh", store.value(PREF));
+            assertEquals(1, dav.state(false).entries.get(PREF).versions.size());
+        }
+    }
+
+    @Test public void bridgeDoesNotReissueAfterSwitchingModulesOrPrivacyEpoch() throws Exception {
+        try (Cloud dav = new Cloud()) {
+            Store store = new Store();
+            File device = temp.newFolder();
+            WebDavEngine first = bridgeEngine(device, dav, store, "first");
+            store.put(PREF, SETTINGS, "old", 1);
+            assertSynced(first.run(SETTINGS_ONLY, NONE));
+            WebDavEngine next = bridgeEngine(device, dav, store, "new-epoch");
+            store.items.remove(PREF);
+            assertSynced(next.run(SETTINGS_ONLY, NONE));
+            assertEquals("old", store.value(PREF));
+            assertSynced(next.run(HISTORY_ONLY, NONE));
+            assertIdle(next, SETTINGS_ONLY, dav, store);
+        }
+    }
+
+    @Test public void bridgeNeverAdvancesOnUnconfirmedApplyOrStaleIdentity() throws Exception {
+        try (Cloud peer = new Cloud(); Cloud dav = new Cloud()) {
+            Store source = new Store(), bridge = new Store();
+            File device = temp.newFolder();
+            WebDavEngine b = bridgeEngine(device, peer, bridge, "peer");
+            source.put(PREF, SETTINGS, "only-source", 4);
+            assertSynced(plainEngine(temp.newFolder(), peer, source, "a").run(SETTINGS_ONLY, NONE));
+            bridge.skip = true;
+            assertFalse(b.run(SETTINGS_ONLY, NONE).success);
+            assertSynced(bridgeEngine(device, dav, bridge, "dav").run(SETTINGS_ONLY, NONE));
+            assertNull(dav.master(false));
+            bridge.skip = false;
+            assertSynced(b.run(SETTINGS_ONLY, NONE));
+            bridge.binding = "restored";
+            bridge.items.remove(PREF);
+            assertEquals(0, b.run(SETTINGS_ONLY, NONE).uploaded);
+            assertEquals("only-source", bridge.value(PREF));
+        }
+    }
+
+    @Test public void bridgePreservesOriginalOperationAfterRestart() throws Exception {
+        try (Cloud peer = new Cloud(); Cloud dav = new Cloud()) {
+            Store source = new Store(), bridge = new Store(), destination = new Store();
+            source.put(PREF, SETTINGS, "shared", 42);
+            assertSynced(plainEngine(temp.newFolder(), peer, source, "a").run(SETTINGS_ONLY, NONE));
+            WebDavProtocolState.Version original = peer.state(false).entries.get(PREF).versions.get(0);
+            File device = temp.newFolder();
+            assertSynced(bridgeEngine(device, peer, bridge, "peer").run(SETTINGS_ONLY, NONE));
+            assertSynced(bridgeEngine(device, dav, bridge, "dav").run(SETTINGS_ONLY, NONE));
+            WebDavProtocolState.Version forwarded = dav.state(false).entries.get(PREF).versions.get(0);
+            assertEquals(original.clock, forwarded.clock);
+            assertEquals(original.id, forwarded.id);
+            assertSynced(plainEngine(temp.newFolder(), dav, destination, "c").run(SETTINGS_ONLY, NONE));
+            assertEquals("shared", destination.value(PREF));
+            assertIdle(bridgeEngine(device, dav, bridge, "dav"), SETTINGS_ONLY, dav, bridge);
+        }
+    }
+
+    @Test public void bridgeRelaysDeleteAndRecreateWithoutEcho() throws Exception {
+        try (Cloud peer = new Cloud(); Cloud dav = new Cloud()) {
+            Store source = new Store(), bridge = new Store(), destination = new Store();
+            WebDavEngine a = plainEngine(temp.newFolder(), peer, source, "a");
+            File device = temp.newFolder();
+            WebDavEngine bIn = bridgeEngine(device, peer, bridge, "peer");
+            WebDavEngine bOut = bridgeEngine(device, dav, bridge, "dav");
+            WebDavEngine c = plainEngine(temp.newFolder(), dav, destination, "c");
+            for (String value : Arrays.asList(large("off-line"), null, "recreated")) {
+                if (value == null) source.items.remove(PREF);
+                else source.put(PREF, SETTINGS, value, 1);
+                assertSynced(a.run(SETTINGS_ONLY, NONE));
+                assertSynced(bIn.run(SETTINGS_ONLY, NONE));
+                assertSynced(bOut.run(SETTINGS_ONLY, NONE));
+                assertSynced(c.run(SETTINGS_ONLY, NONE));
+                assertEquals(value, destination.value(PREF));
+                WebDavProtocolState.Version original = peer.state(false).entries.get(PREF).versions.get(0);
+                WebDavProtocolState.Version sent = dav.state(false).entries.get(PREF).versions.get(0);
+                assertEquals(original.id, sent.id);
+                assertEquals(original.clock, sent.clock);
+                assertIdle(bIn, SETTINGS_ONLY, peer, bridge);
+                assertIdle(bOut, SETTINGS_ONLY, dav, bridge);
+            }
+        }
+    }
+
+    @Test public void bridgeMergesConcurrentEditsThenLocalChangeObservesBoth() throws Exception {
+        try (Cloud peer = new Cloud(); Cloud dav = new Cloud()) {
+            Store source = new Store(), bridge = new Store(), destination = new Store();
+            WebDavEngine a = plainEngine(temp.newFolder(), peer, source, "a");
+            File device = temp.newFolder();
+            WebDavEngine bIn = bridgeEngine(device, peer, bridge, "peer");
+            WebDavEngine bOut = bridgeEngine(device, dav, bridge, "dav");
+            WebDavEngine c = plainEngine(temp.newFolder(), dav, destination, "c");
+            source.put(PREF, SETTINGS, "left", 10);
+            destination.put(PREF, SETTINGS, "right", 20);
+            assertSynced(a.run(SETTINGS_ONLY, NONE));
+            assertSynced(c.run(SETTINGS_ONLY, NONE));
+            assertSynced(bIn.run(SETTINGS_ONLY, NONE));
+            assertSynced(bOut.run(SETTINGS_ONLY, NONE));
+            assertEquals("right", bridge.value(PREF));
+            assertSynced(bIn.run(SETTINGS_ONLY, NONE));
+            assertSynced(a.run(SETTINGS_ONLY, NONE));
+            assertEquals("right", source.value(PREF));
+            assertEquals(idsOf(dav), idsOf(peer));
+            assertIdle(bOut, SETTINGS_ONLY, dav, bridge);
+            bridge.put(PREF, SETTINGS, "new edit", 0);
+            assertSynced(bIn.run(SETTINGS_ONLY, NONE));
+            assertSynced(bOut.run(SETTINGS_ONLY, NONE));
+            assertEquals(idsOf(dav), idsOf(peer));
+            assertEquals(1, idsOf(dav).size());
+            assertEquals(3, dav.state(false).entries.get(PREF).versions.get(0).clock.size());
+            assertSynced(c.run(SETTINGS_ONLY, NONE));
+            assertEquals("new edit", destination.value(PREF));
+        }
+    }
+
+    private static Set<String> idsOf(Cloud cloud) throws Exception {
+        Set<String> ids = new HashSet<>();
+        for (WebDavProtocolState.Version v : cloud.state(false).entries.get(PREF).versions) ids.add(v.id);
+        return ids;
+    }
+
     private static String large(String prefix) { return prefix + String.join("", Collections.nCopies(8193, "x")); }
 
     private WebDavEngine plainEngine(File directory, Cloud cloud, Store store, String actor) throws IOException {
