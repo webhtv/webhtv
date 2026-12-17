@@ -69,6 +69,36 @@ public class PushParserTest {
     }
 
     @Test
+    public void fromTextKeepsEd2kWithSpacesInFileName() {
+        String url = "ed2k://|file|彼女×彼女×彼女～三姉妹とのドキドキ共同生活～ 02 都会はトイレ、保健室、メイドパラダイス 4K+120FPS.mkv|2792587122|D9637A2C5CEE0302C7BC0C84FC358E25|/";
+
+        PushParser.Parsed parsed = PushParser.fromText(url);
+
+        assertEquals(url, parsed.getUrl());
+        assertEquals("", parsed.getTitle());
+    }
+
+    @Test
+    public void fromTextSniffsEd2kWithSpacesFromFreeText() {
+        String url = "ed2k://|file|彼女×彼女×彼女～三姉妹とのドキドキ共同生活～ 02 都会はトイレ、保健室、メイドパラダイス 4K+120FPS.mkv|2792587122|D9637A2C5CEE0302C7BC0C84FC358E25|/";
+
+        PushParser.Parsed parsed = PushParser.fromText("分享 " + url + " 你看看");
+
+        assertEquals(url, parsed.getUrl());
+        assertEquals("", parsed.getTitle());
+    }
+
+    @Test
+    public void fromTextStillStripsPipesAfterEd2kLink() {
+        String url = "ed2k://|file|movie with spaces.mkv|123|D9637A2C5CEE0302C7BC0C84FC358E25|/";
+
+        PushParser.Parsed parsed = PushParser.fromText("推送 " + url + " | 电影标题");
+
+        assertEquals(url, parsed.getUrl());
+        assertEquals("电影标题", parsed.getTitle());
+    }
+
+    @Test
     public void fromTextStripsPushScheme() {
         PushParser.Parsed parsed = PushParser.fromText("push://https://cdn.test/movie.mp4|莫离");
 

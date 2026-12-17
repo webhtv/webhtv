@@ -6,7 +6,8 @@ import java.util.regex.Pattern;
 
 public final class PushParser {
 
-    private static final Pattern PUSH_URL = Pattern.compile("(https?|thunder|magnet|ed2k|video):\\S+");
+    private static final Pattern PUSH_URL = Pattern.compile("(?i)(https?|thunder|magnet|video):\\S+");
+    private static final Pattern ED2K_URL = Pattern.compile("(?i)ed2k://\\|file\\|.*?\\|\\d+\\|[0-9a-f]{32}\\|/?");
     private static final Pattern COMMON_HEADER = Pattern.compile("(?i)^(user-agent|referer|referrer|cookie|origin|authorization|range|accept|content-type)\\s*[:=].+");
     private static final Pattern NETWORK_LOCATION = Pattern.compile("(?i)^(https?|file|content|smb|nfs|ftp|rtsp|video)://\\S+$");
     private static final Pattern WINDOWS_PATH = Pattern.compile("(?i)^[a-z]:[\\\\/].+");
@@ -30,6 +31,16 @@ public final class PushParser {
     private static Parsed splitTitle(String text) {
         String value = clean(text);
         if (isStructured(value)) return new Parsed(value, "");
+        Matcher ed2k = ED2K_URL.matcher(value);
+        if (ed2k.find()) {
+            String url = clean(value.substring(0, ed2k.end()));
+            String rest = clean(value.substring(ed2k.end()));
+            if (rest.startsWith("|")) {
+                String title = clean(rest.substring(1));
+                if (isTitleSuffix(title)) return new Parsed(url, title);
+            }
+            return new Parsed(value, "");
+        }
         int index = value.lastIndexOf('|');
         if (index <= 0 || index >= value.length() - 1) return new Parsed(value, "");
         String url = clean(value.substring(0, index));
@@ -56,8 +67,12 @@ public final class PushParser {
 
     private static String sniffUrl(String value) {
         if (isStructured(value)) return value;
-        Matcher matcher = PUSH_URL.matcher(value);
-        return matcher.find() ? matcher.group(0) : value;
+        Matcher push = PUSH_URL.matcher(value);
+        Matcher ed2k = ED2K_URL.matcher(value);
+        boolean hasPush = push.find();
+        boolean hasEd2k = ed2k.find();
+        if (hasEd2k && (!hasPush || ed2k.start() < push.start())) return ed2k.group(0);
+        return hasPush ? push.group(0) : value;
     }
 
     private static boolean isStructured(String value) {
