@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.server;
 
+import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.player.PlaybackRouteRegistry;
 import com.fongmi.android.tv.utils.Task;
@@ -11,6 +12,7 @@ public class Server {
     private volatile PlaybackService service;
     private volatile Nano nano;
     private volatile boolean manage;
+    private Process mesh;
     private PlaybackRouteRegistry.Registration routeRegistration;
 
     private static class Loader {
@@ -49,6 +51,22 @@ public class Server {
         return "http://" + (local ? "127.0.0.1" : Util.getIp()) + ":" + Proxy.getPort();
     }
 
+    public synchronized int startLanMesh(Process handler) {
+        java.util.Objects.requireNonNull(handler);
+        start();
+        if (nano == null) return 0;
+        mesh = handler;
+        nano.setMesh(handler);
+        return nano.getListeningPort();
+    }
+
+    public synchronized void stopLanMesh(Process handler) {
+        if (mesh != handler) return;
+        mesh = null;
+        if (nano != null) nano.setMesh(null);
+        if (!manage && service == null) stop();
+    }
+
     public synchronized void startManage() {
         manage = true;
         start();
@@ -78,7 +96,7 @@ public class Server {
     public void stop() {
         Task.execute(() -> {
             synchronized (this) {
-                if (manage || service != null) return;
+                if (mesh != null || manage || service != null) return;
                 if (nano != null) nano.stop();
                 nano = null;
                 if (routeRegistration != null) routeRegistration.close();

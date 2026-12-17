@@ -33,6 +33,11 @@ public class Nano extends NanoHTTPD {
     private static final String INDEX = "index.html";
 
     private List<Process> process;
+    private volatile Process mesh;
+
+    public void setMesh(Process handler) {
+        mesh = handler;
+    }
 
     public Nano(int port) {
         super(port);
@@ -76,6 +81,15 @@ public class Nano extends NanoHTTPD {
     @Override
     public Response serve(IHTTPSession session) {
         String url = session.getUri().trim();
+        if (meshRoute(url)) {
+            Process handler = mesh;
+            Response response = handler != null && handler.isRequest(session, url)
+                    ? handler.doResponse(session, url, java.util.Collections.emptyMap())
+                    : error(Response.Status.NOT_FOUND, "");
+            response.addHeader("Cache-Control", "no-store");
+            response.closeConnection(true);
+            return response;
+        }
         Map<String, String> files = new HashMap<>();
         if (session.getMethod() == Method.POST && shouldParseBody(url)) parse(session, files);
         if (shouldLogRequest(url)) SpiderDebug.log("server", "%s %s params=%s", session.getMethod(), url, session.getParms());
@@ -85,7 +99,12 @@ public class Nano extends NanoHTTPD {
         return getAssets(url.substring(1));
     }
 
+    private static boolean meshRoute(String url) {
+        return url.equals("/p2p") || url.startsWith("/p2p/");
+    }
+
     private boolean shouldParseBody(String url) {
+        if (meshRoute(url)) return false;
         return !"/api/playback/progress".equals(url)
                 && !"/api/playback/progress/batch".equals(url)
                 && !"/api/playback/progress/delete".equals(url)
@@ -95,7 +114,7 @@ public class Nano extends NanoHTTPD {
     }
 
     private boolean shouldLogRequest(String url) {
-        return !url.startsWith("/debug/");
+        return !meshRoute(url) && !url.startsWith("/debug/");
     }
 
     private void parse(IHTTPSession session, Map<String, String> files) {
