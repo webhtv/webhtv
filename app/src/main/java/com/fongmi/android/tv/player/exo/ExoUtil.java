@@ -262,6 +262,12 @@ public class ExoUtil {
                 mediaClock);
     }
 
+    public record PlayerComponents(
+            ExoPlayer player,
+            LoadControl loadControl,
+            BandwidthMeter bandwidthMeter,
+            RenderersFactory renderersFactory) {}
+
     public static ExoPlayer buildPlayer(
             int decode,
             Player.Listener listener,
@@ -280,6 +286,42 @@ public class ExoUtil {
     }
 
     public static ExoPlayer buildPlayer(
+            int decode,
+            Player.Listener listener,
+            boolean tunnelingFallbackAttempted,
+            @Nullable ExoDecoderRuntimeSession decoderRuntimeSession,
+            ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
+            @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
+            @Nullable ExoAssSession assSession,
+            @Nullable ExoSubtitleSession subtitleSession,
+            @Nullable PlaybackMediaSignalHub mediaSignals,
+            @Nullable PlaybackMediaClock mediaClock,
+            boolean decoderPrewarmingEnabled) {
+        return buildPlayerComponents(
+                decode, listener, tunnelingFallbackAttempted, decoderRuntimeSession,
+                frameSchedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy,
+                assSession, subtitleSession, mediaSignals, mediaClock, decoderPrewarmingEnabled).player();
+    }
+
+    public static PlayerComponents buildPlayerComponents(
+            int decode,
+            Player.Listener listener,
+            boolean tunnelingFallbackAttempted,
+            @Nullable ExoDecoderRuntimeSession decoderRuntimeSession,
+            ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
+            @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
+            @Nullable ExoAssSession assSession,
+            @Nullable ExoSubtitleSession subtitleSession,
+            boolean decoderPrewarmingEnabled) {
+        return buildPlayerComponents(
+                decode, listener, tunnelingFallbackAttempted, decoderRuntimeSession,
+                frameSchedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy,
+                assSession, subtitleSession, null, null, decoderPrewarmingEnabled);
+    }
+
+    public static PlayerComponents buildPlayerComponents(
             int decode,
             Player.Listener listener,
             boolean tunnelingFallbackAttempted,
@@ -315,19 +357,25 @@ public class ExoUtil {
         // Install the primary ASS observer before appending the independent secondary renderer.
         if (subtitleSession != null) renderersFactory = subtitleSession.wrapRenderersFactory(renderersFactory);
         ShortTailListener shortTailListener = new ShortTailListener();
+        LoadControl loadControl;
+        if (PlaybackPerformanceSetting.isHighBufferEnabled()) {
+            loadControl = buildEnhancedLoadControl(shortTailListener);
+        } else {
+            ExoPlaybackDiagnostics.logDefaultLoadControl(PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO));
+            loadControl = new DefaultLoadControl();
+        }
+        loadControl = ExoOffsetPreloader.withBoundedOffsetPreloading(loadControl);
+        BandwidthMeter bandwidthMeter = PlaybackPerformanceSetting.isBandwidthMeterEnabled()
+                ? (automaticBandwidth ? buildAutomaticBandwidthMeter(App.get()) : buildEnhancedBandwidthMeter(App.get()))
+                : DefaultBandwidthMeter.getSingletonInstance(App.get());
         ExoPlayer.Builder builder = new ExoPlayer.Builder(App.get())
                 .setTrackSelector(subtitleSession == null ? trackSelector : subtitleSession.wrapTrackSelector(trackSelector))
                 .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(buildMediaSourceFactory(
                         dolbyVisionPlaybackState, assSession))
+                .setLoadControl(loadControl)
+                .setBandwidthMeter(bandwidthMeter)
                 .setVideoChangeFrameRateStrategy(ExoPerformanceSetting.getFrameRateStrategy());
-        if (PlaybackPerformanceSetting.isHighBufferEnabled()) builder.setLoadControl(buildEnhancedLoadControl(shortTailListener));
-        else ExoPlaybackDiagnostics.logDefaultLoadControl(PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO));
-        if (PlaybackPerformanceSetting.isBandwidthMeterEnabled()) {
-            builder.setBandwidthMeter(automaticBandwidth
-                    ? buildAutomaticBandwidthMeter(App.get())
-                    : buildEnhancedBandwidthMeter(App.get()));
-        }
         if (schedulingSettings.dynamicSchedulingEnabled()) {
             builder.experimentalSetDynamicSchedulingEnabled(true);
         }
@@ -357,7 +405,7 @@ public class ExoUtil {
         player.setHandleAudioBecomingNoisy(true);
         player.setPlayWhenReady(true);
         player.addListener(listener);
-        return player;
+        return new PlayerComponents(player, loadControl, bandwidthMeter, renderersFactory);
     }
 
     static RenderersFactory withAssObserver(RenderersFactory factory, @Nullable ExoAssSession session) {

@@ -18,6 +18,23 @@ public final class NextEpisodePolicy {
     private long leadMs = 27_000;
     private long observedResolveMs = -1;
     private int projections;
+    private boolean alwaysPreload;
+
+    public NextEpisodePolicy() {
+        this(false);
+    }
+
+    public NextEpisodePolicy(boolean alwaysPreload) {
+        this.alwaysPreload = alwaysPreload;
+    }
+
+    public synchronized void setAlwaysPreload(boolean alwaysPreload) {
+        this.alwaysPreload = alwaysPreload;
+    }
+
+    public synchronized boolean isAlwaysPreload() {
+        return alwaysPreload;
+    }
 
     public synchronized Decision evaluate(Sample sample, boolean active, long startBy,
                                           boolean projected, boolean mpv) {
@@ -41,18 +58,18 @@ public final class NextEpisodePolicy {
         if (denial != null) {
             healthySince = -1;
             runwayEntered = false;
-            if (active) cooldownUntil = Math.max(cooldownUntil, sample.now() + 5_000);
+            if (active) cooldownUntil = Math.max(cooldownUntil, sample.now() + (alwaysPreload ? 2_000 : 5_000));
             return new Decision(active ? Action.CANCEL : Action.WAIT, denial);
         }
         runwayEntered = true;
         if (healthySince < 0) healthySince = sample.now();
-        long steady = sample.fullTail() ? clamp(sample.duration() / 10, 250, 1_000) : 2_000;
+        long steady = sample.fullTail() ? clamp(sample.duration() / 10, 250, 1_000) : (alwaysPreload ? 1_000 : 2_000);
         if (active) return new Decision(Action.WAIT, "in_flight");
         if (sample.now() < cooldownUntil || sample.now() - healthySince < steady)
             return new Decision(Action.WAIT, "waiting_steady_foreground");
-        if (played < actualPlayingThresholdMs(sample.duration()))
+        if (!alwaysPreload && played < actualPlayingThresholdMs(sample.duration()))
             return new Decision(Action.WAIT, "waiting_actual_playback");
-        if (attempts == 0) return new Decision(Action.RESOLVE, "resolving_early");
+        if (attempts == 0) return new Decision(Action.RESOLVE, alwaysPreload ? "resolving_always" : "resolving_early");
         double remaining = wallTime(sample.duration() - sample.position(), sample.speed());
         boolean coversStart = NextEpisodeResolution.canStartBy(startBy, sample.now(), remaining);
         if (attempts < 2 && !lateUsed && remaining <= leadMs && !coversStart)
@@ -78,7 +95,7 @@ public final class NextEpisodePolicy {
         previousPlaying = false;
         healthySince = -1;
         runwayEntered = false;
-        cooldownUntil = Math.max(cooldownUntil, now + 5_000);
+        cooldownUntil = Math.max(cooldownUntil, now + (alwaysPreload ? 2_000 : 5_000));
     }
     public synchronized long playedMs() { return played; }
     public synchronized int attempts() { return attempts; }

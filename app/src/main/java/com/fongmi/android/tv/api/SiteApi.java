@@ -67,6 +67,9 @@ public class SiteApi {
     private static final Map<PreparedVodPlayer, LocalProxyPreloadPolicy.Origin> LOCAL_PROXY_RAW = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final Map<PreparedVodPlayer, LocalProxyPreloadTask> LOCAL_PROXY_TASKS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final Map<Result, PreparedVodPlayer> LOCAL_QUEUE_SOURCES = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final Map<PreparedVodPlayer, String> EXTERNAL_LOOPBACK_RAW = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final java.util.concurrent.atomic.AtomicBoolean JAR_PRELOAD_ACTIVE = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final long JAR_PRELOAD_TIMEOUT_MS = 15_000L;
 
     public static boolean usesPreparedTransport(@Nullable Result result) {
         return PREPARED_MEDIA.containsKey(result);
@@ -450,10 +453,12 @@ public class SiteApi {
         if (PUSH.equals(key) && (site.isEmpty() || isLocalFileUrl(requestId))) return pushPlayer(flag, requestId, playerType, source);
         Result preparedResult = prepared == null ? null : Result.fromJson(prepared.raw());
         LocalProxyPreloadPolicy.Origin proxyOrigin = prepared == null ? null : LOCAL_PROXY_RAW.get(prepared);
+        String externalLoopbackOrigin = prepared == null ? null : EXTERNAL_LOOPBACK_RAW.get(prepared);
         boolean usePrepared = prepared != null && !PUSH.equals(key)
                 && com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
                 && prepared.matches(site, key, flag, id, playerType)
                 && (proxyOrigin != null && isPreparedLocalProxyOrigin(prepared, proxyOrigin)
+                || externalLoopbackOrigin != null && isPreparedExternalLoopbackOrigin(preparedResult, flag, externalLoopbackOrigin)
                 || isSafeRawPreparedResult(preparedResult, flag));
         if (!usePrepared) releaseLocalProxyPrepared(prepared);
         if (site.getType() == 3) {
@@ -918,6 +923,195 @@ public class SiteApi {
         Site site = VodConfig.get().getSite(key);
         return !WebHomeInlineVodStore.KEY.equals(key) && site.getType() == 3
                 && site.getApi().contains(".py") && site.getPlayUrl().isEmpty();
+    }
+
+    public static boolean supportsJarPreload(String key) {
+        Site site = VodConfig.get().getSite(key);
+        return !WebHomeInlineVodStore.KEY.equals(key)
+                && BaseLoader.get().supportsJarPreload(site)
+                && site.getPlayUrl().isEmpty();
+    }
+
+    @Nullable
+    public static String externalLoopbackOrigin(@Nullable String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank() || MediaSourceFactory.isConcatenatingUrl(rawUrl)) return null;
+        HttpUrl url = HttpUrl.parse(rawUrl);
+        if (url == null || !url.username().isEmpty() || !url.password().isEmpty()) return null;
+        String scheme = url.scheme();
+        if (!"http".equals(scheme) && !"https".equals(scheme)) return null;
+        String host = url.host();
+        boolean loopback = "127.0.0.1".equals(host) || "localhost".equals(host) || "::1".equals(host);
+        if (!loopback || url.port() <= 0) return null;
+        return scheme + "://" + host + ":" + url.port();
+    }
+
+    public static boolean isExternalLoopbackPreparedResult(@Nullable PreparedVodPlayer prepared) {
+        return prepared != null && EXTERNAL_LOOPBACK_RAW.containsKey(prepared);
+    }
+
+    @Nullable
+    public static String preparedExternalLoopbackOrigin(@Nullable PreparedVodPlayer prepared) {
+        return prepared == null ? null : EXTERNAL_LOOPBACK_RAW.get(prepared);
+    }
+
+    public static boolean isFileUrl(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) return false;
+        android.net.Uri uri = android.net.Uri.parse(raw);
+        return "file".equalsIgnoreCase(uri.getScheme()) || "content".equalsIgnoreCase(uri.getScheme());
+    }
+
+    private static boolean isPreparedExternalLoopbackOrigin(@Nullable Result result, String flag, @Nullable String expectedOrigin) {
+        if (expectedOrigin == null || !hasMatchingPreparedResult(result, flag) || result.getUrl().getValues().isEmpty()) return false;
+        String real = result.getPlayUrl() + result.getUrl().v();
+        return expectedOrigin.equals(externalLoopbackOrigin(real));
+    }
+
+    private static boolean isJarPreloadCanceled(@Nullable java.util.function.BooleanSupplier canceled) {
+        if (canceled == null) return false;
+        try { return canceled.getAsBoolean(); } catch (RuntimeException ignored) { return true; }
+    }
+
+    @Nullable
+    public static String resolveJarPlayerContentForPreload(java.util.concurrent.Callable<String> task, @Nullable java.util.function.BooleanSupplier canceled, long timeoutMs) {
+        long boundedTimeoutMs = Math.min(timeoutMs, JAR_PRELOAD_TIMEOUT_MS);
+        if (task == null || boundedTimeoutMs <= 0L || isJarPreloadCanceled(canceled)) return null;
+        if (!JAR_PRELOAD_ACTIVE.compareAndSet(false, true)) return null;
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<String> value = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                if (!isJarPreloadCanceled(canceled)) value.set(task.call());
+            } catch (Throwable failure) {
+                SpiderDebug.log("exo-next-episode", "actor=prepare phase=jar_resolve_failed error=%s", failure.getClass().getSimpleName());
+            } finally {
+                JAR_PRELOAD_ACTIVE.set(false);
+                done.countDown();
+            }
+        }, "jar-preload-resolve");
+        worker.setDaemon(true);
+        try {
+            worker.start();
+        } catch (Throwable failure) {
+            JAR_PRELOAD_ACTIVE.set(false);
+            return null;
+        }
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(boundedTimeoutMs);
+        while (true) {
+            if (Thread.currentThread().isInterrupted() || isJarPreloadCanceled(canceled)) {
+                worker.interrupt();
+                return null;
+            }
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0L) {
+                worker.interrupt();
+                SpiderDebug.log("exo-next-episode", "actor=prepare phase=jar_resolve_timeout timeoutMs=%d", boundedTimeoutMs);
+                return null;
+            }
+            long waitNanos = Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(50));
+            try {
+                if (done.await(waitNanos, TimeUnit.NANOSECONDS)) {
+                    if (isJarPreloadCanceled(canceled)) return null;
+                    return value.get();
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                worker.interrupt();
+                return null;
+            }
+        }
+    }
+
+    @Nullable
+    public static PreparedVodPlayer preloadJarPlayer(String key, String flag, String id, @Nullable String currentUri) {
+        return preloadJarPlayer(key, flag, id, currentUri, () -> false);
+    }
+
+    @Nullable
+    public static PreparedVodPlayer preloadJarPlayer(String key, String flag, String id, @Nullable String currentUri,
+                                                     @Nullable java.util.function.BooleanSupplier canceled) {
+        Site site = VodConfig.get().getSite(key);
+        if (!BaseLoader.get().supportsJarPreload(site) || !site.getPlayUrl().isEmpty()) return null;
+        String revision = BaseLoader.currentPreloadRevision(site);
+        if (revision == null) return null;
+        String api = site.getApi();
+        String ext = site.getExt();
+        int cid = VodConfig.getCid();
+        Map<String, String> headers = Map.copyOf(site.getHeader());
+        List<String> vipFlags = List.copyOf(VodConfig.get().getFlags());
+        String raw = resolveJarPlayerContentForPreload(
+                () -> site.recent().spider().playerContent(flag, id, vipFlags),
+                canceled == null ? () -> false : canceled,
+                JAR_PRELOAD_TIMEOUT_MS);
+        if (Thread.currentThread().isInterrupted() || isJarPreloadCanceled(canceled) || raw == null || raw.isBlank() || raw.length() > 128 * 1024) {
+            queueProbe(PreparedResultRejection.WORKER_RESULT_UNAVAILABLE);
+            return null;
+        }
+        long created = SystemClock.elapsedRealtime();
+        Result result = Result.fromJson(raw);
+        if (!hasMatchingPreparedResult(result, flag) || result.getUrl().getValues().isEmpty()) return null;
+        String realUrl = result.getRealUrl();
+        if (realUrl == null || realUrl.isBlank()) return null;
+        if (currentUri != null && !currentUri.isBlank() && realUrl.equals(currentUri)) {
+            SpiderDebug.log("exo-next-episode", "actor=prepare phase=jar_rejected reason=same_url_as_current");
+            return null;
+        }
+        String loopbackOrigin = externalLoopbackOrigin(realUrl);
+        if (loopbackOrigin == null && !isSafeRawPreparedResult(result, flag)) return null;
+        var prepared = new PreparedVodPlayer(site, 3, key, api, ext, flag, id, cid, headers, vipFlags, created, raw, null, revision);
+        RAW_ONLY_PREPARED.put(prepared, true);
+        if (loopbackOrigin != null) {
+            EXTERNAL_LOOPBACK_RAW.put(prepared, loopbackOrigin);
+            SpiderDebug.log("exo-next-episode", "actor=prepare phase=jar_loopback_resolved");
+        } else {
+            SpiderDebug.log("exo-next-episode", "actor=prepare phase=jar_remote_resolved");
+        }
+        return prepared.matches(VodConfig.get().getSite(key), key, flag, id, PlayerSetting.EXO) ? prepared : null;
+    }
+
+    @Nullable
+    public static PreparedVodPlayer preloadDirectPlayer(String key, String flag, String id) {
+        Result direct = directPlayerContentForPreload(key, flag, id);
+        if (direct.getUrl().isEmpty()) return null;
+        Site site = VodConfig.get().getSite(key);
+        String revision = BaseLoader.currentPreloadRevision(site);
+        if (revision == null) return null;
+        String raw = App.gson().toJson(direct);
+        var prepared = new PreparedVodPlayer(site, site.getType(), key, site.getApi(), site.getExt(),
+                flag, id, VodConfig.getCid(), Map.copyOf(site.getHeader()), List.copyOf(VodConfig.get().getFlags()),
+                SystemClock.elapsedRealtime(), raw, null, revision);
+        String loopbackOrigin = externalLoopbackOrigin(direct.getRealUrl());
+        if (loopbackOrigin != null) {
+            EXTERNAL_LOOPBACK_RAW.put(prepared, loopbackOrigin);
+        }
+        return prepared.matches(site, key, flag, id, PlayerSetting.EXO) ? prepared : null;
+    }
+
+    /** Builds a validated Result for Exo PreloadMediaSource offset preloading (remote or verified loopback). */
+    @Nullable
+    public static Result prepareOffsetPreloadResult(@Nullable PreparedVodPlayer prepared) {
+        if (prepared == null || !matchesQueuedExoVodScope(prepared)) return null;
+        if (LOCAL_PROXY_TASKS.containsKey(prepared)) return prepareLocalProxyQueueResult(prepared);
+        Result result = Result.fromJson(prepared.raw());
+        if (!hasDirectPreparedFields(result, prepared.flag()) || result.hasPosition()) return null;
+        String realUrl = result.getRealUrl();
+        if (realUrl == null || realUrl.isBlank()) return null;
+        String loopbackOrigin = EXTERNAL_LOOPBACK_RAW.get(prepared);
+        if (loopbackOrigin != null) {
+            if (!loopbackOrigin.equals(externalLoopbackOrigin(realUrl))) return null;
+            result.setKey(prepared.key());
+            result.setHeader(prepared.headers());
+            return result;
+        }
+        HttpUrl url = preparedHttpUrl(realUrl);
+        if (!isSafePreparedTarget(url)) return null;
+        var verified = prepared.verifiedMedia();
+        if (verified != null && verified.url().equals(url)) {
+            result.setFormat(verified.detection().format());
+        }
+        result.setKey(prepared.key());
+        result.setHeader(prepared.headers());
+        PREPARED_MEDIA.put(result, true);
+        return result;
     }
 
     @Nullable

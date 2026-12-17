@@ -38,6 +38,7 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
 import com.fongmi.android.tv.player.PlaybackOwnershipKeys;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.TimeshiftPlayer;
 import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.player.media.ArtworkBitmapLoader;
 import com.fongmi.android.tv.player.lyrics.DesktopLyricsWindow;
@@ -90,6 +91,7 @@ private AudioHistory.Record audioHistoryRecord;
     private PlayerManager player;
     private String navigationKey;
     private Player exoPlayer;
+    private TimeshiftPlayer timeshiftPlayer;
 
     public static boolean isRunning() {
         return running;
@@ -229,7 +231,8 @@ private AudioHistory.Record audioHistoryRecord;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "service player ready cost=%dms", System.currentTimeMillis() - start);
         exoPlayer = player.getPlayer();
         exoPlayer.addListener(listener);
-        session = new MediaLibrarySession.Builder(this, wrap(exoPlayer), this)
+        timeshiftPlayer = new TimeshiftPlayer(wrap(exoPlayer), player.getTimeshift());
+        session = new MediaLibrarySession.Builder(this, timeshiftPlayer, this)
                 .setBitmapLoader(new CacheBitmapLoader(new ArtworkBitmapLoader(this)))
                 .build();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-flow", "service session ready cost=%dms", System.currentTimeMillis() - start);
@@ -669,6 +672,18 @@ private AudioHistory.Record audioHistoryRecord;
             }
 
             @Override
+            public void seekToDefaultPosition() {
+                traceSessionSeek(androidx.media3.common.C.TIME_UNSET, androidx.media3.common.C.INDEX_UNSET);
+                super.seekToDefaultPosition();
+            }
+
+            @Override
+            public void seekToDefaultPosition(int mediaItemIndex) {
+                traceSessionSeek(androidx.media3.common.C.TIME_UNSET, mediaItemIndex);
+                super.seekToDefaultPosition(mediaItemIndex);
+            }
+
+            @Override
             public void setMediaItem(@NonNull MediaItem item) {
                 interceptItem(item, 0);
             }
@@ -808,12 +823,23 @@ private AudioHistory.Record audioHistoryRecord;
     }
 
     @Override
+    public void onTimeshiftChanged() {
+        if (timeshiftPlayer != null) timeshiftPlayer.refresh();
+        playerCallbacks.forEach(PlayerCallback::onTimeshiftChanged);
+    }
+
+    @Override
     public void onPlayerRebuild(Player newPlayer, boolean resetVideoSurface) {
         exoPlayer.removeListener(listener);
         exoPlayer = newPlayer;
         exoPlayer.addListener(listener);
         PlaybackEventCollector.get().setPlayer(player);
-        if (session != null) session.setPlayer(wrap(newPlayer));
+        if (timeshiftPlayer != null) {
+            timeshiftPlayer.updatePlayer(wrap(newPlayer));
+        } else if (session != null) {
+            timeshiftPlayer = new TimeshiftPlayer(wrap(newPlayer), player.getTimeshift());
+            session.setPlayer(timeshiftPlayer);
+        }
         playerCallbacks.forEach(callback -> callback.onPlayerRebuild(newPlayer, resetVideoSurface));
     }
 
@@ -930,6 +956,9 @@ public void onIsPlayingChanged(boolean isPlaying) {
         }
 
         default void onSubtitleSelected(Sub sub) {
+        }
+
+        default void onTimeshiftChanged() {
         }
 
         default void onPlayerRebuild(Player player, boolean resetVideoSurface) {

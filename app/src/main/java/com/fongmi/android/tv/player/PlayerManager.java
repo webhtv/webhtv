@@ -234,6 +234,7 @@ public class PlayerManager implements ParseCallback {
     private final PlaybackMediaClock mediaClock = new PlaybackMediaClock(500L);
     private final PlaybackMediaSessionController mediaSession =
             new PlaybackMediaSessionController(mediaSignals, mediaClock);
+    private final TimeshiftPlayback timeshift;
     private final DynamicLutEffect dynamicLutEffect;
     private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener;
     private final BroadcastReceiver noisyReceiver;
@@ -352,6 +353,7 @@ public class PlayerManager implements ParseCallback {
     private boolean pendingLutPreview;
     private boolean waitingLutBeforePlay;
     private boolean playWhenReady = true;
+    private long manualEpisodeStartExpiresAt;
     private boolean lutWarmupRecoveryActive;
     private boolean lutWarmupRefreshRequested;
     private boolean lutWarmupReloadPreviewPending;
@@ -477,6 +479,7 @@ public class PlayerManager implements ParseCallback {
         mediaSession.begin(0L);
         this.engine = buildEngine(playerType, PlayerEngine.HARD);
         this.player = engine.getPlayer();
+        this.timeshift = new TimeshiftPlayback(this);
         DanmakuSetting.addFontTypefaceListener(danmakuFontTypefaceListener);
     }
 
@@ -484,6 +487,7 @@ public class PlayerManager implements ParseCallback {
         resetKnownDuration();
         mediaSession.beforeRelease();
         PlayerSetting.clearActivePlayer();
+        timeshift.clear();
         stopSubtitlePlayback();
         translationListeners.clear();
         liveSubtitleOverlay.unbind(null);
@@ -609,6 +613,10 @@ public class PlayerManager implements ParseCallback {
 
     public Player getPlayer() {
         return player;
+    }
+
+    public TimeshiftPlayback getTimeshift() {
+        return timeshift;
     }
 
     public ExoAssSession getAssSession() {
@@ -904,6 +912,58 @@ public class PlayerManager implements ParseCallback {
         if (!(engine instanceof ExoPlayerEngine exo) || lease == null) return null;
         PlaySpec next = createPreparedVodSpec(result, metadata);
         return next != null && exo.appendVodPlaylistItem(next, mediaId, lease) ? next : null;
+    }
+
+    public boolean preloadOffsetVod(
+            String targetKey,
+            String mediaId,
+            Result result,
+            com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer prepared,
+            MediaMetadata metadata,
+            long startPositionMs,
+            long targetBufferMs,
+            long createdAtMs,
+            boolean fromLoopback) {
+        if (!(engine instanceof ExoPlayerEngine exo) || result == null || prepared == null) return false;
+        PlaySpec next = createPreparedVodSpec(result, metadata);
+        if (next == null) return false;
+        return exo.preloadOffsetVod(targetKey, mediaId, next, result, prepared,
+                startPositionMs, targetBufferMs, createdAtMs, fromLoopback);
+    }
+
+    public void setOffsetPreloadLoadingAllowed(boolean allowed) {
+        if (engine instanceof ExoPlayerEngine exo) exo.setOffsetPreloadLoadingAllowed(allowed);
+    }
+
+    public void cancelOffsetPreloadVod() {
+        if (engine instanceof ExoPlayerEngine exo) exo.cancelOffsetPreloadVod();
+    }
+
+    public boolean hasOffsetPreloadedVod(@Nullable String targetKey) {
+        return engine instanceof ExoPlayerEngine exo && exo.hasOffsetPreloadedVod(targetKey);
+    }
+
+    @Nullable
+    public com.fongmi.android.tv.player.exo.ExoOffsetPreloader.Slot activateOffsetPreloadedVod(
+            String targetKey,
+            long startPositionMs,
+            MediaMetadata metadata) {
+        if (!(engine instanceof ExoPlayerEngine exo)) return null;
+        var slot = exo.activateOffsetPreloadedVod(targetKey, startPositionMs, true);
+        if (slot == null) return null;
+        resetDanmakuTimeOffset();
+        spec = slot.spec();
+        if (metadata != null) spec.setMetadata(metadata);
+        bindPlaybackTrace();
+        preparedItemGeneration++;
+        notifyPlaybackTraceListeners();
+        initTrack = false;
+        playWhenReady = true;
+        applySubtitleStyle();
+        startNativeAudioSession(true);
+        App.removeCallbacks(runnable);
+        App.post(runnable, Constant.TIMEOUT_PLAY);
+        return slot;
     }
 
     public PlaySpec createPreparedVodSpec(Result result, MediaMetadata metadata) {
@@ -1234,12 +1294,16 @@ public class PlayerManager implements ParseCallback {
      * 是这个门面上唯一残留的第三态窗口；本轮只记录，不改其语义。
      */
     public boolean isLive() {
-        return engine != null && engine.isLive();
+        return timeshift.isActive() || (engine != null && engine.isLive());
     }
 
     /** 与 {@code isLive()} 互补；引擎尚未就绪时两者同为 {@code false}，详见 {@code isLive()}。 */
     public boolean isVod() {
-        return engine != null && engine.isVod();
+        return !timeshift.isActive() && engine != null && engine.isVod();
+    }
+
+    public boolean canSeek() {
+        return timeshift.isActive() || (player != null && !isLive() && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM));
     }
 
     public boolean haveTrack(int type) {
@@ -1273,7 +1337,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getPosition() {
-        return getProgressPosition(player);
+        return timeshift.isActive() ? timeshift.getPosition() : getProgressPosition(player);
     }
 
     public static long getProgressPosition(Player player) {
@@ -1292,6 +1356,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getBufferedDuration() {
+        if (timeshift.isActive()) return Math.max(0, timeshift.getBufferedPosition() - getPosition());
         return Math.max(0, getEffectiveBufferedPosition() - getPosition());
     }
 
@@ -1309,6 +1374,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public int getBufferedPercentage() {
+        if (timeshift.isActive()) {
+            long duration = getDuration();
+            if (duration <= 0) return 100;
+            return Math.max(0, Math.min(100, androidx.media3.common.util.Util.percentInt(timeshift.getBufferedPosition(), duration)));
+        }
         if (!isExo()) return player.getBufferedPercentage();
         long duration = player.getDuration();
         if (duration == 0) return 100;
@@ -1780,7 +1850,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getDuration() {
-        return player.getDuration();
+        return timeshift.isActive() ? timeshift.getDuration() : player.getDuration();
     }
 
     /**
@@ -2707,19 +2777,33 @@ public class PlayerManager implements ParseCallback {
         if (engine != null) engine.setSecondarySubtitleTrack(track);
     }
 
+    /** Ensures the next user-selected episode starts despite the separate auto-advance preference. */
+    public void requestManualEpisodeStart() {
+        manualEpisodeStartExpiresAt = SystemClock.elapsedRealtime() + 60_000L;
+    }
+
+    private boolean consumeManualEpisodeStart(boolean requestedPlayWhenReady) {
+        long expiresAt = manualEpisodeStartExpiresAt;
+        manualEpisodeStartExpiresAt = 0;
+        return requestedPlayWhenReady || expiresAt > 0 && SystemClock.elapsedRealtime() <= expiresAt;
+    }
+
     public void play() {
         startNativeAudioSession(true);
         player.play();
+        timeshift.onPlaybackPlayStateChanged(true, player.isPlaying());
     }
 
     public void pause() {
         invalidatePlaybackProfileAssessments(
                 PlaybackProfileAbCoordinator.InvalidationReason.PAUSED);
         player.pause();
+        timeshift.onPlaybackPlayStateChanged(false, false);
         stopNativeAudioSession();
     }
 
     public void stop() {
+        timeshift.clear();
         stopSubtitlePlayback();
         stopNativeAudioSession();
         clearDanmaku("stop");
@@ -2728,6 +2812,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clearMediaItems() {
+        timeshift.clear();
         stopSubtitlePlayback();
         engine.cancelPendingPrepare();
         stopNativeAudioSession();
@@ -2759,6 +2844,17 @@ public class PlayerManager implements ParseCallback {
 
     public void seekTo(long time) {
         mediaSession.beforeSeek(Math.max(0L, time));
+        if (timeshift.isActive()) {
+            nextEpisodeSeekPending = true;
+            long now = SystemClock.elapsedRealtime();
+            invalidatePlaybackProfileAssessments(PlaybackProfileAbCoordinator.InvalidationReason.USER_SEEK);
+            rtspLiveLagController.onUserSeek(playbackAutoSession, now);
+            ijkRealtimeRecoveryController.onUserSeek(playbackAutoSession, now);
+            ijkDecodePressureController.onUserSeek(playbackAutoSession, now);
+            resetNetworkProtectionSession("user-seek");
+            timeshift.seekTo(time);
+            return;
+        }
         nextEpisodeSeekPending = true;
         long now = SystemClock.elapsedRealtime();
         invalidatePlaybackProfileAssessments(
@@ -2818,6 +2914,7 @@ public class PlayerManager implements ParseCallback {
 
     public void clear() {
         resetKnownDuration();
+        timeshift.clear();
         stopSubtitlePlayback();
         prepareSeq++;
         if (engine != null) engine.cancelPendingPrepare();
@@ -2979,6 +3076,7 @@ public void resetTrack(int type) {
 
     public void switchDecode(PlaySpec freshSpec, long position, float speed, boolean repeat) {
         if (engine == null || player == null || freshSpec == null) return;
+        timeshift.clear();
         mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-fresh");
@@ -2991,6 +3089,7 @@ public void resetTrack(int type) {
         stopNativeAudioSession();
         engine.release();
         spec = freshSpec;
+        timeshift.start(spec);
         bindPlaybackTrace();
         hardDecodeSwitchRetryArmed = next == PlayerEngine.HARD;
         engine = buildEngine(playerType, next);
@@ -2999,13 +3098,14 @@ public void resetTrack(int type) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch decode fresh decode=%d position=%d spec=%s", next, position, debugSpec());
         callback.onPlayerRebuild(player, resetVideoSurface);
         setMediaItem(Constant.TIMEOUT_PLAY);
-        if (position > 0) seekTo(position);
+        if (position > 0 && !timeshift.isActive()) seekTo(position);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
     }
 
     public void switchDecode(Result result, String key, MediaMetadata metadata, boolean useParse, long position, float speed, boolean repeat) {
         if (engine == null || player == null || result == null || result.hasMsg() || result.getRealUrl().isEmpty()) return;
+        timeshift.clear();
         mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-result");
@@ -3029,15 +3129,17 @@ public void resetTrack(int type) {
             pendingSwitchSpeed = speed;
             pendingSwitchRepeat = repeat;
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch decode fresh parse decode=%d position=%d useParse=%s spec=%s", next, position, useParse, debugSpec());
             parseJob = ParseJob.create(this).start(result, useParse);
         } else {
             spec = PlaySpec.from(result, key, metadata);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch decode fresh result decode=%d position=%d spec=%s", next, position, debugSpec());
             setMediaItem(Constant.TIMEOUT_PLAY);
-            if (position > 0) seekTo(position);
+            if (position > 0 && !timeshift.isActive()) seekTo(position);
             if (speed != 1f) setSpeed(speed);
             setRepeatOne(repeat);
         }
@@ -3106,6 +3208,7 @@ public void resetTrack(int type) {
     public void switchPlayer(int type, PlaySpec freshSpec, long position, float speed, boolean repeat) {
         kernelFallbackState.clear();
         if (engine == null || player == null || freshSpec == null) return;
+        timeshift.clear();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-player-fresh");
         type = PlayerSetting.sanitizePlayer(type);
@@ -3119,6 +3222,7 @@ public void resetTrack(int type) {
         playerType = type;
         PlayerSetting.putActivePlayer(type);
         spec = freshSpec;
+        timeshift.start(spec);
         bindPlaybackTrace();
         playWhenReady = wasPlayWhenReady;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player fresh type=%d position=%d spec=%s", type, position, debugSpec());
@@ -3126,7 +3230,7 @@ public void resetTrack(int type) {
         player = engine.getPlayer();
         callback.onPlayerRebuild(player, resetVideoSurface);
         setMediaItem(Constant.TIMEOUT_PLAY);
-        if (position > 0) seekTo(position);
+        if (position > 0 && !timeshift.isActive()) seekTo(position);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
     }
@@ -3134,6 +3238,7 @@ public void resetTrack(int type) {
     public void switchPlayer(int type, Result result, String key, MediaMetadata metadata, boolean useParse, long position, float speed, boolean repeat) {
         kernelFallbackState.clear();
         if (engine == null || player == null || result == null || result.hasMsg() || result.getRealUrl().isEmpty()) return;
+        timeshift.clear();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-player-result");
         type = PlayerSetting.sanitizePlayer(type);
@@ -3160,15 +3265,17 @@ public void resetTrack(int type) {
             pendingSwitchSpeed = speed;
             pendingSwitchRepeat = repeat;
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player fresh parse type=%d position=%d useParse=%s spec=%s", type, position, useParse, debugSpec());
             parseJob = ParseJob.create(this).start(result, useParse);
         } else {
             spec = PlaySpec.from(result, key, metadata);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player fresh result type=%d position=%d spec=%s", type, position, debugSpec());
             setMediaItem(Constant.TIMEOUT_PLAY);
-            if (position > 0) seekTo(position);
+            if (position > 0 && !timeshift.isActive()) seekTo(position);
             if (speed != 1f) setSpeed(speed);
             setRepeatOne(repeat);
         }
@@ -3237,12 +3344,13 @@ public void resetTrack(int type) {
         // A Surface used by a CPU renderer stays connected after decoder release.
         // A different player needs a new Surface before its GPU/codec can connect.
         callback.onPlayerRebuild(player, true);
+        timeshift.onPlayerRestart();
         if (spec == null || spec.getUrl() == null) return;
         this.playWhenReady = wasPlayWhenReady;
         if (reparseForPlayerSwitch(position, speed, repeat)) return;
         if (notifyPrepare) setMediaItem(Constant.TIMEOUT_PLAY);
         else setMediaItemNow(Constant.TIMEOUT_PLAY, false);
-        if (position > 0) seekTo(position);
+        if (position > 0 && !timeshift.isActive()) seekTo(position);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
     }
@@ -3265,6 +3373,7 @@ public void resetTrack(int type) {
         pendingLutPreview = false;
         waitingLutBeforePlay = false;
         callback.onPlayerRebuild(player, resetVideoSurface);
+        timeshift.onPlayerRestart();
     }
 
     private void applyMpvHlsInitialControl(
@@ -7104,6 +7213,8 @@ public void resetTrack(int type) {
 
     public void start(PlaySpec spec, long timeout, boolean playWhenReady, long positionMs) {
         mediaSession.begin(0L);
+        timeshift.clear();
+        playWhenReady = consumeManualEpisodeStart(playWhenReady);
         resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-start");
         this.spec = spec;
@@ -7115,6 +7226,7 @@ public void resetTrack(int type) {
         stopParse();
         clearPendingSwitchRestore();
         clearDanmaku("start");
+        timeshift.start(spec);
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         prepareMpvOutputForNewItem();
         beginPlaybackTrace("start", false);
@@ -7139,6 +7251,8 @@ public void resetTrack(int type) {
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata,
                       boolean playWhenReady, long positionMs) {
         mediaSession.begin(0L);
+        timeshift.clear();
+        playWhenReady = consumeManualEpisodeStart(playWhenReady);
         resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-parse");
         resetKnownDuration();
@@ -7151,6 +7265,7 @@ public void resetTrack(int type) {
         restoreKernelForNewPlayback();
         spec = newSpec;
         prepareIjkRuntimeForUserPlayback();
+        timeshift.start(spec);
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         prepareMpvOutputForNewItem();
         beginPlaybackTrace("parse", false);
@@ -7187,6 +7302,7 @@ public void resetTrack(int type) {
         stopParse();
         if (spec.isParseSource()) {
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player reparse type=%d position=%d useParse=%s spec=%s", playerType, position, useParse, debugSpec());
             parseJob = ParseJob.create(this).start(result, useParse);
@@ -7254,11 +7370,13 @@ public void resetTrack(int type) {
         }
         if (result.needParse()) {
             spec = PlaySpec.fromParse(result, key, metadata, false);
+            timeshift.start(spec);
             bindPlaybackTrace();
             parseJob = ParseJob.create(this).start(result, false);
             return;
         }
         spec = PlaySpec.from(result, key, metadata);
+        timeshift.start(spec);
         bindPlaybackTrace();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player refreshed direct spec=%s", debugSpec());
         setMediaItem(Constant.TIMEOUT_PLAY);
@@ -7271,7 +7389,7 @@ public void resetTrack(int type) {
         float speed = pendingSwitchSpeed;
         boolean repeat = pendingSwitchRepeat;
         clearPendingSwitchRestore();
-        if (position > 0) seekTo(position);
+        if (position > 0 && !timeshift.isActive()) seekTo(position);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
     }
@@ -7289,7 +7407,62 @@ public void resetTrack(int type) {
         setMediaItem(Constant.TIMEOUT_PLAY);
     }
 
+    Object getTimeshiftOwner() {
+        return spec;
+    }
+
+    void applyTimeshift(Result result, boolean wasReplaying) {
+        if (spec == null || result == null || result.getRealUrl().isEmpty()) return;
+        boolean keepPlayWhenReady = player == null ? playWhenReady : player.getPlayWhenReady();
+        Result merged = new Result();
+        merged.setUrl(result.getRealUrl());
+        merged.setFormat(result.getFormat() != null ? result.getFormat() : spec.getFormat());
+        merged.setHeader(new HashMap<>(result.getHeader()));
+        merged.setAuth(result.getAuth());
+        merged.setDrm(spec.getDrm());
+        merged.setSubs(spec.getSubs());
+        merged.setTimeshift(spec.getTimeshift());
+        PlaySpec next = PlaySpec.from(merged, spec.getKey(), spec.getMetadata());
+        Danmaku selected = null;
+        for (Danmaku item : spec.getDanmakus()) {
+            next.addDanmaku(item);
+            if (item.isSelected()) selected = item;
+        }
+        next.setDanmaku(selected);
+        spec = next;
+        playWhenReady = keepPlayWhenReady;
+        setMediaItem(Constant.TIMEOUT_PLAY, true);
+        if (player != null) player.setPlayWhenReady(keepPlayWhenReady);
+        syncLiveDanmakuForTimeshift(wasReplaying);
+    }
+
+    void onTimeshiftChanged() {
+        if (callback != null) callback.onTimeshiftChanged();
+    }
+
+    void onTimeshiftError() {
+        Notify.show(R.string.error_play_url);
+    }
+
+    private void syncLiveDanmakuForTimeshift(boolean wasReplaying) {
+        DanmakuUrlPolicy.SourceType sourceType = DanmakuUrlPolicy.classify(currentDanmakuUrl);
+        if (!sourceType.isLive() && !sourceType.isSpider()) return;
+        if (timeshift.isReplaying()) {
+            nextDanmakuSourceOwnerToken();
+            stopSpiderDanmakuSession("timeshift_replay");
+            stopLiveDanmakuSession("timeshift_replay");
+            discardLiveDanmakuPending();
+            if (danmakuController != null) danmakuController.clearLiveItems();
+        } else if (wasReplaying && danmakuForeground && DanmakuSetting.isShow()) {
+            activateCurrentDanmakuSource(nextDanmakuSourceOwnerToken());
+        }
+    }
+
     private void setMediaItem(long timeout) {
+        setMediaItem(timeout, false);
+    }
+
+    private void setMediaItem(long timeout, boolean preserveDanmaku) {
         if (spec == null || spec.getUrl() == null) return;
         if (!ensurePlayerAvailableForPlayback()) return;
         int seq = ++prepareSeq;
@@ -7298,10 +7471,10 @@ public void resetTrack(int type) {
             return;
         }
         if (LocalProxyDebug.shouldAwaitReady(spec.getUrl())) {
-            awaitLocalProxyAndSetMediaItem(seq, timeout);
+            awaitLocalProxyAndSetMediaItem(seq, timeout, preserveDanmaku);
             return;
         }
-        setMediaItemNow(timeout, true);
+        setMediaItemNow(timeout, true, preserveDanmaku);
     }
 
     public void reloadCurrentMediaItem() {
@@ -7327,7 +7500,7 @@ public void resetTrack(int type) {
         App.post(runnable, Constant.TIMEOUT_PLAY);
     }
 
-    private void awaitLocalProxyAndSetMediaItem(int seq, long timeout) {
+    private void awaitLocalProxyAndSetMediaItem(int seq, long timeout, boolean preserveDanmaku) {
         PlaySpec target = spec;
         String url = target.getUrl();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "local proxy await start seq=%d timeout=%d spec=%s", seq, timeout, debugSpec());
@@ -7339,7 +7512,7 @@ public void resetTrack(int type) {
                     return;
                 }
                 if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "local proxy await done seq=%d ready=%s spec=%s", seq, ready, debugSpec());
-                setMediaItemNow(timeout, true);
+                setMediaItemNow(timeout, true, preserveDanmaku);
             });
         });
     }
@@ -7374,18 +7547,22 @@ public void resetTrack(int type) {
     }
 
     private void setMediaItemNow(long timeout, boolean notifyPrepare) {
+        setMediaItemNow(timeout, notifyPrepare, false);
+    }
+
+    private void setMediaItemNow(long timeout, boolean notifyPrepare, boolean preserveDanmaku) {
         if (spec == null || spec.getUrl() == null || engine == null) return;
         playbackStopped = false;
         SubtitleReload reload = subtitleReload;
         try {
-            prepareMediaItem(timeout, notifyPrepare, reload);
+            prepareMediaItem(timeout, notifyPrepare, reload, preserveDanmaku);
         } catch (RuntimeException e) {
             if (reload != null) rollbackSubtitle(reload);
             throw e;
         }
     }
 
-    private void prepareMediaItem(long timeout, boolean notifyPrepare, @Nullable SubtitleReload reload) {
+    private void prepareMediaItem(long timeout, boolean notifyPrepare, @Nullable SubtitleReload reload, boolean preserveDanmaku) {
         prepareExoFrameSchedulingForNewPlayback();
         spec.setPlaybackTraceId(playbackTrace.ensure());
         spec.refreshPlaybackRoute();
@@ -7397,7 +7574,7 @@ public void resetTrack(int type) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "setMediaItem timeout=%d notify=%s spec=%s", timeout, notifyPrepare, debugSpec());
         resetNetworkProtectionSession("new-media");
         App.removeCallbacks(runnable);
-        if (reload == null) setDanmakus(spec.getDanmakus());
+        if (reload == null && !preserveDanmaku) setDanmakus(spec.getDanmakus());
         prepareLutPipeline();
         initTrack = false;
         waitingLutBeforePlay = false;
@@ -8231,19 +8408,19 @@ public void resetTrack(int type) {
     }
 
     private boolean canStartLiveDanmaku(String url) {
-        return danmakuController != null && danmakuForeground && DanmakuSetting.isShow()
+        return !timeshift.isReplaying() && danmakuController != null && danmakuForeground && DanmakuSetting.isShow()
                 && TextUtils.equals(currentDanmakuUrl, url)
                 && DanmakuUrlPolicy.classify(url).isLive();
     }
 
     private boolean canStartSpiderDanmaku(String url) {
-        return danmakuController != null && danmakuForeground && DanmakuSetting.isShow()
+        return !timeshift.isReplaying() && danmakuController != null && danmakuForeground && DanmakuSetting.isShow()
                 && TextUtils.equals(currentDanmakuUrl, url)
                 && DanmakuUrlPolicy.classify(url).isSpider();
     }
 
     private boolean canAcceptLiveDanmakuBatch(long ownerToken, long generation) {
-        return ownerToken != 0L && ownerToken == danmakuSourceOwnerToken
+        return !timeshift.isReplaying() && ownerToken != 0L && ownerToken == danmakuSourceOwnerToken
                 && ownerToken == liveDanmakuOwnerToken && generation == liveDanmakuGeneration
                 && generation == liveDanmakuOwnerGeneration && danmakuController != null
                 && danmakuForeground && DanmakuSetting.isShow() && liveDanmakuPlaybackActive
@@ -8251,7 +8428,7 @@ public void resetTrack(int type) {
     }
 
     private void activateCurrentDanmakuSource(long ownerToken) {
-        if (ownerToken == 0L || ownerToken != danmakuSourceOwnerToken
+        if (timeshift.isReplaying() || ownerToken == 0L || ownerToken != danmakuSourceOwnerToken
                 || danmakuController == null || !danmakuForeground || !DanmakuSetting.isShow()) return;
         if (DanmakuUrlPolicy.classify(currentDanmakuUrl).isSpider()) {
             connectSpiderDanmakuSession(currentDanmakuUrl, ownerToken);
@@ -8261,7 +8438,7 @@ public void resetTrack(int type) {
     }
 
     private boolean isCurrentSpiderSession(long ownerToken) {
-        return ownerToken != 0L && ownerToken == danmakuSourceOwnerToken
+        return !timeshift.isReplaying() && ownerToken != 0L && ownerToken == danmakuSourceOwnerToken
                 && ownerToken == spiderDanmakuOwnerToken && danmakuController != null
                 && danmakuForeground && DanmakuSetting.isShow()
                 && DanmakuUrlPolicy.classify(currentDanmakuUrl).isSpider();
@@ -9318,7 +9495,7 @@ public void resetTrack(int type) {
             } catch (Throwable ignored) {
             }
         }
-        boolean live = classifiedLive && mediaItemLive;
+        boolean live = isLiveLagRecoveryLiveInput(classifiedLive, mediaItemLive);
         boolean startupComplete = playbackTrace.hasStage(PlaybackTrace.Stage.FIRST_FRAME)
                 || playbackTrace.hasStage(PlaybackTrace.Stage.AUDIO_PLAYABLE);
         long liveLagMs = metricLong(observation == null ? null : observation.liveLagMs());
@@ -9427,11 +9604,15 @@ public void resetTrack(int type) {
         return true;
     }
 
+    boolean isLiveLagRecoveryLiveInput(boolean classifiedLive, boolean mediaItemLive) {
+        return classifiedLive && mediaItemLive && !timeshift.isReplaying();
+    }
+
     private boolean isReliableDynamicLiveEdge(
             boolean live,
             boolean seekAvailable,
             long liveLagMs) {
-        if (!live || !seekAvailable || liveLagMs < 0 || player == null) return false;
+        if (!live || timeshift.isReplaying() || !seekAvailable || liveLagMs < 0 || player == null) return false;
         try {
             Timeline timeline = player.getCurrentTimeline();
             int index = player.getCurrentMediaItemIndex();
@@ -9902,6 +10083,9 @@ public void resetTrack(int type) {
         default void onSubtitleSelected(Sub sub) {
         }
 
+        default void onTimeshiftChanged() {
+        }
+
         void onPlayerRebuild(Player newPlayer, boolean resetVideoSurface);
     }
 
@@ -9916,7 +10100,13 @@ public void resetTrack(int type) {
         }
 
         @Override
+        public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+            timeshift.onPlaybackPlayStateChanged(playWhenReady, player != null && player.isPlaying());
+        }
+
+        @Override
         public void onIsPlayingChanged(boolean isPlaying) {
+            timeshift.onPlaybackPlayStateChanged(player != null && player.getPlayWhenReady(), isPlaying);
             liveDanmakuPlaybackActive = isPlaying;
             if (!isPlaying) discardLiveDanmakuPending();
             if (isPlaying) scheduleNetworkProtection(0);
@@ -10146,6 +10336,11 @@ public void resetTrack(int type) {
                     && com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(e, currentVod.mediaId)
                     && (com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(spec.getParseResult(), e)
                         || engine instanceof ExoPlayerEngine exo && exo.claimLocalProxyPlaybackRefusal(e, currentVod.mediaId))) {
+                callback.onReload(RELOAD_PREPARED_REFUSED);
+                return;
+            }
+            if (engine instanceof ExoPlayerEngine exo && exo.claimOffsetPreloadRefusal(e)) {
+                SpiderDebug.log("exo-next-episode", "actor=offset-preload phase=playback_error_recovering code=%d", e.errorCode);
                 callback.onReload(RELOAD_PREPARED_REFUSED);
                 return;
             }

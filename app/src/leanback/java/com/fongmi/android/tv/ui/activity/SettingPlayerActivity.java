@@ -141,6 +141,10 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
             PreloadSetting.putNextEpisodePreload(!PreloadSetting.isNextEpisodePreload());
             setNextEpisodePreloadText();
         });
+        mBinding.nextEpisodePreloadMode.setOnClickListener(view -> {
+            PreloadSetting.putNextEpisodePreloadMode(PreloadSetting.getNextEpisodePreloadModeNext());
+            setNextEpisodePreloadText();
+        });
         mBinding.preloadDecoder.setOnClickListener(view -> {
             PreloadSetting.putDecoderPrewarmingEnabled(!PreloadSetting.isDecoderPrewarmingEnabled());
             setNextEpisodePreloadText();
@@ -376,9 +380,14 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
 
     private void setNextEpisodePreloadText() {
         int kernel = PlayerSetting.getPlayer();
+        boolean supported = kernel == PlayerSetting.EXO || kernel == PlayerSetting.MPV;
         boolean next = PreloadSetting.isNextEpisodePreload();
-        mBinding.nextEpisodePreload.setVisibility(kernel == PlayerSetting.EXO || kernel == PlayerSetting.MPV ? View.VISIBLE : View.GONE);
+        mBinding.nextEpisodePreload.setVisibility(supported ? View.VISIBLE : View.GONE);
         mBinding.nextEpisodePreloadText.setText(getSwitch(next));
+        mBinding.nextEpisodePreloadMode.setVisibility(supported && next ? View.VISIBLE : View.GONE);
+        mBinding.nextEpisodePreloadModeText.setText(PreloadSetting.getNextEpisodePreloadMode() == PreloadSetting.NEXT_EPISODE_MODE_ALWAYS
+                ? R.string.player_next_episode_preload_mode_always
+                : R.string.player_next_episode_preload_mode_standard);
         mBinding.preloadDecoder.setVisibility(kernel == PlayerSetting.EXO && next ? View.VISIBLE : View.GONE);
         mBinding.preloadDecoderText.setText(getSwitch(PreloadSetting.isDecoderPrewarmingEnabled()));
     }

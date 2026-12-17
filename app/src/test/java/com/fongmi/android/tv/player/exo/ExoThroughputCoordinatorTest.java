@@ -3,6 +3,7 @@ package com.fongmi.android.tv.player.exo;
 import com.fongmi.android.tv.player.PlaybackAutoContext;
 import com.fongmi.android.tv.player.PlaybackAutoContextStore;
 import com.fongmi.android.tv.player.PlaybackRoute;
+import com.fongmi.android.tv.player.PlaybackRouteCapabilities;
 import com.fongmi.android.tv.player.PlaybackNetworkIdentityPolicy;
 import com.fongmi.android.tv.player.PlaybackSystemConditionCoordinator;
 import com.fongmi.android.tv.player.PlaybackThroughputHistory;
@@ -252,6 +253,271 @@ public class ExoThroughputCoordinatorTest {
         assertFalse(history.lookup(
                 store.snapshot(), digest, 100).usable());
         coordinator.close();
+    }
+
+    @Test
+    public void externalLoopbackBlockedTrustSurvivesNetworkCallbackAndPreventsFakeThroughputDeficit() {
+        PlaybackAutoContextStore store = new PlaybackAutoContextStore();
+        PlaybackSystemConditionCoordinator conditions =
+                new PlaybackSystemConditionCoordinator(store);
+        ExoThroughputCoordinator coordinator = new ExoThroughputCoordinator(
+                store, new ExoThroughputEstimator(), conditions);
+        PlaybackAutoContext.SessionToken session = store.beginSession("p-loopback-1", 0);
+        store.publishPlaybackFacts(
+                session,
+                PlaybackAutoContext.Fact.forSession(
+                        PlaybackAutoContext.Kernel.EXO,
+                        PlaybackAutoContext.ValueSource.PLAYER_MANAGER,
+                        PlaybackAutoContext.Confidence.HIGH,
+                        0),
+                PlaybackAutoContext.Fact.forSession(
+                        PlaybackAutoContext.DecodeMode.HARDWARE,
+                        PlaybackAutoContext.ValueSource.PLAYBACK_REQUEST,
+                        PlaybackAutoContext.Confidence.HIGH,
+                        0),
+                PlaybackAutoContext.PathFacts.fromResolution(
+                        new PlaybackRoute.Resolution(
+                                PlaybackRoute.EXTERNAL_LOOPBACK_PROXY,
+                                PlaybackRoute.Owner.EXTERNAL_OR_UNKNOWN_LOOPBACK,
+                                PlaybackRoute.Evidence.UNREGISTERED_LOOPBACK_PORT,
+                                PlaybackRoute.Confidence.INFERRED,
+                                "http",
+                                true,
+                                PlaybackRoute.Location.EXTERNAL_LOOPBACK),
+                        0),
+                0);
+        assertTrue(conditions.beginSession(session));
+        ExoThroughputEstimator.Snapshot init = coordinator.synchronize(274_472L, 1_000);
+        assertEquals(ExoThroughputPathPolicy.Trust.BLOCKED, init.pathTrust());
+
+        ExoThroughputEstimator.Update observed = coordinator.observe(
+                session, 2_000, 71_603, 2_087, 274_472L, false, true);
+        assertEquals(ExoThroughputPathPolicy.Trust.BLOCKED, observed.snapshot().pathTrust());
+
+        assertTrue(conditions.publish(
+                session,
+                PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                new PlaybackAutoContext.NetworkSnapshot(
+                        true, true, false, false,
+                        PlaybackAutoContext.NetworkTransport.WIFI,
+                        PlaybackAutoContext.DataSaverState.DISABLED,
+                        PlaybackNetworkIdentityPolicy.digest(99)),
+                false,
+                null,
+                34,
+                3_000));
+        ExoThroughputEstimator.Snapshot afterCallback = coordinator.snapshot();
+        assertEquals(ExoThroughputPathPolicy.Trust.BLOCKED, afterCallback.pathTrust());
+
+        ExoThroughputEstimator.Snapshot afterReset =
+                coordinator.resetForNetworkChange(274_472L, 4_000);
+        assertEquals(ExoThroughputPathPolicy.Trust.BLOCKED, afterReset.pathTrust());
+
+        AutoPreloadPolicy policy = new AutoPreloadPolicy();
+        AutoPreloadPolicy.Inputs inputs = AutoPreloadPolicy.Inputs.capture(
+                4_500, session, PlaybackRoute.EXTERNAL_LOOPBACK_PROXY,
+                25_000L, 15_510_265L, 0, true, ForwardBufferTrend.Snapshot.unknown(),
+                afterReset, store.snapshot(), false, false);
+        AutoPreloadPolicy.Decision preloadDecision = policy.evaluate(inputs);
+        assertTrue("BLOCKED loopback path must never trigger fake throughput-deficit", preloadDecision.enabled());
+        coordinator.close();
+    }
+
+    @Test
+    public void unchangedNetworkCallbackKeepsSamplesAndRefreshesExpiredFacts() {
+        PlaybackAutoContextStore store = new PlaybackAutoContextStore();
+        PlaybackSystemConditionCoordinator conditions =
+                new PlaybackSystemConditionCoordinator(store);
+        ExoThroughputCoordinator coordinator = new ExoThroughputCoordinator(
+                store, new ExoThroughputEstimator(), conditions);
+        PlaybackAutoContext.SessionToken session = beginExoSession(store, "p-dedupe-1", 0);
+        assertTrue(conditions.beginSession(session));
+        PlaybackAutoContext.NetworkSnapshot network = identifiedWifi(1001L);
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.SESSION_START,
+                network, false, 2, 34, 1_000));
+        coordinator.synchronize(4_000_000L, 1_000);
+        ExoThroughputEstimator.Update accepted = coordinator.observe(
+                session, 2_000, 1_000_000, 1_000, 8_000_000L, false, true);
+        assertTrue(accepted.accepted());
+        assertEquals(0L, coordinator.networkGeneration());
+
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                network, true, 3, 34, 100_000));
+        assertEquals("same network must not reset the estimator generation",
+                0L, coordinator.networkGeneration());
+        assertEquals("same network must not drop accepted samples",
+                1, coordinator.snapshot().sampleCount());
+        PlaybackAutoContext.DeviceFacts refreshed = store.snapshot().device();
+        assertEquals(PlaybackAutoContext.PowerState.POWER_SAVE, refreshed.powerState().value());
+        assertEquals(PlaybackAutoContext.ThermalState.SEVERE, refreshed.thermalState().value());
+        assertTrue(refreshed.networkSnapshot().isUsable(219_999));
+        assertFalse(refreshed.networkSnapshot().isUsable(220_000));
+
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                network, false, 2, 34, 220_000));
+        assertEquals(0L, coordinator.networkGeneration());
+        assertEquals(1, coordinator.snapshot().sampleCount());
+        refreshed = store.snapshot().device();
+        assertEquals(PlaybackAutoContext.PowerState.NORMAL, refreshed.powerState().value());
+        assertEquals(PlaybackAutoContext.ThermalState.MODERATE, refreshed.thermalState().value());
+        assertTrue(refreshed.networkSnapshot().isUsable(339_999));
+        assertFalse(refreshed.networkSnapshot().isUsable(340_000));
+        assertTrue(refreshed.powerState().isUsable(339_999));
+        assertTrue(refreshed.thermalState().isUsable(339_999));
+        coordinator.close();
+    }
+
+    @Test
+    public void changedNetworkIdentityStillResetsAndRejectsCrossGenerationSample() {
+        PlaybackAutoContextStore store = new PlaybackAutoContextStore();
+        PlaybackSystemConditionCoordinator conditions =
+                new PlaybackSystemConditionCoordinator(store);
+        ExoThroughputCoordinator coordinator = new ExoThroughputCoordinator(
+                store, new ExoThroughputEstimator(), conditions);
+        PlaybackAutoContext.SessionToken session = beginExoSession(store, "p-switch-1", 0);
+        assertTrue(conditions.beginSession(session));
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.SESSION_START,
+                identifiedWifi(1001L), false, null, 34, 1_000));
+        coordinator.synchronize(4_000_000L, 1_000);
+        assertTrue(coordinator.observe(
+                session, 2_000, 1_000_000, 1_000, 8_000_000L, false, true).accepted());
+        long sampleGeneration = coordinator.networkGeneration();
+
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                identifiedWifi(1002L), false, null, 34, 3_000));
+        assertEquals(1L, coordinator.networkGeneration());
+        assertEquals(0, coordinator.snapshot().sampleCount());
+        ExoThroughputEstimator.Update crossed = coordinator.observe(
+                session, 4_000, 1_000_000, 1_000, 8_000_000L,
+                false, true, sampleGeneration);
+        assertFalse(crossed.accepted());
+        assertEquals(ExoThroughputEstimator.Reason.NETWORK_CHANGED_DURING_SAMPLE, crossed.reason());
+        assertEquals(0, coordinator.snapshot().sampleCount());
+        coordinator.close();
+    }
+
+    @Test
+    public void networkLossAndMissingIdentityNeverDedupeAndInvalidateSamples() {
+        PlaybackAutoContextStore store = new PlaybackAutoContextStore();
+        PlaybackSystemConditionCoordinator conditions =
+                new PlaybackSystemConditionCoordinator(store);
+        ExoThroughputCoordinator coordinator = new ExoThroughputCoordinator(
+                store, new ExoThroughputEstimator(), conditions);
+        PlaybackAutoContext.SessionToken session = beginExoSession(store, "p-loss-1", 0);
+        assertTrue(conditions.beginSession(session));
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.SESSION_START,
+                identifiedWifi(1001L), false, null, 34, 1_000));
+        coordinator.synchronize(4_000_000L, 1_000);
+        assertTrue(coordinator.observe(
+                session, 2_000, 1_000_000, 1_000, 8_000_000L, false, true).accepted());
+        long sampleGeneration = coordinator.networkGeneration();
+        PlaybackAutoContext.NetworkSnapshot lost = new PlaybackAutoContext.NetworkSnapshot(
+                false, false, null, null,
+                PlaybackAutoContext.NetworkTransport.UNKNOWN,
+                PlaybackAutoContext.DataSaverState.UNKNOWN);
+
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                lost, false, null, 34, 3_000));
+        assertEquals(1L, coordinator.networkGeneration());
+        assertEquals(0, coordinator.snapshot().sampleCount());
+        assertFalse(coordinator.observe(
+                session, 4_000, 1_000_000, 1_000, 8_000_000L,
+                false, true, sampleGeneration).accepted());
+
+        PlaybackAutoContext.NetworkSnapshot unidentified = new PlaybackAutoContext.NetworkSnapshot(
+                true, true, false, false,
+                PlaybackAutoContext.NetworkTransport.WIFI,
+                PlaybackAutoContext.DataSaverState.DISABLED);
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                unidentified, false, null, 34, 5_000));
+        assertEquals(2L, coordinator.networkGeneration());
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                unidentified, false, null, 34, 6_000));
+        assertEquals("missing identity cannot prove the network is unchanged",
+                3L, coordinator.networkGeneration());
+        assertEquals(0, coordinator.snapshot().sampleCount());
+        coordinator.close();
+    }
+
+    @Test
+    public void opaqueBlockedTrustSurvivesInitializationAndBothResetEntries() {
+        PlaybackAutoContextStore store = new PlaybackAutoContextStore();
+        PlaybackSystemConditionCoordinator conditions =
+                new PlaybackSystemConditionCoordinator(store);
+        ExoThroughputCoordinator coordinator = new ExoThroughputCoordinator(
+                store, new ExoThroughputEstimator(), conditions);
+        PlaybackAutoContext.SessionToken session = store.beginSession("p-opaque-1", 0);
+        store.publishPlaybackFacts(
+                session,
+                PlaybackAutoContext.Fact.forSession(
+                        PlaybackAutoContext.Kernel.EXO,
+                        PlaybackAutoContext.ValueSource.PLAYER_MANAGER,
+                        PlaybackAutoContext.Confidence.HIGH, 0),
+                PlaybackAutoContext.Fact.forSession(
+                        PlaybackAutoContext.DecodeMode.HARDWARE,
+                        PlaybackAutoContext.ValueSource.PLAYBACK_REQUEST,
+                        PlaybackAutoContext.Confidence.HIGH, 0),
+                opaquePath(0),
+                0);
+        assertTrue(conditions.beginSession(session));
+        ExoThroughputEstimator.Snapshot init = coordinator.synchronize(274_472L, 1_000);
+        assertEquals(ExoThroughputPathPolicy.Trust.BLOCKED, init.pathTrust());
+        ExoThroughputEstimator.Update observed = coordinator.observe(
+                session, 2_000, 1_000_000, 1_000, 8_000_000L, false, true);
+        assertFalse(observed.accepted());
+        assertEquals(ExoThroughputEstimator.Reason.PATH_BLOCKED, observed.reason());
+        assertEquals(ExoThroughputPathPolicy.Trust.BLOCKED, observed.snapshot().pathTrust());
+
+        ExoThroughputEstimator.Snapshot directReset =
+                coordinator.resetForNetworkChange(274_472L, 3_000);
+        assertEquals(ExoThroughputPathPolicy.Trust.BLOCKED, directReset.pathTrust());
+        assertEquals(0, directReset.sampleCount());
+        assertTrue(conditions.publish(
+                session, PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK,
+                identifiedWifi(99L), false, null, 34, 4_000));
+        ExoThroughputEstimator.Snapshot callbackReset = coordinator.snapshot();
+        assertEquals(ExoThroughputPathPolicy.Trust.BLOCKED, callbackReset.pathTrust());
+        assertEquals(PlaybackAutoContext.Confidence.LOW, callbackReset.pathConfidence());
+        assertEquals(0, callbackReset.sampleCount());
+        coordinator.close();
+    }
+
+    private static PlaybackAutoContext.NetworkSnapshot identifiedWifi(long handle) {
+        return new PlaybackAutoContext.NetworkSnapshot(
+                true, true, false, false,
+                PlaybackAutoContext.NetworkTransport.WIFI,
+                PlaybackAutoContext.DataSaverState.DISABLED,
+                PlaybackNetworkIdentityPolicy.digest(handle));
+    }
+
+    private static PlaybackAutoContext.PathFacts opaquePath(long sampledAt) {
+        return new PlaybackAutoContext.PathFacts(
+                PlaybackAutoContext.Fact.unknown(PlaybackRoute.OTHER),
+                PlaybackAutoContext.Fact.unknown(PlaybackRoute.Owner.UNKNOWN),
+                PlaybackAutoContext.Fact.unknown(false),
+                PlaybackAutoContext.Fact.unknown(
+                        PlaybackRouteCapabilities.ObservedLeg.SOURCE_SPECIFIC),
+                PlaybackAutoContext.Fact.forSession(
+                        PlaybackRouteCapabilities.UpstreamVisibility.OPAQUE_EXTERNAL_PROCESS,
+                        PlaybackAutoContext.ValueSource.ROUTE_CLASSIFIER,
+                        PlaybackAutoContext.Confidence.LOW, sampledAt),
+                PlaybackAutoContext.Fact.unknown(
+                        PlaybackRouteCapabilities.ControlScope.NONE),
+                PlaybackAutoContext.Fact.unknown(PlaybackAutoContext.PathKind.UNKNOWN),
+                PlaybackAutoContext.Fact.unknown(PlaybackAutoContext.PathKind.UNKNOWN),
+                PlaybackAutoContext.Fact.forSession(
+                        PlaybackAutoContext.UpstreamState.OPAQUE,
+                        PlaybackAutoContext.ValueSource.ROUTE_CLASSIFIER,
+                        PlaybackAutoContext.Confidence.LOW, sampledAt));
     }
 
     static PlaybackAutoContext.SessionToken beginExoSession(
