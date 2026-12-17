@@ -20,6 +20,8 @@ import com.fongmi.android.tv.setting.PlayerButtonSetting;
 import com.fongmi.android.tv.setting.LiveSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SubtitleServiceSetting;
+import com.fongmi.android.tv.setting.SubtitleTranslationSetting;
+import com.fongmi.android.tv.ui.dialog.TranslationServicesDialog;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
@@ -109,6 +111,7 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.renderText.setText((render = ResUtil.getStringArray(R.array.select_render))[PlayerSetting.getRender()]);
         mBinding.captionText.setText((caption = ResUtil.getStringArray(R.array.select_caption))[PlayerSetting.isCaption() ? 1 : 0]);
         updateSubtitleServicesText();
+        updateTranslationServicesText();
         hidePerformanceRows();
     }
 
@@ -160,6 +163,8 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
         mBinding.exo4kCompat.setOnClickListener(this::onPerformance);
         mBinding.caption.setOnClickListener(this::setCaption);
         mBinding.subtitleServices.setOnClickListener(view -> SubtitleServicesActivity.start(this));
+        mBinding.translationServices.setOnClickListener(view -> TranslationServicesDialog.show(getSupportFragmentManager()));
+        getSupportFragmentManager().setFragmentResultListener(TranslationServicesDialog.RESULT, this, (key, result) -> updateTranslationServicesText());
         mBinding.caption.setOnLongClickListener(this::onCaption);
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.musicNotification.setOnClickListener(this::setMusicNotification);
@@ -495,10 +500,15 @@ public class SettingPlayerActivity extends BaseActivity implements UaListener, B
     protected void onResume() {
         super.onResume();
         updateSubtitleServicesText();
+        updateTranslationServicesText();
     }
 
     private void updateSubtitleServicesText() {
         mBinding.subtitleServicesText.setText(getString(R.string.subtitle_service_summary, SubtitleServiceSetting.getReadyOptions().size()));
+    }
+
+    private void updateTranslationServicesText() {
+        mBinding.translationServicesText.setText(getString(R.string.translation_services_summary, SubtitleTranslationSetting.getReadyConfigs().size()));
     }
 
     private void setCaption(View view) {

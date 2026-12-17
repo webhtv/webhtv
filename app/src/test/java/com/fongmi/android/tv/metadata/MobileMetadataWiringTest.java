@@ -160,7 +160,7 @@ public class MobileMetadataWiringTest {
             assertFalse(forbidden, refresh.contains(forbidden));
         }
         assertTrue(refresh.contains("mTmdbHeaderView.setMetadataContent(mMetadataContent)"));
-        assertTrue(refresh.contains("inflateContentOnly(mBinding.contentLayout)"));
+        assertTrue(refresh.contains("inflateContentOnly(mBinding.episode)"));
         assertTrue(refresh.contains("mMetadataContentHeader.setMetadataContent(mMetadataContent)"));
         assertTrue(refresh.contains("mMetadataSession.showPerson(person)"));
         assertTrue(source.indexOf("mMetadataSession.setCommentsRenderer(this::applyMetadataComments)") > callback);

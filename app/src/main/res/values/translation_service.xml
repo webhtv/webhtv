@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="translation_service_deepl">DeepL</string>
+    <string name="translation_service_gemini">Gemini</string>
+    <string name="translation_service_openai">OpenAI</string>
+    <string name="translation_service_claude">Claude</string>
+    <string name="translation_service_deepseek">DeepSeek</string>
+    <string name="translation_service_doubao">Doubao</string>
+    <string name="translation_service_cloudflare">Cloudflare</string>
+    <string name="translation_service_index_translate">Index Translate</string>
+    <string name="translation_service_mymemory">MyMemory</string>
+    <string name="translation_service_google_gtx">Google Translate</string>
+    <string name="translation_service_custom">Custom OpenAI-Compatible</string>
+</resources>

@@ -3285,10 +3285,11 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (!nativeHeader && available && mMetadataContentHeader == null) {
             ViewGroup flow = (ViewGroup) mBinding.scroll.getChildAt(0);
             mMetadataContentHeader = new com.fongmi.android.tv.ui.custom.TmdbHeaderView(this, flow);
-            mMetadataContentHeader.inflateContentOnly(mBinding.contentLayout);
+            mMetadataContentHeader.inflateContentOnly(mBinding.episode);
             bindMetadataComments(mMetadataContentHeader);
         }
         if (mMetadataContentHeader != null) {
+            if (!nativeHeader && available) mMetadataContentHeader.anchorAfter(mBinding.episode);
             mMetadataContentHeader.setMetadataPersonRouter(person -> mMetadataSession != null && mMetadataSession.showPerson(person));
             mMetadataContentHeader.refreshTheme();
             mMetadataContentHeader.setMetadataContent(mMetadataContent);
@@ -10632,6 +10633,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             item.parent.addView(item.view, Math.min(item.index, item.parent.getChildCount()), item.layoutParams);
         }
         mTmdbControlsMoved = false;
+        if (mMetadataContentHeader != null) mMetadataContentHeader.anchorAfter(mBinding.episode);
         updateTmdbPlaybackScrollContentHeight();
         mBinding.episode.post(this::updateEpisodeViewportHeight);
         updateEpisodeGroupVisibility();
