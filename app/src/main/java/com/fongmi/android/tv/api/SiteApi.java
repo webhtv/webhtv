@@ -17,6 +17,8 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.player.Source;
+import com.fongmi.android.tv.player.extractor.Thunder;
+import com.fongmi.android.tv.utils.TorrentUrl;
 import com.fongmi.android.tv.player.PlaybackInputDiagnostics;
 import com.fongmi.android.tv.player.danmaku.DanmakuUrlPolicy;
 import com.fongmi.android.tv.player.engine.PlaySpec;
@@ -274,17 +276,31 @@ public class SiteApi {
     @NonNull
     public static Result playerContent(String key, String flag, String id, int playerType,
                                        @Nullable PreparedVodPlayer prepared) throws Exception {
+        Thunder.Request request = Source.get().begin();
+        try {
+            Result result = resolvePlayer(request, key, flag, id, playerType, prepared);
+            Source.get().publish(request, result);
+            return result;
+        } finally {
+            Source.get().cancel(request);
+        }
+    }
+
+    @NonNull
+    public static Result resolvePlayer(Thunder.Request request, String key, String flag, String selection, int playerType,
+                                       @Nullable PreparedVodPlayer prepared) throws Exception {
+        Source.get().prepareVodPlayback(request);
+        String id = TorrentUrl.original(selection);
         SpiderDebug.log("player", "key=%s,flag=%s,id=%s", key, flag, id);
-        Source.get().stop();
         if (WebHomeInlineVodStore.KEY.equals(key)) {
-            Result result = WebHomeInlineVodStore.player(flag, id);
+            Result result = Source.get().fetchInline(request, selection, () -> WebHomeInlineVodStore.player(flag, id));
             PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.INLINE);
             return result;
         }
         Site site = VodConfig.get().getSite(key);
         Result preparedResult = prepared == null ? null : Result.fromJson(prepared.raw());
         LocalProxyPreloadPolicy.Origin proxyOrigin = prepared == null ? null : LOCAL_PROXY_RAW.get(prepared);
-        boolean usePrepared = prepared != null && com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
+        boolean usePrepared = prepared != null && !TorrentUrl.match(selection) && com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
                 && prepared.matches(site, key, flag, id, playerType)
                 && (proxyOrigin != null && isPreparedLocalProxyOrigin(prepared, proxyOrigin)
                 || isSafeRawPreparedResult(preparedResult, flag));
@@ -302,13 +318,14 @@ public class SiteApi {
             if (!result.getList().isEmpty() && result.getList().get(0) != null) result.getList().get(0).setFlags();
             PlaybackInputDiagnostics.source(result, usePrepared ? PlaybackInputDiagnostics.Branch.PREPARED_SPIDER : PlaybackInputDiagnostics.Branch.SPIDER);
             if (result.getFlag().isEmpty()) result.setFlag(flag);
+            if (Thunder.Parser.match(result.getUrl().v())) result.setHeader(site.getHeader());
             try {
-                result.setUrl(Source.get().fetch(result, playerType));
+                result.setUrl(Source.get().resolve(request, result, selection, playerType, true));
             } catch (Exception failure) {
                 if (usePrepared) releaseLocalProxyPrepared(prepared);
                 throw failure;
             }
-            result.setHeader(site.getHeader());
+            if (!result.isThunderStream()) result.setHeader(site.getHeader());
             PlaybackInputDiagnostics.processed(result);
             result.setKey(key);
             if (usePrepared) {
@@ -323,8 +340,9 @@ public class SiteApi {
             if (!result.getList().isEmpty() && result.getList().get(0) != null) result.getList().get(0).setFlags();
             PlaybackInputDiagnostics.source(result, usePrepared ? PlaybackInputDiagnostics.Branch.PREPARED_API : PlaybackInputDiagnostics.Branch.API);
             if (result.getFlag().isEmpty()) result.setFlag(flag);
-            result.setUrl(Source.get().fetch(result, playerType));
-            result.setHeader(site.getHeader());
+            if (Thunder.Parser.match(result.getUrl().v())) result.setHeader(site.getHeader());
+            result.setUrl(Source.get().resolve(request, result, selection, playerType, true));
+            if (!result.isThunderStream()) result.setHeader(site.getHeader());
             PlaybackInputDiagnostics.processed(result);
             result.setKey(key);
             if (usePrepared) {
@@ -339,7 +357,7 @@ public class SiteApi {
             result.setParse(0);
             result.setFlag(flag);
             PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.PUSH);
-            result.setUrl(Source.get().fetch(result, playerType));
+            result.setUrl(Source.get().resolve(request, result, selection, playerType, true));
             PlaybackInputDiagnostics.processed(result);
             SpiderDebug.log("player", result.toString());
             return result;
@@ -352,7 +370,10 @@ public class SiteApi {
             result.setParse(Sniffer.isVideoFormat(id) && result.getPlayUrl().isEmpty() ? 0 : 1);
             result.setKey(key);
             PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.DIRECT);
-            result.setUrl(Source.get().fetch(result, playerType));
+            result.setUrl(Source.get().resolve(request, result, selection, playerType, true));
+            if (Thunder.Parser.match(id) && !result.isThunderStream()) {
+                result.setParse(Sniffer.isVideoFormat(result.getUrl().v()) && result.getPlayUrl().isEmpty() ? 0 : 1);
+            }
             PlaybackInputDiagnostics.processed(result);
             SpiderDebug.log("player", result.toString());
             return result;
@@ -700,6 +721,7 @@ public class SiteApi {
     public static PreparedVodPlayer preloadPythonPlayer(String key, String flag, String id,
             VodResolveClient client, @Nullable Consumer<Call> ownMediaProbe, boolean mpv,
             @Nullable String localProxyOrigin) throws InterruptedException {
+        if (Thunder.Parser.match(id)) return null;
         Site site = VodConfig.get().getSite(key);
         if (!BaseLoader.get().supportsPythonPreload(site) || !site.getPlayUrl().isEmpty()) return null;
         String api = site.getApi();
@@ -776,6 +798,7 @@ public class SiteApi {
     @Nullable
     public static PreparedVodPlayer preloadTypeFourPlayer(String key, String flag, String id,
             Consumer<Call> ownCall, @Nullable Consumer<Call> ownMediaProbe, boolean mpv) {
+        if (Thunder.Parser.match(id)) return null;
         Site site = VodConfig.get().getSite(key);
         if (!supportsTypeFourPreload(key, site)) return null;
         String api = site.getApi();
@@ -871,7 +894,7 @@ public class SiteApi {
         LocalProxyPreloadPolicy.Origin proxy = LocalProxyPreloadPolicy.proxyOrigin(localProxyOrigin);
         for (var value : result.getUrl().getValues()) {
             String address = value.getV();
-            if (address.isEmpty()) return false;
+            if (address.isEmpty() || Thunder.Parser.match(address)) return false;
             String targetAddress = result.getPlayUrl() + address;
             if (proxy != null && LocalProxyPreloadPolicy.sameProxyOrigin(proxy, targetAddress)) continue;
             HttpUrl target = preparedHttpUrl(targetAddress);

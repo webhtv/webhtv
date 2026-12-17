@@ -20,6 +20,7 @@ android {
 }
 
 dependencies {
+    implementation files("../third_party/wasm/chicory-runtime-android.jar")
     api libs.annotation
     api libs.brotli
     api libs.bundles.okhttp

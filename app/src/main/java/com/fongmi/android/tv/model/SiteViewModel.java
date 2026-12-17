@@ -16,6 +16,9 @@ import com.fongmi.android.tv.playback.PlaybackResult;
 import com.fongmi.android.tv.playback.vod.VodPlayRequest;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.player.karaoke.KaraokeResult;
+import com.fongmi.android.tv.player.Source;
+import com.fongmi.android.tv.player.extractor.Thunder;
+import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.SiteHealthStore;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Task;
@@ -53,6 +56,8 @@ public class SiteViewModel extends ViewModel {
     private final List<Future<?>> searchFuture;
     private final ListeningExecutorService playerExecutor;
     private final VodPlaybackController playback = new VodPlaybackController();
+    private Thunder.Request pendingSource;
+    private Result torrentSource;
     private final AtomicInteger searchEpoch;
     private final Executor callbackExecutor;
     private final HomeLoader homeLoader;
@@ -209,20 +214,38 @@ public class SiteViewModel extends ViewModel {
         VodPlayRequest request = VodPlayRequest.create(key, flag, id);
         playback.requestPlayer(request);
         cancelPlayerFuture();
+        Thunder.Request source = pendingSource = Source.get().begin();
+        Result previous = player.getValue();
+        if (previous != null) torrentSource = previous;
+        Result cached = torrentSource;
         player.setValue(null);
-        FluentFuture<Result> future = FluentFuture.from(playerExecutor.submit(
-                        () -> SiteApi.playerContent(request.getKey(), request.getFlag(), request.getId(),
-                                com.fongmi.android.tv.setting.PlayerSetting.getPlayer(), prepared)))
+        FluentFuture<Result> future = FluentFuture.from(playerExecutor.submit(() -> {
+                    int type = PlayerSetting.getPlayer();
+                    Result next = cached == null || prepared != null ? null : cached.continueTorrent(key, flag, id);
+                    if (next == null) return SiteApi.resolvePlayer(source, key, flag, id, type, prepared);
+                    Source.get().prepareVodPlayback(source);
+                    next.setUrl(Source.get().resolve(source, next, id, type, true));
+                    return next;
+                }))
                 .withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
         futures.put(TaskType.PLAYER, future);
         future.addCallback(Task.callback(
-                result -> publishPlayer(new PlaybackResult<>(request, result)),
+                result -> publishPlayer(source, new PlaybackResult<>(request, result)),
                 error -> {
-                    if (error instanceof CancellationException) return;
+                    Source.get().fail(source);
+                    if (source.canceled() || error instanceof CancellationException) {
+                        Source.get().cancel(source);
+                        return;
+                    }
                     Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
                     App.post(() -> {
-                        if (playback.applyPlayback(new PlaybackResult<>(request, failure), player::setValue)) {
-                            error.printStackTrace();
+                        try {
+                            if (!source.canceled() && Source.get().isCurrent(source) && playback.applyPlayback(new PlaybackResult<>(request, failure), player::setValue)) {
+                                error.printStackTrace();
+                            }
+                        } finally {
+                            Source.get().cancel(source);
+                            if (pendingSource == source) pendingSource = null;
                         }
                     });
                 }
@@ -232,6 +255,7 @@ public class SiteViewModel extends ViewModel {
     public void adoptVodPlaylistResult(Result result, com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff handoff) {
         if (handoff == null) return;
         playback.invalidate();
+        torrentSource = null;
         cancelPlayerFuture();
         futures.put(TaskType.PLAYER, playerExecutor.submit(() -> SiteApi.commitExoPlaylistSource(handoff)));
         player.setValue(result);
@@ -239,17 +263,30 @@ public class SiteViewModel extends ViewModel {
 
     public void cancelPlayerContent() {
         playback.invalidate();
+        torrentSource = null;
         cancelPlayerFuture();
         player.setValue(null);
     }
 
     private void cancelPlayerFuture() {
+        if (pendingSource != null) Source.get().cancel(pendingSource);
+        pendingSource = null;
         ListenableFuture<?> future = futures.remove(TaskType.PLAYER);
         if (future != null) future.cancel(true);
     }
 
-    private void publishPlayer(PlaybackResult<VodPlayRequest> result) {
-        App.post(() -> playback.applyPlayback(result, player::setValue));
+    private void publishPlayer(Thunder.Request source, PlaybackResult<VodPlayRequest> result) {
+        App.post(() -> playback.applyPlayback(result, value -> {
+            try {
+                Source.get().publish(source, value);
+            } catch (CancellationException obsolete) {
+                return;
+            } finally {
+                if (pendingSource == source) pendingSource = null;
+            }
+            player.setValue(value);
+            torrentSource = value.getTorrentFile() == null ? null : value;
+        }));
     }
 
     public void searchContent(Site site, String keyword, boolean quick, String page) {
@@ -357,6 +394,7 @@ public class SiteViewModel extends ViewModel {
     protected void onCleared() {
         super.onCleared();
         stopSearch();
+        cancelPlayerFuture();
         cancelAllTasks();
         playback.invalidate();
         playerExecutor.shutdownNow();

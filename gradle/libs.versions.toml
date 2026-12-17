@@ -1,6 +1,6 @@
 [versions]
 agp = "9.2.1"
-python = "17.0.0"
+python = "17.2.0"
 minSdk = "24"
 targetSdk = "28"
 compileSdk = "37"

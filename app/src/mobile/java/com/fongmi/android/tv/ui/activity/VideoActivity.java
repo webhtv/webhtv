@@ -1614,6 +1614,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mFlagAdapter.addAll(item.getFlags());
         App.removeCallbacks(mR4);
         checkHistory(item);
+        VodPlaybackController.restoreTorrentSelection(item.getFlags(), mHistory.getFlag(), getPlayId());
         setAudioStageVisible(shouldUseImmersiveAudio());
         mBinding.progressLayout.showContent();
         checkFlag(item);
@@ -1725,6 +1726,16 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
             return;
         }
         VodPlaybackController.applyPlaybackDetails(result, this::updatePlaybackDetails);
+        if (!result.getResolvedEpisodes().isEmpty()) {
+            Episode selected = VodPlaybackController.applyTorrentFiles(getFlag(), result, mHistory.isRevSort());
+            if (selected == null) return;
+            setEpisodeAdapter(getFlag().getEpisodes());
+            mPlaybackEpisodeKey = audioQueueEpisodeKey(selected);
+            mHistory.setEpisodeUrl(selected.getUrl());
+            mHistory.setVodRemarks(selected.getName());
+            PlaybackEventCollector.get().updateHistory(mHistory);
+            mBinding.control.title.setText(getString(R.string.detail_title, mBinding.name.getText(), selected.getName()));
+        }
         SpiderDebug.log("video-flow", "player finish cost=%dms useParse=%s multi=%s msg=%s", System.currentTimeMillis() - playerStartTime, result.shouldUseParse(), result.getUrl().isMulti(), result.getMsg());
         mQualityAdapter.addAll(result);
         setUseParse(result.shouldUseParse());
@@ -1978,7 +1989,8 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void seamless(Flag flag) {
-        Episode episode = getMark().isEmpty() ? flag.find(mHistory.getEpisode(), true) : flag.find(mHistory.getVodRemarks(), false);
+        Episode episode = getMark().isEmpty() ? VodPlaybackController.restoreTorrent(flag, mHistory.getEpisodeUrl()) : null;
+        if (episode == null) episode = getMark().isEmpty() ? flag.find(mHistory.getEpisode(), true) : flag.find(mHistory.getVodRemarks(), false);
         setQualityVisible(episode != null && episode.isSelected() && mQualityAdapter.getItemCount() > 1);
         if (episode == null || episode.isSelected()) return;
         mHistory.setVodRemarks(episode.getName());

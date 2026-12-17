@@ -118,6 +118,10 @@ public class VodExplicitEpisodeLeanbackTest {
                 void putExtras(Intent other) { putAll(other); }
             }
             public class EpisodeHarness extends Parent {
+                static class TorrentUrl {
+                    static boolean match(String url) { return url != null && url.regionMatches(true, 0, "magnet://file?", 0, 14); }
+                    static boolean sameHistory(String saved, String current) { return Objects.equals(saved, current); }
+                }
                 static class VodPlaybackController { // CONTROLLER
                 }
                 static class Trans { static String s2t(String value) { return value; } }

@@ -118,6 +118,10 @@ public class VodExplicitEpisodeMobileTest {
                 }
                 record Vod(List<Flag> getFlags){}
                 static class Trans {static String s2t(String s){return s;}}
+                static class TorrentUrl {
+                    static boolean match(String url){return url!=null&&url.regionMatches(true,0,"magnet://file?",0,14);}
+                    static boolean sameHistory(String saved,String current){return Objects.equals(saved,current);}
+                }
                 static class VodPlaybackController {
                     record ExplicitEpisodeMatch(Flag flag, Episode episode){}
                     // RESOLUTION

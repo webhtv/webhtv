@@ -22,6 +22,7 @@ import com.fongmi.android.tv.player.exo.LocalSubtitleScanner;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.github.catvod.crawler.SpiderDebug;
 import com.fongmi.android.tv.utils.Task;
+import com.fongmi.android.tv.utils.TorrentUrl;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -37,6 +38,11 @@ import java.util.concurrent.TimeUnit;
 public class Source {
 
     private final List<Extractor> extractors;
+    private final Thunder thunder = new Thunder();
+    private long sequence;
+    private final ThreadLocal<InlineRequest> inline = new ThreadLocal<>();
+
+    private record InlineRequest(Thunder.Request request, String id) {}
 
     public Source() {
         extractors = new ArrayList<>();
@@ -44,7 +50,7 @@ public class Source {
         extractors.add(new JianPian());
         extractors.add(new Push());
         extractors.add(new Strm());
-        extractors.add(new Thunder());
+        extractors.add(thunder);
         extractors.add(new TVBus());
         extractors.add(new Video());
         extractors.add(new Youtube());
@@ -60,10 +66,8 @@ public class Source {
 
     private void addCallable(Iterator<Episode> iterator, List<Callable<List<Episode>>> items) {
         String url = iterator.next().getUrl();
-        if (Thunder.Parser.match(url)) {
-            items.add(Thunder.Parser.get(url));
-            iterator.remove();
-        } else if (Youtube.Parser.match(url)) {
+        if (Thunder.Parser.match(url)) return;
+        if (Youtube.Parser.match(url)) {
             items.add(Youtube.Parser.get(url));
             iterator.remove();
         }
@@ -86,7 +90,19 @@ public class Source {
     }
 
     public String fetch(Result result) throws Exception {
+        InlineRequest context = inline.get();
+        if (context != null) return resolve(context.request(), result, context.id(), PlayerSetting.getPlayer(), false);
         return fetch(result, PlayerSetting.getPlayer(), false);
+    }
+
+    // Inline VOD resolves its own URL via fetch(Result) inside the store. Keep it in this request.
+    public Result fetchInline(Thunder.Request request, String id, Callable<Result> resolve) throws Exception {
+        inline.set(new InlineRequest(request, id));
+        try {
+            return resolve.call();
+        } finally {
+            inline.remove();
+        }
     }
 
     public String fetch(Result result, int playerType) throws Exception {
@@ -94,15 +110,59 @@ public class Source {
     }
 
     private String fetch(Result result, int playerType, boolean explicitPlayer) throws Exception {
+        Thunder.Request request = begin();
+        try {
+            String url = resolve(request, result, result.getUrl().v(), playerType, explicitPlayer);
+            thunder.publish(request, playable(result, url));
+            return url;
+        } finally {
+            thunder.cancel(request);
+        }
+    }
+
+    public synchronized Thunder.Request begin() {
+        sequence++;
+        return thunder.begin();
+    }
+
+    public void prepareVodPlayback(Thunder.Request request) {
+        request.check();
+        for (Extractor extractor : extractors) if (extractor != thunder) extractor.stop();
+    }
+
+    public void cancel(Thunder.Request request) {
+        thunder.cancel(request);
+    }
+
+    public void fail(Thunder.Request request) {
+        thunder.fail(request);
+    }
+
+    public boolean isCurrent(Thunder.Request request) {
+        return thunder.isCurrent(request);
+    }
+
+    public void publish(Thunder.Request request, Result result) {
+        thunder.publish(request, playable(result, result.getUrl().v()));
+    }
+
+    private boolean playable(Result result, String url) {
+        return url != null && !url.trim().isEmpty() && result.getCode() == 0 && !result.hasMsg();
+    }
+
+    public String resolve(Thunder.Request request, Result result, String id, int playerType, boolean explicitPlayer) throws Exception {
+        request.check();
         Uri uri = result.getUrl().uri();
         String url = result.getUrl().v();
         int originalParse = result.getParse();
         Extractor extractor = getExtractor(uri);
-        if (extractor != null) result.setParse(0);
+        if (TorrentUrl.match(id) && extractor != thunder) throw new IllegalArgumentException("Torrent unavailable");
+        if (extractor != null && extractor != thunder) result.setParse(0);
         if (extractor instanceof Video) result.setParse(1);
         String fetched;
         try {
-            fetched = extractor == null ? url : extractor.fetch(result);
+            if (extractor == thunder) fetched = thunder.resolve(request, result, id);
+            else fetched = extractor == null ? url : extractor.fetch(result);
         } catch (Exception e) {
             if (!(extractor instanceof Youtube) || originalParse != 1) throw e;
             result.setParse(1);
@@ -170,13 +230,18 @@ public class Source {
     }
 
     public void stop() {
-        if (extractors == null) return;
-        extractors.forEach(Extractor::stop);
+        thunder.stop();
+        for (Extractor extractor : extractors) if (extractor != thunder) extractor.stop();
     }
 
-    public void exit() {
-        if (extractors == null) return;
-        Task.execute(() -> extractors.forEach(Extractor::exit));
+    public synchronized void exit() {
+        thunder.stop();
+        long exiting = ++sequence;
+        Task.execute(() -> {
+            synchronized (this) {
+                if (sequence == exiting) extractors.forEach(Extractor::exit);
+            }
+        });
     }
 
     public interface Extractor {

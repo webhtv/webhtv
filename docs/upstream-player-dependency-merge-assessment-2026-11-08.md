@@ -43,7 +43,7 @@
 | 中 | E4-LIBASS外挂配置子项 | 沿既有任务补充 | null/空字幕过滤、稳定选轨身份；上游UUID不能直接替换本地ASS index解析契约，不重做libass |
 | 低/待需求 | 通知封面、SAF ABI、直播回看、目录筛选、网页工作台 | 有条件或暂缓 | 各自补确切失败样本/交互合同/安全边界，不以框架更整齐为合入理由 |
 | 暂缓 | C-TV-MOTION-INTERPOLATION | 独立 Exo→MPV 阶段 | 新光流插帧不同于本地已有MPV通用平滑运动；需要新renderer/native/API/同锁双ABI制品和GPU/画质/功耗验证，不能只合设置页 |
-| 暂缓 | C-TV-RUNTIME-MODULES | 另立刚需再评估 | 外置模块/WASM/原生Python/配对QuickJS SDK-JNI，不应绑进播放器修复；签名、安装重启、双ABI与包体待证 |
+| 已完成/2026-12-18 | C-TV-RUNTIME-MODULES | 2026-12-17 用户选择三项内置扩展 | [唯一任务记录](C-TV-RUNTIME-MODULES-extensions.md)：Thunder Java 增强、Java/QuickJS WASM、Python cryptography/pywasm；明确排除 Node.js 与外置插件框架；验收证据、残余边界与回滚见任务记录 |
 | 忽略 | 已有libass/双字幕/手动视频解码/诊断TXT；Gson R8保留；版本/网站维护 | 不重复实现 | 当前已有等价/更强机制；R8随Gson2.14.0规则覆盖，不是证实缺陷；部分能力仍有原任务实机边界，不改写为新任务 |
 
 最小执行顺序：纯App安全与正确性小簇可独立；涉及播放器依赖严格 Exo→MPV→common。先验证输入与取消/所有权不变量，再讨论新模块或插帧；不同时叠加大重构和制品升级。
@@ -280,8 +280,12 @@
 - 预计需要的验证 / 未完成门槛：若获批：无Origin/伪Host/跨站/未授权拒绝；路径逃逸、8会话/2MiB/超时/取消、重复上传/断网/错sha、保存冲突、旧日志导出/移动TV页面和包内资产差分。
 
 ### C-TV-RUNTIME-MODULES — Python native依赖、WASM和模块APK外置链
+
+- 2026-12-17 当前范围与授权：用户选择 Thunder、Java/QuickJS WASM、Python cryptography/pywasm，随后明确去掉 Node.js；三项保持内置，不引入整套 RuntimeModule。三路实现、独立复审与最终快照验收完成；未引入 Node.js 或外置 RuntimeModule，未修改 Thunder AAR。
+- 当前本地基线：Silent1566 `83ff40c2a4d2b4764f4745e8118f4433bfdafa78`；下游 dev2 只读参考 `6808e57d15067c7badad372cfd9f90686e8b23e0`。
+- 当前实现/来源/门槛/回滚的唯一记录：[C-TV-RUNTIME-MODULES](C-TV-RUNTIME-MODULES-extensions.md)；以下为旧外置链评估，不表示当前已实现或获准整体移植。
 - 所属审查分类：common（实际Exo/MPV/common按适配所有权分阶段）
-- 建议：暂缓
+- 历史建议：暂缓整外置链；当前仅实施上述内置窄适配。
 - 涉及仓库及完整 commit ID：
   - FongMi/TV [`99be430d54d848a9ad996648f57bbb4459edb682`](https://github.com/FongMi/TV/commit/99be430d54d848a9ad996648f57bbb4459edb682)
   - FongMi/TV [`2e2196de0efc8a54ab91ef22389daa6a0c024ba4`](https://github.com/FongMi/TV/commit/2e2196de0efc8a54ab91ef22389daa6a0c024ba4)
