@@ -333,6 +333,102 @@ def check_lockfile_integrity(errors: list[str]) -> None:
         walk(data)
 
 
+def check_verification_script_portability(errors: list[str]) -> None:
+    patterns = (
+        'scripts/test*.sh', 'scripts/verify*.sh', '.codex/scripts/*.sh',
+        '.codex/skills/upstream-integration-governor/scripts/*.sh',
+        'webhome-devkit/skills/upstream-integration-governor/scripts/*.sh',
+    )
+    token_re = re.compile(r'''\\\n|#[^\n]*|\n|<<<|<<-?|[;&|(){}<>]|(?:"(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\\[^\n]|[^\s;&|(){}<>'"`\\])+''')
+    substitution_re = re.compile(r'''\$\((.*?)\)|`([^`]*)`''', re.DOTALL)
+    atom_re = re.compile(r'''"(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|[^'"`]+''')
+
+    def scan(source: str, path: pathlib.Path, first_line: int = 1) -> None:
+        command = True
+        redirect = ''
+        heredocs: list[tuple[str, bool]] = []
+        position = 0
+        line = first_line
+        while match := token_re.search(source, position):
+            line += source.count(chr(10), position, match.start())
+            token = match.group()
+            token_line = line
+            line += token.count(chr(10))
+            position = match.end()
+            if token == '\\' + chr(10) or token.startswith('#'):
+                continue
+            if token == chr(10):
+                for delimiter, strip_tabs in heredocs:
+                    while position < len(source):
+                        end = source.find(chr(10), position)
+                        end = len(source) if end < 0 else end + 1
+                        body_line = source[position:end].rstrip(chr(10))
+                        position = end
+                        line += 1
+                        if (body_line.lstrip(chr(9)) if strip_tabs else body_line) == delimiter:
+                            break
+                heredocs.clear()
+                command = True
+                continue
+            if token in ('<', '>', '<<', '<<-', '<<<'):
+                redirect = token
+                continue
+            if token in (';', '&', '|', '(', ')', '{', '}'):
+                command = True
+                continue
+            atoms = list(atom_re.finditer(token))
+            executable = ''.join(' ' * len(atom.group()) if atom.group().startswith("'") else
+                                 re.sub(r'\\.', lambda m: ' ' * len(m.group()), atom.group())
+                                 if atom.group().startswith('"') else atom.group()
+                                 for atom in atoms)
+            for substitution in substitution_re.finditer(executable):
+                offset = substitution.start() + (2 if substitution[1] is not None else 1)
+                scan(substitution[1] if substitution[1] is not None else substitution[2], path,
+                     token_line + token.count(chr(10), 0, offset))
+            word = ''.join(atom.group()[1:-1] if atom.group().startswith(('"', "'")) else atom.group()
+                           for atom in atoms)
+            if redirect:
+                if redirect in ('<<', '<<-'):
+                    heredocs.append((word, redirect == '<<-'))
+                redirect = ''
+                continue
+            if not command:
+                continue
+            if word in ('if', 'then', 'elif', 'else', 'while', 'until', 'do', '!'):
+                continue
+            if re.match(r'^[A-Za-z_]\w*=', word):
+                continue
+            command = False
+            if pathlib.PurePosixPath(word).name == 'rg':
+                errors.append(
+                    f'{path.relative_to(ROOT)}:{token_line}: mandatory verification depends on unprovisioned rg. '
+                    'Use grep -Fq for literal searches or grep -Eq for regular expressions instead.')
+
+    for path in sorted({path for pattern in patterns for path in ROOT.glob(pattern) if path.is_file()}):
+        scan(path.read_text(encoding='utf-8'), path)
+
+
+def check_player_sheet_parent_bounds(errors: list[str]) -> None:
+    owner = pathlib.Path("app/src/main/java/com/fongmi/android/tv/ui/dialog/PlayerSheetLayout.java")
+    invocation = re.compile(r"\bsetExpandedOffset\s*\(")
+    for flavor in ("main", "mobile", "leanback"):
+        java_root = ROOT / "app/src" / flavor / "java"
+        if not java_root.is_dir():
+            continue
+        for java_file in sorted(java_root.rglob("*.java")):
+            if java_file.relative_to(ROOT) == owner:
+                continue
+            source = java_file.read_text(encoding="utf-8", errors="ignore")
+            if "setExpandedOffset" not in source:
+                continue
+            source_without_comments = _strip_java_comments(source)
+            for match in invocation.finditer(source_without_comments):
+                line = source_without_comments.count("\n", 0, match.start()) + 1
+                errors.append(
+                    f"{java_file.relative_to(ROOT)}:{line}: direct BottomSheetBehavior.setExpandedOffset bypasses the measured parent window. "
+                    "Use PlayerSheetLayout.expandWithinParent(...) from the shared dialog module.")
+
+
 def check_governance_trailing_whitespace(errors: list[str]) -> None:
     targets: list[pathlib.Path] = []
     agents = ROOT / "AGENTS.md"
@@ -361,12 +457,14 @@ def main() -> int:
     check_renderers_factory_secondary_forwarding(errors)
     check_lockfile_integrity(errors)
     check_governance_trailing_whitespace(errors)
+    check_verification_script_portability(errors)
+    check_player_sheet_parent_bounds(errors)
     check_gitignore_cxx(errors)
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    print("PASS: all repository invariants satisfied (skill mirror, webhome scripts, flavor test dedup, test classpaths, RenderersFactory, lockfiles, governance hygiene, .cxx gitignore).")
+    print("PASS: all repository invariants satisfied (skill mirror, webhome scripts, flavor test dedup, test classpaths, RenderersFactory, lockfiles, governance hygiene, verification portability, parent-bounded player sheets, .cxx gitignore).")
     return 0
 
 
