@@ -62,24 +62,24 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:background="@drawable/selector_git_cloud_inline_focus"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
             android:focusable="true"
             android:minHeight="48dp"
             android:saveEnabled="false"
             android:text="@string/lan_mesh_enabled"
-            android:textColor="@color/webhtv_color_on_surface"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
             app:buttonTint="@color/dialog_checkbox_tint" />
 
         <com.google.android.material.checkbox.MaterialCheckBox
             android:id="@+id/persistent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/selector_git_cloud_inline_focus"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
             android:focusable="true"
             android:minHeight="48dp"
             android:saveEnabled="false"
             android:text="@string/lan_mesh_persistent"
-            android:textColor="@color/webhtv_color_on_surface"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
             app:buttonTint="@color/dialog_checkbox_tint" />
 
         <com.google.android.material.textview.MaterialTextView
@@ -171,7 +171,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:background="@drawable/selector_git_cloud_inline_focus"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
             android:hint="@string/lan_mesh_group_name_hint"
             android:imeOptions="flagNoPersonalizedLearning|actionNext"
             android:importantForAutofill="noExcludeDescendants"
@@ -183,7 +183,7 @@
             android:paddingEnd="12dp"
             android:saveEnabled="false"
             android:singleLine="true"
-            android:textColor="@color/webhtv_color_on_surface"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
             android:textColorHint="@color/webhtv_color_on_surface_variant" />
 
         <androidx.appcompat.widget.AppCompatEditText
@@ -191,7 +191,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:background="@drawable/selector_git_cloud_inline_focus"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
             android:hint="@string/lan_mesh_passphrase_hint"
             android:imeOptions="flagNoPersonalizedLearning|actionDone"
             android:importantForAutofill="noExcludeDescendants"
@@ -203,7 +203,7 @@
             android:paddingEnd="12dp"
             android:saveEnabled="false"
             android:singleLine="true"
-            android:textColor="@color/webhtv_color_on_surface"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
             android:textColorHint="@color/webhtv_color_on_surface_variant" />
 
         <com.google.android.material.button.MaterialButton
@@ -292,7 +292,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:background="@drawable/selector_git_cloud_inline_focus"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
             android:hint="@string/lan_mesh_manual_host_hint"
             android:imeOptions="flagNoPersonalizedLearning|actionDone"
             android:importantForAutofill="noExcludeDescendants"
@@ -303,7 +303,7 @@
             android:paddingEnd="12dp"
             android:saveEnabled="false"
             android:singleLine="true"
-            android:textColor="@color/webhtv_color_on_surface"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
             android:textColorHint="@color/webhtv_color_on_surface_variant" />
 
         <com.google.android.material.button.MaterialButton
@@ -325,20 +325,20 @@
             android:textSize="15sp"
             android:textStyle="bold" />
 
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/selectAll" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_select_all" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/config" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_config" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/history" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_history" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/keep" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_keep" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/tracks" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_tracks" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/devices" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_devices" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_search" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/webHome" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_web_home" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/settings" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_settings" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/spider" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_spider" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/loginState" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_login_state" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/remoteRelay" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_remote_relay" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/mpvConfig" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_mpv_config" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
-        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/wallpaper" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_git_cloud_inline_focus" android:saveEnabled="false" android:text="@string/webdav_wallpaper" android:textColor="@color/webhtv_color_on_surface" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/selectAll" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_select_all" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/config" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_config" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/history" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_history" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/keep" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_keep" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/tracks" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_tracks" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/devices" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_devices" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_search" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/webHome" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_web_home" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/settings" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_settings" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/spider" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_spider" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/loginState" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_login_state" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/remoteRelay" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_remote_relay" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/mpvConfig" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_mpv_config" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/wallpaper" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_wallpaper" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/historyWarning"

@@ -124,6 +124,31 @@ public class LanMeshDialogTest {
         ShadowLooper.shadowMainLooper().idle();
     }
 
+    private void assertFocusedCheckboxUsesOnPrimaryContainer() {
+        var controller = Robolectric.buildActivity(FragmentActivity.class);
+        controller.get().setTheme(com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
+        var activity = controller.create().start().resume().get();
+        var dialog = LanMeshDialog.create();
+        dialog.show(activity);
+        ShadowLooper.shadowMainLooper().idle();
+        CheckBox enabled = dialog.requireView().findViewById(R.id.enabled);
+        assertTrue(enabled.requestFocus());
+        int expected = androidx.core.content.ContextCompat.getColor(activity, R.color.webhtv_color_on_primary_container);
+        int actual = enabled.getTextColors().getColorForState(new int[]{android.R.attr.state_focused}, enabled.getTextColors().getDefaultColor());
+        assertEquals(expected, actual);
+        dialog.dismiss();
+        controller.pause().stop().destroy();
+    }
+
+    @Test @Config(sdk = 28, qualifiers = "notnight", application = Application.class)
+    public void focusedCheckboxUsesOnPrimaryContainerInDayMode() {
+        assertFocusedCheckboxUsesOnPrimaryContainer();
+    }
+
+    @Test @Config(sdk = 28, qualifiers = "night", application = Application.class)
+    public void focusedCheckboxUsesOnPrimaryContainerInNightMode() {
+        assertFocusedCheckboxUsesOnPrimaryContainer();
+    }
     @Test public void invitationQrIsReadableOnLightDialogBackground() throws Exception {
         var controller = Robolectric.buildActivity(FragmentActivity.class);
         controller.get().setTheme(com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
