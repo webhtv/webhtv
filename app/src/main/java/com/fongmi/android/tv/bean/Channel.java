@@ -69,6 +69,8 @@ public class Channel {
     private String tvgName;
     @SerializedName("catchup")
     private Catchup catchup;
+    @SerializedName("timeshift")
+    private Timeshift timeshift;
     @SerializedName("header")
     @JsonAdapter(HeaderAdapter.class)
     private Map<String, String> header;
@@ -84,6 +86,15 @@ public class Channel {
     private List<Epg> dataList;
 
     public Channel() {
+    }
+
+    @Nullable
+    public Timeshift getTimeshift() {
+        return timeshift;
+    }
+
+    public void setTimeshift(@Nullable Timeshift timeshift) {
+        this.timeshift = timeshift;
     }
 
     public Channel(String name) {
@@ -389,6 +400,7 @@ public class Channel {
 
     public Channel copy(Channel item) {
         setAuth(item.getAuth());
+        setTimeshift(item.getTimeshift());
         setCatchup(item.getCatchup());
         setReferer(item.getReferer());
         setTvgName(item.getTvgName());
@@ -412,6 +424,7 @@ public class Channel {
 
     public Result result() {
         Result result = new Result();
+        result.setTimeshift(getTimeshift());
         result.setDrm(getDrm());
         result.setUrl(getCurrent());
         result.setClick(getClick());

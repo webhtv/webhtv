@@ -567,3 +567,9 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 - 联合定向测试最终一次（代码末态 4a4907c8）：9类102项0失败/0错误/0跳过，Leanback/Mobile Debug Java及Mobile UnitTestJavaCompile通过；日志 tree reports/TV-SMALL-FIXES-FINAL-4a4907c8.log。整批判定为 Spec PASS / Quality approved（F2/F3/F4均ADDRESSED），R1列入已知未修风险。
 - 原工作区Silent1566及其app/.cxx和未提交旧评估报告保持原样；所有提交/tag仅本地，未推送/未安装候选。
 - 独立审查已路由并修复：失败诊断打印可逃逸(F1)；Robo测试错误放common导致Mobile单测编译回归。其它STRM保基线协议观察未扩大scope。
+
+## C-TV-LIVE-TIMESHIFT — 2026-12-16 JSON 直播时移实施
+
+用户选择显式 JSON timeshift 契约，M3U catchup 仅保留节目回看；实施与验收采用独立原子单元，不依赖上游的大规模控制器或预载改造。
+
+任务记录：[C-TV-LIVE-TIMESHIFT](C-TV-LIVE-TIMESHIFT-live-source.md)。来源为 FongMi/TV `43bf0b0f1d4673a81c815d72df50e547bb4bc4e6` 与 `939747b3f174aef9f9b91e6b7b1a71117104eed2`；基线 `f075e5eacede59f77d1469ee96fa7b0b046773ba`。已完成数据/运行时/双端控制实现、两轮独立只读复审（`ready`）、双 flavor ARM64 Debug Java 编译与定向行为测试（Leanback 134/0/0/4 skipped，Mobile 62/0/0/11 skipped），保留普通直播、EPG、字幕、认证与缓存既有合同；真机播放与真实服务商联调尚未执行。

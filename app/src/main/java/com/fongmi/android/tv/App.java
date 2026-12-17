@@ -135,6 +135,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
         Server.get().start();
         PlaybackRemoteSyncer.start();
         RemoteAgent.get().start();
+        com.fongmi.android.tv.lanmesh.LanMeshService.syncState(this);
         NsdDeviceDiscovery.register();
         SpiderDebug.log("startup", "background services ready cost=%sms", System.currentTimeMillis() - time);
     }
@@ -176,11 +177,17 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     @Override
     public void onActivityStarted(@NonNull Activity activity) {
-        if (startedActivities++ == 0) com.fongmi.android.tv.webdav.WebDavSyncManager.get().onForeground();
+        if (startedActivities++ == 0) {
+            com.fongmi.android.tv.webdav.WebDavSyncManager.get().onForeground();
+            com.fongmi.android.tv.lanmesh.LanMeshSyncManager.get().onForeground();
+        }
     }
 
     @Override
     public void onActivityStopped(@NonNull Activity activity) {
-        if (startedActivities > 0 && --startedActivities == 0) com.fongmi.android.tv.webdav.WebDavSyncManager.get().onBackground();
+        if (startedActivities > 0 && --startedActivities == 0) {
+            com.fongmi.android.tv.webdav.WebDavSyncManager.get().onBackground();
+            com.fongmi.android.tv.lanmesh.LanMeshSyncManager.get().onBackground();
+        }
     }
 }

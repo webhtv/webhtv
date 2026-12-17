@@ -184,6 +184,8 @@ public final class ExoOffsetPreloader {
 
                 @Override
                 public boolean onContinueLoadingRequested(PreloadMediaSource mediaSource, long bufferedDurationUs) {
+                    // Media3 passes mediaPeriod.getBufferedPositionUs() - periodStartPositionUs here (already relative).
+                    // LoadControl.shouldContinueLoading receives the absolute position and subtracts windowStartUs itself.
                     Slot slot = holder[0];
                     if (slot == null) return false;
                     slot.bufferedDurationUs = Math.max(0L, bufferedDurationUs);

@@ -405,6 +405,7 @@ function loadCurrentView(force) {
     if (!ensureTarget()) return;
     if (currentView === 'files') listFile(force ? '' : currentRoot);
     if (currentView === 'sync') loadSyncManage(force);
+    if (currentView === 'lanMesh') loadLanMeshManage(force);
     if (currentView === 'loginState') loadLoginStateManage(force);
     if (currentView === 'csp') loadCspManage(force);
     if (currentView === 'proxy') loadProxyManage(force);
@@ -2388,9 +2389,174 @@ $(function () {
     startHeartbeat();
     setManageMode('local');
     updateSyncPathsVisible();
+    const initialView = new URLSearchParams(window.location.search).get('view');
+    if (initialView && ['files', 'sync', 'lanMesh', 'loginState', 'csp', 'proxy', 'configs', 'search', 'push'].includes(initialView)) {
+        showManageView(initialView);
+    }
     $('#newFolderContent').on('keydown', function (e) { if (e.key === 'Enter') { this.blur(); confirmNewFolder(1); } });
     $(document).on('input', '#cspList input.csp-field', function () { syncCspFromCards(); });
     $(document).on('change', '#cspList .csp-field', function () { syncCspFromCards(); });
     $('#cspRaw').on('input', function () { cspRawDirty = true; });
     $(document).on('change', '#viewSync input[type=checkbox]', updateSyncPathsVisible);
 });
+
+function lanMeshSelectedModules() {
+    const list = [];
+    $('#lanMeshModules input[data-mesh-module]:checked').each(function () {
+        list.push($(this).attr('data-mesh-module'));
+    });
+    return list.join(',');
+}
+
+function renderLanMeshState(data) {
+    if (!data) return;
+    const hasGroup = !!data.hasGroup;
+    $('#lanMeshEnabled').prop('checked', !!data.enabled);
+    $('#lanMeshPersistent').prop('checked', !!data.persistentService);
+    if (data.groupName) $('#lanMeshGroupName').val(data.groupName);
+    else if (!hasGroup) $('#lanMeshGroupName').val('');
+    const selected = new Set(Array.isArray(data.modules) ? data.modules : []);
+    $('#lanMeshModules input[data-mesh-module]').each(function () {
+        $(this).prop('checked', selected.has($(this).attr('data-mesh-module')));
+    });
+    $('#lanMeshCopyInviteBtn').toggle(hasGroup);
+    $('#lanMeshLeaveBtn').toggle(hasGroup);
+    $('#lanMeshSyncBtn').prop('disabled', !hasGroup || !!data.syncing);
+    if (!hasGroup) $('#lanMeshInviteBox').hide().text('');
+    let summary = '未加入同步组';
+    if (data.pausedByIncognito) summary = '已暂停（无痕模式）';
+    else if (hasGroup && data.enabled) summary = `同步组：${data.groupName} · 指纹：${data.groupId} · 端口：${data.listeningPort || 0} · ${data.onlineCount || 0} 台在线`;
+    else if (hasGroup) summary = `已关闭 · 同步组：${data.groupName}`;
+    $('#lanMeshSummary').text(summary);
+    const parts = [];
+    if (data.lastSuccessMs > 0) {
+        parts.push(`最近同步：${new Date(data.lastSuccessMs).toLocaleString()}（接收 ${data.lastReceived || 0} / 删除 ${data.lastDeleted || 0} / 文件 ${data.lastFiles || 0}）`);
+    }
+    if (data.lastMessage) parts.push(data.lastMessage);
+    $('#lanMeshStatusLine').text(parts.length ? parts.join(' · ') : '同局域网多设备无中心端到端加密互同步');
+    const peers = Array.isArray(data.peers) ? data.peers : [];
+    if (!peers.length) {
+        $('#lanMeshPeers').html('<div class="manage-subtitle">暂无已认证节点。请在同局域网另一台同组设备打开应用，或手动添加节点 IP。</div>');
+    } else {
+        $('#lanMeshPeers').html(peers.map(p => {
+            const badge = p.online ? '在线' : '离线';
+            return `<div class="card-line" style="padding:8px 10px;border-radius:8px;background:rgba(127,127,127,0.08);">`
+                + `<div><strong>${escHtml(p.name || p.host)}</strong> <span class="manage-subtitle">${escHtml(p.host)}:${escHtml(p.port)} · ${badge}</span></div>`
+                + `<button class="file-action" type="button" onclick="lanMeshRemovePeer('${escPath(p.id)}')">移除</button>`
+                + `</div>`;
+        }).join(''));
+    }
+}
+
+function lanMeshRequest(path, method, params, onDone) {
+    $.ajax({
+        url: path,
+        method: method,
+        data: Object.assign({}, targetParam(), params || {}),
+        dataType: 'json',
+        timeout: REQUEST_TIMEOUT,
+        success: function (res) {
+            if (onDone) onDone(res);
+            else renderLanMeshState(res);
+        },
+        error: function (xhr) {
+            warnToast((xhr && xhr.responseText) ? xhr.responseText : '操作失败');
+        }
+    });
+}
+
+function loadLanMeshManage() {
+    lanMeshRequest('/manage/lan-mesh', 'GET', {});
+}
+
+function lanMeshCreateGroup() {
+    const groupName = String($('#lanMeshGroupName').val() || '').trim();
+    lanMeshRequest('/manage/lan-mesh/create', 'POST', {
+        groupName: groupName,
+        persistentService: $('#lanMeshPersistent').is(':checked') ? '1' : '0',
+        modules: lanMeshSelectedModules()
+    }, function (res) {
+        $('#lanMeshSecret').val('');
+        renderLanMeshState(res);
+        warnToast('同步组已创建');
+    });
+}
+
+function lanMeshJoinGroup(mode) {
+    const groupName = String($('#lanMeshGroupName').val() || '').trim();
+    const secret = String($('#lanMeshSecret').val() || '').trim();
+    if (!secret) { warnToast('请输入口令、邀请密钥或二维码链接'); return; }
+    lanMeshRequest('/manage/lan-mesh/join', 'POST', {
+        mode: secret.startsWith('webhtv-mesh://') ? 'uri' : mode,
+        groupName: groupName,
+        secret: secret,
+        persistentService: $('#lanMeshPersistent').is(':checked') ? '1' : '0',
+        modules: lanMeshSelectedModules()
+    }, function (res) {
+        $('#lanMeshSecret').val('');
+        renderLanMeshState(res);
+        warnToast('已加入同步组');
+    });
+}
+
+function lanMeshCopyInvite() {
+    lanMeshRequest('/manage/lan-mesh/invite', 'POST', {}, function (res) {
+        const key = res.inviteKey || '';
+        const uri = res.joinUri || '';
+        $('#lanMeshInviteBox').show().html(`<div><strong>邀请密钥（43 位）：</strong>${escHtml(key)}</div><div style="margin-top:4px;"><strong>二维码链接：</strong>${escHtml(uri)}</div>`);
+        if (navigator.clipboard && key) {
+            navigator.clipboard.writeText(key).then(() => warnToast('已复制邀请密钥'), () => warnToast('邀请密钥已显示在下方'));
+        } else {
+            warnToast('邀请密钥已显示在下方');
+        }
+    });
+}
+
+function lanMeshSaveSettings() {
+    lanMeshRequest('/manage/lan-mesh/save', 'POST', {
+        enabled: $('#lanMeshEnabled').is(':checked') ? '1' : '0',
+        persistentService: $('#lanMeshPersistent').is(':checked') ? '1' : '0',
+        groupName: String($('#lanMeshGroupName').val() || '').trim(),
+        modules: lanMeshSelectedModules()
+    }, function (res) {
+        renderLanMeshState(res);
+        warnToast('设置已保存');
+    });
+}
+
+function lanMeshSyncNow() {
+    lanMeshRequest('/manage/lan-mesh/sync', 'POST', {}, function (res) {
+        renderLanMeshState(res);
+        warnToast('已触发同步');
+    });
+}
+
+function lanMeshAddPeer() {
+    const endpoint = String($('#lanMeshManualPeer').val() || '').trim();
+    if (!endpoint) { warnToast('请输入 IP:端口'); return; }
+    lanMeshRequest('/manage/lan-mesh/peer', 'POST', { action: 'add', endpoint: endpoint }, function (res) {
+        $('#lanMeshManualPeer').val('');
+        renderLanMeshState(res);
+        warnToast('已添加节点');
+    });
+}
+
+function lanMeshRemovePeer(peerId) {
+    lanMeshRequest('/manage/lan-mesh/peer', 'POST', { action: 'remove', peerId: peerId }, function (res) {
+        renderLanMeshState(res);
+        warnToast('已移除节点');
+    });
+}
+
+function lanMeshLeaveGroup() {
+    lanMeshRequest('/manage/lan-mesh/leave', 'POST', {}, function (res) {
+        renderLanMeshState(res);
+        warnToast('已退出同步组，本机数据已保留');
+    });
+}
+
+function lanMeshToggleAllModules() {
+    const boxes = $('#lanMeshModules input[data-mesh-module]');
+    const allChecked = boxes.length === boxes.filter(':checked').length;
+    boxes.prop('checked', !allChecked);
+}

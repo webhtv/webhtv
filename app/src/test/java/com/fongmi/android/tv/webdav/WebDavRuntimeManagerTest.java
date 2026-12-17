@@ -132,6 +132,39 @@ public class WebDavRuntimeManagerTest {
             assertEquals(0L,looper.getNextScheduledTaskTime().toMillis());
         } finally { manager.cancel(); cached.set(null,previous); }
     }
+    @Test public void selfApplySuppressesEchoWhilePrivacyAndOtherChannelsStillTrigger() throws Exception {
+        android.content.SharedPreferences prefs = Prefers.getPrefers();
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener listener =
+                (android.content.SharedPreferences.OnSharedPreferenceChangeListener) field("preferences");
+        Method changed = WebDavSyncManager.class.getDeclaredMethod("changed");
+        changed.setAccessible(true);
+        java.util.concurrent.atomic.AtomicBoolean dirty = (java.util.concurrent.atomic.AtomicBoolean) field("pendingDirty");
+        dirty.set(false);
+        prefs.registerOnSharedPreferenceChangeListener(listener);
+        try {
+            SyncCoordinator.applying(SyncCoordinator.CHANNEL_WEBDAV, () -> {
+                changed.invoke(manager);
+                prefs.edit().putString("echo_test_key", "from-webdav").commit();
+                return null;
+            });
+            assertFalse(dirty.get());
+            SyncCoordinator.applying(SyncCoordinator.CHANNEL_LAN_MESH, () -> {
+                changed.invoke(manager);
+                return null;
+            });
+            assertTrue(dirty.get());
+            dirty.set(false);
+            long genBefore = (long) field("generation");
+            SyncCoordinator.applying(SyncCoordinator.CHANNEL_WEBDAV, () -> {
+                prefs.edit().putBoolean("incognito", true).commit();
+                return null;
+            });
+            assertTrue((long) field("generation") > genBefore);
+        } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener);
+            prefs.edit().remove("incognito").remove("echo_test_key").commit();
+        }
+    }
     @Test public void backgroundCancelsAndRejectsLateManualWork() {
         AtomicInteger calls=new AtomicInteger(); manager.onBackground(); manager.sync(result->{assertEquals("cancelled",result.message); calls.incrementAndGet();});
         ShadowLooper.shadowMainLooper().idle(); assertFalse(manager.isRunning()); assertEquals(1,calls.get());
