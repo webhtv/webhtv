@@ -293,6 +293,104 @@ public class LanMeshDialogTest {
         assertFalse(LanMeshSettings.get().hasGroup());
     }
 
+    @Test
+    public void manageLanMeshRejectsTargetForwardBypassForNonLanAndGet() throws Exception {
+        com.fongmi.android.tv.server.process.Manage manage = new com.fongmi.android.tv.server.process.Manage();
+        java.util.Map<String, String> targetParams = java.util.Collections.singletonMap("target", "http://127.0.0.1:9978");
+        fi.iki.elonen.NanoHTTPD.Response nonLanState = manage.doResponse(mockSession("8.8.8.8", fi.iki.elonen.NanoHTTPD.Method.GET, targetParams), "/manage/lan-mesh", java.util.Collections.emptyMap());
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.FORBIDDEN, nonLanState.getStatus());
+
+        fi.iki.elonen.NanoHTTPD.Response nonLanInvite = manage.doResponse(mockSession("8.8.8.8", fi.iki.elonen.NanoHTTPD.Method.POST, targetParams), "/manage/lan-mesh/invite", java.util.Collections.emptyMap());
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.FORBIDDEN, nonLanInvite.getStatus());
+
+        fi.iki.elonen.NanoHTTPD.Response lanGetInvite = manage.doResponse(mockSession("192.168.1.50", fi.iki.elonen.NanoHTTPD.Method.GET, targetParams), "/manage/lan-mesh/invite", java.util.Collections.emptyMap());
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.METHOD_NOT_ALLOWED, lanGetInvite.getStatus());
+    }
+
+    @Test
+    public void externalWebManageChangesRefreshOpenDialogWithoutClobberingUnsavedEdits() throws Exception {
+        var controller = Robolectric.buildActivity(FragmentActivity.class);
+        controller.get().setTheme(com.google.android.material.R.style.Theme_MaterialComponents_DayNight_NoActionBar);
+        var activity = controller.create().start().resume().get();
+        LanMeshDialog dialog = LanMeshDialog.create();
+        dialog.show(activity);
+        ShadowLooper.shadowMainLooper().idle();
+
+        View root = dialog.requireView();
+        CheckBox enabled = root.findViewById(R.id.enabled);
+        CheckBox persistent = root.findViewById(R.id.persistent);
+        EditText groupName = root.findViewById(R.id.groupName);
+        CheckBox selectAll = root.findViewById(R.id.selectAll);
+        CheckBox config = root.findViewById(R.id.config);
+        CheckBox history = root.findViewById(R.id.history);
+        CheckBox keep = root.findViewById(R.id.keep);
+        Button copyBtn = root.findViewById(R.id.copyInvite);
+        Button leaveBtn = root.findViewById(R.id.leaveGroup);
+
+        assertFalse(enabled.isChecked());
+        assertEquals(View.GONE, copyBtn.getVisibility());
+        assertEquals(View.GONE, leaveBtn.getVisibility());
+
+        com.fongmi.android.tv.server.process.Manage manage = new com.fongmi.android.tv.server.process.Manage();
+        java.util.Map<String, String> createParams = new java.util.HashMap<>();
+        createParams.put("groupName", "WebGroup");
+        createParams.put("persistentService", "1");
+        createParams.put("modules", "config,keep");
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.OK,
+                manage.doResponse(mockSession("192.168.1.50", fi.iki.elonen.NanoHTTPD.Method.POST, createParams), "/manage/lan-mesh/create", java.util.Collections.emptyMap()).getStatus());
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertTrue("Web Manage create must check enabled in open dialog", enabled.isChecked());
+        assertTrue("Web Manage create must check persistent in open dialog", persistent.isChecked());
+        assertEquals("WebGroup", groupName.getText().toString());
+        assertTrue(config.isChecked());
+        assertTrue(keep.isChecked());
+        assertFalse(history.isChecked());
+        assertFalse(selectAll.isChecked());
+        assertEquals(View.VISIBLE, copyBtn.getVisibility());
+        assertEquals(View.VISIBLE, leaveBtn.getVisibility());
+
+        java.util.Map<String, String> saveParams = new java.util.HashMap<>();
+        saveParams.put("enabled", "0");
+        saveParams.put("persistentService", "0");
+        saveParams.put("groupName", "WebGroup2");
+        saveParams.put("modules", "config,history");
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.OK,
+                manage.doResponse(mockSession("192.168.1.50", fi.iki.elonen.NanoHTTPD.Method.POST, saveParams), "/manage/lan-mesh/save", java.util.Collections.emptyMap()).getStatus());
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertFalse("Web Manage save must uncheck enabled in open dialog", enabled.isChecked());
+        assertFalse("Web Manage save must uncheck persistent in open dialog", persistent.isChecked());
+        assertEquals("WebGroup2", groupName.getText().toString());
+        assertTrue(config.isChecked());
+        assertTrue(history.isChecked());
+        assertFalse(keep.isChecked());
+        assertFalse(selectAll.isChecked());
+
+        enabled.setChecked(true);
+        keep.setChecked(true);
+        groupName.setText("UnsavedDraft");
+        LanMeshSyncManager.get().onNetworkChanged(true);
+        ShadowLooper.shadowMainLooper().idle();
+        assertTrue("Status tick without settings change must preserve unsaved enabled toggle", enabled.isChecked());
+        assertTrue("Status tick without settings change must preserve unsaved module toggle", keep.isChecked());
+        assertEquals("Status tick without settings change must preserve unsaved groupName", "UnsavedDraft", groupName.getText().toString());
+
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.OK,
+                manage.doResponse(mockSession("192.168.1.50", fi.iki.elonen.NanoHTTPD.Method.POST, java.util.Collections.emptyMap()), "/manage/lan-mesh/leave", java.util.Collections.emptyMap()).getStatus());
+        ShadowLooper.shadowMainLooper().idle();
+
+        assertFalse(enabled.isChecked());
+        assertEquals("", groupName.getText().toString());
+        assertTrue(selectAll.isChecked());
+        assertEquals(View.GONE, copyBtn.getVisibility());
+        assertEquals(View.GONE, leaveBtn.getVisibility());
+
+        dialog.dismiss();
+        ShadowLooper.shadowMainLooper().idle();
+        controller.pause().stop().destroy();
+    }
+
     private static String readResponse(fi.iki.elonen.NanoHTTPD.Response response) throws Exception {
         try (java.io.InputStream in = response.getData()) {
             return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);

@@ -51,6 +51,7 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
     private static WeakReference<LanMeshDialog> activeDialog = new WeakReference<>(null);
 
     private DialogLanMeshBinding binding;
+    private LanMeshSettings.Options appliedOptions;
     private ViewTreeObserver.OnTouchModeChangeListener scrimFocusListener;
     private final Map<WebDavModule, MaterialCheckBox> modules = new EnumMap<>(WebDavModule.class);
     private boolean selecting;
@@ -217,9 +218,10 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
     }
 
     private void applyOptions(LanMeshSettings.Options options) {
+        appliedOptions = options;
         binding.enabled.setChecked(options.enabled);
         binding.persistent.setChecked(options.hasGroup() ? options.persistentService : Util.isLeanback());
-        if (!options.groupName.isEmpty()) binding.groupName.setText(options.groupName);
+        binding.groupName.setText(options.groupName);
         selecting = true;
         for (Map.Entry<WebDavModule, MaterialCheckBox> entry : modules.entrySet()) {
             entry.getValue().setChecked(options.modules.contains(entry.getKey()));
@@ -236,13 +238,15 @@ public final class LanMeshDialog extends BaseBottomSheetDialog {
 
     private void renderStatus(LanMeshSyncManager.Status st) {
         if (binding == null || !isAdded()) return;
+        LanMeshSettings.Options options = safeOptions();
+        if (options != appliedOptions) applyOptions(options);
         if (!st.groupName.isEmpty() && !st.groupId.isEmpty()) {
             binding.groupInfo.setVisibility(View.VISIBLE);
             binding.groupInfo.setText(getString(R.string.lan_mesh_group_info, st.groupName, st.groupId, st.listeningPort));
         } else {
             binding.groupInfo.setVisibility(View.GONE);
         }
-        renderQr(safeOptions(), st.listeningPort);
+        renderQr(options, st.listeningPort);
         if (st.peers.isEmpty()) {
             binding.peersText.setText(R.string.lan_mesh_peers_empty);
         } else {
