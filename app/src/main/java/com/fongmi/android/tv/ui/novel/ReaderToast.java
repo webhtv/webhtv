@@ -23,11 +23,35 @@ import com.fongmi.android.tv.R;
 public final class ReaderToast {
 
     private static final String TAG = "reader-contrast-toast";
+    private static final int TOP_MARGIN_DP = 92;
+    /** 底部留 64dp：书架选择态底栏高 44dp + 上下各 8dp 内边距，提示条要压在它上面而不是盖住它。 */
+    private static final int BOTTOM_MARGIN_DP = 64;
+    private static final long SHORT_DURATION_MS = 1800;
+    private static final long LONG_DURATION_MS = 3200;
 
     private ReaderToast() {
     }
 
     public static void show(Activity activity, CharSequence message) {
+        showAt(activity, message, Gravity.TOP | Gravity.CENTER_HORIZONTAL, TOP_MARGIN_DP, SHORT_DURATION_MS);
+    }
+
+    /**
+     * 底部正中提示：用于书架这类"操作反馈"，视线在下方时更近。
+     *
+     * <p>宽度始终 wrap_content（跟着文字走），不做整条横贯屏幕的底栏——那样短句时
+     * 两侧空出一大片，看起来像一条空条而不是提示。位置仍是底部水平居中。</p>
+     */
+    public static void showBottom(Activity activity, CharSequence message) {
+        showAt(activity, message, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, BOTTOM_MARGIN_DP, SHORT_DURATION_MS);
+    }
+
+    /** {@link #showBottom(Activity, CharSequence)} 的长版本，对应原来的 LENGTH_LONG 提示。 */
+    public static void showBottomLong(Activity activity, CharSequence message) {
+        showAt(activity, message, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, BOTTOM_MARGIN_DP, LONG_DURATION_MS);
+    }
+
+    private static void showAt(Activity activity, CharSequence message, int gravity, int marginDp, long durationMs) {
         if (activity == null || TextUtils.isEmpty(message)) return;
         activity.runOnUiThread(() -> {
             if (activity.isFinishing() || activity.isDestroyed()) return;
@@ -37,13 +61,16 @@ public final class ReaderToast {
             if (view == null) {
                 view = create(activity);
                 view.setTag(TAG);
-                FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-                params.topMargin = dp(activity, 92);
-                root.addView(view, params);
+                root.addView(view);
             }
+            // 位置每次重设：同一页面里可能同时出现顶部提示与底部提示，缓存的那一个视图要能跟着换位。
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.gravity = gravity;
+            if ((gravity & Gravity.BOTTOM) == Gravity.BOTTOM) params.bottomMargin = dp(activity, marginDp);
+            else params.topMargin = dp(activity, marginDp);
+            view.setLayoutParams(params);
             final TextView target = view;
             target.animate().cancel();
             Object old = target.getTag(R.id.reader_toast_timer);
@@ -57,7 +84,7 @@ public final class ReaderToast {
                         .withEndAction(() -> target.setVisibility(View.GONE)).start();
             };
             target.setTag(R.id.reader_toast_timer, hide);
-            target.postDelayed(hide, 1800);
+            target.postDelayed(hide, durationMs);
         });
     }
 

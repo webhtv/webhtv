@@ -2,11 +2,13 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/selector_reader_focus"
+    android:background="@drawable/selector_reader_card"
     android:clickable="true"
     android:focusable="true"
     android:gravity="center_vertical"
     android:orientation="horizontal"
+    android:layout_marginHorizontal="14dp"
+    android:layout_marginVertical="5dp"
     android:paddingHorizontal="18dp"
     android:paddingVertical="12dp">
 
@@ -52,7 +54,7 @@
             android:layout_marginTop="3dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="?attr/colorPrimary"
+            android:textColor="@color/webhtv_reader_accent"
             android:textSize="12sp" />
 
         <TextView

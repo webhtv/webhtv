@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.databinding.ItemReaderSourceBinding;
 import com.fongmi.android.tv.reader.source.LegadoSource;
+import com.fongmi.android.tv.utils.RowFocusChain;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,9 +31,15 @@ public class ReaderSourceAdapter extends RecyclerView.Adapter<ReaderSourceAdapte
     private final java.util.Set<String> selected = new java.util.LinkedHashSet<>();
     private final OnClickListener listener;
     private boolean selectionMode;
+    /** 列表第一条按上键要落到的地方（顶部第二行的"选择"），由 Activity 注入。 */
+    private View firstRowUpTarget;
 
     public ReaderSourceAdapter(OnClickListener listener) {
         this.listener = listener;
+    }
+
+    public void setFirstRowUpTarget(View target) {
+        this.firstRowUpTarget = target;
     }
 
     public void setItems(List<LegadoSource> sources) {
@@ -94,6 +101,10 @@ public class ReaderSourceAdapter extends RecyclerView.Adapter<ReaderSourceAdapte
         holder.binding.delete.setOnClickListener(v -> {
             if (listener != null) listener.onDeleteClick(source);
         });
+        // 整行与行内两个按钮之间补左右通路：整行右键进"停用/启用"，按钮左键回整行。
+        // 第一条再额外接管上键：默认几何会跳过顶部第二行（过滤/选择）落到顶部按钮行。
+        RowFocusChain.bind(holder.binding.getRoot(), position == 0 ? firstRowUpTarget : null,
+                holder.binding.toggle, holder.binding.delete);
     }
 
     @Override

@@ -6,11 +6,13 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
 
+import androidx.core.view.WindowCompat;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivityViewingReportBinding;
+import com.fongmi.android.tv.theme.ThemeController;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.viewing.ViewingReport;
 import com.fongmi.android.tv.viewing.ViewingReportAiAnalyzer;
@@ -47,6 +49,10 @@ public class ViewingReportActivity extends BaseActivity {
         binding.reportTitle.setText(R.string.viewing_report_title);
         binding.reportRange.setText(range.getDisplayLabel());
         binding.refreshButton.setOnClickListener(v -> onRefresh());
+        // 这一页自带 surface 底材（文字走 colorOnSurface 系列），系统栏透出的就是这块底：
+        // 浅色主题下底是浅色 → 深色图标，夜间主题下底是深色 → 浅色图标。
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightStatusBars(!ThemeController.isNight(this));
         executor = Executors.newSingleThreadExecutor();
         loadReport(false);
     }

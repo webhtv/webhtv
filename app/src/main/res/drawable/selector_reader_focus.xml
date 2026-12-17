@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    阅读相关列表/按钮的聚焦与按下态。颜色全部走主题角色（?attr/），
-    和点播/直播/SMB 这类页面的焦点环、强调色保持一致；
-    以前这里是写死的琥珀色（#FFB300），和主题强调色无关，看起来像另一个 App。
+    阅读相关列表/按钮的聚焦与按下态。焦点环用浅蓝 webhtv_reader_accent：这些按钮都画在
+    28% 黑的玻璃上，"跟随主题的 colorPrimary"在浅色模式下是 #0B57D0，压上去几乎看不见。
 -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
@@ -11,7 +10,7 @@
             <corners android:radius="12dp" />
             <stroke
                 android:width="2dp"
-                android:color="?attr/colorPrimary" />
+                android:color="@color/webhtv_reader_accent" />
         </shape>
     </item>
     <item android:state_pressed="true">

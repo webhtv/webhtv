@@ -338,6 +338,9 @@ public class App extends Application implements Application.ActivityLifecycleCal
             resumeBackgroundServices();
             warmDeviceIdentity();
             Task.execute(ReaderBookStore::preload);
+            // 替换净化规则必须在任何正文解析之前装进 legado 的 DAO：过去只有"打开书源页/替换净化页"
+            // 才会 get() 这个 store，冷启动直接续读时规则集是空的，正文净化就完全不生效。
+            Task.execute(com.fongmi.android.tv.reader.source.LegadoReplaceRuleStore::get);
             warmSubtitleProviders();
             warmMediaBadgePatterns();
             // 插件装载会读盘并初始化脚本引擎（阻塞），必须离开主线程；失败也已在本层吞掉。

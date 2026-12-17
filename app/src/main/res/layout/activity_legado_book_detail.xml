@@ -93,12 +93,17 @@
                             android:textColor="?attr/webhtvColorOnWallpaperVariant"
                             android:textSize="14sp" />
 
+                        <!-- 字数/分类这行用强调色。强调色在浅色模式下是深色，直接压在壁纸上读不清，
+                             所以和列表里的动作按钮一样给它一块跟随主题的浅底。 -->
                         <TextView
                             android:id="@+id/meta"
-                            android:layout_width="match_parent"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="6dp"
-                            android:textColor="?attr/colorPrimary"
+                            android:background="@drawable/selector_reader_chip"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp"
+                            android:textColor="@color/webhtv_reader_accent"
                             android:textSize="13sp" />
 
                         <TextView
@@ -181,7 +186,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/switch_source"
-            style="@style/Widget.WebHTV.Button.Outlined"
+            style="@style/Widget.WebHTV.Button.Tonal"
             android:foreground="@drawable/selector_tv_focus_ring"
             android:layout_width="wrap_content"
             android:layout_height="44dp"

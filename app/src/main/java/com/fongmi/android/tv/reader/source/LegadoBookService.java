@@ -5,6 +5,7 @@ import android.text.TextUtils;
 import com.fongmi.android.tv.reader.ReaderBook;
 import com.fongmi.android.tv.reader.ReaderBookStore;
 import com.fongmi.android.tv.reader.ReaderChapter;
+import com.fongmi.android.tv.reader.ReplaceRulePreference;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -258,70 +259,163 @@ public final class LegadoBookService {
     }
 
     private static String chapterContentLocked(ReaderBook book, int index) throws Exception {
+        String plain = plainChapter(book, index);
+        if (blankContent(plain)) throw new IllegalStateException("正文为空:chapter_" + index);
+        return renderChapter(book, plain);
+    }
+
+    /**
+     * 取一章的纯文本（缓存格式）。顺序：v4 缓存 → 迁移 v3 旧缓存 → 联网抓取。
+     *
+     * <p>缓存键只有「书 id + 章节序号」，与 Legado 一致，不带规则指纹：替换净化在读取时做，
+     * 所以改规则既不换键也不作废缓存。旧格式缓存就地转换后写回新格式，不重新联网拉取。</p>
+     */
+    public static String plainChapter(ReaderBook book, int index) throws Exception {
         String cached = LegadoOfflineCache.read(book.id, index);
-        // 旧版本可能把只含 <br>/空白的内容写进缓存；这种缓存必须丢弃重拉，否则永远显示空白。
         if (!blankContent(cached)) return cached;
+        // v3 存的是逐段 <p> 的 HTML：转成纯文本就等价于新格式（简繁已转换、行已 trim），可以无损迁移。
+        String prev = LegadoOfflineCache.readPrev(book.id, index);
+        if (!blankContent(prev)) {
+            String plain = htmlToPlain(prev);
+            if (!blankContent(plain)) {
+                LegadoOfflineCache.write(book.id, index, plain);
+                LegadoOfflineCache.dropPrev(book.id, index);
+                android.util.Log.d("TV-legado", "cache-migrated index=" + index + " len=" + plain.length());
+                return plain;
+            }
+        }
         String content = downloadChapter(book, index);
-        // 在线阅读顺手保留最近一章，断网后至少能重看当前章；整本缓存则必须由用户触发。
         LegadoOfflineCache.write(book.id, index, content);
         return content;
     }
 
-    public static String downloadChapter(ReaderBook book, int index) throws Exception {
-        if (book == null || index < 0 || index >= book.chapterCount()) throw new IllegalArgumentException("章节不存在");
-        ReaderChapter chapter = book.chapters.get(index);
-        String next = index + 1 < book.chapterCount() ? book.chapters.get(index + 1).url() : null;
-        return chapterContent(book, book.sourceId, chapter, book.bookUrl, ":chapter_" + index, next, index);
+    /** 旧缓存 HTML → 纯文本：<br> 变换行、去标签、还原实体，再逐行 trim、丢空行、用换行连接。 */
+    private static String htmlToPlain(String html) {
+        String text = legadoText(html).replace("\r\n", "\n").replace('\r', '\n');
+        StringBuilder out = new StringBuilder();
+        for (String line : text.split("\n")) {
+            String value = trimIndent(line);
+            if (value.isEmpty()) continue;
+            if (out.length() > 0) out.append('\n');
+            out.append(value);
+        }
+        return out.toString();
     }
 
-    private static String chapterContent(ReaderBook readerBook, String sourceId, ReaderChapter readerChapter, String base, String tag, String nextChapterUrl, int index) throws Exception {
-        LegadoSource source = LegadoSourceStore.get().find(sourceId);
+    /** 联网抓一章正文，返回缓存格式（纯文本，一段一行）：源站取正文 → 简繁转换 → 去全角缩进。 */
+    public static String downloadChapter(ReaderBook book, int index) throws Exception {
+        if (book == null || index < 0 || index >= book.chapterCount()) throw new IllegalArgumentException("章节不存在");
+        String base = book.bookUrl;
+        String tag = ":chapter_" + index;
+        ReaderChapter readerChapter = book.chapters.get(index);
+        if (readerChapter == null) throw new IllegalArgumentException("章节不存在");
+        String nextChapterUrl = index + 1 < book.chapterCount() ? book.chapters.get(index + 1).url() : null;
+        LegadoSource source = LegadoSourceStore.get().find(book.sourceId);
         if (source == null) throw new IllegalStateException("书源已删除");
-        if (readerChapter == null || TextUtils.isEmpty(readerChapter.url())) throw new IllegalArgumentException("章节地址为空");
-        String chapterUrl = readerChapter.url();
-        String title = readerChapter.title();
-        String absoluteChapterUrl = LegadoHttp.resolve(base, chapterUrl);
+        if (TextUtils.isEmpty(readerChapter.url())) throw new IllegalArgumentException("章节地址为空");
+        String absoluteChapterUrl = LegadoHttp.resolve(base, readerChapter.url());
         LegadoHttp.Result response = LegadoHttp.fetchResult(source, absoluteChapterUrl, "GET", null, null);
         LegadoTrace.stage("content-response", source, "len=" + response.body.length() + " " + tag);
         io.legado.app.data.entities.BookSource bookSource = LegadoMapper.source(source);
-        io.legado.app.data.entities.Book book = LegadoMapper.book(source,
-                readerBook == null ? "" : readerBook.title,
-                readerBook == null ? "" : readerBook.author,
-                base);
-        book.setTocUrl(readerBook == null ? "" : readerBook.tocUrl);
-        if (readerBook != null && !TextUtils.isEmpty(readerBook.variable)) book.setVariable(readerBook.variable);
-        io.legado.app.data.entities.BookChapter chapter = new io.legado.app.data.entities.BookChapter();
-        chapter.setUrl(absoluteChapterUrl);
-        chapter.setTitle(title == null ? "" : title);
-        chapter.setBookUrl(base == null ? "" : base);
-        chapter.setBaseUrl(absoluteChapterUrl);
-        chapter.setIndex(index);
-        // 章节变量（目录规则 put 的）和分页终结用的下一章地址，原版 BookContent 都要用。
-        if (!TextUtils.isEmpty(readerChapter.variable())) chapter.setVariable(readerChapter.variable());
-        String next = TextUtils.isEmpty(nextChapterUrl) ? null : LegadoHttp.resolve(base, nextChapterUrl);
-        String content = LegadoFlowFacade.content(bookSource, book, chapter, absoluteChapterUrl, response.url, response.body, next);
-        LegadoTrace.stage("content-raw", source, "len=" + (content == null ? 0 : content.length())
-                + " head=" + (content == null ? "" : content.substring(0, Math.min(24, content.length()))).replace("\n", "\\n")
-                + " url=" + absoluteChapterUrl);
-        // 原版阅读端在这里再走 ContentProcessor：去重复标题、简繁转换、标题/正文替换净化。
         io.legado.app.data.entities.Book logicBook = LegadoMapper.book(source,
-                readerBook == null ? "" : readerBook.title,
-                readerBook == null ? "" : readerBook.author,
+                book.title == null ? "" : book.title,
+                book.author == null ? "" : book.author,
                 base);
+        logicBook.setTocUrl(book.tocUrl == null ? "" : book.tocUrl);
+        if (!TextUtils.isEmpty(book.variable)) logicBook.setVariable(book.variable);
+        io.legado.app.data.entities.BookChapter chapter = buildChapter(book, readerChapter, absoluteChapterUrl, index);
+        String next = TextUtils.isEmpty(nextChapterUrl) ? null : LegadoHttp.resolve(base, nextChapterUrl);
+        String raw = LegadoFlowFacade.content(bookSource, logicBook, chapter, absoluteChapterUrl, response.url, response.body, next);
+        LegadoTrace.stage("content-raw", source, "len=" + (raw == null ? 0 : raw.length())
+                + " head=" + (raw == null ? "" : raw.substring(0, Math.min(24, raw.length()))).replace("\n", "\\n")
+                + " url=" + absoluteChapterUrl);
+        if (TextUtils.isEmpty(raw)) throw new IllegalStateException("正文为空" + tag);
         io.legado.app.help.book.BookContent processed = io.legado.app.help.book.ContentProcessor
                 // 原版作用域匹配的是书源地址 origin（bookSourceUrl），不是内部 id。
                 .get(logicBook.getName(), source.url)
-                .getContent(logicBook, chapter, content, false, true,
+                // useReplace=false：替换净化不在这里做，改到读取渲染时（renderChapter）。
+                .getContent(logicBook, chapter, raw, false, false,
                         LegadoFlowFacade.chineseConverterType() != 0, false);
-        // 原版 BookContent 返回的是逐段列表（每段已带缩进，可能夹 <img>），段落之间没有可依赖的分隔符。
-        // 阅读模板按 HTML 渲染，这里按列表逐段包一层 <p>，不再拼接后猜分隔符，也不压缩段内空白。
-        content = legadoContentHtml(processed.getContents());
-        LegadoTrace.stage("content-result", source, "len=" + (content == null ? 0 : content.length()) + " " + tag);
-        if (blankContent(content)) throw new IllegalStateException("正文为空" + tag);
-        return content;
+        // 缓存只存纯文本（一段一行，行首无缩进），渲染（缩进 + <p>）留到读取时，见 renderChapter。
+        String plain = plainText(processed.getContents());
+        LegadoTrace.stage("content-result", source, "len=" + plain.length() + " " + tag);
+        if (blankContent(plain)) throw new IllegalStateException("正文为空" + tag);
+        return plain;
+    }
+
+    /** 原版段落列表 → 纯文本：去掉 ContentProcessor 加的全角缩进，一段一行。 */
+    private static String plainText(java.util.List<String> paragraphs) {
+        if (paragraphs == null || paragraphs.isEmpty()) return "";
+        StringBuilder out = new StringBuilder();
+        for (String value : paragraphs) {
+            String paragraph = trimIndent(value == null ? "" : value.replace("\r\n", "\n").replace('\r', '\n'));
+            if (paragraph.isEmpty()) continue;
+            if (out.length() > 0) out.append('\n');
+            out.append(paragraph);
+        }
+        return out.toString();
+    }
+
+    /**
+     * 读取时渲染：先按 Legado 的顺序做替换净化（作用在纯文本整串上，逐行 trim 后再替换），
+     * 再切段、给统一缩进、逐段包 <p>。
+     */
+    private static String renderChapter(ReaderBook book, String plain) {
+        String text = plain;
+        if (ReplaceRulePreference.isEnabled(book.siteKey())) {
+            LegadoSource source = LegadoSourceStore.get().find(book.sourceId);
+            if (source != null) {
+                String applied = LegadoFlowFacade.applyContentReplaceRules(text,
+                        book.title == null ? "" : book.title, source.url);
+                LegadoTrace.stage("content-replace", source, "in=" + text.length()
+                        + " out=" + (applied == null ? 0 : applied.length()));
+                if (applied != null) text = applied;
+            }
+        }
+        return legadoContentHtml(splitParagraphs(text));
+    }
+
+    /** 净化后可能增删换行，所以切段放在净化之后，与 Legado「先整串替换、再逐行成段」一致。 */
+    private static java.util.List<String> splitParagraphs(String text) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (text == null) return out;
+        for (String line : text.replace("\r\n", "\n").replace('\r', '\n').split("\n")) {
+            String value = trimIndent(line);
+            if (!value.isEmpty()) out.add(value);
+        }
+        return out;
+    }
+
+    private static io.legado.app.data.entities.BookChapter buildChapter(ReaderBook readerBook,
+            ReaderChapter readerChapter, String absoluteChapterUrl, int index) {
+        io.legado.app.data.entities.BookChapter chapter = new io.legado.app.data.entities.BookChapter();
+        chapter.setUrl(absoluteChapterUrl);
+        chapter.setTitle(readerChapter.title() == null ? "" : readerChapter.title());
+        chapter.setBookUrl(readerBook.bookUrl == null ? "" : readerBook.bookUrl);
+        chapter.setBaseUrl(absoluteChapterUrl);
+        chapter.setIndex(index);
+        // 章节变量（目录规则 put 的）原版 BookContent 要用。
+        if (!TextUtils.isEmpty(readerChapter.variable())) chapter.setVariable(readerChapter.variable());
+        return chapter;
     }
 
     private static final java.util.regex.Pattern LEGADO_IMG = java.util.regex.Pattern.compile("<img[^>]*>", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** 段落统一缩进（两个全角空格），与 Legado `ReadBookConfig.paragraphIndent` 同值。 */
+    private static final String PARAGRAPH_INDENT = "\u3000\u3000";
+
+    /** 去掉首尾空白：普通空白、全角空格 U+3000、不换行空格 U+00A0、BOM。段内换行保留。 */
+    private static String trimIndent(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && isBlankChar(value.charAt(start))) start++;
+        while (end > start && isBlankChar(value.charAt(end - 1))) end--;
+        return value.substring(start, end);
+    }
+
+    private static boolean isBlankChar(char c) {
+        return c <= 0x20 || c == '\u3000' || c == '\u00A0' || c == '\uFEFF';
+    }
 
     /**
      * 原版 BookContent 给的是逐段文本（HtmlFormatter.formatKeepImg 只保留 <img>）。
@@ -333,7 +427,12 @@ public final class LegadoBookService {
         for (String value : paragraphs) {
             if (TextUtils.isEmpty(value)) continue;
             String paragraph = value.replace("\r\n", "\n").replace('\r', '\n');
+            // 缩进统一由这里给，不依赖原文有没有缩进：先去干净首尾空白（含全角空格 U+3000、
+            // 不换行空格 U+00A0），再统一前缀两个全角空格，与 Legado 逐行 trim 后统一缩进的效果一致。
+            paragraph = trimIndent(paragraph);
+            if (TextUtils.isEmpty(paragraph)) continue;
             out.append("<p>");
+            out.append(PARAGRAPH_INDENT);
             java.util.regex.Matcher matcher = LEGADO_IMG.matcher(paragraph);
             int last = 0;
             while (matcher.find()) {
@@ -400,12 +499,19 @@ public final class LegadoBookService {
         if (!TextUtils.isEmpty(info.variable)) book.setVariable(info.variable);
         List<io.legado.app.data.entities.BookChapter> chapters =
                 LegadoFlowFacade.chapters(bookSource, book, tocUrl, page.url, page.raw);
+        // 目录标题也过一遍替换净化：规则勾了"作用于标题"才进 titleReplaceRules（原版 ContentProcessor 同一套筛选）。
+        java.util.List<io.legado.app.data.entities.ReplaceRule> titleRules =
+                io.legado.app.help.book.ContentProcessor.get(book.getName(), source.url).getTitleReplaceRules();
+        boolean useReplace = ReplaceRulePreference.isEnabled("legado://" + shelfId(source, item));
         List<ReaderChapter> out = new ArrayList<>();
         for (io.legado.app.data.entities.BookChapter chapter : chapters) {
             if (chapter == null || TextUtils.isEmpty(chapter.getTitle())) continue;
             String url = LegadoHttp.resolve(page.url, chapter.getUrl());
+            // 原版章节名净化：去换行 + 简繁转换 + 标题替换（chineseConvert 与原版一样默认开）。
+            String displayTitle = chapter.getDisplayTitle(titleRules, useReplace, true).trim();
+            if (TextUtils.isEmpty(displayTitle)) displayTitle = chapter.getTitle().trim();
             // BookChapterList 会把章节级变量、baseUrl、index 都算好，原样带走，正文规则要用。
-            out.add(new ReaderChapter(chapter.getTitle().trim(), 0, 0, url,
+            out.add(new ReaderChapter(displayTitle, 0, 0, url,
                     chapter.getVariable() == null ? "" : chapter.getVariable()));
             if (out.size() >= MAX_CHAPTERS) break;
         }

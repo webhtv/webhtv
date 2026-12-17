@@ -47,10 +47,16 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.content.FileProvider;
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.SystemBarStyle;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy;
@@ -161,7 +167,21 @@ public class SmbBrowserActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // 这一页不是 BaseActivity，此前只继承了主题里的 android:statusBarColor=透明，却没有声明
+        // 整窗边到边（decorFitsSystemWindows 仍为 true）。结果是内容被系统栏挤下去，而系统栏
+        // 后面露出的是 windowBackground（?attr/colorSurface，#F8FAFD）——那条"纯白状态栏"就是
+        // 它，不是系统画的；而 App 默认图标是浅色，浅图标压在这条近白底上就看不见了。
+        // 和其它内容页取同一套：边到边 + 透明栏 + 壁纸铺到栏下 + 浅色图标。
+        EdgeToEdge.enable(this, SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getWindow().setStatusBarContrastEnforced(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
         super.onCreate(savedInstanceState);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightStatusBars(false);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightNavigationBars(false);
         loadSavedHosts();
         buildUi();
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -177,7 +197,18 @@ public class SmbBrowserActivity extends AppCompatActivity {
     private void buildUi() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(16), dp(20), dp(12));
+        // 边到边之后，内容要从状态栏/导航栏之下开始：内边距 = 设计值 + 系统栏与刘海的实际高度。
+        // 壁纸本身铺满整窗（见 addWallpaper），只有内容区让位。
+        final int basePaddingLeft = dp(20);
+        final int basePaddingTop = dp(16);
+        final int basePaddingRight = dp(20);
+        final int basePaddingBottom = dp(12);
+        root.setPadding(basePaddingLeft, basePaddingTop, basePaddingRight, basePaddingBottom);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(basePaddingLeft + bars.left, basePaddingTop + bars.top, basePaddingRight + bars.right, basePaddingBottom + bars.bottom);
+            return insets;
+        });
         // 背景交给全局壁纸：根布局保持透明，列表区只铺一层薄黑保证文字可读。
         int onSurface = getColor(R.color.webhtv_wall_dialog_on_surface);
         int onSurfaceVariant = getColor(R.color.webhtv_wall_dialog_on_surface_variant);

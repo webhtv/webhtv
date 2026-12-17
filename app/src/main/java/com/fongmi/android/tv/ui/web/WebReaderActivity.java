@@ -34,6 +34,7 @@ import com.fongmi.android.tv.ui.dialog.LegadoSourceSwitchDialog;
 import com.fongmi.android.tv.reader.LocalBookContent;
 import com.fongmi.android.tv.reader.ReaderBook;
 import com.fongmi.android.tv.reader.ReaderBookStore;
+import com.fongmi.android.tv.reader.ReplaceRulePreference;
 import com.fongmi.android.tv.reader.source.LegadoBookService;
 import com.fongmi.android.tv.reader.source.LegadoSearchSession;
 import com.fongmi.android.tv.reader.source.LegadoSourceStore;
@@ -1289,7 +1290,7 @@ public class WebReaderActivity extends AppCompatActivity {
         });
     }
 
-    /** 把「是否书源书 / 是否在书架」推给页面，顶栏据此显示换源与实心星。 */
+    /** 把「是否书源书 / 是否在书架 / 本书替换净化开关」推给页面，顶栏与设置面板据此显示。 */
     private void pushReaderMode() {
         if (webView == null) return;
         boolean legado = readerBook != null && readerBook.isLegado();
@@ -1298,7 +1299,19 @@ public class WebReaderActivity extends AppCompatActivity {
             shelf = readerBook != null && ReaderBookStore.get().find(readerBook.id) != null;
         } catch (Throwable ignore) {
         }
-        evalJs("window.__onReaderMode && window.__onReaderMode({legado:" + legado + ",inShelf:" + shelf + "})");
+        boolean replace = readerBook == null || ReplaceRulePreference.isEnabled(readerBook.siteKey());
+        evalJs("window.__onReaderMode && window.__onReaderMode({legado:" + legado + ",inShelf:" + shelf
+                + ",replaceRule:" + replace + "})");
+    }
+
+    /** 阅读页设置里的「替换净化」开关：只对当前这本书生效，改完由页面重载当前章。 */
+    @JavascriptInterface
+    public void setReplaceRuleEnabled(boolean enabled) {
+        runOnUiThread(() -> {
+            if (readerBook == null) return;
+            ReplaceRulePreference.setEnabled(readerBook.siteKey(), enabled);
+            pushReaderMode();
+        });
     }
 
     @JavascriptInterface

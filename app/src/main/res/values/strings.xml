@@ -3568,6 +3568,7 @@
     <string name="replace_rule_empty">还没有替换规则，点右上角“新增”或“导入”</string>
     <string name="replace_rule_enabled">启用</string>
     <string name="replace_rule_edit">编辑</string>
+    <string name="replace_rule_disable">停用</string>
     <string name="replace_rule_delete">删除</string>
     <string name="replace_rule_entry">替换净化</string>
 

@@ -19,6 +19,7 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.fongmi.android.tv.App;
@@ -109,6 +110,11 @@ public class FollowingActivity extends AppCompatActivity implements FollowingAda
         // appearance contract by hand: resolve the persisted tokens before the first
         // content view, then bind the tree once it exists and again after initView().
         ThemeController.applyFromPreferences(this);
+        // 这两页的根布局自己铺的是 surface 底（following_page_bg / 日历渐变），不靠壁纸透光，
+        // 所以系统栏后面也是同样的 surface：浅色主题配深色图标、夜间主题配浅色图标。
+        // 不显式声明时会沿用 App 默认的浅色图标，浅色主题下就压在浅底上看不见了。
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightStatusBars(!ThemeController.isNight(this));
         if (!FollowingSettings.isEnabled()) {
             Notify.show(R.string.following_enabled_hint);
             finish();

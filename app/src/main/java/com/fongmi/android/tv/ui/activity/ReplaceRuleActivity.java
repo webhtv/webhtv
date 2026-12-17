@@ -6,13 +6,13 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.viewbinding.ViewBinding;
@@ -23,6 +23,7 @@ import com.fongmi.android.tv.reader.source.LegadoReplaceRuleStore;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.novel.ReaderToast;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.fongmi.android.tv.utils.RowFocusChain;
 
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -63,11 +64,28 @@ public class ReplaceRuleActivity extends BaseActivity {
     private View row(ReplaceRule rule) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, dp(6), 0, dp(6));
+        // 每条规则一块玻璃底板（与书架/书源列表同一套），否则说明文字直接压在壁纸上。
+        // 整行本身就是"编辑"入口：电视端焦点落在整行按 OK（手机直接点整行）进编辑，
+        // 与书源页"整行=打开、行内按钮=动作"的操作习惯保持一致，所以不再单独放"编辑"按钮。
+        box.setBackgroundResource(R.drawable.selector_reader_card);
+        box.setFocusable(true);
+        box.setClickable(true);
+        box.setOnClickListener(v -> edit(rule));
+        box.setPadding(dp(16), dp(10), dp(16), dp(10));
+        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        boxParams.leftMargin = dp(14);
+        boxParams.rightMargin = dp(14);
+        boxParams.topMargin = dp(5);
+        boxParams.bottomMargin = dp(5);
+        box.setLayoutParams(boxParams);
+        // 停用的规则整条变淡，和书源页的停用条目观感一致。
+        box.setAlpha(rule.isEnabled() ? 1f : 0.5f);
 
         TextView name = new TextView(this);
         name.setText(TextUtils.isEmpty(rule.getName()) ? rule.getPattern() : rule.getName());
-        name.setTextColor(getColor(R.color.following_text_primary));
+        // 规则行是画在照片壁纸上的（与书架/书源页同一套玻璃底板），所以文字走"壁纸前景色"：
+        // 白色主文 + 白 80% 说明。following_text_* 是 surface 页的角色色，浅色模式下是深字，压壁纸读不出来。
+        name.setTextColor(getColor(R.color.webhtv_on_wallpaper));
         name.setTextSize(16);
         name.setTypeface(null, android.graphics.Typeface.BOLD);
         box.addView(name);
@@ -75,41 +93,48 @@ public class ReplaceRuleActivity extends BaseActivity {
         TextView desc = new TextView(this);
         desc.setText(scopeText(rule) + "\n" + (rule.isRegex() ? "正则" : "普通文本") + "：" + rule.getPattern()
                 + " → " + rule.getReplacement());
-        desc.setTextColor(getColor(R.color.following_text_secondary));
+        desc.setTextColor(getColor(R.color.webhtv_on_wallpaper_variant));
         desc.setTextSize(12);
         desc.setPadding(0, dp(4), 0, dp(4));
         box.addView(desc);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        Switch enabled = new Switch(this);
-        enabled.setText(R.string.replace_rule_enabled);
-        enabled.setChecked(rule.isEnabled());
-        enabled.setOnCheckedChangeListener((button, checked) -> {
-            rule.setEnabled(checked);
-            LegadoReplaceRuleStore.get().update(rule);
+        actions.setPadding(0, dp(4), 0, 0);
+        // 按钮组占满整行宽度并靠右对齐：文字说明在左、动作按钮在右，与书源页条目一致。
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actions.setLayoutParams(actionsParams);
+        actions.setGravity(Gravity.END);
+        // 启用状态只用一个文字按钮表达，不给开关：默认启用时按钮写"停用"，停用后写"启用"。
+        TextView toggle = button(rule.isEnabled() ? R.string.replace_rule_disable : R.string.replace_rule_enabled);
+        toggle.setOnClickListener(v -> {
+            LegadoReplaceRuleStore.get().setEnabled(rule, !rule.isEnabled());
+            refresh();
         });
-        actions.addView(enabled, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-
-        TextView edit = button(R.string.replace_rule_edit);
-        edit.setOnClickListener(v -> edit(rule));
-        actions.addView(edit);
+        // 与「删除」同尺寸（内容自适应），不占满整行，两个按钮靠右紧排。
+        actions.addView(toggle);
 
         TextView delete = button(R.string.replace_rule_delete);
+        delete.setTextColor(getColor(R.color.webhtv_reader_danger));
         delete.setOnClickListener(v -> confirmDelete(rule, box));
-        actions.addView(delete);
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        deleteParams.leftMargin = dp(4);
+        deleteParams.rightMargin = 0;
+        actions.addView(delete, deleteParams);
         box.addView(actions);
+        // 整行 ↔ 行内按钮的左右通路：整行右键进"停用/启用"，按钮左键回整行。
+        RowFocusChain.bind(box, null, toggle, delete);
         return box;
     }
 
     private TextView button(int text) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextColor(getColor(R.color.following_text_primary));
+        view.setTextColor(getColor(R.color.webhtv_reader_accent));
         view.setTextSize(14);
         view.setGravity(android.view.Gravity.CENTER);
         view.setPadding(dp(14), dp(8), dp(14), dp(8));
-        view.setBackgroundResource(R.drawable.selector_reader_focus);
+        view.setBackgroundResource(R.drawable.selector_reader_chip);
         view.setClickable(true);
         view.setFocusable(true);
         return view;

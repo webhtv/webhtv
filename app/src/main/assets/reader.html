@@ -601,6 +601,13 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
 <div class="glass-panel" id="settingPanel">
     <div class="panel-close" data-close="settingPanel">✕</div>
     <div class="panel-title">更多设置</div>
+    <div class="setting-row" id="replaceRuleRow" style="display:none">
+        <span class="label">替换净化</span>
+        <div class="pill-group" id="replaceRuleGroup">
+            <div class="pill-opt active" data-on="1">开</div>
+            <div class="pill-opt" data-on="0">关</div>
+        </div>
+    </div>
     <div class="setting-row">
         <span class="label">亮度</span>
         <input type="range" class="slider" id="seekBrightness" min="30" max="100" value="100" />
@@ -1130,15 +1137,26 @@ $('btnSwitchSource').addEventListener('click', function(){
 /* ---------- 收藏（书源书 = 书架成员，由原生侧决定） ---------- */
 var keepOn = false;
 /* 原生注入的当前书状态：是否 Legado 书源（决定是否显示换源）、是否已在书架（决定实心星）。 */
-var nativeReaderMode = {legado:false, inShelf:false};
+var nativeReaderMode = {legado:false, inShelf:false, replaceRule:true};
 window.__onReaderMode = function(mode){
     if(!mode) return;
     nativeReaderMode.legado = !!mode.legado;
     nativeReaderMode.inShelf = !!mode.inShelf;
+    if(mode.replaceRule !== undefined) nativeReaderMode.replaceRule = !!mode.replaceRule;
     var sw = $('btnSwitchSource');
     if(sw) sw.style.display = nativeReaderMode.legado ? '' : 'none';
+    refreshReplaceRule();
     refreshKeep();
 };
+/* 替换净化（本书）：只影响当前这本书，由原生侧按书籍身份存，页面只反映状态。 */
+function refreshReplaceRule(){
+    var row = $('replaceRuleRow');
+    if(row) row.style.display = nativeReaderMode.legado ? '' : 'none';
+    var on = nativeReaderMode.replaceRule !== false;
+    qsa('#replaceRuleGroup .pill-opt').forEach(function(b){
+        b.classList.toggle('active', b.dataset.on === (on ? '1' : '0'));
+    });
+}
 function refreshKeep(){
     var b = $('btnKeep');
     if(!b) return;
@@ -1373,6 +1391,20 @@ qsa('#fontWeightGroup .pill-opt').forEach(function(b){
     });
 });
 
+/* 替换净化（本书）：改了要让当前章重洗一遍，所以重载本章并回到当前页 */
+qsa('#replaceRuleGroup .pill-opt').forEach(function(b){
+    b.addEventListener('click', function(){
+        var on = this.dataset.on === '1';
+        if(on === (nativeReaderMode.replaceRule !== false)) return;
+        nativeReaderMode.replaceRule = on;
+        refreshReplaceRule();
+        if(window.AndroidReader && typeof AndroidReader.setReplaceRuleEnabled === 'function'){
+            try { AndroidReader.setReplaceRuleEnabled(on); } catch(e){}
+        }
+        if((DATA.chapters || []).length > 0) goChapter(DATA.current | 0, currentPage);
+    });
+});
+
 /* 字体 */
 var fontFamily = getSet('novel_fontFamily', 'system');
 var FONT_MAP = {
@@ -1526,6 +1558,13 @@ function applyPageInsets(vp){
     vp.style.setProperty('--page-pad-bottom', Math.max(20, bottom) + 'px');
 }
 
+/** 只去首尾普通空白（空格/制表/换行/NBSP），保留篇首的全角缩进 U+3000。 */
+function trimSpaceKeepIndent(v){
+    return String(v == null ? '' : v)
+        .replace(/^[ \t\r\n\f\v\u00A0\uFEFF]+/, '')
+        .replace(/[ \t\r\n\f\v\u00A0\uFEFF]+$/, '');
+}
+
 /** 从 DATA.content 解析段落（纯文本按行、HTML 走 sanitize），供分页使用 */
 function parseParagraphs(){
     var text = DATA.content || '（本章内容为空）';
@@ -1538,7 +1577,9 @@ function parseParagraphs(){
             // <br> 是排版用的换行，textContent 会把它吞掉当空格；先转成 \n，再按行拆成独立段，
             // 这样分页续排、朗读、定位拿到的都是带换行的真实文本。
             var raw = blockTextWithBreaks(el);
-            var t = raw.trim();
+            // 只去掉首尾的普通空白，不能连带去掉篇首的全角缩进（JS 的 \s 包含 U+3000，
+            // 用 trim() 会把 Legado 给的「　　」缩进一起吃掉，段落就顶格了）。
+            var t = trimSpaceKeepIndent(raw);
             if(!t) continue;
             if(t.indexOf('\n') >= 0 && !el.querySelector('img')){
                 raw.split('\n').forEach(function(line){
@@ -1627,14 +1668,16 @@ function renderPaged(){
         pageHasText = false;
     }
 
-    function appendText(text, continuation, blockIndex){
-        var p = createParagraph(text, '', continuation, blockIndex);
+    // indent 必须一路传下去：legado 正文的段首已经有「　　」，漏传就会再叠一层 2em CSS 缩进，
+    // 页底被切开的那一段就会比别的段多缩两格。
+    function appendText(text, continuation, blockIndex, indent){
+        var p = createParagraph(text, '', continuation, blockIndex, indent);
         page.appendChild(p);
         return p;
     }
 
-    function fitsText(text, continuation, blockIndex){
-        var p = appendText(text, continuation, blockIndex);
+    function fitsText(text, continuation, blockIndex, indent){
+        var p = appendText(text, continuation, blockIndex, indent);
         var ok = fits();
         page.removeChild(p);
         return ok;
@@ -1646,7 +1689,7 @@ function renderPaged(){
         while(remaining.length > 0){
             if(!page) startPage(blockIndex);
             // 整段剩余部分能装下就直接收尾
-            var whole = appendText(remaining, continuation, blockIndex);
+            var whole = appendText(remaining, continuation, blockIndex, block.indent);
             if(fits()){
                 pageHasText = true;
                 return;
@@ -1657,7 +1700,7 @@ function renderPaged(){
             var lo = 1, hi = remaining.length - 1;
             while(lo <= hi){
                 var mid = (lo + hi) >> 1;
-                if(fitsText(remaining.substring(0, mid), continuation, blockIndex)){ best = mid; lo = mid + 1; }
+                if(fitsText(remaining.substring(0, mid), continuation, blockIndex, block.indent)){ best = mid; lo = mid + 1; }
                 else hi = mid - 1;
             }
             if(best <= 0){
@@ -1669,7 +1712,7 @@ function renderPaged(){
                 // 极端窄屏 / 超大字号：至少放一个字，避免死循环
                 best = 1;
             }
-            appendText(remaining.substring(0, best), continuation, blockIndex);
+            appendText(remaining.substring(0, best), continuation, blockIndex, block.indent);
             pageHasText = true;
             remaining = remaining.substring(best);
             continuation = true;

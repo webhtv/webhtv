@@ -129,4 +129,11 @@
     <!-- 错误取值文字的实心深色底，与日间表同值：它是实心色，不跟随调色板。
          核算过程见 values/webhtv_tokens.xml 的同名条目。 -->
     <color name="webhtv_color_error_value_bg">#4A3438</color>
+    <!-- 书架/找书/书源条目底板：与日间表同值，直接对齐直播列表的玻璃层 #47000000。
+         来源与配套文字色见 values/webhtv_tokens.xml 的同名条目。 -->
+    <color name="webhtv_reader_card_bg">#47000000</color>
+    <color name="webhtv_reader_accent">#A8C7FA</color>
+    <color name="webhtv_reader_danger">#FF8A8A</color>
+    <color name="webhtv_reader_danger_tint">#1AFF8A8A</color>
+    <color name="webhtv_reader_danger_pressed">#38FF8A8A</color>
 </resources>

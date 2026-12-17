@@ -131,13 +131,13 @@
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="10dp"
-            android:background="@drawable/selector_reader_focus"
+            android:background="@drawable/selector_reader_chip"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:paddingHorizontal="14dp"
             android:text="@string/reader_source_select_mode"
-            android:textColor="?attr/colorPrimary"
+            android:textColor="@color/webhtv_reader_accent"
             android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -218,10 +218,11 @@
 
             <TextView
                 android:id="@+id/loading_text"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:gravity="center"
+                android:maxWidth="280dp"
                 android:text="@string/reader_shelf_importing"
                 android:textColor="?attr/webhtvColorOnWallpaperVariant"
                 android:textSize="13sp" />
@@ -278,13 +279,13 @@
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="8dp"
-            android:background="@drawable/selector_reader_focus"
+            android:background="@drawable/selector_reader_danger"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:paddingHorizontal="12dp"
             android:text="@string/reader_source_delete_selected"
-            android:textColor="?attr/colorError"
+            android:textColor="@color/webhtv_reader_danger"
             android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>

@@ -52,7 +52,7 @@
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:background="@drawable/selector_reader_focus"
+            android:background="?attr/webhtvColorItemOverlay"
             android:hint="@string/reader_source_search_hint"
             android:imeOptions="actionSearch"
             android:inputType="text"
@@ -83,7 +83,7 @@
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:layout_marginStart="6dp"
-            android:background="@drawable/selector_reader_focus"
+            android:background="@drawable/selector_reader_chip"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
@@ -106,7 +106,6 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:paddingStart="20dp"
-            android:paddingEnd="72dp"
             android:scrollbars="none">
 
             <LinearLayout
@@ -122,12 +121,12 @@
             android:layout_height="38dp"
             android:layout_gravity="end|center_vertical"
             android:layout_marginEnd="20dp"
-            android:background="@drawable/selector_reader_focus"
+            android:background="@drawable/selector_reader_chip"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:text="更多"
-            android:textColor="?attr/colorPrimary"
+            android:textColor="@color/webhtv_reader_accent"
             android:textSize="14sp"
             android:visibility="gone" />
     </FrameLayout>
@@ -157,12 +156,17 @@
 
         <LinearLayout
             android:id="@+id/loading"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:background="@drawable/shape_reader_loading_panel"
+            android:clickable="true"
+            android:elevation="8dp"
+            android:focusable="true"
             android:gravity="center"
             android:orientation="vertical"
-            android:paddingHorizontal="40dp"
+            android:paddingHorizontal="32dp"
+            android:paddingVertical="22dp"
             android:visibility="gone">
 
             <ProgressBar
@@ -174,10 +178,11 @@
 
             <TextView
                 android:id="@+id/loading_text"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:gravity="center"
+                android:maxWidth="280dp"
                 android:textColor="?attr/webhtvColorOnWallpaperVariant"
                 android:textSize="13sp" />
         </LinearLayout>
@@ -187,12 +192,12 @@
         android:id="@+id/more"
         android:layout_width="match_parent"
         android:layout_height="48dp"
-        android:background="@drawable/selector_reader_focus"
+        android:background="@drawable/selector_reader_chip"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center"
         android:text="@string/reader_source_more"
-        android:textColor="?attr/colorPrimary"
+        android:textColor="@color/webhtv_reader_accent"
         android:textSize="14sp"
         android:visibility="gone" />
 </LinearLayout>

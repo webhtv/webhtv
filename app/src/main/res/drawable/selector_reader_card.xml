@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    书架/找书/书源列表条目的底板，数值直接取自移动端直播频道列表的 shape_live：
+    常态 #47000000（28% 黑）、描边 1dp #1FFFFFFF、按下 #66000000。
+    这里是"同一层玻璃"的圆角版——透明度与直播完全一致，只是圆角按列表卡片走 14dp，
+    不再像直播那样是 4dp 的小圆角。焦点环用浅蓝（webhtv_reader_accent），因为底是深色玻璃。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/webhtv_reader_card_bg" />
+            <corners android:radius="14dp" />
+            <stroke
+                android:width="2dp"
+                android:color="@color/webhtv_reader_accent" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#66000000" />
+            <corners android:radius="14dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#66FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/webhtv_reader_card_bg" />
+            <corners android:radius="14dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#1FFFFFFF" />
+        </shape>
+    </item>
+</selector>

@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.WindowCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -98,6 +99,11 @@ public class FollowingCalendarActivity extends AppCompatActivity
         super.onCreate(savedInstanceState);
         // 与追更页一致：先解析持久化外观 token，再建立视图，最后再绑定一次主题。
         ThemeController.applyFromPreferences(this);
+        // 这两页的根布局自己铺的是 surface 底（following_page_bg / 日历渐变），不靠壁纸透光，
+        // 所以系统栏后面也是同样的 surface：浅色主题配深色图标、夜间主题配浅色图标。
+        // 不显式声明时会沿用 App 默认的浅色图标，浅色主题下就压在浅底上看不见了。
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightStatusBars(!ThemeController.isNight(this));
         binding = ActivityFollowingCalendarBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
         ThemeController.bindTheme(binding.getRoot());

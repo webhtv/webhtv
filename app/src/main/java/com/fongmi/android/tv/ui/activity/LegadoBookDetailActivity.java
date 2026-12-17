@@ -1,12 +1,12 @@
 package com.fongmi.android.tv.ui.activity;
 
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.viewbinding.ViewBinding;
 
 import com.bumptech.glide.Glide;
@@ -18,6 +18,7 @@ import com.fongmi.android.tv.reader.source.LegadoBookService;
 import com.fongmi.android.tv.reader.source.LegadoSearchSession;
 import com.fongmi.android.tv.reader.source.LegadoSource;
 import com.fongmi.android.tv.reader.source.LegadoSourceStore;
+import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.LegadoSourceSwitchDialog;
 import com.fongmi.android.tv.ui.novel.ReaderToast;
@@ -215,7 +216,7 @@ public class LegadoBookDetailActivity extends BaseActivity {
             LegadoBookService.BookItem item = sources.get(i);
             names[i] = item.sourceName + (TextUtils.isEmpty(item.lastChapter) ? "" : "  ·  " + item.lastChapter);
         }
-        new AlertDialog.Builder(this)
+        new WebHtvAlertDialogBuilder(this)
                 .setTitle("选择书源")
                 .setItems(names, (d, which) -> {
                     LegadoBookService.BookItem item = sources.get(which);

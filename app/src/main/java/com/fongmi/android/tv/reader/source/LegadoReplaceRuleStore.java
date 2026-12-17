@@ -6,7 +6,6 @@ import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.reader.ReaderText;
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -32,7 +31,6 @@ import io.legado.app.data.entities.ReplaceRule;
 public final class LegadoReplaceRuleStore {
 
     private static final String FILE_NAME = "legado_replace_rules.json";
-    private static final Gson GSON = App.gson();
     private static LegadoReplaceRuleStore instance;
 
     private final File file;
@@ -86,18 +84,44 @@ public final class LegadoReplaceRuleStore {
         rules.clear();
         if (file.isFile()) {
             try (FileInputStream in = new FileInputStream(file)) {
-                readJson(ReaderText.decode(readAll(in)), false);
-            } catch (Throwable ignored) {
+                byte[] bytes = readAll(in);
+                int added = readJson(ReaderText.decode(bytes), false);
+                android.util.Log.d("TV-legado", "replace-load bytes=" + bytes.length + " rules=" + added);
+            } catch (Throwable e) {
+                android.util.Log.e("TV-legado", "replace-load fail " + e);
             }
         }
         install();
     }
 
+    /**
+     * 落盘。顺序上先序列化、再写临时文件、最后 rename 覆盖：序列化本身失败时不会把已有文件截成 0 字节。
+     *
+     * <p>历史上这里直接用 {@code GSON.toJsonTree(rule)} 序列化 Kotlin 实体，Gson 的字段反射会把
+     * {@code ReplaceRule} 的委托属性字段 {@code regex$delegate}（lazy lambda 捕获了 rule 自身）也写进去，
+     * 形成自引用而抛 StackOverflowError；异常又被 catch 吞掉，FileOutputStream 已经把文件截成空文件，
+     * 于是重启后规则读出来是 0 条。现在序列化显式列出字段，不再依赖反射。</p>
+     */
     private void persist() {
-        try (FileOutputStream out = new FileOutputStream(file)) {
-            out.write(exportJson().getBytes(StandardCharsets.UTF_8));
-        } catch (Throwable ignored) {
+        String json;
+        try {
+            json = exportJson();
+        } catch (Throwable e) {
+            android.util.Log.e("TV-legado", "replace-persist serialize-fail " + e);
+            return;
         }
+        File tmp = new File(file.getParentFile(), FILE_NAME + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(json.getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable e) {
+            android.util.Log.e("TV-legado", "replace-persist write-fail " + e);
+            return;
+        }
+        if (!tmp.renameTo(file)) {
+            android.util.Log.e("TV-legado", "replace-persist rename-fail " + tmp);
+            return;
+        }
+        android.util.Log.d("TV-legado", "replace-persist rules=" + rules.size() + " bytes=" + json.length());
         install();
     }
 
@@ -105,12 +129,31 @@ public final class LegadoReplaceRuleStore {
         LegadoFlowFacade.installReplaceRules(new ArrayList<>(rules));
     }
 
+    /** 显式按字段导出，字段名与 Legado 备份里的 replaceRules 对齐（导入端 parseRule 按同一套名字读）。 */
     public synchronized String exportJson() {
         JsonObject root = new JsonObject();
         JsonArray array = new JsonArray();
-        for (ReplaceRule rule : rules) array.add(GSON.toJsonTree(rule));
+        for (ReplaceRule rule : rules) array.add(toJson(rule));
         root.add("replaceRules", array);
-        return GSON.toJson(root);
+        return root.toString();
+    }
+
+    private static JsonObject toJson(ReplaceRule rule) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("id", rule.getId());
+        obj.addProperty("name", rule.getName());
+        obj.addProperty("group", rule.getGroup());
+        obj.addProperty("pattern", rule.getPattern());
+        obj.addProperty("replacement", rule.getReplacement());
+        obj.addProperty("scope", rule.getScope());
+        obj.addProperty("excludeScope", rule.getExcludeScope());
+        obj.addProperty("scopeTitle", rule.getScopeTitle());
+        obj.addProperty("scopeContent", rule.getScopeContent());
+        obj.addProperty("isEnabled", rule.isEnabled());
+        obj.addProperty("isRegex", rule.isRegex());
+        obj.addProperty("timeoutMillisecond", rule.getTimeoutMillisecond());
+        obj.addProperty("order", rule.getOrder());
+        return obj;
     }
 
     /** 支持裸数组、{"replaceRules":[...]}、Legado 的 replaceRule.json，以及包里带包装的对象。 */

@@ -4,8 +4,11 @@ import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 
+import android.text.TextUtils;
+
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.Constant;
+import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.loader.SiteContext;
 import com.fongmi.android.tv.api.config.VodConfig;
@@ -19,6 +22,7 @@ import com.fongmi.android.tv.player.karaoke.KaraokeResult;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.setting.SiteSearchScope;
 import com.fongmi.android.tv.setting.SiteHealthStore;
+import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Task;
 import com.github.catvod.crawler.SpiderDebug;
 import com.google.common.util.concurrent.FluentFuture;
@@ -227,7 +231,14 @@ public class SiteViewModel extends ViewModel {
                 result -> publishPlayer(new PlaybackResult<>(request, result)),
                 error -> {
                     if (error instanceof CancellationException) return;
-                    Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
+                    // 除 ExtractException 之外的真实失败（比如插件/站点抛的 HTTP 502、脚本报错）
+                    // 以前一律折成 Result.empty()，异常文本被丢掉，界面上只剩“播放地址加载失败”
+                    // 这句兜底文案，等于把真正的原因藏起来。这里把异常文本带出去，界面直接显示
+                    // 具体原因；只有异常本身没有 message 时才退回兜底文案。
+                    String message = error.getMessage();
+                    Result failure = Result.error(TextUtils.isEmpty(message)
+                            ? ResUtil.getString(R.string.error_play_url) : message);
+                    SpiderDebug.log("player", "playerContent failed: %s", failure.getMsg());
                     App.post(() -> {
                         if (playback.applyPlayback(new PlaybackResult<>(request, failure), player::setValue)) {
                             error.printStackTrace();

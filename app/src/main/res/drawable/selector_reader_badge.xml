@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    找书结果的来源数角标：浅蓝 10% 淡染 + 1dp 浅蓝描边 + 浅蓝字，圆角 14dp（28dp 高的胶囊）。
+    之前用的是 shape_audio_badge + ?attr/colorPrimary（浅色模式 #0B57D0），压在深色玻璃上偏暗。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#33A8C7FA" />
+            <corners android:radius="14dp" />
+            <stroke
+                android:width="2dp"
+                android:color="@color/webhtv_reader_accent" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#33A8C7FA" />
+            <corners android:radius="14dp" />
+            <stroke
+                android:width="1dp"
+                android:color="@color/webhtv_reader_accent" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#1AA8C7FA" />
+            <corners android:radius="14dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#80A8C7FA" />
+        </shape>
+    </item>
+</selector>

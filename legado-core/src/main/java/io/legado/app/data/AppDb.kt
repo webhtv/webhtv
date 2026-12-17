@@ -30,8 +30,12 @@ object appDb {
             allRules.filter { it.isEnabled && it.scopeContent && matchesScope(it, bookName, bookOrigin) }
                 .sortedBy { it.order }
 
+        /** 规则状态被 core 改动（例如正则超时置停用）时通知 app 层落盘，原版这里是 DAO 直接写库。 */
+        @Volatile var onUpdate: ((ReplaceRule) -> Unit)? = null
+
         fun update(item: ReplaceRule) {
             allRules = allRules.map { if (it.id == item.id) item else it }
+            runCatching { onUpdate?.invoke(item) }
         }
 
         /**

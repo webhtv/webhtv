@@ -188,6 +188,53 @@
     -->
     <color name="webhtv_color_error_value_bg">#4A3438</color>
     <!--
+        阅读/书架浮层（"正在读取目录""正在搜索"这类遮罩卡片）的实心底色。
+
+        为什么固定深色、且只声明在 values/（不随明暗模式变）：
+        阅读侧所有 Activity 都在一块常暗的 CustomWallView 壁纸之上（正文色恒为浅色
+        webhtvColorOnWallpaper），所以面板底必须是深色，浅色模式下换成浅底反而与浅色
+        正文撞成不可读。既然与明暗模式无关，就不要拆成 values-night 的第二份声明。
+
+        为什么不用 ?attr/webhtvColorSurfaceContainerHigh：这个 webhtvColor* 属性只在
+        attrs.xml 里声明过，没有任何主题给它赋值，?attr 解析不到会静默退化成透明
+        （object 里只剩描边，看起来就是"空心外框"，列表直接透上来压字）。
+        半透明同样不行：透出多少完全取决于下面压着哪一行列表项，无法给定值。
+
+        取值 90% 不透明深灰 #E61D1E22：对浅色正文（webhtvColorOnWallpaperVariant）
+        对比稳定，且与描边 #33FFFFFF 一起构成一块能挡住下层列表的实心卡片。
+    -->
+    <color name="webhtv_reader_overlay_bg">#E61D1E22</color>
+    <!--
+        书架/找书/书源列表条目的底板：直接对齐直播频道列表的玻璃层，不再另造一套透明度。
+
+        取值来源是移动端直播列表条目那个 shape_live 的常态色 @color/selector_live = #47000000
+        （28% 黑），描边 #1FFFFFFF，按下 #66000000，选中 #5C000000。用户要求"跟直播完全一致"，
+        所以就复用同一个数值，而不是再凭观感调一个中间值——两边一模一样，切换页面不会跳。
+
+        配套的文字色也一并离开"浅底深字"那套：条目底是深色玻璃，正文必须用
+        ?attr/webhtvColorOnWallpaper（白）、次要行用 ?attr/webhtvColorOnWallpaperVariant（白 80%），
+        强调色用 webhtv_reader_accent（亮蓝）、危险操作用 webhtv_reader_danger（CCTV 红）。
+        深浅模式同值：直播那层玻璃和壁纸一样不随模式变化。
+
+        只在 values/ 与 values-night/ 各声明一份，不进入 ThemeTokens 的 49 项角色契约
+        （命名不用 webhtv_color_ 前缀，理由同 webhtv_reader_overlay_bg）。
+    -->
+    <color name="webhtv_reader_card_bg">#47000000</color>
+    <!--
+        深色玻璃上的强调蓝。不能用 ?attr/colorPrimary：浅色模式下它是 #0B57D0（L≈0.09），
+        压在 28% 黑的玻璃上几乎与底色同亮度，字会糊掉。这里取更浅的 #A8C7FA——就是夜间表
+        colorPrimary 那一支（同一色系，不是另起一个蓝），L≈0.58，在玻璃上对比约 6:1。
+    -->
+    <color name="webhtv_reader_accent">#A8C7FA</color>
+    <!--
+        深色玻璃上的危险红。CCTV 正红 #E60012 做实心胶囊太抢眼（一整块红压在所有条目右侧），
+        所以退成"浅红描边 + 浅红字"的轻量表达：红 #FF8A8A（L≈0.42）在玻璃上约 4:1，
+        既认得出是红，又不会盖过正文。底只用 10% 同色淡染，按下加深到 22%。
+    -->
+    <color name="webhtv_reader_danger">#FF8A8A</color>
+    <color name="webhtv_reader_danger_tint">#1AFF8A8A</color>
+    <color name="webhtv_reader_danger_pressed">#38FF8A8A</color>
+    <!--
         电视端焦点缩放动画时长（毫秒）。
 
         这是 TV 焦点缩放的**唯一时长来源**。改动前各站点各自写死 90 / 100 / 120 / 150ms，

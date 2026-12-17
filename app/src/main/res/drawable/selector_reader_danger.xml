@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    危险操作（删除/删除选中）的轻量表达：浅红描边 + 10% 同色淡染 + 浅红字。
+    早先用的是 CCTV 正红 #E60012 实心胶囊，整块红在每一行右侧过于抢眼；改成描边后
+    红仍在（用户要的红蓝白三色里那一支），但视觉重量低于书籍标题。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/webhtv_reader_danger_tint" />
+            <corners android:radius="10dp" />
+            <stroke
+                android:width="2dp"
+                android:color="@color/webhtv_reader_accent" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/webhtv_reader_danger_pressed" />
+            <corners android:radius="10dp" />
+            <stroke
+                android:width="1dp"
+                android:color="@color/webhtv_reader_danger" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/webhtv_reader_danger_tint" />
+            <corners android:radius="10dp" />
+            <stroke
+                android:width="1dp"
+                android:color="@color/webhtv_reader_danger" />
+        </shape>
+    </item>
+</selector>

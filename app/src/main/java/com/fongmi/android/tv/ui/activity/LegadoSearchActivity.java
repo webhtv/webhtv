@@ -1,6 +1,5 @@
 package com.fongmi.android.tv.ui.activity;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
@@ -10,8 +9,10 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.widget.HorizontalScrollView;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.viewbinding.ViewBinding;
 
@@ -21,6 +22,7 @@ import com.fongmi.android.tv.reader.source.LegadoBookService;
 import com.fongmi.android.tv.reader.source.LegadoSearchSession;
 import com.fongmi.android.tv.reader.source.LegadoSource;
 import com.fongmi.android.tv.reader.source.LegadoSourceStore;
+import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.ui.adapter.LegadoBrowseAdapter;
 import com.fongmi.android.tv.ui.adapter.LegadoSearchGroupAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
@@ -54,6 +56,8 @@ public class LegadoSearchActivity extends BaseActivity
     public static final String EXTRA_GROUP_KEY = "legadoGroupKey";
 
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    /** “更多”与最后一个分类之间留的呼吸距离；按钮宽度和 marginEnd 直接取自其 LayoutParams。 */
+    private static final int CATEGORY_MORE_GAP_DP = 12;
 
     private ActivityLegadoSearchBinding mBinding;
     private LegadoSearchGroupAdapter mAdapter;
@@ -158,6 +162,7 @@ public class LegadoSearchActivity extends BaseActivity
                     return;
                 }
                 mBinding.categoryBar.setVisibility(View.VISIBLE);
+                reserveCategoryMoreSpace();
                 for (int i = 0; i < list.size(); i++) addCategoryChip(i, list.get(i).name);
                 mBinding.categoryScroll.post(() -> updateCategoryMore());
                 selectCategory(0, true);
@@ -172,7 +177,9 @@ public class LegadoSearchActivity extends BaseActivity
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(dp(14), 0, dp(14), 0);
         chip.setMinHeight(dp(38));
-        chip.setBackgroundResource(R.drawable.selector_reader_focus);
+        // 分类条画在壁纸上，条目底是 28% 黑的玻璃（与直播列表同值）：选中用浅蓝
+        // webhtv_reader_accent，未选中用白色 80%，两者在深色玻璃上都够亮。
+        chip.setBackgroundResource(R.drawable.selector_reader_chip);
         chip.setClickable(true);
         chip.setFocusable(true);
         chip.setOnClickListener(v -> selectCategory(index, true));
@@ -182,13 +189,32 @@ public class LegadoSearchActivity extends BaseActivity
         if (index > 0) ((android.widget.LinearLayout.LayoutParams) chip.getLayoutParams()).setMarginStart(dp(8));
     }
 
+    /**
+     * 给右上角的“更多”留出真实占位：它叠在 {@code category_scroll} 之上（FrameLayout 覆盖），
+     * 滚动区右侧必须按“按钮宽度 + 它的 marginEnd + 一点呼吸”预留，否则最后一个分类会滑到
+     * 按钮底下被挡住。此前这里写死 72dp，而按钮实际占 56dp + 20dp = 76dp，预留比占用还窄。
+     * 占位直接取按钮自身的 LayoutParams（XML 里是固定 56dp），不再另存一份魔数。
+     */
+    private void reserveCategoryMoreSpace() {
+        android.view.ViewGroup.LayoutParams lp = mBinding.categoryMore.getLayoutParams();
+        int reserved = lp.width + dp(CATEGORY_MORE_GAP_DP);
+        if (lp instanceof android.view.ViewGroup.MarginLayoutParams margins) reserved += margins.getMarginEnd();
+        mBinding.categoryScroll.setPaddingRelative(
+                mBinding.categoryScroll.getPaddingStart(),
+                mBinding.categoryScroll.getPaddingTop(),
+                reserved,
+                mBinding.categoryScroll.getPaddingBottom());
+    }
+
     /** 分类多到一屏放不下时，右侧露出“更多”，点开是换行的完整分类列表。 */
     private void updateCategoryMore() {
         if (categories.size() <= 1) {
             mBinding.categoryMore.setVisibility(View.GONE);
             return;
         }
-        int viewport = mBinding.categoryScroll.getWidth() - dp(20) - dp(72);
+        HorizontalScrollView scroll = mBinding.categoryScroll;
+        // 可视区就是滚动区去掉自己左右内边距后的部分：右侧那一段正是给“更多”预留的占位。
+        int viewport = scroll.getWidth() - scroll.getPaddingStart() - scroll.getPaddingEnd();
         int content = mBinding.categories.getWidth();
         mBinding.categoryMore.setVisibility(content > viewport ? View.VISIBLE : View.GONE);
     }
@@ -230,7 +256,10 @@ public class LegadoSearchActivity extends BaseActivity
         scroll.addView(grid);
         scroll.setLayoutParams(new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
-        categoryDialog = new AlertDialog.Builder(this)
+        // 平台 AlertDialog.Builder 走的是 android:alertDialogTheme，面板是直角矩形，和 App 里
+        // 其它弹窗那套 Material 圆角（ThemeOverlay.WebHTV.Dialog + MaterialAlertDialog.WebHTV.Rounded，
+        // 半径 22dp）不一致。用统一的 WebHtvAlertDialogBuilder 构造，圆角与配色都跟着主题。
+        categoryDialog = new WebHtvAlertDialogBuilder(this)
                 .setTitle("选择分类")
                 .setView(scroll)
                 .setNegativeButton("取消", null)
@@ -504,7 +533,7 @@ public class LegadoSearchActivity extends BaseActivity
         String[] groups = knownGroups.toArray(new String[0]);
         boolean[] checked = new boolean[groups.length];
         for (int i = 0; i < groups.length; i++) checked[i] = allowedGroups.contains(groups[i]);
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = new WebHtvAlertDialogBuilder(this)
                 .setTitle("搜索书源")
                 .setMultiChoiceItems(groups, checked, (d, which, isChecked) -> {
                     if (isChecked) allowedGroups.add(groups[which]);
@@ -562,11 +591,11 @@ public class LegadoSearchActivity extends BaseActivity
     }
 
     private int colorPrimary() {
-        return themeColor(android.R.attr.textColorPrimary, 0xFF4A90D9);
+        return getColor(R.color.webhtv_reader_accent);
     }
 
     private int colorOnSurfaceVariant() {
-        return themeColor(android.R.attr.textColorSecondary, 0xFF888888);
+        return getColor(R.color.webhtv_on_wallpaper_variant);
     }
 
     private int themeColor(int attr, int fallback) {

@@ -1,11 +1,11 @@
 package com.fongmi.android.tv.ui.activity;
 
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.viewbinding.ViewBinding;
 
@@ -23,8 +23,10 @@ import com.fongmi.android.tv.reader.source.ReaderCacheSession;
 import com.fongmi.android.tv.ui.adapter.ReaderBookAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.novel.ReaderHistory;
+import com.fongmi.android.tv.ui.novel.ReaderToast;
 import com.fongmi.android.tv.ui.web.WebReaderActivity;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.fongmi.android.tv.utils.RowFocusChain;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -77,6 +79,13 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         mBinding.selectAll.setOnClickListener(v -> selectAllVisible());
         mBinding.invert.setOnClickListener(v -> invertVisible());
         mBinding.deleteSelected.setOnClickListener(v -> deleteSelected());
+        // 书架页同一条通路：只有第二行（过滤框/缓存全部/选择）↓ 直接进列表第一条整行。
+        // 第一行（导入/书源/找书）不挂，否则会跳过第二行进列表。
+        RowFocusChain.bindEntry(mBinding.selectMode, mBinding.recycler);
+        RowFocusChain.bindEntry(mBinding.cacheAllBooks, mBinding.recycler);
+        RowFocusChain.bindEntry(mBinding.filter, mBinding.recycler);
+        // 列表第一条按 ↑ 回第二行的"选择"，避免跳过第二行落到顶部按钮行。
+        mAdapter.setFirstRowUpTarget(mBinding.selectMode);
         refresh();
     }
 
@@ -129,40 +138,29 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         }
     };
 
-    /* ---------------- 页面提示（Snackbar） ---------------- */
+    /* ---------------- 页面提示 ---------------- */
 
     /**
-     * 书架页提示统一走 Snackbar。
+     * 书架页提示走 {@link ReaderToast} 的底部正中样式。
      *
-     * 系统 Toast 在这台设备上是不带底色的浮字，和书架列表的文字叠在一起根本看不清；
-     * Snackbar 有实心底板、贴在页面底部，不会和列表内容糊在一起。
+     * 之前这里用的是 Snackbar：贴在页面底部、宽度横贯整屏，短句（"已加入缓存"这类）两侧
+     * 空出一大片，看起来像一条空条而不是提示。改回宽度跟着文字走的提示条，位置仍在底部
+     * 水平居中，实心底板 + 白字，不会被列表文字糊掉。
      */
     private void toast(CharSequence text) {
-        showBar(text, com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
+        ReaderToast.showBottom(this, text);
     }
 
     private void toast(int resId) {
-        showBar(getString(resId), com.google.android.material.snackbar.Snackbar.LENGTH_SHORT);
+        ReaderToast.showBottom(this, getString(resId));
     }
 
     private void toastLong(CharSequence text) {
-        showBar(text, com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
+        ReaderToast.showBottomLong(this, text);
     }
 
     private void toastLong(int resId) {
-        showBar(getString(resId), com.google.android.material.snackbar.Snackbar.LENGTH_LONG);
-    }
-
-    private void showBar(CharSequence text, int duration) {
-        if (text == null || isFinishing() || isDestroyed()) return;
-        View root = mBinding.getRoot();
-        // 导入/缓存回调大多已经 runOnUiThread，但调用方可能来自后台线程，
-        // Snackbar 只能在主线程 show，这里统一兜住。
-        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            root.post(() -> showBar(text, duration));
-            return;
-        }
-        com.google.android.material.snackbar.Snackbar.make(root, text, duration).show();
+        ReaderToast.showBottomLong(this, getString(resId));
     }
 
     /** 把后台缓存结束时留下的提示（被停止 / 连续无进展）弹一次。 */
@@ -455,7 +453,7 @@ public class ReaderShelfActivity extends BaseActivity implements ReaderBookAdapt
         }
         if (cached > 0) {
             // 和 Legado 一样，单本书可以手动清缓存：源站正文出错时能丢掉错内容重拉。
-            new AlertDialog.Builder(this)
+            new WebHtvAlertDialogBuilder(this)
                     .setTitle(book.title == null ? "缓存" : book.title)
                     .setItems(new String[]{"继续缓存剩余章节", "清除本书缓存（已缓存 " + cached + " 章）"},
                             (d, which) -> {

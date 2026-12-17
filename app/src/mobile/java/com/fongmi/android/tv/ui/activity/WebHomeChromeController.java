@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.activity;
 
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -161,8 +162,8 @@ final class WebHomeChromeController {
         window.setStatusBarColor(effectiveOptions.topScrim);
         window.setNavigationBarColor(effectiveOptions.bottomScrim);
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
-        controller.setAppearanceLightStatusBars(useDarkIcons(effectiveOptions.statusBarStyle));
-        controller.setAppearanceLightNavigationBars(useDarkIcons(effectiveOptions.navigationBarStyle));
+        controller.setAppearanceLightStatusBars(useDarkIcons(effectiveOptions.statusBarStyle, effectiveOptions.topScrim));
+        controller.setAppearanceLightNavigationBars(useDarkIcons(effectiveOptions.navigationBarStyle, effectiveOptions.bottomScrim));
         if (WebHomeChrome.IMMERSIVE.equals(effectiveMode)) Util.hideSystemUI(activity);
         else Util.showSystemUI(activity);
     }
@@ -219,9 +220,22 @@ final class WebHomeChromeController {
         return WebHomeChrome.IMMERSIVE.equals(mode);
     }
 
-    private boolean useDarkIcons(String style) {
+    /**
+     * @param scrim 该侧系统栏自身的底色；TRANSPARENT 表示这一侧没有底色、露出来的是下层内容。
+     *
+     * <p>自动样式此前只按主题明暗取值（浅色主题 → 深色图标），但手机端每个页面底下都铺着
+     * 全局壁纸（内置壁纸与用户照片都是深色），系统栏透明时透出的正是这块深色壁纸：
+     * 深色图标压在深色壁纸上几乎没有对比度，标题栏文字与图标基本看不见——这与「对话框一
+     * 出现就正常」的观感一致（遮罩把壁纸压暗之后对比度才回来）。所以自动样式必须看真正的
+     * 底材：**系统栏透明 → 底材是恒暗的壁纸 → 用浅色（白）图标**；只有站点真的给系统栏
+     * 涂了不透明底色时，才按主题明暗决定。
+     *
+     * <p>站点显式声明 light / dark 时不介入：那是站点对自己配色下的明确要求。
+     */
+    private boolean useDarkIcons(String style, int scrim) {
         if (WebHomeChromeOptions.STYLE_DARK.equals(style)) return true;
         if (WebHomeChromeOptions.STYLE_LIGHT.equals(style)) return false;
+        if (Color.alpha(scrim) == 0) return false;
         return !ThemeController.isNight(activity);
     }
 }

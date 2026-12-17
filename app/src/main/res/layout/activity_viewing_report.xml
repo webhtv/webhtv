@@ -5,10 +5,14 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
+    <!-- 观影报告是 content 页：整页文字走 colorOnSurface / colorPrimary 这套主题角色，
+         在浅色模式下是深色字。移动端每个 Activity 底下都铺着壁纸（照片），深字压深图没有
+         任何可读性，所以这一页必须自带 surface 底材。 -->
     <androidx.core.widget.NestedScrollView
         android:id="@+id/scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="?attr/colorSurface"
         android:fillViewport="true">
 
         <androidx.appcompat.widget.LinearLayoutCompat
