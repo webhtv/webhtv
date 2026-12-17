@@ -152,3 +152,22 @@
 - **JVM 聚焦回归**：`ExoOffsetPreloaderTest` 12/12、`ExoThroughputCoordinatorTest` 12/12、`ExoPreparedVodAdvanceTest` 19/19、`ExoDecoderPrewarmingTest` 4/4、`NextEpisodePolicyTest` 9/9、`NextEpisodeSkipPreloadTest` 6/6，共 62/62 全部通过（日志 `build/e-sp15-verify-jvm-final.log`）。
 - **非锁仓库不变量**：`check_repo_invariants.py` 除既有 `third_party/*lock.json` 基线哈希外 0 报错（`check_no_silent_flavor_test_returns` 与 RenderersFactory 检查全通过）。
 - **已确认但未在模拟器覆盖的边界**：模拟器验证使用本地 NanoHTTPD MP4 Range 服务与真实 `ExoPlayerEngine`/`VideoActivity`，未连接用户私有 `FishMuou` 第三方 JAR 网盘后端，因此 JAR 网盘单槽代理并发兼容仍需真实源实测观察（异常时可切「标准」挡位）。
+## 10. emulator-5558 用户黑屏/缓冲日志追查与手动切集暂停修复（2026-12-17）
+
+### 10.1 本次现场证据与根因
+- 用户反馈 emulator-5558 再现“黑屏缓冲”。设备仍在 `VideoActivity`；应用内部诊断日志发现并不是等待网络/缓冲：冻结期间旧 trace `p-pmc50-3` 对应 `player-2 / media-23`，Media3 `state=READY`、`loading=false`、缓冲约 55s（瞬时另一路 collector 可见 99–101s）。当时 `positionMs` 持续停在 `46513ms`，`playWhenReady=false`、`isPlaying=false`；画面 Surface 在层级中 `shown=true`，无新物理输出计数。六张间隔 500ms 的 Surface 截屏在视频区域像素差为 0，确认是完全冻结画面，而非单纯有首帧的诊断误报。
+- 同一 `emulator-5558` 偏好文件证实 `<boolean name="player_auto_play" value="false"/>`。诊断轨迹前一集 `media-15` 在用户选集前仍 `playWhenReady=true / isPlaying=true`，紧接 `video-episode: select old=1 new=2`，PlayerManager 给新集 `media-23` 记录 `start ... play=false`；之后新 HLS 清单与首片 Range 均得到 HTTP 206、`READY`、`loading=false`、无 rebuffer，但 `playWhenReady` 一直 false，位置固定于新集初始化进度 `46513ms`，无后续视频输出。因此确因**手动选集错误继承了 `AutoPlay=false`，启动成暂停态**，不是预载导致的网络缓冲。
+
+### 10.2 修复与兼容性
+- `PlayerManager` 新增一次性、有 60s 上限的 `requestManualEpisodeStart()`：只对紧随其后的 `start(...)` / `parse(...)` 将 `playWhenReady` 覆盖为 true，消费即清除；不改变播放器设置持久值。
+- Mobile/Leanback `VideoActivity` 区分显式手动选集与自动/恢复选集：剧集列表点击、手动“下一集/上一集”、主动 karaoke“下一集”请求此一次性启动许可；正常 `checkEnded`、静默下一集及启动时的历史/显式 playId 恢复仍显式传 `manualStart=false`，继续尊重 `player_auto_play=false`。一次性请求过期后自动失效。
+- 新增真实 `VideoActivity` 仪器测试 `manualEpisodeSelectionStartsPlaybackWhenAutoPlayIsDisabled`：初始 E01 READY 后显式播放；在 `AutoPlay=false` 下手动点 E02 并断言 E02 `READY + playWhenReady=true + isPlaying=true`；随后触发自然结束到 E03 并断言 E03 `READY + playWhenReady=false + isPlaying=false`。
+
+### 10.3 修复前红测与修复后实测
+- 修复前 Leanback `emulator-5558`：新的真实 Activity 测试在手动点击 E02 后准确失败，断言 `a manual episode click must start playback even when AutoPlay is false`，复现 `READY` 但暂停的症状（本轮红测日志 `build/c-manual-red-leanback7.log`；前一次更早红测 `build/c-manual-red-leanback6.log`）。
+- 修复后完整设备套件 `ExoOffsetPreloadDeviceTest`：
+  - Mobile `emulator-5562`：**7/7 通过**（红测后 `build/c-manual-multi-build.log` 是安装/AndroidTest 构建；修复后最终双端全套运行输出记录在本轮工具输出）。
+  - Leanback `emulator-5558`：**7/7 通过**。
+  - 新 manual-vs-auto 断言分别在两个 flavor 上通过：手动 E02 可播放；`AutoPlay=false` 时自动结束触发的 E03 保持暂停。
+- JVM 聚焦回归：`ExoOffsetPreloaderTest`、`ExoThroughputCoordinatorTest`、`ExoPreparedVodAdvanceTest`、`ExoDecoderPrewarmingTest`、`NextEpisodePolicyTest`、`NextEpisodeSkipPreloadTest` 全部通过，Gradle `BUILD SUCCESSFUL`（`build/c-manual-jvm-final.log`）。
+- 对原黑屏时间窗再采集六张截图：像素差为零、播放器位置保持 `46513ms` 的证据对应旧用户会话；新回归测试修复后，两种 flavour 的手动选集均恢复真实播放，且自动切集关闭语义保留。

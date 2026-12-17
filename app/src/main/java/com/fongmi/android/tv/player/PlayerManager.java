@@ -298,6 +298,7 @@ public class PlayerManager implements ParseCallback {
     private boolean pendingLutPreview;
     private boolean waitingLutBeforePlay;
     private boolean playWhenReady = true;
+    private long manualEpisodeStartExpiresAt;
     private boolean lutWarmupRecoveryActive;
     private boolean lutWarmupRefreshRequested;
     private boolean lutWarmupReloadPreviewPending;
@@ -1928,6 +1929,17 @@ public class PlayerManager implements ParseCallback {
             mpv.retainSubtitleSurfaceForCurrentItem();
         }
         if (engine != null) engine.setSecondarySubtitleTrack(track);
+    }
+
+    /** Ensures the next user-selected episode starts despite the separate auto-advance preference. */
+    public void requestManualEpisodeStart() {
+        manualEpisodeStartExpiresAt = SystemClock.elapsedRealtime() + 60_000L;
+    }
+
+    private boolean consumeManualEpisodeStart(boolean requestedPlayWhenReady) {
+        long expiresAt = manualEpisodeStartExpiresAt;
+        manualEpisodeStartExpiresAt = 0;
+        return requestedPlayWhenReady || expiresAt > 0 && SystemClock.elapsedRealtime() <= expiresAt;
     }
 
     public void play() {
@@ -6041,6 +6053,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void start(PlaySpec spec, long timeout, boolean playWhenReady, long positionMs) {
+        playWhenReady = consumeManualEpisodeStart(playWhenReady);
         resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-start");
         prepareIjkRuntimeForUserPlayback();
@@ -6069,6 +6082,7 @@ public class PlayerManager implements ParseCallback {
 
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata,
                       boolean playWhenReady, long positionMs) {
+        playWhenReady = consumeManualEpisodeStart(playWhenReady);
         resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-parse");
         prepareIjkRuntimeForUserPlayback();

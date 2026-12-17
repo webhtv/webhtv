@@ -1888,17 +1888,26 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     @Override
     public void onItemClick(Episode item) {
+        selectEpisode(item, true, true);
+    }
+
+    private void selectEpisode(Episode item, boolean manualStart) {
+        selectEpisode(item, manualStart, true);
+    }
+
+    private void selectEpisode(Episode item, boolean manualStart, boolean allowFullscreen) {
         if (!getPlayId().isEmpty()) {
             mPendingExplicitEpisodeHistoryMatch = true;
             clearPlayId();
         }
-        if (!mPendingExplicitEpisodeHistoryMatch && shouldEnterFullscreen(item)) return;
+        if (allowFullscreen && !mPendingExplicitEpisodeHistoryMatch && shouldEnterFullscreen(item)) return;
         syncCurrentAudioPlaylistMetadata();
         Flag flag = getFlag();
         if (mFlagAdapter != null) mFlagAdapter.toggle(item);
         if (flag != null) setEpisodeAdapter(flag.getEpisodes());
         applyAudioQueueMetadata(item);
         if (isFullscreen()) Notify.show(getString(R.string.play_ready, item.getName()));
+        if (manualStart && player() != null) player().requestManualEpisodeStart();
         onRefresh();
     }
 
@@ -2321,7 +2330,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void checkNext() {
-        if (!advancePreparedNext(false)) checkNext(true);
+        if (!advancePreparedNext(false)) checkNext(true, true);
     }
 
     private boolean advancePreparedNext(boolean autoTriggered) {
@@ -2358,11 +2367,15 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void checkNext(boolean notify) {
+        checkNext(notify, false);
+    }
+
+    private void checkNext(boolean notify, boolean manualStart) {
         setR1Callback();
         Episode item = getAdjacentEpisode(1);
         if (item == null) return;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("audio-auto-next", "fallback next notify=%s selected=%s name=%s adapter=%d", notify, item.isSelected(), item.getName(), mEpisodeAdapter.getItemCount());
-        if (!item.isSelected()) onItemClick(item);
+        if (!item.isSelected()) selectEpisode(item, manualStart);
         else if (notify) Notify.show(R.string.error_play_next);
     }
 
@@ -2370,7 +2383,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         setR1Callback();
         Episode item = getAdjacentEpisode(-1);
         if (item == null) return;
-        if (!item.isSelected()) onItemClick(item);
+        if (!item.isSelected()) selectEpisode(item, true);
         else Notify.show(R.string.error_play_prev);
     }
 
@@ -4225,7 +4238,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         if (mViewModel != null) mViewModel.clearKaraokeResult();
         switch (action) {
             case KARAOKE_RESULT_ACTION_NEXT -> {
-                if (!playNextAudioPlaylistEntry()) checkNext(true);
+                if (!playNextAudioPlaylistEntry()) checkNext(true, true);
             }
             case KARAOKE_RESULT_ACTION_NEXT_SILENT -> {
                 if (!playNextAudioPlaylistEntry()) checkNext(false);
@@ -4967,7 +4980,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
                 selectFlag(match.flag());
                 mPendingExplicitEpisodeHistoryMatch = true;
                 clearPlayId();
-                onItemClick(match.episode());
+                selectEpisode(match.episode(), false, false);
                 if (mHistory.isRevSort()) reverseEpisode(true);
             }
         } else if (empty) {
@@ -6648,7 +6661,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         if (SpiderDebug.isEnabled()) SpiderDebug.log("audio-auto-next", "checkEnded notify=%s audioStage=%s adapter=%d", notify, mAudioStageVisible, mEpisodeAdapter.getItemCount());
         if (showKaraokeResultIfNeeded(notify ? KARAOKE_RESULT_ACTION_NEXT : KARAOKE_RESULT_ACTION_NEXT_SILENT)) return;
         if (mAudioStageVisible && playNextAudioPlaylistEntry()) return;
-        checkNext(notify);
+        checkNext(notify, false);
     }
 
     private boolean playNextAudioPlaylistEntry() {

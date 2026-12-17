@@ -654,6 +654,158 @@ public class ExoOffsetPreloadDeviceTest {
         }
     }
 
+    /** Regression: AutoPlay=false must not pause an episode explicitly selected by the user. */
+    @Test
+    public void manualEpisodeSelectionStartsPlaybackWhenAutoPlayIsDisabled() throws Exception {
+        byte[] currentMp4 = makeMp4(context(), 8);
+        byte[] nextMp4 = makeMp4(context(), 8);
+        boolean previousAuto = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
+        boolean previousPreload = PreloadSetting.isNextEpisodePreload();
+        int previousMode = PreloadSetting.getNextEpisodePreloadMode();
+        int previousPlayer = com.fongmi.android.tv.setting.PlayerSetting.getPlayer();
+        AtomicReference<com.fongmi.android.tv.ui.activity.VideoActivity> activityRef = new AtomicReference<>();
+        String siteKey = "esp15-manual-play-" + UUID.randomUUID();
+        String vodId = "manual-vod-" + UUID.randomUUID();
+        String historyKey = siteKey + com.fongmi.android.tv.db.AppDatabase.SYMBOL + vodId
+                + com.fongmi.android.tv.db.AppDatabase.SYMBOL + VodConfig.getCid();
+
+        try (RangeFixture server = new RangeFixture(currentMp4, nextMp4)) {
+            server.start();
+            String episodeOneUrl = server.url("current.mp4");
+            String episodeTwoUrl = server.url("next.mp4");
+            String episodeThreeUrl = server.url("next3.mp4");
+            server.detailJson = "{\"list\":[{\"vod_id\":\"" + vodId + "\",\"vod_name\":\"ManualPlay\","
+                    + "\"vod_play_from\":\"DirectLine\",\"vod_play_url\":\"E01$" + episodeOneUrl
+                    + "#E02$" + episodeTwoUrl + "#E03$" + episodeThreeUrl + "\"}]}";
+            try (AutoCloseable ignoredSite = registerDirectSite(siteKey, server.url("api"))) {
+                main(() -> {
+                    com.fongmi.android.tv.setting.PlayerSetting.putPlayer(com.fongmi.android.tv.setting.PlayerSetting.EXO);
+                    com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(false);
+                    PreloadSetting.putNextEpisodePreload(false);
+                });
+                com.fongmi.android.tv.bean.History history = new com.fongmi.android.tv.bean.History();
+                history.setKey(historyKey);
+                history.setCid(VodConfig.getCid());
+                history.setVodName("ManualPlay");
+                history.setVodFlag("DirectLine");
+                history.setVodRemarks("E01");
+                history.setEpisodeUrl(episodeOneUrl);
+                history.setCreateTime(System.currentTimeMillis());
+                history.save();
+
+                var instrumentation = InstrumentationRegistry.getInstrumentation();
+                var monitor = new android.app.Instrumentation.ActivityMonitor(
+                        com.fongmi.android.tv.ui.activity.VideoActivity.class.getName(), null, false);
+                instrumentation.addMonitor(monitor);
+                try {
+                    android.content.Intent intent = new android.content.Intent(context(), com.fongmi.android.tv.ui.activity.VideoActivity.class);
+                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    intent.putExtra("key", siteKey);
+                    intent.putExtra("id", vodId);
+                    intent.putExtra("name", "ManualPlay");
+                    context().startActivity(intent);
+                    activityRef.set((com.fongmi.android.tv.ui.activity.VideoActivity) monitor.waitForActivityWithTimeout(15_000));
+                } finally {
+                    instrumentation.removeMonitor(monitor);
+                }
+                com.fongmi.android.tv.ui.activity.VideoActivity activity = activityRef.get();
+                assertNotNull("VideoActivity must launch", activity);
+                AtomicReference<com.fongmi.android.tv.player.PlayerManager> managerRef = new AtomicReference<>();
+                boolean initialEpisodeReady = waitUntil(15_000, () -> {
+                    AtomicBoolean ready = new AtomicBoolean(false);
+                    main(() -> {
+                        try {
+                            var getter = activity.getClass().getSuperclass().getDeclaredMethod("player");
+                            getter.setAccessible(true);
+                            managerRef.set((com.fongmi.android.tv.player.PlayerManager) getter.invoke(activity));
+                            var manager = managerRef.get();
+                            var current = manager == null ? null : manager.getPlayer();
+                            ready.set(current != null && current.getCurrentMediaItem() != null
+                                    && current.getCurrentMediaItem().localConfiguration != null
+                                    && current.getCurrentMediaItem().localConfiguration.uri.toString().contains("current.mp4")
+                                    && current.getPlaybackState() == Player.STATE_READY);
+                        } catch (Throwable ignored) { }
+                    });
+                    return ready.get();
+                });
+                assertTrue("E01 must reach READY before testing manual selection", initialEpisodeReady);
+
+                // Play E01 first (to mirror the user report), then manually select E02 with AutoPlay=false.
+                main(() -> managerRef.get().play());
+                assertTrue("E01 must play after explicit play action", waitUntil(8_000, () -> {
+                    AtomicBoolean playing = new AtomicBoolean(false);
+                    main(() -> playing.set(managerRef.get() != null && managerRef.get().getPlayer().isPlaying()));
+                    return playing.get();
+                }));
+                com.fongmi.android.tv.bean.Episode nextEpisode = com.fongmi.android.tv.bean.Episode.create("E02", episodeTwoUrl);
+                main(() -> activity.onItemClick(nextEpisode));
+
+                boolean nextReady = waitUntil(15_000, () -> {
+                    AtomicBoolean ready = new AtomicBoolean(false);
+                    main(() -> {
+                        var manager = managerRef.get();
+                        var current = manager == null ? null : manager.getPlayer();
+                        var item = current == null ? null : current.getCurrentMediaItem();
+                        ready.set(item != null && item.localConfiguration != null
+                                && item.localConfiguration.uri.toString().contains("next.mp4")
+                                && current.getPlaybackState() == Player.STATE_READY);
+                    });
+                    return ready.get();
+                });
+                assertTrue("E02 must reach READY; this is not a source/network failure", nextReady);
+                AtomicBoolean playWhenReadyAfterManual = new AtomicBoolean(false);
+                main(() -> playWhenReadyAfterManual.set(managerRef.get().getPlayer().getPlayWhenReady()));
+                assertTrue("a manual episode click must start playback even when AutoPlay is false", playWhenReadyAfterManual.get());
+                assertTrue("manual E02 selection must advance instead of remaining frozen/paused",
+                        waitUntil(5_000, () -> {
+                            AtomicBoolean playing = new AtomicBoolean(false);
+                            main(() -> playing.set(managerRef.get().getPlayer().isPlaying()));
+                            return playing.get();
+                        }));
+                main(() -> Log.i(TAG, "MANUAL_EPISODE autoPlay=false state=" + managerRef.get().getPlayer().getPlaybackState()
+                        + " playWhenReady=" + managerRef.get().getPlayer().getPlayWhenReady()
+                        + " isPlaying=" + managerRef.get().getPlayer().isPlaying()));
+                // A natural end while AutoPlay=false must not be mistaken for this explicit manual request.
+                main(() -> {
+                    try {
+                        var ended = activity.getClass().getDeclaredMethod("checkEnded", boolean.class);
+                        ended.setAccessible(true);
+                        ended.invoke(activity, false);
+                    } catch (Throwable failure) { throw new AssertionError(failure); }
+                });
+                boolean automaticThirdReady = waitUntil(15_000, () -> {
+                    AtomicBoolean ready = new AtomicBoolean(false);
+                    main(() -> {
+                        var current = managerRef.get().getPlayer();
+                        var item = current == null ? null : current.getCurrentMediaItem();
+                        ready.set(item != null && item.localConfiguration != null
+                                && item.localConfiguration.uri.toString().contains("next3.mp4")
+                                && current.getPlaybackState() == Player.STATE_READY);
+                    });
+                    return ready.get();
+                });
+                assertTrue("automatic end path may resolve the next item but must obey AutoPlay=false", automaticThirdReady);
+                AtomicBoolean autoAdvanceStillPaused = new AtomicBoolean(false);
+                main(() -> autoAdvanceStillPaused.set(!managerRef.get().getPlayer().getPlayWhenReady()
+                        && !managerRef.get().getPlayer().isPlaying()));
+                assertTrue("AutoPlay=false automatic cutover remains paused; only explicit manual selection overrides it",
+                        autoAdvanceStillPaused.get());
+            }
+        } finally {
+            if (activityRef.get() != null) {
+                main(() -> { if (!activityRef.get().isFinishing()) activityRef.get().finish(); });
+            }
+            com.fongmi.android.tv.bean.History history = com.fongmi.android.tv.bean.History.find(historyKey);
+            if (history != null) history.delete();
+            main(() -> {
+                com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(previousAuto);
+                PreloadSetting.putNextEpisodePreload(previousPreload);
+                PreloadSetting.putNextEpisodePreloadMode(previousMode);
+                com.fongmi.android.tv.setting.PlayerSetting.putPlayer(previousPlayer);
+            });
+        }
+    }
+
     /** Case 6: Verify real player settings screen displays and toggles "下一集预载策略" (ALWAYS <-> STANDARD) with live visibility coupling. */
     @Test
     public void playerSettingsDisplaysAndTogglesNextEpisodePreloadMode() throws Exception {
@@ -801,7 +953,7 @@ public class ExoOffsetPreloadDeviceTest {
             if ("/expired.mp4".equals(uri) && expireNext.get()) {
                 return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "expired");
             }
-            boolean isNext = "/next.mp4".equals(uri) || "/expired.mp4".equals(uri);
+            boolean isNext = "/next.mp4".equals(uri) || "/next3.mp4".equals(uri) || "/expired.mp4".equals(uri);
             byte[] data = isNext ? next : current;
             if (isNext) nextRequests.incrementAndGet();
             String range = session.getHeaders().get("range");

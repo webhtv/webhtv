@@ -1717,10 +1717,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     @Override
     public void onItemClick(Episode item) {
         if (shouldEnterFullscreen(item)) return;
-        selectEpisode(item, true);
+        selectEpisode(item, true, true);
     }
 
     private void selectEpisode(Episode item, boolean scrollToEpisode) {
+        selectEpisode(item, scrollToEpisode, false);
+    }
+
+    private void selectEpisode(Episode item, boolean scrollToEpisode, boolean manualStart) {
         if (!getPlayId().isEmpty()) {
             mPendingExplicitEpisodeHistoryMatch = true;
             clearPlayId();
@@ -1733,6 +1737,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         SpiderDebug.log("video-episode", "select old=%s new=%s focus=%s scroll=%s name=%s", oldPosition, newPosition, mBinding.episode.hasFocus(), scrollToEpisode, item.getName());
         if (scrollToEpisode && !mBinding.episode.hasFocus()) scrollToEpisode(newPosition);
         if (isFullscreen()) Notify.show(getString(R.string.play_ready, item.getName()));
+        if (manualStart && player() != null) player().requestManualEpisodeStart();
         onRefresh();
     }
 
@@ -3487,7 +3492,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void checkNext() {
-        if (!advancePreparedNext(false)) checkNext(true);
+        if (!advancePreparedNext(false)) moveEpisode(true, true, true);
     }
 
     private boolean advancePreparedNext(boolean autoTriggered) {
@@ -3524,18 +3529,18 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
     }
 
     private void checkNext(boolean notify) {
-        moveEpisode(true, notify);
+        moveEpisode(true, notify, false);
     }
 
     private void checkPrev() {
-        moveEpisode(false, true);
+        moveEpisode(false, true, true);
     }
 
-    private void moveEpisode(boolean next, boolean notify) {
+    private void moveEpisode(boolean next, boolean notify, boolean manualStart) {
         cancelKeySeek();
         Episode item = getAdjacentEpisode(next);
         if (item == null) return;
-        if (!item.isSelected()) onItemClick(item);
+        if (!item.isSelected()) selectEpisode(item, true, manualStart);
         else if (notify) Notify.show(next ? R.string.error_play_next : R.string.error_play_prev);
     }
 
@@ -4142,7 +4147,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
             if (match != null) {
                 mPendingExplicitEpisodeHistoryMatch = true;
                 clearPlayId();
-                selectEpisode(match.episode(), true);
+                selectEpisode(match.episode(), true, false);
             }
             if (mHistory.isRevSort()) reverseEpisode(true);
             if (match == null) showMissingEpisodeError(R.string.error_episode_not_found);
