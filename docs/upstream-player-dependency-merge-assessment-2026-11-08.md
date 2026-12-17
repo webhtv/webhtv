@@ -573,3 +573,7 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 用户选择显式 JSON timeshift 契约，M3U catchup 仅保留节目回看；实施与验收采用独立原子单元，不依赖上游的大规模控制器或预载改造。
 
 任务记录：[C-TV-LIVE-TIMESHIFT](C-TV-LIVE-TIMESHIFT-live-source.md)。来源为 FongMi/TV `43bf0b0f1d4673a81c815d72df50e547bb4bc4e6` 与 `939747b3f174aef9f9b91e6b7b1a71117104eed2`；基线 `f075e5eacede59f77d1469ee96fa7b0b046773ba`。已完成数据/运行时/双端控制实现、两轮独立只读复审（`ready`）、双 flavor ARM64 Debug Java 编译与定向行为测试（Leanback 134/0/0/4 skipped，Mobile 62/0/0/11 skipped），保留普通直播、EPG、字幕、认证与缓存既有合同；真机播放与真实服务商联调尚未执行。
+
+## C-TV-MOTION-INTERPOLATION — 2026-12-17 依赖升级 gate（blocked）
+
+用户选择「升级依赖做新运动插帧」后复核公开来源：Media3 `FfmpegMotionRenderersFactory` / `FfmpegMotionInterpolationController` 不存在于 Google Maven media3（至 1.12.0-rc01）或 FongMi/media 任一分支；FongMi/TV fongmi 头 `7354aa2cacd15d5cddcefd5c6cbea3e7e78b561f` 也未声明 media3 依赖。MPV 新 motion 提交 `1ebb6dd72dba9c3c92d7936c6bfd3305522fac4c` 需配套 libplacebo motion SDK，且跨 858 个提交、23 个本地 patch 需重排。结论：blocked，不开始改 lock/源码；详见 [C-TV-MOTION-INTERPOLATION](C-TV-MOTION-INTERPOLATION-motion.md)。
