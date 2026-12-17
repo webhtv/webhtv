@@ -42,6 +42,14 @@ public class StartupTraceWiringTest {
     }
 
     @Test
+    public void lanMeshStartupSpanIsRegisteredAndWrapped() throws Exception {
+        String body = method(read("main", "App.java"), "private void startBackgroundServicesNow()");
+        wrapped(body, "background.lan_mesh", "lanMesh", "com.fongmi.android.tv.lanmesh.LanMeshService.syncState(this);");
+        String validator = method(read("main", "diagnostics/StartupTrace.java"), "public static void end(String stage, long start, boolean ok)");
+        assertTrue("LAN mesh startup span must be registered", validator.substring(0, validator.indexOf("default ->")).contains("\"background.lan_mesh\""));
+    }
+
+    @Test
     public void homeWrapsOriginalBodiesAndOnlyMarksExistingPostedCallback() throws Exception {
         String home = read("leanback", "ui/activity/HomeActivity.java");
         String binding = method(home, "protected ViewBinding getBinding()");
