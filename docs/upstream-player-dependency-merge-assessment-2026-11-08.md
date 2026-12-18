@@ -587,4 +587,4 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 
 - 唯一任务记录：[C-SYNC-SILENT1566-20261217-LATEST](C-SYNC-SILENT1566-20261217-latest-merge.md)。
 - dev2 基线 `9131ab2d9703d0460faee9f864e968233087bbf2`；上游 `c59f5aaba9d070563f51c4f191aa2b726451ad06`；共同祖先 `9cd615e88825bcd39c66bcdc8d3ee72b3bfcb37e`。
-- 当前状态：真实三路合并处理中；保留本地播放器与主题保护，接入偏移预载、手动选集、直播时移和 LAN Mesh 修复；最终验收以唯一任务记录为准。
+- 已合入 `dev2` 的 `0c28f316f7faa867d2d66878b7f584040861a62c`，偏移预载、手动选集与直播时移已完成双端定向验证。详见 [beta 交付记录](C-BETA-PR-20261218-playback.md)。
