@@ -518,6 +518,7 @@ public class ExoOffsetPreloadDeviceTest {
         int prevMode = PreloadSetting.getNextEpisodePreloadMode();
         int prevPlayer = com.fongmi.android.tv.setting.PlayerSetting.getPlayer();
         boolean prevAutoPlay = com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay();
+        float prevDefaultSpeed = com.fongmi.android.tv.setting.PlayerSetting.getDefaultSpeed();
         boolean prevDisk = PreloadSetting.isPreload();
         String siteKey = "esp15-va-" + UUID.randomUUID();
         String vodId = "vod-" + UUID.randomUUID();
@@ -534,6 +535,7 @@ public class ExoOffsetPreloadDeviceTest {
                 main(() -> {
                     com.fongmi.android.tv.setting.PlayerSetting.putPlayer(com.fongmi.android.tv.setting.PlayerSetting.EXO);
                     com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(true);
+                    com.fongmi.android.tv.setting.PlayerSetting.putDefaultSpeed(1.0f);
                     PreloadSetting.putNextEpisodePreload(true);
                     PreloadSetting.putNextEpisodePreloadMode(PreloadSetting.NEXT_EPISODE_MODE_ALWAYS);
                     PreloadSetting.putPreload(false);
@@ -642,11 +644,13 @@ public class ExoOffsetPreloadDeviceTest {
         } finally {
             if (activityRef.get() != null) {
                 main(() -> { if (!activityRef.get().isFinishing()) activityRef.get().finish(); });
+                waitUntil(5_000, () -> activityRef.get().isDestroyed());
             }
             com.fongmi.android.tv.bean.History h = com.fongmi.android.tv.bean.History.find(historyKey); if (h != null) h.delete();
             main(() -> {
                 com.fongmi.android.tv.setting.PlayerSetting.putPlayer(prevPlayer);
                 com.fongmi.android.tv.setting.PlayerSetting.putAutoPlay(prevAutoPlay);
+                com.fongmi.android.tv.setting.PlayerSetting.putDefaultSpeed(prevDefaultSpeed);
                 PreloadSetting.putNextEpisodePreload(prevPreload);
                 PreloadSetting.putNextEpisodePreloadMode(prevMode);
                 PreloadSetting.putPreload(prevDisk);
@@ -884,6 +888,224 @@ public class ExoOffsetPreloadDeviceTest {
 
     private static AutoCloseable registerDirectSite(String key) throws Exception {
         return registerDirectSite(key, "http://127.0.0.1:9/api");
+    }
+
+    /** Case 8: Speculative PreCache yield must defer instead of killing an in-flight non-media-busy resolve. */
+    @Test
+    public void preCacheYieldPreservesInFlightResolveAndDefersUntilComplete() throws Exception {
+        byte[] currentMp4 = makeMp4(context(), 14);
+        byte[] nextMp4 = makeMp4(context(), 10);
+        boolean prevPreload = PreloadSetting.isNextEpisodePreload();
+        int prevMode = PreloadSetting.getNextEpisodePreloadMode();
+        boolean prevDisk = PreloadSetting.isPreload();
+        SurfaceTexture texture = new SurfaceTexture(false);
+        Surface surface = new Surface(texture);
+        AtomicReference<ExoPlayerEngine> engineRef = new AtomicReference<>();
+        CountDownLatch firstFrame = new CountDownLatch(1);
+        CountDownLatch resolveEntered = new CountDownLatch(1);
+        CountDownLatch releaseResolve = new CountDownLatch(1);
+        AtomicInteger resolveCalls = new AtomicInteger();
+        NextEpisodePreload preload = new NextEpisodePreload();
+
+        try (RangeFixture server = new RangeFixture(currentMp4, nextMp4)) {
+            server.start();
+            String currentUrl = server.url("current.mp4");
+            String nextUrl = server.url("next.mp4");
+            String siteKey = "esp15-yield-" + UUID.randomUUID();
+            try (AutoCloseable ignoredSite = registerControlledJarSite(siteKey, () -> {
+                resolveCalls.incrementAndGet();
+                resolveEntered.countDown();
+                try { releaseResolve.await(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                return "{\"parse\":0,\"url\":\"" + nextUrl + "\"}";
+            })) {
+                PlaySpec currentSpec = PlaySpec.from("esp15-yld-" + UUID.randomUUID(), currentUrl, new HashMap<>(), MediaMetadata.EMPTY).checkUa();
+                main(() -> {
+                    PreloadSetting.putNextEpisodePreload(true);
+                    PreloadSetting.putNextEpisodePreloadMode(PreloadSetting.NEXT_EPISODE_MODE_ALWAYS);
+                    PreloadSetting.putPreload(true);
+                    ExoPlayerEngine engine = new ExoPlayerEngine(PlayerEngine.SOFT, new Player.Listener() {
+                        @Override public void onRenderedFirstFrame() { firstFrame.countDown(); }
+                    });
+                    engineRef.set(engine);
+                    engine.getPlayer().setVideoSurface(surface);
+                    String traceId = "p-esp15yld-" + UUID.randomUUID().toString().substring(0, 6);
+                    currentSpec.setPlaybackTraceId(traceId);
+                    engine.start(currentSpec, 0, true);
+                });
+                assertTrue("current episode must render first frame", firstFrame.await(15, TimeUnit.SECONDS));
+                main(() -> beginExoLoopbackSession(currentSpec.getPlaybackTraceId()));
+
+                var target = new NextEpisodePreload.Target("show", siteKey, "line", currentUrl, "line", nextUrl);
+                boolean entered = waitUntil(10_000, () -> {
+                    main(() -> {
+                        ExoPlayerEngine engine = engineRef.get();
+                        preload.tick(engine.getPlayer(), target, SystemClock.elapsedRealtime(), false, false, engine.hasRenderedVodFrame(), false, 4_000L);
+                    });
+                    return resolveEntered.getCount() == 0;
+                });
+                assertTrue("controlled spider resolve must enter in-flight state", entered);
+
+                // Simulate PreCache reaching yieldToCurrentEpisode() while metadata resolve is still in-flight.
+                AtomicBoolean deferred1 = new AtomicBoolean();
+                AtomicBoolean deferred2 = new AtomicBoolean();
+                main(() -> {
+                    deferred1.set(NextEpisodePreload.yieldToCurrentEpisode());
+                    deferred2.set(NextEpisodePreload.yieldToCurrentEpisode());
+                });
+                assertTrue("PreCache must defer during in-flight metadata resolve (1)", deferred1.get());
+                assertTrue("PreCache must keep deferring without cancelling metadata resolve (2)", deferred2.get());
+
+                releaseResolve.countDown();
+                AtomicReference<NextEpisodePreload.OffsetPreloadCandidate> candidateRef = new AtomicReference<>();
+                boolean finished = waitUntil(10_000, () -> {
+                    main(() -> {
+                        ExoPlayerEngine engine = engineRef.get();
+                        long now = SystemClock.elapsedRealtime();
+                        preload.tick(engine.getPlayer(), target, now, false, false, engine.hasRenderedVodFrame(), false, 4_000L);
+                        candidateRef.set(preload.peekOffsetCandidate(engine.getPlayer(), target, now));
+                    });
+                    return candidateRef.get() != null;
+                });
+                assertTrue("metadata resolve must survive PreCache yield and publish candidate", finished);
+                assertEquals("only one resolve attempt needed when not killed by PreCache", 1, resolveCalls.get());
+
+                AtomicBoolean deferredAfter = new AtomicBoolean(true);
+                main(() -> deferredAfter.set(NextEpisodePreload.yieldToCurrentEpisode()));
+                assertFalse("PreCache must proceed immediately once resolve finishes", deferredAfter.get());
+                Log.i(TAG, "PRECACHE_YIELD_SURVIVED resolveCalls=" + resolveCalls.get());
+            }
+        } finally {
+            releaseResolve.countDown();
+            main(() -> {
+                preload.reset();
+                if (engineRef.get() != null) engineRef.getAndSet(null).release();
+                PreloadSetting.putNextEpisodePreload(prevPreload);
+                PreloadSetting.putNextEpisodePreloadMode(prevMode);
+                PreloadSetting.putPreload(prevDisk);
+            });
+            surface.release();
+            texture.release();
+        }
+    }
+
+    /** Case 9: Seek interruption during an early resolve must refund budget and automatically recover well before the late window. */
+    @Test
+    public void seekCancellationDuringEarlyResolveAutomaticallyRecoversOnRealExo() throws Exception {
+        byte[] currentMp4 = makeMp4(context(), 24); // ~48s so remaining >> 27s late window after seeking to 4s
+        byte[] nextMp4 = makeMp4(context(), 10);
+        boolean prevPreload = PreloadSetting.isNextEpisodePreload();
+        int prevMode = PreloadSetting.getNextEpisodePreloadMode();
+        boolean prevDisk = PreloadSetting.isPreload();
+        SurfaceTexture texture = new SurfaceTexture(false);
+        Surface surface = new Surface(texture);
+        AtomicReference<ExoPlayerEngine> engineRef = new AtomicReference<>();
+        CountDownLatch firstFrame = new CountDownLatch(1);
+        CountDownLatch firstResolveEntered = new CountDownLatch(1);
+        CountDownLatch releaseFirstResolve = new CountDownLatch(1);
+        AtomicInteger resolveCalls = new AtomicInteger();
+        NextEpisodePreload preload = new NextEpisodePreload();
+
+        try (RangeFixture server = new RangeFixture(currentMp4, nextMp4)) {
+            server.start();
+            String currentUrl = server.url("current.mp4");
+            String nextUrl = server.url("next.mp4");
+            String siteKey = "esp15-seekrec-" + UUID.randomUUID();
+            try (AutoCloseable ignoredSite = registerControlledJarSite(siteKey, () -> {
+                int call = resolveCalls.incrementAndGet();
+                if (call == 1) {
+                    firstResolveEntered.countDown();
+                    try { releaseFirstResolve.await(10, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+                }
+                return "{\"parse\":0,\"url\":\"" + nextUrl + "\"}";
+            })) {
+                PlaySpec currentSpec = PlaySpec.from("esp15-skr-" + UUID.randomUUID(), currentUrl, new HashMap<>(), MediaMetadata.EMPTY).checkUa();
+                main(() -> {
+                    PreloadSetting.putNextEpisodePreload(true);
+                    PreloadSetting.putNextEpisodePreloadMode(PreloadSetting.NEXT_EPISODE_MODE_ALWAYS);
+                    PreloadSetting.putPreload(false);
+                    ExoPlayerEngine engine = new ExoPlayerEngine(PlayerEngine.SOFT, new Player.Listener() {
+                        @Override public void onRenderedFirstFrame() { firstFrame.countDown(); }
+                    });
+                    engineRef.set(engine);
+                    engine.getPlayer().setVideoSurface(surface);
+                    String traceId = "p-esp15skr-" + UUID.randomUUID().toString().substring(0, 6);
+                    currentSpec.setPlaybackTraceId(traceId);
+                    engine.start(currentSpec, 0, true);
+                });
+                assertTrue("current episode must render first frame", firstFrame.await(15, TimeUnit.SECONDS));
+                main(() -> beginExoLoopbackSession(currentSpec.getPlaybackTraceId()));
+
+                var target = new NextEpisodePreload.Target("show", siteKey, "line", currentUrl, "line", nextUrl);
+                boolean entered = waitUntil(10_000, () -> {
+                    main(() -> {
+                        ExoPlayerEngine engine = engineRef.get();
+                        preload.tick(engine.getPlayer(), target, SystemClock.elapsedRealtime(), false, false, engine.hasRenderedVodFrame(), false, 0L);
+                    });
+                    return firstResolveEntered.getCount() == 0;
+                });
+                assertTrue("first early resolve must start", entered);
+
+                // Seek while the first resolve is in-flight, simulating an intro-skip or user seek.
+                main(() -> engineRef.get().getPlayer().seekTo(4_000L));
+                SystemClock.sleep(150);
+                releaseFirstResolve.countDown();
+
+                // Verify automatic early recovery well before the final 27s late window.
+                AtomicReference<NextEpisodePreload.OffsetPreloadCandidate> candidateRef = new AtomicReference<>();
+                AtomicLong remainingAtRecoveryMs = new AtomicLong(-1);
+                boolean recovered = waitUntil(12_000, () -> {
+                    main(() -> {
+                        ExoPlayerEngine engine = engineRef.get();
+                        long now = SystemClock.elapsedRealtime();
+                        preload.tick(engine.getPlayer(), target, now, false, false, engine.hasRenderedVodFrame(), false, 0L);
+                        var c = preload.peekOffsetCandidate(engine.getPlayer(), target, now);
+                        if (c != null) {
+                            candidateRef.set(c);
+                            remainingAtRecoveryMs.set(engine.getPlayer().getDuration() - engine.getPlayer().getCurrentPosition());
+                        }
+                    });
+                    return candidateRef.get() != null;
+                });
+                assertTrue("cancelled early resolve must automatically recover after seek cooldown", recovered);
+                assertEquals("recovery must execute a second resolve call", 2, resolveCalls.get());
+                assertTrue("recovery must happen early, well before 27s late window; remainingMs=" + remainingAtRecoveryMs.get(),
+                        remainingAtRecoveryMs.get() > 27_000L);
+                Log.i(TAG, "SEEK_RECOVERY_OK calls=" + resolveCalls.get() + " remainingMs=" + remainingAtRecoveryMs.get());
+            }
+        } finally {
+            releaseFirstResolve.countDown();
+            main(() -> {
+                preload.reset();
+                if (engineRef.get() != null) engineRef.getAndSet(null).release();
+                PreloadSetting.putNextEpisodePreload(prevPreload);
+                PreloadSetting.putNextEpisodePreloadMode(prevMode);
+                PreloadSetting.putPreload(prevDisk);
+            });
+            surface.release();
+            texture.release();
+        }
+    }
+
+    private static AutoCloseable registerControlledJarSite(String key, java.util.concurrent.Callable<String> playerContent) throws Exception {
+        VodConfig config = VodConfig.get();
+        java.lang.reflect.Field sitesField = config.getClass().getDeclaredField("sites");
+        sitesField.setAccessible(true);
+        Object previous = sitesField.get(config);
+        com.github.catvod.crawler.Spider spider = new com.github.catvod.crawler.Spider() {
+            @Override public String playerContent(String flag, String id, java.util.List<String> vipFlags) throws Exception {
+                return playerContent.call();
+            }
+        };
+        Site site = new Site() {
+            @Override public Site recent() { return this; }
+            @Override public com.github.catvod.crawler.Spider spider() { return spider; }
+        };
+        site.setKey(key);
+        site.setName(key);
+        site.setType(3);
+        site.setApi("csp_" + key);
+        sitesField.set(config, java.util.List.of(site));
+        return () -> sitesField.set(config, previous);
     }
 
     private static AutoCloseable registerDirectSite(String key, String apiUrl) throws Exception {

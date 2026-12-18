@@ -2,6 +2,8 @@ package com.fongmi.android.tv.playback.vod;
 
 /** Session-local timing and admission; no position change is counted as actual playing time. */
 public final class NextEpisodePolicy {
+    private static final int MAX_INTERRUPTED_RECOVERIES = 2;
+    private static final long PENDING_COOLDOWN_WINDOW_MS = 2_500;
     public enum Action { WAIT, CANCEL, RESOLVE, REFRESH, PROJECT }
     public record Decision(Action action, String reason) {}
     public record Sample(long now, long duration, long position, float speed, long bufferedMediaMs,
@@ -14,6 +16,7 @@ public final class NextEpisodePolicy {
     private long cooldownUntil;
     private boolean runwayEntered;
     private int attempts;
+    private int interruptedRecoveries;
     private boolean lateUsed;
     private long leadMs = 27_000;
     private long observedResolveMs = -1;
@@ -84,6 +87,33 @@ public final class NextEpisodePolicy {
         if (late) lateUsed = true;
         projections = 0;
         return true;
+    }
+    /** Refunds a cancelled attempt that left no published result, up to a bounded cap per episode. */
+    public synchronized boolean resolveCancelled(boolean late) {
+        if (interruptedRecoveries >= MAX_INTERRUPTED_RECOVERIES || attempts <= 0) return false;
+        if (late && !lateUsed) return false;
+        attempts--;
+        if (late) lateUsed = false;
+        interruptedRecoveries++;
+        return true;
+    }
+    /** Side-effect-free check: would this session start a resolve/refresh/projection once traffic clears? */
+    public synchronized boolean wantsResolveSoon(Sample sample, long startBy, boolean projected,
+                                                 boolean mpv, boolean canProject) {
+        if (!sample.ready() || !sample.playing() || sample.seekPending() || !sample.firstFrame()
+                || sample.duration() <= 0 || !Float.isFinite(sample.speed()) || sample.speed() <= 0
+                || sample.position() < 0 || sample.position() >= sample.duration() || !sample.allowed()) {
+            return false;
+        }
+        double runway = wallTime(sample.bufferedMediaMs(), sample.speed());
+        if (!sample.fullTail() && (mpv || runway < 6_000)) return false;
+        if (sample.now() + PENDING_COOLDOWN_WINDOW_MS < cooldownUntil) return false;
+        if (!alwaysPreload && played < actualPlayingThresholdMs(sample.duration())) return false;
+        if (attempts == 0) return true;
+        double remaining = wallTime(sample.duration() - sample.position(), sample.speed());
+        boolean coversStart = NextEpisodeResolution.canStartBy(startBy, sample.now(), remaining);
+        if (attempts < 2 && !lateUsed && remaining <= leadMs && !coversStart) return true;
+        return canProject && startBy > sample.now() && !projected && projections < 2 && (!mpv || coversStart);
     }
     public synchronized boolean startedProjection() { return projections++ < 2; }
     public synchronized void observedTiming(long resolveMs, long prepareMs, long timeoutMs) {

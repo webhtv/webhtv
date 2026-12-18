@@ -116,4 +116,65 @@ public class NextEpisodePolicyTest {
         assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, 11_000, 2_579_729, 2_560_000, 1, 10_000, false).action());
         assertEquals(NextEpisodePolicy.Action.RESOLVE, tick(policy, 12_000, 2_579_729, 2_561_000, 1, 10_000, false).action());
     }
+
+    @Test public void cancelledEarlyResolveRecoversWithinBoundedCapAndPreservesLateRefresh() {
+        var policy = new NextEpisodePolicy(true);
+        assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, 0, 2_700_000, 10_000, 1, 60_000, false).action());
+        assertEquals(NextEpisodePolicy.Action.RESOLVE, tick(policy, 1_000, 2_700_000, 11_000, 1, 60_000, false).action());
+        assertTrue(policy.startedResolve(false));
+        assertEquals(1, policy.attempts());
+
+        // 1st cancellation (e.g. intro-skip seek) refunds early budget and retries after short cooldown + steady.
+        policy.discontinuity(2_000);
+        assertTrue(policy.resolveCancelled(false));
+        assertEquals(0, policy.attempts());
+        assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, 2_000, 2_700_000, 652_000, 1, 60_000, false).action());
+        assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, 3_000, 2_700_000, 653_000, 1, 60_000, false).action());
+        assertEquals(NextEpisodePolicy.Action.RESOLVE, tick(policy, 4_000, 2_700_000, 654_000, 1, 60_000, false).action());
+        assertTrue(policy.startedResolve(false));
+
+        // 2nd cancellation (e.g. brief pause) also refunds.
+        assertTrue(policy.resolveCancelled(false));
+        assertEquals(0, policy.attempts());
+        assertEquals(NextEpisodePolicy.Action.RESOLVE, tick(policy, 5_000, 2_700_000, 655_000, 1, 60_000, false).action());
+        assertTrue(policy.startedResolve(false));
+
+        // 3rd cancellation hits the recovery cap so repeated scrubs cannot storm the resolver.
+        assertFalse(policy.resolveCancelled(false));
+        assertEquals(1, policy.attempts());
+        assertEquals("waiting_late_window", tick(policy, 6_000, 2_700_000, 656_000, 1, 60_000, false).reason());
+
+        // Late refresh budget near episode end is still preserved.
+        assertEquals(NextEpisodePolicy.Action.REFRESH, tick(policy, 7_000, 2_700_000, 2_680_000, 1, 20_000, false).action());
+    }
+
+    @Test public void cancelledLateRefreshCanRecoverOnceBeforeCap() {
+        var policy = new NextEpisodePolicy(true);
+        assertTrue(policy.startedResolve(false));
+        policy.observedTiming(4_000, 0, 25_000);
+        assertTrue(policy.startedResolve(true));
+        assertEquals(2, policy.attempts());
+        assertTrue(policy.resolveCancelled(true));
+        assertEquals(1, policy.attempts());
+        assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, 10_000, 100_000, 95_000, 1, 5_000, true).action());
+        assertEquals(NextEpisodePolicy.Action.REFRESH, tick(policy, 11_000, 100_000, 96_000, 1, 4_000, true).action());
+        assertTrue(policy.startedResolve(true));
+        assertFalse(policy.startedResolve(true));
+    }
+
+    @Test public void wantsResolveSoonTracksWorkWithoutMutatingPolicyState() {
+        var policy = new NextEpisodePolicy(true);
+        var healthy = sample(5_000, 2_700_000, 650_000, 1, 60_000, false, true, false, true);
+        assertTrue(policy.wantsResolveSoon(healthy, -1, false, false, true));
+        assertEquals(0, policy.playedMs());
+        assertTrue(policy.startedResolve(false));
+        // Already resolved early and far from ending -> no immediate work, PreCache may run freely.
+        assertFalse(policy.wantsResolveSoon(healthy, -1, false, false, true));
+        // Inside late refresh window -> needs resolve soon.
+        var late = sample(6_000, 2_700_000, 2_680_000, 1, 20_000, false, true, false, true);
+        assertTrue(policy.wantsResolveSoon(late, -1, false, false, true));
+        // When not playing or low buffer -> never holds back PreCache.
+        assertFalse(policy.wantsResolveSoon(sample(6_000, 2_700_000, 2_680_000, 1, 20_000, false, false, false, true), -1, false, false, true));
+        assertFalse(policy.wantsResolveSoon(sample(6_000, 2_700_000, 2_680_000, 1, 2_000, false, true, false, true), -1, false, false, true));
+    }
 }
