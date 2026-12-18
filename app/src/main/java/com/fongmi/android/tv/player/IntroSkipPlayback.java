@@ -60,6 +60,7 @@ public class IntroSkipPlayback {
 
     private final IntroSkipService service = new IntroSkipService();
     private final Set<String> skipped = new HashSet<>();
+    private final Set<String> preloadedSignatures = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private IntroSkipPlan plan = IntroSkipPlan.empty();
     private String loadedKey = "";
     private String loadingKey = "";
@@ -288,7 +289,16 @@ public class IntroSkipPlayback {
      */
     public void preload(IntroSkipService.Query query) {
         if (query == null || !query.hasLookupKey()) return;
-        Task.execute(() -> service.preload(query));
+        if (service.hasCachedForDuration(query)) return;
+        String sig = signature(query);
+        if (!preloadedSignatures.add(sig)) return;
+        Task.execute(() -> {
+            try {
+                service.preload(query);
+            } finally {
+                if (!service.hasCachedForDuration(query)) preloadedSignatures.remove(sig);
+            }
+        });
     }
 
     public void request(IntroSkipService.Query query, Runnable onLoaded) {

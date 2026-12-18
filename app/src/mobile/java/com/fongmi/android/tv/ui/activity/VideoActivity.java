@@ -2842,7 +2842,10 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         Episode current = getEpisode();
         Episode next = getAdjacentEpisode(mHistory != null && mHistory.isRevPlay() ? -1 : 1);
         if (next == null || next == current) return 0L;
-        return mIntroSkipPlayback.peekCachedOpeningMs(buildIntroSkipQuery(next, 0));
+        long nextDuration = player() == null ? 0L : Math.max(0L, player().peekOffsetPreloadDurationMs(next.getUrl()));
+        IntroSkipService.Query query = buildIntroSkipQuery(next, nextDuration);
+        if (nextDuration > 0 && query != null) mIntroSkipPlayback.preload(query);
+        return mIntroSkipPlayback.peekCachedOpeningMs(query);
     }
 
     private long nativePlayerDuration(com.fongmi.android.tv.player.PlayerManager owner) {
@@ -2878,6 +2881,18 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (result == null) return;
         var metadata = buildMetadata().buildUpon().setSubtitle(getAdjacentEpisode(mHistory != null && mHistory.isRevPlay() ? -1 : 1).getName()).build();
         long startMs = Math.max(0L, effectiveOpening);
+        if (mHistory.getOpening() <= 0) {
+            long preloadedDuration = Math.max(0L, owner.peekOffsetPreloadDurationMs(target.next()));
+            if (preloadedDuration > 0) {
+                Episode nextEp = getAdjacentEpisode(mHistory != null && mHistory.isRevPlay() ? -1 : 1);
+                IntroSkipService.Query durationQuery = buildIntroSkipQuery(nextEp, preloadedDuration);
+                if (durationQuery != null) {
+                    mIntroSkipPlayback.preload(durationQuery);
+                    long durationOpening = mIntroSkipPlayback.peekCachedOpeningMs(durationQuery);
+                    if (durationOpening > 0) startMs = durationOpening;
+                }
+            }
+        }
         long targetMs = com.fongmi.android.tv.setting.PreloadSetting.NEXT_EPISODE_OFFSET_PRELOAD_MS;
         String targetKey = offsetPreloadKey(target, startMs);
         owner.preloadOffsetVod(targetKey, target.next(), result, candidate.prepared(), metadata,
@@ -2912,7 +2927,10 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mBinding.control.title.setSelected(true);
         updateHistory(next, false);
         if (startMs > 0) mIntroSkipPlayback.setResumePosition(startMs);
-        requestIntroSkipPlan();
+        long knownNextDuration = slot.durationMs() > 0 ? slot.durationMs() : 0L;
+        IntroSkipService.Query nextPlanQuery = buildIntroSkipQuery(next, knownNextDuration);
+        if (nextPlanQuery != null) mIntroSkipPlayback.request(nextPlanQuery, this::onIntroSkipPlanLoaded);
+        else requestIntroSkipPlan();
         resetNextEpisodePreload();
         mApplyingOffsetPreloadResult = slot.result();
         try {

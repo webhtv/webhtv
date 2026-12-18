@@ -158,6 +158,13 @@ public class IntroSkipPlaybackStateTest {
         assertEquals(0L, IntroSkipPlayback.openingOffsetMsForPlan(coldOpenIntro, seg -> true));
     }
 
+    @Test
+    public void durationAwareCacheCheckOnlyAllowsPreloadRefreshWhenDurationIsMissing() {
+        assertFalse(IntroSkipService.hasDurationAwareCache(0L, 2_835_400L));
+        assertTrue(IntroSkipService.hasDurationAwareCache(2_835_400L, 2_835_400L));
+        assertTrue(IntroSkipService.hasDurationAwareCache(0L, 0L));
+    }
+
     private static Segment segment() {
         return IntroSkipService.parseTheIntroDb(
                 "{\"intro\":[{\"start_ms\":0,\"end_ms\":45000}]}", 2_700_000)
