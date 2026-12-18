@@ -600,3 +600,9 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 ## C-SYNC-SILENT1566-20261218 — dev2 合并 Silent1566 运行时扩展
 
 - [合并与验证记录](C-SYNC-SILENT1566-20261218-runtime-merge.md)，上游 `2169ff4c9563183e26fbdb4d74bf73c96fee45cb`，基线 `4718fe9be8c635d323ebe3e35e410fc346543cc3`。
+
+## E-SP16-UPSTREAM-REFRESH-HANDOFF-20261218 — 刷新后保留下一集 HLS 就绪缓冲
+
+- 任务：[原位刷新与实际媒体接管验收](E-SP16-UPSTREAM-REFRESH-HANDOFF-20261218-buffer-retention.md)。基线 `657c2e13700b46f117182f4f33f02eccc23eaa03`。
+- 用户现场的同 URL 晚期刷新重建了已完成槽，切集缓冲为0；改为完整来源/请求输入一致时原位采纳最新解析，不放宽签名URL及来源校验。
+- 受控HLS红测复现原缓冲源被替换；绿测刷新+暂停+阻断新媒体传输后仍用原10秒缓冲出首帧，全设备回归10/10通过。

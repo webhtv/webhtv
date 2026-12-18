@@ -886,6 +886,131 @@ public class ExoOffsetPreloadDeviceTest {
         }
     }
 
+    /** Regression: a late same-URL HLS resolution must preserve buffered data through pause and handoff. */
+    @Test public void refreshedHlsKeepsBufferedSourceWhenNextDownloadsAreBlocked() throws Exception {
+        byte[] currentMp4 = makeMp4(context(), 20);
+        byte[] segment;
+        try (var input = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("vod-queue/sample_h264.ts");
+             var bytes = new java.io.ByteArrayOutputStream()) {
+            byte[] chunk = new byte[8192];
+            for (int read; (read = input.read(chunk)) != -1;) bytes.write(chunk, 0, read);
+            segment = bytes.toByteArray();
+        }
+        boolean previousPreload = PreloadSetting.isNextEpisodePreload();
+        boolean previousDisk = PreloadSetting.isPreload();
+        int previousMode = PreloadSetting.getNextEpisodePreloadMode();
+        SurfaceTexture texture = new SurfaceTexture(false);
+        Surface surface = new Surface(texture);
+        AtomicReference<ExoPlayerEngine> engine = new AtomicReference<>();
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        AtomicBoolean successor = new AtomicBoolean();
+        CountDownLatch currentFrame = new CountDownLatch(1);
+        CountDownLatch nextFrame = new CountDownLatch(1);
+        AtomicLong activatedAt = new AtomicLong();
+        AtomicLong frameMs = new AtomicLong(-1);
+        try (RangeFixture server = new RangeFixture(currentMp4, segment)) {
+            server.start();
+            String siteKey = "offset-refresh-" + UUID.randomUUID();
+            String nextUrl = server.url("next.m3u8");
+            String key = siteKey + "|next|6000";
+            try (AutoCloseable ignored = registerDirectSite(siteKey)) {
+                PlaySpec current = PlaySpec.from("current", server.url("current.mp4"), new HashMap<>(), MediaMetadata.EMPTY).checkUa();
+                String trace = "p-refreshhls-" + UUID.randomUUID().toString().substring(0, 6);
+                current.setPlaybackTraceId(trace);
+                main(() -> {
+                    PreloadSetting.putNextEpisodePreload(true);
+                    PreloadSetting.putNextEpisodePreloadMode(PreloadSetting.NEXT_EPISODE_MODE_ALWAYS);
+                    PreloadSetting.putPreload(false);
+                    ExoPlayerEngine active = new ExoPlayerEngine(PlayerEngine.SOFT, new Player.Listener() {
+                        @Override public void onRenderedFirstFrame() {
+                            if (successor.get()) { frameMs.compareAndSet(-1, SystemClock.elapsedRealtime() - activatedAt.get()); nextFrame.countDown(); }
+                            else currentFrame.countDown();
+                        }
+                        @Override public void onPlayerError(PlaybackException failure) { error.set(failure); }
+                    });
+                    engine.set(active);
+                    active.getPlayer().setVideoSurface(surface);
+                    active.start(current, 0, true);
+                });
+                assertTrue("current must render", currentFrame.await(15, TimeUnit.SECONDS));
+                main(() -> beginExoLoopbackSession(trace));
+                SiteApi.PreparedVodPlayer first = SiteApi.preloadDirectPlayer(siteKey, "flag", nextUrl);
+                assertNotNull(first);
+                Result firstResult = SiteApi.prepareOffsetPreloadResult(first);
+                assertNotNull(firstResult);
+                firstResult.setFormat(androidx.media3.common.MimeTypes.APPLICATION_M3U8);
+                PlaySpec firstSpec = PlaySpec.from(firstResult, key, MediaMetadata.EMPTY).checkUa();
+                AtomicBoolean started = new AtomicBoolean();
+                main(() -> {
+                    engine.get().setOffsetPreloadLoadingAllowed(true);
+                    started.set(engine.get().preloadOffsetVod(key, nextUrl, firstSpec, firstResult, first, 6_000, 10_000, first.created(), true));
+                });
+                assertTrue(started.get());
+                AtomicReference<ExoOffsetPreloader.Slot> ready = new AtomicReference<>();
+                assertTrue("HLS must buffer ten seconds, not merely allocate a slot", waitUntil(12_000, () -> {
+                    main(() -> {
+                        engine.get().setOffsetPreloadLoadingAllowed(true);
+                        ExoOffsetPreloader.Slot candidate = offsetSlot(engine.get(), key);
+                        if (candidate != null && candidate.isReady() && candidate.bufferedMs() >= 10_000) ready.set(candidate);
+                    });
+                    return ready.get() != null;
+                }));
+                SystemClock.sleep(10);
+                SiteApi.PreparedVodPlayer refreshed = SiteApi.preloadDirectPlayer(siteKey, "flag", nextUrl);
+                assertNotNull(refreshed);
+                assertTrue("a new resolution must have a newer timestamp", refreshed.created() > first.created());
+                Result refreshedResult = SiteApi.prepareOffsetPreloadResult(refreshed);
+                assertNotNull(refreshedResult);
+                refreshedResult.setFormat(androidx.media3.common.MimeTypes.APPLICATION_M3U8);
+                PlaySpec refreshedSpec = PlaySpec.from(refreshedResult, key, MediaMetadata.EMPTY).checkUa();
+                server.blockNextSegments.set(true);
+                AtomicReference<ExoOffsetPreloader.Slot> afterRefresh = new AtomicReference<>();
+                main(() -> {
+                    engine.get().setOffsetPreloadLoadingAllowed(true);
+                    started.set(engine.get().preloadOffsetVod(key, nextUrl, refreshedSpec, refreshedResult, refreshed, 6_000, 10_000, refreshed.created(), true));
+                    afterRefresh.set(offsetSlot(engine.get(), key));
+                    engine.get().setOffsetPreloadLoadingAllowed(false);
+                });
+                assertTrue(started.get());
+                org.junit.Assert.assertSame("late refresh must keep the completed media period", ready.get().mediaSource(), afterRefresh.get().mediaSource());
+                assertTrue("completed HLS buffer must survive disabled loading", afterRefresh.get().isReady());
+                assertTrue(afterRefresh.get().bufferedMs() >= 10_000);
+                org.junit.Assert.assertSame("adopt the freshly verified payload", refreshed, afterRefresh.get().prepared());
+                org.junit.Assert.assertSame(refreshedResult, afterRefresh.get().result());
+                long bytes = server.nextBytesServed.get();
+                AtomicReference<ExoOffsetPreloader.Slot> taken = new AtomicReference<>();
+                main(() -> {
+                    successor.set(true);
+                    activatedAt.set(SystemClock.elapsedRealtime());
+                    taken.set(engine.get().activateOffsetPreloadedVod(key, 6_000, true));
+                });
+                assertNotNull(taken.get());
+                assertTrue("HLS first frame must come from preload while new downloads are blocked", nextFrame.await(3, TimeUnit.SECONDS));
+                assertNull("preloaded HLS handoff must not fail", error.get());
+                assertTrue(taken.get().wasUsedByPlayer());
+                assertEquals("no new successful media transfer before first frame", bytes, server.nextBytesServed.get());
+                Log.i(TAG, "HLS_REFRESH_RETAINED bufferedMs=" + taken.get().bufferedMs() + " firstFrameMs=" + frameMs.get()
+                        + " newerResolution=" + (taken.get().createdAtMs() == refreshed.created()) + " newMediaBytes=0");
+            } finally { server.releaseNextSegments.countDown(); }
+        } finally {
+            main(() -> {
+                if (engine.get() != null) engine.get().release();
+                PreloadSetting.putNextEpisodePreload(previousPreload);
+                PreloadSetting.putNextEpisodePreloadMode(previousMode);
+                PreloadSetting.putPreload(previousDisk);
+            });
+            surface.release(); texture.release();
+        }
+    }
+
+    private static ExoOffsetPreloader.Slot offsetSlot(ExoPlayerEngine engine, String key) {
+        try {
+            java.lang.reflect.Field field = ExoPlayerEngine.class.getDeclaredField("offsetPreloader");
+            field.setAccessible(true);
+            return ((ExoOffsetPreloader) field.get(engine)).peekMatching(key);
+        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+    }
+
     private static AutoCloseable registerDirectSite(String key) throws Exception {
         return registerDirectSite(key, "http://127.0.0.1:9/api");
     }
@@ -1153,6 +1278,8 @@ public class ExoOffsetPreloadDeviceTest {
         final AtomicInteger nextRangeRequests = new AtomicInteger();
         final AtomicLong nextBytesServed = new AtomicLong();
         final AtomicBoolean expireNext = new AtomicBoolean();
+        final AtomicBoolean blockNextSegments = new AtomicBoolean();
+        final CountDownLatch releaseNextSegments = new CountDownLatch(1);
         final AtomicInteger nextChunkDelayMs = new AtomicInteger(0);
         volatile String detailJson;
 
@@ -1169,13 +1296,24 @@ public class ExoOffsetPreloadDeviceTest {
         @Override
         public Response serve(IHTTPSession session) {
             String uri = session.getUri();
+            if ("/next.m3u8".equals(uri)) {
+                StringBuilder playlist = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+                for (int i = 0; i < 60; i++) playlist.append("#EXT-X-DISCONTINUITY\n#EXTINF:1.0,\nnext-segment-").append(i).append(".ts\n");
+                playlist.append("#EXT-X-ENDLIST\n");
+                return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", playlist.toString());
+            }
+            boolean hlsSegment = uri.startsWith("/next-segment-") && uri.endsWith(".ts");
+            if (hlsSegment && blockNextSegments.get()) {
+                try { releaseNextSegments.await(20, TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            }
             if ("/api".equals(uri) && detailJson != null) {
                 return newFixedLengthResponse(Response.Status.OK, "application/json", detailJson);
             }
             if ("/expired.mp4".equals(uri) && expireNext.get()) {
                 return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "expired");
             }
-            boolean isNext = "/next.mp4".equals(uri) || "/next3.mp4".equals(uri) || "/expired.mp4".equals(uri);
+            boolean isNext = hlsSegment || "/next.mp4".equals(uri) || "/next3.mp4".equals(uri) || "/expired.mp4".equals(uri);
             byte[] data = isNext ? next : current;
             if (isNext) nextRequests.incrementAndGet();
             String range = session.getHeaders().get("range");
@@ -1206,7 +1344,7 @@ public class ExoOffsetPreloadDeviceTest {
             };
             Response response = newFixedLengthResponse(
                     partial ? Response.Status.PARTIAL_CONTENT : Response.Status.OK,
-                    "video/mp4",
+                    hlsSegment ? "video/mp2t" : "video/mp4",
                     bodyStream,
                     length);
             response.addHeader("Accept-Ranges", "bytes");
@@ -1218,6 +1356,7 @@ public class ExoOffsetPreloadDeviceTest {
 
         @Override
         public void close() {
+            releaseNextSegments.countDown();
             stop();
         }
     }
