@@ -11,6 +11,7 @@ import com.github.catvod.crawler.SpiderDebug;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.Predicate;
 
 public class IntroSkipPlayback {
 
@@ -234,6 +235,41 @@ public class IntroSkipPlayback {
             if (start > 0 && start < durationMs && isKindEnabled(segment) && !passedOnResume(segment, durationMs)) return durationMs - start;
         }
         return -1;
+    }
+
+    /** 预计触发「本集看完」切下一集的探测片尾时长（距文件尾），供下一集预载窗口与退让决策使用。 */
+    public long getPreloadEndingMs(long durationMs) {
+        if (!Setting.isIntroSkipEnabled() || suppressEnding || durationMs <= 0) return 0;
+        return preloadEndingMsForPlan(plan, durationMs, resumeMs, this::isKindEnabled, this::isSegmentHandled);
+    }
+
+    static long preloadEndingMsForPlan(IntroSkipPlan targetPlan, long durationMs, long resumePositionMs,
+                                       Predicate<Segment> kindEnabled, Predicate<Segment> handled) {
+        if (targetPlan == null || targetPlan.isEmpty() || durationMs <= 0) return 0;
+        for (Segment segment : targetPlan.getEndings()) {
+            long start = segment.getStartMs();
+            if (handled.test(segment) || !kindEnabled.test(segment)) continue;
+            if (resumePositionMs > 0 && start <= resumePositionMs) continue;
+            if (start > 0 && start < durationMs && endsWithFile(segment, durationMs)) return durationMs - start;
+        }
+        return 0;
+    }
+
+    /** 读取邻集已预热的自动跳片头起点（无网络 IO），供下一集偏移预载对准正片落点。 */
+    public long peekCachedOpeningMs(IntroSkipService.Query query) {
+        if (Setting.getIntroSkipMode() != Setting.INTRO_SKIP_AUTO || query == null || !query.hasLookupKey()) return 0;
+        return openingOffsetMsForPlan(service.peekCached(query), this::isKindEnabled);
+    }
+
+    static long openingOffsetMsForPlan(IntroSkipPlan targetPlan, Predicate<Segment> kindEnabled) {
+        if (targetPlan == null || targetPlan.isEmpty()) return 0;
+        for (Segment segment : targetPlan.getOpenings()) {
+            if (!kindEnabled.test(segment)) continue;
+            long start = segment.getStartMs();
+            long end = segment.getEndMs();
+            if (start <= TOLERANCE_MS && end > MIN_SKIP_DELTA_MS) return end;
+        }
+        return 0;
     }
 
     /**

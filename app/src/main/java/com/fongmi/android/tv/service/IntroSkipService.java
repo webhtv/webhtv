@@ -91,6 +91,14 @@ public class IntroSkipService {
         loadResult(query);
     }
 
+    /** 非阻塞读取已预热的缓存计划（不发网络请求），未命中返回空计划。 */
+    public IntroSkipPlan peekCached(@NonNull Query query) {
+        if (!query.hasLookupKey()) return IntroSkipPlan.empty();
+        CacheEntry cached = CACHE.get(query.cacheKey());
+        if (cached == null) return IntroSkipPlan.empty();
+        return IntroSkipPlan.from(cached.segments, query.durationMs);
+    }
+
     /** 返回计划以及本次是否完整，供播放层决定是否允许抑制后续重试。 */
     public LoadResult loadResult(@NonNull Query query) {
         if (!query.hasLookupKey()) return new LoadResult(IntroSkipPlan.empty(), true);

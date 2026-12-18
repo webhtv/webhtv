@@ -43,7 +43,7 @@ public class NextEpisodeSkipPreloadTest {
                     compile.invoke(compiler, null, null, null, new String[]{"-d", output.toString(), java.toString()}));
             var loader = new URLClassLoader(new java.net.URL[]{output.toUri().toURL()});
             scenarios.add(loader.loadClass("SkipPreloadHarness").getMethod("scenario",
-                    long.class, long.class, boolean.class, boolean.class, boolean.class));
+                    long.class, long.class, long.class, long.class, boolean.class, boolean.class, boolean.class));
         }
     }
 
@@ -71,10 +71,27 @@ public class NextEpisodeSkipPreloadTest {
         verify(90_000, 90_000, true, false, false, "background|0|false|0|false");
     }
 
+    @Test public void detectedOnlineEndingPassesEndingBoundaryAndDisablesNativeQueue() throws Exception {
+        verify(0, 0, 0, 153_000, true, true, false, "null|1|false|153000|false");
+    }
+
+    @Test public void detectedOnlineOpeningDisablesNativeQueueForOffsetPreload() throws Exception {
+        verify(0, 0, 133_000, 0, true, true, false, "null|1|false|0|false");
+    }
+
+    @Test public void manualEndingWinsWhenLongerThanDetectedOnlineEnding() throws Exception {
+        verify(0, 180_000, 0, 153_000, true, true, false, "null|1|false|180000|false");
+    }
+
     private static void verify(long opening, long ending, boolean auto, boolean foreground,
                                boolean seek, String expected) throws Exception {
+        verify(opening, ending, 0, 0, auto, foreground, seek, expected);
+    }
+
+    private static void verify(long opening, long ending, long detectedOpening, long detectedEnding,
+                               boolean auto, boolean foreground, boolean seek, String expected) throws Exception {
         for (Method scenario : scenarios) {
-            assertEquals(expected, scenario.invoke(null, opening, ending, auto, foreground, seek));
+            assertEquals(expected, scenario.invoke(null, opening, ending, detectedOpening, detectedEnding, auto, foreground, seek));
         }
     }
 
@@ -139,6 +156,9 @@ public class NextEpisodeSkipPreloadTest {
                 final Owner owner = new Owner();
                 final NextEpisodePreload mNextEpisodePreload = new NextEpisodePreload();
                 final Queue mVodEpisodeQueue = new Queue();
+                long detectedOpening, detectedEnding;
+                long effectiveNextEpisodeOpeningMs() { return mHistory.getOpening() > 0 ? mHistory.getOpening() : detectedOpening; }
+                long effectiveNextEpisodeEndingMs() { return Math.max(Math.max(0L, mHistory.getEnding()), detectedEnding); }
                 boolean mNextEpisodePreloadForeground;
                 boolean mShortDramaQueueSessionActive;
                 boolean isOriginSession() { return false; }
@@ -158,9 +178,10 @@ public class NextEpisodeSkipPreloadTest {
                 Episode getAdjacentEpisode(boolean next) { return new Episode(); }
                 Episode getAdjacentEpisode(int next) { return new Episode(); }
                 // METHODS
-                public static String scenario(long opening, long ending, boolean auto, boolean foreground, boolean seek) {
+                public static String scenario(long opening, long ending, long detectedOpening, long detectedEnding, boolean auto, boolean foreground, boolean seek) {
                     var h = new SkipPreloadHarness();
                     h.mHistory.opening = opening; h.mHistory.ending = ending;
+                    h.detectedOpening = detectedOpening; h.detectedEnding = detectedEnding;
                     PlayerSetting.auto = auto; h.mNextEpisodePreloadForeground = foreground; h.owner.seek = seek;
                     String reason = h.nextEpisodePreloadBlockReason();
                     h.updateNextEpisodePreload();
