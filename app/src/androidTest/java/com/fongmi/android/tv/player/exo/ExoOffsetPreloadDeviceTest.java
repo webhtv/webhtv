@@ -970,8 +970,10 @@ public class ExoOffsetPreloadDeviceTest {
                     started.set(engine.get().preloadOffsetVod(key, nextUrl, refreshedSpec, refreshedResult, refreshed, 6_000, 10_000, refreshed.created(), true));
                     afterRefresh.set(offsetSlot(engine.get(), key));
                     engine.get().setOffsetPreloadLoadingAllowed(false);
+                    // A following unadmitted VideoActivity tick must retain completed data without restarting downloads.
+                    started.set(engine.get().preloadOffsetVod(key, nextUrl, refreshedSpec, refreshedResult, refreshed, 6_000, 10_000, refreshed.created(), true));
                 });
-                assertTrue(started.get());
+                assertTrue("paused subsequent tick must keep the completed slot", started.get());
                 org.junit.Assert.assertSame("late refresh must keep the completed media period", ready.get().mediaSource(), afterRefresh.get().mediaSource());
                 assertTrue("completed HLS buffer must survive disabled loading", afterRefresh.get().isReady());
                 assertTrue(afterRefresh.get().bufferedMs() >= 10_000);

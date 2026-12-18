@@ -142,10 +142,6 @@ public final class ExoOffsetPreloader {
                 || !SiteApi.matchesQueuedExoVodScope(prepared)) {
             return false;
         }
-        if (!isAdmissionFresh(loadingAllowed, admittedAtMs, android.os.SystemClock.elapsedRealtime(), ADMISSION_WINDOW_MS)) {
-            cancel();
-            return false;
-        }
         long normalizedStartMs = normalizeStartMs(startPositionMs);
         long normalizedTargetMs = normalizeTargetMs(targetBufferMs);
         Slot existing = currentSlot;
@@ -162,8 +158,17 @@ public final class ExoOffsetPreloader {
                         "actor=offset-preload phase=refreshed_in_place startMs=%d bufferedMs=%d ready=%s",
                         existing.startPositionMs, existing.bufferedMs(), existing.isReady());
             }
-            setLoadingAllowed(true);
+            if (isAdmissionFresh(loadingAllowed, admittedAtMs, android.os.SystemClock.elapsedRealtime(), ADMISSION_WINDOW_MS)) {
+                setLoadingAllowed(true);
+            } else if (!existing.isReady()) {
+                cancel();
+                return false;
+            }
             return true;
+        }
+        if (!isAdmissionFresh(loadingAllowed, admittedAtMs, android.os.SystemClock.elapsedRealtime(), ADMISSION_WINDOW_MS)) {
+            if (existing == null || !existing.isReady()) cancel();
+            return false;
         }
         cancel();
         if (offsetPreloadLoadControl != null) offsetPreloadLoadControl.beginOffsetWindow(
