@@ -587,7 +587,6 @@ private boolean runtimeHasSourceBundle;
         mPendingPlayer = null;
         // 新一次起播/换线：首帧标志必须归零，否则上一轮的画面会替这一轮收圈。
         playbackFirstFrameRendered = false;
-        playbackFirstFrameWaitStartedMs = android.os.SystemClock.elapsedRealtime();
         super.startPlayer(key, result, useParse, timeout, metadata, startPositionMs);
     }
     private History mHistory;
@@ -722,8 +721,6 @@ private boolean runtimeHasSourceBundle;
     private boolean mPlaybackRequestActive;
     private boolean mPlaybackPlayerStarted;
     private boolean playbackFirstFrameRendered;
-    /** 本次起播开始等首帧的时刻：只给「首帧根本不回报」的引擎兜底用。 */
-    private long playbackFirstFrameWaitStartedMs;
     // 用户主动点集（手动播放模式）时临时置位：让本次起播不受「点播自动播放」关闭影响。
     private boolean mExplicitPlaybackRequest;
     // 手动播放模式下是否已经由用户显式起播过；未起播前预览位显示封面。
@@ -6887,6 +6884,7 @@ private boolean runtimeHasSourceBundle;
     }
 
     private void showProgress() {
+        logProgressVisibility("show");
         if (mAudioStageVisible) {
             hideProgress();
             hideCenter();
@@ -6904,6 +6902,7 @@ private boolean runtimeHasSourceBundle;
     }
 
     private void hideProgress() {
+        logProgressVisibility("hide");
         // 任何显式收圈都同时关闭 seek 窗口，避免窗口比圈活得更久。
         mSeekProgressPending = false;
         mSeekProgressStartedAtMs = 0;
@@ -6911,6 +6910,35 @@ private boolean runtimeHasSourceBundle;
         mBinding.progress.getRoot().setVisibility(View.GONE);
         App.removeCallbacks(mR3);
         Traffic.reset(mBinding.progress.traffic);
+    }
+
+    /**
+     * 加载圈的显隐记账：只在真的要变可见性时打一条，带上调用者与播放器状态。
+     * tag 用 {@code progress}（归到「内核设备」分类），即使诊断只开了部分分类也能拿到。
+     */
+    private void logProgressVisibility(String action) {
+        if (!SpiderDebug.isEnabled()) return;
+        View root = mBinding.progress.getRoot();
+        boolean visible = root.getVisibility() == View.VISIBLE;
+        if (("show".equals(action) && visible) || ("hide".equals(action) && !visible)) return;
+        PlayerManager current = service() == null ? null : player();
+        String caller = "unknown";
+        StackTraceElement[] traces = new Throwable().getStackTrace();
+        for (StackTraceElement trace : traces) {
+            String name = trace.getMethodName();
+            if (name.equals("logProgressVisibility") || name.equals("showProgress") || name.equals("hideProgress")) continue;
+            caller = name;
+            break;
+        }
+        SpiderDebug.log("progress", "%s caller=%s state=%d loading=%b duration=%d firstFrame=%b waitMs=%d pos=%d seekPending=%b",
+                action, caller,
+                current == null ? -1 : current.getPlaybackState(),
+                current == null || current.isLoading(),
+                current == null ? -1 : current.getDuration(),
+                current != null && current.hasRenderedFirstFrame(),
+                current == null ? -1 : current.getFirstFrameWaitElapsedMs(),
+                current == null ? -1 : current.getPosition(),
+                mSeekProgressPending);
     }
 
     private void showPlaybackContent() {
@@ -8017,10 +8045,9 @@ private boolean runtimeHasSourceBundle;
 
     @Override
     protected void onPlayerRebuilt() {
-        // 引擎重建＝新引擎的第一次渲染，首帧与等待起点都要重来：否则上一轮的首帧标志
-        // 会替新引擎收圈，等待起点过旧也会让兜底判据立刻放行。
+        // 引擎重建＝新引擎的第一次渲染，首帧标志必须重来，否则上一轮的首帧会替新引擎收圈。
+        // 等待起点由播放器按当前片源记账，这里不用管。
         playbackFirstFrameRendered = false;
-        playbackFirstFrameWaitStartedMs = SystemClock.elapsedRealtime();
         setPlayerKernel();
         setDecode();
         refreshControlDialog();
@@ -8354,9 +8381,11 @@ private boolean runtimeHasSourceBundle;
      * 此时首个分片可能还在路上，首帧没渲染。旧判据只看 READY 就收圈，于是出现「圈转一下
      * 就消失、画面还是黑的，一直空等到缓冲停滞看门狗超时才弹错」。
      *
-     * <p>判据：渲染过首帧就收；总时长还是 0 时一律不收（时间线没建立，画面不可能出来）；
-     * 用户没让它播（暂停/预览位）也收；其余继续转圈，首帧迟迟不回报时由
-     * {@code REVEAL_FIRST_FRAME_TIMEOUT_MS} 兜底放行。
+     * <p>判据的顺序：渲染过首帧就收；总时长还是 0 时一律不收（时间线没建立，画面不可能出来）；
+     * 预览位没要求播放、已播完，都不必再等帧，直接收；其余继续转圈。
+     * 兜底放行只在「引擎自认就绪、没在加载、正在播」却仍然没有帧时生效（纯音频流、渲染器故障），
+     * 计时由播放器按当前片源记账（{@code PlayerManager#getFirstFrameWaitElapsedMs()}）——
+     * 还在 loading / buffering 就放行，正是「圈先消失、画面继续黑着」的来源。
      *
      * <p>不要拿「播放头动了」当判据：续播位置本来就不为 0，READY 那一刻位置就已经是
      * 历史进度，据此收圈必然提前。
@@ -8380,12 +8409,21 @@ private boolean runtimeHasSourceBundle;
                     current.getDuration(), current.getPlaybackState());
             return true;
         }
-        // 首帧迟迟不回报（纯音频流、渲染器异常）：兜底放行，别让圈永久挂在屏上。
-        if (SystemClock.elapsedRealtime() - playbackFirstFrameWaitStartedMs >= REVEAL_FIRST_FRAME_TIMEOUT_MS) {
-            SpiderDebug.log("playback", "reveal reason=first-frame-timeout duration=%d state=%d",
-                    current.getDuration(), current.getPlaybackState());
+        // 已经播完（ENDED）：再等也没有帧。
+        if (current.getPlaybackState() == Player.STATE_ENDED) return true;
+        // 首帧兜底只给「引擎自认就绪、没在加载、正在播」却仍然没有帧的情况（纯音频流、
+        // 渲染器故障）：那时才有理由认为画面不会来了。起播/换源还在 loading、buffering 时
+        // 放行等于「圈先消失、画面还是黑的」——这正是时有时无的那一半。计时按当前片源算，
+        // 换源/重试会重置，不会把上一路的等待时长累加进来。
+        long waitingMs = current.getFirstFrameWaitElapsedMs();
+        if (current.getPlaybackState() == Player.STATE_READY && !current.isLoading()
+                && current.isPlaying() && waitingMs >= REVEAL_FIRST_FRAME_TIMEOUT_MS) {
+            SpiderDebug.log("playback", "reveal reason=first-frame-timeout duration=%d state=%d loading=%b waitMs=%d",
+                    current.getDuration(), current.getPlaybackState(), current.isLoading(), waitingMs);
             return true;
         }
+        SpiderDebug.log("playback", "reveal hold reason=wait-first-frame duration=%d state=%d loading=%b playing=%b waitMs=%d",
+                current.getDuration(), current.getPlaybackState(), current.isLoading(), current.isPlaying(), waitingMs);
         return false;
     }
 

@@ -331,6 +331,15 @@ public class PlayerManager implements ParseCallback {
      * 直播总时长本来就未知，这里不看时长，只看引擎是否回报了首帧。
      */
     private boolean renderedFirstFrameForCurrentItem;
+    /**
+     * 当前这一路片源从「开始等待首帧」到现在的起点（elapsedRealtime）。
+     *
+     * <p>与 {@link #renderedFirstFrameForCurrentItem} 一样随换片源/换内核/新播放请求归零。
+     * 起播兜底放行必须按这里计时：原来用宿主的绝对时间，一次 replace-media / 重试之后就
+     * 已经把「等这一路的时长」算多了，于是在画面还没出来的时候先到点放行——圈提前消失、
+     * 黑屏空等，且同一部影片随加载快慢时好时坏。
+     */
+    private long firstFrameWaitStartedAtMs;
     private boolean lutWarmupRecoveryActive;
     private boolean lutWarmupRefreshRequested;
     private boolean lutWarmupReloadPreviewPending;
@@ -730,6 +739,22 @@ public class PlayerManager implements ParseCallback {
     /** 当前媒体项是否已经渲染出首帧；换片源、换内核时归零。 */
     public boolean hasRenderedFirstFrame() {
         return renderedFirstFrameForCurrentItem;
+    }
+
+    /** 当前媒体项等待首帧已经过去多久（毫秒）；换片源/换内核时从 0 重新算。 */
+    public long getFirstFrameWaitElapsedMs() {
+        return firstFrameWaitStartedAtMs <= 0 ? 0 : SystemClock.elapsedRealtime() - firstFrameWaitStartedAtMs;
+    }
+
+    /**
+     * 换片源 / 换内核 / 新播放请求：首帧记账与等待起点一起归零。
+     *
+     * <p>四个入口（buildEngine、setMediaItemNow、start、parse）必须走这一个方法，
+     * 免得哪天新加一个入口只清了标志、没清计时，又把「上一路的等待时长」算到这一路上。
+     */
+    private void resetFirstFrameAccounting() {
+        renderedFirstFrameForCurrentItem = false;
+        firstFrameWaitStartedAtMs = SystemClock.elapsedRealtime();
     }
 
     public boolean isReleased() {
@@ -6634,8 +6659,8 @@ public void resetTrack(int type) {
     }
 
     private PlayerEngine buildEngine(int type, int decode) {
-        // 换内核就是换播放器实例：上一实例的首帧不能算到新实例头上。
-        renderedFirstFrameForCurrentItem = false;
+        // 换内核就是换播放器实例：上一实例的首帧不能算到新实例头上，等待起点也重来。
+        resetFirstFrameAccounting();
         if (type != PlayerSetting.EXO) {
             exoSpeedRestoreState.clear();
             mediaSignals.detachPipeline();
@@ -6686,7 +6711,7 @@ public void resetTrack(int type) {
         beginPlaybackTrace("start", false);
         this.playWhenReady = playWhenReady;
         // 新的播放请求：首帧记账先清零，中途提前返回（换内核、等代理）也不会继承上一路。
-        renderedFirstFrameForCurrentItem = false;
+        resetFirstFrameAccounting();
         manualPlayerSwitchPending = false;
         localProxyRetry = 0;
         transientSourceRetry = 0;
@@ -6724,7 +6749,7 @@ public void resetTrack(int type) {
         beginPlaybackTrace("parse", false);
         this.playWhenReady = playWhenReady;
         // 新的播放请求：首帧记账先清零，中途提前返回（换内核、等代理）也不会继承上一路。
-        renderedFirstFrameForCurrentItem = false;
+        resetFirstFrameAccounting();
         manualPlayerSwitchPending = false;
         localProxyRetry = 0;
         parseHealthStartedAt = System.currentTimeMillis();
@@ -7027,8 +7052,8 @@ public void resetTrack(int type) {
                     ExoUtil.describeConstraintMode(ExoUtil.getSessionConstraintMode()));
         }
         prepareExoFrameSchedulingForNewPlayback();
-        // 新的媒体项：首帧记账清零，等引擎回报。
-        renderedFirstFrameForCurrentItem = false;
+        // 新的媒体项：首帧记账清零，等引擎回报；等待起点同步重来（replace-media 不继承上一路时长）。
+        resetFirstFrameAccounting();
         spec.setPlaybackTraceId(playbackTrace.ensure());
         spec.refreshPlaybackRoute();
         publishPlaybackAutoContext(false);
