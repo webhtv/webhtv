@@ -678,6 +678,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         clearVodQueueEventFence();
         restoreHlsAdBoundary();
         hlsAdBoundary.clear();
+        hlsAdBoundary.resetFileOptions();
         hlsAdBoundaryUnavailable = false;
         restorePreloadCacheOverlay();
         clearCoalescedPropertyEvents();
@@ -986,9 +987,10 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
             if (hlsAdBoundary.pending() && hlsAdOriginalEnd != null) {
                 // Lift the clip before seeking into the final programme part,
                 // but keep native looping/EOF handling held until that seek lands.
-                if (!hlsAdOriginalEnd.equals(hlsAdAppliedEnd)) {
-                    safeSetPropertyString("file-local-options/end", hlsAdOriginalEnd);
-                    hlsAdAppliedEnd = stringProperty("options/end", hlsAdOriginalEnd);
+                if (!MpvHlsAdBoundaryState.sameOptionValue(hlsAdOriginalEnd, hlsAdAppliedEnd)) {
+                    if (setHlsAdOption("end", hlsAdOriginalEnd)) {
+                        hlsAdAppliedEnd = hlsAdOriginalEnd;
+                    }
                 }
                 hlsAdBoundary.arm(null);
                 return;
@@ -999,7 +1001,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         if (hlsAdBoundaryUnavailable || next.equals(hlsAdBoundary.range())) return;
         try {
             if (hlsAdOriginalEnd == null) {
-                String end = stringProperty("options/end", "none");
+                String end = hlsAdBoundary.resolveBaselineOption("end", stringProperty("options/end", null), "none");
                 String length = stringProperty("options/length", "none");
                 String loopA = stringProperty("options/ab-loop-a", "no");
                 String loopB = stringProperty("options/ab-loop-b", "no");
@@ -1012,19 +1014,19 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                     return;
                 }
                 hlsAdOriginalEnd = end;
-                hlsAdOriginalKeepOpen = stringProperty("options/keep-open", "no");
-                hlsAdOriginalKeepOpenPause = stringProperty("options/keep-open-pause", "yes");
-                if (mpvSetPropertyString("file-local-options/keep-open", "always") < 0
-                        || mpvSetPropertyString("file-local-options/keep-open-pause", "no") < 0
-                        || mpvSetPropertyString("file-local-options/loop-file", "no") < 0) {
+                hlsAdOriginalKeepOpen = hlsAdBoundary.resolveBaselineOption("keep-open", stringProperty("options/keep-open", null), "no");
+                hlsAdOriginalKeepOpenPause = hlsAdBoundary.resolveBaselineOption("keep-open-pause", stringProperty("options/keep-open-pause", null), "yes");
+                if (!applyHlsAdOption("keep-open", "always")
+                        || !applyHlsAdOption("keep-open-pause", "no")
+                        || !setHlsAdOption("loop-file", "no")) {
                     throw new IllegalStateException("clip lifecycle options rejected");
                 }
             }
             String end = String.format(Locale.US, "%.3f", next.startMs() / SECONDS_TO_MS);
-            if (mpvSetPropertyString("file-local-options/end", end) < 0) {
+            if (!applyHlsAdOption("end", end)) {
                 throw new IllegalStateException("clip end rejected");
             }
-            hlsAdAppliedEnd = stringProperty("options/end", end);
+            hlsAdAppliedEnd = end;
             hlsAdBoundary.arm(next);
             PlaybackTrace.log("mpv-adblock", playbackTraceId,
                     "clip armed start=%d end=%d mode=native-output-boundary",
@@ -1088,15 +1090,24 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     private boolean restoreHlsAdOption(String option, String applied, String original) {
         if (applied == null) return true;
         String current = stringProperty("options/" + option, null);
-        return current != null && (!applied.equals(current) || setHlsAdOption(option, original));
+        if (!hlsAdBoundary.shouldRestoreOption(option, applied, original, current)) return true;
+        return setHlsAdOption(option, original);
     }
 
     private boolean setHlsAdOption(String option, String value) {
         try {
-            return mpvSetPropertyString("file-local-options/" + option, value) >= 0;
+            if (mpvSetPropertyString("file-local-options/" + option, value) < 0) return false;
+            propertyCache.put("options/" + option, value);
+            return true;
         } catch (Throwable unavailable) {
             return false;
         }
+    }
+
+    private boolean applyHlsAdOption(String option, String value) {
+        if (!setHlsAdOption(option, value)) return false;
+        hlsAdBoundary.recordAppliedOption(option, value);
+        return true;
     }
 
     @Override
@@ -2695,8 +2706,10 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         for (String property : new String[]{"mpv-version", "ffmpeg-version", "options/msg-level", "hwdec", "hwdec-interop",
                 "video-codec", "audio-codec", "current-tracks/video/decoder", "current-tracks/video/codec-profile",
                 "audio-params/channels", "audio-out-params/channels", "video-dec-params/pixelformat", "video-params/pixelformat",
-                "video-out-params/pixelformat", "audio-spdif", "options/af", "file-format"}) observe(property, MPVLib.MpvFormat.MPV_FORMAT_STRING);
-        for (String property : new String[]{"volume", "speed", "audio-delay", "video-pts", "audio-pts"}) observe(property, MPVLib.MpvFormat.MPV_FORMAT_DOUBLE);
+                "video-out-params/pixelformat", "audio-spdif", "options/af", "file-format",
+                "options/end", "options/length", "options/ab-loop-a", "options/ab-loop-b",
+                "options/keep-open", "options/keep-open-pause"}) observe(property, MPVLib.MpvFormat.MPV_FORMAT_STRING);
+        for (String property : new String[]{"volume", "speed", "audio-delay", "video-pts", "audio-pts", "playback-time"}) observe(property, MPVLib.MpvFormat.MPV_FORMAT_DOUBLE);
         observe("mute", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
         observe("seeking", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
         observe("seekable", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
@@ -3536,6 +3549,11 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
                 recoveryNativePaused = !playWhenReady;
                 hlsAdSkipState.clear();
                 hlsAdBoundary.clear();
+                hlsAdBoundary.resetFileOptions();
+                hlsAdOriginalEnd = null;
+                hlsAdOriginalKeepOpen = null;
+                hlsAdOriginalKeepOpenPause = null;
+                hlsAdAppliedEnd = null;
                 androidFelActive = false;
                 videoFrameSubmitted = false;
                 firstVideoFrameReported = false;
@@ -5027,6 +5045,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         clearVodQueueEventFence();
         restoreHlsAdBoundary();
         hlsAdBoundary.clear();
+        hlsAdBoundary.resetFileOptions();
         hlsAdBoundaryUnavailable = false;
         pendingSurfaceLoadGeneration = C.INDEX_UNSET;
         initialTrackSelectionGateActive = false;

@@ -64,6 +64,24 @@ public class MpvMainThreadPropertySourceTest {
     }
 
     @Test
+    public void hlsAdBoundaryOptionsAndPlaybackTimeAreObserved() throws Exception {
+        String source = readMpvPlayer();
+        String observe = methodBody(source, "private void observeProperties()", "private void observe(");
+        for (String prop : new String[]{"options/end", "options/length", "options/ab-loop-a",
+                "options/ab-loop-b", "options/keep-open", "options/keep-open-pause", "playback-time"}) {
+            assertTrue("HLS ad boundary depends on observed property: " + prop, observe.contains("\"" + prop + "\""));
+        }
+        String restore = methodBody(source, "private boolean restoreHlsAdOption(", "private boolean setHlsAdOption(");
+        assertFalse("restoreHlsAdOption must not abort when cached property is null",
+                restore.contains("return current != null"));
+        String update = methodBody(source, "private void updateHlsAdBoundary(", "private boolean handleHlsAdBoundaryEof(");
+        assertFalse("updateHlsAdBoundary must not read back hlsAdAppliedEnd from async propertyCache",
+                update.contains("hlsAdAppliedEnd = stringProperty("));
+        assertFalse("updateHlsAdBoundary must not compare hlsAdAppliedEnd with raw equals only",
+                update.contains("!hlsAdOriginalEnd.equals(hlsAdAppliedEnd)"));
+    }
+
+    @Test
     public void diagnosticsUseObservedCacheAndReportPendingRuntime() throws Exception {
         String source = readMpvPlayer();
         String render = methodBody(source, "public String getRenderDiagnostics()", "public String getRuntimeDiagnostics()");
