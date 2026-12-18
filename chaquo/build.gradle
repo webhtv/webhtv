@@ -12,6 +12,45 @@ if (localPropsFile.exists()) {
 }
 def chaquopyBuildPython = project.findProperty('chaquopyBuildPython') ?: localProps['chaquopyBuildPython']
 
+def pythonRuntimeDir = rootProject.file('third_party/python-runtime')
+def pythonRuntimeLockFile = new File(pythonRuntimeDir, "runtime.lock.json")
+def pythonRuntimeLock = new groovy.json.JsonSlurper().parse(pythonRuntimeLockFile)
+def sha256 = { byte[] bytes ->
+    java.security.MessageDigest.getInstance("SHA-256").digest(bytes).encodeHex().toString()
+}
+def pythonRuntimeAbis = [arm64_v8a: 'arm64-v8a', armeabi_v7a: 'armeabi-v7a']
+def pythonRuntimeWheelhouseDirs = [:]
+def pythonRuntimeWheelhouseTasks = [:]
+pythonRuntimeAbis.each { flavor, abi ->
+    def archiveFile = file("${pythonRuntimeDir}/wheelhouses/${abi}.zip")
+    def wheelhouseDir = layout.buildDirectory.dir("python-runtime-wheelhouse/${abi}")
+    pythonRuntimeWheelhouseDirs[flavor] = wheelhouseDir.get().asFile.absolutePath
+    pythonRuntimeWheelhouseTasks[flavor] = tasks.register("unpack${flavor.toString().capitalize()}PythonRuntimeWheelhouse", Sync) {
+        inputs.file(pythonRuntimeLockFile)
+        from zipTree(archiveFile)
+        into wheelhouseDir
+        doFirst {
+            def expected = pythonRuntimeLock.wheelhouses[abi]
+            if (sha256(archiveFile.bytes) != expected.sha256) {
+                throw new GradleException("Python wheelhouse SHA-256 mismatch: ${abi}")
+            }
+            new java.util.zip.ZipFile(archiveFile).withCloseable { archive ->
+                def names = archive.entries().toList().collect { it.name }
+                if (names.toSet() != expected.wheels.toSet() || names.size() != expected.wheels.size()) {
+                    throw new GradleException("Python wheelhouse contents mismatch: ${abi}")
+                }
+                names.each { name ->
+                    archive.getInputStream(archive.getEntry(name)).withCloseable { input ->
+                        if (sha256(input.bytes) != pythonRuntimeLock.wheels[name].sha256) {
+                            throw new GradleException("Python wheel SHA-256 mismatch: ${name}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 android {
     namespace = 'com.fongmi.chaquo'
 
@@ -52,6 +91,25 @@ android {
         coreLibraryDesugaringEnabled = true
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+chaquopy {
+    productFlavors {
+        pythonRuntimeAbis.each { flavor, abi ->
+            named(flavor) {
+                pip {
+                    options("--no-index", "--require-hashes", "--find-links", pythonRuntimeWheelhouseDirs[flavor])
+                }
+            }
+        }
+    }
+}
+
+pythonRuntimeWheelhouseTasks.each { flavor, unpackTask ->
+    def prefix = "install${flavor.toString().capitalize()}"
+    tasks.matching { it.name.startsWith(prefix) && it.name.endsWith("PythonRequirements") }.configureEach {
+        dependsOn(unpackTask)
     }
 }
 

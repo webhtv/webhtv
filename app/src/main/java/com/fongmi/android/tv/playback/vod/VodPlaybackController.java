@@ -6,6 +6,7 @@ import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.utils.TorrentUrl;
 import com.github.catvod.utils.Trans;
 
 import java.util.List;
@@ -33,6 +34,59 @@ public final class VodPlaybackController {
     public static Episode relativeEpisode(List<Episode> episodes, int offset) {
         if (episodes == null || episodes.isEmpty()) return null;
         return EpisodeNavigator.relative(episodes, selectedEpisodePosition(episodes), offset);
+    }
+
+    public static void restoreTorrentSelection(List<Flag> flags, Flag preferred, String playId) {
+        if (flags.isEmpty() || !TorrentUrl.match(playId)) return;
+        Flag line = resolvePreferredFlag(flags, preferred);
+        if (restoreTorrent(line, playId) != null) return;
+        for (Flag flag : flags) if (flag != line && restoreTorrent(flag, playId) != null) return;
+    }
+
+    public static Episode restoreTorrent(Flag flag, String saved) {
+        if (flag == null || saved == null || !saved.regionMatches(true, 0, "magnet://", 0, 9)) return null;
+        List<Episode> episodes = flag.getEpisodes();
+        for (int i = 0; i < episodes.size(); i++) {
+            Episode episode = episodes.get(i);
+            if (saved.equals(episode.getUrl())) return episode;
+            String restored = TorrentUrl.restore(saved, episode.getUrl());
+            if (restored == null) continue;
+            Episode selected = Episode.create(episode.getName(), episode.getDesc(), restored);
+            episodes.set(i, selected);
+            return selected;
+        }
+        return null;
+    }
+
+    public static Episode applyTorrentFiles(Flag flag, Result result, boolean reverse) {
+        List<Episode> files = result.getResolvedEpisodes();
+        if (flag == null || files.isEmpty()) return null;
+        List<Episode> line = flag.getEpisodes();
+        String id = TorrentUrl.original(files.get(0).getUrl());
+        int position = -1;
+        for (int i = 0; i < line.size(); i++) {
+            Episode item = line.get(i);
+            if (item.isSelected() && id.equals(TorrentUrl.original(item.getUrl()))) {
+                position = i;
+                break;
+            }
+        }
+        if (position < 0) return null;
+        while (position > 0 && belongs(line.get(position - 1), id)) position--;
+        int end = position + 1;
+        while (end < line.size() && belongs(line.get(end), id)) end++;
+        Episode selected = files.stream().filter(Episode::isSelected).findFirst().orElseThrow();
+        line.subList(position, end).clear();
+        for (Episode file : files) {
+            line.add(position, file);
+            if (!reverse) position++;
+        }
+        flag.toggle(true, selected);
+        return selected;
+    }
+
+    private static boolean belongs(Episode episode, String id) {
+        return TorrentUrl.match(episode.getUrl()) && id.equals(TorrentUrl.original(episode.getUrl()));
     }
 
     public static ExplicitEpisodeMatch resolveExplicitEpisode(List<Flag> flags, Flag preferredFlag, String playId) {
@@ -71,6 +125,7 @@ public final class VodPlaybackController {
 
     public static boolean matchesHistoryEpisode(History history, Episode episode, boolean matchById) {
         if (history == null || episode == null) return false;
+        if (TorrentUrl.match(episode.getUrl())) return TorrentUrl.sameHistory(history.getEpisodeUrl(), episode.getUrl());
         if (matchById) return !episode.getUrl().isEmpty() && episode.getUrl().equals(history.getEpisodeUrl());
         return episode.matchesName(history.getEpisode());
     }

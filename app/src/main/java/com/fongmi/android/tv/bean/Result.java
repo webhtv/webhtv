@@ -17,6 +17,7 @@ import com.fongmi.android.tv.gson.MsgAdapter;
 import com.fongmi.android.tv.gson.UrlAdapter;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.utils.Util;
+import com.fongmi.android.tv.utils.TorrentUrl;
 import com.github.catvod.utils.Trans;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
@@ -39,6 +40,49 @@ import java.util.Map;
 public class Result implements Parcelable {
 
     private transient Auth.Context auth;
+    private transient List<Episode> resolvedEpisodes;
+    private transient boolean thunderStream;
+    private transient java.io.File torrentFile;
+
+    public java.io.File getTorrentFile() {
+        return torrentFile;
+    }
+
+    public void setTorrentFile(java.io.File file) {
+        torrentFile = file;
+    }
+
+    public Result continueTorrent(String key, String flag, String selection) {
+        if (torrentFile == null || !getKey().equals(key) || !getFlag().equals(flag) || !TorrentUrl.match(selection)) return null;
+        if (getResolvedEpisodes().stream().noneMatch(episode -> selection.equals(episode.getUrl()))) return null;
+        if (!torrentFile.isFile()) return null;
+        Result next = objectFrom(toString());
+        next.setTorrentFile(torrentFile);
+        next.setUrl(selection);
+        return next;
+    }
+
+    public List<Episode> getResolvedEpisodes() {
+        return resolvedEpisodes == null ? List.of() : resolvedEpisodes;
+    }
+
+    public void setResolvedEpisodes(List<Episode> episodes) {
+        resolvedEpisodes = episodes;
+    }
+
+    public void useThunderStream() {
+        // Torrent download credentials belong to the origin, never to the local player URL.
+        header = new HashMap<>();
+        auth = null;
+        parse = 0;
+        jx = 0;
+        playUrl = "";
+        thunderStream = true;
+    }
+
+    public boolean isThunderStream() {
+        return thunderStream;
+    }
 
     public Auth.Context getAuth() {
         return auth;
@@ -424,7 +468,7 @@ public class Result implements Parcelable {
     }
 
     public boolean shouldUseParse() {
-        if (!VodConfig.hasParse()) return false;
+        if (thunderStream || !VodConfig.hasParse()) return false;
         return (getPlayUrl().isEmpty() && VodConfig.get().getFlags().contains(getFlag())) || getJx() == 1;
     }
 

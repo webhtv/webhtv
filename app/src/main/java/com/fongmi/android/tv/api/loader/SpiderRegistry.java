@@ -97,6 +97,9 @@ final class SpiderRegistry {
             Throwable failure = null;
             for (Spider spider : active) {
                 try { spider.destroy(); } catch (Throwable error) { failure = accumulate(failure, error); }
+                finally {
+                    try { spider.closeWasm(); } catch (Throwable error) { failure = accumulate(failure, error); }
+                }
             }
             if (failure instanceof RuntimeException error) throw error;
             if (failure instanceof Error error) throw error;

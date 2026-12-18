@@ -28,7 +28,9 @@ public class VodExplicitEpisodeMobileTest {
         for (String signature : new String[]{"private String getPlayId()", "private void clearPlayId()",
                 "private String getKey()", "private String getId()", "protected void onNewIntent(Intent intent)",
                 "private void checkFlag(Vod item)", "private void setEmpty(boolean finish)",
-                "public void onItemClick(Episode item)", "private void onRefresh(boolean savePrevious)",
+                "public void onItemClick(Episode item)", "private void selectEpisode(Episode item, boolean manualStart)",
+                "private void selectEpisode(Episode item, boolean manualStart, boolean allowFullscreen)",
+                "private void onRefresh(boolean savePrevious)",
                 "private void updateHistory(Episode item, boolean sampleCurrent)"}) {
             methods.append(method(source, signature));
         }
@@ -132,6 +134,10 @@ public class VodExplicitEpisodeMobileTest {
                 }
                 record Vod(List<Flag> getFlags){}
                 static class Trans {static String s2t(String s){return s;}}
+                static class TorrentUrl {
+                    static boolean match(String url){return url!=null&&url.regionMatches(true,0,"magnet://file?",0,14);}
+                    static boolean sameHistory(String saved,String current){return Objects.equals(saved,current);}
+                }
                 static class VodPlaybackController {
                     record ExplicitEpisodeMatch(Flag flag, Episode episode){}
                     // RESOLUTION
@@ -184,6 +190,7 @@ public class VodExplicitEpisodeMobileTest {
                 void setVisibility(int v){} void setRefreshing(boolean v){} void setText(String s){}
                 void invalidateVodRequests(){} void saveHistory(){} void setOrient(){} void checkId(){reloads++;}
                 void updatePlaybackHistoryPosition(){} ExplicitHook service(){return this;} ExplicitHook player(){return this;}
+                void requestManualEpisodeStart(){}
                 boolean isEmpty(){return false;} int getPlayer(){return 0;} String getHistoryKey(){return "k";}
                 String getEpisodePlayFlag(Flag f, Episode e){return f.getFlag();} Object takePrepared(Object... a){return null;}
                 void cancel(){} void stop(){} void stop(Object c){} void clear(){} void reset(){} void setCallback(Object c){} void clearLyrics(){} void clearKaraokeState(){}

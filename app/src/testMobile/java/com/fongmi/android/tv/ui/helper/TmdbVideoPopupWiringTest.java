@@ -98,7 +98,10 @@ public class TmdbVideoPopupWiringTest {
         assertTrue(windowMode.contains("params.topMargin = fullscreen ? 0 : dp(52)"));
 
         assertTrue(siteApi.contains("playerContentIsolated(@NonNull String key, @NonNull String flag, @NonNull String id, int playerType)"));
-        assertTrue(siteApi.contains("return playerContent(key, flag, id, playerType, new Source(), false);"));
+        String isolated = methodBody(siteApi, "public static Result playerContentIsolated(@NonNull String key, @NonNull String flag, @NonNull String id, int playerType)");
+        assertOrder(isolated, "Source source = new Source()", "source.begin()",
+                "resolvePlayer(source, request, key, flag, id, playerType, null)", "source.cancel(request)");
+        assertFalse(isolated.contains("Source.get()"));
         assertOrder(layout, "android:id=\"@+id/tmdbVideoPlayer\"", "android:id=\"@+id/tmdbVideoLoading\"", "android:id=\"@+id/tmdbVideoError\"");
         assertTrue(layout.contains("android:id=\"@+id/tmdbVideoClose\""));
         assertTrue(layout.contains("android:id=\"@+id/tmdbVideoFullscreen\""));
