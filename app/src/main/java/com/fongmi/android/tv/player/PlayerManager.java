@@ -259,6 +259,15 @@ public class PlayerManager implements ParseCallback {
     private PlayerEngine engine;
     private VideoSize videoSize;
     private ParseJob parseJob;
+    /**
+     * 是否有一次解析/嗅探正在进行，以及它是不是 WebView 嗅探。
+     *
+     * <p>加载圈靠这两个状态决定下方那一行显示什么：直链加载显示网速，
+     * 嗅探/解析阶段显示「嗅探中 / 解析中」，否则两种加载在界面上完全一样。
+     * 由 {@link #startParseJob} 置位，成功/失败/停止解析时清位。
+     */
+    private volatile boolean parseActive;
+    private volatile boolean parseSniffing;
     private PlaySpec spec;
     private ProxyStreamRegistration multiThreadProxyRegistration;
     private Player player;
@@ -314,6 +323,14 @@ public class PlayerManager implements ParseCallback {
     private boolean pendingLutPreview;
     private boolean waitingLutBeforePlay;
     private boolean playWhenReady = true;
+    /**
+     * 当前这一路片源是否真的渲染出过首帧。
+     *
+     * <p>首帧必须由播放器自己记账、并且随每次换片源/换内核归零：宿主侧的布尔量会被
+     * 「上一路迟到的事件」点亮，靠它收圈就会在黑屏、连总时长都还是 0 的时候把圈收掉。
+     * 直播总时长本来就未知，这里不看时长，只看引擎是否回报了首帧。
+     */
+    private boolean renderedFirstFrameForCurrentItem;
     private boolean lutWarmupRecoveryActive;
     private boolean lutWarmupRefreshRequested;
     private boolean lutWarmupReloadPreviewPending;
@@ -695,12 +712,42 @@ public class PlayerManager implements ParseCallback {
         return player.isPlaying();
     }
 
+    /** 引擎当前的 playWhenReady：反映的是播放器此刻的意愿，起播前后会短暂为 false。 */
+    public boolean isPlayWhenReady() {
+        return player != null && player.getPlayWhenReady();
+    }
+
+    /**
+     * 本次起播是否要求自动播放（{@code start/parse} 传入的 playWhenReady）。
+     *
+     * <p>与 {@link #isPlayWhenReady()} 的区别：这个是「发起方意图」而不是引擎瞬时状态。
+     * 起播阶段引擎的 playWhenReady 可能还没置上，用它判断「预览位不自动播」才不会被误判。
+     */
+    public boolean isPlayRequested() {
+        return playWhenReady;
+    }
+
+    /** 当前媒体项是否已经渲染出首帧；换片源、换内核时归零。 */
+    public boolean hasRenderedFirstFrame() {
+        return renderedFirstFrameForCurrentItem;
+    }
+
     public boolean isReleased() {
         return player == null;
     }
 
     public String getUrl() {
         return spec != null ? spec.getUrl() : null;
+    }
+
+    /** 是否有一次解析/嗅探尚未出结果。供加载圈区分「直链起播」与「嗅探/解析」。 */
+    public boolean isParsingContent() {
+        return parseActive;
+    }
+
+    /** 当前这次解析是不是 WebView 嗅探（type 0），不是则走解析接口。 */
+    public boolean isSniffingContent() {
+        return parseActive && parseSniffing;
     }
 
     public String getKey() {
@@ -794,6 +841,31 @@ public class PlayerManager implements ParseCallback {
 
     public Map<String, String> getHeaders() {
         return spec == null || spec.getHeaders() == null ? new HashMap<>() : spec.getHeaders();
+    }
+
+    /**
+     * 当前阶段的播放地址。
+     *
+     * <p>解析 / 嗅探进行中 {@code spec.url} 还是空的，真正在跑的是交给 ParseJob 的那个播放页地址；
+     * 出结果之后才是可直接起播的直链。信息弹窗按阶段显示，解析期间才不会是一片空白。
+     */
+    public String getStageUrl() {
+        if (spec == null) return null;
+        if (parseActive) {
+            Result result = spec.getParseResult();
+            String stage = result == null ? "" : result.getUrl().v();
+            if (!TextUtils.isEmpty(stage)) return stage;
+        }
+        return spec.getUrl();
+    }
+
+    /** 与 {@link #getStageUrl()} 配套的请求头：解析阶段用播放页请求头，出结果后用实际起播请求头。 */
+    public Map<String, String> getStageHeaders() {
+        if (spec != null && parseActive) {
+            Result result = spec.getParseResult();
+            if (result != null && !result.getHeader().isEmpty()) return result.getHeader();
+        }
+        return getHeaders();
     }
 
     public float getSpeed() {
@@ -2466,7 +2538,7 @@ public void resetTrack(int type) {
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch decode fresh parse decode=%d position=%d useParse=%s spec=%s", next, position, useParse, debugSpec());
-            parseJob = ParseJob.create(this).start(result, useParse);
+            startParseJob(result, useParse);
         } else {
             spec = PlaySpec.from(result, key, metadata);
             bindPlaybackTrace();
@@ -2600,7 +2672,7 @@ public void resetTrack(int type) {
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player fresh parse type=%d position=%d useParse=%s spec=%s", type, position, useParse, debugSpec());
-            parseJob = ParseJob.create(this).start(result, useParse);
+            startParseJob(result, useParse);
         } else {
             spec = PlaySpec.from(result, key, metadata);
             bindPlaybackTrace();
@@ -6562,6 +6634,8 @@ public void resetTrack(int type) {
     }
 
     private PlayerEngine buildEngine(int type, int decode) {
+        // 换内核就是换播放器实例：上一实例的首帧不能算到新实例头上。
+        renderedFirstFrameForCurrentItem = false;
         if (type != PlayerSetting.EXO) {
             exoSpeedRestoreState.clear();
             mediaSignals.detachPipeline();
@@ -6611,6 +6685,8 @@ public void resetTrack(int type) {
         prepareMpvOutputForNewItem();
         beginPlaybackTrace("start", false);
         this.playWhenReady = playWhenReady;
+        // 新的播放请求：首帧记账先清零，中途提前返回（换内核、等代理）也不会继承上一路。
+        renderedFirstFrameForCurrentItem = false;
         manualPlayerSwitchPending = false;
         localProxyRetry = 0;
         transientSourceRetry = 0;
@@ -6647,6 +6723,8 @@ public void resetTrack(int type) {
         prepareMpvOutputForNewItem();
         beginPlaybackTrace("parse", false);
         this.playWhenReady = playWhenReady;
+        // 新的播放请求：首帧记账先清零，中途提前返回（换内核、等代理）也不会继承上一路。
+        renderedFirstFrameForCurrentItem = false;
         manualPlayerSwitchPending = false;
         localProxyRetry = 0;
         parseHealthStartedAt = System.currentTimeMillis();
@@ -6654,12 +6732,29 @@ public void resetTrack(int type) {
         resetPlayerFallback();
         hardDecodeSwitchRetryArmed = false;
         softDecodeFallbackAttempted = false;
-        parseJob = ParseJob.create(this).start(result, useParse);
+        startParseJob(result, useParse);
     }
 
     private void stopParse() {
         if (parseJob != null) parseJob.stop();
         parseJob = null;
+        parseActive = false;
+        parseSniffing = false;
+    }
+
+    /**
+     * 统一的解析/嗅探入口：把 job 启动与「加载圈提示」状态绑在一起。
+     *
+     * <p>{@link ParseJob} 在 start() 里才决定走 WebView 嗅探还是解析接口，
+     * 因此先启动再读 {@link ParseJob#isSniffing()}，保证界面状态与真正执行的路径一致。
+     */
+    private void startParseJob(Result result, boolean useParse) {
+        stopParse();
+        ParseJob job = ParseJob.create(this);
+        parseJob = job.start(result, useParse);
+        parseSniffing = job.isSniffing();
+        // 放在 start 之后：万一启动就抛异常，这里保持 false，不会把加载圈永远钉在「嗅探中」。
+        parseActive = true;
     }
 
     private boolean reparseForPlayerSwitch(long position, float speed, boolean repeat) {
@@ -6681,7 +6776,7 @@ public void resetTrack(int type) {
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player reparse type=%d position=%d useParse=%s spec=%s", playerType, position, useParse, debugSpec());
-            parseJob = ParseJob.create(this).start(result, useParse);
+            startParseJob(result, useParse);
         } else {
             refreshDirectForPlayerSwitch(result, key, metadata);
         }
@@ -6747,7 +6842,7 @@ public void resetTrack(int type) {
         if (result.needParse()) {
             spec = PlaySpec.fromParse(result, key, metadata, false);
             bindPlaybackTrace();
-            parseJob = ParseJob.create(this).start(result, false);
+            startParseJob(result, false);
             return;
         }
         spec = PlaySpec.from(result, key, metadata);
@@ -6932,6 +7027,8 @@ public void resetTrack(int type) {
                     ExoUtil.describeConstraintMode(ExoUtil.getSessionConstraintMode()));
         }
         prepareExoFrameSchedulingForNewPlayback();
+        // 新的媒体项：首帧记账清零，等引擎回报。
+        renderedFirstFrameForCurrentItem = false;
         spec.setPlaybackTraceId(playbackTrace.ensure());
         spec.refreshPlaybackRoute();
         publishPlaybackAutoContext(false);
@@ -7890,6 +7987,8 @@ public void resetTrack(int type) {
 
     @Override
     public void onParseSuccess(Map<String, String> headers, String url, String from) {
+        parseActive = false;
+        parseSniffing = false;
         if (!TextUtils.isEmpty(from)) Notify.show(ResUtil.getString(R.string.parse_from, from));
         playbackTrace.mark(PlaybackTrace.Stage.PARSE_COMPLETE, "headers=" + (headers == null ? 0 : headers.size()));
         PlaybackTrace.log("player", playbackTrace.current(), "parseSuccess from=%s url=%s headers=%s", from, summarizeUrl(url), headers == null ? 0 : headers.size());
@@ -7903,14 +8002,20 @@ public void resetTrack(int type) {
 
     @Override
     public void onParseError() {
-        recordParseHealth(false, ResUtil.getString(R.string.error_play_parse));
+        // 嗅探和解析接口失败要给不同的说法：嗅探是「打开播放页没抓到流」，
+        // 解析接口失败是「接口没给地址」，混成一句「播放地址解析失败」看不出卡在哪一步。
+        boolean sniffing = parseSniffing;
+        String error = ResUtil.getString(sniffing ? R.string.error_play_sniff : R.string.error_play_parse);
+        parseActive = false;
+        parseSniffing = false;
+        recordParseHealth(false, error);
         if (pendingIjkRuntimeFallbackReparse) {
             ijkRuntimeProfileController.onSwitchStartFailed(
                     playbackAutoSession, System.currentTimeMillis());
             publishIjkRuntimeSwitchStartFailure("reparse-failed");
         }
         clearPendingSwitchRestore();
-        callback.onError(ResUtil.getString(R.string.error_play_parse));
+        callback.onError(error);
     }
 
     private void recordParseHealth(boolean success, String error) {
@@ -9448,6 +9553,12 @@ public void resetTrack(int type) {
         @Override
         public void onRenderedFirstFrame() {
             App.removeCallbacks(mpvVideoOutputRunnable);
+            // 唯一可信的首帧证据：引擎自己回报，且已被上面的换片源/换内核归零过。
+            // 再加一道轨道校验：连视频轨道都还没发布就来的「首帧」不是画面（纯音频/hls 目录帧）。
+            boolean hasVideoTrack = player.getCurrentTracks().containsType(C.TRACK_TYPE_VIDEO);
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("decode-path",
+                    "step=first-frame player=%s videoTrack=%b duration=%d", playerType, hasVideoTrack, player.getDuration());
+            renderedFirstFrameForCurrentItem = hasVideoTrack;
             // A rendered video frame proves that the media and video decoder are
             // working even if a slow audio track keeps Exo in BUFFERING briefly.
             // Do not let the generic startup timer turn that valid playback into

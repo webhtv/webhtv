@@ -177,6 +177,8 @@
     <string name="parse">解析</string>
     <string name="parse_god">超级解析</string>
     <string name="parse_from">解析来自：<xliff:g name="name">%s</xliff:g></string>
+    <string name="play_sniffing">嗅探中…</string>
+    <string name="play_parsing">解析中…</string>
 
     <!-- Push -->
     <string name="push">推送</string>
@@ -1747,6 +1749,7 @@
     <string name="error_play_next">已经是最后一集了！</string>
     <string name="error_play_prev">已经是第一集了！</string>
     <string name="error_play_parse">播放地址解析失败</string>
+    <string name="error_play_sniff">嗅探失败</string>
     <string name="error_play_drm">此设备不支持所需的 DRM scheme</string>
     <string name="error_play_url">播放地址加载失败</string>
     <string name="error_play_mpv_hls_unsupported">MPV 播放此 HLS 失败，请手动切换播放器或更换线路</string>
@@ -1996,6 +1999,25 @@
         <item>追更页面</item>
         <item>站点注入</item>
     </string-array>
+    <string name="site_view">视图设置</string>
+
+    <string-array name="select_site_view">
+        <item>随配置</item>
+        <item>竖图</item>
+        <item>横图</item>
+        <item>方图</item>
+        <item>自定义</item>
+    </string-array>
+    <string name="site_view_hint">仅对当前源生效</string>
+    <string name="site_view_default">源默认</string>
+    <string name="site_view_by_category">按分类</string>
+    <string name="site_view_category_inherit">跟随默认</string>
+    <string name="site_view_no_category">该源没有可选分类</string>
+    <string name="site_view_category_locked">源默认为随配置时所有分类都随配置；选一个形态后即可按分类单独设置</string>
+    <string name="site_view_custom">自定义比例</string>
+    <string name="site_view_custom_hint">x 或 x:y，如 2 表示 2:1</string>
+    <string name="site_view_custom_invalid">请输入如 2 或 2:1 的比例，范围 0.1~4</string>
+
 
     <string-array name="select_search_ui">
         <item>横屏</item>

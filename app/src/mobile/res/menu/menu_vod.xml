@@ -101,6 +101,11 @@
                 android:icon="@drawable/ic_nav_lab"
                 android:title="@string/app_lab"
                 android:visible="false" />
+
+            <item
+                android:id="@+id/view_setting"
+                android:icon="@drawable/ic_popup_view_setting"
+                android:title="@string/site_view" />
         </menu>
     </item>
 

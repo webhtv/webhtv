@@ -179,6 +179,8 @@
     <string name="parse">Parse</string>
     <string name="parse_god">Super</string>
     <string name="parse_from">Parse from: <xliff:g name="name">%s</xliff:g></string>
+    <string name="play_sniffing">Sniffing…</string>
+    <string name="play_parsing">Parsing…</string>
 
     <!-- Push -->
     <string name="push">Push</string>
@@ -1794,6 +1796,7 @@
     <string name="error_play_next">It\'s the last episode!</string>
     <string name="error_play_prev">It\'s the first episode!</string>
     <string name="error_play_parse">Unable to parse url</string>
+    <string name="error_play_sniff">Unable to sniff media url</string>
     <string name="error_play_drm">This device does not support the required DRM scheme</string>
     <string name="error_play_url">Unable to load url</string>
     <string name="error_play_mpv_hls_unsupported">MPV failed to play this HLS stream. Switch player manually or choose another line.</string>
@@ -2048,6 +2051,25 @@
         <item>Following page</item>
         <item>Site injection</item>
     </string-array>
+    <string name="site_view">View style</string>
+
+    <string-array name="select_site_view">
+        <item>Follow config</item>
+        <item>Portrait</item>
+        <item>Landscape</item>
+        <item>Square</item>
+        <item>Custom</item>
+    </string-array>
+    <string name="site_view_hint">Applies to this source only</string>
+    <string name="site_view_default">Source default</string>
+    <string name="site_view_by_category">By category</string>
+    <string name="site_view_category_inherit">Use source default</string>
+    <string name="site_view_no_category">This source has no categories to set</string>
+    <string name="site_view_category_locked">All categories follow the config while the default is "follow config". Pick a shape first to set categories separately.</string>
+    <string name="site_view_custom">Custom ratio</string>
+    <string name="site_view_custom_hint">x or x:y, e.g. 2 means 2:1</string>
+    <string name="site_view_custom_invalid">Enter a ratio like 2 or 2:1, between 0.1 and 4</string>
+
 
     <string-array name="select_search_ui">
         <item>Landscape</item>

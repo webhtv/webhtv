@@ -255,11 +255,19 @@
           if (typeof v === 'string' && !/[\r\n]/.test(v)) headers[k] = v;
         });
       }
+      // 插件按 TVBox 约定用 parse 说明这条地址的性质：0=直链可直放，1=播放页，需要宿主嗅探。
+      // 以前这里写死 parse:0，把插件的意图吞掉，播放页地址被当直链直接播 → 必然失败。
+      var wantParse = Number(first.parse);
+      var needParse = wantParse === 1;
       var body = {
-        parse: 0,
+        parse: needParse ? 1 : 0,
         url: text(first.url, 2000),
         header: JSON.stringify(headers)
       };
+      // format 只有直链才可信（hls/mp4）；要嗅探时真实格式由宿主嗅探结果决定，不能先写死。
+      if (!needParse && typeof first.format === 'string' && /^(hls|mp4)$/i.test(first.format.trim())) {
+        body.format = first.format.trim().toLowerCase();
+      }
       if (Array.isArray(res.subtitles) && res.subtitles.length) {
         body.subtitles = res.subtitles.map(function (s) {
           return { url: text(s && s.url, 2000), name: text(s && (s.name || s.lang), 40), lang: text(s && s.lang, 20) };

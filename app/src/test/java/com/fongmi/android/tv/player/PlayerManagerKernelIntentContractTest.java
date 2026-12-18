@@ -24,7 +24,7 @@ public class PlayerManagerKernelIntentContractTest {
         String body = method("public void parse(String key, Result result, boolean useParse, MediaMetadata metadata, boolean playWhenReady, long positionMs)");
         before(body, "restoreKernelForNewPlayback();", "prepareIjkRuntimeForUserPlayback();");
 
-        before(body, "restoreKernelForNewPlayback();", "parseJob = ParseJob.create(");
+        before(body, "restoreKernelForNewPlayback();", "startParseJob(result, useParse);");
     }
 
     @Test

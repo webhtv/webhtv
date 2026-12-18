@@ -25,6 +25,7 @@ import com.fongmi.android.tv.event.CatWebEvent;
 import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.player.PlaybackInputDiagnostics;
 import com.fongmi.android.tv.player.engine.PlaySpec;
+import com.fongmi.android.tv.player.extractor.Thunder;
 import com.fongmi.android.tv.player.exo.LocalProxyPreloadPolicy;
 import com.fongmi.android.tv.player.exo.LocalProxyPreloadTask;
 import com.fongmi.android.tv.player.exo.MediaSourceFactory;
@@ -522,16 +523,6 @@ public class SiteApi {
             }
             if (usePrepared) releaseLocalProxyPrepared(prepared);
             return fallbackPushPlayer(flag, requestId, playerType, fallbackReason, source);
-        } else if (site.isEmpty() && "push_agent".equals(key)) {
-            Result result = new Result();
-            result.setUrl(id);
-            result.setParse(0);
-            result.setFlag(flag);
-            PlaybackInputDiagnostics.source(result, PlaybackInputDiagnostics.Branch.PUSH);
-            result.setUrl(source.fetch(result, playerType));
-            PlaybackInputDiagnostics.processed(result);
-            SpiderDebug.log("player", result.toString());
-            return result;
         } else {
             Result result = new Result();
             result.setUrl(requestId);
@@ -616,14 +607,24 @@ public class SiteApi {
         // 推送串可能带请求头：url@Headers=<encode(json)>，也可能只有 @Cookie= / @Referer= / @User-Agent=
         Map<String, String> pushHeaders = Sniffer.pushHeaders(url);
         String realUrl = Sniffer.pushUrl(url);
+        // 详情页为防 # 被当成多集分隔符换成了 ***，这里还原成真正的地址。
+        if (realUrl.contains("://") && realUrl.contains("***")) realUrl = realUrl.replace("***", "#");
         Result result = new Result();
         result.setUrl(realUrl);
-        result.setParse(shouldSniffPushUrl(realUrl) ? 1 : 0);
+        // 线路名是玩家显式选的，优先于地址猜格式：点「直链」就不嗅探，点「嗅探/解析」一定嗅探。
+        result.setParse(pushParse(flag, realUrl));
         result.setFlag(flag);
         if (!pushHeaders.isEmpty()) result.setHeader(pushHeaders);
         result.setUrl(source.fetch(result, playerType));
         SpiderDebug.log("player", result.toString());
         return result;
+    }
+
+    /** 推送线路名 → parse。未命中（单线路「推送」/旧历史）时按地址是否视频格式兜底。 */
+    private static int pushParse(String flag, String url) {
+        if ("直链".equals(flag)) return 0;
+        if ("嗅探".equals(flag) || "解析".equals(flag)) return 1;
+        return shouldSniffPushUrl(url) ? 1 : 0;
     }
 
     private static Result pushDetail(@NonNull String id, PushParser.Parsed push) throws Exception {
@@ -639,12 +640,65 @@ public class SiteApi {
         // 本地文件播放/推送到远程 app 时，把 file:/// 转成本机局域网代理地址，
         // 否则远程设备拿到 file:/// 无法访问（会崩）。与 fish 的 buildPushVod 一致。
         boolean localFile = !smb && push.getUrl().startsWith("file://");
-        vod.setPlayUrl(localFile ? toLanHttpUrl(push.getUrl()) : push.getUrl());
-        vod.setPlayFrom(ResUtil.getString(R.string.push));
+        String url = localFile ? toLanHttpUrl(push.getUrl()) : push.getUrl();
         vod.setPic(ResUtil.getString(R.string.push_image));
+        // 网页地址要给出多条线路：非直链把「嗅探」放第一位，玩家点了才能起 WebView 嗅探；
+        // 直链才把「直链」放第一位。旧的实现（提交 b67881fb3）就是这么分的，后来在合基座时丢了。
+        applyPushLines(vod, url, localFile || smb);
         Source.get().parse(vod.setFlags());
         if (localFile) applyLocalFolderEpisodes(vod, push.getUrl());
         return Result.vod(vod);
+    }
+
+    /**
+     * 推送地址 → 线路。规则与历史内置实现一致：
+     * <ul>
+     *   <li>迅雷/ed2k/torrent、YouTube：各自单独一条线路；</li>
+     *   <li>剧集包（集名$地址）：按第一集判断，直链给「直链」，播放页给「嗅探」；</li>
+     *   <li>本地文件 / SMB 投屏描述符：只有一条「推送」（本机代理直放）；</li>
+     *   <li>普通网页/直链：三条线路共用同一地址，非直链时顺序是 嗅探 → 直链 → 解析。</li>
+     * </ul>
+     */
+    private static void applyPushLines(Vod vod, String url, boolean direct) {
+        // 带 # 的网页地址（锚点/播放参数）会被 Flag.create 当成多集分隔符，先换成 ***，
+        // 播放时由 pushPlayer 还原（历史实现同样这么做，合基座时一起丢了）。
+        if (!direct && url.contains("://") && url.contains("#") && !url.contains("$")) url = url.replace("#", "***");
+        // 本地文件 / SMB 投屏描述符都是本机代理直放，不需要嗅探，保持单线路。
+        if (direct) {
+            vod.setPlayUrl(url);
+            vod.setPlayFrom(ResUtil.getString(R.string.push));
+            return;
+        }
+        if (Thunder.Parser.match(url)) {
+            vod.setPlayUrl(url);
+            vod.setPlayFrom("迅雷");
+            return;
+        }
+        if (url.contains("youtube.com")) {
+            vod.setPlayUrl(url);
+            vod.setPlayFrom("YouTube");
+            return;
+        }
+        if (url.contains("$")) {
+            // 剧集包：集名$地址，多集用换行分隔。地址往往是大纲/播放页而不是直链，
+            // 线路名必须给「嗅探」，否则 pushParse 走默认分支会把 HTML 当视频播。
+            String playUrl = url.contains("\n") ? TextUtils.join("#", url.split("\n")) : url;
+            vod.setPlayFrom(Sniffer.isVideoFormat(firstEpisodeUrl(playUrl)) ? "直链" : "嗅探");
+            vod.setPlayUrl(playUrl);
+            return;
+        }
+        vod.setPlayUrl(TextUtils.join("$$$", Arrays.asList(url, url, url)));
+        vod.setPlayFrom(Sniffer.isVideoFormat(url)
+                ? TextUtils.join("$$$", Arrays.asList("直链", "嗅探", "解析"))
+                : TextUtils.join("$$$", Arrays.asList("嗅探", "直链", "解析")));
+    }
+
+    /** 剧集包推送串里第一集的地址：集名$地址#集名$地址 → 地址。 */
+    private static String firstEpisodeUrl(String playUrl) {
+        if (TextUtils.isEmpty(playUrl)) return "";
+        String first = playUrl.split("#")[0];
+        int index = first.indexOf('$');
+        return index >= 0 ? first.substring(index + 1).trim() : first.trim();
     }
 
     /**

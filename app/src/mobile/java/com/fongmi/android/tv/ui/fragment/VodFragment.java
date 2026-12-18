@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.ui.fragment;
 
 import android.net.Uri;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -66,6 +67,7 @@ import com.fongmi.android.tv.ui.dialog.PushPlayDialog;
 import com.fongmi.android.tv.ui.dialog.PushPlayUrlDialog;
 import com.fongmi.android.tv.ui.dialog.ReceiveDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
+import com.fongmi.android.tv.ui.dialog.SiteViewDialog;
 import com.fongmi.android.tv.ui.dialog.TypeDialog;
 import com.fongmi.android.tv.ui.dialog.WebPlayerDialog;
 import com.fongmi.android.tv.utils.ImgUtil;
@@ -320,6 +322,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         else if (item.getItemId() == R.id.download_manager) DownloadManagerActivity.start(requireActivity());
         else if (item.getItemId() == R.id.following) FollowingActivity.start(requireActivity(), null);
         else if (item.getItemId() == R.id.lab) LabActivity.start(requireActivity());
+        else if (item.getItemId() == R.id.view_setting)
+            SiteViewDialog.show(requireActivity(), getHome().getKey(), getResult().getTypes(), RefreshEvent::home);
         else if (item.getItemId() == R.id.web_home_fullscreen) onWebHomeFullscreen();
         else return false;
         return true;
@@ -379,6 +383,9 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         if (following != null) following.setVisible(FollowingSettings.isEnabled());
         MenuItem lab = menu.findItem(R.id.lab);
         if (lab != null) lab.setVisible(LabConfig.get().getNavEntry());
+        // 视图设置按源生效，没有首页源时没有意义。
+        MenuItem viewSetting = menu.findItem(R.id.view_setting);
+        if (viewSetting != null) viewSetting.setVisible(getHome() != null && !TextUtils.isEmpty(getHome().getKey()));
         updateFollowingBadge();
     }
 

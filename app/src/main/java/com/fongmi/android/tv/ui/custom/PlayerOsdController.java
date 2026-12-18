@@ -167,12 +167,26 @@ public class PlayerOsdController {
             return;
         }
         // 即使用户关闭所有 OSD，控制栏显示时也需要强制显示标题/分辨率/时间
-        // 所以不能在 !isOsdEnabled() 时直接 return
+        // 所以不能在 !isOsdEnabled() 时直接 return。
+        // 这里的「是否全屏」不参与判断：渲染循环必须起来，由 render() 逐拍判断当前形态，
+        // 否则小窗进全屏后没有任何回调能把它重新点亮。
         if (!PlayerSetting.isOsdEnabled() && !controlsVisible) {
             root.setVisibility(View.GONE);
             return;
         }
         resetSpeed();
+        App.removeCallbacks(update);
+        App.post(update, 0);
+    }
+
+    /**
+     * 立即重绘一次。
+     *
+     * <p>全屏形态变化（小窗进全屏、全屏退回小窗、横竖屏切换）不会回调本类，
+     * 只靠每秒一拍会慢半拍；宿主在切换点调用它，屏显就能跟着形态立刻亮起/收回。
+     */
+    public void refresh() {
+        if (!started) return;
         App.removeCallbacks(update);
         App.post(update, 0);
     }
@@ -286,6 +300,26 @@ public class PlayerOsdController {
             root.setVisibility(View.GONE);
             return false;
         }
+        // 控制栏隐藏时的两条早期退出先于采速：预览小窗本来就不画屏显，
+        // 没必要每秒做一次 TrafficStats 采样和一轮 setTextSize。
+        // 但非全屏这条要返回 true 让每秒循环继续跑：小窗进/退全屏没有回调通知本类，
+        // 循环一停就再也不会自己亮起（要手动开关一次控制栏才常驻），也不会自己收回
+        // （全屏常驻后退回小窗，屏显会赖着不走）。
+        if (!controlsVisible) {
+            // 用户关闭所有屏显：停止刷新并隐藏（保持原语义，循环停机）
+            if (!PlayerSetting.isOsdEnabled()) {
+                stopDiagnosticsSampling();
+                root.setVisibility(View.GONE);
+                return false;
+            }
+            // 屏显设置只对全屏播放有效：预览小窗（详情页内嵌、嵌入直播、PiP）不画常驻屏显
+            if (!source.isFullscreen()) {
+                stopDiagnosticsSampling();
+                root.setVisibility(View.GONE);
+                return true;
+            }
+        }
+
         setTextSize(miniSp);
         PlayerManager player = source.getPlayer();
         updateSpeed(player);
@@ -307,14 +341,6 @@ public class PlayerOsdController {
                     || (mediaBadges != null && mediaBadges.getVisibility() == View.VISIBLE);
             root.setVisibility(hasVisible ? View.VISIBLE : View.GONE);
             return true;
-        }
-
-        // 控制栏隐藏时，若用户关闭所有 OSD 屏显，停止刷新并隐藏
-        boolean enabled = PlayerSetting.isOsdEnabled();
-        if (!enabled) {
-            stopDiagnosticsSampling();
-            root.setVisibility(View.GONE);
-            return false;
         }
 
         // 控制栏隐藏时，按用户设置显示常驻屏显；用户打开「媒体信息」开关后，

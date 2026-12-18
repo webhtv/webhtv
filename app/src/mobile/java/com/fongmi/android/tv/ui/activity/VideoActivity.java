@@ -302,6 +302,15 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private static final long SEEK_PROGRESS_RECHECK_MS = 150L;
     /** seek 窗口的绝对上限：信号缺失（引擎不推进位置）时兜底收圈，防止永久转圈。 */
     private static final long SEEK_PROGRESS_CEILING_MS = 3000L;
+    /** 上限重挂次数：片源尚未准备完（总时长 0）时最多再等这么多轮，共约 12 秒。 */
+    private static final int MAX_SEEK_PROGRESS_CEILING_REARMS = 3;
+    /**
+     * 首帧兜底放行时长：READY 之后这么久还没收到首帧回调，就不再拿圈挡画面。
+     *
+     * <p>正常片源首帧都在一两秒内到，真到这一步基本是纯音频流或渲染器不回报；
+     * 留着圈只会在画面（如果有）外面永久挡一层。
+     */
+    private static final long REVEAL_FIRST_FRAME_TIMEOUT_MS = 10_000L;
     /**
      * 已缓冲范围内跳转时抑制 BUFFERING 闪圈的时长。
      *
@@ -612,6 +621,9 @@ private int mAudioBackgroundRandomNonce;
                                MediaMetadata metadata, long startPositionMs) {
         invalidateAutoDanmaku();
         mPendingPlayerResult = null;
+        // 新一次起播/换线：首帧标志必须归零，否则上一轮的画面会替这一轮收圈。
+        playbackFirstFrameRendered = false;
+        playbackFirstFrameWaitStartedMs = android.os.SystemClock.elapsedRealtime();
         String previousTrace = player() == null ? null : player().getPlaybackTraceId();
         super.startPlayer(key, result, useParse, timeout, metadata, startPositionMs);
         if (player() != null && !TextUtils.equals(previousTrace, player().getPlaybackTraceId())) updateAudioMiniPlayer();
@@ -658,7 +670,12 @@ private int mAudioBackgroundRandomNonce;
     private Runnable mR4;
     private Runnable mSeekProgressFallback;
     private Runnable mSeekProgressCeiling;
+    /** seek 窗口兜底已重挂的次数：起播续播跳转撞上「片源还没准备完」时，3 秒上限不该立刻收圈。 */
+    private int mSeekProgressCeilingReArms;
     private boolean mSeekProgressPending;
+    private boolean playbackFirstFrameRendered;
+    /** 本次起播开始等首帧的时刻：只给「首帧根本不回报」的引擎兜底用。 */
+    private long playbackFirstFrameWaitStartedMs;
     private long mSeekProgressStartedAtMs;
     private long mSeekProgressTargetMs = C.TIME_UNSET;
     private boolean mSeekProgressForward = true;
@@ -1887,6 +1904,10 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     @Override
     protected void onPlayerRebuilt() {
+        // 引擎重建＝新引擎的第一次渲染，首帧与等待起点都要重来：否则上一轮的首帧标志
+        // 会替新引擎收圈，等待起点过旧也会让兜底判据立刻放行。
+        playbackFirstFrameRendered = false;
+        playbackFirstFrameWaitStartedMs = SystemClock.elapsedRealtime();
         setPlayerKernel();
         setDecode();
         setLut();
@@ -5056,7 +5077,15 @@ private void setupSeekPreview() {
     }
 
     private void onInfo() {
-        InfoDialog.create().title(mBinding.control.title.getText()).headers(player().getHeaders()).url(player().getUrl()).show(this);
+        PlayerManager current = player();
+        // 信息按钮在任何阶段都可打开：解析 / 嗅探中说清楚「现在在处理哪个地址」，
+        // 拿到直链后才是最终地址；连 playerContent 都还没回来时，只能报请求出去的那个播放页。
+        String url = current == null ? null : current.getStageUrl();
+        if (TextUtils.isEmpty(url)) url = playerContentEpisode;
+        InfoDialog.create().title(mBinding.control.title.getText())
+                .headers(current == null ? null : current.getStageHeaders())
+                .url(url)
+                .show(this);
     }
 
     private void onKeep() {
@@ -6903,6 +6932,9 @@ private void setupSeekPreview() {
     }
 
     private void showPlaybackContent() {
+        // 收圈只有一个入口：不管谁调（控制器就绪、READY、首帧、seek 收尾、网速 ticker），
+        // 都必须过同一道「能不能看」的判据，免得又冒出一条旁路把圈收掉。
+        if (!canRevealPlaybackOnReady()) return;
         hideProgress();
         showDetailContent();
     }
@@ -6986,7 +7018,8 @@ private void setupSeekPreview() {
         // 这一排本身是 HorizontalScrollView，竖屏窄也能横向滑动；小窗/内嵌（非全屏）保持隐藏。
         mBinding.control.action.getRoot().setVisibility(isFullscreen() || isFusionPlayerActionsDocked() ? View.VISIBLE : View.GONE);
         mBinding.control.right.lock.setVisibility(isFullscreen() ? View.VISIBLE : View.GONE);
-        mBinding.control.info.setVisibility(player().isEmpty() ? View.GONE : View.VISIBLE);
+        // 信息按钮常显：没拿到直链之前也要能看当前阶段的链接，不再依赖「已有播放地址」。
+        mBinding.control.info.setVisibility(View.VISIBLE);
         // 顶部投屏图标只根据全屏和播放状态显示。
         mBinding.control.cast.setVisibility(isFullscreen() && mHistory != null && !player().isEmpty() ? View.VISIBLE : View.GONE);
         mBinding.control.center.setVisibility(isLock() ? View.GONE : View.VISIBLE);
@@ -7071,9 +7104,27 @@ private void setupSeekPreview() {
     }
 
     private void setTraffic() {
-        Traffic.setSpeed(mBinding.progress.traffic, service() == null ? null : player());
+        if (!showParseLoadTip()) Traffic.setSpeed(mBinding.progress.traffic, service() == null ? null : player());
         hidePlaybackProgressIfStale();
         App.post(mR2, 1000);
+    }
+
+    /**
+     * 解析/嗅探阶段的加载提示：把加载圈下方那一行从网速换成「嗅探中…/解析中…」。
+     *
+     * <p>直链起播和嗅探在界面上本来都只是一个转圈，看不出在等什么；
+     * 这里按 {@link PlayerManager#isParsingContent()} 与 {@link PlayerManager#isSniffingContent()}
+     * 决定是否接管这一行，返回 true 时调用方就不要再去写网速。解析出结果后状态会被清掉，
+     * 下一拍自然回到网速读数。
+     */
+    private boolean showParseLoadTip() {
+        PlayerManager manager = service() == null ? null : player();
+        if (manager == null || !manager.isParsingContent()) return false;
+        TextView view = mBinding.progress.traffic;
+        String text = getString(manager.isSniffingContent() ? R.string.play_sniffing : R.string.play_parsing);
+        if (!TextUtils.equals(view.getText(), text)) view.setText(text);
+        if (view.getVisibility() != View.VISIBLE) view.setVisibility(View.VISIBLE);
+        return true;
     }
 
     /**
@@ -8155,7 +8206,9 @@ private void setupSeekPreview() {
 
     @Override
     protected void onControllerReadyReconciled() {
-        if (canHideSeekProgress()) showPlaybackContent();
+        // 控制器就绪只代表能读播放器状态，不代表画面已经出来：这里同样按首帧判，否则
+        // 起播阶段一建好控制器就把圈收掉，画面还是黑的（续播位置不为 0 时尤其明显）。
+        if (canRevealPlaybackOnReady()) showPlaybackContent();
     }
 
     @Override
@@ -9382,7 +9435,18 @@ private void setupSeekPreview() {
 
     @Override
     protected void onFirstFrameRendered() {
+        playbackFirstFrameRendered = true;
         recordPlayHealth(true, "");
+        PlayerManager current = service() == null ? null : player();
+        SpiderDebug.log("playback", "first-frame duration=%d live=%b renderedForItem=%b localFlag=%b state=%d",
+                current == null ? -1 : current.getDuration(),
+                current != null && current.isLive(),
+                current != null && current.hasRenderedFirstFrame(),
+                playbackFirstFrameRendered,
+                current == null ? -1 : current.getPlaybackState());
+        // 「能不能收圈」不看这里：首帧是否属于当前这一路由播放器自己记账（换片源/换内核归零），
+        // 宿主侧的布尔量会被上一路迟到的事件点亮，正是「黑屏、总时长 0 却收圈」的来源。
+        if (canRevealPlaybackOnReady()) showPlaybackContent();
     }
 
     @Override
@@ -9408,7 +9472,7 @@ private void setupSeekPreview() {
                 // seek 窗口未关时不能因为一次 READY 读数就收圈：引擎在 seek 真正生效前
                 // 仍可能宣称 READY，那正是「拖拽后先卡画面」的那一帧。圈已由 onSeekStarted
                 // 亮起，这里不收它就仍在屏上，由最小可见计时器与网速 ticker 收尾。
-                if (canHideSeekProgress()) showPlaybackContent();
+                if (canRevealPlaybackOnReady()) showPlaybackContent();
                 if (mPendingKaraokeResult == null) mKaraokeResultShown = false;
                 // 起播不卡之后就在后台把缩略图抽出来（先抽片头应急段），不必等第一次快进
                 TrickplayStore.setPlayerBusy(false);
@@ -9500,6 +9564,9 @@ private void setupSeekPreview() {
                 && player() != null
                 && !player().isReleased()
                 && !player().isEmpty()
+                // 位置落到目标不等于能看见：起播的续播跳转一上来位置就等于目标，
+                // 此时画面还是黑的，圈得留着。
+                && player().hasRenderedFirstFrame()
                 && player().getPlaybackState() == Player.STATE_READY
                 && (!player().isLoading() || player().isPlaying());
     }
@@ -9527,11 +9594,25 @@ private void setupSeekPreview() {
 
     private void onSeekProgressCeiling() {
         if (!mSeekProgressPending) return;
-        SpiderDebug.log("playback", "seek-progress ceiling target=%d position=%d state=%d loading=%b",
+        PlayerManager current = service() == null ? null : player();
+        SpiderDebug.log("playback", "seek-progress ceiling target=%d position=%d state=%d loading=%b duration=%d firstFrame=%b reArms=%d",
                 mSeekProgressTargetMs,
-                player() == null ? -1 : player().getPosition(),
-                player() == null ? -1 : player().getPlaybackState(),
-                player() != null && player().isLoading());
+                current == null ? -1 : current.getPosition(),
+                current == null ? -1 : current.getPlaybackState(),
+                current != null && current.isLoading(),
+                current == null ? -1 : current.getDuration(),
+                playbackFirstFrameRendered,
+                mSeekProgressCeilingReArms);
+        // 首帧还没出来：这时引擎就是没画面，3 秒到点收圈只会「圈没了、画面还是黑的」。
+        // 给它有限次重挂，等首帧或时长恢复再走正常判据。
+        if (current != null && !current.isReleased() && !current.isEmpty()
+                && !current.hasRenderedFirstFrame()
+                && mSeekProgressCeilingReArms < MAX_SEEK_PROGRESS_CEILING_REARMS) {
+            mSeekProgressCeilingReArms++;
+            SpiderDebug.log("playback", "seek-progress ceiling re-arm reArms=%d", mSeekProgressCeilingReArms);
+            App.post(mSeekProgressCeiling, SEEK_PROGRESS_CEILING_MS);
+            return;
+        }
         closeSeekProgress("ceiling");
     }
 
@@ -9539,6 +9620,7 @@ private void setupSeekPreview() {
         App.removeCallbacks(mSeekProgressFallback, mSeekProgressCeiling);
         mSeekProgressPending = false;
         mSeekProgressStartedAtMs = 0;
+        mSeekProgressCeilingReArms = 0;
         SpiderDebug.log("playback", "seek-progress close reason=%s target=%d", reason, mSeekProgressTargetMs);
         showPlaybackContent();
     }
@@ -9569,9 +9651,51 @@ private void setupSeekPreview() {
         if (mBinding.progress.getRoot().getVisibility() != View.VISIBLE) return;
         if (service() == null || player() == null || player().isReleased() || player().isEmpty()) return;
         if (!isOwner()) return;
-        if (!canHideSeekProgress()) return;
         if (player().getPlaybackState() != Player.STATE_READY) return;
+        if (!canRevealPlaybackOnReady()) return;
         showPlaybackContent();
+    }
+
+    /**
+     * READY 能不能收圈，要按「画面是否真的出来了」判。
+     *
+     * <p>{@code STATE_READY} 只说明引擎认为时间线可播：HLS 的 manifest 解析完就会 READY，
+     * 此时首个分片可能还在路上，首帧没渲染。旧判据只看 READY 就收圈，于是出现「圈转一下
+     * 就消失、画面还是黑的，一直空等到 20~60 秒的缓冲停滞看门狗超时才弹错」。
+     *
+     * <p>判据：渲染过首帧就收；总时长还是 0 时一律不收（时间线没建立，画面不可能出来）；
+     * 用户没让它播（暂停/预览位）也收；其余继续转圈，首帧迟迟不回报时由
+     * {@code REVEAL_FIRST_FRAME_TIMEOUT_MS} 兜底放行。
+     *
+     * <p>不要拿「播放头动了」当判据：续播位置本来就不为 0，READY 那一刻位置就已经是
+     * 历史进度，据此收圈必然提前。
+     */
+    private boolean canRevealPlaybackOnReady() {
+        if (!canHideSeekProgress()) return false;
+        PlayerManager current = service() == null ? null : player();
+        if (current == null || current.isReleased() || current.isEmpty()) return false;
+        // 首帧证据来自播放器本身、且按当前媒体项记账：换片源/换内核已归零，直播（时长未知）
+        // 只要引擎回报了首帧就照样收圈。宿主侧那个布尔量不参与判断。
+        if (current.hasRenderedFirstFrame()) return true;
+        // 总时长还是 0 = 时间线都没建立，这时候不可能已经有画面；在此收圈必然黑屏空等。
+        if (current.getDuration() <= 0) {
+            SpiderDebug.log("playback", "reveal hold reason=no-duration state=%d loading=%b pwr=%b",
+                    current.getPlaybackState(), current.isLoading(), current.isPlayWhenReady());
+            return false;
+        }
+        // 发起方就没要求自动播放（预览位）：不会有帧出来，圈挂着只是挡住内容。
+        if (!current.isPlayRequested() && !current.isPlaying()) {
+            SpiderDebug.log("playback", "reveal reason=play-not-requested duration=%d state=%d",
+                    current.getDuration(), current.getPlaybackState());
+            return true;
+        }
+        // 首帧迟迟不回报（纯音频流、渲染器异常）：兜底放行，别让圈永久挂在屏上。
+        if (SystemClock.elapsedRealtime() - playbackFirstFrameWaitStartedMs >= REVEAL_FIRST_FRAME_TIMEOUT_MS) {
+            SpiderDebug.log("playback", "reveal reason=first-frame-timeout duration=%d state=%d",
+                    current.getDuration(), current.getPlaybackState());
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -9599,6 +9723,7 @@ private void setupSeekPreview() {
         // 窗口必须在 showProgress() 之前打开：它内部会立刻投递网速 ticker，
         // 那个 ticker 的兜底收口会读到尚未开始 seek 的 READY。
         mSeekProgressPending = true;
+        mSeekProgressCeilingReArms = 0;
         mSeekProgressStartedAtMs = SystemClock.elapsedRealtime();
         showProgress();
         App.post(mSeekProgressFallback, SEEK_PROGRESS_RECHECK_MS);
@@ -10134,6 +10259,8 @@ private void checkOrientation() {
         Util.toggleFullscreen(this, this.fullscreen = fullscreen);
         updateFusionThemeButtonVisibility();
         notifyPluginFullscreen();
+        // 屏显常驻与否跟着这个状态走，但形态变化不会回调 OSD，这里补一次立即重绘。
+        if (mOsd != null) mOsd.refresh();
     }
 
     /**

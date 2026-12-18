@@ -36,6 +36,10 @@ public class Traffic {
 
     public static void reset(TextView view) {
         meter(view).reset();
+        // 这一行还会被嗅探/解析阶段的提示文案占用，收圈时要一并清掉，
+        // 否则下一次直链加载的第一帧会先闪出上一轮的「嗅探中…」。
+        view.setText("");
+        view.setVisibility(View.GONE);
     }
 
     private static synchronized PlaybackSpeedMeter meter(TextView view) {

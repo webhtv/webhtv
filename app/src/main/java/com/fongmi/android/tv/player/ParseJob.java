@@ -72,6 +72,17 @@ public class ParseJob implements ParseCallback {
         return this;
     }
 
+    /**
+     * 本次是不是真正的 WebView 嗅探：type 0 且没有解析站前缀。
+     *
+     * <p>type 0 分两种：{@code url} 为空时是直接打开播放页抓流（嗅探），
+     * 带 {@code url} 前缀时是按解析站的面板地址解析（解析）。{@link Parse#isEmpty()} 正是这个判据。
+     * 播放页的加载圈靠它区分「嗅探中」与「解析中」，因此要在 {@link #start} 之后、结果回调之前可读。
+     */
+    public boolean isSniffing() {
+        return parse != null && parse.isEmpty();
+    }
+
     private void setParse(Result result, boolean useParse) {
         if (useParse) parse = VodConfig.get().getParse();
         if (result.getPlayUrl().startsWith("json:")) parse = Parse.get(1, result.getPlayUrl().substring(5));

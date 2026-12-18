@@ -68,6 +68,8 @@ class SystemSimplePlayer extends SimpleBasePlayer implements MediaPlayer.OnPrepa
     private boolean playWhenReady;
     private boolean loading;
     private boolean repeatOne;
+    /** 平台 MediaPlayer 只在 VIDEO_RENDERING_START 报一次首帧，SimpleBasePlayer 靠这个标志派发首帧事件。 */
+    private boolean newlyRenderedFirstFrame;
     private boolean ownsSurface;
     private float volume;
 
@@ -90,8 +92,11 @@ class SystemSimplePlayer extends SimpleBasePlayer implements MediaPlayer.OnPrepa
 
     @Override
     protected State getState() {
+        boolean firstFrameEvent = newlyRenderedFirstFrame;
+        newlyRenderedFirstFrame = false;
         State.Builder builder = new State.Builder()
                 .setAvailableCommands(COMMANDS)
+                .setNewlyRenderedFirstFrame(firstFrameEvent)
                 .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 .setPlaybackState(playbackState)
                 .setIsLoading(SystemPlayerState.loadingFor(playbackState, loading))
@@ -270,6 +275,8 @@ class SystemSimplePlayer extends SimpleBasePlayer implements MediaPlayer.OnPrepa
         } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
             loading = false;
             playbackState = Player.STATE_READY;
+            // 平台播放器只有这一个「画面已经出来了」的信号，派发出去宿主的首帧判据才成立。
+            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) newlyRenderedFirstFrame = true;
         }
         invalidateState();
         return false;

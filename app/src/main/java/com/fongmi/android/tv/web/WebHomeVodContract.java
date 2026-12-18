@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.web;
 
+import com.fongmi.android.tv.setting.SiteViewSetting;
 import com.fongmi.android.tv.bean.Filter;
 import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
@@ -769,6 +770,8 @@ public final class WebHomeVodContract {
 
     private static JsonArray items(Site site, List<Vod> values, Style defaultStyle, MappingBudget budget) {
         JsonArray array = new JsonArray();
+        // 一次取好按源设置的比例，逐项应用，避免每张卡片读一遍偏好。
+        float siteRatio = SiteViewSetting.getRatio(site == null ? "" : site.getKey());
         for (int index = 0; index < values.size() && index < MAX_REMOTE_ITEMS
                 && array.size() < MAX_REMOTE_ITEMS; index++) {
             Vod value = values.get(index);
@@ -788,7 +791,7 @@ public final class WebHomeVodContract {
             object.addProperty("actor", limited(value.getActor(), 2048));
             object.addProperty("content", limited(value.getContent(), 20_000));
             if (value.isAction()) object.addProperty("action", limited(value.getAction(), 4096));
-            object.add("style", style(value.getStyle(defaultStyle)));
+            object.add("style", style(SiteViewSetting.applyRatio(siteRatio, value.getStyle(defaultStyle))));
             if (!budget.add(array, object)) break;
         }
         return array;

@@ -177,6 +177,8 @@
     <string name="parse">解析</string>
     <string name="parse_god">超級解析</string>
     <string name="parse_from">解析來自：<xliff:g name="name">%s</xliff:g></string>
+    <string name="play_sniffing">嗅探中…</string>
+    <string name="play_parsing">解析中…</string>
 
     <!-- Push -->
     <string name="push">推送</string>
@@ -1696,6 +1698,7 @@
     <string name="error_play_next">已經是最後一集了！</string>
     <string name="error_play_prev">已經是第一集了！</string>
     <string name="error_play_parse">播放網址解析失敗</string>
+    <string name="error_play_sniff">嗅探失敗</string>
     <string name="error_play_drm">本設備不支援所需的 DRM scheme</string>
     <string name="error_play_url">播放網址載入失敗</string>
     <string name="error_play_mpv_hls_unsupported">MPV 播放此 HLS 失敗，請手動切換播放器或更換線路</string>
@@ -2920,6 +2923,25 @@
         <item>追更頁面</item>
         <item>站點注入</item>
     </string-array>
+    <string name="site_view">視圖設置</string>
+
+    <string-array name="select_site_view">
+        <item>隨設定</item>
+        <item>豎圖</item>
+        <item>橫圖</item>
+        <item>方圖</item>
+        <item>自訂</item>
+    </string-array>
+    <string name="site_view_hint">僅對目前來源生效</string>
+    <string name="site_view_default">來源預設</string>
+    <string name="site_view_by_category">依分類</string>
+    <string name="site_view_category_inherit">跟隨預設</string>
+    <string name="site_view_no_category">此來源沒有可選分類</string>
+    <string name="site_view_category_locked">來源預設為隨設定時所有分類都隨設定；選一個形態後即可依分類單獨設定</string>
+    <string name="site_view_custom">自訂比例</string>
+    <string name="site_view_custom_hint">x 或 x:y，如 2 表示 2:1</string>
+    <string name="site_view_custom_invalid">請輸入如 2 或 2:1 的比例，範圍 0.1~4</string>
+
     <string name="node_title">正在準備貓源</string>
     <string name="node_prepare">準備中…</string>
     <string name="node_hint">僅首次需要：Node 執行環境下載一次後即可重複使用。</string>

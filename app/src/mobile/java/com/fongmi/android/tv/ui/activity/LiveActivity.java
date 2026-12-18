@@ -2340,6 +2340,8 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
             // 不能依赖 isStop() 时序，改为等生命周期 settle 后按最终状态判定。
             App.post(this::finishIfPipClosed, 0);
         }
+        // PiP 不算全屏（见 isFullscreen 覆写），进出画中画屏显要跟着立即收起/恢复。
+        if (mOsd != null) mOsd.refresh();
     }
 
     private void switchToAudioBackground() {
@@ -2409,6 +2411,9 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
         updateSystemUI();
         applyPadLiveMode();
         mBinding.exo.post(() -> applyLiveResizeMode(LiveSetting.getScale()));
+        // 竖屏嵌入形态与横屏全屏就靠旋转切换，屏显常驻与否也跟着变：
+        // 这个状态变化没有回调通知 OSD，补一次立即重绘。
+        if (mOsd != null) mOsd.refresh();
     }
 
     @Override

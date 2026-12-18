@@ -2108,7 +2108,11 @@ function curlApply(p, dir){
     from.style.webkitClipPath = clip;
     if(fold){
         var len = Math.hypot(side - ax, H - by);
-        var ang = Math.atan2(H - by, side - ax) * 180 / Math.PI;
+        // 折痕条原本是竖直长条（沿自身 y 轴），rotate 后长轴必须与裁边重合。
+        // 裁边两端是 (ax,H)-(side,by)，方向向量 (side-ax, by-H)；
+        // 旧公式 atan2(H-by, side-ax) 量的是相对 x 轴的角度，只有 W==H 时碰巧相等，
+        // 竖屏手机上会偏二十多度，阴影条与切线交叉成一个大 X。
+        var ang = Math.atan2(-(side - ax), by - H) * 180 / Math.PI;
         var cx = (ax + side) / 2, cy = (H + by) / 2;
         fold.className = dir === 1 ? 'curl-fold' : 'curl-fold lt';
         fold.style.display = 'block';

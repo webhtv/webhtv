@@ -64,6 +64,7 @@ import com.fongmi.android.tv.ui.activity.SmbBrowserActivity;
 import com.fongmi.android.tv.setting.AppBranding;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.setting.SiteViewSetting;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.ui.adapter.BaseDiffCallback;
 import com.fongmi.android.tv.ui.adapter.TypeAdapter;
@@ -77,6 +78,7 @@ import com.fongmi.android.tv.ui.dialog.HistoryDialog;
 import com.fongmi.android.tv.ui.dialog.MultiRepoDialog;
 import com.fongmi.android.tv.ui.dialog.HomeMenuDialog;
 import com.fongmi.android.tv.ui.dialog.SiteDialog;
+import com.fongmi.android.tv.ui.dialog.SiteViewDialog;
 import com.fongmi.android.tv.ui.fragment.FolderFragment;
 import com.fongmi.android.tv.ui.presenter.FuncPresenter;
 import com.fongmi.android.tv.ui.presenter.HeaderPresenter;
@@ -169,6 +171,8 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private boolean mStartupActionDone;
     /** 首页菜单里「首页按钮」段的条目数，用于把弹窗位置反查成按钮/刷新/分类。 */
     private int mMenuButtonCount;
+    /** 菜单里「视图设置」的下标；-1 表示本菜单没有插入。 */
+    private int mMenuViewSettingIndex = -1;
     private int focusGeneration;
     private Runnable mPendingTypeUpdate;
     private boolean mTypeUpdatePosted;
@@ -1156,7 +1160,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             return;
         }
         loadingHomeCategory = false;
-        Style style = result.getStyle(getHome().getStyle());
+        Style style = SiteViewSetting.apply(getHome().getKey(), result.getStyle(getHome().getStyle()));
         if (style.isList()) mAdapter.addAll(mAdapter.size(), result.getList());
         else addGrid(result.getList(), style);
     }
@@ -1463,6 +1467,12 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         updateToolbarVisibility(visible);
     }
 
+    /** 首页菜单里「视图设置」要的分类表：优先首页结果的类型（含名字与标识）。 */
+    private java.util.List<Class> menuTypes() {
+        Result result = mHomeResult != null && !mHomeResult.getTypes().isEmpty() ? mHomeResult : mResult;
+        return result == null ? null : result.getTypes();
+    }
+
     private void openCategory(Class item) {
         if (Setting.isHomeVodAutoLoad()) {
             int position = mTypeAdapter.indexOf(item);
@@ -1568,16 +1578,28 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         String[] buttons = HomeButton.labels();
         boolean hasRecommend = mHomeResult != null && !mHomeResult.getList().isEmpty();
         List<Class> types = mHomeResult == null ? new ArrayList<>() : mHomeResult.getTypes();
-        int categoryCount = (hasRecommend ? 1 : 0) + types.size();
-        mMenuButtonCount = buttons.length;
-        String[] items = new String[1 + buttons.length + 1 + categoryCount];
-        items[0] = ResUtil.getString(R.string.home_switch);
-        System.arraycopy(buttons, 0, items, 1, buttons.length);
-        items[1 + buttons.length] = ResUtil.getString(R.string.home_refresh);
-        int offset = buttons.length + 2;
-        if (hasRecommend) items[offset++] = ResUtil.getString(R.string.home_recommend);
-        for (int i = 0; i < types.size(); i++) items[offset + i] = types.get(i).getTypeName();
-        HomeMenuDialog.create().items(items).show(this);
+        List<String> items = new ArrayList<>();
+        items.add(ResUtil.getString(R.string.home_switch));
+        // 「视图设置」排在「设置」按钮前；本源的按钮配置里没有设置项时补在按钮区末尾。
+        String settingLabel = ResUtil.getString(R.string.home_setting);
+        mMenuViewSettingIndex = -1;
+        for (String button : buttons) {
+            if (mMenuViewSettingIndex < 0 && settingLabel.equals(button)) {
+                mMenuViewSettingIndex = items.size();
+                items.add(ResUtil.getString(R.string.site_view));
+            }
+            items.add(button);
+        }
+        if (mMenuViewSettingIndex < 0) {
+            mMenuViewSettingIndex = items.size();
+            items.add(ResUtil.getString(R.string.site_view));
+        }
+        // 按钮区条目数（含视图设置）；刷新项固定落在 mMenuButtonCount + 1。
+        mMenuButtonCount = items.size() - 1;
+        items.add(ResUtil.getString(R.string.home_refresh));
+        if (hasRecommend) items.add(ResUtil.getString(R.string.home_recommend));
+        for (Class type : types) items.add(type.getTypeName());
+        HomeMenuDialog.create().items(items.toArray(new String[0])).show(this);
     }
 
     @Override
@@ -1586,8 +1608,14 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
             SiteDialog.create().action().show(this);
             return;
         }
+        if (which == mMenuViewSettingIndex) {
+            SiteViewDialog.show(this, getHome().getKey(), menuTypes(), RefreshEvent::home);
+            return;
+        }
         if (which <= mMenuButtonCount) {
-            HomeButton button = HomeButton.at(which - 1);
+            // 视图设置插在按钮区里，它后面的按钮下标要前移一位。
+            int buttonIndex = which - 1 - (mMenuViewSettingIndex > 0 && which > mMenuViewSettingIndex ? 1 : 0);
+            HomeButton button = HomeButton.at(buttonIndex);
             if (button != null) onItemClick(Func.create(button.getResId()));
             return;
         }
