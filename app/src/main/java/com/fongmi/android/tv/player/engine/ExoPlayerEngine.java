@@ -32,6 +32,9 @@ import com.fongmi.android.tv.player.exo.ExoCompressedAudioDirectPolicy;
 import com.fongmi.android.tv.player.exo.ExoDolbyVisionPlaybackState;
 import com.fongmi.android.tv.player.exo.ExoFrameSchedulingPlayerSettings;
 import com.fongmi.android.tv.player.exo.ExoFrameSchedulingSessionLock;
+import com.fongmi.android.tv.api.SiteApi;
+import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.player.exo.ExoOffsetPreloader;
 import com.fongmi.android.tv.player.exo.ExoUtil;
 import com.fongmi.android.tv.player.exo.ass.ExoAssSession;
 import com.fongmi.android.tv.player.exo.subtitle.ExoSubtitleSession;
@@ -73,6 +76,9 @@ public class ExoPlayerEngine implements PlayerEngine {
     private com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease queuedProxyLease;
     private com.fongmi.android.tv.player.exo.LocalProxyPreloadTask.QueueLease activeProxyLease;
     private ExoPlayer.PreloadConfiguration previousVodPreload;
+    private ExoOffsetPreloader offsetPreloader;
+    private PlaySpec activeOffsetPreloadSpec;
+    private boolean activeOffsetPreloadRecoveryUsed;
     private String activeFormat;
     private ExoPlayer player;
     private ExoAssSession assSession;
@@ -130,6 +136,7 @@ public class ExoPlayerEngine implements PlayerEngine {
 
         @Override
         public void onPlaybackStateChanged(int state) {
+            if (state == Player.STATE_READY && offsetPreloader != null) offsetPreloader.finishHandoff();
             if (state == Player.STATE_READY && player.isPlaying() && firstFrameRendered) {
                 armTunnelingProgressWatchdog();
                 armDecoderRuntimeStableWindow();
@@ -176,7 +183,7 @@ public class ExoPlayerEngine implements PlayerEngine {
         this.assSession = ExoAssSession.createIfEnabled(App.get(), ExoUtil.isTunnelingEnabled(decode, false));
         this.subtitleSession = new ExoSubtitleSession();
         try {
-            this.player = ExoUtil.buildPlayer(
+            ExoUtil.PlayerComponents components = ExoUtil.buildPlayerComponents(
                     decode,
                     listener,
                     false,
@@ -187,6 +194,10 @@ public class ExoPlayerEngine implements PlayerEngine {
                     assSession,
                     subtitleSession,
                     decoderPrewarmingEnabledForPlayer);
+            this.player = components.player();
+            this.offsetPreloader = new ExoOffsetPreloader(
+                    components.player(), components.loadControl(),
+                    components.bandwidthMeter(), components.renderersFactory());
         } catch (RuntimeException | Error e) {
             if (assSession != null) assSession.release();
             subtitleSession.release();
@@ -232,7 +243,10 @@ public class ExoPlayerEngine implements PlayerEngine {
             queuedVodId = mediaId;
             previousVodPreload = player.getPreloadConfiguration();
             player.addMediaSource(source);
-            player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(5_000_000L));
+            long preloadUs = PreloadSetting.isNextEpisodeAlwaysPreload()
+                    ? PreloadSetting.NEXT_EPISODE_OFFSET_PRELOAD_MS * 1_000L
+                    : 5_000_000L;
+            player.setPreloadConfiguration(new ExoPlayer.PreloadConfiguration(preloadUs));
             return true;
         } catch (RuntimeException refused) {
             cancelVodPlaylistItem();
@@ -350,6 +364,107 @@ public class ExoPlayerEngine implements PlayerEngine {
         previousVodPreload = null;
     }
 
+    public boolean preloadOffsetVod(
+            String targetKey,
+            String mediaId,
+            PlaySpec nextSpec,
+            Result result,
+            SiteApi.PreparedVodPlayer prepared,
+            long startPositionMs,
+            long targetBufferMs,
+            long createdAtMs,
+            boolean fromLoopback) {
+        if (offsetPreloader == null || player == null || nextSpec == null
+                || !PreloadSetting.isNextEpisodePreload()
+                || nextSpec.getDrm() != null || nextSpec.isParseSource()
+                || player.isCurrentMediaItemLive() || player.isPlayingAd()
+                || player.getRepeatMode() != Player.REPEAT_MODE_OFF) {
+            return false;
+        }
+        return offsetPreloader.preload(targetKey, mediaId, nextSpec, result, prepared,
+                startPositionMs, targetBufferMs, createdAtMs, fromLoopback, decode, assSession);
+    }
+
+    public void setOffsetPreloadLoadingAllowed(boolean allowed) {
+        if (offsetPreloader != null) offsetPreloader.setLoadingAllowed(allowed);
+    }
+
+    public void cancelOffsetPreloadVod() {
+        if (offsetPreloader != null) offsetPreloader.cancel();
+    }
+
+    public boolean hasOffsetPreloadedVod(@androidx.annotation.Nullable String targetKey) {
+        return offsetPreloader != null && offsetPreloader.peekMatching(targetKey) != null;
+    }
+
+    @androidx.annotation.Nullable
+    public ExoOffsetPreloader.Slot activateOffsetPreloadedVod(
+            String targetKey,
+            long startPositionMs,
+            boolean playWhenReady) {
+        if (offsetPreloader == null || player == null || targetKey == null) return null;
+        ExoOffsetPreloader.Slot slot = offsetPreloader.takeMatching(targetKey);
+        if (slot == null) return null;
+        long position = Math.max(0L, startPositionMs);
+        cancelVodPlaylistItem();
+        closeActiveProxyLease();
+        PlaySpec nextSpec = slot.spec();
+        prepareDolbyVisionForStart(nextSpec);
+        finishDecoderRuntimeAttempt();
+        lockCompatibleFrameSchedulingDecision();
+        this.spec = nextSpec;
+        this.activeFormat = nextSpec.getFormat();
+        this.resourceClassification = PlaybackResourceClassifier.classifyRequest(
+                nextSpec.getUrl(), nextSpec.getFormat(), nextSpec.getFormat());
+        this.playWhenReady = playWhenReady;
+        if (decoderRuntimeEnabledForPlayer) {
+            decoderRuntimeSession.beginPlayback(nextSpec.getPlaybackTraceId());
+            decoderRuntimeSession.beginAttempt(
+                    ExoDecoderRuntimeProfiles.currentOutput(tunnelingEnabledForSession),
+                    android.os.SystemClock.elapsedRealtime());
+        }
+        resetAttemptedFormats();
+        compressedAudioDirectPolicy.prepareForPlayback(nextSpec.getUrl(), false);
+        firstFrameRendered = false;
+        cancelTunnelingProgressWatchdog();
+        cancelDecoderRuntimeStableWindow();
+        armTunnelingWatchdog();
+        dolbyVisionPlaybackState.resetAttempt();
+        PlaybackAnalyticsListener.finishSession(player.getCurrentPosition());
+        PlaybackAnalyticsListener.beginSession(
+                nextSpec.getPlaybackTraceId(),
+                frameSchedulingSessionLock.sessionDecision(),
+                frameSchedulingOutput,
+                frameSchedulingSettings.codecQueueModeLabel());
+        byteSessionSequence = PlaybackBytePositionDataSource.resourceSessionSequence();
+        ExoPerformanceSetting.beginAutoSession();
+        subtitleSession.reset();
+        preCache.stop("offset-preload-activate");
+        activeOffsetPreloadSpec = nextSpec;
+        activeOffsetPreloadRecoveryUsed = false;
+        if (!playWhenReady) player.pause();
+        SpiderDebug.log("exo-next-episode",
+                "actor=offset-preload phase=activated startMs=%d preloadedStartMs=%d bufferedMs=%d ready=%s loopback=%s",
+                position, slot.startPositionMs(), slot.bufferedMs(), slot.isReady(), slot.fromLoopback());
+        player.setMediaSource(slot.mediaSource(), position);
+        preCache.start(player, slot.mediaSource().getMediaItem(), nextSpec.getPlaybackTraceId(),
+                nextSpec.getPlaybackRoute(), null);
+        player.prepare();
+        if (playWhenReady) player.play();
+        return slot;
+    }
+
+    public boolean claimOffsetPreloadRefusal(Throwable error) {
+        if (activeOffsetPreloadSpec == null || activeOffsetPreloadSpec != spec
+                || activeOffsetPreloadRecoveryUsed
+                || !ExoOffsetPreloader.isRecoverableOffsetPreloadError(error)) {
+            return false;
+        }
+        activeOffsetPreloadRecoveryUsed = true;
+        activeOffsetPreloadSpec = null;
+        return true;
+    }
+
     @Override
     public Player getPlayer() {
         return player;
@@ -383,6 +498,8 @@ public class ExoPlayerEngine implements PlayerEngine {
         dolbyVisionP81RuntimeFailureObserved = false;
         dolbyVisionFallbackPreparedForNextStart = false;
         dolbyVisionFallbackSpec = null;
+        if (offsetPreloader != null) offsetPreloader.release();
+        activeOffsetPreloadSpec = null;
         if (assSession != null) assSession.release();
         subtitleSession.release();
         player.release();
@@ -401,6 +518,8 @@ public class ExoPlayerEngine implements PlayerEngine {
         finishDecoderRuntimeAttempt();
         PlaybackAnalyticsListener.finishSession(player.getCurrentPosition());
         dolbyVisionPlaybackState.resetAttempt();
+        if (offsetPreloader != null) offsetPreloader.release();
+        activeOffsetPreloadSpec = null;
         if (assSession != null) assSession.release();
         subtitleSession.release();
         player.release();
@@ -416,7 +535,7 @@ public class ExoPlayerEngine implements PlayerEngine {
                 tunnelingEnabledForSession);
         assSession = ExoAssSession.createIfEnabled(App.get(), tunnelingEnabledForSession);
         subtitleSession = new ExoSubtitleSession();
-        player = ExoUtil.buildPlayer(
+        ExoUtil.PlayerComponents components = ExoUtil.buildPlayerComponents(
                 decode,
                 listener,
                 tunnelingFallbackAttempted,
@@ -427,6 +546,10 @@ public class ExoPlayerEngine implements PlayerEngine {
                 assSession,
                 subtitleSession,
                 decoderPrewarmingEnabledForPlayer);
+        player = components.player();
+        offsetPreloader = new ExoOffsetPreloader(
+                components.player(), components.loadControl(),
+                components.bandwidthMeter(), components.renderersFactory());
         frameSchedulingSettings = schedulingSettings;
         frameSchedulingSessionLock.onRendererRebuilt(
                 schedulingSettings.decision());
@@ -722,6 +845,8 @@ public class ExoPlayerEngine implements PlayerEngine {
     @Override
     public void stop() {
         cancelVodPlaylistItem();
+        cancelOffsetPreloadVod();
+        activeOffsetPreloadSpec = null;
         compressedAudioDirectPolicy.resetOutputProgress();
         preCache.stop("player-stop");
         cancelDecoderRuntimeStableWindow();
@@ -1162,6 +1287,9 @@ public class ExoPlayerEngine implements PlayerEngine {
 
     private void startInternal(long position, boolean playWhenReady, boolean pcmRetry) {
         cancelVodPlaylistItem();
+        cancelOffsetPreloadVod();
+        activeOffsetPreloadSpec = null;
+        activeOffsetPreloadRecoveryUsed = false;
         compressedAudioDirectPolicy.prepareForPlayback(spec.getUrl(), pcmRetry);
         this.playWhenReady = playWhenReady;
         firstFrameRendered = false;

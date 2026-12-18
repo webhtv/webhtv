@@ -91,4 +91,29 @@ public class NextEpisodePolicyTest {
         policy.observedTiming(1_000,0,25_000);
         assertEquals(NextEpisodePolicy.Action.WAIT,policy.evaluate(sample(3_500,105_000,100_000,1,105_000,true,true,false,true),false,12_000,true,true).action());
     }
+
+    @Test public void alwaysPreloadResolvesImmediatelyAfterSteadyWindowAndStillRefreshesBeforeEnding() {
+        var policy = new NextEpisodePolicy(true);
+        assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, 0, 105_000, 90_000, 1, 105_000, true).action());
+        assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, 500, 105_000, 90_000, 1, 105_000, true).action());
+        var early = tick(policy, 1_000, 105_000, 90_000, 1, 105_000, true);
+        assertEquals(NextEpisodePolicy.Action.RESOLVE, early.action());
+        assertEquals("resolving_always", early.reason());
+        assertTrue(policy.startedResolve(false));
+        policy.observedTiming(8_000, 500, 25_000);
+
+        // Same continuous playback timeline with 15_000ms remaining (> leadMs 14_500) stays WAIT.
+        var beforeLead = tick(policy, 2_000, 105_000, 90_000, 1, 105_000, true);
+        assertEquals(NextEpisodePolicy.Action.WAIT, beforeLead.action());
+        // 14_400ms remaining (<= leadMs 14_500) triggers proactive REFRESH for late URL freshness.
+        var refresh = tick(policy, 2_100, 105_000, 90_600, 1, 105_000, true);
+        assertEquals(NextEpisodePolicy.Action.REFRESH, refresh.action());
+        assertEquals("refreshing_late", refresh.reason());
+    }
+    @Test public void alwaysPreloadUsesShortSeekCooldown() {
+        var policy = new NextEpisodePolicy(true);
+        policy.discontinuity(10_000);
+        assertEquals(NextEpisodePolicy.Action.WAIT, tick(policy, 11_000, 2_579_729, 2_560_000, 1, 10_000, false).action());
+        assertEquals(NextEpisodePolicy.Action.RESOLVE, tick(policy, 12_000, 2_579_729, 2_561_000, 1, 10_000, false).action());
+    }
 }

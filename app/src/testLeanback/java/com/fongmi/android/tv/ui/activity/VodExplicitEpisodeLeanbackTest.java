@@ -68,6 +68,7 @@ public class VodExplicitEpisodeLeanbackTest {
                         "private String getKey()", "private String getId()", "private String getMark()",
                         "protected void onNewIntent(Intent intent)", "private void checkFlag(Vod item)",
                         "private void setEmpty(boolean finish)", "private void selectEpisode(Episode item, boolean scrollToEpisode)",
+                        "private void selectEpisode(Episode item, boolean scrollToEpisode, boolean manualStart)",
                         "private void onRefresh(boolean savePrevious)",
                         "private void updateHistory(Episode item, boolean sampleCurrent)"))
                 .replace("// MARK", methods(video, "private void checkHistory(Vod item)").lines()
@@ -176,6 +177,7 @@ public class VodExplicitEpisodeLeanbackTest {
                 boolean isFromCollect() { return true; } void finish() { throw new AssertionError("finish"); }
                 String getName() { return "film"; } void showEmpty() {} void checkSearch(boolean b) { throw new AssertionError("search"); }
                 Object service() { return null; } EpisodeHarness player() { return this; } void updatePlaybackHistoryPosition() {}
+                void requestManualEpisodeStart() {}
                 static class PlaybackEventCollector { static PlaybackEventCollector get() { return new PlaybackEventCollector(); }
                     void onStop(Object player) {} void updateHistory(History history) {} }
                 // VIDEO

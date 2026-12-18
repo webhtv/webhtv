@@ -88,6 +88,13 @@ public class Manage implements Process {
             if (url.equals("/manage/remote/newFolder")) return forwardTo(session, "/newFolder");
             if (url.equals("/manage/remote/delFolder")) return forwardTo(session, "/delFolder");
             if (url.equals("/manage/remote/delFile")) return forwardTo(session, "/delFile");
+            if (isLanMeshPath(url)) {
+                Response denied = requireLanClient(session);
+                if (denied != null) return denied;
+                if (!"/manage/lan-mesh".equals(url) && session.getMethod() != NanoHTTPD.Method.POST) {
+                    return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+                }
+            }
             Response forwarded = forward(session, url);
             if (forwarded != null) return forwarded;
             return switch (url) {
@@ -845,6 +852,10 @@ public class Manage implements Process {
 
     private Response json(JsonObject object) {
         return NanoHTTPD.newFixedLengthResponse(Status.OK, "application/json; charset=utf-8", object.toString());
+    }
+
+    private boolean isLanMeshPath(String url) {
+        return "/manage/lan-mesh".equals(url) || url.startsWith("/manage/lan-mesh/");
     }
 
     private Response requireLanClient(IHTTPSession session) {

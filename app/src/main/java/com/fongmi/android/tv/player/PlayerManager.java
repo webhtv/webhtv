@@ -299,6 +299,7 @@ public class PlayerManager implements ParseCallback {
     private boolean pendingLutPreview;
     private boolean waitingLutBeforePlay;
     private boolean playWhenReady = true;
+    private long manualEpisodeStartExpiresAt;
     private boolean lutWarmupRecoveryActive;
     private boolean lutWarmupRefreshRequested;
     private boolean lutWarmupReloadPreviewPending;
@@ -831,6 +832,58 @@ public class PlayerManager implements ParseCallback {
         if (!(engine instanceof ExoPlayerEngine exo) || lease == null) return null;
         PlaySpec next = createPreparedVodSpec(result, metadata);
         return next != null && exo.appendVodPlaylistItem(next, mediaId, lease) ? next : null;
+    }
+
+    public boolean preloadOffsetVod(
+            String targetKey,
+            String mediaId,
+            Result result,
+            com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer prepared,
+            MediaMetadata metadata,
+            long startPositionMs,
+            long targetBufferMs,
+            long createdAtMs,
+            boolean fromLoopback) {
+        if (!(engine instanceof ExoPlayerEngine exo) || result == null || prepared == null) return false;
+        PlaySpec next = createPreparedVodSpec(result, metadata);
+        if (next == null) return false;
+        return exo.preloadOffsetVod(targetKey, mediaId, next, result, prepared,
+                startPositionMs, targetBufferMs, createdAtMs, fromLoopback);
+    }
+
+    public void setOffsetPreloadLoadingAllowed(boolean allowed) {
+        if (engine instanceof ExoPlayerEngine exo) exo.setOffsetPreloadLoadingAllowed(allowed);
+    }
+
+    public void cancelOffsetPreloadVod() {
+        if (engine instanceof ExoPlayerEngine exo) exo.cancelOffsetPreloadVod();
+    }
+
+    public boolean hasOffsetPreloadedVod(@Nullable String targetKey) {
+        return engine instanceof ExoPlayerEngine exo && exo.hasOffsetPreloadedVod(targetKey);
+    }
+
+    @Nullable
+    public com.fongmi.android.tv.player.exo.ExoOffsetPreloader.Slot activateOffsetPreloadedVod(
+            String targetKey,
+            long startPositionMs,
+            MediaMetadata metadata) {
+        if (!(engine instanceof ExoPlayerEngine exo)) return null;
+        var slot = exo.activateOffsetPreloadedVod(targetKey, startPositionMs, true);
+        if (slot == null) return null;
+        resetDanmakuTimeOffset();
+        spec = slot.spec();
+        if (metadata != null) spec.setMetadata(metadata);
+        bindPlaybackTrace();
+        preparedItemGeneration++;
+        notifyPlaybackTraceListeners();
+        initTrack = false;
+        playWhenReady = true;
+        applySubtitleStyle();
+        startNativeAudioSession(true);
+        App.removeCallbacks(runnable);
+        App.post(runnable, Constant.TIMEOUT_PLAY);
+        return slot;
     }
 
     public PlaySpec createPreparedVodSpec(Result result, MediaMetadata metadata) {
@@ -1893,6 +1946,17 @@ public class PlayerManager implements ParseCallback {
             mpv.retainSubtitleSurfaceForCurrentItem();
         }
         if (engine != null) engine.setSecondarySubtitleTrack(track);
+    }
+
+    /** Ensures the next user-selected episode starts despite the separate auto-advance preference. */
+    public void requestManualEpisodeStart() {
+        manualEpisodeStartExpiresAt = SystemClock.elapsedRealtime() + 60_000L;
+    }
+
+    private boolean consumeManualEpisodeStart(boolean requestedPlayWhenReady) {
+        long expiresAt = manualEpisodeStartExpiresAt;
+        manualEpisodeStartExpiresAt = 0;
+        return requestedPlayWhenReady || expiresAt > 0 && SystemClock.elapsedRealtime() <= expiresAt;
     }
 
     public void play() {
@@ -6035,6 +6099,7 @@ public class PlayerManager implements ParseCallback {
 
     public void start(PlaySpec spec, long timeout, boolean playWhenReady, long positionMs) {
         timeshift.clear();
+        playWhenReady = consumeManualEpisodeStart(playWhenReady);
         resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-start");
         prepareIjkRuntimeForUserPlayback();
@@ -6065,6 +6130,7 @@ public class PlayerManager implements ParseCallback {
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata,
                       boolean playWhenReady, long positionMs) {
         timeshift.clear();
+        playWhenReady = consumeManualEpisodeStart(playWhenReady);
         resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-parse");
         prepareIjkRuntimeForUserPlayback();
@@ -8927,6 +8993,11 @@ public class PlayerManager implements ParseCallback {
                     && com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(e, currentVod.mediaId)
                     && (com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(spec.getParseResult(), e)
                         || engine instanceof ExoPlayerEngine exo && exo.claimLocalProxyPlaybackRefusal(e, currentVod.mediaId))) {
+                callback.onReload(RELOAD_PREPARED_REFUSED);
+                return;
+            }
+            if (engine instanceof ExoPlayerEngine exo && exo.claimOffsetPreloadRefusal(e)) {
+                SpiderDebug.log("exo-next-episode", "actor=offset-preload phase=playback_error_recovering code=%d", e.errorCode);
                 callback.onReload(RELOAD_PREPARED_REFUSED);
                 return;
             }

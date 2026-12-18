@@ -261,6 +261,13 @@ public class SiteViewModel extends ViewModel {
         player.setValue(result);
     }
 
+    public void adoptOffsetPreloadResult(Result result) {
+        if (result == null) return;
+        playback.invalidate();
+        cancelPlayerFuture();
+        player.setValue(result);
+    }
+
     public void cancelPlayerContent() {
         playback.invalidate();
         torrentSource = null;

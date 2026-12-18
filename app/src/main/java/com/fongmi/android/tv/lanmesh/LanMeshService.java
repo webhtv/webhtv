@@ -98,7 +98,12 @@ public final class LanMeshService extends Service {
             try {
                 LanMeshSettings.Options cur = LanMeshSettings.get();
                 if (cur.persistentService) {
-                    LanMeshSettings.save(new LanMeshSettings.Options(cur.enabled, cur.groupName, cur.groupSecret(), false, cur.modules));
+                    byte[] secret = cur.groupSecret();
+                    try {
+                        LanMeshSettings.save(new LanMeshSettings.Options(cur.enabled, cur.groupName, secret, false, cur.modules));
+                    } finally {
+                        java.util.Arrays.fill(secret, (byte) 0);
+                    }
                 }
             } catch (Exception ignored) {}
             stopSelf();
