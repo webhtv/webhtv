@@ -397,6 +397,10 @@ public class ExoPlayerEngine implements PlayerEngine {
         return offsetPreloader != null && offsetPreloader.peekMatching(targetKey) != null;
     }
 
+    public long peekOffsetPreloadDurationMs(@androidx.annotation.Nullable String mediaId) {
+        return offsetPreloader == null ? C.TIME_UNSET : offsetPreloader.peekDurationMs(mediaId);
+    }
+
     @androidx.annotation.Nullable
     public ExoOffsetPreloader.Slot activateOffsetPreloadedVod(
             String targetKey,
@@ -446,6 +450,7 @@ public class ExoPlayerEngine implements PlayerEngine {
         SpiderDebug.log("exo-next-episode",
                 "actor=offset-preload phase=activated startMs=%d preloadedStartMs=%d bufferedMs=%d ready=%s loopback=%s",
                 position, slot.startPositionMs(), slot.bufferedMs(), slot.isReady(), slot.fromLoopback());
+        offsetPreloader.armHandoffFastStart(slot);
         player.setMediaSource(slot.mediaSource(), position);
         preCache.start(player, slot.mediaSource().getMediaItem(), nextSpec.getPlaybackTraceId(),
                 nextSpec.getPlaybackRoute(), null);

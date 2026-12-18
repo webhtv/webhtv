@@ -33,6 +33,7 @@ import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.player.PlaybackAutoContext;
@@ -69,6 +70,13 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private boolean redirect;
     private boolean playbackExiting;
     private boolean nativeOutputPending;
+    private boolean seamlessEpisodeTransition;
+    private final Runnable seamlessTransitionTimeout = () -> {
+        endSeamlessEpisodeTransition();
+        if (!isFinishing() && !isDestroyed() && isOwner() && isBuffering()) {
+            onStateChanged(Player.STATE_BUFFERING);
+        }
+    };
     private boolean bound;
     private boolean stop;
     private boolean lock;
@@ -271,8 +279,36 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected void onExoFirstFrame() {
+        endSeamlessEpisodeTransition();
         View progress = getExoView().getRootView().findViewById(R.id.progress);
         if (progress != null) progress.setVisibility(View.GONE);
+    }
+
+    protected boolean isSeamlessEpisodeTransition() {
+        return seamlessEpisodeTransition;
+    }
+
+    protected void beginSeamlessEpisodeTransition() {
+        if (mService == null || !player().isExo()) return;
+        PlayerView view = getExoView();
+        if (view == null) return;
+        seamlessEpisodeTransition = true;
+        view.setKeepContentOnPlayerReset(true);
+        View shutter = view.findViewById(androidx.media3.ui.R.id.exo_shutter);
+        if (shutter != null) shutter.setVisibility(View.INVISIBLE);
+        view.setShutterBackgroundColor(Color.TRANSPARENT);
+        View progress = view.getRootView().findViewById(R.id.progress);
+        if (progress != null) progress.setVisibility(View.GONE);
+        App.removeCallbacks(seamlessTransitionTimeout);
+        App.post(seamlessTransitionTimeout, 650L);
+    }
+
+    protected void endSeamlessEpisodeTransition() {
+        App.removeCallbacks(seamlessTransitionTimeout);
+        if (!seamlessEpisodeTransition) return;
+        seamlessEpisodeTransition = false;
+        PlayerView view = getExoView();
+        if (view != null) view.setKeepContentOnPlayerReset(false);
     }
 
     protected void onTracksChanged() {
@@ -745,6 +781,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
         @Override
         public void onError(String msg) {
+            endSeamlessEpisodeTransition();
             if (isOwner()) PlaybackActivity.this.onError(msg);
         }
 
@@ -1034,6 +1071,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     @Override
     protected void onDestroy() {
+        endSeamlessEpisodeTransition();
         surfaceDiagnostics.unbind();
         detachAssSurface();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "activity destroy beforeRelease %s", lifecycleState());

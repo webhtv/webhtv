@@ -1343,8 +1343,12 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (position > 0) mHistory.setPosition(position);
         long duration = nativePlayerDuration(owner);
         if (duration > 0) mHistory.setDuration(duration);
+        beginSeamlessEpisodeTransition();
         var slot = owner.activateOffsetPreloadedVod(key, startMs, metadata);
-        if (slot == null) return false;
+        if (slot == null) {
+            endSeamlessEpisodeTransition();
+            return false;
+        }
         Flag flag = getFlag();
         if (flag == null) return true;
         mFlagAdapter.toggle(next);
@@ -6049,7 +6053,7 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (state == Player.STATE_READY) renewAutoDanmaku();
         switch (state) {
             case Player.STATE_BUFFERING:
-                showProgress();
+                if (!isSeamlessEpisodeTransition()) showProgress();
                 break;
             case Player.STATE_READY:
                 mClock.setCallback(this);

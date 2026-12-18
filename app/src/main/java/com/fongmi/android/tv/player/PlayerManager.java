@@ -863,6 +863,10 @@ public class PlayerManager implements ParseCallback {
         return engine instanceof ExoPlayerEngine exo && exo.hasOffsetPreloadedVod(targetKey);
     }
 
+    public long peekOffsetPreloadDurationMs(@Nullable String mediaId) {
+        return engine instanceof ExoPlayerEngine exo ? exo.peekOffsetPreloadDurationMs(mediaId) : C.TIME_UNSET;
+    }
+
     @Nullable
     public com.fongmi.android.tv.player.exo.ExoOffsetPreloader.Slot activateOffsetPreloadedVod(
             String targetKey,
