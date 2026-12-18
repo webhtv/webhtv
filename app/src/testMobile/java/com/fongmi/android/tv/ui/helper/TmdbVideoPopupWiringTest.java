@@ -121,9 +121,17 @@ public class TmdbVideoPopupWiringTest {
         assertOrder(leanback, "android:id=\"@+id/tmdbPhotos\"", "android:id=\"@+id/tmdbRelatedVideosLabel\"", "android:id=\"@+id/tmdbRelatedVideos\"", "android:id=\"@+id/tmdbCrewLabel\"", "android:id=\"@+id/tmdbRecommendationsLabel\"");
 
         String leanbackActivity = read("src", "leanback", "java", "com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java");
-        assertOrderAfter(leanbackActivity, "private void bindTmdbData()", "java.util.List<String> photos", "java.util.List<TmdbVideo> relatedVideos", "java.util.List<com.fongmi.android.tv.bean.TmdbPerson> creators", "java.util.List<com.fongmi.android.tv.bean.TmdbItem> recommendations");
+        String mediaRows = methodBody(leanbackActivity, "private List<HorizontalGridView> tmdbMediaRows()");
+        assertOrder(mediaRows, "mBinding.tmdbPhotos", "mBinding.tmdbPosters", "mBinding.tmdbRelatedVideos", "mBinding.tmdbCrew", "mBinding.tmdbRecommendations");
+        String applyMetadata = methodBody(leanbackActivity, "private void applyMetadataContent(MetadataDetailContent content)");
+        assertTrue(applyMetadata.contains("mBinding.tmdbPhotos"));
+        assertTrue(applyMetadata.contains("mBinding.tmdbCrew"));
+        assertTrue(applyMetadata.contains("applyTmdbRowFocusChain()"));
+        assertOrderAfter(leanbackActivity, "private void bindTmdbData()", "java.util.List<String> posters", "java.util.List<TmdbVideo> relatedVideos", "java.util.List<com.fongmi.android.tv.bean.TmdbItem> recommendations");
         String bindTmdbData = methodBody(leanbackActivity, "private void bindTmdbData()");
-        assertOrder(bindTmdbData, "lastVisibleGrid = mBinding.tmdbPhotos", "lastVisibleGrid = mBinding.tmdbRelatedVideos", "lastVisibleGrid = mBinding.tmdbCrew", "lastVisibleGrid = mBinding.tmdbRecommendations");
+        assertOrder(bindTmdbData, "lastVisibleGrid = mBinding.tmdbPosters", "lastVisibleGrid = mBinding.tmdbRelatedVideos", "lastVisibleGrid = mBinding.tmdbRecommendations");
+        assertTrue(bindTmdbData.contains("applyTmdbRowFocusChain()"));
+        assertTrue(bindTmdbData.contains("applyMetadataContent(mMetadataContent)"));
     }
 
     @Test

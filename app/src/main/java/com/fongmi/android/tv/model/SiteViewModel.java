@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.model;
 
+import androidx.arch.core.executor.ArchTaskExecutor;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
@@ -243,10 +244,23 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void playerContent(String key, String flag, String id, int playerType, SiteApi.PreparedVodPlayer prepared) {
-        if (cleared) return;
+        if (cleared || playerExecutor.isShutdown()) return;
+        AtomicInteger epoch = Objects.requireNonNull(taskIds.get(TaskType.PLAYER));
+        int generation = epoch.incrementAndGet();
+        Runnable submit = () -> {
+            if (cleared || playerExecutor.isShutdown() || epoch.get() != generation) return;
+            playerContentOnMainThread(key, flag, id, playerType, prepared);
+        };
+        if (ArchTaskExecutor.getInstance().isMainThread()) submit.run();
+        else callbackExecutor.execute(submit);
+    }
+
+    private void playerContentOnMainThread(String key, String flag, String id, int playerType,
+                                           SiteApi.PreparedVodPlayer prepared) {
+        if (cleared || playerExecutor.isShutdown()) return;
         VodPlayRequest request = VodPlayRequest.create(key, flag, id);
         playback.requestPlayer(request);
-        cancelPlayerFuture();
+        cancelPlayerFuture(false);
         Thunder.Request source = pendingSource = Source.get().begin();
         Result previous = player.getValue();
         if (previous != null) torrentSource = previous.getTorrentFile() == null ? null : previous;
@@ -266,6 +280,7 @@ public class SiteViewModel extends ViewModel {
         } catch (RejectedExecutionException clearedExecutor) {
             Source.get().cancel(source);
             if (pendingSource == source) pendingSource = null;
+            playback.invalidate();
             return;
         }
         futures.put(TaskType.PLAYER, future);
@@ -293,7 +308,7 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void adoptVodPlaylistResult(Result result, com.fongmi.android.tv.playback.vod.VodEpisodeQueue.SourceHandoff handoff) {
-        if (handoff == null || cleared) return;
+        if (handoff == null || cleared || playerExecutor.isShutdown()) return;
         playback.invalidate();
         torrentSource = null;
         cancelPlayerFuture();
@@ -321,6 +336,11 @@ public class SiteViewModel extends ViewModel {
     }
 
     private void cancelPlayerFuture() {
+        cancelPlayerFuture(true);
+    }
+
+    private void cancelPlayerFuture(boolean invalidateQueued) {
+        if (invalidateQueued) Objects.requireNonNull(taskIds.get(TaskType.PLAYER)).incrementAndGet();
         if (pendingSource != null) Source.get().cancel(pendingSource);
         pendingSource = null;
         ListenableFuture<?> future = futures.remove(TaskType.PLAYER);
