@@ -581,3 +581,9 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 ## C-TV-MOTION-INTERPOLATION — 2026-12-17 依赖升级 gate（blocked）
 
 用户选择「升级依赖做新运动插帧」后复核公开来源：Media3 `FfmpegMotionRenderersFactory` / `FfmpegMotionInterpolationController` 不存在于 Google Maven media3（至 1.12.0-rc01）或 FongMi/media 任一分支；FongMi/TV fongmi 头 `7354aa2cacd15d5cddcefd5c6cbea3e7e78b561f` 也未声明 media3 依赖。MPV 新 motion 提交 `1ebb6dd72dba9c3c92d7936c6bfd3305522fac4c` 需配套 libplacebo motion SDK，且跨 858 个提交、23 个本地 patch 需重排。结论：blocked，不开始改 lock/源码；详见 [C-TV-MOTION-INTERPOLATION](C-TV-MOTION-INTERPOLATION-motion.md)。
+
+## E-SP16-UPSTREAM-REFRESH-HANDOFF-20261218 — 刷新后保留下一集 HLS 就绪缓冲
+
+- 任务：[原位刷新与实际媒体接管验收](E-SP16-UPSTREAM-REFRESH-HANDOFF-20261218-buffer-retention.md)。基线 `657c2e13700b46f117182f4f33f02eccc23eaa03`。
+- 用户现场的同 URL 晚期刷新重建了已完成槽，切集缓冲为0；改为完整来源/请求输入一致时原位采纳最新解析，不放宽签名URL及来源校验。
+- 受控HLS红测复现原缓冲源被替换；绿测刷新+暂停+阻断新媒体传输后仍用原10秒缓冲出首帧，全设备回归10/10通过。

@@ -47,13 +47,13 @@ public final class ExoOffsetPreloader {
     public static final class Slot {
         private final String targetKey;
         private final String mediaId;
-        private final PlaySpec spec;
-        private final Result result;
-        private final SiteApi.PreparedVodPlayer prepared;
+        private PlaySpec spec;
+        private Result result;
+        private SiteApi.PreparedVodPlayer prepared;
         private final PreloadMediaSource mediaSource;
         private final long startPositionMs;
         private final long targetBufferMs;
-        private final long createdAtMs;
+        private long createdAtMs;
         private final boolean fromLoopback;
         private volatile long bufferedDurationUs;
         private volatile boolean ready;
@@ -136,15 +136,26 @@ public final class ExoOffsetPreloader {
             int decode,
             @Nullable ExoAssSession assSession) {
         if (released || player == null || loadControl == null || bandwidthMeter == null || renderersFactory == null
-                || targetKey == null || mediaId == null || spec == null || result == null || prepared == null) {
+                || targetKey == null || mediaId == null || spec == null || result == null || prepared == null
+                || !SiteApi.matchesQueuedExoVodScope(prepared)) {
             return false;
         }
         long normalizedStartMs = normalizeStartMs(startPositionMs);
         long normalizedTargetMs = normalizeTargetMs(targetBufferMs);
         Slot existing = currentSlot;
-        if (existing != null && existing.isUsable() && existing.targetKey.equals(targetKey)
+        if (existing != null && existing == peekMatching(targetKey)
+                && sameMediaInput(existing, mediaId, spec, normalizedTargetMs, fromLoopback)
                 && shouldReuseExistingSlot(existing.spec.getUrl(), spec.getUrl(),
                         existing.createdAtMs, createdAtMs, existing.startPositionMs, normalizedStartMs)) {
+            if (createdAtMs > existing.createdAtMs && SiteApi.canReuseExoPlaylistResult(prepared)) {
+                existing.spec = spec;
+                existing.result = result;
+                existing.prepared = prepared;
+                existing.createdAtMs = createdAtMs;
+                SpiderDebug.log("exo-next-episode",
+                        "actor=offset-preload phase=refreshed_in_place startMs=%d bufferedMs=%d ready=%s",
+                        existing.startPositionMs, existing.bufferedMs(), existing.isReady());
+            }
             loadingAllowed = true;
             admittedAtMs = android.os.SystemClock.elapsedRealtime();
             return true;
@@ -481,8 +492,21 @@ public final class ExoOffsetPreloader {
             long existingStartMs,
             long nextStartMs) {
         return Objects.equals(existingUrl, nextUrl)
-                && nextCreatedAtMs <= existingCreatedAtMs
                 && existingStartMs == nextStartMs;
+    }
+
+    /** Creation time is freshness metadata, not the identity of the buffered MediaPeriod. */
+    static boolean sameMediaInput(Slot existing, String mediaId, PlaySpec next,
+                                  long targetMs, boolean loopback) {
+        return existing != null && existing.spec != null && existing.isUsable()
+                && Objects.equals(existing.mediaId, mediaId)
+                && Objects.equals(existing.spec.getHeaders(), next.getHeaders())
+                && Objects.equals(existing.spec.getFormat(), next.getFormat())
+                && Objects.equals(existing.spec.getDrm(), next.getDrm())
+                && ExoUtil.getExoMediaItem(existing.spec, 0).localConfiguration.subtitleConfigurations.equals(
+                        ExoUtil.getExoMediaItem(next, 0).localConfiguration.subtitleConfigurations)
+                && existing.spec.isParseSource() == next.isParseSource()
+                && existing.targetBufferMs == targetMs && existing.fromLoopback == loopback;
     }
 
     static boolean hasReachedBufferTarget(long bufferedDurationUs, long targetBufferUs) {
