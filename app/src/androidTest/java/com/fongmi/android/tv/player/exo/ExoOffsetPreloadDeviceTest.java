@@ -977,6 +977,10 @@ public class ExoOffsetPreloadDeviceTest {
                 org.junit.Assert.assertSame("late refresh must keep the completed media period", ready.get().mediaSource(), afterRefresh.get().mediaSource());
                 assertTrue("completed HLS buffer must survive disabled loading", afterRefresh.get().isReady());
                 assertTrue(afterRefresh.get().bufferedMs() >= 10_000);
+                AtomicLong capturedDurationMs = new AtomicLong(-1);
+                main(() -> capturedDurationMs.set(engine.get().peekOffsetPreloadDurationMs(nextUrl)));
+                assertTrue("preload must capture real HLS timeline duration (~60s); actual=" + capturedDurationMs.get(),
+                        capturedDurationMs.get() >= 50_000L);
                 org.junit.Assert.assertSame("adopt the freshly verified payload", refreshed, afterRefresh.get().prepared());
                 org.junit.Assert.assertSame(refreshedResult, afterRefresh.get().result());
                 long bytes = server.nextBytesServed.get();
@@ -990,6 +994,9 @@ public class ExoOffsetPreloadDeviceTest {
                 assertTrue("HLS first frame must come from preload while new downloads are blocked", nextFrame.await(3, TimeUnit.SECONDS));
                 assertNull("preloaded HLS handoff must not fail", error.get());
                 assertTrue(taken.get().wasUsedByPlayer());
+                AtomicInteger itemCountAfter = new AtomicInteger(-1);
+                main(() -> itemCountAfter.set(engine.get().getPlayer().getMediaItemCount()));
+                assertEquals("seamless playlist switch must leave exactly 1 active item", 1, itemCountAfter.get());
                 assertEquals("no new successful media transfer before first frame", bytes, server.nextBytesServed.get());
                 Log.i(TAG, "HLS_REFRESH_RETAINED bufferedMs=" + taken.get().bufferedMs() + " firstFrameMs=" + frameMs.get()
                         + " newerResolution=" + (taken.get().createdAtMs() == refreshed.created()) + " newMediaBytes=0");

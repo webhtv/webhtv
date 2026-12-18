@@ -2900,8 +2900,12 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (position > 0) mHistory.setPosition(position);
         long duration = nativePlayerDuration(owner);
         if (duration > 0) mHistory.setDuration(duration);
+        beginSeamlessEpisodeTransition();
         var slot = owner.activateOffsetPreloadedVod(key, startMs, metadata);
-        if (slot == null) return false;
+        if (slot == null) {
+            endSeamlessEpisodeTransition();
+            return false;
+        }
         mFlagAdapter.toggle(next);
         setEpisodeAdapter(flag.getEpisodes());
         prepareVodEpisodeUi(flag, next);
@@ -9174,8 +9178,8 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (state == Player.STATE_READY) renewAutoDanmaku();
         switch (state) {
             case Player.STATE_BUFFERING:
-                // 播放器缓冲时始终显示加载动画（转圈+流量），不管 TMDB 内容是否加载完成
-                showProgress();
+                // 播放器缓冲时默认显示加载动画，预载无缝切集短窗内暂缓以避免闪转圈
+                if (!isSeamlessEpisodeTransition()) showProgress();
                 break;
             case Player.STATE_READY:
                 mClock.setCallback(this);

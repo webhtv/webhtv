@@ -248,4 +248,43 @@ public class ExoOffsetPreloaderTest {
         assertTrue(finished.await(1, java.util.concurrent.TimeUnit.SECONDS));
     }
 
+    @Test public void fakeLowDeclaredBitrateIsRaisedByResolutionAndObservedForegroundBitrate() {
+        // 1920x800 HLS declaring 800kbps must not cap 10s preload at 1.25MB (real 2.7Mbps needs ~4.2MB+).
+        int effective = ExoOffsetPreloader.effectivePreloadBitrateBitsPerSecond(800_000, 1920, 800, 2_700_000L);
+        assertTrue("1080p floor + observed bitrate must override fake 800kbps; actual=" + effective, effective >= 3_500_000);
+        int budget = ExoOffsetPreloader.estimatedOffsetPreloadByteBudget(effective, 10_000_000L);
+        assertTrue("10s byte budget must comfortably hold >= 4MB for real 1080p HLS; actual=" + budget, budget >= 4 * 1024 * 1024);
+        // 4K stream gets a higher floor while never exceeding 64MB cap.
+        int uhd = ExoOffsetPreloader.effectivePreloadBitrateBitsPerSecond(800_000, 3840, 2160, 0L);
+        assertTrue("4K floor must be >= 10Mbps; actual=" + uhd, uhd >= 10_000_000);
+        // Audio-only or tiny stream with no observed bitrate preserves the declared bitrate.
+        assertEquals(128_000, ExoOffsetPreloader.effectivePreloadBitrateBitsPerSecond(128_000, 0, 0, 0L));
+        // Observed bitrate higher than floor wins.
+        assertEquals(8_000_000, ExoOffsetPreloader.effectivePreloadBitrateBitsPerSecond(800_000, 1920, 1080, 8_000_000L));
+    }
+
+    @Test public void handoffFastStartBypassesColdStartThresholdOnceWithoutWeakeningRebuffer() {
+        // Delegate simulates AutoLoadControl requiring 8000ms start buffer and 15000ms rebuffer.
+        LoadControl strictForeground = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 50_000, 8_000, 15_000).build();
+        var wrapped = (ExoOffsetPreloader.OffsetPreloadLoadControl)
+                ExoOffsetPreloader.withBoundedOffsetPreloading(strictForeground);
+        wrapped.onPrepared(PlayerId.UNSET);
+        Timeline timeline = new androidx.media3.exoplayer.source.SinglePeriodTimeline(
+                60_000_000L, true, false, false, null, androidx.media3.common.MediaItem.EMPTY);
+        Object uid = timeline.getUidOfPeriod(0);
+        LoadControl.Parameters startupWith3s = new LoadControl.Parameters(
+                PlayerId.UNSET, timeline, new MediaSource.MediaPeriodId(uid),
+                0L, 3_000_000L, 1f, true, false, C.TIME_UNSET, C.TIME_UNSET);
+        LoadControl.Parameters rebufferWith3s = new LoadControl.Parameters(
+                PlayerId.UNSET, timeline, new MediaSource.MediaPeriodId(uid),
+                0L, 3_000_000L, 1f, true, true, C.TIME_UNSET, C.TIME_UNSET);
+        assertFalse("cold start without handoff fast-start obeys 8s threshold", wrapped.shouldStartPlayback(startupWith3s));
+        wrapped.armHandoffFastStart(3_000L, false);
+        assertTrue("preloaded handoff starts immediately with >=1.5s buffered", wrapped.shouldStartPlayback(startupWith3s));
+        assertFalse("one-shot fast-start clears after releasing playback", wrapped.shouldStartPlayback(startupWith3s));
+        wrapped.armHandoffFastStart(3_000L, false);
+        assertFalse("mid-playback rebuffering never uses handoff fast-start", wrapped.shouldStartPlayback(rebufferWith3s));
+        wrapped.onReleased(PlayerId.UNSET);
+    }
 }
