@@ -6,6 +6,7 @@ import android.os.Parcelable;
 import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.config.VodConfig;
@@ -120,8 +121,19 @@ public class Result implements Parcelable {
     private Integer jx;
     @SerializedName("drm")
     private Drm drm;
+    @SerializedName("timeshift")
+    private Timeshift timeshift;
 
     public Result() {
+    }
+
+    @Nullable
+    public Timeshift getTimeshift() {
+        return timeshift;
+    }
+
+    public void setTimeshift(@Nullable Timeshift timeshift) {
+        this.timeshift = timeshift;
     }
 
     protected Result(Parcel in) {

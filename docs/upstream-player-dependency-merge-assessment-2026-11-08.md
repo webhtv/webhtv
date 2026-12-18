@@ -576,3 +576,15 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 - 唯一任务记录：[C-SYNC-SILENT1566-20261216](C-SYNC-SILENT1566-20261216-upstream-merge.md)。
 - 本地基线 `d304ac00d06d7d46cbe934e817594d9254bc1d92`；上游 `f075e5eacede59f77d1469ee96fa7b0b046773ba`；共同祖先 `d5d9ce1215f1cd58ef4f83f05683c9f182ebeb6c`。
 - 状态：已完成本地合入与验收（双端 ARM64 Debug 单测 232/223 通过、治理 36/36 通过、5557/emulator-5556 实机安装与设置/翻译服务弹窗验证通过，0 崩溃）；无原生/依赖改动，未推送。
+
+## C-TV-LIVE-TIMESHIFT — 2026-12-16 JSON 直播时移实施
+
+用户选择显式 JSON timeshift 契约，M3U catchup 仅保留节目回看；实施与验收采用独立原子单元，不依赖上游的大规模控制器或预载改造。
+
+任务记录：[C-TV-LIVE-TIMESHIFT](C-TV-LIVE-TIMESHIFT-live-source.md)。来源为 FongMi/TV `43bf0b0f1d4673a81c815d72df50e547bb4bc4e6` 与 `939747b3f174aef9f9b91e6b7b1a71117104eed2`；基线 `f075e5eacede59f77d1469ee96fa7b0b046773ba`。已完成数据/运行时/双端控制实现、两轮独立只读复审（`ready`）、双 flavor ARM64 Debug Java 编译与定向行为测试（Leanback 134/0/0/4 skipped，Mobile 62/0/0/11 skipped），保留普通直播、EPG、字幕、认证与缓存既有合同；真机播放与真实服务商联调尚未执行。
+
+## C-SYNC-SILENT1566-20261217-LATEST：dev2 同步最新上游
+
+- 唯一任务记录：[C-SYNC-SILENT1566-20261217-LATEST](C-SYNC-SILENT1566-20261217-latest-merge.md)。
+- dev2 基线 `9131ab2d9703d0460faee9f864e968233087bbf2`；上游 `c59f5aaba9d070563f51c4f191aa2b726451ad06`；共同祖先 `9cd615e88825bcd39c66bcdc8d3ee72b3bfcb37e`。
+- 已合入 `dev2` 的 `0c28f316f7faa867d2d66878b7f584040861a62c`，偏移预载、手动选集与直播时移已完成双端定向验证。详见 [beta 交付记录](C-BETA-PR-20261218-playback.md)。

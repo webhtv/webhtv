@@ -3,13 +3,14 @@ package com.fongmi.android.tv.player.engine;
 import com.github.catvod.utils.Auth;
 import android.net.Uri;
 
+import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.bean.Drm;
 import com.fongmi.android.tv.bean.Result;
-import androidx.media3.common.C;
+import com.fongmi.android.tv.bean.Timeshift;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlaybackRoute;
@@ -28,6 +29,12 @@ import java.util.Objects;
 public class PlaySpec {
 
     private transient Auth.Context auth;
+    private Timeshift timeshift;
+
+    @Nullable
+    public Timeshift getTimeshift() {
+        return timeshift;
+    }
 
     public Auth.Context getAuth() {
         return auth;
@@ -55,7 +62,6 @@ public class PlaySpec {
     public static PlaySpec from(Result result, String key, MediaMetadata metadata) {
         String url = result.getRealUrl();
         PlaySpec spec = new PlaySpec(key, url, result.getHeader(), result.getFormat(), result.getDrm(), validSubtitles(result), result.getDanmaku(), metadata).setSource(result, false, false);
-        spec.auth = result.getAuth();
         spec.exoLocalSubtitles = result.getExoLocalSubtitles(url);
         return spec;
     }
@@ -156,6 +162,7 @@ public class PlaySpec {
     private PlaySpec copyWithFormat(String format, Map<String, String> headers) {
         PlaySpec copy = new PlaySpec(key, url, headers, format, drm, subs, danmakus, metadata, false).setSource(parseResult, parseSource, parseUseParse);
         copy.auth = auth;
+        copy.timeshift = timeshift;
         copy.exoLocalSubtitles = exoLocalSubtitles;
         copy.playbackRoute = playbackRoute;
         copy.playbackTraceId = playbackTraceId;
@@ -226,6 +233,8 @@ public class PlaySpec {
     }
 
     private PlaySpec setSource(Result result, boolean parseSource, boolean useParse) {
+        this.auth = result == null ? null : result.getAuth();
+        this.timeshift = result == null ? null : result.getTimeshift();
         this.parseResult = result;
         this.parseSource = parseSource;
         this.parseUseParse = useParse;

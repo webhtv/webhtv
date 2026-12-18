@@ -143,15 +143,26 @@ public class BaseLoader {
     }
 
     public boolean supportsPythonPreload(Site site) {
-        return site.getType() == 3 && isPy(site.getApi());
+        return site != null && site.getType() == 3 && isPy(site.getApi());
+    }
+
+    public boolean supportsJarPreload(Site site) {
+        return site != null && site.getType() == 3 && isCsp(site.getApi());
     }
 
     public static String currentPreloadRevision(Site site) {
+        if (site == null) return null;
         if (site.getType() == 3 && isPy(site.getApi())) {
             PyLoader py = get().owners.pyIfStarted();
             return py != null ? py.currentPreloadRevision(site.getKey(), site.getApi()) : null;
         }
-        if (site.getType() == 4) return PyLoader.digest((site.getApi() + "\n" + site.getExt()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        if (site.getType() == 3 && isCsp(site.getApi())) {
+            String jar = site.getJar() == null ? "" : site.getJar();
+            return PyLoader.digest((site.getApi() + "\n" + site.getExt() + "\n" + jar).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        if (site.getType() == 4 || site.getType() < 3) {
+            return PyLoader.digest((site.getApi() + "\n" + site.getExt()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
         return null;
     }
 

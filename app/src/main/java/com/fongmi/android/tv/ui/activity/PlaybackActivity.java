@@ -256,7 +256,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         pinnedPlaybackKey = null;
     }
 
-    private boolean hasOtherBindingOwner(PlaybackService service) {
+    protected final boolean hasOtherBindingOwner(PlaybackService service) {
         return service != null && service.hasBindingOwner() && !service.isBindingOwner(mBindingReplaced);
     }
 
@@ -676,14 +676,31 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected boolean seekTo(long deltaMs) {
+        if (mService == null || mController == null) return false;
         onSeekStarted();
         long targetMs = Math.max(0, player().getPosition() + deltaMs);
         long durationMs = player().getDuration();
         boolean seekToEnd = durationMs > 0 && targetMs >= durationMs;
-        mController.seekTo(seekToEnd ? durationMs : targetMs);
+        if (seekToEnd && isTimeshiftActive()) {
+            mController.seekToDefaultPosition();
+        } else {
+            mController.seekTo(seekToEnd ? durationMs : targetMs);
+        }
         onSeekDispatched();
         if (!seekToEnd) mController.play();
         return seekToEnd;
+    }
+
+    private boolean isTimeshiftActive() {
+        return mService != null && player().getTimeshift() != null && player().getTimeshift().isActive();
+    }
+
+    private void syncSeekProgressPlayer() {
+        syncSeekProgressPlayer(mService == null ? null : player().getPlayer());
+    }
+
+    private void syncSeekProgressPlayer(Player directPlayer) {
+        getSeekView().setProgressPlayer(isTimeshiftActive() ? null : directPlayer);
     }
 
     protected void startPlayer(String key, Result result, boolean useParse, long timeout, MediaMetadata metadata) {
@@ -831,6 +848,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
                 @Override public void onSeekDispatched() { PlaybackActivity.this.onSeekDispatched(); }
             });
             getSeekView().setDurationFallback(this::getDurationFallbackMs);
+            if (mService != null && isOwner()) syncSeekProgressPlayer();
             onControllerReady(mController);
             mController.addListener(this);
             reconcileControllerReadyState();
@@ -1295,13 +1313,18 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         }
 
         @Override
+        public void onTimeshiftChanged() {
+            if (mService != null && isOwner()) syncSeekProgressPlayer();
+        }
+
+        @Override
         public void onPlayerRebuild(Player player, boolean resetVideoSurface) {
             // 归属必须与「当前引擎是否属于本页面」一致：AUTONEXT-02 之前这里判假的原因是
             // 服务侧用 VE: 选集键起播而页面拿记录键比对（见 PlaybackOwnershipKeys）。判假时
             // 整段被跳过，新引擎永远拿不到 Surface，画面全黑而声音正常。
             if (isOwner()) {
                 nativeOutputPending = player().shouldKeepVideoShutterClosed();
-                getSeekView().setProgressPlayer(player);
+                syncSeekProgressPlayer(player);
                 if (resetVideoSurface) resetVideoSurfaceForDecoderSwitch();
                 setRender();
                 applyResizeMode(requestedAspectMode);
@@ -1505,7 +1528,7 @@ public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
         mService.setSessionActivity(buildSessionIntent());
         mService.setPlaybackForeground(true);
         if (!isRedirect()) mService.setNavigationCallback(getNavigationCallback(), activePlaybackKey());
-        getSeekView().setProgressPlayer(player().getPlayer());
+        syncSeekProgressPlayer();
         // 引擎可能还没吐出总时长，展示层要能用本页记住的这一集时长先顶上。
         player().setDurationFallback(this::getDurationFallbackMs);
         player().setLutAllowed(isLutAllowed());

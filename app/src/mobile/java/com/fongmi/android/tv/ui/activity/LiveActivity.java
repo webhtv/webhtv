@@ -62,6 +62,7 @@ import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.impl.LiveListener;
 import com.fongmi.android.tv.impl.PassListener;
 import com.fongmi.android.tv.model.LiveViewModel;
+import com.fongmi.android.tv.player.PlaybackTrace;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.LiveSourceFallbackPolicy;
 import com.fongmi.android.tv.player.PlayerManager;
@@ -135,6 +136,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     private List<Group> mHides;
     private Map<String, View> mActionButtons;
     private String mPlaybackKey;
+    private String mSeekSession;
     private String mPendingReloadUrl;
     private String mPendingReloadMsg;
     private Channel mChannel;
@@ -991,6 +993,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     }
 
     private void showUI() {
+        cancelSeekPreview();
         if (isEmbeddedLiveUi()) {
             keepLiveMenuVisible();
             setPosition();
@@ -1117,7 +1120,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     }
 
     private void hideWidgetOverlay() {
-        mBinding.widget.seek.setVisibility(View.GONE);
+        cancelSeekPreview();
         mBinding.widget.speed.clearAnimation();
         mBinding.widget.speed.setVisibility(View.GONE);
         mBinding.widget.bright.setVisibility(View.GONE);
@@ -1376,6 +1379,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     private void fetch(EpgData item) {
         App.removeCallbacks(mEndRetry);
+        cancelSeekPreview();
         if (mChannel == null) return;
         App.removeCallbacks(mBufferingTimeout);
         App.post(mBufferingTimeout, LIVE_BUFFERING_TIMEOUT);
@@ -1390,6 +1394,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     private void fetch() {
         App.removeCallbacks(mEndRetry);
+        cancelSeekPreview();
         if (mChannel == null) return;
         App.removeCallbacks(mBufferingTimeout);
         App.post(mBufferingTimeout, LIVE_BUFFERING_TIMEOUT);
@@ -1404,6 +1409,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     }
 
     private void start(Result result) {
+        cancelSeekPreview();
         if (service() == null) {
             mPendingStartResult = result;
             return;
@@ -1588,6 +1594,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     @Override
     protected void onError(String msg) {
         App.removeCallbacks(mBufferingTimeout);
+        cancelSeekPreview();
         Track.delete(player().getKey());
         player().resetTrack();
         player().reset();
@@ -1612,6 +1619,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     @Override
     protected void onReload(String msg) {
+        cancelSeekPreview();
         if (mChannel == null) {
             onError(msg);
             return;
@@ -1626,6 +1634,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     @Override
     protected void onReclaim() {
+        cancelSeekPreview();
         Result result = mViewModel.url().getValue();
         if (result != null) start(result);
     }
@@ -1670,6 +1679,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     @Override
     protected void onPlayingChanged(boolean isPlaying) {
         if (isPlaying) App.removeCallbacks(mBufferingTimeout);
+        if (!isPlaying && isPaused()) cancelSeekPreview();
         if (isPlaying || isPaused()) updatePlayControl(isPlaying);
     }
 
@@ -1713,6 +1723,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     @Override
     public void setLive(Live item) {
+        cancelSeekPreview();
         LiveConfig.get().setHome(item);
         player().reset();
         player().clear();
@@ -1919,10 +1930,12 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     }
 
     private void onPaused() {
+        cancelSeekPreview();
         controller().pause();
     }
 
     private void onPlay() {
+        cancelSeekPreview();
         controller().play();
     }
 
@@ -2013,9 +2026,28 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
         else nextChannel();
     }
 
+    private boolean canSeek() {
+        return service() != null && controller() != null && !isFinishing() && !isDestroyed() && !isPlaybackExiting() && !isRedirect() && isOwner()
+                && !player().isEmpty() && player().canSeek();
+    }
+
+    private String getSeekSession() {
+        return service() == null ? PlaybackTrace.NONE : player().getPlaybackTraceId();
+    }
+
+    private void cancelSeekPreview() {
+        mSeekSession = null;
+        if (mBinding != null) mBinding.widget.seek.setVisibility(View.GONE);
+    }
+
     @Override
     public void onSeeking(long time) {
-        if (player().isLive()) return;
+        String session = getSeekSession();
+        if (!canSeek() || session == null || PlaybackTrace.NONE.equals(session)) {
+            cancelSeekPreview();
+            return;
+        }
+        mSeekSession = session;
         mBinding.widget.action.setImageResource(time > 0 ? R.drawable.ic_widget_forward : R.drawable.ic_widget_rewind);
         mBinding.widget.time.setText(player().getPositionTime(time));
         mBinding.widget.seek.setVisibility(View.VISIBLE);
@@ -2024,7 +2056,9 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     @Override
     public void onSeekEnd(long time) {
-        if (player().isLive()) return;
+        String session = mSeekSession;
+        cancelSeekPreview();
+        if (session == null || PlaybackTrace.NONE.equals(session) || !canSeek() || !session.equals(getSeekSession())) return;
         seekTo(time);
     }
 
@@ -2133,6 +2167,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
         // PiP 窗口里也要按当前模式重算状态栏占位，否则嵌入式高度会把 video 往下挤。
         applyStatusBarInset();
         if (isInPictureInPictureMode) {
+            cancelSeekPreview();
             dismissLiveControlDialog();
             hideControl();
             hideInfo();
@@ -2438,6 +2473,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     @Override
     protected void onStop() {
         cancelPendingLivePiP(true);
+        cancelSeekPreview();
         super.onStop();
         if (mOsd != null) mOsd.stop();
         if (!isAudioOnly()) setStop(true);
@@ -2455,6 +2491,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     @Override
     protected void onDestroy() {
         cancelPendingLivePiP(false);
+        cancelSeekPreview();
         clearArtworkTarget();
         Source.get().exit();
         App.removeCallbacks(mR1, mR2, mR3);
