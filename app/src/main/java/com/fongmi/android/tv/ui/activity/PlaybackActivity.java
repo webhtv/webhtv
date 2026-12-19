@@ -1405,7 +1405,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         // 布尔值，不触碰视图也不再读 controller，越权观感与早退后的既有逻辑无关。
         PluginHostEvents.playbackPlaying(this, isPlaying);
         Player current = currentPlaybackPlayer();
-        if (current == null || current.isPlaying() != isPlaying) return;
+        if (current == null) return;
+        Player stateSource = mController != null ? mController : current;
+        if (stateSource.isPlaying() != isPlaying) return;
         syncShutter();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "playing changed isPlaying=%s state=%d %s", isPlaying, mController == null ? -1 : mController.getPlaybackState(), lifecycleState());
         onPlayingChanged(isPlaying);
