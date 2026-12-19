@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subtitle_translate_action">字幕翻译</string>
+    <string name="translation_player_title">字幕翻译</string>
+    <string name="translation_player_target_language">目标语言</string>
+    <string name="translation_player_whole_section">整轨翻译（外挂字幕）</string>
+    <string name="translation_player_whole_primary">整轨翻译主字幕：%1$s</string>
+    <string name="translation_player_whole_secondary">整轨翻译副字幕：%1$s</string>
+    <string name="translation_player_whole_empty">当前没有可整轨翻译的外挂字幕轨。</string>
+    <string name="translation_player_live_section">实时逐句翻译</string>
+    <string name="translation_player_live_primary">实时翻译主字幕</string>
+    <string name="translation_player_live_secondary">实时翻译副字幕</string>
+    <string name="translation_player_live_unavailable">当前没有可用于实时翻译的文本字幕轨。</string>
+    <string name="translation_player_status_whole">正在翻译 %1$d / %2$d</string>
+    <string name="translation_player_status_service">%1$s · %2$s</string>
+    <string name="translation_player_status_whole_pending">正在翻译字幕…</string>
+    <string name="translation_player_status_live">实时翻译中（%1$s）· %2$s</string>
+    <string name="translation_player_status_live_pending">实时翻译中（%1$s）…</string>
+    <string name="translation_player_stop">停止翻译</string>
+    <string name="translation_player_export">导出译文字幕</string>
+    <string name="translation_player_export_success">已保存到下载目录：%1$s</string>
+    <string name="translation_player_export_failed">导出译文字幕失败，请稍后重试。</string>
+    <string name="translation_player_settings">翻译服务设置</string>
+    <string name="translation_player_no_service">暂无可用翻译服务，请先前往设置配置。</string>
+</resources>

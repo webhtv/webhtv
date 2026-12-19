@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subtitle_content_action">Subtitle content</string>
+    <string name="subtitle_content_title">Subtitle content</string>
+    <string name="subtitle_content_search_hint">Filter subtitle text</string>
+    <string name="subtitle_content_clear">Clear filter</string>
+    <string name="subtitle_content_following">Following</string>
+    <string name="subtitle_content_browsing">Browsing</string>
+    <string name="subtitle_content_retry">Retry</string>
+    <string name="subtitle_content_loading">Loading subtitle content…</string>
+    <string name="subtitle_content_no_track">No subtitle selected</string>
+    <string name="subtitle_content_unsupported">Only external text subtitles can be browsed</string>
+    <string name="subtitle_content_empty">No subtitle lines available</string>
+    <string name="subtitle_content_load_failed">Failed to load subtitles. Tap to retry.</string>
+    <string name="subtitle_content_no_match">No matching subtitles</string>
+    <string name="subtitle_content_count">%1$d lines</string>
+    <string name="subtitle_content_count_filtered">%1$d / %2$d</string>
+</resources>

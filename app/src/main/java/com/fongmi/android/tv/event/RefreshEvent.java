@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.event;
 
+import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
 
 import org.greenrobot.eventbus.EventBus;
@@ -12,6 +13,14 @@ public class RefreshEvent {
 
     public static void home() {
         EventBus.getDefault().post(new RefreshEvent(Type.HOME));
+    }
+
+    public static void homeContent(String siteKey) {
+        EventBus.getDefault().post(new HomeContent(siteKey));
+    }
+
+    public static void homeContentLoaded(String siteKey, Result result) {
+        EventBus.getDefault().post(new HomeContentLoaded(siteKey, result));
     }
 
     public static void category() {
@@ -28,6 +37,10 @@ public class RefreshEvent {
 
     public static void size() {
         EventBus.getDefault().post(new RefreshEvent(Type.SIZE));
+    }
+
+    public static void uiScale() {
+        EventBus.getDefault().post(new RefreshEvent(Type.UI_SCALE));
     }
 
     public static void theme() {
@@ -50,6 +63,16 @@ public class RefreshEvent {
         EventBus.getDefault().post(new RefreshEvent(Type.PLAYER));
     }
 
+    /**
+     * Signals that cache contents changed (for example a cleanup finished).
+     *
+     * <p>Cache surfaces such as the settings row only re-read the inventory when told to, so
+     * without this event a cleanup result stays invisible until the screen is left and re-entered.</p>
+     */
+    public static void cache() {
+        EventBus.getDefault().post(new RefreshEvent(Type.CACHE));
+    }
+
     public static void subtitle(String path) {
         EventBus.getDefault().post(new RefreshEvent(Type.SUBTITLE, path));
     }
@@ -59,7 +82,27 @@ public class RefreshEvent {
     }
 
     public static void vod(Vod vod) {
-        EventBus.getDefault().post(new RefreshEvent(Type.VOD, vod));
+        EventBus.getDefault().post(new RefreshEvent(Type.VOD_CORE, vod));
+    }
+
+    public static void vodCore(Vod vod) {
+        EventBus.getDefault().post(new RefreshEvent(Type.VOD_CORE, vod));
+    }
+
+    public static void vodRecommendations(Vod vod) {
+        EventBus.getDefault().post(new RefreshEvent(Type.VOD_RECOMMENDATIONS, vod));
+    }
+
+    public static void vodPersonal(Vod vod) {
+        EventBus.getDefault().post(new RefreshEvent(Type.VOD_PERSONAL, vod));
+    }
+
+    public static void vodEpisodeTitles(Vod vod) {
+        EventBus.getDefault().post(new RefreshEvent(Type.VOD_EPISODE_TITLES, vod));
+    }
+
+    public static void vodRelatedVideos(Vod vod) {
+        EventBus.getDefault().post(new RefreshEvent(Type.VOD_RELATED_VIDEOS, vod));
     }
 
     private RefreshEvent(Type type) {
@@ -88,7 +131,17 @@ public class RefreshEvent {
         return vod;
     }
 
+    public record HomeContent(String siteKey) {
+
+        public boolean matchesSite(String key) {
+            return siteKey == null || siteKey.isEmpty() || siteKey.equals(key);
+        }
+    }
+
+    public record HomeContentLoaded(String siteKey, Result result) {}
+
     public enum Type {
-        HOME, CATEGORY, HISTORY, KEEP, SIZE, THEME, LANGUAGE, LIVE, DETAIL, PLAYER, SUBTITLE, DANMAKU, VOD
+        HOME, CATEGORY, HISTORY, KEEP, SIZE, UI_SCALE, THEME, LANGUAGE, LIVE, DETAIL, PLAYER, SUBTITLE, DANMAKU,
+        VOD, VOD_CORE, VOD_RECOMMENDATIONS, VOD_PERSONAL, VOD_EPISODE_TITLES, VOD_RELATED_VIDEOS, CACHE
     }
 }

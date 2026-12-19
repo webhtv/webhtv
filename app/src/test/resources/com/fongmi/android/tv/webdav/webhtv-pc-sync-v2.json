@@ -1,0 +1,53 @@
+{
+  "format": "webhtv-pc-sync",
+  "version": 2,
+  "subscriptions": {
+    "cf98a2716447279355dd28bb07676a831c2d25c452d179392871c9ea100e4bcc": {
+      "url": "https://Media.Example.com/catalog.json",
+      "name": "可移植来源",
+      "updatedAt": 1730000000300
+    }
+  },
+  "preferences": {
+    "enabled": true,
+    "textScale": 1.25,
+    "opacity": 0.8,
+    "updatedAt": 1730000000400
+  },
+  "history": {
+    "Y2Y5OGEyNzE2NDQ3Mjc5MzU1ZGQyOGJiMDc2NzZhODMxYzJkMjVjNDUyZDE3OTM5Mjg3MWM5ZWExMDBlNGJjYw==:56uZ54K5Os6x:dm9kLTc=:57q_6Lev:MWQ5OTYxODE2MTQ4YTQ5YTcxYzkyMGY2Yjg3NmI0N2M4MTdjYjFmNDAzZGU1Mzg1NGQ1MzYzNDhlMjRjYzk3OA==": {
+      "sourceDigest": "cf98a2716447279355dd28bb07676a831c2d25c452d179392871c9ea100e4bcc",
+      "siteKey": "站点:α",
+      "vodId": "vod-7",
+      "vodName": "雪夜",
+      "flag": "线路",
+      "episodeName": "第七集",
+      "episodeId": "1d9961816148a49a71c920f6b876b47c817cb1f403de53854d536348e24cc978",
+      "positionMs": 123456,
+      "durationMs": 2734000,
+      "updatedAt": 1730000000123,
+      "completed": false,
+      "vodPic": "https://images.example.com/snow.jpg",
+      "vodYear": "2024",
+      "tmdbId": 12345,
+      "mediaType": "tv"
+    }
+  },
+  "favorites": {
+    "dm9k:56uZ54K5Os6x:dm9kLTc=": {
+      "kind": "vod",
+      "siteKey": "站点:α",
+      "targetId": "vod-7",
+      "title": "雪夜",
+      "subtitle": "第七集",
+      "vodPic": "https://images.example.com/snow.jpg",
+      "updatedAt": 1730000000200
+    }
+  },
+  "historyTombstones": {
+    "Y2Y5OGEyNzE2NDQ3Mjc5MzU1ZGQyOGJiMDc2NzZhODMxYzJkMjVjNDUyZDE3OTM5Mjg3MWM5ZWExMDBlNGJjYw==:56uZ54K5Os6x:dm9kLTg=::": 1730000000500
+  },
+  "favoriteTombstones": {
+    "dm9k:56uZ54K5Os6x:dm9kLTg=": 1730000000600
+  }
+}

@@ -90,36 +90,58 @@ if [[ ! -s "$assessment" ]]; then
 else
   pass "$assessment exists"
 
-  latest_checkpoint="$(rg '^## (检查点|Checkpoint) ' "$assessment" | tail -n 1 || true)"
+  latest_checkpoint="$(grep -E '^## (检查点|Checkpoint) ' "$assessment" | tail -n 1 || true)"
   if [[ -n "$latest_checkpoint" ]]; then
     printf 'Latest checkpoint: %s\n' "$latest_checkpoint"
   else
     fail "no checkpoint heading found in $assessment"
   fi
 
-  if rg -q '恢复锚点|Recovery anchor|Rollback anchor' "$assessment"; then
+  if grep -Eq '恢复锚点|Recovery anchor|Rollback anchor' "$assessment"; then
     pass "recovery/rollback anchor is present"
   else
     fail "no recovery/rollback anchor found in $assessment"
   fi
 
-  if rg -q '下一步|Next action' "$assessment"; then
+  if grep -Eq '下一步|Next action' "$assessment"; then
     pass "next action is present"
   else
     fail "no next action found in $assessment"
   fi
 
-  full_commit_count="$( { rg -o '[0-9a-fA-F]{40}' "$assessment" || true; } | tr 'A-F' 'a-f' | sort -u | wc -l | tr -d ' ')"
+  full_commit_count="$( { grep -Eo '[0-9a-fA-F]{40}' "$assessment" || true; } | tr 'A-F' 'a-f' | sort -u | wc -l | tr -d ' ')"
   printf 'Unique full commit IDs recorded: %s\n' "$full_commit_count"
   if [[ "$full_commit_count" == "0" ]]; then
     fail "assessment contains no full 40-character commit IDs"
+  fi
+
+  plans_refs="$(grep -En 'plans/[^[:space:])`"]+' "$assessment" || true)"
+  if [[ -n "$plans_refs" ]]; then
+    fail "assessment references parallel plans/ file(s); put task plans inside docs/<TASK-ID>-<slug>.md"
+    printf '%s\n' "$plans_refs" >&2
+  else
+    pass "no parallel plans/ references in $assessment"
+  fi
+
+  assessment_dir="$(dirname "$assessment")"
+  missing_links=0
+  while IFS= read -r rel_md; do
+    [[ -n "$rel_md" ]] || continue
+    [[ "$rel_md" == http://* || "$rel_md" == https://* ]] && continue
+    if [[ ! -f "$assessment_dir/$rel_md" ]]; then
+      fail "broken markdown link in $assessment: $rel_md"
+      missing_links=$((missing_links + 1))
+    fi
+  done < <({ grep -Eo ']\([^)#]+\.md' "$assessment" || true; } | sed 's/^](//' | sort -u)
+  if ((missing_links == 0)); then
+    pass "all local markdown links in $assessment resolve"
   fi
 
   if [[ -n "$required_commits" ]]; then
     while IFS= read -r commit; do
       if [[ ! "$commit" =~ ^[0-9a-fA-F]{40}$ ]]; then
         fail "required commit is not a full 40-character hash: $commit"
-      elif rg -q --fixed-strings "$commit" "$assessment"; then
+      elif grep -Fq -- "$commit" "$assessment"; then
         pass "required commit is recorded: $commit"
       else
         fail "required commit is missing from $assessment: $commit"
@@ -144,13 +166,22 @@ else
   printf '%s\n' "$cached_diff_check_output" >&2
 fi
 
-text_whitespace_output="$(rg -n '[[:blank:]]+$' \
+whitespace_targets=()
+for target in \
   AGENTS.md \
   .codex/skills/upstream-integration-governor/SKILL.md \
   .codex/skills/upstream-integration-governor/agents/openai.yaml \
   .codex/skills/upstream-integration-governor/references \
   .codex/skills/upstream-integration-governor/scripts \
-  "$assessment" || true)"
+  "$assessment"; do
+  if [[ -e "$target" ]]; then
+    whitespace_targets+=("$target")
+  fi
+done
+text_whitespace_output=""
+if ((${#whitespace_targets[@]} > 0)); then
+  text_whitespace_output="$(grep -rnEI '[[:blank:]]+$' "${whitespace_targets[@]}" || true)"
+fi
 if [[ -z "$text_whitespace_output" ]]; then
   pass "governance and assessment text has no trailing whitespace"
 else

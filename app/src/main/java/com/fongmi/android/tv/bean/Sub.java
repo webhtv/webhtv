@@ -1,7 +1,5 @@
 package com.fongmi.android.tv.bean;
 
-import android.text.TextUtils;
-
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
@@ -34,6 +32,25 @@ public class Sub {
         return sub;
     }
 
+    public static Sub from(String name, String url) {
+        Sub sub = new Sub();
+        sub.url = url;
+        sub.name = name;
+        sub.flag = C.SELECTION_FLAG_FORCED;
+        sub.format = com.fongmi.android.tv.utils.SubtitleFile.getMimeType(name, UrlUtil.path(url));
+        return sub;
+    }
+
+    public static Sub from(String name, String url, String lang, String format) {
+        Sub sub = new Sub();
+        sub.name = name;
+        sub.url = url;
+        sub.lang = lang;
+        sub.format = format;
+        sub.flag = C.SELECTION_FLAG_FORCED;
+        return sub;
+    }
+
     public static Sub create(String name, String url, String lang, String format) {
         Sub sub = new Sub();
         sub.name = name;
@@ -43,20 +60,24 @@ public class Sub {
         return sub;
     }
 
+    public boolean isEmpty() {
+        return url == null || url.isEmpty();
+    }
+
     public String getUrl() {
-        return TextUtils.isEmpty(url) ? "" : url;
+        return isEmpty(url) ? "" : url;
     }
 
     public String getName() {
-        return TextUtils.isEmpty(name) ? "" : name;
+        return isEmpty(name) ? "" : name;
     }
 
     public String getLang() {
-        return TextUtils.isEmpty(lang) ? "" : lang;
+        return isEmpty(lang) ? "" : lang;
     }
 
     public String getFormat() {
-        return TextUtils.isEmpty(format) ? "" : format;
+        return isEmpty(format) ? "" : format;
     }
 
     public int getFlag() {
@@ -69,6 +90,10 @@ public class Sub {
 
     public boolean isForced() {
         return (flag & C.SELECTION_FLAG_FORCED) != 0;
+    }
+
+    private boolean isEmpty(String value) {
+        return value == null || value.length() == 0;
     }
 
     public void setFlag(int flag) {

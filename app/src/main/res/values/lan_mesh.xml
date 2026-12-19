@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lan_mesh_title">LAN Mesh Share</string>
+    <string name="lan_mesh_summary_off">Not joined</string>
+    <string name="lan_mesh_summary_paused">Paused (Incognito)</string>
+    <string name="lan_mesh_summary_disabled">Disabled · %1$s</string>
+    <string name="lan_mesh_summary_active">Active · %1$d online</string>
+    <string name="lan_mesh_notification_running">LAN mesh node active</string>
+    <string name="lan_mesh_notification_group">Group %1$s · %2$d online</string>
+    <string name="lan_mesh_subtitle">Peer-to-peer encrypted sync across devices on the same LAN. No central server required.</string>
+    <string name="lan_mesh_enabled">Enable LAN mesh sharing</string>
+    <string name="lan_mesh_persistent">Keep node online in background (recommended for TV)</string>
+    <string name="lan_mesh_coexistence_banner">Coexisting with WebDAV: shared causal vector clocks prevent duplicate uploads.</string>
+    <string name="lan_mesh_file_perm_warning">Storage permission not granted: only database records sync until file access is enabled.</string>
+    <string name="lan_mesh_group_section">Sync Group &amp; Pairing</string>
+    <string name="lan_mesh_group_name_hint">Group name (e.g. Home)</string>
+    <string name="lan_mesh_passphrase_hint">Passphrase (at least 8 chars) or 43-char Invite Key</string>
+    <string name="lan_mesh_create_group">Create New Group</string>
+    <string name="lan_mesh_join_passphrase">Join by Passphrase</string>
+    <string name="lan_mesh_join_invite_key">Join by Invite Key</string>
+    <string name="lan_mesh_scan_qr">Scan Group QR</string>
+    <string name="lan_mesh_copy_invite">Copy Invite Key</string>
+    <string name="lan_mesh_leave_group">Leave Group (Keep Local Data)</string>
+    <string name="lan_mesh_invite_copied">Invite key copied (share only over trusted channels)</string>
+    <string name="lan_mesh_group_info">Group: %1$s · ID: %2$s · Port: %3$d</string>
+    <string name="lan_mesh_peers_section">LAN Peers</string>
+    <string name="lan_mesh_peers_empty">No authenticated peers yet. Open the app on another device in the same group or add its LAN IP.</string>
+    <string name="lan_mesh_peer_online">Online</string>
+    <string name="lan_mesh_peer_offline">Offline</string>
+    <string name="lan_mesh_manual_host_hint">Manual peer IP:Port (e.g. 192.168.1.20:9978)</string>
+    <string name="lan_mesh_add_peer">Add Peer &amp; Sync</string>
+    <string name="lan_mesh_modules_section">Synced Modules (Independent from WebDAV)</string>
+    <string name="lan_mesh_save">Save Settings</string>
+    <string name="lan_mesh_sync_now">Sync Now</string>
+    <string name="lan_mesh_close">Close</string>
+    <string name="lan_mesh_last_sync">Last sync: %1$s · Received %2$d / Deleted %3$d / Files %4$d</string>
+    <string name="lan_mesh_never">Last sync: Never</string>
+    <string name="lan_mesh_scan_unavailable">QR scanner unavailable on this device</string>
+    <string name="lan_mesh_joined_qr">Joined group %1$s via QR</string>
+    <string name="lan_mesh_left_done">Left sync group; local data preserved</string>
+    <string name="lan_mesh_confirm_join">Review the group “%1$s” and selected data, then choose Join by Invite Key.</string>
+    <string name="lan_mesh_invalid_invite">Invalid group invitation</string>
+    <string name="lan_mesh_web_setup_title">Configure via Phone / Browser</string>
+    <string name="lan_mesh_web_setup_hint">Scan with your phone browser or open the address below to set up LAN Sharing without typing on TV:</string>
+    <string name="lan_mesh_pair_qr_hint">Group pairing QR (scan from another WebHTV app → LAN Sharing → Scan QR to Join)</string>
+</resources>

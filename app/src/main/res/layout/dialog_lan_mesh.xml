@@ -1,0 +1,402 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scrollView"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/shape_one_key_sync_dialog"
+    android:descendantFocusability="afterDescendants"
+    android:fillViewport="true"
+    android:focusable="false"
+    android:focusableInTouchMode="false"
+    android:importantForAutofill="noExcludeDescendants"
+    android:saveEnabled="false">
+
+    <androidx.appcompat.widget.LinearLayoutCompat
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp"
+        android:saveEnabled="false">
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/lan_mesh_title"
+            android:textColor="@color/webhtv_color_on_surface"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/lan_mesh_subtitle"
+            android:textColor="@color/webhtv_color_on_surface_variant"
+            android:textSize="14sp" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/coexistenceBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/lan_mesh_coexistence_banner"
+            android:textColor="@color/webhtv_color_primary"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/filePermissionWarning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/lan_mesh_file_perm_warning"
+            android:textColor="@color/webhtv_color_warning"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.checkbox.MaterialCheckBox
+            android:id="@+id/enabled"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:saveEnabled="false"
+            android:text="@string/lan_mesh_enabled"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
+            app:buttonTint="@color/dialog_checkbox_tint" />
+
+        <com.google.android.material.checkbox.MaterialCheckBox
+            android:id="@+id/persistent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:saveEnabled="false"
+            android:text="@string/lan_mesh_persistent"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
+            app:buttonTint="@color/dialog_checkbox_tint" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/groupInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/webhtv_color_on_surface"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/qrCode"
+            android:layout_width="168dp"
+            android:layout_height="168dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="10dp"
+            android:contentDescription="@string/lan_mesh_group_section"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/pairQrHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_horizontal"
+            android:text="@string/lan_mesh_pair_qr_hint"
+            android:textColor="@color/webhtv_color_on_surface_variant"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/webSetupSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@color/webhtv_color_surface_container"
+            android:orientation="vertical"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/lan_mesh_web_setup_title"
+                android:textColor="@color/webhtv_color_on_surface"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/lan_mesh_web_setup_hint"
+                android:textColor="@color/webhtv_color_on_surface_variant"
+                android:textSize="12sp" />
+
+            <ImageView
+                android:id="@+id/webSetupQr"
+                android:layout_width="148dp"
+                android:layout_height="148dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="8dp"
+                android:contentDescription="@string/lan_mesh_web_setup_title" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/webSetupUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_horizontal"
+                android:textColor="@color/webhtv_color_primary"
+                android:textIsSelectable="false"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </androidx.appcompat.widget.LinearLayoutCompat>
+
+        <com.google.android.material.textview.MaterialTextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="@string/lan_mesh_group_section"
+            android:textColor="@color/webhtv_color_on_surface"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <androidx.appcompat.widget.AppCompatEditText
+            android:id="@+id/groupName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
+            android:hint="@string/lan_mesh_group_name_hint"
+            android:imeOptions="flagNoPersonalizedLearning|actionNext"
+            android:importantForAutofill="noExcludeDescendants"
+            android:inputType="text"
+            android:minHeight="48dp"
+            android:nextFocusDown="@id/passphrase"
+            android:nextFocusUp="@id/persistent"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:saveEnabled="false"
+            android:singleLine="true"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
+            android:textColorHint="@color/webhtv_color_on_surface_variant" />
+
+        <androidx.appcompat.widget.AppCompatEditText
+            android:id="@+id/passphrase"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
+            android:hint="@string/lan_mesh_passphrase_hint"
+            android:imeOptions="flagNoPersonalizedLearning|actionDone"
+            android:importantForAutofill="noExcludeDescendants"
+            android:inputType="textPassword"
+            android:minHeight="48dp"
+            android:nextFocusDown="@id/createGroup"
+            android:nextFocusUp="@id/groupName"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:saveEnabled="false"
+            android:singleLine="true"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
+            android:textColorHint="@color/webhtv_color_on_surface_variant" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/createGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_create_group"
+            android:textColor="@color/dialog_primary_button_text"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/joinPassphrase"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_join_passphrase"
+            android:textColor="@color/dialog_primary_button_text"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/joinInviteKey"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_join_invite_key"
+            android:textColor="@color/dialog_primary_button_text"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scanQr"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_scan_qr"
+            android:textColor="@color/dialog_primary_button_text"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/copyInvite"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_copy_invite"
+            android:textColor="@color/dialog_primary_button_text"
+            android:visibility="gone"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/leaveGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_leave_group"
+            android:textColor="@color/dialog_primary_button_text"
+            android:visibility="gone"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/lan_mesh_peers_section"
+            android:textColor="@color/webhtv_color_on_surface"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/peersText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/lan_mesh_peers_empty"
+            android:textColor="@color/webhtv_color_on_surface_variant"
+            android:textSize="14sp" />
+
+        <androidx.appcompat.widget.AppCompatEditText
+            android:id="@+id/manualPeer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/selector_lan_mesh_checkbox_focus"
+            android:hint="@string/lan_mesh_manual_host_hint"
+            android:imeOptions="flagNoPersonalizedLearning|actionDone"
+            android:importantForAutofill="noExcludeDescendants"
+            android:inputType="textUri"
+            android:minHeight="48dp"
+            android:nextFocusDown="@id/addPeer"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:saveEnabled="false"
+            android:singleLine="true"
+            android:textColor="@color/selector_lan_mesh_checkbox_text"
+            android:textColorHint="@color/webhtv_color_on_surface_variant" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/addPeer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_add_peer"
+            android:textColor="@color/dialog_primary_button_text"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/lan_mesh_modules_section"
+            android:textColor="@color/webhtv_color_on_surface"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/selectAll" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_select_all" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/config" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_config" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/history" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_history" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/keep" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_keep" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/tracks" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_tracks" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/devices" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_devices" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/search" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_search" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/webHome" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_web_home" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/settings" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_settings" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/spider" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_spider" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/loginState" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_login_state" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/remoteRelay" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_remote_relay" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/mpvConfig" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_mpv_config" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+        <com.google.android.material.checkbox.MaterialCheckBox android:id="@+id/wallpaper" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:focusable="true" android:background="@drawable/selector_lan_mesh_checkbox_focus" android:saveEnabled="false" android:text="@string/webdav_wallpaper" android:textColor="@color/selector_lan_mesh_checkbox_text" app:buttonTint="@color/dialog_checkbox_tint" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/historyWarning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/webdav_history_disabled"
+            android:textColor="@color/webhtv_color_warning"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/lastSync"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/lan_mesh_never"
+            android:textColor="@color/webhtv_color_on_surface"
+            android:textSize="14sp" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/webhtv_color_on_surface"
+            android:textSize="14sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/save"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_save"
+            android:textColor="@color/dialog_primary_button_text"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/syncNow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_sync_now"
+            android:textColor="@color/dialog_primary_button_text"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/close"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:minHeight="48dp"
+            android:text="@string/lan_mesh_close"
+            android:textColor="@color/dialog_primary_button_text"
+            app:backgroundTint="@color/dialog_primary_button_bg" />
+
+    </androidx.appcompat.widget.LinearLayoutCompat>
+</androidx.core.widget.NestedScrollView>

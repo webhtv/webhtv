@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.widget.Toast;
 
@@ -15,7 +16,7 @@ import androidx.core.content.ContextCompat;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.databinding.ViewProgressBinding;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 
 public class Notify {
 
@@ -32,9 +33,19 @@ public class Notify {
         return Loader.INSTANCE;
     }
 
+    private static Context notificationContext() {
+        Context base = App.get().getBaseContext();
+        // A fresh context keeps the notification service from caching App's hooked identity.
+        return base.createConfigurationContext(base.getResources().getConfiguration());
+    }
+
     public static void createChannel() {
-        NotificationManagerCompat notifyMgr = NotificationManagerCompat.from(App.get());
-        notifyMgr.createNotificationChannel(new NotificationChannelCompat.Builder(DEFAULT, NotificationManagerCompat.IMPORTANCE_LOW).setName("TV").build());
+        try {
+            NotificationManagerCompat notifyMgr = NotificationManagerCompat.from(notificationContext());
+            notifyMgr.createNotificationChannel(new NotificationChannelCompat.Builder(DEFAULT, NotificationManagerCompat.IMPORTANCE_LOW).setName("TV").build());
+        } catch (SecurityException e) {
+            Log.w("Notify", "Notification channel creation denied", e);
+        }
     }
 
     public static String getError(int resId, Throwable e) {
@@ -43,8 +54,13 @@ public class Notify {
     }
 
     public static void show(Notification notification) {
-        if (ContextCompat.checkSelfPermission(App.get(), Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
-        NotificationManagerCompat.from(App.get()).notify(ID, notification);
+        try {
+            Context context = notificationContext();
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+            NotificationManagerCompat.from(context).notify(ID, notification);
+        } catch (SecurityException e) {
+            Log.w("Notify", "Notification posting denied", e);
+        }
     }
 
     public static void show(int resId) {
@@ -76,7 +92,7 @@ public class Notify {
 
     private void create(Context context) {
         ViewProgressBinding binding = ViewProgressBinding.inflate(LayoutInflater.from(context));
-        mDialog = new MaterialAlertDialogBuilder(context).setView(binding.getRoot()).create();
+        mDialog = new WebHtvAlertDialogBuilder(context).setView(binding.getRoot()).create();
         mDialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         mDialog.show();
     }

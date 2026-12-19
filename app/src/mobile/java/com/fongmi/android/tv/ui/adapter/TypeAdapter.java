@@ -13,6 +13,7 @@ import com.fongmi.android.tv.databinding.AdapterTypeBinding;
 import com.fongmi.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
@@ -38,29 +39,33 @@ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
     }
 
     public void clear() {
+        setItems(Result.empty());
+    }
+
+    public void setItems(Result result) {
         mItems.clear();
+        mItems.addAll(result.getTypes());
+        if (!result.getList().isEmpty()) mItems.add(0, home());
+        selectItem(0);
         notifyDataSetChanged();
     }
 
-    public void addAll(Result result) {
-        mItems.addAll(result.getTypes());
-        if (!result.getList().isEmpty()) mItems.add(0, home());
-        if (!mItems.isEmpty()) mItems.get(0).setSelected(true);
-        notifyDataSetChanged();
+    private void selectItem(int position) {
+        for (int i = 0; i < mItems.size(); i++) mItems.get(i).setSelected(i == position);
     }
 
     public void setSelected(int position) {
-        for (Class item : mItems) item.setSelected(false);
-        mItems.get(position).setSelected(true);
+        if (position < 0 || position >= mItems.size()) return;
+        selectItem(position);
         notifyItemRangeChanged(0, mItems.size());
+    }
+
+    public List<Class> getItems() {
+        return Collections.unmodifiableList(mItems);
     }
 
     public Class get(int position) {
         return mItems.get(position);
-    }
-
-    public List<Class> getItems() {
-        return mItems;
     }
 
     @Override

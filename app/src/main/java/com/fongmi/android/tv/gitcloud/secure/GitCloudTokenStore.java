@@ -88,6 +88,52 @@ public final class GitCloudTokenStore {
         return count;
     }
 
+    public static synchronized JsonObject exportTokensStrict() throws Exception {
+        JsonObject result = new JsonObject();
+        int failures = 0;
+        for (Map.Entry<String, ?> entry : prefs().getAll().entrySet()) {
+            try {
+                if (TextUtils.isEmpty(entry.getKey()) || !(entry.getValue() instanceof String)) throw new java.io.IOException("Invalid token entry");
+                result.addProperty(entry.getKey(), decryptStrict(App.get(), (String) entry.getValue()));
+            } catch (Exception error) { failures++; }
+        }
+        if (failures != 0) throw new java.io.IOException("Git token export failed for " + failures + " entries; repair account credentials");
+        return result;
+    }
+
+    public static synchronized boolean applyTokenStrict(String name, String expected, String replacement) throws Exception {
+        return applyTokenStrict(name, expected, replacement, () -> true);
+    }
+
+    public static synchronized boolean applyTokenStrict(String name, String expected, String replacement, java.util.function.BooleanSupplier allowed) throws Exception {
+        if (TextUtils.isEmpty(name)) throw new java.io.IOException("Invalid token identity");
+        SharedPreferences store = prefs();
+        Object observed = store.getAll().get(name);
+        if (observed != null && !(observed instanceof String)) throw new java.io.IOException("Invalid local token");
+        String current;
+        try { current = observed == null ? null : decryptStrict(App.get(), (String) observed); }
+        catch (Exception error) { throw new java.io.IOException("Git token decryption failed for 1 entry", error); }
+        if (!java.util.Objects.equals(expected, current)) return false;
+        String encrypted;
+        try { encrypted = replacement == null ? null : encrypt(App.get(), replacement); }
+        catch (Exception error) { throw new java.io.IOException("Git token re-encryption failed for 1 entry", error); }
+        if (!java.util.Objects.equals(observed, store.getAll().get(name))) return false;
+        SharedPreferences.Editor edit = store.edit();
+        if (replacement == null) edit.remove(name); else edit.putString(name, encrypted);
+        if (!allowed.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("WebDAV token apply canceled");
+        if (!edit.commit()) throw new java.io.IOException("Git token commit failed for 1 entry");
+        Object after = store.getAll().get(name);
+        if (replacement == null) return after == null;
+        return after instanceof String && replacement.equals(decryptStrict(App.get(), (String) after));
+    }
+
+    private static String decryptStrict(Context context, String value) throws Exception {
+        boolean local = value.startsWith(LOCAL_PREFIX);
+        byte[] bytes = Base64.decode(local ? value.substring(LOCAL_PREFIX.length()) : value, Base64.DEFAULT);
+        if (bytes.length < IV_BYTES + TAG_BITS / 8) throw new java.io.IOException("Malformed encrypted Git token");
+        return decrypt(context, value);
+    }
+
     private static SharedPreferences prefs() {
         return App.get().getSharedPreferences(PREF, Context.MODE_PRIVATE);
     }

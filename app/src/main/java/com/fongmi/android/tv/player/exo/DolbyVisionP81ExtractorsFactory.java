@@ -493,7 +493,9 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
             outputScratch = ensureCapacity(outputScratch, sampleLength);
             pending.limit(sampleLength).position(0);
             pending.duplicate().get(outputScratch, 0, sampleLength);
-            NalStats sourceStats = SpiderDebug.isEnabled()
+            boolean inspectFrameStats = com.github.catvod.crawler.DebugLogStore.isVerbose()
+                    && (sampleCount < 3 || (sampleCount + 1) % 600 == 0);
+            NalStats sourceStats = inspectFrameStats
                     ? inspectNalus(outputScratch, sampleLength) : null;
             int outputLength = sampleLength;
             boolean invalidP81 = false;
@@ -518,7 +520,7 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
                 pending.limit(outputLength).position(0);
                 pending.get(outputScratch, 0, outputLength);
             }
-            NalStats transformedStats = SpiderDebug.isEnabled()
+            NalStats transformedStats = inspectFrameStats
                     ? inspectNalus(outputScratch, outputLength) : null;
             // Matroska may contain both an in-band RPU and an RPU exposed from
             // BlockAdditional. The latter is appended last by our Media3 fork.
@@ -535,9 +537,14 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
                         "DV7 P8.1 conversion produced an invalid access unit");
             }
             dispatchFormatIfNeeded();
-            logAuStats(sourceStats, transformedStats,
-                    inspectNalus(outputScratch, outputLength),
-                    "P8.1");
+            boolean strippedExtraNalus = outputLength < pendingLength - carrySize;
+            if (inspectFrameStats || (SpiderDebug.isEnabled() && strippedExtraNalus)) {
+                logAuStats(sourceStats, transformedStats,
+                        inspectNalus(outputScratch, outputLength),
+                        "P8.1");
+            } else {
+                sampleCount++;
+            }
             outputData.reset(outputScratch, outputLength);
             delegate.sampleData(
                     outputData, outputLength, SAMPLE_DATA_PART_MAIN);

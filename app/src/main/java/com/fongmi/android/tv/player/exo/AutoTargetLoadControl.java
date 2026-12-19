@@ -4,6 +4,9 @@ import android.os.SystemClock;
 
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.analytics.PlayerId;
@@ -12,6 +15,7 @@ import androidx.media3.exoplayer.trackselection.ExoTrackSelection;
 import androidx.media3.exoplayer.upstream.Allocator;
 import androidx.media3.exoplayer.upstream.DefaultAllocator;
 
+import com.fongmi.android.tv.playback.vod.ShortVodTailBufferPolicy;
 import com.fongmi.android.tv.player.PlaybackAutoContext;
 import com.fongmi.android.tv.player.PlaybackAutoContextStore;
 import com.fongmi.android.tv.player.PlaybackTelemetry;
@@ -24,6 +28,21 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** DefaultLoadControl extension that calculates automatic target bytes at track-selection edges. */
 final class AutoTargetLoadControl extends DefaultLoadControl {
+
+    private volatile ShortTailSnapshot shortTailSnapshot;
+    private volatile boolean automaticTailTime;
+
+    record ShortTailSnapshot(Player owner, MediaItem item, Object periodUid,
+            PlaybackAutoContext.SessionToken session, long resourceGeneration,
+            boolean playing, boolean firstFrame) {}
+
+    void enableAutomaticTailTime(boolean enabled) {
+        automaticTailTime = enabled;
+    }
+
+    void updateShortTailSnapshot(ShortTailSnapshot snapshot) {
+        shortTailSnapshot = snapshot;
+    }
 
     private final DefaultAllocator allocator;
     private final ExoBufferBudget.Budget fallbackBudget;
@@ -232,6 +251,7 @@ final class AutoTargetLoadControl extends DefaultLoadControl {
 
     @Override
     public void onStopped(PlayerId playerId) {
+        if (!PlayerId.PRELOAD.equals(playerId)) shortTailSnapshot = null;
         closeMedia3PreloadTraffic(playerId);
         targetStates.remove(playerId);
         modeStates.remove(playerId);
@@ -243,6 +263,7 @@ final class AutoTargetLoadControl extends DefaultLoadControl {
 
     @Override
     public void onReleased(PlayerId playerId) {
+        if (!PlayerId.PRELOAD.equals(playerId)) shortTailSnapshot = null;
         closeMedia3PreloadTraffic(playerId);
         targetStates.remove(playerId);
         modeStates.remove(playerId);
@@ -250,6 +271,63 @@ final class AutoTargetLoadControl extends DefaultLoadControl {
         super.onReleased(playerId);
         applyAllocatorTarget();
         if (preparedPlayers.isEmpty()) closeMemoryPressureRegistration();
+    }
+
+    static boolean shouldExtendShortTail(boolean automaticTime, boolean automaticBytes,
+            boolean permit, boolean playing, boolean firstFrame, boolean currentIdentity,
+            PlaybackAutoContext.Protocol protocol, long durationMs, long positionMs,
+            long bufferedMs, int allocatedBytes, int ceilingBytes, boolean memoryAllowed) {
+        long target = ShortVodTailBufferPolicy.targetDurationMs(
+                automaticTime && automaticBytes && permit && playing && firstFrame
+                        && currentIdentity && protocol == PlaybackAutoContext.Protocol.PROGRESSIVE_HTTP,
+                durationMs, positionMs);
+        return target > 0 && bufferedMs >= 0 && bufferedMs < target
+                && memoryAllowed && allocatedBytes >= 0 && allocatedBytes < ceilingBytes;
+    }
+
+    private boolean shouldContinueShortTail(LoadControl.Parameters parameters,
+            ExoMemoryPressurePolicy.Decision memory) {
+        ShortTailSnapshot snapshot = shortTailSnapshot;
+        if (!automaticTailTime || !automaticTargetBytes || snapshot == null
+                || !parameters.playWhenReady || parameters.rebuffering
+                || !Float.isFinite(parameters.playbackSpeed) || parameters.playbackSpeed <= 0
+                || parameters.mediaPeriodId.isAd() || parameters.playbackPositionUs < 0) return false;
+        PlaybackAutoContext context = PlaybackAutoContextStore.process().snapshot();
+        TargetState target = targetStates.get(parameters.playerId);
+        if (target == null || !snapshot.session().equals(target.session())
+                || !snapshot.session().equals(currentExoSession(context))) return false;
+        int periodIndex = parameters.timeline.getIndexOfPeriod(parameters.mediaPeriodId.periodUid);
+        if (periodIndex == C.INDEX_UNSET) return false;
+        Timeline.Period period = parameters.timeline.getPeriod(periodIndex, new Timeline.Period());
+        Timeline.Window window = parameters.timeline.getWindow(period.windowIndex, new Timeline.Window());
+        boolean identity = snapshot.item() == window.mediaItem
+                && snapshot.periodUid().equals(parameters.mediaPeriodId.periodUid)
+                && window.firstPeriodIndex == window.lastPeriodIndex
+                && !window.isLive() && !window.isDynamic
+                && snapshot.item().localConfiguration != null
+                && snapshot.item().localConfiguration.drmConfiguration == null;
+        long generation = PlaybackBytePositionDataSource.resourceSessionSequence();
+        var protocol = context.resource().protocol();
+        identity &= generation == snapshot.resourceGeneration()
+                && generation == PlaybackBytePositionDataSource.resourceSessionSequence();
+        int ceiling = Math.min(target.decision().targetBytes(), currentAllocatorTarget().targetBytes());
+        if (memory != null) ceiling = Math.min(ceiling, memory.effectiveTargetBytes());
+        Allocator playerAllocator = getAllocator(parameters.playerId);
+        var pressure = context.device().memoryPressure();
+        boolean memoryAllowed = pressure.isUsable(SystemClock.elapsedRealtime())
+                && pressure.value() == PlaybackAutoContext.MemoryPressure.NORMAL
+                && (memory == null || memory.expansionAllowed()) && heapGuardAllows()
+                && ExoLoadControlModePolicy.canAllocate(playerAllocator.getTotalBytesAllocated(),
+                        playerAllocator.getIndividualAllocationLength(), ceiling);
+        return shouldExtendShortTail(automaticTailTime, automaticTargetBytes,
+                NextEpisodePreload.isShortVodTailBufferAllowed(snapshot.owner(), snapshot.item(),
+                        snapshot.session(), SystemClock.elapsedRealtime()),
+                snapshot.playing(), snapshot.firstFrame(), identity,
+                protocol.isUsable(SystemClock.elapsedRealtime())
+                        ? protocol.value() : PlaybackAutoContext.Protocol.UNKNOWN,
+                window.getDurationMs(), (parameters.playbackPositionUs + period.getPositionInWindowUs()) / 1000,
+                parameters.bufferedDurationUs / 1000, playerAllocator.getTotalBytesAllocated(), ceiling,
+                memoryAllowed);
     }
 
     @Override
@@ -274,6 +352,7 @@ final class AutoTargetLoadControl extends DefaultLoadControl {
             }
         }
         if (delegateLoading) return true;
+        if (shouldContinueShortTail(parameters, memory)) return true;
         ExoLoadControlModePolicy.Decision mode = currentModeDecision(parameters.playerId);
         if (!mode.mode().controlledTimePriority()) return false;
         if (AutoLoadControl.reachedAdaptiveThreshold(

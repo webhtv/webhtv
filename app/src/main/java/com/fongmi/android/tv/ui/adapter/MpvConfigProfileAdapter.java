@@ -62,6 +62,7 @@ public class MpvConfigProfileAdapter extends RecyclerView.Adapter<MpvConfigProfi
         boolean disabled = scripts && !profile.scriptEnabled;
         holder.binding.name.setText(profile.name);
         holder.binding.name.setTextColor(Color.parseColor(disabled ? "#8A8D91" : "#202124"));
+        holder.binding.detail.setMaxLines(profile.isBuiltin() ? 2 : 1);
         holder.binding.detail.setText(detail(profile));
         holder.binding.detail.setTextColor(Color.parseColor(disabled ? "#9AA0A6" : "#80868B"));
         holder.binding.active.setVisibility(scripts || profile.active ? View.VISIBLE : View.GONE);
@@ -90,6 +91,7 @@ public class MpvConfigProfileAdapter extends RecyclerView.Adapter<MpvConfigProfi
     }
 
     private String detail(MpvConfigStore.ConfigProfile profile) {
+        if (profile.isBuiltin()) return profile.builtinDescription();
         if (profile.isDefault()) return profile.typeLabel();
         String time = profile.time <= 0 ? "" : DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(profile.time));
         return time.isEmpty() ? profile.typeLabel() : time + " · " + profile.typeLabel();

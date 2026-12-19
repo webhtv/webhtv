@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lan_mesh_title">區域網共享</string>
+    <string name="lan_mesh_summary_off">未加入同步組</string>
+    <string name="lan_mesh_summary_paused">已暫停（無痕模式）</string>
+    <string name="lan_mesh_summary_disabled">已關閉 · %1$s</string>
+    <string name="lan_mesh_summary_active">已開啟 · %1$d 台線上</string>
+    <string name="lan_mesh_notification_running">區域網共享節點執行中</string>
+    <string name="lan_mesh_notification_group">同步組 %1$s · %2$d 台線上</string>
+    <string name="lan_mesh_subtitle">同區域網多裝置無中心端到端加密互同步，互為節點，無需中心伺服器。</string>
+    <string name="lan_mesh_enabled">開啟區域網共享</string>
+    <string name="lan_mesh_persistent">常駐背景節點（推薦在電視/盒子開啟，手機建議關閉以省電）</string>
+    <string name="lan_mesh_coexistence_banner">已與 WebDAV 共享因果時鐘，不會重複上傳。</string>
+    <string name="lan_mesh_file_perm_warning">未授予檔案管理權限：目前僅同步資料庫項目，授予權限後自動同步腳本與登入態目錄。</string>
+    <string name="lan_mesh_group_section">同步組與安全配對</string>
+    <string name="lan_mesh_group_name_hint">同步組名稱（例如：客廳電視組）</string>
+    <string name="lan_mesh_passphrase_hint">強口令（至少 8 位）或 43 位邀請金鑰</string>
+    <string name="lan_mesh_create_group">建立同步組</string>
+    <string name="lan_mesh_join_passphrase">口令加入</string>
+    <string name="lan_mesh_join_invite_key">邀請金鑰加入</string>
+    <string name="lan_mesh_scan_qr">掃碼加入</string>
+    <string name="lan_mesh_copy_invite">複製邀請金鑰</string>
+    <string name="lan_mesh_leave_group">退出同步組（保留本機資料）</string>
+    <string name="lan_mesh_invite_copied">已複製邀請金鑰（僅限可信私密管道分享）</string>
+    <string name="lan_mesh_group_info">同步組：%1$s · 指紋：%2$s · 連接埠：%3$d</string>
+    <string name="lan_mesh_peers_section">區域網節點</string>
+    <string name="lan_mesh_peers_empty">暫無已認證節點。請在同區域網另一台同組裝置開啟應用，或手動新增節點 IP。</string>
+    <string name="lan_mesh_peer_online">線上</string>
+    <string name="lan_mesh_peer_offline">離線</string>
+    <string name="lan_mesh_manual_host_hint">手動新增節點 IP:連接埠（如 192.168.1.20:9978）</string>
+    <string name="lan_mesh_add_peer">新增節點並同步</string>
+    <string name="lan_mesh_modules_section">同步模組（與 WebDAV 獨立勾選）</string>
+    <string name="lan_mesh_save">儲存設定</string>
+    <string name="lan_mesh_sync_now">立即同步</string>
+    <string name="lan_mesh_close">關閉</string>
+    <string name="lan_mesh_last_sync">最近同步：%1$s · 接收 %2$d / 刪除 %3$d / 檔案 %4$d</string>
+    <string name="lan_mesh_never">最近同步：從未同步</string>
+    <string name="lan_mesh_scan_unavailable">目前裝置不支援掃碼，請使用邀請金鑰或口令加入</string>
+    <string name="lan_mesh_joined_qr">已透過掃碼加入同步組：%1$s</string>
+    <string name="lan_mesh_left_done">已退出同步組，本機資料已保留</string>
+    <string name="lan_mesh_confirm_join">請核對同步組「%1$s」和勾選的內容，再點「邀請金鑰加入」。</string>
+    <string name="lan_mesh_invalid_invite">無效的同步組邀請</string>
+    <string name="lan_mesh_web_setup_title">手機掃碼 / 網頁管理設定</string>
+    <string name="lan_mesh_web_setup_hint">用手機瀏覽器掃碼或造訪下方網址，即可在網頁中設定同步組、貼上邀請金鑰與勾選同步模組（免電視遙控打字）：</string>
+    <string name="lan_mesh_pair_qr_hint">同組配對二維碼（用另一台裝置的 WebHTV → 區域網路共享 → 掃碼加入）</string>
+</resources>

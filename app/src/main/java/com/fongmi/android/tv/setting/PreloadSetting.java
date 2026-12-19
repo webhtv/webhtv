@@ -2,6 +2,51 @@ package com.fongmi.android.tv.setting;
 
 public class PreloadSetting {
 
+    public static boolean isNextEpisodePreload() {
+        return com.github.catvod.utils.Prefers.getBoolean("exo_next_episode_preload", false);
+    }
+
+    public static void putNextEpisodePreload(boolean enabled) {
+        com.github.catvod.utils.Prefers.put("exo_next_episode_preload", enabled);
+    }
+
+    public static boolean isDecoderPrewarmingEnabled() {
+        return com.github.catvod.utils.Prefers.getBoolean("preload_decoder_prewarming", false);
+    }
+
+    public static void putDecoderPrewarmingEnabled(boolean enabled) {
+        com.github.catvod.utils.Prefers.put("preload_decoder_prewarming", enabled);
+    }
+
+    public static boolean shouldPrewarmDecoder() {
+        return isNextEpisodePreload() && isDecoderPrewarmingEnabled();
+    }
+
+    public static final int NEXT_EPISODE_MODE_STANDARD = 0;
+    public static final int NEXT_EPISODE_MODE_ALWAYS = 1;
+    public static final int DEFAULT_NEXT_EPISODE_MODE = NEXT_EPISODE_MODE_ALWAYS;
+    public static final long NEXT_EPISODE_OFFSET_PRELOAD_MS = 10_000L;
+
+    public static int getNextEpisodePreloadMode() {
+        int mode = com.github.catvod.utils.Prefers.getInt("exo_next_episode_preload_mode", DEFAULT_NEXT_EPISODE_MODE);
+        return mode == NEXT_EPISODE_MODE_STANDARD ? NEXT_EPISODE_MODE_STANDARD : NEXT_EPISODE_MODE_ALWAYS;
+    }
+
+    public static void putNextEpisodePreloadMode(int mode) {
+        int normalized = mode == NEXT_EPISODE_MODE_STANDARD ? NEXT_EPISODE_MODE_STANDARD : NEXT_EPISODE_MODE_ALWAYS;
+        com.github.catvod.utils.Prefers.put("exo_next_episode_preload_mode", normalized);
+    }
+
+    public static boolean isNextEpisodeAlwaysPreload() {
+        return isNextEpisodePreload() && getNextEpisodePreloadMode() == NEXT_EPISODE_MODE_ALWAYS;
+    }
+
+    public static int getNextEpisodePreloadModeNext() {
+        return getNextEpisodePreloadMode() == NEXT_EPISODE_MODE_ALWAYS
+                ? NEXT_EPISODE_MODE_STANDARD
+                : NEXT_EPISODE_MODE_ALWAYS;
+    }
+
     public static final int MIN_THREADS = 1;
     public static final int MAX_THREADS = 4;
     public static final int DEFAULT_THREADS = 1;

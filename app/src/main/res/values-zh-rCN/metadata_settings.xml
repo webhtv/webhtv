@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_metadata">元数据</string>
+    <string name="setting_metadata_group_online">在线增强</string>
+    <string name="setting_metadata_enabled">外部元数据增强</string>
+    <string name="setting_metadata_douban">豆瓣（非官方）</string>
+    <string name="setting_metadata_bangumi">Bangumi</string>
+    <string name="setting_metadata_privacy_hint">字段选择决定使用哪些来源，IMDb 在评分字段中选择。开启在线增强后，可能向所选来源发送片名或标识符；Wikidata 由下方单独控制。豆瓣为非官方接口，可用性有限。</string>
+    <string name="setting_metadata_group_tmdb">原生 TMDB</string>
+    <string name="setting_metadata_tmdb_hint">TMDB 配置也用于资料匹配。关闭在线增强不会关闭原生 TMDB；匹配模式和历史聚合沿用原有行为。</string>
+    <string name="setting_metadata_group_supplemental">补充能力</string>
+</resources>

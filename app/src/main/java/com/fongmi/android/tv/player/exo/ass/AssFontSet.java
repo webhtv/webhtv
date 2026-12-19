@@ -19,14 +19,30 @@ public final class AssFontSet {
     private Snapshot snapshot = EMPTY;
     private String failure = "";
     private boolean closed;
+    private long generation;
 
     AssFontSet(Consumer<AssFontSet> changed) { this.changed = changed; }
 
-    synchronized boolean canRead(int size) {
-        return !closed && failure.isEmpty() && size > 0 && size <= MAX_FONT_BYTES;
+    synchronized Writer writer() { return new Writer(this, generation); }
+
+    synchronized void resetForSourcePreparation() {
+        generation++;
+        fonts.clear();
+        snapshot = EMPTY;
+        failure = "";
+        closed = false;
     }
 
-    void add(String name, byte[] data) {
+    synchronized boolean canRead(int size) { return canRead(generation, size); }
+
+    private synchronized boolean canRead(long expectedGeneration, int size) {
+        return generation == expectedGeneration && !closed && failure.isEmpty()
+                && size > 0 && size <= MAX_FONT_BYTES;
+    }
+
+    void add(String name, byte[] data) { writer().add(name, data); }
+
+    private void add(long expectedGeneration, String name, byte[] data) {
         String digest;
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(data);
@@ -36,7 +52,7 @@ public final class AssFontSet {
             digest = key.toString();
         } catch (NoSuchAlgorithmException error) { throw new IllegalStateException(error); }
         synchronized (this) {
-            if (closed || !failure.isEmpty() || fonts.containsKey(digest)) return;
+            if (generation != expectedGeneration || closed || !failure.isEmpty() || fonts.containsKey(digest)) return;
             if (data.length == 0 || data.length > MAX_FONT_BYTES || fonts.size() >= MAX_FONTS
                     || data.length > MAX_TOTAL_BYTES - snapshot.bytes()) {
                 failure = "font-budget";
@@ -55,12 +71,28 @@ public final class AssFontSet {
         changed.accept(this);
     }
 
-    void reject() {
+    void reject() { writer().reject(); }
+
+    private void reject(long expectedGeneration) {
         synchronized (this) {
-            if (closed || !failure.isEmpty()) return;
+            if (generation != expectedGeneration || closed || !failure.isEmpty()) return;
             failure = "font-budget";
         }
         changed.accept(this);
+    }
+
+    static final class Writer {
+        private final AssFontSet owner;
+        private final long generation;
+
+        private Writer(AssFontSet owner, long generation) {
+            this.owner = owner;
+            this.generation = generation;
+        }
+
+        boolean canRead(int size) { return owner.canRead(generation, size); }
+        void add(String name, byte[] data) { owner.add(generation, name, data); }
+        void reject() { owner.reject(generation); }
     }
 
     synchronized Snapshot snapshot() { return snapshot; }

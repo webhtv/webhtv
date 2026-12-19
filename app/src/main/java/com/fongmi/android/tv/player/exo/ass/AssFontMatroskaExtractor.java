@@ -12,14 +12,14 @@ import java.util.Locale;
 public final class AssFontMatroskaExtractor extends MatroskaExtractor {
     private static final int ATTACHMENTS = 0x1941A469, ATTACHED_FILE = 0x61A7;
     private static final int FILE_NAME = 0x466E, FILE_MIME = 0x4660, FILE_DATA = 0x465C;
-    private final AssFontSet fonts;
+    private final AssFontSet.Writer fonts;
     private String name, mime;
     private byte[] data;
     private boolean rejected;
 
     public AssFontMatroskaExtractor(int flags, boolean dolbyVisionRpu, AssFontSet fonts) {
         super(new DefaultSubtitleParserFactory(), flags, dolbyVisionRpu);
-        this.fonts = fonts;
+        this.fonts = fonts.writer();
     }
 
     @Override protected int getElementType(int id) {

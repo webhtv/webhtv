@@ -22,7 +22,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/danmaku_select"
-            android:textColor="@color/white"
+            android:textColor="?attr/webhtvColorOnWallpaper"
             android:textSize="16sp" />
 
         <androidx.appcompat.widget.AppCompatImageView
@@ -30,30 +30,61 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/selector_glass_icon_action"
             android:focusable="true"
+            android:padding="6dp"
             android:src="@drawable/ic_action_search"
             android:visibility="gone" />
 
-        <com.google.android.material.materialswitch.MaterialSwitch
-            android:id="@+id/load"
+        <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/content"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="16dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/danmaku_content_browse"
+            android:focusable="true"
+            android:src="@drawable/ic_audio_queue" />
+
+        <!-- 固定宿主焦点环尺寸，避免随开关缩放。 -->
+        <FrameLayout
+            android:id="@+id/loadHost"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="12dp"
+            android:background="@drawable/selector_glass_icon_action"
+            android:clickable="true"
             android:contentDescription="@string/danmaku_load"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:minHeight="0dp"
-            android:minWidth="0dp"
-            android:scaleX="0.72"
-            android:scaleY="0.72" />
+            android:padding="6dp">
+
+            <!--
+                开关本身不再聚焦：焦点由外层 loadHost 承载。若把 focusable 留在开关上，
+                宿主的 background 收不到 state_focused，焦点环永远不会出现（真机复核过）。
+                点击/遥控确定由 loadHost 转发到 setChecked，见 DanmakuDialog。
+            -->
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/load"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:clickable="false"
+                android:focusable="false"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
+                android:scaleX="0.72"
+                android:scaleY="0.72" />
+
+        </FrameLayout>
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/choose"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/selector_glass_icon_action"
             android:focusable="true"
+            android:padding="6dp"
             android:src="@drawable/ic_action_choose" />
 
         <androidx.appcompat.widget.AppCompatImageView
@@ -61,8 +92,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/selector_glass_icon_action"
             android:focusable="true"
+            android:padding="6dp"
             android:src="@drawable/ic_danmaku_setting" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>

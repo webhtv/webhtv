@@ -1,0 +1,18 @@
+name: Repo Invariants
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  invariants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Check repository invariants
+        run: |
+          python3 scripts/check_repo_invariants.py
+          python3 -m unittest discover -s scripts/tests -p 'test_agent_verification.py'

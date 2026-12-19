@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subtitle_translate_action">字幕翻譯</string>
+    <string name="translation_player_title">字幕翻譯</string>
+    <string name="translation_player_target_language">目標語言</string>
+    <string name="translation_player_whole_section">整軌翻譯（外掛字幕）</string>
+    <string name="translation_player_whole_primary">整軌翻譯主字幕：%1$s</string>
+    <string name="translation_player_whole_secondary">整軌翻譯副字幕：%1$s</string>
+    <string name="translation_player_whole_empty">目前沒有可整軌翻譯的外掛字幕軌。</string>
+    <string name="translation_player_live_section">即時逐句翻譯</string>
+    <string name="translation_player_live_primary">即時翻譯主字幕</string>
+    <string name="translation_player_live_secondary">即時翻譯副字幕</string>
+    <string name="translation_player_live_unavailable">目前沒有可用於即時翻譯的文字字幕軌。</string>
+    <string name="translation_player_status_whole">正在翻譯 %1$d / %2$d</string>
+    <string name="translation_player_status_service">%1$s · %2$s</string>
+    <string name="translation_player_status_whole_pending">正在翻譯字幕…</string>
+    <string name="translation_player_status_live">即時翻譯中（%1$s）· %2$s</string>
+    <string name="translation_player_status_live_pending">即時翻譯中（%1$s）…</string>
+    <string name="translation_player_stop">停止翻譯</string>
+    <string name="translation_player_export">匯出譯文字幕</string>
+    <string name="translation_player_export_success">已儲存至下載目錄：%1$s</string>
+    <string name="translation_player_export_failed">匯出譯文字幕失敗，請稍後重試。</string>
+    <string name="translation_player_settings">翻譯服務設定</string>
+    <string name="translation_player_no_service">尚無可用翻譯服務，請先前往設定配置。</string>
+</resources>

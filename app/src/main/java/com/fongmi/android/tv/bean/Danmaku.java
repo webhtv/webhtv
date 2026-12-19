@@ -81,6 +81,16 @@ public class Danmaku {
         return new Danmaku();
     }
 
+    public Danmaku copy() {
+        Danmaku copy = new Danmaku();
+        copy.name = name;
+        copy.url = url;
+        copy.source = source;
+        copy.apiSourceName = apiSourceName;
+        copy.selected = selected;
+        return copy;
+    }
+
     public String getName() {
         return TextUtils.isEmpty(name) ? getUrl() : name;
     }

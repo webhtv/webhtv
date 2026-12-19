@@ -25,6 +25,9 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.DialogMpvConfigManagerBinding;
 import com.fongmi.android.tv.player.mpv.MpvConfigStore;
+import com.fongmi.android.tv.theme.ThemeController;
+import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.ui.adapter.MpvConfigProfileAdapter;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -62,7 +65,7 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
 
     @Override
     protected MaterialAlertDialogBuilder getBuilder() {
-        return new MaterialAlertDialogBuilder(requireActivity(), R.style.ThemeOverlay_WebHTV_LightDialog).setView(getBinding().getRoot());
+        return new WebHtvAlertDialogBuilder(requireActivity(), R.style.ThemeOverlay_WebHTV_Dialog).setView(getBinding().getRoot());
     }
 
     @Override
@@ -84,8 +87,12 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
     private void setupTabs() {
         binding.tabs.setTabMode(TabLayout.MODE_FIXED);
         binding.tabs.setTabGravity(TabLayout.GRAVITY_FILL);
-        binding.tabs.setSelectedTabIndicatorColor(Color.parseColor("#1A73E8"));
-        binding.tabs.setTabTextColors(Color.parseColor("#5F6368"), Color.parseColor("#1A73E8"));
+        // Tab 是对话框面板上的前景：未选中用次要前景，选中用强调色。
+        // 原先硬编码 #5F6368 / #1A73E8，夜间在深色面板上只有 2.23:1。
+        binding.tabs.setSelectedTabIndicatorColor(ThemeController.current().colorPrimary());
+        binding.tabs.setTabTextColors(
+                ThemeController.current().colorOnSurfaceVariant(),
+                ThemeController.current().colorPrimary());
         binding.tabs.setTabRippleColor(android.content.res.ColorStateList.valueOf(Color.TRANSPARENT));
         binding.tabs.setUnboundedRipple(false);
         for (String label : targets()) binding.tabs.addTab(binding.tabs.newTab().setText(label));
@@ -178,7 +185,9 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
             openEditor(profile);
             return;
         }
-        if (profile.active) return;
+        boolean builtin = MpvConfigStore.TARGET_MPV_CONF.equals(target) && profile.isBuiltin();
+        if (profile.active && (!builtin
+                || MpvConfigStore.builtinRender(profile.id) == PlayerSetting.getMpvRender())) return;
         String selectedTarget = target;
         runAsync(() -> {
             MpvConfigStore.selectProfile(selectedTarget, profile.id);
@@ -196,7 +205,9 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundResource(R.drawable.shape_mpv_action_menu);
         PopupWindow popup = new PopupWindow(content, ResUtil.dp2px(176), WindowManager.LayoutParams.WRAP_CONTENT, true);
-        content.addView(actionItem(R.string.mpv_config_edit, R.drawable.ic_git_cloud_edit, false, () -> {
+        boolean builtin = MpvConfigStore.TARGET_MPV_CONF.equals(target) && profile.isBuiltin();
+        int editLabel = builtin ? R.string.mpv_config_builtin_edit : R.string.mpv_config_edit;
+        content.addView(actionItem(editLabel, R.drawable.ic_git_cloud_edit, false, () -> {
             popup.dismiss();
             openEditor(profile);
         }));
@@ -239,7 +250,9 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
         item.setPadding(ResUtil.dp2px(14), 0, ResUtil.dp2px(14), 0);
         item.setCompoundDrawablePadding(ResUtil.dp2px(12));
         item.setCompoundDrawablesRelativeWithIntrinsicBounds(iconRes, 0, 0, 0);
-        int color = Color.parseColor(danger ? "#C5221F" : "#202124");
+        // 菜单底色是 ?attr/colorSurfaceContainerLowest（日间白 / 夜间近黑），
+        // 所以文字必须跟着调色板走：普通项用 onSurface，删除项用 error。
+        int color = danger ? ThemeController.current().colorError() : ThemeController.current().colorOnSurface();
         item.setTextColor(color);
         TextViewCompat.setCompoundDrawableTintList(item, android.content.res.ColorStateList.valueOf(color));
         TypedValue value = new TypedValue();
@@ -317,7 +330,9 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
                         MpvConfigCreateDialog.showScriptSettings(getChildFragmentManager(), profile.id,
                                 profile.name, content, MpvConfigStore.scriptButton(profile.id), this::onScriptButtonSaved);
                     } else {
-                        String name = profile.isDefault() ? getString(R.string.mpv_config_default_copy) : profile.name;
+                        String name = MpvConfigStore.TARGET_MPV_CONF.equals(target) && profile.isBuiltin()
+                                ? getString(R.string.mpv_config_builtin_copy, profile.name)
+                                : profile.isDefault() ? getString(R.string.mpv_config_default_copy) : profile.name;
                         showEditor(profile.id, name, content, profile.isDefault(), false, "startup");
                     }
                 });
@@ -384,8 +399,8 @@ public class MpvConfigDialog extends BaseAlertDialog implements MpvConfigProfile
         boolean land = ResUtil.isLand(requireContext());
         WindowManager.LayoutParams params = window.getAttributes();
         float width = Util.isLeanback() ? 0.68f : land ? 0.62f : 0.94f;
-        params.width = Math.min((int) (ResUtil.getScreenWidth(requireContext()) * width), ResUtil.dp2px(760));
-        params.height = (int) (ResUtil.getScreenHeight(requireContext()) * (land ? 0.88f : 0.82f));
+        params.width = Math.min((int) (DialogSafeArea.width(requireActivity(), window) * width), ResUtil.dp2px(760));
+        params.height = (int) (DialogSafeArea.height(requireActivity(), window) * (land ? 0.88f : 0.82f));
         params.dimAmount = 0.58f;
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.getDecorView().setPadding(0, 0, 0, 0);
