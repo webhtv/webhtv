@@ -54,10 +54,7 @@ public final class NextEpisodePolicy {
                 : sample.position() < 0 || sample.position() >= sample.duration() ? "position_unavailable"
                 : gap ? "sample_gap" : !sample.allowed() ? "policy_denied" : null;
         double runway = wallTime(sample.bufferedMediaMs(), sample.speed());
-        if (denial == null && !sample.fullTail()) {
-            if (mpv) denial = "tail_not_confirmed";
-            else if (runway < (runwayEntered ? 3_000 : 6_000)) denial = "runway_low";
-        }
+        if (denial == null && !sample.fullTail() && !hasRunway(runway, runwayEntered)) denial = "runway_low";
         if (denial != null) {
             healthySince = -1;
             runwayEntered = false;
@@ -106,7 +103,7 @@ public final class NextEpisodePolicy {
             return false;
         }
         double runway = wallTime(sample.bufferedMediaMs(), sample.speed());
-        if (!sample.fullTail() && (mpv || runway < 6_000)) return false;
+        if (!sample.fullTail() && !hasRunway(runway, false)) return false;
         if (sample.now() + PENDING_COOLDOWN_WINDOW_MS < cooldownUntil) return false;
         if (!alwaysPreload && played < actualPlayingThresholdMs(sample.duration())) return false;
         if (attempts == 0) return true;
@@ -131,6 +128,10 @@ public final class NextEpisodePolicy {
     public synchronized int attempts() { return attempts; }
     public static long actualPlayingThresholdMs(long duration) {
         return duration > 0 && duration <= 180_000 ? clamp(duration / 10, 500, 3_000) : 15_000;
+    }
+    /** Both engines need six seconds to start, but only three to keep foreground-safe work alive. */
+    public static boolean hasRunway(double bufferedWallMs, boolean entered) {
+        return bufferedWallMs >= (entered ? 3_000 : 6_000);
     }
     public static double wallTime(long mediaMs, float speed) {
         return mediaMs >= 0 && Float.isFinite(speed) && speed > 0 ? mediaMs / (double) speed : Double.NaN;

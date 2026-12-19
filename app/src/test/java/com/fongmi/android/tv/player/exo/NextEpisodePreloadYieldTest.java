@@ -1,9 +1,16 @@
 package com.fongmi.android.tv.player.exo;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.os.SystemClock;
+
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.common.Player;
+import androidx.media3.mpvplayer.MpvPlayer;
+import androidx.media3.mpvplayer.MpvPlayerConfig;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.player.PlaybackAutoContext;
@@ -15,6 +22,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -32,6 +40,31 @@ public class NextEpisodePreloadYieldTest {
         setStaticField("active", null);
         NextEpisodePreload.clearPendingResolveForTest();
         PlaybackAutoContextStore.process().clear(PlaybackAutoContextStore.process().snapshot().session());
+    }
+
+    @Test
+    public void mpvQueueAndWorkerUsePlaybackSpeedWithoutRequiringWholeTail() throws Exception {
+        var player = new MpvPlayer(App.get(), MpvPlayerConfig.builder(App.get()).build());
+        player.setMediaItem(MediaItem.fromUri("https://fixture.test/current.m3u8"));
+        ReflectionHelpers.setField(player, "fileLoaded", true);
+        ReflectionHelpers.setField(player, "playWhenReady", true);
+        ReflectionHelpers.setField(player, "playbackState", Player.STATE_READY);
+        ReflectionHelpers.setField(player, "playbackParameters", new PlaybackParameters(2f));
+        ReflectionHelpers.setField(player, "cachedDurationMs", 120_000L);
+        ReflectionHelpers.setField(player, "cachedPositionMs", 20_000L);
+        var job = createFakeJob(false, false);
+        var argument = ReflectionHelpers.ClassParameter.from(Player.class, player);
+        for (long ms : new long[]{12_000, 11_999, 6_000, 5_999}) {
+            ReflectionHelpers.setField(player, "cachedCacheDurationMs", ms);
+            ReflectionHelpers.setField(player, "cachedCacheEndMs", 20_000 + ms);
+            ReflectionHelpers.callInstanceMethod(player, "invalidateState");
+            assertEquals(ms, player.vodForegroundSample().bufferedMs());
+            assertFalse(player.vodForegroundSample().nativeFullyBuffered());
+            assertEquals("queue at " + ms, ms >= 12_000,
+                    (boolean) ReflectionHelpers.callStaticMethod(NextEpisodePreload.class, "safeBuffer", argument));
+            assertEquals("in-flight at " + ms, ms >= 6_000,
+                    (boolean) ReflectionHelpers.callInstanceMethod(job, "runtimeRunway", argument));
+        }
     }
 
     @Test
