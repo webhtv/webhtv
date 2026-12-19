@@ -2764,6 +2764,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private Result mApplyingOffsetPreloadResult;
     private final com.fongmi.android.tv.playback.vod.VodEpisodeQueue mVodEpisodeQueue =
             new com.fongmi.android.tv.playback.vod.VodEpisodeQueue(this::canCommitVodEpisodeQueue,
+                    this::isCurrentVodEpisodeTarget,
                     this::saveVodQueuePredecessor, this::applyVodEpisodeQueue, this::fallbackVodEpisodeQueue);
     private boolean mNextEpisodePreloadForeground;
 
@@ -2815,7 +2816,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         long effectiveEnding = effectiveNextEpisodeEndingMs();
         boolean queueAllowed = effectiveOpening <= 0 && effectiveEnding <= 0 && PlayerSetting.isAutoPlay();
         mNextEpisodePreload.tick(nativePlayer, target, now, queueAllowed, owner.isMpv(),
-                owner.hasRenderedVodFrame(), owner.takeNextEpisodeSeekPending(), effectiveEnding);
+                owner.hasRenderedVodFrame(), owner.takeNextEpisodeSeekPending(), effectiveEnding, effectiveOpening);
         var draft = canCommitVodEpisodeQueue(target) ? mNextEpisodePreload.peekPlaylistResult(nativePlayer, target, now) : null;
         mVodEpisodeQueue.offer(owner, canCommitVodEpisodeQueue(target) ? target : null, draft,
                 draft == null ? null : buildMetadata().buildUpon().setSubtitle(getAdjacentEpisode(mHistory != null && mHistory.isRevPlay() ? -1 : 1).getName()).build());
@@ -2824,6 +2825,10 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private boolean canCommitVodEpisodeQueue(NextEpisodePreload.Target target) {
         return target.equals(nextEpisodePreloadTarget()) && effectiveNextEpisodeOpeningMs() <= 0 && effectiveNextEpisodeEndingMs() <= 0;
+    }
+
+    private boolean isCurrentVodEpisodeTarget(NextEpisodePreload.Target target) {
+        return target != null && target.equals(nextEpisodePreloadTarget());
     }
 
     private long effectiveNextEpisodeOpeningMs() {
@@ -2988,6 +2993,8 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         prepareVodEpisodeUi(flag, next);
         mBinding.control.title.setSelected(true);
         updateHistory(next, false);
+        if (cutover.startPositionMs() > 0) mIntroSkipPlayback.setResumePosition(cutover.startPositionMs());
+        requestIntroSkipPlan();
         resetNextEpisodePreload();
         mViewModel.adoptVodPlaylistResult(cutover.draft().result(), cutover.handoff());
         onTracksChanged();
@@ -5007,12 +5014,17 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         long now = android.os.SystemClock.elapsedRealtime();
         var draft = mNextEpisodePreload.takePlaylistResult(owner.getPlayer(), target, now);
         if (draft != null) {
-            try { return mVodEpisodeQueue.advanceExplicit(owner, target, draft, metadata, mpvStartMs); }
-            finally { draft.closeUnused(); }
+            try {
+                if (mVodEpisodeQueue.advanceExplicit(owner, target, draft, metadata, mpvStartMs)) return true;
+                mNextEpisodePreload.restoreUnconsumedPrepared(owner.getPlayer(), target, draft);
+                return false;
+            } finally { draft.closeUnused(); }
         }
         if (!owner.isMpv()) return false;
         var raw = mNextEpisodePreload.takeRawPrepared(owner.getPlayer(), target, now);
-        return mVodEpisodeQueue.projectExplicitMpv(owner, target, raw, metadata, () -> checkNext(true));
+        if (mVodEpisodeQueue.projectExplicitMpv(owner, target, raw, metadata, mpvStartMs, () -> checkNext(true))) return true;
+        mNextEpisodePreload.restoreUnconsumedRaw(owner.getPlayer(), target, raw);
+        return false;
     }
 
     private void checkNext(boolean notify) {

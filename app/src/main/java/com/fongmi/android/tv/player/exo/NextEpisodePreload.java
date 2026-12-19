@@ -110,6 +110,7 @@ public final class NextEpisodePreload {
     private boolean attempted;
     private PlaylistDraft lastDraft;
     private boolean mpvForegroundRetryUsed;
+    private long mpvWarmStartMs;
 
     public void tick(Player exo, Target target, long now, boolean queueAllowed, boolean mpv) {
         boolean frame = exo instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv
@@ -127,6 +128,11 @@ public final class NextEpisodePreload {
 
     public void tick(Player exo, Target target, long now, boolean queueAllowed, boolean mpv,
                      boolean firstFrame, boolean seekPending, long endingSkipMs) {
+        tick(exo, target, now, queueAllowed, mpv, firstFrame, seekPending, endingSkipMs, 0L);
+    }
+
+    public void tick(Player exo, Target target, long now, boolean queueAllowed, boolean mpv,
+                     boolean firstFrame, boolean seekPending, long endingSkipMs, long openingSkipMs) {
         MediaItem item = exo == null ? null : exo.getCurrentMediaItem();
         if (item == null || target == null || WebHomeInlineVodStore.KEY.equals(target.site())
                 || !PreloadSetting.isNextEpisodePreload()) {
@@ -148,6 +154,7 @@ public final class NextEpisodePreload {
             reset();
             player = exo; current = item; candidate = target; currentSession = session;
         }
+        mpvWarmStartMs = mpv ? Math.max(0L, openingSkipMs) : 0L;
         var nativeSample = exo instanceof androidx.media3.mpvplayer.MpvPlayer nativeMpv ? nativeMpv.vodForegroundSample() : null;
         seekPending |= nativeSample != null && nativeSample.seekTargetPending();
         long duration = nativeSample == null ? exo.getDuration() : nativeSample.durationMs();
@@ -429,6 +436,12 @@ public final class NextEpisodePreload {
     public static PlaylistDraft projectExplicitMpv(SiteApi.PreparedVodPlayer raw,
             PlaybackAutoContext.SessionToken session, long selectedHlsBitrate,
             java.util.function.Consumer<VodMpvQueueTransport> own) throws IOException {
+        return projectExplicitMpv(raw, session, selectedHlsBitrate, 0L, own);
+    }
+
+    public static PlaylistDraft projectExplicitMpv(SiteApi.PreparedVodPlayer raw,
+            PlaybackAutoContext.SessionToken session, long selectedHlsBitrate, long warmStartMs,
+            java.util.function.Consumer<VodMpvQueueTransport> own) throws IOException {
         if (raw == null || session == null || own == null || !SiteApi.canReuseExoPlaylistResult(raw)
                 || !session.equals(PlaybackAutoContextStore.process().snapshot().session())) return null;
         Result result = SiteApi.prepareMpvPlaylistResult(raw);
@@ -437,7 +450,7 @@ public final class NextEpisodePreload {
         var spec = PlaySpec.from(result, "", androidx.media3.common.MediaMetadata.EMPTY);
         spec.setHeaders(new java.util.HashMap<>(spec.getHeaders()));
         VodMpvQueueTransport lease = VodMpvQueueTransport.openBound(result.getRealUrl(), spec.checkUa().getHeaders(),
-                policy.enabled(), selectedHlsBitrate, own);
+                policy.enabled(), selectedHlsBitrate, Math.max(0L, warmStartMs), own);
         boolean transferred = false;
         try {
             String mime = lease.manifestMimeType();
@@ -635,6 +648,25 @@ public final class NextEpisodePreload {
         return entry.payload();
     }
 
+    /** Restores a fresh raw payload when explicit cutover declines before taking playback ownership. */
+    public void restoreUnconsumedPrepared(Player activePlayer, Target target, PlaylistDraft draft) {
+        if (draft == null || draft.usesLocalProxyQueue()) return;
+        restoreUnconsumedRaw(activePlayer, target, draft.prepared());
+    }
+
+    public void restoreUnconsumedRaw(Player activePlayer, Target target, SiteApi.PreparedVodPlayer raw) {
+        if (activePlayer == null || activePlayer != player || target == null || !target.equals(candidate)
+                || activePlayer.getCurrentMediaItem() != current || raw == null
+                || SiteApi.isLocalProxyPreparedResult(raw) || !SiteApi.canReuseExoPlaylistResult(raw)
+                || currentSession == null || !currentSession.equals(PlaybackAutoContextStore.process().snapshot().session())) {
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!NextEpisodeResolution.isFresh(raw.created(), now)) return;
+        resolved.publish(key(target), new Resolved(currentSession, current, raw, null), raw.created());
+        trace("manual_result_restored");
+    }
+
     private Resolved matchingResult(Player activePlayer, Target target, long now) {
         if (activePlayer == null || activePlayer != player || target == null || !target.equals(candidate)
                 || activePlayer.getCurrentMediaItem() != current || !PreloadSetting.isNextEpisodePreload()) return null;
@@ -761,6 +793,7 @@ public final class NextEpisodePreload {
         lastMpvForegroundReason = null;
         attempted = false;
         mpvForegroundRetryUsed = false;
+        mpvWarmStartMs = 0L;
         recovery.reset();
     }
 
@@ -936,6 +969,7 @@ public final class NextEpisodePreload {
         private long projectionStartedAt = -1;
         private volatile PlaybackWindow playbackWindow;
         private final long selectedHlsBitrate;
+        private final long warmStartMs;
 
         Job(NextEpisodePreload owner, Player player, Target target, PlaybackAutoContext.SessionToken session,
             ExoPreloadTrafficCoordinator.Registration registration, boolean python, boolean typeFour, boolean playlistAllowed, boolean mpv,
@@ -960,6 +994,7 @@ public final class NextEpisodePreload {
             else playbackWindow = new PlaybackWindow(now, Double.NaN);
             selectedHlsBitrate = player instanceof androidx.media3.mpvplayer.MpvPlayer nativePlayer
                     ? nativePlayer.selectedHlsBitrateForPreload() : 0;
+            warmStartMs = mpv ? Math.max(0L, owner.mpvWarmStartMs) : 0L;
             this.resolver = python && reuse == null ? new VodResolveClient(App.get()) : null;
         }
 
@@ -1151,7 +1186,7 @@ public final class NextEpisodePreload {
                                                 if (!playlistAllowed || cancelled) lease.close();
                                             });
                                         } else proxy = VodMpvQueueTransport.openBound(queueResult.getRealUrl(), spec.checkUa().getHeaders(),
-                                                adPolicy.enabled(), selectedHlsBitrate, lease -> {
+                                                adPolicy.enabled(), selectedHlsBitrate, warmStartMs, lease -> {
                                             mpvProbe = lease;
                                             if (!playlistAllowed || cancelled) lease.close();
                                         });

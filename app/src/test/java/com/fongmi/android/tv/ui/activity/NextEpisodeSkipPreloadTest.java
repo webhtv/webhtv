@@ -83,6 +83,32 @@ public class NextEpisodeSkipPreloadTest {
         verify(0, 180_000, 0, 153_000, true, true, false, "null|1|false|180000|false");
     }
 
+    @Test public void mpvOffsetAdvanceWithDetectedSkipsUsesExplicitTargetPredicateAndOnlineOpening() throws Exception {
+        Path root = Path.of(System.getProperty("user.dir"));
+        if (!Files.exists(root.resolve("app/src/leanback"))) root = root.getParent();
+        for (String flavor : new String[]{"leanback", "mobile"}) {
+            String source = Files.readString(root.resolve("app/src/" + flavor
+                    + "/java/com/fongmi/android/tv/ui/activity/VideoActivity.java"));
+            int queueStart = source.indexOf("new com.fongmi.android.tv.playback.vod.VodEpisodeQueue(");
+            int queueEnd = source.indexOf(");", queueStart);
+            assertNotNull(flavor, queueStart >= 0 && queueEnd > queueStart ? "ok" : null);
+            String queueCtor = source.substring(queueStart, queueEnd + 2);
+            org.junit.Assert.assertTrue(flavor + " VodEpisodeQueue must pass an explicit target predicate separate from canCommitVodEpisodeQueue",
+                    queueCtor.contains("this::canCommitVodEpisodeQueue")
+                            && queueCtor.contains("this::isCurrentVodEpisodeTarget"));
+            String advance = method(source, "private boolean advancePreparedNext(boolean autoTriggered)");
+            org.junit.Assert.assertTrue(flavor + " advancePreparedNext must compute mpvStartMs from effectiveNextEpisodeOpeningMs()",
+                    advance.contains("effectiveNextEpisodeOpeningMs()") && advance.contains("long mpvStartMs = owner.isMpv() ? Math.max(0L, effectiveNextEpisodeOpeningMs()) : 0L;"));
+            org.junit.Assert.assertTrue(flavor + " advancePreparedNext must restore unconsumed prepared payload when advanceExplicit rejects",
+                    advance.contains("restoreUnconsumedPrepared("));
+            org.junit.Assert.assertTrue(flavor + " projectExplicitMpv must carry mpvStartMs",
+                    advance.contains("projectExplicitMpv(owner, target, raw, metadata, mpvStartMs,"));
+            String apply = method(source, "private void applyVodEpisodeQueue(com.fongmi.android.tv.playback.vod.VodEpisodeQueue.Cutover cutover)");
+            org.junit.Assert.assertTrue(flavor + " applyVodEpisodeQueue must set intro-skip resume position for non-zero cutover start",
+                    apply.contains("cutover.startPositionMs()") && apply.contains("mIntroSkipPlayback.setResumePosition("));
+        }
+    }
+
     private static void verify(long opening, long ending, boolean auto, boolean foreground,
                                boolean seek, String expected) throws Exception {
         verify(opening, ending, 0, 0, auto, foreground, seek, expected);
@@ -128,14 +154,17 @@ public class NextEpisodeSkipPreloadTest {
                 }
                 static class NextEpisodePreload {
                     record Target(String next) {}
-                    int ticks; boolean allowed, seek; long ending;
+                    int ticks; boolean allowed, seek; long ending, opening;
                     void reportBlocked(String reason) {}
                     void traceScheduler(String phase, boolean mpv) {}
                     void tick(Object player, Target target, long now, boolean allowed, boolean mpv, boolean frame, boolean seek) {
-                        tick(player, target, now, allowed, mpv, frame, seek, 0);
+                        tick(player, target, now, allowed, mpv, frame, seek, 0, 0);
                     }
                     void tick(Object player, Target target, long now, boolean allowed, boolean mpv, boolean frame, boolean seek, long ending) {
-                        ticks++; this.allowed = allowed; this.ending = ending; this.seek = seek;
+                        tick(player, target, now, allowed, mpv, frame, seek, ending, 0);
+                    }
+                    void tick(Object player, Target target, long now, boolean allowed, boolean mpv, boolean frame, boolean seek, long ending, long opening) {
+                        ticks++; this.allowed = allowed; this.ending = ending; this.opening = opening; this.seek = seek;
                     }
                     Object peekPlaylistResult(Object player, Target target, long now) { return new Object(); }
                 }

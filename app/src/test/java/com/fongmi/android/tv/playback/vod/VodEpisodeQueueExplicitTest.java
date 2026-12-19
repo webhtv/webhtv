@@ -50,6 +50,7 @@ public class VodEpisodeQueueExplicitTest {
     private boolean oldEnabled;
     private boolean selected;
     private int histories, commits, fallbacks;
+    private long committedStartMs = -1;
     private FakeOwner owner;
     private Playback playback;
     private VodEpisodeQueue queue;
@@ -67,7 +68,8 @@ public class VodEpisodeQueueExplicitTest {
         owner.danmaku = new java.util.ArrayList<>();
         selected = true;
         queue = new VodEpisodeQueue(t -> selected && target.equals(t), c -> histories++, c -> {
-            assertNotNull(c.handoff()); assertSame(c.draft().prepared(), c.handoff().prepared()); commits++;
+            assertNotNull(c.handoff()); assertSame(c.draft().prepared(), c.handoff().prepared());
+            committedStartMs = c.startPositionMs(); commits++;
         }, (c, ended) -> { assertTrue(ended); fallbacks++; });
     }
 
@@ -255,6 +257,58 @@ public class VodEpisodeQueueExplicitTest {
         } finally { DanmakuSetting.putLoad(load); }
     }
 
+    @Test public void explicitAdvanceWithOpeningSkipSucceedsWhileAutoQueueRemainsBlocked() throws Exception {
+        var offsetQueue = new VodEpisodeQueue(t -> false, t -> selected && target.equals(t), c -> histories++, c -> {
+            assertNotNull(c.handoff());
+            committedStartMs = c.startPositionMs();
+            commits++;
+        }, (c, ended) -> fallbacks++);
+        try {
+            var draft = draft("e2", SystemClock.elapsedRealtime());
+            offsetQueue.offer(owner, target, draft, MediaMetadata.EMPTY);
+            assertEquals("auto-queue must remain blocked when intro/outro skip disables native queue", 0, owner.starts);
+            assertTrue("explicit MPV advance with intro/outro skip must succeed when target is still selected",
+                    offsetQueue.advanceExplicit(owner, target, draft, MediaMetadata.EMPTY, 102_000L));
+            assertEquals(1, owner.starts);
+            assertEquals(102_000L, owner.lastStartPositionMs);
+            assertEquals(1, histories);
+            assertEquals(1, commits);
+            assertEquals(102_000L, committedStartMs);
+            assertEquals(0, fallbacks);
+            selected = false;
+            assertFalse("stale target must still be refused by explicit predicate",
+                    offsetQueue.advanceExplicit(owner, target, draft("e2", SystemClock.elapsedRealtime()), MediaMetadata.EMPTY, 102_000L));
+        } finally { offsetQueue.cancel(); }
+    }
+
+    @Test public void rejectedPlaylistDraftRestoresRawPreparedForOrdinaryFallback() throws Exception {
+        var draft = draft("e2", SystemClock.elapsedRealtime());
+        var raw = draft.prepared();
+        var current = playback.item;
+        var preload = new NextEpisodePreload();
+        var session = PlaybackAutoContextStore.process().snapshot().session();
+        ReflectionHelpers.setField(preload, "player", playback.player);
+        ReflectionHelpers.setField(preload, "current", current);
+        ReflectionHelpers.setField(preload, "candidate", target);
+        ReflectionHelpers.setField(preload, "currentSession", session);
+        var resolved = (NextEpisodeResolution<Object>) ReflectionHelpers.getField(preload, "resolved");
+        var record = Class.forName(NextEpisodePreload.class.getName() + "$Resolved").getDeclaredConstructors()[0];
+        record.setAccessible(true);
+        resolved.publish(new NextEpisodeResolution.Key(target.content(), target.site(), target.line(), target.flag(), target.next()),
+                record.newInstance(session, current, raw, draft), raw.created());
+        long now = SystemClock.elapsedRealtime();
+        var taken = preload.takePlaylistResult(playback.player, target, now);
+        assertSame(draft, taken);
+        owner.outcome = VodAdvanceResult.REJECTED;
+        assertFalse(queue.advanceExplicit(owner, target, taken, MediaMetadata.EMPTY, 102_000L));
+        preload.restoreUnconsumedPrepared(playback.player, target, taken);
+        taken.closeUnused();
+        assertSame("fallback ordinary selection must still reuse raw prepared payload after rejected explicit advance",
+                raw, preload.takePrepared(playback.player, target.content(), target.site(), target.line(), target.flag(), target.next()));
+        assertNull("restored raw payload remains single-use",
+                preload.takePrepared(playback.player, target.content(), target.site(), target.line(), target.flag(), target.next()));
+    }
+
     private NextEpisodePreload.PlaylistDraft draft(String id, long created) throws Exception {
         String raw = "{\"parse\":0,\"url\":\"https://fixture.test/" + id + ".mp4\",\"flag\":\"vod\"}";
         var prepared = new SiteApi.PreparedVodPlayer(site, site.getType(), site.getKey(), site.getApi(), site.getExt(),
@@ -276,6 +330,7 @@ public class VodEpisodeQueueExplicitTest {
         Playback playback;
         VodAdvanceResult outcome;
         int starts, cancels, engineCommits;
+        long lastStartPositionMs;
         boolean throwBefore, throwAfter, rejectCommit;
         Runnable onStart;
         List<String> danmaku;
@@ -284,7 +339,11 @@ public class VodEpisodeQueueExplicitTest {
         @Override public Player getPlayer() { return playback.player; }
         @Override public PlaySpec createPreparedVodSpec(Result result, MediaMetadata metadata) { return PlaySpec.from(result, "work", metadata); }
         @Override public VodAdvanceResult advancePreparedVod(PlaySpec next, String id, VodMpvQueueTransport transport) {
+            return advancePreparedVod(next, id, transport, 0L);
+        }
+        @Override public VodAdvanceResult advancePreparedVod(PlaySpec next, String id, VodMpvQueueTransport transport, long startPositionMs) {
             starts++;
+            lastStartPositionMs = startPositionMs;
             if (throwBefore) throw new IllegalStateException("start refused");
             if (outcome != VodAdvanceResult.REJECTED) playback.item = new MediaItem.Builder().setUri(next.getUrl()).setMediaId(id).build();
             if (onStart != null) onStart.run();
