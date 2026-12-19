@@ -238,4 +238,15 @@ public class MpvHlsAdBoundaryStateTest {
         assertEquals(new HlsAdTimeline.Range(4000, 6000), timeline.nextRange(1000));
         assertNull(HlsAdTimeline.NONE.nextRange(1000));
     }
+
+
+    @Test public void matchesOnlyTheNativeSixSignificantDigitEndReadback() {
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.99"));
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1698.116", "1698.12"));
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1819.000", "1819"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1697"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.993"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "+1696.994"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.99%"));
+    }
 }

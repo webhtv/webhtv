@@ -76,4 +76,22 @@ final class MpvHlsAdBoundaryState {
         pendingTargetMs = -1;
         recentTargetMs = -1;
     }
+
+    // libmpv print_rel_time returns absolute seconds via %g (six significant digits).
+    // Match that exact echo, not a wider time tolerance that could erase a user edit.
+    static boolean sameOptionValue(String applied, String current) {
+        if (applied == null || current == null) return false;
+        if (applied.equals(current)) return true;
+        if (current.startsWith("+") || current.startsWith("-")) return false;
+        try {
+            double seconds = Double.parseDouble(applied);
+            double observed = Double.parseDouble(current);
+            if (!Double.isFinite(seconds) || !Double.isFinite(observed)) return false;
+            return seconds == observed || new java.math.BigDecimal(seconds)
+                    .round(new java.math.MathContext(6, java.math.RoundingMode.HALF_EVEN))
+                    .doubleValue() == observed;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
 }
