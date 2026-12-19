@@ -36,6 +36,35 @@ public class NextEpisodePolicyTest {
         assertEquals(NextEpisodePolicy.Action.WAIT, policy.evaluate(sample(6_000,105_000,20_000,2,6_000,false,true,false,true),true,-1,false,false).action());
         assertEquals(NextEpisodePolicy.Action.CANCEL, policy.evaluate(sample(6_500,105_000,20_000,2,5_998,false,true,false,true),true,-1,false,false).action());
     }
+    @Test public void mpvResolvesWithPartialRunwayAndYieldsBelowThreeWallSeconds() {
+        var policy = new NextEpisodePolicy(true);
+        var low = sample(0, 2_700_000, 20_000, 2, 11_999, false, true, false, true);
+        assertFalse(policy.wantsResolveSoon(low, -1, false, true, true));
+        assertEquals("runway_low", policy.evaluate(low, false, -1, false, true).reason());
+        var start = sample(500, 2_700_000, 21_000, 2, 12_000, false, true, false, true);
+        assertTrue(policy.wantsResolveSoon(start, -1, false, true, true));
+        assertEquals(NextEpisodePolicy.Action.WAIT, policy.evaluate(start, false, -1, false, true).action());
+        var ready = sample(1_500, 2_700_000, 23_000, 2, 12_000, false, true, false, true);
+        assertEquals(NextEpisodePolicy.Action.RESOLVE, policy.evaluate(ready, false, -1, false, true).action());
+        assertTrue(policy.startedResolve(false));
+        var keep = sample(2_000, 2_700_000, 24_000, 2, 6_000, false, true, false, true);
+        assertEquals("in_flight", policy.evaluate(keep, true, -1, false, true).reason());
+        var drop = sample(2_500, 2_700_000, 25_000, 2, 5_999, false, true, false, true);
+        assertEquals(NextEpisodePolicy.Action.CANCEL, policy.evaluate(drop, true, -1, false, true).action());
+    }
+
+    @Test public void mpvPartialRunwayRefreshesExpiredResultAndProjectsOnlyWhenFreshThroughStart() {
+        var policy = new NextEpisodePolicy(true);
+        assertTrue(policy.startedResolve(false));
+        var nearEnd = sample(50_000, 100_000, 80_000, 1, 10_000, false, true, false, true);
+        assertEquals(NextEpisodePolicy.Action.WAIT, policy.evaluate(nearEnd, false, -1, false, true).action());
+        var steady = sample(51_000, 100_000, 81_000, 1, 10_000, false, true, false, true);
+        assertEquals(NextEpisodePolicy.Action.REFRESH, policy.evaluate(steady, false, -1, false, true).action());
+        assertTrue(policy.startedResolve(true));
+        assertEquals(NextEpisodePolicy.Action.WAIT, policy.evaluate(steady, false, 72_999, false, true).action());
+        assertEquals(NextEpisodePolicy.Action.PROJECT, policy.evaluate(steady, false, 73_000, false, true).action());
+    }
+
     @Test public void pauseSeekGapsAndMissingFirstFrameNeverInventPlayingTime() {
         var policy = new NextEpisodePolicy();
         tick(policy,0,12_000,0,2,12_000,true);
