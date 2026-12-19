@@ -333,6 +333,14 @@ public class App extends Application implements Application.ActivityLifecycleCal
             } finally {
                 StartupTrace.end("background.remote", remoteStart, remoteOk);
             }
+            long lanMeshStart = StartupTrace.begin();
+            boolean lanMeshOk = false;
+            try {
+                com.fongmi.android.tv.lanmesh.LanMeshService.syncState(this);
+                lanMeshOk = true;
+            } finally {
+                StartupTrace.end("background.lan_mesh", lanMeshStart, lanMeshOk);
+            }
             long nsdStart = StartupTrace.begin();
             boolean nsdOk = false;
             try {
@@ -383,6 +391,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
         MultiThreadProxy.stop();
         PlaybackRemoteSyncer.stop();
         RemoteAgent.get().stop();
+        com.fongmi.android.tv.lanmesh.LanMeshService.stop(get());
         NsdDeviceDiscovery.unregister();
     }
 
@@ -513,11 +522,17 @@ public class App extends Application implements Application.ActivityLifecycleCal
 
     @Override
     public void onActivityStarted(@NonNull Activity activity) {
-        if (foregroundActivities++ == 0) com.fongmi.android.tv.webdav.WebDavSyncManager.get().onForeground();
+        if (foregroundActivities++ == 0) {
+            com.fongmi.android.tv.webdav.WebDavSyncManager.get().onForeground();
+            com.fongmi.android.tv.lanmesh.LanMeshSyncManager.get().onForeground();
+        }
     }
 
     @Override
     public void onActivityStopped(@NonNull Activity activity) {
-        if (foregroundActivities > 0 && --foregroundActivities == 0) com.fongmi.android.tv.webdav.WebDavSyncManager.get().onBackground();
+        if (foregroundActivities > 0 && --foregroundActivities == 0) {
+            com.fongmi.android.tv.webdav.WebDavSyncManager.get().onBackground();
+            com.fongmi.android.tv.lanmesh.LanMeshSyncManager.get().onBackground();
+        }
     }
 }

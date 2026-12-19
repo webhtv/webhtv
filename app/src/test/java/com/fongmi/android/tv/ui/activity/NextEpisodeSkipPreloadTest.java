@@ -152,6 +152,7 @@ public class NextEpisodeSkipPreloadTest {
                 boolean isMusicLike() { return false; }
                 boolean hasDiscNavigationTimeline() { return false; }
                 NextEpisodePreload.Target logicalVodQueueTarget() { return new NextEpisodePreload.Target("next"); }
+                void syncNextEpisodeOffsetPreload(Object owner, NextEpisodePreload.Target target, Object player, long now) { }
                 void resetNextEpisodePreload() { mVodEpisodeQueue.cancel(); }
                 Metadata buildMetadata() { return new Metadata(); }
                 Episode getAdjacentEpisode(boolean next) { return new Episode(); }

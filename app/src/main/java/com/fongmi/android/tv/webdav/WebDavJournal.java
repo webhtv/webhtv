@@ -7,7 +7,7 @@ import java.util.*;
 
 import static com.fongmi.android.tv.webdav.WebDavProtocolState.*;
 
-final class WebDavJournal {
+public final class WebDavJournal {
     private static final int FORMAT = 0x4a444101;
     static final int MAX_JOURNAL = 24 * 1024 * 1024;
     private final File path;
@@ -19,11 +19,11 @@ final class WebDavJournal {
     byte[] manifestHash;
     String actor = newId();
 
-    static final class Baseline {
-        final WebDavModule module;
-        final Version version;
-        final String binding;
-        Baseline(WebDavModule module, Version version, String binding) {
+    public static final class Baseline {
+        public final WebDavModule module;
+        public final Version version;
+        public final String binding;
+        public Baseline(WebDavModule module, Version version, String binding) {
             this.module = module;
             this.version = version.inline == null ? version : new Version(version.id, version.clock, version.object,
                     version.hash, version.size, version.modifiedAt, version.file);
@@ -118,11 +118,11 @@ final class WebDavJournal {
             }
             check.run();
             // File.renameTo is an atomic same-directory replacement on Android (including API 24).
-            if (!tmp.renameTo(path)) throw new IOException("Could not replace encrypted sync journal");
+            if (!SyncCoordinator.replaceFile(tmp, path)) throw new IOException("Could not replace encrypted sync journal");
         } finally { tmp.delete(); }
     }
 
-    static String hex(byte[] data) {
+    public static String hex(byte[] data) {
         char[] out = new char[data.length * 2];
         char[] digits = "0123456789abcdef".toCharArray();
         for (int i = 0; i < data.length; i++) {

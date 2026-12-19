@@ -401,7 +401,7 @@ def check_verification_script_portability(errors: list[str]) -> None:
             command = False
             if pathlib.PurePosixPath(word).name == 'rg':
                 errors.append(
-                    f'{path.relative_to(ROOT)}:{token_line}: mandatory verification depends on unprovisioned rg. '
+                    f'{path.relative_to(ROOT).as_posix()}:{token_line}: mandatory verification depends on unprovisioned rg. '
                     'Use grep -Fq for literal searches or grep -Eq for regular expressions instead.')
 
     for path in sorted({path for pattern in patterns for path in ROOT.glob(pattern) if path.is_file()}):
@@ -425,7 +425,7 @@ def check_player_sheet_parent_bounds(errors: list[str]) -> None:
             for match in invocation.finditer(source_without_comments):
                 line = source_without_comments.count("\n", 0, match.start()) + 1
                 errors.append(
-                    f"{java_file.relative_to(ROOT)}:{line}: direct BottomSheetBehavior.setExpandedOffset bypasses the measured parent window. "
+                    f"{java_file.relative_to(ROOT).as_posix()}:{line}: direct BottomSheetBehavior.setExpandedOffset bypasses the measured parent window. "
                     "Use PlayerSheetLayout.expandWithinParent(...) from the shared dialog module.")
 
 

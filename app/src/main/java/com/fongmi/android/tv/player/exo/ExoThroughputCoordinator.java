@@ -22,6 +22,9 @@ final class ExoThroughputCoordinator implements AutoCloseable {
     private final PlaybackThroughputHistory throughputHistory;
     private final PlaybackSystemConditionCoordinator.Registration systemConditionRegistration;
     private long networkGeneration;
+    private PlaybackAutoContext.SessionToken lastNetworkSnapshotSession =
+            PlaybackAutoContext.SessionToken.none();
+    private PlaybackAutoContext.NetworkSnapshot lastNetworkSnapshot;
 
     ExoThroughputCoordinator(PlaybackAutoContextStore store) {
         this(store, new ExoThroughputEstimator(), null,
@@ -65,13 +68,17 @@ final class ExoThroughputCoordinator implements AutoCloseable {
     synchronized ExoThroughputEstimator.Snapshot synchronize(
             long rawEstimateBitsPerSecond,
             long nowElapsedMs) {
-        PlaybackAutoContext.SessionToken current = currentSession();
+        PlaybackAutoContext context = store.snapshot();
+        PlaybackAutoContext.SessionToken current = currentExoSession(context);
         ExoThroughputEstimator.Snapshot snapshot = estimator.snapshot();
         if (!current.active()) return snapshot;
         if (!current.equals(snapshot.session())
                 || snapshot.effectiveEstimateBitsPerSecond() <= 0
                 && rawEstimateBitsPerSecond > 0) {
+            ExoThroughputPathPolicy.Decision path = ExoThroughputPathPolicy.resolve(
+                    context, nowElapsedMs, false);
             return estimator.reset(current, nowElapsedMs, rawEstimateBitsPerSecond,
+                    rawEstimateBitsPerSecond, path.trust(), path.confidence(),
                     ExoThroughputEstimator.Reason.SESSION_RESET);
         }
         return snapshot;
@@ -80,18 +87,23 @@ final class ExoThroughputCoordinator implements AutoCloseable {
     synchronized ExoThroughputEstimator.Snapshot resetForNetworkChange(
             long rawEstimateBitsPerSecond,
             long nowElapsedMs) {
-        PlaybackAutoContext.SessionToken current = currentSession();
+        PlaybackAutoContext context = store.snapshot();
+        PlaybackAutoContext.SessionToken current = currentExoSession(context);
         if (!current.active()) return estimator.snapshot();
         ExoThroughputEstimator.Snapshot snapshot = estimator.snapshot();
         long safePrior = current.equals(snapshot.session())
                 ? safeNetworkPrior(snapshot, rawEstimateBitsPerSecond)
                 : Math.max(0, rawEstimateBitsPerSecond);
         networkGeneration = nextGeneration(networkGeneration);
+        ExoThroughputPathPolicy.Decision path = ExoThroughputPathPolicy.resolve(
+                context, nowElapsedMs, false);
         return estimator.reset(
                 current,
                 nowElapsedMs,
                 rawEstimateBitsPerSecond,
                 safePrior,
+                path.trust(),
+                path.confidence(),
                 ExoThroughputEstimator.Reason.NETWORK_RESET);
     }
 
@@ -141,12 +153,13 @@ final class ExoThroughputCoordinator implements AutoCloseable {
                     false,
                     ExoThroughputEstimator.Reason.NETWORK_CHANGED_DURING_SAMPLE);
         }
-        if (!current.equals(before.session())) {
-            estimator.reset(current, nowElapsedMs, rawEstimateBitsPerSecond,
-                    ExoThroughputEstimator.Reason.SESSION_RESET);
-        }
         ExoThroughputPathPolicy.Decision path = ExoThroughputPathPolicy.resolve(
                 context, nowElapsedMs, preloadContended);
+        if (!current.equals(before.session())) {
+            estimator.reset(current, nowElapsedMs, rawEstimateBitsPerSecond,
+                    rawEstimateBitsPerSecond, path.trust(), path.confidence(),
+                    ExoThroughputEstimator.Reason.SESSION_RESET);
+        }
         ExoThroughputEstimator.Update update = estimator.observe(
                 current,
                 nowElapsedMs,
@@ -191,24 +204,63 @@ final class ExoThroughputCoordinator implements AutoCloseable {
 
     private synchronized void onSystemConditionUpdate(
             PlaybackSystemConditionCoordinator.Update update) {
-        if (update == null
-                || update.trigger() != PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK) {
+        if (update == null) return;
+        PlaybackAutoContext context = store.snapshot();
+        if (!context.active() || !update.session().equals(context.session())) return;
+        PlaybackAutoContext.NetworkSnapshot network = networkSnapshot(update);
+        if (update.trigger() == PlaybackAutoContext.SystemConditionTrigger.SESSION_START) {
+            rememberNetworkSnapshot(update.session(), network);
             return;
         }
-        PlaybackAutoContext.SessionToken current = currentSession();
+        if (update.trigger() != PlaybackAutoContext.SystemConditionTrigger.NETWORK_CALLBACK) {
+            return;
+        }
+        PlaybackAutoContext.SessionToken current = currentExoSession(context);
         ExoThroughputEstimator.Snapshot snapshot = estimator.snapshot();
         if (!current.active() || !current.equals(update.session())) return;
         throughputHistory.invalidate();
+        if (unchangedNetworkCallback(update.session(), network)) return;
+        rememberNetworkSnapshot(update.session(), network);
         networkGeneration = nextGeneration(networkGeneration);
         if (!current.equals(snapshot.session())) return;
         long safePrior = safeNetworkPrior(
                 snapshot, snapshot.rawEstimateBitsPerSecond());
+        ExoThroughputPathPolicy.Decision path = ExoThroughputPathPolicy.resolve(
+                context, update.publishedAtElapsedMs(), false);
         estimator.reset(
                 current,
                 update.publishedAtElapsedMs(),
                 snapshot.rawEstimateBitsPerSecond(),
                 safePrior,
+                path.trust(),
+                path.confidence(),
                 ExoThroughputEstimator.Reason.NETWORK_RESET);
+    }
+
+    private boolean unchangedNetworkCallback(
+            PlaybackAutoContext.SessionToken session,
+            PlaybackAutoContext.NetworkSnapshot network) {
+        return session.equals(lastNetworkSnapshotSession)
+                && network != null
+                && lastNetworkSnapshot != null
+                && lastNetworkSnapshot.hasCoreEvidence()
+                && !lastNetworkSnapshot.identityDigest().isEmpty()
+                && lastNetworkSnapshot.equals(network);
+    }
+
+    private void rememberNetworkSnapshot(
+            PlaybackAutoContext.SessionToken session,
+            PlaybackAutoContext.NetworkSnapshot network) {
+        lastNetworkSnapshotSession = session == null
+                ? PlaybackAutoContext.SessionToken.none() : session;
+        lastNetworkSnapshot = network;
+    }
+
+    private static PlaybackAutoContext.NetworkSnapshot networkSnapshot(
+            PlaybackSystemConditionCoordinator.Update update) {
+        PlaybackAutoContext.Fact<PlaybackAutoContext.NetworkSnapshot> fact =
+                update.networkSnapshot();
+        return fact != null && fact.hasValue() ? fact.value() : null;
     }
 
     private static PlaybackAutoContext.SessionToken currentExoSession(

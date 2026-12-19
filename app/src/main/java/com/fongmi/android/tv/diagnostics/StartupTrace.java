@@ -28,7 +28,7 @@ public final class StartupTrace {
         switch (stage) {
             case "app.on_create", "home.on_create", "home.inflate", "home.init_view",
                  "background.total", "background.server", "background.proxy", "background.sync",
-                 "background.remote", "background.nsd", "background.lab", "remote.reload_call",
+                 "background.remote", "background.lan_mesh", "background.nsd", "background.lab", "remote.reload_call",
                  "remote.reload_body" -> emit("span", stage, start, ok);
             default -> throw new IllegalArgumentException("Invalid startup span stage");
         }
