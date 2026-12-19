@@ -282,4 +282,14 @@ public class MpvHlsAdBoundaryStateTest {
         state.resetFileOptions();
         assertEquals("1819", state.resolveBaselineOption("end", "1819", "none"));
     }
+
+    @Test public void matchesOnlyTheNativeSixSignificantDigitEndReadback() {
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.99"));
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1698.116", "1698.12"));
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1819.000", "1819"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1697"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.993"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "+1696.994"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.99%"));
+    }
 }
