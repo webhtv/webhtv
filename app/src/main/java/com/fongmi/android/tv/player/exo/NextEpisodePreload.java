@@ -166,6 +166,8 @@ public final class NextEpisodePreload {
         boolean routeAllowed = LocalProxyPreloadPolicy.allowCurrentRoute(
                 directRouteAllowed, uri, python, proxyCacheComplete);
         boolean protectedQueueAllowed = queueAllowed && (proxyOrigin == null || proxyCacheComplete);
+        boolean mpvWarmProjectionAllowed = mpv && !queueAllowed && PlayerSetting.isAutoPlay() && proxyOrigin == null;
+        boolean projectionAllowed = protectedQueueAllowed || mpvWarmProjectionAllowed;
         Job owned = active != null && active.owner == this ? active : null;
         var memory = ExoMemoryPressureCoordinator.process().currentDecision(session);
         var analytics = PlaybackAnalyticsListener.getSnapshot();
@@ -263,11 +265,11 @@ public final class NextEpisodePreload {
             return;
         }
         boolean projection = decision.action() == NextEpisodePolicy.Action.PROJECT;
-        if (projection && (!protectedQueueAllowed || !(python || typeFour))) return;
+        if (projection && (!projectionAllowed || !(python || typeFour))) return;
         if (decision.action() == NextEpisodePolicy.Action.REFRESH) { clearDraft(); clearResolved(); }
         var registration = mpv ? null : traffic.acquire(session, ExoPreloadTrafficCoordinator.Source.CUSTOM);
         if (!mpv && !registration.active()) { trace("waiting_system_or_traffic"); return; }
-        boolean projectNow = canAttemptQueueProjection(protectedQueueAllowed, mpv, proxyOrigin != null,
+        boolean projectNow = canAttemptQueueProjection(projectionAllowed, mpv, proxyOrigin != null,
                 projection ? deadline : NextEpisodeResolution.startBy(now), now,
                 NextEpisodePolicy.wallTime(playbackEnd - position, speed));
         trace(proxySerialResolveAllowed && decision.action() == NextEpisodePolicy.Action.RESOLVE

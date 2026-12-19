@@ -334,6 +334,11 @@ public final class VodEpisodeQueue implements Player.Listener {
 
     public boolean advanceExplicit(PlayerManager owner, NextEpisodePreload.Target target,
             NextEpisodePreload.PlaylistDraft draft, MediaMetadata metadata) {
+        return advanceExplicit(owner, target, draft, metadata, 0L);
+    }
+
+    public boolean advanceExplicit(PlayerManager owner, NextEpisodePreload.Target target,
+            NextEpisodePreload.PlaylistDraft draft, MediaMetadata metadata, long startPositionMs) {
         if (explicitClaim != null) return pending != null && pending.owner() == owner && pending.target().equals(target);
         if (owner == null || target == null || !stillSelected.test(target)) return false;
         Player nativePlayer = owner.getPlayer();
@@ -377,7 +382,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         VodAdvanceResult outcome;
         explicitStarting = true;
         try {
-            outcome = owner.advancePreparedVod(entry.spec(), entry.mediaId(), transport);
+            outcome = startPositionMs > 0 ? owner.advancePreparedVod(entry.spec(), entry.mediaId(), transport, startPositionMs) : owner.advancePreparedVod(entry.spec(), entry.mediaId(), transport);
         } catch (RuntimeException failure) {
             trace(target, "explicit_next_start_failed");
             if (transport != null) Task.execute(transport::close);
