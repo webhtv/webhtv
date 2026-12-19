@@ -2,6 +2,10 @@ package androidx.media3.mpvplayer;
 
 final class MpvMediaReplacementCoordinator {
 
+    static boolean isReusableVideoOutputVo(String vo) {
+        return "mediacodec_embed".equals(vo) || "gpu".equals(vo) || "gpu-next".equals(vo);
+    }
+
     private long generation;
     private boolean prepareDeferred;
     private boolean ignoreEndFileBeforeStart;

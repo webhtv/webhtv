@@ -58,6 +58,7 @@ public final class VodMpvQueueTransport implements Closeable {
     private static final String BINARY_MIME = "application/octet-stream";
     private static final int SNIFF_BYTES = 4096;
     private static final int HLS_WARM_PREFIX_BYTES = 256 * 1024;
+    private static final int HLS_WARM_OFFSET_SEGMENT_MAX_BYTES = 2 * 1024 * 1024;
     private static final int MAX_MANIFEST_DEPTH = 8;
     private static final int MAX_DASH_MATERIALIZED_NODES = 16_384;
     private static final NanoHTTPD.Response.IStatus BAD_GATEWAY = new NanoHTTPD.Response.IStatus() {
@@ -300,15 +301,18 @@ public final class VodMpvQueueTransport implements Closeable {
         boolean offsetWarmed = false;
         if (startPositionMs > 0 && segments != null && !segments.isEmpty()) {
             long effectiveStartMs = adTimeline(selectedBitsPerSecond).skipTargetMs(startPositionMs);
-            HlsPlaylistRewriter.Segment target = segmentAtPosition(segments, effectiveStartMs);
-            Resource offsetMedia = target == null ? null : resources.get(target.uri());
-            if (offsetMedia != null && offsetMedia != media
-                    && offsetMedia.key.role() == HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT
-                    && !offsetMedia.byteRange) {
-                try {
-                    offsetWarmed = warmMediaResource(offsetMedia, false);
-                } catch (IOException | RuntimeException ignored) {
-                    // Opportunistic offset prewarm must never break the already-warmed segment 0.
+            int targetIndex = segmentIndexAtPosition(segments, effectiveStartMs);
+            if (targetIndex >= 0) {
+                for (int i = targetIndex; i < Math.min(segments.size(), targetIndex + 2); i++) {
+                    Resource offsetMedia = resources.get(segments.get(i).uri());
+                    if (offsetMedia == null || offsetMedia == media
+                            || offsetMedia.key.role() != HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT
+                            || offsetMedia.byteRange) continue;
+                    try {
+                        if (warmMediaResource(offsetMedia, false)) offsetWarmed = true;
+                    } catch (IOException | RuntimeException ignored) {
+                        // Opportunistic offset prewarm must never break the already-warmed segment 0.
+                    }
                 }
             }
         }
@@ -333,22 +337,28 @@ public final class VodMpvQueueTransport implements Closeable {
             if (kind != Kind.MEDIA) throw refused("hls_segment_reference");
             if (needsNativeProbe(initial, null, length)) kind = classifyNativeWindow(response, null, length);
             if (kind != Kind.MEDIA) throw refused("hls_segment_reference");
-            byte[] prefix = response.peekBody(HLS_WARM_PREFIX_BYTES).bytes();
+            int maxWarmBytes = primary ? HLS_WARM_PREFIX_BYTES : HLS_WARM_OFFSET_SEGMENT_MAX_BYTES;
+            byte[] prefix = response.peekBody(maxWarmBytes).bytes();
             if (prefix.length == 0) throw refused("hls_empty_segment");
-            candidate.call.timeout().clearTimeout();
+            boolean complete = !primary && length > 0 && prefix.length >= length;
+            if (!complete) candidate.call.timeout().clearTimeout();
             synchronized (active) {
                 if (closed) throw refused("cancelled");
                 synchronized (media.warmLock) {
                     if (media.warmPrefix != null) throw refused("hls_segment_already_warm");
-                    candidate.warmOwner = media;
                     media.warmPrefix = prefix;
-                    media.warmFetch = candidate;
+                    media.warmComplete = complete;
+                    if (!complete) {
+                        candidate.warmOwner = media;
+                        media.warmFetch = candidate;
+                    }
                     media.warmMime = response.header("Content-Type", BINARY_MIME);
                     media.warmAcceptRanges = response.header("Accept-Ranges");
                     media.warmLength = length;
                     stored = true;
                 }
             }
+            if (complete) candidate.close();
             if (countsAsMedia(media)) queueEvidence.noteMediaRead(prefix.length);
             return true;
         } finally {
@@ -356,13 +366,14 @@ public final class VodMpvQueueTransport implements Closeable {
         }
     }
 
-    private static HlsPlaylistRewriter.Segment segmentAtPosition(List<HlsPlaylistRewriter.Segment> segments, long positionMs) {
-        if (positionMs <= 0 || segments == null || segments.isEmpty()) return null;
-        for (HlsPlaylistRewriter.Segment segment : segments) {
+    private static int segmentIndexAtPosition(List<HlsPlaylistRewriter.Segment> segments, long positionMs) {
+        if (positionMs <= 0 || segments == null || segments.isEmpty()) return -1;
+        for (int i = 0; i < segments.size(); i++) {
+            HlsPlaylistRewriter.Segment segment = segments.get(i);
             long endMs = Math.round((segment.startSeconds() + segment.durationSeconds()) * 1000.0);
-            if (positionMs < endMs) return segment;
+            if (positionMs < endMs) return i;
         }
-        return null;
+        return -1;
     }
 
     /** Matches the immutable foreground projection, never merely another loopback lease. */
@@ -423,6 +434,7 @@ public final class VodMpvQueueTransport implements Closeable {
         volatile String mime;
         volatile boolean byteRange;
         volatile byte[] warmPrefix;
+        volatile boolean warmComplete;
         volatile Fetch warmFetch;
         volatile String warmMime;
         volatile String warmAcceptRanges;
@@ -452,6 +464,7 @@ public final class VodMpvQueueTransport implements Closeable {
             discardWarmFetch();
             synchronized (warmLock) {
                 warmPrefix = null;
+                warmComplete = false;
                 warmMime = null;
                 warmAcceptRanges = null;
                 warmLength = -1;
@@ -1284,6 +1297,15 @@ public final class VodMpvQueueTransport implements Closeable {
                 ranged.close();
                 throw failure;
             }
+        }
+        if (resource.warmComplete) {
+            var full = NanoHTTPD.newFixedLengthResponse(Status.OK, mime,
+                    new ByteArrayInputStream(prefix), prefix.length);
+            if ("bytes".equalsIgnoreCase(resource.warmAcceptRanges) || prefix.length > 0) {
+                full.addHeader("Accept-Ranges", "bytes");
+            }
+            hlsWarmMediaReplayed = true;
+            return full;
         }
         Fetch warmed = resource.takeWarmFetch();
         if (warmed == null) return null;

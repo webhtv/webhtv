@@ -137,8 +137,10 @@ public final class NextEpisodePolicy {
         return mediaMs >= 0 && Float.isFinite(speed) && speed > 0 ? mediaMs / (double) speed : Double.NaN;
     }
     public static long refreshLeadMs(long resolveMs, long prepareMs, long timeoutMs) {
-        return resolveMs < 0 ? 27_000 : clamp(resolveMs + Math.max(3_000, resolveMs / 4)
-                + Math.min(Math.max(0, prepareMs), 5_000) + 3_000, 8_000, timeoutMs + 8_000);
+        if (resolveMs < 0) return 32_000;
+        long warmMargin = prepareMs > 0 ? Math.min(prepareMs, 8_000) : (resolveMs >= 6_000 ? 4_000 : 0);
+        long safety = resolveMs >= 6_000 ? 6_000 : 3_000;
+        return clamp(resolveMs + Math.max(3_000, resolveMs / 4) + warmMargin + safety, 8_000, timeoutMs + 13_000);
     }
     private static long clamp(long value, long minimum, long maximum) {
         return Math.max(minimum, Math.min(maximum, value));

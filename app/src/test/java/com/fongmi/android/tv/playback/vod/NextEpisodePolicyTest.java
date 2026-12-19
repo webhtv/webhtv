@@ -82,8 +82,9 @@ public class NextEpisodePolicyTest {
     }
     @Test public void observedOneAndThirteenSecondResolutionLeadAndOnlyTwoActualStarts() {
         assertEquals(8_000,NextEpisodePolicy.refreshLeadMs(1_000,0,25_000));
-        assertEquals(20_250,NextEpisodePolicy.refreshLeadMs(13_000,1_000,25_000));
-        assertEquals(27_000,NextEpisodePolicy.refreshLeadMs(-1,0,25_000));
+        assertEquals(23_250,NextEpisodePolicy.refreshLeadMs(13_000,1_000,25_000));
+        assertEquals(32_000,NextEpisodePolicy.refreshLeadMs(-1,0,25_000));
+        assertEquals(27_250,NextEpisodePolicy.refreshLeadMs(13_000,5_000,25_000));
         var policy = new NextEpisodePolicy();
         for(long now=0;now<=3_000;now+=500) tick(policy,now,105_000,now,1,105_000,true);
         assertTrue(policy.startedResolve(false));
@@ -102,7 +103,7 @@ public class NextEpisodePolicyTest {
         long fastLead = NextEpisodePolicy.refreshLeadMs(1_000, 0, 25_000);
         assertEquals("fast results must not be renewed far ahead of their raw TTL", 8_000, fastLead);
         assertTrue(30_000 - (fastLead - 1_000) >= 3_000);
-        assertTrue("worst-case timing remains bounded", NextEpisodePolicy.refreshLeadMs(25_000, 5_000, 25_000) <= 33_000);
+        assertTrue("worst-case timing remains bounded", NextEpisodePolicy.refreshLeadMs(25_000, 8_000, 25_000) <= 38_000);
     }
 
     @Test public void lateProjectionTimingKeepsOwnEarlyResolveMeasurement() throws Exception {
@@ -110,7 +111,7 @@ public class NextEpisodePolicyTest {
         policy.observedTiming(13_000, 0, 25_000);
         policy.observedTiming(-1, 1_000, 25_000);
         var lead = NextEpisodePolicy.class.getDeclaredField("leadMs"); lead.setAccessible(true);
-        assertEquals(20_250, lead.getLong(policy));
+        assertEquals(23_250, lead.getLong(policy));
     }
 
     @Test public void finishedResultCoveringNaturalStartDoesNotRefreshOrRenew() {
@@ -131,11 +132,11 @@ public class NextEpisodePolicyTest {
         assertTrue(policy.startedResolve(false));
         policy.observedTiming(8_000, 500, 25_000);
 
-        // Same continuous playback timeline with 15_000ms remaining (> leadMs 14_500) stays WAIT.
-        var beforeLead = tick(policy, 2_000, 105_000, 90_000, 1, 105_000, true);
+        // Same continuous playback timeline with 18_000ms remaining (> leadMs 17_500) stays WAIT.
+        var beforeLead = tick(policy, 2_000, 105_000, 87_000, 1, 105_000, true);
         assertEquals(NextEpisodePolicy.Action.WAIT, beforeLead.action());
-        // 14_400ms remaining (<= leadMs 14_500) triggers proactive REFRESH for late URL freshness.
-        var refresh = tick(policy, 2_100, 105_000, 90_600, 1, 105_000, true);
+        // 17_400ms remaining (<= leadMs 17_500) triggers proactive REFRESH for late URL freshness.
+        var refresh = tick(policy, 2_100, 105_000, 87_600, 1, 105_000, true);
         assertEquals(NextEpisodePolicy.Action.REFRESH, refresh.action());
         assertEquals("refreshing_late", refresh.reason());
     }

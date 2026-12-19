@@ -820,7 +820,7 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     private boolean canReuseContextForMediaReplacement() {
         return initialized && !released && nativeContextOwner == this
                 && surfaceTeardownPolicy.shouldBindSurface()
-                && "mediacodec_embed".equals(config.vo());
+                && MpvMediaReplacementCoordinator.isReusableVideoOutputVo(activeVideoOutputVo());
     }
 
     @Override
@@ -4161,8 +4161,8 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
         android.os.Bundle extras = item.requestMetadata.extras;
         java.util.LinkedHashMap<String, String> headers = new java.util.LinkedHashMap<>();
         for (String key : extras.keySet()) {
-            String value = extras.getString(key);
-            if (value != null) headers.put(key, value);
+            Object raw = extras.get(key);
+            if (raw instanceof String value) headers.put(key, value);
         }
         return headers;
     }
