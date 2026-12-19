@@ -188,6 +188,18 @@ public class MpvResourcePressurePolicyTest {
     }
 
     @Test
+    public void unknownThermalDoesNotDisableDiskPreload() {
+        assertNormal(
+                context(PlaybackAutoContext.MemoryPressure.NORMAL,
+                        normalMemory(),
+                        PlaybackAutoContext.ThermalState.UNKNOWN,
+                        PlaybackAutoContext.PowerState.NORMAL,
+                        PlaybackAutoContext.NetworkCost.UNMETERED,
+                        normalNetwork(), 18, 180),
+                180);
+    }
+
+    @Test
     public void fullyFreshSafeFactsAreNormal() {
         MpvResourcePressurePolicy.Assessment result = assess(context(
                 PlaybackAutoContext.MemoryPressure.NORMAL,
