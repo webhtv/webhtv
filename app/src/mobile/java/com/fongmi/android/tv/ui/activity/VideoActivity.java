@@ -4992,19 +4992,22 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
                 if (offsetStart > 0 && advanceOffsetPreloadedNext(target, owner, offsetNext, 0L)) return true;
             }
         }
-        if (!canCommitVodEpisodeQueue(target)) return false;
+        boolean mpvOffsetAdvance = owner != null && owner.isMpv() && com.fongmi.android.tv.setting.PreloadSetting.isNextEpisodePreload()
+                && (!autoTriggered || com.fongmi.android.tv.setting.PlayerSetting.isAutoPlay());
+        if (!canCommitVodEpisodeQueue(target) && !mpvOffsetAdvance) return false;
         Episode next = getAdjacentEpisode(mHistory != null && mHistory.isRevPlay() ? -1 : 1);
         if (next == null) return false;
         var metadata = buildMetadata().buildUpon().setSubtitle(next.getName()).build();
+        long mpvStartMs = owner.isMpv() ? Math.max(0L, effectiveNextEpisodeOpeningMs()) : 0L;
         if (owner.isExo() && mHistory != null) {
             long startMs = NextEpisodePreload.offsetStartMs(mHistory.getOpening(), nativePlayerDuration(owner));
             if (advanceOffsetPreloadedNext(target, owner, next, startMs)) return true;
         }
-        if (mVodEpisodeQueue.advanceExplicit(owner, target, null, metadata)) return true;
+        if (canCommitVodEpisodeQueue(target) && mVodEpisodeQueue.advanceExplicit(owner, target, null, metadata)) return true;
         long now = android.os.SystemClock.elapsedRealtime();
         var draft = mNextEpisodePreload.takePlaylistResult(owner.getPlayer(), target, now);
         if (draft != null) {
-            try { return mVodEpisodeQueue.advanceExplicit(owner, target, draft, metadata); }
+            try { return mVodEpisodeQueue.advanceExplicit(owner, target, draft, metadata, mpvStartMs); }
             finally { draft.closeUnused(); }
         }
         if (!owner.isMpv()) return false;

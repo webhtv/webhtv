@@ -101,6 +101,11 @@ public interface PlayerEngine {
         return VodAdvanceResult.REJECTED;
     }
 
+    default VodAdvanceResult advancePreparedVod(PlaySpec next, String mediaId,
+            androidx.media3.mpvplayer.VodMpvQueueTransport transport, long startPositionMs) {
+        return advancePreparedVod(next, mediaId, transport);
+    }
+
     default void cancelVodPlaylistItem() { }
 
     default boolean claimVodQueueRefusal(Throwable error) { return false; }
