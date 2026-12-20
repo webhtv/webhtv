@@ -125,7 +125,13 @@ final class DolbyVisionDualLayerJoiner {
         // In Profile 7 DTDL, EL is equal to (FEL/MEL 4K) or smaller than (1080p EL) the BL.
         if (bl.width > 0 && el.width > 0 && el.width > bl.width) return false;
         if (bl.height > 0 && el.height > 0 && el.height > bl.height) return false;
-        return true;
+        // Two compatible dimensions do not prove a layer dependency: the P7 track may be
+        // a complete alternate rendition. MP4 and TS preserve the DV record at csd-2.
+        if (el.initializationData.size() <= 2) return false;
+        byte[] config = el.initializationData.get(2);
+        return DolbyVisionP81ExtractorsFactory.isDolbyVisionCsd(config)
+                && ((config[2] & 0xFF) >> 1) == 7
+                && (config[3] & 7) == 6; // RPU + EL present, BL carried by the other track.
     }
 
     static boolean isHevcBaseLayer(@Nullable Format format) {

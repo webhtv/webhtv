@@ -1338,7 +1338,7 @@ public class ExoUtil {
                     return List.of();
                 }
                 List<MediaCodecInfo> infos = mediaCodecSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
-                if (videoRenderMode != EXTENSION_RENDERER_MODE_OFF) return infos;
+                if (videoRenderMode == EXTENSION_RENDERER_MODE_PREFER) return infos;
                 if (mimeType == null || !mimeType.startsWith("video/")) return infos;
                 List<MediaCodecInfo> hardwareInfos = new ArrayList<>();
                 for (MediaCodecInfo info : infos) if (info.hardwareAccelerated) hardwareInfos.add(info);

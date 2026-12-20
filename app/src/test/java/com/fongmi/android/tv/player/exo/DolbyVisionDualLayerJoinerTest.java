@@ -25,6 +25,46 @@ import static org.junit.Assert.assertTrue;
 public class DolbyVisionDualLayerJoinerTest {
 
     @Test
+    public void independentHevcAndSelfContainedP7RenditionsKeepBothTracksAndSamples() {
+        for (int flags : new int[]{7, 5}) {
+            // A P7 record with BL present is a complete rendition, not an EL dependency.
+            byte[] csd = {1, 0, 14, (byte) (0x30 | flags), 0x60};
+            var sink = new RecordingExtractorOutput();
+            var state = new ExoDolbyVisionPlaybackState();
+            var output = DolbyVisionP81ExtractorsFactory.createExtractorOutputForTesting(
+                    sink, state, (src, fb) -> DolbyVisionP81ExtractorsFactory.PlaybackPath.NATIVE, null);
+            var hdr10 = output.track(1, C.TRACK_TYPE_VIDEO);
+            var p7 = output.track(2, C.TRACK_TYPE_VIDEO);
+            hdr10.format(blFormat());
+            p7.format(elFormat().buildUpon().setInitializationData(
+                    List.of(new byte[0], new byte[0], csd)).build());
+            output.endTracks();
+            assertEquals("self-contained P7 must not be hidden as an enhancement layer", 2, sink.tracks.size());
+            byte[] hdr10Picture = {0, 0, 0, 1, 0x26, 1, 0x11};
+            byte[] p7Picture = {0, 0, 0, 1, 0x26, 1, 0x22};
+            writeSample(hdr10, 0, C.BUFFER_FLAG_KEY_FRAME, hdr10Picture);
+            writeSample(p7, 0, C.BUFFER_FLAG_KEY_FRAME, p7Picture);
+            assertArrayEquals(hdr10Picture, sink.tracks.get(0).samples.get(0).data);
+            assertArrayEquals(p7Picture, sink.tracks.get(1).samples.get(0).data);
+            assertFalse(state.snapshot().dualLayerJoined());
+        }
+    }
+
+    @Test
+    public void missingOrAmbiguousLayerConfigurationIsNotEnoughToJoinTracks() {
+        assertFalse(DolbyVisionDualLayerJoiner.isDualLayerPair(blFormat(),
+                elFormat().buildUpon().setInitializationData(List.of()).build()));
+        for (byte[] csd : new byte[][]{{1, 0, 14}, {1, 0, 14, 0x34, 0x60},
+                {1, 0, 14, 0x32, 0x60}, {1, 0, 10, 0x36, 0x60}}) {
+            assertFalse(DolbyVisionDualLayerJoiner.isDualLayerPair(blFormat(),
+                    elFormat().buildUpon().setInitializationData(
+                            List.of(new byte[0], new byte[0], csd)).build()));
+        }
+        assertTrue(DolbyVisionDualLayerJoiner.isDualLayerPair(blFormat(), elFormat()));
+        assertTrue(DolbyVisionDualLayerJoiner.isDualLayerPair(elFormat(), blFormat()));
+    }
+
+    @Test
     public void joinsMp4DualTrackIntoSingleStdlP7PreservingDecodeOrderAndPtsJitter() {
         RecordingExtractorOutput downstream = new RecordingExtractorOutput();
         ExoDolbyVisionPlaybackState state = new ExoDolbyVisionPlaybackState();
@@ -297,7 +337,8 @@ public class DolbyVisionDualLayerJoinerTest {
         byte[] baseCsd = {0, 0, 1, 0x40, 1, 9};
         byte[] layerCsd = {0, 0, 1, 0x40, 1, 7, 0, 0, 1, 0x42, 1, 8};
         bl.format(blFormat().buildUpon().setInitializationData(List.of(baseCsd)).build());
-        el.format(elFormat().buildUpon().setInitializationData(List.of(layerCsd)).build());
+        el.format(elFormat().buildUpon().setInitializationData(List.of(
+                layerCsd, new byte[0], new byte[]{1, 0, 14, 0x36, 0x60})).build());
         output.endTracks();
         byte[] picture = {0, 0, 1, 0x26, 1, 2};
         byte[] layer = {0, 0, 1, 0x26, 1, 5, 0, 0, 1, 0x7C, 1, 7};
@@ -386,6 +427,8 @@ public class DolbyVisionDualLayerJoinerTest {
         return new Format.Builder()
                 .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
                 .setCodecs("dvhe.07.06")
+                .setInitializationData(List.of(new byte[0], new byte[0],
+                        new byte[]{1, 0, 14, 0x36, 0x60}))
                 .setWidth(1920)
                 .setHeight(1080)
                 .build();
