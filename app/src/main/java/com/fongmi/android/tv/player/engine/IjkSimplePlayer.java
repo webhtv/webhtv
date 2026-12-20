@@ -1371,6 +1371,36 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             List<Tracks.Group> groups = new java.util.ArrayList<>();
             int selectedVideoStream = selectedStream(ITrackInfo.MEDIA_TRACK_TYPE_VIDEO);
             int selectedAudioStream = selectedStream(ITrackInfo.MEDIA_TRACK_TYPE_AUDIO);
+            List<VideoTrackCandidate> videoCandidates = new java.util.ArrayList<>();
+            for (ITrackInfo info : infos) {
+                int type = mediaTrackType(info.getTrackType());
+                if (type != C.TRACK_TYPE_VIDEO) continue;
+                String codec = info.getMimeType();
+                videoCandidates.add(new VideoTrackCandidate(
+                        info.getStreamIndex(),
+                        sampleMimeType(type, codec),
+                        TextUtils.isEmpty(codec) ? null : codec,
+                        info.getWidth(),
+                        info.getHeight()));
+            }
+            int preferredBaseLayer = selectPreferredBaseLayerStream(
+                    videoCandidates, selectedVideoStream);
+            if (preferredBaseLayer >= 0 && preferredBaseLayer != selectedVideoStream) {
+                try {
+                    ijk.selectTrack(preferredBaseLayer);
+                } catch (Throwable ignored) {
+                }
+                selectedVideoStream = selectedStream(ITrackInfo.MEDIA_TRACK_TYPE_VIDEO);
+                if (SpiderDebug.isEnabled()) {
+                    if (selectedVideoStream == preferredBaseLayer) {
+                        SpiderDebug.log("ijk", "switched dual-layer EL video track to HEVC BL stream=%d",
+                                preferredBaseLayer);
+                    } else {
+                        SpiderDebug.log("ijk", "dual-layer BL selection unconfirmed requested=%d actual=%d",
+                                preferredBaseLayer, selectedVideoStream);
+                    }
+                }
+            }
             Format actualVideo = null;
             Format actualAudio = null;
             boolean selectedVideo = false;
@@ -1381,8 +1411,10 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
                 int type = mediaTrackType(info.getTrackType());
                 if (type == C.TRACK_TYPE_UNKNOWN) continue;
                 boolean selected = switch (type) {
-                    case C.TRACK_TYPE_VIDEO -> !selectedVideo;
-                    case C.TRACK_TYPE_AUDIO -> !selectedAudio;
+                    case C.TRACK_TYPE_VIDEO -> selectedVideoStream >= 0
+                            ? info.getStreamIndex() == selectedVideoStream : !selectedVideo;
+                    case C.TRACK_TYPE_AUDIO -> selectedAudioStream >= 0
+                            ? info.getStreamIndex() == selectedAudioStream : !selectedAudio;
                     case C.TRACK_TYPE_TEXT -> !selectedText;
                     default -> false;
                 };
@@ -1544,6 +1576,10 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             if (value.contains("mp3") || value.contains("mpeg")) return MimeTypes.AUDIO_MPEG;
             return TextUtils.isEmpty(value) ? null : MimeTypes.BASE_TYPE_AUDIO + "/" + value;
         }
+        if (value.contains("dvhe") || value.contains("dvh1")
+                || value.contains("dovi") || value.contains("dolby")) {
+            return MimeTypes.VIDEO_DOLBY_VISION;
+        }
         if (value.contains("hevc") || value.contains("h265")) return MimeTypes.VIDEO_H265;
         if (value.contains("h264") || value.contains("avc")) return MimeTypes.VIDEO_H264;
         if (value.contains("av1")) return MimeTypes.VIDEO_AV1;
@@ -1551,6 +1587,76 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         if (value.contains("vp8")) return MimeTypes.VIDEO_VP8;
         if (value.contains("mpeg2")) return MimeTypes.VIDEO_MPEG2;
         return TextUtils.isEmpty(value) ? null : MimeTypes.BASE_TYPE_VIDEO + "/" + value;
+    }
+
+    record VideoTrackCandidate(
+            int streamIndex,
+            @Nullable String sampleMimeType,
+            @Nullable String codecs,
+            int width,
+            int height) {
+        long pixelArea() {
+            return width > 0 && height > 0 ? (long) width * height : 0L;
+        }
+
+        boolean isHevc() {
+            return MimeTypes.VIDEO_H265.equals(sampleMimeType);
+        }
+
+        /** Explicit Dolby Vision Profile 7 evidence only; resolution or HEVC MIME alone never qualifies. */
+        boolean isDolbyVisionProfile7() {
+            if (!MimeTypes.VIDEO_DOLBY_VISION.equals(sampleMimeType) || codecs == null) return false;
+            String first = codecs.trim().toLowerCase(Locale.US);
+            int comma = first.indexOf(',');
+            if (comma >= 0) first = first.substring(0, comma).trim();
+            if (!(first.startsWith("dvhe.") || first.startsWith("dvh1."))) return false;
+            int end = first.indexOf('.', 5);
+            String profile = end < 0 ? first.substring(5) : first.substring(5, end);
+            try {
+                return Integer.parseInt(profile) == 7;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * In Dual-Track Dual-Layer containers, selects the HEVC base layer only when the current
+     * track is an explicitly identified Dolby Vision Profile 7 enhancement layer that is
+     * lower resolution than a HEVC base-layer candidate. Resolution or HEVC MIME alone never
+     * switches tracks, preserving user choice for ordinary alternate camera tracks and
+     * Dolby Vision Profiles 5/8.
+     */
+    static int selectPreferredBaseLayerStream(
+            List<VideoTrackCandidate> candidates, int currentSelectedStream) {
+        if (candidates == null || candidates.size() < 2) return currentSelectedStream;
+        VideoTrackCandidate current = null;
+        VideoTrackCandidate bestHevcBaseLayer = null;
+        for (VideoTrackCandidate candidate : candidates) {
+            if (candidate == null) continue;
+            if (candidate.streamIndex() == currentSelectedStream) current = candidate;
+            if (candidate.isHevc() && candidate.pixelArea() > 0
+                    && (bestHevcBaseLayer == null
+                            || candidate.pixelArea() > bestHevcBaseLayer.pixelArea())) {
+                bestHevcBaseLayer = candidate;
+            }
+        }
+        if (bestHevcBaseLayer == null) return currentSelectedStream;
+        if (currentSelectedStream >= 0) {
+            if (current == null || !current.isDolbyVisionProfile7() || current.pixelArea() <= 0) {
+                return currentSelectedStream;
+            }
+            return bestHevcBaseLayer.pixelArea() > current.pixelArea()
+                    ? bestHevcBaseLayer.streamIndex() : currentSelectedStream;
+        }
+        for (VideoTrackCandidate candidate : candidates) {
+            if (candidate == null || !candidate.isDolbyVisionProfile7()) continue;
+            if (candidate.pixelArea() > 0
+                    && candidate.pixelArea() < bestHevcBaseLayer.pixelArea()) {
+                return bestHevcBaseLayer.streamIndex();
+            }
+        }
+        return currentSelectedStream;
     }
 
     private synchronized void resetOpenDiagnostics() {

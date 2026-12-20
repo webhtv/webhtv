@@ -5,12 +5,25 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.datasource.ByteArrayDataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 
 import org.junit.Test;
+import org.junit.After;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
@@ -21,8 +34,102 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import okhttp3.Call;
+import fi.iki.elonen.NanoHTTPD;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28, application = MediaSourceFactoryIsolationTest.TestApp.class)
 public class MediaSourceFactoryIsolationTest {
+
+    @After
+    public void releasePlaybackCache() throws Exception {
+        var release = MediaSourceFactory.class.getDeclaredMethod("releaseCacheLocked", String.class);
+        release.setAccessible(true);
+        release.invoke(null, "source-isolation-test");
+    }
+
+    @Test
+    public void ordinaryHlsUsesDolbyVisionExtractionWithoutLosingManifestRetries() throws Exception {
+        var factory = new MediaSourceFactory(new ExoDolbyVisionPlaybackState());
+        var item = new MediaItem.Builder().setUri("https://example.test/master.m3u8").build();
+        var source = (HlsMediaSource) factory.createMediaSource(item);
+
+        assertTrue("ordinary HLS must reach the P7 extractor, not the default HLS factory",
+                value(source, "extractorFactory") instanceof DolbyVisionHlsExtractorFactory);
+        var policy = (LoadErrorHandlingPolicy) value(source, "loadErrorHandlingPolicy");
+        assertTrue("DV HLS must preserve the live empty-manifest recovery window",
+                policy.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST) >= 8);
+    }
+
+    @Test
+    public void dolbyVisionHlsFactoryPreservesManifestRecoveryPolicy() throws Exception {
+        var factory = new MediaSourceFactory(new ExoDolbyVisionPlaybackState());
+        var item = new MediaItem.Builder().setUri("https://example.test/master.m3u8").build();
+        var create = MediaSourceFactory.class.getDeclaredMethod("createDolbyVisionHlsMediaSource",
+                androidx.media3.datasource.DataSource.Factory.class, MediaItem.class);
+        create.setAccessible(true);
+        var source = (HlsMediaSource) create.invoke(factory,
+                (androidx.media3.datasource.DataSource.Factory) () -> new ByteArrayDataSource(new byte[0]), item);
+        var policy = (LoadErrorHandlingPolicy) value(source, "loadErrorHandlingPolicy");
+
+        assertTrue("new HLS factory must not silently use the shorter default retry policy",
+                policy.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST) >= 8);
+    }
+
+    private static Object value(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    public static class TestApp extends com.fongmi.android.tv.App {
+        @Override public void onCreate() { com.github.catvod.Init.set(this); }
+    }
+
+    @Test
+    public void ordinaryHlsKeepsEachItemsHeadersAfterAnotherSourceIsCreated() throws Exception {
+        var seen = new java.util.concurrent.LinkedBlockingQueue<Map<String, String>>();
+        NanoHTTPD server = new NanoHTTPD("127.0.0.1", 0) {
+            @Override public Response serve(IHTTPSession session) {
+                seen.add(new LinkedHashMap<>(session.getHeaders()));
+                return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl",
+                        "#EXTM3U\n#EXT-X-ENDLIST\n");
+            }
+        };
+        server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true);
+        try {
+            String url = "http://127.0.0.1:" + server.getListeningPort() + "/master.m3u8";
+            var factory = new MediaSourceFactory(new ExoDolbyVisionPlaybackState());
+            var first = (HlsMediaSource) factory.createMediaSource(hlsItem(url, "first"));
+            var second = (HlsMediaSource) factory.createMediaSource(hlsItem(url, "second"));
+            for (var source : new HlsMediaSource[]{first, second}) {
+                var data = ((HlsDataSourceFactory) value(source, "dataSourceFactory"))
+                        .createDataSource(C.DATA_TYPE_MANIFEST);
+                try {
+                    data.open(new DataSpec.Builder().setUri(url).build());
+                    while (data.read(new byte[256], 0, 256) != C.RESULT_END_OF_INPUT) {}
+                } finally { data.close(); }
+            }
+            var firstHeaders = seen.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+            var secondHeaders = seen.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+            org.junit.Assert.assertNotNull(firstHeaders);
+            org.junit.Assert.assertNotNull(secondHeaders);
+            assertEquals("sid=first", firstHeaders.get("cookie"));
+            assertEquals("https://first.example.test/", firstHeaders.get("referer"));
+            assertEquals("First UA", firstHeaders.get("user-agent"));
+            assertEquals("sid=second", secondHeaders.get("cookie"));
+            assertEquals("https://second.example.test/", secondHeaders.get("referer"));
+            assertEquals("Second UA", secondHeaders.get("user-agent"));
+        } finally { server.stop(); }
+    }
+
+    private static MediaItem hlsItem(String url, String id) {
+        var extras = new android.os.Bundle();
+        extras.putString("Cookie", "sid=" + id);
+        extras.putString("Referer", "https://" + id + ".example.test/");
+        extras.putString("User-Agent", id.equals("first") ? "First UA" : "Second UA");
+        return new MediaItem.Builder().setUri(url).setRequestMetadata(
+                new MediaItem.RequestMetadata.Builder().setExtras(extras).build()).build();
+    }
 
     @Test
     public void itemFactories_keepHeadersAndUserAgentSnapshotsWithoutReplacingClient() throws Exception {

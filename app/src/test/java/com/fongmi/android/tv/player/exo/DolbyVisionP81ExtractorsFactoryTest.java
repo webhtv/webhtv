@@ -175,8 +175,7 @@ public class DolbyVisionP81ExtractorsFactoryTest {
         byte[] sample = {
                 0, 0, 0, 1, 0x26, 0x01, 0x11,
                 0, 0, 1, 0x7C, 0x01, 0x22,
-                0, 0, 0, 1, 0x4E, 0x01, (byte) 0xB5, 0x00, 0x3C, 0x00, 0x01, 0x04,
-                0x01,
+                0, 0, 0, 1, 0x4E, 1, 4, 7, (byte) 0xB5, 0, 0x3C, 0, 1, 4, 1, (byte) 0x80,
                 0, 0, 0, 1, 0x4E, 0x01, (byte) 0x99
         };
 
@@ -194,8 +193,7 @@ public class DolbyVisionP81ExtractorsFactoryTest {
         byte[] sample = {
                 0, 0, 0, 1, 0x26, 0x01, 0x11,
                 0, 0, 1, 0x7C, 0x01, 0x22,
-                0, 0, 0, 1, 0x4E, 0x01, (byte) 0xB5, 0x00, 0x3C, 0x00, 0x01, 0x04,
-                0x01,
+                0, 0, 0, 1, 0x4E, 1, 4, 7, (byte) 0xB5, 0, 0x3C, 0, 1, 4, 1, (byte) 0x80,
                 0, 0, 0, 1, 0x4E, 0x01, (byte) 0x99
         };
 
@@ -234,6 +232,23 @@ public class DolbyVisionP81ExtractorsFactoryTest {
                 picture, picture.length));
         assertFalse(DolbyVisionP81ExtractorsFactory.containsVclNal(
                 metadataOnly, metadataOnly.length));
+    }
+
+    @Test
+    public void detectsNativeP7SanitizationTriggers() {
+        byte[] clean = {
+                0, 0, 0, 1, 0x26, 0x01, 0x11,
+                0, 0, 0, 1, 0x7E, 0x01, 0x26, 0x01, 0x33,
+                0, 0, 0, 1, 0x7C, 0x01, 0x19, 0x08
+        };
+        assertFalse(DolbyVisionP81ExtractorsFactory.needsNativeP7Sanitize(clean, clean.length));
+
+        byte[] threeByteRpu = {
+                0, 0, 0, 1, 0x26, 0x01, 0x11,
+                0, 0, 1, 0x7C, 0x01, 0x19, 0x08
+        };
+        assertTrue(DolbyVisionP81ExtractorsFactory.needsNativeP7Sanitize(
+                threeByteRpu, threeByteRpu.length));
     }
 
     private static Format format(String codecs) {
