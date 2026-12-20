@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecUtil;
 
 import com.fongmi.android.tv.player.PlayerManager;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
+import com.fongmi.android.tv.player.exo.DolbyVisionCapabilityPolicy;
 import com.fongmi.android.tv.player.mpv.MpvAutoOutputPolicy;
 
 import java.text.DecimalFormat;
@@ -134,6 +135,9 @@ public final class CodecCapabilityInspector {
         if (context == null || profile <= 0) {
             return MpvAutoOutputPolicy.DolbyVisionSupport.UNKNOWN;
         }
+        if (!DolbyVisionCapabilityPolicy.isPlatformDolbyVisionAvailable(Build.VERSION.SDK_INT)) {
+            return MpvAutoOutputPolicy.DolbyVisionSupport.UNSUPPORTED;
+        }
         String codecs = sourceCodecs;
         if (TextUtils.isEmpty(codecs) || !codecMatchesProfile(codecs, profile)) {
             codecs = level > 0
@@ -156,6 +160,10 @@ public final class CodecCapabilityInspector {
                     : MediaCodecSelector.DEFAULT.getDecoderInfos(
                     MimeTypes.VIDEO_DOLBY_VISION, false, false)) {
                 if (!info.hardwareAccelerated) continue;
+                if (profile == 7 && !DolbyVisionCapabilityPolicy.advertisesProfileMask(
+                        info, DolbyVisionCapabilityPolicy.PROFILE_DVHE_DTB)) {
+                    continue;
+                }
                 if (info.isFormatSupported(context, format)) {
                     return MpvAutoOutputPolicy.DolbyVisionSupport.SUPPORTED;
                 }
@@ -172,6 +180,19 @@ public final class CodecCapabilityInspector {
      * separate from the Dolby Vision MIME query: a vendor may advertise
      * HEVC Main10 while rejecting the Dolby Vision profile or its RPU.
      */
+    public static MpvAutoOutputPolicy.DolbyVisionSupport displayDolbyVisionSupport(
+            Context context) {
+        DolbyVisionCapabilityPolicy.DisplaySupport support =
+                DolbyVisionCapabilityPolicy.inspectDisplayDolbyVisionSupport(context);
+        if (support == DolbyVisionCapabilityPolicy.DisplaySupport.SUPPORTED) {
+            return MpvAutoOutputPolicy.DolbyVisionSupport.SUPPORTED;
+        }
+        if (support == DolbyVisionCapabilityPolicy.DisplaySupport.UNSUPPORTED) {
+            return MpvAutoOutputPolicy.DolbyVisionSupport.UNSUPPORTED;
+        }
+        return MpvAutoOutputPolicy.DolbyVisionSupport.UNKNOWN;
+    }
+
     public static MpvAutoOutputPolicy.DolbyVisionSupport hevcHdr10Support(
             Context context, Format current, int width, int height) {
         if (context == null) return MpvAutoOutputPolicy.DolbyVisionSupport.UNKNOWN;

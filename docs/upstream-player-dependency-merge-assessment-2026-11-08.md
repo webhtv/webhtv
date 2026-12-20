@@ -1,5 +1,7 @@
 # FongMi/TV 新提交合入评估（2026-11-08）
 
+- DV7 独立轨误合并与 ON 硬解选择器窄修复：[C-DV7-REVIEW-FIX-20261220](C-DV7-REVIEW-FIX-20261220-pairing-and-hardware.md)；上游基线 `840f2027336a37bdc4e7878f190d6c44d1f62d28`，先修本工作树再供 dev1 合入。
+
 - 外挂与实时文字字幕翻译：[C-TV-SUBTITLE-TRANSLATION](C-TV-SUBTITLE-TRANSLATION-text.md)。
 
 - 双端外挂文本字幕内容浏览：[C-TV-SUBTITLE-CONTENT](C-TV-SUBTITLE-CONTENT-external-text.md)。
@@ -596,6 +598,12 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 ## C-TV-MOTION-INTERPOLATION — 2026-12-17 依赖升级 gate（blocked）
 
 用户选择「升级依赖做新运动插帧」后复核公开来源：Media3 `FfmpegMotionRenderersFactory` / `FfmpegMotionInterpolationController` 不存在于 Google Maven media3（至 1.12.0-rc01）或 FongMi/media 任一分支；FongMi/TV fongmi 头 `7354aa2cacd15d5cddcefd5c6cbea3e7e78b561f` 也未声明 media3 依赖。MPV 新 motion 提交 `1ebb6dd72dba9c3c92d7936c6bfd3305522fac4c` 需配套 libplacebo motion SDK，且跨 858 个提交、23 个本地 patch 需重排。结论：blocked，不开始改 lock/源码；详见 [C-TV-MOTION-INTERPOLATION](C-TV-MOTION-INTERPOLATION-motion.md)。
+
+## C-SYNC-SILENT1566-20261220-DEV1 — dev1 合并 Silent1566 最新增量（含上游修复）
+
+- 唯一任务记录：[C-SYNC-SILENT1566-20261220-DEV1](C-SYNC-SILENT1566-20261220-dev1-merge.md)。
+- 本地基线 `3f861ac85aab921c37914c90953765984d753c69`；冻结上游 `66f9951496bad74a1133552f0d0f1c2ec859fb2c`（包含原目标 `840f2027336a37bdc4e7878f190d6c44d1f62d28` 及先于上游 `/home/maple/orca/workspaces/webhtv/dottyback` 修复的 `69176cccc250134232b18296be1b3f3ca0580dd9` 与 `66f9951496bad74a1133552f0d0f1c2ec859fb2c`）；共同祖先 `f0073fd1b5f3c510ab9b815dd477cbfdf656b44f`。
+- 保留本地 FFmpeg/hardware-first、ON 模式 `ExoRuntimeAwareVideoRenderer`、预载/异步属性/直播重试隔离契约；验证与本地恢复标签见任务文档，不推送。
 
 ## C-SYNC-SILENT1566-20261218 — dev2 合并 Silent1566 运行时扩展
 

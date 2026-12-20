@@ -3,8 +3,11 @@ package com.fongmi.android.tv.player.exo;
 import android.content.Context;
 import android.os.Handler;
 
+import androidx.annotation.Nullable;
+import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.RendererCapabilities;
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter;
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
@@ -15,12 +18,42 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import java.util.ArrayList;
 import java.util.List;
 
-/** MediaCodec renderer that removes only exact, observed runtime-blacklisted combinations. */
+/** Keeps Dolby Vision profile checks consistent with the runtime decoder exclusions. */
 final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
 
-    private final ExoDecoderRuntimeSession runtimeSession;
-    private final ExoDecoderRuntimeSession.OutputConfig output;
+    private final Context appContext;
+    @Nullable private final ExoDecoderRuntimeSession runtimeSession;
+    @Nullable private final ExoDecoderRuntimeSession.OutputConfig output;
     private final ExoDiagnosticCollector diagnostics;
+    @Nullable private final ExoDolbyVisionPlaybackState dolbyVisionPlaybackState;
+
+    @Override
+    protected int supportsFormat(MediaCodecSelector selector, Format format)
+            throws MediaCodecUtil.DecoderQueryException {
+        format = DolbyVisionHlsExtractorFactory.trackSelectionFormat(format, dolbyVisionPlaybackState,
+                DolbyVisionP81ExtractorsFactory::defaultResolvePlaybackPath);
+        MediaCodecSelector scoped = DolbyVisionCapabilityPolicy.selectorForFormat(selector, format);
+        int support = super.supportsFormat(scoped, format);
+        if (RendererCapabilities.getFormatSupport(support) != C.FORMAT_EXCEEDS_CAPABILITIES
+                || !canRecoverHiddenDv8(format, false)) return support;
+        List<MediaCodecInfo> candidates = getCandidates(scoped, format, false, false);
+        if (candidates.isEmpty() || !DolbyVisionCapabilityPolicy.isHiddenDv8HardwareCandidate(
+                candidates.get(0), format)) return support;
+        return RendererCapabilities.create(C.FORMAT_HANDLED,
+                RendererCapabilities.ADAPTIVE_NOT_SEAMLESS, RendererCapabilities.TUNNELING_NOT_SUPPORTED,
+                RendererCapabilities.HARDWARE_ACCELERATION_SUPPORTED,
+                RendererCapabilities.DECODER_SUPPORT_PRIMARY);
+    }
+
+    private boolean canRecoverHiddenDv8(Format format, boolean secure) {
+        return !secure && (output == null || !output.tunneling())
+                && format.drmInitData == null && format.cryptoType == C.CRYPTO_TYPE_NONE
+                && DolbyVisionP81ExtractorsFactory.isConvertedP81(format)
+                && dolbyVisionPlaybackState != null
+                && dolbyVisionPlaybackState.snapshot().p81ConversionActive()
+                && DolbyVisionCapabilityPolicy.inspectDisplayDolbyVisionSupport(appContext)
+                        == DolbyVisionCapabilityPolicy.DisplaySupport.SUPPORTED;
+    }
 
     ExoRuntimeAwareVideoRenderer(
             Context context,
@@ -30,10 +63,12 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
             boolean enableDecoderFallback,
             Handler eventHandler,
             VideoRendererEventListener eventListener,
-            ExoDecoderRuntimeSession runtimeSession,
-            ExoDecoderRuntimeSession.OutputConfig output,
+            @Nullable ExoDecoderRuntimeSession runtimeSession,
+            @Nullable ExoDecoderRuntimeSession.OutputConfig output,
             ExoFrameSchedulingExperimentPolicy.Decision
-                    frameSchedulingDecision, ExoDiagnosticCollector diagnostics) {
+                    frameSchedulingDecision,
+            ExoDiagnosticCollector diagnostics,
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState) {
         super(builder(
                 context,
                 codecAdapterFactory,
@@ -43,9 +78,11 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
                 eventHandler,
                 eventListener,
                 frameSchedulingDecision));
+        this.appContext = context == null ? null : context.getApplicationContext();
         this.runtimeSession = runtimeSession;
         this.output = output;
         this.diagnostics = diagnostics;
+        this.dolbyVisionPlaybackState = dolbyVisionPlaybackState;
     }
 
     @Override
@@ -58,20 +95,40 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
             MediaCodecSelector selector,
             Format format,
             boolean secure) throws MediaCodecUtil.DecoderQueryException {
-        return filter(super.getDecoderInfos(selector, format, secure), format, secure);
+        return getCandidates(DolbyVisionCapabilityPolicy.selectorForFormat(selector, format),
+                format, secure, true);
+    }
+
+    private List<MediaCodecInfo> getCandidates(MediaCodecSelector scoped, Format format,
+            boolean secure, boolean emitDiagnostics) throws MediaCodecUtil.DecoderQueryException {
+        List<MediaCodecInfo> candidates = filter(super.getDecoderInfos(scoped, format, secure),
+                format, secure, emitDiagnostics);
+        if (canRecoverHiddenDv8(format, secure)) {
+            candidates = DolbyVisionCapabilityPolicy.promoteHiddenDv8(appContext, format, candidates,
+                    true, DolbyVisionCapabilityPolicy.DisplaySupport.SUPPORTED);
+        }
+        if (emitDiagnostics && diagnostics != null) {
+            ExoDiagnosticCodecAdapter.candidates(diagnostics, candidates, format.sampleMimeType,
+                    secure, output != null && output.tunneling(), "runtime-renderer-final-order");
+        }
+        return candidates;
     }
 
     private List<MediaCodecInfo> filter(
             List<MediaCodecInfo> infos,
             Format format,
-            boolean secure) {
+            boolean secure,
+            boolean emitDiagnostics) {
         if (infos == null || infos.isEmpty()) return List.of();
+        if (runtimeSession == null) return infos;
         List<MediaCodecInfo> allowed = new ArrayList<>(infos.size());
         long nowEpochMs = System.currentTimeMillis();
+        ExoDecoderRuntimeSession.OutputConfig effectiveOutput = output != null
+                ? output : ExoDecoderRuntimeSession.OutputConfig.unknown();
         for (MediaCodecInfo info : infos) {
             boolean excluded = info == null || runtimeSession.shouldExclude(
-                    info.name, format, secure, output, nowEpochMs);
-            if (info != null && diagnostics != null) diagnostics.log.emit("video.candidates", "runtime-profile-selector", e -> e
+                    info.name, format, secure, effectiveOutput, nowEpochMs);
+            if (emitDiagnostics && info != null && diagnostics != null) diagnostics.log.emit("video.candidates", "runtime-profile-selector", e -> e
                     .observed("decoderName", info.name).observed("accepted", !excluded)
                     .observed("reason", excluded ? "existing-runtime-profile-exclusion" : "runtime-profile-allowed"));
             if (excluded) {
@@ -79,7 +136,6 @@ final class ExoRuntimeAwareVideoRenderer extends MediaCodecVideoRenderer {
             }
             allowed.add(info);
         }
-        ExoDiagnosticCodecAdapter.candidates(diagnostics, allowed, format.sampleMimeType, secure, output.tunneling(), "runtime-renderer-final-order");
         return allowed;
     }
 

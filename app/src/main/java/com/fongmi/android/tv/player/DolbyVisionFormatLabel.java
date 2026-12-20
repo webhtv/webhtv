@@ -16,12 +16,33 @@ public final class DolbyVisionFormatLabel {
     }
 
     public static String codecText(PlayerEngine.VideoPlaybackDetails details) {
+        return codecText(details, false, "");
+    }
+
+    public static String codecText(
+            PlayerEngine.VideoPlaybackDetails details,
+            boolean dualLayerJoined,
+            String rpuElType) {
         if (details == null || !details.hasDolbyVisionSource()) return "";
         String codec = firstCodec(details.sourceCodecs());
         if (codec.isEmpty()) codec = fallbackCodec(details);
-        if (details.dolbyVisionP81Conversion()) return codec + "（升级P8.1）";
-        return details.dolbyVisionHdr10Fallback()
-                ? codec + "（降级HDR10）" : codec;
+        String el = rpuElType == null ? "" : rpuElType.trim().toUpperCase(Locale.US);
+        if (details.dolbyVisionP81Conversion()) {
+            String tag = dualLayerJoined ? "双层转P8.1" : "升级P8.1";
+            return codec + "（" + appendElTag(tag, el) + "）";
+        }
+        if (details.dolbyVisionHdr10Fallback()) {
+            String tag = dualLayerJoined ? "双层降级HDR10" : "降级HDR10";
+            return codec + "（" + appendElTag(tag, el) + "）";
+        }
+        if (dualLayerJoined) {
+            return codec + "（" + appendElTag("双层直通", el) + "）";
+        }
+        return el.isEmpty() ? codec : codec + "（" + el + "）";
+    }
+
+    private static String appendElTag(String baseTag, String elType) {
+        return elType.isEmpty() ? baseTag : baseTag + "·" + elType;
     }
 
     private static String fallbackCodec(PlayerEngine.VideoPlaybackDetails details) {
