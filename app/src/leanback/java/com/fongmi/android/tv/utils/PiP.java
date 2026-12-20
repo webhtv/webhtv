@@ -75,6 +75,23 @@ public class PiP {
         }
     }
 
+    /**
+     * 按「当前是否真有可显示的画面」设置系统切后台自动画中画。
+     *
+     * <p>只拦 onUserLeaveHint 不够：Android 12+ 的 autoEnter 一旦被早前的播放设成 true，
+     * 之后进后台系统自己就开 PiP。图集/小说这类没有画面的形态必须显式关掉。
+     */
+    public void setAutoEnterEnabled(Activity activity, boolean enabled) {
+        try {
+            if (noPiP() || activity == null) return;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+            builder.setAutoEnterEnabled(enabled && BackgroundPlaybackPolicy.shouldUsePictureInPicture(PlayerSetting.getBackground(), false));
+            activity.setPictureInPictureParams(builder.build());
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
     public boolean enter(Activity activity, int width, int height, int scale) {
         return enter(activity, width, height, scale, false);
     }

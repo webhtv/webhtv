@@ -8440,6 +8440,9 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void stopInlinePlayerForReload() {
+        // 播放器被清空（小说/图集接管、或切集重载）后没有可显示的画面，关掉系统自动画中画，
+        // 否则切后台会弹一个空白的悬浮窗
+        if (inlinePiP != null) inlinePiP.setAutoEnterEnabled(this, false);
         mAdFeedbackGeneration++;
         subtitlePlaybackSession.stop(this);
         inlineStartPosition = C.TIME_UNSET;
@@ -8498,6 +8501,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
             return;
         }
         inlineStarted = true;
+        if (inlinePiP != null) inlinePiP.setAutoEnterEnabled(this, canEnterInlinePiP());
         inlinePlayHealthKey = getKeyText();
         SiteHealthStore.recordPlayAttempt(inlinePlayHealthKey);
         inlinePlayHealthRecorded = false;
@@ -11973,6 +11977,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     @Override
     protected void onFirstFrameRendered() {
         recordInlinePlayHealth(true, "");
+        // 真有视频画面了：解除浏览形态的 autoEnter 压制（图集/小说接管时 stopInlinePlayerForReload 压制过）
+        if (inlinePiP != null) inlinePiP.setAutoEnterEnabled(this, canEnterInlinePiP());
         if (!detailPlayerFullscreenPending || !modeController.isPlayerMode() || !inlineStarted || !isOwner()) return;
         revealDetailPlayerFullscreen();
     }
@@ -11981,6 +11987,9 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     protected void onPlayingChanged(boolean isPlaying) {
         if (!isInlinePlayerMode() || !inlineStarted || !isOwner()) return;
         syncInlinePauseInfo(isPlaying);
+        // 播放状态一变就按「当前是否真有视频」重算 autoEnter：参数更新路径（update(view/play)）
+        // 只在未压制时才允许写 true，所以压制/解除的结论必须在这里先给出。
+        if (inlinePiP != null) inlinePiP.setAutoEnterEnabled(this, canEnterInlinePiP());
         updateInlinePiPActions(isPlaying);
         updateInlineButtons(isPlaying);
         updateInlineDisplayPanel();

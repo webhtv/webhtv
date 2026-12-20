@@ -32,5 +32,8 @@ public class OkGlideModule extends AppGlideModule {
     @Override
     public void registerComponents(@NonNull Context context, @NonNull Glide glide, Registry registry) {
         registry.replace(GlideUrl.class, InputStream.class, new OkHttpUrlLoader.Factory(OkHttp.client()));
+        // 图集/漫画图片走自己的下载器（项目自带的 Glide 网络栈在这批图床会卡死），
+        // 缓存、解码、线程与生命周期仍由 Glide 负责
+        registry.prepend(PictureModel.class, InputStream.class, new PictureModelLoader.Factory());
     }
 }

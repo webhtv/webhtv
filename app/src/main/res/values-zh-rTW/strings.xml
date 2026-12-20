@@ -2184,6 +2184,11 @@
     <string name="detail_tmdb_posters">海報</string>
     <string name="detail_no_overview">暫無簡介</string>
     <string name="detail_image_rotate">旋轉</string>
+    <string name="picture_viewer_counter">第 %1$d / %2$d 張</string>
+    <string name="picture_viewer_error">這張圖沒載入出來，點一下重試</string>
+    <string name="novel_preview_counter">第 %1$d / %2$d 章</string>
+    <string name="novel_preview_fullscreen_hint">點小窗看全屏</string>
+    <string name="picture_viewer_fullscreen_hint">按確定鍵看全螢幕</string>
     <string name="tmdb_external_links_label">外部連結</string>
     <string name="tmdb_ratings_label">評分與數據</string>
     <string name="tmdb_ratings_votes">人評分</string>

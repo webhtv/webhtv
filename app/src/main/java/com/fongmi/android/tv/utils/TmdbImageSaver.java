@@ -21,7 +21,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 import okhttp3.Response;
 import okhttp3.ResponseBody;
@@ -30,29 +32,41 @@ public class TmdbImageSaver {
 
     private static final String ALBUM = "webhtv";
     private static final String TAG = "tmdb_image_save";
+    private static final String DEFAULT_PREFIX = "webhtv_tmdb_";
 
     public static void save(FragmentActivity activity, String url, Callback callback) {
+        save(activity, url, null, DEFAULT_PREFIX, callback);
+    }
+
+    /** 带请求头保存：图集图片常常要靠 Referer/UA 才能取到，没有头会存下 403 页面。 */
+    public static void save(FragmentActivity activity, String url, Map<String, String> headers, Callback callback) {
+        save(activity, url, headers, DEFAULT_PREFIX, callback);
+    }
+
+    public static void save(FragmentActivity activity, String url, Map<String, String> headers, String prefix, Callback callback) {
         String source = normalize(url);
         if (TextUtils.isEmpty(source)) {
             if (callback != null) callback.error(ResUtil.getString(R.string.detail_image_save_failed));
             return;
         }
+        Map<String, String> safeHeaders = headers == null ? null : new HashMap<>(headers);
+        String safePrefix = TextUtils.isEmpty(prefix) ? DEFAULT_PREFIX : prefix;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveScoped(source, callback);
+            saveScoped(source, safeHeaders, safePrefix, callback);
         } else {
             PermissionUtil.requestFile(activity, granted -> {
                 if (!granted) {
                     if (callback != null) callback.error(ResUtil.getString(R.string.detail_image_permission_denied));
                     return;
                 }
-                saveLegacy(source, callback);
+                saveLegacy(source, safeHeaders, safePrefix, callback);
             });
         }
     }
 
-    private static void saveScoped(String url, Callback callback) {
+    private static void saveScoped(String url, Map<String, String> headers, String prefix, Callback callback) {
         Task.execute(() -> {
-            String displayName = fileName(url);
+            String displayName = fileName(url, prefix);
             String mimeType = mimeType(displayName);
             Uri uri = null;
             try {
@@ -66,7 +80,7 @@ public class TmdbImageSaver {
                 if (uri == null) throw new IllegalStateException(ResUtil.getString(R.string.detail_image_save_failed));
                 try (OutputStream output = resolver.openOutputStream(uri)) {
                     if (output == null) throw new IllegalStateException(ResUtil.getString(R.string.detail_image_save_failed));
-                    download(url, output);
+                    download(url, headers, output);
                 }
                 values.clear();
                 values.put(MediaStore.Images.Media.IS_PENDING, 0);
@@ -79,16 +93,16 @@ public class TmdbImageSaver {
         });
     }
 
-    private static void saveLegacy(String url, Callback callback) {
+    private static void saveLegacy(String url, Map<String, String> headers, String prefix, Callback callback) {
         Task.execute(() -> {
-            String displayName = fileName(url);
+            String displayName = fileName(url, prefix);
             String mimeType = mimeType(displayName);
             try {
                 File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), ALBUM);
                 if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException(ResUtil.getString(R.string.detail_image_save_failed));
                 File file = uniqueFile(dir, displayName);
                 try (OutputStream output = new FileOutputStream(file)) {
-                    download(url, output);
+                    download(url, headers, output);
                 }
                 MediaScannerConnection.scanFile(App.get(), new String[]{file.getAbsolutePath()}, new String[]{mimeType}, null);
                 success(callback, file.getAbsolutePath());
@@ -98,8 +112,8 @@ public class TmdbImageSaver {
         });
     }
 
-    private static void download(String url, OutputStream output) throws Exception {
-        try (Response response = OkHttp.newCall(url, TAG).execute()) {
+    private static void download(String url, Map<String, String> headers, OutputStream output) throws Exception {
+        try (Response response = (headers == null || headers.isEmpty() ? OkHttp.newCall(url, TAG) : OkHttp.newCall(url, headers)).execute()) {
             if (!response.isSuccessful()) throw new IllegalStateException(response.message());
             ResponseBody body = response.body();
             if (body == null) throw new IllegalStateException(ResUtil.getString(R.string.detail_image_save_failed));
@@ -129,9 +143,9 @@ public class TmdbImageSaver {
         return file;
     }
 
-    private static String fileName(String url) {
+    private static String fileName(String url, String prefix) {
         String ext = extension(url);
-        return "webhtv_tmdb_" + new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date()) + ext;
+        return prefix + new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date()) + ext;
     }
 
     private static String extension(String url) {

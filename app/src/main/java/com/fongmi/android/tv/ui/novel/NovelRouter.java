@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.api.SiteApi;
+import com.github.catvod.crawler.SpiderDebug;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.ComicSourceConfig;
 import com.fongmi.android.tv.bean.Episode;
@@ -41,6 +42,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *                      硬编码路由到 WebReaderActivity(reader.html)；其他 → 原 player 流程。
  */
 public final class NovelRouter {
+
+    private static final String TAG = "NovelRouter";
 
     private static final ExecutorService executor = Executors.newSingleThreadExecutor();
     private static final AtomicInteger HISTORY_REQUESTS = new AtomicInteger();
@@ -180,6 +183,35 @@ public final class NovelRouter {
         return true;
     }
 
+    /* ---------------- 图文帖：站点只回一句「本帖为图文」时按小说形态预览 ---------------- */
+
+    /**
+     * 站点脚本对「本帖为图文、没有视频附件」的帖直接抛异常（日志里是
+     * {@code QuickJSException: UnhandledPromiseRejectionException: 本帖没有视频附件}）。
+     * 这不是播放器的问题，识别出来交给图文分支，不要把这串异常摊给用户。
+     */
+    public static boolean isPictureTextError(String msg) {
+        if (TextUtils.isEmpty(msg)) return false;
+        return msg.contains("没有视频附件") || msg.contains("本帖为图文");
+    }
+
+    /** 「本帖为图文、没有视频附件」这类站点说明：只能当提示，绝不能当正文读。 */
+    public static boolean isNoticeText(String text) {
+        if (TextUtils.isEmpty(text)) return false;
+        return text.contains("没有视频附件") || text.contains("本帖为图文");
+    }
+
+    /**
+     * 取图文帖的说明文字：优先详情里的那段，其次播放报错里带的那句。
+     * 只作为小窗里的提示，不作为正文。
+     */
+    public static String pictureTextNotice(Vod vod, String msg) {
+        String content = vod == null || vod.getContent() == null ? "" : vod.getContent().trim();
+        if (isNoticeText(content)) return content;
+        if (isNoticeText(msg)) return msg.trim();
+        return "";
+    }
+
     /* ---------------- 内容判定 ---------------- */
 
     private static boolean isComic(String url) {
@@ -205,6 +237,9 @@ public final class NovelRouter {
         if (isReaderPrefix(b)) return b;
         if (!a.isEmpty()) return a;
         if (!b.isEmpty()) return b;
+        // XBPQ 小说：正文直接放在 content（不是 novel:// 前缀，也没有 url）
+        String xbpq = com.fongmi.android.tv.utils.XbpqContentUtil.novelText(r);
+        if (notEmpty(xbpq)) return xbpq;
         if (notEmpty(r.getMsg())) return r.getMsg();
         Map<String, String> header = r.getHeader();
         if (header != null) {
@@ -220,6 +255,9 @@ public final class NovelRouter {
 
     /** 判定 play_url 协议类型：0=非阅读/普通视频；1=novel:// 小说；2=pics:///manga:// 漫画。 */
     public static int readerUrlKind(Result r) {
+        if (r == null) return 0;
+        // XBPQ 小说正文没有协议前缀，按 content 判定（漫画数组不走这里，由播放页的看图链路接管）
+        if (notEmpty(com.fongmi.android.tv.utils.XbpqContentUtil.novelText(r))) return 1;
         String u = readerPayload(r);
         if (u == null) return 0;
         u = u.trim();
@@ -290,6 +328,40 @@ public final class NovelRouter {
         it.putExtra(WebReaderActivity.EXTRA_INDEX, Math.max(0, position));
         activity.startActivity(it);
         return true;
+    }
+
+    /**
+     * 预览小窗点击进入全屏阅读器（XBPQ 小说的正文预览走这条）。
+     *
+     * <p>与 {@link #handleResult} 的区别：这里不做「是否残留回调」判断——用户是主动点进来的，
+     * 必须打开。之前按播放图标才进阅读器，就是被那套判断吃掉了首次打开。
+     */
+    public static void openInlineReader(Activity activity, Result result, String siteKey, String flag,
+                                        String vodId, String vodName, String vodPic,
+                                        List<Episode> episodes, int position) {
+        if (activity == null || result == null) return;
+        int kind = readerUrlKind(result);
+        if (kind == 0) kind = 1;
+        String payload = readerPayload(result);
+        if (payload == null) payload = "";
+        ArrayList<Episode> ch = new ArrayList<>();
+        if (episodes != null) ch.addAll(episodes);
+        int index = Math.max(0, position);
+        String title = extractTitle(payload);
+        if (TextUtils.isEmpty(title) && index < ch.size()) title = ch.get(index).getName();
+        if (activity instanceof NovelReaderHost) setHost((NovelReaderHost) activity);
+
+        Intent it = new Intent(activity, WebReaderActivity.class);
+        it.putExtra(WebReaderActivity.EXTRA_KIND, kind);
+        it.putExtra(WebReaderActivity.EXTRA_CACHE_KEY, WebReaderActivity.cacheLargeData(payload, ch));
+        it.putExtra(WebReaderActivity.EXTRA_SITE_KEY, pureSiteKey(siteKey));
+        it.putExtra(WebReaderActivity.EXTRA_FLAG, flag == null ? "" : flag);
+        it.putExtra(WebReaderActivity.EXTRA_VOD_ID, vodId == null ? "" : vodId);
+        it.putExtra(WebReaderActivity.EXTRA_VOD_NAME, vodName == null ? "" : vodName);
+        it.putExtra(WebReaderActivity.EXTRA_VOD_PIC, vodPic == null ? "" : vodPic);
+        it.putExtra(WebReaderActivity.EXTRA_INDEX, index);
+        activity.startActivity(it);
+        SpiderDebug.log(TAG, "openInlineReader kind=%d len=%d index=%d chapters=%d", kind, payload.length(), index, ch.size());
     }
 
     /** 从 historyKey（siteKey@@@vodId@@@cid）中取出 vodId。 */

@@ -17,6 +17,7 @@ import com.fongmi.android.tv.gson.UrlAdapter;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.utils.Trans;
+import com.google.gson.JsonElement;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
 
@@ -82,6 +83,13 @@ public class Result implements Parcelable {
     @SerializedName("msg")
     @JsonAdapter(MsgAdapter.class)
     private String msg;
+
+    /**
+     * XBPQ（ad 仓库里的 XBPQ spide）返回的阅读内容：漫画是图片地址数组，小说是正文文本。
+     * 原生 Result 只认 url/playUrl，这个字段不接住的话两类阅读内容都会当成「空地址」被丢掉。
+     */
+    @SerializedName("content")
+    private JsonElement content;
 
     @SerializedName("danmaku")
     @JsonAdapter(DanmakuAdapter.class)
@@ -446,6 +454,10 @@ public class Result implements Parcelable {
     public Result clear() {
         getList().clear();
         return this;
+    }
+
+    public JsonElement getContent() {
+        return content;
     }
 
     public Result trans() {

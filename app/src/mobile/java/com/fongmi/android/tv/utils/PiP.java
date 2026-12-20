@@ -30,6 +30,15 @@ public class PiP {
 
     private PictureInPictureParams.Builder builder;
     private boolean audioMode;
+    /**
+     * 页面显式压制的 autoEnter（图集/小说这类没有视频画面的浏览形态）。
+     *
+     * <p>只在「参数更新」时按策略写值不够：{@code update(view)} / {@code update(play)} 会被
+     * 布局、播放状态回调反复调起，每次都用 {@link #setAutoEnter()} 把 autoEnter 写回 true，
+     * 于是压制刚一关就被下一次回调推翻——这就是「反复修还是弹悬浮窗」的真因。
+     * 现在压制是一个状态位，所有写 autoEnter 的路径都要经过它。
+     */
+    private boolean autoEnterSuppressed;
     private float viewportAspectRatio;
 
     public static boolean noPiP() {
@@ -122,9 +131,45 @@ public class PiP {
         }
     }
 
+    /**
+     * 关掉系统的「切后台自动进画中画」。
+     *
+     * <p>只拦 {@code onUserLeaveHint} 是不够的：Android 12+ 的 autoEnter 由系统的参数决定，
+     * 一旦早前播视频时把 autoEnterEnabled 设成 true，之后进后台系统会自己开 PiP，
+     * 根本不回调本页。图集/小说这类纯浏览形态必须显式关掉。
+     */
+    public void disableAutoEnter(Activity activity) {
+        autoEnterSuppressed = true;
+        pushAutoEnter(activity, false);
+    }
+
+    /** 按「当前是否真有可显示的画面」设置系统的切后台自动画中画开关。 */
+    public void setAutoEnterEnabled(Activity activity, boolean enabled) {
+        autoEnterSuppressed = !enabled;
+        pushAutoEnter(activity, enabled);
+    }
+
+    /** 退出浏览形态、回到正常播放时，把 autoEnter 按当前后台播放策略恢复。 */
+    public void restoreAutoEnter(Activity activity) {
+        autoEnterSuppressed = false;
+        pushAutoEnter(activity, true);
+    }
+
+    /** 唯一写 autoEnter 的出口：压制态、页面策略、后台策略三者与运算。 */
+    private void pushAutoEnter(Activity activity, boolean allow) {
+        try {
+            if (noPiP() || activity == null) return;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+            builder.setAutoEnterEnabled(allow && !autoEnterSuppressed && shouldUsePictureInPicture());
+            activity.setPictureInPictureParams(builder.build());
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
     private void setAutoEnter() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(shouldUsePictureInPicture());
+            builder.setAutoEnterEnabled(!autoEnterSuppressed && shouldUsePictureInPicture());
         }
     }
 

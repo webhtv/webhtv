@@ -1142,6 +1142,7 @@ window.__onReaderMode = function(mode){
     if(!mode) return;
     nativeReaderMode.legado = !!mode.legado;
     nativeReaderMode.inShelf = !!mode.inShelf;
+    nativeReaderMode.shelfable = !!mode.shelfable;
     if(mode.replaceRule !== undefined) nativeReaderMode.replaceRule = !!mode.replaceRule;
     var sw = $('btnSwitchSource');
     if(sw) sw.style.display = nativeReaderMode.legado ? '' : 'none';
@@ -1160,7 +1161,7 @@ function refreshReplaceRule(){
 function refreshKeep(){
     var b = $('btnKeep');
     if(!b) return;
-    if(nativeReaderMode.legado){
+    if(nativeReaderMode.legado || nativeReaderMode.shelfable){
         // 书架里的书一律实心星：收藏状态就是书架成员资格，与“加入书架/从书架删除”同源
         keepOn = nativeReaderMode.inShelf;
     } else {
@@ -1171,7 +1172,7 @@ function refreshKeep(){
     b.classList.toggle('keep-on', keepOn);
 }
 $('btnKeep').addEventListener('click', function(){
-    if(nativeReaderMode.legado && window.AndroidReader && typeof AndroidReader.toggleShelf === 'function'){
+    if((nativeReaderMode.legado || nativeReaderMode.shelfable) && window.AndroidReader && typeof AndroidReader.toggleShelf === 'function'){
         try { AndroidReader.toggleShelf(); } catch(e){}
         return;
     }

@@ -64,6 +64,7 @@ import com.fongmi.android.tv.bean.EpisodePositionCache;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.FlagPreferenceCache;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
+import com.fongmi.android.tv.ui.novel.NovelRouter;
 import com.fongmi.android.tv.ui.helper.EpisodeSeasonSnapshot;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
@@ -201,6 +202,7 @@ import com.fongmi.android.tv.utils.EpisodeTitleFormatter;
 import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.KeyUtil;
+import com.fongmi.android.tv.utils.PictureUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PiP;
 import com.fongmi.android.tv.utils.PushParser;
@@ -742,6 +744,18 @@ private boolean runtimeHasSourceBundle;
     private String playHealthKey;
     private long detailStartTime;
     private long playerStartTime;
+    private com.fongmi.android.tv.ui.custom.PictureView mPictureView;
+    private com.fongmi.android.tv.ui.custom.NovelPreviewView mNovelView;
+    private Result mNovelResult;
+    private List<Episode> mNovelEpisodes;
+    private String mNovelText = "";
+    private int mNovelIndex;
+    private int mNovelTotal = 1;
+    private List<Episode> mPictureEpisodes;
+    private String mPictureUrl = "";
+    private Map<String, String> mPictureHeaders;
+    private int mPictureIndex;
+    private int mPictureTotal = 1;
     /** 点缩略图刚跳过的目标点，用于 0.9 秒后复核补跳。 */
     private long previewCommitTarget = C.TIME_UNSET;
     private boolean tmdbHistoryResumePending;
@@ -3376,7 +3390,8 @@ private boolean runtimeHasSourceBundle;
         Episode current = getEpisode();
         Episode next = getAdjacentEpisode(true);
         return flag == null || current == null || next == null || next.isSelected()
-                || next.getUrl().isEmpty() || hasShortDramaStoredPosition(next) ? null
+                || next.getUrl().isEmpty() || PictureUtil.isPictureUrl(next.getUrl())
+                || hasShortDramaStoredPosition(next) ? null
                 : new NextEpisodePreload.Target(getHistoryKey(), getKey(), flag.getFlag(), current.getUrl(),
                         getEpisodePlayFlag(flag, next), next.getUrl());
     }
@@ -4303,8 +4318,64 @@ private boolean runtimeHasSourceBundle;
         return playFlag;
     }
 
+    /**
+     * 集地址本身就是图片时，直接在预览区显示这一张，不建播放器、不请求播放内容。
+     */
+    private boolean applyPictureEpisode(Flag flag, Episode episode) {
+        if (flag == null || episode == null || !PictureUtil.isPictureUrl(episode.getUrl())) return false;
+        List<Episode> items = flag.getEpisodes();
+        if (items == null || items.isEmpty()) return false;
+        int index = Math.max(getSelectedEpisodePosition(items), 0);
+        mPictureEpisodes = items;
+        mPictureIndex = index;
+        mPictureTotal = Math.max(items.size(), 1);
+        mPictureUrl = PictureUtil.stripHeaders(episode.getUrl());
+        mPictureHeaders = new HashMap<>(PictureUtil.inlineHeaders(episode.getUrl()));
+        updateHistory(episode);
+        if (mViewModel != null) mViewModel.cancelPlayerContent();
+        invalidatePlayerContent();
+        mPlaybackRequestActive = false;
+        mPlaybackPlayerStarted = false;
+        hideProgress();
+        stopPlayback();
+        enterPictureMode(mPictureUrl, mPictureHeaders, episode.getDisplayName(), mPictureIndex, mPictureTotal);
+        SpiderDebug.log("picture", "episode name=%s index=%d/%d url=%s", episode.getDisplayName(), mPictureIndex + 1, mPictureTotal, mPictureUrl);
+        return true;
+    }
+
+    /**
+     * 已经解析过的漫画再次点集：直接回到看图，不再走一遍 playerContent。
+     *
+     * <p>XBPQ 漫画的 160 个集都指向同一个播放页地址，重新点一次就要重抓一次播放页（日志里 3~4 秒），
+     * 期间播放器还在转圈。图片数组已经拿到，点哪一集就显示哪一张即可。
+     */
+    private boolean reopenResolvedComic(Flag flag, Episode episode) {
+        if (flag == null || episode == null) return false;
+        List<Episode> eps = flag.getEpisodes();
+        if (eps == null || mPictureEpisodes == null || eps.size() != mPictureEpisodes.size()) return false;
+        if (PictureUtil.isPictureUrl(episode.getUrl())) return false;
+        if (!PictureUtil.isPictureUrl(mPictureEpisodes.get(0).getUrl())) return false;
+        List<Episode> items = mPictureEpisodes;
+        mPictureIndex = Math.max(getSelectedEpisodePosition(eps), 0);
+        mPictureTotal = items.size();
+        mPictureUrl = PictureUtil.stripHeaders(items.get(mPictureIndex).getUrl());
+        Map<String, String> headers = new HashMap<>(PictureUtil.inlineHeaders(items.get(mPictureIndex).getUrl()));
+        if (mPictureHeaders != null) headers.putAll(mPictureHeaders);
+        mPictureHeaders = headers;
+        updateHistory(items.get(mPictureIndex));
+        if (mViewModel != null) mViewModel.cancelPlayerContent();
+        invalidatePlayerContent();
+        stopPlayback();
+        enterPictureMode(mPictureUrl, mPictureHeaders, items.get(mPictureIndex).getDisplayName(), mPictureIndex, mPictureTotal);
+        SpiderDebug.log("picture", "reopen comic index=%d/%d url=%s", mPictureIndex + 1, mPictureTotal, mPictureUrl);
+        return true;
+    }
+
     private void getPlayer(Flag flag, Episode episode, SiteApi.PreparedVodPlayer prepared) {
+        if (reopenResolvedComic(flag, episode)) return;
         String playFlag = prepareVodEpisodeUi(flag, episode);
+        // 集地址本身就是图片：直接进看图预览，不再请求 playerContent
+        if (applyPictureEpisode(flag, episode)) return;
         SpiderDebug.log("video-flow", "player start key=%s flag=%s episode=%s url=%s", getKey(), playFlag, episode.getName(), episode.getUrl());
         beginPlayerContentRequest(getKey(), playFlag, episode.getUrl());
         mPlaybackFlagKey = playbackFlagKey(flag);
@@ -4386,6 +4457,15 @@ private boolean runtimeHasSourceBundle;
         }
         if (isFinishing() || isDestroyed()) return;
         SpiderDebug.log("video-flow", "player finish cost=%dms useParse=%s multi=%s msg=%s", System.currentTimeMillis() - playerStartTime, result.shouldUseParse(), result.getUrl().isMulti(), result.getMsg());
+        // XBPQ 漫画（content 是图片地址数组）：当成一条「图集」线路走同一套看图链路
+        if (applyXbpqComic(result)) return;
+        // 小说正文：预览窗显示正文，确认键进全屏阅读器，不建播放器
+        if (applyXbpqNovel(result)) return;
+        // 图文帖（只有站点那句「本帖为图文」，没有视频地址）：同样走预览，不进播放器
+        if (applyPictureText(result)) return;
+        // 图集线路：预览窗显示图片，不建播放器；确认键进全屏看图
+        SpiderDebug.log("picture", "check needParse=%s parse=%s multi=%s format=%s url=%s realUrl=%s", result.needParse(), result.shouldUseParse(), result.getUrl().isMulti(), result.getFormat(), result.getUrl().v(), result.getRealUrl());
+        if (applyPicturePlayback(result)) return;
         // C111: same gate as setDetail(Result) — setPlayer() writes mQualityAdapter before any other guard.
         if (service() == null || mQualityAdapter == null) {
             mPendingPlayer = result;
@@ -4454,6 +4534,230 @@ private boolean runtimeHasSourceBundle;
         SpiderDebug.log("video-flow", "startPlayer return cost=%dms sincePlayerStart=%dms", System.currentTimeMillis() - start, System.currentTimeMillis() - playerStartTime);
         subtitlePlaybackSession.onPlaybackStarted(this, result);
         searchAutoDanmaku(result, danmakuManager, beforeTrace);
+    }
+
+    /** XBPQ 漫画内容：一串整页图片，按图集处理。 */
+    private boolean applyXbpqComic(Result result) {
+        List<String> images = com.fongmi.android.tv.utils.XbpqContentUtil.comicImages(result);
+        if (images.isEmpty()) return false;
+        List<Episode> items = new ArrayList<>();
+        for (int i = 0; i < images.size(); i++) items.add(Episode.create(String.format(Locale.ROOT, "图%d", i + 1), images.get(i)));
+        mPictureEpisodes = items;
+        int remembered = PictureViewerActivity.rememberedIndex(getKey(), getFlag() == null ? "" : getFlag().getFlag(),
+                mHistory == null ? "" : mHistory.getVodName());
+        mPictureIndex = remembered >= 0 && remembered < images.size() ? remembered : 0;
+        mPictureTotal = images.size();
+        mPictureUrl = images.get(mPictureIndex);
+        mPictureHeaders = new HashMap<>();
+        if (result.getHeader() != null) mPictureHeaders.putAll(result.getHeader());
+        mPictureHeaders.putAll(PictureUtil.inlineHeaders(mPictureUrl));
+        if (mViewModel != null) mViewModel.cancelPlayerContent();
+        invalidatePlayerContent();
+        mPlaybackRequestActive = false;
+        mPlaybackPlayerStarted = false;
+        hideProgress();
+        stopPlayback();
+        enterPictureMode(mPictureUrl, mPictureHeaders, items.get(mPictureIndex).getDisplayName(), mPictureIndex, mPictureTotal);
+        SpiderDebug.log("picture", "xbpq comic count=%d url=%s", mPictureTotal, mPictureUrl);
+        return true;
+    }
+
+    /** 小说正文接管（XBPQ 等站点 content 是一章正文）：预览窗排版显示，不建播放器。 */
+    private boolean applyXbpqNovel(Result result) {
+        String text = com.fongmi.android.tv.utils.XbpqContentUtil.novelText(result);
+        if (TextUtils.isEmpty(text)) return false;
+        List<Episode> episodes = getFlag() == null ? null : new ArrayList<>(getFlag().getEpisodes());
+        if (episodes == null || episodes.isEmpty()) episodes = new ArrayList<>();
+        int index = Math.max(getSelectedEpisodePosition(episodes), 0);
+        mNovelResult = result;
+        mNovelEpisodes = episodes;
+        mNovelText = text;
+        mNovelIndex = index;
+        mNovelTotal = Math.max(episodes.size(), 1);
+        String name = index < episodes.size() ? episodes.get(index).getDisplayName() : "";
+        if (mViewModel != null) mViewModel.cancelPlayerContent();
+        invalidatePlayerContent();
+        mPlaybackRequestActive = false;
+        mPlaybackPlayerStarted = false;
+        hideProgress();
+        stopPlayback();
+        enterNovelPreviewMode(name);
+        SpiderDebug.log("picture", "novel preview index=%d/%d chars=%d", mNovelIndex + 1, mNovelTotal, text.length());
+        return true;
+    }
+
+    /**
+     * 图文帖接管：站点只为「本帖为图文」的帖子返回说明、拿不到视频地址，于是不进播放器、
+     * 不报错，直接沿用小说的预览态（预览窗显示说明，确认键才进全屏阅读）。
+     *
+     * @return true 表示本结果已由图文预览接管，调用方不要再起播
+     */
+    private boolean applyPictureText(Result result) {
+        if (result == null || !TextUtils.isEmpty(result.getUrl().v())) return false;
+        String notice = NovelRouter.pictureTextNotice(mVod, result.getMsg());
+        if (notice.isEmpty()) return false;
+        showPictureTextPreview(notice);
+        return true;
+    }
+
+    private void showPictureTextPreview(String notice) {
+        List<Episode> episodes = getFlag() == null ? null : getFlag().getEpisodes();
+        int index = Math.max(episodes == null ? 0 : getSelectedEpisodePosition(episodes), 0);
+        String name = episodes != null && index < episodes.size() ? episodes.get(index).getDisplayName() : "";
+        mNovelResult = null;   // 没有真实正文：确认键只提示，不开阅读器
+        mNovelText = notice;
+        mNovelEpisodes = episodes;
+        mNovelIndex = index;
+        mNovelTotal = episodes == null ? 1 : Math.max(episodes.size(), 1);
+        if (mViewModel != null) mViewModel.cancelPlayerContent();
+        invalidatePlayerContent();
+        stopPlayback();
+        enterNovelPreviewMode(name);
+        SpiderDebug.log("picture", "picture-text preview index=%d/%d", mNovelIndex + 1, mNovelTotal);
+    }
+
+    private void enterNovelPreviewMode(String name) {
+        if (mNovelView == null) {
+            mNovelView = new com.fongmi.android.tv.ui.custom.NovelPreviewView(this);
+            mNovelView.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            mNovelView.setOnClickListener(v -> openNovelFullscreen());
+            mBinding.video.addView(mNovelView);
+        }
+        mNovelView.setVisibility(View.VISIBLE);
+        mBinding.exo.setVisibility(View.INVISIBLE);
+        mBinding.widget.getRoot().setVisibility(View.INVISIBLE);
+        mBinding.control.getRoot().setVisibility(View.GONE);
+        mBinding.progress.getRoot().setVisibility(View.GONE);
+        mBinding.osd.getRoot().setVisibility(View.GONE);
+        mNovelView.bind(mNovelText, name, mNovelIndex, mNovelTotal);
+        mBinding.video.requestFocus();
+    }
+
+    private void exitNovelPreviewMode() {
+        if (mNovelView == null || mNovelView.getVisibility() != View.VISIBLE) return;
+        mNovelView.setVisibility(View.GONE);
+        mNovelText = "";
+        mNovelResult = null;
+        mBinding.exo.setVisibility(View.VISIBLE);
+        mBinding.widget.getRoot().setVisibility(View.VISIBLE);
+    }
+
+    private boolean isNovelPreviewMode() {
+        return mNovelView != null && mNovelView.getVisibility() == View.VISIBLE;
+    }
+
+    private void openNovelFullscreen() {
+        if (TextUtils.isEmpty(mNovelText)) return;
+        if (mNovelResult == null) {
+            // 图文帖只有站点说明、没有正文：说一句实话，不开阅读器（否则返回即无限重开）
+            Notify.show("本帖为图文，站点未提供图文正文");
+            return;
+        }
+        com.fongmi.android.tv.ui.novel.NovelRouter.openInlineReader(this, mNovelResult, getKey(),
+                getFlag() == null ? "" : getFlag().getFlag(), mHistory == null ? getId() : mHistory.getVodId(),
+                mHistory == null ? "" : mHistory.getVodName(), mHistory == null ? "" : mHistory.getVodPic(),
+                mNovelEpisodes, mNovelIndex);
+    }
+
+    /**
+     * 图集线路接管（见 {@link PictureUtil}）：预览窗只显示一张图，不再把「一集一张图」当成 15 秒的剧集播放。
+     *
+     * @return true 表示本结果已由图片链路接管，调用方不要再起播
+     */
+    private boolean applyPicturePlayback(Result result) {
+        if (!PictureUtil.isPicture(result)) {
+            exitPictureMode();
+            exitNovelPreviewMode();
+            return false;
+        }
+        Flag flag = getFlag();
+        List<Episode> episodes = flag == null ? null : flag.getEpisodes();
+        int index = episodes == null ? -1 : getSelectedEpisodePosition(episodes);
+        String url = PictureUtil.stripHeaders(result.getUrl().v());
+        String name = index >= 0 && episodes != null && index < episodes.size() ? episodes.get(index).getDisplayName() : "";
+        mPictureUrl = url;
+        mPictureHeaders = new HashMap<>(result.getHeader());
+        mPictureIndex = Math.max(index, 0);
+        mPictureTotal = episodes == null ? 1 : episodes.size();
+        mPlaybackRequestActive = false;
+        mPlaybackPlayerStarted = false;
+        hideProgress();
+        stopPlayback();
+        enterPictureMode(url, mPictureHeaders, name, mPictureIndex, mPictureTotal);
+        SpiderDebug.log("video-flow", "picture mode index=%d/%d url=%s", mPictureIndex + 1, mPictureTotal, url);
+        return true;
+    }
+
+    private void enterPictureMode(String url, Map<String, String> headers, String name, int index, int total) {
+        if (mPictureView == null) {
+            mPictureView = new com.fongmi.android.tv.ui.custom.PictureView(this);
+            mPictureView.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            mBinding.video.addView(mPictureView);
+        }
+        mPictureView.setVisibility(View.VISIBLE);
+        mBinding.exo.setVisibility(View.INVISIBLE);
+        mBinding.widget.getRoot().setVisibility(View.INVISIBLE);
+        mBinding.control.getRoot().setVisibility(View.GONE);
+        mBinding.progress.getRoot().setVisibility(View.GONE);
+        mBinding.osd.getRoot().setVisibility(View.GONE);
+        mPictureView.bind(url, headers, name, index, total);
+        mBinding.video.requestFocus();
+    }
+
+    /** 回到视频链路（换到视频集/换线路）时撤掉图片层。 */
+    private void exitPictureMode() {
+        if (mPictureView == null || mPictureView.getVisibility() != View.VISIBLE) return;
+        mPictureView.setVisibility(View.GONE);
+        mBinding.exo.setVisibility(View.VISIBLE);
+        mBinding.widget.getRoot().setVisibility(View.VISIBLE);
+        mPictureUrl = "";
+    }
+
+    private boolean isPictureMode() {
+        return mPictureView != null && mPictureView.getVisibility() == View.VISIBLE && !TextUtils.isEmpty(mPictureUrl);
+    }
+
+    /** 从全屏看图页返回时，把小窗切到刚才看到的那一张（否则回来还是第一张）。 */
+    private void syncPicturePositionFromViewer() {
+        if (!isPictureMode() || mPictureEpisodes == null || mPictureEpisodes.isEmpty()) return;
+        int index = PictureViewerActivity.rememberedIndex(getKey(),
+                getFlag() == null ? "" : getFlag().getFlag(), mHistory == null ? "" : mHistory.getVodName());
+        if (index < 0 || index >= mPictureEpisodes.size() || index == mPictureIndex) return;
+        Episode episode = mPictureEpisodes.get(index);
+        mPictureIndex = index;
+        mPictureUrl = PictureUtil.stripHeaders(episode.getUrl());
+        Map<String, String> headers = new HashMap<>(PictureUtil.inlineHeaders(episode.getUrl()));
+        if (mPictureHeaders != null) headers.putAll(mPictureHeaders);
+        mPictureHeaders = headers;
+        enterPictureMode(mPictureUrl, mPictureHeaders, episode.getDisplayName(), mPictureIndex, mPictureTotal);
+        syncEpisodeSelectionToViewer(episode);
+        SpiderDebug.log("picture", "resume index=%d/%d url=%s", mPictureIndex + 1, mPictureTotal, mPictureUrl);
+    }
+
+    /**
+     * 全屏看图返回后，选集列表的「当前集」与焦点也要跟到刚看到的那一集。
+     *
+     * <p>此前只换了小窗里的图，选集 selected 还停在进入全屏前那一集：高亮、焦点、以及再点
+     * 集标题时「焦点是否已在它上面」的判断全部错位。
+     */
+    private void syncEpisodeSelectionToViewer(Episode episode) {
+        if (episode == null) return;
+        Flag flag = getFlag();
+        if (flag != null) flag.toggle(true, episode);
+        EpisodeAdapter adapter = mEpisodeAdapter;
+        if (adapter == null) return;
+        int position = adapter.getSelectedPosition();
+        adapter.notifyDataSetChanged();
+        if (position < 0) return;
+        scrollToEpisode(position, true);
+    }
+
+    private void openPictureFullscreen() {
+        if (!isPictureMode()) return;
+        Flag flag = getFlag();
+        List<Episode> episodes = mPictureEpisodes == null || mPictureEpisodes.isEmpty()
+                ? (flag == null ? null : flag.getEpisodes()) : mPictureEpisodes;
+        PictureViewerActivity.start(this, getKey(), flag == null ? "" : flag.getFlag(), mHistory == null ? "" : mHistory.getVodName(), episodes, mPictureIndex, mPictureUrl, mPictureHeaders);
     }
 
     private boolean redirectToContentHandler(Result result) {
@@ -5048,7 +5352,15 @@ private boolean runtimeHasSourceBundle;
 
     @Override
     public void onItemClick(Episode item) {
-        if (shouldEnterFullscreen(item)) {
+        // 预览小窗里点集标题：只有「点的就是当前选中那一集」（焦点已经在它上面）才直接进全屏；
+        // 点其它集仍然只是在小窗里切换，并把焦点移过去。
+        if ((isPictureMode() || isNovelPreviewMode()) && item != null && item.isSelected()) {
+            if (isNovelPreviewMode()) openNovelFullscreen();
+            else openPictureFullscreen();
+            return;
+        }
+        // 图集集「一张图就是一集」：进全屏横屏没有意义，点它只是换一张图看
+        if (!isPictureEpisode(item) && shouldEnterFullscreen(item)) {
             // 手动播放模式：点「当前已选中集」时 shouldEnterFullscreen 只负责进全屏，
             // 而自动播放已关闭意味着取流不会自动起播 —— 这里补一次显式起播，
             // 否则用户会停在全屏的暂停画面上，仍要多按一次 OK。
@@ -5070,7 +5382,7 @@ private boolean runtimeHasSourceBundle;
             updateVideoCover();
         }
         selectEpisode(item, true);
-        if (isManualPlaybackMode() && !isFullscreen()) enterFullscreen();
+        if (isManualPlaybackMode() && !isFullscreen() && !isPictureEpisode(item)) enterFullscreen();
     }
 
     @Override
@@ -5087,6 +5399,7 @@ private boolean runtimeHasSourceBundle;
     protected void onResume() {
         super.onResume();
         if(isTmdbSourceEnabled() && mTmdbUIAdapter!=null)mTmdbUIAdapter.refreshManualEpisodeMatches();
+        syncPicturePositionFromViewer();
     }
 
     private void onEpisodeLongClick(Episode item) {
@@ -5974,7 +6287,12 @@ private boolean runtimeHasSourceBundle;
         return shown.get(0) == items.get(0) && shown.get(shown.size() - 1) == items.get(items.size() - 1);
     }
 
+    private boolean isPictureEpisode(Episode item) {
+        return item != null && PictureUtil.isPictureUrl(item.getUrl());
+    }
+
     private boolean shouldEnterFullscreen(Episode item) {
+        if (isPictureEpisode(item)) return false;
         boolean enter = !isFullscreen() && isPlayingContent(item);
         if (enter) enterFullscreen();
         return enter;
@@ -6145,6 +6463,14 @@ private boolean runtimeHasSourceBundle;
 
     private void onVideo() {
         if (isFullscreen()) return;
+        if (isPictureMode()) {
+            openPictureFullscreen();
+            return;
+        }
+        if (isNovelPreviewMode()) {
+            openNovelFullscreen();
+            return;
+        }
         // 手动播放模式（关闭「点播自动播放」）：播放器上的确认键一次完成「全屏 + 起播」，
         // 与详情页“继续播放”按钮的语义一致 —— 用户不必先全屏、再按一次 OK 才看到画面。
         // 自动播放开启时保持原行为：只进全屏，起播由播放器自身负责。
@@ -7339,6 +7665,7 @@ private boolean runtimeHasSourceBundle;
         // 手动模式下详情页会先 prepare（播放器非空但没播），用 isEmpty 会把封面误判成该隐藏。
         boolean show = isManualPlaybackMode()
                 && !mAudioStageVisible
+                && !isPictureMode()
                 && !mManualPlaybackStarted;
         mBinding.videoCover.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show) return;
@@ -8082,6 +8409,13 @@ private boolean runtimeHasSourceBundle;
 
     @Override
     protected void onError(String msg) {
+        if (NovelRouter.isPictureTextError(msg)) {
+            // 图文帖：跟小说同形态——只在预览窗里显示站点给的那句说明，按确认键才进全屏阅读器。
+            // 绝不在这里直接开阅读器：阅读器一返回，播放器又会拿到同一个结果、报同一个错，
+            // 就会不停开新阅读器（只能杀进程）。
+            showPictureTextPreview(NovelRouter.pictureTextNotice(mVod, msg));
+            return;
+        }
         if (mOrigin != null) {
             showOriginError(msg);
             return;

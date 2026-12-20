@@ -2423,6 +2423,13 @@
     <string name="detail_tmdb_posters">Posters</string>
     <string name="detail_no_overview">No overview</string>
     <string name="detail_image_rotate">Rotate</string>
+    <string name="picture_viewer_counter">Image %1$d / %2$d</string>
+    <string name="picture_viewer_error">This image failed to load. Tap to retry.</string>
+    <string name="novel_preview_counter">Chapter %1$d / %2$d</string>
+    <string name="novel_preview_fullscreen_hint">Tap the preview for full screen</string>
+
+
+    <string name="picture_viewer_fullscreen_hint">Press OK for full screen</string>
     <string name="tmdb_external_links_label">External links</string>
     <string name="tmdb_ratings_label">Ratings</string>
     <string name="tmdb_ratings_votes">Votes</string>

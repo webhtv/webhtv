@@ -195,9 +195,14 @@ public final class ReaderHistory {
         return siteKey != null && siteKey.startsWith("legado://");
     }
 
+    /** 站点小说（章节=线路的集，正文按章向站点解析）。 */
+    public static boolean isSiteBook(String siteKey) {
+        return siteKey != null && siteKey.startsWith("site://");
+    }
+
     /** 本地书和 Legado 在线书都走阅读器，共用页码/百分比进度。 */
     public static boolean isReaderSite(String siteKey) {
-        return isLocalSite(siteKey) || isLegadoSite(siteKey);
+        return isLocalSite(siteKey) || isLegadoSite(siteKey) || isSiteBook(siteKey);
     }
 
     public static String localBookId(@Nullable History history) {
@@ -205,13 +210,14 @@ public final class ReaderHistory {
         String site = history.getSiteKey();
         if (isLocalSite(site)) return site.substring("local://".length());
         if (isLegadoSite(site)) return site.substring("legado://".length());
+        if (isSiteBook(site)) return site.substring("site://".length());
         return Objects.toString(history.getVodId(), "");
     }
 
     public static boolean isLocalHistory(@Nullable History history) {
         // episodeUrl 的 local:// / legado:// 是阅读器独有的章节身份；旧记录即使没写 mediaType 也能识别。
         String url = history == null ? null : history.getEpisodeUrl();
-        return url != null && (url.startsWith("local://") || url.startsWith("legado://"));
+        return url != null && (url.startsWith("local://") || url.startsWith("legado://") || url.startsWith("site://"));
     }
 
     /**
