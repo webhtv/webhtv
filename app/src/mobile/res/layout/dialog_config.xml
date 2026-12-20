@@ -39,7 +39,6 @@
             android:imeOptions="actionDone"
             android:importantForAutofill="no"
             android:inputType="text"
-            android:maxLength="10"
             android:singleLine="true"
             android:textColor="#202124"
             android:textColorHint="#8A8F98" />
