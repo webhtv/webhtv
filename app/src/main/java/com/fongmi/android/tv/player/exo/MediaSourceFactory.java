@@ -8,6 +8,7 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.Util;
 import androidx.media3.common.PriorityTaskManager;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
@@ -24,9 +25,12 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.MergingMediaSource;
+import androidx.media3.exoplayer.source.SingleSampleMediaSource;
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.ExtractorsFactory;
@@ -431,10 +435,12 @@ public class MediaSourceFactory implements MediaSource.Factory {
             source = createPlaybackSourceWithStartupCache(mediaItem, headers, fonts, prepared);
         } else if (fonts != null || mediaItem.localConfiguration != null
                 && mediaItem.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context) {
-            source = new DefaultMediaSourceFactory(getDataSourceFactory(),
-                    Media3DiagnosticBridge.extractors(buildExtractorsFactory(fonts), mediaItem))
-                    .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled())
-                    .createMediaSource(mediaItem);
+            source = createDolbyVisionAwareMediaSource(
+                    getDataSourceFactory(),
+                    Media3DiagnosticBridge.extractors(buildExtractorsFactory(fonts), mediaItem),
+                    mediaItem);
+        } else if (shouldUseDolbyVisionHlsFactory(mediaItem)) {
+            source = createDolbyVisionHlsMediaSource(getDataSourceFactory(), mediaItem);
         } else {
             source = defaultMediaSourceFactory.createMediaSource(mediaItem);
         }
@@ -511,9 +517,52 @@ public class MediaSourceFactory implements MediaSource.Factory {
         var extractors = fonts != null || item.localConfiguration != null
                 && item.localConfiguration.tag instanceof com.fongmi.android.tv.player.PlaybackDiagnosticCollector.Context
                 ? Media3DiagnosticBridge.extractors(buildExtractorsFactory(fonts), item) : getExtractorsFactory();
-        return new DefaultMediaSourceFactory(prioritized, extractors)
+        return createDolbyVisionAwareMediaSource(prioritized, extractors, item);
+    }
+
+    private MediaSource createDolbyVisionAwareMediaSource(
+            DataSource.Factory dataSourceFactory,
+            ExtractorsFactory extractorsFactory,
+            MediaItem item) {
+        if (shouldUseDolbyVisionHlsFactory(item)) {
+            return createDolbyVisionHlsMediaSource(dataSourceFactory, item);
+        }
+        return new DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setLoadOnlySelectedTracks(PlaybackPerformanceSetting.isLoadOnlySelectedTracksEnabled())
                 .createMediaSource(item);
+    }
+
+    private boolean shouldUseDolbyVisionHlsFactory(@Nullable MediaItem item) {
+        if (item == null || item.localConfiguration == null) {
+            return false;
+        }
+        if (!MediaItem.ClippingConfiguration.UNSET.equals(item.clippingConfiguration)
+                || item.localConfiguration.adsConfiguration != null) {
+            return false;
+        }
+        int type = Util.inferContentTypeForUriAndMimeType(
+                item.localConfiguration.uri, item.localConfiguration.mimeType);
+        return type == C.CONTENT_TYPE_HLS;
+    }
+
+    private MediaSource createDolbyVisionHlsMediaSource(
+            DataSource.Factory dataSourceFactory, MediaItem item) {
+        MediaSource primary = new HlsMediaSource.Factory(dataSourceFactory)
+                .setExtractorFactory(new DolbyVisionHlsExtractorFactory(dolbyVisionPlaybackState))
+                .createMediaSource(item);
+        List<MediaItem.SubtitleConfiguration> subtitles =
+                item.localConfiguration.subtitleConfigurations;
+        if (subtitles.isEmpty()) return primary;
+        // Match DefaultMediaSourceFactory's default (parseSubtitlesDuringExtraction=false)
+        // so external sidecar subtitles (including SSA/ASS) keep SingleSampleMediaSource.
+        MediaSource[] sources = new MediaSource[subtitles.size() + 1];
+        sources[0] = primary;
+        for (int i = 0; i < subtitles.size(); i++) {
+            MediaItem.SubtitleConfiguration sub = subtitles.get(i);
+            sources[i + 1] = new SingleSampleMediaSource.Factory(dataSourceFactory)
+                    .createMediaSource(sub, C.TIME_UNSET);
+        }
+        return new MergingMediaSource(sources);
     }
 
     static DataSource.Factory createPlaybackCacheDataSource(Cache cache, DataSource.Factory upstream,

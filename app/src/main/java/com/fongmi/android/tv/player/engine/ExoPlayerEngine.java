@@ -27,6 +27,7 @@ import com.fongmi.android.tv.player.PlaybackResourceClassifier;
 import com.fongmi.android.tv.player.exo.ErrorMsgProvider;
 import com.fongmi.android.tv.player.exo.ExoAudioOutputState;
 import com.fongmi.android.tv.player.exo.ExoDecoderRuntimeProfiles;
+import com.fongmi.android.tv.player.DolbyVisionFormatLabel;
 import com.fongmi.android.tv.player.exo.ExoDecoderRuntimeSession;
 import com.fongmi.android.tv.player.exo.ExoCompressedAudioDirectPolicy;
 import com.fongmi.android.tv.player.exo.ExoDolbyVisionPlaybackState;
@@ -110,6 +111,14 @@ public class ExoPlayerEngine implements PlayerEngine {
         @Override
         public void onRenderedFirstFrame() {
             firstFrameRendered = true;
+            if (SpiderDebug.isEnabled()) {
+                var dv = dolbyVisionPlaybackState.snapshot();
+                if (dv.sourceFormat() != null) {
+                    SpiderDebug.log("exo-dv", "first frame: %s",
+                            DolbyVisionFormatLabel.codecText(
+                                    getVideoPlaybackDetails(), dv.dualLayerJoined(), dv.rpuElType()));
+                }
+            }
             recordDecoderRuntimeFirstFrame();
             tunnelingWatchdog.onFirstFrame();
             App.removeCallbacks(tunnelingWatchdogRunnable);
@@ -1086,7 +1095,8 @@ public class ExoPlayerEngine implements PlayerEngine {
         ExoDolbyVisionPlaybackState.Snapshot fallback =
                 dolbyVisionPlaybackState.snapshot();
         boolean transformed = fallback.hdr10FallbackActive()
-                || fallback.p81ConversionActive();
+                || fallback.p81ConversionActive()
+                || fallback.nativePassthroughActive();
         Format selected = TrackUtil.explicitlySelectedFormat(
                 getCurrentTracks(), C.TRACK_TYPE_VIDEO);
         Format runtime = currentAnalyticsSession
