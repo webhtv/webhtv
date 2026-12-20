@@ -90,6 +90,13 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private String preparedPlaybackKey;
     private String pinnedPlaybackKey;
     private boolean nativeOutputPending;
+    private boolean seamlessEpisodeTransition;
+    private final Runnable seamlessTransitionTimeout = () -> {
+        endSeamlessEpisodeTransition();
+        if (!isFinishing() && !isDestroyed() && isOwner() && isBuffering()) {
+            onStateChanged(Player.STATE_BUFFERING);
+        }
+    };
     private boolean bound;
     private boolean stop;
     private boolean lock;
@@ -449,6 +456,34 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
      * clear it from their own state handling.
      */
     protected void onExoFirstFrame() {
+        endSeamlessEpisodeTransition();
+    }
+
+    protected boolean isSeamlessEpisodeTransition() {
+        return seamlessEpisodeTransition;
+    }
+
+    protected void beginSeamlessEpisodeTransition() {
+        if (mService == null || !player().isExo()) return;
+        PlayerView view = getExoView();
+        if (view == null) return;
+        seamlessEpisodeTransition = true;
+        view.setKeepContentOnPlayerReset(true);
+        View shutter = view.findViewById(androidx.media3.ui.R.id.exo_shutter);
+        if (shutter != null) shutter.setVisibility(View.INVISIBLE);
+        view.setShutterBackgroundColor(Color.TRANSPARENT);
+        View progress = view.getRootView().findViewById(R.id.progress);
+        if (progress != null) progress.setVisibility(View.GONE);
+        App.removeCallbacks(seamlessTransitionTimeout);
+        App.post(seamlessTransitionTimeout, 650L);
+    }
+
+    protected void endSeamlessEpisodeTransition() {
+        App.removeCallbacks(seamlessTransitionTimeout);
+        if (!seamlessEpisodeTransition) return;
+        seamlessEpisodeTransition = false;
+        PlayerView view = getExoView();
+        if (view != null) view.setKeepContentOnPlayerReset(false);
     }
 
     protected void onTracksChanged() {
@@ -1265,6 +1300,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
         @Override
         public void onError(String msg) {
+            endSeamlessEpisodeTransition();
             if (isOwner()) PlaybackActivity.this.onError(msg);
         }
 
@@ -1369,7 +1405,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         // 布尔值，不触碰视图也不再读 controller，越权观感与早退后的既有逻辑无关。
         PluginHostEvents.playbackPlaying(this, isPlaying);
         Player current = currentPlaybackPlayer();
-        if (current == null || current.isPlaying() != isPlaying) return;
+        if (current == null) return;
+        Player stateSource = mController != null ? mController : current;
+        if (stateSource.isPlaying() != isPlaying) return;
         syncShutter();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "playing changed isPlaying=%s state=%d %s", isPlaying, mController == null ? -1 : mController.getPlaybackState(), lifecycleState());
         onPlayingChanged(isPlaying);
@@ -1634,6 +1672,7 @@ public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
     @Override
     protected void onDestroy() {
         cancelSeekProgress();
+        endSeamlessEpisodeTransition();
         surfaceDiagnostics.unbind();
         detachAssSurface();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "activity destroy beforeRelease %s", lifecycleState());

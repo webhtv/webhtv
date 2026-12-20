@@ -62,4 +62,14 @@ public class MpvMediaReplacementCoordinatorTest {
         assertFalse(coordinator.isCurrent(first));
         assertTrue(coordinator.isCurrent(second));
     }
+
+    @Test
+    public void gpuAndGpuNextVoAreEligibleForContextReuse() {
+        assertTrue(MpvMediaReplacementCoordinator.isReusableVideoOutputVo("mediacodec_embed"));
+        assertTrue(MpvMediaReplacementCoordinator.isReusableVideoOutputVo("gpu"));
+        assertTrue(MpvMediaReplacementCoordinator.isReusableVideoOutputVo("gpu-next"));
+        assertFalse(MpvMediaReplacementCoordinator.isReusableVideoOutputVo("null"));
+        assertFalse(MpvMediaReplacementCoordinator.isReusableVideoOutputVo(""));
+        assertFalse(MpvMediaReplacementCoordinator.isReusableVideoOutputVo(null));
+    }
 }

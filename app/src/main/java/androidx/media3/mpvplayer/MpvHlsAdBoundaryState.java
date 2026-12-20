@@ -1,5 +1,10 @@
 package androidx.media3.mpvplayer;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 /** Associates a native clipping EOF with one ad boundary, never the real file end. */
 final class MpvHlsAdBoundaryState {
     private static final long LAST_FRAME_TOLERANCE_MS = 250;
@@ -9,6 +14,8 @@ final class MpvHlsAdBoundaryState {
     private long recentTargetMs = -1;
     private String committedUri;
     private HlsAdTimeline committedTimeline;
+    private final Map<String, List<String>> appliedOptions = new HashMap<>();
+    private final Map<String, String> baselineOptions = new HashMap<>();
 
     void bindCommittedTimeline(String uri, HlsAdTimeline timeline) {
         committedUri = uri;
@@ -79,5 +86,68 @@ final class MpvHlsAdBoundaryState {
         range = null;
         pendingTargetMs = -1;
         recentTargetMs = -1;
+    }
+
+    void resetFileOptions() {
+        appliedOptions.clear();
+        baselineOptions.clear();
+    }
+
+    void recordAppliedOption(String option, String value) {
+        if (option == null || value == null) return;
+        List<String> values = appliedOptions.computeIfAbsent(option, k -> new ArrayList<>());
+        for (String existing : values) {
+            if (sameOptionValue(existing, value)) return;
+        }
+        values.add(value);
+    }
+
+    String resolveBaselineOption(String option, String observed, String defaultValue) {
+        if (baselineOptions.containsKey(option)) {
+            if (observed == null || wasAppliedOption(option, observed)) {
+                return baselineOptions.get(option);
+            }
+            baselineOptions.put(option, observed);
+            return observed;
+        }
+        String baseline = observed == null ? defaultValue : observed;
+        baselineOptions.put(option, baseline);
+        return baseline;
+    }
+
+    boolean shouldRestoreOption(String option, String applied, String original, String current) {
+        if (applied == null) return false;
+        return current == null
+                || sameOptionValue(applied, current)
+                || sameOptionValue(original, current)
+                || wasAppliedOption(option, current);
+    }
+
+    private boolean wasAppliedOption(String option, String current) {
+        if (option == null || current == null) return false;
+        List<String> values = appliedOptions.get(option);
+        if (values == null) return false;
+        for (String value : values) {
+            if (sameOptionValue(value, current)) return true;
+        }
+        return false;
+    }
+
+    // libmpv print_rel_time returns absolute seconds via %g (six significant digits).
+    // Match that exact echo, not a wider time tolerance that could erase a user edit.
+    static boolean sameOptionValue(String applied, String current) {
+        if (applied == null || current == null) return false;
+        if (applied.equals(current)) return true;
+        if (current.startsWith("+") || current.startsWith("-")) return false;
+        try {
+            double seconds = Double.parseDouble(applied);
+            double observed = Double.parseDouble(current);
+            if (!Double.isFinite(seconds) || !Double.isFinite(observed)) return false;
+            return seconds == observed || new java.math.BigDecimal(seconds)
+                    .round(new java.math.MathContext(6, java.math.RoundingMode.HALF_EVEN))
+                    .doubleValue() == observed;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
     }
 }

@@ -58,6 +58,7 @@ public final class VodMpvQueueTransport implements Closeable {
     private static final String BINARY_MIME = "application/octet-stream";
     private static final int SNIFF_BYTES = 4096;
     private static final int HLS_WARM_PREFIX_BYTES = 256 * 1024;
+    private static final int HLS_WARM_OFFSET_SEGMENT_MAX_BYTES = 2 * 1024 * 1024;
     private static final int MAX_MANIFEST_DEPTH = 8;
     private static final int MAX_DASH_MATERIALIZED_NODES = 16_384;
     private static final NanoHTTPD.Response.IStatus BAD_GATEWAY = new NanoHTTPD.Response.IStatus() {
@@ -88,9 +89,11 @@ public final class VodMpvQueueTransport implements Closeable {
     private volatile HlsAdTimeline directAdTimeline;
     private final Map<HlsPlaylistRewriter.Variant, HlsAdTimeline> variantAdTimelines = new ConcurrentHashMap<>();
     private final Map<VariantDepth, Resource> firstHlsMediaByVariant = new ConcurrentHashMap<>();
+    private final Map<VariantDepth, List<HlsPlaylistRewriter.Segment>> hlsSegmentsByVariant = new ConcurrentHashMap<>();
     private final Map<Integer, Map<HlsPlaylistRewriter.Variant, Resource>> hlsVariantPlaylists = new ConcurrentHashMap<>();
     private final Map<Integer, Set<HlsPlaylistRewriter.Variant>> ambiguousHlsVariants = new ConcurrentHashMap<>();
     private Resource firstDirectHlsMedia;
+    private List<HlsPlaylistRewriter.Segment> directHlsSegments = List.of();
     private volatile int declaredVideoVariantCount;
     private final Headers headers;
     private final OkHttpClient client;
@@ -184,21 +187,34 @@ public final class VodMpvQueueTransport implements Closeable {
     public static VodMpvQueueTransport openBound(String upstream, Map<String, String> headers, boolean adblock,
                                                   long selectedHlsBitrate,
                                                   java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
+        return openBound(upstream, headers, adblock, selectedHlsBitrate, 0L, owner);
+    }
+
+    public static VodMpvQueueTransport openBound(String upstream, Map<String, String> headers, boolean adblock,
+                                                  long selectedHlsBitrate, long warmStartPositionMs,
+                                                  java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
         return open(upstream, headers, null,
                 adblock ? androidx.media3.exoplayer.hls.playlist.HlsAdsParser::process : null,
-                owner, selectedHlsBitrate, true);
+                owner, selectedHlsBitrate, Math.max(0L, warmStartPositionMs), true);
     }
 
     private static VodMpvQueueTransport open(String upstream, Map<String, String> headers, Interceptor exchange,
                                               java.util.function.UnaryOperator<String> hlsAdFilter,
                                               java.util.function.Consumer<VodMpvQueueTransport> owner) throws IOException {
-        return open(upstream, headers, exchange, hlsAdFilter, owner, 0, false);
+        return open(upstream, headers, exchange, hlsAdFilter, owner, 0, 0L, false);
     }
 
     private static VodMpvQueueTransport open(String upstream, Map<String, String> headers, Interceptor exchange,
                                               java.util.function.UnaryOperator<String> hlsAdFilter,
                                               java.util.function.Consumer<VodMpvQueueTransport> owner,
                                               long selectedHlsBitrate, boolean warmHls) throws IOException {
+        return open(upstream, headers, exchange, hlsAdFilter, owner, selectedHlsBitrate, 0L, warmHls);
+    }
+
+    private static VodMpvQueueTransport open(String upstream, Map<String, String> headers, Interceptor exchange,
+                                              java.util.function.UnaryOperator<String> hlsAdFilter,
+                                              java.util.function.Consumer<VodMpvQueueTransport> owner,
+                                              long selectedHlsBitrate, long warmStartPositionMs, boolean warmHls) throws IOException {
         VodMpvQueueTransport lease = null;
         try {
             if (upstream == null || !SiteApi.isMpvPreparedHttpUrl(upstream)) throw refused("target");
@@ -217,7 +233,7 @@ public final class VodMpvQueueTransport implements Closeable {
             lease.prepare();
             if (warmHls && lease.hls) {
                 try {
-                    lease.prewarmFirstHlsMedia(selectedHlsBitrate);
+                    lease.prewarmFirstHlsMedia(selectedHlsBitrate, warmStartPositionMs);
                 } catch (IOException | RuntimeException warmFailure) {
                     lease.hlsWarmStatus = "warmup_" + refusalReason(safeFailure(warmFailure));
                 }
@@ -254,9 +270,14 @@ public final class VodMpvQueueTransport implements Closeable {
     public String manifestMimeType() { return rootMime; }
 
     boolean prewarmFirstHlsMedia(long selectedBitsPerSecond) throws IOException {
+        return prewarmFirstHlsMedia(selectedBitsPerSecond, 0L);
+    }
+
+    boolean prewarmFirstHlsMedia(long selectedBitsPerSecond, long startPositionMs) throws IOException {
         if (!hls) return false;
         hlsWarmStatus = "selected_variant_unavailable";
         Resource media = firstDirectHlsMedia;
+        List<HlsPlaylistRewriter.Segment> segments = directHlsSegments;
         if (media == null) {
             Resource selected = selectedHlsPlaylist(selectedBitsPerSecond);
             if (selected == null || selected.key.variant() == null) return false;
@@ -271,11 +292,37 @@ public final class VodMpvQueueTransport implements Closeable {
                     selected.manifest = prepareManifest(readManifest(response), selected.key.variant(), selected.depth, Kind.HLS);
                 }
             }
-            media = firstHlsMediaByVariant.get(new VariantDepth(selected.depth, selected.key.variant()));
+            VariantDepth key = new VariantDepth(selected.depth, selected.key.variant());
+            media = firstHlsMediaByVariant.get(key);
+            segments = hlsSegmentsByVariant.getOrDefault(key, List.of());
             if (media == null || media.key.role() != HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT) return false;
         }
+        if (!warmMediaResource(media, true)) return false;
+        boolean offsetWarmed = false;
+        if (startPositionMs > 0 && segments != null && !segments.isEmpty()) {
+            long effectiveStartMs = adTimeline(selectedBitsPerSecond).skipTargetMs(startPositionMs);
+            int targetIndex = segmentIndexAtPosition(segments, effectiveStartMs);
+            if (targetIndex >= 0) {
+                for (int i = targetIndex; i < Math.min(segments.size(), targetIndex + 2); i++) {
+                    Resource offsetMedia = resources.get(segments.get(i).uri());
+                    if (offsetMedia == null || offsetMedia == media
+                            || offsetMedia.key.role() != HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT
+                            || offsetMedia.byteRange) continue;
+                    try {
+                        if (warmMediaResource(offsetMedia, false)) offsetWarmed = true;
+                    } catch (IOException | RuntimeException ignored) {
+                        // Opportunistic offset prewarm must never break the already-warmed segment 0.
+                    }
+                }
+            }
+        }
+        hlsWarmStatus = offsetWarmed ? "ready_offset" : "ready";
+        return true;
+    }
+
+    private boolean warmMediaResource(Resource media, boolean primary) throws IOException {
         if (media.key.role() != HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT) return false;
-        if (media.byteRange) { hlsWarmStatus = "byte_range_deferred"; return false; }
+        if (media.byteRange) { if (primary) hlsWarmStatus = "byte_range_deferred"; return false; }
         synchronized (media.warmLock) { if (media.warmPrefix != null) return true; }
         Fetch candidate = fetch(media.key.url(), false, null, true);
         boolean stored = false;
@@ -290,28 +337,43 @@ public final class VodMpvQueueTransport implements Closeable {
             if (kind != Kind.MEDIA) throw refused("hls_segment_reference");
             if (needsNativeProbe(initial, null, length)) kind = classifyNativeWindow(response, null, length);
             if (kind != Kind.MEDIA) throw refused("hls_segment_reference");
-            byte[] prefix = response.peekBody(HLS_WARM_PREFIX_BYTES).bytes();
+            int maxWarmBytes = primary ? HLS_WARM_PREFIX_BYTES : HLS_WARM_OFFSET_SEGMENT_MAX_BYTES;
+            byte[] prefix = response.peekBody(maxWarmBytes).bytes();
             if (prefix.length == 0) throw refused("hls_empty_segment");
-            candidate.call.timeout().clearTimeout();
+            boolean complete = !primary && length > 0 && prefix.length >= length;
+            if (!complete) candidate.call.timeout().clearTimeout();
             synchronized (active) {
                 if (closed) throw refused("cancelled");
                 synchronized (media.warmLock) {
                     if (media.warmPrefix != null) throw refused("hls_segment_already_warm");
-                    candidate.warmOwner = media;
                     media.warmPrefix = prefix;
-                    media.warmFetch = candidate;
+                    media.warmComplete = complete;
+                    if (!complete) {
+                        candidate.warmOwner = media;
+                        media.warmFetch = candidate;
+                    }
                     media.warmMime = response.header("Content-Type", BINARY_MIME);
                     media.warmAcceptRanges = response.header("Accept-Ranges");
                     media.warmLength = length;
                     stored = true;
                 }
             }
+            if (complete) candidate.close();
             if (countsAsMedia(media)) queueEvidence.noteMediaRead(prefix.length);
-            hlsWarmStatus = "ready";
             return true;
         } finally {
             if (!stored) candidate.close();
         }
+    }
+
+    private static int segmentIndexAtPosition(List<HlsPlaylistRewriter.Segment> segments, long positionMs) {
+        if (positionMs <= 0 || segments == null || segments.isEmpty()) return -1;
+        for (int i = 0; i < segments.size(); i++) {
+            HlsPlaylistRewriter.Segment segment = segments.get(i);
+            long endMs = Math.round((segment.startSeconds() + segment.durationSeconds()) * 1000.0);
+            if (positionMs < endMs) return i;
+        }
+        return -1;
     }
 
     /** Matches the immutable foreground projection, never merely another loopback lease. */
@@ -372,6 +434,7 @@ public final class VodMpvQueueTransport implements Closeable {
         volatile String mime;
         volatile boolean byteRange;
         volatile byte[] warmPrefix;
+        volatile boolean warmComplete;
         volatile Fetch warmFetch;
         volatile String warmMime;
         volatile String warmAcceptRanges;
@@ -401,6 +464,7 @@ public final class VodMpvQueueTransport implements Closeable {
             discardWarmFetch();
             synchronized (warmLock) {
                 warmPrefix = null;
+                warmComplete = false;
                 warmMime = null;
                 warmAcceptRanges = null;
                 warmLength = -1;
@@ -631,9 +695,13 @@ public final class VodMpvQueueTransport implements Closeable {
         if (!master && !rewritten.segments().isEmpty()) {
             Resource first = resources.get(rewritten.segments().get(0).uri());
             if (first != null && first.key.role() == HlsPlaylistRewriter.UriRole.MEDIA_SEGMENT) {
-                if (inherited == null && depth == 0) firstDirectHlsMedia = first;
-                else if (inherited != null && inherited.kind() == HlsPlaylistRewriter.VariantKind.STREAM) {
-                    firstHlsMediaByVariant.put(new VariantDepth(depth, inherited), first);
+                if (inherited == null && depth == 0) {
+                    firstDirectHlsMedia = first;
+                    directHlsSegments = rewritten.segments();
+                } else if (inherited != null && inherited.kind() == HlsPlaylistRewriter.VariantKind.STREAM) {
+                    VariantDepth key = new VariantDepth(depth, inherited);
+                    firstHlsMediaByVariant.put(key, first);
+                    hlsSegmentsByVariant.put(key, rewritten.segments());
                 }
             }
         }
@@ -1229,6 +1297,15 @@ public final class VodMpvQueueTransport implements Closeable {
                 ranged.close();
                 throw failure;
             }
+        }
+        if (resource.warmComplete) {
+            var full = NanoHTTPD.newFixedLengthResponse(Status.OK, mime,
+                    new ByteArrayInputStream(prefix), prefix.length);
+            if ("bytes".equalsIgnoreCase(resource.warmAcceptRanges) || prefix.length > 0) {
+                full.addHeader("Accept-Ranges", "bytes");
+            }
+            hlsWarmMediaReplayed = true;
+            return full;
         }
         Fetch warmed = resource.takeWarmFetch();
         if (warmed == null) return null;

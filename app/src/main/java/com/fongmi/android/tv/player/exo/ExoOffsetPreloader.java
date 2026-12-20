@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.RenderersFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.WrappingMediaSource;
 import androidx.media3.exoplayer.source.preload.PreloadException;
 import androidx.media3.exoplayer.source.preload.PreloadMediaSource;
 import androidx.media3.exoplayer.trackselection.TrackSelector;
@@ -47,15 +48,16 @@ public final class ExoOffsetPreloader {
     public static final class Slot {
         private final String targetKey;
         private final String mediaId;
-        private final PlaySpec spec;
-        private final Result result;
-        private final SiteApi.PreparedVodPlayer prepared;
+        private PlaySpec spec;
+        private Result result;
+        private SiteApi.PreparedVodPlayer prepared;
         private final PreloadMediaSource mediaSource;
         private final long startPositionMs;
         private final long targetBufferMs;
-        private final long createdAtMs;
+        private long createdAtMs;
         private final boolean fromLoopback;
         private volatile long bufferedDurationUs;
+        private volatile long durationMs = C.TIME_UNSET;
         private volatile boolean ready;
         private volatile boolean loadedToEnd;
         private volatile boolean failed;
@@ -94,6 +96,7 @@ public final class ExoOffsetPreloader {
         public long createdAtMs() { return createdAtMs; }
         public boolean fromLoopback() { return fromLoopback; }
         public long bufferedMs() { return Math.max(0L, bufferedDurationUs / 1_000L); }
+        public long durationMs() { return durationMs; }
         public boolean isLoadedToEnd() { return loadedToEnd; }
         public boolean isReady() { return ready && !failed && !released; }
         public boolean isUsable() { return !failed && !released; }
@@ -138,21 +141,37 @@ public final class ExoOffsetPreloader {
             int decode,
             @Nullable ExoAssSession assSession) {
         if (released || player == null || loadControl == null || bandwidthMeter == null || renderersFactory == null
-                || targetKey == null || mediaId == null || spec == null || result == null || prepared == null) {
-            return false;
-        }
-        if (!isAdmissionFresh(loadingAllowed, admittedAtMs, android.os.SystemClock.elapsedRealtime(), ADMISSION_WINDOW_MS)) {
-            cancel();
+                || targetKey == null || mediaId == null || spec == null || result == null || prepared == null
+                || !SiteApi.matchesQueuedExoVodScope(prepared)) {
             return false;
         }
         long normalizedStartMs = normalizeStartMs(startPositionMs);
         long normalizedTargetMs = normalizeTargetMs(targetBufferMs);
         Slot existing = currentSlot;
-        if (existing != null && existing.isUsable() && existing.targetKey.equals(targetKey)
+        if (existing != null && existing == peekMatching(targetKey)
+                && sameMediaInput(existing, mediaId, spec, normalizedTargetMs, fromLoopback)
                 && shouldReuseExistingSlot(existing.spec.getUrl(), spec.getUrl(),
                         existing.createdAtMs, createdAtMs, existing.startPositionMs, normalizedStartMs)) {
-            setLoadingAllowed(true);
+            if (createdAtMs > existing.createdAtMs && SiteApi.canReuseExoPlaylistResult(prepared)) {
+                existing.spec = spec;
+                existing.result = result;
+                existing.prepared = prepared;
+                existing.createdAtMs = createdAtMs;
+                SpiderDebug.log("exo-next-episode",
+                        "actor=offset-preload phase=refreshed_in_place startMs=%d bufferedMs=%d ready=%s",
+                        existing.startPositionMs, existing.bufferedMs(), existing.isReady());
+            }
+            if (isAdmissionFresh(loadingAllowed, admittedAtMs, android.os.SystemClock.elapsedRealtime(), ADMISSION_WINDOW_MS)) {
+                setLoadingAllowed(true);
+            } else if (!existing.isReady()) {
+                cancel();
+                return false;
+            }
             return true;
+        }
+        if (!isAdmissionFresh(loadingAllowed, admittedAtMs, android.os.SystemClock.elapsedRealtime(), ADMISSION_WINDOW_MS)) {
+            if (existing == null || !existing.isReady()) cancel();
+            return false;
         }
         cancel();
         if (offsetPreloadLoadControl != null) offsetPreloadLoadControl.beginOffsetWindow(
@@ -171,8 +190,11 @@ public final class ExoOffsetPreloader {
             MediaItem item = ExoUtil.getExoMediaItem(spec, decode)
                     .buildUpon().setMediaId(mediaId).build();
             MediaSource.Factory sourceFactory = new MediaSourceFactory(new ExoDolbyVisionPlaybackState(), assSession);
-            MediaSource innerSource = sourceFactory.createMediaSource(item);
             Slot[] holder = new Slot[1];
+            MediaSource innerSource = new DurationCaptureMediaSource(sourceFactory.createMediaSource(item), durationMs -> {
+                Slot slot = holder[0];
+                if (slot != null && durationMs > 0) slot.durationMs = durationMs;
+            });
             long targetUs = normalizedTargetMs * 1_000L;
             PreloadMediaSource.PreloadControl control = new PreloadMediaSource.PreloadControl() {
                 @Override
@@ -292,6 +314,26 @@ public final class ExoOffsetPreloader {
         return slot;
     }
 
+    public long peekDurationMs(@Nullable String mediaId) {
+        Slot slot = currentSlot;
+        if (slot == null || mediaId == null || !slot.isUsable() || !mediaId.equals(slot.mediaId)
+                || !samePredecessor(slot.predecessor, player.getCurrentMediaItem())
+                || !slot.session.equals(PlaybackAutoContextStore.process().snapshot().session())
+                || !SiteApi.matchesQueuedExoVodScope(slot.prepared)) {
+            return C.TIME_UNSET;
+        }
+        return slot.durationMs;
+    }
+
+    public void armHandoffFastStart(@Nullable Slot slot) {
+        if (offsetPreloadLoadControl == null || slot == null) return;
+        offsetPreloadLoadControl.armHandoffFastStart(slot.bufferedMs(), slot.isLoadedToEnd());
+    }
+
+    public void clearHandoffFastStart() {
+        if (offsetPreloadLoadControl != null) offsetPreloadLoadControl.clearHandoffFastStart();
+    }
+
     @Nullable
     public Slot takeMatching(@Nullable String targetKey) {
         Slot slot = peekMatching(targetKey);
@@ -404,13 +446,35 @@ public final class ExoOffsetPreloader {
 
     public void release() {
         released = true;
+        clearHandoffFastStart();
         cancel();
         finishHandoff();
+    }
+
+    private static final class DurationCaptureMediaSource extends WrappingMediaSource {
+        private final java.util.function.LongConsumer onDuration;
+        private final Timeline.Window window = new Timeline.Window();
+
+        DurationCaptureMediaSource(MediaSource mediaSource, java.util.function.LongConsumer onDuration) {
+            super(mediaSource);
+            this.onDuration = onDuration;
+        }
+
+        @Override
+        protected void onChildSourceInfoRefreshed(Timeline timeline) {
+            if (timeline != null && timeline.getWindowCount() > 0) {
+                long durationMs = timeline.getWindow(0, window).getDurationMs();
+                if (durationMs > 0 && durationMs != C.TIME_UNSET) onDuration.accept(durationMs);
+            }
+            super.onChildSourceInfoRefreshed(timeline);
+        }
     }
 
     static final int PRELOAD_TARGET_BUFFER_BYTES = 64 * 1024 * 1024;
     static final int MIN_UNKNOWN_PRELOAD_BYTES = 2 * 1024 * 1024;
     static final int MIN_KNOWN_PRELOAD_BYTES = 512 * 1024;
+    static final long HANDOFF_FAST_START_WINDOW_MS = 3_000L;
+    static final long HANDOFF_FAST_START_MIN_BUFFER_US = 1_500_000L;
 
     static final class OffsetPreloadLoadControl implements LoadControl {
         private final LoadControl foreground;
@@ -420,6 +484,8 @@ public final class ExoOffsetPreloader {
         private volatile long windowTargetUs;
         private volatile int selectedBitrateBitsPerSecond;
         private volatile int preloadByteBudget = MIN_UNKNOWN_PRELOAD_BYTES;
+        private volatile long handoffFastStartUntilMs;
+        private volatile boolean handoffFastStartLoadedToEnd;
 
 
         OffsetPreloadLoadControl(LoadControl foreground) {
@@ -439,19 +505,42 @@ public final class ExoOffsetPreloader {
 
         void endOffsetWindow() { windowActive = false; }
 
+        void armHandoffFastStart(long bufferedMs, boolean loadedToEnd) {
+            if (!loadedToEnd && bufferedMs < HANDOFF_FAST_START_MIN_BUFFER_US / 1_000L) {
+                clearHandoffFastStart();
+                return;
+            }
+            handoffFastStartLoadedToEnd = loadedToEnd;
+            handoffFastStartUntilMs = android.os.SystemClock.elapsedRealtime() + HANDOFF_FAST_START_WINDOW_MS;
+        }
+
+        void clearHandoffFastStart() {
+            handoffFastStartUntilMs = 0L;
+            handoffFastStartLoadedToEnd = false;
+        }
+
         private LoadControl owner(PlayerId id) { return PlayerId.PRELOAD.equals(id) ? preload : foreground; }
         @Override public void onPrepared(PlayerId id) { owner(id).onPrepared(id); }
-        @Override public void onStopped(PlayerId id) { owner(id).onStopped(id); }
-        @Override public void onReleased(PlayerId id) { owner(id).onReleased(id); }
+        @Override public void onStopped(PlayerId id) {
+            if (!PlayerId.PRELOAD.equals(id)) clearHandoffFastStart();
+            owner(id).onStopped(id);
+        }
+        @Override public void onReleased(PlayerId id) {
+            if (!PlayerId.PRELOAD.equals(id)) clearHandoffFastStart();
+            owner(id).onReleased(id);
+        }
         @Override public void onTracksSelected(Parameters p, TrackGroupArray groups, ExoTrackSelection[] tracks) {
             owner(p.playerId).onTracksSelected(p, groups, tracks);
             if (PlayerId.PRELOAD.equals(p.playerId)) {
-                int bitrate = selectedBitrateBitsPerSecond(tracks);
+                int declared = selectedBitrateBitsPerSecond(tracks);
+                int[] dims = maxSelectedVideoDimensions(tracks);
+                long observed = PlaybackAnalyticsListener.getMediaBitrateEstimate().bitrateBitsPerSecond();
+                int bitrate = effectivePreloadBitrateBitsPerSecond(declared, dims[0], dims[1], observed);
                 selectedBitrateBitsPerSecond = bitrate;
                 preloadByteBudget = estimatedOffsetPreloadByteBudget(bitrate, windowTargetUs);
                 SpiderDebug.log("exo-next-episode",
-                        "actor=offset-preload phase=budget bitrateBps=%d targetMs=%d byteBudget=%d",
-                        bitrate, windowTargetUs / 1_000L, preloadByteBudget);
+                        "actor=offset-preload phase=budget bitrateBps=%d declaredBps=%d observedBps=%d size=%dx%d targetMs=%d byteBudget=%d",
+                        bitrate, declared, observed, dims[0], dims[1], windowTargetUs / 1_000L, preloadByteBudget);
             }
         }
         @Override public Allocator getAllocator(PlayerId id) { return owner(id).getAllocator(id); }
@@ -469,7 +558,18 @@ public final class ExoOffsetPreloader {
             }
             return foreground.shouldContinueLoading(p);
         }
-        @Override public boolean shouldStartPlayback(Parameters p) { return owner(p.playerId).shouldStartPlayback(p); }
+        @Override public boolean shouldStartPlayback(Parameters p) {
+            if (!PlayerId.PRELOAD.equals(p.playerId) && handoffFastStartUntilMs > 0L) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (p.rebuffering || now > handoffFastStartUntilMs) {
+                    clearHandoffFastStart();
+                } else if (handoffFastStartLoadedToEnd || p.bufferedDurationUs >= HANDOFF_FAST_START_MIN_BUFFER_US) {
+                    clearHandoffFastStart();
+                    return true;
+                }
+            }
+            return owner(p.playerId).shouldStartPlayback(p);
+        }
         @Override public boolean shouldContinuePreloading(PlayerId id, Timeline t, MediaSource.MediaPeriodId period, long bufferedUs) {
             return foreground.shouldContinuePreloading(id, t, period, bufferedUs);
         }
@@ -484,6 +584,32 @@ public final class ExoOffsetPreloader {
             if (format != null && format.bitrate > bitrate) bitrate = format.bitrate;
         }
         return Math.max(0, bitrate);
+    }
+
+    private static int[] maxSelectedVideoDimensions(@Nullable ExoTrackSelection[] selections) {
+        int width = 0;
+        int height = 0;
+        if (selections != null) {
+            for (ExoTrackSelection selection : selections) {
+                if (selection == null) continue;
+                androidx.media3.common.Format format = selection.getSelectedFormat();
+                if (format == null) continue;
+                if (format.width > width) width = format.width;
+                if (format.height > height) height = format.height;
+            }
+        }
+        return new int[]{width, height};
+    }
+
+    static int effectivePreloadBitrateBitsPerSecond(int declaredBitsPerSecond, int videoWidth, int videoHeight,
+                                                    long observedForegroundBitsPerSecond) {
+        long floor = 0L;
+        if (videoWidth >= 3500 || videoHeight >= 2000) floor = 10_000_000L;
+        else if (videoWidth >= 1200 || videoHeight >= 700) floor = 3_500_000L;
+        else if (videoWidth >= 700 || videoHeight >= 400) floor = 1_800_000L;
+        long effective = Math.max(Math.max(0L, declaredBitsPerSecond), floor);
+        if (observedForegroundBitsPerSecond > 0L) effective = Math.max(effective, observedForegroundBitsPerSecond);
+        return (int) Math.min(Integer.MAX_VALUE, effective);
     }
 
     static int estimatedOffsetPreloadByteBudget(int bitrateBitsPerSecond, long targetDurationUs) {
@@ -531,8 +657,21 @@ public final class ExoOffsetPreloader {
             long existingStartMs,
             long nextStartMs) {
         return Objects.equals(existingUrl, nextUrl)
-                && nextCreatedAtMs <= existingCreatedAtMs
                 && existingStartMs == nextStartMs;
+    }
+
+    /** Creation time is freshness metadata, not the identity of the buffered MediaPeriod. */
+    static boolean sameMediaInput(Slot existing, String mediaId, PlaySpec next,
+                                  long targetMs, boolean loopback) {
+        return existing != null && existing.spec != null && existing.isUsable()
+                && Objects.equals(existing.mediaId, mediaId)
+                && Objects.equals(existing.spec.getHeaders(), next.getHeaders())
+                && Objects.equals(existing.spec.getFormat(), next.getFormat())
+                && Objects.equals(existing.spec.getDrm(), next.getDrm())
+                && ExoUtil.getExoMediaItem(existing.spec, 0).localConfiguration.subtitleConfigurations.equals(
+                        ExoUtil.getExoMediaItem(next, 0).localConfiguration.subtitleConfigurations)
+                && existing.spec.isParseSource() == next.isParseSource()
+                && existing.targetBufferMs == targetMs && existing.fromLoopback == loopback;
     }
 
     static boolean hasReachedBufferTarget(long bufferedDurationUs, long targetBufferUs) {

@@ -1,0 +1,2809 @@
+{
+  "producer": {
+    "repository": "FongMi/python-android",
+    "commit": "4cabf1d1bce37d1fc517d939c54b8087af8f9cd3",
+    "runId": 41225445170,
+    "url": "https://github.com/FongMi/python-android/actions/runs/41225445170",
+    "tag": "v1.1.0"
+  },
+  "abis": {
+    "arm64-v8a": {
+      "abi": "arm64-v8a",
+      "inputs": {
+        "chaquopy": "1f63c93d8beaf7062fbe51888ab9235475df3bb8",
+        "rust": "1.85.0",
+        "target": "3.10.22-0",
+        "packages": {
+          "chaquopy-libxml2": {
+            "version": "2.9.8",
+            "directory": "libxml2-2.9.8",
+            "url": "https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.8.tar.xz",
+            "sha256": "dcca21d624bbbe094fcc104e1f15f2eacfb65aecd0e38ed220aeca56b62c81e2"
+          },
+          "chaquopy-libxslt": {
+            "version": "1.1.32",
+            "directory": "libxslt-1.1.32",
+            "url": "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.32.tar.xz",
+            "sha256": "b7da90eaa6b0dae9e9a3769e29a757342eef0edb9a7b431424814375414422af"
+          },
+          "cryptography": {
+            "version": "50.0.2",
+            "url": "https://files.pythonhosted.org/packages/9d/af/182eb91b0df3fe75c4d9f26fe70684569566745f6ba7e5c9c73a862c5252/cryptography-50.0.2.tar.gz",
+            "sha256": "7b46165bb56eb4704e2eaaf86f3c940d19154535d9b0ca7d6d590b04060e00d5"
+          },
+          "cffi": {
+            "version": "2.0.0",
+            "url": "https://files.pythonhosted.org/packages/eb/56/b1ba7935a17738ae8453301356628e8147c79dbb825bcbc73dc7401f9846/cffi-2.0.0.tar.gz",
+            "sha256": "44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529"
+          },
+          "pycryptodome": {
+            "version": "3.21.0",
+            "url": "https://files.pythonhosted.org/packages/13/52/13b9db4a913eee948152a079fe58d035bd3d1a519584155da8e786f767e6/pycryptodome-3.21.0.tar.gz",
+            "sha256": "f7787e0d469bdae763b876174cf2e6c0f7be79808af26b1da96f1a64bcf47297"
+          },
+          "lxml": {
+            "version": "5.3.0",
+            "url": "https://files.pythonhosted.org/packages/e7/6b/20c3a4b24751377aaa6307eb230b66701024012c29dd374999cc92983269/lxml-5.3.0.tar.gz",
+            "sha256": "4e109ca30d1edec1ac60cdbe341905dc3b8f55b16855e03a54aaf59e51ec8c6f"
+          },
+          "numpy": {
+            "version": "1.26.2",
+            "url": "https://files.pythonhosted.org/packages/dd/2b/205ddff2314d4eea852e31d53b8e55eb3f32b292efc3dd86bd827ab9019d/numpy-1.26.2.tar.gz",
+            "sha256": "f65738447676ab5777f11e6bbbdb8ce11b785e105f690bc45966574816b6d3ea"
+          },
+          "chaquopy-libgfortran": {
+            "version": "4.9",
+            "abis": [
+              "arm64-v8a"
+            ]
+          }
+        },
+        "abis": {
+          "arm64-v8a": {
+            "targetSha256": "0598a69c6d0cb24b70770168487af9965814ec93a2ac752a019c6a154110e4b9",
+            "libffi": "chaquopy_libffi-3.3-3-py3-none-android_24_arm64_v8a.whl",
+            "libffiSha256": "86873c2f8e5e43b07b72233bf35e06ad8dae41ba98e0556202d61d00d7ad952f",
+            "openblas": "chaquopy_openblas-0.2.20-5-py3-none-android_21_arm64_v8a.whl",
+            "openblasSha256": "1e8e67a4f9e2fcde384890678bafbf7ffefe7b2cb4887e5c2996ba7607f4324c",
+            "libgfortran": "chaquopy_libgfortran-4.9-0-py3-none-android_21_arm64_v8a.whl",
+            "libgfortranSha256": "0b4caed1147f2a19707d4ba730afea57f7b8f2d8c046d8a48cf49377741c4604",
+            "gfortranToolchain": {
+              "file": "gcc-arm64-linux-x86_64.tar.bz2",
+              "url": "https://github.com/mzakharo/android-gfortran/releases/download/r21e/gcc-arm64-linux-x86_64.tar.bz2",
+              "sha256": "dbdec8193ed74dbea7f0167a643a6dc4d7c00df0647e4089667c052865079841",
+              "members": {
+                "libgfortran.a": "aarch64-linux-android-4.9/aarch64-linux-android/lib64/libgfortran.a",
+                "libgcc.a": "aarch64-linux-android-4.9/lib/gcc/aarch64-linux-android/4.9.x/libgcc.a",
+                "COPYING3": "aarch64-linux-android-4.9/COPYING3",
+                "COPYING.RUNTIME": "aarch64-linux-android-4.9/COPYING.RUNTIME"
+              }
+            }
+          },
+          "armeabi-v7a": {
+            "targetSha256": "01d3df9268f4821024bcb49a49a4e4507c0e155e933cb8ccda2b6399e8a2cdd8",
+            "libffi": "chaquopy_libffi-3.3-2-py3-none-android_16_armeabi_v7a.whl",
+            "libffiSha256": "8e9c18da8173747ffd7a26df408b4137e9756f856a247c617fa43270f86baef8",
+            "openblas": "chaquopy_openblas-0.2.20-5-py3-none-android_16_armeabi_v7a.whl",
+            "openblasSha256": "1bc04851423a6e15d87d37432a83a197dbe49ec9b748c629fce9f59407b9c1b3",
+            "libgfortran": "chaquopy_libgfortran-4.9-0-py3-none-android_16_armeabi_v7a.whl",
+            "libgfortranSha256": "f290faf492675ee0a4c35f83261d0652de5c1c7bf9ad55122db0e70cf913e758"
+          }
+        },
+        "buildInputs": {
+          "xz": {
+            "version": "5.4.6",
+            "file": "xz-5.4.6.tar.gz",
+            "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz",
+            "sha256": "aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c",
+            "build": "1"
+          }
+        }
+      },
+      "rust": "rustc 1.85.0 (4d91de4e4 2025-02-17)",
+      "wheels": [
+        {
+          "file": "chaquopy_libgfortran-4.9-4-py3-none-android_24_arm64_v8a.whl",
+          "sha256": "39d754488c0e26662a354dbe7572cef8b4fbf51bae9430830cfe5ac1a048f395",
+          "size": 237292,
+          "libraries": [
+            {
+              "path": "chaquopy/lib/libgfortran.so.3",
+              "sha256": "300926c04a3cdb0e8eb7c4a96367e7a1cdb15aa53928845671e97f97267ab2ed",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                802816
+              ],
+              "needed": [
+                "libm.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "chaquopy_libxml2-2.9.8-4-py3-none-android_24_arm64_v8a.whl",
+          "sha256": "9ef0c8a879ce28a6fb8eb3dbc69b32110cce06070133950bdaff6d9782e44082",
+          "size": 841301,
+          "libraries": [
+            {
+              "path": "chaquopy/lib/libxml2.so",
+              "sha256": "45d9de3a27cf5f552e9a4b58513dc69887085b12694f7196ae184cf190f39fd9",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                2211840
+              ],
+              "needed": [
+                "libz.so",
+                "libm.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "chaquopy_libxslt-1.1.32-4-py3-none-android_24_arm64_v8a.whl",
+          "sha256": "71da8f8cfe4dcc104da87cb8421b7d3bb9d3cb8857c75541c1da7a1ed6855a62",
+          "size": 176419,
+          "libraries": [
+            {
+              "path": "chaquopy/lib/libexslt.so",
+              "sha256": "d1b51a3edeb95f745cd0ea2aad6a6bfaaba4dbbd3be51d89dfe81a781c8ed191",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                131072
+              ],
+              "needed": [
+                "libxslt.so",
+                "libm.so",
+                "libxml2.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "chaquopy/lib/libxslt.so",
+              "sha256": "eac0d2bb04120b1783fed35874ab367a3d4ab0882b7038e7c9d64c824f7ad5a3",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                360448
+              ],
+              "needed": [
+                "libm.so",
+                "libxml2.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "cffi-2.0.0-2-cp310-cp310-android_24_arm64_v8a.whl",
+          "sha256": "f5caf207d710addd99883edbc6e5770efc96cf7cb7bd234cf59c7f40f0da944a",
+          "size": 186804,
+          "libraries": [
+            {
+              "path": "_cffi_backend.so",
+              "sha256": "8bc537617c073db99f9474bc3c528c08074e02e8733aeede7bb39e248429207a",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                262144
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libffi.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "cryptography-50.0.2-2-cp310-cp310-android_24_arm64_v8a.whl",
+          "sha256": "af100d72bb66c69d9e4edb4b8926a863bf283ff74c40b505aa17fe3211ffc695",
+          "size": 1772262,
+          "libraries": [
+            {
+              "path": "cryptography/hazmat/bindings/_rust.so",
+              "sha256": "21bcea7c4c645b5aa891cd0c2f6850b9cdec814be9e068846d9c25e6d26cc390",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                4505600
+              ],
+              "needed": [
+                "libpython3.10.so",
+                "libssl_chaquopy.so",
+                "libcrypto_chaquopy.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "pycryptodome-3.21.0-2-cp310-cp310-android_24_arm64_v8a.whl",
+          "sha256": "ce077e6c3571159c456b168d9e39b91f09eb6ff17df19c213c68faedcf89961e",
+          "size": 1601230,
+          "libraries": [
+            {
+              "path": "Crypto/Cipher/_ARC4.so",
+              "sha256": "638c840e5fbcc8740d8def81fe9e49fb93ab768b7d0fa01a03fe7bdaf09735ca",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_Salsa20.so",
+              "sha256": "0e6e5293b5f4c0f158577b8e07c4f56d5ec69cfc5b9d175c0dadc9eb650ec709",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_chacha20.so",
+              "sha256": "a7f548c09f78ecc2fe67e1d263732d53e85ff58a49a6c080fc74d84bc0f5863b",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_pkcs1_decode.so",
+              "sha256": "81639fa02f356efb2be6183f58dbf6d082163a8a76cd97a21319ea285997d9dc",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_aes.so",
+              "sha256": "a1ec9d3209cdaffe3cf8ee958180385e8e4102d6cbf56bbac3f82990cb641e37",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_arc2.so",
+              "sha256": "5b67a9bb18b971a3026a367bb52318e114d492f529d478da4d24d65b06c188ad",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_blowfish.so",
+              "sha256": "e4a2fb1c1336a7e833438517f4a69979831e254b6665fdc960def4826e50f0be",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_cast.so",
+              "sha256": "741f23a5c44bcef4e0b57a76773b4d730617c90f6638bc4e30b2b3e6821b76f2",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_cbc.so",
+              "sha256": "140966426c11ac65cd4261bf257f9f36bdd5575128ac608c9c90c4f5661dcef2",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_cfb.so",
+              "sha256": "5f6485751fe4565fd27c57658a97099bffb5111f2b79a89de2c759a451e5601a",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_ctr.so",
+              "sha256": "121056efe41078dc01b43d92d767556a80b0c309086daa357bc2d333c5f0e8fa",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_des.so",
+              "sha256": "2fd46fb001ce7affc3d65020a67fd658762a81232de83e6c6e6e599fa1f26574",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_des3.so",
+              "sha256": "84595cea9ba69b95d52c91c57db4aee34d6554e2ca24f723eb48b742f4a9b470",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_ecb.so",
+              "sha256": "acd26255dc58536a7599e6fc4891e69db2f7bc944461efa7c42f5b1e4d7c7169",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_eksblowfish.so",
+              "sha256": "bb715fb105a44f4272e4a8afc87c32bab7497fd299b952ae3731b0c5018b3dfa",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_ocb.so",
+              "sha256": "d02c29af36e07a66702b19786dfcbf8792ed1404d289b7beb7368fd60026b0a6",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_ofb.so",
+              "sha256": "83708677e5ad486882cc243102724c77676adeb943e807f45e078c9b40270c8a",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_BLAKE2b.so",
+              "sha256": "6818ed539831f038778c9f56f4e467b3f1a5f240e7da20f6f83cd29d0ce4087e",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_BLAKE2s.so",
+              "sha256": "0800ca0ce7c1954e82b619fdddfb47eb4fe9baac0368bc7702d13b7af86899c2",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_MD2.so",
+              "sha256": "a6277aadf20981dd65116a7b95ef3f9d7e954d8c2b307d645f3a007620455059",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_MD4.so",
+              "sha256": "4ff53668c4348ea3b09039d1d4818978630e84e4eac0a03c2166961dd895339d",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_MD5.so",
+              "sha256": "5290fbbc0a06a0397de665145f65479b6d25f8ac845547f41da46828fe656d6d",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_RIPEMD160.so",
+              "sha256": "5a2436d711ec568e3df47c849029575fac091891df2720861f490e97a54bd33a",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA1.so",
+              "sha256": "dc86b6bf72507cde54681038e04296976adaf7f08febfa0cf3a37189bba9e852",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA224.so",
+              "sha256": "2348ec9f2f198c65436145df70c85251e1ba1f9dbaa13e93116ef4983327ca71",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA256.so",
+              "sha256": "545f957be6514770bb25f8d3bad75c90bddb2b18d9a6ac91d65a276ffb026991",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA384.so",
+              "sha256": "7f30ed3455f76007a11033fa19bc30237b6949cfa6f2746993cf06df9767f9ba",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA512.so",
+              "sha256": "f5561c81eb6067f2db7c8e73b2217081bcd1048443dc321042fcdd8c2ad40e17",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_ghash_portable.so",
+              "sha256": "084f7706dd9d9762c294c9bbc296a36dd781891a08ea37acd65c847541c452af",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_keccak.so",
+              "sha256": "f42c13c788cf2d60c0100195b06636f0f907496e33b529f6e75b9492422dde59",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_poly1305.so",
+              "sha256": "8175e5fbab9f8a0a150d67dc083c1efbb111f25c1afe4a57affbaadeb56172b9",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Math/_modexp.so",
+              "sha256": "20cf2915f4ec0e55c583ac63aca2785a61e9ff71c165052a5b5d11519240c659",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Protocol/_scrypt.so",
+              "sha256": "fc31e6dc556d960716203fed0c0115a3aeace32fa3a3d561a1770fc6093e6705",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_curve25519.so",
+              "sha256": "a475200f899c0ad6953a3e442db9dbb41e936db4c1ddb43efdfb798b07be8f51",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_curve448.so",
+              "sha256": "84d4c85704c04dc2560d6412f550c63d1e6eebbd9ebb972e1a355b773b7b2246",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_ec_ws.so",
+              "sha256": "ffcbfec1add0752619112c300699973fbb7262b6bb2ea85891f91dc1bc93eecf",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                737280
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_ed25519.so",
+              "sha256": "d72dc3c8d8dc57364dee50362e2ee138524f7838a283fe2a8b507921e430b6c1",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_ed448.so",
+              "sha256": "1337ef1537318593d98089309d826e38629a83b957354168efca255c02cb53f5",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Util/_cpuid_c.so",
+              "sha256": "f2eefa4049db6607a509eccdcde7077af02609aa8dea2052fdc76004574fb398",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Util/_strxor.so",
+              "sha256": "c750bf53d4bc2cafbc905908f78b18d8d4d6b1e9f7d1c1efada8b95994f3f02c",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "lxml-5.3.0-2-cp310-cp310-android_24_arm64_v8a.whl",
+          "sha256": "a03773e22d08f73887dcc2909f536b4630297a965ae7f045b7c48e81becfdffa",
+          "size": 1661827,
+          "libraries": [
+            {
+              "path": "lxml/_elementpath.so",
+              "sha256": "fed4312028664223e1c541c57c3dfca70b0581b60ea28f0914aac73418c5bb95",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                262144
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/builder.so",
+              "sha256": "03f72b82a85b43948c5decfe97fb0fc19264c5cd5a5a2db5435ffb569c8a96ec",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                147456
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/etree.so",
+              "sha256": "307709c48d3c173deeb99e18df2f432b246fc9ebab1d0f4d905fa45655f9b448",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                2916352
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libxslt.so",
+                "libexslt.so",
+                "libxml2.so",
+                "libz.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/objectify.so",
+              "sha256": "9cc50eaff2c61b4dd509e4094591477b43fc4d83316c2cca895327a6798dd900",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                557056
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libxslt.so",
+                "libexslt.so",
+                "libxml2.so",
+                "libz.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/sax.so",
+              "sha256": "b18bfab4ca851c332c9b83dd6a2fe5f6e7625b11a8df1b1efeb1333c60d13554",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                229376
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/html/diff.so",
+              "sha256": "9ec3756d1a50e1227509666e21d877c709e05ba2f6f91215ec2e7422db9ff0d9",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                475136
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "numpy-1.26.2-2-cp310-cp310-android_24_arm64_v8a.whl",
+          "sha256": "b30090fbf14844919b53e2f6133981f1f62972a1c5ddb8e3550a8884f68e3bd3",
+          "size": 5102891,
+          "libraries": [
+            {
+              "path": "numpy/core/_multiarray_tests.so",
+              "sha256": "1015e4b18f400b2412e13c62ba505b0d8adebaa07b8e80c57ffd4d775982bb21",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                163840
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_multiarray_umath.so",
+              "sha256": "2171037c64d267a63ace13440b3c4f14f1b9d59f546dd06cf9ba1cf023b2901f",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                3129344
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libopenblas.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_operand_flag_tests.so",
+              "sha256": "42ad83f0e92a14e045996457624184807dad9d585e867f80da0be25b4eef059c",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_rational_tests.so",
+              "sha256": "9167732948aa65ead1809f4b0e1d7f5c9e86b8beb84ffda0b92a9367deed7123",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_simd.so",
+              "sha256": "15661916ac6ce442a42afc0512d564153d5f16c0a63736d5e3d47e431f71c06c",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                376832
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_struct_ufunc_tests.so",
+              "sha256": "47dacab2c10145123136b2be2ad21d1e67751394274f7a5b89fbaa747cb848ad",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_umath_tests.so",
+              "sha256": "644dd3b240c97e432216922c2280ee0a479f1e72c6f3746d3fc30ca0d70db012",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/fft/_pocketfft_internal.so",
+              "sha256": "9d9cc2102e0d1f6e2f4e5e47facfcd39229d40e1c25903707547b5b12b3e2f2b",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/linalg/_umath_linalg.so",
+              "sha256": "113efabf43039aa87076b4feb229f20cd28a4730b61204e3b66a377a34450088",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                180224
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libopenblas.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/linalg/lapack_lite.so",
+              "sha256": "1f5e240b7cb005236823fe97382fe868547db02eacbe75f0a57e671faefa0a08",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libopenblas.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_bounded_integers.so",
+              "sha256": "7c8e48e168b686ec0cba2a1ed90b8e4bd31ce9c1dea2f24ed781d5d40c7a00ad",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                294912
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_common.so",
+              "sha256": "857b0c2cdd8e96ba20c87fc9d6b682ced6a0a9aa86a7618eebd263a6988d4142",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                212992
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_generator.so",
+              "sha256": "a3d1d59bfd50951e1e2d90b0e0a40be5209e852762348decddf0fd0e365873ed",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                753664
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_mt19937.so",
+              "sha256": "1787a90282585e1471d8972509da4f6fdc499c94cb3a6da42d56017a0c5ed391",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                98304
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_pcg64.so",
+              "sha256": "359f87b79452c66166253c3ded3979199e697c7d765ad6a8b62ec08cb5894774",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                114688
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_philox.so",
+              "sha256": "c856191486b05dfbe070bc1ba4ffb91527ab28d87d5d2f726fd079f80740e9cb",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                98304
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_sfc64.so",
+              "sha256": "fbb91831020b1da58239601e8ca1654b1deb15cd48ed37be541c5a66de26c8e0",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/bit_generator.so",
+              "sha256": "742b75c7c1b3151a8f1d9ec963108576cdaadc4baa36b2fc91a650af5875ca5b",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                180224
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/mtrand.so",
+              "sha256": "2ec37a6d424f6a1283903e5d86e523ff1eddd45598125ad631db8949b9c5c829",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                638976
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "armeabi-v7a": {
+      "abi": "armeabi-v7a",
+      "inputs": {
+        "chaquopy": "1f63c93d8beaf7062fbe51888ab9235475df3bb8",
+        "rust": "1.85.0",
+        "target": "3.10.22-0",
+        "packages": {
+          "chaquopy-libxml2": {
+            "version": "2.9.8",
+            "directory": "libxml2-2.9.8",
+            "url": "https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.8.tar.xz",
+            "sha256": "dcca21d624bbbe094fcc104e1f15f2eacfb65aecd0e38ed220aeca56b62c81e2"
+          },
+          "chaquopy-libxslt": {
+            "version": "1.1.32",
+            "directory": "libxslt-1.1.32",
+            "url": "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.32.tar.xz",
+            "sha256": "b7da90eaa6b0dae9e9a3769e29a757342eef0edb9a7b431424814375414422af"
+          },
+          "cryptography": {
+            "version": "50.0.2",
+            "url": "https://files.pythonhosted.org/packages/9d/af/182eb91b0df3fe75c4d9f26fe70684569566745f6ba7e5c9c73a862c5252/cryptography-50.0.2.tar.gz",
+            "sha256": "7b46165bb56eb4704e2eaaf86f3c940d19154535d9b0ca7d6d590b04060e00d5"
+          },
+          "cffi": {
+            "version": "2.0.0",
+            "url": "https://files.pythonhosted.org/packages/eb/56/b1ba7935a17738ae8453301356628e8147c79dbb825bcbc73dc7401f9846/cffi-2.0.0.tar.gz",
+            "sha256": "44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529"
+          },
+          "pycryptodome": {
+            "version": "3.21.0",
+            "url": "https://files.pythonhosted.org/packages/13/52/13b9db4a913eee948152a079fe58d035bd3d1a519584155da8e786f767e6/pycryptodome-3.21.0.tar.gz",
+            "sha256": "f7787e0d469bdae763b876174cf2e6c0f7be79808af26b1da96f1a64bcf47297"
+          },
+          "lxml": {
+            "version": "5.3.0",
+            "url": "https://files.pythonhosted.org/packages/e7/6b/20c3a4b24751377aaa6307eb230b66701024012c29dd374999cc92983269/lxml-5.3.0.tar.gz",
+            "sha256": "4e109ca30d1edec1ac60cdbe341905dc3b8f55b16855e03a54aaf59e51ec8c6f"
+          },
+          "numpy": {
+            "version": "1.26.2",
+            "url": "https://files.pythonhosted.org/packages/dd/2b/205ddff2314d4eea852e31d53b8e55eb3f32b292efc3dd86bd827ab9019d/numpy-1.26.2.tar.gz",
+            "sha256": "f65738447676ab5777f11e6bbbdb8ce11b785e105f690bc45966574816b6d3ea"
+          },
+          "chaquopy-libgfortran": {
+            "version": "4.9",
+            "abis": [
+              "arm64-v8a"
+            ]
+          }
+        },
+        "abis": {
+          "arm64-v8a": {
+            "targetSha256": "0598a69c6d0cb24b70770168487af9965814ec93a2ac752a019c6a154110e4b9",
+            "libffi": "chaquopy_libffi-3.3-3-py3-none-android_24_arm64_v8a.whl",
+            "libffiSha256": "86873c2f8e5e43b07b72233bf35e06ad8dae41ba98e0556202d61d00d7ad952f",
+            "openblas": "chaquopy_openblas-0.2.20-5-py3-none-android_21_arm64_v8a.whl",
+            "openblasSha256": "1e8e67a4f9e2fcde384890678bafbf7ffefe7b2cb4887e5c2996ba7607f4324c",
+            "libgfortran": "chaquopy_libgfortran-4.9-0-py3-none-android_21_arm64_v8a.whl",
+            "libgfortranSha256": "0b4caed1147f2a19707d4ba730afea57f7b8f2d8c046d8a48cf49377741c4604",
+            "gfortranToolchain": {
+              "file": "gcc-arm64-linux-x86_64.tar.bz2",
+              "url": "https://github.com/mzakharo/android-gfortran/releases/download/r21e/gcc-arm64-linux-x86_64.tar.bz2",
+              "sha256": "dbdec8193ed74dbea7f0167a643a6dc4d7c00df0647e4089667c052865079841",
+              "members": {
+                "libgfortran.a": "aarch64-linux-android-4.9/aarch64-linux-android/lib64/libgfortran.a",
+                "libgcc.a": "aarch64-linux-android-4.9/lib/gcc/aarch64-linux-android/4.9.x/libgcc.a",
+                "COPYING3": "aarch64-linux-android-4.9/COPYING3",
+                "COPYING.RUNTIME": "aarch64-linux-android-4.9/COPYING.RUNTIME"
+              }
+            }
+          },
+          "armeabi-v7a": {
+            "targetSha256": "01d3df9268f4821024bcb49a49a4e4507c0e155e933cb8ccda2b6399e8a2cdd8",
+            "libffi": "chaquopy_libffi-3.3-2-py3-none-android_16_armeabi_v7a.whl",
+            "libffiSha256": "8e9c18da8173747ffd7a26df408b4137e9756f856a247c617fa43270f86baef8",
+            "openblas": "chaquopy_openblas-0.2.20-5-py3-none-android_16_armeabi_v7a.whl",
+            "openblasSha256": "1bc04851423a6e15d87d37432a83a197dbe49ec9b748c629fce9f59407b9c1b3",
+            "libgfortran": "chaquopy_libgfortran-4.9-0-py3-none-android_16_armeabi_v7a.whl",
+            "libgfortranSha256": "f290faf492675ee0a4c35f83261d0652de5c1c7bf9ad55122db0e70cf913e758"
+          }
+        },
+        "buildInputs": {
+          "xz": {
+            "version": "5.4.6",
+            "file": "xz-5.4.6.tar.gz",
+            "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz",
+            "sha256": "aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c",
+            "build": "1"
+          }
+        }
+      },
+      "rust": "rustc 1.85.0 (4d91de4e4 2025-02-17)",
+      "wheels": [
+        {
+          "file": "chaquopy_libxml2-2.9.8-4-py3-none-android_24_armeabi_v7a.whl",
+          "sha256": "a26bc32ace1f3c1fb12d4659b11ea91e200c8e00e73f49afccf45a527bc54489",
+          "size": 747856,
+          "libraries": [
+            {
+              "path": "chaquopy/lib/libxml2.so",
+              "sha256": "4d6f33b621cc8a6a1c519e6281f8a29c97d833f5d51cace82b87270203229400",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                1277952
+              ],
+              "needed": [
+                "libz.so",
+                "libm.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "chaquopy_libxslt-1.1.32-4-py3-none-android_24_armeabi_v7a.whl",
+          "sha256": "ce9c640b126ae5516dfc6b302a62c92ff6f3ddf90676229694945e59d9efd066",
+          "size": 163136,
+          "libraries": [
+            {
+              "path": "chaquopy/lib/libexslt.so",
+              "sha256": "320dbc99de7b6f16b49e33b550d0ea095a947076938fb0e59c54951290909822",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                81920
+              ],
+              "needed": [
+                "libxslt.so",
+                "libm.so",
+                "libxml2.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "chaquopy/lib/libxslt.so",
+              "sha256": "fc54b541634612e5c42ac229753ed6c8d946863ec5720e35ff2887fda3fdd5be",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                229376
+              ],
+              "needed": [
+                "libm.so",
+                "libxml2.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "cffi-2.0.0-2-cp310-cp310-android_24_armeabi_v7a.whl",
+          "sha256": "3ce34766a9e857c4ce85ea6ec6b82a42c324206a964e62bd4db2037363ccd795",
+          "size": 176955,
+          "libraries": [
+            {
+              "path": "_cffi_backend.so",
+              "sha256": "a3985ebe3fc16b0405123e88401d9c35705a770c099a9c76ff2ef9f8594554c7",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                180224
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libffi.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "cryptography-50.0.2-2-cp310-cp310-android_24_armeabi_v7a.whl",
+          "sha256": "d76b6334aeb4c8f9f0510ba1a69602701a5adcb0030ee657e6c86b71adce1229",
+          "size": 1783934,
+          "libraries": [
+            {
+              "path": "cryptography/hazmat/bindings/_rust.so",
+              "sha256": "75708d50e0a21599368fbc183d971fd8e07084171231c7733810eab19c182aa2",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                4145152
+              ],
+              "needed": [
+                "libpython3.10.so",
+                "libssl_chaquopy.so",
+                "libcrypto_chaquopy.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "pycryptodome-3.21.0-2-cp310-cp310-android_24_armeabi_v7a.whl",
+          "sha256": "fdaef64d35480d932d4b4ed2fd9d8384d47bffe38d4c8a65e9df0977ff661266",
+          "size": 1575257,
+          "libraries": [
+            {
+              "path": "Crypto/Cipher/_ARC4.so",
+              "sha256": "236d7cf71de5f9613a81f99796799e07e7ce2a3f7856fe80c8ad40625fabe34e",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_Salsa20.so",
+              "sha256": "658caf2f03d90d4efb4a712027f34d4e04656d705074a303a59e898a485c73e5",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_chacha20.so",
+              "sha256": "b0317a0e04f3a165fc9a3016cd4b7e5c49311a0d1dc1f61ab62f8cf9461d0a0c",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_pkcs1_decode.so",
+              "sha256": "feb1520e4b79142b715e3a413afa9b8eabeb2e1560bef7e579b800a44066fdf6",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_aes.so",
+              "sha256": "2de78588a8c6ca755f504ed1d0887681a124cdfcd8f0399a8a9da61a6fa182b8",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_arc2.so",
+              "sha256": "20030a3b06966ba0513e21a552104cc10828138e883338206c2cb812b62d0deb",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_blowfish.so",
+              "sha256": "9be38f466a3850d8fe980d642dbcba112dd37de3761b9794288f8b4d032fdd34",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_cast.so",
+              "sha256": "89ef5ccb3f9eaba423ff1f6ca5c3f2f460d978b43167236e4dd4f8a8d8ffe755",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_cbc.so",
+              "sha256": "1c666ec9e29debb93ea8b2cb9c2297a6480a37dc2779cce51e874fe0c447ce14",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_cfb.so",
+              "sha256": "2f768b8e5c6de46ac7d8d8a3861178f149b4f59bea8492d4252adf353e0a868f",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_ctr.so",
+              "sha256": "2e05655b277259a53d3f0fbc61149d9a9cb431dffc553501c8e28eaea4fad100",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_des.so",
+              "sha256": "78581c4aed5de1484ad1fa0c310d2727b80a598e52a420477be56ccde9458991",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_des3.so",
+              "sha256": "7ae812b416913e6aeb8e1fdd042e1d2e4d5b1d5a24198b8052ea4b9295cbe72c",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_ecb.so",
+              "sha256": "ae5d5c2e81ffc9ad123ae64e876b5a22bbbdb1eba23535c1a190257e77ffb439",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_eksblowfish.so",
+              "sha256": "beb2bd631a194b74ed30f89fd0afde151ffffd5e2b89bacf4170c4e968cae0ea",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_ocb.so",
+              "sha256": "287cab3b34f1130076452a900acff0c3958c12861159e3fb00df67e37ecfc4f2",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Cipher/_raw_ofb.so",
+              "sha256": "250660adfe275f614e9898542ddcc1b5ca905f0a1212807b5ed46ace6e9a33d0",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_BLAKE2b.so",
+              "sha256": "27ee4f7d5943cad070bcca16a2ee4f0199ba82887b84563395a8a95ae737c93e",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_BLAKE2s.so",
+              "sha256": "4c8d821abff1baf203dbdb72b3a9d0208e5c1247fb06f575830be6322315fd8a",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_MD2.so",
+              "sha256": "35757154f15ea524061cdc74815882024128a824d8220cf671a22cd1d234766d",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_MD4.so",
+              "sha256": "f464639b05a3613360c9096937eaef251f84561ae8eff140f99364debfbe2327",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_MD5.so",
+              "sha256": "1fb95d137553302d124afe614f063cf5ccb1317d97e7099c24d1ad60833850f4",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_RIPEMD160.so",
+              "sha256": "1ccd5d1155ca68f8fa96661f583227d22a75cb038766edf42014789a7263aa23",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA1.so",
+              "sha256": "6c16c8fc71dfb59d942691aa20a86c6e7463263229fcfbe84d8d78b41a36ff0b",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA224.so",
+              "sha256": "b7e64042ad73b7a1e0fec412735e005b8a3913f8415e54589fbddb517bb4708c",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA256.so",
+              "sha256": "94c83a90ecd00e1859acd173fbbdfe7bc12e80095bb166b04bffa20080b4f08d",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA384.so",
+              "sha256": "09bfbb99e62445e21bc51fcfcd1fa7ddb2db7121c49baa9e07f5d47305a24be9",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_SHA512.so",
+              "sha256": "5f065c721045d9db8e5dca0101d6c51d52cf7a05a428db1556e31e2ef71d7370",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_ghash_portable.so",
+              "sha256": "81876b9745916801c33001b1e30059e320553fcc1522e47f6272a6d3d44a8827",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_keccak.so",
+              "sha256": "051f6aff547fb3f2925f2930ac345aec31ccd26abc6cdfd10b4bf60338061b7e",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Hash/_poly1305.so",
+              "sha256": "8fcec1936aeee2d4e1c01b2abaa6f7cdec577ee1b6e092d57b52c76a7d504da3",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Math/_modexp.so",
+              "sha256": "b0948f815c6e14d0a51e647a10175a977f39265c82f72b49d356ba1294a2a901",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Protocol/_scrypt.so",
+              "sha256": "ca518c87214d5fa9353678341e9305d9fb38b213701b28688f5f82ead982bc53",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_curve25519.so",
+              "sha256": "e0644ace8624b935383a1e0d7fdb2472b744eb9708acc1db6918ac11ef0723dc",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_curve448.so",
+              "sha256": "c702bc5c892e619e1cdc6a96555d8789371d3365e04696108612f87d6e2c4608",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_ec_ws.so",
+              "sha256": "656e5183f2ac185e57faab0b4dab82e3cf3ee6f495dbb8eaa97922f77ef2cfb2",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                720896
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_ed25519.so",
+              "sha256": "9aff7498715886d0b80aaf12470c517a9755dc3e7bd1201a88631fd6ae334734",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/PublicKey/_ed448.so",
+              "sha256": "d706d3349259cf4d4d40ab0f512034f7645c1164694b1ac17dec70379e16966c",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Util/_cpuid_c.so",
+              "sha256": "263d0e2bf1f3be6111aac58b02f895a3e96d0e56d20d7595dceccb45b0cd3975",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "Crypto/Util/_strxor.so",
+              "sha256": "28865030c322d56984a56ce66d697cf14f1a9139eec1e741dad401937fb8423d",
+              "loadAlignment": [
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "lxml-5.3.0-2-cp310-cp310-android_24_armeabi_v7a.whl",
+          "sha256": "351cc7388c9ca0a4b52b6329be556ed02b2e16488b14afe739931300aabcf0ea",
+          "size": 1703239,
+          "libraries": [
+            {
+              "path": "lxml/_elementpath.so",
+              "sha256": "368326740aa493798d87fc255b994529f180bd93b6f73616bbcd2fdee60b9fef",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                180224
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/builder.so",
+              "sha256": "d8e7a70a92860e3201dafeba9616414f0db7aa787b79336f6f24f77e868ee11f",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                114688
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/etree.so",
+              "sha256": "9ba865c9d0fbe4e29a3f93f6db1af2390221a9d513b37f8e9ce0b492f9b1aec9",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                2031616
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libxslt.so",
+                "libexslt.so",
+                "libxml2.so",
+                "libz.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/objectify.so",
+              "sha256": "382b82a1a89270e6a54445a5cd894502aef3f8dfb2b353755a67ee2755535ddc",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                393216
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libxslt.so",
+                "libexslt.so",
+                "libxml2.so",
+                "libz.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/sax.so",
+              "sha256": "1b06fe335146c56dc5376f8f49b6af465eb2dfb541e926ef986985349e219878",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                163840
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "lxml/html/diff.so",
+              "sha256": "e994e4b263b9115d9323a4428867742b746192d0023c3d5c4c7ceaa8d5f3f18c",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                327680
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        },
+        {
+          "file": "numpy-1.26.2-2-cp310-cp310-android_24_armeabi_v7a.whl",
+          "sha256": "28ae7f2c4844fe4b8935437397bd1e6efa4d0ea53c49740a0b1052616a98048e",
+          "size": 4909031,
+          "libraries": [
+            {
+              "path": "numpy/core/_multiarray_tests.so",
+              "sha256": "4bf3821abe8b172b8ed11d239a1f5c27d2aa07523ced9bd23dc9b95f1a204eb0",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                114688
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_multiarray_umath.so",
+              "sha256": "92f1bd4dea101a107f172e0846f1af374670cd2ef4261edd6cf4bcaf9090ca54",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                2244608
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libopenblas.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_operand_flag_tests.so",
+              "sha256": "a4c59cd9ce466347b63dfcfa7d589196d3cf39b0355a78ca38f57a7e00b122d0",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_rational_tests.so",
+              "sha256": "127e2c0d67473892acb19adb4ce5e57f6a8532f0ea7599906e03f108b9983a0a",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_simd.so",
+              "sha256": "d3d9ad7a05e851e4681e4147d32017a0de6942fe97617e6d5eeeaa5ef8b97843",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                245760
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_struct_ufunc_tests.so",
+              "sha256": "689fdcc3b5697bd605ad319d88bfd5fcbbd21563cb523da03913b94567998651",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/core/_umath_tests.so",
+              "sha256": "7a6f6f0dc5717cb8fc057d44e8e033a448c57b5728edc8ec65e676e96f5199a1",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                49152
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/fft/_pocketfft_internal.so",
+              "sha256": "d859ddd9276f01cd4015f7512e3210cfe1c7957ebb24723ff414c85396c21e4c",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/linalg/_umath_linalg.so",
+              "sha256": "98da95daa00ee69907a44a897be5c9d6ca640d91b278cb59de9266cb819be1aa",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                131072
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libopenblas.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/linalg/lapack_lite.so",
+              "sha256": "dfed7415dea7439827ca64a53494044e110b316142052c0ea7d90b4208a1663b",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                32768
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libopenblas.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_bounded_integers.so",
+              "sha256": "99c722410f46a40b27fb47eefef09f98791504b3124457337cafe168d52c1c6f",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                229376
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_common.so",
+              "sha256": "6c0856b67293717fa03de8873d87df10f022bb0bcf790c71ff82e09963b2be15",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                163840
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_generator.so",
+              "sha256": "a94cc96f738a4bf271980a35b419799dc9cb6aea598be128955e8b4dab908a5f",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                622592
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_mt19937.so",
+              "sha256": "d5bbe5a9b40da1d0795d2ae940e53807f6211a6d218160ec41f6adb61e23de64",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                81920
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_pcg64.so",
+              "sha256": "6e1f24c90f4c67957055d01ef2e35280ff6393a9e618497bdb77ac25ca291dd0",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                81920
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_philox.so",
+              "sha256": "bf5be3cb1855387091315d590708774fdb534fbe04486f133c67ec467cb05e47",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                81920
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/_sfc64.so",
+              "sha256": "177f4879ab0158198dfd3145aa8183186c8a24f77ff9d33db5dfdbee9bcf6411",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                65536
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/bit_generator.so",
+              "sha256": "408b30b7abc9ac75f1748ed0f04fff68405b4b2f319d2d07acf312217104ac91",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                147456
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            },
+            {
+              "path": "numpy/random/mtrand.so",
+              "sha256": "33472bd7975b41fad28263f306be3018ba59fb2f7901d46da6f06fe39e247c4f",
+              "loadAlignment": [
+                16384,
+                16384,
+                16384
+              ],
+              "relroEnd": [
+                540672
+              ],
+              "needed": [
+                "libm.so",
+                "libpython3.10.so",
+                "libc++_shared.so",
+                "libdl.so",
+                "libc.so"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

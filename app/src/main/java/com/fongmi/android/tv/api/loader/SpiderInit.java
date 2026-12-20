@@ -43,6 +43,8 @@ final class SpiderInit {
                     spider.destroy();
                 } catch (Throwable cleanup) {
                     suppress(failure, cleanup);
+                } finally {
+                    try { spider.closeWasm(); } catch (Throwable cleanup) { suppress(failure, cleanup); }
                 }
             }
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -52,7 +54,12 @@ final class SpiderInit {
     }
 
     static void destroyLate(Spider spider, Consumer<Throwable> log) {
-        try { spider.destroy(); } catch (Throwable failure) { report(failure, log); }
+        Throwable failure = null;
+        try { spider.destroy(); } catch (Throwable error) { failure = error; }
+        try { spider.closeWasm(); } catch (Throwable error) {
+            if (failure == null) failure = error; else suppress(failure, error);
+        }
+        if (failure != null) report(failure, log);
     }
 
     static void report(Throwable failure, Consumer<Throwable> log) {

@@ -844,6 +844,83 @@ public class VodMpvQueueTransportTest {
     }
 
     @Test
+    public void offsetStartPrewarmsSegmentZeroAndTargetOffsetAndReplaysBothWithoutExtraGets() throws Exception {
+        StringBuilder media = new StringBuilder(MEDIA_PLAYLIST);
+        for (int i = 0; i < 30; i++) media.append("#EXTINF:4.0,\nseg").append(i).append(".ts\n");
+        media.append("#EXT-X-ENDLIST\n");
+        byte[] seg0 = new byte[300 * 1024];
+        byte[] seg25 = new byte[300 * 1024];
+        byte[] seg26 = new byte[300 * 1024];
+        for (int i = 0; i < seg0.length; i++) { seg0[i] = (byte) (i * 17 + 1); seg25[i] = (byte) (i * 29 + 3); seg26[i] = (byte) (i * 31 + 5); }
+        var gets = new java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>();
+        var method = VodMpvQueueTransport.class.getDeclaredMethod("open", String.class, Map.class, Interceptor.class,
+                java.util.function.UnaryOperator.class, java.util.function.Consumer.class, long.class, long.class, boolean.class);
+        method.setAccessible(true);
+        try (var lease = (VodMpvQueueTransport) method.invoke(null, "https://media.example/hls/media.m3u8", Map.of(),
+                (Interceptor) chain -> {
+                    Request request = chain.request();
+                    String path = request.url().encodedPath();
+                    if (path.endsWith(".m3u8")) return playlist(request, media.toString());
+                    gets.computeIfAbsent(path, k -> new java.util.concurrent.atomic.AtomicInteger()).incrementAndGet();
+                    byte[] payload = path.endsWith("/seg25.ts") ? seg25 : path.endsWith("/seg26.ts") ? seg26 : seg0;
+                    return answer(request, 200, "video/mp2t", payload).header("Accept-Ranges", "bytes").build();
+                }, null, (java.util.function.Consumer<VodMpvQueueTransport>) ignored -> { }, 0L, 102_000L, true)) {
+            assertEquals("ready_offset", lease.hlsWarmStatus());
+            assertEquals(1, gets.get("/hls/seg0.ts").get());
+            assertEquals(1, gets.get("/hls/seg25.ts").get());
+            assertEquals(1, gets.get("/hls/seg26.ts").get());
+            assertEquals(3, gets.size());
+            String root = lease.playbackUrl();
+            List<String> segUrls = localText(root).lines().filter(l -> !l.isBlank() && !l.startsWith("#")).toList();
+            assertEquals(30, segUrls.size());
+            try (var body0 = local(URI.create(root).resolve(segUrls.get(0)).toString()).getInputStream()) {
+                assertArrayEquals(seg0, body0.readAllBytes());
+            }
+            try (var body25 = local(URI.create(root).resolve(segUrls.get(25)).toString()).getInputStream()) {
+                assertArrayEquals(seg25, body25.readAllBytes());
+            }
+            try (var body26 = local(URI.create(root).resolve(segUrls.get(26)).toString()).getInputStream()) {
+                assertArrayEquals(seg26, body26.readAllBytes());
+            }
+            assertTrue(lease.hasReplayedHlsWarmMedia());
+            assertEquals("segment 0 must replay from warm cache", 1, gets.get("/hls/seg0.ts").get());
+            assertEquals("offset segment 25 (100s..104s) must replay from warm cache", 1, gets.get("/hls/seg25.ts").get());
+            assertEquals("follow-up offset segment 26 (104s..108s) must replay from warm cache", 1, gets.get("/hls/seg26.ts").get());
+        }
+    }
+
+    @Test
+    public void offsetStartInsideAdRangePrewarmsPostAdSegment() throws Exception {
+        StringBuilder media = new StringBuilder(MEDIA_PLAYLIST);
+        StringBuilder cleaned = new StringBuilder(MEDIA_PLAYLIST);
+        for (int i = 0; i < 6; i++) {
+            String seg = "#EXTINF:4.0,\n" + (i == 2 || i == 3 ? "ad" + i : "main" + i) + ".ts\n";
+            media.append(seg);
+            if (i != 2 && i != 3) cleaned.append(seg);
+        }
+        media.append("#EXT-X-ENDLIST\n");
+        cleaned.append("#EXT-X-ENDLIST\n");
+        byte[] bytes = new byte[16 * 1024];
+        java.util.Arrays.fill(bytes, (byte) 0x47);
+        var warmedPaths = new CopyOnWriteArrayList<String>();
+        var method = VodMpvQueueTransport.class.getDeclaredMethod("open", String.class, Map.class, Interceptor.class,
+                java.util.function.UnaryOperator.class, java.util.function.Consumer.class, long.class, long.class, boolean.class);
+        method.setAccessible(true);
+        java.util.function.UnaryOperator<String> adFilter = raw -> cleaned.toString();
+        try (var lease = (VodMpvQueueTransport) method.invoke(null, "https://media.example/hls/media.m3u8", Map.of(),
+                (Interceptor) chain -> {
+                    Request request = chain.request();
+                    String path = request.url().encodedPath();
+                    if (path.endsWith(".m3u8")) return playlist(request, media.toString());
+                    warmedPaths.add(path);
+                    return answer(request, 200, "video/mp2t", bytes).header("Accept-Ranges", "bytes").build();
+        }, adFilter, (java.util.function.Consumer<VodMpvQueueTransport>) ignored -> { }, 0L, 10_000L, true)) {
+            assertEquals("ready_offset", lease.hlsWarmStatus());
+            assertEquals(List.of("/hls/main0.ts", "/hls/main4.ts", "/hls/main5.ts"), warmedPaths);
+        }
+    }
+
+    @Test
     public void opaqueMultivariantAesHlsKeepsAllReferencesOnTheLease() throws Exception {
         String master = "\uFEFF \t\n#EXTM3U\n#EXT-X-UNKNOWN:harmless\n"
                 + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"main\",URI=\"audio\"\n"

@@ -238,4 +238,58 @@ public class MpvHlsAdBoundaryStateTest {
         assertEquals(new HlsAdTimeline.Range(4000, 6000), timeline.nextRange(1000));
         assertNull(HlsAdTimeline.NONE.nextRange(1000));
     }
+
+    @Test
+    public void adOptionRestoreMatchesNormalizedNumericValuesAndHandlesUnobservedCache() {
+        var state = new MpvHlsAdBoundaryState();
+        state.recordAppliedOption("end", "599.680");
+        state.recordAppliedOption("end", "1053.440");
+        // libmpv formats file-local-options/end="599.680" as "599.68"; restore must recognize them as equal.
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("599.680", "599.68"));
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1053.440", "1053.44"));
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("always", "always"));
+        assertFalse("distinct user-overridden end must not be overwritten",
+                MpvHlsAdBoundaryState.sameOptionValue("599.680", "1200.0"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("599.680", "none"));
+        // Unobserved/null current value must still allow restoring our own applied clip end.
+        assertTrue("missing cached property must not silently skip restoring file-local-options/end",
+                state.shouldRestoreOption("end", "1053.440", "none", null));
+        assertTrue(state.shouldRestoreOption("end", "1053.440", "none", "1053.44"));
+        // Stale observer cache still holding pre-write original or an earlier armed ad boundary must still restore.
+        assertTrue("stale pre-write original in cache must still send restore",
+                state.shouldRestoreOption("end", "1053.440", "none", "none"));
+        assertTrue("stale earlier ad boundary in cache must still restore current boundary",
+                state.shouldRestoreOption("end", "1053.440", "none", "599.68"));
+        assertFalse("explicit user override must be preserved",
+                state.shouldRestoreOption("end", "1053.440", "none", "1500"));
+    }
+
+    @Test
+    public void staleSelfEchoDoesNotPoisonBaselineAcrossConsecutiveSeeks() {
+        var state = new MpvHlsAdBoundaryState();
+        assertEquals("none", state.resolveBaselineOption("end", "none", "none"));
+        assertEquals("yes", state.resolveBaselineOption("keep-open", "yes", "no"));
+        state.recordAppliedOption("end", "1819.000");
+        state.recordAppliedOption("keep-open", "always");
+        // Manual seek clears active range/pending state, but must retain applied/baseline history for this file.
+        state.clear();
+        // Stale async observer echoes of our own writes must not be mistaken for user-configured options.
+        assertEquals("none", state.resolveBaselineOption("end", "1819", "none"));
+        assertEquals("yes", state.resolveBaselineOption("keep-open", "always", "no"));
+        // A genuinely distinct user option is still respected.
+        assertEquals("1500", state.resolveBaselineOption("end", "1500", "none"));
+        // New file resets baseline and applied option history.
+        state.resetFileOptions();
+        assertEquals("1819", state.resolveBaselineOption("end", "1819", "none"));
+    }
+
+    @Test public void matchesOnlyTheNativeSixSignificantDigitEndReadback() {
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.99"));
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1698.116", "1698.12"));
+        assertTrue(MpvHlsAdBoundaryState.sameOptionValue("1819.000", "1819"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1697"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.993"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "+1696.994"));
+        assertFalse(MpvHlsAdBoundaryState.sameOptionValue("1696.994", "1696.99%"));
+    }
 }

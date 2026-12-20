@@ -16,6 +16,59 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class ExoOffsetPreloaderTest {
+    @Test public void sameSubtitleUrlWithChangedConfigurationCannotReuseTheOldSource() {
+        String media = "https://media/video.mp4";
+        String subUrl = "https://media/subtitle";
+        var originalSub = com.fongmi.android.tv.bean.Sub.from("First", subUrl, "en", "text/vtt");
+        var originalResult = new com.fongmi.android.tv.bean.Result();
+        originalResult.setUrl(media);
+        originalResult.setSubs(new java.util.ArrayList<>(java.util.List.of(originalSub)));
+        var original = com.fongmi.android.tv.player.engine.PlaySpec.from(originalResult, "show", androidx.media3.common.MediaMetadata.EMPTY);
+        var slot = new ExoOffsetPreloader.Slot("target", "episode", original, null, null, null, 6_000, 10_000, 1_000, false);
+        for (String[] values : new String[][]{{"First", "en", "text/vtt"}, {"First", "en", "application/x-subrip"},
+                {"First", "zh", "text/vtt"}, {"Second", "en", "text/vtt"}}) {
+            var sub = com.fongmi.android.tv.bean.Sub.from(values[0], subUrl, values[1], values[2]);
+            var result = new com.fongmi.android.tv.bean.Result();
+            result.setUrl(media);
+            result.setSubs(new java.util.ArrayList<>(java.util.List.of(sub)));
+            var next = com.fongmi.android.tv.player.engine.PlaySpec.from(result, "show", androidx.media3.common.MediaMetadata.EMPTY);
+            boolean identical = values[0].equals("First") && values[1].equals("en") && values[2].equals("text/vtt");
+            assertEquals("compare actual MIME/language/label despite identical URL", identical,
+                    ExoOffsetPreloader.sameMediaInput(slot, "episode", next, 10_000, false));
+            sub.setFlag(androidx.media3.common.C.SELECTION_FLAG_DEFAULT);
+            assertFalse("same URL with new selection flags changes source",
+                    ExoOffsetPreloader.sameMediaInput(slot, "episode", next, 10_000, false));
+        }
+    }
+
+    @Test public void sameUrlRefreshRequiresIdenticalSourceInputs() {
+        var first = com.fongmi.android.tv.player.engine.PlaySpec.from("show", "https://media/a",
+                java.util.Map.of("Authorization", "first"), androidx.media3.common.MediaMetadata.EMPTY);
+        first.setFormat("video/mp2t");
+        var slot = new ExoOffsetPreloader.Slot("target", "episode", first, null, null, null, 6_000, 10_000, 1_000, false);
+        var refreshed = com.fongmi.android.tv.player.engine.PlaySpec.from("show", "https://media/a",
+                java.util.Map.of("Authorization", "first"), androidx.media3.common.MediaMetadata.EMPTY);
+        refreshed.setFormat("video/mp2t");
+        assertTrue(ExoOffsetPreloader.sameMediaInput(slot, "episode", refreshed, 10_000, false));
+        assertFalse("different episode is not the same resource", ExoOffsetPreloader.sameMediaInput(slot, "other", refreshed, 10_000, false));
+        assertFalse("different target must be rebuilt", ExoOffsetPreloader.sameMediaInput(slot, "episode", refreshed, 5_000, false));
+        assertFalse("proxy status cannot be silently changed", ExoOffsetPreloader.sameMediaInput(slot, "episode", refreshed, 10_000, true));
+        refreshed.setHeaders(java.util.Map.of("Authorization", "second"));
+        assertFalse("authorization refresh may change the resource", ExoOffsetPreloader.sameMediaInput(slot, "episode", refreshed, 10_000, false));
+        refreshed.setHeaders(java.util.Map.of("Authorization", "first"));
+        refreshed.setFormat("application/x-mpegURL");
+        assertFalse("different container requires a new source", ExoOffsetPreloader.sameMediaInput(slot, "episode", refreshed, 10_000, false));
+    }
+
+    @Test public void refreshingTheSameMediaDoesNotDiscardItsBufferedPeriod() {
+        assertTrue("a newer resolution of the same URL is not a different MediaPeriod",
+                ExoOffsetPreloader.shouldReuseExistingSlot("https://media/same.m3u8", "https://media/same.m3u8",
+                        1_000, 31_000, 132_000, 132_000));
+        assertFalse("a changed signed URL must not inherit the old buffered period",
+                ExoOffsetPreloader.shouldReuseExistingSlot("https://media/a.m3u8?token=old", "https://media/a.m3u8?token=new",
+                        1_000, 31_000, 132_000, 132_000));
+    }
+
     @Test public void offsetReuseRequiresTheExactMediaPeriodStart() {
         assertTrue(ExoOffsetPreloader.shouldReuseExistingSlot("https://media/a", "https://media/a", 1000, 1000, 90000, 90000));
         assertFalse("even a 1ms offset change needs a different MediaPeriod", ExoOffsetPreloader.shouldReuseExistingSlot("https://media/a", "https://media/a", 1000, 1000, 90000, 90001));
@@ -195,4 +248,43 @@ public class ExoOffsetPreloaderTest {
         assertTrue(finished.await(1, java.util.concurrent.TimeUnit.SECONDS));
     }
 
+    @Test public void fakeLowDeclaredBitrateIsRaisedByResolutionAndObservedForegroundBitrate() {
+        // 1920x800 HLS declaring 800kbps must not cap 10s preload at 1.25MB (real 2.7Mbps needs ~4.2MB+).
+        int effective = ExoOffsetPreloader.effectivePreloadBitrateBitsPerSecond(800_000, 1920, 800, 2_700_000L);
+        assertTrue("1080p floor + observed bitrate must override fake 800kbps; actual=" + effective, effective >= 3_500_000);
+        int budget = ExoOffsetPreloader.estimatedOffsetPreloadByteBudget(effective, 10_000_000L);
+        assertTrue("10s byte budget must comfortably hold >= 4MB for real 1080p HLS; actual=" + budget, budget >= 4 * 1024 * 1024);
+        // 4K stream gets a higher floor while never exceeding 64MB cap.
+        int uhd = ExoOffsetPreloader.effectivePreloadBitrateBitsPerSecond(800_000, 3840, 2160, 0L);
+        assertTrue("4K floor must be >= 10Mbps; actual=" + uhd, uhd >= 10_000_000);
+        // Audio-only or tiny stream with no observed bitrate preserves the declared bitrate.
+        assertEquals(128_000, ExoOffsetPreloader.effectivePreloadBitrateBitsPerSecond(128_000, 0, 0, 0L));
+        // Observed bitrate higher than floor wins.
+        assertEquals(8_000_000, ExoOffsetPreloader.effectivePreloadBitrateBitsPerSecond(800_000, 1920, 1080, 8_000_000L));
+    }
+
+    @Test public void handoffFastStartBypassesColdStartThresholdOnceWithoutWeakeningRebuffer() {
+        // Delegate simulates AutoLoadControl requiring 8000ms start buffer and 15000ms rebuffer.
+        LoadControl strictForeground = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 50_000, 8_000, 15_000).build();
+        var wrapped = (ExoOffsetPreloader.OffsetPreloadLoadControl)
+                ExoOffsetPreloader.withBoundedOffsetPreloading(strictForeground);
+        wrapped.onPrepared(PlayerId.UNSET);
+        Timeline timeline = new androidx.media3.exoplayer.source.SinglePeriodTimeline(
+                60_000_000L, true, false, false, null, androidx.media3.common.MediaItem.EMPTY);
+        Object uid = timeline.getUidOfPeriod(0);
+        LoadControl.Parameters startupWith3s = new LoadControl.Parameters(
+                PlayerId.UNSET, timeline, new MediaSource.MediaPeriodId(uid),
+                0L, 3_000_000L, 1f, true, false, C.TIME_UNSET, C.TIME_UNSET);
+        LoadControl.Parameters rebufferWith3s = new LoadControl.Parameters(
+                PlayerId.UNSET, timeline, new MediaSource.MediaPeriodId(uid),
+                0L, 3_000_000L, 1f, true, true, C.TIME_UNSET, C.TIME_UNSET);
+        assertFalse("cold start without handoff fast-start obeys 8s threshold", wrapped.shouldStartPlayback(startupWith3s));
+        wrapped.armHandoffFastStart(3_000L, false);
+        assertTrue("preloaded handoff starts immediately with >=1.5s buffered", wrapped.shouldStartPlayback(startupWith3s));
+        assertFalse("one-shot fast-start clears after releasing playback", wrapped.shouldStartPlayback(startupWith3s));
+        wrapped.armHandoffFastStart(3_000L, false);
+        assertFalse("mid-playback rebuffering never uses handoff fast-start", wrapped.shouldStartPlayback(rebufferWith3s));
+        wrapped.onReleased(PlayerId.UNSET);
+    }
 }
