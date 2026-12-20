@@ -191,17 +191,17 @@ public class DolbyVision5561DeviceTest {
                 if (candidate.sniff(sniffInput)) { selected = candidate; break; }
             }
             assertNotNull("Recognized real container " + file, selected);
-            var wrapped = forcedPath == null ? null
-                    : DolbyVisionP81ExtractorsFactory.createExtractorOutputForTesting(
-                            result, state, (format, fallback) -> forcedPath, null);
-            selected.init(wrapped == null ? result : wrapped);
+            var active = forcedPath == null ? selected
+                    : DolbyVisionP81ExtractorsFactory.wrapExtractorForTesting(
+                            selected, state, (format, fallback) -> forcedPath, null);
+            active.init(result);
             reader.seek(0);
             var input = new androidx.media3.extractor.DefaultExtractorInput(reader::read, 0, reader.length());
             var position = new androidx.media3.extractor.PositionHolder();
             int steps = 0;
             for (;;) {
                 assertTrue("Bounded extractor progress", ++steps < 100_000);
-                int read = selected.read(input, position);
+                int read = active.read(input, position);
                 if (read == androidx.media3.extractor.Extractor.RESULT_END_OF_INPUT) break;
                 if (read == androidx.media3.extractor.Extractor.RESULT_SEEK) {
                     reader.seek(position.position);
@@ -209,7 +209,6 @@ public class DolbyVision5561DeviceTest {
                             reader::read, position.position, reader.length());
                 }
             }
-            if (wrapped != null) wrapped.onEndOfInput();
         } finally {
             for (var candidate : candidates) candidate.release();
         }
@@ -334,7 +333,8 @@ public class DolbyVision5561DeviceTest {
             boolean software = "soft".equals(InstrumentationRegistry.getArguments().getString("dv7Decode"));
             try (var fd = instrumentation.getUiAutomation().executeShellCommand(
                     "am start -W -f 0x10008000 -n " + instrumentation.getTargetContext().getPackageName()
-                    + "/.player.exo.ass.AssPrototypeActivity --ez no_subtitle true --ez enabled false --es video "
+                    + "/" + com.fongmi.android.tv.player.exo.ass.AssPrototypeActivity.class.getName()
+                    + " --ez no_subtitle true --ez enabled false --es video "
                     + (software ? "asset:///exo-ass/sample-fonts.mkv" : uri));
                  var output = new java.io.FileInputStream(fd.getFileDescriptor())) {
                 byte[] drain = new byte[4096];

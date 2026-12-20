@@ -23,6 +23,8 @@ import androidx.media3.extractor.PositionHolder;
 import androidx.media3.extractor.SeekMap;
 import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.mkv.MatroskaExtractor;
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
+import androidx.media3.extractor.mp4.Mp4Extractor;
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory;
 
 import com.fongmi.android.tv.App;
@@ -40,8 +42,11 @@ import com.suyashbelekar.exoplayerhdrutils.video.transformers.TransformStrategy;
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -381,6 +386,14 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
                 delegate, playbackState, pathResolver, p81Converter);
     }
 
+    static Extractor wrapExtractorForTesting(
+            Extractor delegate,
+            @Nullable ExoDolbyVisionPlaybackState playbackState,
+            PathResolver pathResolver,
+            @Nullable DolbyVisionBitstream.RpuConverter p81Converter) {
+        return new DolbyVisionExtractor(delegate, playbackState, pathResolver, p81Converter);
+    }
+
     /** Fallback single-RPU converter backed by ExoplayerHdrUtils when native libdovi.a is absent. */
     private static final class HdrUtilsRpuConverter implements DolbyVisionBitstream.RpuConverter {
         @Nullable private HevcFrameTransformer transformer;
@@ -432,13 +445,30 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
 
         private final Extractor delegate;
         @Nullable private final ExoDolbyVisionPlaybackState playbackState;
+        private final PathResolver pathResolver;
+        @Nullable private final DolbyVisionBitstream.RpuConverter customP81Converter;
+        private final boolean mp4Delegate;
         @Nullable private DolbyVisionExtractorOutput extractorOutput;
+        @Nullable private Mp4DolbyVisionBoxSniffer mp4BoxSniffer;
 
         DolbyVisionExtractor(
                 Extractor delegate,
                 @Nullable ExoDolbyVisionPlaybackState playbackState) {
+            this(delegate, playbackState, DolbyVisionP81ExtractorsFactory::defaultResolvePlaybackPath, null);
+        }
+
+        DolbyVisionExtractor(
+                Extractor delegate,
+                @Nullable ExoDolbyVisionPlaybackState playbackState,
+                PathResolver pathResolver,
+                @Nullable DolbyVisionBitstream.RpuConverter customP81Converter) {
             this.delegate = delegate;
             this.playbackState = playbackState;
+            this.pathResolver = pathResolver;
+            this.customP81Converter = customP81Converter;
+            Extractor underlying = delegate.getUnderlyingImplementation();
+            this.mp4Delegate = underlying instanceof Mp4Extractor
+                    || underlying instanceof FragmentedMp4Extractor;
         }
 
         @Override
@@ -448,14 +478,24 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
 
         @Override
         public void init(ExtractorOutput output) {
-            extractorOutput = createExtractorOutput(output, playbackState);
+            extractorOutput = new DolbyVisionExtractorOutput(
+                    output, playbackState, pathResolver, customP81Converter);
+            if (mp4Delegate) {
+                mp4BoxSniffer = new Mp4DolbyVisionBoxSniffer();
+                extractorOutput.setMp4BoxSniffer(mp4BoxSniffer);
+            } else {
+                mp4BoxSniffer = null;
+            }
             delegate.init(extractorOutput);
         }
 
         @Override
         public int read(ExtractorInput input, PositionHolder seekPosition)
                 throws IOException {
-            int result = delegate.read(input, seekPosition);
+            ExtractorInput activeInput = (mp4BoxSniffer != null && extractorOutput != null
+                    && !extractorOutput.isTracksResolved())
+                    ? mp4BoxSniffer.wrap(input) : input;
+            int result = delegate.read(activeInput, seekPosition);
             if (result == Extractor.RESULT_END_OF_INPUT && extractorOutput != null) {
                 extractorOutput.onEndOfInput();
             }
@@ -497,6 +537,15 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
         private boolean endTracksForwarded;
         private boolean tracksResolved;
         @Nullable private DolbyVisionDualLayerJoiner activeJoiner;
+        @Nullable private Mp4DolbyVisionBoxSniffer mp4BoxSniffer;
+
+        void setMp4BoxSniffer(@Nullable Mp4DolbyVisionBoxSniffer sniffer) {
+            this.mp4BoxSniffer = sniffer;
+        }
+
+        boolean isTracksResolved() {
+            return tracksResolved;
+        }
 
         DolbyVisionExtractorOutput(
                 ExtractorOutput delegate,
@@ -597,8 +646,12 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
             // Do not guess when multiple angles or alternate video renditions are present.
             int blIndex = -1;
             int elIndex = -1;
+            Format firstFormat = videoSlots.size() == 2 ? videoSlots.get(0).pendingFormat : null;
+            Format secondFormat = videoSlots.size() == 2 ? videoSlots.get(1).pendingFormat : null;
+            byte[] firstDvConfig = mp4BoxSniffer != null ? mp4BoxSniffer.getDvConfig(firstFormat) : null;
+            byte[] secondDvConfig = mp4BoxSniffer != null ? mp4BoxSniffer.getDvConfig(secondFormat) : null;
             if (videoSlots.size() == 2 && DolbyVisionDualLayerJoiner.isDualLayerPair(
-                    videoSlots.get(0).pendingFormat, videoSlots.get(1).pendingFormat)) {
+                    firstFormat, secondFormat, firstDvConfig, secondDvConfig)) {
                 blIndex = DolbyVisionDualLayerJoiner.isHevcBaseLayer(videoSlots.get(0).pendingFormat) ? 0 : 1;
                 elIndex = 1 - blIndex;
                 VideoTrackSlot blSlot = videoSlots.get(blIndex);
@@ -1412,6 +1465,448 @@ final class DolbyVisionP81ExtractorsFactory implements ExtractorsFactory {
             return "bytes=" + bytes + ",nalus=" + nalus + ",vcl=" + vclCount
                     + ",rpu=" + rpuCount + ",el=" + elCount + ",sei=" + seiCount
                     + ",hdr10plus=" + hdr10PlusCount;
+        }
+    }
+
+    /**
+     * Passively observes {@code moov -> trak -> (tkhd, mdia/minf/stbl/stsd -> dvcC|dvvC|dvwC)}
+     * as Media3's MP4/fMP4 extractors read the stream, with zero extra seeks or reads.
+     * Vendored Media3 {@code BoxParser} discards raw {@code dvcC}/{@code dvvC} bytes after
+     * parsing {@code Format.codecs}; keeping them out of band lets DTDL pairing require
+     * explicit EL-only layer flags without mutating {@code Format.initializationData}.
+     */
+    static final class Mp4DolbyVisionBoxSniffer {
+        private static final int TYPE_MOOV = 0x6D6F6F76;
+        private static final int TYPE_TRAK = 0x7472616B;
+        private static final int TYPE_MDIA = 0x6D646961;
+        private static final int TYPE_MINF = 0x6D696E66;
+        private static final int TYPE_STBL = 0x7374626C;
+        private static final int TYPE_TKHD = 0x746B6864;
+        private static final int TYPE_STSD = 0x73747364;
+        private static final int TYPE_DVCC = 0x64766343;
+        private static final int TYPE_DVVC = 0x64767643;
+        private static final int TYPE_DVWC = 0x64767743;
+        private static final int TYPE_DVHE = 0x64766865;
+        private static final int TYPE_DVH1 = 0x64766831;
+        private static final int TYPE_HVC1 = 0x68766331;
+        private static final int TYPE_HEV1 = 0x68657631;
+        private static final int TYPE_DVA1 = 0x64766131;
+        private static final int TYPE_DVAV = 0x64766176;
+
+        private static final int MAX_TKHD_BYTES = 4096;
+        private static final int MAX_STSD_BYTES = 65536;
+        private static final int MAX_DV_CONFIG_BYTES = 24;
+        private static final int VISUAL_SAMPLE_ENTRY_HEADER_BYTES = 78;
+
+        private static final int PHASE_HEADER = 0;
+        private static final int PHASE_LARGE_SIZE = 1;
+        private static final int PHASE_CAPTURE = 2;
+        private static final int PHASE_SKIP = 3;
+
+        private record ContainerFrame(int type, long endPos) {}
+
+        private final Deque<ContainerFrame> stack = new ArrayDeque<>(5);
+        private final Map<String, byte[]> dvConfigByTrackId = new HashMap<>();
+        private final byte[] headerBuf = new byte[16];
+
+        private int phase = PHASE_HEADER;
+        private int headerFilled;
+        private long atomStartPos;
+        private long cursor;
+        private long skipEndPos;
+
+        private int leafType;
+        private long leafEndPos;
+        private int leafFilled;
+        @Nullable private byte[] leafBuf;
+
+        private int currentTrackId = -1;
+        @Nullable private byte[] currentDvConfig;
+
+        ExtractorInput wrap(ExtractorInput delegate) {
+            return new SniffingExtractorInput(delegate, this);
+        }
+
+        @Nullable
+        byte[] getDvConfig(@Nullable Format format) {
+            if (format == null || format.id == null) return null;
+            return dvConfigByTrackId.get(format.id);
+        }
+
+        void onAdvance(long newPos) {
+            popEndedContainers(newPos);
+            if (phase == PHASE_SKIP && newPos >= cursor && newPos <= skipEndPos) {
+                cursor = newPos;
+                if (cursor == skipEndPos) {
+                    phase = PHASE_HEADER;
+                    headerFilled = 0;
+                }
+            } else if (newPos != cursor) {
+                resync(newPos);
+            }
+        }
+
+        void onBytes(long pos, byte[] data, int offset, int length, long inputLength) {
+            if (length <= 0) return;
+            popEndedContainers(pos);
+            if (pos != cursor) {
+                if (phase == PHASE_SKIP && pos > cursor && pos <= skipEndPos) {
+                    cursor = pos;
+                    if (cursor == skipEndPos) {
+                        phase = PHASE_HEADER;
+                        headerFilled = 0;
+                    }
+                } else {
+                    resync(pos);
+                }
+            }
+            int index = offset;
+            int end = offset + length;
+            while (index < end) {
+                if (phase == PHASE_SKIP) {
+                    long remainingInBox = skipEndPos - cursor;
+                    if (remainingInBox <= 0) {
+                        phase = PHASE_HEADER;
+                        headerFilled = 0;
+                        popEndedContainers(cursor);
+                        continue;
+                    }
+                    int step = (int) Math.min(end - index, remainingInBox);
+                    index += step;
+                    cursor += step;
+                    if (cursor == skipEndPos) {
+                        phase = PHASE_HEADER;
+                        headerFilled = 0;
+                        popEndedContainers(cursor);
+                    }
+                } else if (phase == PHASE_HEADER || phase == PHASE_LARGE_SIZE) {
+                    if (headerFilled == 0) atomStartPos = cursor;
+                    int target = phase == PHASE_HEADER ? 8 : 16;
+                    int step = Math.min(end - index, target - headerFilled);
+                    System.arraycopy(data, index, headerBuf, headerFilled, step);
+                    headerFilled += step;
+                    index += step;
+                    cursor += step;
+                    if (headerFilled == 8 && phase == PHASE_HEADER) {
+                        long size32 = readUnsignedInt(headerBuf, 0);
+                        int type = readInt(headerBuf, 4);
+                        if (size32 == 1L) {
+                            phase = PHASE_LARGE_SIZE;
+                        } else {
+                            finishHeader(atomStartPos, size32, 8, type, inputLength);
+                        }
+                    } else if (headerFilled == 16 && phase == PHASE_LARGE_SIZE) {
+                        long size64 = readLong(headerBuf, 8);
+                        int type = readInt(headerBuf, 4);
+                        finishHeader(atomStartPos, size64, 16, type, inputLength);
+                    }
+                } else {
+                    int step = Math.min(end - index, leafBuf.length - leafFilled);
+                    System.arraycopy(data, index, leafBuf, leafFilled, step);
+                    leafFilled += step;
+                    index += step;
+                    cursor += step;
+                    if (leafFilled == leafBuf.length) {
+                        processLeaf(leafType, leafBuf);
+                        leafBuf = null;
+                        leafFilled = 0;
+                        cursor = leafEndPos;
+                        phase = PHASE_HEADER;
+                        headerFilled = 0;
+                        popEndedContainers(cursor);
+                    }
+                }
+            }
+        }
+
+        private void finishHeader(long startPos, long atomSize, int headerLen, int type, long inputLength) {
+            long payloadStart = startPos + headerLen;
+            long endPos;
+            if (atomSize == 0L) {
+                endPos = !stack.isEmpty() ? stack.peek().endPos() : inputLength;
+                if (endPos < payloadStart) {
+                    enterSkip(Long.MAX_VALUE);
+                    return;
+                }
+            } else if (atomSize < headerLen || startPos > Long.MAX_VALUE - atomSize) {
+                enterSkip(Long.MAX_VALUE);
+                return;
+            } else {
+                endPos = startPos + atomSize;
+            }
+            if (!stack.isEmpty() && endPos > stack.peek().endPos()) {
+                resync(endPos);
+                return;
+            }
+            int parent = stack.isEmpty() ? 0 : stack.peek().type();
+            if ((parent == 0 && type == TYPE_MOOV)
+                    || (parent == TYPE_MOOV && type == TYPE_TRAK)
+                    || (parent == TYPE_TRAK && type == TYPE_MDIA)
+                    || (parent == TYPE_MDIA && type == TYPE_MINF)
+                    || (parent == TYPE_MINF && type == TYPE_STBL)) {
+                if (type == TYPE_TRAK) {
+                    currentTrackId = -1;
+                    currentDvConfig = null;
+                }
+                stack.push(new ContainerFrame(type, endPos));
+                phase = PHASE_HEADER;
+                headerFilled = 0;
+                cursor = payloadStart;
+                popEndedContainers(cursor);
+                return;
+            }
+            long payloadLen = endPos - payloadStart;
+            if (parent == TYPE_TRAK && type == TYPE_TKHD && payloadLen >= 16 && payloadLen <= MAX_TKHD_BYTES) {
+                startCapture(TYPE_TKHD, (int) payloadLen, endPos, payloadStart);
+                return;
+            }
+            if (parent == TYPE_STBL && type == TYPE_STSD && payloadLen >= 16 && payloadLen <= MAX_STSD_BYTES) {
+                startCapture(TYPE_STSD, (int) payloadLen, endPos, payloadStart);
+                return;
+            }
+            enterSkip(endPos);
+            cursor = payloadStart;
+            if (cursor >= skipEndPos) {
+                phase = PHASE_HEADER;
+                headerFilled = 0;
+                popEndedContainers(cursor);
+            }
+        }
+
+        private void startCapture(int type, int payloadLen, long endPos, long payloadStart) {
+            phase = PHASE_CAPTURE;
+            leafType = type;
+            leafEndPos = endPos;
+            leafBuf = new byte[payloadLen];
+            leafFilled = 0;
+            cursor = payloadStart;
+        }
+
+        private void enterSkip(long endPos) {
+            phase = PHASE_SKIP;
+            skipEndPos = endPos;
+            leafBuf = null;
+            leafFilled = 0;
+            headerFilled = 0;
+        }
+
+        private void resync(long pos) {
+            popEndedContainers(pos);
+            if (!stack.isEmpty()) {
+                commitCurrentTrack();
+                stack.clear();
+                currentTrackId = -1;
+                currentDvConfig = null;
+            }
+            phase = PHASE_HEADER;
+            headerFilled = 0;
+            leafBuf = null;
+            leafFilled = 0;
+            cursor = pos;
+        }
+
+        private void popEndedContainers(long pos) {
+            while (!stack.isEmpty() && pos >= stack.peek().endPos()) {
+                ContainerFrame finished = stack.pop();
+                if (finished.type() == TYPE_TRAK) {
+                    commitCurrentTrack();
+                    currentTrackId = -1;
+                    currentDvConfig = null;
+                }
+            }
+        }
+
+        private void commitCurrentTrack() {
+            if (currentTrackId >= 0 && currentDvConfig != null) {
+                dvConfigByTrackId.put(Integer.toString(currentTrackId), currentDvConfig);
+            }
+        }
+
+        private void processLeaf(int type, byte[] payload) {
+            if (type == TYPE_TKHD) {
+                int version = payload[0] & 0xFF;
+                int idOffset = version == 0 ? 12 : (version == 1 ? 20 : -1);
+                if (idOffset >= 0 && idOffset + 4 <= payload.length) {
+                    currentTrackId = readInt(payload, idOffset);
+                    commitCurrentTrack();
+                }
+            } else if (type == TYPE_STSD) {
+                byte[] parsed = parseDvConfigFromStsd(payload);
+                if (parsed != null) {
+                    currentDvConfig = parsed;
+                    commitCurrentTrack();
+                }
+            }
+        }
+
+        @Nullable
+        private static byte[] parseDvConfigFromStsd(byte[] payload) {
+            if (payload.length < 8) return null;
+            int entryCount = Math.min(readInt(payload, 4), 64);
+            int pos = 8;
+            for (int e = 0; e < entryCount && pos + 8 <= payload.length; e++) {
+                long entrySize = readUnsignedInt(payload, pos);
+                int entryType = readInt(payload, pos + 4);
+                int entryHeaderLen = 8;
+                if (entrySize == 1L) {
+                    if (pos + 16 > payload.length) break;
+                    entrySize = readLong(payload, pos + 8);
+                    entryHeaderLen = 16;
+                }
+                if (entrySize < entryHeaderLen || entrySize > payload.length - pos) break;
+                int entryEnd = pos + (int) entrySize;
+                if (isClearVideoSampleEntry(entryType)) {
+                    int childPos = pos + entryHeaderLen + VISUAL_SAMPLE_ENTRY_HEADER_BYTES;
+                    while (childPos + 8 <= entryEnd) {
+                        long childSize = readUnsignedInt(payload, childPos);
+                        int childType = readInt(payload, childPos + 4);
+                        int childHeaderLen = 8;
+                        if (childSize == 1L) {
+                            if (childPos + 16 > entryEnd) break;
+                            childSize = readLong(payload, childPos + 8);
+                            childHeaderLen = 16;
+                        } else if (childSize == 0L) {
+                            childSize = entryEnd - childPos;
+                        }
+                        if (childSize < childHeaderLen || childSize > entryEnd - childPos) break;
+                        if (childType == TYPE_DVCC || childType == TYPE_DVVC || childType == TYPE_DVWC) {
+                            int configLen = (int) (childSize - childHeaderLen);
+                            if (configLen >= 5) {
+                                int start = childPos + childHeaderLen;
+                                return Arrays.copyOfRange(payload, start,
+                                        start + Math.min(configLen, MAX_DV_CONFIG_BYTES));
+                            }
+                        }
+                        childPos += (int) childSize;
+                    }
+                }
+                pos = entryEnd;
+            }
+            return null;
+        }
+
+        private static boolean isClearVideoSampleEntry(int type) {
+            return type == TYPE_DVHE || type == TYPE_DVH1
+                    || type == TYPE_HVC1 || type == TYPE_HEV1
+                    || type == TYPE_DVA1 || type == TYPE_DVAV;
+        }
+
+        private static int readInt(byte[] b, int off) {
+            return ((b[off] & 0xFF) << 24)
+                    | ((b[off + 1] & 0xFF) << 16)
+                    | ((b[off + 2] & 0xFF) << 8)
+                    | (b[off + 3] & 0xFF);
+        }
+
+        private static long readUnsignedInt(byte[] b, int off) {
+            return readInt(b, off) & 0xFFFFFFFFL;
+        }
+
+        private static long readLong(byte[] b, int off) {
+            return (((long) readInt(b, off)) << 32) | readUnsignedInt(b, off + 4);
+        }
+    }
+
+    private static final class SniffingExtractorInput implements ExtractorInput {
+        private final ExtractorInput delegate;
+        private final Mp4DolbyVisionBoxSniffer sniffer;
+
+        SniffingExtractorInput(ExtractorInput delegate, Mp4DolbyVisionBoxSniffer sniffer) {
+            this.delegate = delegate;
+            this.sniffer = sniffer;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            long pos = delegate.getPosition();
+            int read = delegate.read(buffer, offset, length);
+            if (read > 0) sniffer.onBytes(pos, buffer, offset, read, delegate.getLength());
+            return read;
+        }
+
+        @Override
+        public boolean readFully(byte[] target, int offset, int length, boolean allowEndOfInput) throws IOException {
+            long pos = delegate.getPosition();
+            boolean ok = delegate.readFully(target, offset, length, allowEndOfInput);
+            if (ok && length > 0) sniffer.onBytes(pos, target, offset, length, delegate.getLength());
+            return ok;
+        }
+
+        @Override
+        public void readFully(byte[] target, int offset, int length) throws IOException {
+            long pos = delegate.getPosition();
+            delegate.readFully(target, offset, length);
+            if (length > 0) sniffer.onBytes(pos, target, offset, length, delegate.getLength());
+        }
+
+        @Override
+        public int skip(int length) throws IOException {
+            int skipped = delegate.skip(length);
+            if (skipped > 0) sniffer.onAdvance(delegate.getPosition());
+            return skipped;
+        }
+
+        @Override
+        public boolean skipFully(int length, boolean allowEndOfInput) throws IOException {
+            boolean ok = delegate.skipFully(length, allowEndOfInput);
+            if (ok && length > 0) sniffer.onAdvance(delegate.getPosition());
+            return ok;
+        }
+
+        @Override
+        public void skipFully(int length) throws IOException {
+            delegate.skipFully(length);
+            if (length > 0) sniffer.onAdvance(delegate.getPosition());
+        }
+
+        @Override
+        public int peek(byte[] target, int offset, int length) throws IOException {
+            return delegate.peek(target, offset, length);
+        }
+
+        @Override
+        public boolean peekFully(byte[] target, int offset, int length, boolean allowEndOfInput) throws IOException {
+            return delegate.peekFully(target, offset, length, allowEndOfInput);
+        }
+
+        @Override
+        public void peekFully(byte[] target, int offset, int length) throws IOException {
+            delegate.peekFully(target, offset, length);
+        }
+
+        @Override
+        public boolean advancePeekPosition(int length, boolean allowEndOfInput) throws IOException {
+            return delegate.advancePeekPosition(length, allowEndOfInput);
+        }
+
+        @Override
+        public void advancePeekPosition(int length) throws IOException {
+            delegate.advancePeekPosition(length);
+        }
+
+        @Override
+        public void resetPeekPosition() {
+            delegate.resetPeekPosition();
+        }
+
+        @Override
+        public long getPeekPosition() {
+            return delegate.getPeekPosition();
+        }
+
+        @Override
+        public long getPosition() {
+            return delegate.getPosition();
+        }
+
+        @Override
+        public long getLength() {
+            return delegate.getLength();
+        }
+
+        @Override
+        public <E extends Throwable> void setRetryPosition(long position, E e) throws E {
+            delegate.setRetryPosition(position, e);
         }
     }
 }

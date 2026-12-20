@@ -105,6 +105,14 @@ final class DolbyVisionDualLayerJoiner {
     }
 
     static boolean isDualLayerPair(@Nullable Format first, @Nullable Format second) {
+        return isDualLayerPair(first, second, null, null);
+    }
+
+    static boolean isDualLayerPair(
+            @Nullable Format first,
+            @Nullable Format second,
+            @Nullable byte[] firstContainerDvConfig,
+            @Nullable byte[] secondContainerDvConfig) {
         if (first == null || second == null) return false;
         if (first.drmInitData != null || second.drmInitData != null
                 || first.cryptoType != C.CRYPTO_TYPE_NONE
@@ -113,12 +121,15 @@ final class DolbyVisionDualLayerJoiner {
         }
         Format bl;
         Format el;
+        byte[] elContainerDvConfig;
         if (isHevcBaseLayer(first) && DolbyVisionP81ExtractorsFactory.isProfile7(second)) {
             bl = first;
             el = second;
+            elContainerDvConfig = secondContainerDvConfig;
         } else if (isHevcBaseLayer(second) && DolbyVisionP81ExtractorsFactory.isProfile7(first)) {
             bl = second;
             el = first;
+            elContainerDvConfig = firstContainerDvConfig;
         } else {
             return false;
         }
@@ -126,9 +137,11 @@ final class DolbyVisionDualLayerJoiner {
         if (bl.width > 0 && el.width > 0 && el.width > bl.width) return false;
         if (bl.height > 0 && el.height > 0 && el.height > bl.height) return false;
         // Two compatible dimensions do not prove a layer dependency: the P7 track may be
-        // a complete alternate rendition. MP4 and TS preserve the DV record at csd-2.
-        if (el.initializationData.size() <= 2) return false;
-        byte[] config = el.initializationData.get(2);
+        // a complete alternate rendition. TS/BDMV carry the DV record in csd-2, whereas
+        // Media3 MP4 BoxParser discards dvcC/dvvC bytes after parsing codecs so the
+        // extractor passes the raw track dvcC/dvvC/dvwC record out of band.
+        byte[] config = el.initializationData.size() > 2
+                ? el.initializationData.get(2) : elContainerDvConfig;
         return DolbyVisionP81ExtractorsFactory.isDolbyVisionCsd(config)
                 && ((config[2] & 0xFF) >> 1) == 7
                 && (config[3] & 7) == 6; // RPU + EL present, BL carried by the other track.

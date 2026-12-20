@@ -6,13 +6,25 @@ import androidx.media3.common.DataReader;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.ParsableByteArray;
+import androidx.media3.extractor.DefaultExtractorInput;
+import androidx.media3.extractor.Extractor;
 import androidx.media3.extractor.ExtractorOutput;
+import androidx.media3.extractor.PositionHolder;
 import androidx.media3.extractor.SeekMap;
 import androidx.media3.extractor.TrackOutput;
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
+import androidx.media3.extractor.mp4.Mp4Extractor;
+import androidx.media3.extractor.text.SubtitleParser;
 
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -22,6 +34,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28, manifest = Config.NONE, application = android.app.Application.class)
 public class DolbyVisionDualLayerJoinerTest {
 
     @Test
@@ -412,6 +426,217 @@ public class DolbyVisionDualLayerJoinerTest {
         second.format(elFormat());
         assertEquals(List.of(TrackOutput.SAMPLE_DATA_PART_ENCRYPTION, TrackOutput.SAMPLE_DATA_PART_MAIN),
                 sink.tracks.get(0).parts);
+    }
+
+    @Test
+    public void realMp4ExtractorJoinsDtdlFromTrailingMoovDvccWithoutMutatingInitializationData() throws Exception {
+        byte[] blSample = lengthPrefixedNal(new byte[]{0x26, 0x01, 0x11, 0x22});
+        byte[] elSample = concat(
+                lengthPrefixedNal(new byte[]{0x26, 0x01, 0x33, 0x44}),
+                lengthPrefixedNal(new byte[]{0x7C, 0x01, 0x19, 0x08, 0x09}));
+        // dvcC: major=1 minor=0 profile=7 level=1 rpu=1 el=1 bl=0 -> flags=6 (EL-only).
+        byte[] mp4 = buildDualTrackMp4(blSample, elSample, "dvcC",
+                new byte[]{1, 0, 0x0E, 0x0E, 0x60, 0, 0, 0}, false, false);
+        var sink = runWrappedExtractor(new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED), mp4);
+        assertEquals("Real MP4 DTDL with dvcC flags=6 must join into one video track", 1, sink.tracks.size());
+        var merged = sink.tracks.get(0);
+        assertEquals(MimeTypes.VIDEO_DOLBY_VISION, merged.format.sampleMimeType);
+        assertEquals("dvhe.07.01", merged.format.codecs);
+        assertEquals("MP4 initializationData layout must stay untouched for vendor decoders",
+                0, merged.format.initializationData.size());
+        assertEquals(1, merged.samples.size());
+        assertTrue(hasAnnexBNalType(merged.samples.get(0).data, 63));
+        assertTrue(hasAnnexBNalType(merged.samples.get(0).data, 62));
+    }
+
+    @Test
+    public void realMp4ExtractorRefusesToJoinSelfContainedP7WithBlPresentDvcc() throws Exception {
+        byte[] blSample = lengthPrefixedNal(new byte[]{0x26, 0x01, 0x11, 0x22});
+        byte[] p7Sample = concat(
+                lengthPrefixedNal(new byte[]{0x26, 0x01, 0x55, 0x66}),
+                lengthPrefixedNal(new byte[]{0x7C, 0x01, 0x19, 0x08, 0x09}));
+        // dvcC: profile=7 level=1 rpu=1 el=1 bl=1 -> flags=7 (self-contained STDL P7).
+        byte[] mp4 = buildDualTrackMp4(blSample, p7Sample, "dvcC",
+                new byte[]{1, 0, 0x0E, 0x0F, 0x60, 0, 0, 0}, false, false);
+        var sink = runWrappedExtractor(new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED), mp4);
+        assertEquals("Independent HEVC + STDL P7 MP4 tracks must not be collapsed", 2, sink.tracks.size());
+        assertEquals(1, sink.tracks.get(0).samples.size());
+        assertEquals(1, sink.tracks.get(1).samples.size());
+    }
+
+    @Test
+    public void realFragmentedMp4ExtractorHonorsDvvcFlagsRegardlessOfTkhdOrder() throws Exception {
+        byte[] blSample = lengthPrefixedNal(new byte[]{0x26, 0x01, 0x11, 0x22});
+        byte[] elSample = concat(
+                lengthPrefixedNal(new byte[]{0x26, 0x01, 0x33, 0x44}),
+                lengthPrefixedNal(new byte[]{0x7C, 0x01, 0x19, 0x08, 0x09}));
+        // tkhd placed AFTER mdia inside trak; dvvC flags=6 must join, flags=7 must stay separate.
+        byte[] dtdlFmp4 = buildDualTrackMp4(blSample, elSample, "dvvC",
+                new byte[]{1, 0, 0x0E, 0x0E, 0x60, 0, 0, 0}, true, true);
+        var dtdlSink = runWrappedExtractor(new FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED), dtdlFmp4);
+        assertEquals("Real fMP4 DTDL with dvvC flags=6 must join", 1, dtdlSink.tracks.size());
+        assertEquals(1, dtdlSink.tracks.get(0).samples.size());
+        assertTrue(hasAnnexBNalType(dtdlSink.tracks.get(0).samples.get(0).data, 63));
+        assertTrue(hasAnnexBNalType(dtdlSink.tracks.get(0).samples.get(0).data, 62));
+
+        byte[] stdlFmp4 = buildDualTrackMp4(blSample, elSample, "dvvC",
+                new byte[]{1, 0, 0x0E, 0x0F, 0x60, 0, 0, 0}, true, true);
+        var stdlSink = runWrappedExtractor(new FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED), stdlFmp4);
+        assertEquals("Real fMP4 self-contained P7 with flags=7 must stay 2 tracks", 2, stdlSink.tracks.size());
+    }
+
+    private static RecordingExtractorOutput runWrappedExtractor(Extractor raw, byte[] bytes) throws Exception {
+        RecordingExtractorOutput sink = new RecordingExtractorOutput();
+        Extractor extractor = DolbyVisionP81ExtractorsFactory.wrapExtractorForTesting(
+                raw, null, (src, fb) -> DolbyVisionP81ExtractorsFactory.PlaybackPath.NATIVE, null);
+        extractor.init(sink);
+        PositionHolder pos = new PositionHolder();
+        long offset = 0;
+        int steps = 0;
+        while (steps++ < 10_000) {
+            int start = (int) offset;
+            int[] cursor = {start};
+            DefaultExtractorInput input = new DefaultExtractorInput((buf, off, len) -> {
+                if (cursor[0] >= bytes.length) return C.RESULT_END_OF_INPUT;
+                int n = Math.min(len, bytes.length - cursor[0]);
+                System.arraycopy(bytes, cursor[0], buf, off, n);
+                cursor[0] += n;
+                return n;
+            }, offset, bytes.length);
+            int result = extractor.read(input, pos);
+            if (result == Extractor.RESULT_END_OF_INPUT) break;
+            if (result == Extractor.RESULT_SEEK) offset = pos.position;
+            else offset = input.getPosition();
+        }
+        assertTrue("Extractor must finish cleanly", steps < 10_000);
+        return sink;
+    }
+
+    private static boolean hasAnnexBNalType(byte[] sample, int nalType) {
+        for (int i = 0; i + 4 < sample.length; i++) {
+            if (sample[i] == 0 && sample[i + 1] == 0 && sample[i + 2] == 1) {
+                if (((sample[i + 3] >> 1) & 0x3F) == nalType) return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] lengthPrefixedNal(byte[] nal) {
+        ByteBuffer bb = ByteBuffer.allocate(4 + nal.length);
+        bb.putInt(nal.length).put(nal);
+        return bb.array();
+    }
+
+    private static byte[] concat(byte[]... parts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] p : parts) out.write(p, 0, p.length);
+        return out.toByteArray();
+    }
+
+    private static byte[] box(String type, byte[]... payloads) {
+        int size = 8;
+        for (byte[] p : payloads) size += p.length;
+        ByteBuffer bb = ByteBuffer.allocate(size);
+        bb.putInt(size).put(type.getBytes(StandardCharsets.US_ASCII));
+        for (byte[] p : payloads) bb.put(p);
+        return bb.array();
+    }
+
+    private static byte[] fullBox(String type, int version, int flags, byte[]... payloads) {
+        byte[] vf = {(byte) version, (byte) ((flags >> 16) & 0xFF), (byte) ((flags >> 8) & 0xFF), (byte) (flags & 0xFF)};
+        byte[][] all = new byte[payloads.length + 1][];
+        all[0] = vf;
+        System.arraycopy(payloads, 0, all, 1, payloads.length);
+        return box(type, all);
+    }
+
+    private static byte[] buildDualTrackMp4(
+            byte[] blSample, byte[] elSample, String dvBoxType, byte[] dvConfig,
+            boolean fragmented, boolean tkhdAfterMdia) {
+        byte[] ftyp = box("ftyp", "isom".getBytes(StandardCharsets.US_ASCII), new byte[]{0, 0, 2, 0},
+                "isom".getBytes(StandardCharsets.US_ASCII), "iso2".getBytes(StandardCharsets.US_ASCII));
+        byte[] mvhd = fullBox("mvhd", 0, 0, ByteBuffer.allocate(96)
+                .putInt(0).putInt(0).putInt(1000).putInt(fragmented ? 0 : 1000)
+                .putInt(0x00010000).putShort((short) 0x0100).put(new byte[10])
+                .putInt(0x00010000).putInt(0).putInt(0).putInt(0).putInt(0x00010000).putInt(0)
+                .putInt(0).putInt(0).putInt(0x40000000).put(new byte[24]).putInt(3).array());
+        byte[] hvcC = new byte[23];
+        hvcC[0] = 1;
+        hvcC[21] = (byte) 0xFF;
+        hvcC[22] = 0;
+        int mdatHeader = 8;
+        int blOffset = ftyp.length + mdatHeader;
+        int elOffset = blOffset + blSample.length;
+        byte[] blTrak = buildVideoTrak(1, 320, 180, "hvc1", hvcC, null, null,
+                fragmented ? 0 : blSample.length, fragmented ? 0 : blOffset, tkhdAfterMdia);
+        byte[] elTrak = buildVideoTrak(2, 160, 90, "dvhe", hvcC, dvBoxType, dvConfig,
+                fragmented ? 0 : elSample.length, fragmented ? 0 : elOffset, tkhdAfterMdia);
+        if (!fragmented) {
+            byte[] mdat = box("mdat", blSample, elSample);
+            byte[] moov = box("moov", mvhd, blTrak, elTrak);
+            return concat(ftyp, mdat, moov);
+        }
+        byte[] trex1 = fullBox("trex", 0, 0, ByteBuffer.allocate(20).putInt(1).putInt(1).putInt(0).putInt(0).putInt(0).array());
+        byte[] trex2 = fullBox("trex", 0, 0, ByteBuffer.allocate(20).putInt(2).putInt(1).putInt(0).putInt(0).putInt(0).array());
+        byte[] moov = box("moov", mvhd, blTrak, elTrak, box("mvex", trex1, trex2));
+        byte[] mfhd = fullBox("mfhd", 0, 0, ByteBuffer.allocate(4).putInt(1).array());
+        byte[] tfhd1 = fullBox("tfhd", 0, 0x020000, ByteBuffer.allocate(4).putInt(1).array());
+        byte[] tfhd2 = fullBox("tfhd", 0, 0x020000, ByteBuffer.allocate(4).putInt(2).array());
+        byte[] tfdt = fullBox("tfdt", 1, 0, ByteBuffer.allocate(8).putLong(0).array());
+        byte[] traf1Dummy = box("traf", tfhd1, tfdt, fullBox("trun", 0, 0x0201, ByteBuffer.allocate(12).putInt(1).putInt(0).putInt(blSample.length).array()));
+        byte[] traf2Dummy = box("traf", tfhd2, tfdt, fullBox("trun", 0, 0x0201, ByteBuffer.allocate(12).putInt(1).putInt(0).putInt(elSample.length).array()));
+        int moofSize = box("moof", mfhd, traf1Dummy, traf2Dummy).length;
+        byte[] traf1 = box("traf", tfhd1, tfdt, fullBox("trun", 0, 0x0201, ByteBuffer.allocate(12).putInt(1).putInt(moofSize + 8).putInt(blSample.length).array()));
+        byte[] traf2 = box("traf", tfhd2, tfdt, fullBox("trun", 0, 0x0201, ByteBuffer.allocate(12).putInt(1).putInt(moofSize + 8 + blSample.length).putInt(elSample.length).array()));
+        byte[] moof = box("moof", mfhd, traf1, traf2);
+        byte[] mdat = box("mdat", blSample, elSample);
+        return concat(ftyp, moov, moof, mdat);
+    }
+
+    private static byte[] buildVideoTrak(
+            int trackId, int width, int height, String entryType, byte[] hvcC,
+            @Nullable String dvBoxType, @Nullable byte[] dvConfig,
+            int sampleSize, int sampleOffset, boolean tkhdAfterMdia) {
+        byte[] tkhd = fullBox("tkhd", 0, 3, ByteBuffer.allocate(80)
+                .putInt(0).putInt(0).putInt(trackId).putInt(0).putInt(sampleSize > 0 ? 1000 : 0)
+                .put(new byte[8]).putShort((short) 0).putShort((short) 0).putShort((short) 0).putShort((short) 0)
+                .putInt(0x00010000).putInt(0).putInt(0).putInt(0).putInt(0x00010000).putInt(0)
+                .putInt(0).putInt(0).putInt(0x40000000)
+                .putInt(width << 16).putInt(height << 16).array());
+        byte[] mdhd = fullBox("mdhd", 0, 0, ByteBuffer.allocate(20)
+                .putInt(0).putInt(0).putInt(1000).putInt(sampleSize > 0 ? 1000 : 0).putShort((short) 0x55C4).putShort((short) 0).array());
+        byte[] hdlr = fullBox("hdlr", 0, 0, concat(new byte[4], "vide".getBytes(StandardCharsets.US_ASCII), new byte[12], new byte[]{0}));
+        ByteBuffer entryHeader = ByteBuffer.allocate(78);
+        entryHeader.putShort(6, (short) 1);
+        entryHeader.putShort(24, (short) width);
+        entryHeader.putShort(26, (short) height);
+        entryHeader.putInt(28, 0x00480000);
+        entryHeader.putInt(32, 0x00480000);
+        entryHeader.putShort(40, (short) 1);
+        entryHeader.putShort(74, (short) 0x0018);
+        entryHeader.putShort(76, (short) -1);
+        byte[] hvcCBox = box("hvcC", hvcC);
+        byte[] sampleEntry = dvBoxType != null && dvConfig != null
+                ? box(entryType, entryHeader.array(), hvcCBox, box(dvBoxType, dvConfig))
+                : box(entryType, entryHeader.array(), hvcCBox);
+        byte[] stsd = fullBox("stsd", 0, 0, ByteBuffer.allocate(4).putInt(1).array(), sampleEntry);
+        byte[] stts = fullBox("stts", 0, 0, sampleSize > 0
+                ? ByteBuffer.allocate(12).putInt(1).putInt(1).putInt(42).array()
+                : ByteBuffer.allocate(4).putInt(0).array());
+        byte[] stsc = fullBox("stsc", 0, 0, sampleSize > 0
+                ? ByteBuffer.allocate(16).putInt(1).putInt(1).putInt(1).putInt(1).array()
+                : ByteBuffer.allocate(4).putInt(0).array());
+        byte[] stsz = fullBox("stsz", 0, 0, sampleSize > 0
+                ? ByteBuffer.allocate(12).putInt(0).putInt(1).putInt(sampleSize).array()
+                : ByteBuffer.allocate(8).putInt(0).putInt(0).array());
+        byte[] stco = fullBox("stco", 0, 0, sampleSize > 0
+                ? ByteBuffer.allocate(8).putInt(1).putInt(sampleOffset).array()
+                : ByteBuffer.allocate(4).putInt(0).array());
+        byte[] stbl = box("stbl", stsd, stts, stsc, stsz, stco);
+        byte[] vmhd = fullBox("vmhd", 0, 1, new byte[8]);
+        byte[] dinf = box("dinf", fullBox("dref", 0, 0, ByteBuffer.allocate(4).putInt(1).array(), fullBox("url ", 0, 1)));
+        byte[] mdia = box("mdia", mdhd, hdlr, box("minf", vmhd, dinf, stbl));
+        return tkhdAfterMdia ? box("trak", mdia, tkhd) : box("trak", tkhd, mdia);
     }
 
     private static Format blFormat() {

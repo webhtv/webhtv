@@ -131,6 +131,8 @@ final class DolbyVisionHlsExtractorFactory implements HlsExtractorFactory {
     private static final class DolbyVisionHlsChunkExtractor implements HlsMediaChunkExtractor {
         private final HlsMediaChunkExtractor delegate;
         @Nullable private final ExoDolbyVisionPlaybackState playbackState;
+        private final DolbyVisionP81ExtractorsFactory.Mp4DolbyVisionBoxSniffer mp4BoxSniffer =
+                new DolbyVisionP81ExtractorsFactory.Mp4DolbyVisionBoxSniffer();
         @Nullable private DolbyVisionP81ExtractorsFactory.DolbyVisionExtractorOutput wrappedOutput;
 
         DolbyVisionHlsChunkExtractor(
@@ -144,12 +146,15 @@ final class DolbyVisionHlsExtractorFactory implements HlsExtractorFactory {
         public void init(ExtractorOutput extractorOutput) {
             wrappedOutput = DolbyVisionP81ExtractorsFactory.createExtractorOutput(
                     extractorOutput, playbackState);
+            wrappedOutput.setMp4BoxSniffer(mp4BoxSniffer);
             delegate.init(wrappedOutput);
         }
 
         @Override
         public boolean read(ExtractorInput extractorInput) throws IOException {
-            boolean hasMore = delegate.read(extractorInput);
+            ExtractorInput activeInput = (wrappedOutput != null && !wrappedOutput.isTracksResolved())
+                    ? mp4BoxSniffer.wrap(extractorInput) : extractorInput;
+            boolean hasMore = delegate.read(activeInput);
             if (!hasMore && wrappedOutput != null) {
                 // A reusable extractor can see EOF on the init segment. Do not finalize
                 // track registration there, but do drain complete samples at segment end.

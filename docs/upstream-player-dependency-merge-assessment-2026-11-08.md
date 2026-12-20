@@ -589,3 +589,9 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 - 任务：[原位刷新与实际媒体接管验收](E-SP16-UPSTREAM-REFRESH-HANDOFF-20261218-buffer-retention.md)。基线 `657c2e13700b46f117182f4f33f02eccc23eaa03`。
 - 用户现场的同 URL 晚期刷新重建了已完成槽，切集缓冲为0；改为完整来源/请求输入一致时原位采纳最新解析，不放宽签名URL及来源校验。
 - 受控HLS红测复现原缓冲源被替换；绿测刷新+暂停+阻断新媒体传输后仍用原10秒缓冲出首帧，全设备回归10/10通过。
+
+## C-DV7-MP4-DVCC-FIX-20261220 — 2026-12-20 真实 MP4/fMP4 DTDL dvcC 合轨恢复与设备测试组件名修复
+
+- 任务：[C-DV7-MP4-DVCC-FIX-20261220](C-DV7-MP4-DVCC-FIX-20261220.md)。基线 `69176cccc250134232b18296be1b3f3ca0580dd9`（承接 `840f2027336a37bdc4e7878f190d6c44d1f62d28` 之后的 DV7 复审修复）。
+- vendored Media3 `BoxParser` 解析 MP4/fMP4 `dvcC`/`dvvC`/`dvwC` 后不写入 `csd-2`，引入零额外 I/O 的 `Mp4DolbyVisionBoxSniffer` 仅在 `tracksResolved` 前被动采集 `moov -> trak -> (tkhd, stsd)` 的原始 DV 配置并按 `Format.id` 旁路传给 `DolbyVisionDualLayerJoiner.isDualLayerPair`，既恢复真实 MP4/fMP4 DTDL（`flags==6`）合轨又保持独立 STDL P7（`flags==7`/`5`）不误合且不污染 `Format.initializationData`；同步修复 `DolbyVision5561DeviceTest` 跨 `applicationId` 的 Activity 完整类名与真实 `DolbyVisionExtractor` 包装路径。
+- 上游验证：Leanback/Mobile ARM64 Debug 定向单测各 14 套件 84/84 通过（含真实 `Mp4Extractor`/`FragmentedMp4Extractor` 测试），`check_repo_invariants.py`、`test_agent_verification.py`（34/34）与 `verify_upstream_checkpoint.sh` 通过；不推远端，真实设备 5561 复验于合回 `dev1` 后执行。
