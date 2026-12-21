@@ -46,6 +46,7 @@ import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
 import com.fongmi.android.tv.ui.dialog.LanPairingDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
+import com.fongmi.android.tv.ui.dialog.LanMeshDialog;
 import com.fongmi.android.tv.ui.dialog.WebDavSyncDialog;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
 import com.fongmi.android.tv.ui.dialog.ShellProxyDialog;
@@ -133,6 +134,7 @@ public class SettingEnhanceFragment extends BaseFragment {
         mBinding.loginState.setOnClickListener(view -> LoginStateLearnDialog.show(this, this::setText));
         mBinding.oneKeySync.setOnClickListener(v -> OneKeySyncDialog.create().show(requireActivity()));
         mBinding.webdavSync.setOnClickListener(v -> WebDavSyncDialog.create().show(requireActivity()));
+        mBinding.lanMesh.setOnClickListener(v -> LanMeshDialog.show(requireActivity(), this::setText));
         mBinding.pluginManager.setOnClickListener(view -> PluginManagerActivity.start(requireActivity()));
         mBinding.lanPairing.setOnClickListener(view -> LanPairingDialog.show(this, this::updateLanPairing));
     }
@@ -148,6 +150,7 @@ public class SettingEnhanceFragment extends BaseFragment {
                 mBinding.remoteTrust,
                 mBinding.oneKeySync,
                 mBinding.webdavSync,
+                mBinding.lanMesh,
                 mBinding.loginState,
                 mBinding.shellProxy,
                 mBinding.shellProxyConfig,
@@ -196,6 +199,7 @@ public class SettingEnhanceFragment extends BaseFragment {
         safeSet("managePage", mBinding.managePageText, () -> getString(R.string.manage_page_web));
         updateLanPairing();
         safeSet("remoteTrust", mBinding.remoteTrustText, () -> RemoteStore.summary(requireContext()));
+        safeSet("lanMesh", mBinding.lanMeshText, () -> LanMeshDialog.summary(requireContext()));
         safeSet("gitCloud", mBinding.gitCloudText, () -> getString(R.string.git_cloud_account_count, GitCloudAccountStore.list().size()));
         safeSet("pluginManager", mBinding.pluginManagerText, () -> getString(R.string.plugin_manager_entry_count, PluginSourceConfig.get().entries().size()));
         setShellProxyText();
@@ -299,10 +303,7 @@ public class SettingEnhanceFragment extends BaseFragment {
     }
 
     private void setDebugLog(View view) {
-        Setting.putDebugLog(!Setting.isDebugLog());
-        setSummary(mBinding.debugLogText, getSwitch(Setting.isDebugLog()));
-        if (!Setting.isDebugLog()) return;
-        DebugLogDialog.show(this);
+        DebugLogDialog.show(this, this::setText);
     }
 
     private void setSiteName(View view) {

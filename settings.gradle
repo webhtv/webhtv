@@ -1,5 +1,6 @@
 pluginManagement {
     repositories {
+        maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
         gradlePluginPortal()
         mavenCentral()
         google {
@@ -26,6 +27,7 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         maven { url = uri("$rootDir/third_party/maven") }
+        maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
         mavenCentral()
         google()
         maven { url = "https://maven.aliyun.com/repository/public" }

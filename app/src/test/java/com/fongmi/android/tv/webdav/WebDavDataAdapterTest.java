@@ -9,6 +9,149 @@ import static org.junit.Assert.*;
 import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 
 public class WebDavDataAdapterTest {
+    @Test public void batchDbApplyUsesSingleTransactionAndFallsBackPerItemOnFailure() throws Exception {
+        Store local = new Store(), remote = new Store();
+        config(local, 1, "https://example.invalid/source", 0);
+        config(remote, 7, "https://example.invalid/source", 0);
+        for (int i = 0; i < 20; i++) {
+            history(remote, 7);
+            remote.tables.get("History").get(i).addProperty("key", "site@@@ep-" + i + "@@@7");
+        }
+        WebDavSnapshot expected = capture(local, WebDavModule.HISTORY);
+        WebDavSnapshot incoming = capture(remote, WebDavModule.HISTORY);
+        local.transactions = 0;
+        WebDavApplyResult batch = new WebDavDataAdapter(local).apply(incoming.items, Collections.emptySet(), expected);
+        assertEquals(batch.warnings.toString(), 20, batch.applied.size());
+        assertEquals(1, local.transactions);
+        assertEquals(20, local.tables.get("History").size());
+        Store partial = new Store();
+        config(partial, 1, "https://example.invalid/source", 0);
+        WebDavSnapshot partialExpected = capture(partial, WebDavModule.HISTORY);
+        Map<String, WebDavItem> mixed = new LinkedHashMap<>(incoming.items);
+        mixed.put("db/history/invalid-key", new WebDavItem("db/history/invalid-key", WebDavModule.HISTORY, "{}".getBytes(StandardCharsets.UTF_8), 1, ""));
+        partial.transactions = 0;
+        WebDavApplyResult isolated = new WebDavDataAdapter(partial).apply(mixed, Collections.emptySet(), partialExpected);
+        assertEquals(20, isolated.applied.size());
+        assertEquals(1, isolated.warnings.size());
+        assertTrue(partial.transactions > 1);
+        assertEquals(20, partial.tables.get("History").size());
+    }
+
+    @Test public void digestKeepsExactLowercaseSha256AcrossLocales() throws Exception {
+        Locale before = Locale.getDefault();
+        try {
+            for (Locale locale : Arrays.asList(Locale.ROOT, Locale.forLanguageTag("ar"), Locale.forLanguageTag("tr"))) {
+                Locale.setDefault(locale);
+                for (String value : Arrays.asList("", "abc", "来源/一@@@2", "\u0000\u00ff")) {
+                    byte[] expected = java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : expected) hex.append(String.format(Locale.ROOT, "%02x", b & 255));
+                    assertEquals(hex.toString(), digest(value));
+                }
+            }
+        } finally { Locale.setDefault(before); }
+    }
+
+    @Test public void sameAddressWithDifferentSourceIdentityRequiresVerifiedProjection() throws Exception {
+        Store local = new Store(), remote = new Store();
+        config(local, 1, "https://example.invalid/source", 0);
+        config(remote, 7, "https://example.invalid/source", 0);
+        local.tables.get("Config").get(0).addProperty("syncIdentity", "device-local");
+        remote.tables.get("Config").get(0).addProperty("syncIdentity", "device-remote");
+        history(remote, 7);
+        WebDavSnapshot incoming = capture(remote, WebDavModule.HISTORY);
+        WebDavApplyResult result = new WebDavDataAdapter(local).apply(incoming.items, Collections.emptySet(), capture(local, WebDavModule.HISTORY));
+        assertEquals(0, result.applied.size());
+        assertEquals(1, result.warnings.size());
+        assertTrue(local.tables.get("History").isEmpty());
+        assertEquals("device-local", text(local.tables.get("Config").get(0), "syncIdentity"));
+        WebDavDataAdapter adapter = new WebDavDataAdapter(local);
+        assertTrue(adapter.prepareSourceAliases(incoming.items, capture(local, WebDavModule.HISTORY)));
+        WebDavApplyResult mapped = adapter.apply(incoming.items, Collections.emptySet(), adapter.capture(Collections.singleton(WebDavModule.HISTORY)));
+        assertEquals(mapped.warnings.toString(), 1, mapped.applied.size());
+        WebDavSnapshot after = adapter.capture(Collections.singleton(WebDavModule.HISTORY));
+        WebDavItem foreign = incoming.items.values().iterator().next();
+        assertArrayEquals(foreign.data, after.items.get(foreign.key).data);
+        assertEquals(1, local.tables.get("Config").size());
+        assertEquals(1, local.tables.get("History").size());
+        assertFalse(adapter.prepareSourceAliases(incoming.items, after));
+    }
+    @Test public void freshApplyCommitsConfigsRebuildsAliasesAndAppliesSiblingsInBatchTransactions() throws Exception {
+        Store nativeRemote = new Store(), foreignRemote = new Store(), local = new Store();
+        config(nativeRemote, 1, "https://example.invalid/source", 0);
+        config(foreignRemote, 7, "https://example.invalid/source", 0);
+        nativeRemote.tables.get("Config").get(0).addProperty("syncIdentity", "native-id");
+        foreignRemote.tables.get("Config").get(0).addProperty("syncIdentity", "foreign-id");
+        for (int i = 0; i < 10; i++) {
+            history(nativeRemote, 1); nativeRemote.tables.get("History").get(i).addProperty("key", "site@@@ep-" + i + "@@@1");
+            history(foreignRemote, 7); foreignRemote.tables.get("History").get(i).addProperty("key", "site@@@ep-" + i + "@@@7");
+        }
+        Set<WebDavModule> scope = EnumSet.of(WebDavModule.CONFIG, WebDavModule.HISTORY);
+        Map<String, WebDavItem> incoming = new LinkedHashMap<>();
+        incoming.putAll(new WebDavDataAdapter(nativeRemote).capture(scope).items);
+        incoming.putAll(new WebDavDataAdapter(foreignRemote).capture(Collections.singleton(WebDavModule.HISTORY)).items);
+        WebDavDataAdapter adapter = new WebDavDataAdapter(local);
+        WebDavSnapshot expected = adapter.capture(scope);
+        local.transactions = 0;
+        WebDavApplyResult result = adapter.apply(incoming, Collections.emptySet(), expected);
+        assertEquals(result.warnings.toString(), incoming.size(), result.applied.size());
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty());
+        assertTrue("expected batch transactions without per-item fallback, got " + local.transactions, local.transactions <= 4);
+        assertEquals(1, local.tables.get("Config").size());
+        assertEquals("native-id", text(local.tables.get("Config").get(0), "syncIdentity"));
+        assertEquals(10, local.tables.get("History").size());
+        WebDavSnapshot after = adapter.capture(scope);
+        for (Map.Entry<String, WebDavItem> entry : incoming.entrySet())
+            assertArrayEquals(entry.getKey(), entry.getValue().data, after.items.get(entry.getKey()).data);
+    }
+
+    @Test public void oneHistoryUpdateLeavesOtherRowsAndSourceSuffixesUntouched() throws Exception {
+        Store local = new Store(), remote = new Store();
+        config(local, 1, "https://example.invalid/source", 0);
+        config(remote, 7, "https://example.invalid/source", 0);
+        for (int i = 0; i < 300; i++) {
+            history(local, 1);
+            local.tables.get("History").get(i).addProperty("key", "site@@@episode-" + i + "@@@1");
+        }
+        history(remote, 7);
+        remote.tables.get("History").get(0).addProperty("key", "site@@@episode-123@@@7");
+        remote.tables.get("History").get(0).addProperty("position", 999);
+        WebDavSnapshot before = capture(local, WebDavModule.HISTORY), incoming = capture(remote, WebDavModule.HISTORY);
+        WebDavApplyResult result = new WebDavDataAdapter(local).apply(incoming.items, Collections.emptySet(), before);
+        assertEquals(result.warnings.toString(), 1, result.applied.size());
+        assertEquals(300, local.tables.get("History").size());
+        for (JsonObject row : local.tables.get("History")) {
+            assertEquals(text(row, "key").equals("site@@@episode-123@@@1") ? 999 : 6, number(row, "position"));
+        }
+    }
+
+    @Test public void stableUuidKeepsPortableKeysAcrossUrlChanges() throws Exception {
+        Store store = new Store(); config(store, 7, "https://source/old", 0); history(store, 7);
+        JsonObject config = store.tables.get("Config").get(0);
+        config.addProperty("syncIdentity", "11111111-1111-4111-a111-111111111111");
+        config.addProperty("syncAddressAliasesJson", "[]");
+        WebDavSnapshot before = capture(store, WebDavModule.CONFIG, WebDavModule.HISTORY);
+        config.addProperty("url", "https://source/new");
+        WebDavSnapshot after = capture(store, WebDavModule.CONFIG, WebDavModule.HISTORY);
+        assertEquals(before.items.keySet(), after.items.keySet());
+    }
+
+    @Test public void portableDeletionIsDurableAndProtectsOnlyMatchingOldHistory() throws Exception {
+        Store store=new Store(); config(store,4,"https://source",0); history(store,4);
+        JsonObject cfg=store.tables.get("Config").get(0); cfg.addProperty("syncIdentity","11111111-1111-4111-a111-111111111111");
+        JsonObject row=store.tables.get("History").get(0); row.addProperty("createTime",20);
+        WebDavDataAdapter adapter=new WebDavDataAdapter(store); WebDavSnapshot expected=capture(store,WebDavModule.HISTORY);
+        WebDavJsonMaster.HistoryDeletion event=new WebDavJsonMaster.HistoryDeletion("22222222-2222-4222-a222-222222222222","11111111-1111-4111-a111-111111111111",0,"item","","site","vod",30);
+        Map<String,WebDavJsonMaster.HistoryDeletion> events=new TreeMap<>();events.put(event.id,event);
+        assertTrue(adapter.historyDeletions(expected).isEmpty()); assertTrue(adapter.mergeHistoryDeletions(events,expected));
+        assertTrue(store.events.containsKey(event.id)); assertTrue(store.tables.get("History").isEmpty());
+        WebDavItem old=new WebDavItem("db/history/test",WebDavModule.HISTORY,bytes(envelope("History",row,source(cfg),false)),20,"");
+        assertTrue(adapter.historyDeleted(old,events));
+        row.addProperty("createTime",31);
+        WebDavItem newer=new WebDavItem("db/history/test",WebDavModule.HISTORY,bytes(envelope("History",row,source(cfg),false)),31,"");
+        assertFalse(adapter.historyDeleted(newer,events));
+    }
+
     @Test public void validHistoryAfterAnOrphanRemainsCaptured() throws Exception {
         Store store = new Store();
         config(store, 1, "https://example.invalid/one", 0);
@@ -197,10 +340,12 @@ public class WebDavDataAdapterTest {
     static class Store implements WebDavDataStore {
         final Map<String,List<JsonObject>> tables = new LinkedHashMap<>();
         final Map<String,Object> prefs = new LinkedHashMap<>();
-        final List<JsonObject> relay = new ArrayList<>();
+        final List<JsonObject> relay = new ArrayList<>(); final Map<String,WebDavJsonMaster.HistoryDeletion> events=new TreeMap<>();
         int next = 100; boolean blocked; String generation = "database:one";
+        int transactions;
         Store() { for (String table : COLUMNS.keySet()) tables.put(table,new ArrayList<>()); prefs.put("viewing_record_sync_enabled", true); }
         public void transaction(Work work) throws Exception {
+            transactions++;
             Map<String,List<JsonObject>> before = new LinkedHashMap<>();
             for (String table:tables.keySet()) before.put(table,rows(table));
             try { work.run(); } catch(Exception e) { tables.clear();tables.putAll(before);throw e; }
@@ -218,6 +363,8 @@ public class WebDavDataAdapterTest {
         public String preferenceOwner(String key) { return Backup.webDavPreferenceOwner(key); }
         public List<JsonObject> relays() { return relay; }
         public void relay(JsonObject value) { relay.clear();relay.add(value.deepCopy()); }
+        public Map<String,WebDavJsonMaster.HistoryDeletion> historyDeletions() { return new TreeMap<>(events); }
+        public void historyDeletion(WebDavJsonMaster.HistoryDeletion event) { events.putIfAbsent(event.id,event); }
         public String generation() { return generation; }
         public boolean historyBlocked(JsonObject row,JsonObject source) { return blocked; }
     }

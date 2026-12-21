@@ -189,15 +189,18 @@ public class Flag implements Parcelable, Diffable<Flag> {
     public Episode find(String remarks, boolean strict) {
         if (getEpisodes().isEmpty()) return null;
         if (getEpisodes().size() == 1) return getEpisodes().get(0);
-        int number = Util.getEpisodeNumber(remarks);
+        Episode episode = findByName(remarks);
+        if (episode != null) return episode;
+        return isPositionValid() ? getEpisodes().get(getPosition()) : strict ? null : getEpisodes().get(0);
+    }
+
+    public Episode findByName(String name) {
+        if (name == null || name.isEmpty() || getEpisodes().isEmpty()) return null;
+        int number = Util.getEpisodeNumber(name);
         return getEpisodes().stream()
-                .map(episode -> new Episode.Rule(episode, episode.getScore(remarks, number)))
+                .map(episode -> new Episode.Rule(episode, episode.getScore(name, number)))
                 .filter(Episode.Rule::find).max(Comparator.comparingInt(Episode.Rule::score)).map(Episode.Rule::episode)
-                .orElseGet(() -> {
-                    if (isPositionValid()) return getEpisodes().get(getPosition());
-                    if (strict || getEpisodes().isEmpty()) return null;
-                    return getEpisodes().get(0);
-                });
+                .orElse(null);
     }
 
     private boolean isPositionValid() {

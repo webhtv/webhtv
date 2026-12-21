@@ -1,14 +1,27 @@
 package com.fongmi.android.tv.model;
 
+import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.player.Source;
+import com.fongmi.android.tv.player.extractor.Thunder;
 import com.google.common.util.concurrent.ListenableFuture;
 
+import org.junit.After;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowLooper;
 
+import java.lang.reflect.Field;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -22,7 +35,19 @@ import static org.junit.Assert.assertTrue;
  *
  * <p>因此 onCleared() 之后的提交必须统一降级为「本次请求作废」，而不是把异常留给宿主。</p>
  */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 28, application = SiteViewModelSubmitAfterClearTest.TestApp.class)
+@LooperMode(LooperMode.Mode.PAUSED)
 public class SiteViewModelSubmitAfterClearTest {
+
+    public static class TestApp extends App {
+        @Override public void onCreate() { }
+    }
+
+    @After
+    public void restoreRuntimeState() {
+        Source.get().stop();
+    }
 
     @Test
     public void foregroundEntriesAfterClearDoNotThrow() {
@@ -65,6 +90,51 @@ public class SiteViewModelSubmitAfterClearTest {
         assertNull(model.getAction().getValue());
     }
 
+    @Test
+    public void canceledWorkerRequestCannotStealSourceWhenMainQueueDrains() throws Exception {
+        for (boolean clear : new boolean[]{false, true}) {
+            SiteViewModel model = new SiteViewModel();
+            Thunder.Request active = Source.get().begin();
+            try {
+                FutureTask<Void> submit = new FutureTask<>(() -> {
+                    model.playerContent("key", "flag", "episode", 0);
+                    return null;
+                });
+                Thread worker = new Thread(submit, "worker-submit");
+                worker.start();
+                submit.get(5, TimeUnit.SECONDS);
+                worker.join(TimeUnit.SECONDS.toMillis(5));
+                assertTrue("后台线程只应排队，不能抢占播放来源", Source.get().isCurrent(active));
+                if (clear) model.onCleared();
+                else model.cancelPlayerContent();
+                ShadowLooper.idleMainLooper();
+                assertTrue("主线程排空后仍不得执行已取消的旧请求", Source.get().isCurrent(active));
+                assertNull(model.getPlayer().getValue());
+            } finally {
+                model.onCleared();
+                Source.get().cancel(active);
+            }
+        }
+    }
+
+    @Test
+    public void shutDownExecutorBeforeClearFlagDoesNotClobberActiveSource() throws Exception {
+        SiteViewModel model = new SiteViewModel();
+        Field executorField = SiteViewModel.class.getDeclaredField("playerExecutor");
+        executorField.setAccessible(true);
+        ((ExecutorService) executorField.get(model)).shutdownNow();
+
+        Thunder.Request active = Source.get().begin();
+        try {
+            model.playerContent("key", "flag", "episode", 0);
+            assertTrue("已终止的 playerExecutor 不应抢占并取消外部活跃的 Source 请求", Source.get().isCurrent(active));
+            assertNull(model.getPlayer().getValue());
+        } finally {
+            Source.get().cancel(active);
+            model.onCleared();
+        }
+    }
+
     /** 覆盖「检查通过后池才被关闭」的竞态：try/catch 兜底必须生效，异常不得逃逸。 */
     @Test
     public void concurrentSubmitDuringClearNeverPropagatesRejection() throws Exception {
@@ -88,6 +158,8 @@ public class SiteViewModelSubmitAfterClearTest {
             start.countDown();
             model.onCleared();
             submitter.join(TimeUnit.SECONDS.toMillis(10));
+            assertFalse("提交线程必须正常退出", submitter.isAlive());
+            ShadowLooper.idleMainLooper();
         }
         Throwable error = escaped.get();
         assertNull(error == null ? null : String.valueOf(error) + "\n" + firstFrame(error), error);

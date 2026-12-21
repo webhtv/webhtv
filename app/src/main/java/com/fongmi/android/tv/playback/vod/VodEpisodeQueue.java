@@ -33,10 +33,15 @@ import java.util.function.Predicate;
 /** Owns the single native successor of the current VOD page. Main-thread only. */
 public final class VodEpisodeQueue implements Player.Listener {
     public record Cutover(NextEpisodePreload.Target target, NextEpisodePreload.PlaylistDraft draft,
-                          long predecessorPosition, long predecessorDuration, SourceHandoff handoff) {
+                          long predecessorPosition, long predecessorDuration, SourceHandoff handoff,
+                          long startPositionMs) {
+        public Cutover(NextEpisodePreload.Target target, NextEpisodePreload.PlaylistDraft draft,
+                       long predecessorPosition, long predecessorDuration, SourceHandoff handoff) {
+            this(target, draft, predecessorPosition, predecessorDuration, handoff, 0L);
+        }
         private Cutover committed() {
             return new Cutover(target, draft, predecessorPosition, predecessorDuration,
-                    new SourceHandoff(draft.prepared(), draft.mpv()));
+                    new SourceHandoff(draft.prepared(), draft.mpv()), startPositionMs);
         }
     }
 
@@ -54,10 +59,12 @@ public final class VodEpisodeQueue implements Player.Listener {
     }
 
     private record Pending(PlayerManager owner, Player player, MediaItem previous, NextEpisodePreload.Target target,
-                           NextEpisodePreload.PlaylistDraft draft, String mediaId, PlaySpec spec, Runnable releaseTraffic) {}
+                           NextEpisodePreload.PlaylistDraft draft, String mediaId, PlaySpec spec,
+                           long startPositionMs, Runnable releaseTraffic) {}
 
     private final ShortDramaQueueCoordinator state = new ShortDramaQueueCoordinator();
     private final Predicate<NextEpisodePreload.Target> stillSelected;
+    private final Predicate<NextEpisodePreload.Target> explicitSelected;
     private final Consumer<Cutover> beforeCommit;
     private final Consumer<Cutover> onCommit;
     private final BiConsumer<Cutover, Boolean> onFallback;
@@ -75,7 +82,15 @@ public final class VodEpisodeQueue implements Player.Listener {
 
     public VodEpisodeQueue(Predicate<NextEpisodePreload.Target> stillSelected, Consumer<Cutover> beforeCommit,
                            Consumer<Cutover> onCommit, BiConsumer<Cutover, Boolean> onFallback) {
+        this(stillSelected, stillSelected, beforeCommit, onCommit, onFallback);
+    }
+
+    public VodEpisodeQueue(Predicate<NextEpisodePreload.Target> stillSelected,
+                           Predicate<NextEpisodePreload.Target> explicitSelected,
+                           Consumer<Cutover> beforeCommit,
+                           Consumer<Cutover> onCommit, BiConsumer<Cutover, Boolean> onFallback) {
         this.stillSelected = stillSelected;
+        this.explicitSelected = explicitSelected != null ? explicitSelected : stillSelected;
         this.beforeCommit = beforeCommit;
         this.onCommit = onCommit;
         this.onFallback = onFallback;
@@ -190,7 +205,7 @@ public final class VodEpisodeQueue implements Player.Listener {
             return;
         }
         if (draft.usesLocalProxyQueue()) draft.markLocalQueueAttached();
-        pending = new Pending(owner, nativePlayer, previous, target, draft, slot.mediaId(), spec, releaseTraffic);
+        pending = new Pending(owner, nativePlayer, previous, target, draft, slot.mediaId(), spec, 0L, releaseTraffic);
         samplePredecessor(nativePlayer);
         nativePlayer.addListener(this);
         trace(target, "queued");
@@ -202,10 +217,15 @@ public final class VodEpisodeQueue implements Player.Listener {
 
     public boolean projectExplicitMpv(PlayerManager owner, NextEpisodePreload.Target target,
             SiteApi.PreparedVodPlayer raw, MediaMetadata metadata, Runnable fallback) {
+        return projectExplicitMpv(owner, target, raw, metadata, 0L, fallback);
+    }
+
+    public boolean projectExplicitMpv(PlayerManager owner, NextEpisodePreload.Target target,
+            SiteApi.PreparedVodPlayer raw, MediaMetadata metadata, long startPositionMs, Runnable fallback) {
         if (pending != null || hasExplicitRequest() || owner == null || target == null || raw == null
-                || !stillSelected.test(target) || !(owner.getPlayer() instanceof MpvPlayer mpv)
+                || !explicitSelected.test(target) || !(owner.getPlayer() instanceof MpvPlayer mpv)
                 || mpv.getCurrentMediaItem() == null) return false;
-        explicitProjection = new ExplicitProjection(owner, mpv, target, raw, metadata, fallback);
+        explicitProjection = new ExplicitProjection(owner, mpv, target, raw, metadata, startPositionMs, fallback);
         explicitProjection.submit();
         trace(target, "explicit_next_projecting");
         return true;
@@ -227,6 +247,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         private final NextEpisodePreload.Target target;
         private final SiteApi.PreparedVodPlayer raw;
         private final MediaMetadata metadata;
+        private final long startPositionMs;
         private final Runnable fallback;
         private final long selectedHlsBitrate;
         private final Runnable timeout = this::timedOut;
@@ -238,7 +259,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         private volatile boolean transportBound;
 
         private ExplicitProjection(PlayerManager owner, MpvPlayer player, NextEpisodePreload.Target target,
-                SiteApi.PreparedVodPlayer raw, MediaMetadata metadata, Runnable fallback) {
+                SiteApi.PreparedVodPlayer raw, MediaMetadata metadata, long startPositionMs, Runnable fallback) {
             this.owner = owner;
             this.player = player;
             this.previous = player.getCurrentMediaItem();
@@ -246,6 +267,7 @@ public final class VodEpisodeQueue implements Player.Listener {
             this.target = target;
             this.raw = raw;
             this.metadata = metadata;
+            this.startPositionMs = Math.max(0L, startPositionMs);
             this.fallback = fallback;
             this.selectedHlsBitrate = player.selectedHlsBitrateForPreload();
         }
@@ -271,13 +293,13 @@ public final class VodEpisodeQueue implements Player.Listener {
 
         private boolean stillCurrent() {
             return owner.getPlayer() == player && player.getCurrentMediaItem() == previous
-                    && session.equals(owner.getPlaybackAutoContext().session()) && stillSelected.test(target);
+                    && session.equals(owner.getPlaybackAutoContext().session()) && explicitSelected.test(target);
         }
 
         private void run() {
             workerStartedAt = android.os.SystemClock.elapsedRealtime();
             NextEpisodePreload.PlaylistDraft draft = null;
-            try { draft = NextEpisodePreload.projectExplicitMpv(raw, session, selectedHlsBitrate, this::own); }
+            try { draft = NextEpisodePreload.projectExplicitMpv(raw, session, selectedHlsBitrate, startPositionMs, this::own); }
             catch (IOException | RuntimeException failure) {
                 logProjection("explicit_projection_refused", explicitProjectionFailure(failure));
             }
@@ -321,7 +343,7 @@ public final class VodEpisodeQueue implements Player.Listener {
                 App.removeCallbacks(timeout);
                 synchronized (this) { lease = null; }
                 if (!stillCurrent()) return;
-                if (draft == null || !advanceExplicit(owner, target, draft, metadata)) {
+                if (draft == null || !advanceExplicit(owner, target, draft, metadata, startPositionMs)) {
                     logProjection("explicit_projection_fallback", draft == null
                             ? "reason=no_draft" : "reason=advance_rejected");
                     trace(target, "explicit_next_projection_fallback");
@@ -335,8 +357,13 @@ public final class VodEpisodeQueue implements Player.Listener {
 
     public boolean advanceExplicit(PlayerManager owner, NextEpisodePreload.Target target,
             NextEpisodePreload.PlaylistDraft draft, MediaMetadata metadata) {
+        return advanceExplicit(owner, target, draft, metadata, 0L);
+    }
+
+    public boolean advanceExplicit(PlayerManager owner, NextEpisodePreload.Target target,
+            NextEpisodePreload.PlaylistDraft draft, MediaMetadata metadata, long startPositionMs) {
         if (explicitClaim != null) return pending != null && pending.owner() == owner && pending.target().equals(target);
-        if (owner == null || target == null || !stillSelected.test(target)) return false;
+        if (owner == null || target == null || !explicitSelected.test(target)) return false;
         Player nativePlayer = owner.getPlayer();
         if (nativePlayer == null || nativePlayer.getCurrentMediaItem() == null) return false;
         Pending entry = pending;
@@ -364,7 +391,7 @@ public final class VodEpisodeQueue implements Player.Listener {
             if (draft.usesLocalProxyQueue()) draft.markLocalQueueAttached();
             transport = draft.mpv() ? draft.takeTransport() : null;
             entry = new Pending(owner, nativePlayer, nativePlayer.getCurrentMediaItem(), target, draft,
-                    slot.mediaId(), spec, () -> {});
+                    slot.mediaId(), spec, Math.max(0L, startPositionMs), () -> {});
             pending = entry;
             nativePlayer.addListener(this);
         }
@@ -378,7 +405,7 @@ public final class VodEpisodeQueue implements Player.Listener {
         VodAdvanceResult outcome;
         explicitStarting = true;
         try {
-            outcome = owner.advancePreparedVod(entry.spec(), entry.mediaId(), transport);
+            outcome = startPositionMs > 0 ? owner.advancePreparedVod(entry.spec(), entry.mediaId(), transport, startPositionMs) : owner.advancePreparedVod(entry.spec(), entry.mediaId(), transport);
         } catch (RuntimeException failure) {
             trace(target, "explicit_next_start_failed");
             if (transport != null) Task.execute(transport::close);
@@ -435,7 +462,7 @@ public final class VodEpisodeQueue implements Player.Listener {
 
     private void finishExplicit(Pending entry, boolean commitEngine) {
         if (entry != pending || explicitClaim == null) return;
-        if (entry.owner().getPlayer() != entry.player() || !stillSelected.test(entry.target())
+        if (entry.owner().getPlayer() != entry.player() || !explicitSelected.test(entry.target())
                 || !entry.draft().isQueuedScopeCurrent()) {
             failQueuedItem(true);
             return;
@@ -623,6 +650,6 @@ public final class VodEpisodeQueue implements Player.Listener {
     }
 
     private Cutover cutover(Pending entry) {
-        return new Cutover(entry.target(), entry.draft(), predecessorPosition, predecessorDuration, null);
+        return new Cutover(entry.target(), entry.draft(), predecessorPosition, predecessorDuration, null, entry.startPositionMs());
     }
 }

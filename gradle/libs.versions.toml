@@ -1,6 +1,6 @@
 [versions]
 agp = "9.2.1"
-python = "17.0.0"
+python = "17.2.0"
 kotlin = "2.2.10"
 jsonpath = "2.9.0"
 jsoupxpath = "2.5.3"

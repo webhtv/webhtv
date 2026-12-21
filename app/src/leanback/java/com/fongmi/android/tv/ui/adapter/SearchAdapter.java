@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.adapter;
 
+import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.KeyEvent;
@@ -18,6 +19,7 @@ import com.fongmi.android.tv.databinding.AdapterSearchTextTvBinding;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.SearchResultAggregator;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -123,6 +125,29 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         }
     }
 
+    public void syncSource(List<Vod> updated, int minVisibleCount) {
+        source.clear();
+        if (updated != null) source.addAll(updated);
+        int target = Math.min(source.size(), Math.max(this.items.size(), minVisibleCount));
+        int oldSize = this.items.size();
+        int common = Math.min(oldSize, target);
+        for (int i = 0; i < common; i++) {
+            Vod current = this.items.get(i);
+            Vod next = source.get(i);
+            if (!current.isSameItem(next) || !current.isSameContent(next)) {
+                this.items.set(i, next);
+                notifyItemChanged(i);
+            }
+        }
+        if (target > oldSize) {
+            this.items.addAll(source.subList(oldSize, target));
+            notifyItemRangeInserted(oldSize, target - oldSize);
+        } else if (target < oldSize) {
+            this.items.subList(target, oldSize).clear();
+            notifyItemRangeRemoved(target, oldSize - target);
+        }
+    }
+
     public void clear() {
         this.items.clear();
         this.source.clear();
@@ -215,6 +240,7 @@ public class SearchAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         private void bind(Vod item) {
             bindName(item.getName());
             binding.site.setText(item.getSiteName());
+            binding.site.setTypeface(SearchResultAggregator.isAggregatedId(item.getId()) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             binding.remark.setText(item.getRemarks());
             binding.site.setVisibility(item.getSiteVisible());
             binding.remark.setVisibility(item.getRemarkVisible());

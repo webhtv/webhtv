@@ -1,5 +1,68 @@
 # E-SP14：普通剧集下一集起播预载（Silent1566 / Exo）
 
+## 当前诊断：E-SP14-SKIP-TRACE（2026-12-09 10:33 CST）
+
+- 授权/完成目标：用户已批准临时、无播放行为变化的生产路径追踪，观察A结束、B请求并对照录屏。不是生产修复批准；总验收仍为有片头片尾时达到既有无跳过体验，不新增固定33ms门槛。
+- 基线/guard：Silent1566 @ f962b37a603983690cc22dd5f8904dcf91a55b94，保护原app/.cxx/35条脏路径。旧active assessment元数据原样归档至.codex/task-state/archive/E-SP14-SKIP-SEAMLESS-SPIKE-before-approved-trace，未伪称完成。新E-SP14-SKIP-TRACE为standard，只加观察，不合入upstream/native变更。
+- 写范围：Leanback VideoActivity.java、player/engine/ExoPlayerEngine.java、本文件、既有评估索引、app/build/tmp/exo-skip-seamless/。不改其他生产文件、依赖、裁剪点、预载策略、队列门槛、PC或正式App数据。
+- 估时：10:33开始，日志/隔离构建8–12分钟，对照/复核7–13分钟，目标10:58。此前重复查阅超时，停止额外研究，复用已有真实Activity夹具。
+
+### 诊断设计与依据
+
+- A级本地证据（当前HEAD，2026-12-09）：VideoActivity.java:1234,1242有opening/ending即拒绝原生队列；:3574–3587取prepared后仍stop/clear/getPlayer；:5853自然结束、:5914片尾进度门触发checkEnded。ExoPlayerEngine.java:1178–1184为setMediaItem/prepare/play。既有PlaybackTrace为事件日志先例。本轮不改调用顺序。
+- 沿用本文件原研究及scratch result.md实验结论。官方资料已查询：https://developer.android.com/reference/androidx/media3/exoplayer/analytics/AnalyticsListener 、https://developer.android.com/reference/android/view/TextureView.SurfaceTextureListener 、https://developer.android.com/tools/adb#screenrecord 。云提取不视为源码核验；回调不作为可见呈现证明。
+- 研究适用性：精确本地源码/既有测试适用；本次是批准的观察增量，没有拟合入的上游提交，新PR/revert、其他项目调度实现及论文不影响此步骤，不扩展搜索。后续任何播放架构/调度修复另过研究与批准门，不宣称本次已完成新播放方案的最佳实践研究。
+- 三路比较：不改=生产触发/请求证据缺失；直接拿上游回调作呈现=拒绝（语义不足）；窄适配=默认关闭、事件级单tag日志加同条件录屏。禁逐帧刷日志、新seek/计时器/播放器、旧帧遮罩和绕过守卫。
+- 冻结观测合同：tag=WHTV-CUTOVER，仅BuildConfig.DEBUG && Log.isLoggable(tag,Log.DEBUG)启用；每条event、elapsedNs（elapsedRealtimeNanos）、player identity，可附已有安全trace id；禁URL/header/解析结果。Activity记A_END_TRIGGER(reason=eof/ending_skip)及B_REQUEST(prepared命中/skip/当前位置)；Engine记QUEUE_APPEND、自动item/position转换回调、SET_MEDIA_REQUEST、PREPARE_REQUEST、PLAY_REQUEST、RENDER_FIRST_CALLBACK。明确request/callback不是presented；没有重复首帧回调不证明无画面。
+- 拓扑/任务书：Lead负责合同、guard、文档、构建/设备与独立验收；夹具子任务只读复用路径(run1/3)，日志子任务仅两生产文件(run1/3)，禁止并行写同文件。
+
+### 验证、风险与回退
+
+- 最便宜否证：独立diff确认所有生产变化仅门控观察，原skip守卫、stop/clear、自然队列/fallback不动；单一Leanback ARM64隔离debug编译，不跑全ABI/native矩阵、不覆盖正式App。
+- 设备192.168.50.3:5561已重连。复用真实VideoActivity夹具，同素材/视口/主题/录制方法，无跳过和跳过各两轮观察性能方差。全日志采一次后离线过滤；engine-only探针不替代生产路径。
+- 阶段验收：A触发/B请求可辨识，prepared/原生队列路径明确，画面帧序列可核对。区分录屏采样与物理屏幕；缺少公共时基就报告各自相对量和未对齐边界，不虚构A-end到上屏耗时。日志观察干扰以事件级/默认关闭约束，隐私以禁止URL等字段约束。
+- 已发现风险处理：双输出起播露帧/额外停顿与MPV根因未证codec错误均拒绝生产采纳；本次不修改那些实验或把缺陷随修复交付。总任务仍未完成。
+- 回退：测量后只移除任务新增的两生产文件日志，保留诊断记录；卸载隔离包、恢复临时log tag，不触及正式包/数据。没有通过的生产修复不提交，只有验证过的任务记录可闭合。
+- 夹具核对（10:46）：真实Activity可复用skip-preload-device/SkipPreloadDeviceProofTest.java:660–791及其type4/opaque服务器，但原六个skip测试没有同条件无skip对照。原夹具只读不动，在批准scratch内复制为ProductionCutoverTraceTest，分别0/0与2350/3000；无skip必须证实两项原生队列/自然commit，skip必须证实prepared在触发前就绪，任何失败不降门槛。NextEpisodePolicy.java:53,85当前8s片长门槛为实际播放800ms，是否满足tail健康仍交给运行证据。A同样跳片头，配置目标区间2350→5000ms，不是旧探针0→5000ms；实测ending触发为5535/5406ms，不能把5s阈值写作实际停止位置。
+- 素材现状：first.mp4 SHA256 b0780d49ed68dcfff4b81af3ab72099807bfa86dfacb74d9ac7f1ba776547175；next.mp4 ada8f627279544d0bfe5b6bcbfd0e3cbf03332452890afa8d6b43be594ff9915。两者当前均8s H.264 30fps + AAC；旧结果称无声，其版本不能据此混同，本次另存asset-metadata.txt且不声称音频连续。
+- 验收/返工：首次隔离ARM64编译33s失败，新增onPositionDiscontinuity与已有override重复。退回同一日志子任务run2/3，合入原回调且原有lease/watchdog顺序不动；Lead复核后第二次相同构建39s成功。最终临时差异两文件共60行纯新增（27+33），未改guard、seek或播放指令；保存diagnostic-only.patch后已精确逆向撤回，git diff --exit-code证明两文件与f962b37a603983690cc22dd5f8904dcf91a55b94一致。
+- 运行：真实Activity四次instrumentation均OK (1 test)。无skip两次均先在A播放时观测到两项原生队列，再自然commit；两项skip均先prepared就绪、单项队列、随后fallback_reuse_result而无native commit。只安装com.fongmi.android.tv.cutovertrace及.test，未安装正式包；已恢复空log.tag.WHTV-CUTOVER并成功卸载两个新隔离包。正式包前后path、UID10148、versionCode560、firstInstallTime及lastUpdateTime完全一致，记录在production-trace/device-{before,after}.txt。
+- 事件结果（同一播放器identity、elapsedNs；单位ms）：
+
+  | 有skip轮次 | ending触发位置 | 触发→B_REQUEST | →SET_MEDIA | →PREPARE | →PLAY_REQUEST | →RENDER_FIRST_CALLBACK |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | r1 | 5535 | 8.639 | 312.252 | 353.647 | 396.001 | 796.165 |
+  | r2 | 5406 | 9.162 | 282.966 | 319.067 | 342.670 | 755.490 |
+
+  原生无skip交接没有新的Activity EOF/B_REQUEST/SET/PREPARE/PLAY链；POSITION_DISCONTINUITY reason=0与newItemIndex=1证实自然播放列表切换。B_REQUEST命名是onRefresh入口的诊断标签，初始A启动也会出现，分析仅取A_END_TRIGGER之后的B请求。PREPARE/PLAY是请求、RENDER_FIRST是回调，不是可见呈现。上述量化只证明这次普通重建链占用数百ms，不把耗时分配给未观测到的内部步骤，也不声称唯一根因。
+- 复现证据：app/build/tmp/exo-skip-seamless/production-trace/下trace.gradle、java/com/fongmi/android/tv/player/exo/ProductionCutoverTraceTest.java、capture.sh、build-r2.log、四组mp4/-test.log/-logcat.log、event-summary.json、asset-metadata.txt、apk-hashes.txt、diagnostic-only.patch及rollback-device.txt。录像统一screenrecord --bugreport --size 640x360 --bit-rate 6000000，原设备1920x1080。analysis/保存analyze.py、summary.json、report.md及四组同尺寸before/after PNG（11文件）；Lead独立验收另存lead-verification.json。scratch为本地未跟踪证据，本次Git提交只含两份诊断文档。
+
+### 5561 安装交付（2026-12-09 11:53 CST）
+
+- 用户明确要求安装最新包并启动；由 Silent1566 @ 47246f610c14f4215acbcf1e73062dbb4cb58349 构建 ARM64 电视版 Debug 正式包名 com.fongmi.android.tv，版本5.6.0（560）。此包仅含现有功能，不含无黑屏修复。
+- 首次构建24s成功，但安装前检查发现资源缓存残留诊断素材，已拒绝安装该产物；只清理该变体的三个生成资源目录后，关闭配置/构建缓存重建8s成功。最终APK未含exo-skip-probe素材或WHTV-CUTOVER事件标签，签名校验通过。原生编译任务未运行；构建前后36个既有app/.cxx文件逐一SHA256相同，源码无新增差异。
+- 192.168.50.3:5561覆盖安装返回Success，未卸载或清数据；UID10148及首次安装时间2026-12-02 21:11:09保持不变，最后更新时间2026-12-09 11:53:27。显式启动HomeActivity返回Status: ok，dumpsys确认其为mResumedActivity。用户自行测试播放体验，不将安装成功当作无缝验收通过。
+- 构建、产物哈希、签名、安装与启动证据保留在app/build/tmp/install-5561-20261209/；APK与scratch均不提交。前文正式包未变化的结论仅适用于11:24诊断回退时点，本次安装是之后经用户明确授权的独立交付。
+
+### 逐帧裁决与观测边界
+
+| 实际VideoActivity轮次 | A最后推进源帧→B首个录到源帧（PTS秒） | 推进间隔ms | 最后A重复采样跨度ms | 黑画面采样跨度ms |
+| --- | --- | ---: | ---: | ---: |
+| 无skip r1 | 239@13.479200 → 0@13.512822 | 33.622 | 0 | 未采到 |
+| 无skip r2 | 239@12.567811 → 0@12.602333 | 34.522 | 0 | 未采到 |
+| 双skip r1 | 168@8.176078 → 72@8.959800 | 783.722 | 429.778 | 264.833（7帧，8.622278–8.887111） |
+| 双skip r2 | 164@8.124211 → 74@8.883622 | 759.411 | 330.289 | 379.122（18帧，8.471656–8.850778） |
+
+- 方法：原始ffprobe PTS逐帧解码，不定帧率重采样；排除顶部bugreport时间覆盖和底部toast，将烧入计数器与原素材240帧模板匹配。先定位最后一个持续推进的A源帧，重复停住期间不算新帧，直到首个可辨认B；B之后继续推进，不靠固定画面假接续。无skip路径红A→蓝片尾→洋红B片头；双skip路径红A→蓝片尾→黑→绿B。未采到skip组洋红片头或A前泄漏B，但不能排除小于采样间隔的瞬间事件。
+- 实际结束越界：最终A计数168/164对应素材5.600/5.4667s，即片尾已经可见600/466.7ms；与日志5535/5406ms触发吻合为过阈值后仍有输出，不把阈值当精确停止时刻。记录为诊断发现，未借机修改ending调度或队列保护。
+- 墙钟对齐：8张截图中的bugreport时间与TRACE-CASE wallMs/elapsedNs配对；同组前后PTS偏移吻合0.056–0.622ms。B首个录到画面r1/r2无skip为10:55:07.040/11:04:33.430，双skip为10:55:23.950/11:04:48.224（2026-12-09 +08:00）。双skip结束触发→首个录到B估计838.478/812.136ms，B play请求→首个录到B估计442.477/469.465ms；这只是录像覆盖时钟与应用锚点映射，不是解码器/物理屏幕呈现时钟的恒等证明。
+- Lead独立验收：阅读匹配方法与四张r1原尺寸切换图；独立从四份原视频提取ffprobe PTS及另一区域像素，核对帧索引/间隔、skip中7/18个间隙采样全黑、无skip无间隙采样；独立读取日志校验wall/elapsed锚点与<1ms前后偏移一致。未只接受子任务结论。
+- **裁决：本轮诊断目标完成；“有片头片尾达到无片头片尾预载体验”仍未通过。** 两次skip出现约0.76–0.78s推进间隔、停帧与黑画面，明显不同于当前无skip约一帧衔接。普通stop/clear/reload链已定位到数百ms请求与重新渲染等待；还未把每段内部耗时分解到可安全修改的责任点，不能宣布唯一根因或直接取消保护。33ms是本次30fps素材观测，不是新验收门槛。
+- 风险处理：重复override已返工并编译通过；生产日志已撤回；短片资格由自然生产路径和严格测试证实，没有降门槛；来源AAC/旧无声描述已区分；片尾越界和可见停帧作为本次诊断结果保留，不提交带缺陷的候选修复。当前AAC素材不证明声音连续，录屏不是物理屏幕光学测量，DEBUG观测/录制开销适用于两组且没有量化无观测对照。未改依赖、API、解码器或正式包。
+- 后续建议（未授权实施）：只围绕普通切集路径中已定位的重新装载等待设计最小候选；必须维持现有资源所有权、skip正确性、自动播放及队列保护，按同一对照重新验收。旧SPIKE guard保持未完成归档，不能把诊断完成写成E-SP14无缝修复完成。
+- Recovery anchor：E-SP14-SKIP-TRACE诊断完成，记录基线f962b37a603983690cc22dd5f8904dcf91a55b94；日志run2/3、夹具run1/3、分析run1/3均经Lead验收，第二次构建成功、四次路径测试通过、可见衔接不等同。临时生产差异、tag与新隔离安装均已撤销；仅两份文档形成诊断记录提交，scratch原证据保留。下一动作仅在用户另行批准候选方案后实施生产修复，不自动扩展本次诊断权限。
+
+
 - 用户授权：优先沿用上游预载架构并可纳入必要依赖提交。只在 webhtv/webhtv:Silent1566 的本地专题实施；F:/Workspace/webtv2/webhtv 是参考，不是实施目标。保持当前集预载、播放器切集/历史、Mobile/Leanback 差异；独立开关默认关闭。首版一集、累计实际播放 15 秒、最多 5 秒目标与 2 MiB 应用层预取载荷，不启用 DRM、外部解析或不能证明起点兼容的流。未授权升级制品或推送。
 - 基线 66b9000becf0625addd5a8096e797ecc1c33adc6，干净 F:/wvod 专题 upstream/exo-next-episode-preload-20261128；主检出原 app/.cxx/ 不动。当前锁定 FongMi Media3 e3e922d5c01bc0b564849940fe589daf37360d15，已存在 DefaultPreloadManager。
 
@@ -877,3 +940,55 @@ RAW_READY 只表示解析结果可考虑，**不是媒体安全已确认**；手
 - 证据：/tmp/webhtv-5561-advance.qbKEcX/ 下的 mpv-terminal-red.log、mpv-terminal-green.log、mpv-terminal-device-build.log、mpv-terminal-live-exo.log、mpv-terminal-picture-mpv.log。只读复核指出的首帧不足由直接视频画面对比关闭；无未处理的验收缺陷。
 
 **Recovery anchor（MPV 末尾续接，验收完成）**：Silent1566；EXO独立提交61316d09b92d380de33e4fc4f4222b2414fff745。MPV修复红绿及102项定向JVM测试、ARM64与mobile构建、5561同包双引擎真实切集均通过。保持预加载、缓存预算、ABI和用户数据；保护35个原app/.cxx/路径。通过本任务唯一的本地recovery/E-SP14-mpv-terminal-coverage/标签定位提交；如需回退，独立revert该MPV提交。无后续任务。
+
+### 短剧 HTTP / 多线程代理预载准入修复（2026-12-12）
+
+- 已定：先修 Silent1566 公共逻辑，再补 dev1 MultiThreadProxy 适配；LAN 与公网 HTTP(S) 均支持，不要求与当前源同局域网 origin。
+- 已定：明确非计费网络不因 Data Saver 暂停预载；计费/计费状态未知继续保护；省电、温控、内存、真实前台缓冲、首帧、两次解析及结果新鲜度限制保持。
+- 排除：仅按端口拒绝远端源、无条件放行任意 loopback、从 URL 文本伪造代理归属、通过增大缓存/关闭保护绕过失败。
+- 验收：真实注册对应的远端可准入，注销/超时/改写 URL 不能继承信任；本机服务 DNS 别名在发送 HTTP 前拒绝；定向回归及两 UI 变体 Java 编译通过后提交/tag。
+
+#### 实施及审查决策
+
+- 第一阶段公共提交：648bf0d9deb8f5285173b7c54ec55b594a6694a4；初验 130 项通过，恢复标签 recovery/E-SP14-short-drama-preload-fix/20261212170734-648bf0d9deb8。不将这次通过扩大为手机自然切集验证。
+- SiteApi 的远端同端口识别与 VodMpvQueueTransport 的 RFC1918/CGNAT/IPv6 ULA 支持保留 loopback/any-local/link-local/multicast 等拒绝；不改依赖、native、缓存预算或播放器策略。
+- dev1 以活动 MultiThreadProxy 注册解析上游用于准入，不改变播放器当前 MediaItem/请求地址；peekUrl 不延长注册 TTL。完整 scheme/host/port/path 与 credentials/query/fragment 检查排除非注册地址。
+- 初审 High/Medium 已路由修复：本机 DNS 别名不再只依赖 URL 字面判断；checkPreparedConnection 在实际连接的网络拦截器、HTTP 发送前检查本机地址及服务端口，四个 prepared 客户端统一调用。允许 TCP/TLS 建连尝试，但不允许受保护服务收到 speculative HTTP；不替换用户 DNS、socket 或 TLS factory。
+- 主线程形状检查使用 30 秒不可变本机接口快照，不反复调用 Util.getIp/WifiManager；实际连接仍用新鲜接口归属检查，不将快照作为发送许可。
+- 地址测试取 fixture 实际绑定接口，并选择非本机远端地址；不依赖开发机持有某个固定 LAN IP，也不静默跳过本机拒绝断言。
+
+#### 已完成证据与待验状态
+
+- /tmp/phase2-preload-boundary-red.log：恢复旧 route 判断后，wrapped MPV 以 unsupported_current_route 正确 RED；注册 URL 别名用例也 RED。恢复适配并补严格 URL 字段后 GREEN。
+- /tmp/phase2-endpoint-red.log：真实 MockWebServer 的 media/type-four DNS 别名请求均 RED；/tmp/phase2-endpoint-green.log：修复后与 wrapped MPV、注册生命周期用例同批 GREEN。
+- dev1 夹具修正：使用合法 playback trace 和真实 cachedCacheDurationMs/cachedCacheEndMs；为源测试明确设置/恢复 in-memory VodConfig，避免无关数据库初始化。没有关闭断言、放宽 HTTP/解析期限或修改数据库实现。
+- 之前误拆换行的后台命令跑了未授权的全套用例；shell exit 0、旧 SQLite/Conscrypt 环境错误均不是本任务的通过证据。最终仅采用精确过滤的完整回归结果。
+- 最终验证（2026-12-12）：dottyback 定向 107 项、dev1 隔离分支 141 项，均 0 failures/errors/skipped；两个工作区 Mobile ARM64 Java 编译均通过，Leanback Java 编译随定向 JVM 任务通过。命令及 XML 在 ../dottyback-evidence/E-SP14-preload-20261212/；不累计历史重跑或把跨分支重复用例合并为独立总数。
+- 公共安全补强独立复审 run2/3 接受，补强提交 bfd579c5e1efebd3ec9020c8bdfff773ec6fe9ba、恢复标签 recovery/E-SP14-preload-endpoint-safety/20261212182834-bfd579c5e1ef：四个 prepared 客户端、连接复用、逐跳重定向与快照失效均已检查，无剩余阻断。当前 network interceptor 顺序符合实际 ResponseInterceptor 行为，不为未来假设扩展改动。
+- 代理适配复审 run1/3 的两项 P2 已在 run2/3 修复并由 Lead 独立验收通过：NextEpisodePreload 在 legacy Python helper 分支前识别保留的 127.0.0.1 /v1/stream/ 路径，未解析到有效注册时直接拒收；Job 捕获 RegisteredProxyRoute(streamUrl, targetUrl) 并在 Job.available()（含 publishPrepared()）无刷新复核，reset() 清除，未引入任何后台 Player getter 调用。
+- 最终验证（2026-12-12 复验）：P2 回归 RED 3/3 按预期失败（/tmp/preload-proxy-rework-red.log）→ 聚焦 9 项 GREEN（/tmp/preload-proxy-rework-green.log）→ dev1 隔离分支最终全量定向 144 项全通过（VodMpvQueueTransportTest 46、ExtensionlessMp4PreloadTest 65、AutoPreloadPolicyTest 27、ExoPreloadSystemConditionBridgeTest 3、MultiThreadProxyTest 3，0 failures/errors/skipped），Mobile ARM64 Java 编译通过（/tmp/preload-final-dev1-v2.log）。
+- 官方一手依据（B级，master 文档非锁定版本，2026-12-12）：https://raw.githubusercontent.com/square/okhttp/master/docs/features/interceptors.md 的 Network Interceptors 说明能取得 Connection，并逐跳观察 redirect/retry；实际适配以本地 OkHttp 5.4 与真实 listener RED→GREEN 为准，不声称通用最佳实践或无条件无缝。
+- dev1 最终测试有 Robolectric TempDirectory 清理阶段 DirectoryNotEmptyException；XML 全绿、Gradle exit0，分类为测试运行库临时目录清理告警，不改生产代码、不借此重复已通过的验证。
+- 原 dev1 已提交其他工作并前进至 96d0b4d85f0fa3b968329317b1faf7cc46cc4231，工作树 clean、无 active guard；相对隔离基线本任务 15 路径均无变更。此前“活动 WebDAV 任务”状态已过时，继续保留其已提交工作；待代理复审通过后才安全整合。
+
+**Recovery anchor（2026-12-12，验收完成闭合）**：Silent1566 公共提交 648bf0d9deb8f5285173b7c54ec55b594a6694a4 与安全补强 bfd579c5e1efebd3ec9020c8bdfff773ec6fe9ba 均已提交并带恢复标签；dev1 隔离分支 fix/short-drama-preload-dev1（base c1d5de659a22e60d0129a6abf8a3aedfb472bfe8）144 项定向测试与 Mobile Java 编译全通过、两项 P2 复审缺口已 RED→GREEN 闭环，由本 guard 原子提交并生成恢复标签；证据归档 ../dottyback-evidence/E-SP14-preload-20261212/dev1/。未安装、未清设备数据、未 push。
+
+回退：公共补强与 dev1 适配各自整笔 revert，保留既有 WebDAV 提交和用户数据；不移动已发布标签。
+
+### Exo 下一集解码预热窄适配（2026-12-14，来源 `4bbdbce114e41dc5c2da748d24c19ad1a19cebca`）
+
+- **上游来源与证据（A 级，访问日期 2026-12-14）**：
+  - FongMi/TV [`4bbdbce114e41dc5c2da748d24c19ad1a19cebca`](https://github.com/FongMi/TV/commit/4bbdbce114e41dc5c2da748d24c19ad1a19cebca)（`Add decoder prewarming option for episode preload`）：新增 `preload_decoder_prewarming` 开关并控制 `DefaultRenderersFactory.experimentalSetEnableMediaCodecVideoRendererPrewarming(boolean)`。
+  - 本地锁定 Media3 源码（`third_party/maven/androidx/media3/media3-exoplayer/1.11.0-alpha01-fongmi/media3-exoplayer-1.11.0-alpha01-fongmi-sources.jar`）：已核验 `DefaultRenderersFactory.java:309–313, 931–1005`、`RenderersFactory.java:62–70`、`ExoPlayerImplInternal.java` 与 `RendererHolder.java`，确认本仓已包含完整的 `MediaCodecVideoRenderer` 二级预热渲染器链路，无需升级 Media3 或原生制品；同时确认 `DefaultRenderersFactory.buildSecondaryVideoRenderer` 仅匹配 `renderer.getClass() == MediaCodecVideoRenderer.class`，若覆盖 `buildVideoRenderers` 则必须同步覆盖 `buildSecondaryVideoRenderer`，且外层 `RenderersFactory` 包装不得丢弃 `createSecondaryRenderer` 默认转发。
+  - 其他外部材料适用性说明：本次为锁定 Media3 官方实验 API 在既有 `E-SP14` 队列内的开关接线，核心语义已由本地 Media3 源码与上游提交完整决定，无额外独立基准/论文可替代目标 TV 盒子实机测量，故不宣称无条件提速。
+- **三路对比与 WebHTV 适配裁决**：
+  - **不改**：无法通过设置启用 Exo 视频解码器预热。
+  - **原样合入上游**：在 WebHTV 会静默失效并引入回归——① 本地 `ExoUtil.withAssObserver` 与 `ExoSubtitleSession.wrapRenderersFactory` 均以 Lambda 包装 `RenderersFactory`，会丢弃 `createSecondaryRenderer` 导致始终返回 `null`；② 本地 Exo 自动硬解默认使用 `ExoRuntimeAwareVideoRenderer`（子类），上游直接调用 `DefaultRenderersFactory` 无法为其创建二级渲染器且不会沿用本地硬解优先 `getVideoCodecSelector`；③ 上游默认开启 `preload_decoder_prewarming=true` 会影响低端盒子的双 MediaCodec 并发配额与既有 `E-SP14` 行为契约。
+  - **选定窄适配**：`PreloadSetting` 新增 `preload_decoder_prewarming`（默认 `false`），实际生效门控 `shouldPrewarmDecoder() = isNextEpisodePreload() && isDecoderPrewarmingEnabled()`；双端播放器设置页（`SettingPlayerActivity` / `SettingPlayerFragment`）仅在 Exo 且开启「下一集预载」时显示「解码预热」项；`ExoUtil.withAssObserver` 与 `ExoSubtitleSession.wrapRenderersFactory` 改为显式匿名类并透传 `createSecondaryRenderer`；`FfmpegRenderersFactory` 覆盖 `buildSecondaryVideoRenderer`，按本地硬解优先与诊断选择器分别为 `ExoRuntimeAwareVideoRenderer` 和 `MediaCodecVideoRenderer` 构建匹配二级渲染器，明确排除 `ExoDv5GpuRenderer`、`DolbyVisionHdr10FallbackRenderer` 与 `FfmpegVideoRenderer`；`ExoPlayerEngine` 记录 `decoderPrewarmingEnabledForPlayer` 并提供 `requiresDecoderPrewarmingRebuild()`，由 `PlayerManager.prepareExoFrameSchedulingForNewPlayback()` 与 `applyPerformanceSettings()` 在开关变更时触发 Exo 重建。
+- **验证结果（2026-12-14，JDK 21 / Gradle 9.5.1 / 离线 ARM64）**：
+  - 红测：`build/exo-prewarm-red.log`（`run_logged_check.py` 退出码 `1`，确认缺失接口前失败）。
+  - 双端编译：`:app:compileLeanbackArm64_v8aDebugJavaWithJavac` 与 `:app:compileMobileArm64_v8aDebugJavaWithJavac` 通过。
+  - 共享定向单测（总计 90/90，Leanback ARM64 45/45 + Mobile ARM64 45/45，0 失败 / 0 错误 / 0 跳过；日志 `build/exo-prewarm-green.log`）：`ExoDecoderPrewarmingTest`（4）、`PreloadDefaultsPolicyTest`（3）、`ExoPreparedVodAdvanceTest`（19）、`NextEpisodeSkipPreloadTest`（6）、`PlaybackLifecycleOwnershipTest`（8）、`ExoFrameSchedulingPlayerSettingsTest`（3）、`ExoFrameSchedulingRendererSettingsTest`（2）。
+  - 仓库不变量：`python3 scripts/check_repo_invariants.py` 通过（`0 error`）。
+  - 未测范围：未做真机/5561 模拟器 Exo 双集开启解码预热实播与首帧耗时对比；不升级 Media3/native 制品，未推送远端。
+- **Recovery anchor（2026-12-14，E-SP14-exo-decoder-prewarming）**：基线 `Silent1566@53ee59f6694d9b86dffbda3d300f3dc58b0549b7`；回退可直接单笔 `git revert` 本次原子提交（标签 `recovery/E-SP14-exo-decoder-prewarming/*`），不动依赖与原生库；下一步如需验收真实切集首帧收益，可在 5561 模拟器开启「下一集预载」+「解码预热」做同源对照实测。

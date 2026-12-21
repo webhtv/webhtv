@@ -133,8 +133,8 @@ public class SettingPlaybackDefaultsTest {
     }
 
     @Test
-    public void episodeHistory_defaultsOn() {
-        assertTrue(Setting.isEpisodeHistory());
+    public void episodeHistory_defaultsOff() {
+        assertFalse(Setting.isEpisodeHistory());
     }
 
     @Test

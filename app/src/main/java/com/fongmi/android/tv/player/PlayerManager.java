@@ -4,9 +4,11 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
@@ -26,6 +28,7 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.effect.ColorLut;
 import androidx.media3.ui.danmaku.DanmakuConfig;
@@ -47,6 +50,7 @@ import com.fongmi.android.tv.player.codec.CodecCapabilityInspector;
 import com.fongmi.android.tv.player.engine.ExoPlayerEngine;
 import com.fongmi.android.tv.player.exo.ass.AssInput;
 import com.fongmi.android.tv.player.exo.ass.ExoAssSession;
+import com.fongmi.android.tv.player.exo.subtitle.ExoSubtitleSession;
 import com.fongmi.android.tv.player.engine.IjkPlayerEngine;
 import com.fongmi.android.tv.player.engine.MpvPlayerEngine;
 import com.fongmi.android.tv.player.engine.PlaySpec;
@@ -85,6 +89,7 @@ import com.fongmi.android.tv.player.danmaku.LiveDanmakuMessage;
 import com.fongmi.android.tv.player.danmaku.LiveDanmakuMetrics;
 import com.fongmi.android.tv.player.danmaku.LiveDanmakuParser;
 import com.fongmi.android.tv.player.danmaku.LiveDanmakuWebSocketSession;
+import com.fongmi.android.tv.player.danmaku.SpiderDanmakuSession;
 import com.fongmi.android.tv.player.lut.DynamicLutEffect;
 import com.fongmi.android.tv.player.lut.LutEffectFactory;
 import com.fongmi.android.tv.player.lut.LutEligibility;
@@ -112,6 +117,10 @@ import com.fongmi.android.tv.player.mpv.MpvVulkanFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvSoftwareFallbackPolicy;
 import com.fongmi.android.tv.player.mpv.MpvResourcePressurePolicy;
 import com.fongmi.android.tv.player.mpv.MpvVulkanBackendPolicy;
+import com.fongmi.android.tv.player.subtitle.LiveSubtitleTranslation;
+import com.fongmi.android.tv.player.subtitle.SubtitleSelection;
+import com.fongmi.android.tv.player.subtitle.SubtitleSource;
+import com.fongmi.android.tv.player.subtitle.SubtitleTranslation;
 import com.fongmi.android.tv.server.proxy.MultiThreadProxy;
 import com.fongmi.android.tv.server.proxy.ProxyPlaybackPolicy;
 import com.fongmi.android.tv.server.proxy.ProxyRuntimeConfig;
@@ -128,29 +137,40 @@ import com.fongmi.android.tv.setting.PlaybackPerformanceCatalog;
 import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
 import com.fongmi.android.tv.setting.PlaybackProfileAbSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.setting.SubtitleTranslationSetting;
 import com.fongmi.android.tv.subtitle.RealtimeSubtitleController;
+import com.fongmi.android.tv.ui.custom.LiveSubtitleOverlay;
 import com.fongmi.android.tv.utils.LocalProxyDebug;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.android.tv.utils.SubtitleArchive;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
+import com.github.catvod.utils.Path;
 import com.google.common.net.HttpHeaders;
 
 import is.xyz.mpv.MPVLib;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -216,11 +236,28 @@ public class PlayerManager implements ParseCallback {
     private final PlaybackMediaClock mediaClock = new PlaybackMediaClock(500L);
     private final PlaybackMediaSessionController mediaSession =
             new PlaybackMediaSessionController(mediaSignals, mediaClock);
+    private final TimeshiftPlayback timeshift;
     private final DynamicLutEffect dynamicLutEffect;
     private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener;
     private final BroadcastReceiver noisyReceiver;
     private final PlaybackBufferingTracker playbackBufferingTracker;
     private final PlaybackTrace playbackTrace;
+    private volatile java.util.concurrent.CopyOnWriteArraySet<Runnable> playbackTraceListeners;
+    private Set<File> retainedSubtitles = new HashSet<>();
+    private final CopyOnWriteArrayList<Runnable> translationListeners = new CopyOnWriteArrayList<>();
+    private final LiveSubtitleOverlay liveSubtitleOverlay = new LiveSubtitleOverlay();
+    private final SubtitleTranslation subtitleTranslation = new SubtitleTranslation();
+    private final LiveSubtitleTranslation liveSubtitleTranslation = new LiveSubtitleTranslation();
+    @Nullable private volatile TranslationSession translationSession;
+    @Nullable private SubtitleTranslation.TranslatedTrack lastTranslatedSubtitle;
+    private PlaySpec subtitleOwner;
+    private volatile boolean playbackStopped;
+    private long preparedItemGeneration;
+    private SubtitleReload subtitleReload;
+    private Track pendingSecondarySubtitle;
+    private boolean skipPersistedTextTrackRestore;
+    private long subtitleSelectionRevision;
+    private long secondarySubtitleRevision;
     private final PlaybackAutoContextStore playbackAutoContextStore;
     private final PlaybackTelemetryCoordinator playbackTelemetryCoordinator;
     private final PlaybackProfileAbCoordinator playbackProfileAbCoordinator;
@@ -254,10 +291,12 @@ public class PlayerManager implements ParseCallback {
     private final LiveDanmakuMetrics liveDanmakuMetrics;
     private final SpeedToggleState speedToggleState;
     private final ExoSpeedRestoreState exoSpeedRestoreState;
+    private final CopyOnWriteArrayList<LongConsumer> danmakuTimeOffsetListeners = new CopyOnWriteArrayList<>();
+    private final BiConsumer<String, Typeface> danmakuFontTypefaceListener = this::onDanmakuTypefaceLoaded;
     private DanmakuController danmakuController;
     private LiveDanmakuWebSocketSession liveDanmakuSession;
+    private SpiderDanmakuSession spiderDanmakuSession;
     private PlayerEngine engine;
-    private VideoSize videoSize;
     private ParseJob parseJob;
     /**
      * 是否有一次解析/嗅探正在进行，以及它是不是 WebView 嗅探。
@@ -276,6 +315,14 @@ public class PlayerManager implements ParseCallback {
     private String currentDanmakuUrl;
     private String currentDanmakuKey;
     private String loadingDanmakuKey;
+    private volatile long danmakuTimeOffsetMs;
+    private long danmakuSourceOwnerSequence;
+    private volatile long danmakuSourceOwnerToken;
+    private volatile long liveDanmakuOwnerToken;
+    private volatile long liveDanmakuOwnerGeneration = -1L;
+    private volatile long spiderDanmakuOwnerToken;
+    private volatile SpiderDanmakuSession.State spiderDanmakuState = SpiderDanmakuSession.State.STOPPED;
+    private volatile String spiderDanmakuStatusMessage = "";
     private String lastLoggedRouteTraceId = PlaybackTrace.NONE;
     private IjkTimelinePublicationKey lastIjkTimelinePublicationKey;
     private IjkBufferController.Decision pendingIjkBufferDecision;
@@ -340,6 +387,7 @@ public class PlayerManager implements ParseCallback {
      * 黑屏空等，且同一部影片随加载快慢时好时坏。
      */
     private long firstFrameWaitStartedAtMs;
+    private long manualEpisodeStartExpiresAt;
     private boolean lutWarmupRecoveryActive;
     private boolean lutWarmupRefreshRequested;
     private boolean lutWarmupReloadPreviewPending;
@@ -465,12 +513,23 @@ public class PlayerManager implements ParseCallback {
         mediaSession.begin(0L);
         this.engine = buildEngine(playerType, PlayerEngine.HARD);
         this.player = engine.getPlayer();
+        this.timeshift = new TimeshiftPlayback(this);
+        DanmakuSetting.addFontTypefaceListener(danmakuFontTypefaceListener);
     }
 
     public void release() {
         resetKnownDuration();
         mediaSession.beforeRelease();
         PlayerSetting.clearActivePlayer();
+        timeshift.clear();
+        stopSubtitlePlayback();
+        translationListeners.clear();
+        liveSubtitleOverlay.unbind(null);
+        var listeners = playbackTraceListeners;
+        if (listeners != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) listeners.clear();
+            else App.post(listeners::clear);
+        }
         mpvVideoOutputRecovery.clear();
         prepareSeq++;
         exoSpeedRestoreState.clear();
@@ -489,8 +548,11 @@ public class PlayerManager implements ParseCallback {
         mpvResourceSystemRegistration.close();
         playbackExperimentRegistration.close();
         stopNativeAudioSession();
+        DanmakuSetting.removeFontTypefaceListener(danmakuFontTypefaceListener);
         clearDanmaku("release");
+        danmakuTimeOffsetListeners.clear();
         releaseLiveDanmakuSession();
+        releaseSpiderDanmakuSession();
         liveDanmakuBatcher.release();
         App.removeCallbacks(liveDanmakuMetricsRunnable);
         if (danmakuController != null) danmakuController.setListener(null);
@@ -587,12 +649,268 @@ public class PlayerManager implements ParseCallback {
         return player;
     }
 
+    public TimeshiftPlayback getTimeshift() {
+        return timeshift;
+    }
+
     public ExoAssSession getAssSession() {
         return engine instanceof ExoPlayerEngine exo ? exo.getAssSession() : null;
     }
 
-    public com.fongmi.android.tv.player.exo.subtitle.ExoSubtitleSession getSubtitleSession() {
+    public ExoSubtitleSession getSubtitleSession() {
         return engine instanceof ExoPlayerEngine exo ? exo.getSubtitleSession() : null;
+    }
+
+    public LiveSubtitleOverlay getLiveSubtitleOverlay() {
+        return liveSubtitleOverlay;
+    }
+
+    public boolean startWholeSubtitleTranslation(SubtitleSource source, String language) {
+        if (!isSubtitlePlaybackActive() || !SubtitleTranslation.supports(source) || TextUtils.isEmpty(language)) return false;
+        stopSubtitleTranslation();
+        TranslationSession session = new TranslationSession(false, false);
+        translationSession = session;
+        boolean started = subtitleTranslation.start(source, language, source.label(), session::isCurrent,
+                new SubtitleTranslation.Callback() {
+                    @Override
+                    public void onProgress(SubtitleTranslation.Progress progress, @Nullable SubtitleTranslationSetting.Service service) {
+                        session.post(PlayerManager.this::notifySubtitleTranslationListeners);
+                    }
+
+                    @Override
+                    public void onComplete(SubtitleTranslation.TranslatedTrack track) {
+                        if (!session.isCurrent()) return;
+                        // The engine pins its file only until this worker callback returns.
+                        try {
+                            SubtitleTranslation.TranslatedTrack copy = archiveTranslation(track);
+                            App.post(() -> {
+                                if (!session.isCurrent()) {
+                                    SubtitleArchive.release(copy.file());
+                                    return;
+                                }
+                                translationSession = null;
+                                releaseLastTranslatedSubtitle();
+                                lastTranslatedSubtitle = copy;
+                                String mime = TextUtils.isEmpty(copy.mimeType()) ? MimeTypes.TEXT_VTT : copy.mimeType();
+                                String label = TextUtils.isEmpty(copy.label()) ? copy.file().getName() : copy.label();
+                                String lang = copy.language() == null ? "" : copy.language();
+                                setSub(Sub.from(label, copy.file().getAbsolutePath(), lang, mime));
+                                notifySubtitleTranslationListeners();
+                            });
+                        } catch (IOException | RuntimeException error) {
+                            onError(ResUtil.getString(R.string.error_subtitle_add));
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        session.post(() -> {
+                            stopSubtitleTranslation();
+                            Notify.show(message);
+                        });
+                    }
+                });
+        if (!started) translationSession = null;
+        notifySubtitleTranslationListeners();
+        return started;
+    }
+
+    private static SubtitleTranslation.TranslatedTrack archiveTranslation(SubtitleTranslation.TranslatedTrack track) throws IOException {
+        if (track == null || track.file() == null || !track.file().isFile()) {
+            throw new IOException("Missing translated subtitle");
+        }
+        File directory = Path.cache("subtitle/translation-player");
+        if (Files.isSymbolicLink(directory.getParentFile().toPath()) || Files.isSymbolicLink(directory.toPath())) {
+            throw new IOException("Invalid subtitle archive");
+        }
+        Files.createDirectories(directory.toPath());
+        String extension = MimeTypes.TEXT_SSA.equals(track.mimeType()) ? ".ass" : ".vtt";
+        File file = new File(directory, UUID.randomUUID() + extension);
+        // Pin the unique destination before it becomes visible to concurrent archive pruning.
+        SubtitleArchive.retain(file);
+        try {
+            Files.copy(track.file().toPath(), file.toPath());
+            return new SubtitleTranslation.TranslatedTrack(file, track.mimeType(), track.label(), track.language());
+        } catch (IOException | RuntimeException error) {
+            SubtitleArchive.release(file);
+            try { Files.deleteIfExists(file.toPath()); } catch (IOException ignored) { }
+            throw error;
+        }
+    }
+
+    public boolean startLiveSubtitleTranslation(boolean secondary, String language) {
+        if (!canLiveTranslateSubtitle(secondary) || TextUtils.isEmpty(language) || player == null) return false;
+        stopSubtitleTranslation();
+        TranslationSession session = new TranslationSession(true, secondary);
+        translationSession = session;
+        if (player instanceof MpvPlayer mpv) {
+            mpv.observeSubtitleText(secondary, session::accept);
+            session.input = mpv.getCurrentSubtitleText(secondary);
+        } else if (secondary) {
+            ExoSubtitleSession subtitles = getSubtitleSession();
+            if (subtitles == null) { stopSubtitleTranslation(); return false; }
+            subtitles.setSecondaryCueListener(session::accept);
+            session.input = subtitles.getCurrentSecondaryText();
+        } else {
+            CueGroup cues = player.getCurrentCues();
+            session.input = cues == null ? "" : ExoSubtitleSession.extractPlainText(cues.cues);
+        }
+        boolean started = liveSubtitleTranslation.start(language, session::isCurrent, () -> session.input,
+                session::display, () -> session.post(() -> {
+                    if (liveSubtitleTranslation.isRunning()) notifySubtitleTranslationListeners();
+                    else stopSubtitleTranslation();
+                }), message -> session.post(() -> {
+                    if (!liveSubtitleTranslation.isRunning()) stopSubtitleTranslation();
+                    Notify.show(message);
+                }));
+        if (!started) stopSubtitleTranslation();
+        return started;
+    }
+
+    public boolean setLiveSubtitleTranslationLanguage(String language) {
+        TranslationSession session = translationSession;
+        if (!isLiveSubtitleTranslationRunning() || language == null) return false;
+        String trimmed = language.trim();
+        if (trimmed.isEmpty()) return false;
+        if (!trimmed.equals(liveSubtitleTranslation.getLanguage())) session.revision++;
+        return liveSubtitleTranslation.setLanguage(trimmed);
+    }
+
+    public void stopSubtitleTranslation() {
+        TranslationSession session = translationSession;
+        if (session == null) return;
+        translationSession = null;
+        subtitleTranslation.cancel();
+        liveSubtitleTranslation.cancel();
+        if (session.live) {
+            if (session.player instanceof MpvPlayer mpv) mpv.observeSubtitleText(session.secondary, null);
+            else if (session.secondary && session.subtitles != null) session.subtitles.setSecondaryCueListener(null);
+        }
+        liveSubtitleOverlay.clear();
+        notifySubtitleTranslationListeners();
+    }
+
+    private void resetSubtitleTranslation() {
+        boolean hadResult = lastTranslatedSubtitle != null;
+        releaseLastTranslatedSubtitle();
+        if (translationSession != null) stopSubtitleTranslation();
+        else {
+            liveSubtitleOverlay.clear();
+            if (hadResult) notifySubtitleTranslationListeners();
+        }
+    }
+
+    private void releaseLastTranslatedSubtitle() {
+        if (lastTranslatedSubtitle != null) SubtitleArchive.release(lastTranslatedSubtitle.file());
+        lastTranslatedSubtitle = null;
+    }
+
+    public boolean isWholeSubtitleTranslationRunning() {
+        TranslationSession session = translationSession;
+        return session != null && !session.live && session.isCurrent();
+    }
+
+    public boolean isLiveSubtitleTranslationRunning() {
+        TranslationSession session = translationSession;
+        return session != null && session.live && session.isCurrent() && liveSubtitleTranslation.isRunning();
+    }
+
+    public boolean hasActiveSubtitleTranslation() {
+        return isWholeSubtitleTranslationRunning() || isLiveSubtitleTranslationRunning();
+    }
+
+    public @Nullable SubtitleTranslation.Progress getSubtitleTranslationProgress() {
+        return isWholeSubtitleTranslationRunning() ? subtitleTranslation.getProgress() : null;
+    }
+
+    public @Nullable SubtitleTranslationSetting.Service getActiveSubtitleTranslationService() {
+        if (isWholeSubtitleTranslationRunning()) return subtitleTranslation.getActiveService();
+        return isLiveSubtitleTranslationRunning() ? liveSubtitleTranslation.getActiveService() : null;
+    }
+
+    public @Nullable String getLiveSubtitleTranslationLanguage() {
+        return isLiveSubtitleTranslationRunning() ? liveSubtitleTranslation.getLanguage() : null;
+    }
+
+    public @Nullable SubtitleTranslation.TranslatedTrack getLastTranslatedSubtitle() {
+        return lastTranslatedSubtitle;
+    }
+
+    public boolean canLiveTranslateSubtitle(boolean secondary) {
+        if (!isSubtitlePlaybackActive() || engine == null || player == null || !(isExo() || player instanceof MpvPlayer)) return false;
+        if (secondary && !supportsSecondarySubtitle()) return false;
+        if (secondary && !(player instanceof MpvPlayer) && getSubtitleSession() == null) return false;
+        Tracks tracks = getCurrentTracks();
+        if (tracks == null) return false;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                Format format = group.getTrackFormat(i);
+                String mime = MimeTypes.APPLICATION_MEDIA3_CUES.equals(format.sampleMimeType) ? format.codecs : format.sampleMimeType;
+                if (MimeTypes.APPLICATION_PGS.equals(mime) || MimeTypes.APPLICATION_VOBSUB.equals(mime)
+                        || MimeTypes.APPLICATION_DVBSUBS.equals(mime)
+                        || (mime != null && mime.startsWith("image/"))) continue;
+                if (secondary ? isSecondarySubtitleSelected(format) : isPrimarySubtitleSelected(format)) return true;
+            }
+        }
+        return false;
+    }
+
+    public void addSubtitleTranslationListener(Runnable listener) {
+        if (listener != null) translationListeners.addIfAbsent(listener);
+    }
+
+    public void removeSubtitleTranslationListener(Runnable listener) {
+        translationListeners.remove(listener);
+    }
+
+    private void notifySubtitleTranslationListeners() {
+        if (translationListeners.isEmpty()) return;
+        for (Runnable listener : translationListeners) {
+            if (Looper.myLooper() == Looper.getMainLooper()) listener.run();
+            else App.post(() -> { if (translationListeners.contains(listener)) listener.run(); });
+        }
+    }
+
+    private final class TranslationSession {
+        final Player player = PlayerManager.this.player;
+        final ExoSubtitleSession subtitles = getSubtitleSession();
+        final PlaySpec owner = spec;
+        final String playbackId = getSubtitlePlaybackId();
+        final boolean live;
+        final boolean secondary;
+        volatile String input = "";
+        volatile long revision;
+
+        TranslationSession(boolean live, boolean secondary) {
+            this.live = live;
+            this.secondary = secondary;
+        }
+
+        boolean isCurrent() {
+            return translationSession == this && owner == spec && player == PlayerManager.this.player
+                    && playbackId.equals(getSubtitlePlaybackId()) && isSubtitlePlaybackActive();
+        }
+
+        void accept(String text) {
+            if (!isCurrent() || input.equals(text)) return;
+            revision++;
+            input = text;
+            liveSubtitleTranslation.onInputChanged();
+        }
+
+        void display(String text) {
+            long expected = revision;
+            post(() -> {
+                if (expected == revision) liveSubtitleOverlay.setText(text);
+            });
+        }
+
+        void post(Runnable action) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                if (isCurrent()) action.run();
+            } else App.post(() -> { if (isCurrent()) action.run(); });
+        }
     }
 
     public Tracks getCurrentTracks() {
@@ -630,6 +948,62 @@ public class PlayerManager implements ParseCallback {
         return next != null && exo.appendVodPlaylistItem(next, mediaId, lease) ? next : null;
     }
 
+    public boolean preloadOffsetVod(
+            String targetKey,
+            String mediaId,
+            Result result,
+            com.fongmi.android.tv.api.SiteApi.PreparedVodPlayer prepared,
+            MediaMetadata metadata,
+            long startPositionMs,
+            long targetBufferMs,
+            long createdAtMs,
+            boolean fromLoopback) {
+        if (!(engine instanceof ExoPlayerEngine exo) || result == null || prepared == null) return false;
+        PlaySpec next = createPreparedVodSpec(result, metadata);
+        if (next == null) return false;
+        return exo.preloadOffsetVod(targetKey, mediaId, next, result, prepared,
+                startPositionMs, targetBufferMs, createdAtMs, fromLoopback);
+    }
+
+    public void setOffsetPreloadLoadingAllowed(boolean allowed) {
+        if (engine instanceof ExoPlayerEngine exo) exo.setOffsetPreloadLoadingAllowed(allowed);
+    }
+
+    public void cancelOffsetPreloadVod() {
+        if (engine instanceof ExoPlayerEngine exo) exo.cancelOffsetPreloadVod();
+    }
+
+    public boolean hasOffsetPreloadedVod(@Nullable String targetKey) {
+        return engine instanceof ExoPlayerEngine exo && exo.hasOffsetPreloadedVod(targetKey);
+    }
+
+    public long peekOffsetPreloadDurationMs(@Nullable String mediaId) {
+        return engine instanceof ExoPlayerEngine exo ? exo.peekOffsetPreloadDurationMs(mediaId) : C.TIME_UNSET;
+    }
+
+    @Nullable
+    public com.fongmi.android.tv.player.exo.ExoOffsetPreloader.Slot activateOffsetPreloadedVod(
+            String targetKey,
+            long startPositionMs,
+            MediaMetadata metadata) {
+        if (!(engine instanceof ExoPlayerEngine exo)) return null;
+        var slot = exo.activateOffsetPreloadedVod(targetKey, startPositionMs, true);
+        if (slot == null) return null;
+        resetDanmakuTimeOffset();
+        spec = slot.spec();
+        if (metadata != null) spec.setMetadata(metadata);
+        bindPlaybackTrace();
+        preparedItemGeneration++;
+        notifyPlaybackTraceListeners();
+        initTrack = false;
+        playWhenReady = true;
+        applySubtitleStyle();
+        startNativeAudioSession(true);
+        App.removeCallbacks(runnable);
+        App.post(runnable, Constant.TIMEOUT_PLAY);
+        return slot;
+    }
+
     public PlaySpec createPreparedVodSpec(Result result, MediaMetadata metadata) {
         if (spec == null || result == null) return null;
         PlaySpec next = PlaySpec.from(result, spec.getKey(), metadata);
@@ -641,14 +1015,22 @@ public class PlayerManager implements ParseCallback {
 
     public com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult advancePreparedVod(
             PlaySpec next, String mediaId, @Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
+        return advancePreparedVod(next, mediaId, transport, 0L);
+    }
+
+    public com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult advancePreparedVod(
+            PlaySpec next, String mediaId, @Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport, long startPositionMs) {
         if (engine == null || next == null || mediaId == null
                 || engine instanceof MpvPlayerEngine && mpvVulkanOpenGlFallbackForItem)
             return com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.REJECTED;
-        var result = engine.advancePreparedVod(next, mediaId, transport);
+        var result = engine.advancePreparedVod(next, mediaId, transport, startPositionMs);
         if (result == com.fongmi.android.tv.player.engine.PlayerEngine.VodAdvanceResult.STARTED) {
+            resetDanmakuTimeOffset();
             beginPreparedMpvItem();
             spec = next;
             bindPlaybackTrace();
+            preparedItemGeneration++;
+            notifyPlaybackTraceListeners();
             initTrack = false;
             applySubtitleStyle();
         }
@@ -660,15 +1042,20 @@ public class PlayerManager implements ParseCallback {
         boolean committed = engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv ? mpv.commitProtectedVod(next, mediaId)
                 : engine.commitVodPlaylistItem(next, mediaId);
         if (!committed) return false;
+        resetDanmakuTimeOffset();
         beginPreparedMpvItem();
         spec = next;
         bindPlaybackTrace();
+        preparedItemGeneration++;
+        notifyPlaybackTraceListeners();
         initTrack = false;
         applySubtitleStyle();
         return true;
     }
 
     private void beginPreparedMpvItem() {
+        resetSubtitleTranslation();
+        releaseSubtitles();
         if (!(engine instanceof MpvPlayerEngine)) return;
         if (engine.isHard()) mpvSoftwareFallback.restoreHardwareForNewItem();
         mpvSoftwareFallback.beginItem();
@@ -681,7 +1068,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void applyPreparedVodDanmaku(Result result) {
-        if (isCurrentVodResult(result)) setDanmakus(result.getDanmaku());
+        if (isCurrentVodResult(result)) setDanmakus(DanmakuSetting.isLoad() ? spec.getDanmakus() : Collections.emptyList());
     }
 
     public boolean isCurrentVodResult(Result result) {
@@ -689,7 +1076,63 @@ public class PlayerManager implements ParseCallback {
     }
 
     public String getPlaybackTraceId() {
-        return playbackTrace.current();
+        return playbackTrace == null ? "" : playbackTrace.current();
+    }
+
+    public void addPlaybackTraceListener(Runnable listener) {
+        if (listener == null) return;
+        if (playbackTraceListeners == null) {
+            synchronized (this) {
+                if (playbackTraceListeners == null) playbackTraceListeners = new java.util.concurrent.CopyOnWriteArraySet<>();
+            }
+        }
+        playbackTraceListeners.add(listener);
+    }
+
+    public void removePlaybackTraceListener(Runnable listener) {
+        var listeners = playbackTraceListeners;
+        if (listeners != null && listener != null) listeners.remove(listener);
+    }
+
+    public boolean isSubtitlePlaybackActive() {
+        return !playbackStopped && !isReleased() && !isEmpty();
+    }
+
+    public String getSubtitlePlaybackId() {
+        return getPlaybackTraceId() + ":" + preparedItemGeneration;
+    }
+
+    private void notifyPlaybackTraceListeners() {
+        var listeners = playbackTraceListeners;
+        if (listeners == null || listeners.isEmpty()) return;
+        for (Runnable listener : listeners) {
+            if (Looper.myLooper() == Looper.getMainLooper()) listener.run();
+            else App.post(() -> { if (listeners.contains(listener)) listener.run(); });
+        }
+    }
+
+    private void stopSubtitlePlayback() {
+        playbackStopped = true;
+        resetSubtitleTranslation();
+        subtitleSelectionRevision++;
+        if (engine != null) engine.cancelPendingSubtitleSelection();
+        if (subtitleReload != null) prepareSeq++;
+        releaseSubtitles();
+        notifyPlaybackTraceListeners();
+    }
+
+    private void releaseSubtitles() {
+        Set<File> retained = retainedSubtitles();
+        retained.forEach(SubtitleArchive::release);
+        retained.clear();
+        subtitleOwner = null;
+        subtitleReload = null;
+        pendingSecondarySubtitle = null;
+    }
+
+    private Set<File> retainedSubtitles() {
+        if (retainedSubtitles == null) retainedSubtitles = new HashSet<>();
+        return retainedSubtitles;
     }
 
     public PlaybackAutoContext getPlaybackAutoContext() {
@@ -965,12 +1408,16 @@ public class PlayerManager implements ParseCallback {
      * 是这个门面上唯一残留的第三态窗口；本轮只记录，不改其语义。
      */
     public boolean isLive() {
-        return engine != null && engine.isLive();
+        return timeshift.isActive() || (engine != null && engine.isLive());
     }
 
     /** 与 {@code isLive()} 互补；引擎尚未就绪时两者同为 {@code false}，详见 {@code isLive()}。 */
     public boolean isVod() {
-        return engine != null && engine.isVod();
+        return !timeshift.isActive() && engine != null && engine.isVod();
+    }
+
+    public boolean canSeek() {
+        return timeshift.isActive() || (player != null && !isLive() && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM));
     }
 
     public boolean haveTrack(int type) {
@@ -994,15 +1441,17 @@ public class PlayerManager implements ParseCallback {
     }
 
     public int getVideoWidth() {
-        return videoSize == null ? 0 : videoSize.width;
+        VideoSize size = player == null ? null : player.getVideoSize();
+        return size == null ? 0 : size.width;
     }
 
     public int getVideoHeight() {
-        return videoSize == null ? 0 : videoSize.height;
+        VideoSize size = player == null ? null : player.getVideoSize();
+        return size == null ? 0 : size.height;
     }
 
     public long getPosition() {
-        return getProgressPosition(player);
+        return timeshift.isActive() ? timeshift.getPosition() : getProgressPosition(player);
     }
 
     public static long getProgressPosition(Player player) {
@@ -1021,6 +1470,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getBufferedDuration() {
+        if (timeshift.isActive()) return Math.max(0, timeshift.getBufferedPosition() - getPosition());
         return Math.max(0, getEffectiveBufferedPosition() - getPosition());
     }
 
@@ -1038,6 +1488,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public int getBufferedPercentage() {
+        if (timeshift.isActive()) {
+            long duration = getDuration();
+            if (duration <= 0) return 100;
+            return Math.max(0, Math.min(100, androidx.media3.common.util.Util.percentInt(timeshift.getBufferedPosition(), duration)));
+        }
         if (!isExo()) return player.getBufferedPercentage();
         long duration = player.getDuration();
         if (duration == 0) return 100;
@@ -1163,6 +1618,17 @@ public class PlayerManager implements ParseCallback {
         return engine != null && engine.isPrimarySubtitleSelected(format);
     }
 
+    public SubtitleSelection getSubtitleSelection() {
+        String playbackId = getSubtitlePlaybackId();
+        long revision = subtitleSelectionRevision + secondarySubtitleRevision;
+        if (isSubtitlePlaybackActive()) {
+            if (player instanceof MpvPlayer mpv) return mpv.getSubtitleSelection(playbackId, revision);
+            if (isExo()) return SubtitleSelection.fromExo(player, playbackId, revision, getCurrentMediaItem(),
+                    getCurrentTracks(), this::isPrimarySubtitleSelected, this::isSecondarySubtitleSelected);
+        }
+        return new SubtitleSelection(player, playbackId, revision, null, null);
+    }
+
     public String getAudioPassThroughText() {
         if (!PlayerSetting.isAudioPassThrough(playerType)) return "关";
         if (!isMpv()) return "开";
@@ -1172,6 +1638,7 @@ public class PlayerManager implements ParseCallback {
 
     public void setSubtitleStyle(float textSize, float position) {
         if (engine != null) engine.setSubtitleStyle(textSize, position);
+        liveSubtitleOverlay.applyStyle();
     }
 
     public void setVideoAspect(float aspectRatio, boolean stretch) {
@@ -1497,7 +1964,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public long getDuration() {
-        return player.getDuration();
+        return timeshift.isActive() ? timeshift.getDuration() : player.getDuration();
     }
 
     /**
@@ -1549,6 +2016,8 @@ public class PlayerManager implements ParseCallback {
         return Util.timeMs(resolveDuration());
     }
 
+    private record SubtitleReload(PlaySpec owner, Sub sub, File pin, boolean inserted, long position, Track secondary) {}
+
     public void setSub(Sub sub) {
         setSub(sub, false);
     }
@@ -1562,7 +2031,7 @@ public class PlayerManager implements ParseCallback {
      * 语言标签不合法或残留的禁用轨都会让选轨落空，界面却已经提示「已匹配」。
      */
     public void setSub(Sub sub, boolean expectSelected) {
-        if (sub == null || sub.isEmpty() || spec == null) {
+        if (sub == null || sub.isEmpty() || spec == null || engine == null || !isSubtitlePlaybackActive()) {
             if (expectSelected) notifySubtitleApplyResult(false);
             return;
         }
@@ -1573,19 +2042,107 @@ public class PlayerManager implements ParseCallback {
         } else {
             clearPendingSubtitleApply();
         }
-        Track.delete(getKey(), C.TRACK_TYPE_TEXT);
-        engine.resetTrack(C.TRACK_TYPE_TEXT);
-        spec.setSub(sub);
-        // 这里是本地文件、在线搜索、AI 翻译、局域网推送四条路径的唯一收口，
-        // 一处上报就够，不需要在各 UI 入口分别接线。集地址由宿主从自己的
-        // History 里取，PlayerManager 不掺和历史记录的事。
-        callback.onSubtitleSelected(sub);
+        stopSubtitleTranslation();
+        engine.cancelPendingSubtitleSelection();
+        PlaySpec current = spec;
+        String playbackId = getSubtitlePlaybackId();
+        long revision = ++subtitleSelectionRevision;
+        File file = new File(sub.getUrl());
+        File pin = file.isAbsolute() && retainedSubtitles().add(file) ? file : null;
+        if (pin != null) SubtitleArchive.retain(pin);
+        subtitleOwner = current;
         boolean automaticOutput = MpvPerformanceSetting.getOutputMode() == MpvPerformanceSetting.OUTPUT_AUTO;
-        if (MpvAutoOutputPolicy.shouldLeaveSurfaceDirectForSubtitle(automaticOutput, isMpvSurfaceDirect(), true, false)) {
-            resetMpvOutputEvaluationState();
-            rebuildAndRestartMpv(false, "external-subtitle-selected");
-        } else {
-            restartCurrentItemWithState();
+        boolean leaveSurfaceDirect = MpvAutoOutputPolicy.shouldLeaveSurfaceDirectForSubtitle(automaticOutput, isMpvSurfaceDirect(), true, false);
+        if (!leaveSurfaceDirect) {
+            PlayerEngine.SubtitleAddition addition = engine.addSubtitle(sub, added -> {
+                if (spec != current || !playbackId.equals(getSubtitlePlaybackId())
+                        || subtitleSelectionRevision != revision || !isSubtitlePlaybackActive()) {
+                    releaseSubtitlePin(pin);
+                    return;
+                }
+                if (added) {
+                    if (App.get() != null) Track.delete(getKey(), C.TRACK_TYPE_TEXT);
+                    current.setSub(sub);
+                    mpvExplicitSubtitlePreference = true;
+                    if (callback != null) {
+                        callback.onSubtitleSelected(sub);
+                        callback.onTracksChanged();
+                    }
+                    if (expectSelected && pendingSubtitleApply == sub) resolvePendingSubtitleApply();
+                } else {
+                    releaseSubtitlePin(pin);
+                    if (expectSelected && pendingSubtitleApply == sub) notifySubtitleApplyResult(false);
+                    Notify.show(R.string.error_subtitle_add);
+                }
+            });
+            if (addition == PlayerEngine.SubtitleAddition.SUBMITTED) return;
+            if (addition == PlayerEngine.SubtitleAddition.REJECTED) {
+                releaseSubtitlePin(pin);
+                if (expectSelected && pendingSubtitleApply == sub) notifySubtitleApplyResult(false);
+                Notify.show(R.string.error_subtitle_add);
+                return;
+            }
+        }
+        if (App.get() != null) Track.delete(getKey(), C.TRACK_TYPE_TEXT);
+        engine.resetTrack(C.TRACK_TYPE_TEXT);
+        long position = isVod() ? getPosition() : C.TIME_UNSET;
+        Track secondary = currentSecondarySubtitle();
+        boolean inserted = current.getSubs() == null || !current.getSubs().contains(sub);
+        SubtitleReload reload = new SubtitleReload(current, sub, pin, inserted, position, secondary);
+        subtitleReload = reload;
+        try {
+            current.setSub(sub);
+            // 这里是本地文件、在线搜索、AI 翻译、局域网推送四条路径的唯一收口，
+            // 一处上报就够，不需要在各 UI 入口分别接线。集地址由宿主从自己的
+            // History 里取，PlayerManager 不掺和历史记录的事。
+            if (callback != null) callback.onSubtitleSelected(sub);
+            if (leaveSurfaceDirect) {
+                mpvExplicitSubtitlePreference = true;
+                skipPersistedTextTrackRestore = true;
+                pendingSecondarySubtitle = secondary;
+                subtitleReload = null;
+                resetMpvOutputEvaluationState();
+                if (!rebuildAndRestartMpv(false, "external-subtitle-selected")) {
+                    subtitleReload = reload;
+                    rollbackSubtitle(reload);
+                }
+            } else if (playbackTrace != null) {
+                setMediaItem();
+            } else {
+                subtitleReload = null;
+            }
+        } catch (RuntimeException e) {
+            rollbackSubtitle(reload);
+            throw e;
+        }
+    }
+
+    private void releaseSubtitlePin(@Nullable File pin) {
+        if (pin != null && retainedSubtitles().remove(pin)) SubtitleArchive.release(pin);
+    }
+
+    private Track currentSecondarySubtitle() {
+        if (!supportsSecondarySubtitle()) return null;
+        for (Tracks.Group group : getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                Format format = group.getTrackFormat(i);
+                if (!isSecondarySubtitleSelected(format)) continue;
+                Track track = new Track(C.TRACK_TYPE_TEXT, format.label, PlayerHelper.describeFormat(format));
+                track.setSelected(true);
+                return track;
+            }
+        }
+        return pendingSecondarySubtitle;
+    }
+
+    private void rollbackSubtitle(SubtitleReload reload) {
+        if (subtitleReload != reload) return;
+        subtitleReload = null;
+        pendingSecondarySubtitle = null;
+        if (reload.pin() != null && retainedSubtitles().remove(reload.pin())) SubtitleArchive.release(reload.pin());
+        if (reload.inserted() && reload.owner().getSubs() != null && reload.owner().getSubs().contains(reload.sub())) {
+            reload.owner().getSubs().remove(reload.sub());
         }
     }
 
@@ -1766,6 +2323,9 @@ public class PlayerManager implements ParseCallback {
             configureDanmakuController(controller);
             return;
         }
+        long ownerToken = nextDanmakuSourceOwnerToken();
+        stopSpiderDanmakuSession("controller_rebind");
+        stopLiveDanmakuSession("controller_rebind");
         if (danmakuController != null) {
             danmakuController.setListener(null);
             danmakuController.clearItems();
@@ -1774,12 +2334,75 @@ public class PlayerManager implements ParseCallback {
         if (danmakuController == null) return;
         configureDanmakuController(danmakuController);
         restoreDanmakuDataSource();
+        activateCurrentDanmakuSource(ownerToken);
+    }
+
+    public List<androidx.media3.ui.danmaku.Danmaku> getDanmakuItems() {
+        if (danmakuController == null || TextUtils.isEmpty(currentDanmakuUrl)
+                || !DanmakuUrlPolicy.classify(currentDanmakuUrl).isStatic()) {
+            return Collections.emptyList();
+        }
+        return danmakuController.getItems();
+    }
+
+    public long getDanmakuTimeOffsetMs() {
+        return danmakuTimeOffsetMs;
+    }
+
+    public void setDanmakuTimeOffsetMs(long offsetMs) {
+        long clamped = Math.max(-300_000L, Math.min(300_000L, offsetMs));
+        if (danmakuTimeOffsetMs == clamped) return;
+        danmakuTimeOffsetMs = clamped;
+        runDanmakuCallbackOnMain(() -> {
+            if (danmakuController != null) setDanmakuConfig(DanmakuSetting.getConfig());
+            notifyDanmakuTimeOffsetListeners();
+        });
+    }
+
+    public void addDanmakuTimeOffsetListener(LongConsumer listener) {
+        if (listener == null || !danmakuTimeOffsetListeners.addIfAbsent(listener)) return;
+        runDanmakuCallbackOnMain(() -> {
+            if (danmakuTimeOffsetListeners.contains(listener)) listener.accept(danmakuTimeOffsetMs);
+        });
+    }
+
+    public void removeDanmakuTimeOffsetListener(LongConsumer listener) {
+        if (listener != null) danmakuTimeOffsetListeners.remove(listener);
+    }
+
+    public DanmakuConfig getDanmakuConfig() {
+        return DanmakuSetting.getConfig().buildUpon().setTimeOffsetMs(danmakuTimeOffsetMs).build();
+    }
+
+    private void notifyDanmakuTimeOffsetListeners() {
+        runDanmakuCallbackOnMain(() -> {
+            long current = danmakuTimeOffsetMs;
+            for (LongConsumer listener : danmakuTimeOffsetListeners) listener.accept(current);
+        });
+    }
+
+    private static void runDanmakuCallbackOnMain(Runnable callback) {
+        if (Looper.myLooper() == Looper.getMainLooper()) callback.run();
+        else App.post(callback);
+    }
+
+    private void onDanmakuTypefaceLoaded(String fontKey, Typeface typeface) {
+        if (typeface == null) return;
+        runDanmakuCallbackOnMain(() -> {
+            if (!TextUtils.equals(fontKey, DanmakuSetting.getFontKey()) || danmakuController == null) return;
+            DanmakuConfig current = danmakuController.getConfig();
+            if (current != null) danmakuController.setConfig(current.buildUpon().setTypeface(typeface).build());
+        });
+    }
+
+    private void resetDanmakuTimeOffset() {
+        setDanmakuTimeOffsetMs(0L);
     }
 
     private void configureDanmakuController(DanmakuController controller) {
         if (controller == null) return;
         controller.setOkHttpClient(OkHttp.player());
-        controller.setConfig(DanmakuSetting.getConfig());
+        controller.setConfig(getDanmakuConfig());
         controller.setEnabled(DanmakuSetting.isShow());
         controller.setListener(new DanmakuController.Listener() {
             @Override
@@ -1811,15 +2434,24 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setDanmakuConfig(DanmakuConfig config) {
-        if (danmakuController != null) danmakuController.setConfig(config);
+        if (danmakuController != null && config != null) {
+            danmakuController.setConfig(config.buildUpon().setTimeOffsetMs(danmakuTimeOffsetMs).build());
+        }
     }
 
     public void setDanmakuEnabled(boolean enabled) {
         if (danmakuController != null) danmakuController.setEnabled(enabled);
         if (!enabled) {
+            nextDanmakuSourceOwnerToken();
+            stopSpiderDanmakuSession("hidden");
             stopLiveDanmakuSession("hidden");
-        } else if (danmakuForeground && DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) {
-            connectLiveDanmakuSession(currentDanmakuUrl);
+        } else {
+            long ownerToken = nextDanmakuSourceOwnerToken();
+            if (danmakuForeground && DanmakuSetting.isShow()) activateCurrentDanmakuSource(ownerToken);
+            else {
+                stopSpiderDanmakuSession("hidden");
+                stopLiveDanmakuSession("hidden");
+            }
         }
     }
 
@@ -1827,10 +2459,17 @@ public class PlayerManager implements ParseCallback {
         if (danmakuForeground == foreground) return;
         danmakuForeground = foreground;
         if (!foreground) {
+            nextDanmakuSourceOwnerToken();
+            stopSpiderDanmakuSession("background");
             stopLiveDanmakuSession("background");
             discardLiveDanmakuPending();
-        } else if (DanmakuSetting.isShow() && DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) {
-            connectLiveDanmakuSession(currentDanmakuUrl);
+            if (danmakuController != null) danmakuController.clearLiveItems();
+        } else if (DanmakuSetting.isShow()) {
+            activateCurrentDanmakuSource(nextDanmakuSourceOwnerToken());
+        } else {
+            nextDanmakuSourceOwnerToken();
+            stopSpiderDanmakuSession("hidden");
+            stopLiveDanmakuSession("hidden");
         }
     }
 
@@ -2219,7 +2858,12 @@ public class PlayerManager implements ParseCallback {
      * 免得无关操作中断正在进行的字幕匹配。
      */
     public void setTrack(List<Track> tracks) {
-        if (tracks != null && containsSubtitleTrack(tracks)) clearPendingSubtitleApply();
+        if (tracks != null && containsSubtitleTrack(tracks)) {
+            clearPendingSubtitleApply();
+            stopSubtitleTranslation();
+            subtitleSelectionRevision++;
+            if (engine != null) engine.cancelPendingSubtitleSelection();
+        }
         applyTrackSelection(tracks);
     }
 
@@ -2238,6 +2882,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void setSecondarySubtitleTrack(Track track) {
+        stopSubtitleTranslation();
+        secondarySubtitleRevision++;
         if (track != null && !track.isDisabled()
                 && engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
             mpv.retainSubtitleSurfaceForCurrentItem();
@@ -2245,19 +2891,34 @@ public class PlayerManager implements ParseCallback {
         if (engine != null) engine.setSecondarySubtitleTrack(track);
     }
 
+    /** Ensures the next user-selected episode starts despite the separate auto-advance preference. */
+    public void requestManualEpisodeStart() {
+        manualEpisodeStartExpiresAt = SystemClock.elapsedRealtime() + 60_000L;
+    }
+
+    private boolean consumeManualEpisodeStart(boolean requestedPlayWhenReady) {
+        long expiresAt = manualEpisodeStartExpiresAt;
+        manualEpisodeStartExpiresAt = 0;
+        return requestedPlayWhenReady || expiresAt > 0 && SystemClock.elapsedRealtime() <= expiresAt;
+    }
+
     public void play() {
         startNativeAudioSession(true);
         player.play();
+        timeshift.onPlaybackPlayStateChanged(true, player.isPlaying());
     }
 
     public void pause() {
         invalidatePlaybackProfileAssessments(
                 PlaybackProfileAbCoordinator.InvalidationReason.PAUSED);
         player.pause();
+        timeshift.onPlaybackPlayStateChanged(false, false);
         stopNativeAudioSession();
     }
 
     public void stop() {
+        timeshift.clear();
+        stopSubtitlePlayback();
         stopNativeAudioSession();
         clearDanmaku("stop");
         engine.stop();
@@ -2265,6 +2926,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clearMediaItems() {
+        timeshift.clear();
+        stopSubtitlePlayback();
         engine.cancelPendingPrepare();
         stopNativeAudioSession();
         clearDanmaku("clear_media_items");
@@ -2295,6 +2958,17 @@ public class PlayerManager implements ParseCallback {
 
     public void seekTo(long time) {
         mediaSession.beforeSeek(Math.max(0L, time));
+        if (timeshift.isActive()) {
+            nextEpisodeSeekPending = true;
+            long now = SystemClock.elapsedRealtime();
+            invalidatePlaybackProfileAssessments(PlaybackProfileAbCoordinator.InvalidationReason.USER_SEEK);
+            rtspLiveLagController.onUserSeek(playbackAutoSession, now);
+            ijkRealtimeRecoveryController.onUserSeek(playbackAutoSession, now);
+            ijkDecodePressureController.onUserSeek(playbackAutoSession, now);
+            resetNetworkProtectionSession("user-seek");
+            timeshift.seekTo(time);
+            return;
+        }
         nextEpisodeSeekPending = true;
         long now = SystemClock.elapsedRealtime();
         invalidatePlaybackProfileAssessments(
@@ -2354,6 +3028,8 @@ public class PlayerManager implements ParseCallback {
 
     public void clear() {
         resetKnownDuration();
+        timeshift.clear();
+        stopSubtitlePlayback();
         prepareSeq++;
         if (engine != null) engine.cancelPendingPrepare();
         lutApplySeq++;
@@ -2387,6 +3063,9 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void resetTrack() {
+        stopSubtitleTranslation();
+        subtitleSelectionRevision++;
+        if (engine != null) engine.cancelPendingSubtitleSelection();
         engine.resetTrack();
     }
 
@@ -2511,6 +3190,7 @@ public void resetTrack(int type) {
 
     public void switchDecode(PlaySpec freshSpec, long position, float speed, boolean repeat) {
         if (engine == null || player == null || freshSpec == null) return;
+        timeshift.clear();
         mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-fresh");
@@ -2523,6 +3203,7 @@ public void resetTrack(int type) {
         stopNativeAudioSession();
         engine.release();
         spec = freshSpec;
+        timeshift.start(spec);
         bindPlaybackTrace();
         hardDecodeSwitchRetryArmed = next == PlayerEngine.HARD;
         engine = buildEngine(playerType, next);
@@ -2531,13 +3212,14 @@ public void resetTrack(int type) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch decode fresh decode=%d position=%d spec=%s", next, position, debugSpec());
         callback.onPlayerRebuild(player, resetVideoSurface);
         setMediaItem(Constant.TIMEOUT_PLAY);
-        if (position > 0) seekTo(position);
+        if (position > 0 && !timeshift.isActive()) seekTo(position);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
     }
 
     public void switchDecode(Result result, String key, MediaMetadata metadata, boolean useParse, long position, float speed, boolean repeat) {
         if (engine == null || player == null || result == null || result.hasMsg() || result.getRealUrl().isEmpty()) return;
+        timeshift.clear();
         mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-result");
@@ -2561,15 +3243,17 @@ public void resetTrack(int type) {
             pendingSwitchSpeed = speed;
             pendingSwitchRepeat = repeat;
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch decode fresh parse decode=%d position=%d useParse=%s spec=%s", next, position, useParse, debugSpec());
             startParseJob(result, useParse);
         } else {
             spec = PlaySpec.from(result, key, metadata);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch decode fresh result decode=%d position=%d spec=%s", next, position, debugSpec());
             setMediaItem(Constant.TIMEOUT_PLAY);
-            if (position > 0) seekTo(position);
+            if (position > 0 && !timeshift.isActive()) seekTo(position);
             if (speed != 1f) setSpeed(speed);
             setRepeatOne(repeat);
         }
@@ -2638,6 +3322,7 @@ public void resetTrack(int type) {
     public void switchPlayer(int type, PlaySpec freshSpec, long position, float speed, boolean repeat) {
         kernelFallbackState.clear();
         if (engine == null || player == null || freshSpec == null) return;
+        timeshift.clear();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-player-fresh");
         type = PlayerSetting.sanitizePlayer(type);
@@ -2651,6 +3336,7 @@ public void resetTrack(int type) {
         playerType = type;
         PlayerSetting.putActivePlayer(type);
         spec = freshSpec;
+        timeshift.start(spec);
         bindPlaybackTrace();
         playWhenReady = wasPlayWhenReady;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player fresh type=%d position=%d spec=%s", type, position, debugSpec());
@@ -2658,7 +3344,7 @@ public void resetTrack(int type) {
         player = engine.getPlayer();
         callback.onPlayerRebuild(player, resetVideoSurface);
         setMediaItem(Constant.TIMEOUT_PLAY);
-        if (position > 0) seekTo(position);
+        if (position > 0 && !timeshift.isActive()) seekTo(position);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
     }
@@ -2669,6 +3355,7 @@ public void resetTrack(int type) {
         // 这里只会从用户主动选择内核的路径进入；清掉自动起播设置的会话覆盖，
         // 让后续取址/重建按用户刚选的内核走，而不是继续被旧覆盖拉回 IJK。
         PlayerSetting.clearRuntimePlayerOverride();
+        timeshift.clear();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-player-result");
         type = PlayerSetting.sanitizePlayer(type);
@@ -2695,15 +3382,17 @@ public void resetTrack(int type) {
             pendingSwitchSpeed = speed;
             pendingSwitchRepeat = repeat;
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player fresh parse type=%d position=%d useParse=%s spec=%s", type, position, useParse, debugSpec());
             startParseJob(result, useParse);
         } else {
             spec = PlaySpec.from(result, key, metadata);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player fresh result type=%d position=%d spec=%s", type, position, debugSpec());
             setMediaItem(Constant.TIMEOUT_PLAY);
-            if (position > 0) seekTo(position);
+            if (position > 0 && !timeshift.isActive()) seekTo(position);
             if (speed != 1f) setSpeed(speed);
             setRepeatOne(repeat);
         }
@@ -2761,6 +3450,7 @@ public void resetTrack(int type) {
         int previousDecode = engine == null ? -1 : engine.getDecode();
         prepareSeq++;
         resetLutRuntimeState("switch_player", true);
+        stopSubtitleTranslation();
         stopNativeAudioSession();
         engine.release();
         playerType = type;
@@ -2776,12 +3466,13 @@ public void resetTrack(int type) {
         // A Surface used by a CPU renderer stays connected after decoder release.
         // A different player needs a new Surface before its GPU/codec can connect.
         callback.onPlayerRebuild(player, true);
+        timeshift.onPlayerRestart();
         if (spec == null || spec.getUrl() == null) return;
         this.playWhenReady = wasPlayWhenReady;
         if (reparseForPlayerSwitch(position, speed, repeat)) return;
         if (notifyPrepare) setMediaItem(Constant.TIMEOUT_PLAY);
         else setMediaItemNow(Constant.TIMEOUT_PLAY, false);
-        if (position > 0) seekTo(position);
+        if (position > 0 && !timeshift.isActive()) seekTo(position);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
     }
@@ -2791,6 +3482,7 @@ public void resetTrack(int type) {
     }
 
     private void rebuildPlayer(boolean resetVideoSurface) {
+        stopSubtitleTranslation();
         stopNativeAudioSession();
         player = engine.rebuild(listener);
         restoreIjkStagedBufferConfig();
@@ -2803,6 +3495,7 @@ public void resetTrack(int type) {
         pendingLutPreview = false;
         waitingLutBeforePlay = false;
         callback.onPlayerRebuild(player, resetVideoSurface);
+        timeshift.onPlayerRestart();
     }
 
     private void applyMpvHlsInitialControl(
@@ -4614,7 +5307,6 @@ public void resetTrack(int type) {
         return evaluateIjkFirstFrameWatchdog(facts, sample, now);
     }
 
-
     private boolean evaluateIjkFirstFrameWatchdog(
             IjkRuntimeProfileController.Facts facts,
             IjkRuntimeProfileController.RuntimeSample sample,
@@ -4774,6 +5466,7 @@ public void resetTrack(int type) {
             App.removeCallbacks(networkProtectionRunnable);
             resetNetworkProtectionSession("ijk-runtime-fallback");
             resetLutRuntimeState("ijk_runtime_fallback", true);
+            stopSubtitleTranslation();
             stopNativeAudioSession();
             stopParse();
             engine.release();
@@ -4876,6 +5569,7 @@ public void resetTrack(int type) {
         }
         try {
             prepareSeq++;
+            stopSubtitleTranslation();
             stopNativeAudioSession();
             if (engine != null) engine.release();
             engine = replacement;
@@ -6031,9 +6725,12 @@ public void resetTrack(int type) {
         if (isExo()) {
             resetNetworkProtectionSession("performance-settings-changed");
             scheduleNetworkProtection(0);
-            if (engine instanceof ExoPlayerEngine exo
-                    && exo.requiresDv7Hdr10FallbackRebuild()) {
-                rebuildAndRestartExo("dv7-fallback-setting-changed");
+            if (engine instanceof ExoPlayerEngine exo) {
+                if (exo.requiresDv7Hdr10FallbackRebuild()) {
+                    rebuildAndRestartExo("dv7-fallback-setting-changed");
+                } else if (exo.requiresDecoderPrewarmingRebuild()) {
+                    rebuildAndRestartExo("decoder-prewarming-setting-changed");
+                }
             }
             return;
         }
@@ -6062,7 +6759,6 @@ public void resetTrack(int type) {
         boolean wasPlayWhenReady = player.getPlayWhenReady();
         prepareSeq++;
         App.removeCallbacks(runnable);
-        videoSize = null;
         initTrack = false;
         rebuildPlayer();
         playWhenReady = wasPlayWhenReady;
@@ -6100,7 +6796,6 @@ public void resetTrack(int type) {
             effectiveSurfaceDirectOverride = false;
         }
         mpv.setSurfaceDirectOverride(effectiveSurfaceDirectOverride);
-        videoSize = null;
         initTrack = false;
         rebuildPlayer();
         playWhenReady = wasPlayWhenReady;
@@ -6433,6 +7128,13 @@ public void resetTrack(int type) {
         return null;
     }
 
+    static List<Track> filterOutTextTracks(List<Track> tracks) {
+        if (tracks == null || tracks.isEmpty()) return Collections.emptyList();
+        List<Track> filtered = new ArrayList<>(tracks.size());
+        for (Track track : tracks) if (track != null && track.getType() != C.TRACK_TYPE_TEXT) filtered.add(track);
+        return filtered;
+    }
+
     private void restoreTrackSelection(List<Track> tracks) {
         if (tracks != null && !tracks.isEmpty()) engine.setTrack(tracks);
     }
@@ -6691,20 +7393,23 @@ public void resetTrack(int type) {
 
     public void start(PlaySpec spec, long timeout, boolean playWhenReady, long positionMs) {
         mediaSession.begin(0L);
+        timeshift.clear();
+        playWhenReady = consumeManualEpisodeStart(playWhenReady);
+        resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-start");
         this.spec = spec;
         restoreKernelForNewPlayback();
-        this.spec = spec;
         resetKnownDuration();
         clearPendingSubtitleApply();
         prepareIjkRuntimeForUserPlayback();
+        stopParse();
         clearPendingSwitchRestore();
         clearDanmaku("start");
-        this.spec = spec;
         if (SpiderDebug.isEnabled()) {
             com.fongmi.android.tv.bean.Drm drm = spec.getDrm();
             SpiderDebug.log("player", "start drm=%s scheme=%s forceKey=%s keyLen=%d", drm == null ? "none" : drm.getType(), drm == null ? "-" : drm.getUUID(), drm != null && drm.isForceKey(), drm == null || drm.getKey() == null ? 0 : drm.getKey().length());
         }
+        timeshift.start(spec);
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         mediaStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         prepareMpvOutputForNewItem();
@@ -6732,6 +7437,9 @@ public void resetTrack(int type) {
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata,
                       boolean playWhenReady, long positionMs) {
         mediaSession.begin(0L);
+        timeshift.clear();
+        playWhenReady = consumeManualEpisodeStart(playWhenReady);
+        resetDanmakuTimeOffset();
         endPlaybackTelemetrySession("replace-parse");
         resetKnownDuration();
         clearPendingSubtitleApply();
@@ -6743,6 +7451,7 @@ public void resetTrack(int type) {
         restoreKernelForNewPlayback();
         spec = newSpec;
         prepareIjkRuntimeForUserPlayback();
+        timeshift.start(spec);
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         mediaStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         prepareMpvOutputForNewItem();
@@ -6799,6 +7508,7 @@ public void resetTrack(int type) {
         stopParse();
         if (spec.isParseSource()) {
             spec = PlaySpec.fromParse(result, key, metadata, useParse);
+            timeshift.start(spec);
             bindPlaybackTrace();
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player reparse type=%d position=%d useParse=%s spec=%s", playerType, position, useParse, debugSpec());
             startParseJob(result, useParse);
@@ -6866,11 +7576,13 @@ public void resetTrack(int type) {
         }
         if (result.needParse()) {
             spec = PlaySpec.fromParse(result, key, metadata, false);
+            timeshift.start(spec);
             bindPlaybackTrace();
             startParseJob(result, false);
             return;
         }
         spec = PlaySpec.from(result, key, metadata);
+        timeshift.start(spec);
         bindPlaybackTrace();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "switch player refreshed direct spec=%s", debugSpec());
         setMediaItem(Constant.TIMEOUT_PLAY);
@@ -6883,7 +7595,7 @@ public void resetTrack(int type) {
         float speed = pendingSwitchSpeed;
         boolean repeat = pendingSwitchRepeat;
         clearPendingSwitchRestore();
-        if (position > 0) seekTo(position);
+        if (position > 0 && !timeshift.isActive()) seekTo(position);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
     }
@@ -6901,7 +7613,62 @@ public void resetTrack(int type) {
         setMediaItem(Constant.TIMEOUT_PLAY);
     }
 
+    Object getTimeshiftOwner() {
+        return spec;
+    }
+
+    void applyTimeshift(Result result, boolean wasReplaying) {
+        if (spec == null || result == null || result.getRealUrl().isEmpty()) return;
+        boolean keepPlayWhenReady = player == null ? playWhenReady : player.getPlayWhenReady();
+        Result merged = new Result();
+        merged.setUrl(result.getRealUrl());
+        merged.setFormat(result.getFormat() != null ? result.getFormat() : spec.getFormat());
+        merged.setHeader(new HashMap<>(result.getHeader()));
+        merged.setAuth(result.getAuth());
+        merged.setDrm(spec.getDrm());
+        merged.setSubs(spec.getSubs());
+        merged.setTimeshift(spec.getTimeshift());
+        PlaySpec next = PlaySpec.from(merged, spec.getKey(), spec.getMetadata());
+        Danmaku selected = null;
+        for (Danmaku item : spec.getDanmakus()) {
+            next.addDanmaku(item);
+            if (item.isSelected()) selected = item;
+        }
+        next.setDanmaku(selected);
+        spec = next;
+        playWhenReady = keepPlayWhenReady;
+        setMediaItem(Constant.TIMEOUT_PLAY, true);
+        if (player != null) player.setPlayWhenReady(keepPlayWhenReady);
+        syncLiveDanmakuForTimeshift(wasReplaying);
+    }
+
+    void onTimeshiftChanged() {
+        if (callback != null) callback.onTimeshiftChanged();
+    }
+
+    void onTimeshiftError() {
+        Notify.show(R.string.error_play_url);
+    }
+
+    private void syncLiveDanmakuForTimeshift(boolean wasReplaying) {
+        DanmakuUrlPolicy.SourceType sourceType = DanmakuUrlPolicy.classify(currentDanmakuUrl);
+        if (!sourceType.isLive() && !sourceType.isSpider()) return;
+        if (timeshift.isReplaying()) {
+            nextDanmakuSourceOwnerToken();
+            stopSpiderDanmakuSession("timeshift_replay");
+            stopLiveDanmakuSession("timeshift_replay");
+            discardLiveDanmakuPending();
+            if (danmakuController != null) danmakuController.clearLiveItems();
+        } else if (wasReplaying && danmakuForeground && DanmakuSetting.isShow()) {
+            activateCurrentDanmakuSource(nextDanmakuSourceOwnerToken());
+        }
+    }
+
     private void setMediaItem(long timeout) {
+        setMediaItem(timeout, false);
+    }
+
+    private void setMediaItem(long timeout, boolean preserveDanmaku) {
         if (spec == null || spec.getUrl() == null) return;
         if (!ensurePlayerAvailableForPlayback()) return;
         int seq = ++prepareSeq;
@@ -6912,15 +7679,18 @@ public void resetTrack(int type) {
             return;
         }
         if (needsLocalCenc() || needsCencRebuild()) {
-            awaitCencAndSetMediaItem(seq, timeout);
+            awaitCencAndSetMediaItem(seq, timeout, preserveDanmaku);
             return;
         }
-        if (rejectMpvDrmMedia()) return;
+        if (rejectMpvDrmMedia()) {
+            if (subtitleReload != null) rollbackSubtitle(subtitleReload);
+            return;
+        }
         if (LocalProxyDebug.shouldAwaitReady(spec.getUrl())) {
-            awaitLocalProxyAndSetMediaItem(seq, timeout);
+            awaitLocalProxyAndSetMediaItem(seq, timeout, preserveDanmaku);
             return;
         }
-        setMediaItemNow(timeout, true);
+        setMediaItemNow(timeout, true, preserveDanmaku);
     }
 
     public void reloadCurrentMediaItem() {
@@ -6967,7 +7737,7 @@ public void resetTrack(int type) {
                 && CencRegistry.find(spec.getUrl()) == null;
     }
 
-    private void awaitCencAndSetMediaItem(int seq, long timeout) {
+    private void awaitCencAndSetMediaItem(int seq, long timeout, boolean preserveDanmaku) {
         PlaySpec target = spec;
         String url = target.getUrl();
         java.util.Map<String, String> headers = target.getHeaders();
@@ -6982,17 +7752,17 @@ public void resetTrack(int type) {
                 }
                 if (!ready) {
                     if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepare failed, keep original spec=%s", debugSpec());
-                    setMediaItemNow(timeout, true);
+                    setMediaItemNow(timeout, true, preserveDanmaku);
                     return;
                 }
                 if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "cenc prepared url=%s", url);
                 target.setCencLocal(true);
-                setMediaItemNow(timeout, true);
+                setMediaItemNow(timeout, true, preserveDanmaku);
             });
         });
     }
 
-    private void awaitLocalProxyAndSetMediaItem(int seq, long timeout) {
+    private void awaitLocalProxyAndSetMediaItem(int seq, long timeout, boolean preserveDanmaku) {
         PlaySpec target = spec;
         String url = target.getUrl();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "local proxy await start seq=%d timeout=%d spec=%s", seq, timeout, debugSpec());
@@ -7004,7 +7774,7 @@ public void resetTrack(int type) {
                     return;
                 }
                 if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "local proxy await done seq=%d ready=%s spec=%s", seq, ready, debugSpec());
-                setMediaItemNow(timeout, true);
+                setMediaItemNow(timeout, true, preserveDanmaku);
             });
         });
     }
@@ -7039,7 +7809,22 @@ public void resetTrack(int type) {
     }
 
     private void setMediaItemNow(long timeout, boolean notifyPrepare) {
+        setMediaItemNow(timeout, notifyPrepare, false);
+    }
+
+    private void setMediaItemNow(long timeout, boolean notifyPrepare, boolean preserveDanmaku) {
         if (spec == null || spec.getUrl() == null || engine == null) return;
+        playbackStopped = false;
+        SubtitleReload reload = subtitleReload;
+        try {
+            prepareMediaItem(timeout, notifyPrepare, reload, preserveDanmaku);
+        } catch (RuntimeException e) {
+            if (reload != null) rollbackSubtitle(reload);
+            throw e;
+        }
+    }
+
+    private void prepareMediaItem(long timeout, boolean notifyPrepare, @Nullable SubtitleReload reload, boolean preserveDanmaku) {
         // 每次新的媒体项从默认约束重来，避免上一次「解除约束重试」的状态漏到下一个片源。
         ExoUtil.resetSessionConstraintMode();
         // 硬解起播也要保留「一次重试」的机会：旧逻辑只有手动切到硬解时才 arm，
@@ -7064,15 +7849,21 @@ public void resetTrack(int type) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "setMediaItem timeout=%d notify=%s spec=%s", timeout, notifyPrepare, debugSpec());
         resetNetworkProtectionSession("new-media");
         App.removeCallbacks(runnable);
-        setDanmakus(spec.getDanmakus());
+        if (reload == null && !preserveDanmaku) setDanmakus(spec.getDanmakus());
         prepareLutPipeline();
         initTrack = false;
         waitingLutBeforePlay = false;
         applySubtitleStyle();
         playbackTrace.mark(PlaybackTrace.Stage.PREPARE, "player=" + playerType + " decode=" + engine.getDecode());
-        long initialPositionMs = pendingInitialStartPositionMs;
+        long initialPositionMs = reload == null ? pendingInitialStartPositionMs : reload.position();
+        skipPersistedTextTrackRestore = reload != null;
+        if (reload != null) pendingSecondarySubtitle = reload.secondary();
         pendingInitialStartPositionMs = C.TIME_UNSET;
         startWithProxy(spec, initialPositionMs, playWhenReady);
+        if (reload != null) {
+            subtitleReload = null;
+            applyEffectiveSpeed(userPlaybackSpeed, "subtitle-reload");
+        }
         publishPlaybackTelemetry();
         schedulePlaybackTelemetry();
         scheduleMpvAutoOutputEvaluation();
@@ -7162,12 +7953,15 @@ public void resetTrack(int type) {
 
     private void prepareExoFrameSchedulingForNewPlayback() {
         if (!(engine instanceof ExoPlayerEngine exo)) return;
-        if (!exo.prepareFrameSchedulingForNextPlayback()) return;
+        boolean needsRebuild = exo.prepareFrameSchedulingForNextPlayback();
+        if (exo.requiresDecoderPrewarmingRebuild()) needsRebuild = true;
+        if (!needsRebuild) return;
         rebuildPlayer(false);
     }
 
     private void applySubtitleStyle() {
         if (engine != null) engine.setSubtitleStyle(PlayerSetting.getSubtitleTextSize(), PlayerSetting.getSubtitlePosition());
+        liveSubtitleOverlay.applyStyle();
     }
 
     private void startNativeAudioSession(boolean shouldPlay) {
@@ -7763,7 +8557,14 @@ public void resetTrack(int type) {
     }
 
     private void setDanmakus(List<Danmaku> items) {
-        setDanmaku(items == null || items.isEmpty() ? Danmaku.empty() : items.get(0));
+        if (items == null || items.isEmpty()) { setDanmaku(Danmaku.empty()); return; }
+        Danmaku first = null;
+        for (Danmaku item : items) {
+            if (item == null || item.isEmpty()) continue;
+            if (item.isSelected()) { setDanmaku(item); return; }
+            if (first == null) first = item;
+        }
+        setDanmaku(first == null ? Danmaku.empty() : first);
     }
 
     public void setDanmaku(Danmaku item) {
@@ -7775,7 +8576,7 @@ public void resetTrack(int type) {
     }
 
     private void setDanmaku(Danmaku item, boolean force) {
-        if (item.isEmpty()) {
+        if (item == null || item.isEmpty()) {
             if (spec != null) spec.setDanmaku(item);
             clearDanmaku("empty_source");
             return;
@@ -7806,16 +8607,28 @@ public void resetTrack(int type) {
         if (force && currentDanmakuUrl != null) danmakuController.clearItems();
         currentDanmakuUrl = url;
         currentDanmakuKey = key;
-        if (sourceType.isLive()) {
+        long ownerToken = nextDanmakuSourceOwnerToken();
+        stopSpiderDanmakuSession("source_switch");
+        stopLiveDanmakuSession("source_switch");
+        loadingDanmakuKey = null;
+        danmakuLoadStartedAtMs = 0;
+        danmakuLoadInProgress = false;
+        if (sourceType.isSpider()) {
             danmakuController.clearItems();
-            loadingDanmakuKey = null;
-            danmakuLoadStartedAtMs = 0;
-            danmakuLoadInProgress = false;
-            if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "select live source pending websocket connection %s", DanmakuUrlPolicy.logSummary(url));
-            if (danmakuForeground && DanmakuSetting.isShow()) connectLiveDanmakuSession(url);
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "select spider source %s", DanmakuUrlPolicy.logSummary(url));
+            if (canStartSpiderDanmaku(url)) connectSpiderDanmakuSession(url, ownerToken);
             return;
         }
-        stopLiveDanmakuSession("static_source");
+        if (sourceType.isLive()) {
+            danmakuController.clearItems();
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "select live source pending websocket connection %s", DanmakuUrlPolicy.logSummary(url));
+            if (canStartLiveDanmaku(url)) connectLiveDanmakuSession(url, ownerToken);
+            return;
+        }
+        if (!sourceType.isStatic()) {
+            clearDanmaku("unsupported_source");
+            return;
+        }
         loadingDanmakuKey = key;
         danmakuLoadStartedAtMs = SystemClock.elapsedRealtime();
         danmakuLoadInProgress = true;
@@ -7863,8 +8676,65 @@ public void resetTrack(int type) {
         return NodeRuntime.ownsLoopbackPort(url);
     }
 
+    private long nextDanmakuSourceOwnerToken() {
+        if (danmakuSourceOwnerSequence == Long.MAX_VALUE) throw new IllegalStateException("Danmaku source owner sequence exhausted");
+        danmakuSourceOwnerToken = ++danmakuSourceOwnerSequence;
+        return danmakuSourceOwnerToken;
+    }
+
+    private boolean canStartLiveDanmaku(String url) {
+        return !timeshift.isReplaying() && danmakuController != null && danmakuForeground && DanmakuSetting.isShow()
+                && TextUtils.equals(currentDanmakuUrl, url)
+                && DanmakuUrlPolicy.classify(url).isLive();
+    }
+
+    private boolean canStartSpiderDanmaku(String url) {
+        return !timeshift.isReplaying() && danmakuController != null && danmakuForeground && DanmakuSetting.isShow()
+                && TextUtils.equals(currentDanmakuUrl, url)
+                && DanmakuUrlPolicy.classify(url).isSpider();
+    }
+
+    private boolean canAcceptLiveDanmakuBatch(long ownerToken, long generation) {
+        return !timeshift.isReplaying() && ownerToken != 0L && ownerToken == danmakuSourceOwnerToken
+                && ownerToken == liveDanmakuOwnerToken && generation == liveDanmakuGeneration
+                && generation == liveDanmakuOwnerGeneration && danmakuController != null
+                && danmakuForeground && DanmakuSetting.isShow() && liveDanmakuPlaybackActive
+                && DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive();
+    }
+
+    private void activateCurrentDanmakuSource(long ownerToken) {
+        if (timeshift.isReplaying() || ownerToken == 0L || ownerToken != danmakuSourceOwnerToken
+                || danmakuController == null || !danmakuForeground || !DanmakuSetting.isShow()) return;
+        if (DanmakuUrlPolicy.classify(currentDanmakuUrl).isSpider()) {
+            connectSpiderDanmakuSession(currentDanmakuUrl, ownerToken);
+        } else if (DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) {
+            connectLiveDanmakuSession(currentDanmakuUrl, ownerToken);
+        }
+    }
+
+    private boolean isCurrentSpiderSession(long ownerToken) {
+        return !timeshift.isReplaying() && ownerToken != 0L && ownerToken == danmakuSourceOwnerToken
+                && ownerToken == spiderDanmakuOwnerToken && danmakuController != null
+                && danmakuForeground && DanmakuSetting.isShow()
+                && DanmakuUrlPolicy.classify(currentDanmakuUrl).isSpider();
+    }
+
+    private boolean canAcceptSpiderBatch(long ownerToken) {
+        return isCurrentSpiderSession(ownerToken) && liveDanmakuPlaybackActive;
+    }
+
+    private void stopSpiderDanmakuSession(String reason) {
+        spiderDanmakuOwnerToken = 0L;
+        spiderDanmakuState = SpiderDanmakuSession.State.STOPPED;
+        spiderDanmakuStatusMessage = "";
+        if (spiderDanmakuSession != null) spiderDanmakuSession.stop();
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku-spider", "stop reason=%s", reason);
+    }
+
     private void clearDanmaku(String reason) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "clear reason=%s current=%s", reason, DanmakuUrlPolicy.logSummary(currentDanmakuUrl));
+        nextDanmakuSourceOwnerToken();
+        stopSpiderDanmakuSession(reason);
         stopLiveDanmakuSession(reason);
         liveDanmakuBatcher.clear();
         liveDanmakuBuffer.clear();
@@ -7872,33 +8742,22 @@ public void resetTrack(int type) {
         clearDanmakuState();
     }
 
-    private void connectLiveDanmakuSession(String url) {
-        if (TextUtils.isEmpty(url)) return;
+    private void connectLiveDanmakuSession(String url, long ownerToken) {
+        if (ownerToken == 0L || ownerToken != danmakuSourceOwnerToken || !canStartLiveDanmaku(url)) return;
+        liveDanmakuOwnerToken = ownerToken;
+        liveDanmakuOwnerGeneration = -1L;
         if (liveDanmakuSession == null) {
             liveDanmakuSession = new LiveDanmakuWebSocketSession(App.get(), new LiveDanmakuWebSocketSession.Listener() {
                 @Override
                 public void onStateChanged(LiveDanmakuWebSocketSession.State state, long generation, String sourceUrl, int code, String detail) {
-                    liveDanmakuGeneration = generation;
-                    liveDanmakuMetrics.onState(state, code, SystemClock.elapsedRealtime());
-                    if (state == LiveDanmakuWebSocketSession.State.CONNECTING) {
-                        liveDanmakuBuffer.reset(generation);
-                        liveDanmakuBatcher.reset(generation);
-                    } else if (state == LiveDanmakuWebSocketSession.State.RETRY_WAIT || state == LiveDanmakuWebSocketSession.State.STOPPED || state == LiveDanmakuWebSocketSession.State.RELEASED) {
-                        liveDanmakuBatcher.clear();
-                        liveDanmakuBuffer.clear();
-                    }
-                    if (state != LiveDanmakuWebSocketSession.State.OPEN) {
-                        App.post(() -> logLiveDanmakuMetrics("state_" + state, false));
-                        clearLiveDanmakuRenderer(generation);
-                    }
-                    if (state == LiveDanmakuWebSocketSession.State.CONNECTING || state == LiveDanmakuWebSocketSession.State.OPEN || state == LiveDanmakuWebSocketSession.State.RETRY_WAIT) scheduleLiveDanmakuMetrics();
-                    else App.removeCallbacks(liveDanmakuMetricsRunnable);
-                    if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku-ws", "state=%s generation=%d code=%d detail=%s %s", state, generation, code, detail, DanmakuUrlPolicy.logSummary(sourceUrl));
+                    onLiveDanmakuStateChanged(state, generation, sourceUrl, code, detail);
                 }
 
                 @Override
                 public void onMessage(long generation, String text) {
-                    if (generation != liveDanmakuGeneration) return;
+                    if (generation != liveDanmakuGeneration || generation != liveDanmakuOwnerGeneration
+                            || liveDanmakuOwnerToken == 0L || liveDanmakuOwnerToken != danmakuSourceOwnerToken
+                            || !DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) return;
                     liveDanmakuMetrics.onFrame();
                     long parseStartedNs = SystemClock.elapsedRealtimeNanos();
                     LiveDanmakuParser.Result result = LiveDanmakuParser.parse(text, generation, SystemClock.elapsedRealtime());
@@ -7919,22 +8778,108 @@ public void resetTrack(int type) {
             });
         }
         liveDanmakuGeneration = liveDanmakuSession.connect(url);
+        liveDanmakuOwnerGeneration = liveDanmakuGeneration;
+    }
+
+    private void onLiveDanmakuStateChanged(LiveDanmakuWebSocketSession.State state, long generation, String sourceUrl, int code, String detail) {
+        LiveDanmakuWebSocketSession session = liveDanmakuSession;
+        if (session == null || generation != session.generation()) return;
+        liveDanmakuGeneration = generation;
+        boolean currentOwner = liveDanmakuOwnerToken != 0L
+                && liveDanmakuOwnerToken == danmakuSourceOwnerToken
+                && TextUtils.equals(sourceUrl, currentDanmakuUrl)
+                && DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive();
+        if (currentOwner) {
+            liveDanmakuOwnerGeneration = state == LiveDanmakuWebSocketSession.State.CONNECTING
+                    || state == LiveDanmakuWebSocketSession.State.OPEN ? generation : -1L;
+        } else if (liveDanmakuOwnerToken != 0L && liveDanmakuOwnerToken != danmakuSourceOwnerToken) {
+            liveDanmakuOwnerGeneration = -1L;
+        }
+        liveDanmakuMetrics.onState(state, code, SystemClock.elapsedRealtime());
+        if (state == LiveDanmakuWebSocketSession.State.CONNECTING) {
+            liveDanmakuBuffer.reset(generation);
+            liveDanmakuBatcher.reset(generation);
+        } else if (state == LiveDanmakuWebSocketSession.State.RETRY_WAIT || state == LiveDanmakuWebSocketSession.State.STOPPED || state == LiveDanmakuWebSocketSession.State.RELEASED) {
+            liveDanmakuBatcher.clear();
+            liveDanmakuBuffer.clear();
+        }
+        if (state != LiveDanmakuWebSocketSession.State.OPEN) {
+            App.post(() -> logLiveDanmakuMetrics("state_" + state, false));
+            clearLiveDanmakuRenderer(generation);
+        }
+        if (state == LiveDanmakuWebSocketSession.State.CONNECTING || state == LiveDanmakuWebSocketSession.State.OPEN || state == LiveDanmakuWebSocketSession.State.RETRY_WAIT) scheduleLiveDanmakuMetrics();
+        else App.removeCallbacks(liveDanmakuMetricsRunnable);
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku-ws", "state=%s generation=%d code=%d detail=%s %s", state, generation, code, detail, DanmakuUrlPolicy.logSummary(sourceUrl));
     }
 
     private void stopLiveDanmakuSession(String reason) {
+        liveDanmakuOwnerToken = 0L;
+        liveDanmakuOwnerGeneration = -1L;
         if (liveDanmakuSession != null) liveDanmakuGeneration = liveDanmakuSession.stop(reason);
     }
 
     private void releaseLiveDanmakuSession() {
+        liveDanmakuOwnerToken = 0L;
+        liveDanmakuOwnerGeneration = -1L;
         if (liveDanmakuSession == null) return;
         liveDanmakuSession.release();
         liveDanmakuSession = null;
     }
 
+    private void connectSpiderDanmakuSession(String url, long ownerToken) {
+        if (ownerToken == 0L || ownerToken != danmakuSourceOwnerToken || !canStartSpiderDanmaku(url)) return;
+        if (spiderDanmakuSession == null) {
+            spiderDanmakuSession = new SpiderDanmakuSession(new SpiderDanmakuSession.Listener() {
+                @Override
+                public void onBatch(long sourceOwnerToken, List<androidx.media3.ui.danmaku.Danmaku> items) {
+                    onSpiderDanmakuBatch(sourceOwnerToken, items);
+                }
+
+                @Override
+                public void onState(long sourceOwnerToken, SpiderDanmakuSession.State state, String message) {
+                    onSpiderDanmakuState(sourceOwnerToken, state, message);
+                }
+            });
+        }
+        spiderDanmakuOwnerToken = ownerToken;
+        spiderDanmakuState = SpiderDanmakuSession.State.CONNECTING;
+        spiderDanmakuStatusMessage = "";
+        spiderDanmakuSession.start(Uri.parse(url), ownerToken);
+    }
+
+    private void onSpiderDanmakuBatch(long ownerToken, List<androidx.media3.ui.danmaku.Danmaku> items) {
+        if (items == null || items.isEmpty()) return;
+        App.post(() -> {
+            if (!canAcceptSpiderBatch(ownerToken)) return;
+            danmakuController.offerLiveBatch(items);
+        });
+    }
+
+    private void onSpiderDanmakuState(long ownerToken, SpiderDanmakuSession.State state, String message) {
+        runDanmakuCallbackOnMain(() -> {
+            if (!isCurrentSpiderSession(ownerToken)) return;
+            spiderDanmakuState = state;
+            spiderDanmakuStatusMessage = message == null ? "" : message;
+            if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku-spider", "state=%s owner=%d message=%s", state, ownerToken, spiderDanmakuStatusMessage);
+        });
+    }
+
+    private void releaseSpiderDanmakuSession() {
+        spiderDanmakuOwnerToken = 0L;
+        if (spiderDanmakuSession != null) {
+            spiderDanmakuSession.close();
+            spiderDanmakuSession = null;
+        }
+        spiderDanmakuState = SpiderDanmakuSession.State.CLOSED;
+        spiderDanmakuStatusMessage = "";
+    }
+
     private void onLiveDanmakuBatch(long generation, List<LiveDanmakuMessage> messages) {
+        long ownerToken = generation == liveDanmakuOwnerGeneration ? liveDanmakuOwnerToken : 0L;
+        if (ownerToken == 0L) return;
         long scheduledAtMs = SystemClock.elapsedRealtime();
         App.post(() -> {
-            if (generation != liveDanmakuGeneration || messages.isEmpty() || danmakuController == null || !DanmakuSetting.isShow()) return;
+            if (!canAcceptLiveDanmakuBatch(ownerToken, generation) || messages == null || messages.isEmpty()) return;
             liveDanmakuMetrics.onBatch(messages.size(), SystemClock.elapsedRealtime() - scheduledAtMs);
             List<androidx.media3.ui.danmaku.Danmaku> batch = new ArrayList<>(messages.size());
             for (LiveDanmakuMessage message : messages) {
@@ -7948,8 +8893,12 @@ public void resetTrack(int type) {
     }
 
     private void clearLiveDanmakuRenderer(long generation) {
+        long ownerToken = liveDanmakuOwnerToken;
         App.post(() -> {
-            if (generation != liveDanmakuGeneration || danmakuController == null) return;
+            if (ownerToken == 0L || ownerToken != danmakuSourceOwnerToken
+                    || ownerToken != liveDanmakuOwnerToken || generation != liveDanmakuGeneration
+                    || danmakuController == null || !danmakuForeground
+                    || !DanmakuSetting.isShow() || !DanmakuUrlPolicy.classify(currentDanmakuUrl).isLive()) return;
             danmakuController.clearLiveItems();
         });
     }
@@ -8066,6 +9015,7 @@ public void resetTrack(int type) {
     }
 
     private void beginPlaybackTrace(String reason, boolean finishCurrentSession) {
+        resetSubtitleTranslation();
         if (finishCurrentSession) {
             endPlaybackTelemetrySession("replace-" + reason);
         }
@@ -8073,6 +9023,9 @@ public void resetTrack(int type) {
         clearExoDecoderResourceRecovery(true);
         lastIjkTimelinePublicationKey = null;
         playbackTrace.begin();
+        if (subtitleOwner != spec || !finishCurrentSession) releaseSubtitles();
+        playbackStopped = false;
+        notifyPlaybackTraceListeners();
         long now = SystemClock.elapsedRealtime();
         playbackAutoSession = playbackAutoContextStore.beginSession(playbackTrace.current(), now);
         rtspLiveLagController.beginSession(playbackAutoSession);
@@ -8107,6 +9060,7 @@ public void resetTrack(int type) {
     }
 
     private void bindPlaybackTrace() {
+        if (subtitleOwner != null && subtitleOwner != spec) releaseSubtitles();
         if (spec != null) spec.setPlaybackTraceId(playbackTrace.current());
     }
 
@@ -8824,7 +9778,7 @@ public void resetTrack(int type) {
             } catch (Throwable ignored) {
             }
         }
-        boolean live = classifiedLive && mediaItemLive;
+        boolean live = isLiveLagRecoveryLiveInput(classifiedLive, mediaItemLive);
         boolean startupComplete = playbackTrace.hasStage(PlaybackTrace.Stage.FIRST_FRAME)
                 || playbackTrace.hasStage(PlaybackTrace.Stage.AUDIO_PLAYABLE);
         long liveLagMs = metricLong(observation == null ? null : observation.liveLagMs());
@@ -8933,11 +9887,15 @@ public void resetTrack(int type) {
         return true;
     }
 
+    boolean isLiveLagRecoveryLiveInput(boolean classifiedLive, boolean mediaItemLive) {
+        return classifiedLive && mediaItemLive && !timeshift.isReplaying();
+    }
+
     private boolean isReliableDynamicLiveEdge(
             boolean live,
             boolean seekAvailable,
             long liveLagMs) {
-        if (!live || !seekAvailable || liveLagMs < 0 || player == null) return false;
+        if (!live || timeshift.isReplaying() || !seekAvailable || liveLagMs < 0 || player == null) return false;
         try {
             Timeline timeline = player.getCurrentTimeline();
             int index = player.getCurrentMediaItemIndex();
@@ -9408,13 +10366,30 @@ public void resetTrack(int type) {
         default void onSubtitleSelected(Sub sub) {
         }
 
+        default void onTimeshiftChanged() {
+        }
+
         void onPlayerRebuild(Player newPlayer, boolean resetVideoSurface);
     }
 
     private final Player.Listener listener = new Player.Listener() {
 
         @Override
+        public void onCues(@NonNull CueGroup group) {
+            TranslationSession session = translationSession;
+            if (session != null && session.live && !session.secondary && isExo()) {
+                session.accept(ExoSubtitleSession.extractPlainText(group.cues));
+            }
+        }
+
+        @Override
+        public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+            timeshift.onPlaybackPlayStateChanged(playWhenReady, player != null && player.isPlaying());
+        }
+
+        @Override
         public void onIsPlayingChanged(boolean isPlaying) {
+            timeshift.onPlaybackPlayStateChanged(player != null && player.getPlayWhenReady(), isPlaying);
             liveDanmakuPlaybackActive = isPlaying;
             if (!isPlaying) discardLiveDanmakuPending();
             if (isPlaying) scheduleNetworkProtection(0);
@@ -9450,10 +10425,9 @@ public void resetTrack(int type) {
                 cancelBufferingStallWatchdog();
                 completeMpvDirectFirstFrame(state);
                 manualPlayerSwitchPending = false;
-                ijkRuntimeProfileController.onPrepared(
-                        playbackAutoSession, SystemClock.elapsedRealtime());
-                ijkFirstFrameWatchdog.onPrepared(
-                        playbackAutoSession, SystemClock.elapsedRealtime());
+                long nowReady = SystemClock.elapsedRealtime();
+                ijkRuntimeProfileController.onPrepared(playbackAutoSession, nowReady);
+                ijkFirstFrameWatchdog.onPrepared(playbackAutoSession, nowReady);
                 onMpvHlsPlaybackReady(SystemClock.elapsedRealtime());
                 if (isIjk()) {
                     completeIjkBufferManagedReload(
@@ -9543,7 +10517,6 @@ public void resetTrack(int type) {
 
         @Override
         public void onVideoSizeChanged(@NonNull VideoSize size) {
-            videoSize = size;
             publishPlaybackAutoContext(true);
             publishPlaybackTelemetry();
             applyLutForCurrentItem();
@@ -9558,7 +10531,17 @@ public void resetTrack(int type) {
             if (isExo()) scheduleNetworkProtection(0);
             if (!tracks.isEmpty() && !initTrack) {
                 playbackTrace.mark(PlaybackTrace.Stage.TRACKS, trackSummary(tracks));
-                restoreTrackSelection(Track.find(getKey()));
+                List<Track> savedTracks = Track.find(getKey());
+                if (skipPersistedTextTrackRestore) {
+                    skipPersistedTextTrackRestore = false;
+                    savedTracks = filterOutTextTracks(savedTracks);
+                }
+                restoreTrackSelection(savedTracks);
+                if (pendingSecondarySubtitle != null && engine.supportsSecondarySubtitle()) {
+                    Track secondary = pendingSecondarySubtitle;
+                    pendingSecondarySubtitle = null;
+                    engine.setSecondarySubtitleTrack(secondary);
+                }
                 if (engine instanceof com.fongmi.android.tv.player.engine.MpvPlayerEngine mpv) {
                     mpv.completeInitialSubtitleTrackRestore();
                 }
@@ -9654,6 +10637,11 @@ public void resetTrack(int type) {
                     && com.fongmi.android.tv.api.SiteApi.isPreparedTransportRefusalFor(e, currentVod.mediaId)
                     && (com.fongmi.android.tv.api.SiteApi.claimPreparedTransportRefusal(spec.getParseResult(), e)
                         || engine instanceof ExoPlayerEngine exo && exo.claimLocalProxyPlaybackRefusal(e, currentVod.mediaId))) {
+                callback.onReload(RELOAD_PREPARED_REFUSED);
+                return;
+            }
+            if (engine instanceof ExoPlayerEngine exo && exo.claimOffsetPreloadRefusal(e)) {
+                SpiderDebug.log("exo-next-episode", "actor=offset-preload phase=playback_error_recovering code=%d", e.errorCode);
                 callback.onReload(RELOAD_PREPARED_REFUSED);
                 return;
             }
@@ -10019,6 +11007,7 @@ public void resetTrack(int type) {
     }
 
     private void rebuildHardDecodeRetryEngine() {
+        stopSubtitleTranslation();
         if (engine instanceof ExoPlayerEngine) {
             player = engine.rebuild(listener);
         } else {

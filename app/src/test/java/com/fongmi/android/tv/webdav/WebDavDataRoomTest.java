@@ -21,6 +21,76 @@ import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=28, application=WebDavDataRoomTest.TestApplication.class)
 public class WebDavDataRoomTest {
+    @Test public void foreignSourceHistoryRoundTripsInRealRoomWithoutOverwritingSourceIdentity() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        String name = "source-alias-room-" + UUID.randomUUID();
+        AppDatabase db = Room.databaseBuilder(context, AppDatabase.class, name).allowMainThreadQueries().build();
+        java.io.File directory = new java.io.File(context.getCacheDir(), name);
+        try {
+            WebDavDataAndroidStore store = new WebDavDataAndroidStore(db, context.getSharedPreferences(name, 0));
+            store.preference("viewing_record_sync_enabled", true);
+            WebDavDataAdapterTest.Store fixture = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(fixture, 8, "https://catalog.example/source", 0);
+            JsonObject source = fixture.tables.get("Config").get(0);
+            source.addProperty("syncIdentity", "local-source");
+            source.addProperty("syncAddressAliasesJson", "[]");
+            store.put("Config", source, null);
+            source.addProperty("syncIdentity", "foreign-source");
+            WebDavDataAdapterTest.history(fixture, 8);
+            Set<WebDavModule> selected = Collections.singleton(WebDavModule.HISTORY);
+            WebDavSnapshot incoming = new WebDavDataAdapter(fixture).capture(selected);
+            WebDavDataAdapter adapter = new WebDavDataAdapter(store, directory);
+            assertTrue(adapter.prepareSourceAliases(incoming.items, adapter.capture(selected)));
+            WebDavApplyResult result = adapter.apply(incoming.items, Collections.emptySet(), adapter.capture(selected));
+            assertEquals(result.warnings.toString(), 1, result.applied.size());
+            assertEquals(1, store.rows("Config").size());
+            assertEquals("local-source", text(store.rows("Config").get(0), "syncIdentity"));
+            assertEquals(1, store.rows("History").size());
+            String key = incoming.items.keySet().iterator().next();
+            db.close();
+            db = Room.databaseBuilder(context, AppDatabase.class, name).allowMainThreadQueries().build();
+            WebDavDataAndroidStore reopened = new WebDavDataAndroidStore(db, context.getSharedPreferences(name, 0));
+            WebDavSnapshot confirmed = new WebDavDataAdapter(reopened, directory).capture(selected);
+            assertArrayEquals(incoming.items.get(key).data, confirmed.items.get(key).data);
+        } finally { db.close(); context.deleteDatabase(name); }
+    }
+    @Test public void freshRoomRestoreAppliesConfigAndForeignHistoryInSingleApply() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        String name = "fresh-restore-room-" + UUID.randomUUID();
+        AppDatabase db = Room.databaseBuilder(context, AppDatabase.class, name).allowMainThreadQueries().build();
+        java.io.File directory = new java.io.File(context.getCacheDir(), name);
+        try {
+            WebDavDataAndroidStore store = new WebDavDataAndroidStore(db, context.getSharedPreferences(name, 0));
+            store.preference("viewing_record_sync_enabled", true);
+            WebDavDataAdapterTest.Store nativeRemote = new WebDavDataAdapterTest.Store(), foreignRemote = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(nativeRemote, 1, "https://catalog.example/source", 0);
+            WebDavDataAdapterTest.config(foreignRemote, 8, "https://catalog.example/source", 0);
+            nativeRemote.tables.get("Config").get(0).addProperty("syncIdentity", "native-source");
+            nativeRemote.tables.get("Config").get(0).addProperty("syncAddressAliasesJson", "[]");
+            foreignRemote.tables.get("Config").get(0).addProperty("syncIdentity", "foreign-source");
+            foreignRemote.tables.get("Config").get(0).addProperty("syncAddressAliasesJson", "[]");
+            WebDavDataAdapterTest.history(nativeRemote, 1);
+            WebDavDataAdapterTest.history(foreignRemote, 8);
+            Set<WebDavModule> scope = EnumSet.of(WebDavModule.CONFIG, WebDavModule.HISTORY);
+            Map<String, WebDavItem> incoming = new LinkedHashMap<>();
+            incoming.putAll(new WebDavDataAdapter(nativeRemote).capture(scope).items);
+            incoming.putAll(new WebDavDataAdapter(foreignRemote).capture(Collections.singleton(WebDavModule.HISTORY)).items);
+            WebDavDataAdapter adapter = new WebDavDataAdapter(store, directory);
+            WebDavApplyResult result = adapter.apply(incoming, Collections.emptySet(), adapter.capture(scope));
+            assertEquals(result.warnings.toString(), incoming.size(), result.applied.size());
+            assertTrue(result.warnings.toString(), result.warnings.isEmpty());
+            assertEquals(1, store.rows("Config").size());
+            assertEquals("native-source", text(store.rows("Config").get(0), "syncIdentity"));
+            assertEquals(1, store.rows("History").size());
+            db.close();
+            db = Room.databaseBuilder(context, AppDatabase.class, name).allowMainThreadQueries().build();
+            WebDavDataAndroidStore reopened = new WebDavDataAndroidStore(db, context.getSharedPreferences(name, 0));
+            WebDavSnapshot confirmed = new WebDavDataAdapter(reopened, directory).capture(scope);
+            for (Map.Entry<String, WebDavItem> entry : incoming.entrySet())
+                assertArrayEquals(entry.getKey(), entry.getValue().data, confirmed.items.get(entry.getKey()).data);
+        } finally { db.close(); context.deleteDatabase(name); }
+    }
+
     public static class TestApplication extends App { @Override public void onCreate() { Init.set(this); } }
     @Test public void relayPortableUpdatePersistsWithoutCloningTrust()throws Exception{
         RuntimeEnvironment.getApplication();
@@ -92,6 +162,16 @@ public class WebDavDataRoomTest {
             WebDavSnapshot from=new WebDavDataAdapter(remote).capture(history);
             WebDavApplyResult result=adapter.apply(from.items,Collections.emptySet(),adapter.capture(history));
             assertEquals(result.warnings.toString(),1,result.applied.size());
+            JsonObject metadata = new JsonObject();
+            metadata.addProperty("year", "2019");
+            metadata.addProperty("tmdbId", 42);
+            metadata.addProperty("mediaType", "tv");
+            metadata.addProperty("tmdbSeasonNumber", 2);
+            metadata.addProperty("tmdbEpisodeNumber", 8);
+            store.putPcHistory(metadata, store.pcHistories().get(0));
+            JsonObject pcRow = store.pcHistories().get(0);
+            for (String field : metadata.keySet()) assertEquals(metadata.get(field), pcRow.get(field));
+            assertFalse(store.rows("History").get(0).has("tmdbId"));
             int cid=integer(store.rows("Config").get(0),"id");assertNotEquals(7,cid);assertEquals(cid,integer(store.rows("History").get(0),"cid"));
             WebDavSnapshot captured=adapter.capture(history);String binding=captured.items.values().iterator().next().binding;
             assertFalse(binding.isEmpty());assertTrue(captured.activeBindings.contains(binding));
@@ -105,6 +185,49 @@ public class WebDavDataRoomTest {
             try(android.database.Cursor cursor=db.getOpenHelper().getWritableDatabase().query("SELECT seq FROM sqlite_sequence WHERE name = 'Config'")) { assertTrue(cursor.moveToFirst());assertEquals(integer(store.rows("Config").get(0),"id"),cursor.getInt(0)); }
         }finally{db.close();context.deleteDatabase(name);}
     }
+    @Test public void legacyBackupPreservesExistingConfigSyncMetadata() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        String name = "webdav-legacy-config-backup-" + UUID.randomUUID();
+        AppDatabase db = Room.databaseBuilder(context, AppDatabase.class, name).allowMainThreadQueries().build();
+        java.lang.reflect.Field instance = AppDatabase.class.getDeclaredField("instance");
+        instance.setAccessible(true);
+        Object previous = instance.get(null);
+        try {
+            instance.set(null, db);
+            WebDavDataAndroidStore store = new WebDavDataAndroidStore(db, Prefers.getPrefers());
+            WebDavDataAdapterTest.Store fixture = new WebDavDataAdapterTest.Store();
+            WebDavDataAdapterTest.config(fixture, 7, "https://legacy-backup.example", 0);
+            String identity = UUID.randomUUID().toString();
+            JsonObject existing = fixture.tables.get("Config").get(0);
+            existing.addProperty("syncIdentity", identity);
+            existing.addProperty("syncAddressAliasesJson", "[\"https://legacy-backup.example/old\"]");
+            store.put("Config", existing, null);
+
+            Backup older = Backup.objectFrom("{\"config\":[{\"id\":7,\"type\":0,\"time\":1,\"url\":\"https://legacy-backup.example\"}]}");
+            older.restore();
+
+            JsonObject restored = store.rows("Config").get(0);
+            assertEquals(identity, text(restored, "syncIdentity"));
+            assertEquals("[\"https://legacy-backup.example/old\"]", text(restored, "syncAddressAliasesJson"));
+
+            Backup selected = Backup.objectFrom("{\"config\":[{\"id\":7,\"type\":0,\"time\":1,\"url\":\"https://legacy-backup.example\"}]}");
+            com.fongmi.android.tv.bean.SyncOptions configOnly = new com.fongmi.android.tv.bean.SyncOptions()
+                    .config(true).spider(false).search(false).history(false).keep(false).webHome(false)
+                    .settings(false).loginState(false);
+            java.lang.reflect.Method restoreSelected = Backup.class.getDeclaredMethod("restoreSelectedData",
+                    com.fongmi.android.tv.bean.SyncOptions.class, boolean.class);
+            restoreSelected.setAccessible(true);
+            restoreSelected.invoke(selected, configOnly, true);
+            restored = store.rows("Config").get(0);
+            assertEquals(identity, text(restored, "syncIdentity"));
+            assertEquals("[\"https://legacy-backup.example/old\"]", text(restored, "syncAddressAliasesJson"));
+        } finally {
+            instance.set(null, previous);
+            db.close();
+            context.deleteDatabase(name);
+        }
+    }
+
     @Test public void legacyRestoreRetiresBindingEvenWhenInodeAndConfigIdentitySurvive() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         String name = "webdav-restore-" + UUID.randomUUID();
@@ -121,6 +244,7 @@ public class WebDavDataRoomTest {
             WebDavDataAdapterTest.Store source = new WebDavDataAdapterTest.Store();
             WebDavDataAdapterTest.config(source, 7, "https://source", 0);
             WebDavDataAdapterTest.history(source, 7);
+            source.tables.get("Config").get(0).addProperty("syncIdentity", UUID.randomUUID().toString());
             store.put("Config", source.tables.get("Config").get(0), null);
             Backup older = worker.submit(() -> Backup.create()).get();
             JsonObject config = store.rows("Config").get(0);

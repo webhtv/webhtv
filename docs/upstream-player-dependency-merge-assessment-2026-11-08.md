@@ -1,5 +1,11 @@
 # FongMi/TV 新提交合入评估（2026-11-08）
 
+- DV7 独立轨误合并与 ON 硬解选择器窄修复：[C-DV7-REVIEW-FIX-20261220](C-DV7-REVIEW-FIX-20261220-pairing-and-hardware.md)；上游基线 `840f2027336a37bdc4e7878f190d6c44d1f62d28`，先修本工作树再供 dev1 合入。
+
+- 外挂与实时文字字幕翻译：[C-TV-SUBTITLE-TRANSLATION](C-TV-SUBTITLE-TRANSLATION-text.md)。
+
+- 双端外挂文本字幕内容浏览：[C-TV-SUBTITLE-CONTENT](C-TV-SUBTITLE-CONTENT-external-text.md)。
+
 ## Recovery anchor
 
 - 当前目标：评估记录基线之后全部 TV 增量已评估完毕；用户进一步批准其中 6 个源提交对应的 5 个窄适配单元，已在独立工作树实现、完成联合验证，并已合入本分支。不升级依赖/native、不改锁/二进制。
@@ -29,17 +35,17 @@
 | 高 | C-TV-FILE-SAFETY | 实施候选，窄适配 | ZIP/本地服务路径约束、根删除保护、有限解压与失败反馈；保留 Range/download/size/多选/目录。404可作为同簇小子项 |
 | 高 | C-TV-SEEK-OWNERSHIP | 实施候选，窄适配 | 合并遥控连续 seek、可取消延迟提交；切集/切源/退出不让旧回调作用新媒体 |
 | 高 | C-TV-STRM | 实施候选，窄适配 | 无 Content-Disposition 的远程 STRM 也能解析；有界读取、BOM/空白/URL校验、失败保留原 URL |
-| 高 | C-TV-PYTHON-CLEANUP / C-TV-LOADER-OWNERSHIP | 分阶段实施候选 | init失败回收且不永久缓存失败；再处理clear与新owner/迟到发布竞态，不能全局清旧JS模块误伤新owner |
+| 高 | C-TV-PYTHON-CLEANUP / C-TV-LOADER-OWNERSHIP | 已分阶段适配 | 初始化失败可重试，配置切换时隔离旧实例、迟到结果和 JS 模块缓存 |
 | 中高 | C-TV-REDIRECT-PROXY / C-TV-LIVE-AUTH | 设计后窄适配 | 跨重定向选路与代理凭据隔离、直播分片/密钥的来源作用域；须保留本地代理通配符/localhost/日志，不能把源码风险描述成已实测泄漏 |
 | 中高 | C-TV-PROXY-RESPONSE | 实施候选，窄适配 | QuickJS proxy2保留第4响应头、null/bytes规范；保留旧3/4/5项base64协议，不直接换新stream-token |
 | 中 | E-TV-CONTENT-TYPE | 有条件候选 | 无扩展名播放源在prepare前确定类型；先证明Media3源码/产物API可用，保留代理、DRM与本地提取器 |
 | 中 | C-TV-ASYNC-RESULT-OWNERSHIP | 实施候选，窄适配 | 旧弹幕/尺寸更新不污染切集后的新播放；目前cancel网络不能撤销已入主线程队列回调 |
 | 高 | C-TV-VOD-CONTROLLER | 前两阶段已合入；详情回填/选集保持第三阶段已验证 | [VOD 控制器对齐记录](C-TV-VOD-CONTROLLER-request-coordination.md)；第三阶段采用专题两父合并；后续历史/入口逐项评估，不捆绑预载、Live 或播放器改造 |
-| 高 | E-SP14 | 媒体阶段已本地合入；Python 阶段 Mobile 六项及 5556 现场通过、Leanback 编译 | [下一集起播及独立 Python 预解析](E-SP14-exo-next-episode-preload.md)；默认关闭，受保护直连一次性接用，未命中/拒绝走原路；不升级依赖 |
+| 高 | E-SP14 | 媒体阶段、自适应预载与 Exo 解码预热（`4bbdbce114`）已本地合入；双端编译与定向单测通过 | [下一集起播、自适应预载及 Exo 解码预热](E-SP14-exo-next-episode-preload.md)；默认关闭，受保护直连一次性接用，解码预热透传二级渲染器并保留 ASS/DV/手动解码契约；不升级依赖 |
 | 中 | E4-LIBASS外挂配置子项 | 沿既有任务补充 | null/空字幕过滤、稳定选轨身份；上游UUID不能直接替换本地ASS index解析契约，不重做libass |
 | 低/待需求 | 通知封面、SAF ABI、直播回看、目录筛选、网页工作台 | 有条件或暂缓 | 各自补确切失败样本/交互合同/安全边界，不以框架更整齐为合入理由 |
 | 暂缓 | C-TV-MOTION-INTERPOLATION | 独立 Exo→MPV 阶段 | 新光流插帧不同于本地已有MPV通用平滑运动；需要新renderer/native/API/同锁双ABI制品和GPU/画质/功耗验证，不能只合设置页 |
-| 暂缓 | C-TV-RUNTIME-MODULES | 另立刚需再评估 | 外置模块/WASM/原生Python/配对QuickJS SDK-JNI，不应绑进播放器修复；签名、安装重启、双ABI与包体待证 |
+| 已完成/2026-12-18 | C-TV-RUNTIME-MODULES | 2026-12-17 用户选择三项内置扩展 | [唯一任务记录](C-TV-RUNTIME-MODULES-extensions.md)：Thunder Java 增强、Java/QuickJS WASM、Python cryptography/pywasm；明确排除 Node.js 与外置插件框架；验收证据、残余边界与回滚见任务记录 |
 | 忽略 | 已有libass/双字幕/手动视频解码/诊断TXT；Gson R8保留；版本/网站维护 | 不重复实现 | 当前已有等价/更强机制；R8随Gson2.14.0规则覆盖，不是证实缺陷；部分能力仍有原任务实机边界，不改写为新任务 |
 
 最小执行顺序：纯App安全与正确性小簇可独立；涉及播放器依赖严格 Exo→MPV→common。先验证输入与取消/所有权不变量，再讨论新模块或插帧；不同时叠加大重构和制品升级。
@@ -93,6 +99,7 @@
 - 预计需要的验证 / 未完成门槛：未运行：带Headers/data/普通https/content封面、通知与媒体浏览、进程重启、16MiB逐出、超大压缩图、取消、历史返回和墙纸模式。；必要官方Media3 BitmapLoader/notification资料及安全边界补证未完成，实施前完成，不声称该候选ready。
 
 ### C-TV-PLAYBACK-OWNERSHIP — 通用：迟到service/result与历史预载身份（暂缓整框架）
+- 2026-12-14 #12、#153 与 #151 的窄适配见[播放服务生命周期与媒体浏览](C-TV-PLAYBACK-OWNERSHIP-service-lifecycle.md)。其余候选独立评估。
 - 所属审查分类：early（实际Exo/MPV/common按适配所有权分阶段）
 - 建议：优先验证12的本地late-binding窗口；3/8/33/34仅不变量参考，暂缓controller整迁移；无可量化性能收益主张。
 - 涉及仓库及完整 commit ID：
@@ -230,6 +237,7 @@
 
 ### C-TV-LOADER-OWNERSHIP — 共享loader owner世代、取消和清理隔离（优先）
 - 唯一任务记录：[C-TV-LOADER-OWNERSHIP-loader-generations.md](C-TV-LOADER-OWNERSHIP-loader-generations.md)（本次仅 Jar 子项）
+- 2026-12-14 #132、#111（404 子项）与 #133（仅网络拦截器）已完成适配和双端定向验证。后续状态以[爬虫加载器生命周期、本地源 404 与 deflate 响应拦截修复](C-TV-LOADER-OWNERSHIP-crawler-lifecycle.md)为准。
 - 所属审查分类：common（实际Exo/MPV/common按适配所有权分阶段）
 - 建议：实施
 - 涉及仓库及完整 commit ID：
@@ -277,8 +285,12 @@
 - 预计需要的验证 / 未完成门槛：若获批：无Origin/伪Host/跨站/未授权拒绝；路径逃逸、8会话/2MiB/超时/取消、重复上传/断网/错sha、保存冲突、旧日志导出/移动TV页面和包内资产差分。
 
 ### C-TV-RUNTIME-MODULES — Python native依赖、WASM和模块APK外置链
+
+- 2026-12-17 当前范围与授权：用户选择 Thunder、Java/QuickJS WASM、Python cryptography/pywasm，随后明确去掉 Node.js；三项保持内置，不引入整套 RuntimeModule。三路实现、独立复审与最终快照验收完成；未引入 Node.js 或外置 RuntimeModule，未修改 Thunder AAR。
+- 当前本地基线：Silent1566 `83ff40c2a4d2b4764f4745e8118f4433bfdafa78`；下游 dev2 只读参考 `6808e57d15067c7badad372cfd9f90686e8b23e0`。
+- 当前实现/来源/门槛/回滚的唯一记录：[C-TV-RUNTIME-MODULES](C-TV-RUNTIME-MODULES-extensions.md)；以下为旧外置链评估，不表示当前已实现或获准整体移植。
 - 所属审查分类：common（实际Exo/MPV/common按适配所有权分阶段）
-- 建议：暂缓
+- 历史建议：暂缓整外置链；当前仅实施上述内置窄适配。
 - 涉及仓库及完整 commit ID：
   - FongMi/TV [`99be430d54d848a9ad996648f57bbb4459edb682`](https://github.com/FongMi/TV/commit/99be430d54d848a9ad996648f57bbb4459edb682)
   - FongMi/TV [`2e2196de0efc8a54ab91ef22389daa6a0c024ba4`](https://github.com/FongMi/TV/commit/2e2196de0efc8a54ab91ef22389daa6a0c024ba4)
@@ -432,7 +444,7 @@ candidate/partial只表示候选或部分覆盖；covered不表示所有设备�
 | 108 | [`1177e4cc8e06cedf1b885f30828b4e39abd73e83`](https://github.com/FongMi/TV/commit/1177e4cc8e06cedf1b885f30828b4e39abd73e83) | Bump app version to 5.8.3 | 忽略/上游发布维护 | app/build.gradle:41-42 当前versionCode=560/versionName=5.6.0；仅记录该提交对应的上游版本递增，不作为本地版本升级建议。；真实patch：https://github.com/FongMi/TV/commit/1177e4cc8e06cedf1b885f30828b4e39abd73e83.patch | 不产生能力；版本号不能借合入候选代替WebHTV发布节奏。 |
 | 109 | [`bda5e1d67613574ec3276a28d4f6956b3e6e7d48`](https://github.com/FongMi/TV/commit/bda5e1d67613574ec3276a28d4f6956b3e6e7d48) | Fix shared dialog styling and D-pad scrolling | 暂缓/当前共用表单不存在 | Test-Path app/src/main/java/com/fongmi/android/tv/ui/dialog/SpiderDialog.java=False；上游patch是Material3 exposed dropdown、multiselect图标和ScrollView.arrowScroll优先。；真实patch：https://github.com/FongMi/TV/commit/bda5e1d67613574ec3276a28d4f6956b3e6e7d48.patch | 属于新Spider表单API的TV焦点适配，不是当前可触达页面缺陷；若引入表单后再一起验证长表单/编辑光标/下拉/按钮。 |
 | 110 | [`23fbfdfc01e8c003eca396f60f6916e354803307`](https://github.com/FongMi/TV/commit/23fbfdfc01e8c003eca396f60f6916e354803307) | Allow DRM next-episode preloading | 暂缓/下一集DRM gate | 真实patchVodPreloader删除所有DRM预载排除；local无下一集VodPreloader。；https://github.com/FongMi/TV/commit/23fbfdfc01e8c003eca396f60f6916e354803307 | 可能提前触发license/并发DRM会话，禁直接放开；需许可有效期/配额/释放隔离/取消门禁。 |
-| 111 | [`0234d3dcee079fb4d5406e7f42f06c73cd8d4fb1`](https://github.com/FongMi/TV/commit/0234d3dcee079fb4d5406e7f42f06c73cd8d4fb1) | Return 404 for missing local crawler sources | 实施候选/窄HTTP正确性适配 | Local.java:47-55缺文件throw FileNotFoundException后Nano.error(e.getMessage())；Nano.java:68-73默认500且已有error(Status,text)重载。；真实patch：https://github.com/FongMi/TV/commit/0234d3dcee079fb4d5406e7f42f06c73cd8d4fb1.patch | 真实patch缺文件直接NOT_FOUND，当前可触达/file路径确有500≠404缺口；仅缺文件分支改404，其它I/O和权限异常保留，不全文件移植。 |
+| 111 | [`0234d3dcee079fb4d5406e7f42f06c73cd8d4fb1`](https://github.com/FongMi/TV/commit/0234d3dcee079fb4d5406e7f42f06c73cd8d4fb1) | Return 404 for missing local crawler sources | 已适配 | Local.getFile 和 LocalFileServerStatusTest，见[实施记录](C-TV-LOADER-OWNERSHIP-crawler-lifecycle.md) | 仅缺失源返回 404，保留 I/O 异常路径和 Range、ETag、下载头。 |
 | 112 | [`99be430d54d848a9ad996648f57bbb4459edb682`](https://github.com/FongMi/TV/commit/99be430d54d848a9ad996648f57bbb4459edb682) | Add cryptography using pinned Python Android artifacts | 暂缓/原生与包体门禁 | chaquo/build.gradle:14-18 Python3.10、pip requirements；:24-32双ARM；chaquo/requirements.txt:1-7现有requests/pycryptodome/lxml等，无cryptography/pywasm/numpy；chaquo/runtime目录不存在。上游135锁python-android@4cabf1d1bce37d1fc517d939c54b8087af8f9cd3，真实patchARM64 16KiB/ARM32 4KiB、版本化.so、wheel摘要与同C++校验。；真实patch：https://github.com/FongMi/TV/commit/99be430d54d848a9ad996648f57bbb4459edb682.patch | 112的全native替换已被135生产链/ABI修正覆盖；cryptography不是现有pycryptodome等价替换，pywasm1.0.8引入NumPy/OpenBLAS/libgfortran。无爬虫样本证明刚需，不整支升级/外置runtime；只在获批依赖缺口时做同ABI可复现小制品包与许可证/加载/包体门禁。 |
 | 113 | [`123cc086159b0f13bf54bdf64bacbc259ca47c88`](https://github.com/FongMi/TV/commit/123cc086159b0f13bf54bdf64bacbc259ca47c88) | Fix Python loading errors and resource cleanup | 实施候选/失败清理与可诊断错误 | PyLoader.java:38-49创建spider再init，失败返回并缓存SpiderNull但不销毁已创建实例；JsLoader.java:39-51相同；chaquo/Spider.java:107-112只调用ru.destroy并吞异常；app.py:7-12用SourceFileLoader.load_module且无命名空间close。；真实patch：https://github.com/FongMi/TV/commit/123cc086159b0f13bf54bdf64bacbc259ca47c88.patch | 真实patch补Python资源close/模块release、缺依赖转ModuleNotFoundError和SpiderLoadException；本地旧桥没有js/net/streams对象，不可原样移植。先补已创建实例的失败destroy、失败不缓存、原错误+cleanup suppressed与UI错误，模块隔离单独适配。 |
 | 114 | [`b1bab5bfdf883fb938addc2a95ca5f13d3b72abb`](https://github.com/FongMi/TV/commit/b1bab5bfdf883fb938addc2a95ca5f13d3b72abb) | Bump app version to 5.8.4 | 忽略/上游发布维护 | app/build.gradle:41-42 当前versionCode=560/versionName=5.6.0；仅记录该提交对应的上游版本递增，不作为本地版本升级建议。；真实patch：https://github.com/FongMi/TV/commit/b1bab5bfdf883fb938addc2a95ca5f13d3b72abb.patch | 不产生能力；版本号不能借合入候选代替WebHTV发布节奏。 |
@@ -453,8 +465,8 @@ candidate/partial只表示候选或部分覆盖；covered不表示所有设备�
 | 129 | [`5cbfc564f89792600e2cdf4f678e5aab256a2ad3`](https://github.com/FongMi/TV/commit/5cbfc564f89792600e2cdf4f678e5aab256a2ad3) | Update crawler runtime compatibility profiles | 暂缓/60伴随 | RuntimeModule/AbiApkPackaging/runtime_catalog变python-v3和QuickJS-v12 compatibilityId。；https://github.com/FongMi/TV/commit/5cbfc564f89792600e2cdf4f678e5aab256a2ad3 | 插件ABI与版本耦合，单改字符串会拒绝或误接二进制，当前播放器无直接收益。 |
 | 130 | [`9febe402bb951c92856e26b95deae36c34248071`](https://github.com/FongMi/TV/commit/9febe402bb951c92856e26b95deae36c34248071) | Bump app version to 5.8.5 | 忽略/上游发布维护 | app/build.gradle:41-42 当前versionCode=560/versionName=5.6.0；仅记录该提交对应的上游版本递增，不作为本地版本升级建议。；真实patch：https://github.com/FongMi/TV/commit/9febe402bb951c92856e26b95deae36c34248071.patch | 不产生能力；版本号不能借合入候选代替WebHTV发布节奏。 |
 | 131 | [`51813cb611386ab3fc3fe388480cfb12d2670f67`](https://github.com/FongMi/TV/commit/51813cb611386ab3fc3fe388480cfb12d2670f67) | Cancel pending TV key seeks when controls take over | 实施125伴随 | 真实patchshowControl/pause/play/menu/back取消pending seek，SeekInput close key归属。；https://github.com/FongMi/TV/commit/51813cb611386ab3fc3fe388480cfb12d2670f67 | 只做125不处理控制接管仍有过期seek风险；共一可回滚输入修复单元。 |
-| 132 | [`8b499e0972b93f6173eac0e0414485c6b894294a`](https://github.com/FongMi/TV/commit/8b499e0972b93f6173eac0e0414485c6b894294a) | Unify crawler loader lifecycle and cancellation | 实施候选/本地owner世代与single-flight适配 | BaseLoader.java:24-26 final owners、:50-55仅异步逐个clear；JarLoader.java:45-52及JsLoader:24-28用forEach，任一destroy失败可能跳过后续clear；PyLoader:38-49/JsLoader:39-51在computeIfAbsent内执行init。上游最终Js/PyLoader继承SpiderLoader，真实132按key FutureTask、closed、交换owner和拒绝迟到发布。；真实patch：https://github.com/FongMi/TV/commit/8b499e0972b93f6173eac0e0414485c6b894294a.patch | 本地已ConcurrentHashMap并非无并发保护；缺的是clear/init竞争、清理失败隔离与失败可重试。借用最终不变量而非新RuntimeModule/NodeLoader整类；保留activePluginKeys及Python ext []→{}、日志tee与Jar下载策略。 |
-| 133 | [`de6fe8a0b4d5634eb2853066797f39690cd66971`](https://github.com/FongMi/TV/commit/de6fe8a0b4d5634eb2853066797f39690cd66971) | Fix crawler runtime isolation and error propagation | 暂缓/60伴随 | ResponseInterceptor deflate/close，Crypto与Python/JS/Node错误隔离。；https://github.com/FongMi/TV/commit/de6fe8a0b4d5634eb2853066797f39690cd66971 | 新runtime架构修复，流解压可单独评估但尚未证明当前同路径缺陷；不偷渡包体/二进制升级。 |
+| 132 | [`8b499e0972b93f6173eac0e0414485c6b894294a`](https://github.com/FongMi/TV/commit/8b499e0972b93f6173eac0e0414485c6b894294a) | Unify crawler loader lifecycle and cancellation | 已适配 | BaseLoader、SpiderRegistry 与三个加载器，见[实施记录](C-TV-LOADER-OWNERSHIP-crawler-lifecycle.md) | 隔离配置切换和旧任务清理，保留原有脚本桥及预载版本行为。 |
+| 133 | [`de6fe8a0b4d5634eb2853066797f39690cd66971`](https://github.com/FongMi/TV/commit/de6fe8a0b4d5634eb2853066797f39690cd66971) | Fix crawler runtime isolation and error propagation | 网络子项已适配，其余暂缓 | ResponseInterceptor 和 ResponseInterceptorTest，见[实施记录](C-TV-LOADER-OWNERSHIP-crawler-lifecycle.md) | 支持 zlib 与 raw deflate，关闭失败流和被替换的 406 响应。新运行时隔离和异常体系仍随 #60 暂缓。 |
 | 134 | [`1837e5afd0da5a3bd8b1bd1d63116320c7de9e15`](https://github.com/FongMi/TV/commit/1837e5afd0da5a3bd8b1bd1d63116320c7de9e15) | Handle null cache refresh rejections | 忽略/当前缓存桥未有 | Test-Path quickjs/src/main/assets/js/lib/net.js=False；Module.java:22-32仅LRU fetch/clear，无cached/refresh后台TTL loader。；真实patch：https://github.com/FongMi/TV/commit/1837e5afd0da5a3bd8b1bd1d63116320c7de9e15.patch | 真实patcherror?.message ?? String(error)修复reject(null/undefined)；当前路径不可达，若未来引入TTL缓存随契约测补，不制造独立任务。 |
 | 135 | [`2e2196de0efc8a54ab91ef22389daa6a0c024ba4`](https://github.com/FongMi/TV/commit/2e2196de0efc8a54ab91ef22389daa6a0c024ba4) | Use official pywasm wheels and validate Python native artifacts | 暂缓/原生与包体门禁 | chaquo/build.gradle:14-18 Python3.10、pip requirements；:24-32双ARM；chaquo/requirements.txt:1-7现有requests/pycryptodome/lxml等，无cryptography/pywasm/numpy；chaquo/runtime目录不存在。上游135锁python-android@4cabf1d1bce37d1fc517d939c54b8087af8f9cd3，真实patchARM64 16KiB/ARM32 4KiB、版本化.so、wheel摘要与同C++校验。；真实patch：https://github.com/FongMi/TV/commit/2e2196de0efc8a54ab91ef22389daa6a0c024ba4.patch | 112的全native替换已被135生产链/ABI修正覆盖；cryptography不是现有pycryptodome等价替换，pywasm1.0.8引入NumPy/OpenBLAS/libgfortran。无爬虫样本证明刚需，不整支升级/外置runtime；只在获批依赖缺口时做同ABI可复现小制品包与许可证/加载/包体门禁。 |
 | 136 | [`b4b8a9e2cd6003149153fd42730fab65f9813b87`](https://github.com/FongMi/TV/commit/b4b8a9e2cd6003149153fd42730fab65f9813b87) | Fix folder filtering and preserve navigation state | 忽略本轮/非播放 | 真实patchFolderFragment筛选复制、Cache.contains保导航上下文。；https://github.com/FongMi/TV/commit/b4b8a9e2cd6003149153fd42730fab65f9813b87 | 仅VodFragment正则命中，分类导航不是新播放器行为；需要单独UI缺陷任务。 |
@@ -472,7 +484,7 @@ candidate/partial只表示候选或部分覆盖；covered不表示所有设备�
 | 148 | [`18fba7b66b1082fd135f9881ae7aa8bedbaa1e67`](https://github.com/FongMi/TV/commit/18fba7b66b1082fd135f9881ae7aa8bedbaa1e67) | Refresh paired QuickJS runtime artifacts | 暂缓/成对SDK与运行时制品 | 本地quickjs/build.gradle:25-26使用Maven wrapper-android/java3.2.3；quickjs/libs/runtime-release.aar不存在。146生产quickjs-wrapper@f7d4266f3fd8020508e41dc2eb00606c9af49e3f；148@b0cca8be5cd90a1c6baddf18eda3b0ee7fe4ba20，后者真实patch锁QuickJS@71da48ec49e6163d130f7f9001258959e3a319c2和Chicory@6bc7cf8bb6c1a8284d8346c32ea32a15c526d096。；真实patch：https://github.com/FongMi/TV/commit/18fba7b66b1082fd135f9881ae7aa8bedbaa1e67.patch | 146已被148配对更新覆盖；不能只换Java JAR或JNI AAR，WASM/Chicory不是当前3.2.3的drop-in。上游148写35 JNI导出/ABI/16KiB与126/127host用例，但设备未验、外部SFHD失败；收益未实测，当前无刚需先暂缓。 |
 | 149 | [`04ab460fa5ae78f480b610b8ef6f91d77e65be6d`](https://github.com/FongMi/TV/commit/04ab460fa5ae78f480b610b8ef6f91d77e65be6d) | Add frame interpolation settings for mpv and ExoPlayer | 暂缓/partial新运动链 | 真实patchExo FfmpegMotionRenderersFactory(motionFps默认60,480,enabled)、新mpv motion设置；localMpvPlayerEngine:1014只是通用interpolation=yes/no，非光流/60-120fps；没有MotionRenderers新类证据。；https://github.com/FongMi/TV/commit/04ab460fa5ae78f480b610b8ef6f91d77e65be6d | 两侧新运动插帧暂缓源码→补丁→制品→ABI→设备性能/质量 gate；不得把通用GPU平滑算新motion已覆盖，更不可替换本地DV/FEL/libass音频renderer。 |
 | 150 | [`a51861220ec80290e8f9628e9fe0d7e958f58ebf`](https://github.com/FongMi/TV/commit/a51861220ec80290e8f9628e9fe0d7e958f58ebf) | Restore app casting playback progress | 暂缓/partial | 真实patchcast传history copy/pic缓存、VodHistoryPolicy优先cast进度；local有PlaybackProgressWriter与历史同步，但无VodHistoryPolicy。；https://github.com/FongMi/TV/commit/a51861220ec80290e8f9628e9fe0d7e958f58ebf | 投屏进度不是本地历史写入全覆盖；需实际跨设备cast入口复现、单位/身份/explicit episode优先级门禁。 |
-| 151 | [`6e9dd1bb3065d205dfe4774add9578ea2e52ea2f`](https://github.com/FongMi/TV/commit/6e9dd1bb3065d205dfe4774add9578ea2e52ea2f) | Fix playback state and ownership restoration | 暂缓/61所有权伴随 | 真实patchisNativePlaybackCurrent、PlayerManager track state归属恢复/当前player video尺寸；local独立PlaybackService/Activity所有权。；https://github.com/FongMi/TV/commit/6e9dd1bb3065d205dfe4774add9578ea2e52ea2f | 避免直接替换track manager与字段；切源/页面重绑/后台状态需用现有generation局部适配。 |
+| 151 | [`6e9dd1bb3065d205dfe4774add9578ea2e52ea2f`](https://github.com/FongMi/TV/commit/6e9dd1bb3065d205dfe4774add9578ea2e52ea2f) | Fix playback state and ownership restoration | 已适配 | PlayerManager/PlaybackActivity/mobile VideoActivity 与 PlaybackLifecycleOwnershipTest，见[实施记录](C-TV-PLAYBACK-OWNERSHIP-service-lifecycle.md) | 直接读取当前 player 尺寸、补 start() stopParse()，并在当前绑定 owner 下同步状态和尺寸，跳过恢复态重复片尾，不引入新 TrackManager。 |
 | 152 | [`fa5a39261ba053174b3a2b100c4a1073e2bd39c0`](https://github.com/FongMi/TV/commit/fa5a39261ba053174b3a2b100c4a1073e2bd39c0) | Keep video sizing and danmaku updates with current playback | 实施候选/需竞态复现 | 真实patchsearchDanmaku引入isCurrentResult Result身份guard、旧binding取消条件；localVideoActivity:1236直接player()::setDanmaku，DanmakuApi:83-98有HTTP cancel但无generation。；https://github.com/FongMi/TV/commit/fa5a39261ba053174b3a2b100c4a1073e2bd39c0 | HTTP cancel不撤销已经post的旧callback；加source/session/Result token，确认当前前台/native拥有者后apply，不整控制器移植。 |
 | 153 | [`dea4faae30b807dc460f063780c985961b5749aa`](https://github.com/FongMi/TV/commit/dea4faae30b807dc460f063780c985961b5749aa) | Restore browser client tracking when playback service rebinds | 暂缓/局部服务gate | 真实patchPlaybackService.onRebind恢复clients.bind，onUnbind返回browser可重绑；localService:175/183有bind/unbind，无onRebind与MediaClients新类。；https://github.com/FongMi/TV/commit/dea4faae30b807dc460f063780c985961b5749aa | 新browse client计数bug可能不在当前路径；先证实MediaSession/Android Auto浏览重绑影响再窄补，不能宣称当前必然退出。 |
 | 154 | [`4512b4c9f82534ff66acfde06ccdd68f35b074f0`](https://github.com/FongMi/TV/commit/4512b4c9f82534ff66acfde06ccdd68f35b074f0) | Support explicit episode selection from crawler lists | 暂缓/explicit episode gate | 真实patchVod playId/playName贯穿创建Intent与VodHistoryPolicy优先级；local有Flag/Episode与历史进度但无VodHistoryPolicy。；https://github.com/FongMi/TV/commit/4512b4c9f82534ff66acfde06ccdd68f35b074f0 | 爬虫列表指定集可有价值，但必须保留已有WebHome/外部推送/历史优先级，确证playId生产者后再小范围适配。 |
@@ -543,6 +555,10 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 | C-TV-PROXY-RESPONSE | [代理响应兼容](C-TV-PROXY-RESPONSE-compatibility.md) | 响应头/null/bytes规范；保留3/4/5项base64，不升级SDK/JNI |
 | C-TV-SEEK-OWNERSHIP | [TV seek所有权](C-TV-SEEK-OWNERSHIP-tv-keys.md) | 两条seek提交合为一单元、250ms不变、取消完整TV入口，不改变换台/音频/PiP |
 | C-TV-ASYNC-RESULT-OWNERSHIP | [弹幕查询所有权](C-TV-ASYNC-RESULT-OWNERSHIP-danmaku.md) | 双端当前会话校验，拒绝迟到回调，不迁controller/不取消新owner |
+| C-TV-DANMAKU-SETTINGS | [弹幕四页设置与完整接入](C-TV-DANMAKU-SETTINGS-danmaku-four-tab-settings.md) | 全部弹幕续项已通过Lead验收：Mobile127/Leanback157，双端Java编译，12张中夜间截图与三路独立复审；临时偏移/内容/字体/Spider直播/站点opt-out/来源隔离均适配，采用专题分支真实双亲merge；无native升级/整仓merge或push，实机待测 |
+| C-TV-DANMAKU-CONTENT-UI | [内容页加载与可读性](C-TV-DANMAKU-CONTENT-UI.md) | 已验收：修复防御式快照引用比较导致的永久加载与多次重复过滤，改为阅读优先中性深色面板与宽屏横排搜索；Mobile131/Leanback161通过，4张渲染图复核，不改Media3制品 |
+| C-TV-SUBTITLE-SEARCH | [在线字幕搜索与服务管理](C-TV-SUBTITLE-SEARCH-online-subtitle-search.md) | 已验收：9 个字幕来源、VOD 配置继承、安全下载解压与在用缓存保护、双端搜索与设置 UI、点播重载保进度/暂停/倍速与 VTT 上传；Leanback 62 / Mobile 62 定向单测、双端编译与双端渲染图通过，不改原生/Media3 制品 |
+| C-TV-VOD-CATALOG | [点播目录、显式选集、相对封面与首页刷新](C-TV-VOD-CATALOG-directory-explicit-episode-home-refresh.md) | 已验收：显式选集 `vod_play_id`、目录筛选保留导航栈、按站刷新首页分类与分页清理、XML/JSON 相对封面自动补全与简介首尾空白裁剪；保留 WebHome、E-SP14、`wallPic` 与既有 `Action` 分支；Leanback 110 / Mobile 113 定向单测、双端编译与独立复审整改全通过，不改原生/Media3 制品 |
 
 本文为五任务索引；各任务自己的设计、实现、验收和回滚只写入上表唯一文件。进度与具体提交在最终集成后统一归档，不以源提交直接cherry-pick作为实施。
 
@@ -560,3 +576,47 @@ Android ZIP/SAF/16KiB官方页读取受阻，当前无完整最佳实践通过�
 - 联合定向测试最终一次（代码末态 4a4907c8）：9类102项0失败/0错误/0跳过，Leanback/Mobile Debug Java及Mobile UnitTestJavaCompile通过；日志 tree reports/TV-SMALL-FIXES-FINAL-4a4907c8.log。整批判定为 Spec PASS / Quality approved（F2/F3/F4均ADDRESSED），R1列入已知未修风险。
 - 原工作区Silent1566及其app/.cxx和未提交旧评估报告保持原样；所有提交/tag仅本地，未推送/未安装候选。
 - 独立审查已路由并修复：失败诊断打印可逃逸(F1)；Robo测试错误放common导致Mobile单测编译回归。其它STRM保基线协议观察未扩大scope。
+
+## C-SYNC-SILENT1566-20261216：dev2 同步指定 Silent1566 最新字幕增量
+
+- 唯一任务记录：[C-SYNC-SILENT1566-20261216](C-SYNC-SILENT1566-20261216-upstream-merge.md)。
+- 本地基线 `d304ac00d06d7d46cbe934e817594d9254bc1d92`；上游 `f075e5eacede59f77d1469ee96fa7b0b046773ba`；共同祖先 `d5d9ce1215f1cd58ef4f83f05683c9f182ebeb6c`。
+- 状态：已完成本地合入与验收（双端 ARM64 Debug 单测 232/223 通过、治理 36/36 通过、5557/emulator-5556 实机安装与设置/翻译服务弹窗验证通过，0 崩溃）；无原生/依赖改动，未推送。
+
+## C-TV-LIVE-TIMESHIFT — 2026-12-16 JSON 直播时移实施
+
+用户选择显式 JSON timeshift 契约，M3U catchup 仅保留节目回看；实施与验收采用独立原子单元，不依赖上游的大规模控制器或预载改造。
+
+任务记录：[C-TV-LIVE-TIMESHIFT](C-TV-LIVE-TIMESHIFT-live-source.md)。来源为 FongMi/TV `43bf0b0f1d4673a81c815d72df50e547bb4bc4e6` 与 `939747b3f174aef9f9b91e6b7b1a71117104eed2`；基线 `f075e5eacede59f77d1469ee96fa7b0b046773ba`。已完成数据/运行时/双端控制实现、两轮独立只读复审（`ready`）、双 flavor ARM64 Debug Java 编译与定向行为测试（Leanback 134/0/0/4 skipped，Mobile 62/0/0/11 skipped），保留普通直播、EPG、字幕、认证与缓存既有合同；真机播放与真实服务商联调尚未执行。
+
+## C-SYNC-SILENT1566-20261217-LATEST：dev2 同步最新上游
+
+- 唯一任务记录：[C-SYNC-SILENT1566-20261217-LATEST](C-SYNC-SILENT1566-20261217-latest-merge.md)。
+- dev2 基线 `9131ab2d9703d0460faee9f864e968233087bbf2`；上游 `c59f5aaba9d070563f51c4f191aa2b726451ad06`；共同祖先 `9cd615e88825bcd39c66bcdc8d3ee72b3bfcb37e`。
+- 已合入 `dev2` 的 `0c28f316f7faa867d2d66878b7f584040861a62c`，偏移预载、手动选集与直播时移已完成双端定向验证。详见 [beta 交付记录](C-BETA-PR-20261218-playback.md)。
+
+## C-TV-MOTION-INTERPOLATION — 2026-12-17 依赖升级 gate（blocked）
+
+用户选择「升级依赖做新运动插帧」后复核公开来源：Media3 `FfmpegMotionRenderersFactory` / `FfmpegMotionInterpolationController` 不存在于 Google Maven media3（至 1.12.0-rc01）或 FongMi/media 任一分支；FongMi/TV fongmi 头 `7354aa2cacd15d5cddcefd5c6cbea3e7e78b561f` 也未声明 media3 依赖。MPV 新 motion 提交 `1ebb6dd72dba9c3c92d7936c6bfd3305522fac4c` 需配套 libplacebo motion SDK，且跨 858 个提交、23 个本地 patch 需重排。结论：blocked，不开始改 lock/源码；详见 [C-TV-MOTION-INTERPOLATION](C-TV-MOTION-INTERPOLATION-motion.md)。
+
+## C-SYNC-SILENT1566-20261220-DEV1 — dev1 合并 Silent1566 最新增量（含上游修复）
+
+- 唯一任务记录：[C-SYNC-SILENT1566-20261220-DEV1](C-SYNC-SILENT1566-20261220-dev1-merge.md)。
+- 本地基线 `3f861ac85aab921c37914c90953765984d753c69`；冻结上游 `66f9951496bad74a1133552f0d0f1c2ec859fb2c`（包含原目标 `840f2027336a37bdc4e7878f190d6c44d1f62d28` 及先于上游 `/home/maple/orca/workspaces/webhtv/dottyback` 修复的 `69176cccc250134232b18296be1b3f3ca0580dd9` 与 `66f9951496bad74a1133552f0d0f1c2ec859fb2c`）；共同祖先 `f0073fd1b5f3c510ab9b815dd477cbfdf656b44f`。
+- 保留本地 FFmpeg/hardware-first、ON 模式 `ExoRuntimeAwareVideoRenderer`、预载/异步属性/直播重试隔离契约；验证与本地恢复标签见任务文档，不推送。
+
+## C-SYNC-SILENT1566-20261218 — dev2 合并 Silent1566 运行时扩展
+
+- [合并与验证记录](C-SYNC-SILENT1566-20261218-runtime-merge.md)，上游 `2169ff4c9563183e26fbdb4d74bf73c96fee45cb`，基线 `4718fe9be8c635d323ebe3e35e410fc346543cc3`。
+
+## E-SP16-UPSTREAM-REFRESH-HANDOFF-20261218 — 刷新后保留下一集 HLS 就绪缓冲
+
+- 任务：[原位刷新与实际媒体接管验收](E-SP16-UPSTREAM-REFRESH-HANDOFF-20261218-buffer-retention.md)。基线 `657c2e13700b46f117182f4f33f02eccc23eaa03`。
+- 用户现场的同 URL 晚期刷新重建了已完成槽，切集缓冲为0；改为完整来源/请求输入一致时原位采纳最新解析，不放宽签名URL及来源校验。
+- 受控HLS红测复现原缓冲源被替换；绿测刷新+暂停+阻断新媒体传输后仍用原10秒缓冲出首帧，全设备回归10/10通过。
+
+## E-SP16-DEV2-READY-ADMISSION-20261218 — 暂停心跳保留已缓冲槽
+
+- 上游共用缺陷已先以 `8c8140cd6205a548723d1cbe1cf5ce9d5544dfef` 修复推送，`b39f6ab213c2fc4edc083ec4b9ba1da531b03adb` 本地合入。
+- [dev2许可修复与现场接管记录](E-SP16-DEV2-READY-ADMISSION-20261218-ready-retention.md)：暂停后的心跳不销毁已就绪槽，未完成任务仍按许可清理。
+- 双端各73项、设备10项通过；实际第6→7集接管10320ms缓冲，但仍记录1201ms重新就绪及后续自动片头seek，不承诺零等待。

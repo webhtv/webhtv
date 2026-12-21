@@ -103,13 +103,13 @@ public class WebDavRuntimeManagerTest {
     @Test public void returningFromHomeCompletesCancelledFlightExactlyOnce() throws Exception {
         long generation=(long)field("generation"); set("running",true);
         manager.onBackground(); set("foreground",true);
-        Method finish=WebDavSyncManager.class.getDeclaredMethod("finish",long.class,WebDavSyncManager.Callback.class,WebDavRunResult.class); finish.setAccessible(true);
+        Method finish=WebDavSyncManager.class.getDeclaredMethod("finish",long.class,WebDavSyncManager.Callback.class,WebDavRunResult.class,boolean.class); finish.setAccessible(true);
         AtomicInteger calls=new AtomicInteger();
         WebDavConflict stale=new WebDavConflict("key",WebDavModule.CONFIG,"a","b","hidden");
         finish.invoke(manager,generation,(WebDavSyncManager.Callback)result->{
             assertEquals("cancelled",result.message); assertFalse(result.success); assertTrue(result.conflicts.isEmpty());
             assertFalse(manager.isRunning()); calls.incrementAndGet();
-        },new WebDavRunResult(true,7,0,0,Collections.singletonList(stale),Collections.emptyList(),"safe"));
+        },new WebDavRunResult(true,7,0,0,Collections.singletonList(stale),Collections.emptyList(),"safe"),false);
         assertEquals(1,calls.get());
     }
     @Test public void dirtyDuringFlightSchedulesOneDebouncedFollowup() throws Exception {
@@ -121,16 +121,49 @@ public class WebDavRuntimeManagerTest {
             Method changed=WebDavSyncManager.class.getDeclaredMethod("changed"); changed.setAccessible(true); changed.invoke(manager);
             ShadowLooper looper=ShadowLooper.shadowMainLooper(); looper.idle();
             assertTrue(((java.util.concurrent.atomic.AtomicBoolean)field("pendingDirty")).get());
-            Method finish=WebDavSyncManager.class.getDeclaredMethod("finish",long.class,WebDavSyncManager.Callback.class,WebDavRunResult.class); finish.setAccessible(true);
+            Method finish=WebDavSyncManager.class.getDeclaredMethod("finish",long.class,WebDavSyncManager.Callback.class,WebDavRunResult.class,boolean.class); finish.setAccessible(true);
             WebDavRunResult result=new WebDavRunResult(true,0,0,0,Collections.emptyList(),Collections.emptyList(),"safe");
-            finish.invoke(manager,field("generation"),null,result);
+            finish.invoke(manager,field("generation"),null,result,false);
             assertFalse(((java.util.concurrent.atomic.AtomicBoolean)field("pendingDirty")).get());
             assertEquals(looper.getNextScheduledTaskTime(),looper.getLastScheduledTaskTime());
             assertEquals(start+60000L,looper.getNextScheduledTaskTime().toMillis());
             manager.cancel();
-            finish.invoke(manager,field("generation"),null,result);
+            finish.invoke(manager,field("generation"),null,result,false);
             assertEquals(0L,looper.getNextScheduledTaskTime().toMillis());
         } finally { manager.cancel(); cached.set(null,previous); }
+    }
+    @Test public void selfApplySuppressesEchoWhilePrivacyAndOtherChannelsStillTrigger() throws Exception {
+        android.content.SharedPreferences prefs = Prefers.getPrefers();
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener listener =
+                (android.content.SharedPreferences.OnSharedPreferenceChangeListener) field("preferences");
+        Method changed = WebDavSyncManager.class.getDeclaredMethod("changed");
+        changed.setAccessible(true);
+        java.util.concurrent.atomic.AtomicBoolean dirty = (java.util.concurrent.atomic.AtomicBoolean) field("pendingDirty");
+        dirty.set(false);
+        prefs.registerOnSharedPreferenceChangeListener(listener);
+        try {
+            SyncCoordinator.applying(SyncCoordinator.CHANNEL_WEBDAV, () -> {
+                changed.invoke(manager);
+                prefs.edit().putString("echo_test_key", "from-webdav").commit();
+                return null;
+            });
+            assertFalse(dirty.get());
+            SyncCoordinator.applying(SyncCoordinator.CHANNEL_LAN_MESH, () -> {
+                changed.invoke(manager);
+                return null;
+            });
+            assertTrue(dirty.get());
+            dirty.set(false);
+            long genBefore = (long) field("generation");
+            SyncCoordinator.applying(SyncCoordinator.CHANNEL_WEBDAV, () -> {
+                prefs.edit().putBoolean("incognito", true).commit();
+                return null;
+            });
+            assertTrue((long) field("generation") > genBefore);
+        } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener);
+            prefs.edit().remove("incognito").remove("echo_test_key").commit();
+        }
     }
     @Test public void backgroundCancelsAndRejectsLateManualWork() {
         AtomicInteger calls=new AtomicInteger(); manager.onBackground(); manager.sync(result->{assertEquals("cancelled",result.message); calls.incrementAndGet();});

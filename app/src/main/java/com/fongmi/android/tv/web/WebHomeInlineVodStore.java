@@ -147,6 +147,14 @@ public class WebHomeInlineVodStore {
     }
 
     public static Result player(String flag, String id) throws Exception {
+        long start = System.currentTimeMillis();
+        Result result = playerInput(flag, id);
+        result.setUrl(Source.get().fetch(result));
+        SpiderDebug.log("webhome-inline", "player fetch ok cost=%sms id=%s url=%s", System.currentTimeMillis() - start, id, result.getUrl().v());
+        return result;
+    }
+
+    public static Result playerInput(String flag, String id) throws Exception {
         Entry entry = ITEMS.get(id);
         if (entry == null) entry = loadPersisted(id);
         HeaderSpec headerSpec = URL_HEADERS.get(id);
@@ -183,8 +191,6 @@ public class WebHomeInlineVodStore {
         if (!TextUtils.isEmpty(format)) result.setFormat(format);
         else if (isHls(url)) result.setFormat(HLS_FORMAT);
         SpiderDebug.log("webhome-inline", "player resolved cost=%sms id=%s url=%s format=%s headers=%s", System.currentTimeMillis() - start, id, url, result.getFormat(), result.getHeader().keySet());
-        result.setUrl(Source.get().fetch(result));
-        SpiderDebug.log("webhome-inline", "player fetch ok cost=%sms id=%s url=%s", System.currentTimeMillis() - start, id, result.getUrl().v());
         return result;
     }
 

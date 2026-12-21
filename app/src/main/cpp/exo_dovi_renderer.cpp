@@ -982,6 +982,60 @@ Renderer *fromHandle(jlong handle) {
     return reinterpret_cast<Renderer *>(static_cast<intptr_t>(handle));
 }
 
+constexpr jint kMaxRpuNalBytes = 256 * 1024;
+
+DoviRpuOpaque *parseNormalizedUnspec62OrRpu(uint8_t *data, size_t length) {
+    if (data == nullptr || length < 2 || length > static_cast<size_t>(kMaxRpuNalBytes)) {
+        return nullptr;
+    }
+    const uint8_t orig0 = data[0];
+    const uint8_t orig1 = data[1];
+    const uint8_t nalType = static_cast<uint8_t>((orig0 & 0x7EU) >> 1);
+    if (nalType == 62) {
+        const bool nonZeroLayer = (orig0 & 0x01U) != 0U || (orig1 & 0xF8U) != 0U;
+        const bool zeroTemporalId = (orig1 & 0x07U) == 0U;
+        if (nonZeroLayer || zeroTemporalId) {
+            data[0] = 0x7CU;
+            data[1] = static_cast<uint8_t>(zeroTemporalId ? 0x01U : (orig1 & 0x07U));
+        }
+        DoviRpuOpaque *rpu = dovi_parse_unspec62_nalu(data, length);
+        data[0] = orig0;
+        data[1] = orig1;
+        if (rpu != nullptr) {
+            if (dovi_rpu_get_error(rpu) == nullptr) return rpu;
+            dovi_rpu_free(rpu);
+        }
+    }
+    DoviRpuOpaque *raw = dovi_parse_rpu(data, length);
+    if (raw != nullptr) {
+        if (dovi_rpu_get_error(raw) == nullptr) return raw;
+        dovi_rpu_free(raw);
+    }
+    return nullptr;
+}
+
+bool copyBoundedRpuInput(
+        JNIEnv *env, jbyteArray nalArray, jint offset, jint length,
+        std::vector<uint8_t> &out) noexcept {
+    if (nalArray == nullptr || offset < 0 || length < 2 || length > kMaxRpuNalBytes) {
+        return false;
+    }
+    const jsize arrayLen = env->GetArrayLength(nalArray);
+    if (offset > arrayLen || length > arrayLen - offset) return false;
+    try {
+        out.resize(static_cast<size_t>(length));
+    } catch (...) {
+        return false;
+    }
+    env->GetByteArrayRegion(
+            nalArray, offset, length, reinterpret_cast<jbyte *>(out.data()));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 extern "C" JNIEXPORT jint JNICALL
@@ -1248,4 +1302,72 @@ Java_com_fongmi_android_tv_player_exo_ExoDv5Native_nativeRelease(
         renderer->outputWindow = nullptr;
     }
     delete renderer;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_fongmi_android_tv_player_exo_ExoDv5Native_nativeConvertRpu(
+        JNIEnv *env, jclass, jbyteArray nalArray, jint offset, jint length, jint mode) {
+    if (mode < 0 || mode > 4) {
+        return nullptr;
+    }
+    thread_local std::vector<uint8_t> scratch;
+    if (!copyBoundedRpuInput(env, nalArray, offset, length, scratch)) {
+        return nullptr;
+    }
+    DoviRpuOpaque *rpu = parseNormalizedUnspec62OrRpu(scratch.data(), scratch.size());
+    if (rpu == nullptr) return nullptr;
+    if (dovi_convert_rpu_with_mode(rpu, static_cast<uint8_t>(mode)) != 0
+            || dovi_rpu_get_error(rpu) != nullptr) {
+        dovi_rpu_free(rpu);
+        return nullptr;
+    }
+    const DoviData *encoded = dovi_write_unspec62_nalu(rpu);
+    if (encoded == nullptr || encoded->data == nullptr
+            || encoded->len < 2
+            || encoded->len > static_cast<size_t>(kMaxRpuNalBytes)
+            || dovi_rpu_get_error(rpu) != nullptr) {
+        if (encoded != nullptr) dovi_data_free(encoded);
+        dovi_rpu_free(rpu);
+        return nullptr;
+    }
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(encoded->len));
+    if (out != nullptr) {
+        env->SetByteArrayRegion(
+                out, 0, static_cast<jsize>(encoded->len),
+                reinterpret_cast<const jbyte *>(encoded->data));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            out = nullptr;
+        }
+    } else if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+    dovi_data_free(encoded);
+    dovi_rpu_free(rpu);
+    return out;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_fongmi_android_tv_player_exo_ExoDv5Native_nativeInspectRpu(
+        JNIEnv *env, jclass, jbyteArray nalArray, jint offset, jint length) {
+    thread_local std::vector<uint8_t> scratch;
+    if (!copyBoundedRpuInput(env, nalArray, offset, length, scratch)) {
+        return 0;
+    }
+    DoviRpuOpaque *rpu = parseNormalizedUnspec62OrRpu(scratch.data(), scratch.size());
+    if (rpu == nullptr) return 0;
+    const DoviRpuDataHeader *header = dovi_rpu_get_header(rpu);
+    jint packed = 0;
+    if (header != nullptr) {
+        int elCode = 0;
+        if (header->el_type != nullptr) {
+            if (std::strcmp(header->el_type, "MEL") == 0) elCode = 1;
+            else if (std::strcmp(header->el_type, "FEL") == 0) elCode = 2;
+        }
+        packed = static_cast<jint>(header->guessed_profile & 0xFFU)
+                | (static_cast<jint>(elCode & 0xFF) << 8);
+        dovi_rpu_free_header(header);
+    }
+    dovi_rpu_free(rpu);
+    return packed;
 }

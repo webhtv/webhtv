@@ -19,7 +19,10 @@ import androidx.annotation.Nullable;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
+import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Track;
+
+import java.util.function.Consumer;
 import com.fongmi.android.tv.player.AudioPlaybackDiagnostics;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlaybackRoute;
@@ -300,6 +303,12 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public VodAdvanceResult advancePreparedVod(PlaySpec next, String mediaId,
             @Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
+        return advancePreparedVod(next, mediaId, transport, 0);
+    }
+
+    @Override
+    public VodAdvanceResult advancePreparedVod(PlaySpec next, String mediaId,
+            @Nullable androidx.media3.mpvplayer.VodMpvQueueTransport transport, long startPositionMs) {
         if (next == null || mediaId == null || mediaId.isEmpty() || player == null
                 || next == spec || next.getDrm() != null || next.isParseSource()
                 || !(com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(next.getParseResult())
@@ -332,7 +341,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         if (!acceptedTransport.beginLocalProxyTransition() || !acceptedTransport.activateLocalProxy()) return VodAdvanceResult.REJECTED;
         vodOwnership.advance(reserved, player::cancelProtectedVod, () -> {
             if (player.usePreparedVodDecoderOptions()) decode = HARD;
-            start(next, 0, true, item);
+            start(next, Math.max(0L, startPositionMs), true, item);
         }, player::failPreparedVodStart);
         return VodAdvanceResult.STARTED;
     }
@@ -437,6 +446,19 @@ public class MpvPlayerEngine implements PlayerEngine {
     @Override
     public boolean isVod() {
         return TimelineStreamKindPolicy.isVod(player.getDuration(), player.isCurrentMediaItemLive());
+    }
+
+    @Override
+    public SubtitleAddition addSubtitle(Sub sub, Consumer<Boolean> onCompleted) {
+        if (player == null || sub == null || sub.isEmpty()) return SubtitleAddition.REJECTED;
+        if (!player.canAddSubtitle()) return SubtitleAddition.REJECTED;
+        retainSubtitleSurfaceForCurrentItem();
+        return player.addSubtitle(ExoUtil.buildSubtitleConfig(sub), onCompleted) ? SubtitleAddition.SUBMITTED : SubtitleAddition.REJECTED;
+    }
+
+    @Override
+    public void cancelPendingSubtitleSelection() {
+        if (player != null) player.cancelPendingSubtitleSelection();
     }
 
     @Override

@@ -3,6 +3,8 @@ package com.fongmi.android.tv.history;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.TmdbSeasonProgress;
 import com.fongmi.android.tv.playback.TmdbSeasonProgressStore;
+import com.fongmi.android.tv.playback.vod.EpisodeLabel;
+import com.fongmi.android.tv.playback.vod.EpisodeLabelParser;
 import com.fongmi.android.tv.title.MediaTitleParser;
 import com.fongmi.android.tv.ui.helper.EpisodeSeasonPolicy;
 
@@ -11,10 +13,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public final class HistoryDisplayPolicy {
 
     private static final MediaTitleParser TITLE_PARSER = new MediaTitleParser();
+    private static final Pattern DRIVE_NUMBER = Pattern.compile(
+            "(?i)^\\s*(?:[(（][0-9]+(?:[.][0-9]+)?\\s*[KMGT]i?B[)）]\\s*)?([0-9]{1,3})[.、]\\s+\\S.+$");
+    private record SourceTitle(int cid, String site, String title, String poster) {}
 
     private HistoryDisplayPolicy() {
     }
@@ -27,7 +33,7 @@ public final class HistoryDisplayPolicy {
         Map<String, History> aggregated = new HashMap<>();
         List<History> result = new ArrayList<>();
         for (History sourceItem : items) {
-            History item = decorateKnownSeason(sourceItem);
+            History item = sourceItem;
             String identity = tmdbIdentity(item);
             if (identity.isEmpty()) {
                 result.add(item);
@@ -37,7 +43,66 @@ public final class HistoryDisplayPolicy {
             if (existing == null || item.getCreateTime() >= existing.getCreateTime()) aggregated.put(identity, item);
         }
         result.addAll(aggregated.values());
-        return sort(result);
+        List<History> grouped = groupSourceEpisodes(result);
+        grouped.replaceAll(HistoryDisplayPolicy::decorateKnownSeason);
+        return sort(grouped);
+    }
+
+    // Only collapse display rows. Never give a title match a TMDB playback or deletion identity.
+    private static List<History> groupSourceEpisodes(List<History> items) {
+        Map<SourceTitle, List<History>> groups = new HashMap<>();
+        List<History> result = new ArrayList<>();
+        for (History item : items) {
+            String title = item.getVodName(), poster = item.getVodPic();
+            if (item.getCid() <= 0 || title == null || title.trim().isEmpty() || poster == null || poster.trim().isEmpty()
+                    || item.getKey() == null || item.getVodId().isEmpty() || item.getSiteKey().isEmpty()
+                    || "movie".equalsIgnoreCase(item.getMediaType())) {
+                result.add(item);
+                continue;
+            }
+            SourceTitle key = new SourceTitle(item.getCid(), item.getSiteKey(), title.trim(), poster.trim());
+            groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(item);
+        }
+        for (List<History> group : groups.values()) {
+            if (group.size() == 1 || !sameSeason(group)) {
+                result.addAll(group);
+                continue;
+            }
+            History latest = group.get(0);
+            for (History item : group) if (item.getCreateTime() > latest.getCreateTime()) latest = item;
+            result.add(latest);
+        }
+        return result;
+    }
+
+    private static boolean sameSeason(List<History> group) {
+        int season = -1;
+        String year = "";
+        int id = 0;
+        for (History item : group) {
+            if (item.getTmdbId() > 0) {
+                if (id > 0 && item.getTmdbId() != id) return false;
+                id = item.getTmdbId();
+            }
+            if (!item.getYear().isEmpty()) {
+                if (!year.isEmpty() && !year.equals(item.getYear())) return false;
+                year = item.getYear();
+            }
+            String remarks = item.getVodRemarks();
+            if (remarks.length() > 4096) return false;
+            EpisodeLabel label = EpisodeLabelParser.parse(remarks);
+            if (label.isPreview() || label.isSpecial() || label.isVariety() || label.isAmbiguous()) return false;
+            if (!label.isApiSafe() && !DRIVE_NUMBER.matcher(remarks).matches()) return false;
+            int known = item.getTmdbSeasonNumber();
+            if (known == 0 && item.getTmdbEpisodeNumber() > 0) return false;
+            int explicit = EpisodeSeasonPolicy.resolveExplicitSourceSeason(item.getVodName());
+            for (int candidate : new int[]{known > 0 ? known : -1, explicit, label.season() == null ? -1 : label.season()}) {
+                if (candidate < 0) continue;
+                if (candidate == 0 || season > 0 && season != candidate) return false;
+                season = candidate;
+            }
+        }
+        return season > 0;
     }
 
     /**

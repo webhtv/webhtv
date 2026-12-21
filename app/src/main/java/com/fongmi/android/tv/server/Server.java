@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.SystemClock;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.MainProcessService;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.player.PlaybackRouteRegistry;
@@ -38,6 +39,7 @@ public class Server {
     /** 端口绑定进行中：同线程重入（synchronized 可重入）会再跑一遍循环，必须挡住。 */
     private boolean starting;
     private volatile boolean manage;
+    private Process mesh;
     private PlaybackRouteRegistry.Registration routeRegistration;
 
     private static class Loader {
@@ -195,6 +197,22 @@ public class Server {
         return Util.getIp();
     }
 
+    public synchronized int startLanMesh(Process handler) {
+        java.util.Objects.requireNonNull(handler);
+        start();
+        if (nano == null) return 0;
+        mesh = handler;
+        nano.setMesh(handler);
+        return nano.getListeningPort();
+    }
+
+    public synchronized void stopLanMesh(Process handler) {
+        if (mesh != handler) return;
+        mesh = null;
+        if (nano != null) nano.setMesh(null);
+        if (!manage && service == null) stop();
+    }
+
     public synchronized void startManage() {
         manage = true;
         start();
@@ -202,7 +220,7 @@ public class Server {
 
     public synchronized void stopManage() {
         manage = false;
-        if (service == null) stop();
+        if (service == null && mesh == null) stop();
     }
 
     public synchronized void start() {
@@ -250,6 +268,7 @@ public class Server {
             }
             // 绑上之后才公布给本进程：用局部变量接住，避免重入时把字段覆盖成另一个实例。
             nano = candidate;
+            if (mesh != null) nano.setMesh(mesh);
             // 绑上就算定下来了。后面的登记、写盘、锚点任一步抛异常都不能再试下一个端口——
             // 旧写法在这里只把 nano 置空、不关已经绑上的 socket，循环会接着绑 9979，
             // 于是同一个进程同时监听 9978 和 9979：Proxy 记的是 9979（页面显示 9979），
@@ -417,6 +436,7 @@ public class Server {
         Nano expected = nano;
         Task.execute(() -> {
             synchronized (this) {
+                if (mesh != null) return;
                 if (manage || service != null || nano != expected) return;
                 stopNow();
             }
@@ -426,6 +446,8 @@ public class Server {
     public synchronized void shutdown() {
         manage = false;
         service = null;
+        mesh = null;
+        if (nano != null) nano.setMesh(null);
         stopNow();
         // 只有主进程公布端口；它退出后旧端口必须作废，否则下一次子进程会拿过期端口去连。
         if (isPublicProcess()) ServerPortStore.clear(App.get());

@@ -1531,7 +1531,7 @@ public class Setting {
     }
 
     public static boolean isEpisodeHistory() {
-        return Prefers.getBoolean("episode_history", true);
+        return Prefers.getBoolean("episode_history", false);
     }
 
     public static void putEpisodeHistory(boolean episodeHistory) {
@@ -1956,6 +1956,22 @@ public class Setting {
         Prefers.put("voice_search_long_press", longPress);
     }
 
+
+    public static boolean isAggregateSearch() {
+        return Prefers.getBoolean("search_aggregate", true);
+    }
+
+    public static void putAggregateSearch(boolean enabled) {
+        Prefers.put("search_aggregate", enabled);
+    }
+
+    public static boolean isAggregateSearchMerge() {
+        return Prefers.getBoolean("search_aggregate_merge", false);
+    }
+
+    public static void putAggregateSearchMerge(boolean enabled) {
+        Prefers.put("search_aggregate_merge", enabled);
+    }
 
     public static String getCalendarSource() {
         return Prefers.getString("following_calendar_source", "FOLLOWING");

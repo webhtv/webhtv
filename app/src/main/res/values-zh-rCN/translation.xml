@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="translation_services_title">字幕翻译服务</string>
+    <string name="translation_services_summary">%1$d 项已就绪</string>
+    <string name="translation_services_hint">排序即自动回退优先级，点击服务项进行配置。</string>
+    <string name="translation_service_status_ready">已就绪</string>
+    <string name="translation_service_status_disabled">已停用</string>
+    <string name="translation_service_status_needs_setup">未配置</string>
+    <string name="translation_service_move_up">上移</string>
+    <string name="translation_service_move_down">下移</string>
+    <string name="translation_service_enable">启用此服务</string>
+    <string name="translation_service_endpoint_hint">接口地址 (Endpoint)</string>
+    <string name="translation_service_account_id_hint">Cloudflare Account ID</string>
+    <string name="translation_service_key_hint">API Key</string>
+    <string name="translation_service_key_inherited_hint">已继承配置密钥（未修改则保留）</string>
+    <string name="translation_service_model_hint">模型名称</string>
+    <string name="translation_service_models_label">可选模型</string>
+    <string name="translation_service_models_refresh">刷新</string>
+    <string name="translation_service_invalid_endpoint">请输入有效的 http(s) 接口地址</string>
+    <string name="translation_service_invalid_account_id">请输入有效的 Cloudflare Account ID</string>
+    <string name="translation_service_save">保存</string>
+</resources>

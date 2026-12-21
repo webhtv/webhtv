@@ -12,8 +12,8 @@ import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
-final class WebDavCrypto {
-    interface Check { void run() throws IOException; }
+public final class WebDavCrypto {
+    public interface Check { void run() throws IOException; }
 
     private static final byte[] MAGIC = {'W', 'D', 'E', 1};
     private static final int ITERATIONS = 600_000;
@@ -38,7 +38,7 @@ final class WebDavCrypto {
         finally { Arrays.fill(key, (byte) 0); }
     }
 
-    static byte[] pbkdf2(char[] passphrase, byte[] salt, int iterations) throws Exception {
+    public static byte[] pbkdf2(char[] passphrase, byte[] salt, int iterations) throws Exception {
         return pbkdf2(passphrase, salt, iterations, () -> {});
     }
 

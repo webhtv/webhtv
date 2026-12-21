@@ -150,6 +150,11 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
      */
     private int mLineFallbackAnchor = -1;
     private boolean mLineFallbackExhausted;
+    private KeyEvent mDispatchingKeyEvent;
+    private boolean mHasSuppressedLineSwitch;
+    private int mSuppressedLineKeyCode = KeyEvent.KEYCODE_UNKNOWN;
+    private int mSuppressedLineDeviceId;
+    private long mSuppressedLineDownTime;
 
     // [NEW] 节目单跨天滚动
     private static final int EPG_DAY_LIMIT = 7;     // 相对今天最多向前 / 向后扩展的天数
@@ -1864,7 +1869,11 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     private void seek(long time) {
-        mKeyDown.reset();
+        boolean allowed = canSeek();
+        clearSuppressedLineSwitch();
+        cancelKeySeek();
+        hideCenter();
+        if (!allowed) return;
         seekTo(time);
     }
 
@@ -1885,9 +1894,18 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (KeyUtil.isActionDown(event) && (!dispatch(true) || (!KeyUtil.isLeftKey(event) && !KeyUtil.isRightKey(event) && !KeyUtil.isBackKey(event)))) cancelKeySeek();
+        if (KeyUtil.isActionDown(event) && (KeyUtil.isLeftKey(event) || KeyUtil.isRightKey(event))) {
+            if (!dispatch(true)) markSuppressedLineSwitch(event);
+            else if (event.getRepeatCount() == 0) clearSuppressedLineSwitch();
+        }
         if (isVisible(mBinding.control.getRoot())) setR1Callback();
         if (isVisible(mBinding.control.getRoot())) mFocus2 = getCurrentFocus();
-        if (mKeyDown.hasEvent(event) && service() != null) mKeyDown.onKeyDown(event);
+        mDispatchingKeyEvent = event;
+        try {
+            if (mKeyDown != null && mKeyDown.hasEvent(event) && service() != null) mKeyDown.onKeyDown(event);
+        } finally {
+            mDispatchingKeyEvent = null;
+        }
         return super.dispatchKeyEvent(event);
     }
 
@@ -1917,10 +1935,46 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         if (mKeyDown != null) mKeyDown.cancelSeek();
     }
 
+    private boolean canControlPlayback() {
+        return service() != null && !isFinishing() && !isDestroyed() && !isPlaybackExiting() && !isRedirect()
+                && !hasOtherBindingOwner(service()) && (isOwner() || player().isEmpty());
+    }
+
+    private boolean canSwitchLine() {
+        return canControlPlayback() && !playbackCatchup && !player().getTimeshift().isActive()
+                && (player().isEmpty() || controller() == null && !player().isLive() || !player().canSeek());
+    }
+
+    private void markSuppressedLineSwitch(KeyEvent event) {
+        if (event == null || !KeyUtil.isActionDown(event)) return;
+        mHasSuppressedLineSwitch = true;
+        mSuppressedLineKeyCode = event.getKeyCode();
+        mSuppressedLineDeviceId = event.getDeviceId();
+        mSuppressedLineDownTime = event.getDownTime();
+    }
+
+    private boolean consumeSuppressedLineSwitch(KeyEvent event) {
+        if (!mHasSuppressedLineSwitch || event == null) return false;
+        boolean match = mSuppressedLineKeyCode == event.getKeyCode()
+                && mSuppressedLineDeviceId == event.getDeviceId()
+                && mSuppressedLineDownTime == event.getDownTime();
+        if (match) clearSuppressedLineSwitch();
+        return match;
+    }
+
+    private void clearSuppressedLineSwitch() {
+        mHasSuppressedLineSwitch = false;
+        mSuppressedLineKeyCode = KeyEvent.KEYCODE_UNKNOWN;
+        mSuppressedLineDeviceId = 0;
+        mSuppressedLineDownTime = 0;
+    }
+
     @Override
     public boolean canSeek() {
-        return playbackCatchup && service() != null && !isFinishing() && !isDestroyed() && !isPlaybackExiting() && !isRedirect() && isOwner() && !player().isLive()
-                && !player().isEmpty() && player().getDuration() > 0
+        if (!canControlPlayback() || player().isEmpty()) return false;
+        if (controller() != null) return player().canSeek();
+        return playbackCatchup && !player().isLive() && player().getDuration() > 0
+                && player().getPlayer() != null
                 && player().getPlayer().isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM);
     }
 
@@ -1935,8 +1989,18 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     }
 
     @Override
+    public void onSeekUnavailable(KeyEvent event) {
+        if (consumeSuppressedLineSwitch(event)) return;
+        CustomKeyDownLive.Listener.super.onSeekUnavailable(event);
+    }
+
+    @Override
     public void onSeeking(long time) {
-        if (!canSeek()) return;
+        if (!canSeek()) {
+            hideCenter();
+            return;
+        }
+        markSuppressedLineSwitch(mDispatchingKeyEvent);
         mBinding.widget.center.setVisibility(View.VISIBLE);
         mBinding.widget.duration.setText(player().getDurationTime());
         mBinding.widget.position.setText(player().getPositionTime(time));
@@ -1958,12 +2022,12 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     @Override
     public void onKeyLeft(long time) {
-        if (!playbackCatchup) prevLine();
+        if (canSwitchLine()) prevLine();
     }
 
     @Override
     public void onKeyRight(long time) {
-        if (!playbackCatchup) nextLine(true);
+        if (canSwitchLine()) nextLine(true);
     }
 
     @Override

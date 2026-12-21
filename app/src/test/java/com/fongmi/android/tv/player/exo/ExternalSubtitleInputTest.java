@@ -93,13 +93,13 @@ public class ExternalSubtitleInputTest {
         spec.setSub(new Sub());
 
         assertEquals(List.of(selected, previous), spec.getSubs());
-        assertEquals(C.SELECTION_FLAG_DEFAULT | C.SELECTION_FLAG_FORCED, selected.getFlag());
-        assertEquals(C.SELECTION_FLAG_FORCED, previous.getFlag());
+        assertEquals(C.SELECTION_FLAG_FORCED, selected.getFlag());
+        assertEquals(C.SELECTION_FLAG_AUTOSELECT, previous.getFlag());
         List<MediaItem.SubtitleConfiguration> configs = ExoUtil.getMediaItem(spec, 0)
                 .localConfiguration.subtitleConfigurations;
         assertEquals("webhtv-ass-external:0", configs.get(0).id);
-        assertEquals(C.SELECTION_FLAG_DEFAULT | C.SELECTION_FLAG_FORCED, configs.get(0).selectionFlags);
-        assertEquals(C.SELECTION_FLAG_FORCED, configs.get(1).selectionFlags);
+        assertEquals(C.SELECTION_FLAG_FORCED, configs.get(0).selectionFlags);
+        assertEquals(C.SELECTION_FLAG_AUTOSELECT, configs.get(1).selectionFlags);
     }
 
     @Test

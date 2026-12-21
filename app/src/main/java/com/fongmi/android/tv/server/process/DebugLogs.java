@@ -14,6 +14,7 @@ import com.github.catvod.crawler.diagnostics.DiagnosticReport;
 import com.github.catvod.crawler.diagnostics.DiagnosticAccess;
 import com.github.catvod.crawler.diagnostics.DiagnosticCapture;
 import com.fongmi.android.tv.player.DiagnosticControls;
+import com.fongmi.android.tv.ui.debug.DebugLogShareAccess;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonObject;
 
@@ -38,6 +39,14 @@ public class DebugLogs implements Process {
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
+        boolean sharePage = "/debug/logs".equals(url) && session.getMethod() == NanoHTTPD.Method.GET
+                && DebugLogShareAccess.tokenValid(session.getParms().get(DebugLogShareAccess.QUERY_PARAMETER), System.currentTimeMillis());
+        if (isShareProtected(url) && !DebugLogStore.isCrashSession()
+                && !DebugLogShareAccess.isLoopbackAddress(session.getRemoteIpAddress())
+                && !sharePage && !DebugLogShareAccess.authorize(session)) {
+            return noCache(NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, NanoHTTPD.MIME_PLAINTEXT,
+                    "局域网日志访问已关闭或已过期，请在应用内重新授权 15 分钟"), null);
+        }
         if (url.startsWith("/debug/diagnose")) return diagnose();
         if (url.startsWith("/debug/diag/")) return diagnosticAction(session, url, files);
         if (url.startsWith("/debug/enable") || url.startsWith("/debug/disable") || url.startsWith("/debug/clear")) {
@@ -60,7 +69,7 @@ public class DebugLogs implements Process {
         if (url.startsWith("/debug/stream")) return stream(session);
         if (url.startsWith("/debug/mpd")) return mpd();
         if (url.startsWith("/debug/logs.txt")) return download();
-        return page();
+        return sharePage ? pageWithShareCookie() : page();
     }
 
     private Response mpd() {
@@ -75,6 +84,19 @@ public class DebugLogs implements Process {
     private Response page() {
         Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html());
         return noCache(response, null);
+    }
+
+    private Response pageWithShareCookie() {
+        Response response = NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html());
+        response.addHeader("Set-Cookie", DebugLogShareAccess.setCookieHeader());
+        return noCache(response, null);
+    }
+
+    private boolean isShareProtected(String url) {
+        return url.startsWith("/debug/diagnose") || url.startsWith("/debug/diag/") || url.startsWith("/debug/logs")
+                || url.startsWith("/debug/mpd") || url.startsWith("/debug/stream")
+                || url.startsWith("/debug/clear") || url.startsWith("/debug/enable")
+                || url.startsWith("/debug/disable");
     }
 
     private Response download() {

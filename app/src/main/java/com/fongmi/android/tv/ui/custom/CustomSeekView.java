@@ -32,6 +32,13 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
     public interface SeekListener {
         /** @param targetMs 本次跳转的目标位置，供宿主用「位置是否真到目标」判定生效。 */
         void onSeekStarted(long targetMs);
+
+        /** 上游的「只知道开始了、不知道目标」入口，转发成带目标位置的那一个。 */
+        default void onSeekStarted() {
+            onSeekStarted(C.TIME_UNSET);
+        }
+
+        default void onSeekDispatched() {}
     }
 
     private static final String TAG = "CustomSeekView";
@@ -287,6 +294,7 @@ public class CustomSeekView extends FrameLayout implements Player.Listener, Time
         SpiderDebug.log("playback-seek", "phase=command_dispatch source=time_bar fromMs=%d targetMs=%d",
                 pendingSeekOrigin, positionMs);
         commandPlayer.seekTo(positionMs);
+        if (seekListener != null) seekListener.onSeekDispatched();
         updateProgress();
         commandPlayer.play();
     }

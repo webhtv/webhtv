@@ -5,6 +5,7 @@ import time
 import requests
 from lxml import etree
 from com.github.catvod import Proxy
+from com.github.catvod.crawler import Spider as JavaSpider
 from com.chaquo.python import Python
 from abc import abstractmethod, ABCMeta
 from importlib.machinery import SourceFileLoader
@@ -59,6 +60,15 @@ class Spider(metaclass=ABCMeta):
 
     def action(self, action):
         pass
+
+    def danmaku(self, id, emit):
+        raise NotImplementedError("Spider does not support live danmaku")
+
+    def danmakuUrl(self, id):
+        return str(JavaSpider.danmakuUrl(self.siteKey, id))
+
+    def getDanmakuUrl(self, id):
+        return self.danmakuUrl(id)
 
     def destroy(self):
         pass

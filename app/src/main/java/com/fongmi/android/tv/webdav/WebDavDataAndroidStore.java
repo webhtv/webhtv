@@ -19,6 +19,9 @@ import java.util.*;
 import static com.fongmi.android.tv.webdav.WebDavDataCodec.*;
 
 final class WebDavDataAndroidStore implements WebDavDataStore {
+    private static final String[] PC_HISTORY = (String.join(" ", COLUMNS.get("History"))
+            + " year tmdbId mediaType tmdbSeasonNumber tmdbEpisodeNumber").split(" ");
+
     private final AppDatabase database;
     private final SharedPreferences prefs;
     WebDavDataAndroidStore() { this(null, null); }
@@ -33,7 +36,12 @@ final class WebDavDataAndroidStore implements WebDavDataStore {
         }
     }
     @Override public List<JsonObject> rows(String table) {
-        String[] columns = COLUMNS.get(table);
+        return rows(table, COLUMNS.get(table));
+    }
+    List<JsonObject> pcHistories() {
+        return rows("History", PC_HISTORY);
+    }
+    private List<JsonObject> rows(String table, String[] columns) {
         if (columns == null) throw new IllegalArgumentException("Unknown table");
         List<JsonObject> result = new ArrayList<>();
         try (Cursor cursor = db().query("SELECT " + joinColumns(columns) + " FROM [" + table + "]")) {
@@ -59,8 +67,14 @@ final class WebDavDataAndroidStore implements WebDavDataStore {
         return out.toString();
     }
     @Override public void put(String table, JsonObject row, JsonObject previous) {
+        put(table, row, previous, COLUMNS.get(table));
+    }
+    void putPcHistory(JsonObject row, JsonObject previous) {
+        put("History", row, previous, PC_HISTORY);
+    }
+    private void put(String table, JsonObject row, JsonObject previous, String[] columns) {
         ContentValues values = new ContentValues();
-        for (String column : COLUMNS.get(table)) {
+        for (String column : columns) {
             if (column.equals("id") || !row.has(column)) continue;
             JsonElement value = row.get(column);
             if (value.isJsonNull()) values.putNull(column);
@@ -88,6 +102,8 @@ final class WebDavDataAndroidStore implements WebDavDataStore {
     @Override public void preference(String key, Object value, Object expected, Runnable guard) {
         SharedPreferences target = prefs();
         synchronized (target) {
+        Object current = target.getAll().get(key);
+        if (Objects.equals(current, value) && Objects.equals(current, expected)) { guard.run(); return; }
         SharedPreferences.Editor edit = target.edit();
         if (value == null) edit.remove(key);
         else if (value instanceof String) edit.putString(key, (String)value);
@@ -137,6 +153,18 @@ final class WebDavDataAndroidStore implements WebDavDataStore {
                 if (!JsonParser.parseString(persisted).equals(JsonParser.parseString(actual))) throw new IllegalStateException("Relay file not confirmed");
             }
         }
+    }
+    @Override public Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletions() {
+        Map<String, WebDavJsonMaster.HistoryDeletion> result = new TreeMap<>();
+        for (com.fongmi.android.tv.bean.HistoryDeletionEvent row : database().getHistoryDeletionEventDao().findAll())
+            result.put(row.id, new WebDavJsonMaster.HistoryDeletion(row.id,row.sourceId,row.configType,row.scope,row.historyKey,row.siteKey,row.vodId,row.deletedAt));
+        return result;
+    }
+    @Override public void historyDeletion(WebDavJsonMaster.HistoryDeletion event) {
+        com.fongmi.android.tv.bean.HistoryDeletionEvent row = new com.fongmi.android.tv.bean.HistoryDeletionEvent();
+        row.id=event.id; row.sourceId=event.sourceId; row.configType=event.configType; row.scope=event.scope;
+        row.historyKey=event.historyKey; row.siteKey=event.siteKey; row.vodId=event.vodId; row.deletedAt=event.deletedAt;
+        database().getHistoryDeletionEventDao().insert(row);
     }
     @Override public String generation() {
         try {

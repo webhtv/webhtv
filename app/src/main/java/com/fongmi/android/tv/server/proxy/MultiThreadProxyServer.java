@@ -192,6 +192,19 @@ public final class MultiThreadProxyServer extends NanoHTTPD implements AutoClose
         return new ProxyStreamRegistration(streamUrl, registration::close);
     }
 
+    String resolveRegisteredTargetUrl(String streamUrl) {
+        if (!isReady() || streamUrl == null || streamUrl.isBlank()) return null;
+        okhttp3.HttpUrl parsed = okhttp3.HttpUrl.parse(streamUrl);
+        if (parsed == null || !"http".equals(parsed.scheme()) || !LOOPBACK_HOST.equals(parsed.host())
+                || parsed.port() != actualPort || !parsed.username().isEmpty() || !parsed.password().isEmpty()
+                || parsed.query() != null || parsed.fragment() != null) return null;
+        String path = parsed.encodedPath();
+        if (!path.startsWith(STREAM_PATH_PREFIX)) return null;
+        String id = path.substring(STREAM_PATH_PREFIX.length());
+        if (id.isEmpty() || id.indexOf('/') >= 0) return null;
+        return targets.peekUrl(id);
+    }
+
     @Override
     protected ClientHandler createClientHandler(Socket socket, InputStream inputStream) {
         return new LoopbackClientHandler(socket, inputStream);

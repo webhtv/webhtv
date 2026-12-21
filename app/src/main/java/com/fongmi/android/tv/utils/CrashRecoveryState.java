@@ -13,8 +13,14 @@ import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Recovery decisions and locked durable consumption, independent of Android and debug settings. */
 final class CrashRecoveryState {
@@ -215,19 +221,136 @@ final class CrashRecoveryState {
     }
 
     private static final int MAX_TRACE_CHARS = 4096;
+    private static final int MAX_LOCK_CHAIN_DEPTH = 4;
+    private static final Pattern THREAD_TID_PATTERN = Pattern.compile("\\btid=(\\d+)\\b");
+    private static final Pattern HELD_BY_THREAD_PATTERN = Pattern.compile("held by thread(?:id=)?\\s*(\\d+)");
 
     /**
      * Bounded text reduction of a platform exit trace.
      *
-     * <p>An ANR trace is text, so it survives as-is. A native crash trace is a protobuf tombstone
-     * whose readable facts — signal line, thread names, backtrace symbols — exist only as printable
-     * runs of bytes; those runs are evidence, while the enclosing framing is not. Nothing here
-     * parses a stack, so the result is labelled derived rather than reported as a native stack.
+     * <p>An ANR trace is text: when the main thread is blocked on a monitor held by another thread,
+     * the bounded reduction retains both the blocked main thread and the lock-owner thread stack(s).
+     * A native crash trace is a protobuf tombstone whose readable facts — signal line, thread names,
+     * backtrace symbols — exist only as printable runs of bytes; those runs are evidence, while the
+     * enclosing framing is not. Nothing here parses a native stack, so the result is labelled derived
+     * rather than reported as a native stack.
      */
     static String traceText(byte[] raw, int reason) {
         if (raw == null || raw.length == 0) return "";
-        String text = reason == REASON_ANR ? new String(raw, StandardCharsets.UTF_8) : printableRuns(raw);
-        return safe(text, MAX_TRACE_CHARS);
+        if (reason == REASON_ANR) return reduceAnrTrace(new String(raw, StandardCharsets.UTF_8), MAX_TRACE_CHARS);
+        return safe(printableRuns(raw), MAX_TRACE_CHARS);
+    }
+
+    /**
+     * Reduces a platform ANR dump to {@code maxChars} while keeping both the blocked main thread
+     * and any thread(s) referenced by {@code held by thread N} along the lock wait chain.
+     */
+    static String reduceAnrTrace(String text, int maxChars) {
+        if (text == null || text.isEmpty() || maxChars <= 0) return "";
+        String normalized = text.replace("\r\n", "\n").replace('\r', '\n');
+        // ART thread IDs are local to a single process dump.
+        int end = normalized.indexOf("\n----- end ");
+        int nextProcess = normalized.indexOf("\n----- pid ", normalized.indexOf("----- pid ") + 1);
+        if (end < 0 || nextProcess >= 0 && nextProcess < end) end = nextProcess;
+        if (end >= 0) normalized = normalized.substring(0, end);
+        if (normalized.length() <= maxChars) return normalized;
+
+        Map<Integer, String> threadsByTid = new LinkedHashMap<>();
+        int mainBlockEnd = -1;
+        String mainBlock = null;
+        int length = normalized.length();
+        int pos = 0;
+        while (pos < length) {
+            int lineEnd = normalized.indexOf('\n', pos);
+            if (lineEnd < 0) lineEnd = length;
+            if (pos < lineEnd && normalized.charAt(pos) == '"') {
+                String header = normalized.substring(pos, lineEnd);
+                Matcher tidMatcher = THREAD_TID_PATTERN.matcher(header);
+                if (tidMatcher.find()) {
+                    int tid = parseTid(tidMatcher.group(1));
+                    int blockEnd = findThreadBlockEnd(normalized, lineEnd);
+                    String block = normalized.substring(pos, blockEnd).trim();
+                    if (tid > 0 && !threadsByTid.containsKey(tid)) threadsByTid.put(tid, block);
+                    if (mainBlock == null && (header.startsWith("\"main\"") || tid == 1)) {
+                        mainBlock = block;
+                        mainBlockEnd = blockEnd;
+                    }
+                    pos = blockEnd;
+                    continue;
+                }
+            }
+            pos = lineEnd < length ? lineEnd + 1 : length;
+        }
+        if (mainBlock == null || mainBlockEnd <= 0) return safe(normalized, maxChars);
+
+        List<String> ownerSections = new ArrayList<>();
+        Set<Integer> visited = new LinkedHashSet<>();
+        visited.add(1);
+        List<String> frontier = new ArrayList<>();
+        frontier.add(mainBlock);
+        for (int depth = 0; depth < MAX_LOCK_CHAIN_DEPTH && !frontier.isEmpty(); depth++) {
+            List<String> next = new ArrayList<>();
+            for (String block : frontier) {
+                Matcher heldMatcher = HELD_BY_THREAD_PATTERN.matcher(block);
+                while (heldMatcher.find()) {
+                    int ownerTid = parseTid(heldMatcher.group(1));
+                    if (ownerTid <= 0 || !visited.add(ownerTid)) continue;
+                    String ownerBlock = threadsByTid.get(ownerTid);
+                    if (ownerBlock == null || ownerBlock.isEmpty()) continue;
+                    ownerSections.add("\n--- Lock owner (tid=" + ownerTid + ") ---\n" + ownerBlock);
+                    next.add(ownerBlock);
+                }
+            }
+            frontier = next;
+        }
+        if (ownerSections.isEmpty()) return safe(normalized, maxChars);
+
+        String mainSection = normalized.substring(0, mainBlockEnd).trim();
+        int ownersTotal = 0;
+        for (String section : ownerSections) ownersTotal += section.length();
+        if (mainSection.length() + ownersTotal <= maxChars) {
+            StringBuilder combined = new StringBuilder(mainSection.length() + ownersTotal);
+            combined.append(mainSection);
+            for (String section : ownerSections) combined.append(section);
+            return combined.toString();
+        }
+
+        int ownerBudgetTotal = Math.min(ownersTotal, Math.max(maxChars / 2, maxChars - mainSection.length()));
+        int mainBudget = Math.max(0, maxChars - ownerBudgetTotal);
+        StringBuilder out = new StringBuilder(maxChars);
+        out.append(safe(mainSection, mainBudget));
+        int remainingOwners = ownerSections.size();
+        int remainingBudget = maxChars - out.length();
+        for (String section : ownerSections) {
+            int share = remainingOwners <= 1 ? remainingBudget : Math.max(1, remainingBudget / remainingOwners);
+            String piece = safe(section, Math.min(section.length(), share));
+            out.append(piece);
+            remainingBudget = maxChars - out.length();
+            remainingOwners--;
+            if (remainingBudget <= 0) break;
+        }
+        return out.toString();
+    }
+
+    private static int findThreadBlockEnd(String text, int afterHeaderLineEnd) {
+        int length = text.length();
+        int pos = afterHeaderLineEnd < length ? afterHeaderLineEnd + 1 : length;
+        while (pos < length) {
+            int lineEnd = text.indexOf('\n', pos);
+            if (lineEnd < 0) return length;
+            if (lineEnd == pos) return pos;
+            if (text.charAt(pos) == '"' && THREAD_TID_PATTERN.matcher(text.substring(pos, lineEnd)).find()) return pos;
+            pos = lineEnd + 1;
+        }
+        return length;
+    }
+
+    private static int parseTid(String digits) {
+        try {
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
     }
 
     private static String printableRuns(byte[] raw) {

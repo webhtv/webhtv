@@ -39,6 +39,11 @@ public class Nano extends NanoHTTPD {
     private static final String INDEX = "index.html";
 
     private List<Process> process;
+    private volatile Process mesh;
+
+    public void setMesh(Process handler) {
+        mesh = handler;
+    }
 
     public Nano(int port) {
         super(port);
@@ -112,6 +117,15 @@ public class Nano extends NanoHTTPD {
                 denied.closeConnection(true);
                 return denied;
             }
+            if (meshRoute(url)) {
+                Process handler = mesh;
+                Response response = handler != null && handler.isRequest(session, url)
+                        ? handler.doResponse(session, url, java.util.Collections.emptyMap())
+                        : error(Response.Status.NOT_FOUND, "");
+                response.addHeader("Cache-Control", "no-store");
+                response.closeConnection(true);
+                return response;
+            }
             Map<String, String> files = new HashMap<>();
             boolean pcImport = ConfigImport.PATH.equals(url);
             if (pcImport) {
@@ -143,7 +157,12 @@ public class Nano extends NanoHTTPD {
         return newFixedLengthResponse(status == null ? Response.Status.BAD_REQUEST : status, MIME_PLAINTEXT, rejection.getMessage());
     }
 
+    private static boolean meshRoute(String url) {
+        return url.equals("/p2p") || url.startsWith("/p2p/");
+    }
+
     private boolean shouldParseBody(String url) {
+        if (meshRoute(url)) return false;
         return !"/api/playback/progress".equals(url)
                 && !"/api/playback/progress/batch".equals(url)
                 && !"/api/playback/progress/delete".equals(url)
@@ -153,6 +172,7 @@ public class Nano extends NanoHTTPD {
     }
 
     private boolean shouldLogRequest(String url) {
+        if (meshRoute(url)) return false;
         // /voice 是遥控与镜像通道：抓帧 3 次/秒、触摸移动十几批/秒，逐条记账会在几分钟内写满日志。
         // 这条通道自己的关键日志（按键投递失败、出帧慢、抓帧未完成等）由 Voice 内部按需记。
         if (url.startsWith("/voice")) return false;

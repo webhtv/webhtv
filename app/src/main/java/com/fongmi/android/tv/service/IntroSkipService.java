@@ -91,6 +91,26 @@ public class IntroSkipService {
         loadResult(query);
     }
 
+    /** 非阻塞读取已预热的缓存计划（不发网络请求），未命中返回空计划。 */
+    public IntroSkipPlan peekCached(@NonNull Query query) {
+        if (!query.hasLookupKey()) return IntroSkipPlan.empty();
+        CacheEntry cached = CACHE.get(query.cacheKey());
+        if (cached == null) return IntroSkipPlan.empty();
+        long effectiveDuration = query.durationMs > 0 ? query.durationMs : cached.durationMs;
+        return IntroSkipPlan.from(cached.segments, effectiveDuration);
+    }
+
+    /** 缓存是否已包含针对指定有效时长的标定数据。 */
+    public boolean hasCachedForDuration(@NonNull Query query) {
+        if (!query.hasLookupKey()) return true;
+        CacheEntry cached = CACHE.get(query.cacheKey());
+        return cached != null && hasDurationAwareCache(cached.durationMs, query.durationMs);
+    }
+
+    public static boolean hasDurationAwareCache(long cachedDurationMs, long requestedDurationMs) {
+        return canUseCachedResponse(cachedDurationMs, requestedDurationMs);
+    }
+
     /** 返回计划以及本次是否完整，供播放层决定是否允许抑制后续重试。 */
     public LoadResult loadResult(@NonNull Query query) {
         if (!query.hasLookupKey()) return new LoadResult(IntroSkipPlan.empty(), true);

@@ -75,6 +75,19 @@ list_staged() {
   git diff --cached --name-only | LC_ALL=C sort -u
 }
 
+list_scoped_ignored_new() {
+  local path
+  [[ -f "$state_dir/scope" ]] || return 0
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    path_matches_file "$path" "$state_dir/protected" && continue
+    [[ -f "$path" || -L "$path" ]] || continue
+    if ! git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 && git check-ignore --no-index -q -- "$path"; then
+      printf '%s\n' "$path"
+    fi
+  done < "$state_dir/scope"
+}
+
 check_staged_whitespace() {
   local -a paths=()
   local path
@@ -394,12 +407,16 @@ finish_task() {
     path_matches_file "$path" "$state_dir/protected" && continue
     path_matches_file "$path" "$state_dir/scope" || continue
     if [[ -e "$path" || -L "$path" ]]; then
-      git add -A -- "$path"
+      if git check-ignore --no-index -q -- "$path"; then
+        git add -f -A -- "$path"
+      else
+        git add -A -- "$path"
+      fi
     else
       git update-index --remove -- "$path"
     fi
     task_change_count=$((task_change_count + 1))
-  done < <(list_dirty)
+  done < <({ list_dirty; list_scoped_ignored_new; } | LC_ALL=C sort -u)
   ((task_change_count > 0)) || safety_gate "no task-owned changes to commit"
 
   check_staged_whitespace || safety_gate "staged non-patch diff failed whitespace validation"

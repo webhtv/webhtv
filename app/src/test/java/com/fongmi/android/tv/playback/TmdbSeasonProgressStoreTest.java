@@ -131,6 +131,72 @@ public class TmdbSeasonProgressStoreTest {
         assertTrue(TmdbSeasonProgressStore.fromHistory(untouched).updatedAt > 0);
     }
 
+    @Test
+    public void writerKeepsPostCommitSideEffectsOutsideSeasonProgressLock() throws Exception {
+        String writer = read("app/src/main/java/com/fongmi/android/tv/playback/PlaybackProgressWriter.java");
+        int applyStart = writer.indexOf("applyInternal(PlaybackProgressInput input");
+        int applyEnd = writer.indexOf("static void applyEpisodePosition(", applyStart);
+        String applyBody = writer.substring(applyStart, applyEnd);
+        int lockStart = applyBody.indexOf("synchronized (TmdbSeasonProgressStore.class)");
+        int projectPos = applyBody.indexOf("FollowingStore.project(");
+        int refreshPos = applyBody.indexOf("RefreshEvent.history()");
+        assertTrue("applyInternal must hold TmdbSeasonProgressStore.class lock", lockStart >= 0);
+        assertTrue("FollowingStore.project and RefreshEvent.history must run after releasing TmdbSeasonProgressStore.class",
+                projectPos > lockStart && refreshPos > projectPos
+                        && applyBody.indexOf("}", applyBody.indexOf("TmdbSeasonProgressStore.runInTransaction(", lockStart)) < projectPos);
+        int lockBlockEnd = matchingBrace(applyBody, applyBody.indexOf('{', lockStart));
+        assertTrue("FollowingStore.project must be outside synchronized(TmdbSeasonProgressStore.class)", projectPos > lockBlockEnd);
+        assertTrue("RefreshEvent.history must be outside synchronized(TmdbSeasonProgressStore.class)", refreshPos > lockBlockEnd);
+
+        int deleteStart = writer.indexOf("static PlaybackProgressApplyResult deleteInternal(");
+        int deleteTxStart = writer.indexOf("private static DeleteOutcome deleteInternalTransaction(");
+        int deleteTxEnd = writer.indexOf("static boolean shouldRestoreAnotherSeason(", deleteTxStart);
+        assertTrue("deleteInternal and deleteInternalTransaction must exist",
+                deleteStart >= 0 && deleteTxStart > deleteStart && deleteTxEnd > deleteTxStart);
+        String deleteBody = writer.substring(deleteStart, deleteTxStart);
+        int deleteLockStart = deleteBody.indexOf("synchronized (PlaybackProgressWriter.class)");
+        int deleteLockEnd = matchingBrace(deleteBody, deleteBody.indexOf('{', deleteLockStart));
+        int deleteRefresh = deleteBody.indexOf("RefreshEvent.history()");
+        int deleteCollector = deleteBody.indexOf("onHistoryDeleted(");
+        assertTrue("deleteInternal must dispatch RefreshEvent.history after releasing locks", deleteRefresh > deleteLockEnd);
+        assertTrue("deleteInternal must invoke onHistoryDeleted after releasing locks", deleteCollector > deleteLockEnd);
+        String deleteTxBody = writer.substring(deleteTxStart, deleteTxEnd);
+        assertFalse("deleteInternalTransaction must not dispatch RefreshEvent.history inside the DB transaction lock",
+                deleteTxBody.contains("RefreshEvent.history()"));
+        assertFalse("deleteInternalTransaction must not invoke PlaybackEventCollector inside the DB transaction lock",
+                deleteTxBody.contains("onHistoryDeleted("));
+    }
+
+    @Test
+    public void tombstoneSnapshotReadsOnceAndDeletesOnlyWhenExpiredRowsExist() throws Exception {
+        String store = read("app/src/main/java/com/fongmi/android/tv/playback/PlaybackDeleteTombstoneStore.java");
+        assertFalse("Room and this monitor must never be acquired in reverse order", store.contains("static synchronized"));
+        int start = store.indexOf("snapshot(AppDatabase db)");
+        String body = store.substring(start, store.indexOf("public static void record(", start));
+        assertTrue(body.contains("dao.findAll()"));
+        assertEquals(body.indexOf("dao.findAll()"), body.lastIndexOf("dao.findAll()"));
+        int guard = body.indexOf("if (active < all.size())");
+        int end = matchingBrace(body, body.indexOf('{', guard));
+        int preserve = body.indexOf("preservePortableEvents(");
+        int delete = body.indexOf("dao.deleteBefore(cutoff)");
+        assertTrue(guard >= 0 && preserve > guard && delete > preserve && delete < end);
+        assertEquals(store.indexOf("dao.deleteBefore("), store.lastIndexOf("dao.deleteBefore("));
+        assertEquals(store.indexOf("preservePortableEvents(items, cid)"), store.lastIndexOf("preservePortableEvents(items, cid)"));
+    }
+
+    private static int matchingBrace(String source, int openIndex) {
+        int depth = 0;
+        for (int i = openIndex; i < source.length(); i++) {
+            char c = source.charAt(i);
+            if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) return i;
+            }
+        }
+        return -1;
+    }
+
     private static void setUpdateTime(History history, long value) throws Exception {
         java.lang.reflect.Field field = History.class.getDeclaredField("updateTime");
         field.setAccessible(true);

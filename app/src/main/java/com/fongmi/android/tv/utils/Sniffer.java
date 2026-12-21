@@ -29,7 +29,7 @@ public class Sniffer {
     // 单条 [a=cr:{...}/]名[/a] 与多条 [a=cr:[{...},{...}]/]名1/名2[/a] 都算点击标记：
     // 后者是站源（如 XBPQ）按人逐个下发时用的写法，每条名字对应列表里的一项。
     public static final Pattern CLICKER = Pattern.compile("\\[a=cr:((?:\\{.*?\\}|\\[.*?\\]))\\/](.*?)\\[\\/a]");
-    public static final Pattern AI_PUSH = Pattern.compile("(https?|thunder|magnet|ed2k|video):\\S+");
+    public static final Pattern AI_PUSH = Pattern.compile("(?i)(https?|thunder|magnet|video):\\S+|ed2k://\\|file\\|.*?\\|\\d+\\|[0-9a-f]{32}\\|(?:[^\\s|/][^\\s|]*\\|)*/?(?:\\|sources,[^\\s|]+\\|/)?");
     public static final Pattern SNIFFER = Pattern.compile("https?://[^\\s]{12,}\\.(?:m3u8|mp4|mkv|flv|mp3|m4a|aac|mpd)(?:\\?.*)?|https?://.*?video/tos[^\\s]*|rtmp:[^\\s]+");
     // /file 是 WebHTV 本机文件代理，必须按真实后缀判直链；否则 avi/wmv 等会被当成网页，
     // 走 WebView 嗅探 30 秒后报“播放地址解析失败”。

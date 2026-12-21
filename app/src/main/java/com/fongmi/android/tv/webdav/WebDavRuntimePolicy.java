@@ -19,6 +19,10 @@ final class WebDavRuntimePolicy {
                 case CANCELLED: return "cancelled";
                 case VERIFY_MISMATCH: return "verification";
                 case FORMAT: return "format";
+                case MISSING_INDEX: return "missing_index";
+                case LOCAL_IO: return "local_storage";
+                case INDEX_CHANGED: return "refresh";
+                case MODULE_OWNERSHIP: return "module_ownership";
                 default: return "unknown";
             }
         }

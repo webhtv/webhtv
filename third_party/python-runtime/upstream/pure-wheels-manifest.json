@@ -1,0 +1,33 @@
+{
+  "inputs": {
+    "package": {
+      "name": "pywasm",
+      "version": "1.0.8",
+      "url": "https://files.pythonhosted.org/packages/40/ad/a8e9f90870697df8c91d26141317704f24844981edf2dcdfa9f6ac4e4aee/pywasm-1.0.8.tar.gz",
+      "sha256": "bdfb0b03394c601254caee415f3982107887a04ec7f40751ed878130d2ab7e15"
+    },
+    "buildRequirements": {
+      "setuptools": "80.9.0",
+      "wheel": "0.45.1"
+    }
+  },
+  "wheels": [
+    {
+      "file": "pywasm-1.0.8-py3-none-any.whl",
+      "sha256": "f59608c11e049cdcb878db8110e6265dc3485f46d16a8999d049e3c153289bea",
+      "size": 28907,
+      "sourceFiles": {
+        "pywasm/__init__.py": "9ca6448a585660109d52756805e6eefb63096f9b938cb69112eb9b9d23b10342",
+        "pywasm/binary.py": "a4692d6a07666a7119140299f7da31ce262361fc031cff2092d39cb3a1a400f8",
+        "pywasm/convention.py": "78dffff6afe8948d4375e9e89550e7a2a07e5e9c1d89eca836e772b7c0189564",
+        "pywasm/execution.py": "a3739d814bbb82a477a45173f82d6055aa920ea71660207d9228b3ea81c8116d",
+        "pywasm/instruction.py": "ba1019f06252bd5ec699b7a5ddb7dd3422dd54e2f57cf67e96ccd457e88d22f2",
+        "pywasm/leb128.py": "5aac7b7038c9f5f3c57c0634d80df5a5c36d1ff87f920f507546a01d79528259",
+        "pywasm/log.py": "97968d1918cafe6ce7a2bd4ccda945aa1356f852071fa84516569cb61f6c1fc6",
+        "pywasm/num.py": "b50686f76579bf09b494562349763c3afbfb6a0e963fc5697753f0a9cdfe2c8b",
+        "pywasm/option.py": "58b45003000f834d820b0c150b3992dca067439efea60ea81a434223464582d1",
+        "pywasm/validation.py": "1807298f7ad1a5cef2c5a585f6d6968fc10425719e4502b8417ec8569cc42218"
+      }
+    }
+  ]
+}

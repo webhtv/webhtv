@@ -16,7 +16,7 @@ public class StartupTraceWiringTest {
                 "ThemeController.applyNightModeToApp();", "AppBranding.applyLauncherIcon(this);", "DebugLogStore.restoreEnabled();",
                 "PlaybackRecoveryMonitor.logPreviousResult(this);", "Setting.logDebugEnvironment(\"restore\");", "PreviousProcessExitLogger.log(this);",
                 "Notify.createChannel();", "ProxySetting.apply();", "registerActivityLifecycleCallbacks(this);", "registerContentHandlers();",
-                "resumeBackgroundServices();", "warmDeviceIdentity();", "warmSubtitleProviders();", "warmMediaBadgePatterns();",
+                "resumeBackgroundServices();", "warmDeviceIdentity();", "warmMediaBadgePatterns();",
                 "Task.execute(PluginBootstrap::installAndReloadQuietly);", "post(() -> CacheScheduler.get().start(), 30_000L);",
                 "startupOk = true;", "finally", "StartupTrace.end(\"app.on_create\", startupStart, startupOk);");
         String entry = body.substring(0, body.indexOf("try {"));
@@ -24,7 +24,6 @@ public class StartupTraceWiringTest {
         assertFalse(entry.contains("StartupTrace.begin"));
         String app = read("main", "App.java");
         assertTrue(method(app, "private void warmDeviceIdentity()").contains("Task.execute(Device::warmIdentity);"));
-        assertTrue(method(app, "private void warmSubtitleProviders()").contains("Task.execute(SubtitleProviderRegistry::get);"));
         ordered(method(app, "private void warmMediaBadgePatterns()"), "if (!PlayerSetting.isDisplayMediaBadges()) return;", "Task.execute(MediaBadgeCatalog::patterns);");
         ordered(method(app, "public static void resumeBackgroundServices()"), "OriginSessionBootstrap.isWorker()) return;", "removeCallbacks(get().backgroundServicesStarter);", "DanmakuSearchListFocusFixer.start();", "post(get().backgroundServicesStarter, 1200);");
     }
@@ -40,6 +39,14 @@ public class StartupTraceWiringTest {
         wrapped(body, "background.total", "startup", "Server.get().start();");
         assertFalse(body.contains("Task.execute"));
         assertFalse(body.contains("->"));
+    }
+
+    @Test
+    public void lanMeshStartupSpanIsRegisteredAndWrapped() throws Exception {
+        String body = method(read("main", "App.java"), "private void startBackgroundServicesNow()");
+        wrapped(body, "background.lan_mesh", "lanMesh", "com.fongmi.android.tv.lanmesh.LanMeshService.syncState(this);");
+        String validator = method(read("main", "diagnostics/StartupTrace.java"), "public static void end(String stage, long start, boolean ok)");
+        assertTrue("LAN mesh startup span must be registered", validator.substring(0, validator.indexOf("default ->")).contains("\"background.lan_mesh\""));
     }
 
     @Test

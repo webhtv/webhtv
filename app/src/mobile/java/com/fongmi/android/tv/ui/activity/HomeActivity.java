@@ -15,6 +15,7 @@ import androidx.annotation.NonNull;
 import androidx.core.content.pm.ShortcutInfoCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
 import androidx.core.graphics.drawable.IconCompat;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.App;
@@ -32,6 +33,9 @@ import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.event.StateEvent;
 import com.fongmi.android.tv.following.FollowingScheduler;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.lab.LabActivity;
+import com.fongmi.android.tv.lab.LabConfig;
+import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.receiver.ShortcutReceiver;
 import com.fongmi.android.tv.server.Server;
@@ -48,6 +52,7 @@ import com.fongmi.android.tv.ui.fragment.SettingFragment;
 import com.fongmi.android.tv.ui.fragment.SettingPersonalFragment;
 import com.fongmi.android.tv.ui.fragment.SettingPlayerFragment;
 import com.fongmi.android.tv.ui.fragment.SettingSubtitleFragment;
+import com.fongmi.android.tv.ui.fragment.SubtitleServicesFragment;
 import com.fongmi.android.tv.ui.fragment.VodFragment;
 import com.fongmi.android.tv.utils.AppExitGuard;
 import com.fongmi.android.tv.utils.CrashRestartMode;
@@ -83,6 +88,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private boolean wideWindow;
     private int currentPosition;
     private boolean returnVodFromEnhance;
+    private int subtitleServicesReturnPosition = 2;
 
     @Override
     protected ViewBinding getBinding() {
@@ -109,6 +115,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
 
     @Override
     protected void initView(Bundle savedInstanceState) {
+        new ViewModelProvider(this).get(SiteViewModel.class).getAction().observe(this, result -> Notify.show(result.getMsg()));
         wideWindow = MobileWindow.isWide(this);
         returnVodFromEnhance = savedInstanceState != null && savedInstanceState.getBoolean(STATE_RETURN_VOD_FROM_ENHANCE);
         currentPosition = savedInstanceState == null ? 0 : savedInstanceState.getInt(STATE_CURRENT_POSITION, 0);
@@ -184,6 +191,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             case 8 -> SettingAiFragment.newInstance();
             case 9 -> SettingAdFragment.newInstance();
             case 10 -> SettingDetailFragment.newInstance();
+            case 11 -> SubtitleServicesFragment.newInstance();
             default -> null;
         });
         if (savedInstanceState == null) change(0);
@@ -311,6 +319,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         setNavigationVisible(true);
         if (position < 2) selectNavigation(position);
         else changeFragment(position);
+    }
+
+    public void openSubtitleServices(int returnPosition) {
+        subtitleServicesReturnPosition = returnPosition;
+        change(11);
     }
 
     public void setNavigationVisible(boolean visible) {
@@ -528,6 +541,8 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         } else if (returnVodFromEnhance && mManager.isVisible(3)) {
             returnVodFromEnhance = false;
             change(0);
+        } else if (mManager.isVisible(11)) {
+            change(subtitleServicesReturnPosition);
         } else if (isSettingSubPageVisible()) {
             change(1);
         } else if (mManager.isVisible(1)) {

@@ -47,11 +47,13 @@ import com.fongmi.android.tv.ui.adapter.CollectAdapter;
 import com.fongmi.android.tv.ui.adapter.SearchAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.custom.CustomScroller;
+import com.fongmi.android.tv.ui.dialog.AggregateSourceDialog;
 import com.fongmi.android.tv.ui.dialog.SliderNumberDialog;
 import com.fongmi.android.tv.ui.helper.TouchOptimizationHelper;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.SearchPageState;
+import com.fongmi.android.tv.utils.SearchResultAggregator;
 import com.fongmi.android.tv.utils.SearchResultFilter;
 import com.fongmi.android.tv.utils.SearchSourceVisibility;
 import com.github.catvod.crawler.SpiderDebug;
@@ -87,9 +89,14 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
     private String mFilterGroup = "";
     private PopupWindow mGroupPopup;
     private int mSimilarity;
+    private boolean mAggregateMerge;
     private boolean mSearchCompleted;
     private final SearchPageState mPaging = new SearchPageState();
     private final List<Vod> mPendingItems = new ArrayList<>();
+    private boolean mPendingAggregateRefresh;
+    private final Map<String, List<Vod>> mAggregateSources = new HashMap<>();
+    private AggregateSourceDialog mAggregateSourceDialog;
+    private String mAggregateDialogGroupId = "";
     private Runnable mApplyCollect;
     private String mPendingCollectSiteKey = "";
     private String mBoundSearchSiteKey = "";
@@ -192,8 +199,10 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
         super.onNewIntent(intent);
         getIntent().putExtras(intent);
         if (mViewModel != null) mViewModel.stopSearch();
+        dismissAggregateSourceDialog();
         mFilterGroup = getGroup();
         mSimilarity = Setting.getSearchSimilarity();
+        mAggregateMerge = Setting.isAggregateSearchMerge();
         saveKeyword();
         setSites();
         updateFilterControls();
@@ -205,6 +214,7 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
     protected void initView(Bundle savedInstanceState) {
         mSimilarity = Setting.getSearchSimilarity();
         mFilterGroup = getGroup();
+        mAggregateMerge = Setting.isAggregateSearchMerge();
         setRecyclerView();
         setViewModel();
         saveKeyword();
@@ -219,6 +229,7 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
     protected void initEvent() {
         mBinding.searchGroup.setOnClickListener(this::showGroupPopup);
         mBinding.similarityFilter.setOnClickListener(v -> onSimilarityFilter());
+        mBinding.aggregateMerge.setOnClickListener(v -> onAggregateMerge());
         mBinding.searchColumn.setOnClickListener(v -> toggleSearchColumn());
         mBinding.searchGroup.setOnKeyListener((v, keyCode, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
@@ -229,13 +240,20 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
         mBinding.similarityFilter.setOnKeyListener((v, keyCode, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && mBinding.searchGroup.getVisibility() == View.VISIBLE) return mBinding.searchGroup.requestFocus();
+            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return mBinding.aggregateMerge.getVisibility() == View.VISIBLE ? mBinding.aggregateMerge.requestFocus() : mBinding.searchColumn.requestFocus();
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return focusBelowTop();
+            return false;
+        });
+        mBinding.aggregateMerge.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return mBinding.similarityFilter.requestFocus();
             if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return mBinding.searchColumn.requestFocus();
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return focusBelowTop();
             return false;
         });
         mBinding.searchColumn.setOnKeyListener((v, keyCode, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return mBinding.similarityFilter.requestFocus();
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return mBinding.aggregateMerge.getVisibility() == View.VISIBLE ? mBinding.aggregateMerge.requestFocus() : mBinding.similarityFilter.requestFocus();
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return focusBelowTop();
             return false;
         });
@@ -375,6 +393,18 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
         return TextUtils.isEmpty(getSiteKey()) && !mGroups.isEmpty();
     }
 
+    private boolean canAggregateMerge() {
+        return TextUtils.isEmpty(getSiteKey());
+    }
+
+    private boolean isAggregateMergeActive() {
+        return canAggregateMerge() && mAggregateMerge;
+    }
+
+    private String formatAggregateBadge(int count) {
+        return getString(R.string.search_aggregate_source_count, count);
+    }
+
     private String getSimilarityFilterTitle() {
         if (mSimilarity == 0) return getString(R.string.search_filter_similarity_unlimited);
         if (mSimilarity == 100) return getString(R.string.search_filter_similarity_exact);
@@ -389,6 +419,10 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
         mBinding.similarityFilter.setText(value);
         mBinding.similarityFilter.setSelected(mSimilarity > 0);
         mBinding.similarityFilter.setContentDescription(getString(R.string.search_filter_similarity_description, value, getString(R.string.search_filter_similarity_hint)));
+        mBinding.aggregateMerge.setVisibility(canAggregateMerge() ? View.VISIBLE : View.GONE);
+        mBinding.aggregateMerge.setText(mAggregateMerge ? R.string.search_aggregate_on : R.string.search_aggregate_off);
+        mBinding.aggregateMerge.setSelected(mAggregateMerge);
+        mBinding.aggregateMerge.setContentDescription(getString(mAggregateMerge ? R.string.search_aggregate_toggle_desc_on : R.string.search_aggregate_toggle_desc_off));
     }
 
     private void focusInitialSource() {
@@ -409,6 +443,16 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
             updateFilterControls();
             applyFilters(activeSiteKey);
         });
+    }
+
+    private void onAggregateMerge() {
+        String activeSiteKey = getActiveSiteKey();
+        mAggregateMerge = !mAggregateMerge;
+        Setting.putAggregateSearchMerge(mAggregateMerge);
+        dismissAggregateSourceDialog();
+        mSearchPositions.clear();
+        updateFilterControls();
+        applyFilters(activeSiteKey);
     }
 
     private void showGroupPopup(View anchor) {
@@ -515,6 +559,7 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
 
     private List<Collect> getFilteredCollectItems(String activeSiteKey) {
         List<Collect> items = new ArrayList<>();
+        List<Vod> rawAll = new ArrayList<>();
         Collect all = Collect.all();
         all.setSelected("all".equals(activeSiteKey));
         items.add(all);
@@ -526,8 +571,18 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
             Collect item = new Collect(raw.getSite(), visible);
             item.setPage(mPaging.getPage(raw.getSite().getKey()));
             item.setSelected(raw.getSite().getKey().equals(activeSiteKey));
-            all.getList().addAll(visible);
+            rawAll.addAll(visible);
             items.add(item);
+        }
+        if (isAggregateMergeActive()) {
+            SearchResultAggregator.Result aggregated = SearchResultAggregator.aggregate(rawAll, this::formatAggregateBadge);
+            mAggregateSources.clear();
+            mAggregateSources.putAll(aggregated.sourceMap());
+            all.getList().addAll(aggregated.items());
+            refreshAggregateSourceDialog();
+        } else {
+            mAggregateSources.clear();
+            all.getList().addAll(rawAll);
         }
         if (getSelectedCollect(items) == all) all.setSelected(true);
         return items;
@@ -541,6 +596,7 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
     private void applyFilters(String activeSiteKey) {
         removeApplyCollect();
         mPendingItems.clear();
+        mPendingAggregateRefresh = false;
         List<Collect> items = getFilteredCollectItems(activeSiteKey);
         Collect activated = getSelectedCollect(items);
         mCollectAdapter.setItems(items);
@@ -613,6 +669,8 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
         mCollectAdapter.clear();
         mSearchAdapter.clear();
         mPendingItems.clear();
+        mPendingAggregateRefresh = false;
+        mAggregateSources.clear();
         mAllCollectItems.clear();
         mScroller.reset();
         mBinding.result.setText(getResultTitle());
@@ -754,8 +812,24 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
             return;
         }
         String activeSiteKey = getActiveSiteKey();
-        mCollectAdapter.add(visible);
-        if ("all".equals(activeSiteKey) || raw.getSite().getKey().equals(activeSiteKey)) addSearchItems(visible);
+        if (isAggregateMergeActive()) {
+            List<Vod> rawAll = new ArrayList<>();
+            for (int i = 1; i < mCollectAdapter.getItemCount(); i++) rawAll.addAll(mCollectAdapter.get(i).getList());
+            SearchResultAggregator.Result aggregated = SearchResultAggregator.aggregate(rawAll, this::formatAggregateBadge);
+            mAggregateSources.clear();
+            mAggregateSources.putAll(aggregated.sourceMap());
+            if (mCollectAdapter.getItemCount() > 0) {
+                List<Vod> allList = mCollectAdapter.get(0).getList();
+                allList.clear();
+                allList.addAll(aggregated.items());
+            }
+            refreshAggregateSourceDialog();
+            if ("all".equals(activeSiteKey)) syncAggregateSearchItems(aggregated.items());
+            else if (raw.getSite().getKey().equals(activeSiteKey)) addSearchItems(visible);
+        } else {
+            mCollectAdapter.add(visible);
+            if ("all".equals(activeSiteKey) || raw.getSite().getKey().equals(activeSiteKey)) addSearchItems(visible);
+        }
         updateEmptyState(mCollectAdapter.getActivated());
     }
 
@@ -789,7 +863,25 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
         else mSearchAdapter.appendSource(items, getCount() * 4);
     }
 
+    private void syncAggregateSearchItems(List<Vod> items) {
+        if (mScrolling) {
+            mPendingAggregateRefresh = true;
+            return;
+        }
+        if (mBinding.recycler.isComputingLayout()) {
+            mBinding.recycler.post(() -> syncAggregateSearchItems(items));
+            return;
+        }
+        mSearchAdapter.syncSource(items, getCount() * 4);
+    }
+
     private void flushPendingItems() {
+        if (mPendingAggregateRefresh) {
+            mPendingAggregateRefresh = false;
+            if (isAggregateMergeActive() && "all".equals(getActiveSiteKey()) && mCollectAdapter.getItemCount() > 0) {
+                syncAggregateSearchItems(new ArrayList<>(mCollectAdapter.get(0).getList()));
+            }
+        }
         if (mPendingItems.isEmpty()) return;
         mSearchAdapter.appendSource(new ArrayList<>(mPendingItems), getCount() * 4);
         mPendingItems.clear();
@@ -917,6 +1009,7 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
         if (!same) mBoundSearchSiteKey = "";
         restoreScroller(siteKey);
         mPendingItems.clear();
+        mPendingAggregateRefresh = false;
         if (same && delayMillis > 0 && siteKey.equals(mPendingCollectSiteKey)) return;
         applyCollectDeferred(siteKey, delayMillis);
     }
@@ -1009,6 +1102,45 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
 
     @Override
     public void onItemClick(Vod item) {
+        if (isAggregateMergeActive() && "all".equals(getActiveSiteKey())) {
+            List<Vod> sources = mAggregateSources.get(item.getId());
+            if (sources != null && sources.size() > 1) {
+                showAggregateSourceDialog(item.getId(), item.getName(), sources);
+                return;
+            }
+        }
+        openVod(item);
+    }
+
+    private void showAggregateSourceDialog(String groupId, String title, List<Vod> sources) {
+        dismissAggregateSourceDialog();
+        mAggregateDialogGroupId = groupId == null ? "" : groupId;
+        mAggregateSourceDialog = AggregateSourceDialog.show(this, title, sortAggregateSources(sources), this::openVod, () -> {
+            mAggregateSourceDialog = null;
+            mAggregateDialogGroupId = "";
+        });
+    }
+
+    private void refreshAggregateSourceDialog() {
+        if (mAggregateSourceDialog == null || TextUtils.isEmpty(mAggregateDialogGroupId)) return;
+        List<Vod> sources = mAggregateSources.get(mAggregateDialogGroupId);
+        if (sources != null && !sources.isEmpty()) mAggregateSourceDialog.updateItems(sortAggregateSources(sources));
+    }
+
+    private void dismissAggregateSourceDialog() {
+        AggregateSourceDialog dialog = mAggregateSourceDialog;
+        mAggregateSourceDialog = null;
+        mAggregateDialogGroupId = "";
+        if (dialog != null && dialog.isAdded()) dialog.dismissAllowingStateLoss();
+    }
+
+    private List<Vod> sortAggregateSources(List<Vod> sources) {
+        List<Vod> sorted = new ArrayList<>(sources);
+        if (Setting.getSearchResultSort() != 1) sorted.sort(SiteHealthStore::compareVods);
+        return sorted;
+    }
+
+    private void openVod(Vod item) {
         if (!item.isFolder() && isHistoryResume()) {
             HistoryResumeCoordinator.openSelected(this, getHistoryResumeCid(), getHistoryResumeKey(), getHistoryResumeTargetCid(), item);
             return;
@@ -1025,7 +1157,7 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
             else VodActivity.start(this, item.getSiteKey(), Result.folder(item));
         } else {
             String pic = item.getPic().isEmpty() ? getPic() : item.getPic();
-            VideoActivity.collect(this, item.getSiteKey(), item.getId(), item.getName(), pic, getWallPic(), getKeyword());
+            VideoActivity.collect(this, item.getSiteKey(), item, pic, getWallPic(), getKeyword());
         }
         SpiderDebug.log("collect-flow", "activity launch requested cost=%dms", System.currentTimeMillis() - start);
         App.post(() -> {
@@ -1140,7 +1272,9 @@ public class CollectActivity extends BaseActivity implements CollectAdapter.OnCl
         mPaging.clear();
         removeApplyCollect();
         if (mGroupPopup != null) mGroupPopup.dismiss();
+        dismissAggregateSourceDialog();
         mPendingItems.clear();
+        mAggregateSources.clear();
         mAllCollectItems.clear();
         SiteHealthStore.flush();
         super.onDestroy();

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="subtitle_service_title">Subtitle services</string>
+    <string name="subtitle_service_assrt">ASSRT</string>
+    <string name="subtitle_service_shooter">Shooter.cn</string>
+    <string name="subtitle_service_xunlei">Xunlei</string>
+    <string name="subtitle_service_subdl" translatable="false">SubDL</string>
+    <string name="subtitle_service_subtitledb" translatable="false">SubtitleDB</string>
+    <string name="subtitle_service_gestdown" translatable="false">Gestdown</string>
+    <string name="subtitle_service_subtis" translatable="false">Subtis</string>
+    <string name="subtitle_service_opensubtitles" translatable="false">OpenSubtitles</string>
+    <string name="subtitle_service_subsource" translatable="false">SubSource</string>
+    <string name="subtitle_service_no_ready">Set up and enable a subtitle service.</string>
+    <string name="subtitle_service_invalid_token">Enter a valid token.</string>
+    <string name="subtitle_service_invalid_key">Enter a valid API key.</string>
+    <string name="subtitle_service_token_hint">Token</string>
+    <string name="subtitle_service_api_key_hint">API key</string>
+    <string name="subtitle_service_enable">Enable</string>
+    <string name="subtitle_service_enabled">On</string>
+    <string name="subtitle_service_disabled">Off</string>
+    <string name="subtitle_service_needs_setup">Setup required</string>
+    <string name="subtitle_service_save">Save</string>
+    <string name="subtitle_service_remote_input">Remote input</string>
+    <string name="subtitle_service_remote_info">Scan QR code or open %1$s</string>
+    <string name="subtitle_service_summary">%1$d enabled</string>
+    <string name="subtitle_source_title">Search source</string>
+    <string name="subtitle_source_all">All sources</string>
+    <string name="subtitle_search_action">Search subtitles</string>
+    <string name="subtitle_search_title">Title</string>
+    <string name="subtitle_search_episode">Episode</string>
+    <string name="subtitle_search_episode_invalid">Enter an episode number or a season and episode, such as 5 or S02E05.</string>
+    <string name="subtitle_search_failed_sources">Could not search %1$s</string>
+    <string name="error_subtitle_add">Unable to add the subtitle to the current video</string>
+
+</resources>

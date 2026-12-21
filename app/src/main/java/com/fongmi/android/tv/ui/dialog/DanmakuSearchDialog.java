@@ -68,10 +68,13 @@ import okhttp3.Response;
 
 public final class DanmakuSearchDialog extends DialogFragment implements Callback {
 
+    private final DanmakuApi danmakuApi = new DanmakuApi();
     private final ResultAdapter adapter;
     private final Map<String, List<Danmaku>> groups;
     private final List<MaterialTextView> sourceViews;
     private TextInputEditText keywordView;
+    private TextInputEditText episodeView;
+    private String savedEpisode;
     private MaterialTextView searchView;
     private TextView orderView;
     private HorizontalScrollView sourceScroller;
@@ -82,6 +85,8 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private TextView empty;
     private CharSequence keyword;
     private PlayerManager player;
+    private Runnable onManualSelection;
+    private String ownerTrace;
     private volatile Call activeCall;
     private boolean autoSearch;
     private boolean hideKeyword;
@@ -106,7 +111,15 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     }
 
     public DanmakuSearchDialog player(PlayerManager player) {
+        String nextTrace = player == null ? null : player.getPlaybackTraceId();
+        if (this.player != player || !TextUtils.equals(ownerTrace, nextTrace)) retireSearch();
         this.player = player;
+        this.ownerTrace = nextTrace;
+        return this;
+    }
+
+    public DanmakuSearchDialog onManualSelection(Runnable callback) {
+        this.onManualSelection = callback;
         return this;
     }
 
@@ -152,7 +165,16 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
+        if (savedInstanceState != null) {
+            keyword = savedInstanceState.getString("danmaku_keyword", keyword == null ? "" : keyword.toString());
+            savedEpisode = savedInstanceState.getString("danmaku_episode", savedEpisode);
+        }
         keywordView = createKeywordView();
+        episodeView = createKeywordView();
+        episodeView.setId(View.generateViewId());
+        episodeView.setHint(R.string.play_episodes);
+        episodeView.setContentDescription(getString(R.string.play_episodes));
+        episodeView.setText(savedEpisode == null ? metadataEpisode() : savedEpisode);
         Dialog dialog = new Dialog(requireContext());
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(createContentView());
@@ -160,7 +182,10 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         dialog.setOnShowListener(d -> {
             bindEvents();
             setKeyword(keyword == null ? getTitle() : keyword);
-            if (hideKeyword) searchRow.setVisibility(GONE);
+            if (hideKeyword) {
+                searchRow.setVisibility(GONE);
+                episodeView.setVisibility(GONE);
+            }
             if (autoSearch) keywordView.post(this::search);
             else Util.showKeyboard(keywordView);
         });
@@ -170,6 +195,10 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     @Override
     public void onStart() {
         super.onStart();
+        if (getActivity() instanceof DanmakuDialog.Host host) {
+            onManualSelection = host::invalidateAutoDanmaku;
+            player(host.currentDanmakuPlayer());
+        }
         Dialog dialog = getDialog();
         Window window = dialog == null ? null : dialog.getWindow();
         if (window == null) return;
@@ -187,10 +216,34 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     @Override
     public void onDestroyView() {
+        keyword = getKeywordText();
+        savedEpisode = getEpisode().toString();
+        ownerTrace = null;
         super.onDestroyView();
+        Call call = activeCall;
         activeCall = null;
         searchIntent.cancel();
-        DanmakuApi.cancel();
+        if (call != null) call.cancel();
+        danmakuApi.cancelScoped();
+    }
+
+    @Override public void onSaveInstanceState(@NonNull Bundle outState) {
+        outState.putString("danmaku_keyword", getKeywordText());
+        outState.putString("danmaku_episode", getEpisode().toString());
+        super.onSaveInstanceState(outState);
+    }
+
+    private void retireSearch() {
+        searchIntent.cancel();
+        Call previous = activeCall;
+        activeCall = null;
+        if (previous != null) previous.cancel();
+        danmakuApi.cancelScoped();
+        groups.clear();
+        adapter.clear();
+        selectedSource = null;
+        if (sourceTabs != null) sourceTabs.removeAllViews();
+        if (progress != null) progress.setVisibility(GONE);
     }
 
     @Override
@@ -198,18 +251,24 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         super.onDismiss(dialog);
         FragmentActivity activity = getActivity();
         if (!restoreParent || activity == null || activity.isFinishing()) return;
-        DanmakuDialog.create().player(player).identity(siteKey, vodId, rawTitle, episodeName).tmdb(tmdbId, tmdbSeasonNumber).show(activity);
+        DanmakuDialog.create().onManualSelection(onManualSelection).player(player).identity(siteKey, vodId, rawTitle, episodeName).tmdb(tmdbId, tmdbSeasonNumber).show(activity);
     }
 
     private LinearLayout createContentView() {
         LinearLayout root = new LinearLayout(requireContext());
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(24), dp(22), dp(24), dp(24));
+        root.setPadding(dp(20), dp(18), dp(20), dp(20));
         root.setClipChildren(false);
         root.setClipToPadding(false);
-        root.setBackground(round(Color.parseColor("#F226282C"), 10, Color.TRANSPARENT));
+        root.setBackground(round(Color.parseColor("#171A20"), 20, Color.parseColor("#343C48")));
         root.addView(createTitleRow(), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)));
+        boolean wideForm = isWideSearchForm();
         root.addView(createSearchRow(), createTopParams(16));
+        if (!wideForm) {
+            LinearLayout.LayoutParams episodeParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+            episodeParams.topMargin = dp(12);
+            root.addView(episodeView, episodeParams);
+        }
         root.addView(createSourceScroller(), createTopParams(14));
         root.addView(createResultFrame(), createTopParams(16));
         return root;
@@ -246,14 +305,15 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private MaterialTextView createTitleView() {
         MaterialTextView title = new MaterialTextView(requireContext());
         title.setText(getString(R.string.danmaku) + getString(R.string.play_search));
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(Util.isLeanback() ? 20 : 18);
+        title.setTextColor(Color.parseColor("#F4F6FA"));
+        title.setTextSize(Util.isLeanback() ? 20 : 19);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setGravity(Gravity.CENTER_VERTICAL);
         return title;
     }
 
     private LinearLayout createSearchRow() {
+        if (isWideSearchForm()) return createWideSearchRow();
         searchView = createSearchButton();
         keywordView.setId(View.generateViewId());
         searchView.setId(View.generateViewId());
@@ -266,11 +326,30 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         LinearLayout row = new LinearLayout(requireContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams keywordParams = new LinearLayout.LayoutParams(0, dp(Util.isLeanback() ? 48 : 44), 1);
+        LinearLayout.LayoutParams keywordParams = new LinearLayout.LayoutParams(0, dp(52), 1);
         row.addView(keywordView, keywordParams);
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(Util.isLeanback() ? 112 : 92), dp(Util.isLeanback() ? 48 : 44));
-        actionParams.setMarginStart(dp(Util.isLeanback() ? 14 : 10));
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(Util.isLeanback() ? 112 : 96), dp(52));
+        actionParams.setMarginStart(dp(10));
         row.addView(searchView, actionParams);
+        return searchRow = row;
+    }
+
+    private boolean isWideSearchForm() {
+        return Util.isLeanback() || getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density >= 720f;
+    }
+
+    private LinearLayout createWideSearchRow() {
+        searchView = createSearchButton();
+        searchView.setId(View.generateViewId());
+        keywordView.setId(View.generateViewId());
+        episodeView.setId(View.generateViewId());
+        LinearLayout row = new LinearLayout(requireContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams keyword = new LinearLayout.LayoutParams(0, dp(52), 1f); keyword.setMarginEnd(dp(10));
+        LinearLayout.LayoutParams episode = new LinearLayout.LayoutParams(0, dp(52), 0.36f); episode.setMarginEnd(dp(10));
+        row.addView(keywordView, keyword); row.addView(episodeView, episode); row.addView(searchView, new LinearLayout.LayoutParams(dp(Util.isLeanback() ? 112 : 104), dp(52)));
+        keywordView.setNextFocusRightId(episodeView.getId()); episodeView.setNextFocusLeftId(keywordView.getId()); episodeView.setNextFocusRightId(searchView.getId()); searchView.setNextFocusLeftId(episodeView.getId());
         return searchRow = row;
     }
 
@@ -280,12 +359,12 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         edit.setMaxLines(1);
         edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT | InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE);
         edit.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        edit.setTextColor(Color.WHITE);
-        edit.setHintTextColor(Color.parseColor("#99FFFFFF"));
-        edit.setTextSize(Util.isLeanback() ? 16 : 14);
-        edit.setHint(R.string.search_keyword);
+        edit.setTextColor(Color.parseColor("#F4F6FA"));
+        edit.setHintTextColor(Color.parseColor("#B4BEC9"));
+        edit.setTextSize(16);
+        edit.setHint(R.string.danmaku_search_keyword);
         edit.setPadding(dp(14), 0, dp(14), 0);
-        edit.setBackground(round(Color.parseColor("#263A3C41"), 9, Color.parseColor("#33FFFFFF")));
+        edit.setBackgroundResource(R.drawable.selector_danmaku_content_row);
         return edit;
     }
 
@@ -298,7 +377,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         view.setGravity(Gravity.CENTER);
         view.setClickable(true);
         view.setFocusable(true);
-        view.setBackground(buttonBackground("#FF1A73E8", "#CC1A73E8", 7));
+        view.setBackground(buttonBackground("#FF2B7FFF", "#FF1A73E8", 12));
         return view;
     }
 
@@ -327,7 +406,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
         progress = new CircularProgressIndicator(requireContext());
         progress.setIndeterminate(true);
-        progress.setIndicatorColor(Color.parseColor("#E6FFFFFF"));
+        progress.setIndicatorColor(Color.parseColor("#4C8DFF"));
         progress.setIndicatorSize(dp(Util.isLeanback() ? 36 : 32));
         progress.setTrackThickness(dp(Util.isLeanback() ? 3 : 2));
         progress.setVisibility(GONE);
@@ -338,7 +417,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         empty = new TextView(requireContext());
         empty.setGravity(Gravity.CENTER);
         empty.setText(R.string.error_empty);
-        empty.setTextColor(Color.parseColor("#99FFFFFF"));
+        empty.setTextColor(Color.parseColor("#B4BEC9"));
         empty.setTextSize(Util.isLeanback() ? 16 : 14);
         empty.setVisibility(GONE);
         frame.addView(empty, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(Util.isLeanback() ? 96 : 72), Gravity.CENTER));
@@ -367,12 +446,17 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     private void bindEvents() {
         keywordView.setOnEditorActionListener((textView, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH && !getKeywordText().isEmpty()) search();
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) search();
             return true;
         });
+        keywordView.setNextFocusDownId(episodeView.getId());
+        episodeView.setNextFocusUpId(keywordView.getId());
+        episodeView.setNextFocusDownId(searchView.getId());
+        episodeView.setOnEditorActionListener((v, actionId, event) -> { if (actionId != EditorInfo.IME_ACTION_SEARCH) return false; search(); return true; });
+        episodeView.setOnKeyListener((v,keyCode,event) -> KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && searchView.requestFocus());
         keywordView.setOnKeyListener((view, keyCode, event) -> {
             if (Util.isLeanback() && KeyUtil.isActionDown(event) && KeyUtil.isUpKey(event) && orderView.getVisibility() == VISIBLE) return orderView.requestFocus();
-            if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event) && recycler.getVisibility() == VISIBLE) return focusResultGroup();
+            if (KeyUtil.isActionDown(event) && KeyUtil.isDownKey(event)) return episodeView.requestFocus();
             return false;
         });
         searchView.setOnKeyListener((view, keyCode, event) -> {
@@ -380,16 +464,26 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
             return false;
         });
         searchView.setOnClickListener(view -> {
-            if (!getKeywordText().isEmpty()) search();
+            search();
         });
     }
 
+    private boolean isCurrentSearch() {
+        if (player != null && !player.isReleased() && ownerTrace != null
+                && TextUtils.equals(ownerTrace, player.getPlaybackTraceId())) return true;
+        retireSearch();
+        return false;
+    }
+
     private void onItemClick(Danmaku item) {
+        if (!isCurrentSearch()) return;
+        if (onManualSelection != null) onManualSelection.run();
+        if (!isCurrentSearch()) return;
         restoreParent = false;
         if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "search item click selected=%s name=%s url=%s", item.isSelected(), item.getName(), item.getUrl());
         if (!item.isSelected()) rememberManualDanmaku(item);
         if (player != null) player.setDanmaku(item.isSelected() ? Danmaku.empty() : item);
-        dismiss();
+        if (isAdded()) dismiss();
     }
 
     private void rememberManualDanmaku(Danmaku item) {
@@ -426,7 +520,11 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     }
 
     private CharSequence getEpisode() {
-        return player == null || player.getMetadata() == null || player.getMetadata().artist == null ? "" : player.getMetadata().artist;
+        return episodeView == null ? (savedEpisode == null ? metadataEpisode() : savedEpisode) : episodeView.getText().toString().trim();
+    }
+
+    private String metadataEpisode() {
+        return player == null || player.getMetadata() == null || player.getMetadata().artist == null ? "" : player.getMetadata().artist.toString();
     }
 
     private void showProgress() {
@@ -450,12 +548,14 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     }
 
     private void search() {
+        retireSearch();
+        if (player == null || player.isReleased()) return;
+        ownerTrace = player.getPlaybackTraceId();
         String keyword = getKeywordText();
+        if (TextUtils.isEmpty(keyword)) { keywordView.setError(getString(R.string.error_empty)); return; }
         showProgress();
-        activeCall = null;
-        searchIntent.cancel();
         Util.hideKeyboard(keywordView);
-        Call call = DanmakuApi.newCall(keyword, getEpisode().toString().trim());
+        Call call = danmakuApi.newScopedCall(keyword, getEpisode().toString().trim());
         if (call == null) {
             hideProgress(true);
             Notify.show(R.string.danmaku_api_invalid);
@@ -467,10 +567,11 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     }
 
     private boolean isCurrentResult(Call call) {
-        return call == activeCall && searchIntent.isCurrent(call);
+        return call == activeCall && searchIntent.isCurrent(call) && isCurrentSearch();
     }
 
     private void onSuccess(List<Danmaku> items) {
+        if (player != null && !isCurrentSearch()) return;
         syncCurrentState(items);
         buildGroups(items);
         renderSourceTabs();
@@ -575,6 +676,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     }
 
     private void onError(Exception e) {
+        if (!isCurrentSearch()) return;
         hideProgress(true);
         Notify.show(e.getMessage());
         if (hideKeyword) dismissAllowingStateLoss();
@@ -615,18 +717,18 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
     private Drawable sourceBackground() {
         GradientDrawable selected = new GradientDrawable();
         selected.setColor(Color.parseColor("#FF1A73E8"));
-        selected.setCornerRadius(dp(7));
-        selected.setStroke(dp(1), Color.parseColor("#806FA8FF"));
+        selected.setCornerRadius(dp(10));
+        selected.setStroke(dp(1), Color.parseColor("#4C8DFF"));
 
         GradientDrawable focused = new GradientDrawable();
-        focused.setColor(Color.parseColor("#663A7AFE"));
-        focused.setCornerRadius(dp(7));
+        focused.setColor(Color.parseColor("#FF2B7FFF"));
+        focused.setCornerRadius(dp(10));
         focused.setStroke(dp(2), Color.WHITE);
 
         GradientDrawable normal = new GradientDrawable();
-        normal.setColor(Color.parseColor("#2EFFFFFF"));
-        normal.setCornerRadius(dp(7));
-        normal.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
+        normal.setColor(Color.parseColor("#222831"));
+        normal.setCornerRadius(dp(10));
+        normal.setStroke(dp(1), Color.parseColor("#3B4452"));
 
         return new android.graphics.drawable.StateListDrawable() {{
             addState(new int[]{android.R.attr.state_focused, android.R.attr.state_selected}, focused);
@@ -644,9 +746,12 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
 
     @Override
     public void onResponse(@NonNull Call call, @NonNull Response response) {
-        if (call != activeCall || !searchIntent.complete(call)) return;
+        if (call != activeCall || !searchIntent.complete(call)) {
+            response.close();
+            return;
+        }
         try {
-            String body = response.body() == null ? "" : response.body().string();
+            String body = DanmakuApi.readResponse(response);
             List<Danmaku> items = DanmakuApi.arrayFrom(body);
             if (items.isEmpty()) throw new Exception(ResUtil.getString(R.string.error_empty));
             App.post(() -> {
@@ -881,9 +986,9 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         }
 
         private static Drawable rowBackground(Context context, boolean selected) {
-            GradientDrawable selectedDrawable = row(Color.parseColor("#2E1A73E8"), Color.parseColor("#801A73E8"), context);
-            GradientDrawable focusedDrawable = row(Color.parseColor("#333A7AFE"), Color.WHITE, context);
-            GradientDrawable normalDrawable = row(Color.parseColor("#18FFFFFF"), Color.parseColor("#24FFFFFF"), context);
+            GradientDrawable selectedDrawable = row(Color.parseColor("#1E314A"), Color.parseColor("#4C8DFF"), context);
+            GradientDrawable focusedDrawable = row(Color.parseColor("#25303F"), Color.parseColor("#4C8DFF"), context);
+            GradientDrawable normalDrawable = row(Color.parseColor("#222831"), Color.parseColor("#3B4452"), context);
             return new android.graphics.drawable.StateListDrawable() {{
                 addState(new int[]{android.R.attr.state_focused}, focusedDrawable);
                 addState(new int[]{android.R.attr.state_selected}, selectedDrawable);
@@ -904,8 +1009,8 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         private static GradientDrawable row(int color, int stroke, Context context) {
             GradientDrawable drawable = new GradientDrawable();
             drawable.setColor(color);
-            drawable.setCornerRadius(dp(context, 7));
-            drawable.setStroke(dp(context, stroke == Color.WHITE ? 2 : 1), stroke);
+            drawable.setCornerRadius(dp(context, 12));
+            drawable.setStroke(dp(context, stroke == Color.parseColor("#4C8DFF") ? 2 : 1), stroke);
             return drawable;
         }
 

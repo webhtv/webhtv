@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class SpiderDebug {
 
     private static final String TAG = SpiderDebug.class.getSimpleName();
+    private static volatile boolean logcatMirror = false;
 
     /** 单条记录字数上限（分段阈值），以及一次最多记录几段。 */
     private static final int CHUNK_CHARS = 3000;
@@ -40,6 +41,14 @@ public class SpiderDebug {
 
     public static boolean isEnabled() {
         return DebugLogStore.isEnabled();
+    }
+
+    public static void setLogcatMirror(boolean enabled) {
+        logcatMirror = enabled;
+    }
+
+    public static boolean isLogcatMirrorEnabled() {
+        return logcatMirror;
     }
 
     /** Capture only: the runtime remains the sole owner of its Logcat/stdout output. */
@@ -68,14 +77,14 @@ public class SpiderDebug {
         if (!DebugLogStore.acceptsTag(tag)) return;
         String message = DiagnosticText.throwable(th);
         DebugLogStore.add(tag, message, true);
-        Logger.t(safeTag(tag)).e(message);
+        if (logcatMirror) Logger.t(safeTag(tag)).e(message);
     }
 
     public static void log(String msg) {
         if (TextUtils.isEmpty(msg)) return;
         if (!DebugLogStore.acceptsTag(TAG)) return;
         emit(TAG, "", msg, false);
-        Logger.t(TAG).d(DiagnosticText.clean(msg).text());
+        if (logcatMirror) Logger.t(TAG).d(DiagnosticText.clean(msg).text());
     }
 
     public static void log(String tag, String msg, Object... args) {
@@ -83,7 +92,7 @@ public class SpiderDebug {
         if (!DebugLogStore.acceptsTag(tag)) return;
         String message = format(msg, args);
         emit(tag, "", message, false);
-        Logger.t(safeTag(tag)).d(DiagnosticText.clean(message).text());
+        if (logcatMirror) Logger.t(safeTag(tag)).d(DiagnosticText.clean(message).text());
     }
 
     /**

@@ -1,7 +1,8 @@
 package com.fongmi.android.tv.webdav;
-import org.junit.Test;
 import java.lang.reflect.Method;
+import org.junit.Test;
 import static org.junit.Assert.*;
+
 public class WebDavRuntimePolicyTest {
     private Object call(String name, Class<?>[] types, Object... args) throws Exception {
         Class<?> policy;
@@ -42,9 +43,18 @@ public class WebDavRuntimePolicyTest {
         assertFalse(failure.getMessage().contains("private"));
         assertNull(failure.getCause());
     }
-    @Test public void unclassifiedIoFailureDoesNotClaimNetworkFailure() throws Exception {
-        assertEquals("unknown", call("errorCode", new Class<?>[]{Exception.class},
-                new java.io.IOException("private/path credential=secret")));
+    @Test public void missingIndexIsExplicitRecoveryNotNetworkOrGeneric404() {
+        WebDavDiagnostic.Failure missing = new WebDavDiagnostic.Failure(new WebDavDiagnostic(
+                WebDavDiagnostic.Stage.READ_INDEX, WebDavDiagnostic.Reason.MISSING_INDEX, 404,
+                WebDavDiagnostic.Etag.NOT_CHECKED));
+        assertEquals("missing_index", WebDavRuntimePolicy.errorCode(missing));
+        WebDavDiagnostic.Failure http = new WebDavDiagnostic.Failure(new WebDavDiagnostic(
+                WebDavDiagnostic.Stage.READ_INDEX, WebDavDiagnostic.Reason.HTTP, 404,
+                WebDavDiagnostic.Etag.NOT_CHECKED));
+        assertEquals("http", WebDavRuntimePolicy.errorCode(http));
+        assertEquals("network", WebDavRuntimePolicy.errorCode(new java.net.SocketTimeoutException()));
+        assertEquals("http", WebDavRuntimePolicy.errorCode(
+                new java.io.IOException("Unsupported or failed WebDAV response (HTTP 404)")));
     }
     @Test public void namespaceChangesForAccountAndVaultWithoutDisclosingSecrets() throws Exception {
         Class<?>[] types = {String.class, String.class, String.class};
@@ -53,5 +63,10 @@ public class WebDavRuntimePolicyTest {
         assertFalse(first.contains("alice"));
         assertNotEquals(first,call("namespace",types,"https://example.test/dav/","bob","secret one"));
         assertNotEquals(first,call("namespace",types,"https://example.test/dav/","alice","secret two"));
+    }
+
+@Test public void unclassifiedIoFailureDoesNotClaimNetworkFailure() throws Exception {
+        assertEquals("unknown", call("errorCode", new Class<?>[]{Exception.class},
+                new java.io.IOException("private/path credential=secret")));
     }
 }

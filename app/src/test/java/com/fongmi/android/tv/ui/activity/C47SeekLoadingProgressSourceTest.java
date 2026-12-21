@@ -1,10 +1,7 @@
 package com.fongmi.android.tv.ui.activity;
 
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
-
+import static org.junit.Assert.*;
 import org.junit.Test;
-
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +18,10 @@ import java.nio.file.Path;
  * 目标已落在缓冲范围内时干脆不开窗，并抑制随后的 BUFFERING 闪圈。窗口只保留一个绝对上限兜底。
  */
 public class C47SeekLoadingProgressSourceTest {
+    private static final String BASE = "app/src/main/java/com/fongmi/android/tv/ui/activity/PlaybackActivity.java";
+    private static final String[] SOURCES = {
+            "app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java",
+            "app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java"};
 
     private static final String MOBILE =
             "app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java";
@@ -79,7 +80,7 @@ public class C47SeekLoadingProgressSourceTest {
 
             String state = bodyToBrace(source, "private void onStateChanged(int state)");
             assertTrue(path + " must route the BUFFERING branch through the suppression window",
-                    state.contains("if (!isSeekProgressSuppressed()) showProgress();"));
+                    state.contains("if (!isSeekProgressSuppressed() && !isSeamlessEpisodeTransition()) showProgress();"));
         }
     }
 
@@ -87,7 +88,7 @@ public class C47SeekLoadingProgressSourceTest {
     public void theSeekGateRequiresThePositionToReachTheTarget() throws Exception {
         for (String path : SOURCES) {
             String source = read(path);
-            String gate = bodyToBrace(source, "private boolean canHideSeekProgress()");
+            String gate = bodyToBrace(source, "private boolean canHideLocalSeekProgress()");
             String reached = bodyToBrace(source, "private boolean isSeekTargetReached()");
 
             // 唯一可信证据：播放位置真的落到目标，而不是 READY 读数。
@@ -107,7 +108,7 @@ public class C47SeekLoadingProgressSourceTest {
     public void theFallbackRechecksWithoutWaitingForTheTrafficTicker() throws Exception {
         for (String path : SOURCES) {
             String fallback = bodyToBrace(read(path), "private void hideSeekProgressIfReady()");
-            assertTrue(path + " must close only through the seek gate", fallback.contains("if (canHideSeekProgress())"));
+            assertTrue(path + " must close only through the seek gate", fallback.contains("if (canHideLocalSeekProgress())"));
             assertTrue(path + " must close the window before revealing content",
                     fallback.contains("closeSeekProgress("));
             assertTrue(path + " must re-post itself instead of waiting for the one-second traffic ticker",
@@ -126,18 +127,29 @@ public class C47SeekLoadingProgressSourceTest {
         }
     }
 
-    @Test
-    public void aStaleReadyReadingCannotCloseTheSeekWindow() throws Exception {
+    @Test public void noMaskNoOpHasAnExplicitPostDispatchPath() throws Exception {
+        String source = read(BASE);
+        assertTrue(body(source, "private void onSeekDispatched()").contains("cancelSeekProgress();"));
+        assertTrue(source.contains("@Override public void onSeekDispatched()"));
+        String seek = read("app/src/main/java/com/fongmi/android/tv/ui/custom/CustomSeekView.java");
+        int command = seek.indexOf("commandPlayer.seekTo(positionMs);");
+        assertTrue(seek.indexOf("seekListener.onSeekDispatched();", command) > command);
+    }
+
+    @Test public void bothFlavorsRespectSharedPendingAndDisplayGates() throws Exception {
         for (String path : SOURCES) {
             String source = read(path);
-            int state = source.indexOf("protected void onStateChanged(int state)");
-            int ready = source.indexOf("case Player.STATE_READY:", state);
+            assertFalse(source.contains("SEEK_PROGRESS_MIN_VISIBLE_MS"));
+            assertTrue(body(source, "private void showProgress()").contains("if (!canShowSeekProgress()) return;"));
+            assertTrue(body(source, "private void hidePlaybackProgressIfStale()").contains("if (!canRevealPlaybackOnReady()) return;"));
+            assertTrue(body(source, "protected void onControllerReadyReconciled()").contains("if (canRevealPlaybackOnReady()) showPlaybackContent();"));
+            int ready = source.indexOf("case Player.STATE_READY:", source.indexOf("protected void onStateChanged(int state)"));
             int ended = source.indexOf("case Player.STATE_ENDED:", ready);
             assertTrue(path + " must find the READY branch", state >= 0 && ready > state && ended > ready);
 
             String readyBody = source.substring(ready, ended);
             assertTrue(path + " must route the READY reveal through the seek gate",
-                    readyBody.contains("if (canHideSeekProgress()) showPlaybackContent();"));
+                    readyBody.contains("if (canRevealPlaybackOnReady()) showPlaybackContent();"));
             // 未通过闸门时绝不能无条件收圈：那正是「假 READY 收圈、画面还停着」的原始缺陷。
             assertFalse(path + " must not reveal playback content unconditionally on READY",
                     readyBody.contains("\n                showPlaybackContent();"));
@@ -149,7 +161,7 @@ public class C47SeekLoadingProgressSourceTest {
         for (String path : SOURCES) {
             String stale = bodyToBrace(read(path), "private void hidePlaybackProgressIfStale()");
             assertTrue(path + " must not let the traffic ticker hide a pending seek",
-                    stale.contains("if (!canHideSeekProgress()) return;"));
+                    stale.contains("if (!canRevealPlaybackOnReady()) return;"));
             assertTrue(path + " must keep the stale-spinner fallback owner-scoped",
                     stale.contains("if (!isOwner()) return;"));
             assertTrue(path + " must only act while the spinner is up",
@@ -157,7 +169,7 @@ public class C47SeekLoadingProgressSourceTest {
 
             String reconcile = bodyToBrace(read(path), "protected void onControllerReadyReconciled()");
             assertTrue(path + " must gate the late-controller reconciliation",
-                    reconcile.contains("if (canHideSeekProgress()) showPlaybackContent();"));
+                    reconcile.contains("if (canRevealPlaybackOnReady()) showPlaybackContent();"));
         }
     }
 
@@ -202,8 +214,8 @@ public class C47SeekLoadingProgressSourceTest {
     }
 
     private static String read(String path) throws Exception {
-        Path direct = Path.of(path);
-        if (Files.exists(direct)) return Files.readString(direct, StandardCharsets.UTF_8);
-        return Files.readString(Path.of(path.substring("app/".length())), StandardCharsets.UTF_8);
+        Path file = Path.of(path);
+        if (!Files.exists(file)) file = Path.of(path.substring("app/".length()));
+        return Files.readString(file, StandardCharsets.UTF_8);
     }
 }

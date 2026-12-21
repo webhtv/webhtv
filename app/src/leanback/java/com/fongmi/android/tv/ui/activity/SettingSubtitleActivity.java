@@ -11,7 +11,7 @@ import androidx.viewbinding.ViewBinding;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivitySettingSubtitleBinding;
 import com.fongmi.android.tv.setting.Setting;
-import com.fongmi.android.tv.subtitle.provider.SubtitleProviderRegistry;
+import com.fongmi.android.tv.setting.SubtitleServiceSetting;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.SubtitleSettingsDialog;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -42,14 +42,24 @@ public class SettingSubtitleActivity extends BaseActivity {
         subtitleLanguageValues = ResUtil.getStringArray(R.array.select_subtitle_language_value);
         mBinding.subtitleAutoMatchText.setText(getSwitch(Setting.isSubtitleAutoMatchEnabled()));
         mBinding.subtitleLanguageText.setText(getSubtitleLanguageText());
-        mBinding.subtitleAssrtTokenText.setText(getSubtitleSourceText());
+        updateSubtitleServicesText();
     }
 
     @Override
     protected void initEvent() {
         mBinding.subtitleAutoMatch.setOnClickListener(this::setSubtitleAutoMatch);
         mBinding.subtitleLanguage.setOnClickListener(this::onSubtitleLanguage);
-        mBinding.subtitleAssrtToken.setOnClickListener(this::onSubtitleSource);
+        mBinding.subtitleServices.setOnClickListener(view -> SubtitleServicesActivity.start(this));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateSubtitleServicesText();
+    }
+
+    private void updateSubtitleServicesText() {
+        mBinding.subtitleServicesText.setText(getString(R.string.subtitle_service_summary, SubtitleServiceSetting.getReadyOptions().size()));
     }
 
     private void setSubtitleAutoMatch(View view) {
@@ -64,10 +74,6 @@ public class SettingSubtitleActivity extends BaseActivity {
         });
     }
 
-    private void onSubtitleSource(View view) {
-        SubtitleSettingsDialog.showSourceSummary(this, SubtitleProviderRegistry.get().providers(), () -> mBinding.subtitleAssrtTokenText.setText(getSubtitleSourceText()));
-    }
-
     private String getSubtitleLanguageText() {
         int index = getSubtitleLanguageIndex();
         return subtitleLanguageLabels != null && index >= 0 && index < subtitleLanguageLabels.length ? subtitleLanguageLabels[index] : Setting.getSubtitlePreferredLanguage();
@@ -77,9 +83,5 @@ public class SettingSubtitleActivity extends BaseActivity {
         if (subtitleLanguageValues == null) return 0;
         for (int i = 0; i < subtitleLanguageValues.length; i++) if (TextUtils.equals(subtitleLanguageValues[i], Setting.getSubtitlePreferredLanguage())) return i;
         return 0;
-    }
-
-    private String getSubtitleSourceText() {
-        return getString(R.string.player_subtitle_source_count, SubtitleProviderRegistry.get().providerNames().size());
     }
 }

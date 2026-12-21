@@ -134,7 +134,7 @@ public class CollectFragment extends BaseFragment implements CustomScroller.Call
         // 进详情前把搜索停掉：详情要的是线程与环境的独占，不是排队（理由见 SiteViewModel.haltSearch）。
         if (mViewModel != null) mViewModel.haltSearch();
         if (item.isFolder()) VodActivity.start(requireActivity(), item.getSiteKey(), Result.folder(item));
-        else VideoActivity.collect(requireActivity(), item.getSiteKey(), item.getId(), item.getName(), item.getPic(), null, getKeyword());
+        else VideoActivity.collect(requireActivity(), item.getSiteKey(), item, item.getPic(), null, getKeyword());
     }
 
     @Override

@@ -158,8 +158,12 @@ public class Keep implements Diffable<Keep> {
     }
 
     public Keep delete() {
-        AppDatabase.get().getKeepDao().delete(getCid(), getKey());
+        if (!com.fongmi.android.tv.webdav.WebDavPcFavoriteRemovals.deleteIfEligible(this)) deleteForRekey();
         return this;
+    }
+
+    public void deleteForRekey() {
+        AppDatabase.get().getKeepDao().delete(getCid(), getKey());
     }
 
     @Override

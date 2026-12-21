@@ -61,12 +61,12 @@ public class PlaySpecTest {
 
         spec.setSub(translated);
 
-        assertEquals(C.SELECTION_FLAG_DEFAULT | C.SELECTION_FLAG_FORCED, translated.getRawFlag());
-        assertEquals(C.SELECTION_FLAG_FORCED, forced.getRawFlag());
+        assertEquals(C.SELECTION_FLAG_FORCED, translated.getRawFlag());
+        assertEquals(C.SELECTION_FLAG_AUTOSELECT, forced.getRawFlag());
     }
 
     @Test
-    public void addDanmaku_selectsAutoSearchedLineWhenSiteDanmakuIsNotLoaded() {
+    public void addDanmaku_keepsSiteSelectionUntilThePlayerSelectsTheCandidate() {
         Danmaku site = Danmaku.from("https://example.test/site.xml");
         site.setSelected(true);
         Danmaku auto = Danmaku.from("https://example.test/auto.xml");
@@ -75,8 +75,13 @@ public class PlaySpecTest {
         spec.addDanmaku(auto);
 
         assertEquals(2, spec.getDanmakus().size());
-        assertTrue(auto.isSelected());
-        assertFalse(site.isSelected());
+        assertTrue(spec.getDanmakus().get(0).isSelected());
+        assertFalse(spec.getDanmakus().get(1).isSelected());
+        spec.setDanmaku(auto);
+        assertFalse(spec.getDanmakus().get(0).isSelected());
+        assertTrue(spec.getDanmakus().get(1).isSelected());
+        assertFalse(auto.isSelected());
+        assertTrue(site.isSelected());
     }
 
     private PlaySpec specWithSubs(Sub... subs) {

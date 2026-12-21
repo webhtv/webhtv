@@ -25,6 +25,121 @@ import static org.junit.Assert.*;
 
 /** Attached-window regression fixture; synthetic options are cached and never persisted or synced. */
 public class WebDavFocusInstrumentedTest {
+    @Test public void existingLocalSettingsAreReadableWithoutMutation() throws Exception {
+        org.junit.Assume.assumeTrue("true".equals(InstrumentationRegistry.getArguments().getString("verifyStoredWebDavSettings")));
+        byte[] stored = new WebDavCredentialStore().read();
+        assertNotNull("No saved WebDAV settings to verify", stored);
+        try {
+            int version = new java.io.DataInputStream(new java.io.ByteArrayInputStream(stored)).readInt();
+            Bundle status = new Bundle();
+            status.putString("stream", "Local WebDAV settings decrypted; schema=" + version
+                    + " encrypted=" + WebDavSettings.get().encrypted
+                    + " automatic=" + WebDavSettings.get().automatic
+                    + " endpointConfigured=" + !WebDavSettings.get().url.isEmpty() + "\n");
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, status);
+            Field cache = WebDavSettings.class.getDeclaredField("cached"); cache.setAccessible(true);
+            Object previous = cache.get(null);
+            try {
+                cache.set(null, null);
+                WebDavSettings.Options value = WebDavSettings.get();
+                assertNotNull(value);
+                WebDavSettings.Options plain = WebDavSettings.validate(new WebDavSettings.Options(value.url, value.username, value.password,
+                        "", value.anonymous, false, false, value.modules,
+                        value.pcSharing, value.pcHistory, value.pcSubscriptions, value.pcFavorites));
+                assertFalse(plain.encrypted);
+                assertEquals(value.pcSharing, plain.pcSharing);
+                assertEquals(value.pcHistory, plain.pcHistory);
+                assertEquals(value.pcSubscriptions, plain.pcSubscriptions);
+                assertEquals(value.pcFavorites, plain.pcFavorites);
+            } finally { cache.set(null, previous); }
+        } finally { java.util.Arrays.fill(stored, (byte) 0); }
+    }
+
+    @Test public void rebuildPromptSurvivesRemoteScrimGestureAndKeepsExplicitDismissal() throws Exception {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        assertFalse("Do not run the focus fixture while WebDAV sync is active", WebDavSyncManager.get().isRunning());
+        Field cached = WebDavSettings.class.getDeclaredField("cached");
+        cached.setAccessible(true);
+        Object previous = cached.get(null);
+        WebDavSettings.Options synthetic = new WebDavSettings.Options("https://example.invalid/", "", "", "",
+                true, false, false, EnumSet.of(WebDavModule.KEEP));
+        Activity activity = null;
+        WebDavSyncDialog dialog = null;
+        try {
+            instrumentation.runOnMainSync(() -> {
+                try { cached.set(null, synthetic); }
+                catch (IllegalAccessException error) { throw new AssertionError(error); }
+            });
+            Intent intent = new Intent(instrumentation.getTargetContext(), Class.forName("com.fongmi.android.tv.ui.activity.SettingEnhanceActivity"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            activity = instrumentation.startActivitySync(intent);
+            assertTrue("TV build required", com.fongmi.android.tv.utils.Util.isLeanback());
+            Activity host = activity;
+            instrumentation.runOnMainSync(() -> assertTrue(host.findViewById(com.fongmi.android.tv.R.id.webdavSync).requestFocus()));
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            instrumentation.waitForIdleSync();
+            dialog = (WebDavSyncDialog) ((androidx.fragment.app.FragmentActivity) host)
+                    .getSupportFragmentManager().findFragmentByTag("webdav_sync");
+            assertNotNull(dialog);
+            View parent = dialog.requireDialog().getWindow().getDecorView();
+            androidx.appcompat.app.AlertDialog prompt = showRebuildPrompt(dialog);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button2);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button1);
+            capture(prompt.getWindow().getDecorView(), "rebuild-before-scrim");
+            sendScrimGesture(parent, instrumentation);
+            instrumentation.waitForIdleSync();
+            capture(prompt.getWindow().getDecorView(), "rebuild-after-scrim");
+            assertTrue("Remote-associated outside gesture must not dismiss recovery confirmation", prompt.isShowing());
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button1);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+            sendScrimGesture(parent, instrumentation);
+            assertFocus(prompt.getWindow().getDecorView(), android.R.id.button2);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            instrumentation.waitForIdleSync();
+            assertFalse("Explicit Cancel must dismiss confirmation", prompt.isShowing());
+            prompt = showRebuildPrompt(dialog);
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            instrumentation.waitForIdleSync();
+            assertFalse("Back must still dismiss confirmation", prompt.isShowing());
+            assertTrue("Parent WebDAV sheet must remain open", dialog.requireDialog().isShowing());
+            assertSame("Synthetic settings must not be replaced or persisted", synthetic, cached.get(null));
+            assertFalse("Navigation must never start a sync", WebDavSyncManager.get().isRunning());
+        } finally {
+            if (dialog != null) {
+                WebDavSyncDialog shown = dialog;
+                instrumentation.runOnMainSync(shown::dismissAllowingStateLoss);
+            }
+            if (activity != null) {
+                Activity launched = activity;
+                instrumentation.runOnMainSync(launched::finish);
+                instrumentation.waitForIdleSync();
+            }
+            instrumentation.runOnMainSync(() -> {
+                try { cached.set(null, previous); }
+                catch (IllegalAccessException error) { throw new AssertionError(error); }
+            });
+        }
+    }
+
+    private static androidx.appcompat.app.AlertDialog showRebuildPrompt(WebDavSyncDialog dialog) throws Exception {
+        Field generation = WebDavSyncDialog.class.getDeclaredField("viewGeneration");
+        Field confirmation = WebDavSyncDialog.class.getDeclaredField("rebuildConfirmation");
+        java.lang.reflect.Method form = WebDavSyncDialog.class.getDeclaredMethod("formState");
+        java.lang.reflect.Method show = WebDavSyncDialog.class.getDeclaredMethod("confirmRebuild", int.class, String[].class, WebDavSettings.Options.class);
+        for (java.lang.reflect.AccessibleObject member : new java.lang.reflect.AccessibleObject[]{generation, confirmation, form, show}) member.setAccessible(true);
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            try { show.invoke(dialog, generation.getInt(dialog), form.invoke(dialog), WebDavSettings.get()); }
+            catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+        });
+        instrumentation.waitForIdleSync();
+        androidx.appcompat.app.AlertDialog prompt = (androidx.appcompat.app.AlertDialog) confirmation.get(dialog);
+        assertNotNull("Synthetic recovery confirmation must be shown without running sync", prompt);
+        assertTrue(prompt.isShowing());
+        return prompt;
+    }
+
     @Test public void attachedTvFocusTraversesFieldsRowsAndFooterInBothDirections() throws Exception {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         assertFalse("Do not run the focus fixture while WebDAV sync is active", WebDavSyncManager.get().isRunning());
@@ -33,7 +148,7 @@ public class WebDavFocusInstrumentedTest {
         WebDavSettings.Options previous = (WebDavSettings.Options) cached.get(null);
         WebDavSettings.Options synthetic = new WebDavSettings.Options(
                 "https://example.invalid/webdav/", "fixture-user", "synthetic-password", "synthetic-passphrase",
-                false, false, EnumSet.allOf(WebDavModule.class));
+                false, false, false, EnumSet.allOf(WebDavModule.class));
         Activity activity = null;
         WebDavSyncDialog dialog = null;
         try {
@@ -55,9 +170,10 @@ public class WebDavFocusInstrumentedTest {
             WebDavSyncDialog shown = dialog;
 
             int[] path = {com.fongmi.android.tv.R.id.endpoint, com.fongmi.android.tv.R.id.username,
-                    com.fongmi.android.tv.R.id.password, com.fongmi.android.tv.R.id.passphrase,
+                    com.fongmi.android.tv.R.id.password, com.fongmi.android.tv.R.id.encrypted,
                     com.fongmi.android.tv.R.id.anonymous, com.fongmi.android.tv.R.id.automatic,
-                    com.fongmi.android.tv.R.id.selectAll, com.fongmi.android.tv.R.id.config,
+                    com.fongmi.android.tv.R.id.pcSharing, com.fongmi.android.tv.R.id.selectAll,
+                    com.fongmi.android.tv.R.id.config,
                     com.fongmi.android.tv.R.id.history, com.fongmi.android.tv.R.id.keep,
                     com.fongmi.android.tv.R.id.tracks, com.fongmi.android.tv.R.id.devices,
                     com.fongmi.android.tv.R.id.search, com.fongmi.android.tv.R.id.web_home,
@@ -67,7 +183,12 @@ public class WebDavFocusInstrumentedTest {
                     com.fongmi.android.tv.R.id.save, com.fongmi.android.tv.R.id.sync,
                     com.fongmi.android.tv.R.id.close};
             View root = shown.getDialog().getWindow().getDecorView();
-            instrumentation.runOnMainSync(() -> assertNotNull(root.findViewById(path[0])));
+            instrumentation.runOnMainSync(() -> {
+                assertNotNull(root.findViewById(path[0]));
+                assertFalse(((android.widget.CheckBox)root.findViewById(com.fongmi.android.tv.R.id.encrypted)).isChecked());
+                assertEquals(View.GONE,root.findViewById(com.fongmi.android.tv.R.id.passphrase).getVisibility());
+                assertFalse(root.findViewById(com.fongmi.android.tv.R.id.passphrase).isEnabled());
+            });
             instrumentation.getUiAutomation().waitForIdle(150, 3000);
             View initialFocus = root.findFocus();
             capture(root, "entry");
@@ -121,29 +242,25 @@ public class WebDavFocusInstrumentedTest {
             }
             instrumentation.runOnMainSync(() -> assertEquals(selectAllBefore[0],
                     ((CompoundButton) root.findViewById(com.fongmi.android.tv.R.id.selectAll)).isChecked()));
-            for (int i = 0; i < 4; i++) {
-                android.widget.EditText field = root.findViewById(path[i]);
-                instrumentation.runOnMainSync(() -> field.setSelection(2));
-                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
-                assertFocus(root, path[i]);
-                assertEquals("Right edits the cursor without moving focus", 3, field.getSelectionStart());
-                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
-                assertFocus(root, path[i]);
-                assertEquals("Left edits the cursor without moving focus", 2, field.getSelectionStart());
+            int encrypted = com.fongmi.android.tv.R.id.encrypted;
+            for (int editable : new int[]{com.fongmi.android.tv.R.id.endpoint, com.fongmi.android.tv.R.id.username,
+                    com.fongmi.android.tv.R.id.password}) {
+                assertCursorArrows(root, instrumentation, editable);
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
-                assertFocus(root, path[i + 1]);
             }
+            assertFocus(root, encrypted);
             CompoundButton anonymous = root.findViewById(com.fongmi.android.tv.R.id.anonymous);
+            assertDirectionalFocus(root, instrumentation, KeyEvent.KEYCODE_DPAD_DOWN, anonymous.getId());
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
             assertFocus(root, anonymous.getId());
             assertTrue("Center toggles anonymous once", anonymous.isChecked());
             assertFalse(root.findViewById(path[1]).isEnabled());
             assertFalse(root.findViewById(path[2]).isEnabled());
-            for (int expected : new int[]{path[3], path[0]}) {
+            for (int expected : new int[]{encrypted, path[0]}) {
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
                 assertFocus(root, expected);
             }
-            for (int expected : new int[]{path[3], anonymous.getId()}) {
+            for (int expected : new int[]{encrypted, anonymous.getId()}) {
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
                 assertFocus(root, expected);
             }
@@ -152,6 +269,9 @@ public class WebDavFocusInstrumentedTest {
             assertFalse("A second Center restores anonymous without double-toggle", anonymous.isChecked());
             assertTrue(root.findViewById(path[1]).isEnabled());
             assertTrue(root.findViewById(path[2]).isEnabled());
+            assertPcSharingRemoteFocus(root, instrumentation);
+            instrumentation.runOnMainSync(() -> assertEquals(selectAllBefore[0],
+                    ((CompoundButton) root.findViewById(com.fongmi.android.tv.R.id.selectAll)).isChecked()));
             instrumentation.runOnMainSync(() -> assertTrue(root.findViewById(path[path.length - 1]).performClick()));
             instrumentation.waitForIdleSync();
             instrumentation.getUiAutomation().waitForIdle(150, 3000);
@@ -174,10 +294,10 @@ public class WebDavFocusInstrumentedTest {
             assertFalse("anonymous mode skips disabled username", reopened.findViewById(path[1]).isEnabled());
             assertFalse("anonymous mode skips disabled password", reopened.findViewById(path[2]).isEnabled());
             int focusAfterImmediateDown = reopened.findFocus() == null ? View.NO_ID : reopened.findFocus().getId();
-            assertTrue("immediate Down must retain valid focus", focusAfterImmediateDown == path[0] || focusAfterImmediateDown == path[3]);
+            assertTrue("immediate Down must retain valid focus", focusAfterImmediateDown == path[0] || focusAfterImmediateDown == encrypted);
             if (focusAfterImmediateDown == path[0]) {
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
-                assertFocus(reopened, path[3]);
+                assertFocus(reopened, encrypted);
             }
             capture(reopened, "reopen-immediate-down");
             WebDavSyncDialog reopenedDialog = dialog;
@@ -208,6 +328,59 @@ public class WebDavFocusInstrumentedTest {
                 try { cached.set(null, previous); }
                 catch (IllegalAccessException error) { throw new AssertionError(error); }
             });
+        }
+    }
+
+    private static void assertCursorArrows(View root, android.app.Instrumentation instrumentation, int id) throws Exception {
+        assertFocus(root, id);
+        android.widget.EditText field = root.findViewById(id);
+        instrumentation.runOnMainSync(() -> field.setSelection(2));
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertFocus(root, id);
+        assertEquals("Right edits the cursor without moving focus", 3, field.getSelectionStart());
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        assertFocus(root, id);
+        assertEquals("Left edits the cursor without moving focus", 2, field.getSelectionStart());
+    }
+
+    private static void assertPcSharingRemoteFocus(View root, android.app.Instrumentation instrumentation) throws Exception {
+        int automatic = com.fongmi.android.tv.R.id.automatic, selectAll = com.fongmi.android.tv.R.id.selectAll;
+        int encrypted = com.fongmi.android.tv.R.id.encrypted, passphrase = com.fongmi.android.tv.R.id.passphrase;
+        int anonymous = com.fongmi.android.tv.R.id.anonymous;
+        int pcHistory = com.fongmi.android.tv.R.id.pcHistory, pcSubscriptions = com.fongmi.android.tv.R.id.pcSubscriptions;
+        int pcFavorites = com.fongmi.android.tv.R.id.pcFavorites;
+        int[] pcCategories = {pcHistory, pcSubscriptions, pcFavorites};
+        CompoundButton sharing = root.findViewById(com.fongmi.android.tv.R.id.pcSharing);
+        CompoundButton encryption = root.findViewById(encrypted);
+        assertFalse("PC sharing must start unchecked", sharing.isChecked());
+        for (int id : pcCategories) assertFalse(name(root.findViewById(id)), root.findViewById(id).isEnabled());
+
+        assertDirectionalFocus(root, instrumentation, KeyEvent.KEYCODE_DPAD_DOWN, automatic, sharing.getId());
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        assertFocus(root, sharing.getId());
+        assertTrue("Center enables PC sharing", sharing.isChecked());
+        assertDirectionalFocus(root, instrumentation, KeyEvent.KEYCODE_DPAD_DOWN, pcHistory, pcSubscriptions, pcFavorites, selectAll);
+        assertDirectionalFocus(root, instrumentation, KeyEvent.KEYCODE_DPAD_UP, pcFavorites, pcSubscriptions, pcHistory,
+                sharing.getId(), automatic, anonymous, encrypted);
+
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        assertFocus(root, encrypted);
+        assertTrue("Center enables Android encryption", encryption.isChecked());
+        assertTrue("Encryption does not clear the PC draft selection", sharing.isChecked());
+        assertFalse("Encryption disables PC sharing", sharing.isEnabled());
+        for (int id : pcCategories) assertFalse(name(root.findViewById(id)), root.findViewById(id).isEnabled());
+        assertDirectionalFocus(root, instrumentation, KeyEvent.KEYCODE_DPAD_DOWN, passphrase);
+        assertCursorArrows(root, instrumentation, passphrase);
+        assertDirectionalFocus(root, instrumentation, KeyEvent.KEYCODE_DPAD_DOWN, anonymous, automatic, selectAll);
+        assertDirectionalFocus(root, instrumentation, KeyEvent.KEYCODE_DPAD_UP, automatic, anonymous, passphrase, encrypted);
+    }
+
+    private static void assertDirectionalFocus(View root, android.app.Instrumentation instrumentation, int key,
+                                               int... targets) throws Exception {
+        for (int target : targets) {
+            instrumentation.sendKeyDownUpSync(key);
+            assertFocus(root, target);
+            if (root.findViewById(target) instanceof CompoundButton row) assertFocusedRowHighlight(row);
         }
     }
 

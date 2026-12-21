@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.ui.adapter;
 
+import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
@@ -14,6 +15,7 @@ import com.fongmi.android.tv.databinding.AdapterSearchTextBinding;
 import com.fongmi.android.tv.databinding.AdapterVodRectBinding;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.ImgUtil;
+import com.fongmi.android.tv.utils.SearchResultAggregator;
 
 public class SearchAdapter extends BaseDiffAdapter<Vod, RecyclerView.ViewHolder> {
 
@@ -111,6 +113,7 @@ public class SearchAdapter extends BaseDiffAdapter<Vod, RecyclerView.ViewHolder>
             binding.name.setText(item.getName());
             setMarquee(binding.getRoot().hasFocus());
             binding.site.setText(item.getSiteName());
+            binding.site.setTypeface(SearchResultAggregator.isAggregatedId(item.getId()) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             binding.remark.setText(item.getRemarks());
             binding.site.setVisibility(item.getSiteVisible());
             binding.remark.setVisibility(item.getRemarkVisible());
@@ -145,6 +148,7 @@ public class SearchAdapter extends BaseDiffAdapter<Vod, RecyclerView.ViewHolder>
             binding.name.setText(item.getName());
             setMarquee(binding.getRoot().hasFocus());
             binding.site.setText(item.getSiteName());
+            binding.site.setTypeface(SearchResultAggregator.isAggregatedId(item.getId()) ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             binding.remark.setText(item.getRemarks());
             binding.year.setVisibility(android.view.View.GONE);
             binding.site.setVisibility(item.getSiteVisible());

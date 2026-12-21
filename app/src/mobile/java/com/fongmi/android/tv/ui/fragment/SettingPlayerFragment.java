@@ -21,6 +21,10 @@ import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
 import com.fongmi.android.tv.setting.PlayerButtonSetting;
 import com.fongmi.android.tv.setting.LiveSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
+import com.fongmi.android.tv.setting.SubtitleServiceSetting;
+import com.fongmi.android.tv.setting.SubtitleTranslationSetting;
+import com.fongmi.android.tv.ui.dialog.TranslationServicesDialog;
+import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.base.BaseFragment;
@@ -111,6 +115,8 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         setMpvRows();
         mBinding.renderText.setText((render = ResUtil.getStringArray(R.array.select_render))[PlayerSetting.getRender()]);
         mBinding.captionText.setText((caption = ResUtil.getStringArray(R.array.select_caption))[PlayerSetting.isCaption() ? 1 : 0]);
+        updateSubtitleServicesText();
+        updateTranslationServicesText();
         mBinding.backgroundText.setText((background = ResUtil.getStringArray(R.array.select_background))[PlayerSetting.getBackground()]);
         hidePerformanceRows();
     }
@@ -142,6 +148,14 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
             PreloadSetting.putNextEpisodePreload(!PreloadSetting.isNextEpisodePreload());
             setNextEpisodePreloadText();
         });
+        mBinding.nextEpisodePreloadMode.setOnClickListener(view -> {
+            PreloadSetting.putNextEpisodePreloadMode(PreloadSetting.getNextEpisodePreloadModeNext());
+            setNextEpisodePreloadText();
+        });
+        mBinding.preloadDecoder.setOnClickListener(view -> {
+            PreloadSetting.putDecoderPrewarmingEnabled(!PreloadSetting.isDecoderPrewarmingEnabled());
+            setNextEpisodePreloadText();
+        });
         mBinding.preloadThread.setOnClickListener(this::onPreloadThread);
         mBinding.preloadSize.setOnClickListener(this::onPreloadSize);
         mBinding.preloadTime.setOnClickListener(this::onPreloadTime);
@@ -160,6 +174,9 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.tunnel.setOnClickListener(this::setTunnel);
         mBinding.exo4kCompat.setOnClickListener(this::onPerformance);
         mBinding.caption.setOnClickListener(this::setCaption);
+        mBinding.subtitleServices.setOnClickListener(view -> { if (getActivity() instanceof HomeActivity home) home.openSubtitleServices(2); });
+        mBinding.translationServices.setOnClickListener(view -> TranslationServicesDialog.show(getChildFragmentManager()));
+        getChildFragmentManager().setFragmentResultListener(TranslationServicesDialog.RESULT, getViewLifecycleOwner(), (key, result) -> updateTranslationServicesText());
         mBinding.caption.setOnLongClickListener(this::onCaption);
         mBinding.background.setOnClickListener(this::onBackground);
         mBinding.musicNotification.setOnClickListener(this::setMusicNotification);
@@ -398,8 +415,16 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
 
     private void setNextEpisodePreloadText() {
         int kernel = PlayerSetting.getPlayer();
-        mBinding.nextEpisodePreload.setVisibility(kernel == PlayerSetting.EXO || kernel == PlayerSetting.MPV ? View.VISIBLE : View.GONE);
-        mBinding.nextEpisodePreloadText.setText(getSwitch(PreloadSetting.isNextEpisodePreload()));
+        boolean supported = kernel == PlayerSetting.EXO || kernel == PlayerSetting.MPV;
+        boolean next = PreloadSetting.isNextEpisodePreload();
+        mBinding.nextEpisodePreload.setVisibility(supported ? View.VISIBLE : View.GONE);
+        mBinding.nextEpisodePreloadText.setText(getSwitch(next));
+        mBinding.nextEpisodePreloadMode.setVisibility(supported && next ? View.VISIBLE : View.GONE);
+        mBinding.nextEpisodePreloadModeText.setText(PreloadSetting.getNextEpisodePreloadMode() == PreloadSetting.NEXT_EPISODE_MODE_ALWAYS
+                ? R.string.player_next_episode_preload_mode_always
+                : R.string.player_next_episode_preload_mode_standard);
+        mBinding.preloadDecoder.setVisibility(kernel == PlayerSetting.EXO && next ? View.VISIBLE : View.GONE);
+        mBinding.preloadDecoderText.setText(getSwitch(PreloadSetting.isDecoderPrewarmingEnabled()));
     }
 
     private void setPreloadText() {
@@ -543,6 +568,20 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.audioPassThrough.setVisibility(View.GONE);
         mBinding.videoDecode.setVisibility(View.GONE);
         mBinding.aac.setVisibility(View.GONE);
+    }
+
+    private void updateSubtitleServicesText() {
+        if (mBinding != null) mBinding.subtitleServicesText.setText(getString(R.string.subtitle_service_summary, SubtitleServiceSetting.getReadyOptions().size()));
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        updateTranslationServicesText();
+    }
+
+    private void updateTranslationServicesText() {
+        if (mBinding != null) mBinding.translationServicesText.setText(getString(R.string.translation_services_summary, SubtitleTranslationSetting.getReadyConfigs().size()));
     }
 
     private void setCaption(View view) {
