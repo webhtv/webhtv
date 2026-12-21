@@ -7,13 +7,21 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.api.config.WallConfig;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.api.config.VodSiteCatalog;
 import com.fongmi.android.tv.bean.Backup;
 import com.fongmi.android.tv.bean.Config;
+import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.setting.ConfigSyncPolicy;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.SyncOptions;
 import com.fongmi.android.tv.event.ServerEvent;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.lanmesh.LanMeshCrypto;
+import com.fongmi.android.tv.lanmesh.LanMeshPeerStore;
+import com.fongmi.android.tv.lanmesh.LanMeshService;
+import com.fongmi.android.tv.lanmesh.LanMeshSettings;
+import com.fongmi.android.tv.lanmesh.LanMeshSyncManager;
 import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
@@ -26,6 +34,7 @@ import com.fongmi.android.tv.utils.MpvConfigSync;
 import com.fongmi.android.tv.utils.ProgressRequestBody;
 import com.fongmi.android.tv.utils.ScanTask;
 import com.fongmi.android.tv.utils.SyncFiles;
+import com.fongmi.android.tv.webdav.WebDavModule;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Path;
@@ -71,6 +80,8 @@ public class Manage implements Process {
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
         try {
             ManageService.touch();
+            // 先于通用 forward 拦截：带 target 的请求也不能把导入改道或跳过本机校验。
+            if (ConfigImport.PATH.equals(url)) return configImport(session, files);
             if (url.equals("/manage/session")) return session(session.getParms());
             if (url.equals("/manage/background/settings")) return backgroundSettings(session);
             if (url.equals("/manage/devices")) return devices(session.getParms());
@@ -82,6 +93,13 @@ public class Manage implements Process {
             if (url.equals("/manage/remote/newFolder")) return forwardTo(session, "/newFolder");
             if (url.equals("/manage/remote/delFolder")) return forwardTo(session, "/delFolder");
             if (url.equals("/manage/remote/delFile")) return forwardTo(session, "/delFile");
+            if (isLanMeshPath(url)) {
+                Response denied = requireLanClient(session);
+                if (denied != null) return denied;
+                if (!"/manage/lan-mesh".equals(url) && session.getMethod() != NanoHTTPD.Method.POST) {
+                    return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+                }
+            }
             Response forwarded = forward(session, url);
             if (forwarded != null) return forwarded;
             return switch (url) {
@@ -105,6 +123,14 @@ public class Manage implements Process {
                 case "/manage/proxy/suggest" -> proxySuggest(session.getParms());
                 case "/manage/csp/page" -> cspPage(session.getParms());
                 case "/manage/csp" -> csp(session.getParms());
+                case "/manage/lan-mesh" -> lanMeshState(session);
+                case "/manage/lan-mesh/invite" -> lanMeshInvite(session);
+                case "/manage/lan-mesh/create" -> lanMeshCreate(session);
+                case "/manage/lan-mesh/join" -> lanMeshJoin(session);
+                case "/manage/lan-mesh/save" -> lanMeshSave(session);
+                case "/manage/lan-mesh/sync" -> lanMeshSync(session);
+                case "/manage/lan-mesh/peer" -> lanMeshPeer(session);
+                case "/manage/lan-mesh/leave" -> lanMeshLeave(session);
                 default -> Nano.error(Status.NOT_FOUND, "Not found");
             };
         } catch (Exception e) {
@@ -211,7 +237,7 @@ public class Manage implements Process {
         }
         if ("push".equals(action)) {
             String playUrl = params.get("url");
-            if (!TextUtils.isEmpty(playUrl)) ServerEvent.push(playUrl);
+            if (!TextUtils.isEmpty(playUrl)) ServerEvent.push(playUrl, params.get("name"));
             return Nano.ok();
         }
         return Nano.ok();
@@ -345,9 +371,14 @@ public class Manage implements Process {
             int type = intValue(params.get("type"), 0);
             String url = params.getOrDefault("url", "").trim();
             String name = params.getOrDefault("name", "").trim();
+            String interfaceKey = params.getOrDefault("interfaceKey", "").trim();
             if (TextUtils.isEmpty(url)) return Nano.error(Status.BAD_REQUEST, "Missing url");
-            Config config = Config.find(url, type).name(name);
-            config.save();
+            Config config = TextUtils.isEmpty(interfaceKey)
+                    ? Config.find(url, type)
+                    : AppDatabase.get().getConfigDao().findByInterfaceKey(interfaceKey, type);
+            if (config == null) config = Config.create(type);
+            config.interfaceKey(interfaceKey).url(url).name(name).save();
+            com.fongmi.android.tv.playback.PlaybackIdentityResolver.resolveSaved(config);
         }
         JsonObject object = new JsonObject();
         JsonArray items = new JsonArray();
@@ -360,26 +391,84 @@ public class Manage implements Process {
         return json(object);
     }
 
+    /**
+     * 只登记 PC 下发的配置；不下载、不解析、不切换当前配置。
+     * 仅接受本机 ADB 转发来的 POST，且不经过通用 forward。
+     */
+    private Response configImport(IHTTPSession session, Map<String, String> files) {
+        ConfigImport.Rejection rejection = ConfigImport.writeGuard(
+                session.getMethod().name(), session.getRemoteIpAddress(), session.getHeaders(), session.getParms());
+        if (rejection != null) return Nano.error(status(rejection.getStatus()), rejection.getMessage());
+        ConfigImport.Parsed parsed;
+        try {
+            parsed = ConfigImport.parse(ConfigImport.withBody(session.getParms(), files.get("postData")));
+        } catch (IllegalArgumentException e) {
+            return Nano.error(Status.BAD_REQUEST, e.getMessage());
+        }
+        try {
+            ConfigImport.Result result = ConfigImport.importConfig(parsed, new ConfigImport.Store() {
+                @Override
+                public Config find(String url, int type) {
+                    return AppDatabase.get().getConfigDao().find(url, type);
+                }
+
+                @Override
+                public Config create(int type, String url, String name) {
+                    return Config.create(type, url, name);
+                }
+            });
+            JsonObject object = new JsonObject();
+            object.addProperty("code", 0);
+            object.add("data", ConfigImport.data(result, currentConfig(parsed.getType())));
+            // 固定地址下内容会变：登记成功后立刻丢掉这项的解析缓存，避免重新导入后
+            // 仍按旧 JSON 服务最多 60 秒（只清目标标识，不动其它配置）。
+            VodSiteCatalog.invalidate(result.getConfig().getInterfaceKey());
+            return json(object);
+        } catch (IllegalStateException e) {
+            return Nano.error(Status.INTERNAL_ERROR, e.getMessage());
+        }
+    }
+
+    private Status status(int code) {
+        Status status = Status.lookup(code);
+        return status == null ? Status.BAD_REQUEST : status;
+    }
+
     private Response configUse(Map<String, String> params) {
         int type = intValue(params.get("type"), 0);
-        String url = params.getOrDefault("url", "").trim();
-        if (TextUtils.isEmpty(url)) return Nano.error(Status.BAD_REQUEST, "Missing url");
-        Config config = Config.find(url, type);
-        if (config.isEmpty()) return Nano.error(Status.NOT_FOUND, "Config not found");
+        Config config = findConfig(params, type);
+        if (config == null || config.isEmpty()) return Nano.error(Status.NOT_FOUND, "Config not found");
         switch (type) {
             case 1 -> LiveConfig.load(config, new Callback());
             case 2 -> WallConfig.load(config, new Callback());
-            default -> VodConfig.load(config, new Callback());
+            default -> {
+                String previousVodUrl = VodConfig.getUrl();
+                VodConfig.load(config, new Callback());
+                if (ConfigSyncPolicy.shouldSyncLive(previousVodUrl, LiveConfig.getUrl())) {
+                    Config liveConfig = AppDatabase.get().getConfigDao().find(config.getUrl(), 1);
+                    if (liveConfig != null) LiveConfig.load(liveConfig, new Callback());
+                }
+            }
         }
         return configs(java.util.Collections.emptyMap());
     }
 
     private Response configDelete(Map<String, String> params) {
         int type = intValue(params.get("type"), 0);
-        String url = params.getOrDefault("url", "").trim();
-        if (TextUtils.isEmpty(url)) return Nano.error(Status.BAD_REQUEST, "Missing url");
-        Config.find(url, type).delete();
+        Config config = findConfig(params, type);
+        if (config == null || config.isEmpty()) return Nano.error(Status.NOT_FOUND, "Config not found");
+        config.delete();
         return configs(java.util.Collections.emptyMap());
+    }
+
+    private Config findConfig(Map<String, String> params, int type) {
+        String interfaceKey = params.getOrDefault("interfaceKey", "").trim();
+        if (!TextUtils.isEmpty(interfaceKey)) {
+            Config config = AppDatabase.get().getConfigDao().findByInterfaceKey(interfaceKey, type);
+            if (config != null) return config;
+        }
+        String url = params.getOrDefault("url", "").trim();
+        return TextUtils.isEmpty(url) ? null : AppDatabase.get().getConfigDao().find(url, type);
     }
 
     private JsonObject configObject(Config config, boolean forceActive) {
@@ -388,6 +477,11 @@ public class Manage implements Process {
         item.addProperty("typeName", configTypeName(config.getType()));
         item.addProperty("name", config.getName());
         item.addProperty("url", config.getUrl());
+        item.addProperty("interfaceKey", config.ensureInterfaceKey());
+        item.add("urls", App.gson().toJsonTree(config.getUrls()));
+        item.add("legacyConfigKeys", App.gson().toJsonTree(config.getLegacyConfigKeys()));
+        item.add("addressMatchAliases", App.gson().toJsonTree(config.getAddressMatchAliases()));
+        item.addProperty("identityResolutionState", config.getIdentityResolutionState());
         item.addProperty("desc", config.getDesc());
         item.addProperty("time", config.getTime());
         item.addProperty("active", forceActive || isCurrentConfig(config));
@@ -397,14 +491,14 @@ public class Manage implements Process {
     private boolean containsConfig(JsonArray items, Config config) {
         for (int i = 0; i < items.size(); i++) {
             JsonObject item = items.get(i).getAsJsonObject();
-            if (item.get("type").getAsInt() == config.getType() && item.get("url").getAsString().equals(config.getUrl())) return true;
+            if (item.get("type").getAsInt() == config.getType() && item.get("interfaceKey").getAsString().equals(config.ensureInterfaceKey())) return true;
         }
         return false;
     }
 
     private boolean isCurrentConfig(Config config) {
         Config current = currentConfig(config.getType());
-        return current.getUrl().equals(config.getUrl());
+        return current.getType() == config.getType() && current.ensureInterfaceKey().equals(config.ensureInterfaceKey());
     }
 
     private Config currentConfig(int type) {
@@ -733,7 +827,7 @@ public class Manage implements Process {
             if (site.isEmpty()) continue;
             JsonObject item = new JsonObject();
             item.addProperty("key", site.getKey());
-            item.addProperty("name", TextUtils.isEmpty(site.getName()) ? site.getKey() : site.getName());
+            item.addProperty("name", site.getDisplayName());
             item.addProperty("home", site.getKey().equals(homeKey));
             array.add(item);
         }
@@ -802,7 +896,7 @@ public class Manage implements Process {
     }
 
     private void reloadConfigs() {
-        App.post(() -> VodConfig.get().clear().config(VodConfig.get().getConfig()).load(new Callback() {
+        App.post(() -> VodConfig.get().clear("manage-reload").config(VodConfig.get().getConfig()).load(new Callback() {
         }));
         App.post(() -> {
             if (LiveConfig.hasLoadedLives() || !LiveConfig.get().getConfig().isEmpty() || CustomCspSetting.hasLives()) LiveConfig.get().clear().config(LiveConfig.get().getConfig()).load(new Callback() {
@@ -831,6 +925,221 @@ public class Manage implements Process {
 
     private Response json(JsonObject object) {
         return NanoHTTPD.newFixedLengthResponse(Status.OK, "application/json; charset=utf-8", object.toString());
+    }
+
+    private boolean isLanMeshPath(String url) {
+        return "/manage/lan-mesh".equals(url) || url.startsWith("/manage/lan-mesh/");
+    }
+
+    private Response requireLanClient(IHTTPSession session) {
+        String remoteIp = session == null ? "" : session.getRemoteIpAddress();
+        if (TextUtils.isEmpty(remoteIp) || !LanMeshCrypto.isPrivateLanAddress(remoteIp)) {
+            return Nano.error(Status.FORBIDDEN, "LAN access only");
+        }
+        return null;
+    }
+
+    private Response lanMeshState(IHTTPSession session) {
+        Response denied = requireLanClient(session);
+        if (denied != null) return denied;
+        return json(buildLanMeshStateObject());
+    }
+
+    private Response lanMeshInvite(IHTTPSession session) {
+        Response denied = requireLanClient(session);
+        if (denied != null) return denied;
+        if (session.getMethod() != NanoHTTPD.Method.POST) return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+        LanMeshSettings.Options options = safeLanMeshOptions();
+        if (!options.hasGroup()) return Nano.error(Status.BAD_REQUEST, "Not in a sync group");
+        int port = LanMeshSyncManager.get().status().listeningPort;
+        String ip = com.github.catvod.utils.Util.getIp();
+        String hostHint = (ip != null && !ip.isEmpty() && port > 0) ? (ip + ":" + port) : "";
+        JsonObject object = new JsonObject();
+        object.addProperty("groupName", options.groupName);
+        object.addProperty("groupId", options.groupId());
+        object.addProperty("inviteKey", LanMeshSettings.buildManualInviteKey(options));
+        object.addProperty("joinUri", LanMeshSettings.buildJoinUri(options, hostHint));
+        return json(object);
+    }
+
+    private Response lanMeshCreate(IHTTPSession session) throws Exception {
+        Response denied = requireLanClient(session);
+        if (denied != null) return denied;
+        if (session.getMethod() != NanoHTTPD.Method.POST) return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+        Map<String, String> params = session.getParms();
+        String groupName = params.getOrDefault("groupName", "").trim();
+        boolean persistent = bool(params.get("persistentService"), com.fongmi.android.tv.utils.Util.isLeanback());
+        Set<WebDavModule> modules = parseLanMeshModules(params.get("modules"), safeLanMeshOptions().modules);
+        LanMeshSettings.createGroup(groupName, persistent, modules);
+        LanMeshSyncManager.get().reload();
+        LanMeshService.syncState(App.get());
+        return json(buildLanMeshStateObject());
+    }
+
+    private Response lanMeshJoin(IHTTPSession session) throws Exception {
+        Response denied = requireLanClient(session);
+        if (denied != null) return denied;
+        if (session.getMethod() != NanoHTTPD.Method.POST) return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+        Map<String, String> params = session.getParms();
+        String mode = params.getOrDefault("mode", "passphrase").trim();
+        String groupName = params.getOrDefault("groupName", "").trim();
+        String secretRaw = params.getOrDefault("secret", "").trim();
+        boolean persistent = bool(params.get("persistentService"), com.fongmi.android.tv.utils.Util.isLeanback());
+        Set<WebDavModule> modules = parseLanMeshModules(params.get("modules"), safeLanMeshOptions().modules);
+        if (secretRaw.startsWith(LanMeshSettings.JOIN_SCHEME + "://") || "uri".equalsIgnoreCase(mode)) {
+            LanMeshSettings.JoinInvite invite = LanMeshSettings.parseJoinUri(secretRaw);
+            byte[] secret = invite.groupSecret();
+            try {
+                LanMeshSettings.joinWithSecret(invite.groupName, secret, persistent, modules);
+            } finally {
+                Arrays.fill(secret, (byte) 0);
+            }
+            if (!TextUtils.isEmpty(invite.hostHint)) {
+                addLanMeshHostPort(invite.hostHint, invite.groupName);
+            }
+        } else if ("inviteKey".equalsIgnoreCase(mode)) {
+            LanMeshSettings.joinWithManualInviteKey(groupName, secretRaw, persistent, modules);
+        } else {
+            char[] pass = secretRaw.toCharArray();
+            try {
+                LanMeshSettings.joinByPassphrase(groupName, pass, persistent, modules);
+            } finally {
+                Arrays.fill(pass, '\0');
+            }
+        }
+        LanMeshSyncManager.get().reload();
+        LanMeshService.syncState(App.get());
+        return json(buildLanMeshStateObject());
+    }
+
+    private Response lanMeshSave(IHTTPSession session) throws Exception {
+        Response denied = requireLanClient(session);
+        if (denied != null) return denied;
+        if (session.getMethod() != NanoHTTPD.Method.POST) return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+        Map<String, String> params = session.getParms();
+        LanMeshSettings.Options current = safeLanMeshOptions();
+        boolean enabled = bool(params.get("enabled"), current.enabled);
+        boolean persistent = bool(params.get("persistentService"), current.persistentService);
+        String groupName = params.containsKey("groupName") && !TextUtils.isEmpty(params.get("groupName"))
+                ? params.get("groupName").trim() : current.groupName;
+        Set<WebDavModule> modules = parseLanMeshModules(params.get("modules"), current.modules);
+        byte[] secret = current.groupSecret();
+        try {
+            LanMeshSettings.save(new LanMeshSettings.Options(enabled, groupName, secret, persistent, modules));
+        } finally {
+            Arrays.fill(secret, (byte) 0);
+        }
+        LanMeshSyncManager.get().reload();
+        LanMeshService.syncState(App.get());
+        return json(buildLanMeshStateObject());
+    }
+
+    private Response lanMeshSync(IHTTPSession session) {
+        Response denied = requireLanClient(session);
+        if (denied != null) return denied;
+        if (session.getMethod() != NanoHTTPD.Method.POST) return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+        LanMeshSyncManager.get().syncNow(null);
+        JsonObject object = buildLanMeshStateObject();
+        object.addProperty("triggered", true);
+        return json(object);
+    }
+
+    private Response lanMeshPeer(IHTTPSession session) {
+        Response denied = requireLanClient(session);
+        if (denied != null) return denied;
+        if (session.getMethod() != NanoHTTPD.Method.POST) return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+        Map<String, String> params = session.getParms();
+        String action = params.getOrDefault("action", "add").trim();
+        if ("remove".equalsIgnoreCase(action)) {
+            String peerId = params.getOrDefault("peerId", "").trim();
+            if (TextUtils.isEmpty(peerId)) return Nano.error(Status.BAD_REQUEST, "Missing peerId");
+            LanMeshSyncManager.get().removePeer(peerId);
+        } else {
+            String endpoint = params.getOrDefault("endpoint", "").trim();
+            if (!addLanMeshHostPort(endpoint, endpoint)) return Nano.error(Status.BAD_REQUEST, "Expected host:port");
+        }
+        return json(buildLanMeshStateObject());
+    }
+
+    private Response lanMeshLeave(IHTTPSession session) throws Exception {
+        Response denied = requireLanClient(session);
+        if (denied != null) return denied;
+        if (session.getMethod() != NanoHTTPD.Method.POST) return Nano.error(Status.METHOD_NOT_ALLOWED, "POST required");
+        LanMeshService.stop(App.get());
+        LanMeshSyncManager.get().leaveGroupAndReset();
+        return json(buildLanMeshStateObject());
+    }
+
+    private boolean addLanMeshHostPort(String raw, String label) {
+        if (raw == null) return false;
+        String trimmed = raw.trim();
+        int colon = trimmed.lastIndexOf(':');
+        if (colon <= 0 || colon >= trimmed.length() - 1) return false;
+        String host = trimmed.substring(0, colon).trim();
+        if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
+        int port = intValue(trimmed.substring(colon + 1).trim(), -1);
+        if (host.isEmpty() || port <= 0 || port > 65535) return false;
+        LanMeshSyncManager.get().addManualPeer(host, port, TextUtils.isEmpty(label) ? trimmed : label);
+        return true;
+    }
+
+    private Set<WebDavModule> parseLanMeshModules(String raw, Set<WebDavModule> fallback) {
+        if (raw == null) return fallback;
+        java.util.EnumSet<WebDavModule> set = java.util.EnumSet.noneOf(WebDavModule.class);
+        for (String token : raw.split("[,\\s]+")) {
+            String trimmed = token.trim();
+            if (trimmed.isEmpty()) continue;
+            for (WebDavModule module : WebDavModule.values()) {
+                if (module.id().equalsIgnoreCase(trimmed) || module.name().equalsIgnoreCase(trimmed)) {
+                    set.add(module);
+                    break;
+                }
+            }
+        }
+        return set;
+    }
+
+    private LanMeshSettings.Options safeLanMeshOptions() {
+        try { return LanMeshSettings.get(); }
+        catch (Exception e) { return LanMeshSettings.defaults(); }
+    }
+
+    private JsonObject buildLanMeshStateObject() {
+        LanMeshSettings.Options options = safeLanMeshOptions();
+        LanMeshSyncManager.Status st = LanMeshSyncManager.get().status();
+        JsonObject object = new JsonObject();
+        object.addProperty("enabled", options.enabled);
+        object.addProperty("hasGroup", options.hasGroup());
+        object.addProperty("groupName", options.groupName);
+        object.addProperty("groupId", options.hasGroup() ? options.groupId() : "");
+        object.addProperty("persistentService", options.hasGroup() ? options.persistentService : com.fongmi.android.tv.utils.Util.isLeanback());
+        object.addProperty("active", st.active);
+        object.addProperty("syncing", st.syncing);
+        object.addProperty("pausedByIncognito", st.pausedByIncognito);
+        object.addProperty("listeningPort", st.listeningPort);
+        object.addProperty("lastSuccessMs", st.lastSuccessMs);
+        object.addProperty("lastReceived", st.lastReceived);
+        object.addProperty("lastDeleted", st.lastDeleted);
+        object.addProperty("lastFiles", st.lastFiles);
+        object.addProperty("lastMessage", st.lastMessage == null ? "" : st.lastMessage);
+        object.addProperty("onlineCount", st.onlineCount());
+        JsonArray modules = new JsonArray();
+        for (WebDavModule module : options.modules) modules.add(module.id());
+        object.add("modules", modules);
+        JsonArray peers = new JsonArray();
+        for (LanMeshPeerStore.Peer p : st.peers) {
+            JsonObject item = new JsonObject();
+            item.addProperty("id", p.id);
+            item.addProperty("name", p.name);
+            item.addProperty("host", p.host);
+            item.addProperty("port", p.port);
+            item.addProperty("online", p.online);
+            item.addProperty("manual", p.manual);
+            item.addProperty("lastSyncedAt", p.lastSyncedAt);
+            peers.add(item);
+        }
+        object.add("peers", peers);
+        return object;
     }
 
     private boolean inside(File root, File file) throws Exception {

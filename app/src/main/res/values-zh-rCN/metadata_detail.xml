@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_match_action">匹配资料</string>
+    <string name="metadata_match_title">匹配外部资料</string>
+    <string name="metadata_match_source_tmdb">TMDB</string>
+    <string name="metadata_match_source_douban">豆瓣</string>
+    <string name="metadata_match_source_bangumi">Bangumi</string>
+    <string name="metadata_match_type_movie">电影</string>
+    <string name="metadata_match_type_tv">剧集</string>
+    <string name="metadata_match_type_unknown">影视</string>
+    <string name="metadata_match_status_available">可用</string>
+    <string name="metadata_match_status_disabled">已停用</string>
+    <string name="metadata_match_status_not_configured">未配置</string>
+    <string name="metadata_match_status_site_disabled">站源已禁用</string>
+    <string name="metadata_match_pinned_source">当前固定：%1$s</string>
+    <string name="metadata_match_pinned_none">自动匹配</string>
+    <string name="metadata_match_searching">正在搜索 %1$s...</string>
+    <string name="metadata_match_empty">暂无匹配结果</string>
+    <string name="metadata_match_error">搜索失败</string>
+    <string name="metadata_match_unavailable_hint">当前来源不可用，可切换其他来源或在设置中启用。</string>
+    <string name="metadata_match_reset">重置匹配</string>
+    <string name="metadata_match_saved">已保存资料匹配</string>
+    <string name="metadata_match_cleared">已重置当前资料匹配</string>
+    <string name="metadata_match_pin_failed">当前来源不可用，无法保存匹配</string>
+    <string name="metadata_gallery_action">图集</string>
+    <string name="metadata_gallery_title">图集</string>
+    <string name="metadata_gallery_empty">暂无图片</string>
+    <string name="metadata_gallery_close">关闭</string>
+    <string name="metadata_manual_season_action">手动匹配季</string>
+    <string name="metadata_switch_dark">切换到深色</string>
+    <string name="metadata_switch_light">切换到浅色</string>
+</resources>

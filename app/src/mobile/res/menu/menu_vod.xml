@@ -33,6 +33,11 @@
 
         <menu>
             <item
+                android:id="@+id/multi_repo"
+                android:icon="@drawable/ic_multi_repo"
+                android:title="@string/multi_repo" />
+
+            <item
                 android:id="@+id/refresh"
                 android:icon="@drawable/ic_popup_refresh"
                 android:title="@string/live_refresh" />
@@ -58,9 +63,49 @@
                 android:title="@string/menu_push_play" />
 
             <item
+                android:id="@+id/download_config"
+                android:icon="@drawable/ic_sync_download"
+                android:title="@string/menu_download_config" />
+
+            <item
                 android:id="@+id/enhance"
                 android:icon="@drawable/ic_popup_enhance"
                 android:title="@string/setting_enhance" />
+
+            <item
+                android:id="@+id/web_player"
+                android:icon="@drawable/ic_popup_webplayer"
+                android:title="@string/menu_web_player" />
+
+            <item
+                android:id="@+id/smb_service"
+                android:icon="@drawable/ic_home_smb"
+                android:title="@string/menu_smb_service"
+                app:iconTint="#2D4C55" />
+
+            <item
+                android:id="@+id/download_manager"
+                android:icon="@drawable/ic_control_download_shadow"
+                android:title="@string/download_manager_title"
+                app:iconTint="#2D4C55" />
+
+            <!-- 从底栏移入折叠菜单，放在最底部；显隐逻辑与原底栏一致。 -->
+            <item
+                android:id="@+id/following"
+                android:icon="@drawable/ic_nav_following"
+                android:title="@string/nav_following"
+                android:visible="false" />
+
+            <item
+                android:id="@+id/lab"
+                android:icon="@drawable/ic_nav_lab"
+                android:title="@string/app_lab"
+                android:visible="false" />
+
+            <item
+                android:id="@+id/view_setting"
+                android:icon="@drawable/ic_popup_view_setting"
+                android:title="@string/site_view" />
         </menu>
     </item>
 

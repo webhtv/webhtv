@@ -40,6 +40,21 @@ public class DolbyVisionFormatLabelTest {
                 DolbyVisionFormatLabel.codecText(details));
     }
 
+    @Test
+    public void formatsDualLayerAndFelMelLabels() {
+        PlayerEngine.VideoPlaybackDetails nativeDv7 = new PlayerEngine.VideoPlaybackDetails(
+                "dvhe.07.06", 7, 6, "dvhe.07.06", "c2.vendor.dv", "", null, false, false);
+        assertEquals("dvhe.07.06（双层直通·FEL）",
+                DolbyVisionFormatLabel.codecText(nativeDv7, true, "FEL"));
+        assertEquals("dvhe.07.06（MEL）",
+                DolbyVisionFormatLabel.codecText(nativeDv7, false, "mel"));
+
+        PlayerEngine.VideoPlaybackDetails p81 = new PlayerEngine.VideoPlaybackDetails(
+                "dvhe.07.06", 7, 6, "dvhe.08.06", "c2.vendor.dv", "", null, false, true);
+        assertEquals("dvhe.07.06（双层转P8.1·FEL）",
+                DolbyVisionFormatLabel.codecText(p81, true, "FEL"));
+    }
+
     private static PlayerEngine.VideoPlaybackDetails details(
             boolean fallback) {
         return new PlayerEngine.VideoPlaybackDetails(

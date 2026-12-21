@@ -55,12 +55,37 @@ final class ExoThroughputEstimator {
             long rawEstimateBitsPerSecond,
             long effectivePriorBitsPerSecond,
             Reason reason) {
+        return reset(
+                session,
+                nowElapsedMs,
+                rawEstimateBitsPerSecond,
+                effectivePriorBitsPerSecond,
+                ExoThroughputPathPolicy.Trust.LIMITED,
+                PlaybackAutoContext.Confidence.UNKNOWN,
+                reason);
+    }
+
+    synchronized Snapshot reset(
+            PlaybackAutoContext.SessionToken session,
+            long nowElapsedMs,
+            long rawEstimateBitsPerSecond,
+            long effectivePriorBitsPerSecond,
+            ExoThroughputPathPolicy.Trust initialPathTrust,
+            PlaybackAutoContext.Confidence initialPathConfidence,
+            Reason reason) {
         PlaybackAutoContext.SessionToken safeSession = session == null
                 ? PlaybackAutoContext.SessionToken.none() : session;
         long now = Math.max(0, nowElapsedMs);
         long raw = positive(rawEstimateBitsPerSecond);
         long effective = positive(effectivePriorBitsPerSecond);
         if (effective <= 0) effective = raw;
+        ExoThroughputPathPolicy.Trust safeTrust = initialPathTrust == ExoThroughputPathPolicy.Trust.BLOCKED
+                ? ExoThroughputPathPolicy.Trust.BLOCKED
+                : ExoThroughputPathPolicy.Trust.LIMITED;
+        PlaybackAutoContext.Confidence safePathConfidence = safeTrust == ExoThroughputPathPolicy.Trust.BLOCKED
+                && initialPathConfidence != null
+                ? initialPathConfidence
+                : PlaybackAutoContext.Confidence.UNKNOWN;
         samples.clear();
         predictionErrors.clear();
         lastObservationMs = -1;
@@ -81,8 +106,8 @@ final class ExoThroughputEstimator {
                 -1,
                 effective > 0 ? PlaybackAutoContext.Confidence.LOW
                         : PlaybackAutoContext.Confidence.UNKNOWN,
-                ExoThroughputPathPolicy.Trust.LIMITED,
-                PlaybackAutoContext.Confidence.UNKNOWN,
+                safeTrust,
+                safePathConfidence,
                 false,
                 0,
                 effective > 0 ? Action.PRIOR : Action.RESET,

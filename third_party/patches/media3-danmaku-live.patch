@@ -42,13 +42,22 @@ index b01e06d5c1924f7c8c9a9a3a497c4cdf157733ad..b7e40cc865964b4028437758c01b9d0e
    @Retention(RetentionPolicy.SOURCE)
    @Target({FIELD, METHOD, PARAMETER, LOCAL_VARIABLE, TYPE_USE})
 diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuController.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuController.java
-index 13be3b9f229b5573a5e8a9bc19fc10fbfcd38e8f..6d3704893449f63d6b97af0bbf90648ee0d4fd99 100644
+index 13be3b9f229b5573a5e8a9bc19fc10fbfcd38e8f..dcf209edfe104c1bc7f78ab9068529c9dbfa0709 100644
 --- a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuController.java
 +++ b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuController.java
-@@ -538,6 +538,22 @@ public final class DanmakuController {
-     }
-   }
-
+@@ -385 +385 @@
+-    int generation = loadGeneration.incrementAndGet();
++    int generation = loadGeneration.incrementAndGet(); sortedItems = new Danmaku[0];
+@@ -496 +496 @@
+-    int generation = loadGeneration.incrementAndGet();
++    int generation = loadGeneration.incrementAndGet(); sortedItems = new Danmaku[0];
+@@ -521 +521 @@
+-    loadGeneration.incrementAndGet();
++    loadGeneration.incrementAndGet(); sortedItems = new Danmaku[0];
+@@ -537,0 +538,16 @@
++    }
++  }
++
 +  public void offerLiveBatch(List<Danmaku> items) {
 +    if (danmakuView != null && items != null && !items.isEmpty()) {
 +      danmakuView.offerLiveBatch(items);
@@ -62,12 +71,13 @@ index 13be3b9f229b5573a5e8a9bc19fc10fbfcd38e8f..6d3704893449f63d6b97af0bbf90648e
 +  public void clearLiveItems() {
 +    if (danmakuView != null) {
 +      danmakuView.clearLiveItems();
-+    }
+@@ -1054,0 +1071,6 @@
++
++  public List<Danmaku> getItems() {
++    Danmaku[] snapshot = sortedItems.clone();
++    return Collections.unmodifiableList(Arrays.asList(snapshot));
 +  }
 +
-   public void setEnabled(boolean enabled) {
-     if (this.enabled == enabled) {
-       return;
 diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java
 index d9096382fd4d378ed60442db702e12836b93be98..432ca4b15b658a795623918bcd4a2b11064966f1 100644
 --- a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java

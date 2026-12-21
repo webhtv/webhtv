@@ -1,6 +1,7 @@
 name: Android Release
 
 on:
+  push:
   workflow_dispatch:
     inputs:
       release_tag:
@@ -8,7 +9,7 @@ on:
         required: false
         type: string
       release_channel:
-        description: "Release channel, auto uses beta on fongmi-sync"
+        description: "Release channel, auto uses beta on dev/fongmi-sync and stable on main"
         required: false
         default: auto
         type: choice
@@ -26,18 +27,21 @@ on:
         default: false
         type: boolean
       sync_cnb:
-        description: "Mirror APKs to CNB Release and sync CNB manifests"
+        description: "Optionally mirror APKs to CNB Release and sync CNB manifests"
         required: false
         default: false
         type: boolean
       publish_oci:
         description: "Publish APKs as OCI artifacts when Registry variables and secrets are configured"
         required: false
-        default: true
-        type: boolean
+        default: false
 
 permissions:
   contents: write
+
+concurrency:
+  group: android-release-update-channel
+  cancel-in-progress: false
 
 env:
   TZ: Asia/Shanghai
@@ -45,6 +49,8 @@ env:
   CNB_WEB_ENDPOINT: https://cnb.cool
   CNB_REPO_SLUG: fish2035/webhtv-release
   CNB_REPO_URL: https://cnb.cool/fish2035/webhtv-release.git
+  GRADLE_DAEMON_JVM_DOWNLOAD: false
+  GRADLE_OPTS: "-Dorg.gradle.java.installers.download=false"
 
 jobs:
   release:
@@ -74,20 +80,43 @@ jobs:
         run: bash scripts/verify_mpv_native_assets.sh --require-elf
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          echo "/usr/local/lib/android/sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
+          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --version
 
       - name: Install Android packages
         run: |
-          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+          yes | sdkmanager --licenses
+          # API 37 is not published in sdkmanager's stable channel; install the platform archive directly.
+          sdkmanager "platform-tools" "platforms;android-28" "build-tools;36.0.0"
+          curl -fsSL -o /tmp/platform-37.zip https://dl.google.com/android/repository/platform-37.0_r01.zip
+          rm -rf /tmp/platform-37 "$ANDROID_HOME/platforms/android-37"
+          mkdir -p /tmp/platform-37 "$ANDROID_HOME/platforms"
+          unzip -q /tmp/platform-37.zip -d /tmp/platform-37
+          platform_jar="$(find /tmp/platform-37 -name android.jar -print -quit)"
+          test -n "$platform_jar"
+          mv "$(dirname "$platform_jar")" "$ANDROID_HOME/platforms/android-37"
 
-      - name: Run WebSocket danmaku tests
+      - name: Run release-critical tests
         run: |
           chmod +x ./gradlew
           ./gradlew \
             :app:testMobileArm64_v8aDebugUnitTest \
             --tests 'com.fongmi.android.tv.player.danmaku.*' \
+            --tests 'com.fongmi.android.tv.UpdateChannelTest' \
+            --tests 'com.fongmi.android.tv.UpdaterFutureTest' \
+            --tests 'com.fongmi.android.tv.utils.GithubTest' \
+            --tests 'com.fongmi.android.tv.utils.GithubProxyTest' \
+            --tests 'com.fongmi.android.tv.ui.dialog.AboutDialogLayoutTest' \
+            --tests 'com.fongmi.android.tv.ui.dialog.UpdateDialogChannelVisibilityTest' \
+            --tests 'com.fongmi.android.tv.ui.adapter.VodAdapterLayoutTest' \
+            --no-daemon
+          ./gradlew \
+            :app:testLeanbackArm64_v8aDebugUnitTest \
+            --tests 'com.fongmi.android.tv.ui.dialog.UpdateDialogLayoutTest' \
             --no-daemon
 
       - name: Resolve release tag
@@ -97,21 +126,29 @@ jobs:
           VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*\([0-9][0-9]*\).*/\1/p' app/build.gradle | head -1)"
           CHANNEL="${{ inputs.release_channel }}"
           if [ "$CHANNEL" = "auto" ] || [ -z "$CHANNEL" ]; then
-            if [ "${{ github.ref_name }}" = "fongmi-sync" ]; then
+            if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_name }}" = "main" ]; then
+              # main 的推送就是正式发布。
+              CHANNEL="stable"
+            elif [ "${{ github.event_name }}" = "push" ]; then
+              # 其他分支的自动打包只做 beta 预发布，避免把 stable 的 latest 顶掉。
+              CHANNEL="beta"
+            elif [ "${{ github.ref_name }}" = "dev" ] || [ "${{ github.ref_name }}" = "fongmi-sync" ]; then
               CHANNEL="beta"
             else
               CHANNEL="stable"
             fi
           fi
+          COMMIT_EPOCH="$(git show -s --format=%ct "$GITHUB_SHA")"
+          TAG_TIME="$(date -d "@$COMMIT_EPOCH" +%Y%m%d%H%M)"
           if [ "$CHANNEL" = "beta" ]; then
             APK_SUFFIX="-beta"
             TAG_PATTERN="^v${VERSION_NAME}-beta-[0-9]{12}$"
-            TAG_DEFAULT="v${VERSION_NAME}-beta-$(date +%Y%m%d%H%M)"
+            TAG_DEFAULT="v${VERSION_NAME}-beta-$TAG_TIME"
             TAG_EXPECT="v${VERSION_NAME}-beta-yyyyMMddHHmm"
           else
             APK_SUFFIX=""
             TAG_PATTERN="^v${VERSION_NAME}-[0-9]{12}$"
-            TAG_DEFAULT="v${VERSION_NAME}-$(date +%Y%m%d%H%M)"
+            TAG_DEFAULT="v${VERSION_NAME}-$TAG_TIME"
             TAG_EXPECT="v${VERSION_NAME}-yyyyMMddHHmm"
           fi
           TAG="${{ inputs.release_tag }}"
@@ -122,9 +159,12 @@ jobs:
             echo "::error title=Invalid release tag::Expected $TAG_EXPECT, got: $TAG"
             exit 1
           fi
-          if git rev-parse "$TAG" >/dev/null 2>&1; then
-            echo "::error title=Release tag exists::$TAG already exists"
-            exit 1
+          if EXISTING_TAG_SHA="$(git rev-parse "$TAG^{commit}" 2>/dev/null)"; then
+            if [ "$EXISTING_TAG_SHA" != "$GITHUB_SHA" ]; then
+              echo "::error title=Existing release tag targets another commit::$TAG points to $EXISTING_TAG_SHA, expected $GITHUB_SHA"
+              exit 1
+            fi
+            echo "::notice title=Reusing release tag::$TAG already points to this commit"
           fi
           {
             echo "tag=$TAG"
@@ -150,19 +190,30 @@ jobs:
           STORE_PASSWORD="${RELEASE_STORE_PASSWORD:-$KEY_PASSWORD}"
           ALIAS="${RELEASE_KEY_ALIAS:-$KEY_ALIAS}"
           KEY_PASS="${RELEASE_KEY_PASSWORD:-$STORE_PASSWORD}"
-          if [ -z "$KS_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$ALIAS" ]; then
-            echo "::error title=Release signing not configured::Configure RELEASE_KEYSTORE_BASE64, RELEASE_KEY_ALIAS and RELEASE_STORE_PASSWORD in repository secrets."
-            exit 1
-          fi
           mkdir -p app/signing
-          printf '%s' "$KS_BASE64" | base64 --decode > app/signing/release.jks
+          if [ -z "$KS_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$ALIAS" ]; then
+            echo "No signing secrets found, generating debug keystore..."
+            STORE_PASSWORD="android"
+            KEY_PASS="android"
+            ALIAS="androiddebugkey"
+            keytool -genkeypair -v \
+              -keystore app/signing/release.jks \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASSWORD" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "Using provided release signing key"
+            printf '%s' "$KS_BASE64" | base64 --decode > app/signing/release.jks
+          fi
           {
             echo "storeFile=$GITHUB_WORKSPACE/app/signing/release.jks"
             echo "keyAlias=$ALIAS"
             echo "storePassword=$STORE_PASSWORD"
             echo "keyPassword=$KEY_PASS"
           } > local.properties
-          echo "Release signing configured"
+          echo "Signing configured (alias=$ALIAS)"
 
       - name: Build four release APKs
         env:
@@ -171,12 +222,19 @@ jobs:
         run: |
           chmod +x ./gradlew
           rm -rf Release/apk
-          ./gradlew \
-            :app:assembleMobileArm64_v8aRelease \
-            :app:assembleMobileArmeabi_v7aRelease \
-            :app:assembleLeanbackArm64_v8aRelease \
-            :app:assembleLeanbackArmeabi_v7aRelease \
-            --no-daemon
+          # 先按两个 worker 并行构建，保留接近 beta 的打包速度；若标准 runner
+          # 仍因 R8/package 峰值内存被杀（无堆栈的 IncrementalSplitterRunnable），
+          # 再自动用单 worker 重试，失败重试不会被当成最终失败。
+          TASKS=(
+            :app:assembleMobileArm64_v8aRelease
+            :app:assembleMobileArmeabi_v7aRelease
+            :app:assembleLeanbackArm64_v8aRelease
+            :app:assembleLeanbackArmeabi_v7aRelease
+          )
+          if ! ./gradlew "${TASKS[@]}" --max-workers=2 --no-daemon; then
+            echo "并行构建失败，改用单 worker 串行重试"
+            ./gradlew "${TASKS[@]}" --max-workers=1 --no-daemon
+          fi
 
       - name: Collect artifacts
         run: |
@@ -185,18 +243,24 @@ jobs:
           cp Release/apk/*.apk dist/
           ls -lh dist/
 
+      # publish_oci 打开但没配置 registry 时不该让发布失败：此时只发 GitHub Release。
+      - name: Report OCI publishing state
+        if: ${{ inputs.publish_oci && vars.OCI_REPOSITORY == '' }}
+        run: |
+          echo "::notice title=OCI publishing skipped::publish_oci is enabled but vars.OCI_REPOSITORY is not configured. APKs are published to GitHub Releases only."
+
       - name: Set up ORAS
         id: oras
-        if: ${{ inputs.publish_oci }}
+        if: ${{ inputs.publish_oci && vars.OCI_REPOSITORY != '' }}
         continue-on-error: true
-        uses: oras-project/setup-oras@v1
+        uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
         with:
           url: https://github.com/oras-project/oras/releases/download/v1.3.4/oras_1.3.4_linux_amd64.tar.gz
           checksum: f27adb935022d94df8dc77719c322dda592c78a0d57a6f7dcdd8d900b248c454
 
       - name: Publish APKs to OCI Registry
         id: oci
-        if: ${{ inputs.publish_oci && steps.oras.outcome == 'success' }}
+        if: ${{ inputs.publish_oci && vars.OCI_REPOSITORY != '' && steps.oras.outcome == 'success' }}
         continue-on-error: true
         env:
           DIST_DIR: dist
@@ -220,6 +284,12 @@ jobs:
           import os
 
           raw = os.environ.get("RELEASE_NOTES_RAW", "").strip()
+          if not raw:
+              notes_file = ".github/release-notes.md"
+              if os.path.isfile(notes_file):
+                  # 自动打包没有手填说明时，用仓库里维护好的发布说明文件。
+                  with open(notes_file, encoding="utf-8") as fh:
+                      raw = fh.read().strip()
           notes = (
               raw
               .replace("\\r\\n", "\n")
@@ -300,12 +370,16 @@ jobs:
             PRERELEASE_FLAG="--prerelease"
           fi
           NOTES="${RELEASE_NOTES:-手动触发 GitHub Actions 构建发布。}"
-          gh release create "${{ steps.meta.outputs.tag }}" \
-            --target "$GITHUB_SHA" \
-            --title "${{ steps.meta.outputs.title }}" \
-            --notes "$NOTES" \
-            $PRERELEASE_FLAG \
-            dist/*.apk dist/*.json
+          if gh release view "${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
+            gh release upload "${{ steps.meta.outputs.tag }}" dist/*.apk dist/*.json --clobber
+          else
+            gh release create "${{ steps.meta.outputs.tag }}" \
+              --target "$GITHUB_SHA" \
+              --title "${{ steps.meta.outputs.title }}" \
+              --notes "$NOTES" \
+              $PRERELEASE_FLAG \
+              dist/*.apk dist/*.json
+          fi
 
       - name: Sync to CNB
         if: ${{ inputs.sync_cnb }}

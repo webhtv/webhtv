@@ -230,6 +230,7 @@ public class CustomCspSetting {
         if (TextUtils.isEmpty(api)) return false;
         try {
             String value = api.trim();
+            value = value.replace("clan://", "file://tvbox/");
             String path;
             if (value.startsWith("file://")) path = value.substring("file://".length());
             else {
@@ -461,6 +462,20 @@ public class CustomCspSetting {
 
     public static int countItems() {
         return load().getItems().size();
+    }
+
+    public static boolean matchesSearch(Item item, String query) {
+        if (item == null) return false;
+        if (item.isOther()) return matchesSearch(query, item.getName(), item.getOtherKey(), item.getOtherKeys(), item.getOtherText());
+        return matchesSearch(query, item.getName(), item.getKey(), item.getApi(), item.getHomePage(), item.getUrl(), item.getExt(), item.getJar(), item.getExtensionsText());
+    }
+
+    public static boolean matchesSearch(String query, String... fields) {
+        String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        if (needle.isEmpty()) return true;
+        if (fields == null) return false;
+        for (String field : fields) if (field != null && field.toLowerCase(Locale.ROOT).contains(needle)) return true;
+        return false;
     }
 
     public static Count count() {
@@ -1164,7 +1179,8 @@ public class CustomCspSetting {
             site.setPlayUrl(webHomeOnly ? "" : getPlayUrl());
             site.setHide(getHide());
             site.setSearchable(getSearchable());
-            site.setChangeable(getChangeable());
+            // searchable=0 且未显式配置 changeable 时，默认禁止参与自动换源(2)，可在界面改
+            site.setChangeable(getSearchable() == 0 && this.changeable == null ? 2 : getChangeable());
             site.setQuickSearch(getQuickSearch());
             if (webHomeOnly && getExtensions() != null) site.setExtensions(getExtensions().deepCopy());
             site.setStyle(Style.rect());

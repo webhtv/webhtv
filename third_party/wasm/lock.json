@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "artifact": {
+    "path": "third_party/wasm/chicory-runtime-android.jar",
+    "sha256": "48d61c7a0a7830eddbf20f3cd5fd14862b030260d7f4814a450b5afdbd143d90",
+    "bytes": 361606,
+    "contains_api": "com.dylibso.chicory.runtime.Instance and Parser; WebHTV WasmRuntime is built from source in catvod",
+    "dependencies": []
+  },
+  "sources": {
+    "wrapper": {
+      "repository": "https://github.com/FongMi/quickjs-wrapper.git",
+      "commit": "158870281180f7dff4ec7da925cad4fe2d6a412b",
+      "license": "MIT"
+    },
+    "chicory": {
+      "repository": "https://github.com/FongMi/chicory.git",
+      "commit": "6bc7cf8bb6c1a8284d8346c32ea32a15c526d096",
+      "upstream_commit": "181f6175ec08d3a08de1bbad8db09b8f20ef271c",
+      "license": "Apache-2.0"
+    }
+  },
+  "licenses": {
+    "LICENSE-FongMi.txt": "927c2c2992a27b255aa9f0e2a86afead844eafae7393c672b78303af478e97b3",
+    "LICENSE-Chicory.txt": "3232046a5fce355338637b40a95c60e029e23b281421d0809570d9c8ab7b098f"
+  },
+  "upstream_java_reference_sha256_manual": {
+    "WasmMemory.java": "2a0bd19b4457805c53681b8788d42c65e56c7454015360c4f726ec1a16c7fa16",
+    "WasmModuleInfo.java": "8af7b76e760e35a08a849438daf0cee84afea9e3796fe3ece96669cd178f5bee",
+    "WasmLimitException.java": "9f5922fc26374eda331ce2a663b0623ebd60cdf20011c0d089493983f6f51ed3",
+    "WasmStore.java": "9c4099063c68998612210b01f494a73c311036b0ab50bd6b0e894cacbc90c92e",
+    "WasmRuntime.java": "b9fb31cb0a7d0d93f1bd310bed4da862b9878378ec3d0f2e5d5fe2d28838acac",
+    "WasmValues.java": "44f414e5de5225a6804b96400b0228b538e22c57a5d2a3c297e202beb2b0234c",
+    "WasmReferences.java": "9b91f1a968cf1c9185d4ee9fe80ac6fb613df0cc5eb767e518f43c53adb5dcc9",
+    "WasmMemoryBudget.java": "188ebf9933f9ba37221ad69a1125b22884abf3731e1c244fcc041b208e14a433"
+  },
+  "adapted_java_sha256": {
+    "WasmMemory.java": "6ada1d35ee5633c5ec46d3ba9c1fe1d9b660501919cbc26fe0334029cff77eac",
+    "WasmModuleInfo.java": "5c141106f2f03f12ec874356c45edbdbfc83f706e074c0d2c6606f04d09f2bec",
+    "WasmLimitException.java": "10928139501ece9a65000d659b8d7e88663f508340873ff8f88f4c3cb820cb44",
+    "WasmStore.java": "fa8dc006ab40b65177e9797da86aebdb5d85411f0344adfe0243599b7d23fe99",
+    "WasmRuntime.java": "de2fc134c444cd5d608f59eac11082a39b2a703274482b4c5389ae41bd0e4145",
+    "WasmValues.java": "324b3d9d061ad84265738cdcdde6b8f5ce869a5e940192c37b03ca78bf0f6d0d",
+    "WasmReferences.java": "8eb5716f6d29f2a4fa8227f01675c61e69f21d216353f08402e66f54ece2b429",
+    "WasmMemoryBudget.java": "d1b1abe43ade138d52b9fcc0b6f284cc3aca16d79da3dee087718b6e58457d78"
+  },
+  "adaptations": [
+    "Move standalone Java WASM classes to com.github.catvod.wasm",
+    "Remove all QuickJS/SharedMemory native surfaces; reject shared memory during compile",
+    "Copy-based bounded QuickJS3.2.3 API with explicit close and session ownership"
+  ],
+  "limits": {
+    "module_bytes": 16777216,
+    "module_total_bytes": 33554432,
+    "handles": 4096,
+    "memory_bytes": 67108864,
+    "total_memory_bytes": 134217728,
+    "js_sessions": 64,
+    "js_copy_bytes": 16777216,
+    "js_timeout_ms": [
+      1,
+      30000
+    ]
+  },
+  "rebuild": {
+    "command": "./gradlew --project-dir vendor/chicory/android-runtime --no-daemon --no-configuration-cache clean jar verifyPortableRuntime",
+    "source_digest": "8e5014dbe31f77bb60dfbe3a4527aededa55d3bc18a152ce1707fd80aa92b066",
+    "reproduced_sha256": "48d61c7a0a7830eddbf20f3cd5fd14862b030260d7f4814a450b5afdbd143d90"
+  },
+  "compatibility": {
+    "min_sdk": 24,
+    "compile_sdk": 37,
+    "desugar": "com.android.tools:desugar_jdk_libs_nio:2.1.5",
+    "new_jni": false,
+    "quickjs_wrapper": "wang.harlon.quickjs:wrapper-java:3.2.3"
+  }
+}

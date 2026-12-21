@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="subtitle_service_title">字幕服务</string>
+    <string name="subtitle_service_assrt">伪射手网</string>
+    <string name="subtitle_service_shooter">射手网</string>
+    <string name="subtitle_service_xunlei">迅雷</string>
+    <string name="subtitle_service_no_ready">请先设置并启用字幕服务。</string>
+    <string name="subtitle_service_invalid_token">请输入有效的 Token。</string>
+    <string name="subtitle_service_invalid_key">请输入有效的 API 密钥。</string>
+    <string name="subtitle_service_token_hint">Token</string>
+    <string name="subtitle_service_api_key_hint">API 密钥</string>
+    <string name="subtitle_service_enable">启用</string>
+    <string name="subtitle_service_enabled">已启用</string>
+    <string name="subtitle_service_disabled">未启用</string>
+    <string name="subtitle_service_needs_setup">需要设置</string>
+    <string name="subtitle_service_save">保存</string>
+    <string name="subtitle_service_remote_input">远程输入</string>
+    <string name="subtitle_service_remote_info">手机扫码或访问 %1$s 输入</string>
+    <string name="subtitle_service_summary">已启用 %1$d 项</string>
+    <string name="subtitle_source_title">搜索来源</string>
+    <string name="subtitle_source_all">全部来源</string>
+    <string name="subtitle_search_action">在线搜索字幕</string>
+    <string name="subtitle_search_title">片名</string>
+    <string name="subtitle_search_episode">集数</string>
+    <string name="subtitle_search_episode_invalid">请输入集数，例如 5 或 S02E05。</string>
+    <string name="subtitle_search_failed_sources">搜索失败：%1$s</string>
+    <string name="error_subtitle_add">无法为当前的视频添加字幕</string>
+
+</resources>

@@ -1,0 +1,90 @@
+{
+  "chaquopy": "1f63c93d8beaf7062fbe51888ab9235475df3bb8",
+  "rust": "1.85.0",
+  "target": "3.10.22-0",
+  "packages": {
+    "chaquopy-libxml2": {
+      "version": "2.9.8",
+      "directory": "libxml2-2.9.8",
+      "url": "https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.8.tar.xz",
+      "sha256": "dcca21d624bbbe094fcc104e1f15f2eacfb65aecd0e38ed220aeca56b62c81e2"
+    },
+    "chaquopy-libxslt": {
+      "version": "1.1.32",
+      "directory": "libxslt-1.1.32",
+      "url": "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.32.tar.xz",
+      "sha256": "b7da90eaa6b0dae9e9a3769e29a757342eef0edb9a7b431424814375414422af"
+    },
+    "cryptography": {
+      "version": "50.0.2",
+      "url": "https://files.pythonhosted.org/packages/9d/af/182eb91b0df3fe75c4d9f26fe70684569566745f6ba7e5c9c73a862c5252/cryptography-50.0.2.tar.gz",
+      "sha256": "7b46165bb56eb4704e2eaaf86f3c940d19154535d9b0ca7d6d590b04060e00d5"
+    },
+    "cffi": {
+      "version": "2.0.0",
+      "url": "https://files.pythonhosted.org/packages/eb/56/b1ba7935a17738ae8453301356628e8147c79dbb825bcbc73dc7401f9846/cffi-2.0.0.tar.gz",
+      "sha256": "44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529"
+    },
+    "pycryptodome": {
+      "version": "3.21.0",
+      "url": "https://files.pythonhosted.org/packages/13/52/13b9db4a913eee948152a079fe58d035bd3d1a519584155da8e786f767e6/pycryptodome-3.21.0.tar.gz",
+      "sha256": "f7787e0d469bdae763b876174cf2e6c0f7be79808af26b1da96f1a64bcf47297"
+    },
+    "lxml": {
+      "version": "5.3.0",
+      "url": "https://files.pythonhosted.org/packages/e7/6b/20c3a4b24751377aaa6307eb230b66701024012c29dd374999cc92983269/lxml-5.3.0.tar.gz",
+      "sha256": "4e109ca30d1edec1ac60cdbe341905dc3b8f55b16855e03a54aaf59e51ec8c6f"
+    },
+    "numpy": {
+      "version": "1.26.2",
+      "url": "https://files.pythonhosted.org/packages/dd/2b/205ddff2314d4eea852e31d53b8e55eb3f32b292efc3dd86bd827ab9019d/numpy-1.26.2.tar.gz",
+      "sha256": "f65738447676ab5777f11e6bbbdb8ce11b785e105f690bc45966574816b6d3ea"
+    },
+    "chaquopy-libgfortran": {
+      "version": "4.9",
+      "abis": [
+        "arm64-v8a"
+      ]
+    }
+  },
+  "abis": {
+    "arm64-v8a": {
+      "targetSha256": "0598a69c6d0cb24b70770168487af9965814ec93a2ac752a019c6a154110e4b9",
+      "libffi": "chaquopy_libffi-3.3-3-py3-none-android_24_arm64_v8a.whl",
+      "libffiSha256": "86873c2f8e5e43b07b72233bf35e06ad8dae41ba98e0556202d61d00d7ad952f",
+      "openblas": "chaquopy_openblas-0.2.20-5-py3-none-android_21_arm64_v8a.whl",
+      "openblasSha256": "1e8e67a4f9e2fcde384890678bafbf7ffefe7b2cb4887e5c2996ba7607f4324c",
+      "libgfortran": "chaquopy_libgfortran-4.9-0-py3-none-android_21_arm64_v8a.whl",
+      "libgfortranSha256": "0b4caed1147f2a19707d4ba730afea57f7b8f2d8c046d8a48cf49377741c4604",
+      "gfortranToolchain": {
+        "file": "gcc-arm64-linux-x86_64.tar.bz2",
+        "url": "https://github.com/mzakharo/android-gfortran/releases/download/r21e/gcc-arm64-linux-x86_64.tar.bz2",
+        "sha256": "dbdec8193ed74dbea7f0167a643a6dc4d7c00df0647e4089667c052865079841",
+        "members": {
+          "libgfortran.a": "aarch64-linux-android-4.9/aarch64-linux-android/lib64/libgfortran.a",
+          "libgcc.a": "aarch64-linux-android-4.9/lib/gcc/aarch64-linux-android/4.9.x/libgcc.a",
+          "COPYING3": "aarch64-linux-android-4.9/COPYING3",
+          "COPYING.RUNTIME": "aarch64-linux-android-4.9/COPYING.RUNTIME"
+        }
+      }
+    },
+    "armeabi-v7a": {
+      "targetSha256": "01d3df9268f4821024bcb49a49a4e4507c0e155e933cb8ccda2b6399e8a2cdd8",
+      "libffi": "chaquopy_libffi-3.3-2-py3-none-android_16_armeabi_v7a.whl",
+      "libffiSha256": "8e9c18da8173747ffd7a26df408b4137e9756f856a247c617fa43270f86baef8",
+      "openblas": "chaquopy_openblas-0.2.20-5-py3-none-android_16_armeabi_v7a.whl",
+      "openblasSha256": "1bc04851423a6e15d87d37432a83a197dbe49ec9b748c629fce9f59407b9c1b3",
+      "libgfortran": "chaquopy_libgfortran-4.9-0-py3-none-android_16_armeabi_v7a.whl",
+      "libgfortranSha256": "f290faf492675ee0a4c35f83261d0652de5c1c7bf9ad55122db0e70cf913e758"
+    }
+  },
+  "buildInputs": {
+    "xz": {
+      "version": "5.4.6",
+      "file": "xz-5.4.6.tar.gz",
+      "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz",
+      "sha256": "aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c",
+      "build": "1"
+    }
+  }
+}

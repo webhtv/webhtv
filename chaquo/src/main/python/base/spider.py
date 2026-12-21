@@ -5,6 +5,7 @@ import time
 import requests
 from lxml import etree
 from com.github.catvod import Proxy
+from com.github.catvod.crawler import Spider as JavaSpider
 from com.chaquo.python import Python
 from abc import abstractmethod, ABCMeta
 from importlib.machinery import SourceFileLoader
@@ -60,6 +61,15 @@ class Spider(metaclass=ABCMeta):
     def action(self, action):
         pass
 
+    def danmaku(self, id, emit):
+        raise NotImplementedError("Spider does not support live danmaku")
+
+    def danmakuUrl(self, id):
+        return str(JavaSpider.danmakuUrl(self.siteKey, id))
+
+    def getDanmakuUrl(self, id):
+        return self.danmakuUrl(id)
+
     def destroy(self):
         pass
 
@@ -112,7 +122,7 @@ class Spider(metaclass=ABCMeta):
         return json.dumps(str, ensure_ascii=False)
     
     def getProxyUrl(self, local=True):
-        return f'{Proxy.getUrl(local)}?do=py'
+        return f'{Proxy.getUrl(local)}?do=py{Proxy.getLeaseQuery()}'
 
     def log(self, msg):
         if isinstance(msg, dict) or isinstance(msg, list):
@@ -121,7 +131,7 @@ class Spider(metaclass=ABCMeta):
             print(f'{msg}')
 
     def getCache(self, key):
-        value = self.fetch(f'http://127.0.0.1:{Proxy.getPort()}/cache?do=get&key={key}', timeout=5).text
+        value = self.fetch(f'http://127.0.0.1:{Proxy.getPort()}/cache?do=get&key={key}{Proxy.getLeaseQuery()}', timeout=5).text
         if len(value) > 0:
             if value.startswith('{') and value.endswith('}') or value.startswith('[') and value.endswith(']'):
                 value = json.loads(value)
@@ -141,9 +151,9 @@ class Spider(metaclass=ABCMeta):
         if len(value) > 0:
             if type(value) == dict or type(value) == list:
                 value = json.dumps(value, ensure_ascii=False)
-        r = self.post(f'http://127.0.0.1:{Proxy.getPort()}/cache?do=set&key={key}', data={"value": value}, timeout=5)
+        r = self.post(f'http://127.0.0.1:{Proxy.getPort()}/cache?do=set&key={key}{Proxy.getLeaseQuery()}', data={"value": value}, timeout=5)
         return 'succeed' if r.status_code == 200 else 'failed'
 
     def delCache(self, key):
-        r = self.fetch(f'http://127.0.0.1:{Proxy.getPort()}/cache?do=del&key={key}', timeout=5)
+        r = self.fetch(f'http://127.0.0.1:{Proxy.getPort()}/cache?do=del&key={key}{Proxy.getLeaseQuery()}', timeout=5)
         return 'succeed' if r.status_code == 200 else 'failed'

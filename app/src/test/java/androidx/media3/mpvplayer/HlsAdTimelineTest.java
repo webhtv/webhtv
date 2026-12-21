@@ -1,6 +1,7 @@
 package androidx.media3.mpvplayer;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -179,5 +180,20 @@ public class HlsAdTimelineTest {
         state.clear();
         assertEquals(6000, state.nextTargetMs(timeline, 5000));
         assertEquals(-1, state.nextTargetMs(HlsAdTimeline.NONE, 5000));
+    }
+
+    @Test
+    public void endListDurationDisambiguatesUnknownNativeDuration() {
+        HlsAdTimeline timeline = middleAd("2");
+        assertEquals(12000, timeline.durationMsOr(-1));
+        assertEquals(12000, timeline.durationMsOr(-1));
+        assertEquals(15000, timeline.durationMsOr(15000));
+        assertEquals(-1, HlsAdTimeline.NONE.durationMsOr(-1));
+        MpvHlsAdBoundaryState boundary = new MpvHlsAdBoundaryState();
+        boundary.skipStarted(6000);
+        assertTrue(boundary.suppressesEof(6000, timeline.durationMsOr(-1)));
+        boundary.skipStarted(12000);
+        assertTrue(boundary.suppressesEof(11980, -1));
+        assertFalse(boundary.suppressesEof(11980, timeline.durationMsOr(-1)));
     }
 }

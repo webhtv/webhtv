@@ -10,7 +10,10 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 
+import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Track;
+
+import java.util.function.Consumer;
 import com.fongmi.android.tv.player.AudioPlaybackDiagnostics;
 import com.fongmi.android.tv.player.PlaybackRoute;
 import com.fongmi.android.tv.player.PlaybackResourceClassifier;
@@ -53,9 +56,59 @@ public interface PlayerEngine {
         start(spec, position, playWhenReady);
     }
 
+    /**
+     * Whether this engine can append one already-resolved VOD item without replacing playback.
+     * Native and system engines remain unsupported unless they implement the full contract.
+     */
+    default boolean supportsPlaylistQueue() {
+        return false;
+    }
+
+    /** Appends one prepared source to the current playlist without starting or preparing it. */
+    default boolean appendPlaylistItem(PlaySpec spec, String mediaId) {
+        return false;
+    }
+
+    /** Removes only media items after the currently playing item. */
+    default boolean removePlaylistItemsAfterCurrent() {
+        return false;
+    }
+
+    /** Configures bounded playlist preloading; unsupported engines keep the old path. */
+    default boolean setPlaylistPreloadDurationMs(long durationMs) {
+        return false;
+    }
+
+    /** Commits business/diagnostic context after a natural transition to a queued item. */
+    default boolean commitPlaylistTransition(PlaySpec spec) {
+        return false;
+    }
+
     default void stop() {
         getPlayer().stop();
     }
+
+    default void cancelPendingPrepare() {
+    }
+    default boolean appendVodPlaylistItem(PlaySpec next, String mediaId) { return false; }
+
+    default boolean commitVodPlaylistItem(PlaySpec next, String mediaId) { return false; }
+
+    enum VodAdvanceResult { REJECTED, PENDING_TRANSITION, STARTED }
+
+    default VodAdvanceResult advancePreparedVod(PlaySpec next, String mediaId,
+            androidx.media3.mpvplayer.VodMpvQueueTransport transport) {
+        return VodAdvanceResult.REJECTED;
+    }
+
+    default VodAdvanceResult advancePreparedVod(PlaySpec next, String mediaId,
+            androidx.media3.mpvplayer.VodMpvQueueTransport transport, long startPositionMs) {
+        return advancePreparedVod(next, mediaId, transport);
+    }
+
+    default void cancelVodPlaylistItem() { }
+
+    default boolean claimVodQueueRefusal(Throwable error) { return false; }
 
     void setMetadata(MediaMetadata data);
 
@@ -63,9 +116,26 @@ public interface PlayerEngine {
 
     boolean isVod();
 
+    enum SubtitleAddition {
+        SUBMITTED,
+        MEDIA_ITEM_CONFIGURATION,
+        REJECTED
+    }
+
+    default SubtitleAddition addSubtitle(Sub sub, Consumer<Boolean> onCompleted) {
+        return SubtitleAddition.MEDIA_ITEM_CONFIGURATION;
+    }
+
+    default void cancelPendingSubtitleSelection() {
+    }
+
     void setTrack(List<Track> tracks);
 
     void resetTrack();
+
+default void resetTrack(int type) {
+        resetTrack();
+    }
 
     default void restoreVideoTrack() {
     }
@@ -79,6 +149,9 @@ public interface PlayerEngine {
     }
 
     default void setVideoEffects(List<Effect> effects) {
+    }
+
+    default void setVideoAspect(float aspectRatio, boolean stretch) {
     }
 
     default boolean supportsNativeLut() {

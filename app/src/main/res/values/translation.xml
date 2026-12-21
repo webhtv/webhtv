@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="translation_services_title">Subtitle Translation Services</string>
+    <string name="translation_services_summary">%1$d ready</string>
+    <string name="translation_services_hint">Order determines fallback priority. Tap a service to configure.</string>
+    <string name="translation_service_status_ready">Ready</string>
+    <string name="translation_service_status_disabled">Disabled</string>
+    <string name="translation_service_status_needs_setup">Needs setup</string>
+    <string name="translation_service_move_up">Move up</string>
+    <string name="translation_service_move_down">Move down</string>
+    <string name="translation_service_enable">Enable service</string>
+    <string name="translation_service_endpoint_hint">Endpoint URL</string>
+    <string name="translation_service_account_id_hint">Cloudflare Account ID</string>
+    <string name="translation_service_key_hint">API Key</string>
+    <string name="translation_service_key_inherited_hint">Inherited from config (leave unchanged to keep)</string>
+    <string name="translation_service_model_hint">Model</string>
+    <string name="translation_service_models_label">Available models</string>
+    <string name="translation_service_models_refresh">Refresh</string>
+    <string name="translation_service_invalid_endpoint">Enter a valid http(s) endpoint</string>
+    <string name="translation_service_invalid_account_id">Enter a valid Cloudflare Account ID</string>
+    <string name="translation_service_save">Save</string>
+</resources>

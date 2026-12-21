@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.player.engine;
 
+import android.graphics.SurfaceTexture;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -7,6 +8,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -24,11 +26,13 @@ import androidx.media3.common.SimpleBasePlayer;
 import androidx.media3.common.TrackGroup;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.mpvplayer.MpvHlsProxy;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.player.cache.PlaybackDiskBufferStore;
 import com.fongmi.android.tv.player.exo.ExoUtil;
 import com.fongmi.android.tv.player.PlaybackResourceClassifier;
@@ -49,6 +53,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import tv.danmaku.ijk.media.player.IMediaPlayer;
@@ -60,6 +65,7 @@ import tv.danmaku.ijk.media.player.misc.ITrackInfo;
 class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener {
 
     private static final long STATE_REFRESH_INTERVAL_MS = 1000;
+    private static final long SUBTITLE_REFRESH_INTERVAL_MS = 250;
 
     private static final Commands COMMANDS = new Commands.Builder()
             .add(COMMAND_PLAY_PAUSE)
@@ -88,17 +94,24 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     private SurfaceHolder surfaceHolder;
     private Surface surface;
     private Object videoOutput;
+    private TextureView pendingTextureView;
     private PlaybackParameters playbackParameters;
     private PlaybackException playerError;
     private Tracks currentTracks;
     private Format selectedVideoFormat;
     private Format selectedAudioFormat;
     private VideoSize videoSize;
+    private IjkSubtitleTrack subtitleTrack;
+    private CueGroup currentCues;
+    private Future<?> subtitleLoad;
     private int playbackState;
     private int bufferingPercent;
     private long bufferingPositionMs;
     private int decode;
+    private int subtitleSerial;
     private long pendingSeekPositionMs;
+    /** 本次打开媒体时指定的起播位置（历史进度）：在 prepare 之前就交给 ijk，起播直接落到该点。 */
+    private long startAtPositionMs = C.TIME_UNSET;
     private long pendingSeekRequestedAtMs;
     private boolean playWhenReady;
     private boolean loading;
@@ -125,6 +138,8 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             new com.fongmi.android.tv.player.PlaybackDiagnosticCollector("ijk", "packaged-IjkMediaPlayer");
     private String diagnosticTrace = "none";
     private long lastDiagnosticMs;
+    private String inputOpenKey;
+    private long inputOpenAtMs;
 
     void setDiagnosticTrace(String trace) { diagnosticTrace = trace; }
 
@@ -140,6 +155,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         super(Looper.getMainLooper());
         this.decode = decode;
         ijk = new IjkMediaPlayer();
+        ijk.setLogEnabled(SpiderDebug.isEnabled());
         ijk.setListener(this);
         ijk.setOnNativeInvokeListener(this::onNativeInvoke);
         hlsProxy = new MpvHlsProxy(PlayerSetting.IJK);
@@ -147,8 +163,11 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         playbackParameters = PlaybackParameters.DEFAULT;
         currentTracks = Tracks.EMPTY;
         videoSize = VideoSize.UNKNOWN;
+        subtitleTrack = IjkSubtitleTrack.EMPTY;
+        currentCues = CueGroup.EMPTY_TIME_ZERO;
         playbackState = Player.STATE_IDLE;
         pendingSeekPositionMs = C.TIME_UNSET;
+        startAtPositionMs = C.TIME_UNSET;
         pendingSeekRequestedAtMs = C.TIME_UNSET;
         playWhenReady = true;
         volume = 1f;
@@ -175,6 +194,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
                 .setRepeatMode(repeatOne ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF)
                 .setPlaybackParameters(playbackParameters)
                 .setVideoSize(videoSize)
+                .setCurrentCues(currentCues)
                 .setNewlyRenderedFirstFrame(firstFrameEvent)
                 .setVolume(volume)
                 .setPlaylist(mediaItem == null ? ImmutableList.of() : ImmutableList.of(mediaItemData()))
@@ -321,6 +341,10 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         }
     }
 
+    boolean hasRenderedFirstFrame() {
+        return renderedFirstFrameSeen;
+    }
+
     IjkDecodePressurePolicy.DecodeSnapshot getDecodePressureSnapshot() {
         try {
             float decodeFps = ijk.getVideoDecodeFramesPerSecond();
@@ -382,9 +406,11 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     @Override
     protected ListenableFuture<?> handleSetMediaItems(List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
+        clearSubtitles();
         invalidateResourceObservation();
         mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(0);
-        setPendingSeek(mediaItem != null && startPositionMs > 0 ? startPositionMs : C.TIME_UNSET);
+        startAtPositionMs = mediaItem != null && startPositionMs > 0 ? startPositionMs : C.TIME_UNSET;
+        setPendingSeek(startAtPositionMs);
         playbackState = mediaItem == null ? Player.STATE_IDLE : Player.STATE_IDLE;
         loading = false;
         currentTracks = Tracks.EMPTY;
@@ -402,6 +428,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     @Override
     protected ListenableFuture<?> handleAddMediaItems(int index, List<MediaItem> mediaItems) {
+        clearSubtitles();
         invalidateResourceObservation();
         mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(0);
         return Futures.immediateVoidFuture();
@@ -409,6 +436,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     @Override
     protected ListenableFuture<?> handleReplaceMediaItems(int fromIndex, int toIndex, List<MediaItem> mediaItems) {
+        clearSubtitles();
         if (mediaItems.isEmpty()) invalidateResourceObservation();
         mediaItem = mediaItems.isEmpty() ? null : mediaItems.get(0);
         return Futures.immediateVoidFuture();
@@ -416,6 +444,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     @Override
     protected ListenableFuture<?> handleRemoveMediaItems(int fromIndex, int toIndex) {
+        clearSubtitles();
         invalidateResourceObservation();
         mediaItem = null;
         playbackState = Player.STATE_IDLE;
@@ -510,6 +539,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
             ijk.seekTo(positionMs);
         }
+        updateCurrentCues(positionMs);
         requestPreload(positionMs);
         invalidateState();
         return Futures.immediateVoidFuture();
@@ -555,12 +585,43 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         playerError = null;
         refreshTracks();
         if (pendingSeekPositionMs != C.TIME_UNSET) {
-            ijk.seekTo(pendingSeekPositionMs);
+            long target = pendingSeekPositionMs;
+            long actual = Math.max(0, ijk.getCurrentPosition());
+            boolean landed = Math.abs(actual - target) <= 1500;
+            SpiderDebug.log("ijk", "open start-at target=%d actual=%d fallback=%b", target, actual, !landed);
+            // seek-at-start 只是优化项：mpg（MPEG-PS）这类老容器上它不生效，日志里
+            // `open start-at target=739316 actual=0 fallback=true` 就是证据，结果是从 0 起播。
+            // 不在这里立刻补跳：位置在 onPrepared 这一拍本来可能还没刷新。等一小段再判一次，
+            // 仍停在起点才补一次正式 seekTo（每次 open 最多补一次）。
+            if (!landed && target > 0) retryStartAt(target);
+            updateCurrentCues(target);
+            // 对外位置在引擎真正落到起播点之前一直是这个起播位置（exo 的 MediaItem 起播位置天生如此），
+            // 这是引擎状态的定义而不是屏显造假：否则 prepare 到出首帧这段，界面读到的就是 0。
+            setPendingSeek(landed ? C.TIME_UNSET : target);
+        } else {
+            updateCurrentCues(position());
         }
         requestPreload(Math.max(0, position()));
+        rebindVideoOutput("prepared");
         if (playWhenReady) ijk.start();
         invalidateState();
         startStateRefresh();
+    }
+
+    /** 起播位置没落住时，等一拍再确认，仍停在起点就补一次 seekTo。 */
+    private void retryStartAt(long target) {
+        App.post(() -> {
+            if (pendingSeekPositionMs != target) return; // 期间已经换源/重新起播/用户自己跳了
+            if (playbackState != Player.STATE_READY) return;
+            long current = Math.max(0, ijk.getCurrentPosition());
+            SpiderDebug.log("ijk", "open start-at-settled target=%d actual=%d", target, current);
+            // 只有还停在片头才算失败：avi/mpg 上 seek-at-start 是“打开后异步落位”，
+            // 09:25 那次 avi 的 target=454307 在 prepared 时读到 0，4 秒后才读到 449945。
+            // 落在起点附近（几秒容差）就说明定位成功了，不再补跳。
+            if (current > 1000 || Math.abs(current - target) <= 5000) return;
+            SpiderDebug.log("ijk", "open start-at-retry target=%d actual=%d", target, current);
+            ijk.seekTo(target);
+        }, 3000);
     }
 
     @Override
@@ -569,6 +630,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         setPendingSeek(C.TIME_UNSET);
         playbackState = Player.STATE_ENDED;
         loading = false;
+        currentCues = CueGroup.EMPTY_TIME_ZERO;
         stopStateRefresh();
         invalidateState();
     }
@@ -588,6 +650,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         playbackState = Player.STATE_IDLE;
         loading = false;
         stopStateRefresh();
+        clearSubtitles();
         playerError = new PlaybackException(
                 "IJK playback failed stage=" + openStage.label(),
                 null,
@@ -604,6 +667,11 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
                 lastHttpStatus,
                 lastNativeOffset,
                 longUrlProxied);
+        if (BuildConfig.DEBUG) Log.e("WebHTV-IJK",
+                "error what=" + what + " extra=" + extra
+                        + " stage=" + openStage.label()
+                        + " http=" + lastHttpStatus
+                        + " uri=" + summarizeUri());
         prepared = false;
         invalidateState();
         return true;
@@ -675,9 +743,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             lastNativeOffset = offset;
         }
         if (SpiderDebug.isEnabled()) {
-            diagnostics.emit("input.open", "ijk-native-invoke", e -> e.observed("value", event)
-                    .observed("stage", openStage.label()).observed("httpCode", httpStatus > 0 ? httpStatus : null)
-                    .observed("errorCode", nativeError).observed("rangeStart", offset < 0 ? null : offset));
+            emitInputOpen(event, httpStatus, nativeError, offset);
             SpiderDebug.log("ijk",
                     "native event=%d stage=%s http=%d error=%d offset=%d retry=%d",
                     event,
@@ -688,6 +754,29 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
                     retry);
         }
         return false;
+    }
+
+    /**
+     * ijk 的 native 回调一秒能来上百次，每次都写一条完整 JSON 会把调试日志刷成几兆十几兆
+     * （实测 65 秒 1 万多条 input.open、近 6MB/分钟）。这里对同一「事件 + 阶段」组合做 2 秒
+     * 去重，只有跳转/开流这类关键事件照写，其余重复直接丢弃。
+     */
+    private void emitInputOpen(int event, int httpStatus, int nativeError, long offset) {
+        boolean critical = event == IjkMediaPlayer.OnNativeInvokeListener.EVENT_WILL_HTTP_OPEN
+                || event == IjkMediaPlayer.OnNativeInvokeListener.EVENT_DID_HTTP_OPEN
+                || event == IjkMediaPlayer.OnNativeInvokeListener.EVENT_WILL_HTTP_SEEK
+                || event == IjkMediaPlayer.OnNativeInvokeListener.EVENT_DID_HTTP_SEEK;
+        String key = event + "|" + openStage.label();
+        long now = SystemClock.elapsedRealtime();
+        // 事件码会在 3/4 之间反复跳，只按「同键」去重挡不住；再叠一层总速率上限：
+        // 非关键事件每 500ms 最多一条，整份日志的 input.open 从每秒几十条降到每秒两条。
+        if (!critical && now - inputOpenAtMs < 500L) return;
+        if (!critical && key.equals(inputOpenKey) && now - inputOpenAtMs < 2000L) return;
+        inputOpenKey = key;
+        inputOpenAtMs = now;
+        diagnostics.emit("input.open", "ijk-native-invoke", e -> e.observed("value", event)
+                .observed("stage", openStage.label()).observed("httpCode", httpStatus > 0 ? httpStatus : null)
+                .observed("errorCode", nativeError).observed("rangeStart", offset < 0 ? null : offset));
     }
 
     @Override
@@ -728,6 +817,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             lastErrorSnapshot = IjkPlayerEngine.ErrorSnapshot.none();
             resetOpenDiagnostics();
             ijk.reset();
+            startSubtitleLoad(mediaItem);
             hlsProxy.clear();
             invalidateResourceObservation();
             ijk.setWakeMode(App.get(), PowerManager.PARTIAL_WAKE_LOCK);
@@ -778,6 +868,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             ijk.setLooping(repeatOne);
             ijk.setSpeed(playbackParameters.speed);
             ijk.prepareAsync();
+            rebindVideoOutput("prepare");
             invalidateState();
             startStateRefresh();
         } catch (Throwable e) {
@@ -802,6 +893,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
                     longUrlProxied);
             playbackState = Player.STATE_IDLE;
             loading = false;
+            clearSubtitles();
             prepared = false;
             stopStateRefresh();
             invalidateState();
@@ -809,11 +901,18 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     }
 
     private void stopInternal(boolean resetState) {
+        // 先把这块 surface 从引擎上摘下来，再 stop/reset。
+        // 电视上 mpg 快进退出的崩溃栈是：IjkMediaPlayer.reset → ijkmp_shutdown →
+        // ffp_wait_stop_l → SDL_WaitThread，同时 mali-utility-worker 线程 SIGSEGV；
+        // 也就是关闭时渲染线程还在用这块 surface，Mali 驱动在 EGL 上踩空了。
+        // 这里只摘引擎侧的绑定，surface/surfaceHolder 字段保留，reset 之后再绑回去。
+        unbindVideoOutput();
         try {
             if (playbackState != Player.STATE_IDLE) ijk.stop();
         } catch (Throwable ignored) {
         }
         ijk.reset();
+        rebindVideoOutput("reset");
         hlsProxy.clear();
         invalidateResourceObservation();
         currentDash = false;
@@ -824,6 +923,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         selectedVideoFormat = null;
         selectedAudioFormat = null;
         videoSize = VideoSize.UNKNOWN;
+        clearSubtitles();
         prepared = false;
         newlyRenderedFirstFrame = false;
         renderedFirstFrameSeen = false;
@@ -834,7 +934,8 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     }
 
     private void startStateRefresh() {
-        App.post(stateRefreshRunnable, STATE_REFRESH_INTERVAL_MS);
+        App.removeCallbacks(stateRefreshRunnable);
+        App.post(stateRefreshRunnable, subtitleTrack.isEmpty() ? STATE_REFRESH_INTERVAL_MS : SUBTITLE_REFRESH_INTERVAL_MS);
     }
 
     private void invalidateResourceObservation() {
@@ -849,10 +950,45 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
 
     private void refreshPlaybackState() {
         if (mediaItem == null || playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED || playerError != null) return;
+        updateCurrentCues(position());
         requestPreload(Math.max(0, position()));
         invalidateState();
         diagnosticSnapshot();
         startStateRefresh();
+    }
+
+    private void startSubtitleLoad(MediaItem item) {
+        clearSubtitles();
+        if (item.localConfiguration == null || item.localConfiguration.subtitleConfigurations.isEmpty()) return;
+        int serial = ++subtitleSerial;
+        List<MediaItem.SubtitleConfiguration> configs = item.localConfiguration.subtitleConfigurations;
+        Map<String, String> headers = ExoUtil.extractHeaders(item);
+        subtitleLoad = Task.submit(() -> {
+            IjkSubtitleTrack loaded = IjkSubtitleTrack.load(configs, headers);
+            App.post(() -> {
+                if (serial != subtitleSerial || mediaItem != item) return;
+                subtitleLoad = null;
+                subtitleTrack = loaded;
+                updateCurrentCues(position());
+                invalidateState();
+                if (playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED) startStateRefresh();
+            });
+        });
+    }
+
+    private void clearSubtitles() {
+        subtitleSerial++;
+        if (subtitleLoad != null) subtitleLoad.cancel(true);
+        subtitleLoad = null;
+        subtitleTrack = IjkSubtitleTrack.EMPTY;
+        currentCues = CueGroup.EMPTY_TIME_ZERO;
+    }
+
+    private boolean updateCurrentCues(long positionMs) {
+        CueGroup next = subtitleTrack.getCueGroup(positionMs);
+        if (currentCues.cues.equals(next.cues)) return false;
+        currentCues = next;
+        return true;
     }
 
     private void diagnosticSnapshot() {
@@ -887,21 +1023,35 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     }
 
     private void setVideoOutput(Object output) {
-        detachSurfaceHolder();
-        if (output instanceof SurfaceView view) {
-            setSurfaceHolder(view.getHolder());
-        } else if (output instanceof TextureView view && view.getSurfaceTexture() != null) {
-            releaseOwnedSurface();
-            surface = new Surface(view.getSurfaceTexture());
-            ownsSurface = true;
-        } else if (output instanceof SurfaceHolder holder) {
-            setSurfaceHolder(holder);
-        } else if (output instanceof Surface s) {
-            releaseOwnedSurface();
-            surface = s;
-            ownsSurface = false;
+        try {
+            pendingTextureView = null;
+            detachSurfaceHolder();
+            if (output instanceof SurfaceView view) {
+                setSurfaceHolder(view.getHolder());
+            } else if (output instanceof TextureView view) {
+                SurfaceTexture texture = view.getSurfaceTexture();
+                releaseOwnedSurface();
+                if (texture != null) {
+                    surface = new Surface(texture);
+                    ownsSurface = true;
+                } else {
+                    surface = null;
+                    ownsSurface = false;
+                    pendingTextureView = view;
+                }
+            } else if (output instanceof SurfaceHolder holder) {
+                setSurfaceHolder(holder);
+            } else if (output instanceof Surface s) {
+                releaseOwnedSurface();
+                surface = s;
+                ownsSurface = false;
+            }
+            bindVideoOutput();
+        } catch (Throwable e) {
+            SpiderDebug.log("ijk",
+                    "set video output failed errorType=%s action=keep-current",
+                    e.getClass().getSimpleName());
         }
-        bindVideoOutput();
     }
 
     private void setSurfaceHolder(SurfaceHolder holder) {
@@ -911,22 +1061,61 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         ownsSurface = false;
     }
 
-    private void bindVideoOutput() {
+    private boolean bindVideoOutput() {
         try {
             if (surfaceHolder != null) {
                 surface = surfaceHolder.getSurface();
                 if (surface != null && surface.isValid()) {
-                    SpiderDebug.log("ijk", "bind display holder=%s surface=%s", surfaceHolder, surface);
                     ijk.setDisplay(surfaceHolder);
+                    return true;
                 }
             } else if (surface != null && surface.isValid()) {
-                SpiderDebug.log("ijk", "bind surface surface=%s", surface);
                 ijk.setSurface(surface);
+                return true;
             }
         } catch (Throwable e) {
             SpiderDebug.log("ijk",
                     "bind surface failed errorType=%s action=keep-current",
                     e.getClass().getSimpleName());
+        }
+        return false;
+    }
+
+    /**
+     * Re-issues the current surface once the native video output exists. {@link #openCurrent()} binds
+     * before {@code setDataSource}, while the native renderer is created during prepare; without a
+     * second bind a valid surface can stay unregistered, and the renderer then emits zero frames
+     * while decoding and audio continue normally (sound with no picture).
+     */
+    private void rebindVideoOutput(String reason) {
+        if (pendingTextureView != null) {
+            SurfaceTexture texture = pendingTextureView.getSurfaceTexture();
+            if (texture != null) {
+                releaseOwnedSurface();
+                surface = new Surface(texture);
+                ownsSurface = true;
+                pendingTextureView = null;
+                SpiderDebug.log("ijk", "texture view became available reason=%s", reason);
+            }
+        }
+        boolean hasHolder = surfaceHolder != null;
+        boolean hasSurface = surface != null && surface.isValid();
+        if (!hasHolder && !hasSurface) return;
+        String action = bindVideoOutput() ? "rebound" : "none";
+        SpiderDebug.log("ijk",
+                "surface rebind reason=%s holder=%s valid=%s action=%s",
+                reason, hasHolder, hasSurface, action);
+    }
+
+    /** 只把显示目标从引擎上摘掉，保留 surface/surfaceHolder，便于 reset 后重新绑定。 */
+    private void unbindVideoOutput() {
+        try {
+            ijk.setDisplay(null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            ijk.setSurface(null);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -934,6 +1123,7 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         detachSurfaceHolder();
         releaseOwnedSurface();
         surface = null;
+        pendingTextureView = null;
         try {
             ijk.setDisplay(null);
         } catch (Throwable ignored) {
@@ -1056,6 +1246,10 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "reconnect", IjkPerformanceSetting.isReconnect() ? 1 : 0);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "soundtouch", 1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 1);
+        // 有历史进度就在 prepare 之前交给 ijk：起播线程一开读就落到该点，
+        // 不再「先解 0 秒的帧、prepare 回来才 seekTo」——那既白读一段数据，又必然先闪一下 00:00。
+        ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "seek-at-start",
+                startAtPositionMs > 0 ? startAtPositionMs : 0);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "subtitle", 1);
         ijk.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "video-pictq-size", appliedDecodeControlConfig.pictureQueue());
         SpiderDebug.log("ijk-decode",
@@ -1253,6 +1447,36 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             List<Tracks.Group> groups = new java.util.ArrayList<>();
             int selectedVideoStream = selectedStream(ITrackInfo.MEDIA_TRACK_TYPE_VIDEO);
             int selectedAudioStream = selectedStream(ITrackInfo.MEDIA_TRACK_TYPE_AUDIO);
+            List<VideoTrackCandidate> videoCandidates = new java.util.ArrayList<>();
+            for (ITrackInfo info : infos) {
+                int type = mediaTrackType(info.getTrackType());
+                if (type != C.TRACK_TYPE_VIDEO) continue;
+                String codec = info.getMimeType();
+                videoCandidates.add(new VideoTrackCandidate(
+                        info.getStreamIndex(),
+                        sampleMimeType(type, codec),
+                        TextUtils.isEmpty(codec) ? null : codec,
+                        info.getWidth(),
+                        info.getHeight()));
+            }
+            int preferredBaseLayer = selectPreferredBaseLayerStream(
+                    videoCandidates, selectedVideoStream);
+            if (preferredBaseLayer >= 0 && preferredBaseLayer != selectedVideoStream) {
+                try {
+                    ijk.selectTrack(preferredBaseLayer);
+                } catch (Throwable ignored) {
+                }
+                selectedVideoStream = selectedStream(ITrackInfo.MEDIA_TRACK_TYPE_VIDEO);
+                if (SpiderDebug.isEnabled()) {
+                    if (selectedVideoStream == preferredBaseLayer) {
+                        SpiderDebug.log("ijk", "switched dual-layer EL video track to HEVC BL stream=%d",
+                                preferredBaseLayer);
+                    } else {
+                        SpiderDebug.log("ijk", "dual-layer BL selection unconfirmed requested=%d actual=%d",
+                                preferredBaseLayer, selectedVideoStream);
+                    }
+                }
+            }
             Format actualVideo = null;
             Format actualAudio = null;
             boolean selectedVideo = false;
@@ -1263,8 +1487,10 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
                 int type = mediaTrackType(info.getTrackType());
                 if (type == C.TRACK_TYPE_UNKNOWN) continue;
                 boolean selected = switch (type) {
-                    case C.TRACK_TYPE_VIDEO -> !selectedVideo;
-                    case C.TRACK_TYPE_AUDIO -> !selectedAudio;
+                    case C.TRACK_TYPE_VIDEO -> selectedVideoStream >= 0
+                            ? info.getStreamIndex() == selectedVideoStream : !selectedVideo;
+                    case C.TRACK_TYPE_AUDIO -> selectedAudioStream >= 0
+                            ? info.getStreamIndex() == selectedAudioStream : !selectedAudio;
                     case C.TRACK_TYPE_TEXT -> !selectedText;
                     default -> false;
                 };
@@ -1426,6 +1652,10 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
             if (value.contains("mp3") || value.contains("mpeg")) return MimeTypes.AUDIO_MPEG;
             return TextUtils.isEmpty(value) ? null : MimeTypes.BASE_TYPE_AUDIO + "/" + value;
         }
+        if (value.contains("dvhe") || value.contains("dvh1")
+                || value.contains("dovi") || value.contains("dolby")) {
+            return MimeTypes.VIDEO_DOLBY_VISION;
+        }
         if (value.contains("hevc") || value.contains("h265")) return MimeTypes.VIDEO_H265;
         if (value.contains("h264") || value.contains("avc")) return MimeTypes.VIDEO_H264;
         if (value.contains("av1")) return MimeTypes.VIDEO_AV1;
@@ -1433,6 +1663,76 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
         if (value.contains("vp8")) return MimeTypes.VIDEO_VP8;
         if (value.contains("mpeg2")) return MimeTypes.VIDEO_MPEG2;
         return TextUtils.isEmpty(value) ? null : MimeTypes.BASE_TYPE_VIDEO + "/" + value;
+    }
+
+    record VideoTrackCandidate(
+            int streamIndex,
+            @Nullable String sampleMimeType,
+            @Nullable String codecs,
+            int width,
+            int height) {
+        long pixelArea() {
+            return width > 0 && height > 0 ? (long) width * height : 0L;
+        }
+
+        boolean isHevc() {
+            return MimeTypes.VIDEO_H265.equals(sampleMimeType);
+        }
+
+        /** Explicit Dolby Vision Profile 7 evidence only; resolution or HEVC MIME alone never qualifies. */
+        boolean isDolbyVisionProfile7() {
+            if (!MimeTypes.VIDEO_DOLBY_VISION.equals(sampleMimeType) || codecs == null) return false;
+            String first = codecs.trim().toLowerCase(Locale.US);
+            int comma = first.indexOf(',');
+            if (comma >= 0) first = first.substring(0, comma).trim();
+            if (!(first.startsWith("dvhe.") || first.startsWith("dvh1."))) return false;
+            int end = first.indexOf('.', 5);
+            String profile = end < 0 ? first.substring(5) : first.substring(5, end);
+            try {
+                return Integer.parseInt(profile) == 7;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * In Dual-Track Dual-Layer containers, selects the HEVC base layer only when the current
+     * track is an explicitly identified Dolby Vision Profile 7 enhancement layer that is
+     * lower resolution than a HEVC base-layer candidate. Resolution or HEVC MIME alone never
+     * switches tracks, preserving user choice for ordinary alternate camera tracks and
+     * Dolby Vision Profiles 5/8.
+     */
+    static int selectPreferredBaseLayerStream(
+            List<VideoTrackCandidate> candidates, int currentSelectedStream) {
+        if (candidates == null || candidates.size() < 2) return currentSelectedStream;
+        VideoTrackCandidate current = null;
+        VideoTrackCandidate bestHevcBaseLayer = null;
+        for (VideoTrackCandidate candidate : candidates) {
+            if (candidate == null) continue;
+            if (candidate.streamIndex() == currentSelectedStream) current = candidate;
+            if (candidate.isHevc() && candidate.pixelArea() > 0
+                    && (bestHevcBaseLayer == null
+                            || candidate.pixelArea() > bestHevcBaseLayer.pixelArea())) {
+                bestHevcBaseLayer = candidate;
+            }
+        }
+        if (bestHevcBaseLayer == null) return currentSelectedStream;
+        if (currentSelectedStream >= 0) {
+            if (current == null || !current.isDolbyVisionProfile7() || current.pixelArea() <= 0) {
+                return currentSelectedStream;
+            }
+            return bestHevcBaseLayer.pixelArea() > current.pixelArea()
+                    ? bestHevcBaseLayer.streamIndex() : currentSelectedStream;
+        }
+        for (VideoTrackCandidate candidate : candidates) {
+            if (candidate == null || !candidate.isDolbyVisionProfile7()) continue;
+            if (candidate.pixelArea() > 0
+                    && candidate.pixelArea() < bestHevcBaseLayer.pixelArea()) {
+                return bestHevcBaseLayer.streamIndex();
+            }
+        }
+        return currentSelectedStream;
     }
 
     private synchronized void resetOpenDiagnostics() {
@@ -1457,6 +1757,20 @@ class IjkSimplePlayer extends SimpleBasePlayer implements IMediaPlayer.Listener 
     private static long bundleLong(Bundle bundle, String key, long fallback) {
         Object value = bundle == null ? null : bundle.get(key);
         return value instanceof Number number ? number.longValue() : fallback;
+    }
+
+    private String summarizeUri() {
+        if (mediaItem == null || mediaItem.localConfiguration == null) return "";
+        Uri uri = mediaItem.localConfiguration.uri;
+        String host = uri.getHost();
+        String path = uri.getPath();
+        StringBuilder builder = new StringBuilder();
+        builder.append(uri.getScheme()).append("://");
+        builder.append(TextUtils.isEmpty(host) ? "unknown" : host);
+        if (uri.getPort() > 0) builder.append(':').append(uri.getPort());
+        if (!TextUtils.isEmpty(path)) builder.append(path.length() > 48 ? path.substring(0, 48) + "..." : path);
+        builder.append(" len=").append(uri.toString().length());
+        return builder.toString();
     }
 
 }

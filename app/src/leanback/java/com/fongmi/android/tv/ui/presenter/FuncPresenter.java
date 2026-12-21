@@ -15,15 +15,26 @@ import com.fongmi.android.tv.utils.KeyUtil;
 public class FuncPresenter extends Presenter {
 
     private final OnClickListener listener;
+    private OnBoundaryListener boundary;
 
     public FuncPresenter(OnClickListener listener) {
         this.listener = listener;
+    }
+
+    public void setOnBoundaryListener(OnBoundaryListener boundary) {
+        this.boundary = boundary;
     }
 
     public interface OnClickListener {
         void onItemClick(Func item);
 
         boolean onLongClick(Func item);
+    }
+
+    public interface OnBoundaryListener {
+        boolean onLeftBoundary();
+
+        boolean onRightBoundary();
     }
 
     @NonNull
@@ -47,6 +58,8 @@ public class FuncPresenter extends Presenter {
     public void onUnbindViewHolder(@NonNull Presenter.ViewHolder viewHolder) {
     }
 
+    // 首页功能区行已由 CustomRowPresenter.setWrapFocus 在行级接管左右边界（grid 的按键拦截器早于
+    // 子项 OnKeyListener），这里的项级环绕退为未开启行级环绕时的落点，不再是该界面实际走到的路径。
     private boolean onKeyDown(android.view.View view, KeyEvent event) {
         if (!KeyUtil.isActionDown(event) || (!KeyUtil.isLeftKey(event) && !KeyUtil.isRightKey(event))) return false;
         if (!(view.getParent() instanceof RecyclerView recyclerView) || recyclerView.getAdapter() == null) return false;
@@ -54,8 +67,14 @@ public class FuncPresenter extends Presenter {
         if (count <= 1) return false;
         int position = recyclerView.getChildAdapterPosition(view);
         if (position == RecyclerView.NO_POSITION) return false;
-        if (KeyUtil.isRightKey(event) && position == count - 1) return requestFocus(recyclerView, 0);
-        if (KeyUtil.isLeftKey(event) && position == 0) return requestFocus(recyclerView, count - 1);
+        if (KeyUtil.isRightKey(event) && position == count - 1) {
+            if (boundary != null && boundary.onRightBoundary()) return true;
+            return requestFocus(recyclerView, 0);
+        }
+        if (KeyUtil.isLeftKey(event) && position == 0) {
+            if (boundary != null && boundary.onLeftBoundary()) return true;
+            return requestFocus(recyclerView, count - 1);
+        }
         return false;
     }
 

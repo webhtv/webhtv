@@ -39,7 +39,7 @@ public final class DiagnosticCategories {
         if (value.contains("audio") || value.contains("audiotrack")) return Category.AUDIO;
         if (value.contains("surface") || value.contains("video") || value.contains("render") || value.contains("codec")) return Category.VIDEO;
         if (value.contains("http") || value.contains("proxy") || value.contains("network") || value.contains("okhttp") || value.contains("spider") || value.contains("resolve") || value.contains("cache") || value.contains("request")) return Category.NETWORK;
-        if (value.contains("playback") || value.contains("player") || value.contains("trace") || value.contains("track")) return Category.PLAYBACK;
+        if (value.contains("playback") || value.contains("player") || value.contains("trace") || value.contains("track") || value.contains("cenc") || value.contains("drm")) return Category.PLAYBACK;
         return Category.SYSTEM;
     }
 

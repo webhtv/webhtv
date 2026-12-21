@@ -78,12 +78,14 @@ public class TimerDialog extends BaseBottomSheetDialog implements Timer.Callback
 
     @Override
     public void onTick(long tick) {
+        if (binding == null) return;
         binding.tick.setText(Util.format(builder, formatter, tick));
     }
 
     @Override
     public void onFinish() {
-        dismiss();
+        Timer.get().setCallback(null);
+        if (isAdded()) dismissAllowingStateLoss();
     }
 
     @Override
@@ -97,8 +99,24 @@ public class TimerDialog extends BaseBottomSheetDialog implements Timer.Callback
     }
 
     @Override
+    public void onDestroyView() {
+        Timer.get().setCallback(null);
+        binding = null;
+        super.onDestroyView();
+    }
+
+    @Override
     public void dismiss() {
         Timer.get().setCallback(null);
-        super.dismiss();
+        if (!isAdded()) return;
+        if (isStateSaved()) super.dismissAllowingStateLoss();
+        else super.dismiss();
+    }
+
+    @Override
+    public void dismissAllowingStateLoss() {
+        Timer.get().setCallback(null);
+        if (!isAdded()) return;
+        super.dismissAllowingStateLoss();
     }
 }

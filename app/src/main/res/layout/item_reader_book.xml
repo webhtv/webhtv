@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="14dp"
+    android:layout_marginVertical="5dp"
+    android:background="@drawable/selector_reader_card"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:minHeight="76dp"
+    android:orientation="horizontal"
+    android:paddingHorizontal="18dp"
+    android:paddingVertical="12dp">
+
+    <CheckBox
+        android:id="@+id/check"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:buttonTint="@color/webhtv_reader_accent"
+        android:clickable="true"
+        android:focusable="false"
+        android:gravity="center"
+        android:visibility="gone" />
+
+    <ImageView
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_reader_book"
+        android:tint="@color/webhtv_reader_accent" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="18dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/meta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="?attr/webhtvColorOnWallpaperVariant"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!--
+        缓存按钮：平时只是一行文字；缓存进行中时同一个按钮里变成「上方细进度条 + 下方已缓存/总章节」。
+        进度条做在按钮里而不是共用 loading 遮罩，是为了切走 App 或息屏回来还能看到缓存到哪了。
+    -->
+    <LinearLayout
+        android:id="@+id/cache_box"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/selector_reader_focus"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:minHeight="40dp"
+        android:minWidth="72dp"
+        android:orientation="vertical"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:id="@+id/cache_bar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:max="100"
+            android:progress="0"
+            android:progressBackgroundTint="?attr/colorOutlineVariant"
+            android:progressTint="@color/webhtv_reader_accent"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/cache"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="@string/reader_shelf_cache"
+            android:textColor="?attr/webhtvColorOnWallpaperVariant"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/delete"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginStart="12dp"
+        android:background="@drawable/selector_reader_danger"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:minWidth="64dp"
+        android:paddingHorizontal="12dp"
+        android:text="@string/reader_shelf_delete"
+        android:textColor="@color/webhtv_reader_danger"
+        android:textSize="14sp" />
+</LinearLayout>

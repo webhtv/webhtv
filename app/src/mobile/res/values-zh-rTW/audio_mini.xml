@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="audio_mini_minimize">小窗播放</string>
+    <string name="audio_mini_expand">展開播放器，%1$s</string>
+    <string name="audio_mini_previous">上一首</string>
+    <string name="audio_mini_next">下一首</string>
+    <string name="audio_mini_close">關閉播放器</string>
+</resources>

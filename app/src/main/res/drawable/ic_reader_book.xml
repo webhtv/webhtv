@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 书架：翻开的书。只保留外轮廓与书脊，24dp 下线条不糊。 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,6.4C9.9,4.8 6.7,4.4 4,5.6L4,19C6.7,17.9 9.9,18.2 12,19.6C14.1,18.2 17.3,17.9 20,19L20,5.6C17.3,4.4 14.1,4.8 12,6.4Z"
+        android:strokeColor="@android:color/white"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,6.4L12,19.6"
+        android:strokeColor="@android:color/white"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+</vector>

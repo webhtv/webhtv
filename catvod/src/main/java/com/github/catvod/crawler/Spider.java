@@ -1,19 +1,42 @@
 package com.github.catvod.crawler;
 
 import android.content.Context;
+import android.net.Uri;
 
 import com.github.catvod.net.OkHttp;
+import com.github.catvod.wasm.WasmRuntime;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import okhttp3.Dns;
 import okhttp3.OkHttpClient;
+import org.json.JSONObject;
 
 public abstract class Spider {
 
     public String siteKey;
+    private WasmRuntime wasm;
+    private boolean wasmClosed;
+
+    public final synchronized WasmRuntime wasm() {
+        if (wasmClosed) throw new IllegalStateException("Spider WASM owner is closed");
+        if (wasm == null) wasm = new WasmRuntime();
+        return wasm;
+    }
+
+    public final void closeWasm() {
+        WasmRuntime owned;
+        synchronized (this) {
+            if (wasmClosed) return;
+            wasmClosed = true;
+            owned = wasm;
+            wasm = null;
+        }
+        if (owned != null) { owned.cancel(); owned.close(); }
+    }
 
     public static Dns safeDns() {
         return OkHttp.dns();
@@ -62,6 +85,27 @@ public abstract class Spider {
         return "";
     }
 
+    public String danmakuUrl(String id) {
+        return danmakuUrl(siteKey, id);
+    }
+
+    public static String danmakuUrl(String siteKey, String id) {
+        if (siteKey == null || siteKey.isBlank() || id == null || id.isBlank()) throw new IllegalArgumentException("Danmaku requires a site key and ID");
+        return new Uri.Builder().scheme("spider").encodedAuthority(Uri.encode(siteKey)).appendPath(id).build().toString();
+    }
+
+    public String getDanmakuUrl(String id) {
+        return danmakuUrl(id);
+    }
+
+    public static String getDanmakuUrl(String siteKey, String id) {
+        return danmakuUrl(siteKey, id);
+    }
+
+    public AutoCloseable danmaku(String id, Consumer<JSONObject> emit) throws Exception {
+        throw new UnsupportedOperationException("Spider does not support live danmaku");
+    }
+
     public boolean manualVideoCheck() throws Exception {
         return false;
     }
@@ -79,5 +123,6 @@ public abstract class Spider {
     }
 
     public void destroy() {
+        closeWasm();
     }
 }

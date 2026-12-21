@@ -20,6 +20,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Response;
 
@@ -133,12 +134,32 @@ public class ScanTask {
         return localUrls.contains(url) || url.equals(Server.get().getAddress(true));
     }
 
+    /**
+     * /device 响应里带着对方自己上报的地址，端口才是它真正在监听的那个。
+     * <p>
+     * 同一台机器上可能有多个进程各起一套本地服务（如后台常驻的 Manage/Remote 进程与前台进程），
+     * 端口从 9978 起被占就顺延：先起的占 9978，后起的只能 9979。扫描是按端口逐个试的，
+     * 命中 9978 就把 9978 存成设备地址，可该进程若没有可用的接收端，手机按 9978 + 1000 去握手
+     * 就永远失败，而真正能接收的那个实例在 9979 上一条日志都收不到。
+     * 因此以响应自报的地址为准，只接受与扫描地址同主机、端口在允许段内、根路径的地址；
+     * 其余一律回退到扫描地址，保持原有行为。
+     */
+    private static String reportedAddress(String scanned, String value) {
+        HttpUrl legacy = HttpUrl.parse(scanned);
+        HttpUrl reported = value == null ? null : HttpUrl.parse(value);
+        if (legacy == null || reported == null) return scanned;
+        if (!"http".equals(reported.scheme()) || !reported.host().equals(legacy.host())) return scanned;
+        if (reported.port() < PORT_START || reported.port() > PORT_END) return scanned;
+        if (!"/".equals(reported.encodedPath()) || reported.query() != null) return scanned;
+        return "http://" + reported.host() + ":" + reported.port();
+    }
+
     private void findDevice(String url, Device source, List<String> localUrls) {
         if (isLocal(url, localUrls)) return;
         try (Response res = OkHttp.newCall(client, url.concat("/device"), "scan").execute()) {
             if (!res.isSuccessful() || res.body() == null) throw new IllegalStateException();
             Device device = Device.objectFrom(res.body().string());
-            if (device != null) device.setIp(url);
+            if (device != null) device.setIp(reportedAddress(url, device.getIp()));
             if (source != null && (device == null || !source.equals(device))) lost(source);
             if (Device.get().equals(device)) return;
             if (device != null) App.post(() -> {

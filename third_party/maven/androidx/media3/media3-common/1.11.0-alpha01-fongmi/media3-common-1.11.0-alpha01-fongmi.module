@@ -68,11 +68,11 @@
         {
           "name": "media3-common-1.11.0-alpha01-fongmi.aar",
           "url": "media3-common-1.11.0-alpha01-fongmi.aar",
-          "size": 659744,
-          "sha512": "1fc3033021affacd45491216b6a111fd779249a961001ab5148bb4949e8df0b35ef64393c6f509b0afc4fff3fba3163a6d38cb274df97a73e0f2862ecdf5f9c5",
-          "sha256": "4826fe94891fb584951c813a8e67a63aafe0816d6adf836317ed895c7eee9cfd",
-          "sha1": "65d3594e8b7df98b29f5ad924a1aa21385d3653e",
-          "md5": "c42f9739e1c4154cdca80d8fa5199f61"
+          "size": 660303,
+          "sha512": "f6b8995dbd15ca7e01826708f5edc224cdc6795ff2413333f09978a2242ae340e967eea38a241a629175daf563907de2773782f7212aa2f1f9f2d560d61dc11e",
+          "sha256": "80d76dcab605220b7a89b3fd47181cc480922cb3724c21df41e8e8c4d46936e2",
+          "sha1": "d262fe8dc29ae70b9130e3c84198d431aff8c95b",
+          "md5": "f96bfb3e2b229e689c4c3cab5e918a31"
         }
       ]
     },
@@ -433,11 +433,11 @@
         {
           "name": "media3-common-1.11.0-alpha01-fongmi.aar",
           "url": "media3-common-1.11.0-alpha01-fongmi.aar",
-          "size": 659744,
-          "sha512": "1fc3033021affacd45491216b6a111fd779249a961001ab5148bb4949e8df0b35ef64393c6f509b0afc4fff3fba3163a6d38cb274df97a73e0f2862ecdf5f9c5",
-          "sha256": "4826fe94891fb584951c813a8e67a63aafe0816d6adf836317ed895c7eee9cfd",
-          "sha1": "65d3594e8b7df98b29f5ad924a1aa21385d3653e",
-          "md5": "c42f9739e1c4154cdca80d8fa5199f61"
+          "size": 660303,
+          "sha512": "f6b8995dbd15ca7e01826708f5edc224cdc6795ff2413333f09978a2242ae340e967eea38a241a629175daf563907de2773782f7212aa2f1f9f2d560d61dc11e",
+          "sha256": "80d76dcab605220b7a89b3fd47181cc480922cb3724c21df41e8e8c4d46936e2",
+          "sha1": "d262fe8dc29ae70b9130e3c84198d431aff8c95b",
+          "md5": "f96bfb3e2b229e689c4c3cab5e918a31"
         }
       ]
     },
@@ -453,11 +453,11 @@
         {
           "name": "media3-common-1.11.0-alpha01-fongmi-sources.jar",
           "url": "media3-common-1.11.0-alpha01-fongmi-sources.jar",
-          "size": 536221,
-          "sha512": "6e2f2177df4aefd94670c66b3ef4d000ce58c580db87c06d0d1c267dbba71d300e3cd71d5500e07dfe22921ddf533128571560c6b299d01344c7e5ddf8bf70fb",
-          "sha256": "dc9aefdcf38b0b8a2a55a467476c67ac51094fe6a32995bd5e61bce079140bcc",
-          "sha1": "a15346ad4258c89a5bdbb4c8306b2fafbd1f93c7",
-          "md5": "9c8c0c81664eedd3c9ba69b27223d410"
+          "size": 536415,
+          "sha512": "27ab8b8635bf71222b1cf0007243576f5a542fe395e9c6ba4dfa2f9cca38870b8be5516e637e21e9f9788f5a991bf9c3e1d3eb5c042477b78ec702388f5ddddd",
+          "sha256": "627dd21fb2328eae8e12f29567ec9f931cfd9abf6af22fbe9a9b37caba1555b1",
+          "sha1": "dcb2458e897294533e3fb5e2b695523bb65eea13",
+          "md5": "091a7ba5f8aeb23da7f43dca1e8689d6"
         }
       ]
     }

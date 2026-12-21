@@ -1,0 +1,45 @@
+--- a/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/DefaultMediaClock.java
++++ b/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/DefaultMediaClock.java
+@@ -129,6 +129,12 @@
+     return getPositionUs();
+   }
+ 
++  public void onMediaItemTransition(long rendererStartPositionUs) {
++    if (isUsingStandaloneClock) {
++      standaloneClock.resetPosition(rendererStartPositionUs);
++    }
++  }
++
+   // MediaClock implementation.
+ 
+   @Override
+--- a/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayerImplInternal.java
++++ b/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/ExoPlayerImplInternal.java
+@@ -3330,7 +3330,27 @@
+         maybeNotifyPlaybackInfoChanged(/* messageNumber= */ -1);
+       }
+       isPrewarmingDisabledUntilNextTransition = false;
++      MediaPeriodHolder previousPlayingPeriodHolder = checkNotNull(queue.getPlayingPeriod());
+       MediaPeriodHolder newPlayingPeriodHolder = checkNotNull(queue.advancePlayingPeriod());
++      if (!previousPlayingPeriodHolder.info.id.isAd()
++          && !newPlayingPeriodHolder.info.id.isAd()
++          && previousPlayingPeriodHolder.info.isLastInTimelineWindow
++          && previousPlayingPeriodHolder.info.durationUs != C.TIME_UNSET) {
++        playbackInfo.timeline.getPeriodByUid(previousPlayingPeriodHolder.uid, period);
++        playbackInfo.timeline.getWindow(period.windowIndex, window);
++        Object previousWindowUid = window.uid;
++        boolean finitePreviousWindow =
++            !window.isLive() && !window.isDynamic && window.durationUs > 0;
++        playbackInfo.timeline.getPeriodByUid(newPlayingPeriodHolder.uid, period);
++        playbackInfo.timeline.getWindow(period.windowIndex, window);
++        if (finitePreviousWindow
++            && !Objects.equals(previousWindowUid, window.uid)
++            && !window.isLive()
++            && !window.isDynamic
++            && window.durationUs > 0) {
++          mediaClock.onMediaItemTransition(newPlayingPeriodHolder.getStartPositionRendererTime());
++        }
++      }
+       boolean isCancelledSSAIAdTransition =
+           playbackInfo.periodId.periodUid.equals(newPlayingPeriodHolder.info.id.periodUid)
+               && playbackInfo.periodId.adGroupIndex == C.INDEX_UNSET

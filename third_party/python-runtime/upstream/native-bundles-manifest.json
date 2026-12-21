@@ -1,0 +1,2577 @@
+{
+  "producer": {
+    "repository": "FongMi/python-android",
+    "commit": "4cabf1d1bce37d1fc517d939c54b8087af8f9cd3",
+    "runId": 41225445170,
+    "url": "https://github.com/FongMi/python-android/actions/runs/41225445170",
+    "tag": "v1.1.0"
+  },
+  "abis": {
+    "arm64-v8a": {
+      "abi": "arm64-v8a",
+      "inputs": {
+        "chaquopy": "1f63c93d8beaf7062fbe51888ab9235475df3bb8",
+        "chaquopyVersion": "17.2.0",
+        "sourceDeps": "5521f2c16ee87dd7f9d081421351f675fac2ee45",
+        "ndk": "27.3.13750724",
+        "sources": {
+          "python": {
+            "version": "3.10.22",
+            "file": "Python-3.10.22.tgz",
+            "url": "https://www.python.org/ftp/python/3.10.22/Python-3.10.22.tgz",
+            "sha256": "9448b34d16f8e3db0964ac3ed9fb283197747543c2c021f283ffd2c8b7287357"
+          },
+          "openssl": {
+            "version": "3.5.9",
+            "file": "openssl-3.5.9.tar.gz",
+            "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
+            "sha256": "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
+            "build": "0"
+          },
+          "sqlite": {
+            "version": "3.53.4",
+            "file": "sqlite-autoconf-3530400.tar.gz",
+            "url": "https://www.sqlite.org/2026/sqlite-autoconf-3530400.tar.gz",
+            "sha256": "0e9483900e92cd5de8fd48d16bf9200145a61f7fd5be542a5ac81d8a9516eb9c",
+            "build": "0"
+          },
+          "bzip2": {
+            "version": "1.0.8",
+            "file": "bzip2-1.0.8.tar.gz",
+            "url": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
+            "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+            "build": "3"
+          },
+          "libffi": {
+            "version": "3.4.4",
+            "file": "libffi-3.4.4.tar.gz",
+            "url": "https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz",
+            "sha256": "d66c56ad259a82cf2a9dfc408b32bf5da52371500b84745f7fb8b645712df676",
+            "build": "3"
+          },
+          "xz": {
+            "version": "5.4.6",
+            "file": "xz-5.4.6.tar.gz",
+            "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz",
+            "sha256": "aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c",
+            "build": "1"
+          }
+        }
+      },
+      "file": "python-native-arm64-v8a.zip",
+      "sha256": "c98f2dfca3f2ba5bf03edb28da3d6c5c04a3dd4db2de746e6b5ecae833758945",
+      "libraries": [
+        {
+          "path": "dynload/_csv.cpython-310.so",
+          "sha256": "c1e6a98d152aefbd5000e8cd5936ca6b3bae90fd53d4607470dbbee72ee0424b",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_xxsubinterpreters.cpython-310.so",
+          "sha256": "7620a94a061154bfddde90b387e396c27e6527d314911e899143b16398571530",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_contextvars.cpython-310.so",
+          "sha256": "de165e805dc87e023d55767b4f7e8884fb6b11f23d4051a94ba4ace77a0d8de9",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sqlite3.cpython-310.so",
+          "sha256": "a8d9409bbbcb2c0e566f5d11594d23011f146d81df5d7a2b7ddfa4ca4df6e223",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            114688
+          ],
+          "needed": [
+            "libm.so",
+            "libsqlite3_python.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sha1.cpython-310.so",
+          "sha256": "424e2f9ead0270b0f58712b82b39813a886aa19a88d9a8acb619085290e63801",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/math.cpython-310.so",
+          "sha256": "91dd6a61feecc98fd6e3df8c7f2c98805cffdd219effb143fd8d46ffa238bc6b",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_posixsubprocess.cpython-310.so",
+          "sha256": "2d48da722a8e834065456e24c62cd24ef9297854d2f8401dd7f4b71e418f346c",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_ctypes.cpython-310.so",
+          "sha256": "ae352ba3c3ccf2f6f777c1d02f2d6b2f17e6fe00545ae4de02a1dcf1f7a9ca10",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            229376
+          ],
+          "needed": [
+            "libm.so",
+            "libdl.so",
+            "libpython3.10.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_heapq.cpython-310.so",
+          "sha256": "b0a81d29293e7dd974490a9ecc0e4a260210e886d00bac14520ee5ab6831665a",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_xxtestfuzz.cpython-310.so",
+          "sha256": "a924287b96a8b1d0b2359a4695e40d9a384f00e74ef2657f9b558a82be75cc89",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_opcode.cpython-310.so",
+          "sha256": "2f7b406738663c72fc97b62c1007655d4124951d6cd6619beb7d2cef5f4b8144",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_pickle.cpython-310.so",
+          "sha256": "d6bd1b1ebcea470b07460d891e458caec02047c4ce12a0b5a4ce912567c90573",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            147456
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_lsprof.cpython-310.so",
+          "sha256": "6cadea99ea75dd05bec2ae8c2847429e523c5e41805482b5184e827636f40a53",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_struct.cpython-310.so",
+          "sha256": "ec9312974afd8a990124f03b2cbec7a45e3440f7ff9d9bc83f87f5d43ad376a4",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_hk.cpython-310.so",
+          "sha256": "c6f51796e1a2eb14c358109de16b79139c262c1d9c077b7a9ac0c25f711455c1",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            180224
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/cmath.cpython-310.so",
+          "sha256": "7f94eebbda55c968db9d0d179893f0d92b0e5b97da36fe4f79e89750536822cc",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/syslog.cpython-310.so",
+          "sha256": "40f0c27ad1f9fea723cd886228eac5c6e436844e09c498c02485d32d916f50f7",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_json.cpython-310.so",
+          "sha256": "ab8b8da8e0040d751b077f4d4693c131158d52a2065a1f7283dae54d053c0a4e",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_lzma.cpython-310.so",
+          "sha256": "72c9578cb87f58552fda96dbbeaacdbc5c1fa9a6d4dd3a0063671e70b7555830",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            262144
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_md5.cpython-310.so",
+          "sha256": "90c463d4f75ce7952e536b5b3492c0b1ba2cb68f3ac6d3b9b629706864640675",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_blake2.cpython-310.so",
+          "sha256": "8d9039399ba0fe15f4c563e846a02cbc78df36de63695fb164453acc92e67ac9",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_socket.cpython-310.so",
+          "sha256": "3a90c3812693b17bcfc8d0c49151fd7d2c6402fb66edf271015e42bca697fd52",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            114688
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sha3.cpython-310.so",
+          "sha256": "faa02794dc22680779665951f73a4e7edc2ad202753aaf8776c34097eac44204",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/termios.cpython-310.so",
+          "sha256": "013a96cb4ddc8eaf952a6072be02a7b6d3a0a4d6663ba846ed9d9af4c09bb9a7",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_kr.cpython-310.so",
+          "sha256": "36b1562068b5bd69df4bf03017eba0067ef30a534079b5933711754e3c278054",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            163840
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/pyexpat.cpython-310.so",
+          "sha256": "1cfe0ae407dd5813dd992af9f9d4b7f84cb3da5769a6dce370888100a78473fc",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            262144
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/unicodedata.cpython-310.so",
+          "sha256": "3aee03f2bb7ebb53bb692605779dd5dadf76d9cf89c7768b5677825316ab3fdd",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            1130496
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/audioop.cpython-310.so",
+          "sha256": "ec2271317a1abaa37dfca6f6a3139e1584e7e0fd0af93a2fad0e8275ee411f16",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_zoneinfo.cpython-310.so",
+          "sha256": "64adc26bec1fb70262648c83e5b328e5cc58925eb9e4e315097fe4e8f8ba0402",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_queue.cpython-310.so",
+          "sha256": "da7814e3ac5cbef0455029697179fd8db54936a4f87071d4f9f0b17c4ede24bc",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/resource.cpython-310.so",
+          "sha256": "14813c4e874bb8b3401e8dc31cca68b861e6796b0a2022c23b838871f7be3aab",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_hashlib.cpython-310.so",
+          "sha256": "db117d907a3fa27dd875549ed277cc8e1c94d9a2cb14ce4bb1ac9ed989125a26",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libssl_python.so",
+            "libcrypto_python.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_elementtree.cpython-310.so",
+          "sha256": "7e6584538c98483fbac00e62dec34c63d8991f4f2d354da70e9cd67ff7874beb",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_jp.cpython-310.so",
+          "sha256": "cb62cd406569d203ae1d6ba17e8aca266672d38ad6cbc3c74d70583a4a378006",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            294912
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_random.cpython-310.so",
+          "sha256": "4e1f1ae10b31aea8c25a4022b50cfcadfd0b748e7a94abfec4bbca62758b1816",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/mmap.cpython-310.so",
+          "sha256": "e5a63b95c7d44e49df9bb68f4d936f23560426bc9cec9cea0c1b62b04e9d9155",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_cn.cpython-310.so",
+          "sha256": "124cc9df540d12ed4a2ea8a808493026ce1397939b0457d8f78576e0bef3845b",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            163840
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sha256.cpython-310.so",
+          "sha256": "1e8cd1bbee89902486ccdae039bf86b0282690d66153e2459a6708b9f75680ff",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_bisect.cpython-310.so",
+          "sha256": "663c676cb148f00873a08350d1ca20fd28af78f0916670ceb647355c6729d6a0",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_multibytecodec.cpython-310.so",
+          "sha256": "72c66b3ffc47a679f4282c9188d0d6d370f038c3f5610b6737e40b000fa00106",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_datetime.cpython-310.so",
+          "sha256": "34ebef5923340f71b36a4b3dce615e81f924524b89548f18bf48907e06269d4b",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            114688
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/xxlimited.cpython-310.so",
+          "sha256": "911c3df17f00c020058372a290f889e5fb499faf5eb52d2b39edf400f295226e",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_iso2022.cpython-310.so",
+          "sha256": "60828ee76bc58b4fc54e84dd3d1c5e37e7f609a21e6801dfb1ebc3ffd0f7d0c7",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_asyncio.cpython-310.so",
+          "sha256": "1a42463bdf28c71d79f280b00cf495afa06cb15b1f54e6b1cae293c65b337fd9",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/zlib.cpython-310.so",
+          "sha256": "d877e3e550358a2c54c7f1387b5ae8ef8598f865e1b72e237f7a14aaa6862a45",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libz.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_decimal.cpython-310.so",
+          "sha256": "b8186af04783111258181d0111efb72fd637257ec15bafb04ce59ca1320cb564",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            344064
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_statistics.cpython-310.so",
+          "sha256": "7456d0d353ee688b946b45c0d2722c6b2f0a0b2583ec0b4aceb67916672b28f7",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/fcntl.cpython-310.so",
+          "sha256": "c89e6d0d7c1fc4833fa3ba271d5ebef8b77039a50871f3a6848a23b9897d6270",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/ossaudiodev.cpython-310.so",
+          "sha256": "80321736562867a269659248524207eae4eff900aaa070df61fcd233bd5e538a",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_multiprocessing.cpython-310.so",
+          "sha256": "f7c93587b7d8b598092a103feb2b38286e9d20d8b72b5a626db8301b6abad9d6",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sha512.cpython-310.so",
+          "sha256": "5206ce4833ada2ebbab196fe6dade88107d727d98c8052e02ea94e79359eec2c",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/xxlimited_35.cpython-310.so",
+          "sha256": "67366aefa1e7c1801b53c0f8822f236cf76137efc8fbba6bccb099e3b01d167b",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/binascii.cpython-310.so",
+          "sha256": "2e637b6db832bbad88ff9d70e3d4eeb384d2c2ec2d4d08ff43b45e8042fd4438",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libz.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_ssl.cpython-310.so",
+          "sha256": "86d331a47ddaa424fde87d4999187c6fe2416f348f0e5427eb53316afad8aad2",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            229376
+          ],
+          "needed": [
+            "libm.so",
+            "libssl_python.so",
+            "libcrypto_python.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_tw.cpython-310.so",
+          "sha256": "830fbc3b312be393a5ece3b05a0738469bfa8f270135b7ddefdabf83e6bd7abf",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            131072
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/select.cpython-310.so",
+          "sha256": "f47f3705e802eb36cc1d298838e84e0057823e28112a96ba7d71f7995fdae89f",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_bz2.cpython-310.so",
+          "sha256": "8cb6bb1228166973c492f7898acaa10a662b56e7eea6ea80d02e2fd613a33006",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            98304
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/array.cpython-310.so",
+          "sha256": "e4f5e0807c6a1c4d4597c0607bfbd4181f78213cac324f618b644cc4d49dfe19",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libcrypto_chaquopy.so",
+          "sha256": "3bff39a6cada702b6642b92ac23aceb9e6a98054af665551424b9aac4e0cf8fb",
+          "loadAlignment": [
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libcrypto_python.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libssl_chaquopy.so",
+          "sha256": "4cab74945e52a17b414c37d767cdb5f55cea10db9583320a43c25391b007e947",
+          "loadAlignment": [
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libssl_python.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libcrypto_python.so",
+          "sha256": "4ceb8a9cb132af4b246042bfaad54558f2f693f51ae2b20146b93a4d37eac480",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            4505600
+          ],
+          "needed": [
+            "libm.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libsqlite3_python.so",
+          "sha256": "ff400b3704be000cf3d4fea7d09affd0c22c92b7750d511fa70b352f615676d9",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            1228800
+          ],
+          "needed": [
+            "libm.so",
+            "libz.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libpython3.10.so",
+          "sha256": "5905da8badc9136b87bb7f49c0063399b151c00bdc909024ca750d5a4c7ac7e3",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            3309568
+          ],
+          "needed": [
+            "libm.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libssl_python.so",
+          "sha256": "82b72426e3890a8834c867a6beae740d345be6519e89ea3903034a8672549ce4",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            966656
+          ],
+          "needed": [
+            "libm.so",
+            "libcrypto_python.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libsqlite3_chaquopy.so",
+          "sha256": "ebbde6606d4e346f3f3a24106fc5f1690985dcb4a1dca470658ab016d47128ad",
+          "loadAlignment": [
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libsqlite3_python.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libpython3.so",
+          "sha256": "0f2c4d772a3ba3fcbf9e89de7dfd622125d09ff80a8ac2224e125aaa6b40f8a0",
+          "loadAlignment": [
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/arm64-v8a/libchaquopy_java.so",
+          "sha256": "fb4b330fe9d69ed8dea9bd01a1fe39082128d16bf140e63fb8edc62c0b055f72",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            180224
+          ],
+          "needed": [
+            "libpython3.10.so",
+            "liblog.so",
+            "libm.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "bridge/chaquopy.so",
+          "sha256": "74bd37572aa0855ad8652e25bd90bf60e7e6be71868ec1d45db815c17f79c4bb",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            770048
+          ],
+          "needed": [
+            "libpython3.10.so",
+            "libdl.so",
+            "libandroid.so",
+            "libm.so",
+            "libc.so"
+          ]
+        }
+      ]
+    },
+    "armeabi-v7a": {
+      "abi": "armeabi-v7a",
+      "inputs": {
+        "chaquopy": "1f63c93d8beaf7062fbe51888ab9235475df3bb8",
+        "chaquopyVersion": "17.2.0",
+        "sourceDeps": "5521f2c16ee87dd7f9d081421351f675fac2ee45",
+        "ndk": "27.3.13750724",
+        "sources": {
+          "python": {
+            "version": "3.10.22",
+            "file": "Python-3.10.22.tgz",
+            "url": "https://www.python.org/ftp/python/3.10.22/Python-3.10.22.tgz",
+            "sha256": "9448b34d16f8e3db0964ac3ed9fb283197747543c2c021f283ffd2c8b7287357"
+          },
+          "openssl": {
+            "version": "3.5.9",
+            "file": "openssl-3.5.9.tar.gz",
+            "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
+            "sha256": "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
+            "build": "0"
+          },
+          "sqlite": {
+            "version": "3.53.4",
+            "file": "sqlite-autoconf-3530400.tar.gz",
+            "url": "https://www.sqlite.org/2026/sqlite-autoconf-3530400.tar.gz",
+            "sha256": "0e9483900e92cd5de8fd48d16bf9200145a61f7fd5be542a5ac81d8a9516eb9c",
+            "build": "0"
+          },
+          "bzip2": {
+            "version": "1.0.8",
+            "file": "bzip2-1.0.8.tar.gz",
+            "url": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
+            "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+            "build": "3"
+          },
+          "libffi": {
+            "version": "3.4.4",
+            "file": "libffi-3.4.4.tar.gz",
+            "url": "https://github.com/libffi/libffi/releases/download/v3.4.4/libffi-3.4.4.tar.gz",
+            "sha256": "d66c56ad259a82cf2a9dfc408b32bf5da52371500b84745f7fb8b645712df676",
+            "build": "3"
+          },
+          "xz": {
+            "version": "5.4.6",
+            "file": "xz-5.4.6.tar.gz",
+            "url": "https://github.com/tukaani-project/xz/releases/download/v5.4.6/xz-5.4.6.tar.gz",
+            "sha256": "aeba3e03bf8140ddedf62a0a367158340520f6b384f75ca6045ccc6c0d43fd5c",
+            "build": "1"
+          }
+        }
+      },
+      "file": "python-native-armeabi-v7a.zip",
+      "sha256": "82a56886352e10b0d66da368f20a292b16cbde218df507ec223a4d257a5607dc",
+      "libraries": [
+        {
+          "path": "dynload/_csv.cpython-310.so",
+          "sha256": "a58b2f092e20313717bede030c674a8ffdfb0f31268ffe2b15e097e013eb2d8f",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_xxsubinterpreters.cpython-310.so",
+          "sha256": "908cf31ebff0a2064f6ef296dbf775eefec4e90dbe5d27b3b5cc430c6f24a74f",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_contextvars.cpython-310.so",
+          "sha256": "9865927b0911dada70257b550efe8b2e9234c6e307367ebe2545841ec1574439",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sqlite3.cpython-310.so",
+          "sha256": "09abb10e133b80a1ad9a50d6aa2e92afdd3f08e920899c1626f775ea4177ff81",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libsqlite3_python.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sha1.cpython-310.so",
+          "sha256": "86c3a06f875c99f53c136ec8aab7a8b8272684795fa067d4af1d6bed559e455e",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/math.cpython-310.so",
+          "sha256": "40edb639f84ff46a1a3cb6e7aade8d7b353eb25041cd79ad341d7173b8dabb4c",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_posixsubprocess.cpython-310.so",
+          "sha256": "2f71df9c9037d7b6ff3f143d5fa340a4c3fe7233d586954343db146562521431",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_ctypes.cpython-310.so",
+          "sha256": "e11680b8e581fbac5191b17e3cd1bcb6afa0f5a2911ec925b80a113e89022481",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            131072
+          ],
+          "needed": [
+            "libm.so",
+            "libdl.so",
+            "libpython3.10.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_heapq.cpython-310.so",
+          "sha256": "521e27dc962e46ebbfe5757ae3ef3a32cba8109a6b685da0a37297bd03c0960c",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_xxtestfuzz.cpython-310.so",
+          "sha256": "f74a6df3931609ef76d99ec8892071f366087bd3587179009cd9a7a7a2879743",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_opcode.cpython-310.so",
+          "sha256": "91d193b86931c7715d59c4f456f1856bd76af337f1c1a000547a4308d451e140",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_pickle.cpython-310.so",
+          "sha256": "20f2aa0fde565f33720db9697ee298e7386dc177cc7d83bd45b0e9f891361a23",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            98304
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_lsprof.cpython-310.so",
+          "sha256": "bbfe221151a4ce7f40dc710ed4a75d9337e0ca54ed2eedf1ec419862838ee554",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_struct.cpython-310.so",
+          "sha256": "19ec6d7bb048067aa7b0a46eebb72f7dba95248b693f70926083c0484fb35e0e",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_hk.cpython-310.so",
+          "sha256": "1ceeed7c7078f710ea9ee526e532f26297c5390d6144001fe8d464e8f01cede2",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            163840
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/cmath.cpython-310.so",
+          "sha256": "3bcb1aaa09ac73befb806e56a8d6047d2152c1875f17949dc731239d4814f013",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/syslog.cpython-310.so",
+          "sha256": "330ba97d1e9fb5dca86bac0ad1c121ef1a1010c1c5953de3c9dd2c5fc757162e",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_json.cpython-310.so",
+          "sha256": "819df3546959f086779b5ec6608791dde7c092df1da9bf026601c6f1c98d72bc",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_lzma.cpython-310.so",
+          "sha256": "05d64d970ab2ee5658c3cc0766a5f71a3814133bf88d30be47861df7462c530e",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            163840
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_md5.cpython-310.so",
+          "sha256": "89a44597fdf2014d1a5bdfc7b764e6df6ab5764718028c510f2266b689d15380",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_blake2.cpython-310.so",
+          "sha256": "e455ab7874b5afd45cc505ecc8bffbba8d1938abe1fe0861586f76eaf21ad421",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_socket.cpython-310.so",
+          "sha256": "146572b210961cc42c030f488597cd399934e7aca3c26659597de6a3129c3d20",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sha3.cpython-310.so",
+          "sha256": "a8fddaad8274e6b86a6c810edef3fe0a00f308d27e2f9fd7220eb49cb8e48f9b",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/termios.cpython-310.so",
+          "sha256": "2b4c0651b065d8528fc142257ef9860b83f0e0d3780b80b4332a7f0199ba004d",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_kr.cpython-310.so",
+          "sha256": "ca28a0d7c57c65e931ba348cac68f80eb5e72cb216ab3de9fbf43c9d4eb3ca6b",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            147456
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/pyexpat.cpython-310.so",
+          "sha256": "501b988147911ed4c0501272e46850323a11427eb0f77602ebe5793a6795dbca",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            180224
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/unicodedata.cpython-310.so",
+          "sha256": "9f3591e2d627833cdeaea2d4a242f0d138a1af2a9cde75725585036a9fe487c0",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            1114112
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/audioop.cpython-310.so",
+          "sha256": "3773689b28d3ba1e4c4f0841577e4b27a30a7a3925ba9692d967d5b26c7c6c91",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_zoneinfo.cpython-310.so",
+          "sha256": "16f03652753a1511ba62895be080c3f2fa429c616bc6bca718ddcfe825399837",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_queue.cpython-310.so",
+          "sha256": "bfc41155d049a0c5b5ada0dba68113d836e9769055039b994e4823a6ccd46566",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/resource.cpython-310.so",
+          "sha256": "c711b96f1df9ed3d584b1e9b054bd01238fb2d198f50c42a916f10f83526af1f",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_hashlib.cpython-310.so",
+          "sha256": "f20ef51ddba8fc226f3c26c01fb7da34e09cec6d0011369ced8f0104631ed225",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libssl_python.so",
+            "libcrypto_python.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_elementtree.cpython-310.so",
+          "sha256": "47a2d80608dddcd7f239e500f4cd5d2c186f8e291dbec62e95a4af8ff63116d0",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_jp.cpython-310.so",
+          "sha256": "d4ae83682247e25b29dd9fd9cc8791365e49a8b357ff1d9fd1d1f80ab95978d4",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            245760
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_random.cpython-310.so",
+          "sha256": "e0cff9287f953007b8566c864016ac596b2ffbae2d0903700ae230611dd7c4ce",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/mmap.cpython-310.so",
+          "sha256": "8af47ca3b8e62533344e6ea95dae5eaf935fa18c1e7cce55ce3c645a8451ebaa",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_cn.cpython-310.so",
+          "sha256": "43cae41936096332aae2469da356247ad9d73a02b7765d85c9be9084666015da",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            147456
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sha256.cpython-310.so",
+          "sha256": "9e3fead0ee456cc1048b8cf3ce199745869012da4f6fea0c5936b8f16b5a14a3",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_bisect.cpython-310.so",
+          "sha256": "078d8144953bc77e15eb0374b8e791e406148d2674397e3ee901466d4fa3b9ed",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_multibytecodec.cpython-310.so",
+          "sha256": "59118d22ef096fb7d46fc96073f6a274c54d4d9c898fba8f3a9956cc4d54d687",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_datetime.cpython-310.so",
+          "sha256": "8042cb684e028c1c900b99a6dd6b109163f69d7730fc4cc119857f3e32408bee",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/xxlimited.cpython-310.so",
+          "sha256": "efc5b60b7f597f838f44617c419aa55ade8e1a4d68ec7aa6a5e557a6fa97066a",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_iso2022.cpython-310.so",
+          "sha256": "ec8d8a70d0ef4ead46076832503a75dcb606da8392169b26b60a14b872bca2de",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_asyncio.cpython-310.so",
+          "sha256": "ded4950569b32ddc39ec082443395d58b1856d3f6ea81c4f12a3e1be1990b659",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            65536
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/zlib.cpython-310.so",
+          "sha256": "98b60cc410bd5a3a842cfa030f764acc136ae60a6a4575a97a5606da169daaff",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libz.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_decimal.cpython-310.so",
+          "sha256": "e4762dce7244399b70b058e0b6a5691c6b6b5f3747c524a16d305dd4b81b9129",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            229376
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_statistics.cpython-310.so",
+          "sha256": "fd56e0bcdaa0f4910f44ab8c88a160e42032b2c56782185a1033fc19073fd0aa",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/fcntl.cpython-310.so",
+          "sha256": "1d84cc9e2709d1da265d516cf27058ef95363c17c3ad447a6378e1442c0a6824",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/ossaudiodev.cpython-310.so",
+          "sha256": "6342f7876e3c8a8b995e1fd5a4ca458639f9cce6379c9a127c547a1f54f691b8",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_multiprocessing.cpython-310.so",
+          "sha256": "615cf36448b9b7ea42b1811714a6b92c1a8afeecdabec03b6efef0770d007c7b",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_sha512.cpython-310.so",
+          "sha256": "01fa7579aff097a394c31d78687a03b1f40203c5b861679eec6f5ba5fa72b494",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/xxlimited_35.cpython-310.so",
+          "sha256": "dfa815c4891416574642f5cadfaeec2d511a87d664d54c009a5ad73813b739f6",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/binascii.cpython-310.so",
+          "sha256": "c75135c873abe472f46c2cd7daca8442bcda7f0a340669e36c26da9588b280ee",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libz.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_ssl.cpython-310.so",
+          "sha256": "91de5944d68847aa66734b759a043c1dce7d0dbe37241a75201140035da5da06",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            163840
+          ],
+          "needed": [
+            "libm.so",
+            "libssl_python.so",
+            "libcrypto_python.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_codecs_tw.cpython-310.so",
+          "sha256": "1e32921db7c11d0f55598fb187f0a544b28e8f751c29bc456f516566e164b3e1",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            114688
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/select.cpython-310.so",
+          "sha256": "a3afc1e76ee8891f539b9b15ece1ac23662d7510b32686f38554daaa2c2e203e",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/_bz2.cpython-310.so",
+          "sha256": "9c3771052d83cb43431c7b232de67d7545e7ce77343ec9293f6cbd129617fd24",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            81920
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "dynload/array.cpython-310.so",
+          "sha256": "4647dd299284dddb8d4613e0c000efa1f12b5098fe4721e8f9cbaa8a73390f5a",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            49152
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libcrypto_chaquopy.so",
+          "sha256": "4dbb0ee63ecf07455815ba06598f7ea0153eca5afaa88a7dd12228bdf56e5b18",
+          "loadAlignment": [
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libcrypto_python.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libssl_chaquopy.so",
+          "sha256": "c2be8ce6d5c2f4506ad090d88454af5b5430c06bd6468a17d6730e52c0083083",
+          "loadAlignment": [
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libssl_python.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libcrypto_python.so",
+          "sha256": "661000a204330af222603b5f492a52c0103a0ceb2019d281355f30c7f01e4a71",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            2719744
+          ],
+          "needed": [
+            "libm.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libsqlite3_python.so",
+          "sha256": "d8cd6b7bcd861dc1c3812048f091a8b5483d748495ed9582b520c057b88eb913",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            802816
+          ],
+          "needed": [
+            "libm.so",
+            "libz.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libpython3.10.so",
+          "sha256": "8caee4b8ccfbe03d2fa2c2b3783c13c8521f18ff0459e94879d4fe5b8bf24aaf",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            2146304
+          ],
+          "needed": [
+            "libm.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libssl_python.so",
+          "sha256": "972f19464cf1df92ed26d717f731aa0e1c9f034dfdd4e511539f2a510144f10d",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            622592
+          ],
+          "needed": [
+            "libm.so",
+            "libcrypto_python.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libsqlite3_chaquopy.so",
+          "sha256": "c7b40fd206cce733709b7f7c81c0f4ba3f0c9655899fa6c75ac18b4b7896a817",
+          "loadAlignment": [
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libsqlite3_python.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libpython3.so",
+          "sha256": "3df5adaf2f1c573f4084436a838b29bd172bcb64eaf4a6deb5f081987be02e77",
+          "loadAlignment": [
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            32768
+          ],
+          "needed": [
+            "libm.so",
+            "libpython3.10.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "jni/armeabi-v7a/libchaquopy_java.so",
+          "sha256": "db51edc7ceb72056686ab916f60e6f09b3f622deb220c2624e825ebf0d63309c",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            131072
+          ],
+          "needed": [
+            "libpython3.10.so",
+            "liblog.so",
+            "libm.so",
+            "libdl.so",
+            "libc.so"
+          ]
+        },
+        {
+          "path": "bridge/chaquopy.so",
+          "sha256": "04376c603323d9ad3d30cd7a512e05339d859d831a8b33eafe1bcca3b49b4ccf",
+          "loadAlignment": [
+            16384,
+            16384,
+            16384
+          ],
+          "relroEnd": [
+            557056
+          ],
+          "needed": [
+            "libpython3.10.so",
+            "libdl.so",
+            "libandroid.so",
+            "libm.so",
+            "libc.so"
+          ]
+        }
+      ]
+    }
+  }
+}

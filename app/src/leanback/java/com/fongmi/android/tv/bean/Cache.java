@@ -35,6 +35,10 @@ public class Cache {
         return filters == null ? Collections.emptyList() : filters;
     }
 
+    public static boolean contains(String typeId) {
+        return get().cache.containsKey(typeId);
+    }
+
     public static List<Filter> copy(String typeId) {
         List<Filter> filters = get().cache.get(typeId);
         if (filters == null) return Collections.emptyList();

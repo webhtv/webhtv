@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- 只用已在主题里赋过值的资源：webhtvColor* 里有一批属性只有声明、没有赋值，
+         ?attr 解析不到会静默退化成透明，面板就只剩一圈描边（看起来像空心外框）。 -->
+    <solid android:color="@color/webhtv_reader_overlay_bg" />
+    <corners android:radius="20dp" />
+    <stroke
+        android:width="1dp"
+        android:color="@color/white_20" />
+</shape>
