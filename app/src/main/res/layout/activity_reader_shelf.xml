@@ -142,6 +142,80 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- 来源筛选：全部 / 本地 / 书源 / 站源。清空本地书就是「筛本地 → 全选 → 删除」。 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="20dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:id="@+id/filter_all"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:background="@drawable/selector_reader_chip"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="@string/reader_shelf_source_all"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/filter_local"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/selector_reader_chip"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="@string/reader_shelf_source_local"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/filter_legado"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/selector_reader_chip"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="@string/reader_shelf_source_legado"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/filter_site"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/selector_reader_chip"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="@string/reader_shelf_source_site"
+            android:textColor="?attr/webhtvColorOnWallpaper"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/shelf_count"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="end"
+            android:textColor="?attr/webhtvColorOnWallpaperVariant"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"

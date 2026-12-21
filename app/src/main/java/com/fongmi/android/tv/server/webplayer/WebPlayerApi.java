@@ -98,6 +98,17 @@ public class WebPlayerApi implements Process {
     private static final String LOG = PATH + "/log";
     /** 网页端历史/收藏：存手机端，按令牌隔离，换浏览器或换访问 IP 不会丢。 */
     private static final String LIBRARY = PATH + "/library";
+    /** 网页端书架：列 App 书架里的书，并按章取正文/图片（站源书现场调 playerContent）。 */
+    private static final String BOOKS = PATH + "/books";
+    private static final String BOOK = PATH + "/book";
+    /** 网页端阅读页的「章内滚动位置」：按令牌 + 书 id 存，回到同一章时从原位置接着读。 */
+    private static final String PROGRESS = PATH + "/progress";
+    /** 前端入口能力位：书架空 / SMB 离线时前端把按钮藏掉，而不是让人点了报错。 */
+    private static final String FEATURES = PATH + "/features";
+    /** 网页端直接浏览站源时，按「站点 + 剧集地址」解析一条阅读内容（小说正文 / 漫画图片）。 */
+    private static final String READ = PATH + "/read";
+    /** 令牌分区偏好里存网页端阅读进度的键（不进 STORE_KEYS，避免被通用 store 接口覆盖）。 */
+    private static final String READER_PROGRESS = "reader_progress";
     /** 网页端设置/站点/倍速等：同样按令牌隔离。 */
     private static final String STORE = PATH + "/store";
     private static final String STORE_PREF = "webplayer_store_";
@@ -156,6 +167,11 @@ public class WebPlayerApi implements Process {
             if (EPISODE.equals(url)) return episode(session);
             if (LOG.equals(url)) return clientLog(session);
             if (LIBRARY.equals(url)) return library(session, files, token);
+            if (FEATURES.equals(url)) return features();
+            if (READ.equals(url)) return read(session);
+            if (BOOKS.equals(url)) return books(token);
+            if (BOOK.equals(url)) return book(session, token);
+            if (PROGRESS.equals(url)) return progressSave(session, token);
             if (STORE.equals(url)) return store(session, files, token);
             if (STREAM.equals(url)) return stream(session);
             if (CENC.equals(url)) return cenc(session);
@@ -915,6 +931,14 @@ public class WebPlayerApi implements Process {
         }
     }
 
+    private double parseDouble(String value, double fallback) {
+        try {
+            return Double.parseDouble(value == null ? "" : value.trim());
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
     /**
      * WebHome 站点：在手机端隐藏 WebView 里加载并执行广告过滤，再抓 DOM 源码。
      * 返回的是临时页面链接，不是源码本身；链接里的 pageId 与当前令牌绑定。
@@ -1504,6 +1528,12 @@ public class WebPlayerApi implements Process {
     private Response api(IHTTPSession session) throws IOException {
         // 直播和本地文件不走站点网关，直接由手机端出数据。
         String ac = session.getParms().get("ac");
+        // 网页端自己的来源屏蔽（只作用于网播，不改手机端的来源屏蔽）：
+        // 被屏蔽的站点既不出现在列表里，也不能靠手拼 URL 去调它的接口。
+        String requestKey = session.getParms().get("key");
+        if (WebPlayerSettings.isSiteBlocked(requestKey)) {
+            return json("{\"error\":\"该站点已在网播服务里被屏蔽\"}");
+        }
         // 站点记忆：网页端选站后存到手机端，换链接/换浏览器打开也能恢复上次的站点。
         if ("site".equals(ac)) {
             String site = session.getParms().get("site");
@@ -1533,6 +1563,7 @@ public class WebPlayerApi implements Process {
             ResponseBody body = upstream.body();
             String text = body == null ? "" : body.string();
             String mime = upstream.header("Content-Type", "application/json; charset=utf-8");
+            if ("config".equals(ac)) text = filterWebPlayerSites(text);
             SpiderDebug.log(TAG, "api %s -> %s in %sms bytes=%s", shortUrl(query), upstream.code(), System.currentTimeMillis() - start, text.length());
             Response response = NanoHTTPD.newFixedLengthResponse(status(upstream.code()), mime, text);
             response.addHeader("Cache-Control", "no-store");
@@ -2735,6 +2766,217 @@ public class WebPlayerApi implements Process {
     private void copy(okhttp3.Response upstream, Response response, String name) {
         String value = upstream.header(name);
         if (!TextUtils.isEmpty(value)) response.addHeader(name, value);
+    }
+
+    /** 书架列表：章节表按章单独取，这里只给书的元信息与进度。 */
+    /**
+     * 前端入口能力位。
+     *
+     * <ul>
+     *   <li>{@code books}：App 书架里有没有书。空书架时前端不显示「书架」按钮。</li>
+     *   <li>{@code smb}：本机分享在跑，或局域网里至少有一台已保存的 SMB 主机能连上。
+     *       全都不可达时不显示「SMB」按钮。</li>
+     * </ul>
+     */
+    private Response features() {
+        JsonObject body = new JsonObject();
+        body.addProperty("books", WebPlayerSettings.showsBooks() && hasBooks());
+        body.addProperty("smb", hasOnlineSmb());
+        Response response = json(body.toString());
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    /** 从 ac=config 的返回里剔掉网页端屏蔽的站点，其余字段原样保留。 */
+    private String filterWebPlayerSites(String text) {
+        try {
+            java.util.Set<String> blocked = WebPlayerSettings.blockedSites();
+            if (blocked.isEmpty() || TextUtils.isEmpty(text)) return text;
+            com.google.gson.JsonElement element = com.google.gson.JsonParser.parseString(text);
+            if (element == null || !element.isJsonObject()) return text;
+            com.google.gson.JsonObject root = element.getAsJsonObject();
+            JsonArray sites = root.getAsJsonArray("sites");
+            if (sites == null) return text;
+            JsonArray kept = new JsonArray();
+            for (int i = 0; i < sites.size(); i++) {
+                com.google.gson.JsonElement one = sites.get(i);
+                if (one == null || !one.isJsonObject()) {
+                    kept.add(one);
+                    continue;
+                }
+                com.google.gson.JsonObject site = one.getAsJsonObject();
+                String key = site.has("key") && site.get("key").isJsonPrimitive() ? site.get("key").getAsString() : "";
+                if (WebPlayerSettings.isSiteBlocked(key)) continue;
+                kept.add(site);
+            }
+            if (kept.size() == sites.size()) return text;
+            root.add("sites", kept);
+            SpiderDebug.log(TAG, "site filter hidden=%s keep=%s", sites.size() - kept.size(), kept.size());
+            return root.toString();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "site filter failed: %s", e.getMessage());
+            return text;
+        }
+    }
+
+    /**
+     * 站源阅读内容解析：网页端浏览站源时，点一条图集/小说条目先来这里问一次。
+     *
+     * <p>返回 {@code kind=novel|pics} 时前端进阅读页；返回空对象表示这条不是阅读内容，
+     * 前端按普通播放流程继续走。书架里的站源书走 /webplayer/book，两条路共用同一套解析。
+     */
+    private Response read(IHTTPSession session) {
+        String url = session.getParms().get("url");
+        if (TextUtils.isEmpty(url)) return jsonError(Response.Status.BAD_REQUEST, "缺少章节地址");
+        String key = session.getParms().get("key");
+        String flag = session.getParms().get("flag");
+        String title = session.getParms().get("title");
+        JsonObject body;
+        try {
+            body = WebPlayerBooks.chapter(key, flag, url, TextUtils.isEmpty(title) ? "" : title);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "read failed key=%s url=%s: %s", key, shortUrl(url), e.toString());
+            return jsonError(Response.Status.BAD_REQUEST, "这一章解析失败：" + e.getMessage());
+        }
+        if (!body.has("kind")) return json("{\"video\":true}");
+        Response response = json(body.toString());
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    private boolean hasBooks() {
+        try {
+            JsonArray list = WebPlayerBooks.list().getAsJsonArray("list");
+            return list != null && list.size() > 0;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "features books failed: %s", e.getMessage());
+            return false;
+        }
+    }
+
+    /** 本机分享算在线；远程主机按保存的地址逐个探活，任一可达即算局域网里有 SMB。 */
+    private boolean hasOnlineSmb() {
+        try {
+            if (!TextUtils.isEmpty(localShareHost())) return true;
+            String saved = App.get().getSharedPreferences("smb_hosts", 0).getString("saved", "{}");
+            com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
+            java.util.Set<String> hosts = object.keySet();
+            if (hosts.isEmpty()) return false;
+            boolean[] online = probeSmbHosts(hosts);
+            for (boolean one : online) if (one) return true;
+            return false;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "features smb failed: %s", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 书架列表 + 这个令牌自己的阅读进度。
+     *
+     * <p>网页端的阅读进度按令牌分区存（与播放历史同一套分区方式），既不进 App 书架记录，
+     * 也不跨令牌共享：另一个浏览器/另一台设备拿到的令牌看到的是它自己的进度。
+     */
+    private Response books(String token) {
+        JsonObject root = WebPlayerBooks.list();
+        JsonArray list = root.getAsJsonArray("list");
+        JsonObject progress = readerProgress(token);
+        for (int i = 0; i < list.size(); i++) {
+            JsonObject item = list.get(i).getAsJsonObject();
+            String id = item.has("id") ? item.get("id").getAsString() : "";
+            if (!TextUtils.isEmpty(id) && progress.has(id)) {
+                try {
+                    item.addProperty("resume", progressChapter(progress.get(id)));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return json(root.toString());
+    }
+
+    /** 某一章的正文或图片；解析失败按 JSON 错误回，前端能直接显示原因。 */
+    private Response book(IHTTPSession session, String token) {
+        String id = session.getParms().get("id");
+        if (TextUtils.isEmpty(id)) return jsonError(Response.Status.BAD_REQUEST, "缺少书 id");
+        int chapter = (int) parseLong(session.getParms().get("chapter"), 0L);
+        JsonObject body;
+        try {
+            body = WebPlayerBooks.content(id, chapter);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "book error id=%s chapter=%d: %s", id, chapter, e.toString());
+            return jsonError(Response.Status.INTERNAL_ERROR, "解析失败");
+        }
+        com.google.gson.JsonElement error = body.get("error");
+        if (error != null && error.isJsonPrimitive()) return jsonError(Response.Status.BAD_REQUEST, error.getAsString());
+        // 只记这个令牌自己的进度，不碰 App 书架里的 lastChapter。
+        int current = body.has("current") ? body.get("current").getAsInt() : chapter;
+        // 读的就是上次那一章时，把章内滚动位置一并带回去，长章节不用又从头翻。
+        double scroll = savedScroll(token, id, current);
+        body.addProperty("scroll", scroll);
+        saveReaderProgress(token, id, current, scroll);
+        Response response = json(body.toString());
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    /** 章内滚动位置（0~1）：回到上次那一章时从原处接着读。 */
+    private Response progressSave(IHTTPSession session, String token) {
+        String id = session.getParms().get("id");
+        if (TextUtils.isEmpty(id)) return jsonError(Response.Status.BAD_REQUEST, "缺少书 id");
+        int chapter = (int) parseLong(session.getParms().get("chapter"), 0L);
+        double scroll = parseDouble(session.getParms().get("scroll"), 0d);
+        saveReaderProgress(token, id, Math.max(0, chapter), Math.max(0d, Math.min(1d, scroll)));
+        return json("{\"ok\":true}");
+    }
+
+    private double savedScroll(String token, String id, int chapter) {
+        try {
+            com.google.gson.JsonElement element = readerProgress(token).get(id);
+            // 老格式是纯章节号，没有滚动位置可用
+            if (element == null || !element.isJsonObject()) return 0d;
+            JsonObject entry = element.getAsJsonObject();
+            if (progressChapter(entry) != chapter) return 0d;
+            return entry.has("p") ? entry.get("p").getAsDouble() : 0d;
+        } catch (Throwable e) {
+            return 0d;
+        }
+    }
+
+    /** 进度条目老格式是纯章节号，新格式是 {c:章号, p:滚动比例}，两种都要能读。 */
+    private int progressChapter(com.google.gson.JsonElement entry) {
+        if (entry == null) return 0;
+        if (entry.isJsonPrimitive()) return entry.getAsInt();
+        if (!entry.isJsonObject()) return 0;
+        JsonObject object = entry.getAsJsonObject();
+        return object.has("c") ? object.get("c").getAsInt() : 0;
+    }
+
+    /** 令牌分区里的阅读进度：{书 id: 章节下标}。 */
+    private JsonObject readerProgress(String token) {
+        try {
+            String raw = storePrefs(token).getString(READER_PROGRESS, "");
+            if (TextUtils.isEmpty(raw)) return new JsonObject();
+            com.google.gson.JsonElement element = com.google.gson.JsonParser.parseString(raw);
+            return element != null && element.isJsonObject() ? element.getAsJsonObject() : new JsonObject();
+        } catch (Throwable e) {
+            return new JsonObject();
+        }
+    }
+
+    /** 只存这个令牌自己的进度，条目超过 60 本时清空重来，避免偏好无限膨胀。 */
+    private void saveReaderProgress(String token, String id, int chapter, double scroll) {
+        if (TextUtils.isEmpty(token) || TextUtils.isEmpty(id)) return;
+        try {
+            JsonObject progress = readerProgress(token);
+            if (progress.size() > 60) progress = new JsonObject();
+            JsonObject entry = new JsonObject();
+            entry.addProperty("c", Math.max(0, chapter));
+            entry.addProperty("p", Math.max(0d, Math.min(1d, scroll)));
+            progress.add(id, entry);
+            storePrefs(token).edit().putString(READER_PROGRESS, progress.toString()).apply();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "reader progress save failed id=%s: %s", id, e.toString());
+        }
     }
 
     private Response json(String text) {

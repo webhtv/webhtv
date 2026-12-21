@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>webhtv网页播放器</title>
-<link rel="stylesheet" href="/webplayer/assets/style.css?v=202612081420">
+<link rel="stylesheet" href="/webplayer/assets/style.css?v=202612212300">
 </head>
 <body>
 <div id="app">
@@ -13,6 +13,7 @@
         <button id="btnLive" class="ghost" title="直播频道">直播</button>
         <button id="btnFile" class="ghost" title="手机本地视频">本地</button>
         <button id="btnSmb" class="ghost" title="SMB 共享">SMB</button>
+        <button id="btnBooks" class="ghost" title="书架：手机端的小说与漫画">书架</button>
         <button id="btnHistory" class="ghost" title="播放历史">历史</button>
         <button id="btnFavorites" class="ghost" title="我的收藏">收藏</button>
         <button id="btnSettings" class="ghost" title="网页播放器设置">设置</button>
@@ -63,6 +64,19 @@
             <button id="nextPage" class="ghost">下一页</button>
         </div>
         <div id="detail" class="detail" hidden></div>
+        <div id="reader" class="reader" hidden>
+            <div class="reader-head">
+                <span id="readTitle" class="reader-title"></span>
+            </div>
+            <button id="readBackFloat" class="ghost reader-back-float" type="button" style="display:none">返回</button>
+            <div id="readBody" class="reader-body"></div>
+            <div id="readFoot" class="reader-foot">
+                <button id="readBack" class="ghost" type="button">返回</button>
+                <button id="readPrev" class="ghost" type="button">上一章</button>
+                <select id="readChapters" class="settings-select" title="选择章节"></select>
+                <button id="readNext" class="ghost" type="button">下一章</button>
+            </div>
+        </div>
     </main>
 
     <div id="player" class="player" hidden>
@@ -162,6 +176,6 @@
 <script src="/webplayer/assets/hls.min.js"></script>
 <script src="/webplayer/assets/flv.min.js"></script>
 <script src="/webplayer/assets/mpegts.js"></script>
-<script src="/webplayer/assets/app.js?v=202612081600"></script>
+<script src="/webplayer/assets/app.js?v=202612212300"></script>
 </body>
 </html>

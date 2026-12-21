@@ -193,10 +193,11 @@ public final class ReaderBookStore {
         if (snapshot != null) write(snapshot);
     }
 
-    public synchronized List<ReaderBook> recent(int limit) {
+    /** 全量书架，按更新时间倒序；不做数量截断（书架里有多少本就给多少本）。 */
+    public synchronized List<ReaderBook> all() {
         List<ReaderBook> list = books();
         Collections.sort(list, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
-        return list.subList(0, Math.min(limit, list.size()));
+        return list;
     }
 
     static class StoreData {

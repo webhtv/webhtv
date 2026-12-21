@@ -3533,10 +3533,24 @@
     <string name="reader_shelf_import_none">沒有匯入任何書</string>
     <string name="reader_shelf_import_result">已匯入 %1$d 本，共 %2$d 章</string>
     <string name="reader_shelf_import_failed">匯入失敗：%1$s</string>
+<string name="reader_shelf_pick_title">選擇要匯入的內容</string>
+<string name="reader_shelf_pick_import">匯入</string>
+<string name="reader_shelf_pick_select_all">全選</string>
+<string name="reader_shelf_pick_clear_all">清除</string>
+<string name="reader_shelf_pick_cancel">取消</string>
+<string name="reader_shelf_pick_empty">尚未選擇任何內容</string>
     <string name="home_reader">書架</string>
     <string name="reader_source_more">載入更多</string>
     <string name="reader_source_add">加入書架</string>
     <string name="reader_source_loading_book">正在載入書籍…</string>
     <string name="reader_source_in_shelf">已在書架中</string>
     <string name="reader_source_loading">正在讀取書源…</string>
+    <string name="reader_shelf_source_all">全部</string>
+    <string name="reader_shelf_source_local">本機</string>
+    <string name="reader_shelf_source_legado">書源</string>
+    <string name="reader_shelf_source_site">站源</string>
+    <string name="reader_shelf_total">共 %1$d 本</string>
+    <string name="reader_shelf_type_local">本機</string>
+    <string name="reader_shelf_type_legado">書源</string>
+    <string name="reader_shelf_type_site">站源</string>
 </resources>

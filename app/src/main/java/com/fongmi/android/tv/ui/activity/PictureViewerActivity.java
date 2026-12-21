@@ -9,7 +9,6 @@ import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -97,8 +96,6 @@ public class PictureViewerActivity extends AppCompatActivity {
     private final Runnable hideBarRunnable = () -> setBarVisible(false);
 
     private ExecutorService executor;
-    private static final long DOUBLE_KEY_WINDOW = 400;
-    private long lastCenterKeyAt;
     private ViewPager2 pager;
     private PageAdapter adapter;
     private TextView counter;
@@ -239,9 +236,13 @@ public class PictureViewerActivity extends AppCompatActivity {
             }
         });
         root.addView(pager);
-        bar = buildBar();
-        bar.setVisibility(View.GONE);
-        root.addView(bar);
+        // 电视端不设控制栏：遥控器没有悬浮工具栏的习惯，保存按钮也按不到，
+        // 全屏看图只留「单击放大 / 还原 + 上下键翻张」，界面更干净。
+        bar = Util.isLeanback() ? null : buildBar();
+        if (bar != null) {
+            bar.setVisibility(View.GONE);
+            root.addView(bar);
+        }
         root.addView(buildCounter());
         return root;
     }
@@ -268,14 +269,9 @@ public class PictureViewerActivity extends AppCompatActivity {
         label.setLayoutParams(labelParams);
         layout.addView(label);
 
-        if (!Util.isLeanback()) layout.addView(buildAction(R.string.detail_image_rotate, v -> toggleOrientation()));
+        layout.addView(buildAction(R.string.detail_image_rotate, v -> toggleOrientation()));
         barSave = buildAction(R.string.detail_image_save, v -> saveCurrent());
         layout.addView(barSave);
-        if (Util.isLeanback()) {
-            barSave.setFocusable(true);
-            barSave.setFocusableInTouchMode(true);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) barSave.setDefaultFocusHighlightEnabled(false);
-        }
         return layout;
     }
 
@@ -331,22 +327,19 @@ public class PictureViewerActivity extends AppCompatActivity {
     }
 
     /**
-     * 电视端没有触摸，双击缩放用遥控器「双击 OK」：两次 OK 间隔在 400ms 内即视为双击，
-     * 在放大与整图之间切换；单击 OK 仍然走 pager 的默认处理（不出工具栏，保持原行为）。
+     * 电视端单击 OK 就在放大与整图之间切换，不再要求连按两次；
+     * 长按产生的重复事件忽略，避免一次按压连续切换。
      */
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
-            long now = SystemClock.uptimeMillis();
-            if (now - lastCenterKeyAt <= DOUBLE_KEY_WINDOW) {
-                lastCenterKeyAt = 0;
+        if (Util.isLeanback() && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)) {
+            if (event.getRepeatCount() == 0) {
                 ZoomImageView image = currentZoomImage();
                 if (image != null) {
                     image.toggleZoom();
                     return true;
                 }
             }
-            lastCenterKeyAt = now;
         }
         return super.onKeyDown(keyCode, event);
     }
@@ -357,13 +350,6 @@ public class PictureViewerActivity extends AppCompatActivity {
         if (!(child instanceof RecyclerView)) return null;
         RecyclerView.ViewHolder holder = ((RecyclerView) child).findViewHolderForAdapterPosition(current);
         return holder instanceof PageHolder ? ((PageHolder) holder).image : null;
-    }
-
-    /** 电视端把焦点交给保存按钮时也要把工具栏亮出来。 */
-    private void showBar() {
-        if (bar == null) return;
-        handler.removeCallbacks(hideBarRunnable);
-        setBarVisible(true);
     }
 
     private void updateCounter(int position) {
@@ -493,25 +479,11 @@ public class PictureViewerActivity extends AppCompatActivity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (Util.isLeanback() && KeyUtil.isActionDown(event) && !pages.isEmpty()) {
             if (KeyUtil.isUpKey(event)) {
-                if (bar != null && bar.hasFocus()) return super.dispatchKeyEvent(event);
                 move(-1);
                 return true;
             }
             if (KeyUtil.isDownKey(event)) {
-                if (bar != null && bar.hasFocus()) {
-                    if (pager != null) pager.requestFocus();
-                    return true;
-                }
                 move(1);
-                return true;
-            }
-            if (KeyUtil.isLeftKey(event)) {
-                showBar();
-                if (barSave != null) barSave.requestFocus();
-                return true;
-            }
-            if (KeyUtil.isEnterKey(event) && (bar == null || !bar.hasFocus())) {
-                toggleBar();
                 return true;
             }
         }
@@ -543,7 +515,8 @@ public class PictureViewerActivity extends AppCompatActivity {
             ZoomImageView image = new ZoomImageView(parent.getContext());
             image.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             image.setBackgroundColor(Color.BLACK);
-            image.setOnTap(PictureViewerActivity.this::toggleBar);
+            if (Util.isLeanback()) image.setTapTogglesZoom(true);
+            else image.setOnTap(PictureViewerActivity.this::toggleBar);
             cell.addView(image);
 
             ProgressBar progress = new ProgressBar(parent.getContext());

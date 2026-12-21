@@ -460,6 +460,14 @@ public class WebReaderActivity extends AppCompatActivity {
         webView.loadUrl("file:///android_asset/reader.html");
         // 兜底：WebView 迟迟不回调时也要放开占位层，不能让它永久遮挡页面
         loading.postDelayed(this::hideLoading, 8000);
+        // 页面根本没起来（WebView 渲染进程被系统回收/崩溃）时，屏幕上只剩一张空白纸、
+        // JS 也死了，返回键会卡在这里只能杀进程。这种情况直接提示并退出。
+        loading.postDelayed(() -> {
+            if (isFinishing() || isDestroyed() || pageFinished) return;
+            SpiderDebug.log(TAG, "reader page never finished, exit");
+            ReaderToast.show(this, "阅读页加载失败，已退出");
+            finish();
+        }, 15000);
     }
 
     /**
@@ -482,26 +490,85 @@ public class WebReaderActivity extends AppCompatActivity {
         });
     }
 
+    /** 一次 evaluateJavascript 的传参上限：正文整份塞进去会连回执都收不到（log 里 len=747300 之后断掉）。 */
+    private static final int INJECT_DIRECT_LIMIT = 160 * 1024;
+    /** 分块大小：每块 128KB，跨进程安全，一本 0.7MB 的书也就 6 个来回。 */
+    private static final int INJECT_CHUNK_SIZE = 128 * 1024;
+
     private void inject(String json) {
         if (webView == null) return;
         try {
             // 用 typeof 探测模板函数是否就绪，回执写日志：区分「注入没发生」和「注入了但渲染失败」
             json = jsSafe(json);
-            String js = "(function(){try{"
-                    + "if(typeof window.__injectReader!=='function') return 'no-fn';"
-                    + "window.__injectReader(" + json + ");"
-                    + "var r=document.getElementById('reader');"
-                    + "return 'ok children='+(r?r.children.length:-1)+' theme='+document.body.className;"
-                    + "}catch(e){return 'err '+e;}})()";
             SpiderDebug.log(TAG, "inject len=%d head=%s", json.length(), json.substring(0, Math.min(160, json.length())));
-            webView.evaluateJavascript(js, value -> {
-                SpiderDebug.log(TAG, "injectResult %s", value);
-                afterInject();
-            });
+            if (json.length() > INJECT_DIRECT_LIMIT) injectChunked(json);
+            else injectDirect(json);
         } catch (Throwable e) {
             SpiderDebug.log(TAG, e);
             hideLoading();
         }
+    }
+
+    /** 常规尺寸：整份 JSON 作为对象字面量一次注入（行为与以前完全一致）。 */
+    private void injectDirect(String json) {
+        String js = "(function(){try{"
+                + "if(typeof window.__injectReader!=='function') return 'no-fn';"
+                + "window.__injectReader(" + json + ");"
+                + "var r=document.getElementById('reader');"
+                + "return 'ok children='+(r?r.children.length:-1)+' theme='+document.body.className;"
+                + "}catch(e){return 'err '+e;}})()";
+        webView.evaluateJavascript(js, value -> {
+            SpiderDebug.log(TAG, "injectResult %s", value);
+            afterInject();
+        });
+    }
+
+    /**
+     * 大章节：正文切块逐次送进 window.__rcChunks，最后只传元信息让模板拼回完整 data 再渲染。
+     *
+     * <p>模板侧的渲染函数没有任何改动，只是换了一条传输通道。
+     */
+    private void injectChunked(String json) {
+        String meta;
+        String content;
+        try {
+            JSONObject data = new JSONObject(json);
+            content = data.optString("content", "");
+            data.put("content", "");
+            meta = data.toString();
+            SpiderDebug.log(TAG, "injectChunked meta=%d content=%d", meta.length(), content.length());
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "injectChunked parse failed, fallback direct: %s", e.toString());
+            injectDirect(json);
+            return;
+        }
+        // 逐块串行推进（上一块的回执到了再发下一块），块序天然稳定，不会把正文接乱。
+        webView.evaluateJavascript("window.__rcChunks=[];", v -> pushChunk(content, 0, meta));
+    }
+
+    private void pushChunk(String content, int from, String meta) {
+        if (webView == null || isFinishing() || isDestroyed()) return;
+        if (from >= content.length()) {
+            renderChunked(meta);
+            return;
+        }
+        String part = content.substring(from, Math.min(content.length(), from + INJECT_CHUNK_SIZE));
+        webView.evaluateJavascript("window.__rcChunks.push(" + jsSafe(JSONObject.quote(part)) + ");",
+                v -> pushChunk(content, from + part.length(), meta));
+    }
+
+    private void renderChunked(String meta) {
+        if (webView == null) return;
+        String js = "(function(){try{"
+                + "if(typeof window.__injectChunks!=='function') return 'no-fn';"
+                + "var r=window.__injectChunks(" + jsSafe(JSONObject.quote(meta)) + ");"
+                + "var rd=document.getElementById('reader');"
+                + "return r+' children='+(rd?rd.children.length:-1)+' theme='+document.body.className;"
+                + "}catch(e){return 'err '+e;}})()";
+        webView.evaluateJavascript(js, value -> {
+            SpiderDebug.log(TAG, "injectResult %s", value);
+            afterInject();
+        });
     }
 
     /**
@@ -795,6 +862,8 @@ public class WebReaderActivity extends AppCompatActivity {
             }
             data.put("content", content);
             data.put("restore", restoreAnchor > 0);
+            SpiderDebug.log(TAG, "readerBookJson id=%s format=%s chapters=%d at=%d content=%d",
+                    book.id, book.format, book.chapterCount(), safe, content.length());
             return data.toString();
         } catch (Throwable e) {
             SpiderDebug.log(TAG, e);
@@ -2234,9 +2303,23 @@ public class WebReaderActivity extends AppCompatActivity {
             confirmExit();
             return;
         }
+        // 页面渲染卡住/WebView 已崩时，evaluateJavascript 的回调可能永远不来，
+        // 以前就直接卡在阅读页出不去。这里给一个超时兜底：JS 不回话也照常退出。
+        final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        final boolean[] answered = new boolean[]{false};
+        Runnable fallback = () -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            SpiderDebug.log(TAG, "readerBack timeout, exit directly");
+            confirmExit();
+        };
+        handler.postDelayed(fallback, 600);
         webView.evaluateJavascript(
                 "(function(){try{return !!(window.readerHandleBack&&window.readerHandleBack())}catch(e){return false}})()",
                 value -> {
+                    if (answered[0]) return;
+                    answered[0] = true;
+                    handler.removeCallbacks(fallback);
                     // evaluateJavascript 返回的是 JSON 字面量，布尔 true 会带引号（"true"）。
                     // 直接和 "true" 比较永远不成立，导致有浮层时也退出阅读。
                     String result = value == null ? "" : value.replace("\"", "").trim();

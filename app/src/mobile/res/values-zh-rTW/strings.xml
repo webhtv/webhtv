@@ -48,6 +48,11 @@
     <string name="web_player_disable">停止服務</string>
     <string name="web_player_keep_hint">開啟期間狀態列常駐一則通知，並保持網路喚醒，切到背景也不會中斷。</string>
     <string name="web_player_off_hint">請先開啟服務，同一區域網路內的瀏覽器才能開啟這些連結。</string>
+    <string name="web_player_show_books">網頁端展示書架</string>
+    <string name="web_player_block_sites">網頁端屏蔽來源</string>
+    <string name="web_player_block_sites_hint">勾選的站點不會出現在網頁播放器裡；手機端自己的來源屏蔽不受影響。</string>
+    <string name="web_player_block_sites_empty">目前介面裡沒有可用站點</string>
+    <string name="web_player_block_sites_done">已在網頁端屏蔽 %1$d 個站點</string>
     <string name="config_download_start">開始下載接口…</string>
     <string name="config_download_success">接口已下載到 tvbox/api/%1$s/</string>
     <string name="config_download_failed">接口下載失敗：%1$s</string>

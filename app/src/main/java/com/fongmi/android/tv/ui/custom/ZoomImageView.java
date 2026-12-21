@@ -40,6 +40,8 @@ public class ZoomImageView extends AppCompatImageView {
     private float lastX;
     private float lastY;
     private Runnable onTap;
+    /** 电视端遥控器只有「点一下」：为 true 时单击就放大/还原，双击不再另做缩放。 */
+    private boolean tapTogglesZoom;
 
     public ZoomImageView(@NonNull Context context) {
         this(context, null);
@@ -54,6 +56,10 @@ public class ZoomImageView extends AppCompatImageView {
 
     public void setOnTap(Runnable onTap) {
         this.onTap = onTap;
+    }
+
+    public void setTapTogglesZoom(boolean tapTogglesZoom) {
+        this.tapTogglesZoom = tapTogglesZoom;
     }
 
     @Override
@@ -193,12 +199,18 @@ public class ZoomImageView extends AppCompatImageView {
 
         @Override
         public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
+            // 电视端：一次点击就是一次缩放，不留给「双击」这套触摸手势。
+            if (tapTogglesZoom) {
+                toggleZoom();
+                return true;
+            }
             if (onTap != null) onTap.run();
             return true;
         }
 
         @Override
         public boolean onDoubleTap(@NonNull MotionEvent e) {
+            if (tapTogglesZoom) return true;
             if (isZoomed()) {
                 applyCentered(baseScale);
                 scale = baseScale;
