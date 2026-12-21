@@ -1351,6 +1351,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             mController = mControllerFuture.get();
             getSeekView().setPlayer(mController);
             getSeekView().setSeekListener(new CustomSeekView.SeekListener() {
+                @Override public void onSeekStarted(long targetMs) { PlaybackActivity.this.onSeekStarted(targetMs); }
                 @Override public void onSeekStarted() { PlaybackActivity.this.onSeekStarted(); }
                 @Override public void onSeekDispatched() { PlaybackActivity.this.onSeekDispatched(); }
             });

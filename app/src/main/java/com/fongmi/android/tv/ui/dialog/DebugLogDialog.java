@@ -193,6 +193,21 @@ public final class DebugLogDialog extends BaseAlertDialog {
         dialog.show(manager, TAG);
     }
 
+    private static void open(FragmentActivity activity, String url) {
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            Notify.show(R.string.debug_log_no_browser);
+        }
+    }
+
+    private static void copy(FragmentActivity activity, String url) {
+        ClipboardManager manager = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (manager == null) return;
+        manager.setPrimaryClip(ClipData.newPlainText(activity.getString(R.string.setting_debug_log), url));
+        Notify.show(R.string.debug_log_url_copied);
+    }
+
     public static String summary(Context context) {
         if (!Setting.isDebugLog()) return context.getString(R.string.debug_log_state_off);
         long diskBytes = DebugLogStore.bytes();
