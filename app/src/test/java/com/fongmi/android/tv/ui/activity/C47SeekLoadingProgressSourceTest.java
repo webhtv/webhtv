@@ -19,10 +19,6 @@ import java.nio.file.Path;
  */
 public class C47SeekLoadingProgressSourceTest {
     private static final String BASE = "app/src/main/java/com/fongmi/android/tv/ui/activity/PlaybackActivity.java";
-    private static final String[] SOURCES = {
-            "app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java",
-            "app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java"};
-
     private static final String MOBILE =
             "app/src/mobile/java/com/fongmi/android/tv/ui/activity/VideoActivity.java";
     private static final String LEANBACK =
@@ -143,7 +139,8 @@ public class C47SeekLoadingProgressSourceTest {
             assertTrue(body(source, "private void showProgress()").contains("if (!canShowSeekProgress()) return;"));
             assertTrue(body(source, "private void hidePlaybackProgressIfStale()").contains("if (!canRevealPlaybackOnReady()) return;"));
             assertTrue(body(source, "protected void onControllerReadyReconciled()").contains("if (canRevealPlaybackOnReady()) showPlaybackContent();"));
-            int ready = source.indexOf("case Player.STATE_READY:", source.indexOf("protected void onStateChanged(int state)"));
+            int state = source.indexOf("protected void onStateChanged(int state)");
+            int ready = source.indexOf("case Player.STATE_READY:", state);
             int ended = source.indexOf("case Player.STATE_ENDED:", ready);
             assertTrue(path + " must find the READY branch", state >= 0 && ready > state && ended > ready);
 
@@ -211,6 +208,11 @@ public class C47SeekLoadingProgressSourceTest {
         int end = source.indexOf("\n    }", start + marker.length());
         assertTrue("cannot locate the end of " + marker, end > start);
         return source.substring(start, end);
+    }
+
+    /** 取一个方法体：{@code bodyToBrace} 的短名（上游测试沿用此名）。 */
+    private static String body(String source, String marker) {
+        return bodyToBrace(source, marker);
     }
 
     private static String read(String path) throws Exception {

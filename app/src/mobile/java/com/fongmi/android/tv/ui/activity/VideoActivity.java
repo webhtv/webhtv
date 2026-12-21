@@ -7547,6 +7547,9 @@ private void setupSeekPreview() {
         }
 
         if (!canShowSeekProgress()) return;
+        // seek 窗口开着时不能摘掉它的重判回调：那次 showProgress 属于 seek 自身，
+        // 回调是窗口唯一的收尾路径；窗口没开时顺手清掉上一轮的残留。
+        if (!mSeekProgressPending && mSeekProgressFallback != null) App.removeCallbacks(mSeekProgressFallback);
         mBinding.progress.getRoot().setVisibility(View.VISIBLE);
         if (mVod == null && shouldLoadTmdbDetail() && !mTmdbContentLoaded && !shouldRevealShellWhileLoading()) mBinding.progressLayout.showProgress();
         else if (mVod != null && !mBinding.progressLayout.isContent()) mBinding.progressLayout.showContent();
