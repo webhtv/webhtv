@@ -101,6 +101,12 @@
     <string name="danmaku_projection_offset_y">投影垂直偏移</string>
     <string name="danmaku_projection_transparency">投影透明度</string>
     <string name="danmaku_color_mode">顏色模式</string>
+    <string name="danmaku_rich_style">特效彈幕</string>
+    <string name="danmaku_rich_style_strength">樣式強度</string>
+    <string name="danmaku_rich_style_strength_static">靜態</string>
+    <string name="danmaku_rich_style_strength_local">局部微動</string>
+    <string name="danmaku_rich_style_strength_enhanced">流光增強</string>
+    <string name="danmaku_rich_style_ratio">帶框比例</string>
     <string name="danmaku_color_default">原色</string>
     <string name="danmaku_color_colorful">彩色</string>
     <string name="danmaku_color_gradient">漸層</string>

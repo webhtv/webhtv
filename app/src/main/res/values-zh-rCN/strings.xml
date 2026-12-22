@@ -105,6 +105,12 @@
     <string name="danmaku_color_colorful">彩色</string>
     <string name="danmaku_color_gradient">渐变</string>
     <string name="danmaku_color_override_hint">弹幕原始颜色将被忽略</string>
+    <string name="danmaku_rich_style">特效弹幕</string>
+    <string name="danmaku_rich_style_strength">样式强度</string>
+    <string name="danmaku_rich_style_strength_static">静态</string>
+    <string name="danmaku_rich_style_strength_local">局部微动</string>
+    <string name="danmaku_rich_style_strength_enhanced">流光增强</string>
+    <string name="danmaku_rich_style_ratio">带框比例</string>
     <string name="danmaku_auto">自动</string>
     <string name="danmaku_duration">滚动时间</string>
     <string name="danmaku_fixed_duration">固定显示时间</string>

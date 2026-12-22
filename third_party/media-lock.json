@@ -10,6 +10,10 @@
         "sha256": "bee18a1557a67d342a9af9873ef8f317b4201727801127995fcef7dff7186798"
       },
       {
+        "path": "third_party/patches/media3-danmaku-rich-styles.patch",
+        "sha256": "35b94fc35bdfba0f5c39c1f9f18bdfe7a684f1c710eb0a1b3c3c285c068fb9c1"
+      },
+      {
         "path": "third_party/patches/media3-dolby-vision-matroska.patch",
         "sha256": "dda4ab64ac9982377545d23fbcf864d9e9d9308d5be09f86d94efde43a994cce"
       },
@@ -129,9 +133,9 @@
       },
       {
         "coordinate": "androidx.media3:media3-ui-danmaku:1.11.0-alpha01-fongmi",
-        "aar_sha256": "86ea836add7d093aa4d12f54ffbf09ec57df8fc5c808210a6080802947fb5b7e",
-        "sources_sha256": "17a1fdaa50f9205e1285c08e328ee40974fabd5e43d421201f9aecd108797a66",
-        "reason": "C-TV-DANMAKU-COMPLETE: loaded-item immutable snapshot and source-clear generation semantics; only DanmakuController bytes and source were rebuilt; all unrelated classes and AAR entries preserved"
+        "aar_sha256": "2e73863e3e0f9a4539afba2cdc484738dd709e8307a99009fc9787095f6bec4a",
+        "sources_sha256": "1b69bd2ba2008587557fe38a4bc118dd25737abe838d67d56aec1fba0e9ce849",
+        "reason": "C-DANMAKU-RICH-STYLES-IMPL: retain live/snapshot baseline; native styled scroll layout and motion"
       }
     ],
     "upstream_repo": "https://github.com/FongMi/media.git",

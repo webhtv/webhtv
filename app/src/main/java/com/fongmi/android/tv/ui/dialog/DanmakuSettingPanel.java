@@ -38,7 +38,9 @@ final class DanmakuSettingPanel {
     private final LongConsumer timeOffsetListener = this::onTimeOffsetChanged;
     private int currentTab;
     private boolean released;
+    private final Runnable applyRichRatio = this::applyConfig;
     private boolean listenerRegistered;
+    private boolean richRatioPending;
 
     DanmakuSettingPanel(DialogDanmakuSettingBinding binding, @Nullable PlayerManager player) {
         this(binding, player, null);
@@ -70,6 +72,7 @@ final class DanmakuSettingPanel {
 
     void release() {
         if (released) return;
+        if (richRatioPending) applyConfig();
         released = true;
         if (listenerRegistered && player != null) {
             listenerRegistered = false;
@@ -96,8 +99,12 @@ final class DanmakuSettingPanel {
         setupFloat(appearance.projectionAlphaSlider, appearance.projectionAlphaValue, DanmakuSetting.getProjectionTransparency(), "%.2f", DanmakuSetting::putProjectionTransparency);
         setupChoice(DanmakuSetting.getStyleMode(), this::styleChipForMode, this::styleModeForChip, this::onStyleModeChanged, appearance.styleNone, appearance.styleShadow, appearance.styleStroke, appearance.styleProjection);
         setupChoice(DanmakuSetting.getColorMode(), this::colorChipForMode, this::colorModeForChip, this::onColorModeChanged, appearance.colorDefault, appearance.colorColorful, appearance.colorGradient);
+        setupSwitch(appearance.richStyleSwitch, DanmakuSetting.isRichStyleEnabled(), DanmakuSetting::putRichStyleEnabled, this::updateRichStyleControls);
+        setupChoice(DanmakuSetting.getRichStyleStrength(), this::richStyleStrengthChipForMode, this::richStyleStrengthModeForChip, DanmakuSetting::putRichStyleStrength, appearance.richStyleStrengthStatic, appearance.richStyleStrengthLocal, appearance.richStyleStrengthEnhanced);
+        setupInt(appearance.richStyleRatioSlider, appearance.richStyleRatioValue, DanmakuSetting.getRichStyleRatio(), this::percentText, DanmakuSetting::putRichStyleRatio);
         updateStyleSubSettings(DanmakuSetting.getStyleMode());
         updateColorOverrideHint(DanmakuSetting.getColorMode());
+        updateRichStyleControls();
         fontSelector.bind(appearance.fontGroup, DanmakuSetting.getFontKey());
     }
 
@@ -181,6 +188,7 @@ final class DanmakuSettingPanel {
         tintSlider(binding.appearance.projectionOffsetXSlider);
         tintSlider(binding.appearance.projectionOffsetYSlider);
         tintSlider(binding.appearance.projectionAlphaSlider);
+        tintSlider(binding.appearance.richStyleRatioSlider);
         tintSlider(binding.timing.timeOffsetSlider);
         tintSlider(binding.timing.durationSlider);
         tintSlider(binding.timing.fixedDurationSlider);
@@ -310,6 +318,34 @@ final class DanmakuSettingPanel {
         updateColorOverrideHint(mode);
     }
 
+    private void updateRichStyleControls() {
+        var appearance = binding.appearance;
+        boolean enabled = DanmakuSetting.isRichStyleEnabled();
+        float alpha = enabled ? 1f : 0.38f;
+        if (!enabled && (appearance.richStyleStrengthGroup.hasFocus() || appearance.richStyleRatioSlider.hasFocus())) {
+            appearance.richStyleSwitch.requestFocus();
+        }
+        appearance.richStyleStrengthLabel.setAlpha(alpha);
+        appearance.richStyleStrengthGroup.setAlpha(alpha);
+        appearance.richStyleStrengthGroup.setEnabled(enabled);
+        appearance.richStyleStrengthGroup.setDescendantFocusability(enabled ? ViewGroup.FOCUS_AFTER_DESCENDANTS : ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        applyChoiceEnabled(enabled, appearance.richStyleStrengthStatic, appearance.richStyleStrengthLocal, appearance.richStyleStrengthEnhanced);
+        appearance.richStyleRatioRow.setAlpha(alpha);
+        appearance.richStyleRatioSlider.setAlpha(alpha);
+        appearance.richStyleRatioSlider.setEnabled(enabled);
+        appearance.richStyleRatioSlider.setFocusable(enabled);
+        appearance.richStyleRatioSlider.setFocusableInTouchMode(enabled && Util.isLeanback());
+    }
+
+    private void applyChoiceEnabled(boolean enabled, TextView... choices) {
+        for (TextView choice : choices) {
+            choice.setEnabled(enabled);
+            choice.setClickable(enabled);
+            choice.setFocusable(enabled);
+            choice.setFocusableInTouchMode(false);
+        }
+    }
+
     private void updateDependentControls() {
         var density = binding.density;
         applyEnabled(density.maxScrollLinesRow, density.maxScrollLinesSlider, DanmakuSetting.isShowScroll() || DanmakuSetting.isShowReverse());
@@ -323,6 +359,10 @@ final class DanmakuSettingPanel {
     }
 
     private void applyConfig() {
+        if (richRatioPending) {
+            binding.appearance.richStyleRatioSlider.removeCallbacks(applyRichRatio);
+            richRatioPending = false;
+        }
         if (isPlayerAvailable()) player.setDanmakuConfig(DanmakuSetting.getConfig());
     }
 
@@ -356,6 +396,20 @@ final class DanmakuSettingPanel {
         return DanmakuConfig.COLOR_MODE_DEFAULT;
     }
 
+    private int richStyleStrengthChipForMode(int strength) {
+        var appearance = binding.appearance;
+        if (strength == DanmakuConfig.RICH_STRENGTH_STATIC) return appearance.richStyleStrengthStatic.getId();
+        if (strength == DanmakuConfig.RICH_STRENGTH_ENHANCED) return appearance.richStyleStrengthEnhanced.getId();
+        return appearance.richStyleStrengthLocal.getId();
+    }
+
+    private int richStyleStrengthModeForChip(int chipId) {
+        var appearance = binding.appearance;
+        if (chipId == appearance.richStyleStrengthStatic.getId()) return DanmakuConfig.RICH_STRENGTH_STATIC;
+        if (chipId == appearance.richStyleStrengthEnhanced.getId()) return DanmakuConfig.RICH_STRENGTH_ENHANCED;
+        return DanmakuConfig.RICH_STRENGTH_LOCAL_MOTION;
+    }
+
     private void setupFloat(Slider slider, TextView label, float value, String format, FloatSetter setter) {
         setupSlider(slider, label, value, sliderValue -> String.format(Locale.getDefault(), format, sliderValue), setter::set);
     }
@@ -375,10 +429,16 @@ final class DanmakuSettingPanel {
         SliderUtil.setValue(slider, clamped);
         label.setText(formatter.apply(clamped));
         slider.addOnChangeListener((source, value, fromUser) -> {
-            if (!fromUser || released) return;
+            if (!fromUser || released || !source.isEnabled()) return;
             setter.accept(value);
             label.setText(formatter.apply(value));
-            applyConfig();
+            // Persist every step, but coalesce continuous scrubbing to one reflow per frame.
+            if (source == binding.appearance.richStyleRatioSlider && source.isAttachedToWindow()) {
+                if (!richRatioPending) source.postOnAnimation(applyRichRatio);
+                richRatioPending = true;
+            } else {
+                applyConfig();
+            }
         });
     }
 
@@ -402,7 +462,7 @@ final class DanmakuSettingPanel {
         for (TextView choice : choices) {
             setChoiceSelected(choice, choice.getId() == selectedId);
             choice.setOnClickListener(view -> {
-                if (released) return;
+                if (released || !view.isEnabled()) return;
                 for (TextView item : choices) setChoiceSelected(item, item == view);
                 onChange.accept(modeForView.applyAsInt(view.getId()));
                 applyConfig();
@@ -417,6 +477,10 @@ final class DanmakuSettingPanel {
 
     private String linesText(int value) {
         return value == 0 ? binding.getRoot().getContext().getString(R.string.danmaku_auto) : String.valueOf(value);
+    }
+
+    private String percentText(int value) {
+        return String.format(Locale.getDefault(), "%d%%", value);
     }
 
     private int visibleIf(boolean condition) {

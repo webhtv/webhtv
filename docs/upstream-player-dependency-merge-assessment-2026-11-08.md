@@ -1,6 +1,6 @@
 # FongMi/TV 新提交合入评估（2026-11-08）
 
-- 特效弹幕自动混排与独立强度、比例：[C-DANMAKU-RICH-STYLES](C-DANMAKU-RICH-STYLES-research.md)（设计评审与离线示例，未改原生制品）。
+- 特效弹幕自动混排与独立强度、比例：[C-DANMAKU-RICH-STYLES](C-DANMAKU-RICH-STYLES-research.md)（设计评审与离线示例）→ [C-DANMAKU-RICH-STYLES-IMPL](C-DANMAKU-RICH-STYLES-IMPL-native.md)（双端设置、Media3 原生绘制与定向制品，默认关闭）。
 
 - DV7 独立轨误合并与 ON 硬解选择器窄修复：[C-DV7-REVIEW-FIX-20261220](C-DV7-REVIEW-FIX-20261220-pairing-and-hardware.md)；上游基线 `840f2027336a37bdc4e7878f190d6c44d1f62d28`，先修本工作树再供 dev1 合入。
 

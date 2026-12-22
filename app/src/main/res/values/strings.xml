@@ -107,6 +107,12 @@
     <string name="danmaku_color_colorful">Colorful</string>
     <string name="danmaku_color_gradient">Gradient</string>
     <string name="danmaku_color_override_hint">Original colors will be ignored</string>
+    <string name="danmaku_rich_style">Rich styles</string>
+    <string name="danmaku_rich_style_strength">Style strength</string>
+    <string name="danmaku_rich_style_strength_static">Static</string>
+    <string name="danmaku_rich_style_strength_local">Local motion</string>
+    <string name="danmaku_rich_style_strength_enhanced">Enhanced</string>
+    <string name="danmaku_rich_style_ratio">Framed ratio</string>
     <string name="danmaku_auto">Auto</string>
     <string name="danmaku_duration">Scroll duration</string>
     <string name="danmaku_fixed_duration">Fixed duration</string>

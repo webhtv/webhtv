@@ -55,6 +55,9 @@ public class DanmakuSetting {
     private static final int MAX_MAX_SCROLL_LINES = 20;
     private static final int MIN_MAX_FIXED_LINES = 0;
     private static final int MAX_MAX_FIXED_LINES = 10;
+    private static final int MIN_RICH_STYLE_RATIO = 0;
+    private static final int MAX_RICH_STYLE_RATIO = 100;
+    private static final int DEFAULT_RICH_STYLE_RATIO = 35;
 
     public static boolean isLoad() {
         return Prefers.getBoolean("danmaku_load");
@@ -135,6 +138,30 @@ public class DanmakuSetting {
 
     public static void putColorMode(int value) {
         Prefers.put("danmaku_color_mode", value);
+    }
+
+    public static boolean isRichStyleEnabled() {
+        return Prefers.getBoolean("danmaku_rich_style_enabled", false);
+    }
+
+    public static void putRichStyleEnabled(boolean value) {
+        Prefers.put("danmaku_rich_style_enabled", value);
+    }
+
+    public static int getRichStyleStrength() {
+        return Math.clamp(Prefers.getInt("danmaku_rich_style_strength", DanmakuConfig.RICH_STRENGTH_LOCAL_MOTION), DanmakuConfig.RICH_STRENGTH_STATIC, DanmakuConfig.RICH_STRENGTH_ENHANCED);
+    }
+
+    public static void putRichStyleStrength(int value) {
+        Prefers.put("danmaku_rich_style_strength", Math.clamp(value, DanmakuConfig.RICH_STRENGTH_STATIC, DanmakuConfig.RICH_STRENGTH_ENHANCED));
+    }
+
+    public static int getRichStyleRatio() {
+        return Math.clamp(Prefers.getInt("danmaku_rich_style_ratio", DEFAULT_RICH_STYLE_RATIO), MIN_RICH_STYLE_RATIO, MAX_RICH_STYLE_RATIO);
+    }
+
+    public static void putRichStyleRatio(int value) {
+        Prefers.put("danmaku_rich_style_ratio", Math.clamp(value, MIN_RICH_STYLE_RATIO, MAX_RICH_STYLE_RATIO));
     }
 
     public static float getShadowTransparency() {
@@ -449,6 +476,9 @@ public class DanmakuSetting {
         putProjectionOffsetY(config.projectionOffsetYMultiplier);
         putProjectionTransparency(config.projectionTransparency);
         putColorMode(config.colorMode);
+        putRichStyleEnabled(config.richStyleEnabled);
+        putRichStyleStrength(config.richStyleStrength);
+        putRichStyleRatio(config.richStyleRatio);
         putFontKey("");
     }
 
@@ -493,6 +523,9 @@ public class DanmakuSetting {
                 .setProjectionOffsetYMultiplier(getProjectionOffsetY())
                 .setProjectionTransparency(getProjectionTransparency())
                 .setColorMode(getColorMode())
+                .setRichStyleEnabled(isRichStyleEnabled())
+                .setRichStyleStrength(getRichStyleStrength())
+                .setRichStyleRatio(getRichStyleRatio())
                 .setDurationMs(getDurationMs())
                 .setFixedDurationMs(getFixedDurationMs())
                 .setMaxOnScreen(getMaxOnScreen())
