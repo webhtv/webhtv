@@ -182,8 +182,12 @@ public final class DanmakuRichStyleTest {
     }
 
     private static DanmakuView view() {
+        return view(1280);
+    }
+
+    private static DanmakuView view(int width) {
         DanmakuView view = new DanmakuView(RuntimeEnvironment.getApplication());
-        view.layout(0, 0, 1280, 520);
+        view.layout(0, 0, width, 520);
         view.start(0);
         view.pause();
         view.syncPosition(0);
@@ -191,11 +195,31 @@ public final class DanmakuRichStyleTest {
     }
 
     private static Bitmap frame(DanmakuView view, int timeMs) {
-        Bitmap bitmap = Bitmap.createBitmap(1280, 520, Bitmap.Config.ARGB_8888);
+        return frame(view, timeMs, 1280);
+    }
+
+    private static Bitmap frame(DanmakuView view, int timeMs, int width) {
+        Bitmap bitmap = Bitmap.createBitmap(width, 520, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         canvas.drawColor(0xff193247);
         view.syncPosition(timeMs);
         view.draw(canvas);
+        return bitmap;
+    }
+
+    private static Bitmap richFrame(DanmakuView view, Danmaku item, long elapsed, int occupiedMotionSlots) {
+        Bitmap bitmap = Bitmap.createBitmap(1280, 520, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(0xff193247);
+        // Occupied slots suppress only the sweep, not the enhanced border geometry.
+        ReflectionHelpers.setField(view, "activeRichMotionsThisFrame", occupiedMotionSlots);
+        ReflectionHelpers.callInstanceMethod(view, "drawRichDanmaku",
+                ReflectionHelpers.ClassParameter.from(Canvas.class, canvas),
+                ReflectionHelpers.ClassParameter.from(Danmaku.class, item),
+                ReflectionHelpers.ClassParameter.from(RichDanmakuStyle.class, ReflectionHelpers.getField(item, "richStyle")),
+                ReflectionHelpers.ClassParameter.from(float.class, 100f),
+                ReflectionHelpers.ClassParameter.from(float.class, 50f),
+                ReflectionHelpers.ClassParameter.from(long.class, elapsed));
         return bitmap;
     }
 
@@ -268,22 +292,67 @@ public final class DanmakuRichStyleTest {
             DanmakuConfig.Builder config = new DanmakuConfig.Builder().setDurationMs(5000).setTextSizeSp(30)
                     .setRichStyleRatio(100).setRichStyleEnabled(true).setScrollAreaRatio(1f);
             view.setConfig(config.build());
-            for (int i = 0; i < 5; i++) view.sendNow(comment("精彩片段" + i, 0xff55eef9, 0));
+            Danmaku first = comment("精彩片段0", 0xff55eef9, 0);
+            view.sendNow(first);
+            for (int i = 1; i < 5; i++) view.sendNow(comment("精彩片段" + i, 0xff55eef9, 0));
+            long visibleAt = Math.round(config.build().durationMs * width(first) / (1280f + width(first)));
             for (int strength = 0; strength <= 2; strength++) {
                 view.setConfig(config.setRichStyleStrength(strength).build());
-                Bitmap bitmap = frame(view, 1100);
+                int firstSweepTime = (int) (visibleAt + 200);
+                Bitmap bitmap = frame(view, firstSweepTime);
                 assertEquals(Integer.valueOf(strength), ReflectionHelpers.getField(view, "activeRichMotionsThisFrame"));
                 capture("motion" + strength, bitmap);
                 view.setPlaybackSpeed(1.5f);
-                assertTrue(bitmap.sameAs(frame(view, 1100)));
-                frame(view, 3300);
-                assertEquals(Integer.valueOf(0), ReflectionHelpers.getField(view, "activeRichMotionsThisFrame"));
+                assertTrue(bitmap.sameAs(frame(view, firstSweepTime)));
+                if (strength > DanmakuConfig.RICH_STRENGTH_STATIC) {
+                    long sweepWindow = strength == DanmakuConfig.RICH_STRENGTH_ENHANCED ? 1000L : 1200L;
+                    long sweepPeriod = strength == DanmakuConfig.RICH_STRENGTH_ENHANCED ? 2100L : 2300L;
+                    int secondSweepTime = (int) (visibleAt + sweepPeriod + 150);
+                    frame(view, secondSweepTime);
+                    assertEquals("motion repeats while the full frame remains visible for strength " + strength,
+                            Integer.valueOf(strength), ReflectionHelpers.getField(view, "activeRichMotionsThisFrame"));
+                    Bitmap still = richFrame(view, first, secondSweepTime, strength);
+                    Bitmap repeated = richFrame(view, first, secondSweepTime, 0);
+                    assertFalse("repeated sweep is visible without a border difference for strength " + strength,
+                            still.sameAs(repeated));
+                    frame(view, (int) (visibleAt + sweepWindow + 100));
+                    assertEquals("sweep leaves a visible quiet interval for strength " + strength,
+                            Integer.valueOf(0), ReflectionHelpers.getField(view, "activeRichMotionsThisFrame"));
+                }
             }
             view.seekTo(0);
-            frame(view, 1100);
+            frame(view, (int) (visibleAt + 200));
             assertEquals(0, view.getLiveStats().active);
         } finally {
             view.release();
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void finalSweepDoesNotStartUnlessItCanFinishBeforeExit() {
+        int[] strengths = {DanmakuConfig.RICH_STRENGTH_LOCAL_MOTION, DanmakuConfig.RICH_STRENGTH_ENHANCED};
+        float[] widths = {360f, 160f};
+        int[] finalCycleStarts = {4600, 6300};
+        for (int i = 0; i < strengths.length; i++) {
+            DanmakuView view = view(1920);
+            try {
+                DanmakuConfig.Builder config = new DanmakuConfig.Builder().setDurationMs(8000).setTextSizeSp(30)
+                        .setRichStyleRatio(100).setRichStyleEnabled(true).setScrollAreaRatio(1f)
+                        .setRichStyleStrength(strengths[i]);
+                view.setConfig(config.build());
+                Danmaku item = comment("Final sweep", 0xff55eef9, 0);
+                view.sendNow(item);
+                ReflectionHelpers.setField(item, "measuredWidth", widths[i]);
+
+                float visibleAt = 8000f * widths[i] / (1920f + widths[i]);
+                int partialSweepTime = Math.round(visibleAt + finalCycleStarts[i] + 100);
+                frame(view, partialSweepTime, 1920);
+                assertEquals("skip a sweep that cannot finish before the item leaves, strength " + strengths[i],
+                        Integer.valueOf(0), ReflectionHelpers.getField(view, "activeRichMotionsThisFrame"));
+            } finally {
+                view.release();
+            }
         }
     }
 
