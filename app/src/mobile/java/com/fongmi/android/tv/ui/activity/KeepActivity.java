@@ -137,11 +137,29 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     }
 
     private void onDelete() {
-        if (mAdapter.isDelete()) {
-            new WebHtvAlertDialogBuilder(this).setTitle(R.string.dialog_delete_record).setMessage(R.string.dialog_delete_keep).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.dialog_positive, (dialog, which) -> mAdapter.clear()).show();
+        if (mAdapter.isLock()) {
+            // 删除按钮在锁定模式下按下＝退出锁定、进入删除，两种模式互斥。
+            mAdapter.setLock(false);
+            if (mAdapter.getItemCount() > 0) mAdapter.setDelete(true);
+        } else if (mAdapter.isDelete()) {
+            new WebHtvAlertDialogBuilder(this).setTitle(R.string.dialog_delete_record).setMessage(R.string.dialog_delete_keep).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.dialog_positive, (dialog, which) -> clearAll()).show();
         } else if (mAdapter.getItemCount() > 0) {
             mAdapter.setDelete(true);
         }
+    }
+
+    private void onLock() {
+        if (mAdapter.getItems().isEmpty()) return;
+        if (mAdapter.isDelete()) mAdapter.setDelete(false);
+        mAdapter.setLock(!mAdapter.isLock());
+    }
+
+    /** 清空：跳过锁定项；跳过了几条就提示几条。 */
+    private void clearAll() {
+        int skipped = Keep.deleteUnlocked();
+        mAdapter.setDelete(false);
+        getKeep();
+        if (skipped > 0) Notify.show(getString(R.string.lock_clear_skipped, skipped));
     }
 
     private void loadConfig(Config config, Keep item) {
@@ -185,7 +203,18 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     }
 
     @Override
+    public void onItemLock(Keep item) {
+        item.setLocked(!item.isLocked());
+        item.save();
+        mAdapter.notifyDataSetChanged();
+    }
+
+    @Override
     public void onItemDelete(Keep item) {
+        if (item.isLocked()) {
+            Notify.show(getString(R.string.toast_unlock_first));
+            return;
+        }
         mAdapter.remove(item.delete(), () -> {
             // 状态由 BaseDiffAdapter 的 setOnCountChanged 钩子统一驱动，这里不再手写——
             // 「手写」正是此前漏掉删除全部那条路径的原因。
@@ -196,6 +225,7 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
 
     @Override
     public boolean onLongClick() {
+        if (mAdapter.isLock()) mAdapter.setLock(false);
         mAdapter.setDelete(!mAdapter.isDelete());
         return true;
     }
@@ -211,12 +241,14 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
         if (item.getItemId() == android.R.id.home) onBackInvoked();
         else if (item.getItemId() == R.id.delete) onDelete();
         else if (item.getItemId() == R.id.sync) onSync();
+        else if (item.getItemId() == R.id.lock) onLock();
         return super.onOptionsItemSelected(item);
     }
 
     @Override
     protected void onBackInvoked() {
-        if (mAdapter.isDelete()) mAdapter.setDelete(false);
+        if (mAdapter.isLock()) mAdapter.setLock(false);
+        else if (mAdapter.isDelete()) mAdapter.setDelete(false);
         else super.onBackInvoked();
     }
 }

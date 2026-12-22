@@ -29,6 +29,21 @@
         android:visibility="gone"
         app:shapeAppearanceOverlay="@style/Vod.Grid.Large"
         tools:visibility="visible" />
+    <com.google.android.material.imageview.ShapeableImageView
+        android:id="@+id/lock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignStart="@+id/image"
+        android:layout_alignTop="@+id/image"
+        android:layout_alignEnd="@+id/image"
+        android:layout_alignBottom="@+id/history_info"
+        android:background="@color/webhtv_color_player_scrim"
+        android:scaleType="center"
+        android:src="@drawable/ic_lock_center"
+        android:visibility="gone"
+        app:shapeAppearanceOverlay="@style/Vod.Grid.Large"
+        tools:visibility="visible" />
+
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/playback"
@@ -127,4 +142,18 @@
 
     </LinearLayout>
 
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/lockBadge"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:layout_alignEnd="@+id/image"
+        android:layout_alignBottom="@+id/image"
+        android:layout_marginEnd="6dp"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/shape_lock_badge"
+        android:padding="5dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_lock_badge"
+        android:visibility="gone"
+        tools:visibility="visible" />
 </RelativeLayout>

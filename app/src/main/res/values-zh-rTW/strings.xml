@@ -3377,6 +3377,9 @@
 <string name="keep_title">收藏列表</string>
 <string name="menu_clear">清空</string>
 <string name="menu_delete">刪除</string>
+    <string name="menu_lock">鎖定</string>
+    <string name="toast_unlock_first">請先解鎖</string>
+    <string name="lock_clear_skipped">已略過鎖定 %1$d 項</string>
 <string name="dialog_clear_history">清空播放歷史</string>
 <string name="dialog_clear_history_message">是否清空播放歷史，刪除後無法恢復！</string>
 <string name="dialog_clear_keep">清空收藏影片</string>

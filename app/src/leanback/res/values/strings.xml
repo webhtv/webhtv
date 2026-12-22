@@ -49,6 +49,7 @@
     <!-- Delete Dialog -->
     <string name="dialog_delete_record">Delete all records?</string>
     <string name="dialog_delete_history">All history records will be removed.</string>
+    <string name="dialog_delete_keep">All keep records will be removed.</string>
     <string name="filter_reset">Filters cleared</string>
 
     <!-- Site Delete -->

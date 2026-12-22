@@ -51,8 +51,8 @@ public abstract class AppDatabase extends RoomDatabase {
 
     public abstract HistoryDeletionEventDao getHistoryDeletionEventDao();
 
-    // Version 50 adds WebDAV sync metadata without replacing the established dev1 schema.
-    public static final int VERSION = 50;
+    // Version 50 adds WebDAV sync metadata; 51 adds the locked flag to History and Keep.
+    public static final int VERSION = 51;
     public static final String NAME = "tv";
     public static final String SYMBOL = "@@@";
     public static final String AUTO_PREFIX = AppBackup.AUTO_PREFIX;
@@ -210,6 +210,7 @@ public abstract class AppDatabase extends RoomDatabase {
                 .addMigrations(Migrations.MIGRATION_47_48)
                 .addMigrations(Migrations.MIGRATION_48_49)
                 .addMigrations(Migrations.MIGRATION_49_50)
+                .addMigrations(Migrations.MIGRATION_50_51)
                 .openHelperFactory(new IntegrityRecoveringOpenHelperFactory(new FrameworkSQLiteOpenHelperFactory()))
                 .allowMainThreadQueries().build();
     }

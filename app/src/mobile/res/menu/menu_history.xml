@@ -9,6 +9,12 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/lock"
+        android:icon="@drawable/ic_action_lock"
+        android:title="@string/menu_lock"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/delete"
         android:icon="@drawable/ic_action_delete"
         android:title="@string/menu_delete"

@@ -58,6 +58,30 @@ public abstract class HistoryDao extends BaseDao<History> {
     @Query("SELECT * FROM History WHERE tmdbId = :tmdbId AND LOWER(TRIM(mediaType)) = :mediaType AND tmdbId > 0 ORDER BY createTime DESC")
     public abstract List<History> findByTmdbIdentity(String mediaType, int tmdbId);
 
+    @Query("UPDATE History SET locked = :locked WHERE `key` = :key")
+    public abstract int updateLocked(String key, boolean locked);
+
+    @Query("UPDATE History SET locked = :locked WHERE tmdbId = :tmdbId AND tmdbId > 0 AND LOWER(TRIM(mediaType)) = :mediaType AND tmdbSeasonNumber = :season")
+    public abstract int updateLockedByTmdb(int tmdbId, String mediaType, int season, boolean locked);
+
+    /**
+     * 整行写入历史时保留数据库里已有的锁定标记。
+     *
+     * <p>播放进度、备份合并、季快照恢复都是整行 upsert：调用方通常是新建的 History，
+     * 不带旧值就会把用户手动锁定的条目悄悄写回未锁定。锁定状态只由用户在列表页切换，
+     * 所以这里永远以库里已有的值为准。</p>
+     */
+    public void insertOrUpdatePreservingLock(History item) {
+        History stale = find(item.getCid(), item.getKey());
+        if (stale != null) item.setLocked(stale.isLocked());
+        insertOrUpdate(item);
+    }
+
+    /** 批量版：备份恢复等整表写入逐条保留锁定标记。 */
+    public void insertOrUpdatePreservingLock(List<History> items) {
+        for (History item : items) insertOrUpdatePreservingLock(item);
+    }
+
     @Query("DELETE FROM History WHERE cid = :cid AND `key` = :key")
     public abstract int delete(int cid, String key);
 

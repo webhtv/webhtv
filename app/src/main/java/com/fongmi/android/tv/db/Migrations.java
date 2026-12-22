@@ -280,6 +280,17 @@ public class Migrations {
         }
     };
 
+    /** 历史与收藏的锁定标记：默认 0（未锁），锁定后列表页不可删除。 */
+    public static final Migration MIGRATION_50_51 = new Migration(50, 51) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            addColumnIfMissing(database, "History", "locked",
+                    "ALTER TABLE History ADD COLUMN `locked` INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(database, "Keep", "locked",
+                    "ALTER TABLE Keep ADD COLUMN `locked` INTEGER NOT NULL DEFAULT 0");
+        }
+    };
+
     private static void addColumnIfMissing(
             SupportSQLiteDatabase database,
             String table,

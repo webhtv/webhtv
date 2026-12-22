@@ -235,7 +235,7 @@ public final class PlaybackProgressWriter {
                         if (hasMediaIdentityChanged(local, history)) {
                             AppDatabase.get().getTmdbSeasonProgressDao().deleteBySource(cid, history.getKey());
                         }
-                        AppDatabase.get().getHistoryDao().insertOrUpdate(history);
+                        AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(history);
                     }
                     TmdbSeasonProgressStore.write(history);
                     return null;
@@ -581,7 +581,7 @@ public final class PlaybackProgressWriter {
                 History route = AppDatabase.get().getHistoryDao().find(cid, entry.getKey());
                 if (route == null) continue;
                 TmdbSeasonProgressStore.apply(route, entry.getValue());
-                AppDatabase.get().getHistoryDao().insertOrUpdate(route);
+                AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(route);
                 affected++;
             }
             for (String key : plan.deleteRouteKeys()) {

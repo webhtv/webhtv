@@ -326,7 +326,7 @@ public final class ReaderHistory {
     }
 
     static void saveRow(History history) {
-        AppDatabase.get().getHistoryDao().insertOrUpdate(history);
+        AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(history);
     }
 
     /** 阅读身份（一本书 / 一部漫画）。 */

@@ -81,7 +81,7 @@ public final class TmdbSeasonProgressStore {
             if (snapshot.seasonNumber == history.getTmdbSeasonNumber() || snapshot.episodeNumber <= 0) continue;
             History restored = history.copy();
             apply(restored, snapshot);
-            AppDatabase.get().getHistoryDao().insertOrUpdate(restored);
+            AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(restored);
             return true;
         }
         return false;

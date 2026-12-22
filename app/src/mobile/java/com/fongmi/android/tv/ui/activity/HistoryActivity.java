@@ -26,6 +26,7 @@ import com.fongmi.android.tv.ui.adapter.HistoryAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.dialog.SyncDialog;
 import com.fongmi.android.tv.ui.novel.ReaderHistory;
+import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.MobileWindow;
 
 import org.greenrobot.eventbus.Subscribe;
@@ -139,11 +140,29 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
     }
 
     private void onDelete() {
-        if (mAdapter.isDelete()) {
-            new WebHtvAlertDialogBuilder(this).setTitle(R.string.dialog_delete_record).setMessage(Setting.isGlobalHistoryEnabled() ? R.string.dialog_delete_global_history : R.string.dialog_delete_history).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.dialog_positive, (dialog, which) -> mAdapter.clear()).show();
+        if (mAdapter.isLock()) {
+            // 删除按钮在锁定模式下按下＝退出锁定、进入删除，两种模式互斥。
+            mAdapter.setLock(false);
+            if (mAdapter.getItemCount() > 0) mAdapter.setDelete(true);
+        } else if (mAdapter.isDelete()) {
+            new WebHtvAlertDialogBuilder(this).setTitle(R.string.dialog_delete_record).setMessage(Setting.isGlobalHistoryEnabled() ? R.string.dialog_delete_global_history : R.string.dialog_delete_history).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.dialog_positive, (dialog, which) -> clearAll()).show();
         } else if (mAdapter.getItemCount() > 0) {
             mAdapter.setDelete(true);
         }
+    }
+
+    private void onLock() {
+        if (mAdapter.getItems().isEmpty()) return;
+        if (mAdapter.isDelete()) mAdapter.setDelete(false);
+        mAdapter.setLock(!mAdapter.isLock());
+    }
+
+    /** 清空：跳过锁定项，不打断用户；跳过了就提示跳过了几条。 */
+    private void clearAll() {
+        int skipped = History.deleteUnlockedForDisplay();
+        mAdapter.setDelete(false);
+        getHistory();
+        if (skipped > 0) Notify.show(getString(R.string.lock_clear_skipped, skipped));
     }
 
     @Subscribe(threadMode = ThreadMode.MAIN)
@@ -168,7 +187,19 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
     }
 
     @Override
+    public void onItemLock(History item) {
+        // 锁定模式下点一下＝切换锁定状态，不弹确认；库里同一 TMDB 身份的记录一起锁。
+        item.applyLocked(!item.isLocked());
+        mAdapter.notifyDataSetChanged();
+        mBinding.recycler.post(this::updateMarquee);
+    }
+
+    @Override
     public void onItemDelete(History item) {
+        if (item.isLocked()) {
+            Notify.show(getString(R.string.toast_unlock_first));
+            return;
+        }
         mAdapter.remove(item.deleteDisplayItem(), () -> {
             if (mAdapter.getItemCount() == 0) mAdapter.setDelete(false);
             mBinding.recycler.post(this::updateMarquee);
@@ -177,13 +208,14 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
 
     @Override
     public boolean onLongClick() {
+        if (mAdapter.isLock()) mAdapter.setLock(false);
         mAdapter.setDelete(!mAdapter.isDelete());
         return true;
     }
 
     private void onClear() {
         if (mAdapter.getItemCount() > 0) {
-            new WebHtvAlertDialogBuilder(this).setTitle(R.string.dialog_clear_history).setMessage(R.string.dialog_clear_history_message).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.dialog_positive, (dialog, which) -> mAdapter.clear()).show();
+            new WebHtvAlertDialogBuilder(this).setTitle(R.string.dialog_clear_history).setMessage(R.string.dialog_clear_history_message).setNegativeButton(R.string.dialog_negative, null).setPositiveButton(R.string.dialog_positive, (dialog, which) -> clearAll()).show();
         }
     }
 
@@ -200,6 +232,7 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
         else if (item.getItemId() == R.id.clear) onClear();
         else if (item.getItemId() == R.id.sync) onSync();
         else if (item.getItemId() == R.id.report) onReport();
+        else if (item.getItemId() == R.id.lock) onLock();
         return super.onOptionsItemSelected(item);
     }
 
@@ -211,7 +244,8 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
 
     @Override
     protected void onBackInvoked() {
-        if (mAdapter.isDelete()) mAdapter.setDelete(false);
+        if (mAdapter.isLock()) mAdapter.setLock(false);
+        else if (mAdapter.isDelete()) mAdapter.setDelete(false);
         else super.onBackInvoked();
     }
 }

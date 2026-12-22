@@ -23,6 +23,7 @@ import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.ui.custom.FocusRestorer;
 import com.fongmi.android.tv.ui.custom.GridRowWrap;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
+import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.utils.Notify;
 
 import org.greenrobot.eventbus.Subscribe;
@@ -49,6 +50,53 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
         setEmptyContent();
         setRecyclerView();
         getKeep();
+        mBinding.btnLock.setOnClickListener(v -> onLock());
+        mBinding.btnDelete.setOnClickListener(v -> onDelete());
+        mBinding.btnClear.setOnClickListener(v -> onClear());
+    }
+
+    private void onDelete() {
+        // 锁定模式下按删除＝退出锁定、进入删除；两种模式互斥。
+        if (mAdapter.isLock()) {
+            mAdapter.setLock(false);
+            if (mAdapter.getItemCount() > 0) mAdapter.setDelete(true);
+        } else if (mAdapter.isDelete()) {
+            new WebHtvAlertDialogBuilder(this)
+                .setTitle(R.string.dialog_delete_record)
+                .setMessage(R.string.dialog_delete_keep)
+                .setNegativeButton(R.string.dialog_negative, null)
+                .setPositiveButton(R.string.dialog_positive, (dialog, which) -> clearAll())
+                .show();
+        } else if (mAdapter.getItemCount() > 0) {
+            mAdapter.setDelete(true);
+        }
+    }
+
+    private void onClear() {
+        if (mAdapter.getItemCount() > 0) {
+            new WebHtvAlertDialogBuilder(this)
+                .setTitle(R.string.dialog_clear_keep)
+                .setMessage(R.string.dialog_clear_keep_message)
+                .setNegativeButton(R.string.dialog_negative, null)
+                .setPositiveButton(R.string.dialog_positive, (dialog, which) -> clearAll())
+                .show();
+        }
+    }
+
+    private void onLock() {
+        if (mAdapter.getItems().isEmpty()) return;
+        mFocusRestorer.cancel();
+        if (mAdapter.isDelete()) mAdapter.setDelete(false);
+        mAdapter.setLock(!mAdapter.isLock());
+        restoreFocus(focusedPosition() >= 0 ? focusedPosition() : 0);
+    }
+
+    /** 清空：跳过锁定项；跳过了几条就提示几条。 */
+    private void clearAll() {
+        int skipped = Keep.deleteUnlocked();
+        mAdapter.setDelete(false);
+        getKeep();
+        if (skipped > 0) Notify.show(getString(R.string.lock_clear_skipped, skipped));
     }
 
     @Override
@@ -160,7 +208,20 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     }
 
     @Override
+    public void onItemLock(Keep item) {
+        item.setLocked(!item.isLocked());
+        item.save();
+        int index = mAdapter.getItems().indexOf(item);
+        mAdapter.notifyItemChanged(index < 0 ? 0 : index);
+        restoreFocus(index < 0 ? 0 : index);
+    }
+
+    @Override
     public void onItemDelete(Keep item) {
+        if (item.isLocked()) {
+            Notify.show(getString(R.string.toast_unlock_first));
+            return;
+        }
         mAdapter.remove(item.delete(), () -> {
             // 状态由 BaseDiffAdapter 的 setOnCountChanged 钩子统一驱动，这里不再手写——
             // 「手写」正是此前漏掉删除全部那条路径的原因。
@@ -170,13 +231,17 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
 
     @Override
     public boolean onLongClick() {
-        mAdapter.setDelete(true);
+        mFocusRestorer.cancel();
+        if (mAdapter.isLock()) mAdapter.setLock(false);
+        mAdapter.setDelete(!mAdapter.isDelete());
         return true;
     }
 
     @Override
     protected void onBackInvoked() {
-        if (mAdapter.isDelete()) mAdapter.setDelete(false);
+        mFocusRestorer.cancel();
+        if (mAdapter.isLock()) mAdapter.setLock(false);
+        else if (mAdapter.isDelete()) mAdapter.setDelete(false);
         else super.onBackInvoked();
     }
 }

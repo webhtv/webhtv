@@ -3492,6 +3492,9 @@
 <string name="keep_title">Favorites</string>
 <string name="menu_clear">Clear</string>
 <string name="menu_delete">Delete</string>
+    <string name="menu_lock">Lock</string>
+    <string name="toast_unlock_first">Unlock this item first</string>
+    <string name="lock_clear_skipped">Skipped %1$d locked items</string>
 <string name="dialog_clear_history">Clear history</string>
 <string name="dialog_clear_history_message">Clear all watch history? This cannot be undone.</string>
 <string name="dialog_clear_keep">Clear favorites</string>

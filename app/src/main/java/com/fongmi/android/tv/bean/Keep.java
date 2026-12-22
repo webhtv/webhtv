@@ -37,6 +37,10 @@ public class Keep implements Diffable<Keep> {
     private int type;
     @SerializedName("cid")
     private int cid;
+    /** 锁定：该收藏不能被删除或清空，只有本人在收藏页手动解锁。默认不锁。 */
+    @SerializedName("locked")
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    private boolean locked;
 
     public static List<Keep> arrayFrom(String str) {
         Type listType = TypeToken.getParameterized(List.class, Keep.class).getType();
@@ -70,6 +74,19 @@ public class Keep implements Diffable<Keep> {
 
     public static List<Keep> getVod() {
         return AppDatabase.get().getKeepDao().getVod();
+    }
+
+    /** 清空点播收藏：跳过已锁定的条目，返回被跳过的条数。 */
+    public static int deleteUnlocked() {
+        int skipped = 0;
+        for (Keep item : AppDatabase.get().getKeepDao().getVod()) {
+            if (item.isLocked()) {
+                skipped++;
+                continue;
+            }
+            item.delete();
+        }
+        return skipped;
     }
 
     public static List<Keep> getLive() {
@@ -140,6 +157,14 @@ public class Keep implements Diffable<Keep> {
         this.cid = cid;
     }
 
+    public boolean isLocked() {
+        return locked;
+    }
+
+    public void setLocked(boolean locked) {
+        this.locked = locked;
+    }
+
     public String getSiteKey() {
         return getKey().split(AppDatabase.SYMBOL)[0];
     }
@@ -154,7 +179,7 @@ public class Keep implements Diffable<Keep> {
     }
 
     public void save() {
-        AppDatabase.get().getKeepDao().insertOrUpdate(this);
+        AppDatabase.get().getKeepDao().insertOrUpdatePreservingLock(this);
     }
 
     public Keep delete() {

@@ -23,6 +23,7 @@ import com.fongmi.android.tv.ui.custom.FocusRestorer;
 import com.fongmi.android.tv.ui.custom.GridRowWrap;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.ui.dialog.ViewingReportRangeDialog;
+import com.fongmi.android.tv.utils.Notify;
 
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
@@ -48,6 +49,7 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
        setEmptyContent();
        setRecyclerView();
        getHistory();
+        mBinding.lockButton.setOnClickListener(v -> onLock());
         mBinding.deleteButton.setOnClickListener(v -> onDelete());
         mBinding.clearButton.setOnClickListener(v -> onClear());
        mBinding.reportButton.setOnClickListener(v -> onReport());
@@ -59,7 +61,7 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
                 .setTitle(R.string.dialog_clear_history)
                 .setMessage(R.string.dialog_clear_history_message)
                 .setNegativeButton(R.string.dialog_negative, null)
-                .setPositiveButton(R.string.dialog_positive, (dialog, which) -> mAdapter.clear())
+                .setPositiveButton(R.string.dialog_positive, (dialog, which) -> clearAll())
                 .show();
         }
     }
@@ -101,16 +103,37 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
    }
 
     private void onDelete() {
-        if (mAdapter.isDelete()) {
+        // 锁定模式下按删除＝退出锁定、进入删除；两种模式互斥。
+        if (mAdapter.isLock()) {
+            mAdapter.setLock(false);
+            if (mAdapter.getItemCount() > 0) mAdapter.setDelete(true);
+        } else if (mAdapter.isDelete()) {
             new WebHtvAlertDialogBuilder(this)
                 .setTitle(R.string.dialog_delete_record)
                 .setMessage(Setting.isGlobalHistoryEnabled() ? R.string.dialog_delete_global_history : R.string.dialog_delete_history)
                 .setNegativeButton(R.string.dialog_negative, null)
-                .setPositiveButton(R.string.dialog_positive, (dialog, which) -> mAdapter.clear())
+                .setPositiveButton(R.string.dialog_positive, (dialog, which) -> clearAll())
                 .show();
         } else if (mAdapter.getItemCount() > 0) {
             mAdapter.setDelete(true);
         }
+    }
+
+    private void onLock() {
+        if (mAdapter.getItems().isEmpty()) return;
+        mFocusRestorer.cancel();
+        if (mAdapter.isDelete()) mAdapter.setDelete(false);
+        mAdapter.setLock(!mAdapter.isLock());
+        // 焦点交回列表，按键才落在海报上而不是停在右上角。
+        restoreFocus(focusedPosition() >= 0 ? focusedPosition() : 0);
+    }
+
+    /** 清空：跳过锁定项；跳过了几条就提示几条。 */
+    private void clearAll() {
+        int skipped = History.deleteUnlockedForDisplay();
+        mAdapter.setDelete(false);
+        getHistory();
+        if (skipped > 0) Notify.show(getString(R.string.lock_clear_skipped, skipped));
     }
 
    private void setRecyclerView() {
@@ -183,7 +206,20 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
     }
 
     @Override
+    public void onItemLock(History item) {
+        // 锁定模式下点一下＝切换锁定状态，不弹确认；同一 TMDB 身份的记录一起锁。
+        item.applyLocked(!item.isLocked());
+        int index = mAdapter.getItems().indexOf(item);
+        mAdapter.notifyItemChanged(index < 0 ? 0 : index);
+        restoreFocus(index < 0 ? 0 : index);
+    }
+
+    @Override
     public void onItemDelete(History item, int position) {
+        if (item.isLocked()) {
+            Notify.show(getString(R.string.toast_unlock_first));
+            return;
+        }
         // diff 挂起时 holder 的绑定下标会失效，退回当前聚焦位置（遥控下点击必然带焦点）
         int target = position >= 0 ? position : focusedPosition();
         mAdapter.remove(item.deleteDisplayItem(), () -> {
@@ -195,6 +231,7 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
     @Override
     public boolean onLongClick() {
         mFocusRestorer.cancel();
+        if (mAdapter.isLock()) mAdapter.setLock(false);
         mAdapter.setDelete(!mAdapter.isDelete());
         return true;
     }
@@ -208,7 +245,8 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
     @Override
     protected void onBackInvoked() {
         mFocusRestorer.cancel();
-        if (mAdapter.isDelete()) mAdapter.setDelete(false);
+        if (mAdapter.isLock()) mAdapter.setLock(false);
+        else if (mAdapter.isDelete()) mAdapter.setDelete(false);
         else super.onBackInvoked();
     }
 

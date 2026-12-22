@@ -323,7 +323,7 @@ public class Backup {
                 History identity = local == null ? incoming : SYNC_GSON.fromJson(LanSyncProtocol.overlay(SYNC_GSON.toJsonTree(local).getAsJsonObject(), row), History.class);
                 long deleted = latestSyncDeletion(tombstones, "", cid, identity, sourceCid);
                 JsonObject merged = LanSyncProtocol.mergeRow(local == null ? null : SYNC_GSON.toJsonTree(local).getAsJsonObject(), row, "createTime", deleted);
-                if (merged != null) AppDatabase.get().getHistoryDao().insertOrUpdate(SYNC_GSON.fromJson(merged, History.class));
+                if (merged != null) AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(SYNC_GSON.fromJson(merged, History.class));
             }
             if (options.isKeep()) for (JsonElement element : syncSource.getAsJsonArray("keep")) {
                 JsonObject row = element.getAsJsonObject().deepCopy();
@@ -333,7 +333,7 @@ public class Backup {
                 if (!live) row.addProperty("key", mappedKey(row.get("key").getAsString(), sourceCid, cid));
                 Keep local = live ? AppDatabase.get().getKeepDao().find(row.get("key").getAsString()) : Keep.find(cid, row.get("key").getAsString());
                 JsonObject merged = LanSyncProtocol.mergeRow(local == null ? null : SYNC_GSON.toJsonTree(local).getAsJsonObject(), row, "createTime", 0);
-                AppDatabase.get().getKeepDao().insertOrUpdate(SYNC_GSON.fromJson(merged, Keep.class));
+                AppDatabase.get().getKeepDao().insertOrUpdatePreservingLock(SYNC_GSON.fromJson(merged, Keep.class));
             }
             if (options.isHistory() && syncSource.has("tmdbSeasonProgress")) for (JsonElement element : syncSource.getAsJsonArray("tmdbSeasonProgress")) {
                 JsonObject row = element.getAsJsonObject().deepCopy(); int sourceCid = row.get("cid").getAsInt();
@@ -441,10 +441,10 @@ public class Backup {
         AppDatabase.get().clearAllTables();
         AppDatabase.get().getSiteDao().insertOrUpdate(getSite());
         AppDatabase.get().getLiveDao().insertOrUpdate(getLive());
-        AppDatabase.get().getKeepDao().insertOrUpdate(getKeep());
+        AppDatabase.get().getKeepDao().insertOrUpdatePreservingLock(getKeep());
         AppDatabase.get().getConfigDao().insertOrUpdate(restoreConfigs);
         PlaybackConfigIdentity.invalidateAll();
-        AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
+        AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(getHistory());
         restoreTmdbSeasonProgress(Collections.emptyMap());
         AppDatabase.get().getTrackDao().insertOrUpdate(getTrack());
         AppDatabase.get().getDeviceDao().insertOrUpdate(getDevice());
@@ -481,14 +481,14 @@ public class Backup {
         if (options.isKeep()) {
             if (force) AppDatabase.get().getKeepDao().deleteAll();
             for (Keep item : getKeep()) if (cids.containsKey(item.getCid())) item.setCid(cids.get(item.getCid()));
-            AppDatabase.get().getKeepDao().insertOrUpdate(getKeep());
+            AppDatabase.get().getKeepDao().insertOrUpdatePreservingLock(getKeep());
         }
         if (options.isHistory()) {
             if (force) AppDatabase.get().getHistoryDao().delete();
             if (force) AppDatabase.get().getTmdbSeasonProgressDao().deleteAll();
             if (force) com.fongmi.android.tv.player.PlaybackFrameSnapshot.deleteAll();
             for (History item : getHistory()) if (cids.containsKey(item.getCid())) item.setCid(cids.get(item.getCid()));
-            AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
+            AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(getHistory());
             restoreTmdbSeasonProgress(cids);
         }
         if (options.isFollow() && hasFollowingPayload()) FollowingBackupCodec.merge(following, followingSource);

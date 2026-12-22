@@ -127,6 +127,10 @@ public class History implements Diffable<History> {
     @SerializedName("tmdbEpisodeNumber")
     @ColumnInfo(defaultValue = "0")
     private int tmdbEpisodeNumber;
+    /** 锁定：该记录不能被删除或清空，只有本人在历史页手动解锁。默认不锁。 */
+    @SerializedName("locked")
+    @ColumnInfo(defaultValue = "0")
+    private boolean locked;
 
     @SerializedName("player")
     @ColumnInfo(defaultValue = "-1")
@@ -204,6 +208,7 @@ public class History implements Diffable<History> {
         item.playbackSourceKey = playbackSourceKey;
         item.sourceBindingKey = sourceBindingKey;
         item.displayIdentity = displayIdentity;
+        item.locked = locked;
         return item;
     }
 
@@ -473,6 +478,35 @@ public class History implements Diffable<History> {
         int deleted = AppDatabase.get().getHistoryDao().delete(cid);
         AppDatabase.get().getTmdbSeasonProgressDao().deleteByCid(cid);
         if (deleted > 0) notifyChanged();
+    }
+
+    /**
+     * 清空历史：跳过已锁定的记录，返回被跳过的条数。
+     *
+     * <p>锁定项本身不删；另外同一 TMDB 身份的记录会被聚合删除连带清掉，所以只要这一组里
+     * 有已锁定的记录，同组的未锁定记录也一并保留，避免“删掉别的记录把锁定项带走”。
+     */
+    public static int deleteUnlockedForDisplay() {
+        List<History> items = getForDisplay();
+        java.util.Set<String> lockedIdentities = new java.util.HashSet<>();
+        int skipped = 0;
+        for (History item : items) {
+            if (!item.isLocked()) continue;
+            skipped++;
+            String identity = HistoryDisplayPolicy.tmdbIdentity(item);
+            if (!identity.isEmpty()) lockedIdentities.add(identity);
+        }
+        if (skipped == 0) {
+            deleteForDisplay();
+            return 0;
+        }
+        for (History item : items) {
+            if (item.isLocked()) continue;
+            String identity = HistoryDisplayPolicy.tmdbIdentity(item);
+            if (!identity.isEmpty() && lockedIdentities.contains(identity)) continue;
+            item.deleteDisplayItem();
+        }
+        return skipped;
     }
 
     public static void deleteForDisplay() {
@@ -778,6 +812,33 @@ public class History implements Diffable<History> {
 
     public String getVodFlag() {
         return vodFlag;
+    }
+
+    public boolean isLocked() {
+        return locked;
+    }
+
+    public void setLocked(boolean locked) {
+        this.locked = locked;
+    }
+
+    /**
+     * 历史页切换锁定：先改内存值（页面立即反映），再落库。
+     *
+     * <p>历史页显示的是聚合投影，一行可能代表同一 TMDB 身份的多条记录，所以除了这一行本身，
+     * 同身份的记录也要一起锁上/解锁，否则「聚合显示的那条锁了，被合并掉的兄弟还留着」。</p>
+     */
+    public void applyLocked(boolean locked) {
+        setLocked(locked);
+        try {
+            AppDatabase.get().getHistoryDao().updateLocked(getKey(), locked);
+            String mediaType = normalizeMediaType(getMediaType());
+            if (getTmdbId() > 0 && !mediaType.isEmpty()) {
+                // 只锁同一季的记录：历史页按「剧 + 季」聚合，别的季是另一条卡片。
+                AppDatabase.get().getHistoryDao().updateLockedByTmdb(getTmdbId(), mediaType, getTmdbSeasonNumber(), locked);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public void setVodFlag(String vodFlag) {
@@ -1361,7 +1422,7 @@ public class History implements Diffable<History> {
                 AppDatabase.get().getHistoryDao().delete(getCid(), previous);
                 AppDatabase.get().getTrackDao().delete(previous);
             }
-            AppDatabase.get().getHistoryDao().insertOrUpdate(this);
+            AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(this);
             TmdbSeasonProgressStore.write(this);
             saved[0] = true;
             return null;
@@ -1390,7 +1451,7 @@ public class History implements Diffable<History> {
             position = Math.max(0, originPosition);
             if (originDuration > 0) duration = originDuration;
             createTime = updateTime = System.currentTimeMillis();
-            AppDatabase.get().getHistoryDao().insertOrUpdate(this);
+            AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(this);
             TmdbSeasonProgressStore.write(this);
             saved[0] = true;
             return null;
@@ -1451,7 +1512,7 @@ public class History implements Diffable<History> {
             if (mediaIdentityChanged(before[0], this)) {
                 AppDatabase.get().getTmdbSeasonProgressDao().deleteBySource(getCid(), getKey());
             }
-            AppDatabase.get().getHistoryDao().insertOrUpdate(this);
+            AppDatabase.get().getHistoryDao().insertOrUpdatePreservingLock(this);
             TmdbSeasonProgressStore.write(this);
             saved[0] = true;
             return null;
