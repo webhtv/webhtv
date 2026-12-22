@@ -242,6 +242,14 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .grid.list .card-title { padding: 0; line-height: 1.4; }
 .grid.list .card-remark { padding: 6px 0 0; line-height: 1.4; }
 
+/* 无海报（多为目录卡）：不收图位，卡片按文字内容收紧，别留一大块空图。 */
+.card.no-pic img { display: none; }
+.grid:not(.list) .card.no-pic { align-self: start; }
+.grid:not(.list) .card.no-pic .card-title { padding: 9px 10px 0; }
+.grid:not(.list) .card.no-pic .card-remark { padding: 5px 10px 9px; }
+.grid.list .card.no-pic { align-items: center; }
+.grid.list .card.no-pic .card-body { padding: 9px 10px; }
+
 .pager { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 18px 0 6px; color: var(--dim); }
 
 .empty { color: var(--dim); padding: 30px 0; text-align: center; }
@@ -454,3 +462,19 @@ select:focus, input:focus { border-color: var(--accent-on); }
     border-bottom: 1px solid var(--line);
     font-size: 13px;
 }
+
+/* 阅读视图：顶栏只留书名，翻章操作压在底部一行常驻，正文自己滚动 —— 不给固定高度，避免图片被裁 */
+.reader { display: flex; flex-direction: column; height: calc(100vh - 84px); gap: 0; }
+@supports (height: 100dvh) { .reader { height: calc(100dvh - 84px); } }
+.reader-head { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; padding: 2px 0 8px; }
+.reader-title { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-body { flex: 1 1 auto; overflow: auto; color: var(--text); font-size: 15px; line-height: 1.85; }
+.reader-foot { position: sticky; bottom: 0; z-index: 2; display: flex; gap: 8px; align-items: center; flex: 0 0 auto; padding: 8px 0 calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--bg, #0f1115); border-top: 1px solid rgba(255, 255, 255, .12); }
+.reader-foot .settings-select { flex: 1; min-width: 0; max-width: none; }
+.reader-foot button { flex: 0 0 auto; }
+/* 图片阅读不给底部翻章栏（上一章/下一章是小说用的），只留一个浮动的返回按钮 */
+.reader-back-float { position: fixed; left: 10px; top: calc(10px + env(safe-area-inset-top, 0px)); z-index: 6; padding: 6px 14px; border-radius: 999px; background: rgba(0, 0, 0, .62); border: 1px solid rgba(255, 255, 255, .24); color: #e6eef7; backdrop-filter: blur(6px); }
+.read-chapter { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
+.read-p { margin: 0 0 0.9em; text-indent: 2em; overflow-wrap: anywhere; }
+.read-images { display: flex; flex-direction: column; gap: 8px; }
+.read-images img { width: 100%; height: auto; border-radius: 6px; background: #0b0e12; }

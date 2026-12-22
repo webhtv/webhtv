@@ -83,11 +83,19 @@ public class ReaderBookAdapter extends RecyclerView.Adapter<ReaderBookAdapter.Ho
         return new Holder(ItemReaderBookBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
     }
 
+    private int sourceLabel(ReaderBook book) {
+        if (book.isLegado()) return R.string.reader_shelf_type_legado;
+        if (book.isSite()) return R.string.reader_shelf_type_site;
+        return R.string.reader_shelf_type_local;
+    }
+
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         ReaderBook book = items.get(position);
         holder.binding.title.setText(book.title == null || book.title.isEmpty() ? "未命名" : book.title);
         StringBuilder meta = new StringBuilder();
+        // 先标来源：本地导入 / 书源 / 站源，清书架时一眼能分清该删哪一类。
+        meta.append(holder.binding.getRoot().getContext().getString(sourceLabel(book))).append("  ·  ");
         if (book.author != null && !book.author.isEmpty()) meta.append(book.author).append("  ·  ");
         int count = book.chapterCount();
         int at = Math.max(0, Math.min(book.lastChapter, count - 1));

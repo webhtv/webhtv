@@ -23,6 +23,9 @@
         engine: null, group: null, groups: null, index: 0, item: null, liveCtx: null, autoMuted: false,
         unmuteTried: false, bannerKind: '', progressTimer: null, progressMark: null,
         pendingSeek: 0, wantFullscreen: false, titleLines: 0, handoff: 'ask', lastProbe: null, fallbackView: null, hlsNativeTried: false,
+        // 用户自己退出过一次全屏：同一部剧内切集不再自动进全屏；换剧起播时清掉（见 resetAutoFullscreen）
+        autoFullOff: false, wasFullscreen: false, videoSwapAt: 0,
+        videoWatch: 0, videoWatch2: 0, frameCount: 0, frameHandle: null, lumaCanvas: null, decodedBase: -1,
         introApplied: false, outroHandled: false, introSeconds: 0, outroSeconds: 0,
         webPageProbe: null,
         configKey: localStorage.getItem('webplayer.configKey') || '',
@@ -31,7 +34,10 @@
         rotateDeg: 0,
         searchScope: 'current',
         webhome: null,
-        pushRev: 0
+        pushRev: 0,
+        // 服务端能力位：书架为空就不显示书架按钮，局域网里没有 SMB 主机在线就不显示 SMB 按钮。
+        // 默认 true，接口失败时保持按钮可见，不因为一次网络抖动把入口藏掉。
+        caps: { books: true, smb: true }
     };
     var SETTINGS_KEY = 'webplayer.settings';
     var settings = null;
@@ -41,6 +47,16 @@
         btnLive: document.getElementById('btnLive'),
         btnFile: document.getElementById('btnFile'),
         btnSmb: document.getElementById('btnSmb'),
+        btnBooks: document.getElementById('btnBooks'),
+        reader: document.getElementById('reader'),
+        readBack: document.getElementById('readBack'),
+        readTitle: document.getElementById('readTitle'),
+        readChapters: document.getElementById('readChapters'),
+        readPrev: document.getElementById('readPrev'),
+        readNext: document.getElementById('readNext'),
+        readBody: document.getElementById('readBody'),
+        readFoot: document.getElementById('readFoot'),
+        readBackFloat: document.getElementById('readBackFloat'),
         btnHistory: document.getElementById('btnHistory'),
         btnFavorites: document.getElementById('btnFavorites'),
         btnSettings: document.getElementById('btnSettings'),
@@ -153,11 +169,21 @@
 
     function applyView() {
         var view = topView() || { view: 'list', tid: '', mode: 'list', page: 1 };
+        // 从阅读页切走（返回书架/回主页）前把当前滚动位置落地。
+        if (view.view !== 'read') flushReadScroll(true);
         // WebHome 是覆盖在列表上的整页 iframe；进入历史/直播/文件等其它视图时必须先让出界面，
         // 否则它一直盖在 main 上面，用户点历史只会看到空网格或原网页。
         if (state.webhome && view.view !== 'list') hideWebHomeOverlay();
+        if (el.reader) el.reader.hidden = view.view !== 'read';
         if (view.view === 'list') {
             closePlayer();
+            // 回到主页时顺手复核一次入口能力位（30 秒内不重复问）：App 里新加了书、
+            // 或者局域网里的 SMB 主机刚上线，按钮不用刷新页面就会出现。
+            var now = Date.now();
+            if (!state.capsAt || now - state.capsAt > 30000) {
+                state.capsAt = now;
+                refreshCaps();
+            }
             showList(view);
         } else if (view.view === 'detail') {
             closePlayer();
@@ -173,6 +199,10 @@
         } else if (view.view === 'smb') {
             closePlayer();
             renderSmb(view);
+        } else if (view.view === 'books') {
+            renderBooks(view);
+        } else if (view.view === 'read') {
+            renderReader(view);
         } else if (view.view === 'library') {
             // 从播放页返回时重新读本地库，历史里刚写入的进度才会显示出来。
             view.items = libraryItems(view.kind);
@@ -188,9 +218,9 @@
             osd: { res: true, time: true, progress: true },
             playOrder: ['play', 'episodes', 'prev', 'next', 'speed', 'full', 'link', 'rotate', 'intro', 'outro'],
             playHidden: [],
-            homeOrder: ['site', 'search', 'home', 'live', 'file', 'smb', 'history', 'favorites', 'settings'],
+            homeOrder: ['site', 'search', 'home', 'live', 'file', 'smb', 'books', 'history', 'favorites', 'settings'],
             homeHidden: [],
-            homeOrderVersion: 3
+            homeOrderVersion: 4
         };
     }
 
@@ -225,6 +255,18 @@
             // 只迁移仍保持旧默认顺序的用户；自己拖过的顺序保留。
             if (sameOrder(legacyOrder) || sameOrder(v2Order)) settings.homeOrder = defaultSettings().homeOrder;
             settings.homeOrderVersion = 3;
+        }
+        // v4 新增「书架」：只有仍保持 v3 默认顺序的用户才自动插到 SMB 与历史之间。
+        if ((Number(saved.homeOrderVersion) || 0) < 4) {
+            var v3Order = ['site', 'search', 'home', 'live', 'file', 'smb', 'history', 'favorites', 'settings'];
+            var sameV3 = settings.homeOrder.length === v3Order.length
+                    && v3Order.every(function (key, i) { return settings.homeOrder[i] === key; });
+            if (sameV3) settings.homeOrder = defaultSettings().homeOrder;
+            else if (settings.homeOrder.indexOf('books') < 0) {
+                var at = settings.homeOrder.indexOf('history');
+                settings.homeOrder.splice(at < 0 ? settings.homeOrder.length : at, 0, 'books');
+            }
+            settings.homeOrderVersion = 4;
         }
         // 设置永远允许排序但禁止隐藏。
         settings.homeHidden = (settings.homeHidden || []).filter(function (key) { return key !== 'settings'; });
@@ -302,8 +344,13 @@
         applyLayout();
     }
 
-    var HOME_BUTTONS = { home: 'btnHome', search: 'searchForm', live: 'btnLive', file: 'btnFile', smb: 'btnSmb', history: 'btnHistory', favorites: 'btnFavorites', site: 'sitePick', settings: 'btnSettings' };
+    var HOME_BUTTONS = { home: 'btnHome', search: 'searchForm', live: 'btnLive', file: 'btnFile', smb: 'btnSmb', books: 'btnBooks', history: 'btnHistory', favorites: 'btnFavorites', site: 'sitePick', settings: 'btnSettings' };
     var PLAY_BUTTONS = { play: 'btnPlay', episodes: 'btnEpisodes', prev: 'btnPrev', next: 'btnNext', speed: 'speedSelect', full: 'btnFull', link: 'btnLink', rotate: 'btnRotate', intro: 'btnIntro', outro: 'btnOutro' };
+
+    /** 服务端能力位：决定首页按钮是否还该出现（书架无书 / 局域网无 SMB 主机）。 */
+    function capOn(key) {
+        return !(state.caps && state.caps[key] === false);
+    }
 
     function applyLayout() {
         var i, key, node;
@@ -312,7 +359,7 @@
             node = document.getElementById(HOME_BUTTONS[key]);
             if (!node) continue;
             node.style.order = String(i);
-            node.style.display = settings.homeHidden.indexOf(key) >= 0 ? 'none' : '';
+            node.style.display = (settings.homeHidden.indexOf(key) >= 0 || !capOn(key)) ? 'none' : '';
         }
         for (i = 0; i < settings.playOrder.length; i++) {
             key = settings.playOrder[i];
@@ -367,10 +414,10 @@
         document.getElementById('setOsdProgress').checked = !!settings.osd.progress;
         fillSearchScopes();
         var playLabels = { play: '播放/暂停', episodes: '选集', prev: '上一集', next: '下一集', speed: '倍速', full: '全屏', link: '链接', rotate: '旋转', intro: '设片头', outro: '设片尾' };
-        var homeLabels = { home: '首页', search: '搜索框', live: '直播', file: '本地', smb: 'SMB', history: '历史', favorites: '收藏', site: '站点', settings: '设置' };
+        var homeLabels = { home: '首页', search: '搜索框', live: '直播', file: '本地', smb: 'SMB', books: '书架', history: '历史', favorites: '收藏', site: '站点', settings: '设置' };
         var rebuild = function () {
             settingsList(document.getElementById('setPlayButtons'), playLabels, settings.playOrder, settings.playHidden, function () { saveSettings(); rebuild(); });
-            settingsList(document.getElementById('setHomeButtons'), homeLabels, settings.homeOrder, settings.homeHidden, function () { saveSettings(); rebuild(); }, ['settings']);
+            settingsList(document.getElementById('setHomeButtons'), homeLabels, settings.homeOrder.filter(capOn), settings.homeHidden, function () { saveSettings(); rebuild(); }, ['settings']);
         };
         rebuild();
     }
@@ -479,9 +526,10 @@
     }
 
     function itemRecord(item, extra) {
-        if (!item || !item.vod_id) return null;
+        var vodId = item && (item.vod_id || item.__id);
+        if (!vodId) return null;
         var record = {
-            vod_id: item.vod_id, vod_name: item.vod_name || '', vod_pic: item.vod_pic || '',
+            vod_id: String(vodId), vod_name: item.vod_name || '', vod_pic: item.vod_pic || '',
             vod_remarks: item.vod_remarks || '', type_name: item.type_name || '', __site: item.__site || state.site,
             time: Date.now(), position: 0, duration: 0, groupFlag: '', epIndex: 0, epName: ''
         };
@@ -608,7 +656,8 @@
 
     function toggleFavorite(item) {
         var record = itemRecord(item);
-        if (!record) return false;
+        // 没有主键时不能假装“已取消收藏”，返回 null 让调用方明确报错。
+        if (!record) return null;
         var list = libraryItems('favorites');
         var index = -1;
         list.forEach(function (one, i) { if (one.vod_id === record.vod_id && one.__site === record.__site) index = i; });
@@ -690,6 +739,325 @@
             card.appendChild(del);
             el.grid.appendChild(card);
         });
+    }
+
+    /* ---------------- 书架：读手机端书架，按章取正文 / 图片 ---------------- */
+
+    /** 当前正在读的那一章：上一章/下一章按钮与章节下拉都按它算。 */
+    var readView = null;
+
+    function openBooks() {
+        if (state.webhome) hideWebHomeOverlay();
+        busy(true);
+        fetch(withToken('/webplayer/books'), { cache: 'no-store' })
+                .then(function (res) { return res.ok ? res.json() : null; })
+                .then(function (data) {
+                    busy(false);
+                    var items = (data && data.list) || [];
+                    if (!items.length) { showBanner('手机端书架是空的，先在 App 里导入或收藏一本书'); return; }
+                    pushView({ view: 'books', items: items });
+                    applyView();
+                })
+                .catch(function () { busy(false); showBanner('书架读取失败'); });
+    }
+
+    var BOOK_SOURCE = { local: '本地', legado: '书源', site: '站源' };
+
+    function bookSourceLabel(type) {
+        return BOOK_SOURCE[type || 'local'] || '本地';
+    }
+
+    function bookMatchesSource(item, source) {
+        if (!source) return true;
+        return (item.type || 'local') === source;
+    }
+
+    function renderBooks(view) {
+        closePlayer();
+        el.reader.hidden = true;
+        el.detail.hidden = true;
+        el.pager.hidden = true;
+        el.cats.hidden = false;
+        el.filters.hidden = true;
+        el.grid.hidden = false;
+        el.cats.innerHTML = '';
+        el.grid.className = 'grid portrait';
+        el.grid.style.setProperty('--ratio', '0.75');
+        el.grid.innerHTML = '';
+        view.source = view.source || '';
+        // 来源筛选：书架里几千本时，先按「本地 / 书源 / 站源」筛一遍再翻。
+        [['', '全部'], ['local', '本地'], ['legado', '书源'], ['site', '站源']].forEach(function (pair) {
+            var chip = document.createElement('button');
+            chip.className = 'chip' + (view.source === pair[0] ? ' on' : '');
+            chip.type = 'button';
+            chip.textContent = pair[1];
+            chip.onclick = function () {
+                if (view.source === pair[0]) return;
+                view.source = pair[0];
+                renderBooks(view);
+            };
+            el.cats.appendChild(chip);
+        });
+        var items = (view.items || []).filter(function (item) { return bookMatchesSource(item, view.source); });
+        var crumb = document.createElement('span');
+        crumb.className = 'crumb';
+        crumb.textContent = '共 ' + (view.items || []).length + ' 本' + (view.source ? '，' + bookSourceLabel(view.source) + ' ' + items.length + ' 本' : '');
+        el.cats.appendChild(crumb);
+        view.visible = items;
+        view.shown = 0;
+        view.batchDone = false;
+        appendBookBatch(view, 60);
+        bindBookScroll(view);
+    }
+
+    /** 分批往网格里塞卡片：几千本一次性挂封面会把页面拖死，滚到底再续下一批。 */
+    function appendBookBatch(view, size) {
+        var items = view.visible || [];
+        var end = Math.min(items.length, (view.shown || 0) + size);
+        for (var i = view.shown || 0; i < end; i++) el.grid.appendChild(bookCard(view, items[i]));
+        view.shown = end;
+        view.batchDone = end >= items.length;
+    }
+
+    function bindBookScroll(view) {
+        if (view.scrollBound) return;
+        view.scrollBound = true;
+        window.addEventListener('scroll', function () {
+            if (topView() !== view || view.view !== 'books' || view.batchDone) return;
+            var scrolled = window.scrollY + window.innerHeight;
+            if (scrolled >= document.documentElement.scrollHeight - 400) appendBookBatch(view, 60);
+        }, { passive: true });
+    }
+
+    function bookCard(view, item) {
+        var card = document.createElement('div');
+        card.className = 'card';
+        if (item.cover) {
+            var img = document.createElement('img');
+            img.src = imgUrl(item.cover);
+            img.loading = 'lazy';
+            card.appendChild(img);
+        }
+        // 不再往卡片上贴来源角标：它会压住书名（无封面的卡片还压住正文首行）。
+        // 来源用顶部筛选 chips 区分，卡片只显示书名/作者/进度。
+        var name = document.createElement('p');
+        name.className = 'card-name';
+        name.textContent = item.title || '未命名';
+        card.appendChild(name);
+        var remark = document.createElement('p');
+        remark.className = 'card-remark';
+        var total = Number(item.chapters) || 0;
+        // 优先用这个令牌自己的阅读进度（resume），没有时才退回 App 书架里的进度。
+        var at = Number(item.resume != null ? item.resume : item.chapter) || 0;
+        var progress = total ? '看到 ' + Math.min(total, at + 1) + ' / ' + total : '';
+        remark.textContent = [item.author, progress].filter(Boolean).join(' · ');
+        card.appendChild(remark);
+        card.onclick = function () { openBook(item, at); };
+        return card;
+    }
+
+    function openBook(item, chapter) {
+        if (!item || !item.id) return;
+        pushView({ view: 'read', id: item.id, title: item.title || '', chapter: Math.max(0, chapter || 0) });
+        applyView();
+    }
+
+    /* ---------- 阅读页的章内滚动位置 ---------- */
+
+    // 会话内缓存（站源阅读没有书 id 时只靠它）+ 服务端按令牌持久化（书架里的书重开也能接着读）。
+    var readScrollCache = {};
+    var readScrollTimer = 0;
+    var readScrollBound = false;
+
+    function readKey(view) {
+        if (!view) return '';
+        return (view.id || ('site:' + (view.siteKey || ''))) + '#' + (Number(view.chapter) || 0);
+    }
+
+    function readBodyPercent() {
+        var body = el.readBody;
+        if (!body) return 0;
+        var max = body.scrollHeight - body.clientHeight;
+        if (max <= 0) return 0;
+        return Math.min(1, Math.max(0, body.scrollTop / max));
+    }
+
+    function applyReadScroll(percent) {
+        var body = el.readBody;
+        if (!body) return;
+        var value = Math.min(1, Math.max(0, Number(percent) || 0));
+        body.scrollTop = value * Math.max(0, body.scrollHeight - body.clientHeight);
+    }
+
+    /** 记录当前滚动位置：先写本地缓存，节流后再提交给手机端。 */
+    function trackReadScroll() {
+        if (readScrollBound) return;
+        readScrollBound = true;
+        el.readBody.addEventListener('scroll', function () {
+            if (!readView) return;
+            var percent = readBodyPercent();
+            readScrollCache[readKey(readView)] = percent;
+            if (readScrollTimer) return;
+            readScrollTimer = setTimeout(function () {
+                readScrollTimer = 0;
+                flushReadScroll(false);
+            }, 1200);
+        }, { passive: true });
+    }
+
+    function flushReadScroll(immediate) {
+        if (!readView) return;
+        var percent = readBodyPercent();
+        readScrollCache[readKey(readView)] = percent;
+        // 站源阅读（view.eps）没有书 id，只在本次会话里记，服务端不存。
+        if (!readView.id) return;
+        request('/webplayer/progress', {
+            id: readView.id,
+            chapter: Number(readView.chapter) || 0,
+            scroll: percent
+        }, 8000).catch(function () { });
+    }
+
+    /** 回到同一章时接着上次的位置读；图片章不做恢复。 */
+    function restoreReadScroll(view, data) {
+        var percent = Number(data && data.scroll) || readScrollCache[readKey(view)] || 0;
+        if (percent <= 0) return;
+        applyReadScroll(percent);
+        // 正文分页/图片懒加载会改变高度，稍后再校一次。
+        setTimeout(function () { applyReadScroll(percent); }, 400);
+    }
+
+    function renderReader(view) {
+        closePlayer();
+        readView = view;
+        el.detail.hidden = true;
+        el.grid.hidden = true;
+        el.pager.hidden = true;
+        el.cats.hidden = true;
+        el.filters.hidden = true;
+        el.reader.hidden = false;
+        el.readTitle.textContent = view.title || '';
+        trackReadScroll();
+        // 默认按小说显示底部翻章栏；取到内容后若是图集则换成浮动返回按钮。
+        el.readFoot.style.display = 'flex';
+        el.readBackFloat.style.display = 'none';
+        el.readBody.innerHTML = '<div class="empty">正在解析…</div>';
+        el.readChapters.innerHTML = '';
+        el.readPrev.disabled = true;
+        el.readNext.disabled = true;
+        busy(true);
+        readerRequest(view, Number(view.chapter) || 0)
+                .then(function (data) {
+                    busy(false);
+                    if (!data || data.error) { renderReaderError(data && data.error); return; }
+                    renderChapter(view, data);
+                })
+                .catch(function (e) { busy(false); renderReaderError((e && e.message) || '章节读取失败'); });
+    }
+
+    /** 一章的内容请求：书架里的书按书 id + 章号，直接浏览站源时按线路的集地址。 */
+    function readerRequest(view, chapter) {
+        if (view.eps) {
+            var ep = view.eps[chapter] || {};
+            return request('/webplayer/read', {
+                key: view.siteKey || '', flag: view.flag || '',
+                url: ep.url || '', title: ep.name || ''
+            }, 30000);
+        }
+        return request('/webplayer/book', { id: view.id, chapter: chapter }, 30000);
+    }
+
+    function renderReaderError(message) {
+        el.readFoot.style.display = 'flex';
+        el.readBackFloat.style.display = 'none';
+        el.readBody.innerHTML = '';
+        var box = document.createElement('div');
+        box.className = 'empty';
+        box.textContent = message || '这一章读不出来';
+        el.readBody.appendChild(box);
+        el.readPrev.disabled = true;
+        el.readNext.disabled = true;
+    }
+
+    function renderChapter(view, data) {
+        var total, names;
+        if (view.eps) {
+            // 站源阅读：章节就是这条线路的集数，正文由服务端按集地址现场解析
+            view.chapter = Number(view.chapter) || 0;
+            total = view.eps.length;
+            names = view.eps.map(function (ep, i) { return (ep && ep.name) ? ep.name : ('第 ' + (i + 1) + ' 集'); });
+        } else {
+            view.chapter = Number(data.current) || 0;
+            total = Number(data.total) || 1;
+            names = data.chapters || [];
+        }
+        if (data.title) view.title = data.title;
+        el.readTitle.textContent = view.title || '';
+        el.readPrev.disabled = view.chapter <= 0;
+        el.readNext.disabled = view.chapter >= total - 1;
+        el.readChapters.innerHTML = '';
+        names.forEach(function (name, index) {
+            var option = document.createElement('option');
+            option.value = String(index);
+            option.textContent = name;
+            if (index === view.chapter) option.selected = true;
+            el.readChapters.appendChild(option);
+        });
+        el.readBody.innerHTML = '';
+        var head = document.createElement('div');
+        head.className = 'read-chapter';
+        head.textContent = (data.chapterTitle || '') + '　' + (view.chapter + 1) + ' / ' + total;
+        el.readBody.appendChild(head);
+        if (data.kind === 'pics') {
+            // 图集/漫画没有“上一章/下一章”的概念，底部那一行整条收掉，只留一个浮动返回。
+            el.readFoot.style.display = 'none';
+            el.readBackFloat.style.display = 'inline-block';
+            var images = data.images || [];
+            if (!images.length) { renderReaderError('这一章没有图片'); return; }
+            var wrap = document.createElement('div');
+            wrap.className = 'read-images';
+            images.forEach(function (one, index) {
+                var img = document.createElement('img');
+                img.src = bookImageUrl(one);
+                img.loading = 'lazy';
+                img.alt = '第 ' + (index + 1) + ' 张';
+                wrap.appendChild(img);
+            });
+            el.readBody.appendChild(wrap);
+            return;
+        }
+        var text = String(data.text || '');
+        if (!text.trim()) { renderReaderError('这一章没有正文'); return; }
+        text.replace(/\r\n|\r/g, '\n').split('\n').forEach(function (line) {
+            var value = line.trim();
+            if (!value) return;
+            var p = document.createElement('p');
+            p.className = 'read-p';
+            p.textContent = value;
+            el.readBody.appendChild(p);
+        });
+        // 长章节每次重进都从头翻太难受：恢复到上次读到的地方（同章才有值）。
+        restoreReadScroll(view, data);
+    }
+
+    /** 图片带防盗链头时走 /webplayer/stream 代理，服务端补 Referer / User-Agent。 */
+    function bookImageUrl(one) {
+        if (!one) return '';
+        if (typeof one === 'string') return isHttpUrl(one) ? streamUrl(one) : one;
+        return streamUrl(one.u || '', one.h || null);
+    }
+
+    function isHttpUrl(value) {
+        return /^https?:\/\//i.test(String(value || ''));
+    }
+
+    function goChapter(delta) {
+        if (!readView || !readView.id) return;
+        flushReadScroll(true);
+        var next = (Number(readView.chapter) || 0) + delta;
+        if (next < 0) return;
+        pushView({ view: 'read', id: readView.id, title: readView.title, chapter: next });
+        applyView();
     }
 
     /** 历史卡片直接按上次的线路/集数和进度起播，不再先进详情页。 */
@@ -820,7 +1188,8 @@
         var text = args.map(function (v) { return String(v); }).join(' ');
         try { console.log.apply(console, ['[webplayer]'].concat(args)); } catch (e) { }
         // 浏览器控制台用户拿不到；关键失败同时发到手机端日志端点，方便一次性排查。
-        if (/hls error|probe failed|watchdog|fallback|video error|web resolve failed/i.test(text)) remoteLog(text);
+        // 编码证据（hls codecs / video none）必须在内，否则判断“是不是 HEVC”永远没有实据。
+        if (/hls error|hls codecs|video none|video check|mse recover|switch native|switch line|frag loaded|stage fixed|probe failed|watchdog|fallback|video error|web resolve failed|codec block|decode dead/i.test(text)) remoteLog(text);
     }
 
     function remoteLog(message) {
@@ -882,7 +1251,9 @@
         params = params || {};
         // 网页端自选接口时，后续请求都带 configKey：网关按该配置解析，不切换手机端当前源。
         if (state.configKey && !params.configKey) params.configKey = state.configKey;
-        return request(API, params);
+        // 站源解析（首页/分类/详情/搜索/播放包）不给前端超时：站点本身慢，12 秒掐断后用户只能再点一次，
+        // 等于对同一站点连发两遍请求，慢站和解封风险都是这样来的。等它返回，真正断网时 fetch 自己会失败。
+        return request(API, params, 0);
     }
 
     function request(path, params, timeout) {
@@ -891,8 +1262,9 @@
         log('api', query);
         // 请求必须能失败：没有超时的时候，手机端一旦卡住，页面就是一个永远的转圈和「点啥都没反应」。
         var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        var wait = timeout || 12000;
-        var timer = controller ? setTimeout(function () { controller.abort(); }, wait) : null;
+        // timeout 传 0 表示不设超时：站源解析这种要靠外站响应的请求等到底，别在半路掐断再重发。
+        var wait = timeout === 0 ? 0 : (timeout || 12000);
+        var timer = controller && wait > 0 ? setTimeout(function () { controller.abort(); }, wait) : null;
         var init = { credentials: 'same-origin' };
         if (controller) init.signal = controller.signal;
         return fetch(url, init).then(function (res) {
@@ -1049,6 +1421,7 @@
 
     /** 推送的播放页替换当前播放页，不继续压栈，避免返回键要按很多次。 */
     function finishPushedPackage(view) {
+        resetAutoFullscreen();
         var timing = seriesTiming(view.item);
         if (!view.introSeconds) view.introSeconds = timing.intro;
         if (!view.outroSeconds) view.outroSeconds = timing.outro;
@@ -1851,11 +2224,17 @@
             var isFolder = item.vod_tag === 'folder';
             var card = document.createElement('div');
             card.className = 'card' + (isFolder ? ' folder' : '');
+            var pic = imgUrl(item.vod_pic);
             var img = document.createElement('img');
             img.loading = 'lazy';
             img.alt = item.vod_name || '';
-            img.src = imgUrl(item.vod_pic);
-            img.onerror = function () { img.style.visibility = 'hidden'; };
+            // 没有海报就整块收紧（目录卡尤其常见），不要留一个按比例撑开的空图位。
+            if (!pic) card.classList.add('no-pic');
+            img.onerror = function () {
+                card.classList.add('no-pic');
+                if (img.parentNode) img.parentNode.removeChild(img);
+            };
+            if (pic) img.src = pic;
             var body = document.createElement('div');
             if (isList) body.className = 'card-body';
             var title = document.createElement('div');
@@ -1866,7 +2245,7 @@
             remark.textContent = item.vod_remarks || (isFolder ? '目录 · 点开看下级' : '');
             body.appendChild(title);
             body.appendChild(remark);
-            card.appendChild(img);
+            if (pic) card.appendChild(img);
             card.appendChild(body);
             card.onclick = function () {
                 if (isFolder) openFolder(item);
@@ -1900,6 +2279,8 @@
         return api({ key: siteKey || state.site, ids: id }).then(function (data) {
             var item = (data.list || [])[0];
             if (!item) throw new Error('详情为空');
+            // 有的站源详情不下发 vod_id（XBPQ 金牌就是），缺了它历史/收藏都写不出来，用请求的 id 补上。
+            if (!item.vod_id) item.vod_id = String(id);
             item.__site = siteKey || state.site;
             return item;
         });
@@ -1961,6 +2342,7 @@
         fav.textContent = isFavorite(item) ? '★ 已收藏' : '☆ 收藏';
         fav.onclick = function () {
             var added = toggleFavorite(item);
+            if (added === null) { showBanner('这条缺少 ID，无法收藏'); return; }
             fav.textContent = added ? '★ 已收藏' : '☆ 收藏';
             showBanner(added ? '已加入收藏' : '已取消收藏');
         };
@@ -2063,6 +2445,7 @@
 
     function play(item, group, index, opts) {
         opts = opts || {};
+        resetAutoFullscreen();
         var ep = group.episodes[index];
         if (item && item.__webhome) {
             var wo = {
@@ -2096,43 +2479,99 @@
         api({ key: item.__site || state.site, flag: group.flag, id: ep.url }).then(function (data) {
             hideFallback();
             hideBanner();
-            var target = pickTarget(data.url !== undefined ? data.url : data.urls);
-            if (!target) throw new Error('站源返回的播放地址无法识别（可能是本地文件或 SMB，网页端不支持）');
-            if (!/^http/i.test(target)) {
-                tip('这条是本地文件或 SMB 线路，网页端暂不支持，请在手机端播放。');
-                return;
-            }
-            if (data.drm && !data.drm.key) {
-                tip('该线路是加密源，但站源没有给出密钥，网页端无法解密；请换一条线路。');
-                return;
-            }
-            if (Number(data.parse) === 1 && !looksLikeMedia(target)) {
-                var sniffView = { view: 'play', item: item, group: group, index: index, ep: ep,
-                    target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null, title: ep.name || '' };
-                state.fallbackView = sniffView;
-                showFallback(sniffView, {
-                    hint: '该线路需要站点解析（嗅探），网页端只能取到站源给的原始地址；下面是实际地址，可复制到支持嗅探的播放器。',
-                    noHandoff: true
-                });
-                return;
-            }
-            var view = {
-                view: 'play', item: item, group: group, index: index, ep: ep,
-                target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null,
-                title: ep.name || '', fullTitle: (item.vod_name || '') + (ep.name ? ' - ' + ep.name : ''),
-                seekTo: Number(opts.seekTo) || 0,
-                introSeconds: seriesTiming(item).intro, outroSeconds: seriesTiming(item).outro
-            };
-            rememberHistory(item, {
-                position: view.seekTo, duration: 0, groupFlag: group.flag || '',
-                epIndex: index, epName: ep.name || ''
+            // 站源给的是阅读内容（content 正文/图片数组，或 novel:// / pics:// / manga://）
+            // 或者干脆没有播放地址时，先让手机端按阅读解析一次；能读就进阅读页，读不了再当视频处理。
+            return maybeRead(item, group, index, ep, data).then(function (read) {
+                if (read) return;
+                playData(data, item, group, index, ep, opts);
             });
-            pushView(view);
-            openPlayerFrom(view);
-            if (opts.forceFullscreen || (settings && settings.autoFullscreen)) autoFullscreen();
         }).catch(function (e) {
             tip(e.message || '播放失败');
         }).finally(function () { busy(false); });
+    }
+
+    /** 站源结果看起来像阅读内容：正文/图片放在 content，或地址是阅读协议。 */
+    function needsServerRead(data) {
+        if (!data) return false;
+        if (data.content !== undefined && data.content !== null && data.content !== '') return true;
+        return /^(novel|pics|manga):\/\//i.test(String(data.url || ''));
+    }
+
+    /**
+     * 问手机端这条能不能当阅读内容看。
+     *
+     * @return Promise<boolean> true 表示已经切到阅读页，调用方不要再走播放
+     */
+    function maybeRead(item, group, index, ep, data) {
+        var target = pickTarget(data.url !== undefined ? data.url : data.urls);
+        if (!needsServerRead(data) && target) return Promise.resolve(false);
+        return request('/webplayer/read', {
+            key: item.__site || state.site, flag: group.flag || '',
+            url: ep.url, title: ep.name || ''
+        }, 30000).then(function (rd) {
+            if (rd && rd.error) {
+                // 站源本来就是阅读内容，解析失败要把手机端给的原因带出来，别退回“地址无法识别”。
+                if (needsServerRead(data)) throw new Error(rd.error);
+                return false;
+            }
+            if (!rd || (rd.kind !== 'novel' && rd.kind !== 'pics')) return false;
+            openSiteReader(item, group, index);
+            return true;
+        }).catch(function (e) {
+            // 请求本身失败（超时/断网）不算阅读内容，按普通播放继续走。
+            if (e && e.message && !/^(Failed to fetch|NetworkError|The operation was aborted)/.test(e.message)) throw e;
+            return false;
+        });
+    }
+
+    /** 直接浏览站源时的阅读页：章节列表就是当前线路的集数。 */
+    function openSiteReader(item, group, index) {
+        var eps = (group && group.episodes) || [];
+        if (!eps.length) return;
+        pushView({
+            view: 'read', eps: eps, siteKey: item.__site || state.site,
+            flag: group.flag || '', title: item.vod_name || '',
+            chapter: Math.max(0, Math.min(index, eps.length - 1))
+        });
+        applyView();
+    }
+
+    /** 真正起播放（原来的 play 主体，阅读分支不经过这里）。 */
+    function playData(data, item, group, index, ep, opts) {
+        var target = pickTarget(data.url !== undefined ? data.url : data.urls);
+        if (!target) throw new Error('站源返回的播放地址无法识别（可能是本地文件或 SMB，网页端不支持）');
+        if (!/^http/i.test(target)) {
+            tip('这条是本地文件或 SMB 线路，网页端暂不支持，请在手机端播放。');
+            return;
+        }
+        if (data.drm && !data.drm.key) {
+            tip('该线路是加密源，但站源没有给出密钥，网页端无法解密；请换一条线路。');
+            return;
+        }
+        if (Number(data.parse) === 1 && !looksLikeMedia(target)) {
+            var sniffView = { view: 'play', item: item, group: group, index: index, ep: ep,
+                target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null, title: ep.name || '' };
+            state.fallbackView = sniffView;
+            showFallback(sniffView, {
+                hint: '该线路需要站点解析（嗅探），网页端只能取到站源给的原始地址；下面是实际地址，可复制到支持嗅探的播放器。',
+                noHandoff: true
+            });
+            return;
+        }
+        var view = {
+            view: 'play', item: item, group: group, index: index, ep: ep,
+            target: target, headers: pickHeaders(data.header || data.headers), drm: data.drm || null,
+            title: ep.name || '', fullTitle: (item.vod_name || '') + (ep.name ? ' - ' + ep.name : ''),
+            seekTo: Number(opts.seekTo) || 0,
+            introSeconds: seriesTiming(item).intro, outroSeconds: seriesTiming(item).outro
+        };
+        rememberHistory(item, {
+            position: view.seekTo, duration: 0, groupFlag: group.flag || '',
+            epIndex: index, epName: ep.name || ''
+        });
+        pushView(view);
+        openPlayerFrom(view);
+        if (opts.forceFullscreen || (settings && settings.autoFullscreen)) autoFullscreen();
     }
 
     function looksLikeMedia(url) {
@@ -2326,6 +2765,9 @@
         api({ key: item.__site || state.site, flag: group.flag, id: group.episodes[index].url }).then(function (data) {
             hideFallback();
             hideBanner();
+            var ep = group.episodes[index];
+            return maybeRead(item, group, index, ep, data).then(function (read) {
+                if (read) return;
             var target = pickTarget(data.url !== undefined ? data.url : data.urls);
             if (!target) throw new Error('站源返回的播放地址无法识别（可能是本地文件或 SMB，网页端不支持）');
             if (!/^http/i.test(target)) {
@@ -2347,6 +2789,7 @@
             renderEpisodeSheet();
             startVideo(view);
             if (settings && settings.autoFullscreen) autoFullscreen();
+            });
         }).catch(function (e) {
             showBanner(e.message || '切换失败');
         }).finally(function () { busy(false); });
@@ -2545,6 +2988,7 @@
 
     /** 频道起播：ua/referer 交给代理补头，其余交给原有引擎流程。 */
     function playLiveChannel(ctx, channelIndex, replaceView) {
+        resetAutoFullscreen();
         var channels = liveChannels(ctx);
         var channel = channels[channelIndex];
         if (!channel) return;
@@ -2743,6 +3187,9 @@
     function destroyEngine() {
         clearProgressWatch();
         clearWebPageProbe();
+        clearTimeout(state.videoWatch);
+        clearTimeout(state.videoWatch2);
+        clearFrameCount();
         if (state.engine) {
             // hls.js 必须先 detach 再 destroy，否则旧 MSE 的画面会残留在同一个 video 上：
             // 换集后声音已经是新流，画面却停在上一条流的最后一帧。
@@ -2972,7 +3419,7 @@
         var params = { u: target };
         if (headers && Object.keys(headers).length) params.h = JSON.stringify(headers);
         else if (headerKey) params.hk = headerKey;
-        var call = request('/webplayer/probe', params)
+        var call = request('/webplayer/probe', params, 0)
                 .then(function (data) {
                     var info = {
                         supported: data.supported !== false,
@@ -2982,6 +3429,16 @@
                         hint: data.hint || ''
                     };
                     probeCache[key] = info;
+                    // 真实探测结果可能晚于起播才到：补进 lastProbe；已确认 HEVC 且一帧都没出来时，直接换线路。
+                    var playingView = state.fallbackView;
+                    var current = topView();
+                    if (playingView && current && current.view === 'play'
+                            && String(playingView.target || '') === String(target || '')) {
+                        state.lastProbe = info;
+                        if (codecBlockReason(info) && (state.frameCount || 0) === 0) {
+                            tryOtherLine(playingView, 'probe ' + (info.codec || ''));
+                        }
+                    }
                     return info;
                 }).catch(function (e) {
                     log('probe failed', e && e.message);
@@ -2994,6 +3451,8 @@
     }
 
     function startVideo(view) {
+        // 记住最近一次换媒体的时刻：视频元素换地址时原生全屏被打断，不算用户手动退出
+        state.videoSwapAt = Date.now();
         destroyEngine();
         state.introApplied = false;
         state.outroHandled = false;
@@ -3003,6 +3462,10 @@
         state.directTried = false;
         state.proxyTried = false;
         state.hlsNativeTried = false;
+        state.decodeDead = false;
+        state.decodeHandled = false;
+        // view.lineTried 特意不重置：换线路是链式尝试，重置会来回打转。
+
         // 已在代理里的地址不再探测：相对代理地址对 /probe 来说没有令牌，必然报“不支持”。
         if (isOwnProxy(view.target)) {
             state.lastProbe = null;
@@ -3018,6 +3481,7 @@
         }
         probeTarget(view.target, view.headers, view.headerKey).then(function (info) {
             state.lastProbe = info;
+            // 浏览器解不了时：勾了「自动交接」就直接交给本机播放器，否则先给兜底面板让用户点。
             if (!info.supported && state.handoff === 'always') {
                 handoff(view);
                 showFallback(view, info);
@@ -3029,6 +3493,382 @@
             }
             playByEngine(view, sourceUrl(view));
         });
+    }
+
+    /**
+     * hls.js 解析出的线路编码：主列表的 CODECS 属性，以及媒体列表解析后的 videoCodec/audioCodec。
+     * 只取编码、尺寸这类能拿证据的字段，判断“有声音没画面”到底是不是 HEVC/10bit。
+     */
+    function hlsCodecText(engine) {
+        try {
+            var levels = (engine && engine.levels) || [];
+            var parts = [];
+            for (var i = 0; i < levels.length; i++) {
+                var level = levels[i];
+                if (!level) continue;
+                var one = [];
+                if (level.attrs && level.attrs.CODECS) one.push('attr=' + level.attrs.CODECS);
+                if (level.videoCodec) one.push('video=' + level.videoCodec);
+                if (level.audioCodec) one.push('audio=' + level.audioCodec);
+                if (level.width) one.push('dims=' + level.width + 'x' + level.height);
+                if (one.length) parts.push(one.join(','));
+            }
+            return parts.join(' | ') || 'unknown';
+        } catch (e) {
+            return 'unknown';
+        }
+    }
+
+    /**
+     * 本机浏览器对 MSE 各类编码的支持矩阵。有声音没画面时，"解码器拒收"和"我们代码写错"
+     * 靠这张表分开：isTypeSupported 为 false 的编码，走 MSE 一定黑屏，不用再试。
+     */
+    function mseSupportText() {
+        try {
+            var ms = window.MediaSource;
+            if (!ms || !ms.isTypeSupported) return 'noMSE';
+            var list = [
+                ['h264', 'video/mp4; codecs="avc1.640028"'],
+                ['h264-main', 'video/mp4; codecs="avc1.4d401f"'],
+                ['h264-high10', 'video/mp4; codecs="avc1.6e0028"'],
+                ['hevc', 'video/mp4; codecs="hvc1.1.6.L120.90"'],
+                ['aac', 'audio/mp4; codecs="mp4a.40.2"']
+            ];
+            var out = [];
+            for (var i = 0; i < list.length; i++) {
+                var ok = false;
+                try { ok = !!ms.isTypeSupported(list[i][1]); } catch (e) { ok = false; }
+                out.push(list[i][0] + '=' + (ok ? 'y' : 'n'));
+            }
+            return out.join(' ');
+        } catch (e) {
+            return 'unknown';
+        }
+    }
+
+    /** 已缓冲区间：追加失败时是"缓冲满了"还是"根本没进去"，看这个就知道。 */
+    function bufferedText() {
+        try {
+            var v = el.video;
+            if (!v || !v.buffered) return '-';
+            var b = v.buffered, out = [];
+            for (var i = 0; i < b.length && i < 3; i++) {
+                out.push((Number(b.start(i)) || 0).toFixed(1) + '-' + (Number(b.end(i)) || 0).toFixed(1));
+            }
+            return out.join(',') || 'empty';
+        } catch (e) {
+            return '-';
+        }
+    }
+
+    /** hls.js 抛出来的原始异常：bufferAppendError 的真身在这里，不是 response.code/text。 */
+    function errText(data) {
+        var err = data && data.err;
+        if (!err) return 'none';
+        return (err.name || 'Error') + ':' + String(err.message || '').slice(0, 120) + ':' + (err.code || 0);
+    }
+
+    /**
+     * 视频解码器是否已经判死。
+     *
+     * <p>日志事实：PIPELINE_ERROR_DECODE（code=3）总是先出现，bufferAppendError 随后才来——
+     * 媒体管线被判死后 SourceBuffer 不可写，hls.js 的 appendBuffer 才抛异常。所以追加失败
+     * 只是尾巴，重建 MediaSource 救不回来（try=1/2 都失败已自证）。</p>
+     */
+    function decodeDeadNow(data) {
+        if (state.decodeDead) return true;
+        var verr = (el.video && el.video.error) || {};
+        if (verr.code === 3) return true;
+        var err = data && data.err;
+        if (err && err.name === 'InvalidStateError') return true;
+        return false;
+    }
+
+    /** 某种编码在本机 MSE 里能不能用：只问浏览器，自己不下结论。 */
+    function mseSupports(kind) {
+        try {
+            var ms = window.MediaSource;
+            if (!ms || !ms.isTypeSupported) return false;
+            if (kind === 'hevc') {
+                return !!ms.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"')
+                        || !!ms.isTypeSupported('video/mp4; codecs="hev1.1.6.L120.90"');
+            }
+            if (kind === 'high10') return !!ms.isTypeSupported('video/mp4; codecs="avc1.6e0028"');
+            if (kind === 'h264') return !!ms.isTypeSupported('video/mp4; codecs="avc1.640028"');
+            return false;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /**
+     * probe 报出来的编码，本浏览器能不能用 MSE 放。
+     * 返回 '' 表示可用/未知（继续正常流程），否则返回给用户看的原因。
+     */
+    function codecBlockReason(probe) {
+        probe = probe || state.lastProbe || {};
+        var codec = String(probe.codec || '').toLowerCase();
+        if (!codec || codec === 'unknown') return '';
+        var support = mseSupportText();
+        if ((codec === 'hevc' || codec.indexOf('h265') >= 0) && !mseSupports('hevc')) {
+            return '视频是 HEVC（H.265），本机 MSE 不支持（' + support + '）';
+        }
+        if (codec.indexOf('10bit') >= 0 && !mseSupports('high10')) {
+            return '视频是 H.264 High 10（10bit），本机 MSE 不支持（' + support + '）';
+        }
+        if (codec === 'mpeg2') return '视频是 MPEG-2，本机 MSE 不支持（' + support + '）';
+        return '';
+    }
+
+    /** 取当前这一帧的平均亮度：真黑帧（HDR/10bit/加密）和“解出来了但没显示”是两回事。 */
+    function frameLuma() {
+        try {
+            var v = el.video;
+            if (!v || !v.videoWidth || v.readyState < 2) return -1;
+            var canvas = state.lumaCanvas || (state.lumaCanvas = document.createElement('canvas'));
+            canvas.width = 64;
+            canvas.height = 36;
+            var ctx = canvas.getContext('2d', { willReadFrequently: true });
+            if (!ctx) return -1;
+            ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+            var data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            var sum = 0;
+            for (var i = 0; i < data.length; i += 4) sum += (data[i] * 299 + data[i + 1] * 587 + data[i + 2] * 114) / 1000;
+            return Math.round(sum / (data.length / 4));
+        } catch (e) {
+            // 直链跨域时 canvas 会被污染，读到 SecurityError：拿不到亮度，不能当成结论。
+            return -1;
+        }
+    }
+
+    /** 出帧计数：requestVideoFrameCallback 在走 = 确实在出帧，与 videoWidth 一起判断解码是否活着。 */
+    function armFrameCount() {
+        clearFrameCount();
+        state.decodedBase = (el.video && typeof el.video.webkitDecodedFrameCount === 'number')
+                ? el.video.webkitDecodedFrameCount : -1;
+        if (!el.video || !el.video.requestVideoFrameCallback) return;
+        var tick = function () {
+            state.frameCount = (state.frameCount || 0) + 1;
+            if (state.frameHandle !== null && el.video.requestVideoFrameCallback) {
+                state.frameHandle = el.video.requestVideoFrameCallback(tick);
+            }
+        };
+        state.frameHandle = el.video.requestVideoFrameCallback(tick);
+    }
+
+    function clearFrameCount() {
+        state.frameCount = 0;
+        if (state.frameHandle !== null && state.frameHandle !== undefined && el.video && el.video.cancelVideoFrameCallback) {
+            try { el.video.cancelVideoFrameCallback(state.frameHandle); } catch (e) { }
+        }
+        state.frameHandle = null;
+    }
+
+    /** 呈现层复位：元素被藏起来、或亮度遮罩压到接近全黑，都会是“有声无图”而不是解码失败。 */
+    function normalizeStage() {
+        try {
+            if (el.video) {
+                if (el.video.style.display === 'none') el.video.style.display = '';
+                el.video.hidden = false;
+            }
+            if (el.stage) el.stage.hidden = false;
+            if (el.dim && parseFloat(el.dim.style.opacity || '0') >= 0.9) {
+                el.dim.style.opacity = '0';
+                state.brightness = 1;
+            }
+        } catch (e) { }
+    }
+
+    /** 手机竖屏 / 内嵌 webview 里 .stage 的 flex 高度可能算成 0，按视口高度补一层 inline 兜底。 */
+    function fixStageHeight() {
+        try {
+            var h = window.innerHeight || 0;
+            if (h <= 0 || !el.stage || !el.player) return el.stage ? el.stage.clientHeight : 0;
+            var head = document.querySelector('.player-head');
+            var headH = head ? head.offsetHeight : 44;
+            el.player.style.height = h + 'px';
+            el.stage.style.height = Math.max(120, h - headH) + 'px';
+            // 兜底高度只针对这一次方向；旋转后再按新视口重算，不然旧的固定像素会一直压着布局。
+            if (!state.stageFixBound) {
+                state.stageFixBound = true;
+                window.addEventListener('orientationchange', function () { setTimeout(clearStageFix, 300); });
+                window.addEventListener('resize', clearStageFix);
+            }
+            return el.stage.clientHeight;
+        } catch (e) {
+            return 0;
+        }
+    }
+
+    function clearStageFix() {
+        try {
+            if (state.stageFixBound && el.player && el.stage) {
+                el.player.style.height = '';
+                el.stage.style.height = '';
+                state.stageFixBound = false;
+            }
+        } catch (e) { }
+    }
+
+    /** hls.js 的 MSE 自愈：追加失败后重建 MediaSource，多数情况下能接着放，不必直接进兜底。 */
+    function recoverMse(reason) {
+        var engine = state.engine;
+        if (!engine || !engine.recoverMediaError) return false;
+        try {
+            engine.recoverMediaError();
+            log('mse recover ' + reason);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /** 换浏览器原生解码再试一次；Chrome 没有原生 HLS 时返回 false，交由下一分支处理。 */
+    function switchToNative(reason) {
+        var view = state.fallbackView;
+        if (!view || !el.video || state.hlsNativeTried) return false;
+        if (!el.video.canPlayType('application/vnd.apple.mpegurl')) return false;
+        state.hlsNativeTried = true;
+        log('switch native ' + reason);
+        var url = state.playingUrl || sourceUrl(view);
+        destroyEngine();
+        showBanner('已改用浏览器原生解码重试…', true);
+        playNative(url);
+        armFrameCount();
+        armVideoWatch(view);
+        return true;
+    }
+
+    /** 当前线路序号：按对象或 flag 认，和切线路按钮用的是同一套判断。 */
+    function currentLineIndex(view) {
+        var groups = state.groups || [];
+        for (var i = 0; i < groups.length; i++) {
+            var group = groups[i];
+            if (!group) continue;
+            if (group === (view && view.group)) return i;
+            if (group.flag && view && view.group && group.flag === view.group.flag) return i;
+        }
+        return -1;
+    }
+
+    /**
+     * 同一条影片换另一条线路：HEVC/10bit 这类编码在某些线路上有、某些线路上没有，
+     * 那就不该让用户在黑屏前干等，直接换到还没试过的线路，并从同一集继续。
+     */
+    function tryOtherLine(view, reason) {
+        var groups = state.groups || [];
+        if (!view || view.liveCtx || view.webhome || groups.length < 2) return false;
+        var current = currentLineIndex(view);
+        if (current < 0) return false;
+        view.lineTried = view.lineTried || [];
+        if (view.lineTried.indexOf(current) < 0) view.lineTried.push(current);
+        for (var i = 0; i < groups.length; i++) {
+            var group = groups[i];
+            if (!group || !group.episodes || !group.episodes.length) continue;
+            if (view.lineTried.indexOf(i) >= 0) continue;
+            view.lineTried.push(i);
+            log('switch line ' + reason + ' from=' + ((groups[current] && groups[current].flag) || current)
+                + ' to=' + (group.flag || i));
+            showBanner('这条线路解不出画面，已自动换到「' + (group.flag || ('线路' + (i + 1))) + '」…', true);
+            switchLine(i);
+            return true;
+        }
+        return false;
+    }
+
+    function showVideoNone(view, evidence) {
+        var probe = state.lastProbe || {};
+        var codecs = hlsCodecText(state.engine);
+        log('video none ' + evidence + ' codecs=' + (codecs || 'unknown')
+            + ' container=' + (probe.container || 'unknown') + ' codec=' + (probe.codec || 'unknown'));
+        showFallback(view, {
+            hint: '这条只有声音没有画面（' + evidence + '，编码 ' + (probe.codec || codecs || '未知')
+                    + '；本机 MSE 支持：' + mseSupportText()
+                    + '，所有线路都试过）。可以换一个站源，或在本机播放器里看这条线路。'
+        });
+    }
+
+    /** 体检只在“确实在播、且还停在这条线路”时进行，用户切走或自己暂停都不打扰。 */
+    function videoCheckGate(view) {
+        if (!view || !el.video || !el.player) return false;
+        if (el.player.hidden) return false;
+        if (el.fallback && !el.fallback.hidden) return false;
+        if (state.fallbackView !== view) return false;
+        var current = topView();
+        if (!current || current.view !== 'play') return false;
+        var time = Number(el.video.currentTime) || 0;
+        return time >= 2.5 && !el.video.paused;
+    }
+
+    /**
+     * 观影体检：把「有声无图」的几种可能各走一条处理分支，而不是只记日志。
+     *
+     * <ol>
+     *   <li>呈现层：尺寸塌陷补高度、元素被藏起来或遮罩残留则复位；</li>
+     *   <li>有帧且亮度正常：画面本身没问题，复位后不再打扰；</li>
+     *   <li>videoWidth=0（视频轨没解出来）：先 hls.js 自愈，再换原生解码，最后才进兜底；</li>
+     *   <li>有帧但整帧接近全黑（HDR/10bit/加密）：换引擎试一次，仍黑才进兜底；</li>
+     *   <li>亮度读不到（直链跨域污染 canvas）：不下结论，只记录，留给下一轮。</li>
+     * </ol>
+     */
+    function checkVideo(view, round) {
+        if (!videoCheckGate(view)) return;
+        // 解码器已判死（PIPELINE_ERROR_DECODE / SourceBuffer 不可写）：体检和自愈都没意义，只换线路。
+        if (state.decodeDead) {
+            if (state.decodeHandled) return;
+            state.decodeHandled = true;
+            log('video check r' + round + ' decode dead, skip recover');
+            if (tryOtherLine(view, 'decode dead r' + round)) return;
+            showVideoNone(view, 'decode dead');
+            return;
+        }
+        var width = el.video.videoWidth || 0;
+        var frames = state.frameCount || 0;
+        var luma = frameLuma();
+        var stageH = el.stage ? el.stage.clientHeight : 0;
+        var time = Number(el.video.currentTime) || 0;
+        log('video check r' + round + ' t=' + time.toFixed(1) + ' width=' + width + ' frames=' + frames
+            + ' luma=' + luma + ' stageH=' + stageH + ' disp=' + (el.video.style.display || 'default')
+            + ' codecs=' + hlsCodecText(state.engine));
+        var decoded = (typeof el.video.webkitDecodedFrameCount === 'number') ? el.video.webkitDecodedFrameCount : -1;
+        // 视频轨停住：音频还在走、currentTime 在涨，但解码帧数一直不涨——MSE 里视频轨已经废了。
+        var frozen = decoded >= 0 && state.decodedBase >= 0 && decoded <= state.decodedBase;
+        normalizeStage();
+        if (stageH < 80) log('stage fixed h=' + fixStageHeight());
+        log('video check decoded=' + decoded + ' base=' + state.decodedBase + ' frozen=' + frozen);
+        // 画面有内容（含正常暗场或轻微暗场）就到此为止。
+        if (width > 0 && luma >= 3 && !frozen) return;
+        if (round === 1) {
+            // 先换线路：同片源常有 H.264 线路，比让用户对着黑屏等更省事。
+            if ((frozen || (!width && el.video.currentTime >= 8)) && tryOtherLine(view, 'r1 frozen')) return;
+            if (!width) { recoverMse('no video track'); return; }
+            if (frozen) { recoverMse('video frozen'); return; }
+            if (luma < 0) return;
+            switchToNative('black frames');
+            return;
+        }
+        if (!width || frozen || luma < 3) {
+            if (tryOtherLine(view, 'r2 width=' + width + ' frozen=' + frozen + ' luma=' + luma)) return;
+            if (!width || frozen) {
+                if (recoverMse('no video track r2')) return;
+                if (switchToNative('no video track r2')) return;
+                showVideoNone(view, (!width ? 'width=0' : 'video frozen') + ' frames=' + frames + ' decoded=' + decoded);
+                return;
+            }
+            if (luma >= 0) {
+                if (switchToNative('black frames r2')) return;
+                showVideoNone(view, 'black frames luma=' + luma + ' frames=' + frames);
+            }
+        }
+    }
+
+    function armVideoWatch(view) {
+        clearTimeout(state.videoWatch);
+        clearTimeout(state.videoWatch2);
+        // 纯音频本来就没有画面，不能当成“解不出画面”。
+        if (view && /\.(mp3|m4a|aac|ogg|oga|wav|flac)(\?|$)/i.test(String(view.target || ''))) return;
+        state.videoWatch = setTimeout(function () { checkVideo(view, 1); }, 8000);
+        state.videoWatch2 = setTimeout(function () { checkVideo(view, 2); }, 20000);
     }
 
     function playByEngine(view, url) {
@@ -3048,10 +3888,23 @@
         // 探测不出容器（音频、普通 http 文件）就交给原生 <video>，别默认套 hls.js：
         // 直链重试时 auto 走 HLS 会把 mp3 当播放列表加载，必然失败。
         if (engine === 'auto' && container === 'unknown') engine = 'native';
+        // 编码已经在 probe 里测出来了：HEVC / H.264 High10 / MPEG-2 浏览器 MSE 一律放不了，
+        // 别让用户对着纯黑等 8 秒体检，直接换线路，换完还不行就给本机播放器。
+        var block = (engine === 'hls' || engine === 'auto') ? codecBlockReason() : '';
+        if (block) {
+            log('codec block ' + block);
+            if (tryOtherLine(view, 'codec ' + ((state.lastProbe && state.lastProbe.codec) || ''))) return;
+            showFallback(view, { hint: block + '。这条线路网页端出不了画面，本机播放器可以看（走系统硬解），也可以换一个站源。' });
+            return;
+        }
         var route = (view.drm && view.drm.key) ? '解密流'
                 : (url === view.target ? '直链播放' : '代理播放');
         showBanner(route + ' · ' + shortUrl(url));
         log('engine', engine, container || '', route, view.target ? view.target.substring(0, 80) : '');
+        // 每次起播都复位一次呈现层：上一条线路走过兜底时可能留下 display:none、遮罩或塌陷的尺寸。
+        normalizeStage();
+        armFrameCount();
+        armVideoWatch(view);
         if (engine === 'flv' && window.flvjs && window.flvjs.isSupported()) return playFlv(url);
         if (engine === 'live') {
             if (window.mpegts && window.mpegts.isSupported()) return liveStart(view);
@@ -3071,16 +3924,46 @@
     function playHls(url) {
         var hls = new window.Hls({ enableWorker: false, maxBufferLength: 30 });
         var retry = 0;
+        var mseRecover = 0;
         hls.on(window.Hls.Events.ERROR, function (event, data) {
             if (!data) return;
             var response = data.response || {};
+            var verr = (el.video && el.video.error) || {};
             var detail = 'hls error type=' + (data.type || '') + ' details=' + (data.details || '')
+                    + ' sn=' + ((data.frag && data.frag.sn) || '?')
+                    + ' err=' + errText(data)
+                    + ' vcode=' + (verr.code || 0) + '/vmsg=' + String(verr.message || '').slice(0, 40)
                     + ' fatal=' + !!data.fatal + ' code=' + (response.code || '')
                     + ' text=' + String(response.text || '').slice(0, 80)
+                    + ' vw=' + ((el.video && el.video.videoWidth) || 0)
+                    + ' buffered=' + bufferedText()
+                    + ' codecs=' + hlsCodecText(hls) + ' codec=' + ((state.lastProbe && state.lastProbe.codec) || 'unknown')
+                    + ' mse=' + mseSupportText()
                     + ' url=' + diagUrl(response.url || data.url || (data.frag && data.frag.url) || '')
                     + ' src=' + diagUrl(el.video.currentSrc || '');
             log(detail);
             if (!data.fatal) return;
+            // 解码器已经判死（code=3 / SourceBuffer 不可写）：重建 MediaSource 无效，直接换线路。
+            if (decodeDeadNow(data)) {
+                state.decodeDead = true;
+                log('decode dead ' + errText(data) + ' codec=' + ((state.lastProbe && state.lastProbe.codec) || 'unknown')
+                    + ' mse=' + mseSupportText() + ' buffered=' + bufferedText());
+                if (tryOtherLine(state.fallbackView, 'decode ' + (data.details || ''))) return;
+                // 解码器拒收跟"代理/直链"无关，别再走"代理失败换直链"那条重试，白等一轮。
+                state.directTried = true;
+                failPlay('这条线路的视频编码本浏览器解不了（' + errText(data) + '），请换一条线路或在本机播放器里看。');
+                return;
+            }
+            // MSE 追加失败（bufferAppendError 之类）不是不可恢复：先让 hls.js 重建 MediaSource，
+            // 常见于某一片 TS 被 SourceBuffer 拒绝，重建后能接着放。以前这里直接进兜底，就成了“有声无图”。
+            if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mseRecover < 2) {
+                mseRecover++;
+                try {
+                    hls.recoverMediaError();
+                    log('mse recover error handler try=' + mseRecover + ' ' + (data.details || ''));
+                    return;
+                } catch (e) { }
+            }
             // 网络错误只重试一次：无限 startLoad 会一直黑屏，用户永远等不到失败提示。
             if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && retry < 1) {
                 retry++;
@@ -3110,9 +3993,17 @@
         hls.loadSource(url);
         hls.attachMedia(el.video);
         hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
+            // 把真实编码记下来：只有声音没画面时，这是判 HEVC/10bit 的唯一证据。
+            log('hls codecs', hlsCodecText(hls));
             playVideo();
         });
-        hls.on(window.Hls.Events.FRAG_LOADED, function () { retry = 0; markStarted(); });
+        hls.on(window.Hls.Events.FRAG_LOADED, function (event, data) {
+            retry = 0;
+            markStarted();
+            // 分片是否完整，只有“读到多少字节”能证明；和 /webplayer/stream 的 sent 日志一对就知道有没有被截断。
+            var len = data && data.payload && data.payload.byteLength ? data.payload.byteLength : 0;
+            log('frag loaded sn=' + ((data && data.frag && data.frag.sn) || '?') + ' len=' + len);
+        });
         state.engine = hls;
     }
 
@@ -3243,7 +4134,7 @@
         el.fallbackUrl.hidden = !real;
         el.fallbackUrl.textContent = real;
         el.fbCopy.hidden = !real;
-        // 探测出的地址是网页（需要站点嗅探）时，交给本机播放器没有意义，只保留复制。
+        // 交给本机（外部）播放器是有效路径，保留；网页端不往 WebHTV App 的播放队列里塞。
         var noHandoff = !!(info && info.noHandoff);
         el.fbOpen.hidden = noHandoff;
         el.fbOpen.textContent = canDirect(view) ? '复制并打开直链' : '用本机播放器打开';
@@ -3656,13 +4547,23 @@
         return Promise.resolve(false);
     }
 
+    /** 新一次起播（新剧、换剧、历史续播、换频道）恢复自动全屏；同一部剧内切集不恢复。 */
+    function resetAutoFullscreen() {
+        state.autoFullOff = false;
+    }
+
     function autoFullscreen() {
         if (document.fullscreenElement || document.webkitFullscreenElement) return;
+        // 用户手动退出过全屏：这部剧后面的切集不再自动进全屏，换剧起播时由 resetAutoFullscreen 恢复
+        if (state.autoFullOff) return;
         // 异步解析后浏览器可能已经不认这次手势：失败先记下，等用户下一次点按时补一次，
         // 不能把 Promise 拒绝留给 window 去弹“页面脚本出错”。
         state.wantFullscreen = true;
         requestStageFullscreen().then(function (ok) {
-            if (ok) state.wantFullscreen = false;
+            if (ok) {
+                state.wantFullscreen = false;
+                state.wasFullscreen = true;
+            }
         });
     }
 
@@ -3717,14 +4618,37 @@
         hideHudSoon();
     }
 
+    /** 当前是否处于全屏（含 video 元素原生全屏）。 */
+    function isFullscreenNow() {
+        return !!(document.fullscreenElement || document.webkitFullscreenElement || el.video.webkitDisplayingFullscreen);
+    }
+
     function onFullscreenChange() {
+        if (isFullscreenNow()) {
+            state.wasFullscreen = true;
+            return;
+        }
         // 退出全屏一律复位，下一次全屏从正常方向开始。
-        if (!(document.fullscreenElement || document.webkitFullscreenElement)) resetRotate();
+        resetRotate();
+        // 进入过程中的中间态不算“用户退出”；确实是从全屏退出来，才抑制后续自动全屏。
+        if (!state.wasFullscreen) return;
+        state.wasFullscreen = false;
+        state.autoFullOff = true;
+        state.wantFullscreen = false;
     }
 
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
-    el.video.addEventListener('webkitendfullscreen', resetRotate);
+    // video 元素原生全屏（webkitEnterFullscreen 兜底路径）退出时也要按“用户退出”处理
+    el.video.addEventListener('webkitendfullscreen', function () {
+        // 刚换过媒体（切集/换线路）导致的原生全屏结束，是程序行为，不是用户退出
+        if (state.videoSwapAt && Date.now() - state.videoSwapAt < 1500) {
+            resetRotate();
+            return;
+        }
+        state.wasFullscreen = true;
+        onFullscreenChange();
+    });
 
     /* ---- 手势 ---- */
     /* 单击显隐控制栏；长按 2 倍速；左右滑动快进/快退；
@@ -4345,6 +5269,17 @@
     el.btnLive.onclick = function () { openLive(); };
     el.btnFile.onclick = function () { openFile(''); };
     el.btnSmb.onclick = function () { openSmb('', '', ''); };
+    el.btnBooks.onclick = function () { openBooks(); };
+    el.readBack.onclick = function () { flushReadScroll(true); history.back(); };
+    el.readBackFloat.onclick = function () { flushReadScroll(true); history.back(); };
+    el.readPrev.onclick = function () { goChapter(-1); };
+    el.readNext.onclick = function () { goChapter(1); };
+    el.readChapters.onchange = function () {
+        if (!readView || !readView.id) return;
+        flushReadScroll(true);
+        pushView({ view: 'read', id: readView.id, title: readView.title, chapter: Number(this.value) || 0 });
+        applyView();
+    };
 
     el.searchForm.onsubmit = function (event) {
         event.preventDefault();
@@ -4607,8 +5542,22 @@
         try { el.speedSelect.value = String(state.speed); } catch (e) { }
     }
 
+    /** 启动时问一次服务端：书架是否为空、局域网里有没在线的 SMB 主机。 */
+    function refreshCaps() {
+        fetch(withToken('/webplayer/features'), { cache: 'no-store' })
+                .then(function (res) { return res.ok ? res.json() : null; })
+                .then(function (data) {
+                    if (!data) return;
+                    state.capsAt = Date.now();
+                    state.caps = { books: data.books !== false, smb: data.smb !== false };
+                    if (settings) applyLayout();
+                })
+                .catch(function () { });
+    }
+
     function startWebPlayer() {
         loadSettings();
+        refreshCaps();
         applyOsdItems();
         updatePlayButton();
         startPlayQueue();

@@ -40,7 +40,7 @@ object LegadoFlowFacade {
      * 规则选择语义与原版 ContentProcessor 完全一致（enabled + 作用正文 + scope/excludeScope 匹配 + order 排序）。
      */
     @JvmStatic
-    fun applyContentReplaceRules(content: String, bookName: String, bookOrigin: String): String {
+    fun applyContentReplaceRules(content: String, bookName: String, bookOrigin: String?): String {
         val rules = appDb.replaceRuleDao.findEnabledByContentScope(bookName, bookOrigin)
         if (rules.isEmpty()) {
             android.util.Log.d("TV-legado", "replace-applied installed=" +

@@ -98,6 +98,17 @@ public class WebPlayerApi implements Process {
     private static final String LOG = PATH + "/log";
     /** 网页端历史/收藏：存手机端，按令牌隔离，换浏览器或换访问 IP 不会丢。 */
     private static final String LIBRARY = PATH + "/library";
+    /** 网页端书架：列 App 书架里的书，并按章取正文/图片（站源书现场调 playerContent）。 */
+    private static final String BOOKS = PATH + "/books";
+    private static final String BOOK = PATH + "/book";
+    /** 网页端阅读页的「章内滚动位置」：按令牌 + 书 id 存，回到同一章时从原位置接着读。 */
+    private static final String PROGRESS = PATH + "/progress";
+    /** 前端入口能力位：书架空 / SMB 离线时前端把按钮藏掉，而不是让人点了报错。 */
+    private static final String FEATURES = PATH + "/features";
+    /** 网页端直接浏览站源时，按「站点 + 剧集地址」解析一条阅读内容（小说正文 / 漫画图片）。 */
+    private static final String READ = PATH + "/read";
+    /** 令牌分区偏好里存网页端阅读进度的键（不进 STORE_KEYS，避免被通用 store 接口覆盖）。 */
+    private static final String READER_PROGRESS = "reader_progress";
     /** 网页端设置/站点/倍速等：同样按令牌隔离。 */
     private static final String STORE = PATH + "/store";
     private static final String STORE_PREF = "webplayer_store_";
@@ -156,6 +167,11 @@ public class WebPlayerApi implements Process {
             if (EPISODE.equals(url)) return episode(session);
             if (LOG.equals(url)) return clientLog(session);
             if (LIBRARY.equals(url)) return library(session, files, token);
+            if (FEATURES.equals(url)) return features();
+            if (READ.equals(url)) return read(session);
+            if (BOOKS.equals(url)) return books(token);
+            if (BOOK.equals(url)) return book(session, token);
+            if (PROGRESS.equals(url)) return progressSave(session, token);
             if (STORE.equals(url)) return store(session, files, token);
             if (STREAM.equals(url)) return stream(session);
             if (CENC.equals(url)) return cenc(session);
@@ -915,6 +931,14 @@ public class WebPlayerApi implements Process {
         }
     }
 
+    private double parseDouble(String value, double fallback) {
+        try {
+            return Double.parseDouble(value == null ? "" : value.trim());
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
     /**
      * WebHome 站点：在手机端隐藏 WebView 里加载并执行广告过滤，再抓 DOM 源码。
      * 返回的是临时页面链接，不是源码本身；链接里的 pageId 与当前令牌绑定。
@@ -1504,6 +1528,12 @@ public class WebPlayerApi implements Process {
     private Response api(IHTTPSession session) throws IOException {
         // 直播和本地文件不走站点网关，直接由手机端出数据。
         String ac = session.getParms().get("ac");
+        // 网页端自己的来源屏蔽（只作用于网播，不改手机端的来源屏蔽）：
+        // 被屏蔽的站点既不出现在列表里，也不能靠手拼 URL 去调它的接口。
+        String requestKey = session.getParms().get("key");
+        if (WebPlayerSettings.isSiteBlocked(requestKey)) {
+            return json("{\"error\":\"该站点已在网播服务里被屏蔽\"}");
+        }
         // 站点记忆：网页端选站后存到手机端，换链接/换浏览器打开也能恢复上次的站点。
         if ("site".equals(ac)) {
             String site = session.getParms().get("site");
@@ -1533,6 +1563,9 @@ public class WebPlayerApi implements Process {
             ResponseBody body = upstream.body();
             String text = body == null ? "" : body.string();
             String mime = upstream.header("Content-Type", "application/json; charset=utf-8");
+            if ("config".equals(ac)) text = filterWebPlayerSites(text);
+            String ids = session.getParms().get("ids");
+            if (!TextUtils.isEmpty(ids)) text = backfillDetailIds(text, ids);
             SpiderDebug.log(TAG, "api %s -> %s in %sms bytes=%s", shortUrl(query), upstream.code(), System.currentTimeMillis() - start, text.length());
             Response response = NanoHTTPD.newFixedLengthResponse(status(upstream.code()), mime, text);
             response.addHeader("Cache-Control", "no-store");
@@ -1743,7 +1776,15 @@ public class WebPlayerApi implements Process {
                     read += n;
                 }
                 String[] result = classify(buffer, read);
-                boolean supported = !"mkv".equals(result[0]) && !"hevc".equals(result[1]);
+                // m3u8 自己的文本头看不出编码（清单里有 CODECS 的极少），真正的编码在分片里：
+                // 顺着播放列表取第一个分片读头部，解 TS 的 PMT 表拿 stream_type，才知道是 h264 还是 hevc。
+                // 只记录、不改 supported：master 列表的 CODECS/分片未必代表全部线路，别把能放的线路挡住。
+                if ("m3u8".equals(result[0])) {
+                    String codec = playlistCodec(target, headers);
+                    if (!TextUtils.isEmpty(codec)) result[1] = codec;
+                }
+                boolean supported = !"mkv".equals(result[0])
+                        && !("hevc".equals(result[1]) && !"m3u8".equals(result[0]));
                 String hint = "";
                 if (!supported) {
                     hint = "mkv".equals(result[0])
@@ -1777,10 +1818,207 @@ public class WebPlayerApi implements Process {
         }
         if (length >= 4 && buffer[0] == 'F' && buffer[1] == 'L' && buffer[2] == 'V') return new String[]{"flv", "h264"};
         // 无后缀地址也可能是 HLS：按文本头认，别一律当 unknown 交给原生。
+        // 主播放列表里的 CODECS="hvc1..."就是编码白名单，HEVC/10bit 在浏览器里只有声音没有画面，
+        // 这里认出来就让它和正常视频一样走“不支持”的分支，前端能据此提示换源或换端。
         if (length >= 7 && new String(buffer, 0, 7, java.nio.charset.StandardCharsets.ISO_8859_1).equals("#EXTM3U")) {
-            return new String[]{"m3u8", "unknown"};
+            return new String[]{"m3u8", hlsCodecOf(buffer, length)};
         }
         return new String[]{"unknown", "unknown"};
+    }
+
+    /**
+     * HLS 主播放列表里的编码：只看 CODECS 属性。
+     *
+     * <p>同时给了 h264 和 hevc 的（多线路）按 h264 记，至少有一条能放；
+     * 全是 HEVC（hvc1/hev1，含 10bit 的 Main 10）才判成 hevc。
+     */
+    private String hlsCodecOf(byte[] buffer, int length) {
+        String text = new String(buffer, 0, length, java.nio.charset.StandardCharsets.ISO_8859_1).toLowerCase(Locale.US);
+        if (text.contains("avc1") || text.contains("avc3")) return "h264";
+        if (text.contains("hvc1") || text.contains("hev1") || text.contains("h.265") || text.contains("hevc")) return "hevc";
+        return "unknown";
+    }
+
+    /**
+     * 顺着 m3u8 取第一个分片的编码。
+     *
+     * <p>清单里带 CODECS 的很少，只能落到分片本身：master 先取第一个 variant，再取其第一个分片，
+     * 只读前 64KB，TS 走 PMT 的 stream_type（0x24=HEVC、0x1B=H264），fMP4 走四字符码。
+     */
+    private String playlistCodec(String target, String headers) {
+        try {
+            String text = fetchText(target, headers, 262144);
+            if (TextUtils.isEmpty(text)) return "";
+            if (text.contains("#EXT-X-STREAM-INF")) {
+                String variant = m3u8FirstUri(text, true);
+                if (TextUtils.isEmpty(variant)) return "";
+                variant = resolveUri(target, variant);
+                text = fetchText(variant, headers, 262144);
+                if (TextUtils.isEmpty(text)) return "";
+                target = variant;
+            }
+            String segment = m3u8FirstUri(text, false);
+            if (TextUtils.isEmpty(segment)) return "";
+            byte[] data = fetchBytes(resolveUri(target, segment), headers, 65536);
+            if (data == null || data.length == 0) return "";
+            String ts = tsCodecOf(data, data.length);
+            String nal = sampleCodecOf(data, data.length);
+            // PMT 只说容器里的 stream_type（0x1B 就是 H264），10bit 要看 SPS 的 profile 与位深。
+            if ("h264".equals(ts) && ("h264".equals(nal) || nal.isEmpty())) return "h264";
+            if ("h264".equals(ts) && nal.startsWith("h264-")) return nal;
+            if (!TextUtils.isEmpty(ts) && "hevc".equals(ts)) return "hevc";
+            if (!TextUtils.isEmpty(nal)) return nal;
+            if (!TextUtils.isEmpty(ts)) return ts;
+            String low = new String(data, java.nio.charset.StandardCharsets.ISO_8859_1).toLowerCase(Locale.US);
+            if (low.contains("hvc1") || low.contains("hev1")) return "hevc";
+            if (low.contains("avc1") || low.contains("avc3")) return "h264";
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "playlist codec failed: %s", e.getMessage());
+        }
+        return "";
+    }
+
+    /** 播放列表里第一个 URI：variant 取 #EXT-X-STREAM-INF 的下一行，媒体列表取第一个非注释行。 */
+    private String m3u8FirstUri(String text, boolean variant) {
+        String[] lines = text.split("\\r?\\n");
+        boolean next = false;
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.isEmpty()) continue;
+            if (variant) {
+                if (next) {
+                    if (!line.startsWith("#")) return line;
+                    next = false;
+                }
+                if (line.startsWith("#EXT-X-STREAM-INF")) next = true;
+                continue;
+            }
+            if (line.startsWith("#")) continue;
+            return line;
+        }
+        return "";
+    }
+
+    /** 相对地址按播放列表地址补全；绝对地址原样返回。 */
+    private String resolveUri(String base, String uri) {
+        if (uri.startsWith("http")) return uri;
+        try {
+            return new java.net.URI(base).resolve(uri).toString();
+        } catch (Throwable e) {
+            return uri;
+        }
+    }
+
+    private String fetchText(String url, String headers, int limit) {
+        byte[] data = fetchBytes(url, headers, limit);
+        return data == null ? "" : new String(data, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** 带请求头、带上限的读取：只取头部字节，分片不必整段下载。 */
+    private byte[] fetchBytes(String url, String headers, int limit) {
+        try {
+            Request.Builder builder = new Request.Builder().url(url)
+                    .header("Range", "bytes=0-" + (limit - 1));
+            applyHeaders(builder, headers);
+            try (okhttp3.Response upstream = OkHttp.client(10000).newCall(builder.build()).execute()) {
+                if (!upstream.isSuccessful() || upstream.body() == null) return null;
+                InputStream input = upstream.body().byteStream();
+                byte[] buffer = new byte[limit];
+                int read = 0;
+                while (read < limit) {
+                    int n = input.read(buffer, read, limit - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+                if (read <= 0) return null;
+                if (read == limit) return buffer;
+                byte[] shortBuf = new byte[read];
+                System.arraycopy(buffer, 0, shortBuf, 0, read);
+                return shortBuf;
+            }
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * 从样本里的 NAL 头判编码：H.264 读 SPS 的 profile 与位深（Hi10P 也解不出来），HEVC 看 VPS/SPS 类型。
+     *
+     * <p>只测事实：返回 "h264"、"h264-10bit"、"hevc" 或空。不做“猜”的推断。
+     */
+    private String sampleCodecOf(byte[] data, int len) {
+        for (int i = 0; i + 4 < len; i++) {
+            if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1) continue;
+            int b = data[i + 3] & 0xFF;
+            int hevcType = (b >> 1) & 0x3F;
+            if (hevcType == 32 || hevcType == 33) return "hevc";
+            if ((b & 0x1F) == 7) return avcSampleProfile(data, i + 4, len);
+        }
+        return "";
+    }
+
+    private String avcSampleProfile(byte[] data, int start, int len) {
+        if (start + 4 >= len) return "h264";
+        int profile = data[start] & 0xFF;
+        boolean high = profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44
+                || profile == 83 || profile == 86 || profile == 118 || profile == 128 || profile == 138
+                || profile == 139 || profile == 134 || profile == 135;
+        if (!high) return "h264";
+        int pos = start + 3;
+        ueBits(data, pos, len);
+        int chroma = ueBits(data, pos, len);
+        if (chroma == 3) ueBits(data, pos, len);
+        int lumaDepth = ueBits(data, pos, len);
+        int chromaDepth = ueBits(data, pos, len);
+        int depth = 8 + Math.max(lumaDepth, chromaDepth);
+        return depth > 8 ? ("h264-" + depth + "bit") : "h264";
+    }
+
+    /** 读一个 ue(v)，pos 是位下标，读完会前移。 */
+    private int ueBits(byte[] data, int pos, int len) {
+        int zero = 0;
+        while (pos < len * 8) {
+            int bit = (data[pos >> 3] >> (7 - (pos & 7))) & 1;
+            pos++;
+            if (bit == 1) break;
+            if (++zero > 24) return 0;
+        }
+        int value = 0;
+        for (int i = 0; i < zero; i++) {
+            if (pos >= len * 8) return 0;
+            value = (value << 1) | ((data[pos >> 3] >> (7 - (pos & 7))) & 1);
+            pos++;
+        }
+        return (1 << zero) - 1 + value;
+    }
+
+    /** TS 里真正的编码：扫 PMT 段，读 ES 循环里的 stream_type（0x24=HEVC、0x1B=H264、0x02=MPEG2）。 */
+    private String tsCodecOf(byte[] buf, int len) {
+        for (int off = 0; off + 188 <= len; off++) {
+            if ((buf[off] & 0xFF) != 0x47) continue;
+            if ((buf[off + 1] & 0x40) == 0) continue;
+            int afc = (buf[off + 3] >> 4) & 0x03;
+            if (afc == 2) continue;
+            int p = off + 4;
+            if (afc == 3) p += 1 + (buf[off + 4] & 0xFF);
+            if (p + 1 >= off + 188) continue;
+            int section = p + 1 + (buf[p] & 0xFF);
+            int end = off + 188;
+            if (section + 4 >= end) continue;
+            if ((buf[section] & 0xFF) != 0x02) continue;
+            int sectionLen = ((buf[section + 1] & 0x0F) << 8) | (buf[section + 2] & 0xFF);
+            int limit = Math.min(end, section + 3 + sectionLen - 4);
+            int es = section + 12 + (((buf[section + 10] & 0x0F) << 8) | (buf[section + 11] & 0xFF));
+            while (es + 4 < limit) {
+                int type = buf[es] & 0xFF;
+                if (type == 0x24) return "hevc";
+                if (type == 0x1B) return "h264";
+                if (type == 0x02) return "mpeg2";
+                int esLen = ((buf[es + 2] & 0x0F) << 8) | (buf[es + 3] & 0xFF);
+                es += 5 + esLen;
+            }
+        }
+        return "";
     }
 
     /** 在样本里找四字符编码标识（大小写不敏感），找不到就当未知，不阻断播放。 */
@@ -2615,7 +2853,34 @@ public class WebPlayerApi implements Process {
             java.io.InputStream stream = read > 0
                     ? new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(head, 0, read), input)
                     : input;
-            return passThrough(upstream, stream, mime);
+            // 分片有没有被截断，只能靠“上游给的长度”和“我们实际发出去的字节数”对比，事后看日志就能定。
+            final long upLen = lengthOf(upstream);
+            final long[] sent = {0};
+            java.io.InputStream counted = new java.io.FilterInputStream(stream) {
+                @Override
+                public int read() throws IOException {
+                    int one = super.read();
+                    if (one >= 0) sent[0]++;
+                    return one;
+                }
+
+                @Override
+                public int read(byte[] b, int off, int length) throws IOException {
+                    int n = super.read(b, off, length);
+                    if (n > 0) sent[0] += n;
+                    return n;
+                }
+
+                @Override
+                public void close() throws IOException {
+                    try {
+                        super.close();
+                    } finally {
+                        SpiderDebug.log(TAG, "stream sent=%s upLen=%s mime=%s range=%s", sent[0], upLen, mime, range);
+                    }
+                }
+            };
+            return passThrough(upstream, counted, mime);
         } catch (Throwable e) {
             if (upstream != null) upstream.close();
             SpiderDebug.log(TAG, "stream failed url=%s: %s", shortUrl(target), e.getMessage());
@@ -2735,6 +3000,247 @@ public class WebPlayerApi implements Process {
     private void copy(okhttp3.Response upstream, Response response, String name) {
         String value = upstream.header(name);
         if (!TextUtils.isEmpty(value)) response.addHeader(name, value);
+    }
+
+    /** 书架列表：章节表按章单独取，这里只给书的元信息与进度。 */
+    /**
+     * 前端入口能力位。
+     *
+     * <ul>
+     *   <li>{@code books}：App 书架里有没有书。空书架时前端不显示「书架」按钮。</li>
+     *   <li>{@code smb}：本机分享在跑，或局域网里至少有一台已保存的 SMB 主机能连上。
+     *       全都不可达时不显示「SMB」按钮。</li>
+     * </ul>
+     */
+    private Response features() {
+        JsonObject body = new JsonObject();
+        body.addProperty("books", WebPlayerSettings.showsBooks() && hasBooks());
+        body.addProperty("smb", hasOnlineSmb());
+        Response response = json(body.toString());
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    /**
+     * 详情补 vod_id。
+     *
+     * <p>有些站源（例如 XBPQ 的金牌影视）详情里只给 vod_name/vod_pic，不回 vod_id，
+     * 网页端拿这条件去写历史/收藏时找不到主键，于是“播放不进历史”“收藏点了就说已取消”。
+     * vod_id 本来就是这次请求的 ids，这里直接补回去，前端和后续链路都按真实 id 走。
+     */
+    private String backfillDetailIds(String text, String ids) {
+        try {
+            String first = ids.split(",")[0].trim();
+            if (TextUtils.isEmpty(first)) return text;
+            com.google.gson.JsonElement element = com.google.gson.JsonParser.parseString(text);
+            if (element == null || !element.isJsonObject()) return text;
+            com.google.gson.JsonObject root = element.getAsJsonObject();
+            JsonArray list = root.getAsJsonArray("list");
+            if (list == null || list.size() != 1) return text;
+            com.google.gson.JsonElement one = list.get(0);
+            if (one == null || !one.isJsonObject()) return text;
+            com.google.gson.JsonObject item = one.getAsJsonObject();
+            String current = item.has("vod_id") && item.get("vod_id").isJsonPrimitive() ? item.get("vod_id").getAsString() : "";
+            if (!TextUtils.isEmpty(current) && !"0".equals(current)) return text;
+            item.addProperty("vod_id", first);
+            SpiderDebug.log(TAG, "detail vod_id backfilled id=%s", first);
+            return root.toString();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "detail vod_id backfill failed: %s", e.getMessage());
+            return text;
+        }
+    }
+
+    /** 从 ac=config 的返回里剔掉网页端屏蔽的站点，其余字段原样保留。 */
+    private String filterWebPlayerSites(String text) {
+        try {
+            java.util.Set<String> blocked = WebPlayerSettings.blockedSites();
+            if (blocked.isEmpty() || TextUtils.isEmpty(text)) return text;
+            com.google.gson.JsonElement element = com.google.gson.JsonParser.parseString(text);
+            if (element == null || !element.isJsonObject()) return text;
+            com.google.gson.JsonObject root = element.getAsJsonObject();
+            JsonArray sites = root.getAsJsonArray("sites");
+            if (sites == null) return text;
+            JsonArray kept = new JsonArray();
+            for (int i = 0; i < sites.size(); i++) {
+                com.google.gson.JsonElement one = sites.get(i);
+                if (one == null || !one.isJsonObject()) {
+                    kept.add(one);
+                    continue;
+                }
+                com.google.gson.JsonObject site = one.getAsJsonObject();
+                String key = site.has("key") && site.get("key").isJsonPrimitive() ? site.get("key").getAsString() : "";
+                if (WebPlayerSettings.isSiteBlocked(key)) continue;
+                kept.add(site);
+            }
+            if (kept.size() == sites.size()) return text;
+            root.add("sites", kept);
+            SpiderDebug.log(TAG, "site filter hidden=%s keep=%s", sites.size() - kept.size(), kept.size());
+            return root.toString();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "site filter failed: %s", e.getMessage());
+            return text;
+        }
+    }
+
+    /**
+     * 站源阅读内容解析：网页端浏览站源时，点一条图集/小说条目先来这里问一次。
+     *
+     * <p>返回 {@code kind=novel|pics} 时前端进阅读页；返回空对象表示这条不是阅读内容，
+     * 前端按普通播放流程继续走。书架里的站源书走 /webplayer/book，两条路共用同一套解析。
+     */
+    private Response read(IHTTPSession session) {
+        String url = session.getParms().get("url");
+        if (TextUtils.isEmpty(url)) return jsonError(Response.Status.BAD_REQUEST, "缺少章节地址");
+        String key = session.getParms().get("key");
+        String flag = session.getParms().get("flag");
+        String title = session.getParms().get("title");
+        JsonObject body;
+        try {
+            body = WebPlayerBooks.chapter(key, flag, url, TextUtils.isEmpty(title) ? "" : title);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "read failed key=%s url=%s: %s", key, shortUrl(url), e.toString());
+            return jsonError(Response.Status.BAD_REQUEST, "这一章解析失败：" + e.getMessage());
+        }
+        if (!body.has("kind")) return json("{\"video\":true}");
+        Response response = json(body.toString());
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    private boolean hasBooks() {
+        try {
+            JsonArray list = WebPlayerBooks.list().getAsJsonArray("list");
+            return list != null && list.size() > 0;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "features books failed: %s", e.getMessage());
+            return false;
+        }
+    }
+
+    /** 本机分享算在线；远程主机按保存的地址逐个探活，任一可达即算局域网里有 SMB。 */
+    private boolean hasOnlineSmb() {
+        try {
+            if (!TextUtils.isEmpty(localShareHost())) return true;
+            String saved = App.get().getSharedPreferences("smb_hosts", 0).getString("saved", "{}");
+            com.google.gson.JsonObject object = com.google.gson.JsonParser.parseString(saved).getAsJsonObject();
+            java.util.Set<String> hosts = object.keySet();
+            if (hosts.isEmpty()) return false;
+            boolean[] online = probeSmbHosts(hosts);
+            for (boolean one : online) if (one) return true;
+            return false;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "features smb failed: %s", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 书架列表 + 这个令牌自己的阅读进度。
+     *
+     * <p>网页端的阅读进度按令牌分区存（与播放历史同一套分区方式），既不进 App 书架记录，
+     * 也不跨令牌共享：另一个浏览器/另一台设备拿到的令牌看到的是它自己的进度。
+     */
+    private Response books(String token) {
+        JsonObject root = WebPlayerBooks.list();
+        JsonArray list = root.getAsJsonArray("list");
+        JsonObject progress = readerProgress(token);
+        for (int i = 0; i < list.size(); i++) {
+            JsonObject item = list.get(i).getAsJsonObject();
+            String id = item.has("id") ? item.get("id").getAsString() : "";
+            if (!TextUtils.isEmpty(id) && progress.has(id)) {
+                try {
+                    item.addProperty("resume", progressChapter(progress.get(id)));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return json(root.toString());
+    }
+
+    /** 某一章的正文或图片；解析失败按 JSON 错误回，前端能直接显示原因。 */
+    private Response book(IHTTPSession session, String token) {
+        String id = session.getParms().get("id");
+        if (TextUtils.isEmpty(id)) return jsonError(Response.Status.BAD_REQUEST, "缺少书 id");
+        int chapter = (int) parseLong(session.getParms().get("chapter"), 0L);
+        JsonObject body;
+        try {
+            body = WebPlayerBooks.content(id, chapter);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "book error id=%s chapter=%d: %s", id, chapter, e.toString());
+            return jsonError(Response.Status.INTERNAL_ERROR, "解析失败");
+        }
+        com.google.gson.JsonElement error = body.get("error");
+        if (error != null && error.isJsonPrimitive()) return jsonError(Response.Status.BAD_REQUEST, error.getAsString());
+        // 只记这个令牌自己的进度，不碰 App 书架里的 lastChapter。
+        int current = body.has("current") ? body.get("current").getAsInt() : chapter;
+        // 读的就是上次那一章时，把章内滚动位置一并带回去，长章节不用又从头翻。
+        double scroll = savedScroll(token, id, current);
+        body.addProperty("scroll", scroll);
+        saveReaderProgress(token, id, current, scroll);
+        Response response = json(body.toString());
+        response.addHeader("Cache-Control", "no-store");
+        return response;
+    }
+
+    /** 章内滚动位置（0~1）：回到上次那一章时从原处接着读。 */
+    private Response progressSave(IHTTPSession session, String token) {
+        String id = session.getParms().get("id");
+        if (TextUtils.isEmpty(id)) return jsonError(Response.Status.BAD_REQUEST, "缺少书 id");
+        int chapter = (int) parseLong(session.getParms().get("chapter"), 0L);
+        double scroll = parseDouble(session.getParms().get("scroll"), 0d);
+        saveReaderProgress(token, id, Math.max(0, chapter), Math.max(0d, Math.min(1d, scroll)));
+        return json("{\"ok\":true}");
+    }
+
+    private double savedScroll(String token, String id, int chapter) {
+        try {
+            com.google.gson.JsonElement element = readerProgress(token).get(id);
+            // 老格式是纯章节号，没有滚动位置可用
+            if (element == null || !element.isJsonObject()) return 0d;
+            JsonObject entry = element.getAsJsonObject();
+            if (progressChapter(entry) != chapter) return 0d;
+            return entry.has("p") ? entry.get("p").getAsDouble() : 0d;
+        } catch (Throwable e) {
+            return 0d;
+        }
+    }
+
+    /** 进度条目老格式是纯章节号，新格式是 {c:章号, p:滚动比例}，两种都要能读。 */
+    private int progressChapter(com.google.gson.JsonElement entry) {
+        if (entry == null) return 0;
+        if (entry.isJsonPrimitive()) return entry.getAsInt();
+        if (!entry.isJsonObject()) return 0;
+        JsonObject object = entry.getAsJsonObject();
+        return object.has("c") ? object.get("c").getAsInt() : 0;
+    }
+
+    /** 令牌分区里的阅读进度：{书 id: 章节下标}。 */
+    private JsonObject readerProgress(String token) {
+        try {
+            String raw = storePrefs(token).getString(READER_PROGRESS, "");
+            if (TextUtils.isEmpty(raw)) return new JsonObject();
+            com.google.gson.JsonElement element = com.google.gson.JsonParser.parseString(raw);
+            return element != null && element.isJsonObject() ? element.getAsJsonObject() : new JsonObject();
+        } catch (Throwable e) {
+            return new JsonObject();
+        }
+    }
+
+    /** 只存这个令牌自己的进度，条目超过 60 本时清空重来，避免偏好无限膨胀。 */
+    private void saveReaderProgress(String token, String id, int chapter, double scroll) {
+        if (TextUtils.isEmpty(token) || TextUtils.isEmpty(id)) return;
+        try {
+            JsonObject progress = readerProgress(token);
+            if (progress.size() > 60) progress = new JsonObject();
+            JsonObject entry = new JsonObject();
+            entry.addProperty("c", Math.max(0, chapter));
+            entry.addProperty("p", Math.max(0d, Math.min(1d, scroll)));
+            progress.add(id, entry);
+            storePrefs(token).edit().putString(READER_PROGRESS, progress.toString()).apply();
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "reader progress save failed id=%s: %s", id, e.toString());
+        }
     }
 
     private Response json(String text) {

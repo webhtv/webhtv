@@ -48,6 +48,11 @@
     <string name="web_player_disable">Stop service</string>
     <string name="web_player_keep_hint">A notification stays while it runs and the network stays awake in the background.</string>
     <string name="web_player_off_hint">Start the service so browsers on this LAN can open these links.</string>
+    <string name="web_player_show_books">Show bookshelf on web page</string>
+    <string name="web_player_block_sites">Block sites on web page</string>
+    <string name="web_player_block_sites_hint">Takes effect as soon as you check a site: checked sites are hidden from the web player. The source blocking inside the app itself is not changed.</string>
+    <string name="web_player_block_sites_empty">No sites in the current config</string>
+    <string name="web_player_block_sites_done">Blocked %1$d site(s) on the web page</string>
     <string name="config_download_start">Downloading config…</string>
     <string name="config_download_success">Config downloaded to tvbox/api/%1$s/</string>
     <string name="config_download_failed">Config download failed: %1$s</string>

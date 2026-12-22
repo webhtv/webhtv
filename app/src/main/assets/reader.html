@@ -1152,7 +1152,9 @@ window.__onReaderMode = function(mode){
 /* 替换净化（本书）：只影响当前这本书，由原生侧按书籍身份存，页面只反映状态。 */
 function refreshReplaceRule(){
     var row = $('replaceRuleRow');
-    if(row) row.style.display = nativeReaderMode.legado ? '' : 'none';
+    /* 规则对所有书生效（本地书、站源书、书源书都是同一套），所以开关对所有书都显示，
+       否则本地书既没入口、看起来也像"根本不支持净化"。 */
+    if(row) row.style.display = '';
     var on = nativeReaderMode.replaceRule !== false;
     qsa('#replaceRuleGroup .pill-opt').forEach(function(b){
         b.classList.toggle('active', b.dataset.on === (on ? '1' : '0'));
@@ -2877,6 +2879,17 @@ var BATCH = 5;
 var prevChapterIndex = 0;
 var switchWatchdog = null;
 var pendingChapterPage = null;
+
+/* 原生端分块送正文的接收口（只换传输通道，渲染逻辑不参与）：正文太大时
+   一次 evaluateJavascript 塞进去会连回执都收不到，页面就一直白屏。 */
+window.__rcChunks = [];
+window.__injectChunks = function(metaJson){
+    var data = JSON.parse(metaJson);
+    data.content = (window.__rcChunks || []).join('');
+    window.__rcChunks = [];
+    __injectReader(data);
+    return 'ok';
+};
 
 function __injectReader(data){
     novelChapterLoading = false;

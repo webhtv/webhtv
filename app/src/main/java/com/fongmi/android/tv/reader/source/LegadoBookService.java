@@ -5,6 +5,7 @@ import android.text.TextUtils;
 import com.fongmi.android.tv.reader.ReaderBook;
 import com.fongmi.android.tv.reader.ReaderBookStore;
 import com.fongmi.android.tv.reader.ReaderChapter;
+import com.fongmi.android.tv.reader.ReplacePurifier;
 import com.fongmi.android.tv.reader.ReplaceRulePreference;
 
 import org.jsoup.Jsoup;
@@ -361,17 +362,9 @@ public final class LegadoBookService {
      * 再切段、给统一缩进、逐段包 <p>。
      */
     private static String renderChapter(ReaderBook book, String plain) {
-        String text = plain;
-        if (ReplaceRulePreference.isEnabled(book.siteKey())) {
-            LegadoSource source = LegadoSourceStore.get().find(book.sourceId);
-            if (source != null) {
-                String applied = LegadoFlowFacade.applyContentReplaceRules(text,
-                        book.title == null ? "" : book.title, source.url);
-                LegadoTrace.stage("content-replace", source, "in=" + text.length()
-                        + " out=" + (applied == null ? 0 : applied.length()));
-                if (applied != null) text = applied;
-            }
-        }
+        // 净化统一走 ReplacePurifier：书源地址做 scope，与在线读同一套语义；
+        // 网页端书架读同一本书时也走这一条，两处不会出现“网页有净化、电视没有”的差别。
+        String text = ReplacePurifier.apply(book, plain);
         return legadoContentHtml(splitParagraphs(text));
     }
 

@@ -22,11 +22,11 @@ object appDb {
             allRules = rules.toList()
         }
 
-        fun findEnabledByTitleScope(bookName: String, bookOrigin: String): List<ReplaceRule> =
+        fun findEnabledByTitleScope(bookName: String, bookOrigin: String?): List<ReplaceRule> =
             allRules.filter { it.isEnabled && it.scopeTitle && matchesScope(it, bookName, bookOrigin) }
                 .sortedBy { it.order }
 
-        fun findEnabledByContentScope(bookName: String, bookOrigin: String): List<ReplaceRule> =
+        fun findEnabledByContentScope(bookName: String, bookOrigin: String?): List<ReplaceRule> =
             allRules.filter { it.isEnabled && it.scopeContent && matchesScope(it, bookName, bookOrigin) }
                 .sortedBy { it.order }
 
@@ -45,7 +45,7 @@ object appDb {
          *   excludeScope not LIKE '%name%' and not LIKE '%origin%' -> 两个都不包含才放行
          * SQLite LIKE 只对 ASCII 大小写不敏感，这里按同样规则比较。
          */
-        private fun matchesScope(rule: ReplaceRule, bookName: String, bookOrigin: String): Boolean {
+        private fun matchesScope(rule: ReplaceRule, bookName: String, bookOrigin: String?): Boolean {
             val scope = rule.scope
             if (!scope.isNullOrEmpty()) {
                 if (!likeContains(scope, bookName) && !likeContains(scope, bookOrigin)) return false
@@ -57,7 +57,13 @@ object appDb {
             return true
         }
 
-        private fun likeContains(subject: String, value: String): Boolean {
+        /**
+         * null 表示"这本书没有书源地址"（本地导入的书）：不参与 scope 比对，
+         * 否则空串按 SQL LIKE '%%' 恒真会把写了别的书源地址的规则全部命中、
+         * 带 excludeScope 的规则又全部被排除，本地书的净化结果就完全不对。
+         */
+        private fun likeContains(subject: String, value: String?): Boolean {
+            if (value == null) return false
             if (value.isEmpty()) return true
             return subject.lowercaseAscii().contains(value.lowercaseAscii())
         }

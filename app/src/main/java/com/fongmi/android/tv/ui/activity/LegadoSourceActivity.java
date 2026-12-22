@@ -52,7 +52,6 @@ public class LegadoSourceActivity extends BaseActivity implements ReaderSourceAd
         mBinding.recycler.setAdapter(mAdapter);
         mBinding.back.setOnClickListener(v -> finish());
         mBinding.importSource.setOnClickListener(v -> startActivityForResult(new Intent(this, FileActivity.class), REQUEST_PICK_SOURCE));
-        mBinding.replaceRule.setOnClickListener(v -> startActivity(new Intent(this, ReplaceRuleActivity.class)));
         mBinding.filter.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
@@ -66,7 +65,7 @@ public class LegadoSourceActivity extends BaseActivity implements ReaderSourceAd
         mBinding.invert.setOnClickListener(v -> invertVisible());
         mBinding.deleteSelected.setOnClickListener(v -> deleteSelected());
         // 只有第二行（过滤框 / "选择"）按 ↓ 直接进"列表第一条的整行"，避免落到几何最近的"删除书源"。
-        // 第一行（替换净化 / 导入书源）不能挂这条：否则会跳过第二行直接进列表，上下顺序就断了。
+        // 第一行（导入书源）不能挂这条：否则会跳过第二行直接进列表，上下顺序就断了。
         RowFocusChain.bindEntry(mBinding.selectMode, mBinding.recycler);
         RowFocusChain.bindEntry(mBinding.filter, mBinding.recycler);
         // 反过来：列表第一条按 ↑ 回第二行的"选择"，不然会跳过第二行落到顶部按钮行。

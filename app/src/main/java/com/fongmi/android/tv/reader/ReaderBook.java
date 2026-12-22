@@ -26,6 +26,8 @@ public class ReaderBook {
     public String path = "";
     public String entry = "";
     public String format = "";
+    /** {@link #format} 取值之一：正文按章分散在 zip 条目里（见 {@link #isZipDir()}）。 */
+    public static final String FORMAT_ZIPDIR = "zipdir";
     public String cover = "";
     public long size;
     public long updatedAt;
@@ -49,6 +51,14 @@ public class ReaderBook {
 
     public boolean isSite() {
         return TYPE_SITE.equals(type);
+    }
+
+    /**
+     * ZIP 里的子文件夹导入成的书：一本小说的正文分散在压缩包内的多个条目里，
+     * 每一章对应一个条目（条目名存在 {@link ReaderChapter#variable()}）。
+     */
+    public boolean isZipDir() {
+        return FORMAT_ZIPDIR.equals(format);
     }
 
     public String siteKey() {

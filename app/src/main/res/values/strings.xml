@@ -3648,9 +3648,16 @@
     <string name="reader_shelf_import_none">Nothing was imported</string>
     <string name="reader_shelf_import_result">Imported %1$d books, %2$d chapters</string>
     <string name="reader_shelf_import_failed">Import failed: %1$s</string>
+<string name="reader_shelf_pick_title">Pick what to import</string>
+<string name="reader_shelf_pick_import">Import</string>
+<string name="reader_shelf_pick_select_all">Select all</string>
+<string name="reader_shelf_pick_clear_all">Clear all</string>
+<string name="reader_shelf_pick_cancel">Cancel</string>
+<string name="reader_shelf_pick_empty">Select at least one item</string>
     <string name="home_reader">Bookshelf</string>
     <string name="reader_shelf_sources">Book sources</string>
     <string name="reader_shelf_source_search">Find books</string>
+    <string name="reader_shelf_replace">Purify</string>
     <string name="reader_shelf_cache">Cache</string>
     <string name="reader_shelf_cached">Cached</string>
     <string name="reader_shelf_cache_continue">Cache rest</string>
@@ -3720,7 +3727,14 @@
     <string name="replace_rule_edit">编辑</string>
     <string name="replace_rule_disable">停用</string>
     <string name="replace_rule_delete">删除</string>
-    <string name="replace_rule_entry">替换净化</string>
 
     <string name="about_opensource">书源解析内核（规则解析、目录、正文、替换净化）移植自开源项目 Legado（GPL-3.0，github.com/gedoor/legado），按其许可证分发；本项目同样遵循 GPL-3.0，详见仓库 THIRD_PARTY_NOTICES.md。</string>
+    <string name="reader_shelf_source_all">All</string>
+    <string name="reader_shelf_source_local">Local</string>
+    <string name="reader_shelf_source_legado">Source</string>
+    <string name="reader_shelf_source_site">Site</string>
+    <string name="reader_shelf_total">%1$d books</string>
+    <string name="reader_shelf_type_local">Local</string>
+    <string name="reader_shelf_type_legado">Source</string>
+    <string name="reader_shelf_type_site">Site</string>
 </resources>

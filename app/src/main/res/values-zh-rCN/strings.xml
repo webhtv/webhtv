@@ -3635,9 +3635,16 @@
     <string name="reader_shelf_import_none">没有导入任何书</string>
     <string name="reader_shelf_import_result">已导入 %1$d 本，共 %2$d 章</string>
     <string name="reader_shelf_import_failed">导入失败：%1$s</string>
+<string name="reader_shelf_pick_title">选择要导入的内容</string>
+<string name="reader_shelf_pick_import">导入</string>
+<string name="reader_shelf_pick_select_all">全选</string>
+<string name="reader_shelf_pick_clear_all">清空</string>
+<string name="reader_shelf_pick_cancel">取消</string>
+<string name="reader_shelf_pick_empty">还没有选任何内容</string>
     <string name="home_reader">书架</string>
     <string name="reader_shelf_sources">书源</string>
     <string name="reader_shelf_source_search">找书</string>
+    <string name="reader_shelf_replace">净化</string>
     <string name="reader_shelf_cache">缓存</string>
     <string name="reader_shelf_cached">已缓存</string>
     <string name="reader_shelf_cache_continue">继续缓存</string>
@@ -3698,4 +3705,12 @@
     <string name="reader_cache_stopped">已停止缓存：%1$d / %2$d</string>
     <string name="reader_shelf_cache_stopping">停止中 %1$d/%2$d</string>
     <string name="reader_source_loading">正在读取书源…</string>
+    <string name="reader_shelf_source_all">全部</string>
+    <string name="reader_shelf_source_local">本地</string>
+    <string name="reader_shelf_source_legado">书源</string>
+    <string name="reader_shelf_source_site">站源</string>
+    <string name="reader_shelf_total">共 %1$d 本</string>
+    <string name="reader_shelf_type_local">本地</string>
+    <string name="reader_shelf_type_legado">书源</string>
+    <string name="reader_shelf_type_site">站源</string>
 </resources>

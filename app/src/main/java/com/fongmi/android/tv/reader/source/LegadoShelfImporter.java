@@ -45,10 +45,14 @@ public final class LegadoShelfImporter {
             }
         }
         if (!lower.endsWith(".zip")) return false;
-        try (ZipInputStream zip = new ZipInputStream(new FileInputStream(new File(path))) ) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (entry.getName().toLowerCase().endsWith("bookshelf.json")) return true;
+        // 只看中央目录里的文件名：ZipInputStream 逐个 getNextEntry 会顺序解压整个包，
+        // 1GB 的压缩包在调用方线程上能扫几分钟，直接把界面拖成无响应。
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(new File(path))) {
+            java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                if (entry != null && entry.getName() != null
+                        && entry.getName().toLowerCase().endsWith("bookshelf.json")) return true;
             }
         } catch (Throwable e) {
             return false;

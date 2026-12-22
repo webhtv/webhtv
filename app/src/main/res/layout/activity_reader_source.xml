@@ -38,22 +38,6 @@
             android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/replace_rule"
-            style="@style/Widget.WebHTV.Button.Tonal"
-            android:foreground="@drawable/selector_tv_focus_ring"
-            android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:layout_marginEnd="8dp"
-            android:focusable="true"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="16dp"
-            android:text="@string/replace_rule_entry"
-            android:textSize="14sp" />
-
-        <com.google.android.material.button.MaterialButton
             android:id="@+id/import_source"
             style="@style/Widget.WebHTV.Button.Tonal"
             android:foreground="@drawable/selector_tv_focus_ring"
