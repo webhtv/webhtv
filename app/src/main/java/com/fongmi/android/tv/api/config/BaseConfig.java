@@ -3,6 +3,7 @@ package com.fongmi.android.tv.api.config;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.event.ConfigEvent;
@@ -20,8 +21,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.Response;
@@ -33,11 +38,13 @@ abstract class BaseConfig {
     public static final int WALL = 2;
 
     protected final Object stateLock = new Object();
+    private final Object recordWriteLock = new Object();
     private final AtomicInteger taskId = new AtomicInteger(0);
 
     protected boolean sync;
     protected volatile Config config;
     private Config activeTaskConfig;
+    private CountDownLatch firstResult;
     private String activeHttpTag;
     private volatile Future<?> future;
 
@@ -63,7 +70,8 @@ abstract class BaseConfig {
     }
 
     protected Future<?> submitTask(Runnable task) {
-        return Task.submit(task);
+        // Media browse/search runs on Task.executor() and may join this load.
+        return Task.submitLarge(task);
     }
 
     protected void postUi(Runnable action) {
@@ -86,6 +94,15 @@ abstract class BaseConfig {
         if (target != null) target.update();
     }
 
+    // Separate from stateLock: Room/SharedPreferences writes can finish after cancellation.
+    protected final boolean publishConfigRecord(int id, Config target) {
+        synchronized (recordWriteLock) {
+            if (!isActiveTask(id, target)) return false;
+            updateConfigRecord(target);
+            return isActiveTask(id, target);
+        }
+    }
+
     protected void notifyConfigNotice(Config target) {
         if (target != null) Notify.show(target.getNotice());
     }
@@ -101,6 +118,10 @@ abstract class BaseConfig {
 
     protected int nextTaskIdLocked() {
         int id = taskId.incrementAndGet();
+        if (firstResult != null) {
+            firstResult.countDown();
+            firstResult = null;
+        }
         if (future != null && !future.isDone()) future.cancel(true);
         if (activeHttpTag != null) {
             cancelHttp(activeHttpTag);
@@ -123,7 +144,21 @@ abstract class BaseConfig {
     }
 
     protected void submitManagedTaskLocked(Runnable task) {
-        future = submitTask(task);
+        CountDownLatch ready = new CountDownLatch(1);
+        firstResult = ready;
+        future = submitTask(() -> {
+            try {
+                task.run();
+            } finally {
+                ready.countDown();
+            }
+        });
+    }
+
+    protected final void signalFirstResult(int id) {
+        synchronized (stateLock) {
+            if (id == taskId.get() && firstResult != null) firstResult.countDown();
+        }
     }
 
     protected Config getActiveTaskConfig(int id) {
@@ -166,19 +201,30 @@ abstract class BaseConfig {
 
     public synchronized void ensureLoaded() {
         try {
-            if (isLoaded()) return;
-            beforeLoad();
             Config target;
             int id;
+            CountDownLatch pending;
             synchronized (stateLock) {
                 if (isLoaded()) return;
                 if (this.config == null) this.config = defaultConfig();
                 target = this.config;
-                id = beginTaskLocked(target);
+                boolean joining = firstResult != null && firstResult.getCount() > 0
+                        && target != null && target.equals(activeTaskConfig)
+                        && Objects.equals(target.getUrl(), activeTaskConfig.getUrl());
+                pending = joining ? firstResult : null;
+                id = pending == null ? beginTaskLocked(target) : 0;
             }
+            if (pending != null) {
+                // Keep the original callback owner; never wait for a cached load's network refresh.
+                pending.await(Constant.TIMEOUT_SEARCH, TimeUnit.MILLISECONDS);
+                return;
+            }
+            beforeLoad();
             startServer();
             load(id, target);
             if (isActiveTask(id)) onLoadSuccess();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Throwable e) {
             if (!isCanceled(e)) e.printStackTrace();
         }
@@ -226,9 +272,7 @@ abstract class BaseConfig {
             if (!isActiveTask(id, config)) return;
             load(id, config);
             Config effective = getActiveTaskConfig(id);
-            if (effective == null) return;
-            updateConfigRecord(effective);
-            if (!isActiveTask(id)) return;
+            if (effective == null || !publishConfigRecord(id, effective)) return;
             onLoadSuccess();
             final Config noticeTarget = effective;
             postUi(() -> {
@@ -255,6 +299,7 @@ abstract class BaseConfig {
         if (e instanceof StaleConfigTaskException) return true;
         if ("Canceled".equals(e.getMessage())) return true;
         if (e instanceof InterruptedException) return true;
+        if (e instanceof SocketTimeoutException || e.getCause() instanceof SocketTimeoutException) return false;
         if (e instanceof InterruptedIOException) return true;
         return e.getCause() instanceof InterruptedIOException;
     }

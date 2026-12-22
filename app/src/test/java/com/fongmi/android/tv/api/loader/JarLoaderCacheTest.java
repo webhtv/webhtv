@@ -4,7 +4,9 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import com.github.catvod.crawler.Spider;
@@ -21,6 +23,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -528,6 +531,88 @@ public class JarLoaderCacheTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    public void changedSpiderParamsNeverReuseOldInstanceWhileSameParamsStayCachedUntilClear() {
+        String jar = "https://example.org/demo.jar";
+        String nextJar = "https://example.org/demo-v2.jar";
+        List<String> inits = new CopyOnWriteArrayList<>();
+        List<Spider> created = new CopyOnWriteArrayList<>();
+        List<Spider> destroyed = new CopyOnWriteArrayList<>();
+        JarLoader loader = new JarLoader() {
+            @Override
+            protected Spider createSpiderInstance(DexClassLoader cl, String key, String api, String ext) {
+                inits.add(key + ":" + api + ":" + ext);
+                Spider spider = new Spider() {
+                    @Override
+                    public void destroy() {
+                        destroyed.add(this);
+                    }
+                };
+                created.add(spider);
+                return spider;
+            }
+        };
+        int clearEpoch = loader.currentClearEpoch();
+        assertTrue(loader.publishSharedForTest(clearEpoch, JarLoader.md5String(jar), new DexClassLoader("", "", null, null) {}));
+        assertTrue(loader.publishSharedForTest(clearEpoch, JarLoader.md5String(nextJar), new DexClassLoader("", "", null, null) {}));
+
+        Spider first = loader.getSpider("demo", "csp_Demo", "old", jar);
+        Spider other = loader.getSpider("other", "csp_Other", "keep", jar);
+        assertSame("Identical parameters must reuse the cached spider", first, loader.getSpider("demo", "csp_Demo", "old", jar));
+
+        Spider newExt = loader.getSpider("demo", "csp_Demo", "new", jar);
+        assertNotSame("Changed ext must not return the spider initialized with the old ext", first, newExt);
+        Spider newApi = loader.getSpider("demo", "csp_Demo2", "new", jar);
+        assertNotSame("Changed api must not return the previous spider", newExt, newApi);
+        Spider newJar = loader.getSpider("demo", "csp_Demo2", "new", nextJar);
+        assertNotSame("Changed jar must not return the previous spider", newApi, newJar);
+        assertEquals(List.of("demo:csp_Demo:old", "other:csp_Other:keep", "demo:csp_Demo:new", "demo:csp_Demo2:new", "demo:csp_Demo2:new"), inits);
+        assertSame("Changed parameters must be cached under their own identity", newJar, loader.getSpider("demo", "csp_Demo2", "new", nextJar));
+        assertSame("Other sites must keep their spider", other, loader.getSpider("other", "csp_Other", "keep", jar));
+        assertTrue("Parameter changes must not drop shared jar loaders", loader.isLoadedKey(JarLoader.md5String(jar)));
+        assertEquals("Parameter changes must not bump the clear generation", clearEpoch, loader.currentClearEpoch());
+        assertTrue("Superseded spiders stay alive for sessions still using them until clear", destroyed.isEmpty());
+
+        loader.clearNowAndReturnCleanup().run();
+        assertEquals("Clear must destroy every cached spider exactly once", created.size(), destroyed.size());
+        assertEquals(created.size(), new HashSet<>(destroyed).size());
+        assertTrue(destroyed.containsAll(created));
+
+        assertTrue(loader.publishSharedForTest(loader.currentClearEpoch(), JarLoader.md5String(jar), new DexClassLoader("", "", null, null) {}));
+        assertNotSame("A cleared spider must never be handed out again", first, loader.getSpider("demo", "csp_Demo", "old", jar));
+    }
+
+    @Test
+    public void localFileJarWithoutMd5StillRequiresValidArchiveBeforeLoading() throws Exception {
+        String payload = "local-stored-dex-payload";
+        File notJar = writeBytes(new File(temp.getRoot(), "not_a_jar.jar"), "Not a JAR".getBytes(StandardCharsets.UTF_8));
+        File crcCorrupted = writeBytes(new File(temp.getRoot(), "crc_corrupted.jar"), corruptPayloadKeepCentralCrc(makeStoredJarBytes(payload), payload));
+        File good = writeBytes(new File(temp.getRoot(), "good_local.jar"), makeJarBytes("local-good-spider"));
+        AtomicReference<File> target = new AtomicReference<>();
+        List<File> loaded = new CopyOnWriteArrayList<>();
+        JarLoader loader = new JarLoader() {
+            @Override
+            protected File resolveLocalTargetFile(String jarUrl) {
+                return target.get();
+            }
+
+            @Override
+            protected void loadResolvedFile(int expectedClearEpoch, int expectedRecentEpoch, String key, File resolved) {
+                loaded.add(resolved);
+            }
+        };
+
+        target.set(notJar);
+        loader.parseJar("local_not_jar", "file:///not_a_jar.jar");
+        target.set(crcCorrupted);
+        loader.parseJar("local_crc", "file:///crc_corrupted.jar");
+        assertEquals("Unpinned file:// jars must still pass archive validation", List.of(), loaded);
+
+        target.set(good);
+        loader.parseJar("local_good", "file:///good_local.jar");
+        assertEquals(List.of(good), loaded);
     }
 
     @Test

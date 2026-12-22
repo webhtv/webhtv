@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertThrows;
 
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.impl.Callback;
@@ -17,6 +18,7 @@ import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
@@ -26,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 
@@ -198,6 +201,123 @@ public class VodConfigStartupCacheTest {
             appliedConfigId.set(config.getId());
             loaded = true;
         }
+    }
+
+    @Test
+    public void sameSourceSearchWaitsForFirstResultWithoutCancellingHome() throws Exception {
+        Config cfg = newConfig(1, "https://example.org/first.json");
+        CountDownLatch fetching = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch searchStarted = new CountDownLatch(1);
+        CountDownLatch home = new CountDownLatch(1);
+        AtomicInteger reads = new AtomicInteger();
+        TestableVodConfig vod = new TestableVodConfig(temp.getRoot(), c -> {
+            reads.incrementAndGet();
+            fetching.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return "{sites:[{key:'ready'}]}";
+        });
+        vod.config(cfg).startupLoad(new Callback() {
+            @Override public void success() { home.countDown(); }
+        });
+        assertTrue(fetching.await(3, TimeUnit.SECONDS));
+        vod.config(newConfig(cfg.getId(), cfg.getUrl())); // Same Room row, different Java instance.
+        Future<?> search = executor.submit(() -> {
+            searchStarted.countDown();
+            vod.ensureLoaded();
+            assertEquals("ready", vod.appliedSiteTag.get());
+        });
+        try {
+            assertTrue(searchStarted.await(3, TimeUnit.SECONDS));
+            assertFalse(vod.taskDoneLatches.get(0).await(300, TimeUnit.MILLISECONDS));
+        } finally {
+            release.countDown();
+        }
+        search.get(3, TimeUnit.SECONDS);
+        assertTrue(home.await(3, TimeUnit.SECONDS));
+        assertTrue(vod.taskDoneLatches.get(0).await(3, TimeUnit.SECONDS));
+        assertEquals(1, reads.get());
+        assertEquals(List.of(1), vod.eventConfigIds);
+    }
+
+    @Test
+    public void sameSourceSearchReturnsWhileStartupRefreshIsStillBlocked() throws Exception {
+        Config cfg = newConfig(7, "https://example.org/cache-first.json");
+        CountDownLatch staged = new CountDownLatch(1);
+        CountDownLatch releaseStage = new CountDownLatch(1);
+        CountDownLatch refreshing = new CountDownLatch(1);
+        CountDownLatch releaseRefresh = new CountDownLatch(1);
+        CountDownLatch home = new CountDownLatch(1);
+        String cached = "{sites:[{key:'cached'}]}";
+        TestableVodConfig vod = new TestableVodConfig(temp.getRoot(), c -> {
+            refreshing.countDown();
+            assertTrue(releaseRefresh.await(5, TimeUnit.SECONDS));
+            return cached;
+        });
+        vod.setStageHook(() -> {
+            staged.countDown();
+            assertTrue(com.google.common.util.concurrent.Uninterruptibles.awaitUninterruptibly(
+                    releaseStage, 5, TimeUnit.SECONDS));
+        });
+        VodConfig.writeConfigCacheAtomically(vod.configCacheFile(cfg.getUrl()), cached);
+        vod.config(cfg).startupLoad(new Callback() {
+            @Override public void success() { home.countDown(); }
+        });
+        assertTrue(staged.await(3, TimeUnit.SECONDS));
+        try {
+            CountDownLatch started = new CountDownLatch(1);
+            Future<?> search = executor.submit(() -> {
+                started.countDown();
+                vod.ensureLoaded();
+                assertEquals("cached", vod.appliedSiteTag.get());
+            });
+            assertTrue(started.await(3, TimeUnit.SECONDS));
+            assertFalse(refreshing.await(200, TimeUnit.MILLISECONDS));
+            releaseStage.countDown();
+            assertTrue(home.await(3, TimeUnit.SECONDS));
+            assertTrue(refreshing.await(3, TimeUnit.SECONDS));
+            search.get(2, TimeUnit.SECONDS);
+            assertEquals(1, vod.taskDoneLatches.get(0).getCount());
+        } finally {
+            releaseStage.countDown();
+            releaseRefresh.countDown();
+        }
+        assertTrue(vod.taskDoneLatches.get(0).await(3, TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void socketTimeoutUsesCacheOrReportsErrorButCancellationStaysSilent() throws Exception {
+        Config cfg = newConfig(1, "https://example.org/timeout.json");
+        TestableVodConfig vod = new TestableVodConfig(temp.getRoot(), c -> { throw new SocketTimeoutException("read timed out"); });
+        AtomicInteger errors = new AtomicInteger();
+        AtomicInteger successes = new AtomicInteger();
+        Callback callback = new Callback() {
+            @Override public void error(String msg) { errors.incrementAndGet(); }
+            @Override public void success() { successes.incrementAndGet(); }
+        };
+        vod.config(cfg).load(callback);
+        assertTrue(vod.taskDoneLatches.get(0).await(3, TimeUnit.SECONDS));
+        assertEquals(1, errors.get());
+        VodConfig.writeConfigCacheAtomically(vod.configCacheFile(cfg.getUrl()), "{sites:[{key:'fallback'}]}");
+        vod.load(callback);
+        assertTrue(vod.taskDoneLatches.get(1).await(3, TimeUnit.SECONDS));
+        assertEquals(1, successes.get());
+        assertEquals("fallback", vod.appliedSiteTag.get());
+        assertFalse(vod.isCanceled(new RuntimeException(new SocketTimeoutException())));
+        assertTrue(vod.isCanceled(new IOException("Canceled")));
+        assertTrue(vod.isCanceled(new java.io.InterruptedIOException("interrupted")));
+    }
+
+    @Test
+    public void emptyOptionalArraysNeedContentAndEveryDepotEntryNeedsAUrl() throws Exception {
+        assertTrue(VodConfig.parseAndValidateVodObject("{sites:[{key:'ok'}],proxy:[],webHomeExtensions:[]}").has("sites"));
+        for (String field : List.of("sites", "parses", "lives", "headers", "proxy", "rules", "doh",
+                "hosts", "flags", "ads", "webHomeExtensions")) {
+            assertThrows(field, Exception.class, () -> VodConfig.parseAndValidateVodObject("{" + field + ":[]}"));
+        }
+        assertThrows(Exception.class, () -> VodConfig.parseAndValidateVodObject("{hosts:[' '],proxy:[]}"));
+        assertThrows(Exception.class, () -> VodConfig.parseAndValidateVodObject("{urls:[{url:'https://a'},{}]}"));
+        assertThrows(Exception.class, () -> VodConfig.parseAndValidateVodObject("{urls:[{url:'https://a'},{url:' '}]}"));
     }
 
     @Test
@@ -415,7 +535,7 @@ public class VodConfigStartupCacheTest {
 
         // Proxy-only or webHomeExtensions-only payloads with valid business structure remain accepted (M5)
         assertTrue(VodConfig.parseAndValidateVodObject("{\"proxy\":[\"http://127.0.0.1:8080\"]}").has("proxy"));
-        assertTrue(VodConfig.parseAndValidateVodObject("{\"webHomeExtensions\":[]}").has("webHomeExtensions"));
+        assertThrows(Exception.class, () -> VodConfig.parseAndValidateVodObject("{\"webHomeExtensions\":[]}"));
         assertTrue(VodConfig.parseAndValidateVodObject("{\"webHomeExtensions\":{\"code\":\"console.log(1)\",\"js\":null}}").has("webHomeExtensions"));
         assertTrue(VodConfig.parseAndValidateVodObject("{\"spider\":\"\",\"wallpaper\":null,\"proxy\":\"\",\"lives\":\"\",\"webHomeExtensions\":\"\",\"sites\":[{\"key\":\"s1\"},{}]}").has("sites"));
 

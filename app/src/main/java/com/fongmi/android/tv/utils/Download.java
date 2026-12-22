@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.net.SocketTimeoutException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -170,8 +171,9 @@ public class Download {
     }
 
     private boolean isCanceled(Exception e) {
-        if (e instanceof InterruptedIOException || e.getCause() instanceof InterruptedIOException) return true;
         if (Thread.currentThread().isInterrupted()) return true;
+        if (e instanceof SocketTimeoutException || e.getCause() instanceof SocketTimeoutException) return false;
+        if (e instanceof InterruptedIOException || e.getCause() instanceof InterruptedIOException) return true;
         String message = e.getMessage();
         return "Canceled".equals(message) || "Socket closed".equals(message);
     }

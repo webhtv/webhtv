@@ -326,6 +326,55 @@ public class VodConfigAndHomeLifecycleTest {
     }
 
     @Test
+    public void staleCacheHitCannotPersistAfterNewerSourceSelection() throws Exception {
+        Config a = Config.find("https://example.org/a.json", BaseConfig.VOD);
+        Config b = Config.find("https://example.org/b.json", BaseConfig.VOD);
+        CountDownLatch writingA = new CountDownLatch(1);
+        CountDownLatch releaseA = new CountDownLatch(1);
+        CountDownLatch savedA = new CountDownLatch(1);
+        CountDownLatch stagedB = new CountDownLatch(1);
+        CountDownLatch savedB = new CountDownLatch(1);
+        RealPathVodConfig vod = new RealPathVodConfig(temp.getRoot()) {
+            @Override
+            protected void onBeforeCacheLockAcquire(int id, Config target) {
+                if (target.equals(b)) stagedB.countDown();
+            }
+
+            @Override
+            protected void updateConfigRecord(Config target) {
+                if (target.equals(a)) {
+                    writingA.countDown();
+                    // A Room write already started is not cancelled by Future.cancel(true).
+                    assertTrue(com.google.common.util.concurrent.Uninterruptibles.awaitUninterruptibly(
+                            releaseA, 5, TimeUnit.SECONDS));
+                }
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(20));
+                super.updateConfigRecord(target);
+                (target.equals(a) ? savedA : savedB).countDown();
+            }
+        };
+        String json = "{sites:[{key:'demo',type:3,api:'csp_Demo'}]}";
+        VodConfig.writeConfigCacheAtomically(vod.configCacheFile(a.getUrl()), json);
+        vod.putRemote(a.getUrl(), json);
+        vod.putRemote(b.getUrl(), json);
+        vod.config(a).startupLoad(new Callback());
+        assertTrue(writingA.await(3, TimeUnit.SECONDS));
+        try {
+            vod.clear().config(b).load(new Callback());
+            assertTrue("clear must not wait on record I/O", stagedB.await(3, TimeUnit.SECONDS));
+            assertFalse("B cannot publish ahead of an in-progress A write", savedB.await(300, TimeUnit.MILLISECONDS));
+        } finally {
+            releaseA.countDown();
+        }
+        assertTrue(savedA.await(3, TimeUnit.SECONDS));
+        assertTrue(savedB.await(3, TimeUnit.SECONDS));
+        assertTrue(vod.awaitLastTaskDone());
+        assertEquals(b.getUrl(), vod.getConfig().getUrl());
+        assertEquals(b.getUrl(), Config.vod().getUrl());
+        assertEquals(b.getUrl(), com.github.catvod.utils.Prefers.getString("config_0"));
+    }
+
+    @Test
     public void realStagingRejectsInvalidSectionStructuresAndPreservesCachedSitesAndDiskCache() throws Exception {
         assertTrue("Custom CSP registry should have no injected sites in clean test env",
                 CustomCspSetting.load().getItems().isEmpty());
@@ -333,6 +382,9 @@ public class VodConfigAndHomeLifecycleTest {
         String url = "https://example.com/real_schema_guard.json";
         String validCachedJson = "{\"sites\":[{\"key\":\"cached_real_site\",\"name\":\"CachedReal\",\"type\":3,\"api\":\"csp_CachedReal\"}]}";
         String[] badRemotePayloads = new String[]{
+                "{\"sites\":[]}",
+                "{\"proxy\":[]}",
+                "{\"webHomeExtensions\":[]}",
                 "{\"proxy\":{}}",
                 "{\"proxy\":123}",
                 "{\"webHomeExtensions\":{}}",

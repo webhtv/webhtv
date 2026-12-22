@@ -63,7 +63,7 @@ public class JarLoader {
     private final ConcurrentHashMap<String, Object> spiderLocks = new ConcurrentHashMap<>();
     private volatile ConcurrentHashMap<String, DexClassLoader> loaders;
     private volatile ConcurrentHashMap<String, ProxyMethod> methods;
-    private volatile ConcurrentHashMap<String, Spider> spiders;
+    private volatile ConcurrentHashMap<SpiderCache.Key, Spider> spiders;
     private volatile ConcurrentHashMap<String, String> jarSpecs;
     private volatile String recent;
 
@@ -87,13 +87,14 @@ public class JarLoader {
             recentEpoch.incrementAndGet();
             ConcurrentHashMap<String, DexClassLoader> prevLoaders = loaders;
             ConcurrentHashMap<String, ProxyMethod> prevMethods = methods;
-            ConcurrentHashMap<String, Spider> prevSpiders = spiders;
+            ConcurrentHashMap<SpiderCache.Key, Spider> prevSpiders = spiders;
             loaderCount = prevLoaders.size();
             oldSpiders = new ArrayList<>(prevSpiders.values());
             oldMethods = new ArrayList<>(prevMethods.values());
             loaders = new ConcurrentHashMap<>();
             methods = new ConcurrentHashMap<>();
             spiders = new ConcurrentHashMap<>();
+            spiderLocks.clear();
             jarSpecs = new ConcurrentHashMap<>();
             recent = null;
         }
@@ -346,7 +347,7 @@ public class JarLoader {
                     } else {
                         logDebug("parse skip local file md5 invalid/mismatch key=%s", key);
                     }
-                } else if (local != null && local.isFile() && local.length() > 0) {
+                } else if (isValidJarFile(local, "")) {
                     loadResolvedFile(expectedClearEpoch, expectedRecentEpoch, key, local);
                 }
             }
@@ -681,14 +682,16 @@ public class JarLoader {
 
     public Spider getSpider(String key, String api, String ext, String jar) {
         String jaKey = md5String(jar);
-        String spKey = jaKey + key;
-        ConcurrentHashMap<String, Spider> fastMap = this.spiders;
+        // Superseded identities stay cached until clear(): an in-flight request may still use them.
+        SpiderCache.Key spKey = new SpiderCache.Key(key, api, ext, jar);
+        ConcurrentHashMap<SpiderCache.Key, Spider> fastMap = this.spiders;
         Spider fast = fastMap.get(spKey);
         if (fast != null) return fast;
-        Object spLock = spiderLocks.computeIfAbsent(spKey, k -> new Object());
+        Object spLock = spiderLocks.computeIfAbsent(key, k -> new Object());
         synchronized (spLock) {
             int capturedClearEpoch = clearEpoch.get();
-            ConcurrentHashMap<String, Spider> mapRef = this.spiders;
+            ConcurrentHashMap<SpiderCache.Key, Spider> mapRef = this.spiders;
+            if (mapRef != fastMap) return new SpiderNull();
             Spider existing = mapRef.get(spKey);
             if (existing != null) return existing;
             long start = System.currentTimeMillis();

@@ -314,9 +314,8 @@ public class VodConfig extends BaseConfig {
             return;
         }
         finishCommittedConfig(id, target, cachedObj, cachedStaged, true);
-        if (!isActiveTask(id, target)) return;
-        updateConfigRecord(target);
-        if (!isActiveTask(id, target)) return;
+        if (!publishConfigRecord(id, target)) return;
+        signalFirstResult(id);
         onLoadSuccess();
         postUi(() -> {
             if (isActiveTask(id)) callback.success();
@@ -332,34 +331,22 @@ public class VodConfig extends BaseConfig {
                 if (freshObj.has("urls")) {
                     parseDepot(id, target, freshObj, true);
                     Config effective = getActiveTaskConfig(id);
-                    if (effective != null) {
-                        updateConfigRecord(effective);
-                        if (isActiveTask(id)) {
-                            onLoadSuccess();
-                            postEvent();
-                        }
+                    if (effective != null && publishConfigRecord(id, effective)) {
+                        onLoadSuccess();
+                        postEvent();
                     }
                     return;
                 }
                 Object freshStaged = stageValidatedConfig(id, target, freshObj, true, httpTag);
-                boolean refreshed = false;
                 synchronized (stateLock) {
                     if (!isActiveTask(id, target)) return;
                     commitValidatedConfigLocked(target, freshObj, freshStaged);
-                    refreshed = true;
                 }
-                if (refreshed) {
-                    finishCommittedConfig(id, target, freshObj, freshStaged, true);
-                    if (isActiveTask(id, target)) {
-                        publishCacheIfActive(id, target, true, cacheFile, fresh);
-                        if (isActiveTask(id, target)) {
-                            updateConfigRecord(target);
-                            if (isActiveTask(id)) {
-                                onLoadSuccess();
-                                postEvent();
-                            }
-                        }
-                    }
+                finishCommittedConfig(id, target, freshObj, freshStaged, true);
+                publishCacheIfActive(id, target, true, cacheFile, fresh);
+                if (publishConfigRecord(id, target)) {
+                    onLoadSuccess();
+                    postEvent();
                 }
             }
         } catch (Throwable ignored) {
@@ -573,25 +560,19 @@ public class VodConfig extends BaseConfig {
             if (urls == null || !urls.isJsonArray() || urls.getAsJsonArray().isEmpty()) {
                 throw new Exception("Depot urls is empty");
             }
-            JsonArray urlArr = urls.getAsJsonArray();
-            for (JsonElement item : urlArr) {
-                if (item == null || !item.isJsonObject()) {
+            for (JsonElement item : urls.getAsJsonArray()) {
+                if (!item.isJsonObject() || !isNonBlankJsonString(item.getAsJsonObject().get("url"))) {
                     throw new Exception("Invalid depot urls entry");
                 }
-            }
-            if (!isNonBlankJsonString(urlArr.get(0).getAsJsonObject().get("url"))) {
-                throw new Exception("Invalid primary depot url");
             }
             return object;
         }
         int meaningfulSections = 0;
         if (object.has("sites")) {
-            validateObjectOrObjectArray(object.get("sites"), "sites");
-            meaningfulSections++;
+            meaningfulSections += validateObjectOrObjectArray(object.get("sites"), "sites");
         }
         if (object.has("parses")) {
-            validateObjectOrObjectArray(object.get("parses"), "parses");
-            meaningfulSections++;
+            meaningfulSections += validateObjectOrObjectArray(object.get("parses"), "parses");
         }
         if (object.has("lives")) {
             JsonElement livesEl = object.get("lives");
@@ -601,8 +582,7 @@ public class VodConfig extends BaseConfig {
                         throw new IllegalArgumentException("Invalid lives field");
                     }
                 } else {
-                    validateObjectArray(livesEl, "lives");
-                    meaningfulSections++;
+                    meaningfulSections += validateObjectArray(livesEl, "lives");
                 }
             }
         }
@@ -610,31 +590,19 @@ public class VodConfig extends BaseConfig {
         meaningfulSections += validateFetchableArraySection(object, "proxy");
         meaningfulSections += validateFetchableArraySection(object, "rules");
         meaningfulSections += validateFetchableArraySection(object, "doh");
-        if (object.has("hosts")) {
-            validateStringArray(object.get("hosts"), "hosts");
-            meaningfulSections++;
-        }
-        if (object.has("ads")) {
-            validateStringArray(object.get("ads"), "ads");
-            meaningfulSections++;
-        }
-        if (object.has("flags")) {
-            validateStringArray(object.get("flags"), "flags");
-            meaningfulSections++;
+        for (String field : List.of("hosts", "ads", "flags")) {
+            if (object.has(field)) meaningfulSections += validateStringArray(object.get(field), field);
         }
         meaningfulSections += validateOptionalStringSection(object, "spider");
         meaningfulSections += validateOptionalStringSection(object, "wallpaper");
-        if (object.has("webHomeExtensions")) {
-            JsonElement extEl = object.get("webHomeExtensions");
-            if (extEl != null && !extEl.isJsonNull()) {
-                if (isJsonString(extEl) && extEl.getAsString().trim().isEmpty()) {
-                    // Blank optional webHomeExtensions string is a no-op when paired with other valid sections.
-                } else if (!isValidWebHomeExtensionsSource(extEl, 0)) {
-                    throw new IllegalArgumentException("Invalid webHomeExtensions field");
-                } else {
-                    meaningfulSections++;
-                }
+        JsonElement extensions = object.get("webHomeExtensions");
+        if (extensions != null && !extensions.isJsonNull()
+                && !(isJsonString(extensions) && !isNonBlankJsonString(extensions))
+                && !(extensions.isJsonArray() && extensions.getAsJsonArray().isEmpty())) {
+            if (!isValidWebHomeExtensionsSource(extensions, 0)) {
+                throw new IllegalArgumentException("Invalid webHomeExtensions field");
             }
+            meaningfulSections++;
         }
         if (meaningfulSections == 0) {
             throw new IllegalArgumentException("Unrecognized VOD config payload");
@@ -650,14 +618,12 @@ public class VodConfig extends BaseConfig {
         return isJsonString(el) && !el.getAsString().trim().isEmpty();
     }
 
-    private static void validateObjectOrObjectArray(JsonElement el, String field) {
-        if (el != null && el.isJsonObject() && !el.getAsJsonObject().isEmpty()) {
-            return;
-        }
-        validateObjectArray(el, field);
+    private static int validateObjectOrObjectArray(JsonElement el, String field) {
+        if (el != null && el.isJsonObject() && !el.getAsJsonObject().isEmpty()) return 1;
+        return validateObjectArray(el, field);
     }
 
-    private static void validateObjectArray(JsonElement el, String field) {
+    private static int validateObjectArray(JsonElement el, String field) {
         if (el == null || !el.isJsonArray()) {
             throw new IllegalArgumentException("Invalid " + field + " field");
         }
@@ -674,6 +640,7 @@ public class VodConfig extends BaseConfig {
         if (!arr.isEmpty() && !hasNonEmptyObj) {
             throw new IllegalArgumentException("Invalid " + field + " entries");
         }
+        return hasNonEmptyObj ? 1 : 0;
     }
 
     private static int validateFetchableArraySection(JsonObject root, String field) {
@@ -698,20 +665,23 @@ public class VodConfig extends BaseConfig {
             if (!arr.isEmpty() && !hasMeaningfulItem) {
                 throw new IllegalArgumentException("Invalid " + field + " entries");
             }
-            return 1;
+            return hasMeaningfulItem ? 1 : 0;
         }
         throw new IllegalArgumentException("Invalid " + field + " field");
     }
 
-    private static void validateStringArray(JsonElement el, String field) {
+    private static int validateStringArray(JsonElement el, String field) {
         if (el == null || !el.isJsonArray()) {
             throw new IllegalArgumentException("Invalid " + field + " field");
         }
+        boolean hasValue = false;
         for (JsonElement item : el.getAsJsonArray()) {
             if (!isJsonString(item)) {
                 throw new IllegalArgumentException("Invalid " + field + " entry");
             }
+            if (isNonBlankJsonString(item)) hasValue = true;
         }
+        return hasValue ? 1 : 0;
     }
 
     private static int validateOptionalStringSection(JsonObject root, String field) {
@@ -732,7 +702,7 @@ public class VodConfig extends BaseConfig {
             for (JsonElement item : arr) {
                 if (!isValidWebHomeExtensionEntry(item, depth + 1)) return false;
             }
-            return true;
+            return !arr.isEmpty();
         }
         if (el.isJsonObject()) {
             return isValidWebHomeExtensionObject(el.getAsJsonObject(), depth + 1);
