@@ -161,6 +161,8 @@ public class VideoPlaybackDetailsTest {
                 boolean mAudioStageVisible, available = true, finishing, destroyed, prepared, current = true, queued, push;
                 long playerStartTime;
                 Result mPendingPlayer;
+                Result mApplyingOffsetPreloadResult;
+                int mExpectedPlayerTaskId;
                 History mHistory = new History();
                 Binding mBinding = new Binding();
                 Adapter mFlagAdapter = new Adapter();
@@ -346,9 +348,11 @@ public class VideoPlaybackDetailsTest {
                     boolean hasArtwork(){return !artwork.isEmpty();} String getArtwork(){return artwork;}
                     boolean hasPosition(){return false;} long getPosition(){return 0;}
                     boolean hasDesc(){return !desc.isEmpty();} String getDesc(){return desc;}
+                    List<Episode> getResolvedEpisodes(){return Collections.emptyList();}
                 }
                 static class VodPlaybackController {
                     // DETAILS_METHOD
+                    static Episode applyTorrentFiles(Flag flag, Result result, boolean rev){return null;}
                 }
                 static class Episode {boolean matchesName(Episode other){return name.equals(other.name);}String name; boolean selected; Episode(String n,boolean s){name=n;selected=s;}
                     String getName(){return name;} String getUrl(){return name;} boolean isSelected(){return selected;}}
@@ -366,7 +370,7 @@ public class VideoPlaybackDetailsTest {
                     static MediaMetadata buildMetadata(String title,String artist,String artwork){return new MediaMetadata(artwork);}
                     boolean isIjk(){return false;} String getPlaybackTraceId(){return "";} void applyPreparedVodDanmaku(Result r){}}
                 class History {static String saved;long getDuration(){return 100;} History merge(){return this;} String getVodPic(){return pic;} void setVodPic(String s){pic=s;} String getVodName(){return "name";} History copy(){History h=new History();h.pic=pic;return h;} void save(){saved=pic;saves++;persisted=true;} String pic="old-pic",key="site@@@id"; int replaces,deletes; boolean tracks=true,persisted=true; void replace(String s){replaces++;deletes++;tracks=false;persisted=false;key=s;} void setVodName(String s){}
-                    boolean isRevSort(){return true;} void setPosition(long p){} long getPosition(){return 0;} long getOpening(){return 0;}}
+                    boolean isRevSort(){return true;} void setPosition(long p){} long getPosition(){return 0;} long getOpening(){return 0;} void setEpisodeUrl(String s){} void setVodRemarks(String s){}}
                 static class Intent {String id="id"; void putExtra(String k,String v){if(k.equals("id"))id=v;}}
                 static class Site {String getName(){return "site";} int getTimeout(){return 0;}}
                 static class TextView {Object tag; void setTag(Object value){tag=value;} String text="";void setText(String s){text=s;}void setVisibility(int v){} void setSelected(boolean b){} CharSequence getText(){return text;}}
@@ -397,7 +401,7 @@ public class VideoPlaybackDetailsTest {
                 static class Task {static void execute(Runnable r){r.run();}}
                 static class RefreshEvent {static void history(){}}
                 static class Keep {static Keep value;String pic;static Keep find(String key){return value;}void setVodName(String s){}void setVodPic(String s){pic=s;}void save(){}}
-                static class ViewModel {int cancels;void cancelDetailContent(){cancels++;}void cancelPlayerContent(){cancels++;}}
+                static class ViewModel {int cancels;void cancelDetailContent(){cancels++;}void cancelPlayerContent(){cancels++;}int getCurrentPlayerTaskId(){return 0;}Result getActivePlayerValue(){return null;}}
                 static class SiteApi {static final String PUSH="push";}
                 static class SpiderDebug {static void log(String a,String b,Object... values){}}
                 static class NextEpisodePreload {static void discardReady(){}}

@@ -246,6 +246,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private boolean mSuppressKaraokeResultAction;
     private boolean mRestoringConfigurationPlayback;
     private boolean mPendingExplicitEpisodeHistoryMatch;
+    private float mSpeedBeforeBoost;
     private boolean mSkipKaraokeTrackAutoLoad;
     private BottomSheetDialog mLyricsResultDialog;
     private BottomSheetDialog mAudioQueueDialog;
@@ -278,6 +279,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private String mArtworkRequestOwner;
     private Vod mPendingDetailVod;
     private Result mPendingPlayerResult;
+    private int mExpectedPlayerTaskId;
     private int mAudioArtworkColor = Color.rgb(55, 45, 68);
     private final Map<String, String> mAudioQueueFlags = new HashMap<>();
     private final Map<String, String> mAudioQueueTitles = new HashMap<>();
@@ -1395,11 +1397,15 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     private void getDetail() {
         invalidateAutoDanmaku();
-        mPendingPlayerResult = null;
+        mSpeedBeforeBoost = 0f;
         detailStartTime = System.currentTimeMillis();
         detailHealthRecorded = false;
+        mExpectedPlayerTaskId = 0;
+        mPendingDetailVod = null;
+        mPendingPlayerResult = null;
         SpiderDebug.log("video-flow", "detail start key=%s id=%s name=%s", getKey(), getId(), getName());
-        mViewModel.detailContent(getKey(), getId());
+        boolean preservePlayback = mRestoringConfigurationPlayback && service() != null && !player().isEmpty();
+        mViewModel.detailContent(getKey(), getId(), !preservePlayback);
     }
 
     private final NextEpisodePreload mNextEpisodePreload = new NextEpisodePreload();
@@ -1609,6 +1615,8 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         invalidateVodRequests();
         invalidateAutoDanmaku();
         revealManualSearch = false;
+        mExpectedPlayerTaskId = 0;
+        mViewModel.stopPlayer();
         if (!isAutoMode()) mViewModel.stopSearch();
         saveHistory();
         getIntent().putExtra("key", item.getSiteKey());
@@ -1633,6 +1641,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void setDetail(Result result) {
+        if (result == null || isFinishing() || isDestroyed()) return;
         long cost = System.currentTimeMillis() - detailStartTime;
         SpiderDebug.log("video-flow", "detail finish cost=%dms empty=%s msg=%s", cost, result.getList().isEmpty(), result.getMsg());
         recordDetailHealth(result, cost);
@@ -1788,17 +1797,28 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         SpiderDebug.log("video-flow", "player start key=%s flag=%s episode=%s url=%s", getKey(), playFlag, episode.getName(), episode.getUrl());
         if (prepared == null) mViewModel.playerContent(getKey(), playFlag, episode.getUrl());
         else mViewModel.playerContent(getKey(), playFlag, episode.getUrl(), prepared);
+        mExpectedPlayerTaskId = mViewModel.getCurrentPlayerTaskId();
         mBinding.control.title.setSelected(true);
         updateHistory(episode);
         showProgress();
     }
 
     private void setPlayer(Result result) {
-        if (result == null) return;
+        if (result == null || isFinishing() || isDestroyed()) return;
         boolean prepared = mVodEpisodeQueue.isApplying(result) || result == mApplyingOffsetPreloadResult;
-        if (prepared && (service() == null || !player().isCurrentVodResult(result))) return;
+        if (prepared) {
+            if (service() == null || !player().isCurrentVodResult(result)) return;
+            if (mViewModel != null) {
+                int taskId = mViewModel.getCurrentPlayerTaskId();
+                if (taskId != 0 && result != mViewModel.getActivePlayerValue()) return;
+                // Queue and offset handoffs publish synchronously, without a getPlayer request.
+                mExpectedPlayerTaskId = taskId;
+            }
+        } else if (mViewModel != null) {
+            int taskId = mViewModel.getCurrentPlayerTaskId();
+            if (taskId != 0 && (mExpectedPlayerTaskId == 0 || mExpectedPlayerTaskId != taskId || result != mViewModel.getActivePlayerValue())) return;
+        }
         invalidateAutoDanmaku();
-        if (isFinishing() || isDestroyed()) return;
         if (service() == null) {
             mPendingPlayerResult = result;
             return;
@@ -6424,7 +6444,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         }
         if (PlayerManager.RELOAD_PREPARED_REFUSED.equals(msg)) {
             if (player() != null && mViewModel != null && isOwner()
-                    && player().isCurrentVodResult(mViewModel.getPlayer().getValue())) {
+                    && player().isCurrentVodResult(mViewModel.getActivePlayerValue())) {
                 if (mHistory != null && player().getPlayer() != null) {
                     long pos = player().getPosition();
                     if (pos > 0) mHistory.setPosition(pos);
@@ -6444,7 +6464,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     @Override
     protected void onReclaim() {
-        Result result = mViewModel.getPlayer().getValue();
+        Result result = mViewModel.getActivePlayerValue();
         if (result != null) setPlayer(result);
     }
 
@@ -6990,16 +7010,20 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     @Override
     public void onSpeedUp() {
         if (!player().isPlaying()) return;
+        if (mSpeedBeforeBoost <= 0f) mSpeedBeforeBoost = player().getSpeed();
         mBinding.widget.speed.setVisibility(View.VISIBLE);
         mBinding.widget.speed.startAnimation(ResUtil.getAnim(R.anim.forward));
-        mBinding.control.action.speed.setText(player().setSpeed(PlayerSetting.getSpeed()));
+        float boostSpeed = Math.max(PlayerSetting.getSpeed(), mSpeedBeforeBoost < 2.0f ? 2.0f : mSpeedBeforeBoost);
+        mBinding.control.action.speed.setText(player().setSpeed(boostSpeed));
     }
 
     @Override
     public void onSpeedEnd() {
         mBinding.widget.speed.clearAnimation();
-        mBinding.control.action.speed.setText(player().setSpeed(PlayerSetting.getDefaultSpeed()));
-        mHistory.setSpeed(player().getSpeed());
+        float restoreSpeed = mSpeedBeforeBoost > 0f ? mSpeedBeforeBoost : PlayerSetting.getDefaultSpeed();
+        mSpeedBeforeBoost = 0f;
+        mBinding.control.action.speed.setText(player().setSpeed(restoreSpeed));
+        if (mHistory != null) mHistory.setSpeed(player().getSpeed());
     }
 
     @Override
@@ -7269,6 +7293,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         resetNextEpisodePreload();
         mDanmakuRetired = true;
         invalidateAutoDanmaku();
+        mSpeedBeforeBoost = 0f;
         if (mCustomButtonPlayer != null) {
             mCustomButtonPlayer.removeCustomButtonStateListener(mCustomButtonStateListener);
             mCustomButtonPlayer = null;

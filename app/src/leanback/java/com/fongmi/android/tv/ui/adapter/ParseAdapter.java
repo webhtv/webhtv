@@ -8,29 +8,49 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.databinding.AdapterParseBinding;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class ParseAdapter extends RecyclerView.Adapter<ParseAdapter.ViewHolder> {
 
     private final OnClickListener mListener;
     private final List<Parse> mItems;
+    private RecyclerView mRecyclerView;
 
     public ParseAdapter(OnClickListener listener) {
         mListener = listener;
         mItems = new ArrayList<>();
     }
 
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        if (mRecyclerView == recyclerView) mRecyclerView = null;
+        super.onDetachedFromRecyclerView(recyclerView);
+    }
+
     public void addAll(List<Parse> items) {
-        mItems.clear();
-        mItems.addAll(items);
-        notifyDataSetChanged();
+        List<Parse> copy = items == null ? Collections.emptyList() : new ArrayList<>(items);
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            mItems.addAll(copy);
+            notifyDataSetChanged();
+        });
     }
 
     public void clear() {
-        mItems.clear();
-        notifyDataSetChanged();
+        RecyclerSafe.run(mRecyclerView, () -> {
+            mItems.clear();
+            notifyDataSetChanged();
+        });
     }
 
     public Parse get(int position) {

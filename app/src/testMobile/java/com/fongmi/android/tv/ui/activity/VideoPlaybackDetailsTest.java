@@ -145,6 +145,8 @@ public class VideoPlaybackDetailsTest {
                 boolean mAudioStageVisible, available = true, finishing, destroyed, prepared, current = true, queued, push;
                 long playerStartTime;
                 Result mPendingPlayerResult;
+                Result mApplyingOffsetPreloadResult;
+                int mExpectedPlayerTaskId;
                 History mHistory = new History();
                 Intent intent = new Intent();
                 int navigationUpdates, historySaves;
@@ -193,7 +195,7 @@ public class VideoPlaybackDetailsTest {
                     if(name.equals("art-stale-image")){CustomTarget<Drawable> old=ImgUtil.requests.get(ImgUtil.requests.size()-1);Episode next=new Episode("next",true);first.selected=false;getFlag().episodes.add(next);prepareVodEpisodeUi(getFlag(),next);Drawable latest=new Drawable("latest");ImgUtil.requests.get(ImgUtil.requests.size()-1).onResourceReady(latest,null);old.onResourceReady(new Drawable("stale"),null);old.onLoadFailed(new Drawable("failed"));return mBinding.exo.shown.name;}
                     return mHistory.pic+"|"+artwork+"|"+buildMetadata().pic;
                 }
-                static class Model {void cancelDetailContent(){} void cancelPlayerContent(){}}
+                static class Model {void cancelDetailContent(){} void cancelPlayerContent(){} int getCurrentPlayerTaskId(){return 0;} Result getActivePlayerValue(){return null;}}
                 static class MediaMetadata {String pic; MediaMetadata(String p){pic=p;}}
                 static class Task {static void execute(Runnable r){r.run();}}
                 static class RefreshEvent {static void history(){}}
@@ -318,9 +320,11 @@ public class VideoPlaybackDetailsTest {
                     boolean hasArtwork(){return artwork!=null&&!artwork.isEmpty();} String getArtwork(){return artwork;}
                     boolean hasPosition(){return false;} long getPosition(){return 0;}
                     boolean hasDesc(){return !desc.isEmpty();} String getDesc(){return desc;}
+                    List<Episode> getResolvedEpisodes(){return Collections.emptyList();}
                 }
                 static class VodPlaybackController {
                     static void applyPlaybackDetails(Result r,Consumer<Vod> apply){if(r!=null&&!r.list.isEmpty())apply.accept(r.list.get(0));}
+                    static Episode applyTorrentFiles(Flag flag, Result result, boolean rev){return null;}
                 }
                 static class Episode {String name; boolean selected; Episode(String n,boolean s){name=n;selected=s;}
                     String getName(){return name;} String getUrl(){return name;} boolean isSelected(){return selected;}
@@ -346,6 +350,7 @@ public class VideoPlaybackDetailsTest {
                     static String savedPic; History copy(){History h=new History();h.pic=pic;return h;}
                     long getDuration(){return 0;} History merge(){return this;} void save(){savedPic=pic;}
                     boolean isRevSort(){return true;} void setPosition(long p){} long getPosition(){return 0;} long getOpening(){return 0;}
+                    void setEpisodeUrl(String s){} void setVodRemarks(String s){}
                 }
                 static class Intent {
                     Map<String,String> extras=new HashMap<>();

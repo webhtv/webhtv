@@ -2,6 +2,7 @@ package com.fongmi.android.tv.api.loader;
 
 import android.text.TextUtils;
 
+import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Live;
@@ -15,8 +16,12 @@ import com.github.catvod.utils.Util;
 import org.json.JSONObject;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.function.Consumer;
 
 import dalvik.system.DexClassLoader;
 
@@ -66,7 +71,7 @@ public class BaseLoader {
         if (site == null) return null;
         if (site.getType() == 3 && isPy(site.getApi())) {
             PyLoader py = get().owners.pyIfStarted();
-            return py != null ? py.currentPreloadRevision(site.getKey(), site.getApi()) : null;
+            return py != null ? py.currentPreloadRevision(site.getKey(), site.getApi(), site.getExt()) : null;
         }
         if (site.getType() == 3 && isCsp(site.getApi())) {
             String jar = site.getJar() == null ? "" : site.getJar();
@@ -84,7 +89,7 @@ public class BaseLoader {
         OwnerSet current = owners;
         if (!supportsPythonPreload(site)) return null;
         PyLoader py = current.pyIfStarted();
-        return py != null ? py.verifiedPreloadScript(site.getKey(), site.getApi()) : null;
+        return py != null ? py.verifiedPreloadScript(site.getKey(), site.getApi(), site.getExt()) : null;
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
@@ -112,7 +117,9 @@ public class BaseLoader {
 
     public Object[] proxy(Map<String, String> params) throws Exception {
         OwnerSet current = owners;
-        if (params.containsKey("siteKey")) return getSpider(params.get("siteKey")).proxy(params);
+        if (params.containsKey("siteKey") && !params.containsKey("_webhtvSpider")) {
+            return getSpider(params.get("siteKey")).proxy(params);
+        }
         if ("js".equals(params.get("do"))) {
             JsLoader js = current.jsIfStarted();
             return js != null ? js.proxy(params) : null;
@@ -124,12 +131,55 @@ public class BaseLoader {
         return current.jarLoader.proxy(params);
     }
 
+    public int currentClearEpoch() {
+        return owners.jarLoader.currentClearEpoch();
+    }
+
+    public int currentJarEpoch() {
+        return owners.jarLoader.currentEpoch();
+    }
+
+    public int prepareRecentJar(String jar) {
+        JarLoader jarLoader = owners.jarLoader;
+        if (jar == null || jar.isEmpty()) {
+            return jarLoader.clearRecent();
+        }
+        String key = Util.md5(jar);
+        return jarLoader.prepareRecent(key, jar);
+    }
+
+    public void prewarmJar(int expectedRecentEpoch, String jar) {
+        if (jar == null || jar.isEmpty()) return;
+        String key = Util.md5(jar);
+        owners.jarLoader.parseJarRecent(expectedRecentEpoch, key, jar);
+    }
+
+    public void prewarmSharedJar(int expectedClearEpoch, String jar) {
+        if (jar == null || jar.isEmpty()) return;
+        String key = Util.md5(jar);
+        owners.jarLoader.parseJarShared(expectedClearEpoch, key, jar);
+    }
+
+    public void setRecentJar(String jar) {
+        prepareRecentJar(jar);
+    }
+
     public void parseJar(String jar, boolean recent) {
         if (TextUtils.isEmpty(jar)) return;
+        JarLoader jarLoader = owners.jarLoader;
         String key = Util.md5(jar);
-        JarLoader loader = owners.jarLoader;
-        loader.parseJar(key, jar);
-        if (recent) loader.setRecent(key);
+        if (recent) {
+            int epoch = jarLoader.prepareRecent(key, jar);
+            jarLoader.parseJarRecent(epoch, key, jar);
+        } else {
+            int clearEpoch = jarLoader.currentClearEpoch();
+            jarLoader.registerJar(key, jar);
+            jarLoader.parseJarShared(clearEpoch, key, jar);
+        }
+    }
+
+    public String getRecentJarKey() {
+        return owners.jarLoader.getRecentKey();
     }
 
     public DexClassLoader dex(String jar) {
@@ -155,17 +205,96 @@ public class BaseLoader {
         return owners.jarLoader.jsonExtMix(flag, key, name, jxs, url);
     }
 
+    // Registry owns initialization, cancellation, WASM and destruction. SpiderCache only
+    // selects the playback instance and binds media URLs to that instance across refreshes.
+    static final class ScriptSpiders {
+        private final SpiderRegistry registry = new SpiderRegistry();
+        private final Map<SpiderCache.Key, String> identities = new HashMap<>();
+        private final SpiderCache playback;
+        private final Class<? extends Spider> nativeType;
+        private final ThreadLocal<String> selecting = new ThreadLocal<>();
+
+        ScriptSpiders(String type, Class<? extends Spider> nativeType) {
+            this.playback = new SpiderCache(type);
+            this.nativeType = nativeType;
+        }
+
+        synchronized void setRecent(String site) {
+            if (registry.isClosed()) return;
+            selecting.set(site);
+            playback.setRecent(site);
+        }
+
+        Spider get(SpiderCache.Key key, Callable<Spider> factory, Consumer<Throwable> log) {
+            boolean selected = key.site().equals(selecting.get());
+            selecting.remove();
+            String id;
+            synchronized (this) {
+                if (registry.isClosed()) return new SpiderNull();
+                id = identities.computeIfAbsent(key, ignored -> Integer.toString(identities.size()));
+            }
+            Spider spider = registry.get(id, factory, value -> {
+                value.siteKey = key.site();
+                value.init(App.get(), key.ext());
+            }, log);
+            if (spider instanceof SpiderNull) return spider;
+            synchronized (this) {
+                if (registry.isClosed()) return new SpiderNull();
+                try {
+                    Spider bound = playback.get(key, () -> spider);
+                    // Non-playback lookups also expose native APIs, notably live danmaku.
+                    return !selected && nativeType.isInstance(spider) ? spider : bound;
+                } catch (Exception e) {
+                    SpiderInit.report(e, log);
+                    return new SpiderNull();
+                }
+            }
+        }
+
+        synchronized Spider getIfPresent(SpiderCache.Key key) {
+            String id = identities.get(key);
+            return id == null ? null : registry.getIfPresent(id);
+        }
+
+        synchronized boolean ifActive(SpiderCache.Key key, Spider expected, Runnable update) {
+            String id = identities.get(key);
+            return id != null && registry.ifActive(id, expected, update);
+        }
+
+        synchronized Set<String> activeKeys() {
+            Set<String> keys = new HashSet<>();
+            identities.forEach((key, id) -> {
+                if (registry.getIfPresent(id) != null) keys.add(key.site());
+            });
+            return Set.copyOf(keys);
+        }
+
+        Object[] proxy(Map<String, String> params) throws Exception {
+            selecting.remove();
+            return playback.proxy(params);
+        }
+
+        synchronized Runnable retire() {
+            Runnable cleanup = registry.retire();
+            identities.clear();
+            selecting.remove();
+            playback.clear(); // Discard its destroy callback: the registry owns the same delegates.
+            return cleanup;
+        }
+    }
+
     private static final class OwnerSet {
-        private final JarLoader jarLoader = new JarLoader();
+        private final JarLoader jarLoader;
         private volatile PyLoader pyLoader;
         private volatile JsLoader jsLoader;
         private boolean retired;
 
         private OwnerSet(OwnerSet previous) {
+            jarLoader = new JarLoader(previous == null ? null : previous.jarLoader);
             if (previous != null) {
                 PyLoader prevPy = previous.pyLoader;
                 JsLoader prevJs = previous.jsLoader;
-                if (prevPy != null) pyLoader = new PyLoader(prevPy);
+                if (prevPy != null) pyLoader = prevPy.successor();
                 if (prevJs != null) jsLoader = new JsLoader(jarLoader, prevJs);
             }
         }
