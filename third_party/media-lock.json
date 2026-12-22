@@ -10,6 +10,10 @@
         "sha256": "bee18a1557a67d342a9af9873ef8f317b4201727801127995fcef7dff7186798"
       },
       {
+        "path": "third_party/patches/media3-danmaku-layer-type.patch",
+        "sha256": "df77aa174467128d7e512bba7d536398c9ac56332e850564b8a56af417854c40"
+      },
+      {
         "path": "third_party/patches/media3-dolby-vision-matroska.patch",
         "sha256": "dda4ab64ac9982377545d23fbcf864d9e9d9308d5be09f86d94efde43a994cce"
       },
@@ -129,9 +133,9 @@
       },
       {
         "coordinate": "androidx.media3:media3-ui-danmaku:1.11.0-alpha01-fongmi",
-        "aar_sha256": "86ea836add7d093aa4d12f54ffbf09ec57df8fc5c808210a6080802947fb5b7e",
-        "sources_sha256": "17a1fdaa50f9205e1285c08e328ee40974fabd5e43d421201f9aecd108797a66",
-        "reason": "C-TV-DANMAKU-COMPLETE: loaded-item immutable snapshot and source-clear generation semantics; only DanmakuController bytes and source were rebuilt; all unrelated classes and AAR entries preserved"
+        "aar_sha256": "18773c7f3f73802b7df4e94959b772ee0b27fb596de351c1d87cd52a84a7ed21",
+        "sources_sha256": "546d52cd15c5783c498fb60a61114e232c7acce4b655885bd188ffca381eb7bd",
+        "reason": "C-TV-DANMAKU-COMPLETE: immutable controller snapshots and source-clear generations; C-DANMAKU-LAYER-TYPE: draw non-shadow text without an offscreen layer"
       }
     ],
     "upstream_repo": "https://github.com/FongMi/media.git",
