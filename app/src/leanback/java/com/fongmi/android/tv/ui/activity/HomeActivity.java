@@ -115,6 +115,18 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     private String webDefaultChromeMode = TV_FULL;
     private boolean webToolbarVisible = true;
     private boolean loadingHomeCategory;
+    private boolean mCallbackInvalidated;
+    private final Runnable mPrewarmWebRunnable = this::prewarmWebView;
+    private final Runnable mRequestPermissionRunnable = () -> {
+        if (!canAcceptConfigCallback()) return;
+        PermissionUtil.requestFile(this, allGranted -> {
+            if (canAcceptConfigCallback()) PermissionUtil.requestNotify(this);
+        });
+    };
+    private final Runnable mStartDlnaRunnable = () -> {
+        if (!canAcceptConfigCallback()) return;
+        DLNARendererService.start(this);
+    };
 
     private Site getHome() {
         return VodConfig.get().getHome();
@@ -156,10 +168,13 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void initAfterFirstFrame() {
+        if (!canAcceptConfigCallback()) return;
         SpiderDebug.log("startup", "home first frame cost=%sms", System.currentTimeMillis() - App.time());
-        App.post(this::initConfig, 80);
-        App.post(() -> PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this)), 1800);
-        App.post(() -> DLNARendererService.start(this), 2500);
+        initConfig();
+        App.removeCallbacks(mRequestPermissionRunnable);
+        App.removeCallbacks(mStartDlnaRunnable);
+        App.post(mRequestPermissionRunnable, 1800);
+        App.post(mStartDlnaRunnable, 2500);
     }
 
     private void runAfterFirstFrame(Runnable runnable) {
@@ -324,21 +339,31 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
 
     private void initConfig() {
         SpiderDebug.log("startup", "config load start cost=%sms", System.currentTimeMillis() - App.time());
-        VodConfig.get().init().load(getCallback());
+        VodConfig.get().init().startupLoad(getCallback());
         LiveConfig.get().init().load();
         WallConfig.get().init();
+    }
+
+    boolean canAcceptConfigCallback() {
+        return !mCallbackInvalidated && !isFinishing() && !isDestroyed();
+    }
+
+    Callback getCallbackForTest() {
+        return getCallback();
     }
 
     private Callback getCallback() {
         return new Callback() {
             @Override
             public void success() {
+                if (!canAcceptConfigCallback()) return;
                 SpiderDebug.log("startup", "config load success cost=%sms", System.currentTimeMillis() - App.time());
                 showContent();
             }
 
             @Override
             public void error(String msg) {
+                if (!canAcceptConfigCallback()) return;
                 SpiderDebug.log("startup", "config load error cost=%sms msg=%s", System.currentTimeMillis() - App.time(), msg);
                 Notify.show(msg);
                 showContent();
@@ -347,6 +372,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
     }
 
     private void showContent() {
+        if (!canAcceptConfigCallback()) return;
         SpiderDebug.log("startup", "home showContent start cost=%sms", System.currentTimeMillis() - App.time());
         mBinding.progressLayout.showContent();
         checkAction(getIntent());
@@ -356,12 +382,13 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         getHistory();
         getVideo();
         setFocus();
-        App.post(this::prewarmWebView, 1500);
+        App.removeCallbacks(mPrewarmWebRunnable);
+        App.post(mPrewarmWebRunnable, 1500);
         SpiderDebug.log("startup", "home showContent end cost=%sms", System.currentTimeMillis() - App.time());
     }
 
     private void prewarmWebView() {
-        if (isFinishing() || mWeb != null) return;
+        if (!canAcceptConfigCallback() || mWeb != null) return;
         boolean hasWebHome = VodConfig.get().getSites().stream().anyMatch(Site::hasHomePage);
         if (!hasWebHome) return;
         SpiderDebug.log("startup", "webview prewarm start cost=%sms", System.currentTimeMillis() - App.time());
@@ -373,6 +400,7 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         LiveConfig.load(Config.find(url, 1), new Callback() {
             @Override
             public void success() {
+                if (!canAcceptConfigCallback()) return;
                 LiveActivity.start(getActivity());
             }
         });
@@ -576,11 +604,13 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         return new Callback() {
             @Override
             public void success() {
+                if (!canAcceptConfigCallback()) return;
                 onCastEvent(event);
             }
 
             @Override
             public void error(String msg) {
+                if (!canAcceptConfigCallback()) return;
                 Notify.show(msg);
             }
         };
@@ -682,16 +712,19 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         VodConfig.get().clear().config(getConfig()).load(new Callback() {
             @Override
             public void start() {
+                if (!canAcceptConfigCallback()) return;
                 mBinding.progressLayout.showProgress();
             }
 
             @Override
             public void success() {
+                if (!canAcceptConfigCallback()) return;
                 showContent();
             }
 
             @Override
             public void error(String msg) {
+                if (!canAcceptConfigCallback()) return;
                 Notify.show(msg);
                 showContent();
             }
@@ -802,16 +835,32 @@ public class HomeActivity extends BaseActivity implements CustomTitleView.Listen
         else super.onBackInvoked();
     }
 
+    static boolean shouldReleaseServicesOnDestroy(boolean finishing, boolean changingConfigurations, boolean playbackRunning, boolean anotherActivityActive) {
+        return finishing && !changingConfigurations && !playbackRunning && !anotherActivityActive;
+    }
+
     @Override
     protected void onDestroy() {
+        mCallbackInvalidated = true;
+        App.removeCallbacks(mPrewarmWebRunnable);
+        App.removeCallbacks(mRequestPermissionRunnable);
+        App.removeCallbacks(mStartDlnaRunnable);
         if (mWeb != null) mWeb.destroy();
-        DLNARendererService.stop(this);
-        LiveConfig.get().clear();
-        VodConfig.get().clear();
-        AppDatabase.backup();
-        OkHttp.get().clear();
-        Source.get().exit();
-        Server.get().stop();
+        if (mClock != null) mClock.release();
+        boolean recreating = isChangingConfigurations();
+        boolean anotherActivityActive = App.activity() != null && App.activity() != this;
+        boolean genuineExit = shouldReleaseServicesOnDestroy(isFinishing(), recreating, PlaybackService.isRunning(), anotherActivityActive);
+        if (genuineExit) {
+            DLNARendererService.stop(this);
+            LiveConfig.get().clear();
+            VodConfig.get().clear();
+            AppDatabase.backup();
+            OkHttp.get().clear();
+            Source.get().exit();
+            Server.get().stop();
+        } else if (!recreating && isFinishing()) {
+            AppDatabase.backup();
+        }
         super.onDestroy();
     }
 
