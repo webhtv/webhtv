@@ -20,6 +20,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.DialogQuickSearchBinding;
 import com.fongmi.android.tv.ui.adapter.QuickAdapter;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -115,31 +116,37 @@ public class QuickSearchDialog extends BaseAlertDialog implements QuickAdapter.O
     }
 
     private void drainNextBatch() {
-        if (adapter == null || binding == null) {
+        if (adapter == null || binding == null || !isAdded()) {
             draining = false;
             return;
         }
-        if (pending.isEmpty()) {
-            draining = false;
+        RecyclerSafe.run(binding.recycler, () -> {
+            if (adapter == null || binding == null || !isAdded()) {
+                draining = false;
+                return;
+            }
+            if (pending.isEmpty()) {
+                draining = false;
+                updateLoading();
+                return;
+            }
+            int start = adapter.getItemCount();
+            int count = Math.min(RENDER_BATCH_SIZE, pending.size());
+            List<Vod> items = new ArrayList<>(pending.subList(0, count));
+            pending.subList(0, count).clear();
+            if (start == 0) {
+                binding.loading.setVisibility(View.GONE);
+                binding.recycler.setVisibility(View.VISIBLE);
+            }
+            adapter.addAll(items);
+            if (start == 0 && !firstItemFocused) {
+                firstItemFocused = true;
+                binding.recycler.post(() -> focusPosition(0));
+            }
+            if (pending.isEmpty()) draining = false;
+            else binding.recycler.postDelayed(this::drainNextBatch, 16);
             updateLoading();
-            return;
-        }
-        int start = adapter.getItemCount();
-        int count = Math.min(RENDER_BATCH_SIZE, pending.size());
-        List<Vod> items = new ArrayList<>(pending.subList(0, count));
-        pending.subList(0, count).clear();
-        if (start == 0) {
-            binding.loading.setVisibility(View.GONE);
-            binding.recycler.setVisibility(View.VISIBLE);
-        }
-        adapter.addAll(items);
-        if (start == 0 && !firstItemFocused) {
-            firstItemFocused = true;
-            binding.recycler.post(() -> focusPosition(0));
-        }
-        if (pending.isEmpty()) draining = false;
-        else binding.recycler.postDelayed(this::drainNextBatch, 16);
-        updateLoading();
+        });
     }
 
     private void updateProgress() {
@@ -155,6 +162,9 @@ public class QuickSearchDialog extends BaseAlertDialog implements QuickAdapter.O
         if (empty) {
             binding.loading.setVisibility(View.VISIBLE);
             binding.recycler.setVisibility(View.GONE);
+        } else {
+            binding.loading.setVisibility(View.GONE);
+            binding.recycler.setVisibility(View.VISIBLE);
         }
     }
 

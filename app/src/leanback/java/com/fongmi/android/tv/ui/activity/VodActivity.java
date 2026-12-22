@@ -25,6 +25,7 @@ import com.fongmi.android.tv.databinding.ActivityVodBinding;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.ui.adapter.TypeAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.ui.fragment.FolderFragment;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -148,7 +149,10 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     private void updateFilter(Class item) {
         item.setFilter(!item.getFilter());
         getFragment().toggleFilter(item.getFilter());
-        mAdapter.notifyItemRangeChanged(mAdapter.indexOf(item), 1);
+        RecyclerSafe.run(mBinding.recycler, () -> {
+            int idx = mAdapter.indexOf(item);
+            if (idx >= 0 && idx < mAdapter.getItemCount()) mAdapter.notifyItemRangeChanged(idx, 1);
+        });
     }
 
     public void closeFilter() {

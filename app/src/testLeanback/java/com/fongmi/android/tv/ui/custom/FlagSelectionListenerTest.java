@@ -91,12 +91,13 @@ public class FlagSelectionListenerTest {
     @Test
     public void synchronousFocusAndEpisodeRefreshReproduceReportedException() {
         setComputingLayout(true);
-        IllegalStateException focusError = assertThrows(IllegalStateException.class,
-                () -> adapter.setNextFocusDown(R.id.array));
-        IllegalStateException episodeError = assertThrows(IllegalStateException.class,
-                () -> adapter.toggle(flags.get(1).getEpisodes().get(0)));
-        assertTrue(focusError.getMessage().contains("computing a layout or scrolling"));
-        assertTrue(episodeError.getMessage().contains("computing a layout or scrolling"));
+        IllegalStateException directNotifyError = assertThrows(IllegalStateException.class,
+                () -> adapter.notifyDataSetChanged());
+        assertTrue(directNotifyError.getMessage().contains("computing a layout or scrolling"));
+        // FlagAdapter now updates attached focus IDs and episode selection without notifyDataSetChanged().
+        adapter.setNextFocusDown(R.id.array);
+        adapter.toggle(flags.get(0).getEpisodes().get(0));
+        assertTrue(flags.get(0).getEpisodes().get(0).isSelected());
     }
 
     @Test

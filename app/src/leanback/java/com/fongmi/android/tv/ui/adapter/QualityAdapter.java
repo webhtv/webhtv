@@ -8,16 +8,30 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.databinding.AdapterQualityBinding;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 
 public class QualityAdapter extends RecyclerView.Adapter<QualityAdapter.ViewHolder> {
 
     private final OnClickListener listener;
+    private RecyclerView mRecyclerView;
     private Result result;
     private int position;
 
     public QualityAdapter(OnClickListener listener) {
         this.listener = listener;
         this.result = Result.empty();
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        if (mRecyclerView == recyclerView) mRecyclerView = null;
+        super.onDetachedFromRecyclerView(recyclerView);
     }
 
     public interface OnClickListener {
@@ -30,8 +44,11 @@ public class QualityAdapter extends RecyclerView.Adapter<QualityAdapter.ViewHold
     }
 
     public void addAll(Result result) {
-        this.result = result;
-        notifyDataSetChanged();
+        Result target = result == null ? Result.empty() : result;
+        RecyclerSafe.run(mRecyclerView, () -> {
+            this.result = target;
+            notifyDataSetChanged();
+        });
     }
 
     @Override
@@ -56,7 +73,7 @@ public class QualityAdapter extends RecyclerView.Adapter<QualityAdapter.ViewHold
         this.position = position;
         result.getUrl().set(position);
         listener.onItemClick(result);
-        notifyItemRangeChanged(0, getItemCount());
+        RecyclerSafe.run(mRecyclerView, () -> notifyItemRangeChanged(0, getItemCount()));
     }
 
     public class ViewHolder extends RecyclerView.ViewHolder {
