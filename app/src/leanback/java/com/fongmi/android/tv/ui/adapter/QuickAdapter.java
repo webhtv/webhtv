@@ -118,6 +118,13 @@ public class QuickAdapter extends RecyclerView.Adapter<QuickAdapter.ViewHolder> 
         holder.binding.getRoot().setOnClickListener(v -> mListener.onItemClick(item));
     }
 
+    @Override
+    public void onViewAttachedToWindow(@NonNull ViewHolder holder) {
+        super.onViewAttachedToWindow(holder);
+        holder.itemView.setNextFocusUpId(nextFocusUp == 0 ? View.NO_ID : nextFocusUp);
+        holder.itemView.setNextFocusDownId(nextFocusDown == 0 ? View.NO_ID : nextFocusDown);
+    }
+
     public interface OnClickListener {
 
         void onItemClick(Vod item);

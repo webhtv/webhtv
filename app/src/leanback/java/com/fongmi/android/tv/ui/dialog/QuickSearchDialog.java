@@ -110,18 +110,28 @@ public class QuickSearchDialog extends BaseAlertDialog implements QuickAdapter.O
     }
 
     private void drainPending() {
-        if (adapter == null || binding == null || draining) return;
+        if (adapter == null || binding == null) {
+            draining = false;
+            return;
+        }
+        if (draining) return;
         draining = true;
         binding.recycler.post(this::drainNextBatch);
     }
 
+    public int getPendingCountForTest() {
+        return pending.size();
+    }
+
     private void drainNextBatch() {
         if (adapter == null || binding == null || !isAdded()) {
+            pending.clear();
             draining = false;
             return;
         }
         RecyclerSafe.run(binding.recycler, () -> {
             if (adapter == null || binding == null || !isAdded()) {
+                pending.clear();
                 draining = false;
                 return;
             }
@@ -188,6 +198,15 @@ public class QuickSearchDialog extends BaseAlertDialog implements QuickAdapter.O
         pending.clear();
         draining = false;
         if (dismissListener != null) dismissListener.onDismiss(dialog);
+    }
+
+    @Override
+    public void onDestroyView() {
+        pending.clear();
+        draining = false;
+        adapter = null;
+        binding = null;
+        super.onDestroyView();
     }
 
     @NonNull

@@ -32,13 +32,26 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class Source {
 
     private final List<Extractor> extractors;
+    private final Object lifecycleLock = new Object();
+    private final AtomicLong ownerSeq = new AtomicLong(0);
+    private final ThreadLocal<Long> threadOwner = new ThreadLocal<>();
+    private long activeOwner = 0;
 
     public Source() {
-        extractors = new ArrayList<>();
+        this(createExtractors());
+    }
+
+    Source(List<Extractor> extractors) {
+        this.extractors = extractors == null ? new ArrayList<>() : new ArrayList<>(extractors);
+    }
+
+    private static List<Extractor> createExtractors() {
+        List<Extractor> extractors = new ArrayList<>();
         extractors.add(new Force());
         extractors.add(new JianPian());
         extractors.add(new Push());
@@ -47,10 +60,26 @@ public class Source {
         extractors.add(new TVBus());
         extractors.add(new Video());
         extractors.add(new Youtube());
+        return extractors;
     }
 
     public static Source get() {
         return Loader.INSTANCE;
+    }
+
+    public long nextOwner() {
+        return ownerSeq.incrementAndGet();
+    }
+
+    public void bindOwner(long owner) {
+        threadOwner.set(owner);
+        synchronized (lifecycleLock) {
+            activeOwner = owner;
+        }
+    }
+
+    public void clearOwnerBinding() {
+        threadOwner.remove();
     }
 
     private Extractor getExtractor(Uri uri) {
@@ -89,6 +118,11 @@ public class Source {
     }
 
     public String fetch(Result result, int playerType) throws Exception {
+        Long bound = threadOwner.get();
+        synchronized (lifecycleLock) {
+            if (bound != null && activeOwner != bound) throw new CancellationException("Playback source owner superseded");
+            if (bound == null && activeOwner == 0) activeOwner = ownerSeq.incrementAndGet();
+        }
         Uri uri = result.getUrl().uri();
         String url = result.getUrl().v();
         int originalParse = result.getParse();
@@ -99,10 +133,13 @@ public class Source {
         try {
             fetched = extractor == null ? url : extractor.fetch(result);
         } catch (Exception e) {
+            if (e instanceof CancellationException) throw e;
+            ensureOwnerActive(bound, extractor);
             if (!(extractor instanceof Youtube) || originalParse != 1) throw e;
             result.setParse(1);
             return url;
         }
+        ensureOwnerActive(bound, extractor);
         if (extractor instanceof Youtube && fetched.isEmpty() && originalParse == 1) {
             result.setParse(1);
             return url;
@@ -161,8 +198,34 @@ public class Source {
     }
 
     public void stop() {
-        if (extractors == null) return;
-        extractors.forEach(Extractor::stop);
+        Long bound = threadOwner.get();
+        synchronized (lifecycleLock) {
+            if (bound != null) {
+                if (activeOwner != bound) throw new CancellationException("Playback source owner superseded");
+            } else {
+                activeOwner = 0;
+            }
+            if (extractors != null) extractors.forEach(Extractor::stop);
+        }
+    }
+
+    private void ensureOwnerActive(Long owner, Extractor extractor) {
+        if (owner == null) return;
+        synchronized (lifecycleLock) {
+            if (activeOwner == owner) return;
+            if (activeOwner == 0 && extractor != null) extractor.stop();
+            throw new CancellationException("Playback source owner superseded");
+        }
+    }
+
+    public boolean stopIfOwner(long owner) {
+        if (owner <= 0) return false;
+        synchronized (lifecycleLock) {
+            if (activeOwner != owner) return false;
+            activeOwner = 0;
+            if (extractors != null) extractors.forEach(Extractor::stop);
+            return true;
+        }
     }
 
     public void exit() {

@@ -19,7 +19,7 @@ public class Task {
 
     private static final int CPU_COUNT = Math.max(2, Runtime.getRuntime().availableProcessors());
     private static final ListeningExecutorService executor = MoreExecutors.listeningDecorator(newPool(Math.max(4, Math.min(6, CPU_COUNT + 1))));
-    private static final ListeningExecutorService largeExecutor = MoreExecutors.listeningDecorator(newPool(Math.max(6, Math.min(12, CPU_COUNT * 2 + 2))));
+    private static final ListeningExecutorService largeExecutor = MoreExecutors.listeningDecorator(newPool(Math.max(12, Math.min(20, CPU_COUNT * 4))));
     private static final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
 
     private static ThreadPoolExecutor newPool(int threads) {

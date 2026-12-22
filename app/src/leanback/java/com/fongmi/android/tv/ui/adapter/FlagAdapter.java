@@ -140,9 +140,17 @@ public class FlagAdapter extends RecyclerView.Adapter<FlagAdapter.ViewHolder> {
         Flag item = mItems.get(position);
         holder.binding.text.setText(item.getShow());
         holder.binding.text.setSelected(item.isSelected());
-        holder.binding.text.setNextFocusDownId(nextFocusDown);
+        holder.binding.text.setNextFocusDownId(nextFocusDown == 0 ? View.NO_ID : nextFocusDown);
         holder.binding.text.setOnKeyListener(keyListener);
         holder.binding.getRoot().setOnClickListener(v -> mListener.onItemClick(item));
+    }
+
+    @Override
+    public void onViewAttachedToWindow(@NonNull ViewHolder holder) {
+        super.onViewAttachedToWindow(holder);
+        View target = holder.itemView.findViewById(R.id.text);
+        if (target == null) target = holder.itemView;
+        target.setNextFocusDownId(nextFocusDown == 0 ? View.NO_ID : nextFocusDown);
     }
 
     public interface OnClickListener {

@@ -83,7 +83,7 @@ public final class SearchTask implements Callable<Result> {
             synchronized (threadLock) {
                 if (running[0] != null) running[0].interrupt();
             }
-        }, Constant.TIMEOUT_SEARCH, TimeUnit.MILLISECONDS);
+        }, Constant.TIMEOUT_SEARCH_SITE, TimeUnit.MILLISECONDS);
         try {
             return SiteApi.searchContent(site, keyword, quick, page);
         } finally {

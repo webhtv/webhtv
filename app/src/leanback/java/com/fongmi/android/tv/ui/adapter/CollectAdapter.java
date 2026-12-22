@@ -87,20 +87,21 @@ public class CollectAdapter extends RecyclerView.Adapter<CollectAdapter.ViewHold
     }
 
     public void setSelected(int position) {
+        if (position < 0 || position >= mItems.size()) return;
+        int previous = -1;
+        for (int i = 0; i < mItems.size(); i++) {
+            if (mItems.get(i).isSelected()) {
+                previous = i;
+                break;
+            }
+        }
+        if (previous == position && mItems.get(position).isSelected()) return;
+        for (int i = 0; i < mItems.size(); i++) if (i != position) mItems.get(i).setSelected(false);
+        mItems.get(position).setSelected(true);
+        final int previousPosition = previous;
         RecyclerSafe.run(mRecyclerView, () -> {
-            if (position < 0 || position >= mItems.size()) return;
-            int old = getPosition();
-            if (old == position) return;
-            for (int i = 0; i < mItems.size(); i++) mItems.get(i).setSelected(i == position);
-            notifyChanged(old);
-            notifyChanged(position);
-        });
-    }
-
-    private void notifyChanged(int position) {
-        if (position < 0 || position >= getItemCount()) return;
-        RecyclerSafe.run(mRecyclerView, () -> {
-            if (position >= 0 && position < getItemCount()) notifyItemChanged(position);
+            if (previousPosition >= 0 && previousPosition < mItems.size()) notifyItemChanged(previousPosition);
+            if (position >= 0 && position < mItems.size() && position != previousPosition) notifyItemChanged(position);
         });
     }
 

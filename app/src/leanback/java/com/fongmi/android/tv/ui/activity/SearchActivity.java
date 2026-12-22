@@ -204,14 +204,10 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     }
 
     private void getWord(String text) {
-        int seq = ++mSuggestSeq;
+        invalidateSuggest();
+        int seq = mSuggestSeq;
         mIqiyiWords = new ArrayList<>();
         mTencentWords = new ArrayList<>();
-        if (mSuggestRunnable != null) {
-            App.removeCallbacks(mSuggestRunnable);
-            mSuggestRunnable = null;
-        }
-        OkHttp.cancel(TAG_SUGGEST);
         String keyword = text == null ? "" : text.trim();
         if (keyword.isEmpty()) {
             getHot();
@@ -264,8 +260,13 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     }
 
     private List<Word.Data> hotItems(String result) {
-        List<Word.Data> data = Word.objectFrom(result).getData();
-        return new ArrayList<>(data.subList(0, Math.min(data.size(), HOT_LIMIT)));
+        List<Word.Data> items = new ArrayList<>();
+        for (Word.Data item : Word.objectFrom(result).getData()) {
+            if (item == null || TextUtils.isEmpty(item.getTitle())) continue;
+            items.add(item);
+            if (items.size() >= HOT_LIMIT) break;
+        }
+        return items;
     }
 
     private Callback getHotCallback(int slot, HotWordAdapter adapter, HotSaver saver) {
@@ -277,9 +278,14 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
 
             @Override
             public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
+                boolean dispatched = false;
                 try (Response res = response) {
+                    if (!res.isSuccessful()) return;
                     String result = res.body() == null ? "" : res.body().string();
                     App.post(() -> onHotResponse(slot, adapter, saver, result));
+                    dispatched = true;
+                } finally {
+                    if (!dispatched) App.post(() -> mHotLoading[slot] = false);
                 }
             }
         };
@@ -287,11 +293,12 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
 
     void onHotResponse(int slot, HotWordAdapter adapter, HotSaver saver, String result) {
         mHotLoading[slot] = false;
-        if (TextUtils.isEmpty(result)) return;
+        List<Word.Data> items = hotItems(result);
+        if (items.isEmpty()) return;
         saver.save(result);
         mHotFetched[slot] = true;
         if (isFinishing() || isDestroyed() || !empty()) return;
-        adapter.setItems(hotItems(result));
+        adapter.setItems(items);
     }
 
     void deliverHotTvForTest(String result) {
@@ -300,6 +307,18 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
 
     HotWordAdapter getHotTvAdapterForTest() {
         return mHotTvAdapter;
+    }
+
+    Callback getHotTvCallbackForTest() {
+        return getHotCallback(0, mHotTvAdapter, Setting::putHotTv);
+    }
+
+    boolean isHotTvLoadingForTest() {
+        return mHotLoading[0];
+    }
+
+    void setHotTvLoadingForTest(boolean loading) {
+        mHotLoading[0] = loading;
     }
 
     private Callback getSuggestCallback(int seq, String expectedKeyword, boolean tencent) {
@@ -335,12 +354,7 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
     @Override
     public void onSearch() {
         if (empty()) return;
-        ++mSuggestSeq;
-        if (mSuggestRunnable != null) {
-            App.removeCallbacks(mSuggestRunnable);
-            mSuggestRunnable = null;
-        }
-        OkHttp.cancel(TAG_SUGGEST);
+        invalidateSuggest();
         String keyword = mBinding.keyword.getText().toString().trim();
         App.post(() -> mRecordAdapter.add(keyword), 250);
         Util.hideKeyboard(mBinding.keyword);
@@ -537,6 +551,15 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
         void save(String result);
     }
 
+    private void invalidateSuggest() {
+        ++mSuggestSeq;
+        if (mSuggestRunnable != null) {
+            App.removeCallbacks(mSuggestRunnable);
+            mSuggestRunnable = null;
+        }
+        OkHttp.cancel(TAG_SUGGEST);
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
@@ -552,12 +575,7 @@ public class SearchActivity extends BaseActivity implements WordAdapter.OnClickL
 
     @Override
     protected void onDestroy() {
-        ++mSuggestSeq;
-        if (mSuggestRunnable != null) {
-            App.removeCallbacks(mSuggestRunnable);
-            mSuggestRunnable = null;
-        }
-        OkHttp.cancel(TAG_SUGGEST);
+        invalidateSuggest();
         OkHttp.cancel(TAG_HOT);
         super.onDestroy();
         mBinding.mic.destroy();

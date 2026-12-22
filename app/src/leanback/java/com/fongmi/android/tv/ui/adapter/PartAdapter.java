@@ -90,6 +90,15 @@ public class PartAdapter extends RecyclerView.Adapter<PartAdapter.ViewHolder> {
         holder.binding.getRoot().setOnClickListener(v -> mListener.onItemClick(text));
     }
 
+    @Override
+    public void onViewAttachedToWindow(@NonNull ViewHolder holder) {
+        super.onViewAttachedToWindow(holder);
+        View target = holder.itemView.findViewById(R.id.text);
+        if (target == null) target = holder.itemView;
+        target.setNextFocusUpId(nextFocusUp == 0 ? View.NO_ID : nextFocusUp);
+        target.setNextFocusDownId(nextFocusDown == 0 ? View.NO_ID : nextFocusDown);
+    }
+
     public interface OnClickListener {
 
         void onItemClick(String item);

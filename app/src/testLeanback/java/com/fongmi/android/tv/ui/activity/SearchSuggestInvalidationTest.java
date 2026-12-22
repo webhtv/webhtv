@@ -1,6 +1,7 @@
 package com.fongmi.android.tv.ui.activity;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -20,6 +21,19 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.io.IOException;
+
+import okhttp3.MediaType;
+import okhttp3.Protocol;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import okio.Buffer;
+import okio.BufferedSource;
+import okio.ForwardingSource;
+import okio.Okio;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
@@ -127,6 +141,90 @@ public class SearchSuggestInvalidationTest {
         keyword.setText("");
         assertEquals(View.VISIBLE, activity.getHotGroupForTest().getVisibility());
         assertEquals(hotJson, Setting.getHotTv());
+
+        controller.pause().stop().destroy();
+    }
+
+    @Test
+    public void invalidHotResponseDoesNotOverwriteCacheAndAllowsRetry() {
+        String previous = "{\"data\":[{\"title\":\"Old Hot Show\"}]}";
+        String replacement = "{\"data\":[{\"title\":\"New Hot Show\"}]}";
+        Setting.putHotTv(previous);
+        ActivityController<SearchActivity> controller = Robolectric.buildActivity(SearchActivity.class).create().start().resume();
+        SearchActivity activity = controller.get();
+        activity.findViewById(R.id.mic).clearAnimation();
+
+        activity.deliverHotTvForTest("{\"data\":[]}");
+        assertEquals("Empty hot response must preserve the previous cache", previous, Setting.getHotTv());
+        activity.deliverHotTvForTest(replacement);
+        assertEquals("A later valid response must still be accepted for retry", replacement, Setting.getHotTv());
+
+        controller.pause().stop().destroy();
+    }
+
+    @Test
+    public void hotCallbackReleasesLoadingOnHttpErrorAndBodyReadFailure() throws Exception {
+        String previous = "{\"data\":[{\"title\":\"Keep Cached Hot\"}]}";
+        Setting.putHotTv(previous);
+        ActivityController<SearchActivity> controller = Robolectric.buildActivity(SearchActivity.class).create().start().resume();
+        SearchActivity activity = controller.get();
+        activity.findViewById(R.id.mic).clearAnimation();
+        activity.findViewById(R.id.keyword).clearAnimation();
+        OkHttp.cancelAll();
+        ShadowLooper.shadowMainLooper().idle();
+
+        Request req = new Request.Builder().url("https://example.com/hot").build();
+        okhttp3.Call call = OkHttp.newCall("https://example.com/hot");
+
+        activity.setHotTvLoadingForTest(true);
+        Response errorResp = new Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(503)
+                .message("Unavailable")
+                .body(ResponseBody.create("error", MediaType.get("text/plain")))
+                .build();
+        activity.getHotTvCallbackForTest().onResponse(call, errorResp);
+        ShadowLooper.shadowMainLooper().idle();
+        assertFalse("HTTP error must clear mHotLoading", activity.isHotTvLoadingForTest());
+        assertEquals(previous, Setting.getHotTv());
+
+        activity.setHotTvLoadingForTest(true);
+        ResponseBody failingBody = new ResponseBody() {
+            @Override
+            public MediaType contentType() {
+                return MediaType.get("application/json");
+            }
+
+            @Override
+            public long contentLength() {
+                return -1;
+            }
+
+            @Override
+            public BufferedSource source() {
+                return Okio.buffer(new ForwardingSource(new Buffer()) {
+                    @Override
+                    public long read(Buffer sink, long byteCount) throws IOException {
+                        throw new IOException("connection reset");
+                    }
+                });
+            }
+        };
+        Response brokenResp = new Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(failingBody)
+                .build();
+        try {
+            activity.getHotTvCallbackForTest().onResponse(call, brokenResp);
+        } catch (IOException expected) {
+        }
+        ShadowLooper.shadowMainLooper().idle();
+        assertFalse("Body read IOException must still clear mHotLoading", activity.isHotTvLoadingForTest());
+        assertEquals(previous, Setting.getHotTv());
 
         controller.pause().stop().destroy();
     }

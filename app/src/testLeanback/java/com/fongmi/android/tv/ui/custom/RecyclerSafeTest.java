@@ -20,6 +20,7 @@ import com.fongmi.android.tv.ui.adapter.ArrayAdapter;
 import com.fongmi.android.tv.ui.adapter.CollectAdapter;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
 import com.fongmi.android.tv.ui.adapter.FlagAdapter;
+import com.fongmi.android.tv.ui.dialog.QuickSearchDialog;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -29,6 +30,8 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -244,6 +247,46 @@ public class RecyclerSafeTest {
     }
 
     @Test
+    public void collectAdapterSelectionStateUpdatesImmediatelyDuringLayout() {
+        Context context = RuntimeEnvironment.getApplication();
+        context.setTheme(androidx.appcompat.R.style.Theme_AppCompat);
+        LayoutComputingGridView collectGrid = new LayoutComputingGridView(context);
+        CollectAdapter adapter = new CollectAdapter((pos, item) -> {});
+        collectGrid.setAdapter(adapter);
+        adapter.add(Collect.all());
+        adapter.add(Collect.all());
+        collectGrid.setComputingLayout(true);
+
+        adapter.setSelected(1);
+
+        assertEquals(1, adapter.getPosition());
+        assertTrue(adapter.getActivated().isSelected());
+        assertFalse(adapter.get(0).isSelected());
+        collectGrid.setComputingLayout(false);
+        ShadowLooper.shadowMainLooper().idle();
+    }
+
+    @Test
+    public void cachedFlagViewHolderAppliesLatestFocusDownWhenAttached() {
+        Context context = RuntimeEnvironment.getApplication();
+        context.setTheme(androidx.appcompat.R.style.Theme_AppCompat);
+        LayoutComputingGridView grid = new LayoutComputingGridView(context);
+        FlagAdapter adapter = new FlagAdapter(item -> {});
+        grid.setAdapter(adapter);
+        Flag flag = Flag.create("线路1", "第1集$http://a.mp4");
+        adapter.add(flag);
+
+        FlagAdapter.ViewHolder holder = adapter.onCreateViewHolder(grid, 0);
+        adapter.onBindViewHolder(holder, 0);
+        int newId = R.id.quick;
+        adapter.setNextFocusDown(newId);
+        adapter.onViewAttachedToWindow(holder);
+
+        View text = holder.itemView.findViewById(R.id.text);
+        assertEquals(newId, text.getNextFocusDownId());
+    }
+
+    @Test
     public void runAllBoundsRetriesAcrossAlternatingBusyViews() {
         Context context = RuntimeEnvironment.getApplication();
         LayoutComputingRecyclerView v1 = new LayoutComputingRecyclerView(context);
@@ -262,10 +305,59 @@ public class RecyclerSafeTest {
             ShadowLooper.shadowMainLooper().idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS);
         }
         assertFalse("Action must not execute while one view is always computing layout", ran.get());
-        // No infinite loop or pending crash after both stop
+        // The action must remain queued through the backoff and execute once both views are idle.
         v1.setComputingLayout(false);
         v2.setComputingLayout(false);
-        ShadowLooper.shadowMainLooper().idleFor(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+        ShadowLooper.shadowMainLooper().idleFor(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue("Backoff must retain the runAll action", ran.get());
+    }
+
+    @Test
+    public void runAllBarrierBlocksFollowingSingleViewActionUntilAllViewsIdle() {
+        Context context = RuntimeEnvironment.getApplication();
+        LayoutComputingRecyclerView v1 = new LayoutComputingRecyclerView(context);
+        LayoutComputingRecyclerView v2 = new LayoutComputingRecyclerView(context);
+        List<String> order = new ArrayList<>();
+
+        v1.setComputingLayout(true);
+        RecyclerSafe.runAll(() -> order.add("multi"), v1, v2);
+        RecyclerSafe.run(v2, () -> order.add("single-v2"));
+        assertTrue(order.isEmpty());
+
+        v1.setComputingLayout(false);
+        ShadowLooper.shadowMainLooper().idleFor(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertEquals(Arrays.asList("multi", "single-v2"), order);
+    }
+
+    @Test
+    public void singleViewActionSurvivesMoreThanMaxDeferredFrames() {
+        Context context = RuntimeEnvironment.getApplication();
+        LayoutComputingRecyclerView rv = new LayoutComputingRecyclerView(context);
+        AtomicBoolean ran = new AtomicBoolean(false);
+
+        rv.setComputingLayout(true);
+        RecyclerSafe.run(rv, () -> ran.set(true));
+        for (int i = 0; i < 20; i++) {
+            ShadowLooper.shadowMainLooper().idleFor(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+        assertFalse(ran.get());
+        rv.setComputingLayout(false);
+        ShadowLooper.shadowMainLooper().idleFor(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue("Deferred action must execute after low-frequency backoff", ran.get());
+    }
+
+    @Test
+    public void quickSearchDialogPreservesPendingItemsBeforeInitView() {
+        QuickSearchDialog dialog = QuickSearchDialog.create();
+        Vod first = new Vod();
+        first.setName("Early 1");
+        Vod second = new Vod();
+        second.setName("Early 2");
+
+        dialog.items(Collections.singletonList(first));
+        dialog.addAll(Collections.singletonList(second));
+
+        assertEquals("Early search results arriving before initView must not be cleared", 2, dialog.getPendingCountForTest());
     }
 
     private static class LayoutComputingRecyclerView extends RecyclerView {

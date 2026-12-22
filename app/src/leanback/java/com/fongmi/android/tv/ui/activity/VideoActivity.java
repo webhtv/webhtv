@@ -150,6 +150,7 @@ import com.fongmi.android.tv.utils.Sniffer;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.Traffic;
 import com.fongmi.android.tv.utils.Util;
+import com.github.catvod.utils.Trans;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.bassaer.library.MDColor;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
@@ -5806,11 +5807,14 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         if (item == null || getId().equals(item.getId())) return true;
         if (mBroken.contains(item.getId())) return true;
         String keyword = Objects.toString(mBinding.part.getTag(), "");
-        String name = Objects.toString(item.getName(), "");
-        if (isAutoMode()) return !name.equals(keyword);
-        String normName = com.github.catvod.utils.Trans.t2s(false, name).toLowerCase(Locale.ROOT);
-        String normKey = com.github.catvod.utils.Trans.t2s(false, keyword).toLowerCase(Locale.ROOT);
+        String normName = normalizeMatchText(item.getName());
+        String normKey = normalizeMatchText(keyword);
+        if (isAutoMode()) return !normName.equals(normKey);
         return !normName.contains(normKey);
+    }
+
+    private String normalizeMatchText(String value) {
+        return Trans.t2s(false, Objects.toString(value, "")).toLowerCase(Locale.ROOT);
     }
 
     private void nextParse(int position) {

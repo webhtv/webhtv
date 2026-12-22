@@ -34,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 public class SiteViewModel extends ViewModel {
@@ -49,8 +50,10 @@ public class SiteViewModel extends ViewModel {
     private final List<Future<?>> searchFuture;
     private final ListeningExecutorService playerExecutor;
     private final AtomicInteger searchEpoch;
+    private final Object playerLifecycleLock;
+    private final AtomicLong activePlayerSourceOwner;
+    private final AtomicLong boundPlayerSourceOwner;
     private volatile int activePlayerResultId;
-    private volatile boolean playerSourceActive;
     private KaraokeResult karaokeResult;
     private int karaokeResultAction;
 
@@ -61,6 +64,9 @@ public class SiteViewModel extends ViewModel {
         searchProgress = new MutableLiveData<>();
         action = new MutableLiveData<>();
         searchEpoch = new AtomicInteger(0);
+        playerLifecycleLock = new Object();
+        activePlayerSourceOwner = new AtomicLong(0L);
+        boundPlayerSourceOwner = new AtomicLong(0L);
         searchFuture = new CopyOnWriteArrayList<>();
         // Player spiders can share a loopback proxy and may ignore interruption.
         // Keep resolutions serial so a canceled source fully exits before the next starts.
@@ -130,7 +136,11 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void detailContent(String key, String id) {
-        stopPlayer();
+        detailContent(key, id, true);
+    }
+
+    public void detailContent(String key, String id, boolean stopActivePlayer) {
+        if (stopActivePlayer) stopPlayer();
         execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id));
     }
 
@@ -148,14 +158,24 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void stopPlayer() {
-        AtomicInteger taskId = taskIds.get(TaskType.PLAYER);
-        if (taskId != null) taskId.incrementAndGet();
-        activePlayerResultId = 0;
-        boolean shouldStopSource = playerSourceActive;
-        playerSourceActive = false;
-        ListenableFuture<?> old = futures.remove(TaskType.PLAYER);
+        long pendingOwner;
+        long boundOwner;
+        ListenableFuture<?> old;
+        synchronized (playerLifecycleLock) {
+            pendingOwner = activePlayerSourceOwner.getAndSet(0L);
+            boundOwner = boundPlayerSourceOwner.getAndSet(0L);
+            AtomicInteger taskId = taskIds.get(TaskType.PLAYER);
+            if (taskId != null) taskId.incrementAndGet();
+            activePlayerResultId = 0;
+            old = futures.remove(TaskType.PLAYER);
+        }
         if (old != null) old.cancel(true);
-        if (shouldStopSource) stopSource();
+        if (boundOwner > 0 || pendingOwner > 0) {
+            Task.execute(() -> {
+                if (boundOwner > 0) stopSource(boundOwner);
+                if (pendingOwner > 0 && pendingOwner != boundOwner) stopSource(pendingOwner);
+            });
+        }
     }
 
     public void playerContent(String key, String flag, String id) {
@@ -166,15 +186,35 @@ public class SiteViewModel extends ViewModel {
         App.post(action);
     }
 
-    protected void stopSource() {
-        Task.execute(() -> Source.get().stop());
+    protected long nextSourceOwner() {
+        return Source.get().nextOwner();
+    }
+
+    protected void bindSourceOwner(long owner) {
+        Source.get().bindOwner(owner);
+    }
+
+    protected void clearSourceOwnerBinding() {
+        Source.get().clearOwnerBinding();
+    }
+
+    protected boolean stopSource(long owner) {
+        return Source.get().stopIfOwner(owner);
+    }
+
+    protected void recordSearch(Site site, boolean success, int count, long cost, String error) {
+        SiteHealthStore.recordSearch(site, success, count, cost, error);
     }
 
     public void searchContent(Site site, String keyword, boolean quick, String page) {
-        long start = System.currentTimeMillis();
-        execute(TaskType.RESULT, result, SearchTask.create(site, keyword, quick, page),
-                result -> SiteHealthStore.recordSearch(site, true, result.getList().size(), System.currentTimeMillis() - start, ""),
-                error -> SiteHealthStore.recordSearch(site, false, 0, System.currentTimeMillis() - start, error.getMessage()));
+        SearchTask task = SearchTask.create(site, keyword, quick, page);
+        execute(TaskType.RESULT, result, task,
+                value -> {
+                    if (task.hasStarted()) recordSearch(site, true, value.getList().size(), task.elapsedMillis(), "");
+                },
+                error -> {
+                    if (task.hasStarted()) recordSearch(site, false, 0, task.elapsedMillis(), error.getMessage());
+                });
     }
 
     public void searchContent(List<Site> sites, String keyword, boolean quick) {
@@ -187,7 +227,7 @@ public class SiteViewModel extends ViewModel {
         int total = tasks.size();
         AtomicInteger completed = new AtomicInteger();
         postSearchProgressStart(epoch, total);
-        long outerTimeoutMs = Math.max(TimeUnit.SECONDS.toMillis(45), Constant.TIMEOUT_SEARCH * 3);
+        long outerTimeoutMs = Math.max(TimeUnit.SECONDS.toMillis(45), Constant.TIMEOUT_SEARCH_SITE * 3);
         for (Site site : tasks) {
             SearchTask task = SearchTask.create(site, keyword, quick, "1", () -> searchEpoch.get() != epoch || Thread.currentThread().isInterrupted());
             FluentFuture<Result> future = FluentFuture.from(Task.largeExecutor().submit(task)).withTimeout(outerTimeoutMs, TimeUnit.MILLISECONDS, Task.scheduler());
@@ -196,7 +236,7 @@ public class SiteViewModel extends ViewModel {
                     result -> {
                         if (searchEpoch.get() != epoch) return;
                         if (task.hasStarted()) {
-                            SiteHealthStore.recordSearch(site, true, result.getList().size(), task.elapsedMillis(), "");
+                            recordSearch(site, true, result.getList().size(), task.elapsedMillis(), "");
                         }
                         postSearchResult(epoch, result);
                         postSearchProgress(epoch, completed, total);
@@ -205,7 +245,7 @@ public class SiteViewModel extends ViewModel {
                         if (searchEpoch.get() != epoch) return;
                         if (error instanceof CancellationException) return;
                         if (task.hasStarted()) {
-                            SiteHealthStore.recordSearch(site, false, 0, task.elapsedMillis(), error.getMessage());
+                            recordSearch(site, false, 0, task.elapsedMillis(), error.getMessage());
                         }
                         postSearchProgress(epoch, completed, total);
                         error.printStackTrace();
@@ -244,13 +284,43 @@ public class SiteViewModel extends ViewModel {
 
     protected void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable, Consumer<Result> onSuccess, Consumer<Throwable> onError) {
         AtomicInteger taskId = Objects.requireNonNull(taskIds.get(type));
-        int currentId = taskId.incrementAndGet();
         if (type == TaskType.PLAYER) {
-            activePlayerResultId = 0;
-            playerSourceActive = true;
+            executePlayerTask(taskId, liveData, callable, onSuccess, onError);
+            return;
         }
+        int currentId = taskId.incrementAndGet();
         ListenableFuture<?> old = futures.get(type);
         if (old != null) old.cancel(true);
+        submitTask(type, taskId, currentId, liveData, callable, onSuccess, onError);
+    }
+
+    private void executePlayerTask(AtomicInteger taskId, MutableLiveData<Result> liveData, Callable<Result> callable, Consumer<Result> onSuccess, Consumer<Throwable> onError) {
+        synchronized (playerLifecycleLock) {
+            int currentId = taskId.incrementAndGet();
+            long sourceOwner = nextSourceOwner();
+            activePlayerResultId = 0;
+            activePlayerSourceOwner.set(sourceOwner);
+            Callable<Result> playerCallable = () -> {
+                synchronized (playerLifecycleLock) {
+                    if (taskId.get() != currentId || activePlayerSourceOwner.get() != sourceOwner) {
+                        throw new CancellationException("Playback task superseded");
+                    }
+                    bindSourceOwner(sourceOwner);
+                    boundPlayerSourceOwner.set(sourceOwner);
+                }
+                try {
+                    return callable.call();
+                } finally {
+                    clearSourceOwnerBinding();
+                }
+            };
+            ListenableFuture<?> old = futures.get(TaskType.PLAYER);
+            submitTask(TaskType.PLAYER, taskId, currentId, liveData, playerCallable, onSuccess, onError);
+            if (old != null) old.cancel(true);
+        }
+    }
+
+    private void submitTask(TaskType type, AtomicInteger taskId, int currentId, MutableLiveData<Result> liveData, Callable<Result> callable, Consumer<Result> onSuccess, Consumer<Throwable> onError) {
         ListeningExecutorService executor = type == TaskType.PLAYER ? playerExecutor : Task.executor();
         FluentFuture<Result> future = FluentFuture.from(executor.submit(callable)).withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
         futures.put(type, future);
@@ -283,6 +353,10 @@ public class SiteViewModel extends ViewModel {
         execute(TaskType.PLAYER, player, callable, null, null);
     }
 
+    void awaitPlayerExecutorIdleForTest() throws Exception {
+        playerExecutor.submit(() -> null).get(3, TimeUnit.SECONDS);
+    }
+
     public int stopSearch() {
         int epoch = searchEpoch.incrementAndGet();
         searchFuture.forEach(future -> future.cancel(true));
@@ -295,10 +369,7 @@ public class SiteViewModel extends ViewModel {
     protected void onCleared() {
         super.onCleared();
         stopSearch();
-        if (playerSourceActive) {
-            playerSourceActive = false;
-            stopSource();
-        }
+        stopPlayer();
         futures.values().forEach(future -> future.cancel(true));
         playerExecutor.shutdownNow();
     }
