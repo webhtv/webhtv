@@ -54,6 +54,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_section_appearance" />
 
         <com.google.android.material.button.MaterialButton
@@ -63,6 +64,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_section_timing" />
 
         <com.google.android.material.button.MaterialButton
@@ -72,6 +74,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_section_density" />
 
         <com.google.android.material.button.MaterialButton
@@ -81,6 +84,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_section_display" />
 
     </com.google.android.material.button.MaterialButtonToggleGroup>

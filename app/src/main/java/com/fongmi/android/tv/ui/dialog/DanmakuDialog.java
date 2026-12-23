@@ -30,6 +30,7 @@ import com.fongmi.android.tv.ui.adapter.DanmakuAdapter;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.FileChooser;
 import com.fongmi.android.tv.utils.Util;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 
 public final class DanmakuDialog extends BaseBottomSheetDialog implements DanmakuAdapter.OnClickListener {
 
@@ -237,6 +238,13 @@ public final class DanmakuDialog extends BaseBottomSheetDialog implements Danmak
         if (onManualSelection != null) onManualSelection.run();
         if (player != null) player.setDanmaku(item.isSelected() ? Danmaku.empty() : item);
         dismiss();
+    }
+
+    @Override
+    protected void setBehavior(BottomSheetDialog dialog) {
+        super.setBehavior(dialog);
+        // Some TV remotes also send a touch outside the sheet after a D-pad key.
+        if (Util.isLeanback()) dialog.setCanceledOnTouchOutside(false);
     }
 
     @Override

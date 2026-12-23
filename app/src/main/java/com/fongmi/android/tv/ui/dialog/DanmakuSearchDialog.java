@@ -150,7 +150,7 @@ public final class DanmakuSearchDialog extends DialogFragment implements Callbac
         Dialog dialog = new Dialog(requireContext());
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(createContentView());
-        dialog.setCanceledOnTouchOutside(true);
+        dialog.setCanceledOnTouchOutside(!Util.isLeanback());
         dialog.setOnShowListener(d -> {
             bindEvents();
             setKeyword(keyword == null ? getTitle() : keyword);
