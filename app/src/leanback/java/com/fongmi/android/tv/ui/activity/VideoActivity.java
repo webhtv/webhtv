@@ -4007,7 +4007,9 @@ public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.
         refreshMpvDecodeText();
         updateCustomButtonVisibility();
         if (mOsd != null) mOsd.setControlsVisible(true);
-        view.requestFocus();
+        if (!isChildOf(mBinding.control.getRoot(), view) || !view.isEnabled() || !view.requestFocus()) {
+            focusFirstChild(mBinding.control.action.container);
+        }
         setR1Callback();
     }
 
