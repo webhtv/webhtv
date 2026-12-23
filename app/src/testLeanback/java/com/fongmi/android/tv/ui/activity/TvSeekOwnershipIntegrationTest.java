@@ -5,7 +5,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.media3.common.MediaItem;
@@ -141,9 +143,53 @@ public class TvSeekOwnershipIntegrationTest {
     @Test
     @Config(qualifiers = "w960dp-h540dp-land")
     public void videoRightMovesFocusAcrossVisibleActionsWithoutScrollingTheRow() {
+        TestVideo host = videoWithActionFocus();
+        ActivityVideoBinding binding = ReflectionHelpers.getField(host, "mBinding");
+        var actions = binding.control.action;
+        for (View target : new View[]{actions.reset, actions.change2}) {
+            host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+            host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT));
+            drain();
+            actions.getRoot().computeScroll();
+            assertSame(target, actions.getRoot().findFocus());
+            assertEquals(0, actions.getRoot().getScrollX());
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land")
+    public void videoSwipeDoesNotStealFocusBetweenRightPresses() {
+        TestVideo host = videoWithActionFocus();
+        ActivityVideoBinding binding = ReflectionHelpers.getField(host, "mBinding");
+        burst(host, SystemClock.uptimeMillis());
+        assertSame(binding.control.action.reset, binding.control.getRoot().findFocus());
+
+        long down = SystemClock.uptimeMillis();
+        touch(binding.video, down, 0, MotionEvent.ACTION_DOWN, 80);
+        touch(binding.video, down, 100, MotionEvent.ACTION_MOVE, 160);
+        touch(binding.video, down, 200, MotionEvent.ACTION_UP, 160);
+        drain();
+        assertSame(binding.control.action.reset, binding.control.getRoot().findFocus());
+
+        burst(host, SystemClock.uptimeMillis());
+        assertSame(binding.control.action.change2, binding.control.getRoot().findFocus());
+    }
+
+    private static void touch(View video, long down, long elapsed, int action, float y) {
+        MotionEvent event = MotionEvent.obtain(down, down + elapsed, action, 100, y, 0);
+        try {
+            video.dispatchTouchEvent(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    private TestVideo videoWithActionFocus() {
         var controller = Robolectric.buildActivity(TestVideo.class);
         TestVideo host = controller.get();
         configure(host);
+        CustomKeyDownVod keys = ReflectionHelpers.getField(host, "mKeyDown");
+        keys.setFull(true);
         host.initEvent();
         ActivityVideoBinding binding = ReflectionHelpers.getField(host, "mBinding");
         var actions = binding.control.action;
@@ -153,15 +199,7 @@ public class TvSeekOwnershipIntegrationTest {
         host.onKeyUp();
         drain();
         assertSame(actions.episodes, actions.getRoot().findFocus());
-
-        for (View target : new View[]{actions.reset, actions.change2}) {
-            host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
-            host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT));
-            drain();
-            actions.getRoot().computeScroll();
-            assertSame(target, actions.getRoot().findFocus());
-            assertEquals(0, actions.getRoot().getScrollX());
-        }
+        return host;
     }
 
     private TestCast cast() {
