@@ -12,7 +12,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "1c459371521ff7e771bf527377aa5264c074fcfc"
+LAYER_PATCH = "third_party/patches/media3-danmaku-layer-type.patch"
 PATCH = "third_party/patches/media3-danmaku-rich-styles.patch"
+PATCHES = (LAYER_PATCH, PATCH)
 VERSION = "1.11.0-alpha01-fongmi"
 NAME = "media3-ui-danmaku-" + VERSION
 MAVEN = Path("third_party/maven/androidx/media3")
@@ -48,7 +50,7 @@ def jar(aar):
         return archive.read("classes.jar")
 
 
-def build(work, cache, patch, sdk):
+def build(work, cache, patches, sdk):
     aar = baseline(".aar")
     sources = baseline("-sources.jar")
     if (digest(aar) != "86ea836add7d093aa4d12f54ffbf09ec57df8fc5c808210a6080802947fb5b7e"
@@ -58,7 +60,9 @@ def build(work, cache, patch, sdk):
     with zipfile.ZipFile(io.BytesIO(sources)) as archive:
         for name in EXISTING:
             archive.extract(PREFIX + name + ".java", root)
-    subprocess.run(["git", "apply", "--whitespace=error", "-"], cwd=work, input=patch, check=True)
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(work.parent))
+    for patch in patches:
+        subprocess.run(["git", "apply", "--whitespace=error", "-"], cwd=work, env=env, input=patch, check=True)
     java = [PREFIX + name + ".java" for name in TYPES]
     if {p.relative_to(root).as_posix() for p in root.rglob("*.java")} != set(java):
         raise ValueError("Patch escaped the reviewed danmaku sources")
@@ -102,9 +106,9 @@ def main():
     args = parser.parse_args()
     cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle")) / "caches/modules-2/files-2.1"
     sdk = args.android_jar or Path(os.environ["ANDROID_HOME"]) / "platforms/android-37.0/android.jar"
-    patch = (ROOT / PATCH).read_bytes()
+    patch_blobs = [(rel, (ROOT / rel).read_bytes()) for rel in PATCHES]
     with tempfile.TemporaryDirectory(prefix="rich-danmaku-") as tmp:
-        outputs = build(Path(tmp), cache, patch, sdk)
+        outputs = build(Path(tmp), cache, [blob for _, blob in patch_blobs], sdk)
     metadata = json.loads(baseline(".module"))
     for variant in metadata["variants"]:
         for entry in variant.get("files", []):
@@ -115,15 +119,17 @@ def main():
     lock_file = ROOT / "third_party/media-lock.json"
     lock = json.loads(lock_file.read_text())
     media = lock["fongmi_media"]
-    patches = [p for p in media["patches"] if p["path"] != PATCH]
+    managed = set(PATCHES)
+    patches = [p for p in media["patches"] if p["path"] not in managed]
     live = next(i for i, p in enumerate(patches) if p["path"].endswith("/media3-danmaku-live.patch"))
-    patches.insert(live + 1, {"path": PATCH, "sha256": digest(patch)})
+    for offset, (rel, blob) in enumerate(patch_blobs, start=1):
+        patches.insert(live + offset, {"path": rel, "sha256": digest(blob)})
     media["patches"] = patches
     override, = [o for o in media["artifact_overrides"]
                  if o["coordinate"] == "androidx.media3:media3-ui-danmaku:" + VERSION]
     override.update(aar_sha256=digest(outputs[NAME + ".aar"]),
                     sources_sha256=digest(outputs[NAME + "-sources.jar"]),
-                    reason="C-DANMAKU-RICH-STYLES-IMPL: retain live/snapshot baseline; native styled scroll layout and motion")
+                    reason="C-DANMAKU-LAYER-TYPE + C-DANMAKU-RICH-STYLES-IMPL: retain live/snapshot baseline; draw non-shadow text without offscreen layer; native styled scroll layout and motion")
     files = {lock_file: (json.dumps(lock, indent=2, ensure_ascii=False) + "\n").encode()}
     for name, blob in outputs.items():
         files[ROOT / REL / name] = blob

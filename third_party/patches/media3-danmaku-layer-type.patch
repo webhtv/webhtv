@@ -1,0 +1,10 @@
+diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java
+--- a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java
++++ b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java
+@@ -168,4 +168,5 @@
+   private void applyLayerTypeForStyle() {
++    // Scrolling text changes every frame, so a hardware layer cannot reuse its texture.
+     int desired = config.styleMode == DanmakuConfig.STYLE_SHADOW
+-        ? LAYER_TYPE_SOFTWARE : LAYER_TYPE_HARDWARE;
++        ? LAYER_TYPE_SOFTWARE : LAYER_TYPE_NONE;
+     if (getLayerType() != desired) {
