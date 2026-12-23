@@ -80,8 +80,13 @@ public final class AppBackup {
 
     public static File createTemp(Progress progress) throws IOException {
         File file = File.createTempFile(PREFIX, SUFFIX, Path.cache());
-        create(file, progress);
-        return file;
+        try {
+            create(file, progress);
+            return file;
+        } catch (IOException e) {
+            Path.clear(file);
+            throw e;
+        }
     }
 
     public static CreateResult create(File target) throws IOException {
@@ -91,7 +96,10 @@ public final class AppBackup {
     public static synchronized CreateResult create(File target, Progress progress) throws IOException {
         SyncFiles.Archive shared = null;
         LoginStateSync.Archive login = null;
+        File staging = null;
         try {
+            if (target == null) throw new IOException("备份路径无效");
+            if (target.isDirectory()) throw new IOException("备份路径是目录: " + target.getAbsolutePath());
             notifyProgress(progress, "整理数据库和设置", 5, 0, 0);
             Backup backup = Backup.create();
             if (backup.getConfig().isEmpty()) throw new IOException("没有可备份的接口配置");
@@ -125,24 +133,59 @@ public final class AppBackup {
             if (shared != null) total += shared.getFile().length();
             if (login != null) total += login.getFile().length();
             Counter counter = new Counter(total, progress);
-            try (ZipOutputStream output = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(Path.create(target)), BUFFER_SIZE))) {
+            staging = createStagingFile(target);
+            try (ZipOutputStream output = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(staging), BUFFER_SIZE))) {
                 addBytes(output, DATA, data, counter);
                 addBytes(output, MANIFEST, manifest, counter);
                 if (shared != null) addFile(output, SHARED, shared.getFile(), counter);
                 if (login != null) addFile(output, LOGIN, login.getFile(), counter);
                 addAppFiles(output, Path.files(), Path.files(), counter);
             }
+            publishFile(staging, target);
+            staging = null;
             notifyProgress(progress, warningText.isEmpty() ? "备份完成" : "备份完成，但部分数据未写入", 100, target.length(), target.length());
             SpiderDebug.log("backup", "create complete file=%s size=%d warning=%s", target.getAbsolutePath(), target.length(), warningText);
             return new CreateResult(warningText);
         } catch (Throwable e) {
-            Path.clear(target);
+            Path.clear(staging);
             if (e instanceof IOException) throw (IOException) e;
             throw new IOException(e);
         } finally {
+            Path.clear(staging);
             if (shared != null) shared.delete();
             if (login != null) login.delete();
         }
+    }
+
+    public static boolean delete(File item) {
+        if (item == null) return false;
+        if (!item.exists()) return true;
+        if (!item.isFile()) return false;
+        return item.delete() || !item.exists();
+    }
+
+    private static File createStagingFile(File target) throws IOException {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory()) {
+            throw new IOException("无法创建备份目录: " + parent.getAbsolutePath());
+        }
+        return new File(parent, "." + target.getName() + ".tmp." + System.nanoTime());
+    }
+
+    private static void publishFile(File staging, File target) throws IOException {
+        if (target.isDirectory()) throw new IOException("备份路径是目录: " + target.getAbsolutePath());
+        if (staging.renameTo(target)) return;
+        if (target.exists()) {
+            File rollback = new File(target.getParentFile(), "." + target.getName() + ".bak." + System.nanoTime());
+            if (target.renameTo(rollback)) {
+                if (staging.renameTo(target)) {
+                    rollback.delete();
+                    return;
+                }
+                rollback.renameTo(target);
+            }
+        }
+        throw new IOException("无法写入备份文件: " + target.getAbsolutePath());
     }
 
     public static RestoreResult restore(File source) throws IOException {

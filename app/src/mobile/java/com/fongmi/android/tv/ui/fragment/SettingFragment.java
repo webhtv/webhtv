@@ -352,6 +352,10 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
 
     private void onBackup(View view) {
         PermissionUtil.requestFile(this, allGranted -> {
+            if (!allGranted) {
+                Notify.show(R.string.backup_permission_required);
+                return;
+            }
             BackupProgressDialog progress = BackupProgressDialog.open(getParentFragmentManager(), "备份应用数据");
             AppDatabase.backup(new Callback() {
             @Override
@@ -370,7 +374,12 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     }
 
     private void onRestore(View view) {
-        PermissionUtil.requestFile(this, allGranted -> RestoreDialog.create().show(requireActivity(), new Callback() {
+        PermissionUtil.requestFile(this, allGranted -> {
+            if (!allGranted) {
+                Notify.show(R.string.backup_permission_required);
+                return;
+            }
+            RestoreDialog.create().show(requireActivity(), new Callback() {
             @Override
             public void success() {
                 Notify.show(R.string.restore_success);
@@ -381,7 +390,8 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
             public void error() {
                 Notify.show(R.string.restore_fail);
             }
-        }));
+            });
+        });
     }
 
     private void initConfig() {

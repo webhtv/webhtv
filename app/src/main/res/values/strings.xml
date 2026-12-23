@@ -798,6 +798,8 @@
     <string name="restore_fail">Restore failed</string>
     <string name="backup_success">Backup successful</string>
     <string name="backup_fail">Backup failed</string>
+    <string name="backup_delete_fail">Failed to delete backup</string>
+    <string name="backup_permission_required">Storage permission is required for local backup and restore</string>
 
     <!-- Device Sync -->
     <string name="device_select">Select devices</string>
