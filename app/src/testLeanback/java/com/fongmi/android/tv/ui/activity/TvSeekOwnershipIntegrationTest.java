@@ -138,6 +138,32 @@ public class TvSeekOwnershipIntegrationTest {
         assertSame(binding.control.action.next, binding.control.getRoot().findFocus());
     }
 
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land")
+    public void videoRightMovesFocusAcrossVisibleActionsWithoutScrollingTheRow() {
+        var controller = Robolectric.buildActivity(TestVideo.class);
+        TestVideo host = controller.get();
+        configure(host);
+        host.initEvent();
+        ActivityVideoBinding binding = ReflectionHelpers.getField(host, "mBinding");
+        var actions = binding.control.action;
+        actions.next.setVisibility(View.GONE);
+        actions.prev.setVisibility(View.GONE);
+        controller.visible();
+        host.onKeyUp();
+        drain();
+        assertSame(actions.episodes, actions.getRoot().findFocus());
+
+        for (View target : new View[]{actions.reset, actions.change2}) {
+            host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+            host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT));
+            drain();
+            actions.getRoot().computeScroll();
+            assertSame(target, actions.getRoot().findFocus());
+            assertEquals(0, actions.getRoot().getScrollX());
+        }
+    }
+
     private TestCast cast() {
         TestCast host = Robolectric.buildActivity(TestCast.class).get();
         configure(host);
