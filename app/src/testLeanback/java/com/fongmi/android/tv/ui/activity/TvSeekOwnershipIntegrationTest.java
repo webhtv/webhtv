@@ -2,6 +2,7 @@ package com.fongmi.android.tv.ui.activity;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 
 import android.os.Looper;
 import android.view.KeyEvent;
@@ -110,7 +111,58 @@ public class TvSeekOwnershipIntegrationTest {
         assertEquals(0, host.seeks);
     }
 
+    @Test
+    public void videoUpFocusesFirstAvailableActionWhenNextIsHidden() {
+        TestVideo host = Robolectric.buildActivity(TestVideo.class).get();
+        configure(host);
+        ActivityVideoBinding binding = ReflectionHelpers.getField(host, "mBinding");
+        binding.control.action.next.setVisibility(View.GONE);
+        binding.control.action.prev.setVisibility(View.GONE);
+        binding.video.requestFocus();
 
+        host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP));
+
+        assertEquals(View.VISIBLE, binding.control.getRoot().getVisibility());
+        assertSame(binding.control.action.episodes, binding.control.getRoot().findFocus());
+    }
+
+    @Test
+    public void videoUpIgnoresRememberedFocusOutsideControls() {
+        TestVideo host = Robolectric.buildActivity(TestVideo.class).get();
+        configure(host);
+        ActivityVideoBinding binding = ReflectionHelpers.getField(host, "mBinding");
+        ReflectionHelpers.setField(host, "mFocus2", binding.video);
+
+        host.onKeyUp();
+
+        assertSame(binding.control.action.next, binding.control.getRoot().findFocus());
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land")
+    public void videoRightMovesFocusAcrossVisibleActionsWithoutScrollingTheRow() {
+        var controller = Robolectric.buildActivity(TestVideo.class);
+        TestVideo host = controller.get();
+        configure(host);
+        host.initEvent();
+        ActivityVideoBinding binding = ReflectionHelpers.getField(host, "mBinding");
+        var actions = binding.control.action;
+        actions.next.setVisibility(View.GONE);
+        actions.prev.setVisibility(View.GONE);
+        controller.visible();
+        host.onKeyUp();
+        drain();
+        assertSame(actions.episodes, actions.getRoot().findFocus());
+
+        for (View target : new View[]{actions.reset, actions.change2}) {
+            host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+            host.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT));
+            drain();
+            actions.getRoot().computeScroll();
+            assertSame(target, actions.getRoot().findFocus());
+            assertEquals(0, actions.getRoot().getScrollX());
+        }
+    }
 
     private TestCast cast() {
         TestCast host = Robolectric.buildActivity(TestCast.class).get();

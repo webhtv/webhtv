@@ -31,6 +31,7 @@ import com.github.catvod.utils.Prefers;
 import com.google.android.material.slider.Slider;
 
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -501,6 +502,43 @@ public class DanmakuSettingTest {
         assertEquals(0f, binding.timing.timeOffsetSlider.getValue(), 1e-4f);
         assertEquals("0.0s", binding.timing.timeOffsetValue.getText().toString());
         assertEquals(DanmakuConfig.DEFAULT.showScroll, binding.display.showScrollSwitch.isChecked());
+    }
+
+    @Test
+    public void richStyleSwitchIsReachableFromColorAndStrengthRowsOnTv() throws Exception {
+        Assume.assumeTrue("Leanback-only focus contract", Util.isLeanback());
+        bindPanel();
+
+        var appearance = binding.appearance;
+        int switchId = appearance.richStyleSwitch.getId();
+        assertEquals(appearance.colorDefault.getId(), appearance.richStyleSwitch.getNextFocusUpId());
+        assertEquals(View.NO_ID, appearance.richStyleSwitch.getNextFocusDownId());
+        assertEquals(switchId, appearance.colorDefault.getNextFocusDownId());
+        assertEquals(switchId, appearance.colorColorful.getNextFocusDownId());
+        assertEquals(switchId, appearance.colorGradient.getNextFocusDownId());
+
+        appearance.richStyleSwitch.setChecked(true);
+        assertTrue(appearance.richStyleSwitch.isChecked());
+        assertEquals(appearance.richStyleStrengthLocal.getId(), appearance.richStyleSwitch.getNextFocusDownId());
+        assertEquals(switchId, appearance.richStyleStrengthStatic.getNextFocusUpId());
+        assertEquals(switchId, appearance.richStyleStrengthLocal.getNextFocusUpId());
+        assertEquals(switchId, appearance.richStyleStrengthEnhanced.getNextFocusUpId());
+
+        appearance.richStyleStrengthEnhanced.performClick();
+        assertTrue(appearance.richStyleStrengthEnhanced.isSelected());
+        assertEquals(DanmakuConfig.RICH_STRENGTH_ENHANCED, DanmakuSetting.getRichStyleStrength());
+        assertEquals(appearance.richStyleStrengthEnhanced.getId(), appearance.richStyleSwitch.getNextFocusDownId());
+        assertTrue(appearance.richStyleStrengthEnhanced.requestFocus());
+        assertTrue(appearance.richStyleStrengthEnhanced.hasFocus());
+
+        appearance.richStyleSwitch.setChecked(false);
+        assertFalse(appearance.richStyleSwitch.isChecked());
+        assertTrue(appearance.richStyleSwitch.hasFocus());
+        assertEquals(View.NO_ID, appearance.richStyleSwitch.getNextFocusDownId());
+
+        appearance.richStyleSwitch.setChecked(true);
+        assertEquals(appearance.richStyleStrengthEnhanced.getId(), appearance.richStyleSwitch.getNextFocusDownId());
+        assertEquals(switchId, appearance.colorDefault.getNextFocusDownId());
     }
 
     @Test

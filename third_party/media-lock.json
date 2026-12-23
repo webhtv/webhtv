@@ -11,7 +11,7 @@
       },
       {
         "path": "third_party/patches/media3-danmaku-rich-styles.patch",
-        "sha256": "35b94fc35bdfba0f5c39c1f9f18bdfe7a684f1c710eb0a1b3c3c285c068fb9c1"
+        "sha256": "fbdbba8398f4936c6e4ba9e8957f04b8a13f6372d2e174340ef02013af37a58e"
       },
       {
         "path": "third_party/patches/media3-dolby-vision-matroska.patch",
@@ -133,8 +133,8 @@
       },
       {
         "coordinate": "androidx.media3:media3-ui-danmaku:1.11.0-alpha01-fongmi",
-        "aar_sha256": "2e73863e3e0f9a4539afba2cdc484738dd709e8307a99009fc9787095f6bec4a",
-        "sources_sha256": "1b69bd2ba2008587557fe38a4bc118dd25737abe838d67d56aec1fba0e9ce849",
+        "aar_sha256": "bb45bf972ef080654ecb6edcda35d923024574b040bde0e91be9addce6d68818",
+        "sources_sha256": "90b64c9a1787b6ec850628eeb9b5508418a44cdc84385463a15df74e97ac1a3e",
         "reason": "C-DANMAKU-RICH-STYLES-IMPL: retain live/snapshot baseline; native styled scroll layout and motion"
       }
     ],

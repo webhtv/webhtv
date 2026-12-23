@@ -100,7 +100,7 @@ final class DanmakuSettingPanel {
         setupChoice(DanmakuSetting.getStyleMode(), this::styleChipForMode, this::styleModeForChip, this::onStyleModeChanged, appearance.styleNone, appearance.styleShadow, appearance.styleStroke, appearance.styleProjection);
         setupChoice(DanmakuSetting.getColorMode(), this::colorChipForMode, this::colorModeForChip, this::onColorModeChanged, appearance.colorDefault, appearance.colorColorful, appearance.colorGradient);
         setupSwitch(appearance.richStyleSwitch, DanmakuSetting.isRichStyleEnabled(), DanmakuSetting::putRichStyleEnabled, this::updateRichStyleControls);
-        setupChoice(DanmakuSetting.getRichStyleStrength(), this::richStyleStrengthChipForMode, this::richStyleStrengthModeForChip, DanmakuSetting::putRichStyleStrength, appearance.richStyleStrengthStatic, appearance.richStyleStrengthLocal, appearance.richStyleStrengthEnhanced);
+        setupChoice(DanmakuSetting.getRichStyleStrength(), this::richStyleStrengthChipForMode, this::richStyleStrengthModeForChip, this::onRichStyleStrengthChanged, appearance.richStyleStrengthStatic, appearance.richStyleStrengthLocal, appearance.richStyleStrengthEnhanced);
         setupInt(appearance.richStyleRatioSlider, appearance.richStyleRatioValue, DanmakuSetting.getRichStyleRatio(), this::percentText, DanmakuSetting::putRichStyleRatio);
         updateStyleSubSettings(DanmakuSetting.getStyleMode());
         updateColorOverrideHint(DanmakuSetting.getColorMode());
@@ -335,6 +335,28 @@ final class DanmakuSettingPanel {
         appearance.richStyleRatioSlider.setEnabled(enabled);
         appearance.richStyleRatioSlider.setFocusable(enabled);
         appearance.richStyleRatioSlider.setFocusableInTouchMode(enabled && Util.isLeanback());
+        updateRichStyleFocusNavigation();
+    }
+
+    private void updateRichStyleFocusNavigation() {
+        if (!Util.isLeanback()) return;
+        var appearance = binding.appearance;
+        int switchId = appearance.richStyleSwitch.getId();
+        appearance.colorDefault.setNextFocusDownId(switchId);
+        appearance.colorColorful.setNextFocusDownId(switchId);
+        appearance.colorGradient.setNextFocusDownId(switchId);
+        appearance.richStyleSwitch.setNextFocusUpId(appearance.colorDefault.getId());
+        appearance.richStyleStrengthStatic.setNextFocusUpId(switchId);
+        appearance.richStyleStrengthLocal.setNextFocusUpId(switchId);
+        appearance.richStyleStrengthEnhanced.setNextFocusUpId(switchId);
+        int nextFocusDownId = DanmakuSetting.isRichStyleEnabled()
+                ? richStyleStrengthChipForMode(DanmakuSetting.getRichStyleStrength()) : View.NO_ID;
+        appearance.richStyleSwitch.setNextFocusDownId(nextFocusDownId);
+    }
+
+    private void onRichStyleStrengthChanged(int strength) {
+        DanmakuSetting.putRichStyleStrength(strength);
+        updateRichStyleFocusNavigation();
     }
 
     private void applyChoiceEnabled(boolean enabled, TextView... choices) {

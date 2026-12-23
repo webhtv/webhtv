@@ -1,7 +1,8 @@
 diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danmaku.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danmaku.java
+index b7e40cc..cc2e9ed 100644
 --- a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danmaku.java
 +++ b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danmaku.java
-@@ -67,6 +67,10 @@
+@@ -67,6 +67,10 @@ public final class Danmaku {
    int gradientShaderColorMode = -1;
    long liveExpiryElapsedRealtimeMs;
    int cachedStrokeColor;
@@ -13,9 +14,10 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
    public Danmaku(String text, long timeMs, @Type int type, @ColorInt int color, float textSizeSp, int pool, String userId, long rowId) {
      this.text = text;
 diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuConfig.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuConfig.java
+index 0d7abd5..594b8e9 100644
 --- a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuConfig.java
 +++ b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuConfig.java
-@@ -40,6 +40,9 @@
+@@ -40,6 +40,9 @@ public final class DanmakuConfig {
    public static final int COLOR_MODE_DEFAULT = 1;
    public static final int COLOR_MODE_COLORFUL = 2;
    public static final int COLOR_MODE_GRADIENT = 3;
@@ -25,7 +27,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
    public static final DanmakuConfig DEFAULT = new Builder().build();
    public final long durationMs;
    public final long fixedDurationMs;
-@@ -76,6 +79,9 @@
+@@ -76,6 +79,9 @@ public final class DanmakuConfig {
    public final boolean showSpecial;
    public final @ColorMode int colorMode;
    public final long timeOffsetMs;
@@ -35,7 +37,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
  
    private DanmakuConfig(Builder builder) {
      this.durationMs = builder.durationMs;
-@@ -113,6 +119,9 @@
+@@ -113,6 +119,9 @@ public final class DanmakuConfig {
      this.showSpecial = builder.showSpecial;
      this.colorMode = builder.colorMode;
      this.timeOffsetMs = builder.timeOffsetMs;
@@ -45,7 +47,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
    }
  
    public Builder buildUpon() {
-@@ -172,6 +181,9 @@
+@@ -172,6 +181,9 @@ public final class DanmakuConfig {
      private boolean showSpecial;
      private @ColorMode int colorMode;
      private long timeOffsetMs;
@@ -55,7 +57,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
  
      public Builder() {
        durationMs = 8000;
-@@ -209,6 +221,9 @@
+@@ -209,6 +221,9 @@ public final class DanmakuConfig {
        showSpecial = true;
        colorMode = COLOR_MODE_DEFAULT;
        timeOffsetMs = 0;
@@ -65,7 +67,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      }
  
      private Builder(DanmakuConfig config) {
-@@ -247,6 +262,9 @@
+@@ -247,6 +262,9 @@ public final class DanmakuConfig {
        this.showSpecial = config.showSpecial;
        this.colorMode = config.colorMode;
        this.timeOffsetMs = config.timeOffsetMs;
@@ -75,7 +77,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      }
  
      public Builder setDurationMs(long durationMs) {
-@@ -427,6 +445,21 @@
+@@ -427,6 +445,21 @@ public final class DanmakuConfig {
        return this;
      }
  
@@ -98,9 +100,10 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
        this.timeOffsetMs = timeOffsetMs;
        return this;
 diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuController.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuController.java
+index dcf209e..2981955 100644
 --- a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuController.java
 +++ b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuController.java
-@@ -163,7 +163,17 @@
+@@ -163,7 +163,17 @@ public final class DanmakuController {
      return Arrays.asList(sorted).subList(fromIndex, toIndex);
    }
  
@@ -118,7 +121,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      if (items == null || items.isEmpty()) {
        return new Danmaku[0];
      }
-@@ -964,7 +974,12 @@
+@@ -964,7 +974,12 @@ public final class DanmakuController {
        failed = true;
      }
      final boolean isFailed = failed;
@@ -133,6 +136,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
        if (loadGeneration.get() != generation) {
          return;
 diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java
+index 432ca4b..addcf4c 100644
 --- a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java
 +++ b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/DanmakuView.java
 @@ -16,6 +16,7 @@
@@ -143,7 +147,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
  import android.content.Context;
  import android.graphics.Canvas;
  import android.graphics.Color;
-@@ -24,9 +25,11 @@
+@@ -24,9 +25,11 @@ import android.graphics.Matrix;
  import android.graphics.Paint;
  import android.graphics.Shader;
  import android.graphics.Typeface;
@@ -155,7 +159,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
  import android.util.AttributeSet;
  import android.util.TypedValue;
  import android.view.View;
-@@ -62,6 +65,8 @@
+@@ -62,6 +65,8 @@ public final class DanmakuView extends View {
    private final Paint fillPaint;
    private final Paint strokePaint;
    private final Paint measurePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -164,7 +168,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
    private final Matrix gradientMatrix = new Matrix();
    private final AtomicInteger poolGeneration = new AtomicInteger();
    private final AtomicInteger liveGeneration = new AtomicInteger();
-@@ -96,13 +101,20 @@
+@@ -96,13 +101,20 @@ public final class DanmakuView extends View {
    private long liveDroppedExpired;
    private long liveTrackWaits;
    private int liveHighWaterMark;
@@ -187,7 +191,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
  
    public DanmakuView(Context context) {
      this(context, null);
-@@ -193,9 +205,16 @@
+@@ -193,9 +205,16 @@ public final class DanmakuView extends View {
        long newCursor = getCurrentPositionMs() - config.timeOffsetMs - 1;
        lastActivationPositionMs = Math.max(Long.MIN_VALUE + 1, Math.min(lastActivationPositionMs, newCursor));
      }
@@ -207,7 +211,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      for (int i = 0; i < activeItems.size(); i++) {
        activeItems.get(i).cachedStrokeColor = 0;
      }
-@@ -213,13 +232,14 @@
+@@ -213,13 +232,14 @@ public final class DanmakuView extends View {
      }
      List<Danmaku> copy = new ArrayList<>(items);
      float defaultSizePx = textSizePx;
@@ -225,7 +229,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
        }
        synchronized (lock) {
          if (poolGeneration.get() != generation) {
-@@ -262,6 +282,9 @@
+@@ -262,6 +282,9 @@ public final class DanmakuView extends View {
      if (!clock.started || !clock.paused) {
        return;
      }
@@ -235,7 +239,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      clock.unpause();
      postInvalidateOnAnimation();
    }
-@@ -304,9 +327,9 @@
+@@ -304,9 +327,9 @@ public final class DanmakuView extends View {
      if (released || !clock.started || viewWidth <= 0) {
        return;
      }
@@ -247,7 +251,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      fillPaint.setTextSize(textSizePx);
      long currentMs = getCurrentPositionMs();
      if (!tryActivate(danmaku, currentMs)) {
-@@ -325,10 +348,10 @@
+@@ -325,10 +348,10 @@ public final class DanmakuView extends View {
        return;
      }
      List<Danmaku> copy = new ArrayList<>(items);
@@ -262,7 +266,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
    }
  
    public void clear() {
-@@ -365,6 +388,7 @@
+@@ -365,6 +388,7 @@ public final class DanmakuView extends View {
      liveDroppedExpired = 0L;
      liveTrackWaits = 0L;
      liveHighWaterMark = 0;
@@ -270,7 +274,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
    }
  
    public void clearLiveItems() {
-@@ -412,6 +436,11 @@
+@@ -412,6 +436,11 @@ public final class DanmakuView extends View {
    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
      viewWidth = w;
      viewHeight = h;
@@ -282,7 +286,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      resetActivationCursor(getCurrentPositionMs());
      clearActiveItems();
      recalculateTracks();
-@@ -466,6 +495,12 @@
+@@ -466,6 +495,12 @@ public final class DanmakuView extends View {
        return;
      }
      long currentMs = getCurrentPositionMs();
@@ -295,7 +299,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      currentPaintSizePx = textSizePx;
      fillPaint.setTextSize(textSizePx);
      strokePaint.setTextSize(textSizePx);
-@@ -525,6 +560,11 @@
+@@ -525,6 +560,11 @@ public final class DanmakuView extends View {
            if (!isTypeVisible(d.type) || !isPoolVisible(d.pool)) {
              continue;
            }
@@ -307,7 +311,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
            candidates.add(d);
          }
        }
-@@ -604,7 +644,7 @@
+@@ -604,7 +644,7 @@ public final class DanmakuView extends View {
      switch (d.type) {
        case Danmaku.TYPE_SCROLL:
        case Danmaku.TYPE_REVERSE:
@@ -316,20 +320,19 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
          break;
        case Danmaku.TYPE_TOP:
          assignTrackWithoutOverlapCheck(d, currentMs, topTrackCount, false);
-@@ -656,9 +696,9 @@
+@@ -656,9 +696,9 @@ public final class DanmakuView extends View {
  
    private boolean assignReverseTrack(Danmaku d, long currentMs) {
      if (config.allowReverseOverlap) {
 -      return assignTrackWithoutOverlapCheck(d, currentMs, scrollTrackCount, false);
--    }
--    for (int i = 0; i < scrollTrackCount; i++) {
 +      return assignTrackWithoutOverlapCheck(d, currentMs, reverseTrackTails.length, false);
-+    }
+     }
+-    for (int i = 0; i < scrollTrackCount; i++) {
 +    for (int i = 0; i < reverseTrackTails.length; i++) {
        Danmaku tail = reverseTrackTails[i];
        if (tail == null || canUseScrollTrack(tail, d, currentMs)) {
          d.trackIndex = i;
-@@ -770,7 +810,7 @@
+@@ -770,7 +810,7 @@ public final class DanmakuView extends View {
          float speed = (viewWidth + d.measuredWidth) / (float) getEffectiveScrollDurationMs();
          x = viewWidth - speed * elapsed;
          alive = x + d.measuredWidth > 0;
@@ -338,7 +341,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
          break;
        case Danmaku.TYPE_REVERSE:
          float revSpeed = (viewWidth + d.measuredWidth) / (float) getEffectiveScrollDurationMs();
-@@ -803,6 +843,11 @@
+@@ -803,6 +843,11 @@ public final class DanmakuView extends View {
      if (canvas == null) {
        return true;
      }
@@ -350,12 +353,11 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      boolean forceWhite = shouldForceWhite(d);
      int effectiveColor = forceWhite ? Color.WHITE : resolveColor(d);
      int alpha = (int) (Color.alpha(effectiveColor) * (1f - config.transparency));
-@@ -860,6 +905,79 @@
-     }
+@@ -861,6 +906,85 @@ public final class DanmakuView extends View {
      d.gradientShaderWidth = d.measuredWidth;
      d.gradientShaderColorMode = colorMode;
-+  }
-+
+   }
++  // Measure styled text before it enters a scroll track.
 +  private void measureDanmaku(Danmaku d, float size, DanmakuConfig snapshot, Paint paint, int revision) {
 +    paint.setTextSize(size);
 +    paint.setTypeface(snapshot.typeface != null ? snapshot.typeface : Typeface.DEFAULT);
@@ -413,24 +415,31 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
 +    float progress = 0f;
 +    boolean animate = richMotionAllowed && recoverRichFrames == 0;
 +    if (animate && activeRichMotionsThisFrame < (enhanced ? 2 : 1)) {
-+      // Start when the entire frame is visible. Pause, seek and speed use the playback clock.
++      // Repeat while the entire frame is visible. Pause, seek and speed use the playback clock.
 +      long duration = getEffectiveScrollDurationMs();
 +      float visibleAt = duration * d.measuredWidth / (viewWidth + d.measuredWidth);
-+      float window = Math.min(duration * 0.25f, enhanced ? 820f : 880f);
-+      float t = (elapsed - visibleAt) / window;
-+      if (duration - 2 * visibleAt >= window && t > 0 && t < 1) {
-+        progress = t;
-+        activeRichMotionsThisFrame++;
++      float window = Math.min(duration * 0.25f, enhanced ? 1000f : 1200f);
++      float period = Math.max(window + 1f, Math.min(duration * 0.46f, enhanced ? 2100f : 2300f));
++      float fullVisibleDuration = duration - 2 * visibleAt;
++      float motionElapsed = elapsed - visibleAt;
++      if (fullVisibleDuration >= window && motionElapsed >= 0 && motionElapsed < fullVisibleDuration) {
++        float cyclePosition = motionElapsed % period;
++        float cycleStart = motionElapsed - cyclePosition;
++        if (cyclePosition > 0 && cyclePosition < window && cycleStart + window <= fullVisibleDuration) {
++          progress = cyclePosition / window;
++          activeRichMotionsThisFrame++;
++        }
 +      }
 +    }
 +    int alpha = (int) (Color.alpha(d.color) * (1f - config.transparency));
 +    int textColor = style.hasFrame() || shouldForceWhite(d) ? Color.WHITE : resolveColor(d);
 +    richRenderer.draw(canvas, style, config, x, (d.trackIndex + 0.5f) * scrollTrackHeight,
 +        d.measuredWidth, size, textColor, alpha, progress, enhanced && animate);
-   }
++  }
  
    private void drawText(Canvas canvas, Danmaku d, float x, float y, int textColor, int alpha, float sizePx) {
-@@ -945,14 +1063,21 @@
+     String text = d.text;
+@@ -945,14 +1069,21 @@ public final class DanmakuView extends View {
  
    private void remeasurePool() {
      float sizePx = textSizePx;
@@ -455,14 +464,18 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
            }
          }
        }
-@@ -960,40 +1085,39 @@
+@@ -960,40 +1091,39 @@ public final class DanmakuView extends View {
    }
  
    private void remeasureLivePending() {
 -    if (livePending.isEmpty()) {
 -      liveGeneration.incrementAndGet();
 -      return;
--    }
++    if (!livePending.isEmpty()) {
++      List<Danmaku> copy = new ArrayList<>(livePending);
++      livePending.clear();
++      measureLiveBatch(copy, liveGeneration.get(), true);
+     }
 -    List<Danmaku> copy = new ArrayList<>(livePending);
 -    livePending.clear();
 -    int generation = liveGeneration.incrementAndGet();
@@ -484,13 +497,8 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
 -                    : defaultSizePx;
 -            measurePaint.setTextSize(sizePx);
 -            danmaku.measuredWidth = measurePaint.measureText(danmaku.text);
-+    if (!livePending.isEmpty()) {
-+      List<Danmaku> copy = new ArrayList<>(livePending);
-+      livePending.clear();
-+      measureLiveBatch(copy, liveGeneration.get(), true);
-+    }
 +  }
-+
++  // Measure live batches off-thread, then publish only current-layout results on the UI thread.
 +  private void measureLiveBatch(List<Danmaku> items, int generation, boolean replay) {
 +    DanmakuConfig snapshot = config;
 +    int revision = layoutRevision;
@@ -513,22 +521,21 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
            }
 -          post(() -> addMeasuredLiveBatch(items, generation));
 -        });
--  }
++        }
++      });
++    });
+   }
 -
 -  private void addMeasuredLiveBatch(List<Danmaku> items, int generation) {
 -    if (released || liveGeneration.get() != generation) {
 -      return;
 -    }
-+        }
-+      });
-+    });
-+  }
-+
++  // Publish batches only after their current layout has been measured.
 +  private void addMeasuredLiveBatch(List<Danmaku> items, boolean replay) {
      for (int i = 0; i < items.size(); i++) {
        Danmaku danmaku = items.get(i);
        if (danmaku == null || danmaku.text.isEmpty()) {
-@@ -1005,7 +1129,9 @@
+@@ -1005,7 +1135,9 @@ public final class DanmakuView extends View {
        }
        livePending.addLast(danmaku);
        danmaku.liveItem = true;
@@ -539,7 +546,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
        liveHighWaterMark = Math.max(liveHighWaterMark, livePending.size());
      }
      if (clock.started && !clock.paused && !livePending.isEmpty()) {
-@@ -1063,10 +1189,7 @@
+@@ -1063,10 +1195,7 @@ public final class DanmakuView extends View {
      for (int i = 0; i < activeItems.size(); i++) {
        Danmaku d = activeItems.get(i);
        float sizePx = d.textSizeSp > 0 ? resolveTextSizePx(d.textSizeSp) : textSizePx;
@@ -551,18 +558,18 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      }
      fillPaint.setTextSize(textSizePx);
    }
-@@ -1129,8 +1252,9 @@
+@@ -1129,8 +1258,9 @@ public final class DanmakuView extends View {
    private int trackCountForType(int type) {
      switch (type) {
        case Danmaku.TYPE_SCROLL:
-+        return scrollTrackCount;
-       case Danmaku.TYPE_REVERSE:
--        return scrollTrackCount;
+-      case Danmaku.TYPE_REVERSE:
+         return scrollTrackCount;
++      case Danmaku.TYPE_REVERSE:
 +        return reverseTrackTails.length;
        case Danmaku.TYPE_TOP:
          return topTrackCount;
        case Danmaku.TYPE_BOTTOM:
-@@ -1146,11 +1270,14 @@
+@@ -1146,11 +1276,14 @@ public final class DanmakuView extends View {
      }
      int totalTracks = (int) (viewHeight * config.scrollAreaRatio / trackHeight);
      int autoFixedTracks = Math.max(1, totalTracks / 3);
@@ -579,7 +586,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      topTrackExpiries = new long[topTrackCount];
      bottomTrackExpiries = new long[bottomTrackCount];
    }
-@@ -1159,6 +1286,15 @@
+@@ -1159,6 +1292,15 @@ public final class DanmakuView extends View {
      textSizePx = resolveTextSizePx(config.textSizeSp);
      float strokeWidthPx = textSizePx * config.strokeWidthMultiplier;
      trackHeight = textSizePx * config.lineSpacing;
@@ -595,7 +602,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      fillPaint.setTextSize(textSizePx);
      fillPaint.setFakeBoldText(config.textBold);
      fillPaint.setTypeface(config.typeface != null ? config.typeface : Typeface.DEFAULT);
-@@ -1167,6 +1303,7 @@
+@@ -1167,6 +1309,7 @@ public final class DanmakuView extends View {
      strokePaint.setFakeBoldText(config.textBold);
      strokePaint.setTypeface(config.typeface != null ? config.typeface : Typeface.DEFAULT);
      currentPaintSizePx = textSizePx;
@@ -605,6 +612,7 @@ diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/Danma
      shadowState.invalidate();
 diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/RichDanmakuRenderer.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/RichDanmakuRenderer.java
 new file mode 100644
+index 0000000..af664c5
 --- /dev/null
 +++ b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/RichDanmakuRenderer.java
 @@ -0,0 +1,218 @@
@@ -769,7 +777,7 @@ new file mode 100644
 +      matrix.postTranslate(progress * (width + band) - band, 0);
 +      beam.setLocalMatrix(matrix);
 +      paint.setShader(beam);
-+      paint.setAlpha((int) (alpha * pulse * (enhanced ? 0.64f : 0.32f)));
++      paint.setAlpha((int) (alpha * pulse * (enhanced ? 0.78f : 0.42f)));
 +      canvas.drawPath(frame, paint);
 +      paint.setShader(null);
 +      if (enhanced) {
@@ -777,7 +785,7 @@ new file mode 100644
 +        paint.setAlpha((int) (alpha * pulse));
 +        float cx = size * 0.6f + progress * (width - size * 1.2f);
 +        float cy = -h * 0.65f;
-+        float r = size * 0.24f;
++        float r = size * 0.30f;
 +        icon.rewind();
 +        icon.moveTo(cx, cy - r);
 +        icon.quadTo(cx, cy, cx + r, cy);
@@ -828,6 +836,7 @@ new file mode 100644
 +}
 diff --git a/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/RichDanmakuStyle.java b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/RichDanmakuStyle.java
 new file mode 100644
+index 0000000..88c8d31
 --- /dev/null
 +++ b/libraries/ui_danmaku/src/main/java/androidx/media3/ui/danmaku/RichDanmakuStyle.java
 @@ -0,0 +1,193 @@
