@@ -68,6 +68,7 @@ final class DanmakuSettingPanel {
     private boolean listenerRegistered;
     private boolean fontLayoutListenerRegistered;
     private boolean richRatioPending;
+    private Runnable pendingEnsureVisible;
 
     DanmakuSettingPanel(DialogDanmakuSettingBinding binding, @Nullable PlayerManager player) {
         this(binding, player, null);
@@ -116,6 +117,8 @@ final class DanmakuSettingPanel {
             fontLayoutListenerRegistered = false;
             binding.appearance.fontGroup.removeOnLayoutChangeListener(fontGroupLayoutListener);
         }
+        NestedScrollView scrollView = findScrollView();
+        if (scrollView != null) clearPendingScroll(scrollView);
         if (listenerRegistered && player != null) {
             listenerRegistered = false;
             player.removeDanmakuTimeOffsetListener(timeOffsetListener);
@@ -317,6 +320,11 @@ final class DanmakuSettingPanel {
         currentTab = index;
         if (Util.isLeanback()) for (int i = 0; i < tabs.length; i++) tabs[i].setTextColor(index == i ? TAB_ACTIVE : TAB_INACTIVE);
         binding.reset.setNextFocusDownId(tabs[index].getId());
+        NestedScrollView scrollView = findScrollView();
+        if (scrollView != null && !scrollView.hasFocus()) {
+            clearPendingScroll(scrollView);
+            snapScrollTo(scrollView, 0);
+        }
     }
 
     private void updateStyleSubSettings(int mode) {
@@ -405,6 +413,7 @@ final class DanmakuSettingPanel {
         scrollView.setFocusable(false);
         scrollView.setFocusableInTouchMode(false);
         scrollView.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        scrollView.setSmoothScrollingEnabled(false);
     }
 
     @Nullable
@@ -425,6 +434,7 @@ final class DanmakuSettingPanel {
     }
 
     private void styleChoiceChips(ViewGroup group) {
+        View topAnchor = topAnchorForGroup(group);
         for (int i = 0; i < group.getChildCount(); i++) {
             if (!(group.getChildAt(i) instanceof Chip chip)) continue;
             chip.setChipBackgroundColor(FOCUS_FILL);
@@ -434,19 +444,23 @@ final class DanmakuSettingPanel {
             chip.setChipStrokeWidth(ResUtil.dp2px(chip.isFocused() ? 2 : 1));
             chip.setOnFocusChangeListener((v, focused) -> {
                 chip.setChipStrokeWidth(ResUtil.dp2px(focused ? 2 : 1));
-                if (focused) ensureVisible(chip, chip);
+                if (focused) ensureVisible(topAnchor, chip);
             });
+            bindScrollAwareDpad(chip, topAnchor, chip);
         }
     }
 
+    private View topAnchorForGroup(ViewGroup group) {
+        if (!(group.getParent() instanceof ViewGroup parent)) return group;
+        int index = parent.indexOfChild(group);
+        if (index > 0) {
+            View previous = parent.getChildAt(index - 1);
+            if (previous instanceof TextView && previous.getVisibility() == View.VISIBLE) return previous;
+        }
+        return group;
+    }
+
     private void bindTvFocusEnhancements() {
-        var ap = binding.appearance;
-        // With effects off there is no static Down target. Font chips get new IDs on every render.
-        ap.richStyleSwitch.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() != KeyEvent.ACTION_DOWN || keyCode != KeyEvent.KEYCODE_DPAD_DOWN || ap.richStyleSwitch.isChecked()) return false;
-            View target = selectedChild(ap.fontGroup);
-            return target != null && target.requestFocus();
-        });
         var timing = binding.timing;
         bindRows(binding.tabTiming, timing.timeOffsetSlider, timing.durationSlider, timing.fixedDurationSlider);
         var display = binding.display;
@@ -467,6 +481,47 @@ final class DanmakuSettingPanel {
             target.setForeground(focused ? createRowFocusDrawable(target) : null);
             if (focused) ensureVisible(row, target);
         });
+        bindScrollAwareDpad(control, row, control instanceof Slider ? control : row);
+    }
+
+    private void bindScrollAwareDpad(View control, View topAnchor, View bottomAnchor) {
+        if (!Util.isLeanback()) return;
+        control.setOnKeyListener((view, keyCode, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                int direction = keyCode == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN;
+                View next = resolveVerticalFocusTarget(control, direction);
+                if (next == null || next == control) {
+                    ensureVisible(topAnchor, bottomAnchor);
+                    return true;
+                }
+                if (next.requestFocus(direction)) {
+                    NestedScrollView scrollView = findScrollView();
+                    if (scrollView != null && !isDescendantOf(next, scrollView)) {
+                        clearPendingScroll(scrollView);
+                        snapScrollTo(scrollView, 0);
+                    }
+                    return true;
+                }
+                ensureVisible(topAnchor, bottomAnchor);
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                    || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                ensureVisible(topAnchor, bottomAnchor);
+            }
+            return false;
+        });
+    }
+
+    @Nullable
+    private View resolveVerticalFocusTarget(View control, int direction) {
+        var ap = binding.appearance;
+        // With effects off there is no static Down target. Font chips get new IDs on every render.
+        if (control == ap.richStyleSwitch && direction == View.FOCUS_DOWN && !ap.richStyleSwitch.isChecked()) {
+            return selectedChild(ap.fontGroup);
+        }
+        return control.focusSearch(direction);
     }
 
     private Drawable createRowFocusDrawable(View target) {
@@ -483,23 +538,55 @@ final class DanmakuSettingPanel {
     private void ensureVisible(View topAnchor, View bottomAnchor) {
         NestedScrollView scrollView = findScrollView();
         if (scrollView == null || scrollView.getChildCount() == 0) return;
-        scrollView.post(() -> {
-            if (released || !bottomAnchor.hasFocus() || scrollView.getHeight() <= 0 || scrollView.getChildCount() == 0) return;
-            if (!(scrollView.getChildAt(0) instanceof ViewGroup content)) return;
-            if (!isDescendantOf(topAnchor, content) || !isDescendantOf(bottomAnchor, content)) return;
-            Rect topRect = new Rect(0, 0, topAnchor.getWidth(), topAnchor.getHeight());
-            Rect bottomRect = new Rect(0, 0, bottomAnchor.getWidth(), bottomAnchor.getHeight());
-            content.offsetDescendantRectToMyCoords(topAnchor, topRect);
-            content.offsetDescendantRectToMyCoords(bottomAnchor, bottomRect);
-            int padding = ResUtil.dp2px(8);
-            int scrollY = scrollView.getScrollY();
-            int viewport = scrollView.getHeight();
-            if (topRect.top - padding < scrollY) {
-                scrollView.smoothScrollTo(0, Math.max(0, topRect.top - padding));
-            } else if (bottomRect.bottom + padding > scrollY + viewport) {
-                scrollView.smoothScrollTo(0, Math.max(0, bottomRect.bottom + padding - viewport));
-            }
-        });
+        scrollIntoView(scrollView, topAnchor, bottomAnchor);
+        clearPendingScroll(scrollView);
+        pendingEnsureVisible = () -> {
+            pendingEnsureVisible = null;
+            scrollIntoView(scrollView, topAnchor, bottomAnchor);
+        };
+        scrollView.post(pendingEnsureVisible);
+    }
+
+    private void clearPendingScroll(NestedScrollView scrollView) {
+        if (pendingEnsureVisible == null) return;
+        scrollView.removeCallbacks(pendingEnsureVisible);
+        pendingEnsureVisible = null;
+    }
+
+    private void scrollIntoView(NestedScrollView scrollView, View topAnchor, View bottomAnchor) {
+        if (released || (!bottomAnchor.hasFocus() && !topAnchor.hasFocus()) || scrollView.getHeight() <= 0 || scrollView.getChildCount() == 0) return;
+        if (!(scrollView.getChildAt(0) instanceof ViewGroup content)) return;
+        if (!isDescendantOf(topAnchor, content) || !isDescendantOf(bottomAnchor, content)) return;
+        if (topAnchor.getHeight() <= 0 || bottomAnchor.getHeight() <= 0) return;
+        Rect topRect = new Rect(0, 0, topAnchor.getWidth(), topAnchor.getHeight());
+        Rect bottomRect = new Rect(0, 0, bottomAnchor.getWidth(), bottomAnchor.getHeight());
+        content.offsetDescendantRectToMyCoords(topAnchor, topRect);
+        content.offsetDescendantRectToMyCoords(bottomAnchor, bottomRect);
+        int viewport = scrollView.getHeight() - scrollView.getPaddingTop() - scrollView.getPaddingBottom();
+        if (viewport <= 0) return;
+        int padding = ResUtil.dp2px(8);
+        int scrollY = scrollView.getScrollY();
+        int targetY = scrollY;
+        int minTop = Math.max(0, topRect.top - padding);
+        int maxBottom = Math.max(0, bottomRect.bottom + padding - viewport);
+        if (bottomRect.bottom - topRect.top + padding * 2 > viewport) {
+            int focusTop = Math.max(0, bottomRect.top - padding);
+            if (scrollY > focusTop) targetY = focusTop;
+            else if (scrollY < maxBottom) targetY = maxBottom;
+        } else if (scrollY > minTop) {
+            targetY = minTop;
+        } else if (scrollY < maxBottom) {
+            targetY = maxBottom;
+        }
+        if (targetY != scrollY) snapScrollTo(scrollView, targetY);
+    }
+
+    private void snapScrollTo(NestedScrollView scrollView, int targetY) {
+        int y = Math.max(0, targetY);
+        // Two immediate 0ms calls force NestedScrollView's <=250ms path to abort any active fling/animation.
+        scrollView.smoothScrollTo(0, y, 0);
+        scrollView.smoothScrollTo(0, y, 0);
+        if (scrollView.getScrollY() != y) scrollView.scrollTo(0, y);
     }
 
     private boolean isDescendantOf(View view, ViewGroup ancestor) {

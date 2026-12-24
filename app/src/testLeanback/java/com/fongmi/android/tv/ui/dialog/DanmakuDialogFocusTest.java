@@ -260,6 +260,87 @@ public class DanmakuDialogFocusTest {
     }
 
     @Test
+    public void settingsKeepFocusedSliderAndHeaderInViewWhenReversingDirection() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var sb = bindSettings(settings);
+        var ap = sb.appearance;
+        NestedScrollView scroll = findScrollView(ap.alphaSlider);
+        assertNotNull(scroll);
+        assertTrue(ap.styleProjection.performClick());
+        ShadowLooper.idleMainLooper();
+        assertTrue(scroll.getHeight() > 0 && scroll.getChildAt(0).getHeight() > scroll.getHeight());
+
+        assertTrue(ap.styleProjection.requestFocus());
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.projectionOffsetXSlider);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.projectionOffsetYSlider);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.projectionAlphaSlider);
+        assertRangeInView(scroll, (View) ap.projectionAlphaValue.getParent(), ap.projectionAlphaSlider);
+
+        // Even if the viewport was scrolled back to the top while a lower slider holds focus,
+        // pressing Down must still advance focus and bring the next section cleanly into view.
+        scroll.scrollTo(0, 0);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.colorDefault);
+        assertRangeInView(scroll, sectionLabelBefore(ap.colorChipGroup), ap.colorDefault);
+
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.richStyleSwitch);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.colorDefault);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.projectionAlphaSlider);
+        // Header and focused slider must be inside the viewport immediately, without waiting on a 250ms scroll animation.
+        assertRangeInViewImmediate(scroll, (View) ap.projectionAlphaValue.getParent(), ap.projectionAlphaSlider);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.projectionOffsetYSlider);
+        assertRangeInViewImmediate(scroll, (View) ap.projectionOffsetYValue.getParent(), ap.projectionOffsetYSlider);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.projectionOffsetXSlider);
+        assertRangeInViewImmediate(scroll, (View) ap.projectionOffsetXValue.getParent(), ap.projectionOffsetXSlider);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.styleProjection);
+        assertRangeInViewImmediate(scroll, sectionLabelBefore(ap.styleChipGroup), ap.styleProjection);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.alphaSlider);
+        assertRangeInViewImmediate(scroll, (View) ap.alphaValue.getParent(), ap.alphaSlider);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.textSizeSlider);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.textBoldSwitch);
+        // Pressing Up from the first row must always reach the tab even if the scroll view is slightly scrolled.
+        scroll.scrollTo(0, 80);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, sb.tabAppearance);
+        assertEquals(0, scroll.getScrollY());
+
+        // Switching tabs after scrolling must reset scroll position to the top.
+        scroll.scrollTo(0, 240);
+        assertTrue(sb.tabDensity.performClick());
+        ShadowLooper.idleMainLooper();
+        assertEquals(0, scroll.getScrollY());
+    }
+
+    private void pressKey(DanmakuSettingDialog.SideSheet settings, int keyCode, View expected) {
+        assertTrue(settings.requireDialog().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode)));
+        settings.requireDialog().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+        assertSame(expected, settings.requireDialog().getCurrentFocus());
+    }
+
+    private View sectionLabelBefore(ViewGroup group) {
+        ViewGroup parent = (ViewGroup) group.getParent();
+        return parent.getChildAt(parent.indexOfChild(group) - 1);
+    }
+
+    private void assertRangeInView(NestedScrollView scroll, View topAnchor, View bottomAnchor) {
+        ShadowLooper.idleMainLooper();
+        assertRangeInViewImmediate(scroll, topAnchor, bottomAnchor);
+    }
+
+    private void assertRangeInViewImmediate(NestedScrollView scroll, View topAnchor, View bottomAnchor) {
+        assertSame(bottomAnchor, scroll.findFocus());
+        int[] viewport = new int[2];
+        int[] header = new int[2];
+        int[] control = new int[2];
+        scroll.getLocationInWindow(viewport);
+        topAnchor.getLocationInWindow(header);
+        bottomAnchor.getLocationInWindow(control);
+        int viewportTop = viewport[1] + scroll.getPaddingTop();
+        int viewportBottom = viewport[1] + scroll.getHeight() - scroll.getPaddingBottom();
+        assertTrue("top anchor clipped above viewport: " + header[1] + " < " + viewportTop, header[1] >= viewportTop);
+        assertTrue("focused control extends below viewport: " + (control[1] + bottomAnchor.getHeight()) + " > " + viewportBottom, control[1] + bottomAnchor.getHeight() <= viewportBottom);
+    }
+
+    @Test
     public void settingsAppearanceDpadTraversalCoversEveryStyleColorRichAndFontOption() {
         DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
         Dialog dialog = show(settings);
