@@ -31,6 +31,9 @@
             android:layout_height="wrap_content"
             android:focusable="true"
             android:focusableInTouchMode="true"
+            android:nextFocusLeft="@id/reset"
+            android:nextFocusRight="@id/reset"
+            android:nextFocusUp="@id/reset"
             android:nextFocusDown="@id/tabAppearance"
             android:text="@string/danmaku_reset"
             android:textColor="@color/white" />
@@ -55,6 +58,10 @@
             android:layout_weight="1"
             android:focusable="true"
             android:focusableInTouchMode="true"
+            android:nextFocusDown="@id/textBoldSwitch"
+            android:nextFocusLeft="@id/tabAppearance"
+            android:nextFocusRight="@id/tabTiming"
+            android:nextFocusUp="@id/reset"
             android:text="@string/danmaku_section_appearance" />
 
         <com.google.android.material.button.MaterialButton
@@ -65,6 +72,10 @@
             android:layout_weight="1"
             android:focusable="true"
             android:focusableInTouchMode="true"
+            android:nextFocusDown="@id/timeOffsetSlider"
+            android:nextFocusLeft="@id/tabAppearance"
+            android:nextFocusRight="@id/tabDensity"
+            android:nextFocusUp="@id/reset"
             android:text="@string/danmaku_section_timing" />
 
         <com.google.android.material.button.MaterialButton
@@ -75,6 +86,10 @@
             android:layout_weight="1"
             android:focusable="true"
             android:focusableInTouchMode="true"
+            android:nextFocusDown="@id/maxOnScreenSlider"
+            android:nextFocusLeft="@id/tabTiming"
+            android:nextFocusRight="@id/tabDisplay"
+            android:nextFocusUp="@id/reset"
             android:text="@string/danmaku_section_density" />
 
         <com.google.android.material.button.MaterialButton
@@ -85,6 +100,10 @@
             android:layout_weight="1"
             android:focusable="true"
             android:focusableInTouchMode="true"
+            android:nextFocusDown="@id/showScrollSwitch"
+            android:nextFocusLeft="@id/tabDensity"
+            android:nextFocusRight="@id/tabDisplay"
+            android:nextFocusUp="@id/reset"
             android:text="@string/danmaku_section_display" />
 
     </com.google.android.material.button.MaterialButtonToggleGroup>
@@ -92,7 +111,10 @@
     <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:descendantFocusability="afterDescendants"
         android:fillViewport="true"
+        android:focusable="false"
+        android:focusableInTouchMode="false"
         android:overScrollMode="never">
 
         <androidx.appcompat.widget.LinearLayoutCompat

@@ -280,6 +280,8 @@ public final class DanmakuSettingDialog {
             overlay.setBackgroundColor(Color.TRANSPARENT);
             if (!Util.isLeanback()) overlay.setOnClickListener(view -> dismiss());
             binding.getRoot().setClickable(true);
+            // A clickable panel otherwise becomes an automatic focus target on API 26+.
+            if (Util.isLeanback()) binding.getRoot().setFocusable(false);
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(getWidth(), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
             overlay.addView(binding.getRoot(), params);
             return overlay;

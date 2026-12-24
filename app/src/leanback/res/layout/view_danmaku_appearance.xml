@@ -124,6 +124,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_style_none" />
 
         <com.google.android.material.chip.Chip
@@ -132,6 +133,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_style_shadow" />
 
         <com.google.android.material.chip.Chip
@@ -140,6 +142,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_style_stroke" />
 
         <com.google.android.material.chip.Chip
@@ -148,6 +151,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_style_projection" />
 
     </com.google.android.material.chip.ChipGroup>
@@ -369,6 +373,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_color_default" />
 
         <com.google.android.material.chip.Chip
@@ -377,6 +382,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_color_colorful" />
 
         <com.google.android.material.chip.Chip
@@ -385,6 +391,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_color_gradient" />
 
     </com.google.android.material.chip.ChipGroup>
@@ -448,6 +455,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_rich_style_strength_static" />
 
         <com.google.android.material.chip.Chip
@@ -456,6 +464,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_rich_style_strength_local" />
 
         <com.google.android.material.chip.Chip
@@ -464,6 +473,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:focusable="true"
+            android:focusableInTouchMode="true"
             android:text="@string/danmaku_rich_style_strength_enhanced" />
 
     </com.google.android.material.chip.ChipGroup>

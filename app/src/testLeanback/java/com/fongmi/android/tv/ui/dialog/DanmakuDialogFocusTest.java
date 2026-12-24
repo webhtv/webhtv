@@ -1,6 +1,9 @@
 package com.fongmi.android.tv.ui.dialog;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -8,15 +11,21 @@ import android.app.Dialog;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 
+import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.FragmentActivity;
+import androidx.media3.ui.danmaku.DanmakuConfig;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.databinding.DialogDanmakuBinding;
+import com.fongmi.android.tv.databinding.DialogDanmakuSettingBinding;
+import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.DanmakuSettingTest;
 import com.fongmi.android.tv.ui.adapter.DanmakuAdapter;
+import com.google.android.material.button.MaterialButtonToggleGroup;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -36,6 +45,10 @@ public class DanmakuDialogFocusTest {
 
     @Before
     public void setUp() {
+        DanmakuSetting.resetAppearance();
+        DanmakuSetting.resetTiming();
+        DanmakuSetting.resetDensity();
+        DanmakuSetting.resetDisplay();
         host = Robolectric.buildActivity(FragmentActivity.class).setup().get();
         host.setTheme(R.style.Theme_App);
     }
@@ -56,6 +69,11 @@ public class DanmakuDialogFocusTest {
         binding.recycler.setAdapter(new DanmakuAdapter(item -> {}).addAll(List.of(Danmaku.empty())));
         ShadowLooper.idleMainLooper();
         return dialog;
+    }
+
+    private DialogDanmakuSettingBinding bindSettings(DanmakuSettingDialog.SideSheet settings) {
+        ViewGroup overlay = (ViewGroup) settings.requireView();
+        return DialogDanmakuSettingBinding.bind(overlay.getChildAt(0));
     }
 
     @Test
@@ -130,6 +148,279 @@ public class DanmakuDialogFocusTest {
         assertBackCloses(dialog);
     }
 
+    @Test
+    public void settingsContainersNeverStealFocusAndStyleChipsSurviveOutsideTouch() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        Dialog dialog = show(settings);
+        DialogDanmakuSettingBinding sb = bindSettings(settings);
+        View overlay = settings.requireView();
+        View panelRoot = sb.getRoot();
+        NestedScrollView scrollView = findScrollView(sb.appearance.getRoot());
+        assertNotNull(scrollView);
+        assertFalse("overlay must not be focusable", overlay.isFocusable());
+        assertFalse("panel root must not be focusable", panelRoot.isFocusable());
+        assertFalse("panel root must not be focusable in touch mode", panelRoot.isFocusableInTouchMode());
+        assertFalse("scroll view must not steal focus", scrollView.isFocusable());
+        assertFalse("scroll view must not be focusable in touch mode", scrollView.isFocusableInTouchMode());
+
+        assertTrue(sb.appearance.styleProjection.requestFocus());
+        dispatchOutsideTap(dialog);
+        assertTrue(dialog.isShowing());
+        assertSame("styleProjection must keep focus after outside touch", sb.appearance.styleProjection, dialog.getCurrentFocus());
+        assertTrue(sb.appearance.styleProjection.performClick());
+        assertEquals(DanmakuConfig.STYLE_PROJECTION, DanmakuSetting.getStyleMode());
+        assertEquals(View.VISIBLE, sb.appearance.projectionOffsetXSlider.getVisibility());
+    }
+
+    @Test
+    public void settingsEveryEnabledControlAcrossAllTabsIsFocusableInTouchMode() {
+        DanmakuSetting.putRichStyleEnabled(true);
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        DialogDanmakuSettingBinding sb = bindSettings(settings);
+        View[] controls = {
+                sb.reset, sb.tabAppearance, sb.tabTiming, sb.tabDensity, sb.tabDisplay,
+                sb.appearance.textBoldSwitch, sb.appearance.textSizeSlider, sb.appearance.alphaSlider,
+                sb.appearance.styleNone, sb.appearance.styleShadow, sb.appearance.styleStroke, sb.appearance.styleProjection,
+                sb.appearance.shadowAlphaSlider, sb.appearance.strokeWidthSlider,
+                sb.appearance.projectionOffsetXSlider, sb.appearance.projectionOffsetYSlider, sb.appearance.projectionAlphaSlider,
+                sb.appearance.colorDefault, sb.appearance.colorColorful, sb.appearance.colorGradient,
+                sb.appearance.richStyleSwitch,
+                sb.appearance.richStyleStrengthStatic, sb.appearance.richStyleStrengthLocal, sb.appearance.richStyleStrengthEnhanced,
+                sb.appearance.richStyleRatioSlider,
+                sb.timing.timeOffsetSlider, sb.timing.durationSlider, sb.timing.fixedDurationSlider,
+                sb.density.maxOnScreenSlider, sb.density.scrollAreaSlider, sb.density.scrollGapSlider, sb.density.lineSpacingSlider,
+                sb.density.maxScrollLinesSlider, sb.density.maxTopLinesSlider, sb.density.maxBottomLinesSlider,
+                sb.display.showScrollSwitch, sb.display.showTopSwitch, sb.display.showBottomSwitch,
+                sb.display.showReverseSwitch, sb.display.showPositionedSwitch, sb.display.showSubtitleSwitch, sb.display.showSpecialSwitch
+        };
+        for (View control : controls) {
+            String name = host.getResources().getResourceEntryName(control.getId());
+            assertTrue(name + " must be focusable", control.isFocusable());
+            assertTrue(name + " must be focusableInTouchMode", control.isFocusableInTouchMode());
+        }
+        assertTrue("fontGroup must render chips", sb.appearance.fontGroup.getChildCount() >= 2);
+        for (int i = 0; i < sb.appearance.fontGroup.getChildCount(); i++) {
+            View chip = sb.appearance.fontGroup.getChildAt(i);
+            assertTrue("font chip " + i + " must be focusable", chip.isFocusable());
+            assertTrue("font chip " + i + " must be focusableInTouchMode", chip.isFocusableInTouchMode());
+        }
+    }
+
+    @Test
+    public void settingsTabFocusSyncsCheckedButtonAndResetNavigation() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        DialogDanmakuSettingBinding sb = bindSettings(settings);
+        MaterialButtonToggleGroup tabGroup = (MaterialButtonToggleGroup) sb.tabGroup;
+        View[] tabs = {sb.tabAppearance, sb.tabTiming, sb.tabDensity, sb.tabDisplay};
+        View[] firstControls = {
+                sb.appearance.textBoldSwitch,
+                sb.timing.timeOffsetSlider,
+                sb.density.maxOnScreenSlider,
+                sb.display.showScrollSwitch
+        };
+        assertTrue(sb.tabAppearance.requestFocus());
+        assertEquals(sb.tabAppearance.getId(), tabGroup.getCheckedButtonId());
+        for (int i = 0; i < tabs.length; i++) {
+            if (i > 0) moveIn(sb.getRoot(), View.FOCUS_RIGHT, tabs[i]);
+            assertEquals("tab " + i + " checked id", tabs[i].getId(), tabGroup.getCheckedButtonId());
+            moveIn(sb.getRoot(), View.FOCUS_UP, sb.reset);
+            moveIn(sb.getRoot(), View.FOCUS_DOWN, tabs[i]);
+            moveIn(sb.getRoot(), View.FOCUS_DOWN, firstControls[i]);
+            moveIn(sb.getRoot(), View.FOCUS_UP, tabs[i]);
+        }
+        assertSame(sb.tabDisplay, sb.tabDisplay.focusSearch(View.FOCUS_RIGHT));
+        assertSame(sb.tabAppearance, sb.tabAppearance.focusSearch(View.FOCUS_LEFT));
+    }
+
+    @Test
+    public void settingsHighlightKeepsRowPaddingAndSliderValueReadable() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var ap = bindSettings(settings).appearance;
+        View toggleRow = (View) ap.textBoldSwitch.getParent();
+        View valueRow = (View) ap.alphaValue.getParent();
+        int togglePadding = toggleRow.getPaddingStart();
+        int valuePadding = valueRow.getPaddingEnd();
+        assertTrue(togglePadding > 0 && valuePadding > 0);
+        assertTrue(ap.textBoldSwitch.requestFocus());
+        assertEquals(togglePadding, toggleRow.getPaddingStart());
+        assertTrue(ap.alphaSlider.requestFocus());
+        assertEquals(togglePadding, toggleRow.getPaddingStart());
+        assertEquals(valuePadding, valueRow.getPaddingEnd());
+        assertEquals(com.google.android.material.slider.LabelFormatter.LABEL_GONE, ap.alphaSlider.getLabelBehavior());
+        assertTrue(ap.alphaValue.isShown());
+        assertTrue(ap.textSizeSlider.requestFocus());
+        assertEquals(valuePadding, valueRow.getPaddingEnd());
+    }
+
+    @Test
+    public void settingsAppearanceDpadTraversalCoversEveryStyleColorRichAndFontOption() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        Dialog dialog = show(settings);
+        DialogDanmakuSettingBinding sb = bindSettings(settings);
+        var ap = sb.appearance;
+
+        assertTrue(sb.tabAppearance.requestFocus());
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.textBoldSwitch);
+        assertNotNull("focused switch row should show focus highlight", ((View) ap.textBoldSwitch.getParent()).getForeground());
+        assertSame(ap.textBoldSwitch, ap.textBoldSwitch.focusSearch(View.FOCUS_LEFT));
+        assertSame(ap.textBoldSwitch, ap.textBoldSwitch.focusSearch(View.FOCUS_RIGHT));
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.textSizeSlider);
+        assertNull("unfocused switch row should clear focus highlight", ((View) ap.textBoldSwitch.getParent()).getForeground());
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.textBoldSwitch);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.textSizeSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.alphaSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.styleStroke);
+
+        // Horizontal traversal across all 4 style chips with clamped ends
+        moveIn(sb.getRoot(), View.FOCUS_LEFT, ap.styleShadow);
+        moveIn(sb.getRoot(), View.FOCUS_LEFT, ap.styleNone);
+        assertSame(ap.styleNone, ap.styleNone.focusSearch(View.FOCUS_LEFT));
+        assertTrue(ap.styleNone.performClick());
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.colorDefault);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.styleNone);
+
+        // Shadow style exposes shadowAlphaSlider in both directions
+        moveIn(sb.getRoot(), View.FOCUS_RIGHT, ap.styleShadow);
+        assertTrue(ap.styleShadow.performClick());
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.shadowAlphaSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.colorDefault);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.shadowAlphaSlider);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.styleShadow);
+
+        // Stroke style exposes strokeWidthSlider in both directions
+        moveIn(sb.getRoot(), View.FOCUS_RIGHT, ap.styleStroke);
+        assertTrue(ap.styleStroke.performClick());
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.strokeWidthSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.colorDefault);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.strokeWidthSlider);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.styleStroke);
+
+        // Projection style exposes all 3 projection sliders in both directions
+        moveIn(sb.getRoot(), View.FOCUS_RIGHT, ap.styleProjection);
+        assertSame(ap.styleProjection, ap.styleProjection.focusSearch(View.FOCUS_RIGHT));
+        assertTrue(ap.styleProjection.performClick());
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.projectionOffsetXSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.projectionOffsetYSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.projectionAlphaSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.colorDefault);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.projectionAlphaSlider);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.projectionOffsetYSlider);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.projectionOffsetXSlider);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.styleProjection);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.alphaSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.styleProjection);
+
+        // Color chips + richStyle OFF skips strength & ratio to fontGroup
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.projectionOffsetXSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.projectionOffsetYSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.projectionAlphaSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.colorDefault);
+        assertSame(ap.colorDefault, ap.colorDefault.focusSearch(View.FOCUS_LEFT));
+        moveIn(sb.getRoot(), View.FOCUS_RIGHT, ap.colorColorful);
+        moveIn(sb.getRoot(), View.FOCUS_RIGHT, ap.colorGradient);
+        assertSame(ap.colorGradient, ap.colorGradient.focusSearch(View.FOCUS_RIGHT));
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.richStyleSwitch);
+        assertFalse(ap.richStyleStrengthStatic.isFocusable());
+        assertFalse(ap.richStyleStrengthStatic.isFocusableInTouchMode());
+        assertFalse(ap.richStyleRatioSlider.isFocusable());
+        View defaultFontChip = ap.fontGroup.getChildAt(0);
+        assertTrue(dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)));
+        dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN));
+        assertSame(defaultFontChip, dialog.getCurrentFocus());
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.richStyleSwitch);
+
+        // Turn richStyle ON -> strength chips and ratio slider enter the chain
+        ap.richStyleSwitch.performClick();
+        assertTrue(ap.richStyleSwitch.isChecked());
+        assertTrue(ap.richStyleStrengthLocal.isFocusableInTouchMode());
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.richStyleStrengthLocal);
+        moveIn(sb.getRoot(), View.FOCUS_LEFT, ap.richStyleStrengthStatic);
+        assertSame(ap.richStyleStrengthStatic, ap.richStyleStrengthStatic.focusSearch(View.FOCUS_LEFT));
+        moveIn(sb.getRoot(), View.FOCUS_RIGHT, ap.richStyleStrengthLocal);
+        moveIn(sb.getRoot(), View.FOCUS_RIGHT, ap.richStyleStrengthEnhanced);
+        assertSame(ap.richStyleStrengthEnhanced, ap.richStyleStrengthEnhanced.focusSearch(View.FOCUS_RIGHT));
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, ap.richStyleRatioSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, defaultFontChip);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.richStyleRatioSlider);
+        moveIn(sb.getRoot(), View.FOCUS_UP, ap.richStyleStrengthLocal);
+    }
+
+    @Test
+    public void settingsTimingDensityAndDisplayTraversalSkipsDisabledDensitySliders() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        DialogDanmakuSettingBinding sb = bindSettings(settings);
+
+        // Timing tab
+        assertTrue(sb.tabTiming.requestFocus());
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, sb.timing.timeOffsetSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, sb.timing.durationSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, sb.timing.fixedDurationSlider);
+        assertSame(sb.timing.fixedDurationSlider, sb.timing.fixedDurationSlider.focusSearch(View.FOCUS_DOWN));
+        moveIn(sb.getRoot(), View.FOCUS_UP, sb.timing.durationSlider);
+        moveIn(sb.getRoot(), View.FOCUS_UP, sb.timing.timeOffsetSlider);
+        moveIn(sb.getRoot(), View.FOCUS_UP, sb.tabTiming);
+
+        // Display tab: traverse all 7 switches and disable scroll, reverse, top
+        assertTrue(sb.tabDisplay.requestFocus());
+        View[] displaySwitches = {
+                sb.display.showScrollSwitch, sb.display.showTopSwitch, sb.display.showBottomSwitch,
+                sb.display.showReverseSwitch, sb.display.showPositionedSwitch, sb.display.showSubtitleSwitch,
+                sb.display.showSpecialSwitch
+        };
+        for (View sw : displaySwitches) {
+            moveIn(sb.getRoot(), View.FOCUS_DOWN, sw);
+            assertSame(sw, sw.focusSearch(View.FOCUS_LEFT));
+            assertSame(sw, sw.focusSearch(View.FOCUS_RIGHT));
+        }
+        assertSame(sb.display.showSpecialSwitch, sb.display.showSpecialSwitch.focusSearch(View.FOCUS_DOWN));
+        sb.display.showScrollSwitch.performClick();
+        sb.display.showReverseSwitch.performClick();
+        sb.display.showTopSwitch.performClick();
+        assertFalse(sb.display.showScrollSwitch.isChecked());
+        assertFalse(sb.display.showReverseSwitch.isChecked());
+        assertFalse(sb.display.showTopSwitch.isChecked());
+
+        // Density tab: disabled maxScrollLinesSlider and maxTopLinesSlider are non-focusable and skipped
+        assertTrue(sb.tabDensity.requestFocus());
+        assertFalse(sb.density.maxScrollLinesSlider.isFocusable());
+        assertFalse(sb.density.maxScrollLinesSlider.isFocusableInTouchMode());
+        assertFalse(sb.density.maxTopLinesSlider.isFocusable());
+        assertFalse(sb.density.maxTopLinesSlider.isFocusableInTouchMode());
+        assertTrue(sb.density.maxBottomLinesSlider.isFocusable());
+        assertTrue(sb.density.maxBottomLinesSlider.isFocusableInTouchMode());
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, sb.density.maxOnScreenSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, sb.density.scrollAreaSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, sb.density.scrollGapSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, sb.density.lineSpacingSlider);
+        moveIn(sb.getRoot(), View.FOCUS_DOWN, sb.density.maxBottomLinesSlider);
+        assertSame(sb.density.maxBottomLinesSlider, sb.density.maxBottomLinesSlider.focusSearch(View.FOCUS_DOWN));
+        moveIn(sb.getRoot(), View.FOCUS_UP, sb.density.lineSpacingSlider);
+    }
+
+    private void dispatchOutsideTap(Dialog dialog) {
+        MotionEvent down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 10, 10, 0);
+        MotionEvent up = MotionEvent.obtain(0, 10, MotionEvent.ACTION_UP, 10, 10, 0);
+        try {
+            dialog.dispatchTouchEvent(down);
+            dialog.dispatchTouchEvent(up);
+        } finally {
+            down.recycle();
+            up.recycle();
+        }
+        ShadowLooper.idleMainLooper();
+    }
+
+    private NestedScrollView findScrollView(View view) {
+        for (android.view.ViewParent p = view.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof NestedScrollView) return (NestedScrollView) p;
+        }
+        return null;
+    }
+
     private void assertBackCloses(Dialog dialog) {
         dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
         dialog.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK));
@@ -138,7 +429,12 @@ public class DanmakuDialogFocusTest {
     }
 
     private void move(int direction, View expected) {
-        View focus = binding.getRoot().findFocus();
+        moveIn(binding.getRoot(), direction, expected);
+    }
+
+    private void moveIn(View root, int direction, View expected) {
+        View focus = root.findFocus();
+        assertNotNull("No focused view before moving " + direction, focus);
         assertSame(expected, focus.focusSearch(direction));
         assertTrue(expected.requestFocus());
     }
