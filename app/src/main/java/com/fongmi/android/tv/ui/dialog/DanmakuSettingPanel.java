@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -30,8 +31,10 @@ import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.slider.Slider;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
@@ -69,6 +72,36 @@ final class DanmakuSettingPanel {
     private boolean fontLayoutListenerRegistered;
     private boolean richRatioPending;
     private Runnable pendingEnsureVisible;
+    private static final int SCROLL_SETTLE_DELAY_MS = 100;
+
+    private final Map<View, View[]> focusRegions = new LinkedHashMap<>();
+    @Nullable private NestedScrollView scrollContainer;
+    @Nullable private View scrollContent;
+    private boolean scrollTouchActive;
+    private boolean adjustingScroll;
+    private final Runnable reconcileScrollFocus = this::reconcileScrollFocus;
+    private final Runnable reconcileLayoutFocus = this::reconcileLayoutFocus;
+    private final View.OnTouchListener scrollTouchListener = (view, event) -> {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_MOVE:
+                scrollTouchActive = true;
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                scrollTouchActive = false;
+                scheduleScrollReconcile();
+                break;
+            default:
+                break;
+        }
+        return false;
+    };
+    private final View.OnLayoutChangeListener scrollLayoutListener = (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+        if (released || (left == oldLeft && top == oldTop && right == oldRight && bottom == oldBottom)) return;
+        cancelScrollReconcile();
+        scheduleLayoutReconcile();
+    };
 
     DanmakuSettingPanel(DialogDanmakuSettingBinding binding, @Nullable PlayerManager player) {
         this(binding, player, null);
@@ -119,6 +152,7 @@ final class DanmakuSettingPanel {
         }
         NestedScrollView scrollView = findScrollView();
         if (scrollView != null) clearPendingScroll(scrollView);
+        clearScrollTracking();
         if (listenerRegistered && player != null) {
             listenerRegistered = false;
             player.removeDanmakuTimeOffsetListener(timeOffsetListener);
@@ -414,6 +448,44 @@ final class DanmakuSettingPanel {
         scrollView.setFocusableInTouchMode(false);
         scrollView.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         scrollView.setSmoothScrollingEnabled(false);
+        scrollTouchActive = false;
+        if (scrollContainer != scrollView) {
+            if (scrollContainer != null) {
+                scrollContainer.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) null);
+                scrollContainer.setOnTouchListener(null);
+                scrollContainer.removeOnLayoutChangeListener(scrollLayoutListener);
+            }
+            if (scrollContent != null) scrollContent.removeOnLayoutChangeListener(scrollLayoutListener);
+        }
+        scrollContainer = scrollView;
+        scrollContent = scrollView.getChildCount() > 0 ? scrollView.getChildAt(0) : null;
+        scrollView.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            if (scrollY == oldScrollY || adjustingScroll) return;
+            clearPendingScroll(scrollView);
+            scheduleScrollReconcile();
+        });
+        scrollView.setOnTouchListener(scrollTouchListener);
+        scrollView.removeOnLayoutChangeListener(scrollLayoutListener);
+        scrollView.addOnLayoutChangeListener(scrollLayoutListener);
+        if (scrollContent != null) {
+            scrollContent.removeOnLayoutChangeListener(scrollLayoutListener);
+            scrollContent.addOnLayoutChangeListener(scrollLayoutListener);
+        }
+    }
+
+    private void clearScrollTracking() {
+        if (scrollContainer != null) {
+            scrollContainer.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) null);
+            scrollContainer.setOnTouchListener(null);
+            scrollContainer.removeCallbacks(reconcileScrollFocus);
+            scrollContainer.removeCallbacks(reconcileLayoutFocus);
+            scrollContainer.removeOnLayoutChangeListener(scrollLayoutListener);
+        }
+        if (scrollContent != null) scrollContent.removeOnLayoutChangeListener(scrollLayoutListener);
+        scrollContainer = null;
+        scrollContent = null;
+        scrollTouchActive = false;
+        focusRegions.clear();
     }
 
     @Nullable
@@ -435,6 +507,7 @@ final class DanmakuSettingPanel {
 
     private void styleChoiceChips(ViewGroup group) {
         View topAnchor = topAnchorForGroup(group);
+        focusRegions.entrySet().removeIf(entry -> entry.getKey().getParent() == null);
         for (int i = 0; i < group.getChildCount(); i++) {
             if (!(group.getChildAt(i) instanceof Chip chip)) continue;
             chip.setChipBackgroundColor(FOCUS_FILL);
@@ -442,6 +515,7 @@ final class DanmakuSettingPanel {
             chip.setTextColor(0xFFF5F8FF);
             chip.setCheckedIconTint(ColorStateList.valueOf(0xFFFFFFFF));
             chip.setChipStrokeWidth(ResUtil.dp2px(chip.isFocused() ? 2 : 1));
+            focusRegions.put(chip, new View[]{topAnchor, chip});
             chip.setOnFocusChangeListener((v, focused) -> {
                 chip.setChipStrokeWidth(ResUtil.dp2px(focused ? 2 : 1));
                 if (focused) ensureVisible(topAnchor, chip);
@@ -474,10 +548,11 @@ final class DanmakuSettingPanel {
             // The header already contains the value. A floating label obscures the title at the minimum.
             slider.setLabelBehavior(com.google.android.material.slider.LabelFormatter.LABEL_GONE);
         }
+        View target = control instanceof Slider ? control : row;
+        focusRegions.put(control, new View[]{row, target});
         control.setOnFocusChangeListener((view, focused) -> {
             if (view instanceof Slider slider) tintSliderFocused(slider, focused);
             // A slider's row is its header. Keep it visible, but outline the slider itself.
-            View target = view instanceof Slider ? view : row;
             target.setForeground(focused ? createRowFocusDrawable(target) : null);
             if (focused) ensureVisible(row, target);
         });
@@ -583,10 +658,15 @@ final class DanmakuSettingPanel {
 
     private void snapScrollTo(NestedScrollView scrollView, int targetY) {
         int y = Math.max(0, targetY);
-        // Two immediate 0ms calls force NestedScrollView's <=250ms path to abort any active fling/animation.
-        scrollView.smoothScrollTo(0, y, 0);
-        scrollView.smoothScrollTo(0, y, 0);
-        if (scrollView.getScrollY() != y) scrollView.scrollTo(0, y);
+        adjustingScroll = true;
+        try {
+            // Two immediate 0ms calls force NestedScrollView's <=250ms path to abort any active fling/animation.
+            scrollView.smoothScrollTo(0, y, 0);
+            scrollView.smoothScrollTo(0, y, 0);
+            if (scrollView.getScrollY() != y) scrollView.scrollTo(0, y);
+        } finally {
+            adjustingScroll = false;
+        }
     }
 
     private boolean isDescendantOf(View view, ViewGroup ancestor) {
@@ -594,6 +674,132 @@ final class DanmakuSettingPanel {
             if (parent == ancestor) return true;
         }
         return false;
+    }
+
+    private void scheduleScrollReconcile() {
+        NestedScrollView scroll = scrollContainer;
+        if (scroll == null) return;
+        scroll.removeCallbacks(reconcileScrollFocus);
+        scroll.postDelayed(reconcileScrollFocus, SCROLL_SETTLE_DELAY_MS);
+    }
+
+    private void cancelScrollReconcile() {
+        NestedScrollView scroll = scrollContainer;
+        if (scroll == null) return;
+        scroll.removeCallbacks(reconcileScrollFocus);
+    }
+
+    private void scheduleLayoutReconcile() {
+        NestedScrollView scroll = scrollContainer;
+        if (scroll == null) return;
+        scroll.removeCallbacks(reconcileLayoutFocus);
+        scroll.post(reconcileLayoutFocus);
+    }
+
+    private void reconcileScrollFocus() {
+        if (released || scrollTouchActive) return;
+        NestedScrollView scroll = scrollContainer;
+        if (scroll == null || scroll.getHeight() <= 0 || !(scroll.getChildAt(0) instanceof ViewGroup content)) return;
+        View focused = scroll.findFocus();
+        if (focused == null || focused == scroll || !isDescendantOf(focused, content)) return;
+        View[] region = regionOf(focused);
+        if (region == null || regionInView(content, scroll, region)) return;
+        Rect oldBounds = regionBounds(content, region);
+        if (oldBounds == null) return;
+        int oldCenter = oldBounds.top + oldBounds.height() / 2;
+        List<View> tried = new ArrayList<>();
+        tried.add(focused);
+        while (true) {
+            View best = null;
+            int bestDistance = Integer.MAX_VALUE;
+            boolean touchMode = content.isInTouchMode();
+            for (Map.Entry<View, View[]> entry : focusRegions.entrySet()) {
+                View candidate = entry.getKey();
+                if (tried.contains(candidate) || !canTakeFocus(candidate, touchMode)) continue;
+                View[] candidateRegion = regionOf(candidate);
+                if (candidateRegion == null || !regionInView(content, scroll, candidateRegion)) continue;
+                Rect bounds = regionBounds(content, candidateRegion);
+                if (bounds == null) continue;
+                int center = bounds.top + bounds.height() / 2;
+                int distance = Math.abs(center - oldCenter);
+                if (distance < bestDistance || (distance == bestDistance && best != null && isCheckedChip(candidate) && !isCheckedChip(best))) {
+                    bestDistance = distance;
+                    best = candidate;
+                }
+            }
+            if (best == null) return;
+            if (best.requestFocus()) return;
+            tried.add(best);
+        }
+    }
+
+    private void reconcileLayoutFocus() {
+        if (released) return;
+        NestedScrollView scroll = scrollContainer;
+        if (scroll == null || scroll.getHeight() <= 0 || !(scroll.getChildAt(0) instanceof ViewGroup content)) return;
+        View focused = scroll.findFocus();
+        if (focused == null || focused == scroll || !isDescendantOf(focused, content)) return;
+        View[] region = regionOf(focused);
+        if (region == null || regionInView(content, scroll, region)) return;
+        ensureVisible(region[0], region[1]);
+    }
+
+    private boolean isCheckedChip(View view) {
+        return view instanceof Chip chip && chip.isChecked();
+    }
+
+    private boolean canTakeFocus(View view, boolean touchMode) {
+        if (!view.isEnabled() || !view.isShown() || !view.isFocusable()) return false;
+        if (touchMode && !view.isFocusableInTouchMode()) return false;
+        for (ViewParent parent = view.getParent(); parent instanceof ViewGroup group; parent = parent.getParent()) {
+            if (group.getDescendantFocusability() == ViewGroup.FOCUS_BLOCK_DESCENDANTS) return false;
+        }
+        return true;
+    }
+
+    @Nullable
+    private View[] regionOf(View control) {
+        View[] region = focusRegions.get(control);
+        if (region != null && region.length >= 2) return region;
+        if (!(control.getParent() instanceof ViewGroup parent)) return null;
+        if (control instanceof Slider) {
+            int index = parent.indexOfChild(control);
+            if (index > 0) {
+                View header = parent.getChildAt(index - 1);
+                if (header.getVisibility() == View.VISIBLE) return new View[]{header, control};
+            }
+            return new View[]{control, control};
+        }
+        if (parent instanceof ChipGroup) return new View[]{topAnchorForGroup(parent), control};
+        return new View[]{parent, parent};
+    }
+
+    @Nullable
+    private Rect regionBounds(ViewGroup content, View[] region) {
+        if (region == null || region.length < 2) return null;
+        View topAnchor = region[0];
+        View bottomAnchor = region[1];
+        if (topAnchor == null || bottomAnchor == null) return null;
+        if (!isDescendantOf(topAnchor, content) || !isDescendantOf(bottomAnchor, content)) return null;
+        if (topAnchor.getHeight() <= 0 || bottomAnchor.getHeight() <= 0) return null;
+        Rect topRect = new Rect(0, 0, topAnchor.getWidth(), topAnchor.getHeight());
+        Rect bottomRect = new Rect(0, 0, bottomAnchor.getWidth(), bottomAnchor.getHeight());
+        content.offsetDescendantRectToMyCoords(topAnchor, topRect);
+        content.offsetDescendantRectToMyCoords(bottomAnchor, bottomRect);
+        Rect bounds = new Rect(topRect);
+        bounds.union(bottomRect);
+        return bounds;
+    }
+
+    private boolean regionInView(ViewGroup content, NestedScrollView scroll, View[] region) {
+        if (region == null || region.length < 2) return false;
+        if (!region[0].isShown() || !region[1].isShown()) return false;
+        Rect bounds = regionBounds(content, region);
+        if (bounds == null) return false;
+        int viewport = scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom();
+        if (viewport <= 0) return false;
+        int scrollY = scroll.getScrollY();
+        return bounds.top >= scrollY && bounds.bottom <= scrollY + viewport;
     }
 
     private void updateAppearanceFocusNavigation() {

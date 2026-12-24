@@ -3,15 +3,19 @@ package com.fongmi.android.tv.ui.dialog;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Dialog;
+import android.os.Looper;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.widget.TextView;
 
 import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.DialogFragment;
@@ -26,15 +30,20 @@ import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.DanmakuSettingTest;
 import com.fongmi.android.tv.ui.adapter.DanmakuAdapter;
 import com.google.android.material.button.MaterialButtonToggleGroup;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.chip.ChipGroup;
+import com.google.android.material.slider.Slider;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
+import java.time.Duration;
 import java.util.List;
 
 @RunWith(RobolectricTestRunner.class)
@@ -308,6 +317,187 @@ public class DanmakuDialogFocusTest {
         assertTrue(sb.tabDensity.performClick());
         ShadowLooper.idleMainLooper();
         assertEquals(0, scroll.getScrollY());
+    }
+
+    @Test
+    public void scrollingAwayFromFocusedControlMovesFocusToVisibleControl() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var sb = bindSettings(settings);
+        var ap = sb.appearance;
+        NestedScrollView scroll = findScrollView(ap.alphaSlider);
+        assertNotNull(scroll);
+        assertTrue(ap.styleProjection.performClick());
+        ShadowLooper.idleMainLooper();
+        assertTrue(scroll.getChildAt(0).getHeight() > scroll.getHeight());
+        assertTrue(ap.textSizeSlider.requestFocus());
+        assertRangeInViewImmediate(scroll, (View) ap.textSizeValue.getParent(), ap.textSizeSlider);
+
+        // A touch drag or mouse wheel scroll moves the viewport without moving focus.
+        int maxScroll = scroll.getChildAt(0).getHeight() - scroll.getHeight();
+        scroll.scrollTo(0, maxScroll);
+        assertSame(ap.textSizeSlider, scroll.findFocus());
+        idleFor(250);
+
+        View focus = scroll.findFocus();
+        assertNotNull("scrolled panel must keep a focused control", focus);
+        assertNotSame("focus must leave the offscreen control", ap.textSizeSlider, focus);
+        assertFocusedRegionInView(scroll);
+        assertTrue("the panel must stay where the user scrolled", scroll.getScrollY() > 0);
+    }
+
+    @Test
+    public void scrollThatClipsFocusedRowHeaderMovesFocusToVisibleControl() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var sb = bindSettings(settings);
+        var ap = sb.appearance;
+        NestedScrollView scroll = findScrollView(ap.alphaSlider);
+        assertNotNull(scroll);
+        assertTrue(ap.styleProjection.performClick());
+        ShadowLooper.idleMainLooper();
+        assertTrue(ap.textSizeSlider.requestFocus());
+        View row = (View) ap.textSizeValue.getParent();
+        int rowTop = contentTop(scroll, row);
+
+        scroll.scrollTo(0, rowTop + row.getHeight() / 2);
+        assertSame(ap.textSizeSlider, scroll.findFocus());
+        idleFor(250);
+
+        View focus = scroll.findFocus();
+        assertNotNull(focus);
+        assertNotSame(ap.textSizeSlider, focus);
+        assertFocusedRegionInView(scroll);
+        assertTrue(scroll.getScrollY() >= rowTop + row.getHeight() / 2);
+    }
+
+    @Test
+    public void contentGrowthAboveFocusedControlKeepsItAndHeaderVisible() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var sb = bindSettings(settings);
+        var ap = sb.appearance;
+        NestedScrollView scroll = findScrollView(ap.alphaSlider);
+        assertNotNull(scroll);
+        assertTrue(ap.styleProjection.performClick());
+        ShadowLooper.idleMainLooper();
+        assertTrue(ap.projectionAlphaSlider.requestFocus());
+        ShadowLooper.idleMainLooper();
+        View row = (View) ap.projectionAlphaValue.getParent();
+        assertRangeInViewImmediate(scroll, row, ap.projectionAlphaSlider);
+
+        // Dynamic content above the focused row (extra rows, hint, font re-render) must not push it offscreen.
+        int[] viewport = new int[2];
+        int[] control = new int[2];
+        scroll.getLocationInWindow(viewport);
+        ap.projectionAlphaSlider.getLocationInWindow(control);
+        int viewportBottom = viewport[1] + scroll.getHeight() - scroll.getPaddingBottom();
+        int slack = viewportBottom - (control[1] + ap.projectionAlphaSlider.getHeight());
+        int growth = Math.max(0, slack) + 40;
+
+        View firstRow = (View) ap.textBoldSwitch.getParent();
+        ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) firstRow.getLayoutParams();
+        params.topMargin += growth;
+        firstRow.setLayoutParams(params);
+        idleFor(250);
+
+        assertRangeInViewImmediate(scroll, row, ap.projectionAlphaSlider);
+    }
+
+    @Test
+    public void scrollingAwayFromChipGroupKeepsFocusOnSelectedChip() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var sb = bindSettings(settings);
+        var ap = sb.appearance;
+        NestedScrollView scroll = findScrollView(ap.textSizeSlider);
+        assertNotNull(scroll);
+        ShadowLooper.idleMainLooper();
+        assertTrue(ap.textSizeSlider.requestFocus());
+        ShadowLooper.idleMainLooper();
+        ChipGroup colorGroup = (ChipGroup) ap.colorGradient.getParent();
+        ViewGroup appearance = (ViewGroup) colorGroup.getParent();
+        View colorLabel = appearance.getChildAt(appearance.indexOfChild(colorGroup) - 1);
+        Chip checked = null;
+        for (int i = 0; i < colorGroup.getChildCount(); i++) {
+            if (colorGroup.getChildAt(i) instanceof Chip chip && chip.isChecked()) checked = chip;
+        }
+        assertNotNull("color group must have a selected chip", checked);
+        int maxScroll = scroll.getChildAt(0).getHeight() - scroll.getHeight();
+        int target = Math.max(0, Math.min(maxScroll, contentTop(scroll, colorLabel) - 20));
+        scroll.scrollTo(0, target);
+        assertSame(ap.textSizeSlider, scroll.findFocus());
+        idleFor(250);
+
+        View focus = scroll.findFocus();
+        assertSame("nearest visible option group should keep focus on its selected chip", checked, focus);
+        assertFocusedRegionInView(scroll);
+    }
+
+    private void idleFor(long millis) {
+        ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idleFor(Duration.ofMillis(millis));
+        ShadowLooper.idleMainLooper();
+    }
+
+    private int contentTop(NestedScrollView scroll, View view) {
+        int[] viewport = new int[2];
+        int[] location = new int[2];
+        scroll.getLocationInWindow(viewport);
+        view.getLocationInWindow(location);
+        return location[1] - viewport[1] - scroll.getPaddingTop() + scroll.getScrollY();
+    }
+
+    private void assertFocusedRegionInView(NestedScrollView scroll) {
+        View focus = scroll.findFocus();
+        assertNotNull("focused control must stay inside the scroll view", focus);
+        assertNotNull(scroll.getChildAt(0));
+        assertTrue("focused control must belong to scroll content", isDescendant(focus, scroll.getChildAt(0)));
+        View[] region = regionOf(focus);
+        assertRangeVisibleImmediate(scroll, region[0], region[1]);
+        if (focus instanceof Chip chip) assertTrue("replacement focus must stay on a selected option", chip.isChecked());
+    }
+
+    private View[] regionOf(View control) {
+        if (control instanceof Slider) {
+            ViewGroup parent = (ViewGroup) control.getParent();
+            int index = parent.indexOfChild(control);
+            if (index > 0) {
+                View header = parent.getChildAt(index - 1);
+                if (header.getVisibility() == View.VISIBLE) return new View[]{header, control};
+            }
+            return new View[]{control, control};
+        }
+        if (control.getParent() instanceof ChipGroup group) {
+            ViewGroup parent = (ViewGroup) group.getParent();
+            int index = parent.indexOfChild(group);
+            if (index > 0) {
+                View label = parent.getChildAt(index - 1);
+                if (label instanceof TextView && label.getVisibility() == View.VISIBLE) return new View[]{label, control};
+            }
+            return new View[]{group, control};
+        }
+        View parent = control.getParent() instanceof View view ? view : control;
+        return new View[]{parent, parent};
+    }
+
+    private void assertRangeVisibleImmediate(NestedScrollView scroll, View topAnchor, View bottomAnchor) {
+        int[] viewport = new int[2];
+        int[] header = new int[2];
+        int[] control = new int[2];
+        scroll.getLocationInWindow(viewport);
+        topAnchor.getLocationInWindow(header);
+        bottomAnchor.getLocationInWindow(control);
+        int viewportTop = viewport[1] + scroll.getPaddingTop();
+        int viewportBottom = viewport[1] + scroll.getHeight() - scroll.getPaddingBottom();
+        assertTrue("top anchor clipped above viewport: " + header[1] + " < " + viewportTop, header[1] >= viewportTop);
+        assertTrue("focused control extends below viewport: " + (control[1] + bottomAnchor.getHeight()) + " > " + viewportBottom, control[1] + bottomAnchor.getHeight() <= viewportBottom);
+    }
+
+    private boolean isDescendant(View view, View ancestor) {
+        for (ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent == ancestor) return true;
+        }
+        return false;
     }
 
     private void pressKey(DanmakuSettingDialog.SideSheet settings, int keyCode, View expected) {
