@@ -462,18 +462,21 @@ final class DanmakuSettingPanel {
         }
         control.setOnFocusChangeListener((view, focused) -> {
             if (view instanceof Slider slider) tintSliderFocused(slider, focused);
-            // InsetDrawable as a background replaces XML padding and shifts the entire row.
-            row.setForeground(focused ? createRowFocusDrawable() : null);
-            if (focused) ensureVisible(row, control instanceof Slider ? control : row);
+            // A slider's row is its header. Keep it visible, but outline the slider itself.
+            View target = view instanceof Slider ? view : row;
+            target.setForeground(focused ? createRowFocusDrawable(target) : null);
+            if (focused) ensureVisible(row, target);
         });
     }
 
-    private Drawable createRowFocusDrawable() {
+    private Drawable createRowFocusDrawable(View target) {
         GradientDrawable shape = new GradientDrawable();
         shape.setShape(GradientDrawable.RECTANGLE);
         shape.setCornerRadius(ResUtil.dp2px(8));
-        shape.setColor(0x3B5955A5);
         shape.setStroke(ResUtil.dp2px(2), 0xE6FFFFFF);
+        // Slider margins and focus tints already provide spacing and fill.
+        if (target instanceof Slider) return shape;
+        shape.setColor(0x3B5955A5);
         return new InsetDrawable(shape, ResUtil.dp2px(12), ResUtil.dp2px(1), ResUtil.dp2px(12), ResUtil.dp2px(1));
     }
 

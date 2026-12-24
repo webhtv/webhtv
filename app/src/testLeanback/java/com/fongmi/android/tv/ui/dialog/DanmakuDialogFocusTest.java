@@ -247,11 +247,15 @@ public class DanmakuDialogFocusTest {
         assertTrue(ap.textBoldSwitch.requestFocus());
         assertEquals(togglePadding, toggleRow.getPaddingStart());
         assertTrue(ap.alphaSlider.requestFocus());
+        assertNotNull("focus outline must surround the slider", ap.alphaSlider.getForeground());
+        assertNull("the value header is not a control", valueRow.getForeground());
         assertEquals(togglePadding, toggleRow.getPaddingStart());
         assertEquals(valuePadding, valueRow.getPaddingEnd());
         assertEquals(com.google.android.material.slider.LabelFormatter.LABEL_GONE, ap.alphaSlider.getLabelBehavior());
         assertTrue(ap.alphaValue.isShown());
         assertTrue(ap.textSizeSlider.requestFocus());
+        assertNull("old slider must lose its outline", ap.alphaSlider.getForeground());
+        assertNotNull(ap.textSizeSlider.getForeground());
         assertEquals(valuePadding, valueRow.getPaddingEnd());
     }
 
