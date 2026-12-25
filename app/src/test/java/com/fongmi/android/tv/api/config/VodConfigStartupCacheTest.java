@@ -520,6 +520,20 @@ public class VodConfigStartupCacheTest {
     }
 
     @Test
+    public void emptyLivePlaceholdersDoNotBlockVodOrTriggerLiveSync() throws Exception {
+        JsonObject vod = VodConfig.parseAndValidateVodObject("{sites:[{key:'ok'}],lives:[{}]}");
+        assertTrue(vod.has("sites"));
+        assertTrue(vod.getAsJsonArray("lives").isEmpty());
+
+        JsonObject mixed = VodConfig.parseAndValidateVodObject("{lives:[{},{name:'TV',url:'live.txt'}]}");
+        assertEquals(1, mixed.getAsJsonArray("lives").size());
+        assertEquals("TV", mixed.getAsJsonArray("lives").get(0).getAsJsonObject().get("name").getAsString());
+        assertThrows(IllegalArgumentException.class, () -> VodConfig.parseAndValidateVodObject("{lives:[{},{}]}"));
+        assertThrows(IllegalArgumentException.class, () -> VodConfig.parseAndValidateVodObject("{sites:[{key:'ok'}],lives:[{},1]}"));
+        assertThrows(IllegalArgumentException.class, () -> VodConfig.parseAndValidateVodObject("{sites:[{key:'ok'}],lives:{}}"));
+    }
+
+    @Test
     public void lenientTvBoxConfigWithCommentsRemainsCompatibleWhileInvalidPayloadsStillFail() throws Exception {
         String tvBoxWithComments = "// TVBox comment\n{\n  sites: [{'key': 's1', 'name': 'Site1'}]\n}\n";
         JsonObject parsed = VodConfig.parseAndValidateVodObject(tvBoxWithComments);

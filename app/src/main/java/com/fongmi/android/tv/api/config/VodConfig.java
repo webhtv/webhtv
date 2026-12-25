@@ -591,6 +591,10 @@ public class VodConfig extends BaseConfig {
                         throw new IllegalArgumentException("Invalid lives field");
                     }
                 } else {
+                    // Some TVBox configs use [{}] for no live sources. Do not trigger live sync for placeholders.
+                    if (livesEl.isJsonArray()) {
+                        livesEl.getAsJsonArray().asList().removeIf(item -> item.isJsonObject() && item.getAsJsonObject().isEmpty());
+                    }
                     meaningfulSections += validateObjectArray(livesEl, "lives");
                 }
             }
