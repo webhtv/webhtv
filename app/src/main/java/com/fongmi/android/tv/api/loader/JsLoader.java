@@ -1,6 +1,5 @@
 package com.fongmi.android.tv.api.loader;
 
-import com.fongmi.android.tv.App;
 import com.fongmi.quickjs.crawler.Loader;
 import com.fongmi.quickjs.utils.Module;
 import com.github.catvod.crawler.Spider;
@@ -10,35 +9,44 @@ import java.util.Map;
 
 public class JsLoader {
 
-    private final SpiderRegistry spiders;
+    private final BaseLoader.ScriptSpiders spiders = new BaseLoader.ScriptSpiders("js", com.fongmi.quickjs.crawler.Spider.class);
     private final Loader loader;
     private final Module module;
     private final JarLoader jars;
-    private volatile String recent;
 
     public JsLoader() {
-        this(null, null);
+        this(new Loader());
+    }
+
+    JsLoader(Loader loader) {
+        this(loader, null);
     }
 
     JsLoader(JarLoader jars, JsLoader previous) {
+        this(previous == null ? new Loader() : previous.loader, jars);
+    }
+
+    private JsLoader(Loader loader, JarLoader jars) {
         this.jars = jars;
-        spiders = new SpiderRegistry();
-        loader = previous == null ? new Loader() : previous.loader;
-        module = new Module();
+        this.loader = loader;
+        module = loader == null ? null : new Module();
     }
 
     Runnable retire() {
         Runnable cleanup = spiders.retire();
-        recent = null;
-        return () -> { try { cleanup.run(); } finally { module.clear(); } };
+        return () -> { try { cleanup.run(); } finally { clearModules(); } };
+    }
+
+    Runnable clearNowAndReturnCleanup() { return retire(); }
+
+    protected void clearModules() {
+        if (module != null) module.clear();
     }
 
     public void clear() { retire().run(); }
 
     public void setRecent(String recent) {
-        synchronized (spiders) {
-            if (!spiders.isClosed()) this.recent = recent;
-        }
+        spiders.setRecent(recent);
     }
 
     public java.util.Set<String> activeKeys() {
@@ -46,20 +54,19 @@ public class JsLoader {
     }
 
     public Spider getSpider(String key, String api, String ext, String jar) {
-        return spiders.get(key,
-                () -> loader.spider(api, jars != null ? jars.dex(jar) : BaseLoader.get().dex(jar), module), spider -> {
-                    spider.siteKey = key;
-                    spider.init(App.get(), ext);
-                }, e -> {
-                    SpiderDebug.log("JsLoader", "JS spider init failed: key=%s api=%s", key, api);
-                    SpiderDebug.log("JsLoader", e);
-                    e.printStackTrace();
-                });
+        SpiderCache.Key identity = new SpiderCache.Key(key, api, ext, jar);
+        return spiders.get(identity, () -> createSpider(key, api, ext, jar), e -> {
+            SpiderDebug.log("JsLoader", "JS spider init failed: key=%s api=%s", key, api);
+            SpiderDebug.log("JsLoader", e);
+            e.printStackTrace();
+        });
+    }
+
+    protected Spider createSpider(String key, String api, String ext, String jar) throws Exception {
+        return loader.spider(api, jars != null ? jars.dex(jar) : BaseLoader.get().dex(jar), module);
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {
-        if (recent == null) return null;
-        Spider spider = spiders.getIfPresent(recent);
-        return spider != null ? spider.proxy(params) : null;
+        return spiders.proxy(params);
     }
 }

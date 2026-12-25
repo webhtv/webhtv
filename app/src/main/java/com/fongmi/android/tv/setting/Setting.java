@@ -765,8 +765,38 @@ public class Setting {
     }
 
     public static boolean hasFileAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return Environment.isExternalStorageManager();
-        return ContextCompat.checkSelfPermission(App.get(), Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(App.get(), Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        Context context = App.get();
+        if (context == null) return false;
+        boolean read = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        boolean write = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        int targetSdk = context.getApplicationInfo().targetSdkVersion;
+        return hasFileAccess(Build.VERSION.SDK_INT, targetSdk, isExternalStorageManagerSafe(), read, write, isExternalStorageLegacySafe());
+    }
+
+    public static boolean hasFileAccess(int sdkInt, int targetSdk, boolean externalStorageManager, boolean read, boolean write, boolean legacyStorage) {
+        if (sdkInt >= Build.VERSION_CODES.R) {
+            if (externalStorageManager) return true;
+            return targetSdk < Build.VERSION_CODES.R && read && (write || legacyStorage);
+        }
+        return read && write;
+    }
+
+    private static boolean isExternalStorageManagerSafe() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
+        try {
+            return Environment.isExternalStorageManager();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isExternalStorageLegacySafe() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false;
+        try {
+            return Environment.isExternalStorageLegacy();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static boolean hasFileManager() {

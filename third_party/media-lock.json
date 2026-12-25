@@ -10,6 +10,10 @@
         "sha256": "bee18a1557a67d342a9af9873ef8f317b4201727801127995fcef7dff7186798"
       },
       {
+        "path": "third_party/patches/media3-danmaku-layer-type.patch",
+        "sha256": "df77aa174467128d7e512bba7d536398c9ac56332e850564b8a56af417854c40"
+      },
+      {
         "path": "third_party/patches/media3-danmaku-rich-styles.patch",
         "sha256": "fbdbba8398f4936c6e4ba9e8957f04b8a13f6372d2e174340ef02013af37a58e"
       },
@@ -133,9 +137,9 @@
       },
       {
         "coordinate": "androidx.media3:media3-ui-danmaku:1.11.0-alpha01-fongmi",
-        "aar_sha256": "bb45bf972ef080654ecb6edcda35d923024574b040bde0e91be9addce6d68818",
-        "sources_sha256": "90b64c9a1787b6ec850628eeb9b5508418a44cdc84385463a15df74e97ac1a3e",
-        "reason": "C-DANMAKU-RICH-STYLES-IMPL: retain live/snapshot baseline; native styled scroll layout and motion"
+        "aar_sha256": "aee71157135aa2c5ff725c3fac8ec140c817c1e6a5dc5a1880f9f8024b3b2195",
+        "sources_sha256": "65e17b99c4fd3cffc5536d08526a7c0cea33fcc52a0d4b0b274caee85c262515",
+        "reason": "C-DANMAKU-LAYER-TYPE + C-DANMAKU-RICH-STYLES-IMPL: retain live/snapshot baseline; draw non-shadow text without offscreen layer; native styled scroll layout and motion"
       }
     ],
     "upstream_repo": "https://github.com/FongMi/media.git",

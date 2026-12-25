@@ -1,8 +1,5 @@
 package com.fongmi.android.tv.api.loader;
 
-import android.text.TextUtils;
-
-import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.setting.PreloadSetting;
 import com.fongmi.chaquo.Loader;
 import com.github.catvod.crawler.Spider;
@@ -12,67 +9,71 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class PyLoader {
 
-    private final SpiderRegistry spiders;
+    private final BaseLoader.ScriptSpiders spiders = new BaseLoader.ScriptSpiders("py", com.fongmi.chaquo.Spider.class);
     private final Loader loader;
-    private volatile String recent;
-    private record Revision(Spider spider, String api, String digest) {}
-    private final ConcurrentHashMap<String, Revision> revisions = new ConcurrentHashMap<>();
+    private record Revision(Spider spider, String digest) {}
+    private final ConcurrentHashMap<SpiderCache.Key, Revision> revisions = new ConcurrentHashMap<>();
 
     public PyLoader() {
         this(new Loader());
     }
 
-    PyLoader(PyLoader previous) {
-        this(previous.loader);
+    PyLoader(Loader loader) {
+        this.loader = loader;
     }
 
-    private PyLoader(Loader loader) {
-        spiders = new SpiderRegistry();
-        this.loader = loader;
+    PyLoader successor() {
+        return new PyLoader(loader);
     }
 
     Runnable retire() {
         Runnable cleanup = spiders.retire();
         revisions.clear();
-        recent = null;
         return cleanup;
     }
+
+    Runnable clearNowAndReturnCleanup() { return retire(); }
 
     public void clear() { retire().run(); }
 
     public void setRecent(String recent) {
-        synchronized (spiders) {
-            if (!spiders.isClosed()) this.recent = recent;
-        }
+        spiders.setRecent(recent);
     }
 
     public java.util.Set<String> activeKeys() {
         return spiders.activeKeys();
     }
 
-    public Spider getSpider(String key, String api, String ext) {
-        return spiders.get(key, () -> loader.spider(api, PreloadSetting.isNextEpisodePreload()), spider -> {
-            spider.siteKey = key;
-            spider.init(App.get(), normalizeExt(ext));
-        }, Throwable::printStackTrace);
+    private SpiderCache.Key identity(String key, String api, String ext) {
+        return new SpiderCache.Key(key, api, normalizeExt(ext), null);
     }
 
-    byte[] verifiedPreloadScript(String key, String api) {
-        Spider active = spiders.getIfPresent(key);
+    public Spider getSpider(String key, String api, String ext) {
+        SpiderCache.Key identity = identity(key, api, ext);
+        return spiders.get(identity, () -> createSpider(key, api, identity.ext()), Throwable::printStackTrace);
+    }
+
+    protected Spider createSpider(String key, String api, String ext) throws Exception {
+        return loader.spider(api, PreloadSetting.isNextEpisodePreload());
+    }
+
+    byte[] verifiedPreloadScript(String key, String api, String ext) {
+        SpiderCache.Key identity = identity(key, api, ext);
+        Spider active = spiders.getIfPresent(identity);
         if (!(active instanceof com.fongmi.chaquo.Spider python)) return null;
         byte[] script = loader.verifiedPreloadScript(python, api);
-        Revision revision = script == null ? null : new Revision(active, api, digest(script));
-        if (!spiders.ifActive(key, active, () -> {
-            if (revision == null) revisions.remove(key);
-            else revisions.put(key, revision);
+        Revision revision = script == null ? null : new Revision(active, digest(script));
+        if (!spiders.ifActive(identity, active, () -> {
+            if (revision == null) revisions.remove(identity);
+            else revisions.put(identity, revision);
         })) return null;
         return script;
     }
 
-    String currentPreloadRevision(String key, String api) {
-        Revision revision = revisions.get(key);
-        return revision != null && revision.spider() == spiders.getIfPresent(key) && revision.api().equals(api)
-                ? revision.digest() : null;
+    String currentPreloadRevision(String key, String api, String ext) {
+        SpiderCache.Key identity = identity(key, api, ext);
+        Revision revision = revisions.get(identity);
+        return revision != null && revision.spider() == spiders.getIfPresent(identity) ? revision.digest() : null;
     }
 
     static String digest(byte[] bytes) {
@@ -85,7 +86,7 @@ public class PyLoader {
     }
 
     private String normalizeExt(String ext) {
-        String value = TextUtils.isEmpty(ext) ? "" : ext.trim();
+        String value = ext == null ? "" : ext.trim();
         // Many live Python spiders treat ext as an option object and call .get().
         // TV-style configs commonly express an empty extension as [], which would
         // otherwise deserialize to a list and crash those spiders during init.
@@ -93,8 +94,6 @@ public class PyLoader {
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {
-        if (recent == null) return null;
-        Spider spider = spiders.getIfPresent(recent);
-        return spider != null ? spider.proxy(params) : null;
+        return spiders.proxy(params);
     }
 }

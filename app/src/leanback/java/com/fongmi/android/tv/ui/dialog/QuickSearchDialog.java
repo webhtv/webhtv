@@ -20,6 +20,7 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.databinding.DialogQuickSearchBinding;
 import com.fongmi.android.tv.ui.adapter.QuickAdapter;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -109,37 +110,53 @@ public class QuickSearchDialog extends BaseAlertDialog implements QuickAdapter.O
     }
 
     private void drainPending() {
-        if (adapter == null || binding == null || draining) return;
-        draining = true;
-        binding.recycler.post(this::drainNextBatch);
-    }
-
-    private void drainNextBatch() {
         if (adapter == null || binding == null) {
             draining = false;
             return;
         }
-        if (pending.isEmpty()) {
+        if (draining) return;
+        draining = true;
+        binding.recycler.post(this::drainNextBatch);
+    }
+
+    public int getPendingCountForTest() {
+        return pending.size();
+    }
+
+    private void drainNextBatch() {
+        if (adapter == null || binding == null || !isAdded()) {
+            pending.clear();
             draining = false;
-            updateLoading();
             return;
         }
-        int start = adapter.getItemCount();
-        int count = Math.min(RENDER_BATCH_SIZE, pending.size());
-        List<Vod> items = new ArrayList<>(pending.subList(0, count));
-        pending.subList(0, count).clear();
-        if (start == 0) {
-            binding.loading.setVisibility(View.GONE);
-            binding.recycler.setVisibility(View.VISIBLE);
-        }
-        adapter.addAll(items);
-        if (start == 0 && !firstItemFocused) {
-            firstItemFocused = true;
-            binding.recycler.post(() -> focusPosition(0));
-        }
-        if (pending.isEmpty()) draining = false;
-        else binding.recycler.postDelayed(this::drainNextBatch, 16);
-        updateLoading();
+        RecyclerSafe.run(binding.recycler, () -> {
+            if (adapter == null || binding == null || !isAdded()) {
+                pending.clear();
+                draining = false;
+                return;
+            }
+            if (pending.isEmpty()) {
+                draining = false;
+                updateLoading();
+                return;
+            }
+            int start = adapter.getItemCount();
+            int count = Math.min(RENDER_BATCH_SIZE, pending.size());
+            List<Vod> items = new ArrayList<>(pending.subList(0, count));
+            pending.subList(0, count).clear();
+            if (start == 0) {
+                binding.loading.setVisibility(View.GONE);
+                binding.recycler.setVisibility(View.VISIBLE);
+            }
+            adapter.addAll(items);
+            if (start == 0 && !firstItemFocused) {
+                firstItemFocused = true;
+                binding.recycler.post(() -> focusPosition(0));
+            }
+            if (pending.isEmpty()) draining = false;
+            else binding.recycler.postDelayed(this::drainNextBatch, 16);
+            updateLoading();
+        });
     }
 
     private void updateProgress() {
@@ -155,6 +172,9 @@ public class QuickSearchDialog extends BaseAlertDialog implements QuickAdapter.O
         if (empty) {
             binding.loading.setVisibility(View.VISIBLE);
             binding.recycler.setVisibility(View.GONE);
+        } else {
+            binding.loading.setVisibility(View.GONE);
+            binding.recycler.setVisibility(View.VISIBLE);
         }
     }
 
@@ -178,6 +198,15 @@ public class QuickSearchDialog extends BaseAlertDialog implements QuickAdapter.O
         pending.clear();
         draining = false;
         if (dismissListener != null) dismissListener.onDismiss(dialog);
+    }
+
+    @Override
+    public void onDestroyView() {
+        pending.clear();
+        draining = false;
+        adapter = null;
+        binding = null;
+        super.onDestroyView();
     }
 
     @NonNull

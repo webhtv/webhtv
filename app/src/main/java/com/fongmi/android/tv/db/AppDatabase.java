@@ -25,6 +25,7 @@ import com.fongmi.android.tv.db.dao.LiveDao;
 import com.fongmi.android.tv.db.dao.PlaybackDeleteTombstoneDao;
 import com.fongmi.android.tv.db.dao.SiteDao;
 import com.fongmi.android.tv.db.dao.TrackDao;
+import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.AppBackup;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.Task;
@@ -60,18 +61,24 @@ public abstract class AppDatabase extends RoomDatabase {
     }
 
     public static void backup(com.fongmi.android.tv.impl.Callback callback, AppBackup.Progress progress) {
+        com.fongmi.android.tv.impl.Callback targetCallback = callback != null ? callback : new com.fongmi.android.tv.impl.Callback();
+        if (!Setting.hasFileAccess()) {
+            SpiderDebug.log("backup", "local create skipped reason=no-file-access");
+            App.post(targetCallback::error);
+            return;
+        }
         Task.execute(() -> {
             File file = new File(Path.tv(), AppBackup.fileName());
             try {
                 AppBackup.CreateResult result = AppBackup.create(file, progress);
                 App.post(() -> {
-                    callback.success();
+                    targetCallback.success();
                     if (result.hasWarning()) Notify.show(result.warning);
                 });
                 cleanOld();
             } catch (Exception e) {
                 SpiderDebug.log("backup", "local create failed error=%s", e.getMessage());
-                App.post(callback::error);
+                App.post(targetCallback::error);
             }
         });
     }

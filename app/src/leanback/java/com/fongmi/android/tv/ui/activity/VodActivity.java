@@ -27,6 +27,7 @@ import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.ui.adapter.CategoryPagerAdapter;
 import com.fongmi.android.tv.ui.adapter.TypeAdapter;
 import com.fongmi.android.tv.ui.base.BaseActivity;
+import com.fongmi.android.tv.ui.custom.RecyclerSafe;
 import com.fongmi.android.tv.ui.fragment.FolderFragment;
 import com.fongmi.android.tv.utils.KeyUtil;
 import com.fongmi.android.tv.utils.Notify;
@@ -205,7 +206,10 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
         if (!hasCategory(item, position)) return;
         item.setFilter(!item.getFilter());
         getFragment().toggleFilter(item.getFilter());
-        mAdapter.notifyItemRangeChanged(position, 1);
+        RecyclerSafe.run(mBinding.recycler, () -> {
+            int idx = mAdapter.indexOf(item);
+            if (hasCategory(item, idx)) mAdapter.notifyItemRangeChanged(idx, 1);
+        });
     }
 
     public void closeFilter() {

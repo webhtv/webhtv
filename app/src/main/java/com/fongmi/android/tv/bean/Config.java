@@ -1,7 +1,5 @@
 package com.fongmi.android.tv.bean;
 
-import android.text.TextUtils;
-
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.room.ColumnInfo;
@@ -163,7 +161,7 @@ public class Config {
     }
 
     public void setUrl(String url) {
-        if (!TextUtils.isEmpty(this.url) && !this.url.equals(url)) addSyncAddressAlias(this.url);
+        if (!isEmptyText(this.url) && !this.url.equals(url)) addSyncAddressAlias(this.url);
         this.url = url;
         ensureSyncIdentity();
     }
@@ -174,7 +172,7 @@ public class Config {
     }
 
     public void setSyncIdentity(String value) {
-        syncIdentity = TextUtils.isEmpty(value) ? UUID.randomUUID().toString() : value;
+        syncIdentity = isEmptyText(value) ? UUID.randomUUID().toString() : value;
     }
 
     public List<String> getSyncAddressAliases() {
@@ -182,7 +180,7 @@ public class Config {
         try {
             java.lang.reflect.Type type = TypeToken.getParameterized(List.class, String.class).getType();
             List<String> stored = App.gson().fromJson(syncAddressAliasesJson, type);
-            if (stored != null) for (String alias : stored) if (!TextUtils.isEmpty(alias)) aliases.add(alias);
+            if (stored != null) for (String alias : stored) if (!isEmptyText(alias)) aliases.add(alias);
         } catch (Exception ignored) { }
         return new ArrayList<>(aliases);
     }
@@ -197,17 +195,21 @@ public class Config {
 
     public Config addSyncAddressAliases(List<String> values) {
         LinkedHashSet<String> aliases = new LinkedHashSet<>(getSyncAddressAliases());
-        if (values != null) for (String value : values) if (!TextUtils.isEmpty(value)) aliases.add(value);
+        if (values != null) for (String value : values) if (!isEmptyText(value)) aliases.add(value);
         syncAddressAliasesJson = App.gson().toJson(aliases);
         return this;
     }
 
     private void addSyncAddressAlias(String value) {
-        if (!TextUtils.isEmpty(value)) addSyncAddressAliases(Collections.singletonList(value));
+        if (!isEmptyText(value)) addSyncAddressAliases(Collections.singletonList(value));
     }
 
     private void ensureSyncIdentity() {
-        if (TextUtils.isEmpty(syncIdentity)) syncIdentity = UUID.randomUUID().toString();
+        if (isEmptyText(syncIdentity)) syncIdentity = UUID.randomUUID().toString();
+    }
+
+    private static boolean isEmptyText(String value) {
+        return value == null || value.isEmpty();
     }
 
     public String getJson() {
@@ -303,12 +305,12 @@ public class Config {
     }
 
     public boolean isEmpty() {
-        return TextUtils.isEmpty(getUrl());
+        return isEmptyText(getUrl());
     }
 
     public String getDesc() {
-        if (!TextUtils.isEmpty(getName())) return getName();
-        if (!TextUtils.isEmpty(getUrl())) return getUrl();
+        if (!isEmptyText(getName())) return getName();
+        if (!isEmptyText(getUrl())) return getUrl();
         return "";
     }
 
