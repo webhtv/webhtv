@@ -350,6 +350,35 @@ public class DanmakuDialogFocusTest {
     }
 
     @Test
+    public void dpadDownAfterDragKeepsColorWhenViewportReturnsToOldOffset() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var ap = bindSettings(settings).appearance;
+        NestedScrollView scroll = findScrollView(ap.shadowAlphaSlider);
+        assertNotNull(scroll);
+        assertTrue(ap.styleShadow.performClick());
+        assertTrue(ap.colorGradient.performClick());
+        ShadowLooper.idleMainLooper();
+        assertTrue(ap.styleShadow.requestFocus());
+        scroll.scrollTo(0, contentTop(scroll, ap.shadowAlphaRow) / 3);
+        dragToTop(scroll);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.shadowAlphaSlider);
+        idleFor(250);
+        assertRangeInViewImmediate(scroll, ap.shadowAlphaRow, ap.shadowAlphaSlider);
+        int previousOffset = scroll.getScrollY();
+
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.colorGradient);
+        idleFor(250);
+        assertTrue(scroll.getScrollY() > previousOffset);
+
+        // A late return to the pre-key offset is not another drag. Only the viewport should move.
+        scroll.scrollTo(0, previousOffset);
+        assertSame(ap.colorGradient, scroll.findFocus());
+        idleFor(250);
+        assertRangeInViewImmediate(scroll, sectionLabelBefore(ap.colorChipGroup), ap.colorGradient);
+    }
+
+    @Test
     public void dpadDownFromShadowCancelsPendingTouchReleaseReconcile() {
         DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
         show(settings);
@@ -392,12 +421,25 @@ public class DanmakuDialogFocusTest {
         idleFor(250);
         assertSame(ap.colorGradient, scroll.findFocus());
 
-        scroll.scrollTo(0, 0);
+        dragToTop(scroll);
         idleFor(250);
         View focus = scroll.findFocus();
         assertNotNull(focus);
         assertNotSame(ap.colorGradient, focus);
         assertFocusedRegionInView(scroll);
+    }
+
+    private void dragToTop(NestedScrollView scroll) {
+        assertTrue(scroll.getScrollY() > 0);
+        long start = SystemClock.uptimeMillis();
+        int[] actions = {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP};
+        for (int i = 0; i < actions.length; i++) {
+            float y = scroll.getHeight() * (0.1f + 0.4f * Math.min(i, 2));
+            MotionEvent event = MotionEvent.obtain(start, start + i * 100L, actions[i], 1f, y, 0);
+            scroll.dispatchTouchEvent(event);
+            event.recycle();
+        }
+        assertEquals(0, scroll.getScrollY());
     }
 
     @Test

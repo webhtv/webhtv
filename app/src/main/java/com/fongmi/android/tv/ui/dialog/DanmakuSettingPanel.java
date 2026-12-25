@@ -5,7 +5,6 @@ import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
-import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -74,7 +73,6 @@ final class DanmakuSettingPanel {
     private boolean richRatioPending;
     private Runnable pendingEnsureVisible;
     private static final int SCROLL_SETTLE_DELAY_MS = 100;
-    private static final int DPAD_SCROLL_SETTLE_MS = 200;
 
     private final Map<View, View[]> focusRegions = new LinkedHashMap<>();
     @Nullable private NestedScrollView scrollContainer;
@@ -83,7 +81,6 @@ final class DanmakuSettingPanel {
     private boolean scrollTouchMoved;
     private int scrollAdjustmentDepth;
     @Nullable private View dpadFocusedControl;
-    private long dpadNavigateUptimeMs;
     private final Runnable reconcileScrollFocus = this::reconcileScrollFocus;
     private final Runnable reconcileLayoutFocus = this::reconcileLayoutFocus;
     private final View.OnTouchListener scrollTouchListener = (view, event) -> {
@@ -467,6 +464,7 @@ final class DanmakuSettingPanel {
             if (scrollContainer != null) {
                 scrollContainer.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) null);
                 scrollContainer.setOnTouchListener(null);
+                scrollContainer.setOnGenericMotionListener(null);
                 scrollContainer.removeOnLayoutChangeListener(scrollLayoutListener);
             }
             if (scrollContent != null) scrollContent.removeOnLayoutChangeListener(scrollLayoutListener);
@@ -477,21 +475,22 @@ final class DanmakuSettingPanel {
             if (scrollY == oldScrollY || scrollAdjustmentDepth > 0) return;
             if (scrollTouchActive) {
                 scrollTouchMoved = true;
-                clearDpadNavigation();
-                clearPendingScroll(scrollView);
-                scheduleScrollReconcile();
-                return;
-            }
-            if (shouldKeepDpadFocusAfterScroll(scrollView)) {
+            } else if (dpadFocusedControl != null && v.findFocus() == dpadFocusedControl) {
+                // A late scroll after a key press must reveal its target, not select another row.
                 cancelScrollReconcile();
                 scheduleLayoutReconcile();
                 return;
             }
             clearDpadNavigation();
+            v.removeCallbacks(reconcileLayoutFocus);
             clearPendingScroll(scrollView);
             scheduleScrollReconcile();
         });
         scrollView.setOnTouchListener(scrollTouchListener);
+        scrollView.setOnGenericMotionListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) clearDpadNavigation();
+            return false;
+        });
         scrollView.removeOnLayoutChangeListener(scrollLayoutListener);
         scrollView.addOnLayoutChangeListener(scrollLayoutListener);
         if (scrollContent != null) {
@@ -504,6 +503,7 @@ final class DanmakuSettingPanel {
         if (scrollContainer != null) {
             scrollContainer.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) null);
             scrollContainer.setOnTouchListener(null);
+            scrollContainer.setOnGenericMotionListener(null);
             scrollContainer.removeCallbacks(reconcileScrollFocus);
             scrollContainer.removeCallbacks(reconcileLayoutFocus);
             scrollContainer.removeOnLayoutChangeListener(scrollLayoutListener);
@@ -650,9 +650,8 @@ final class DanmakuSettingPanel {
         NestedScrollView scrollView = findScrollView();
         if (scrollView == null || scrollView.getChildCount() == 0) return;
         cancelScrollReconcile();
-        if (dpadNavigateUptimeMs > 0L && SystemClock.uptimeMillis() - dpadNavigateUptimeMs <= DPAD_SCROLL_SETTLE_MS && bottomAnchor.hasFocus()) {
-            dpadFocusedControl = bottomAnchor;
-        }
+        // Horizontal navigation within a chip group is handled by the framework.
+        if (dpadFocusedControl != null && bottomAnchor.hasFocus()) dpadFocusedControl = scrollView.findFocus();
         scrollIntoView(scrollView, topAnchor, bottomAnchor);
         clearPendingScroll(scrollView);
         pendingEnsureVisible = () -> {
@@ -722,32 +721,11 @@ final class DanmakuSettingPanel {
         scrollTouchActive = false;
         scrollTouchMoved = false;
         dpadFocusedControl = target;
-        dpadNavigateUptimeMs = SystemClock.uptimeMillis();
         cancelScrollReconcile();
     }
 
     private void clearDpadNavigation() {
         dpadFocusedControl = null;
-        dpadNavigateUptimeMs = 0L;
-    }
-
-    private boolean shouldKeepDpadFocusAfterScroll(NestedScrollView scrollView) {
-        if (dpadFocusedControl == null || dpadNavigateUptimeMs <= 0L) return false;
-        if (SystemClock.uptimeMillis() - dpadNavigateUptimeMs > DPAD_SCROLL_SETTLE_MS) return false;
-        View focused = scrollView.findFocus();
-        if (focused == null || focused != dpadFocusedControl) return false;
-        if (!(scrollView.getChildAt(0) instanceof ViewGroup content) || !isDescendantOf(focused, content)) return false;
-        View[] region = regionOf(focused);
-        if (region == null) return false;
-        Rect bounds = regionBounds(content, region);
-        if (bounds == null) return false;
-        int viewport = scrollView.getHeight() - scrollView.getPaddingTop() - scrollView.getPaddingBottom();
-        if (viewport <= 0) return false;
-        int scrollY = scrollView.getScrollY();
-        int maxSettleClip = Math.max(focused.getHeight(), ResUtil.dp2px(48));
-        int topClip = Math.max(0, scrollY - bounds.top);
-        int bottomClip = Math.max(0, bounds.bottom - (scrollY + viewport));
-        return topClip <= maxSettleClip && bottomClip <= maxSettleClip;
     }
 
     private boolean isDescendantOf(View view, ViewGroup ancestor) {
