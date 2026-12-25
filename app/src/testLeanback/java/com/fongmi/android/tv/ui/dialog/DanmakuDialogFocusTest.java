@@ -10,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Dialog;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -317,6 +318,86 @@ public class DanmakuDialogFocusTest {
         assertTrue(sb.tabDensity.performClick());
         ShadowLooper.idleMainLooper();
         assertEquals(0, scroll.getScrollY());
+    }
+
+    @Test
+    public void dpadDownFromShadowKeepsSelectedColorAfterScrollSettles() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var ap = bindSettings(settings).appearance;
+        NestedScrollView scroll = findScrollView(ap.shadowAlphaSlider);
+        assertNotNull(scroll);
+        assertTrue(ap.styleShadow.performClick());
+        assertTrue(ap.colorGradient.performClick());
+        ShadowLooper.idleMainLooper();
+        assertTrue(ap.shadowAlphaSlider.requestFocus());
+        idleFor(250);
+
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.colorGradient);
+        idleFor(32);
+        // A trailing scroll correction clips the chip touch target, not its visible face.
+        int bottom = contentTop(scroll, ap.colorGradient) + ap.colorGradient.getHeight();
+        int viewport = scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom();
+        scroll.scrollTo(0, bottom - viewport - 1);
+        assertEquals(bottom - 1, scroll.getScrollY() + viewport);
+        assertSame(ap.colorGradient, scroll.findFocus());
+        idleFor(250);
+
+        assertRangeInViewImmediate(scroll, sectionLabelBefore(ap.colorChipGroup), ap.colorGradient);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.richStyleSwitch);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.colorGradient);
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_UP, ap.shadowAlphaSlider);
+    }
+
+    @Test
+    public void dpadDownFromShadowCancelsPendingTouchReleaseReconcile() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var ap = bindSettings(settings).appearance;
+        NestedScrollView scroll = findScrollView(ap.shadowAlphaSlider);
+        assertNotNull(scroll);
+        assertTrue(ap.styleShadow.performClick());
+        assertTrue(ap.colorGradient.performClick());
+        ShadowLooper.idleMainLooper();
+        assertTrue(ap.shadowAlphaSlider.requestFocus());
+        idleFor(250);
+
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 20f, 20f, 0);
+        MotionEvent up = MotionEvent.obtain(now, now + 10, MotionEvent.ACTION_UP, 20f, 20f, 0);
+        scroll.dispatchTouchEvent(down);
+        scroll.dispatchTouchEvent(up);
+        down.recycle();
+        up.recycle();
+
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.colorGradient);
+        idleFor(250);
+        assertRangeInViewImmediate(scroll, sectionLabelBefore(ap.colorChipGroup), ap.colorGradient);
+    }
+
+    @Test
+    public void manualScrollAfterDpadDownStillReconcilesFocusWhenScrolledAway() {
+        DanmakuSettingDialog.SideSheet settings = new DanmakuSettingDialog.SideSheet();
+        show(settings);
+        var ap = bindSettings(settings).appearance;
+        NestedScrollView scroll = findScrollView(ap.shadowAlphaSlider);
+        assertNotNull(scroll);
+        assertTrue(ap.styleShadow.performClick());
+        assertTrue(ap.colorGradient.performClick());
+        ShadowLooper.idleMainLooper();
+        assertTrue(ap.shadowAlphaSlider.requestFocus());
+        idleFor(250);
+
+        pressKey(settings, KeyEvent.KEYCODE_DPAD_DOWN, ap.colorGradient);
+        idleFor(250);
+        assertSame(ap.colorGradient, scroll.findFocus());
+
+        scroll.scrollTo(0, 0);
+        idleFor(250);
+        View focus = scroll.findFocus();
+        assertNotNull(focus);
+        assertNotSame(ap.colorGradient, focus);
+        assertFocusedRegionInView(scroll);
     }
 
     @Test
