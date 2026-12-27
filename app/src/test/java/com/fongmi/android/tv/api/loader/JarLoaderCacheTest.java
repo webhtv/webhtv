@@ -9,6 +9,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import com.github.catvod.Proxy;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderNull;
 
@@ -100,6 +101,73 @@ public class JarLoaderCacheTest {
             fos.write(bytes);
         }
         return file;
+    }
+
+    private static final String LOCAL_JAR = "http://127.0.0.1:9979/file/Download/custom_spider.jar";
+
+    private File resolveWithGateway(String spec, File cached, JarLoader.JarDownloader downloader) {
+        int originalPort = Proxy.getPort();
+        try {
+            Proxy.set(9979);
+            return JarLoader.parseAndResolveHttpJar(spec, cached, System.currentTimeMillis(),
+                    u -> "", downloader, Runnable::run);
+        } finally {
+            Proxy.set(originalPort);
+        }
+    }
+
+    @Test
+    public void localGatewayDeletionDoesNotLoadFreshCache() throws Exception {
+        File cached = writeBytes(temp.newFile("spider.jar"), makeJarBytes("old"));
+
+        File resolved = resolveWithGateway(LOCAL_JAR, cached, (url, target) -> { throw new IOException("HTTP 404"); });
+
+        assertNull("Deleted local JAR must not resolve to the cached copy", resolved);
+    }
+
+    @Test
+    public void localGatewayReplacementLoadsNewBytesOnFirstReload() throws Exception {
+        File cached = writeBytes(temp.newFile("spider.jar"), makeStoredJarBytes("v1"));
+        assertTrue(cached.setReadOnly());
+        byte[] updated = makeStoredJarBytes("v2");
+
+        File resolved = resolveWithGateway(LOCAL_JAR, cached, (url, target) -> writeBytes(target, updated));
+
+        assertNotNull(resolved);
+        assertArrayEquals(updated, Files.readAllBytes(resolved.toPath()));
+    }
+
+    @Test
+    public void localGatewayCorruptReplacementCannotFallBackToStagedJar() throws Exception {
+        byte[] old = makeJarBytes("old");
+        File cached = writeBytes(temp.newFile("spider.jar"), old);
+        writeBytes(temp.newFile("spider.jar.next"), makeJarBytes("staged"));
+
+        File resolved = resolveWithGateway(LOCAL_JAR, cached, (url, target) -> writeBytes(target, new byte[8]));
+
+        assertNull(resolved);
+        assertArrayEquals(old, Files.readAllBytes(cached.toPath()));
+    }
+
+    @Test
+    public void localGatewayMustCheckPinAgainstSourceEvenWhenCacheMatches() throws Exception {
+        byte[] old = makeJarBytes("old");
+        File cached = writeBytes(temp.newFile("spider.jar"), old);
+        String pinned = LOCAL_JAR + ";md5;" + JarLoader.md5Hex(cached);
+
+        File resolved = resolveWithGateway(pinned, cached, (url, target) -> writeBytes(target, makeJarBytes("new")));
+
+        assertNull(resolved);
+        assertArrayEquals(old, Files.readAllBytes(cached.toPath()));
+    }
+
+    @Test
+    public void onlyActiveFileGatewayBypassesFreshHttpCache() throws Exception {
+        File cached = writeBytes(temp.newFile("spider.jar"), makeJarBytes("cached"));
+        for (String url : List.of("http://127.0.0.1:9978/file/spider.jar", "http://127.0.0.1:9979/assets/spider.jar",
+                "https://example.com/file/spider.jar")) {
+            assertEquals(url, cached, resolveWithGateway(url, cached, (u, target) -> { throw new IOException(); }));
+        }
     }
 
     @Test
