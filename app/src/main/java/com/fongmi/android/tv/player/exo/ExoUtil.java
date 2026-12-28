@@ -448,7 +448,10 @@ public class ExoUtil {
     }
 
     public static CaptionStyleCompat getCaptionStyle() {
-        return PlayerSetting.isCaption() ? CaptionStyleCompat.createFromCaptionStyle(((CaptioningManager) App.get().getSystemService(Context.CAPTIONING_SERVICE)).getUserStyle()) : new CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null);
+        CaptioningManager.CaptionStyle style = PlayerSetting.getSystemCaptionStyle(App.get());
+        if (style != null) return CaptionStyleCompat.createFromCaptionStyle(style);
+        return new CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, null);
     }
 
     private static DefaultTrackSelector buildTrackSelector(int decode, boolean tunnelingFallbackAttempted) {

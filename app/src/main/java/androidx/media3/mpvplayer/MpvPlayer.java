@@ -7737,11 +7737,9 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
     }
 
     private CaptionStyle captionStyle() {
-        if (!PlayerSetting.isCaption()) return defaultCaptionStyle();
+        CaptioningManager.CaptionStyle style = PlayerSetting.getSystemCaptionStyle(context);
+        if (style == null) return defaultCaptionStyle();
         try {
-            CaptioningManager manager = (CaptioningManager) context.getSystemService(Context.CAPTIONING_SERVICE);
-            CaptioningManager.CaptionStyle style = manager == null ? null : manager.getUserStyle();
-            if (style == null) return defaultCaptionStyle();
             int foreground = style.hasForegroundColor() ? style.foregroundColor : Color.WHITE;
             int background = style.hasBackgroundColor() ? style.backgroundColor : Color.TRANSPARENT;
             int edge = style.hasEdgeColor() ? style.edgeColor : Color.BLACK;

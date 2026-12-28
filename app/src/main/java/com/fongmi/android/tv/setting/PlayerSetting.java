@@ -1,7 +1,11 @@
 package com.fongmi.android.tv.setting;
 
+import android.content.Context;
 import android.content.Intent;
 import android.provider.Settings;
+import android.view.accessibility.CaptioningManager;
+
+import androidx.annotation.Nullable;
 
 import com.fongmi.android.tv.App;
 import com.github.catvod.utils.Prefers;
@@ -313,6 +317,19 @@ public class PlayerSetting {
 
     public static boolean isCaption() {
         return Prefers.getBoolean("caption");
+    }
+
+    /** Android can return a white-on-black preset even when system captions are off. */
+    @Nullable
+    public static CaptioningManager.CaptionStyle getSystemCaptionStyle(Context context) {
+        if (!isCaption()) return null;
+        try {
+            CaptioningManager manager = context.getSystemService(CaptioningManager.class);
+            return manager != null && manager.isEnabled() ? manager.getUserStyle() : null;
+        } catch (RuntimeException ignored) {
+            // A missing or invalid platform preset must not block playback.
+            return null;
+        }
     }
 
     public static void putCaption(boolean caption) {
