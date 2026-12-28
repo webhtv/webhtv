@@ -416,6 +416,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     private boolean detailHealthRecorded;
     private boolean playHealthRecorded;
     private boolean playerKernelSwitchRefreshing;
+    private int kernelRequestGeneration;
     private boolean decodeSwitchRefreshing;
     private int deferredFullscreenOrientation = Configuration.ORIENTATION_UNDEFINED;
     private int mEpisodeSpanCount;
@@ -1601,6 +1602,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void invalidateVodRequests() {
+        invalidateKernelRequest();
         mPlaybackArtwork.clear();
         mArtworkRequestUrl = null;
         mArtworkRequestOwner = null;
@@ -1876,6 +1878,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void getPlayer(Flag flag, Episode episode, SiteApi.PreparedVodPlayer prepared) {
+        invalidateKernelRequest();
         String playFlag = prepareVodEpisodeUi(flag, episode);
         SpiderDebug.log("video-flow", "player start key=%s flag=%s episode=%s url=%s", getKey(), playFlag, episode.getName(), episode.getUrl());
         if (prepared == null) mViewModel.playerContent(getKey(), playFlag, episode.getUrl());
@@ -4705,6 +4708,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     private boolean refreshAndSwitchPlayerKernel(int type) {
         if (playerKernelSwitchRefreshing) return true;
+        int generation = ++kernelRequestGeneration;
         Flag currentFlag = getFlag();
         Episode currentEpisode = getEpisode();
         if (currentFlag == null || currentEpisode == null || TextUtils.isEmpty(currentFlag.getFlag()) || TextUtils.isEmpty(currentEpisode.getUrl())) return false;
@@ -4723,9 +4727,10 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         Task.execute(() -> {
             try {
                 Result result = SiteApi.playerContent(key, flag, episode, nextType);
-                App.post(() -> switchPlayerKernelWithResult(nextType, result, position, speed, repeat, metadata));
+                App.post(() -> switchPlayerKernelWithResult(generation, key, flag, episode, nextType, result, position, speed, repeat, metadata));
             } catch (Throwable e) {
                 App.post(() -> {
+                    if (generation != kernelRequestGeneration || isFinishing() || isDestroyed()) return;
                     playerKernelSwitchRefreshing = false;
                     setPlayerKernel();
                     setDecode();
@@ -4747,14 +4752,38 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         return position;
     }
 
-    private void switchPlayerKernelWithResult(int type, Result result, long position, float speed, boolean repeat, MediaMetadata metadata) {
+    private void invalidateKernelRequest() {
+        kernelRequestGeneration++;
         playerKernelSwitchRefreshing = false;
+    }
+
+    private boolean matchesKernelRequest(int generation, String key, String flag, String episode) {
+        return generation == kernelRequestGeneration && !isFinishing() && !isDestroyed() && !isPlaybackExiting()
+                && service() != null && isOwner() && key.equals(getKey())
+                && mFlagAdapter.getItemCount() > 0 && mEpisodeAdapter.getItemCount() > 0
+                && getFlag() != null && flag.equals(getFlag().getFlag())
+                && getEpisode() != null && episode.equals(getEpisode().getUrl());
+    }
+
+    private void switchPlayerKernelWithResult(int generation, String key, String flag, String episode,
+                                              int type, Result result, long position, float speed, boolean repeat, MediaMetadata metadata) {
+        if (generation != kernelRequestGeneration) return;
+        playerKernelSwitchRefreshing = false;
+        if (!matchesKernelRequest(generation, key, flag, episode)) return;
         if (result == null || result.hasMsg() || result.getRealUrl().isEmpty()) {
             Notify.show(result != null && result.hasMsg() ? result.getMsg() : getString(R.string.error_play_url));
         } else {
             PlayerManager danmakuManager = player();
             String beforeTrace = danmakuManager.getPlaybackTraceId();
-            player().switchPlayer(type, result, getHistoryKey(), metadata, isUseParse(), position, speed, repeat);
+            Runnable refresh = !getPlayId().isEmpty() || mHistory == null ? null : () -> {
+                if (!matchesKernelRequest(generation, key, flag, episode)) return;
+                if (player() != danmakuManager || player().getPlayerType() != type || mHistory == null) return;
+                SpiderDebug.log("video-flow", "switch startup refresh type=%d position=%d", type, position);
+                mHistory.setPosition(position);
+                resetNextEpisodePreload();
+                onRefresh(false);
+            };
+            player().switchPlayer(type, result, getHistoryKey(), metadata, isUseParse(), position, speed, repeat, refresh);
             searchAutoDanmaku(result, danmakuManager, beforeTrace);
         }
         setPlayerKernel();

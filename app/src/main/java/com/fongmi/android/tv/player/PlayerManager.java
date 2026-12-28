@@ -24,6 +24,10 @@ import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
@@ -411,6 +415,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void release() {
+        cancelSwitchStartup();
         timeshift.clear();
         stopSubtitlePlayback();
         translationListeners.clear();
@@ -501,7 +506,66 @@ public class PlayerManager implements ParseCallback {
                         .SHARED_PROFILE_AB_VALIDATION));
     }
 
+    private Runnable switchRefresh;
+    private SwitchStartupGuard switchStartup;
+    private ExoPlayer switchExo;
+    private AnalyticsListener switchLoads;
+
+    private void armSwitchStartup(long timeout) {
+        if (switchRefresh == null) return;
+        if (switchStartup != null || !SwitchStartupGuard.eligible(timeout == Constant.TIMEOUT_PLAY,
+                timeshift.isActive() || player.isCurrentMediaItemLive(), Uri.parse(spec.getUrl()).getScheme())) {
+            cancelSwitchStartup();
+            return;
+        }
+        SwitchStartupGuard guard = new SwitchStartupGuard(SystemClock.elapsedRealtime(), timeout);
+        switchStartup = guard;
+        if (!(player instanceof ExoPlayer exo)) return;
+        switchExo = exo;
+        switchLoads = new AnalyticsListener() {
+            @Override
+            public void onLoadCompleted(EventTime time, LoadEventInfo load, MediaLoadData data) {
+                if (switchStartup != guard || player != exo || exo.isCurrentMediaItemLive()) return;
+                if (data.dataType == C.DATA_TYPE_MANIFEST) guard.manifest(load.elapsedRealtimeMs, load.bytesLoaded);
+                if (data.dataType == C.DATA_TYPE_MEDIA && data.trackType != C.TRACK_TYPE_TEXT) {
+                    guard.media(load.elapsedRealtimeMs, load.bytesLoaded);
+                }
+            }
+        };
+        exo.addAnalyticsListener(switchLoads);
+    }
+
+    private void cancelSwitchStartup() {
+        if (switchStartup != null) {
+            switchStartup.cancel();
+            App.removeCallbacks(runnable);
+        }
+        if (switchExo != null) switchExo.removeAnalyticsListener(switchLoads);
+        switchExo = null;
+        switchLoads = null;
+        switchStartup = null;
+        switchRefresh = null;
+    }
+
+    private boolean handleSwitchTimeout() {
+        if (switchStartup == null) return false;
+        boolean vod = player != null && !player.isCurrentMediaItemLive() && !timeshift.isActive();
+        long remaining = switchStartup.remaining(SystemClock.elapsedRealtime());
+        if (vod && remaining > 0) {
+            SpiderDebug.log("player", "switch startup grace remainingMs=%d", remaining);
+            App.post(runnable, remaining);
+            return true;
+        }
+        Runnable refresh = switchRefresh;
+        boolean retry = switchStartup.takeRetry(vod);
+        cancelSwitchStartup();
+        if (!retry) return false;
+        refresh.run();
+        return true;
+    }
+
     private void onPlaybackTimeout() {
+        if (handleSwitchTimeout()) return;
         completeIjkBufferManagedReload(
                 false, "timeout", SystemClock.elapsedRealtime(), true);
         if (retryLutWarmupByRefresh("timeout")) return;
@@ -1988,6 +2052,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void stop() {
+        cancelSwitchStartup();
         timeshift.clear();
         stopSubtitlePlayback();
         stopNativeAudioSession();
@@ -2078,6 +2143,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void reset() {
+        cancelSwitchStartup();
         App.removeCallbacks(runnable);
         boolean activePlayback = player != null
                 && player.getPlaybackState() == Player.STATE_READY
@@ -2091,6 +2157,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void clear() {
+        cancelSwitchStartup();
         timeshift.clear();
         stopSubtitlePlayback();
         prepareSeq++;
@@ -2335,6 +2402,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void switchPlayer(int type, Result result, String key, MediaMetadata metadata, boolean useParse, long position, float speed, boolean repeat) {
+        switchPlayer(type, result, key, metadata, useParse, position, speed, repeat, null);
+    }
+
+    public void switchPlayer(int type, Result result, String key, MediaMetadata metadata, boolean useParse,
+                             long position, float speed, boolean repeat, @Nullable Runnable refresh) {
         if (engine == null || player == null || result == null || result.hasMsg() || result.getRealUrl().isEmpty()) return;
         timeshift.clear();
         beginIjkRuntimeManualOverride();
@@ -2354,6 +2426,7 @@ public class PlayerManager implements ParseCallback {
         player = engine.getPlayer();
         playWhenReady = wasPlayWhenReady;
         callback.onPlayerRebuild(player, resetVideoSurface);
+        switchRefresh = refresh;
         if (result.needParse() || useParse) {
             pendingSwitchRestore = true;
             pendingSwitchPositionMs = position;
@@ -6431,6 +6504,7 @@ public class PlayerManager implements ParseCallback {
         applyMpvAutoInitialControl();
         logPlaybackRoute();
         if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "setMediaItem timeout=%d notify=%s spec=%s", timeout, notifyPrepare, debugSpec());
+        armSwitchStartup(timeout);
         resetNetworkProtectionSession("new-media");
         App.removeCallbacks(runnable);
         if (reload == null && !preserveDanmaku) setDanmakus(spec.getDanmakus());
@@ -7453,6 +7527,7 @@ public class PlayerManager implements ParseCallback {
 
     @Override
     public void onParseError() {
+        cancelSwitchStartup();
         if (pendingIjkRuntimeFallbackReparse) {
             ijkRuntimeProfileController.onSwitchStartFailed(
                     playbackAutoSession, System.currentTimeMillis());
@@ -7478,6 +7553,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void beginPlaybackTrace(String reason, boolean finishCurrentSession) {
+        cancelSwitchStartup();
         resetSubtitleTranslation();
         if (finishCurrentSession) {
             endPlaybackTelemetrySession("replace-" + reason);
@@ -8907,7 +8983,8 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onPlaybackStateChanged(int state) {
-            if (state != Player.STATE_IDLE) App.removeCallbacks(runnable);
+            if (state == Player.STATE_READY || state == Player.STATE_ENDED) cancelSwitchStartup();
+            if (state != Player.STATE_IDLE && switchStartup == null) App.removeCallbacks(runnable);
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "state=%s spec=%s", stateName(state), debugSpec());
             publishPlaybackAutoContext(state != Player.STATE_IDLE);
             if (state == Player.STATE_READY) {
@@ -9036,6 +9113,7 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onRenderedFirstFrame() {
+            cancelSwitchStartup();
             App.removeCallbacks(mpvVideoOutputRunnable);
             // A rendered video frame proves that the media and video decoder are
             // working even if a slow audio track keeps Exo in BUFFERING briefly.
@@ -9062,6 +9140,7 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onPlayerError(@NonNull PlaybackException e) {
+            cancelSwitchStartup();
             App.removeCallbacks(mpvVideoOutputRunnable);
             if (recoverMpvDecoderInitialization(e)) return;
             App.removeCallbacks(runnable);
