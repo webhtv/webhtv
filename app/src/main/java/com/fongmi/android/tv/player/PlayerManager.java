@@ -9116,6 +9116,13 @@ public class PlayerManager implements ParseCallback {
                     && exo.observeDecoderRuntimeFailure(e);
             if (action == PlayerEngine.ErrorAction.DECODE && retryExoTunnelingFailure(e)) return;
             if (decoderRuntimeObserved && retryExoDecoderRuntimeFailure(e)) return;
+            if (hardDecodeSwitchRetryArmed && engine instanceof ExoPlayerEngine && engine.isHard()
+                    && player != null && !isEmpty() && PlaybackPerformanceSetting.isDecoderFallbackEnabled()
+                    && e.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK
+                    && com.fongmi.android.tv.playback.vod.VodDetailRecovery.isCodecSurfaceFailure(e)) {
+                fallbackToSoftDecode();
+                return;
+            }
             if (action == PlayerEngine.ErrorAction.DECODE && retryHardDecodeSwitch(e)) return;
             if (action == PlayerEngine.ErrorAction.FATAL && retryLocalProxy(e)) return;
             if (retryIjkRuntimeProfileFallback(e, failure, action)) return;

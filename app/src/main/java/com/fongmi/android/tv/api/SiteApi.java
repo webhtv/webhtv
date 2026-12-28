@@ -253,6 +253,7 @@ public class SiteApi {
             String detailContent = site.recent().spider().detailContent(Arrays.asList(id));
             SpiderDebug.log("detail", detailContent);
             Result result = Result.fromJson(detailContent);
+            if (result.getList().isEmpty() && com.fongmi.android.tv.playback.vod.VodDetailRecovery.isDns(detailContent)) result.markDetailDnsFailure();
             Source.get().parse(result.getVod().setFlags());
             return result;
         } else {

@@ -1280,6 +1280,10 @@
     <string name="error_play_flag">No flag data</string>
     <string name="error_play_timeout">Timed out</string>
     <string name="error_play_tvbus">Error code: <xliff:g name="name">%s</xliff:g></string>
+    <string name="error_detail_no_episodes">No episodes are available from this source. Retry or change source.</string>
+    <string name="error_detail_dns">The source address could not be resolved. Retry or change source.</string>
+    <string name="error_detail_request">Could not load details from this source. Retry or change source.</string>
+    <string name="play_detail_recovering">Looking for another source…</string>
     <string name="error_detail">No play data</string>
     <string name="error_empty">Nothing here 👀</string>
 

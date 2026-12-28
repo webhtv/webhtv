@@ -95,6 +95,7 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.playback.vod.VodArtworkState;
+import com.fongmi.android.tv.playback.vod.VodDetailRecovery;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.player.exo.NextEpisodePreload;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
@@ -754,6 +755,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         invalidateVodRequests();
         mBinding.swipeLayout.setRefreshing(true);
         saveHistory();
+        retireOwnedPlayback();
         if (TextUtils.isEmpty(intent.getStringExtra("playId"))) clearPlayId();
         if (TextUtils.isEmpty(intent.getStringExtra("mark"))) getIntent().removeExtra("mark");
         getIntent().putExtras(intent);
@@ -1405,6 +1407,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mPendingPlayerResult = null;
         SpiderDebug.log("video-flow", "detail start key=%s id=%s name=%s", getKey(), getId(), getName());
         boolean preservePlayback = mRestoringConfigurationPlayback && service() != null && !player().isEmpty();
+        beginDetailRequest(preservePlayback);
         mViewModel.detailContent(getKey(), getId(), !preservePlayback);
     }
 
@@ -1610,7 +1613,80 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         }
     }
 
+    private boolean awaitingDetail;
+    private boolean detailFailed;
+
+    private void beginDetailRequest(boolean preserve) {
+        mViewModel.cancelDetailRecovery();
+        App.removeCallbacks(mR4);
+        awaitingDetail = !preserve;
+        detailFailed = false;
+        if (preserve) return;
+        mVodEpisodeQueue.cancel();
+        hideError();
+        retireOwnedPlayback();
+    }
+
+    private void retireOwnedPlayback() {
+        if (service() != null && isOwner() && !player().isEmpty()) {
+            player().stop();
+            player().clear();
+        }
+    }
+
+    private boolean recoverMissingDetail(Result result) {
+        if (!awaitingDetail) return false;
+        awaitingDetail = false;
+        Vod item = result.getList().isEmpty() ? null : result.getVod();
+        if (!getPlayId().isEmpty()
+                || SiteApi.PUSH.equals(getKey()) || getId().isEmpty() || getId().startsWith("msearch:")
+                || (item != null && (item.isAction() || item.isFolder()))) return false;
+        if (VodDetailRecovery.prepareMedia(item)) return false;
+        boolean dns = result.isDetailDnsFailure() || VodDetailRecovery.isDns(result.getMsg());
+        if (!dns && result.hasMsg() && item == null) return false;
+        int message = dns ? R.string.error_detail_dns
+                : item == null ? R.string.error_detail_request : R.string.error_detail_no_episodes;
+        detailFailed = true;
+        String key = getKey();
+        String id = getId();
+        String name = getName().trim();
+        if (name.isEmpty() && item != null) name = item.getName().trim();
+        if (mFlagAdapter != null) mFlagAdapter.addAll(java.util.Collections.emptyList());
+        if (mEpisodeAdapter != null) mEpisodeAdapter.addAll(java.util.Collections.emptyList());
+        mBinding.name.setText(name);
+        mBinding.progressLayout.showContent();
+        if (!VodDetailRecovery.canSearch(PlayerSetting.isAutoChange(), getSite().isChangeable(),
+                name, getPlayId(), getMark()) || isFromCollect()) {
+            showError(getString(message));
+            return true;
+        }
+        showProgress();
+        Notify.show(R.string.play_detail_recovering);
+        mViewModel.recoverDetail(key, id, name, item == null ? "" : item.getYear(), (candidate, detail) -> {
+            if (isFinishing() || isDestroyed() || isPlaybackExiting() || isRedirect()
+                    || !detailFailed || !key.equals(getKey()) || !id.equals(getId())) return;
+            if (candidate == null || !PlayerSetting.isAutoChange() || !getSite().isChangeable()) {
+                showError(getString(message));
+                return;
+            }
+            detailFailed = false;
+            getDetail(candidate, detail);
+        });
+        return true;
+    }
+
+    private boolean retryMissingDetail() {
+        if (!detailFailed) return awaitingDetail;
+        showProgress();
+        getDetail();
+        return true;
+    }
+
     private void getDetail(Vod item) {
+        getDetail(item, null);
+    }
+
+    private void getDetail(Vod item, Result verified) {
         mPendingExplicitEpisodeHistoryMatch = false;
         invalidateVodRequests();
         invalidateAutoDanmaku();
@@ -1619,6 +1695,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         mViewModel.stopPlayer();
         if (!isAutoMode()) mViewModel.stopSearch();
         saveHistory();
+        retireOwnedPlayback();
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("pic", item.getPic());
         getIntent().putExtra("id", item.getId());
@@ -1637,7 +1714,12 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
             player().reset();
             player().stop();
         }
-        getDetail();
+        if (verified == null) getDetail();
+        else {
+            detailStartTime = System.currentTimeMillis();
+            detailHealthRecorded = false;
+            setDetail(verified);
+        }
     }
 
     private void setDetail(Result result) {
@@ -1646,6 +1728,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
         SpiderDebug.log("video-flow", "detail finish cost=%dms empty=%s msg=%s", cost, result.getList().isEmpty(), result.getMsg());
         recordDetailHealth(result, cost);
         mBinding.swipeLayout.setRefreshing(false);
+        if (recoverMissingDetail(result)) return;
         if (result.getList().isEmpty()) setEmpty(result.hasMsg());
         else setDetail(result.getVod());
         Notify.show(result.getMsg());
@@ -4445,6 +4528,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void onReplay() {
+        if (retryMissingDetail()) return;
         mHistory.setPosition(C.TIME_UNSET);
         if (player().isEmpty()) onRefresh();
         else player().setMediaItem();
@@ -4455,6 +4539,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void onRefresh(boolean savePrevious) {
+        if (retryMissingDetail()) return;
         if (!getPlayId().isEmpty()) {
             mPendingExplicitEpisodeHistoryMatch = false;
             showMissingEpisodeError(R.string.error_episode_not_found);
@@ -4488,6 +4573,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void onDecode() {
+        if (retryMissingDetail()) return;
         if (refreshAndSwitchDecode()) return;
         mClock.setCallback(null);
         clearLyrics();
@@ -4607,6 +4693,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void switchPlayerKernel(int type) {
+        if (retryMissingDetail()) return;
         if (refreshAndSwitchPlayerKernel(type)) return;
         mClock.setCallback(null);
         clearLyrics();
@@ -4687,6 +4774,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
     }
 
     private void onSwipeRefresh() {
+        if (retryMissingDetail()) return;
         if (mBinding.progressLayout.isEmpty()) getDetail();
         else onRefresh();
     }
@@ -7289,6 +7377,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     @Override
     protected void onDestroy() {
+        if (mViewModel != null) mViewModel.cancelDetailRecovery();
         AudioMiniSession.INSTANCE.clear(this);
         resetNextEpisodePreload();
         mDanmakuRetired = true;

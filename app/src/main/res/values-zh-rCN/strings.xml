@@ -1277,6 +1277,10 @@
     <string name="error_play_flag">暂无线路数据</string>
     <string name="error_play_timeout">连接超时</string>
     <string name="error_play_tvbus">错误代码：<xliff:g name="name">%s</xliff:g></string>
+    <string name="error_detail_no_episodes">当前来源没有可播放的剧集，请重试或换源</string>
+    <string name="error_detail_dns">片源域名解析失败，请重试或换源</string>
+    <string name="error_detail_request">片源详情加载失败，请重试或换源</string>
+    <string name="play_detail_recovering">正在查找其他可用来源…</string>
     <string name="error_detail">暂无播放数据</string>
     <string name="error_empty">这里什麽都没有 👀</string>
 
