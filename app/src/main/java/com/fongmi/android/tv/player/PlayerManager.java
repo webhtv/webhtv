@@ -945,7 +945,7 @@ public class PlayerManager implements ParseCallback {
         resetSubtitleTranslation();
         releaseSubtitles();
         if (!(engine instanceof MpvPlayerEngine)) return;
-        mpvDv5Playback.reset();
+        mpvDv5Playback.beginItem();
         if (engine.isHard()) mpvSoftwareFallback.restoreHardwareForNewItem();
         mpvSoftwareFallback.beginItem();
     }
@@ -1735,6 +1735,7 @@ public class PlayerManager implements ParseCallback {
                 "apply request reason=%s requested=%.3f current=%.3f user=%.3f state=%d playing=%s loading=%s",
                 reason, speed, current, userPlaybackSpeed, player.getPlaybackState(), player.isPlaying(), player.isLoading()));
         if (Math.abs(current - speed) < 0.001f) return;
+        if (player instanceof MpvPlayer) mpvDv5Playback.reset();
         player.setPlaybackParameters(player.getPlaybackParameters().withSpeed(speed));
         logNetworkGuard(String.format(java.util.Locale.US,
                 "apply result reason=%s requested=%.3f actual=%.3f", reason, speed, player.getPlaybackParameters().speed));
@@ -5673,6 +5674,7 @@ public class PlayerManager implements ParseCallback {
                 && engine instanceof MpvPlayerEngine;
         if (restoreHardware) engine.setDecode(PlayerEngine.HARD);
         mpvSoftwareFallback.beginItem();
+        mpvDv5Playback.beginItem();
         resetMpvOutputEvaluationState();
         mpvSurfaceFallbackTried = false;
         List<Track> persistedTracks = Track.find(getKey());
@@ -7742,13 +7744,20 @@ public class PlayerManager implements ParseCallback {
             mpvDv5Playback.reset();
             return;
         }
-        if (mpvDv5Playback.overloaded(prepareSeq, nativeMpv.videoRecoveryInterruption(),
+        var action = mpvDv5Playback.evaluate(prepareSeq, nativeMpv.videoRecoveryInterruption(),
                 SystemClock.elapsedRealtime(), nativeMpv.observedVideoRecoveryPositionMs(),
-                timing.outputDroppedFrames(), timing.avSyncSeconds())) {
+                timing.outputDroppedFrames(), timing.avSyncSeconds(),
+                timing.contentFrameRate(), timing.displayFrameRate());
+        if (action == MpvDv5PlaybackPolicy.Action.STOP_DRIFT) {
             PlaybackTrace.log("dv5-output", playbackTrace.current(),
                     "software overload vo=%s outputDrops=%d avSyncMs=%d", vo,
                     timing.outputDroppedFrames(), Math.round(timing.avSyncSeconds() * 1000));
             reportDv5Error(R.string.error_play_dv5_overload);
+        } else if (action == MpvDv5PlaybackPolicy.Action.WARN_DROPS) {
+            PlaybackTrace.log("dv5-output", playbackTrace.current(),
+                    "heavy drops vo=%s outputDrops=%d avSyncMs=%d", vo,
+                    timing.outputDroppedFrames(), Math.round(timing.avSyncSeconds() * 1000));
+            Notify.show(R.string.play_dv5_heavy_drops);
         }
     }
 
