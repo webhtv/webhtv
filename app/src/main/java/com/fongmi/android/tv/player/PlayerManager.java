@@ -506,6 +506,7 @@ public class PlayerManager implements ParseCallback {
                         .SHARED_PROFILE_AB_VALIDATION));
     }
 
+    private boolean vodStartupPending;
     private Runnable switchRefresh;
     private SwitchStartupGuard switchStartup;
     private ExoPlayer switchExo;
@@ -536,6 +537,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void cancelSwitchStartup() {
+        if (vodStartupPending) {
+            vodStartupPending = false;
+            App.removeCallbacks(runnable);
+        }
         if (switchStartup != null) {
             switchStartup.cancel();
             App.removeCallbacks(runnable);
@@ -6237,6 +6242,7 @@ public class PlayerManager implements ParseCallback {
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         prepareMpvOutputForNewItem();
         beginPlaybackTrace("start", false);
+        vodStartupPending = PlaybackStartupPolicy.isVodRequest(spec.getKey());
         this.playWhenReady = playWhenReady;
         retry = 0;
         localProxyRetry = 0;
@@ -6268,6 +6274,7 @@ public class PlayerManager implements ParseCallback {
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
         prepareMpvOutputForNewItem();
         beginPlaybackTrace("parse", false);
+        vodStartupPending = PlaybackStartupPolicy.isVodRequest(spec.getKey());
         this.playWhenReady = playWhenReady;
         retry = 0;
         localProxyRetry = 0;
@@ -6503,7 +6510,11 @@ public class PlayerManager implements ParseCallback {
         applyIjkAutoInitialControl();
         applyMpvAutoInitialControl();
         logPlaybackRoute();
-        if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "setMediaItem timeout=%d notify=%s spec=%s", timeout, notifyPrepare, debugSpec());
+        long prepareTimeout = PlaybackStartupPolicy.prepareTimeoutMs(timeout,
+                vodStartupPending && reload == null && !timeshift.isActive() && switchRefresh == null,
+                Uri.parse(spec.getUrl()).getScheme());
+        vodStartupPending = prepareTimeout != timeout;
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "setMediaItem timeout=%d notify=%s spec=%s", prepareTimeout, notifyPrepare, debugSpec());
         armSwitchStartup(timeout);
         resetNetworkProtectionSession("new-media");
         App.removeCallbacks(runnable);
@@ -6527,7 +6538,8 @@ public class PlayerManager implements ParseCallback {
         schedulePlaybackTelemetry();
         scheduleMpvAutoOutputEvaluation();
         startNativeAudioSession(playWhenReady);
-        App.post(runnable, timeout);
+        // BUFFERING may be delivered synchronously inside start or later on the application looper.
+        if (prepareTimeout == timeout || vodStartupPending) App.post(runnable, prepareTimeout);
         if (notifyPrepare) callback.onPrepare();
     }
 
@@ -8984,7 +8996,7 @@ public class PlayerManager implements ParseCallback {
         @Override
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) cancelSwitchStartup();
-            if (state != Player.STATE_IDLE && switchStartup == null) App.removeCallbacks(runnable);
+            if (state != Player.STATE_IDLE && switchStartup == null && !vodStartupPending) App.removeCallbacks(runnable);
             if (SpiderDebug.isEnabled()) SpiderDebug.log("player", "state=%s spec=%s", stateName(state), debugSpec());
             publishPlaybackAutoContext(state != Player.STATE_IDLE);
             if (state == Player.STATE_READY) {
