@@ -96,8 +96,7 @@ public class ExoDv5GpuMappingPolicyTest {
                 .drmProtected(true)
                 .rendererAvailable(true)
                 .probePassed(true)
-                .experimentEnabled(true)
-                .legacyFallbackAllowed(true));
+                .experimentEnabled(true));
 
         assertBlocked(
                 decision, ExoDv5GpuMappingPolicy.Reason.DRM_REQUIRES_SECURE_OUTPUT);
@@ -123,20 +122,8 @@ public class ExoDv5GpuMappingPolicyTest {
     }
 
     @Test
-    public void legacyFallbackIsExplicitAndRetainsGpuBlockReason() {
-        ExoDv5GpuMappingPolicy.Decision allowed = decide(input()
-                .legacyFallbackAllowed(true));
-        ExoDv5GpuMappingPolicy.Decision rejected = decide(input());
-
-        assertRoute(
-                allowed,
-                ExoDv5GpuMappingPolicy.Route.LEGACY_HDR10_FALLBACK,
-                ExoDv5GpuMappingPolicy.Reason.LEGACY_HDR10_FALLBACK_ALLOWED);
-        assertEquals(
-                ExoDv5GpuMappingPolicy.Reason.EXPERIMENT_DISABLED,
-                allowed.gpuBlockReason());
-        assertBlocked(
-                rejected, ExoDv5GpuMappingPolicy.Reason.EXPERIMENT_DISABLED);
+    public void blockedGpuMappingCannotFallBackToUnconvertedHdr10() {
+        assertBlocked(decide(input()), ExoDv5GpuMappingPolicy.Reason.EXPERIMENT_DISABLED);
     }
 
     @Test
@@ -183,7 +170,6 @@ public class ExoDv5GpuMappingPolicyTest {
         private boolean probePassed;
         private boolean experimentEnabled;
         private boolean tunneling;
-        private boolean legacyFallbackAllowed;
 
         InputBuilder profile5(boolean value) {
             profile5 = value;
@@ -240,11 +226,6 @@ public class ExoDv5GpuMappingPolicyTest {
             return this;
         }
 
-        InputBuilder legacyFallbackAllowed(boolean value) {
-            legacyFallbackAllowed = value;
-            return this;
-        }
-
         ExoDv5GpuMappingPolicy.Input build() {
             return new ExoDv5GpuMappingPolicy.Input(
                     profile5,
@@ -257,8 +238,7 @@ public class ExoDv5GpuMappingPolicyTest {
                     rendererAvailable,
                     probePassed,
                     experimentEnabled,
-                    tunneling,
-                    legacyFallbackAllowed);
+                    tunneling);
         }
     }
 }

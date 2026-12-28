@@ -31,12 +31,6 @@ final class ExoDv5GpuMappingPolicy {
         if (gpuBlockReason == Reason.NONE) {
             return selected(Route.GPU_MAPPING, Reason.GPU_MAPPING_ELIGIBLE);
         }
-        if (!safe.drmProtected() && safe.legacyHdr10FallbackAllowed()) {
-            return new Decision(
-                    Route.LEGACY_HDR10_FALLBACK,
-                    Reason.LEGACY_HDR10_FALLBACK_ALLOWED,
-                    gpuBlockReason);
-        }
         return new Decision(Route.UNSUPPORTED, gpuBlockReason, gpuBlockReason);
     }
 
@@ -77,7 +71,6 @@ final class ExoDv5GpuMappingPolicy {
         NATIVE_DOLBY_VISION,
         CODEC_TONE_MAP,
         GPU_MAPPING,
-        LEGACY_HDR10_FALLBACK,
         UNSUPPORTED
     }
 
@@ -93,8 +86,7 @@ final class ExoDv5GpuMappingPolicy {
         TUNNELING_UNSUPPORTED,
         HEVC_DECODER_UNAVAILABLE,
         RENDERER_UNAVAILABLE,
-        VULKAN_AHB_PROBE_FAILED,
-        LEGACY_HDR10_FALLBACK_ALLOWED
+        VULKAN_AHB_PROBE_FAILED
     }
 
     record Input(
@@ -108,8 +100,7 @@ final class ExoDv5GpuMappingPolicy {
             boolean independentRendererAvailable,
             boolean vulkanAhbProbePassed,
             boolean experimentalGpuMappingEnabled,
-            boolean tunnelingRequested,
-            boolean legacyHdr10FallbackAllowed) {
+            boolean tunnelingRequested) {
 
         static Input unsupported() {
             return new Input(
@@ -118,7 +109,6 @@ final class ExoDv5GpuMappingPolicy {
                     false,
                     false,
                     0,
-                    false,
                     false,
                     false,
                     false,

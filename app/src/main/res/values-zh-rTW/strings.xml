@@ -1237,6 +1237,8 @@
     <string name="error_play_mpv_hls_unsupported">MPV 播放此 HLS 失敗，請手動切換播放器或更換線路</string>
     <string name="error_play_mpv_load_failed">MPV 載入媒體失敗，請檢查網路或更換線路</string>
     <string name="error_play_mpv_network_failed">MPV 網路載入失敗，請檢查網路、請求頭或更換線路</string>
+    <string name="error_play_dv5_unsupported">目前的播放器無法正確顯示杜比視界 Profile 5，請切換至 MPV、選擇 HDR10 或 SDR 片源，或使用外部播放器。</string>
+    <string name="error_play_dv5_overload">目前裝置播放杜比視界 Profile 5 持續掉幀、音畫不同步。請選擇較低解析度、HDR10 或 SDR 片源，或使用外部播放器。</string>
     <string name="error_play_mpv_drm_unsupported">MPV 不支援此 DRM 保護媒體，請手動切換播放器或更換線路</string>
     <string name="error_play_mpv_unexpected_image">MPV 載入到了圖片而不是影片，請更換線路</string>
     <string name="error_play_mpv_no_av">MPV 沒有讀取到可播放的音視訊資料</string>

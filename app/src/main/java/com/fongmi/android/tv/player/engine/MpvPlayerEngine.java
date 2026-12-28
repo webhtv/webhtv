@@ -344,6 +344,11 @@ public class MpvPlayerEngine implements PlayerEngine {
         return VodAdvanceResult.STARTED;
     }
 
+    /** A renderer restart must not detach a prepared or queued VOD. */
+    public boolean hasProtectedVodOutput() {
+        return vodOwnership.active != null || vodOwnership.pending != null;
+    }
+
     public boolean hasProtectedVodLease(PlaySpec target) {
         return vodOwnership.active != null && vodOwnership.active.spec() == target;
     }

@@ -19,11 +19,12 @@ public class ExoDolbyVisionFallbackPolicyTest {
     }
 
     @Test
-    public void dv5FallbackRemainsAvailable() {
-        Format dv5 = dolbyVision("dvhe.05.06");
-
-        assertTrue(ExoUtil.shouldUseDolbyVisionHdr10Fallback(dv5, true));
-        assertTrue(ExoUtil.shouldUseDolbyVisionHdr10Fallback(dv5, false));
+    public void profile5NeverUsesAnUnmappedHdr10BaseLayer() {
+        for (String codec : new String[]{"dvhe.05.08", "dvh1.05.06", "dvhe.05.06"}) {
+            Format dv5 = dolbyVision(codec);
+            assertFalse(codec, ExoUtil.shouldUseDolbyVisionHdr10Fallback(dv5, true));
+            assertFalse(codec, ExoUtil.shouldUseDolbyVisionHdr10Fallback(dv5, false));
+        }
     }
 
     private static Format dolbyVision(String codecs) {
