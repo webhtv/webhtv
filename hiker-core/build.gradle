@@ -1,0 +1,26 @@
+plugins {
+    alias libs.plugins.android.library
+}
+
+android {
+    namespace 'com.fongmi.hiker'
+    compileSdk libs.versions.compileSdk.get().toInteger()
+
+    defaultConfig {
+        minSdk libs.versions.minSdk.get().toInteger()
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+dependencies {
+    implementation libs.jsoup
+    implementation libs.rhino
+    implementation libs.okhttp
+    implementation 'androidx.annotation:annotation:1.9.1'
+    api 'com.alibaba:fastjson:1.2.83'
+}

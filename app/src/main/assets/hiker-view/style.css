@@ -1,0 +1,1265 @@
+/*
+ * 海阔视图的排版层。
+ *
+ * 列数用 60 格：海阔的 col_type 有 1/2/3/4/5 列四种排布，60 是 1、2、3、4、5 的公倍数，
+ * 一格 span=60/列数 就能整除（5 列=12、4 列=15、3 列=20、2 列=30、独占=60），
+ * 与海阔 GridLayoutManager(spanCount=12) 的「顺序流式打包」行为一致：
+ * 连续同类条目自然拼成一行，跨类型也能拼，不需要前端自己攒行。
+ */
+
+:root {
+    --cols: 60;
+    /* 故意不写 color-scheme：深浅两套颜色全由下面的变量画（深色默认，浅色见 html.theme-light）。
+     * 声明配色方案会把内核拉进来替我们决定深浅（实测声明 dark/only light 后都出现过整页反色），
+     * 2003 版（网页端实测正常）就没有这行。App 端的 WebView 强制深色由主题
+     * android:forceDarkAllowed=false 处理，不靠页面声明。 */
+    /* 深色是默认；浅色由 html.theme-light 覆盖同一组变量。
+     * 数值直接取自 APK 的 values/colors.xml 与 values-night/colors.xml（夜间只覆盖了 7 个颜色，
+     * 其余沿用同一套）：
+     *   colorBackground 昼 @color/white → 夜 @color/black_12 #121212
+     *   color_text_default 昼 @color/black → 夜 @color/grey #f5f5f5
+     *   gray_text2 #a4a4a4（次要文字，夜间未覆盖）
+     *   black_third_background #1b1b1b（卡片底）
+     *   浅色一侧：text #222222、color_hint_default #666666、card_bg #eef2f5、yellowAction #109d58。 */
+    --bg: #121212;
+    --fg: #f5f5f5;
+    --fg-dim: #a4a4a4;
+    --card: #1b1b1b;
+    --line: rgba(255, 255, 255, .08);
+    --accent: #109d58;
+    --chip: #262628;
+    --chip-fg: #f5f5f5;
+    --cell: #262628;
+    --cell-fg: #f5f5f5;
+    --search-bg: #1c1c1e;
+    --search-line: rgba(255, 255, 255, .16);
+    --search-go: #109d58;
+    --btn: rgba(255, 255, 255, .08);
+    --ph: #1b1b1b;
+    --on-fg: #ffffff;
+    /* 分类/筛选 chip 的选中色：本体 tab_item_selected 的底是 little_yellow #f0e6f3e6（极浅的绿），
+     * 字用主色。深色下同样的浅绿会刺眼，所以按主色调成半透明的绿底 + 亮绿字。 */
+    --chip-on-bg: rgba(16, 157, 88, .22);
+    --chip-on-fg: #6fd6a2;
+    --badge: rgba(51, 51, 51, .78);
+    --bar: linear-gradient(180deg, rgba(18, 18, 18, .98), rgba(18, 18, 18, .86));
+    --radius: 8px;
+}
+
+html.theme-light {
+    --bg: #ffffff;
+    --fg: #222222;
+    --card: #eef2f5;
+    --fg-dim: #666666;
+    --line: rgba(0, 0, 0, .09);
+    --accent: #109d58;
+    --chip: #f5f5f5;
+    /* 本体 little_yellow 是 Android 的 #f0e6f3e6（A=f0、RGB=e6f3e6），转 CSS 要按 RGBA 写 */
+    --chip-on-bg: rgba(230, 243, 230, .94);
+    --chip-on-fg: #109d58;
+    --chip-fg: #444444;
+    /* item_rect_radius 的底是 ripple_grey → gray_rice #f7f7f7，字是 black_666 #666666 */
+    --cell: #f7f7f7;
+    --cell-fg: #666666;
+    --search-bg: #ffffff;
+    --search-line: #222222;
+    --search-go: #109d58;
+    --btn: rgba(0, 0, 0, .06);
+    --ph: #e9ebef;
+    --on-fg: #ffffff;
+    --badge: rgba(51, 51, 51, .78);
+    --bar: linear-gradient(180deg, rgba(255, 255, 255, .98), rgba(255, 255, 255, .88));
+}
+
+* {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--fg);
+    /* 不用 -apple-system 打头：安卓上它不被识别，整串会越过中文字体直接落到 generic，
+       实际是系统默认字体，等于没指定。系统字体才是海阔 TextView 用的那套。 */
+    font-family: system-ui, "Noto Sans CJK SC", "Source Han Sans SC", "MiSans", "Microsoft YaHei", sans-serif;
+    font-size: 16px;
+    /* 海阔的文字是 TextView 直绘，WebView 默认抗锯齿更虚、笔画发细。
+       这里原本用 -webkit-text-stroke: .02em currentColor 加实，但描边是画在填充之上的：
+       16px 中文的笔画只有 1px 多，0.3px 的描边会把填充吃掉，字就变成纯黑；
+       换成一圈极淡的同色阴影，只在填充外侧扩开，任何字号下都不会盖住字形本身。 */
+    text-shadow: 0 0 .5px currentColor;
+    /* 不开 -webkit-font-smoothing: antialiased：海阔用的是 TextView 默认渲染，
+       这条会让 WebView 里的中文变细发虚，跟本体对不上。 */
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    padding-bottom: 24vh;
+}
+
+/* ---------------------------------------------------------------- 加载中 */
+
+/* 页面自己的转圈，位置与宿主其它站点的中间进度圈一致：忙的时候才出现，不带文字。 */
+#loading {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 32px;
+    height: 32px;
+    margin: -16px 0 0 -16px;
+    z-index: 40;
+    border-radius: 50%;
+    border: 3px solid var(--line);
+    border-top-color: var(--accent);
+    animation: hiker-spin .8s linear infinite;
+    pointer-events: none;
+}
+
+@keyframes hiker-spin {
+    to { transform: rotate(360deg); }
+}
+
+/* ---------------------------------------------------------------- 栅格 */
+
+#page {
+    display: grid;
+    /* minmax(0,1fr)：海报里的图片有 min-content 宽度，纯 1fr 会把 60 列撑宽、整行溢出屏幕 */
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    align-items: start;
+    /* 左右留白不在这里给：海阔是每条按 spanIndex 算 ItemDecoration 的 left/right（见 render.js offsets），
+       这里再加一层 padding 会把外侧宽度叠成两份。 */
+    padding: 0;
+}
+
+/**
+ * 每条占几列由渲染层写在行内 style 上（--span，值=60/列数）。
+ * 这里必须读 var(--span)：写死 60 等于每条独占一行，三列海报会变成一整屏一张超大卡片。
+ */
+.item {
+    grid-column: span var(--span, 60);
+    min-width: 0;
+    /* --ol/--or 是 getItemOffsets 算出来的左右偏移，2px 上下是条目的行间留白 */
+    padding: 2px var(--or, 0px) 2px var(--ol, 0px);
+    box-sizing: border-box;
+}
+
+.focusable {
+    outline: none;
+    border-radius: var(--radius);
+    transition: background-color .12s ease, box-shadow .12s ease, transform .12s ease;
+}
+
+.focusable:focus,
+.focusable.on {
+    background: rgba(16, 157, 88, .16);
+    box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* ---------------------------------------------------------------- 图片基座 */
+
+.pic {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    background: var(--ph);
+    display: block;
+}
+
+.pic img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.pic.round { border-radius: var(--radius); }
+.pic.square { aspect-ratio: 1 / 1; }
+.pic.poster { aspect-ratio: 2 / 3; }
+.pic.wide { aspect-ratio: 16 / 9; }
+.pic.vertical { aspect-ratio: 9 / 16; }
+.pic.circle { border-radius: 50%; aspect-ratio: 1 / 1; }
+
+.pic.natural { aspect-ratio: auto; }
+.pic.natural img { height: auto; object-fit: contain; }
+
+/* ---------------------------------------------------------------- 卡片类 */
+
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+/* 海报卡（movie_2 / movie_3）：图 + 图上底部角标 + 图下居中小标题。 */
+.card .poswrap { position: relative; }
+
+.card .badge {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 5px 4px 2px;
+    font-size: 14px;
+    line-height: 1.3;
+    color: #fff;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: linear-gradient(to top, var(--badge), rgba(0, 0, 0, 0));
+    border-radius: 0 0 var(--radius) var(--radius);
+}
+
+/* item_movie_tools.xml 的 CardView 自身 padding：上 5dip / 下 2dip / 左右 4dip */
+.poster-card .card { padding: 5px 4px 2px; }
+/* item_movie_two_col.xml：padding 5dip */
+.poster-2 .card { padding: 5px; }
+
+/* item_movie_tools 的标题：居中、单行、padding 4dip */
+.poster-card .name {
+    text-align: center;
+    font-size: 15px;
+    padding: 4px;
+    -webkit-line-clamp: 1;
+}
+
+/* 三列海报图定高 150dip（不是按比例缩放），两列 120dip */
+.poster-card .pic.poster { aspect-ratio: auto; height: 150px; }
+.poster-2 .pic.poster { height: 120px; }
+
+/* item_movie_two_col 的角标是 12sp、右对齐、padding 5dip */
+.poster-2 .badge {
+    font-size: 12px;
+    padding: 5px;
+    text-align: right;
+}
+
+.card .name {
+    font-size: 15px;
+    line-height: 1.3;
+    color: var(--fg);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-all;
+}
+
+.card .desc {
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--fg-dim);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-all;
+}
+
+/* item_pic_one_card_col 自身 margin 10dip；leftRight 是 0，靠这 10dip 吃边距 */
+.picitem .card.one { margin: 10px; }
+/* item_pic_one_card_col：图 150dip 圆角 8，标题 18sp 粗体 marginTop 10，简介 3 行 */
+.card.one .pic { height: 150px; aspect-ratio: auto; }
+.card.one .name { font-size: 18px; font-weight: 700; margin-top: 10px; line-height: 1.2; }
+.card.one .desc { -webkit-line-clamp: 3; margin-top: 10px; font-size: 14px; white-space: pre-line; }
+
+/* 跑马灯：标题超长时循环滚动 */
+.card.marquee .name {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    -webkit-line-clamp: unset;
+}
+
+.card.marquee .name span {
+    display: inline-block;
+    padding-right: 40px;
+    animation: marquee 12s linear infinite;
+}
+
+@keyframes marquee {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+}
+
+/* 左图右文 */
+.row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+}
+
+.row .thumb {
+    flex: none;
+    width: 96px;
+}
+
+.row .thumb.vert { width: 78px; }
+
+.row .body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+/* ---------------------------------------------------------------- 文本类 */
+
+/* item_txt.xml：14sp、左右 18dip 边距、上下 5dip */
+.txt {
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--fg);
+    word-break: break-word;
+    padding: 5px 18px;
+}
+
+/* item_rect_radius.xml：CardView 4dp 圆角、高 40dp、底 ripple_grey、文字居中单行。
+ * 三/四/五列文本用它渲染（选集序号、排序、按钮格），左右间距走 --ol/--or，格子自己再留 2dp。 */
+.cellitem { padding: 2px 2px; }
+
+.cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--cell);
+    color: var(--cell-fg);
+    font-size: 16px;
+}
+
+/* 居中由 flex 做，不能用 text-align:center + overflow:hidden：
+ * 文字一旦比格子宽，以中点对称溢出，左右两头同时被裁，第一两个字直接看不见。
+ * 让内层 span 撑满可用宽、自己贴左省略——短内容（选集序号）照样居中，
+ * 长内容（线路名）从头开始显示，右端省略，首字永远在。 */
+.cell .celltext {
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cell.left { justify-content: flex-start; }
+.cell .c-red { color: #ff5c5c; }
+.cell .c-orange { color: #ffa53d; }
+
+.txt.center { text-align: center; }
+.txt.left { text-align: left; }
+.txt.right { text-align: right; }
+.txt.long { line-height: 1.8; }
+
+.txt .c-red { color: #ff5c5c; }
+.txt .c-orange { color: #ffa53d; }
+
+/* item_rich_text.xml：16sp、padding 上下 15dip、行间距 +10dip、左右 5dip */
+.rich {
+    padding: 15px 9px;
+    font-size: 17px;
+    line-height: 1.62;
+    word-break: break-word;
+    color: var(--fg);
+}
+
+.rich img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+    vertical-align: middle;
+}
+
+.rich a { color: #6ab4ff; text-decoration: none; }
+.rich table { width: 100%; border-collapse: collapse; }
+.rich td, .rich th { border: 1px solid var(--line); padding: 4px 6px; }
+
+/* item_line_col.xml：高 1.2dip、色 #f2f4f9、左右各 15dip 外边距（这两侧留白在 layout 里，不在 leftRight） */
+.hr {
+    height: 1px;
+    background: var(--line);
+    margin: 6px 15px;
+}
+
+/* item_line_blank_col.xml：高 12dip、色 chapter_bottom、无左右外边距 */
+.hr.blank { background: var(--bar); height: 12px; margin: 0; }
+/* item_blank_block.xml 高 1dip；item_big_blank_block.xml 高 5dip */
+.gap { height: 1px; }
+.gap.big { height: 5px; }
+
+/* ---------------------------------------------------------------- 图标类 */
+
+.iconcell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 2px;
+}
+
+.iconcell .pic { width: 100%; max-width: 72px; }
+.iconcell.small .pic { max-width: 52px; }
+.iconcell .label {
+    font-size: 12px;
+    color: var(--fg);
+    text-align: center;
+    line-height: 1.25;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    width: 100%;
+    word-break: break-all;
+}
+
+.iconrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 4px;
+}
+
+.iconrow .pic { width: 26px; flex: none; }
+.iconrow .label {
+    font-size: 13px;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---------------------------------------------------------------- chip 行 */
+
+.chipswrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    /* 本体 view_article_list_header.xml：上下留白 + paddingBottom 10dp，别让 chip 贴着海报。
+       左右留白不能在这里写 0：本体的 getItemOffsets 是按 leftRight 给的（header 是 12），
+       吃掉它 chip 行就顶到屏幕左边，跟下面同档留白的海报对不齐。 */
+    padding: 6px var(--or, 0px) 10px var(--ol, 0px);
+}
+
+/* 本体这一行是横向可滑的（横向 RecyclerView）：手指横拖能看后面的项，
+   右侧的圆形箭头只是「一次看全」的快捷入口，不是唯一出路。
+   以前写成 overflow:hidden 只能靠点箭头，等于把滑动这条道封了。 */
+.chips {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: nowrap;
+    padding: 5px 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+}
+
+.chips::-webkit-scrollbar { display: none; }
+
+/* 右侧的展开按钮（点开是「请选择」）。
+   本体 res_header_item_expand 是常显的一枚 ">" 小药丸（tab_item_default 底、black_666 字、
+   3dp/10dp 内边距、16sp），不是「有溢出才冒出来的浮动箭头」——常显才不会在滑动时跳动。 */
+.chip-more {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    margin-left: 2px;
+    padding: 3px 10px;
+    border-radius: 5px;
+    background: var(--chip);
+    color: var(--fg-dim);
+    font-size: 16px;
+    line-height: 1.3;
+    cursor: pointer;
+}
+
+.chip-more::after { content: '>'; }
+
+/* item_button_group.xml：TextView wrap_content、marginEnd 8dp、padding 上下 8dp 左右 12dp、
+ * maxHeight 44dp；底是 8dp 圆角的 tab_item_default / tab_item_selected。
+ * 上下内边距按 xml 的 8dp 走，别用 5px 收窄——那会让整行比本体矮一截。 */
+.chip {
+    flex: none;
+    margin-right: 8px;
+    padding: 8px 12px;
+    max-height: 44px;
+    box-sizing: border-box;
+    /* 本体 tab_item_default / tab_item_selected 的圆角是 5dp */
+    border-radius: 5px;
+    background: var(--chip);
+    color: var(--chip-fg);
+    /* 本体是 15sp：按 15px 排，字号再往上加会让一行少放一个，第一排就先满了。 */
+    font-size: 15px;
+    line-height: 1.3;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.chip b, .chip strong { font-weight: 700; }
+.chip .c-red { color: #ff5c5c; }
+.chip .c-orange { color: #ffa53d; }
+
+/* 分类/筛选行里当前选中的那一项：本体是 tab_item_selected 的浅绿底 + 主色字，
+   不是主色实底白字（那样一行里看着全是选中，跟本体不一样）。
+   选中态由宿主按规则当前取值给（extra.selected），不靠规则自己染色。 */
+.chip.on {
+    background: var(--chip-on-bg);
+    color: var(--chip-on-fg);
+    font-weight: 600;
+}
+
+/* 规则里常有一两条只用来占位/当锚点的空 chip（title 就是 "<b></b>"）：
+ * 富文本清理后它是空的，画出来就是一个没内容的药丸，直接不占位。 */
+.chip.blank { display: none; }
+
+/* ------------------------------------------------------- flex_button（流式按钮组） */
+
+/* item_button.xml：本体是 FlowLayout——每个按钮 wrap_content，一行放不下就换行。
+ * 详情页的「第01集 … 第10集」就是几行彩色按钮，所以这里绝不能 nowrap + 更多箭头。 */
+.flexbtns {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 4px 0;
+    gap: 8px;
+}
+
+.flexbtn {
+    flex: 0 0 auto;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--chip);
+    color: var(--chip-fg);
+    font-size: 15px;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+
+.flexbtn b, .flexbtn strong { font-weight: 700; }
+.flexbtn.blank { display: none; }
+
+/* item_article_header_item.xml：16sp、minHeight 30dip、内边距 4/5、外边距 5dip，底为 8dip 圆角块 */
+.txt.headline {
+    min-height: 30px;
+    margin: 5px;
+    padding: 4px 5px;
+    font-size: 16px;
+    line-height: 1.4;
+    background: var(--chip);
+    border-radius: 8px;
+    text-align: center;
+}
+
+/* ---------------------------------------------------------------- 头像 / 文字图标 */
+
+.avatar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+}
+
+.avatar .pic { width: 40px; flex: none; }
+.avatar .name { font-size: 15px; color: var(--fg); }
+.avatar .extra {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--fg-dim);
+    max-width: 45%;
+    text-align: right;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* item_text_icon.xml：整行上下 10dip，标题 15sp 单行左缩进 14dip，右侧图标 28dip、左右各 14dip */
+.texticon {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px 10px 14px;
+    font-size: 15px;
+    line-height: 1.35;
+    color: var(--fg);
+}
+
+.texticon .label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.texticon .arrow {
+    width: 12px;
+    height: 12px;
+    margin: 8px;
+    border-right: 2px solid var(--fg-dim);
+    border-bottom: 2px solid var(--fg-dim);
+    transform: rotate(-45deg);
+    flex: none;
+}
+
+.texticon .pic { width: 28px; height: 28px; flex: none; }
+
+/* ---------------------------------------------------------------- 横幅（carousel） */
+
+/* 本体横幅是 require 回来的原生轮播：整宽、圆角 12、左右留边，高度按图自带比例。
+   多张时横向滑动，一张屏只放一张，缩略图不压缩变形。 */
+.bannerwrap { margin: 8px 0; }
+
+.banners {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+}
+
+.banner-card {
+    flex: 0 0 100%;
+    scroll-snap-align: start;
+    /* 圆角、高度都照规则给的 spec（NativeCarousel50 的 cornerRadius / height），
+       两者都没给才落到 12px 圆角和图片自身比例 */
+    border-radius: var(--br, 12px);
+    overflow: hidden;
+    background: var(--ph);
+}
+
+.banner-card img {
+    display: block;
+    width: 100%;
+    height: var(--bh, auto);
+    object-fit: cover;
+}
+
+/* ---------------------------------------------------------------- 输入 / 搜索 */
+
+.searchbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+    padding: 0 12px;
+    height: 44px;
+    border-radius: 999px;
+    background: var(--chip);
+    color: var(--fg-dim);
+    font-size: 14px;
+}
+
+.searchbar .lens {
+    width: 14px;
+    height: 14px;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    position: relative;
+    flex: none;
+}
+
+.searchbar .lens::after {
+    content: '';
+    position: absolute;
+    right: -5px;
+    bottom: -4px;
+    width: 7px;
+    height: 2px;
+    background: currentColor;
+    transform: rotate(45deg);
+}
+
+.inputbox {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 13px;
+    padding: 0 6px 0 13px;
+    border-radius: 8px;
+    background: var(--search-bg);
+    border: 2px solid var(--search-line);
+    height: 44px;
+}
+
+/* 输入框的焦点提示：真正的可聚焦元素是里面的 input/textarea，它们没有 .focusable 类，
+   所以聚焦时外层容器不会亮。电视上靠遥控看不到光标落点，就完全不知道焦点在哪。
+   这里给容器补上焦点态，颜色与 .focusable:focus 一致。 */
+.inputbox:focus-within,
+.inputbox.focused {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(16, 157, 88, .22);
+}
+
+.inputbox input:focus,
+.inputbox textarea:focus {
+    caret-color: var(--accent);
+}
+
+.inputbox input,
+.inputbox textarea {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    outline: none;
+    color: var(--fg);
+    font-size: 16px;
+    font-family: inherit;
+    resize: none;
+    line-height: 1.4;
+    padding: 0;
+}
+
+.inputbox textarea { padding: 10px 0; }
+
+/* 本体的「搜索」是纯文字按钮（16sp bold，色 yellowAction #109d58），左边一条竖分隔线 */
+.inputbox .go {
+    flex: none;
+    padding: 6px 15px;
+    border-radius: 6px;
+    background: none;
+    color: var(--search-go);
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    position: relative;
+}
+
+.inputbox .go::before {
+    content: '';
+    position: absolute;
+    left: -2px;
+    top: 22%;
+    bottom: 22%;
+    width: 1px;
+    background: var(--line);
+}
+
+.inputbox.multi {
+    align-items: flex-start;
+    border-radius: 12px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    height: auto;
+}
+
+/* ---------------------------------------------------------------- x5 网页块 */
+
+.x5 {
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: var(--radius);
+    background: #000;
+}
+
+/* ---------------------------------------------------------------- 其它 */
+
+#sentinel { height: 1px; }
+
+.loading {
+    grid-column: span 60;
+    text-align: center;
+    color: var(--fg-dim);
+    font-size: 13px;
+    padding: 18px 0;
+}
+
+#toast {
+    position: fixed;
+    left: 50%;
+    bottom: 12vh;
+    transform: translateX(-50%) translateY(12px);
+    max-width: 80vw;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: rgba(20, 22, 26, .95);
+    color: #fff;
+    font-size: 14px;
+    line-height: 1.4;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+    z-index: 60;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+}
+
+#toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+
+/* 电视：整体放大一点，遥控焦点给足对比 */
+html.tv-mode body { font-size: 17px; }
+html.tv-mode .card .name { font-size: 16px; }
+html.tv-mode .card .desc { font-size: 13px; }
+html.tv-mode .chip { font-size: 15px; padding: 8px 16px; }
+html.tv-mode .flexbtn { font-size: 15px; padding: 8px 16px; }
+html.tv-mode .txt { font-size: 17px; }
+/* 电视上弹层放宽、格子放大，遥控按行列走位更稳 */
+html.tv-mode .picker-box { max-width: 760px; }
+html.tv-mode .picker-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+html.tv-mode .pick { height: 52px; line-height: 52px; font-size: 17px; }
+
+html.tv-mode .focusable:focus {
+    background: rgba(16, 157, 88, .22);
+    box-shadow: inset 0 0 0 3px var(--accent), 0 6px 20px rgba(16, 157, 88, .28);
+    transform: scale(1.02);
+}
+
+/* 富文本里的链接（简介「展开」、正文跳转）也要有焦点提示：它是 <a>，不带 .focusable 类 */
+.rich a[href] {
+    outline: none;
+    border-radius: 2px;
+}
+
+.rich a[href]:focus {
+    outline: none;
+    background: rgba(16, 157, 88, .16);
+    box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+html.tv-mode .rich a[href]:focus {
+    background: rgba(16, 157, 88, .22);
+    box-shadow: inset 0 0 0 3px var(--accent), 0 6px 20px rgba(16, 157, 88, .28);
+}
+
+/* ---------------------------------------------------------------- 「请选择」浮层 */
+
+#picker {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 22px;
+    background: rgba(0, 0, 0, .55);
+}
+
+.picker-box {
+    width: 100%;
+    max-width: 560px;
+    max-height: 82vh;
+    overflow-y: auto;
+    padding: 0 0 16px;
+    border-radius: 16px;
+    background: var(--card);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .4);
+}
+
+.picker-title {
+    padding: 15px;
+    font-size: 20px;
+    color: var(--fg);
+}
+
+/* 与本体一致：等宽网格（截图三列、每格同宽），不是按文字宽度自适应。
+   文字超出格子按左端开始裁切，不加省略号——本体也没有省略号。 */
+.picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    gap: 8px;
+    padding: 0 12px;
+}
+
+.pick {
+    min-width: 0;
+    height: 40px;
+    display: block;
+    line-height: 40px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--chip);
+    color: var(--chip-fg);
+    font-size: 15px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+    cursor: pointer;
+}
+
+/* ---------------------------------------------------------------- 图集 / 正文浮层 */
+
+.hidden { display: none !important; }
+
+#overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: #000;
+    display: flex;
+    flex-direction: column;
+}
+
+#gallery, #reader {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+/* 看图保持黑底（看图就该黑，海阔也一样）；正文阅读跟主题走，浅色下白底黑字。 */
+#reader { background: var(--bg); color: var(--fg); }
+#gallery .bar { background: rgba(12, 14, 18, .92); }
+#gallery .bar-title { color: #fff; }
+
+.bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 52px;
+    padding: 0 12px;
+    background: var(--bar);
+    border-bottom: 1px solid var(--line);
+}
+
+.bar-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.bar-close {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    cursor: pointer;
+}
+
+.stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.stage img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+.stage .nav {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 28%;
+    z-index: 2;
+    cursor: pointer;
+}
+
+.stage .nav.left { left: 0; }
+.stage .nav.right { right: 0; }
+
+#reader .rich {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 16px 10vh;
+    font-size: 17px;
+    line-height: 1.85;
+}
+
+html.tv-mode #g-title, html.tv-mode .bar-title { font-size: 17px; }
+html.tv-mode #reader .rich { font-size: 19px; line-height: 1.95; padding: 18px 6vw 12vh; }
+
+/* ---------------------------------------------------------------- 长按菜单（本体 onLongClick） */
+
+/* 与「请选择」同一套浮层语言：全屏压暗 + 一张卡片，只是项是一条一条横排的列表。 */
+#menu {
+    position: fixed;
+    inset: 0;
+    z-index: 92;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 22px;
+    background: rgba(0, 0, 0, .55);
+}
+
+.menu-box {
+    width: 100%;
+    max-width: 420px;
+    max-height: 82vh;
+    overflow-y: auto;
+    padding: 0 0 12px;
+    border-radius: 16px;
+    background: var(--card);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .4);
+}
+
+.menu-title {
+    padding: 15px;
+    font-size: 20px;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+}
+
+.menu-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 12px;
+}
+
+.menu-item {
+    height: 44px;
+    line-height: 44px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: var(--chip);
+    color: var(--chip-fg);
+    font-size: 16px;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+}
+
+.menu-item:focus,
+html.tv-mode .menu-item:focus {
+    outline: none;
+    background: var(--accent);
+    color: var(--on-fg);
+    box-shadow: 0 0 0 3px var(--accent);
+}
+
+/* 调试数据（长按菜单）：整段字段原样可读、可复制。 */
+.rich pre.debug {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-all;
+    font-family: monospace;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--fg);
+}
+
+/* ---------------------------------------------------------------- 规则原生组件（extra.nativeView）
+
+   海阔本体这类条目是「规则子页用 android.widget 拼出控件、由 NativeCarousel 反射挂到列表那
+   一格」，webhtv 没有那套视图树（见 render.js 里 nvOf 的注释），所以按同一份 spec 画成 HTML。
+   排版照本体的 MovieDetailHeader（封面 + 自上而下白色渐变遮罩 + 叠在图上的一列文字）与
+   ExpandableIntro（标题 + 预览若干行 + 展开/收起）。 */
+
+.nv {
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+.nv-header {
+    position: relative;
+    overflow: hidden;
+    background: var(--card);
+}
+
+.nv-header .nv-backdrop {
+    position: relative;
+    height: var(--nv-h, 300px);
+    background: var(--ph);
+}
+
+.nv-header .nv-backdrop img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* 本体 veil：TOP_BOTTOM 四段白渐变（52 → 94 → e4 → ff），文字压在渐变最亮的下半部分。 */
+.nv-header .nv-veil {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to bottom, rgba(255, 255, 255, .32) 0%, rgba(255, 255, 255, .58) 35%, rgba(255, 255, 255, .90) 70%, #fff 100%);
+    mix-blend-mode: normal;
+}
+
+/* 深色主题下白色遮罩会把封面糊成一片白：换成「暗底 + 顶部透、底部实」的反向渐变。 */
+@media (prefers-color-scheme: dark) {
+    .nv-header .nv-veil {
+        background: linear-gradient(to bottom, rgba(18, 18, 18, 0) 0%, rgba(18, 18, 18, .35) 40%, rgba(18, 18, 18, .82) 78%, var(--bg) 100%);
+    }
+}
+
+.nv-header .nv-body {
+    position: relative;
+    margin-top: calc(-1 * var(--nv-h, 300px) + var(--nv-inset, 140px));
+    padding: 0 16px 14px;
+}
+
+.nv-header .nv-ident {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.nv-header .nv-names {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.nv-header .nv-title {
+    font-size: var(--nv-title, 25px);
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--fg);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.nv-header .nv-original {
+    margin-top: 3px;
+    font-size: 14px;
+    color: var(--fg-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nv-header .nv-rating {
+    flex: 0 0 auto;
+    text-align: right;
+}
+
+.nv-header .nv-score {
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1;
+    color: #d95082;
+}
+
+.nv-header .nv-score-max {
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--fg-dim);
+}
+
+.nv-header .nv-count {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--fg-dim);
+}
+
+.nv-header .nv-meta {
+    margin-top: 7px;
+    font-size: 13px;
+    color: var(--fg-dim);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.nv-header .nv-tags {
+    margin-top: 7px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.nv-header .nv-tag {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--chip);
+    color: var(--chip-fg);
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.nv-header .nv-credit {
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--fg-dim);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.nv-header .nv-credit-k {
+    margin-right: 8px;
+    color: var(--fg);
+}
+
+.nv-intro {
+    padding-top: 12px;
+    padding-bottom: 6px;
+}
+
+.nv-intro .nv-intro-title {
+    font-size: var(--nv-tsize, 15px);
+    font-weight: 700;
+    color: var(--nv-tc, var(--accent));
+}
+
+.nv-intro .nv-intro-text {
+    margin-top: 6px;
+    font-size: var(--nv-size, 14px);
+    line-height: 1.55;
+    color: var(--nv-fg, var(--fg));
+    display: -webkit-box;
+    -webkit-line-clamp: var(--nv-lines, 3);
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* 展开/收起：按钮，靠 .nv-intro 上的 expanded 类切行数。
+
+   本体这里是 TextView 下的一个可点按钮；电视上没有鼠标，焦点集合只收
+   .focusable/button/input/textarea 与富文本链接，所以这里必须是带 tabindex 的 button，
+   否则遥控永远选不中、简介展不开。点击切换由 app.js 的 click 分支处理。 */
+.nv-intro.expanded .nv-intro-text {
+    display: block;
+    -webkit-line-clamp: unset;
+    overflow: visible;
+}
+
+.nv-intro .nv-more {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--nv-mc, var(--accent));
+    cursor: pointer;
+}
+
+.nv-intro .nv-more:focus,
+html.tv-mode .nv-intro .nv-more:focus {
+    outline: none;
+    border-radius: 6px;
+    box-shadow: 0 0 0 3px var(--accent);
+}

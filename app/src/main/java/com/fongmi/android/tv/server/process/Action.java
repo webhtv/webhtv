@@ -24,13 +24,14 @@ import com.fongmi.android.tv.server.LanClient;
 import com.fongmi.android.tv.server.LanSyncProtocol;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonArray;
+import com.fongmi.android.tv.server.LanAccess;
 import com.fongmi.android.tv.server.LanActionGate.Verdict;
+import com.fongmi.android.tv.server.LanPeerAuthorization;
 import com.fongmi.android.tv.server.LanPairingController;
 import com.fongmi.android.tv.server.LanPeerStore;
 import com.fongmi.android.tv.server.LanPeers;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.Server;
-import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.PlaybackService;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.LoginStateSync;
@@ -61,19 +62,52 @@ import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.RequestBody;
 
-public class Action implements Process {
+public class Action {
 
     private static final MediaType ZIP = MediaType.parse("application/zip");
     private static final String APK_PART = "apk";
 
-    @Override
-    public boolean isRequest(IHTTPSession session, String url) {
-        return url.startsWith("/action");
+    /**
+     * 明文端 {@code /action} 的路径判据。
+     *
+     * <p>这里与 {@link com.fongmi.android.tv.server.LanTlsPolicy#rejectPlaintext} 的分工：{@code /action} 不再被明文策略一律拒绝，
+     * 交由 {@link #handlePlaintext} 做设备级授权判定；{@code /lan/pair} 仍只在 TLS 端口。
+     */
+    public static boolean isActionPath(String url) {
+        if (url == null) return false;
+        int q = url.indexOf('?');
+        String path = q >= 0 ? url.substring(0, q) : url;
+        return path.startsWith("/action");
     }
 
-    @Override
-    public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
-        return Nano.error(Response.Status.FORBIDDEN, "Secure LAN transport required");
+    /**
+     * 明文端推送分派。
+     *
+     * <p>判据只有一套「局域网控制授权」：设备级判定（开关 + 已配对 + 凭据，或来源地址是配对时记过的地址 /
+     * 本机回环）由 {@link LanAccess#check} 给出，已配对设备一律放行，未配对设备拒绝；动作本身只校验是否已知。
+     * 明文与 HTTPS 共用同一套内核，不再按动作类别加第二道门。
+     */
+    public Response handlePlaintext(IHTTPSession session, String url, Map<String, String> files) {
+        String action = session.getParms().get("do");
+        // sync 要校验回调里的配对身份（见 dispatchAuthorized），明文端没有那道校验，仍只走 HTTPS。
+        if ("sync".equals(action)) return Nano.error(Response.Status.FORBIDDEN, "Secure LAN transport required");
+        Verdict denied = LanAccess.check(session);
+        if (denied == null && !LanPeerAuthorization.knownAction(action)) {
+            denied = LanActionGate.decide(LanPeerAuthorization.Decision.UNKNOWN_ACTION);
+        }
+        // 排查优先：合法与拒绝都记完整动作、来源和参数，不做脱敏（此前专门处理过，别回退）。
+        SpiderDebug.log("action", "plaintext:%s do=%s from=%s params=%s",
+                denied == null ? "allowed" : "denied:" + denied.message(), action,
+                session.getRemoteIpAddress(), session.getParms());
+        if (denied != null) {
+            Response.Status status = Response.Status.lookup(denied.status());
+            return Nano.error(status == null ? Response.Status.FORBIDDEN : status, "LAN action denied: " + denied.message());
+        }
+        // 名字和地址跟着真实请求一起刷新；未授权的请求走不到这一步。
+        String device = LanActionGate.header(session.getHeaders(), LanActionGate.HEADER_DEVICE);
+        LanPeerStore.putName(device, LanActionGate.deviceName(session.getHeaders()));
+        LanPeerStore.putAddress(device, session.getRemoteIpAddress());
+        return doJob(action, session.getParms(), files);
     }
 
     public Response dispatchAuthorized(IHTTPSession session, String action, Map<String, String> files) {
@@ -83,11 +117,13 @@ public class Action implements Process {
                 verdict.allowed() ? "allowed" : "denied:" + verdict.message(), action, session.getParms());
         if (!verdict.allowed()) return Nano.error(Response.Status.FORBIDDEN, "LAN action denied");
         // 名字跟着真实请求一起刷新（改名、换机型后这里会覆盖旧值）；未授权的请求走不到这一步。
-        LanPeerStore.putName(LanActionGate.header(session.getHeaders(), LanActionGate.HEADER_DEVICE),
-                LanActionGate.deviceName(session.getHeaders()));
+        String sender = LanActionGate.header(session.getHeaders(), LanActionGate.HEADER_DEVICE);
+        LanPeerStore.putName(sender, LanActionGate.deviceName(session.getHeaders()));
+        // 记住这台已配对设备最近一次请求的来源地址：手机浏览器打开本机网页时不带凭据，
+        // 明文端靠这个地址把请求对应回「已配对设备」，否则已配对设备也会被当成未授权拒掉。
+        LanPeerStore.putAddress(sender, session.getRemoteIpAddress());
         if ("sync".equals(action)) {
             Map<String, String> params = new java.util.HashMap<>(session.getParms());
-            String sender = LanActionGate.header(session.getHeaders(), LanActionGate.HEADER_DEVICE);
             if (!legacyScopedRequest(params) && params.containsKey("device") && !"1".equals(params.get("mode"))) {
                 try {
                     JsonObject callback = LanSyncProtocol.object(params.get("device"));
@@ -102,17 +138,15 @@ public class Action implements Process {
         return doJob(action, session.getParms(), files);
     }
 
-    /** Deny-by-default: the switch, the peer identity and the local write permission are checked here. */
+    /** Deny-by-default: 开关与配对身份是唯一判据，与动作类别无关；本机自己先放行。 */
     public Verdict authorize(IHTTPSession session, String action) {
+        // 时序：本机（回环或本机网卡地址）最先放行，先于开关与配对判定——本机走 TLS 端口也不能被自己挡住。
+        if (LanAccess.isLocalOrigin(session.getRemoteIpAddress()))
+            return LanActionGate.decide(LanPeerAuthorization.Decision.ALLOW);
         LanPairingController controller = LanPeers.get();
         String device = LanActionGate.header(session.getHeaders(), LanActionGate.HEADER_DEVICE);
         String credential = LanActionGate.header(session.getHeaders(), LanActionGate.HEADER_CREDENTIAL);
-        boolean localWrite = controller.isEnabled() && isLocalWriteEnabled();
-        return LanActionGate.decide(controller.authorize(action, device, credential, localWrite));
-    }
-
-    private static boolean isLocalWriteEnabled() {
-        return LanPeerStore.isLocalWriteEnabled();
+        return LanActionGate.decide(controller.authorize(action, device, credential));
     }
 
     private Response doJob(String param, Map<String, String> params, Map<String, String> files) {
@@ -176,6 +210,8 @@ public class Action implements Process {
     private void onSetting(Map<String, String> params) {
         String text = params.get("text");
         String name = params.get("name");
+        com.github.catvod.crawler.SpiderDebug.log("hiker", "网页设定提交到达 nameLen=%d textLen=%d",
+                name == null ? 0 : name.length(), text == null ? 0 : text.length());
         if (TextUtils.isEmpty(text)) return;
         ServerEvent.setting(text, name);
     }

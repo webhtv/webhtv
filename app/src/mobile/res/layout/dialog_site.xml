@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/shape_site_dialog"
@@ -51,6 +52,18 @@
             app:tint="?attr/colorPrimary" />
 
         <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/webSite"
+            android:layout_width="24dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="16dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/web_site_entry_desc"
+            android:padding="0dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_site_web"
+            app:tint="?attr/colorPrimary" />
+
+        <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/search"
             android:layout_width="24dp"
             android:layout_height="48dp"
@@ -72,6 +85,17 @@
         android:overScrollMode="never"
         android:scrollbars="none"
         android:visibility="gone" />
+
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/count"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="end"
+        android:singleLine="true"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="12sp"
+        tools:text="共 38 个站点" />
 
     <com.fongmi.android.tv.ui.custom.CustomRecyclerView
         android:id="@+id/recycler"

@@ -190,7 +190,6 @@
 
 
 
-
         <androidx.appcompat.widget.LinearLayoutCompat
             android:id="@+id/fileSites"
             android:layout_width="match_parent"
@@ -217,6 +216,34 @@
                 android:textColor="?attr/webhtvColorOnWallpaper"
                 android:textSize="18sp"
                 tools:text="0 / 7" />
+
+        </androidx.appcompat.widget.LinearLayoutCompat>
+        <androidx.appcompat.widget.LinearLayoutCompat
+            android:id="@+id/hikerImport"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/selector_item"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:orientation="horizontal">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:text="@string/hiker_import_entry"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="18sp" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/hikerImportText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:textColor="?attr/webhtvColorOnWallpaper"
+                android:textSize="18sp"
+                tools:text="0" />
 
         </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -521,34 +548,7 @@
 
         </androidx.appcompat.widget.LinearLayoutCompat>
 
-        <androidx.appcompat.widget.LinearLayoutCompat
-            android:id="@+id/webHomeFullscreen"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/selector_item"
-            android:focusable="true"
-            android:focusableInTouchMode="true"
-            android:orientation="horizontal">
-
-            <com.google.android.material.textview.MaterialTextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="16dp"
-                android:text="@string/setting_web_home_fullscreen"
-                android:textColor="?attr/webhtvColorOnWallpaper"
-                android:textSize="18sp" />
-
-            <com.google.android.material.textview.MaterialTextView
-                android:id="@+id/webHomeFullscreenText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="end"
-                android:textColor="?attr/webhtvColorOnWallpaper"
-                android:textSize="18sp"
-                tools:text="开" />
-
-        </androidx.appcompat.widget.LinearLayoutCompat>
+        
 
         <androidx.appcompat.widget.LinearLayoutCompat
             android:id="@+id/cspWarmup"
@@ -664,7 +664,6 @@
                 android:textSize="18sp" />
 
         </androidx.appcompat.widget.LinearLayoutCompat>
-
 
         <androidx.appcompat.widget.LinearLayoutCompat
             android:id="@+id/lanPairing"

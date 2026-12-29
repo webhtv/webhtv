@@ -1435,6 +1435,7 @@ body.manage-page.local-mode .remote-only {
 
 .md-dialog-actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
     padding: 0 24px 24px;
@@ -1443,6 +1444,9 @@ body.manage-page.local-mode .remote-only {
 .md-dialog-btn {
     height: 40px;
     padding: 0 12px;
+    /* 手机窄屏上按钮文字被挤成两行（「继续添/加」「开始上/传」），按钮必须按内容撑开、单行显示 */
+    flex: 0 0 auto;
+    white-space: nowrap;
     border: none;
     border-radius: 20px;
     font-size: 14px;
@@ -1517,6 +1521,50 @@ body.manage-page.local-mode .remote-only {
     width: 48px;
     height: 48px;
     animation: md-spin 0.8s linear infinite;
+}
+
+/* 上传进度文字：挂在旋转图标下面，没有文案时占位为 0 高度 */
+/* 待上传列表：系统选择器只能单选时，靠反复添加把文件攒成一批 */
+.upload-queue-list {
+    max-height: 40vh;
+    overflow-y: auto;
+    margin-top: 8px;
+    text-align: left;
+}
+
+.upload-queue-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--md-outline-variant);
+}
+
+.upload-queue-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+}
+
+.upload-queue-size {
+    flex: 0 0 auto;
+    color: var(--md-on-surface-variant);
+    font-size: 12px;
+}
+
+#loadingText:empty { display: none; }
+
+#loadingText {
+    margin-top: 10px;
+    text-align: center;
+    color: #FFFFFF;
+    font-size: 13px;
+    line-height: 1.4;
+    max-width: 70vw;
+    word-break: break-all;
 }
 
 .md-progress circle {

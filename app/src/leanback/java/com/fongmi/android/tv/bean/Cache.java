@@ -26,6 +26,12 @@ public class Cache {
         result.getTypes().forEach(type -> get().cache.put(type.getTypeId(), type.getFilters()));
     }
 
+    /** 分类页自己 push 出来的筛选：按分类写回，下一次渲染筛选行和这次刷新都用它。 */
+    public static void put(String typeId, List<Filter> filters) {
+        if (typeId == null || filters == null) return;
+        get().cache.put(typeId, filters);
+    }
+
     public static List<Filter> get(Class type) {
         return get(type.getTypeId());
     }

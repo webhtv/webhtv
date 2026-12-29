@@ -73,6 +73,8 @@ public class VodActivity extends BaseActivity implements TypeAdapter.OnClickList
     }
 
     private static void start(Activity activity, String key, Result result, int position, boolean home, int historyResumeCid, String historyResumeKey, int historyResumeTargetCid) {
+        // 海阔视图没有「整页 Activity」这一档了：它内嵌在首页列表区域里，由首页自己挂面板。
+        // 这里以前会把入口换成独立整页的海阔视图，等于同一份页面开两处，返回还得按两次。
         if (result == null || result.getTypes().isEmpty()) return;
         Intent intent = new Intent(activity, VodActivity.class);
         intent.putExtra("key", key);

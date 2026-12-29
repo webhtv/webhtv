@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 海阔 createQRCode 的展示界面（main 源集，双端共用）：上面是二维码，下面可选输入框 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <ImageView
+        android:id="@+id/hiker_qr_image"
+        android:layout_width="240dp"
+        android:layout_height="240dp"
+        android:layout_gravity="center_horizontal"
+        android:contentDescription="@null"
+        android:scaleType="fitCenter" />
+
+    <EditText
+        android:id="@+id/hiker_qr_input"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:hint="输入要生成二维码的内容"
+        android:importantForAutofill="no"
+        android:inputType="text"
+        android:maxLines="4"
+        android:visibility="gone" />
+</LinearLayout>

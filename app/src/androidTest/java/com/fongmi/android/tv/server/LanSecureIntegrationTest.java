@@ -145,7 +145,6 @@ public class LanSecureIntegrationTest {
                 new FormBody.Builder().add("text", "ignored").build()).execute()) {
             assertEquals(403, response.code());
         }
-        LanPeerStore.setLocalWriteEnabled(true);
         try (Response response = LanClient.newCall(timeouts, base + "/action?do=setting", id,
                 new FormBody.Builder().add("text", "kn17-verified").build()).execute()) {
             assertEquals(200, response.code());
@@ -156,7 +155,6 @@ public class LanSecureIntegrationTest {
 
     @Test public void authenticatedBackupAndApkUploadReachTheirRealHandlers() throws Exception {
         LanPeers.get().setEnabled(true);
-        LanPeerStore.setLocalWriteEnabled(true);
         assertTrue(LanClient.pair(base, id, pin, LanPeers.get().issuePairingCode()).success());
         String options = "{\"config\":false,\"spider\":false,\"search\":false,\"history\":false,"
                 + "\"keep\":false,\"follow\":false,\"webHome\":false,\"settings\":false,\"loginState\":false}";
@@ -186,8 +184,7 @@ public class LanSecureIntegrationTest {
             java.io.File done = new java.io.File(app.getCacheDir(), "kn17-receiver-done");
             done.delete();
             LanPeers.get().setEnabled(true);
-            LanPeerStore.setLocalWriteEnabled(true);
-            org.json.JSONObject details = new org.json.JSONObject();
+                org.json.JSONObject details = new org.json.JSONObject();
             details.put("id", id);
             details.put("pin", pin);
             details.put("port", Server.get().getLanPort());

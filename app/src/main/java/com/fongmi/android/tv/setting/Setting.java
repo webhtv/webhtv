@@ -729,12 +729,23 @@ public class Setting {
         Prefers.put("web_home_theme_trusted_url", url);
     }
 
-    public static boolean isWebHomeFullscreen() {
-        return Prefers.getBoolean("web_home_fullscreen", true);
+    /**
+     * 已下线的「WebHome 主页全屏」开关留下的键：启动时清一次。
+     *
+     * <p>全屏档（顶栏/系统栏隐藏、底栏收成悬浮）连同开关一起删了，WebHome 恒按 normal 摆位；
+     * 旧设备上这个值只会让人以为还能整站全屏。幂等，没有副作用。
+     */
+    public static void purgeWebHomeFullscreen() {
+        Prefers.remove("web_home_fullscreen");
     }
 
-    public static void putWebHomeFullscreen(boolean fullscreen) {
-        Prefers.put("web_home_fullscreen", fullscreen);
+    /**
+     * 已下线的「海阔视图全屏」开关留下的键：启动时清一次。
+     *
+     * <p>开关与读取代码都已删除，旧设备上这个值只会让人以为还有这项设置。幂等，没有副作用。
+     */
+    public static void purgeHikerViewFullscreen() {
+        Prefers.remove("hiker_view_fullscreen");
     }
 
     public static boolean isPlaybackArtworkWall() {
@@ -814,6 +825,20 @@ public class Setting {
     public static void putDebugLog(boolean debugLog) {
         DebugLogStore.setEnabled(debugLog);
         if (debugLog) logDebugEnvironment("enable");
+    }
+
+    /**
+     * 调试日志网页「免授权访问」：开启后同局域网任何设备可直接打开 /debug/logs，
+     * 不再需要应用内生成 15 分钟令牌。默认关闭。
+     *
+     * <p>持久保存的理由：电视出故障时要能在电脑/手机上直接看日志，不能每次都先点一遍应用内授权。
+     */
+    public static boolean isLogOpenAccess() {
+        return Prefers.getBoolean("log_open_access", false);
+    }
+
+    public static void putLogOpenAccess(boolean open) {
+        Prefers.put("log_open_access", open);
     }
 
     public static void logDebugEnvironment(String reason) {
@@ -1891,6 +1916,15 @@ public class Setting {
     }
 
     /** iDuanJu 成人插件独立开关：默认屏蔽（不允许），单独于站点开关与来源屏蔽掩码。 */
+    /** 海阔小程序站点开关（默认开）。语义与 idj 一致：来源屏蔽里「勾选=屏蔽」。 */
+    public static boolean isHikerSitesEnabled() {
+        return Prefers.getBoolean("hiker_sites_enabled", true);
+    }
+
+    public static void putHikerSitesEnabled(boolean enabled) {
+        Prefers.put("hiker_sites_enabled", enabled);
+    }
+
     public static boolean isIdjAdultAllowed() {
         return Prefers.getBoolean("idj_allow_adult", false);
     }

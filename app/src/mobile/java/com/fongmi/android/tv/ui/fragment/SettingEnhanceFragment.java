@@ -37,6 +37,7 @@ import com.fongmi.android.tv.ui.dialog.AudioSourceDialog;
 import com.fongmi.android.tv.ui.dialog.ComicSourceDialog;
 import com.fongmi.android.tv.ui.dialog.NovelSourceDialog;
 import com.fongmi.android.tv.ui.dialog.ShortDramaSourceDialog;
+import com.fongmi.android.tv.ui.dialog.HikerImportDialog;
 import com.fongmi.android.tv.ui.dialog.SourceBlockDialog;
 import com.fongmi.android.tv.ui.dialog.CspWarmupDialog;
 import com.fongmi.android.tv.ui.dialog.CustomCspDialog;
@@ -60,7 +61,6 @@ import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
 import com.github.catvod.crawler.SpiderDebug;
 import com.fongmi.android.tv.web.ext.WebHomeExtensionRegistry;
-import com.google.gson.JsonObject;
 
 public class SettingEnhanceFragment extends BaseFragment {
 
@@ -106,12 +106,23 @@ public class SettingEnhanceFragment extends BaseFragment {
         mBinding.shortDramaSource.setOnClickListener(this::setShortDramaSource);
         mBinding.debugLog.setOnClickListener(this::setDebugLog);
         mBinding.fileSites.setOnClickListener(view -> SourceBlockDialog.show(requireContext(), this::setText));
+        mBinding.hikerImport.setOnClickListener(view -> HikerImportDialog.show(requireActivity(), new HikerImportDialog.Callback() {
+            @Override
+            public void onChanged() {
+                setText();
+            }
+
+            @Override
+            public void onJumped() {
+                // 导入是在增强功能页里做的，确认跳转后要把页面带回点播首页
+                if (getActivity() instanceof HomeActivity) ((HomeActivity) getActivity()).showVodAfterJump();
+            }
+        }));
         mBinding.siteHealthSort.setOnClickListener(view -> SiteHealthDialog.show(this, this::setText));
         mBinding.siteHealthSort.setOnLongClickListener(this::clearSiteHealth);
         mBinding.webHomeExtension.setOnClickListener(view -> WebHomeExtensionDialog.show(this, this::setText));
         mBinding.webHomeExtension.setOnLongClickListener(this::clearWebHomeExtension);
         mBinding.webHomeTheme.setOnClickListener(view -> WebHomeThemeDialog.show(requireActivity(), this::setText));
-        mBinding.webHomeFullscreen.setOnClickListener(this::setWebHomeFullscreen);
         mBinding.cspWarmup.setOnClickListener(this::setCspWarmup);
         mBinding.playbackArtworkWall.setOnClickListener(this::setPlaybackArtworkWall);
         mBinding.playbackWebhook.setOnClickListener(view -> ViewingRecordSyncDialog.show(this, this::setText));
@@ -156,7 +167,6 @@ public class SettingEnhanceFragment extends BaseFragment {
                 mBinding.shellProxyConfig,
                 mBinding.managePage,
                 mBinding.webHomeTheme,
-                mBinding.webHomeFullscreen,
                 mBinding.cspWarmup,
                 mBinding.playbackArtworkWall,
                 mBinding.driveCheck,
@@ -169,6 +179,7 @@ public class SettingEnhanceFragment extends BaseFragment {
                 mBinding.siteHealthSort,
                 mBinding.debugLog,
                 mBinding.fileSites,
+                mBinding.hikerImport,
                 mBinding.playbackWebhook,
                 mBinding.pluginManager
         };
@@ -186,13 +197,13 @@ public class SettingEnhanceFragment extends BaseFragment {
         safeSet("shortDramaSource", mBinding.shortDramaSourceText, () -> getSwitch(!ShortDramaConfig.objectFrom(Setting.getShortDramaConfig()).getDisplayRules().isEmpty()));
         safeSet("debugLog", mBinding.debugLogText, () -> getSwitch(Setting.isDebugLog()));
         safeSet("fileSites", mBinding.fileSitesText, () -> getString(R.string.setting_source_block_count, Setting.getSourceBlockedCount(), Setting.SOURCE_ALL.length) + " · " + getString(R.string.setting_idj_sites_state, getSwitch(Setting.isIdjSitesEnabled()), getSwitch(Setting.isIdjAdultAllowed())));
+        safeSet("hikerImport", mBinding.hikerImportText, () -> HikerImportDialog.summary(requireContext()));
         safeSet("siteHealthSort", mBinding.siteHealthSortText, this::getSiteHealthText);
         safeSet("webHomeExtension", mBinding.webHomeExtensionText, () -> {
             WebHomeExtensionRegistry.Snapshot webHomeExtension = WebHomeExtensionRegistry.get().snapshot();
             return getSwitch(Setting.isWebHomeExtension()) + " · " + webHomeExtension.readyCount + "/" + webHomeExtension.installedCount;
         });
         safeSet("webHomeTheme", mBinding.webHomeThemeText, () -> WebHomeThemeDialog.summary(requireContext()));
-        safeSet("webHomeFullscreen", mBinding.webHomeFullscreenText, () -> getSwitch(Setting.isWebHomeFullscreen()));
         safeSet("cspWarmup", mBinding.cspWarmupText, this::getCspWarmupText);
         safeSet("playbackArtworkWall", mBinding.playbackArtworkWallText, () -> getSwitch(Setting.isPlaybackArtworkWall()));
         safeSet("playbackWebhook", mBinding.playbackWebhookText, () -> ViewingRecordSyncStore.summary(requireContext()));
@@ -342,19 +353,6 @@ public class SettingEnhanceFragment extends BaseFragment {
     private void setPlaybackArtworkWall(View view) {
         Setting.putPlaybackArtworkWall(!Setting.isPlaybackArtworkWall());
         setSummary(mBinding.playbackArtworkWallText, getSwitch(Setting.isPlaybackArtworkWall()));
-    }
-
-    private void setWebHomeFullscreen(View view) {
-        Setting.putWebHomeFullscreen(!Setting.isWebHomeFullscreen());
-        setSummary(mBinding.webHomeFullscreenText, getSwitch(Setting.isWebHomeFullscreen()));
-        if (requireActivity() instanceof HomeActivity activity) {
-            if (!Setting.isWebHomeFullscreen()) {
-                JsonObject object = new JsonObject();
-                object.addProperty("mode", "normal");
-                activity.setWebHomeChrome(object);
-            }
-            activity.refreshWebHomeChromeState();
-        }
     }
 
     private void setCspWarmup(View view) {

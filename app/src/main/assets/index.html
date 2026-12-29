@@ -59,13 +59,11 @@
             <!-- 設定 -->
             <div id="panel4" class="tab-panel">
                 <div class="panel-content">
-                    <div class="field-row">
-                        <div class="md-field short">
-                            <input id="setting_name" class="md-input" type="text" placeholder="名稱" />
-                        </div>
-                        <div class="md-field">
-                            <input id="setting_text" class="md-input" type="text" placeholder="配置" />
-                        </div>
+                    <div class="md-field">
+                        <input id="setting_name" class="md-input" type="text" placeholder="名稱" />
+                    </div>
+                    <div class="md-field" style="margin-top:8px">
+                        <textarea id="setting_text" class="code-area" spellcheck="false" placeholder="配置（可多行，换行原样传回）"></textarea>
                     </div>
                     <button onclick="setting()" class="md-btn md-btn-filled md-btn-full">確定</button>
                 </div>

@@ -5,21 +5,49 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <com.fongmi.android.tv.ui.custom.ProgressLayout
-        android:id="@+id/progressLayout"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-        <com.fongmi.android.tv.ui.custom.CustomRecyclerView
-            android:id="@+id/recycler"
+        <!-- 本页子类/榜档那一行：按目录层交付，点一项就进一层新目录（层层嵌套、返回逐层退回）。
+             不是筛选入口：漏斗与弹窗里的原生筛选完全不动。 -->
+        <HorizontalScrollView
+            android:id="@+id/subDirScroll"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipChildren="false"
+            android:layout_height="wrap_content"
             android:clipToPadding="false"
+            android:overScrollMode="never"
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
-            android:paddingBottom="8dp"
-            tools:listitem="@layout/adapter_vod_rect" />
+            android:scrollbars="none"
+            android:visibility="gone">
 
-    </com.fongmi.android.tv.ui.custom.ProgressLayout>
+            <LinearLayout
+                android:id="@+id/subDirRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <com.fongmi.android.tv.ui.custom.ProgressLayout
+            android:id="@+id/progressLayout"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <com.fongmi.android.tv.ui.custom.CustomRecyclerView
+                android:id="@+id/recycler"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="8dp"
+                tools:listitem="@layout/adapter_vod_rect" />
+
+        </com.fongmi.android.tv.ui.custom.ProgressLayout>
+
+    </LinearLayout>
 </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>

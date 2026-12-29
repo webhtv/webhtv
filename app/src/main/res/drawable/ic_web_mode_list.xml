@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 网页/列表两态按钮的「列表」态：和那排既有图标同 24dp、同单色描边重量 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,5h5v4.5h-5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11,5h9v4.5h-9z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,10.5h5v4.5h-5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11,10.5h9v4.5h-9z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,16h5v3h-5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11,16h9v3h-9z" />
+</vector>

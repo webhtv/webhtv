@@ -1453,6 +1453,26 @@
 
     </androidx.core.widget.NestedScrollView>
 
-    </RelativeLayout>
+    
+    <!-- 网址站「回网页看」：同首页列表左下角浮层（40dp、半透明底、白色图标），只在网址站原生详情出现。 -->
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/webMode"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_alignParentBottom="true"
+        android:layout_alignParentStart="true"
+        android:layout_marginBottom="24dp"
+        android:layout_marginStart="24dp"
+        android:background="@drawable/bg_web_mode"
+        android:contentDescription="@string/webhome_mode_to_web"
+        android:elevation="6dp"
+        android:focusable="true"
+        android:padding="8dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_web_mode_web"
+        android:visibility="gone"
+        app:tint="@color/white" />
+
+</RelativeLayout>
 
 </com.fongmi.android.tv.ui.custom.ProgressLayout>

@@ -35,5 +35,8 @@ public class OkGlideModule extends AppGlideModule {
         // 图集/漫画图片走自己的下载器（项目自带的 Glide 网络栈在这批图床会卡死），
         // 缓存、解码、线程与生命周期仍由 Glide 负责
         registry.prepend(PictureModel.class, InputStream.class, new PictureModelLoader.Factory());
+        // 海阔规则的图片：地址后可带 @headers={…} 与 @js=（图片解密脚本），
+        // 必须带着脚本取图，不能当普通 URL 交给 Glide
+        registry.prepend(HikerImageModel.class, InputStream.class, new HikerImageLoader.Factory());
     }
 }

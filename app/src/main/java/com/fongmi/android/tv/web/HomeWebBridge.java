@@ -135,6 +135,11 @@ public class HomeWebBridge {
             return themeBridge.invoke(method, payload,
                     () -> controller.isThemeSessionActive(themeGeneration));
         }
+        // 宿主服务不依赖主题会话：网址站这类纯网页（themeTarget 为空）也照样要能读缓存、
+        // 同步广告过滤配置、上报脚本日志。把它们挡在主题会话守卫之后，会让注入的脚本全部
+        // 收到 SOURCE_CHANGED，表现为过滤/嗅探"好像没加载"。
+        String host = executeHostService(method, payload);
+        if (host != null) return host;
         WebHomeTarget themeTarget = controller.getThemeTarget();
         if (!controller.isLegacyThemeSessionActive(themeGeneration) || themeTarget == null
                 || themeTarget.isManifest() || themeTarget.isV2()) {
@@ -160,16 +165,6 @@ public class HomeWebBridge {
                 case "app.history" -> history();
                 case "pan.check" -> checkLinks(payload);
                 case "pan.play" -> playPan(payload);
-                case "cache.get" -> quote(AppCache.get(cacheKey(payload)));
-                case "cache.set" -> cacheSet(payload);
-                case "cache.del" -> cacheDel(payload);
-                case "device.info" -> device();
-                case "site.info" -> site();
-                case "config.info" -> config();
-                case "adblock.config" -> adblockConfig(payload);
-                case "ext.info" -> extInfo();
-                case "ext.log" -> extLog(payload);
-                case "ext.toast" -> extToast(payload);
                 case "ui.setToolbar" -> setToolbar(payload);
                 case "ui.setChrome" -> setChrome(payload);
                 case "ui.restoreChrome" -> restoreChrome();
@@ -178,6 +173,26 @@ public class HomeWebBridge {
                 case "navigation.reload" -> reload();
                 default -> throw new IllegalArgumentException("Unknown method: " + method);
             };
+    }
+
+    /**
+     * 宿主服务：与主题会话无关的桥接方法，网页态（含网址站纯网页）也必须可用。
+     * 返回 null 表示这个方法归主题分发处理。
+     */
+    private String executeHostService(String method, JsonObject payload) throws Exception {
+        return switch (method) {
+            case "cache.get" -> quote(AppCache.get(cacheKey(payload)));
+            case "cache.set" -> cacheSet(payload);
+            case "cache.del" -> cacheDel(payload);
+            case "device.info" -> device();
+            case "site.info" -> site();
+            case "config.info" -> config();
+            case "adblock.config" -> adblockConfig(payload);
+            case "ext.info" -> extInfo();
+            case "ext.log" -> extLog(payload);
+            case "ext.toast" -> extToast(payload);
+            default -> null;
+        };
     }
 
     /**

@@ -210,7 +210,6 @@ public class Server {
         if (mesh != handler) return;
         mesh = null;
         if (nano != null) nano.setMesh(null);
-        if (!manage && service == null) stop();
     }
 
     public synchronized void startManage() {
@@ -218,9 +217,24 @@ public class Server {
         start();
     }
 
+    /** 管理页面是否开着（页面本身按它放行/拒绝，IPC 端点不受影响，远端控制照旧可用）。 */
+    public synchronized boolean isManageEnabled() {
+        return manage;
+    }
+
+    /**
+     * 关掉「管理页面」这个入口。
+     *
+     * <p>这里只摘掉 manage 标记，<b>不能再 stop() 把 HTTP 内核一起拆掉</b>：
+     * 9978 这一个内核同时承载 /m、/file、/msg、/proxy 与播放器的网页通道，
+     * 拆掉它等于把正在用的代理链路一起弄死——接口 file://tvbox/xcat.json 会被转成
+     * http://127.0.0.1:9978/file/…，内核没了就只能 ConnectException，刷新页面也救不回来，
+     * 用户只能重启 App（实测日志：manage service stopped 之后连续 config load failed 9978）。
+     * 内核的生命周期跟进程走，随 App 退出由 {@link #shutdown()} 释放。
+     */
     public synchronized void stopManage() {
         manage = false;
-        if (service == null && mesh == null) stop();
+        SpiderDebug.log("server", "manage page stopped, http core kept port=%s", String.valueOf(Proxy.getPort()));
     }
 
     public synchronized void start() {
@@ -432,6 +446,13 @@ public class Server {
         });
     }
 
+    /**
+     * 「没人再需要就收工」的条件停止：投屏、管理页面、播放服务全都不在了才真的拆内核。
+     *
+     * <p>只给 App 退出路径用（手机端 {@code HomeActivity.onDestroy}）。管理页面停止、
+     * 投屏退出都不能走这里——它们的调用点已经把 stop() 去掉了，否则关个页面连带把
+     * /file、/proxy 一起弄死（见 {@link #stopManage()}）。
+     */
     public void stop() {
         Nano expected = nano;
         Task.execute(() -> {
@@ -454,6 +475,9 @@ public class Server {
     }
 
     private void stopNow() {
+        // 内核只该随进程退出释放：留一条日志，事后能分清「谁把它拆了」。
+        SpiderDebug.log("server", "http core stopping port=%s manage=%s mesh=%s service=%s",
+                String.valueOf(Proxy.getPort()), String.valueOf(manage), String.valueOf(mesh != null), String.valueOf(service != null));
         lanGeneration++;
         lanStarting = false;
         LanTlsServer previousLan = lan;

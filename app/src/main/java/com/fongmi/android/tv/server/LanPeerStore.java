@@ -47,8 +47,8 @@ public final class LanPeerStore {
     private static final String PREF = "lan_peer_registry";
     private static final String KEY = "registry";
     private static final String KEY_NAMES = "names";
+    private static final String KEY_ADDRS = "addrs";
     private static final String KEY_ENABLED = "control_enabled";
-    private static final String KEY_LOCAL_WRITE = "lan_local_write";
     private static final String ALIAS = "webhtv_lan_peer";
     private static final String ANDROID_KEYSTORE = "AndroidKeyStore";
     private static final String LOCAL_PREFIX = "local-v1:";
@@ -70,7 +70,72 @@ public final class LanPeerStore {
     }
 
     public static void clear() {
-        commit(prefs().edit().remove(KEY).remove(KEY_NAMES));
+        commit(prefs().edit().remove(KEY).remove(KEY_NAMES).remove(KEY_ADDRS));
+    }
+
+    /**
+     * 已配对设备的来源地址（最近一次出现）。
+     *
+     * <p>手机上的本机网页（明文端口 ?tab=N）是浏览器打开的，浏览器不会带
+     * {@code x-webhtv-device}/{@code x-webhtv-credential}，按凭据判定一定落到
+     * UNAUTHORIZED——即使这台手机本身早已配对、用户也在电视上授权过。
+     * 这里记下每台已配对设备最近一次请求的来源地址，明文推送遇到「同一个地址」
+     * 就认为它就是那台已配对设备，按该设备已有的授权结论判定，不在浏览器里再发明一套凭据。
+     *
+     * <p>地址不是授权凭据，只用来把请求对应回已配对的 uuid；不命中就仍然按未授权拒绝。
+     */
+    public static String pairedDeviceAt(String address) {
+        if (address == null || address.isEmpty()) return "";
+        JsonObject addrs = addrs();
+        for (Map.Entry<String, JsonElement> entry : addrs.entrySet()) {
+            JsonElement value = entry.getValue();
+            if (value != null && value.isJsonPrimitive() && address.equals(value.getAsString())) return entry.getKey();
+        }
+        return "";
+    }
+
+    /** 配对成功、以及每次带凭据的授权请求都会刷新来源地址；值没变就不写盘。 */
+    public static void putAddress(String id, String address) {
+        String value = cleanAddress(address);
+        if (invalidId(id) || value.isEmpty()) return;
+        JsonObject addrs = addrs();
+        if (value.equals(addrs.has(id) && addrs.get(id).isJsonPrimitive() ? addrs.get(id).getAsString() : "")) return;
+        addrs.addProperty(id, value);
+        commit(addressesEdit(addrs));
+    }
+
+    public static void removeAddress(String id) {
+        if (invalidId(id)) return;
+        JsonObject addrs = addrs();
+        if (!addrs.has(id)) return;
+        addrs.remove(id);
+        commit(addressesEdit(addrs));
+    }
+
+    /** 撤销全部配对时连地址一起清掉。 */
+    public static void clearAddresses() {
+        commit(prefs().edit().remove(KEY_ADDRS));
+    }
+
+    private static android.content.SharedPreferences.Editor addressesEdit(JsonObject addrs) {
+        return addrs.size() == 0 ? prefs().edit().remove(KEY_ADDRS)
+                : prefs().edit().putString(KEY_ADDRS, addrs.toString());
+    }
+
+    private static JsonObject addrs() {
+        try {
+            JsonElement parsed = JsonParser.parseString(prefs().getString(KEY_ADDRS, ""));
+            if (parsed != null && parsed.isJsonObject()) return parsed.getAsJsonObject();
+        } catch (RuntimeException ignored) {
+            // 坏值按“没有地址”处理，不因为这条线索把授权流程挡住。
+        }
+        return new JsonObject();
+    }
+
+    private static String cleanAddress(String address) {
+        if (address == null) return "";
+        String value = address.trim();
+        return value.length() > 64 ? "" : value;
     }
 
     /**
@@ -154,15 +219,6 @@ public final class LanPeerStore {
 
     public static void setControlEnabled(boolean enabled) {
         commit(prefs().edit().putBoolean(KEY_ENABLED, enabled));
-    }
-
-    /** Sensitive actions (config changes, sync, APK pushes) additionally need this local permission. */
-    public static boolean isLocalWriteEnabled() {
-        return prefs().getBoolean(KEY_LOCAL_WRITE, false);
-    }
-
-    public static void setLocalWriteEnabled(boolean enabled) {
-        commit(prefs().edit().putBoolean(KEY_LOCAL_WRITE, enabled));
     }
 
     static LanPeerPersist persist() {

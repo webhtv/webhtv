@@ -97,6 +97,7 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         TextViewCompat.setCompoundDrawableTintList(binding.keyword, theme.accent());
         theme.tint(binding.block);
         theme.tint(binding.search);
+        theme.tint(binding.webSite);
         adapter = new SiteAdapter(this, theme);
         groupAdapter = new SiteGroupAdapter(this::onGroupClick, theme);
         groups = getGroups();
@@ -197,6 +198,7 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         });
         binding.block.setOnClickListener(this::onBlockToggle);
         binding.search.setOnClickListener(this::onColumnToggle);
+        binding.webSite.setOnClickListener(this::onWebSiteAdd);
     }
 
     private void onBlockToggle(View view) {
@@ -209,6 +211,75 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         setGroupView();
         filter();
         binding.recycler.scrollToPosition(0);
+    }
+
+    /** 新建网址站：填名称 + 网址，整站交给 WebHome 加载。 */
+    private void onWebSiteAdd(View view) {
+        Util.hideKeyboard(binding.keyword);
+        WebSiteAddDialog.create().show(requireActivity(), new WebSiteAddDialog.Callback() {
+            @Override
+            public void onSaved(Site site, boolean created) {
+                reloadSites(site);
+                if (created) askJump(site);
+            }
+
+            @Override
+            public void onDeleted(Site site) {
+                reloadSites(null);
+            }
+        });
+    }
+
+    /** 网址站的设置入口：与新建同一个对话框（预填当前值），删除也收在里面。 */
+    @Override
+    public void onWebSiteClick(int position, Site item) {
+        Util.hideKeyboard(binding.keyword);
+        WebSiteAddDialog.create().editing(item).show(requireActivity(), new WebSiteAddDialog.Callback() {
+            @Override
+            public void onSaved(Site site, boolean created) {
+                reloadSites(site);
+            }
+
+            @Override
+            public void onDeleted(Site site) {
+                reloadSites(null);
+            }
+        });
+    }
+
+    /**
+     * 新建网址站之后问一句要不要直接进站：弹窗与文案复用海阔小程序导入后的那一个，
+     * 选「跳转」就等同在面板里点中这个站点，面板收掉、首页换成它。
+     */
+    private void askJump(Site site) {
+        if (site == null || !isAdded() || binding == null) return;
+        // 时序：reloadSites 刚把面板换成刷过的清单，等这一轮布局落下去再问；
+        // 否则弹窗时列表还是旧的，点「跳转」是对着旧清单切站（海阔小程序踩过这个坑）。
+        binding.recycler.post(() -> {
+            if (!isAdded() || binding == null) return;
+            SiteJumpDialog.ask(requireActivity(), site, R.string.web_site_jump_message, () -> {
+                if (listener != null) listener.setSite(site);
+                if (isAdded()) dismiss();
+            }, null);
+        });
+    }
+
+    /**
+     * 站点清单已经被 {@code VodConfig.refreshWebSites()} 重建，这里把面板跟着重读一遍：
+     * 分组、搜索结果、列数都不动，只换数据，并把刚建/刚改的那一条滚进视野。
+     */
+    private void reloadSites(Site highlight) {
+        groups = getGroups();
+        setGroupView();
+        adapter.reloadSites();
+        filter();
+        if (highlight != null) {
+            int index = adapter.getItems().indexOf(highlight);
+            if (index < 0) index = adapter.getSelectedPosition();
+            // lambda 里只能读 final：先把落点算成一个不会再改的量
+            final int position = Math.max(0, index);
+            binding.recycler.post(() -> binding.recycler.scrollToPosition(position));
+        }
     }
 
     private void onColumnToggle(View view) {
@@ -267,6 +338,25 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
 
     private void filter() {
         adapter.filter(selectedGroup, binding.keyword.getText().toString());
+        updateCount();
+    }
+
+    /**
+     * 面板右下角的总数：没筛/没搜时就是「共 N 个站点」，分组或搜索收窄后写成「显示 X / 共 Y 个站点」。
+     *
+     * <p>数字直接读适配器：显示数是筛选后的条目数，总数是屏蔽开关过滤后的全部站点（与 TV 端
+     * {@code SiteDialog#updateCountText} 同一口径），不做第二份统计，免得与列表对不上。
+     * 走视图自己的 context 取字符串，与 TV 端一致，不依赖 Fragment 当前是否 attach。
+     */
+    private void updateCount() {
+        if (binding == null || adapter == null) return;
+        int shown = adapter.getItemCount();
+        int total = adapter.getTotalCount();
+        String text = shown == total
+                ? binding.getRoot().getContext().getString(R.string.site_dialog_count, total)
+                : binding.getRoot().getContext().getString(R.string.site_dialog_count_partial, shown, total);
+        binding.count.setText(text);
+        binding.count.setVisibility(shown > 0 ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -327,6 +417,10 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
     }
 
     private void deleteFileSite(int position, Site item) {
+        if (item.isHikerSite()) {
+            deleteHikerSite(position, item);
+            return;
+        }
         if (item.isIdjPlugin()) {
             deleteIdjSite(position, item);
             return;
@@ -368,6 +462,20 @@ public class SiteDialog extends BaseAlertDialog implements SiteAdapter.OnClickLi
         if (!siteList.isEmpty()) siteList.remove(item);
         Toast.makeText(requireActivity(), getString(R.string.setting_site_delete_done, item.getName()), Toast.LENGTH_SHORT).show();
         if (adapter != null) adapter.removeSite(item);
+    }
+
+    /** 海阔小程序：删掉 tvbox/hiker/&lt;id&gt; 整个目录，再按目录重算站点列表（不用重启）。 */
+    private void deleteHikerSite(int position, Site item) {
+        String id = item.getHikerSiteId();
+        boolean deleted = !TextUtils.isEmpty(id)
+                && com.fongmi.android.tv.plugin.hiker.HikerSiteStore.delete(id);
+        if (!deleted) {
+            Toast.makeText(requireActivity(), R.string.setting_site_delete_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        com.fongmi.android.tv.api.config.VodConfig.refreshHikerSites();
+        if (adapter != null) adapter.removeSite(item);
+        Toast.makeText(requireActivity(), getString(R.string.setting_site_delete_done, item.getName()), Toast.LENGTH_SHORT).show();
     }
 
     private void deleteIdjSite(int position, Site item) {

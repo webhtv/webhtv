@@ -34,6 +34,13 @@ public class PlayerPlaybackRegressionSourceTest {
         assertTrue(label + " automatic line fallback must still start after cleanup", flow > prepare);
         assertFalse(label + " onError must not prepare the remembered kernel twice",
                 body.contains("player().preparePlayer(applyHistoryPlayerKernel(), true);"));
+        // 音质档解不开（酷我无损给的是加密封装 .mflac）只能换档位，不是换内核/换源：
+        // 这一步必须在错误页与自动换源之前接管，否则用户先看到错误页、随后换到一个同样解不开的档。
+        int downgrade = body.indexOf("if (tryQualityDowngrade(failedUrl, msg)) return;");
+        int showError = body.indexOf("showError(msg);");
+        assertTrue(label + " audio quality downgrade must run after the engine cleanup", downgrade > prepare);
+        assertTrue(label + " audio quality downgrade must run before the error page and line fallback",
+                showError > downgrade);
     }
 
     @Test

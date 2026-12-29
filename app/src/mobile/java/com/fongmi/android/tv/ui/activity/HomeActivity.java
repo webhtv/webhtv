@@ -3,7 +3,9 @@ package com.fongmi.android.tv.ui.activity;
 import android.app.PendingIntent;
 import android.app.SearchManager;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Process;
 import android.text.TextUtils;
@@ -14,6 +16,7 @@ import android.widget.RelativeLayout;
 import androidx.annotation.NonNull;
 import androidx.core.content.pm.ShortcutInfoCompat;
 import androidx.core.content.pm.ShortcutManagerCompat;
+import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.drawable.IconCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.viewbinding.ViewBinding;
@@ -64,7 +67,6 @@ import com.fongmi.android.tv.utils.PermissionUtil;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.utils.Util;
-import com.fongmi.android.tv.web.WebHomeChromeStartup;
 import com.fongmi.android.tv.web.WebHomeViewport;
 import com.github.catvod.net.OkHttp;
 import com.google.android.material.navigation.NavigationBarView;
@@ -83,6 +85,13 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private FragmentStateManager mManager;
     private ActivityHomeBinding mBinding;
     private WebHomeChromeController mChrome;
+    /** 海阔视图铺过的底色是否还在；只在「铺过」时才复位，免得洗掉 WebHome 站点自己的 scrim。 */
+    private boolean hikerBackdropPainted;
+    /** 铺底色实际刷上去的颜色：状态栏要拿它当「真实底色」定图标深浅，透明时才是真透明。 */
+    private int hikerBackdropColor = Color.TRANSPARENT;
+    /** 底栏原来的着色（selector_nav：未选中写死白色），铺底色时换成深墨，收起时按原样还回去。 */
+    private ColorStateList navIconTint;
+    private ColorStateList navTextTint;
     private Config mStartupConfig;
     private boolean mStartupActionDone;
     private boolean wideWindow;
@@ -92,7 +101,10 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
 
     @Override
     protected ViewBinding getBinding() {
-        return mBinding = ActivityHomeBinding.inflate(getLayoutInflater());
+        mBinding = ActivityHomeBinding.inflate(getLayoutInflater());
+        navIconTint = mBinding.navigation.getItemIconTintList();
+        navTextTint = mBinding.navigation.getItemTextColor();
+        return mBinding;
     }
 
     @Override
@@ -120,7 +132,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         returnVodFromEnhance = savedInstanceState != null && savedInstanceState.getBoolean(STATE_RETURN_VOD_FROM_ENHANCE);
         currentPosition = savedInstanceState == null ? 0 : savedInstanceState.getInt(STATE_CURRENT_POSITION, 0);
         mStartupConfig = Config.vod();
-        mChrome = new WebHomeChromeController(this, mBinding, this, savedInstanceState, WebHomeChromeStartup.restore(mStartupConfig));
+        mChrome = new WebHomeChromeController(this, mBinding, this, savedInstanceState, null);
         mBinding.getRoot().addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> checkWindowShape(right - left, bottom - top));
         mBinding.navigation.setOnItemSelectedListener(this);
         setNavigation();
@@ -135,6 +147,8 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     @Override
     protected void onResume() {
         super.onResume();
+        // 从直播/书架/SMB 回到首页时重新铺一次：别的导航上不铺，这里补回来。
+        syncHikerBackdrop();
         if (mBinding.navigation.getMenu().findItem(R.id.smb).isVisible() != Setting.isSmbEntryEnabled()
                 || mBinding.navigation.getMenu().findItem(R.id.reader).isVisible() != Setting.isReaderEntryEnabled()) setNavigation();
     }
@@ -366,14 +380,23 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         returnVodFromEnhance = false;
         setNavigationVisible(true);
         if (item.getItemId() == R.id.setting) return changeFragment(1);
-        if (item.getItemId() == R.id.vod) return changeFragment(0);
-        if (item.getItemId() == R.id.live) return openLive();
+        if (item.getItemId() == R.id.vod) {
+            boolean changed = changeFragment(0);
+            syncHikerBackdrop();
+            return changed;
+        }
+        if (item.getItemId() == R.id.live) {
+            setHikerBackdrop(false, Color.TRANSPARENT);
+            return openLive();
+        }
         if (item.getItemId() == R.id.reader) {
+            setHikerBackdrop(false, Color.TRANSPARENT);
             startActivity(new Intent(this, ReaderShelfActivity.class));
             syncNavigationSelection();
             return false;
         }
         if (item.getItemId() == R.id.smb) {
+            setHikerBackdrop(false, Color.TRANSPARENT);
             SmbBrowserActivity.start(this);
             syncNavigationSelection();
             return false;
@@ -399,6 +422,8 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         boolean changed = mManager.change(position);
         if (changed) currentPosition = position;
         refreshWebHomeChromeLayout();
+        // 只要不是点播页，铺的底色就该收回去（设置页、以及从设置页回到点播都由 syncHikerBackdrop 收口）。
+        if (position != 0) setHikerBackdrop(false, Color.TRANSPARENT);
         return changed;
     }
 
@@ -415,54 +440,76 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     public void applyWebHomeDefaultChrome(Site site) {
-        if (!Setting.isWebHomeFullscreen()) {
-            if (mChrome != null) mChrome.setChrome(normalWebHomeChrome());
-            return;
-        }
-        if (mChrome != null) mChrome.applyDefault(WebHomeChromeStartup.resolve(VodConfig.get().getConfig(), site));
+        if (mChrome != null) mChrome.applyDefault(site);
     }
 
     public void setWebHomeChrome(JsonObject payload) {
-        if (!Setting.isWebHomeFullscreen()) {
-            if (mChrome != null) mChrome.setChrome(normalWebHomeChrome());
-            return;
-        }
-        if (isStartupChrome(payload)) WebHomeChromeStartup.remember(VodConfig.get().getConfig(), VodConfig.get().getHome(), payload);
         if (mChrome != null) mChrome.setChrome(payload);
     }
 
-    private boolean isStartupChrome(JsonObject payload) {
-        try {
-            return payload != null && payload.has("startup") && payload.get("startup").getAsBoolean();
-        } catch (Throwable e) {
-            return false;
-        }
-    }
-
     public void restoreWebHomeChrome() {
-        if (!Setting.isWebHomeFullscreen()) {
-            if (mChrome != null) mChrome.setChrome(normalWebHomeChrome());
-            return;
-        }
         if (mChrome != null) mChrome.restore();
     }
 
     public void setWebHomeLegacyToolbar(boolean visible) {
-        if (!Setting.isWebHomeFullscreen()) {
-            if (mChrome != null) mChrome.setChrome(normalWebHomeChrome());
-            return;
-        }
         if (mChrome != null) mChrome.setLegacyToolbar(visible);
     }
 
-    public void refreshWebHomeChromeState() {
-        onWebHomeChromeChanged(getWebHomeChromeMode());
+    /**
+     * 海阔视图铺底色：把这一块内容区的底色刷到状态栏与底部导航条上，不动 WebView 的尺寸。
+     *
+     * <p>只有「点播选中 + 当前源是海阔视图」时才铺（{@link #isWebHomeChromeActive()}）。切到直播/书架/设置、
+     * 换源、切回原生列表时一律按 {@code on=false} 恢复：底色是内容区的延伸，不是外壳主题。
+     */
+    public void setHikerBackdrop(boolean on, int fallbackColor) {
+        boolean paint = on && isWebHomeChromeActive();
+        // 只在「自己铺过」时才去清：WebHome 站点可以自带 scrim，那不是这里该洗的。
+        if (paint) hikerBackdropPainted = true;
+        else if (!hikerBackdropPainted) return;
+        else hikerBackdropPainted = false;
+        // 站点自己报过系统栏底色就用它（那才是它页面的底色），没报过才用宿主深浅色兜底。
+        int color = paint ? resolveBackdropColor(fallbackColor) : Color.TRANSPARENT;
+        hikerBackdropColor = color;
+        mBinding.navigation.setBackgroundColor(color);
+        // 底栏的前景也得跟着底色走：selector_nav 把未选中项写死成白色，浅色页面底色（纯白）上等于看不见。
+        // 只在底色确实浅的时候换，深色底色沿用原着色，收起时一律还原，不动别处的主题。
+        boolean lightSurface = paint && Color.alpha(color) != 0 && ColorUtils.calculateLuminance(color) > 0.5;
+        ColorStateList tint = lightSurface ? navLightInk() : navIconTint;
+        mBinding.navigation.setItemIconTintList(tint);
+        mBinding.navigation.setItemTextColor(lightSurface ? tint : navTextTint);
+        if (mChrome != null) mChrome.setBarScrim(color);
     }
 
-    private JsonObject normalWebHomeChrome() {
-        JsonObject object = new JsonObject();
-        object.addProperty("mode", "normal");
-        return object;
+    @Override
+    public int webHomeBackdropColor() {
+        return hikerBackdropPainted ? hikerBackdropColor : Color.TRANSPARENT;
+    }
+
+    /** 铺底色时实际该用的颜色：站点 scrim 优先，没给就用调用方传进来的宿主深浅色。 */
+    public int resolveBackdropColor(int fallbackColor) {
+        return mChrome == null ? fallbackColor : mChrome.backdropScrim(fallbackColor);
+    }
+
+    /**
+     * 浅色底上的底栏着色：选中色取主题的 {@code colorPrimary}（不写死），未选中换成深墨。
+     *
+     * <p>只改未选中那一项：{@code selector_nav} 里它是 {@code @color/white}，浅色底上不可见。
+     */
+    private ColorStateList navLightInk() {
+        // 选中色不去引任何 attr 常量，直接沿用原始 selector_nav 里已经解析好的选中色
+        // （它就是 ?attr/colorPrimary）；实在取不到才回落到主题快照的 PRIMARY 槽。
+        int accent = 0;
+        if (navIconTint != null) accent = navIconTint.getColorForState(new int[]{android.R.attr.state_checked}, 0);
+        if (accent == 0) accent = com.fongmi.android.tv.theme.ThemeController.current().colorPrimary();
+        return new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                new int[]{accent, 0x8A000000});
+    }
+
+    /** 让点播页按当前状态重铺一次（回到点播、深浅色变化），不是海阔视图就复位。 */
+    private void syncHikerBackdrop() {
+        if (mManager == null) return;
+        if (mManager.getFragment(0) instanceof VodFragment fragment) fragment.syncHikerBackdrop();
     }
 
     public void openVod() {
@@ -471,6 +518,19 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         mBinding.navigation.setSelectedItemId(R.id.vod);
         VodFragment fragment = (VodFragment) mManager.getFragment(0);
         if (fragment != null) fragment.openVodHome();
+    }
+
+    /**
+     * 导入后跳到刚导入的站点：只把页面切回点播首页，不再取一次首页。
+     *
+     * <p>换源那一步（{@code VodConfig.setHome}）已经发过 {@code RefreshEvent.home()}，
+     * 这里再走 {@link #openVod()} 就会让同一个站点连取两次（首页闪一下、多一次请求）。
+     */
+    public void showVodAfterJump() {
+        resetVodChrome();
+        setNavigationVisible(true);
+        mBinding.navigation.setSelectedItemId(R.id.vod);
+        changeFragment(0);
     }
 
     public void openEnhanceFromVod() {
@@ -509,6 +569,10 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        // 深浅色切换已经不在这个回调里了：清单没声明 uiMode，系统会直接重建首页，
+        // DayNight 资源、外观、海阔视图一起重新起（跟随系统只有重建才换表）。
+        // 这里只剩旋转/尺寸这类「声明了、不重建」的配置：把主题快照和系统栏颜色跟上新配置。
+        com.fongmi.android.tv.theme.ThemeController.applyFromPreferences(this);
         if (mChrome != null) mChrome.onConfigurationChanged();
         App.post(this::checkWindowShape, 100);
     }

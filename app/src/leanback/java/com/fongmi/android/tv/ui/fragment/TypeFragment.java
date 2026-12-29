@@ -2,6 +2,11 @@ package com.fongmi.android.tv.ui.fragment;
 
 import android.annotation.SuppressLint;
 import android.os.Bundle;
+import android.graphics.Color;
+import android.view.Gravity;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -135,10 +140,18 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
         return ((FolderFragment) getParentFragment());
     }
 
+    /** 这一层是「点海报才推出来的目录页」：详情形态的判定只在这种层上做，首页/分类页不动。 */
+    private boolean isPushedLayer() {
+        return getArguments() != null && getArguments().getBoolean("pushed", false);
+    }
+
     @Override
     protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
         return mBinding = FragmentTypeBinding.inflate(inflater, container, false);
     }
+
+    /** 这一层是「目录」还是「详情形态」已经判过了：只有点海报推出来的那一层才需要判。 */
+    private boolean mShapeDecided;
 
     @Override
     protected void initView() {
@@ -177,11 +190,8 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     }
 
     private void setFilters() {
-        for (Filter filter : mFilters) {
-            if (mExtends.containsKey(filter.getKey())) {
-                filter.setSelected(mExtends.get(filter.getKey()));
-            }
-        }
+        // 有当前生效值就按它标；没有（刚拿到新选项）就按规则自己标的底色标，别整组空着。
+        for (Filter filter : mFilters) filter.markSelected(mExtends.get(filter.getKey()));
     }
 
     private void setClick(ArrayObjectAdapter adapter, String key, Value item) {
@@ -213,9 +223,23 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
         boolean first = mScroller.first();
         boolean flag = mExtends.isEmpty();
         int size = result.getList().size();
-        mBinding.progressLayout.showContent(first & flag, size);
+        // 推出来的这一层先判形态（open_detail 是消耗式的，先取出来再交给 openDetailIfAsked）：
+        // 是详情形态就一直不画那张「共 N 集」的卡，接着开详情并撤层；是普通目录才把列表放出来。
+        String openDetail = result == null ? null : result.getOpenDetail();
+        boolean detailShape = openDetail != null && !openDetail.isEmpty();
+        boolean deciding = isPushedLayer() && !mShapeDecided;
+        if (deciding) mShapeDecided = true;
+        if (deciding && detailShape) {
+            // 目录层直接就是详情形态（歌单/专辑/听书/短剧）：保持中间转圈，不画那张「共 N 集」的卡，
+            // 紧接着 openDetailIfAsked 会开详情并撤掉这一层，用户看到的是「点海报 → 详情」。
+            mBinding.progressLayout.showProgress();
+        } else {
+            mBinding.progressLayout.showContent(first & flag, size);
+        }
         mBinding.swipeLayout.setRefreshing(false);
         mScroller.endLoading(result);
+        applyFiltersFromResult(result);
+        renderSubDirs(result);
         if (size > 0) {
             addVideo(result);
             applyPendingContentFocus();
@@ -225,6 +249,74 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
             HomeActivity.sPendingVideo = null;
             mBinding.recycler.post(() -> onItemClick(pending));
         }
+        openDetailIfAsked(result, openDetail);
+    }
+
+    /**
+     * 本页子类/榜档那一行 → **目录层入口**（列表上方一条横向 chip 条，电视端可直接用遥控聚焦）。
+     *
+     * <p>点一项就进一层新的目录页（{@code openFolder} 推一层），那一层里若还有子类行，
+     * 同样在它上方再出这一条、再推一层 —— 层层嵌套，返回键逐层退回，不在本页本地重算。
+     * 它不是筛选入口：原生筛选弹窗不动。
+     */
+    private void renderSubDirs(Result result) {
+        LinearLayout row = mBinding.subDirRow;
+        row.removeAllViews();
+        List<com.fongmi.android.tv.bean.Class> dirs = result == null
+                ? java.util.Collections.<com.fongmi.android.tv.bean.Class>emptyList() : result.getSubDirs(getTypeId());
+        mBinding.subDirScroll.setVisibility(dirs.isEmpty() ? View.GONE : View.VISIBLE);
+        if (dirs.isEmpty()) return;
+        int padH = ResUtil.dp2px(16);
+        int padV = ResUtil.dp2px(8);
+        int gap = ResUtil.dp2px(10);
+        for (com.fongmi.android.tv.bean.Class dir : dirs) {
+            if (dir == null || TextUtils.isEmpty(dir.getTypeName())) continue;
+            TextView chip = new TextView(requireContext());
+            chip.setText(dir.getTypeName());
+            chip.setTextSize(16);
+            chip.setTextColor(Color.WHITE);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setPadding(padH, padV, padH, padV);
+            chip.setBackgroundResource(R.drawable.bg_sub_dir_chip);
+            chip.setFocusable(true);
+            chip.setFocusableInTouchMode(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = gap;
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> {
+                FolderFragment parent = getParent();
+                if (parent == null) return;
+                parent.openFolder(dir.getTypeId(), new HashMap<>(mExtends));
+            });
+            row.addView(chip);
+        }
+    }
+
+    /**
+     * 规则这一页其实已经是详情（目录层直接给出了剧集/线路）时，响应里带 {@code open_detail}：
+     * 收到就直接按这条卡进详情，不把一张「共 N 集」的卡留在列表里等用户点。
+     * {@code Result.getOpenDetail()} 读一次即清空，重复观察不会反复弹详情。
+     */
+    private void openDetailIfAsked(Result result, String openDetail) {
+        // open_detail 是消耗式的（读一次即清），所以判形态那次读到的值原样带过来；
+        // 这里不再读一次——再读就是空串，详情永远开不起来。
+        if (openDetail == null || openDetail.isEmpty()) return;
+        if (result.getList().isEmpty()) return;
+        Vod vod = result.getList().get(0);
+        com.github.catvod.crawler.SpiderDebug.log("hiker", "原生列表收到详情形态，直接进详情 name=%s id=%s",
+                vod.getName(), openDetail.length() > 64 ? openDetail.substring(0, 64) : openDetail);
+        FolderFragment parent = getParent();
+        // 这一层是「点海报才推出来的目录页」时，规则已经直接在目录层给出剧集/线路，宿主接着开详情，
+        // 于是这层只会剩一张「共 N 集」的卡。开着它就等于多垫了一层：从详情返回落在这张卡上，
+        // 还要再按一次返回才回列表。开详情的同时把这层撤掉，返回直接回列表。
+        boolean dropLayer = isPushedLayer() && parent != null;
+        mBinding.recycler.post(() -> {
+            onItemClick(vod);
+            if (dropLayer) parent.dropPushedLayer();
+        });
     }
 
     private void addVideo(Result result) {
@@ -232,6 +324,51 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
         if (style.isList()) mAdapter.addAll(mAdapter.size(), result.getList());
         else addGrid(result.getList(), style);
         checkMore();
+    }
+
+    /**
+     * 分类页自己 push 出来的筛选行：写回缓存，必要时补到列表顶部。
+     *
+     * <p>海阔的筛选是「进分类页现拉」的，宿主不再为每个分类各预跑一次首页脚本（那等于进站先多点
+     * 四五次请求，容易被站点当成异常），而是跟着这一页的列表一起拿到。
+     */
+    private void applyFiltersFromResult(Result result) {
+        if (result == null || result.getFilters() == null || result.getFilters().isEmpty()) return;
+        List<Filter> groups = result.getFilters().get(getTypeId());
+        if (groups == null || groups.isEmpty()) return;
+        if (sameFilterContent(mFilters, groups)) return;
+        Cache.put(getTypeId(), groups);
+        if (filterVisible) hideFilter();
+        mFilters = Cache.copy(getTypeId());
+        setFilters();
+        if (filterVisible && !mFilters.isEmpty()) showFilter();
+    }
+
+    /**
+     * 比的是整组内容，不只是分组键：切换子类后本页的「分类」组键常常没变、里面的选项整排换了，
+     * 只比键就会判成「没变」，筛选条永远停在上一页的选项（必须退出重进才刷新）。
+     */
+    private boolean sameFilterContent(List<Filter> a, List<Filter> b) {
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            Filter x = a.get(i);
+            Filter y = b.get(i);
+            if (x == null || y == null) return false;
+            if (!TextUtils.equals(x.getKey(), y.getKey())) return false;
+            if (!TextUtils.equals(x.getName(), y.getName())) return false;
+            List<Value> vx = x.getValue() == null ? java.util.Collections.<Value>emptyList() : x.getValue();
+            List<Value> vy = y.getValue() == null ? java.util.Collections.<Value>emptyList() : y.getValue();
+            if (vx.size() != vy.size()) return false;
+            for (int j = 0; j < vx.size(); j++) {
+                if (vx.get(j) == null || vy.get(j) == null) return false;
+                if (!TextUtils.equals(vx.get(j).getN(), vy.get(j).getN())) return false;
+                if (!TextUtils.equals(vx.get(j).getV(), vy.get(j).getV())) return false;
+                // 「哪一项是选中的」也算内容：那一排 chip 的地址可能完全一样，只有规则标的底色随点击变，
+                // 漏比这一位就会判成「没变」而不写回，筛选条停在上一页的选中项。
+                if (vx.get(j).isRuleSelected() != vy.get(j).isRuleSelected()) return false;
+            }
+        }
+        return true;
     }
 
     private void checkMore() {

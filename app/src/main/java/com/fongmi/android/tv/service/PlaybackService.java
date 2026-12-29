@@ -811,6 +811,11 @@ private AudioHistory.Record audioHistoryRecord;
     }
 
     @Override
+    public void onPlaybackTailError(long position, long duration, int code) {
+        playerCallbacks.forEach(callback -> callback.onPlaybackTailError(position, duration, code));
+    }
+
+    @Override
     public void onPlayerRenderRequired() {
         playerCallbacks.forEach(PlayerCallback::onPlayerRenderRequired);
     }
@@ -954,6 +959,10 @@ public void onIsPlayingChanged(boolean isPlaying) {
         }
 
         default void onReload(String msg) {
+        }
+
+        /** 片尾取不到尾部数据，播放端已按「播完」处理；宿主据此推进下一集。 */
+        default void onPlaybackTailError(long position, long duration, int code) {
         }
 
         default void onPlayerRenderRequired() {

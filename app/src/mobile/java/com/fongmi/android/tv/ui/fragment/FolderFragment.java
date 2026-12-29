@@ -94,6 +94,9 @@ public class FolderFragment extends BaseFragment {
 
     public void openFolder(String typeId, HashMap<String, String> extend) {
         TypeFragment next = TypeFragment.newInstance(getKey(), typeId, mType.getStyle(), new HashMap<>(extend), mType.isFolder(), getY(), getHistoryResumeCid(), getHistoryResumeKey(), getHistoryResumeTargetCid());
+        // 这一层是「点海报推出来的目录页」：它可能是目录，也可能是详情形态（歌单/专辑/听书/短剧）。
+        // 打上标记，让它在首屏回来前先不画列表、判出形态再决定是显示还是直接撤层开详情。
+        next.getArguments().putBoolean("pushed", true);
         FragmentTransaction ft = getChildFragmentManager().beginTransaction();
         Optional.ofNullable(getChild()).ifPresent(ft::hide);
         ft.add(R.id.container, next);
@@ -121,11 +124,25 @@ public class FolderFragment extends BaseFragment {
         Optional.ofNullable(getChild()).ifPresent(f -> f.setFilter(key, value));
     }
 
+    /** 分类页刚拿到自己的筛选：让上级重算筛选按钮的显隐，并刷新正开着的筛选弹窗。 */
+    public void onFilterGroupsChanged() {
+        Optional.ofNullable(getParent()).ifPresent(VodFragment::onFilterGroupsChanged);
+    }
+
     public boolean canBack() {
         return getChildFragmentManager().getBackStackEntryCount() > 0;
     }
 
     public void goBack() {
+        getChildFragmentManager().popBackStack();
+    }
+
+    /**
+     * 撤掉为「点海报」推出来的这一层：规则在目录层就直接给了详情（剧集/线路），宿主已在该层
+     * 直接开详情，这层只剩一张「共 N 集」的卡，留着会让详情/播放返回落在这张卡上。
+     */
+    public void dropPushedLayer() {
+        if (!canBack() || isRemoving() || !isAdded()) return;
         getChildFragmentManager().popBackStack();
     }
 }

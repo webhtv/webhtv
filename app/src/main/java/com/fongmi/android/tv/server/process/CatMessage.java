@@ -4,6 +4,7 @@ import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.impl.ParseCallback;
+import com.fongmi.android.tv.server.LanAccess;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.ui.custom.CustomWebView;
@@ -38,6 +39,8 @@ public class CatMessage implements Process {
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
+        Response denied = LanAccess.deny(session);
+        if (denied != null) return denied;
         try {
             JsonObject body = parse(files.get("postData"));
             String action = string(body, "action");

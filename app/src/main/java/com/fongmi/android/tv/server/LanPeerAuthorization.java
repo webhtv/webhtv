@@ -106,20 +106,32 @@ public final class LanPeerAuthorization {
         paired.putAll(next);
     }
 
-    public synchronized Decision authorize(String action, String uuid, String credential, boolean sensitiveEnabled) {
-        if (action == null) return Decision.UNKNOWN_ACTION;
-        boolean sensitive;
-        switch (action) {
-            case "file", "setting", "sync", "apk", "apk_url" -> sensitive = true;
-            case "push", "cast", "control", "refresh", "search", "danmaku" -> sensitive = false;
-            default -> { return Decision.UNKNOWN_ACTION; }
-        }
+    /**
+     * 判据只有一条：已配对设备 + 凭据匹配。明文密文走同一套，与动作类别无关。
+     *
+     * <p>授权只回答「哪台设备」，不回答「哪个动作」；历史遗留的「本地写」第二道门已去掉，
+     * 否则已配对设备的推设置、推文件、推 APK 会被无故拒掉。
+     */
+    public synchronized Decision authorize(String action, String uuid, String credential) {
+        if (action == null || !knownAction(action)) return Decision.UNKNOWN_ACTION;
+        return authorizeDevice(uuid, credential);
+    }
+
+    /** 设备级判定：只看开关与配对凭据，不看动作；文件、消息、管理端这类通路用这一条。 */
+    public synchronized Decision authorizeDevice(String uuid, String credential) {
         if (!enabled) return Decision.DISABLED;
         if (!isValidDeviceId(uuid) || credential == null || credential.length() != CREDENTIAL_LENGTH) return Decision.UNAUTHORIZED;
         byte[] expected = paired.get(uuid);
         if (expected == null || !MessageDigest.isEqual(expected, digest(credential))) return Decision.UNAUTHORIZED;
-        if (sensitive && !sensitiveEnabled) return Decision.SENSITIVE_DISABLED;
         return Decision.ALLOW;
+    }
+
+    public static boolean knownAction(String action) {
+        return switch (action == null ? "" : action) {
+            case "file", "setting", "sync", "apk", "apk_url",
+                 "push", "cast", "control", "refresh", "search", "danmaku" -> true;
+            default -> false;
+        };
     }
 
     private boolean matchesCode(String code) {

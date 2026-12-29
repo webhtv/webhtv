@@ -50,7 +50,9 @@ public class PlayerManagerKernelIntentContractTest {
     @Test
     public void onlyAutomaticKernelChangesRecordTheOriginalPlayer() throws Exception {
         String body = method("private void switchEngine(int type, boolean chosen, boolean notifyPrepare, int decode, long position, float speed, boolean repeat, boolean wasPlayWhenReady, String cause)");
-        before(body, "int previousType = playerType;", "if (!chosen) kernelFallbackState.recordAutomaticTransition(previousType, type);");
+        before(body, "int previousType = playerType;", "kernelFallbackState.recordAutomaticTransition(previousType, type);");
+        // 自动回退的内核同时是「这份作品的实测内核」候选，必须和意图记录同一个分支里落下来。
+        before(body, "if (!chosen) {", "pendingEffectiveKernelPlayer = type;");
     }
 
     @Test

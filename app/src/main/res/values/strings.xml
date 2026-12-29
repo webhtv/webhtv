@@ -113,6 +113,7 @@
     <string name="play_ready">Ready to play: <xliff:g name="name">%s</xliff:g></string>
     <string name="play_switch_flag">Switching flag to <xliff:g name="name">%s</xliff:g></string>
     <string name="play_switch_site">Switching site to <xliff:g name="name">%s</xliff:g></string>
+    <string name="play_quality_downgrade">This quality can\'t be decoded, using <xliff:g name="name">%s</xliff:g></string>
     <string name="play_switch_parse">Switching parse to <xliff:g name="name">%s</xliff:g></string>
     <string name="play_night_mode">Night mode</string>
     <string name="night_mode_off">Night mode off</string>
@@ -1721,6 +1722,7 @@
     <string name="site_dialog_title">Select site</string>
     <string name="site_dialog_title_action">Manage sites</string>
     <string name="site_dialog_count">%1$d sites</string>
+    <string name="site_dialog_count_partial">%1$d of %2$d sites</string>
     <string name="site_group_all">All</string>
     <string name="site_group_sort_desc">%1$s, long press to reorder</string>
     <string name="site_group_sort_tv_desc">%1$s, long press OK to reorder</string>
@@ -2029,6 +2031,10 @@
     <string name="debug_log_lan_share_toggle">Allow LAN log access for 15 minutes</string>
     <string name="debug_log_lan_share_on">A temporary private link is active for %1$d min. Disable it anytime to revoke access.</string>
     <string name="debug_log_lan_share_off">Off by default. Enabling generates a short-lived, hard-to-guess link for the QR code.</string>
+    <string name="debug_log_lan_open_toggle">Allow LAN log access without a token</string>
+    <string name="debug_log_lan_open_hint">Off by default. When on, any device on the same LAN can open the log page directly with no 15-minute link — handy when the TV is hard to operate, but the page shows full logs.</string>
+    <string name="debug_log_lan_open_on">Token-free access is on (any device on the LAN can open the log page)</string>
+    <string name="debug_log_lan_open_off">Token-free access is off</string>
     <string name="debug_log_qr_desc">QR code for LAN debug log page</string>
     <string name="debug_log_lan_qr_hint">Scan with a phone or open the LAN URL on a computer on the same network to inspect live logs or download TXT/ZIP.</string>
     <string name="debug_log_lan_url_label">LAN: %1$s</string>
@@ -2190,6 +2196,16 @@
     <string name="site_view_custom">Custom ratio</string>
     <string name="site_view_custom_hint">x or x:y, e.g. 2 means 2:1</string>
     <string name="site_view_custom_invalid">Enter a ratio like 2 or 2:1, between 0.1 and 4</string>
+    <string name="site_view_hiker">Hiker view</string>
+    <string name="site_view_hiker_category_locked">Hiker view renders the whole source itself, so category styles do not apply. Pick any shape to go back to the native list.</string>
+    <string name="hiker_view_title">Hiker view</string>
+    <string name="hiker_view_loading">Loading…</string>
+    <string name="hiker_view_failed">The rule script returned no page content</string>
+    <string name="hiker_view_retry">Reload</string>
+    <string name="hiker_view_play_failed">This episode could not be resolved to a playable address</string>
+    <string name="hiker_view_entry_desc">This source is set to Hiker view: the page is rendered by the rule itself instead of the native list.</string>
+    <string name="hiker_view_entry_action">Open Hiker view</string>
+    <string name="hiker_view_exit">Press back again to leave Hiker view</string>
 
 
     <string-array name="select_search_ui">
@@ -3433,7 +3449,8 @@
 <string name="source_sites_py">Folder: /tvbox/sites-py/</string>
 <string name="source_sites_raw">Folder: /tvbox/sites/ </string>
 <string name="source_lives_file">Folder: /tvbox/lives/ </string>
-<string name="source_idj_sites">iDuanJu plugin sites</string>
+<string name="source_hiker_sites">Hiker mini-program sites</string>
+    <string name="source_idj_sites">iDuanJu plugin sites</string>
 <string name="source_idj_adult">iDuanJu adult plugins</string>
 <string name="setting_idj_sites_state">iDuanJu plugins: %1$s · adult: %2$s</string>
 <string name="setting_default_launch">Default launch</string>
@@ -3740,4 +3757,66 @@
     <string name="reader_shelf_type_local">Local</string>
     <string name="reader_shelf_type_legado">Source</string>
     <string name="reader_shelf_type_site">Site</string>
+<string name="hiker_import_entry">Import Hiker mini-programs</string>
+<string name="hiker_import_title">Hiker mini-program</string>
+<string name="hiker_import_file">Import from file (json / txt / package)</string>
+<string name="hiker_import_paste">Paste command or rule JSON</string>
+<string name="hiker_import_clipboard">Import from clipboard</string>
+<string name="hiker_import_manage">Manage imported rules</string>
+<string name="hiker_import_hint">Paste a code (cloud clipboard / share code), or the rule JSON itself</string>
+<string name="hiker_import_done">Imported %1$d rule(s)</string>
+<string name="hiker_import_failed">Import failed</string>
+<string name="hiker_import_none">No rules imported yet</string>
+<string name="hiker_import_clipboard_empty">Nothing to import in the clipboard</string>
+<string name="hiker_import_scan">Scan to import</string>
+<string name="hiker_import_scan_title">Scan to import</string>
+<string name="hiker_import_scan_hint">Scan the code with your phone, open the page, paste the share command into the config field and confirm; the import runs automatically.</string>
+<string name="hiker_import_delete_title">Delete rule</string>
+<string name="hiker_import_delete_message">Delete \"%1$s\"? Its JS plugins go with it, and this cannot be undone.</string>
+<string name="hiker_import_deleted">Deleted \"%1$s\"</string>
+<string name="hiker_import_count">%1$d imported</string>
+    <string name="hiker_export">Export mini-program</string>
+    <string name="hiker_export_title">Export mini-program</string>
+    <string name="hiker_export_copy">Copy share command (paste into Hiker)</string>
+    <string name="hiker_export_file">Save package (.zip)</string>
+    <string name="hiker_export_share_file">Save share file (.txt)</string>
+    <string name="hiker_export_copied">Share command copied</string>
+    <string name="hiker_export_done">Exported to %1$s</string>
+    <string name="hiker_export_failed">Export failed</string>
+    <string name="hiker_import_jump_title">Switch to this site</string>
+    <string name="hiker_import_jump_message">\"%1$s\" is ready. Jump to this site now?</string>
+    <string name="hiker_import_jump_positive">Switch</string>
+<string name="hiker_clipboard_title">Hiker mini-program in clipboard</string>
+<string name="hiker_clipboard_message">“%1$s” found in the clipboard. Import it now?</string>
+    <string name="hiker_clipboard_cloud_message">A hiker mini-program code is in the clipboard. Import it now?</string>
+<string name="hiker_clipboard_import">Import</string>
+<string name="player_audio_flag">Lines</string>
+
+    <!-- 网址站：选择站点界面里用户自建的、整站交给 WebHome 加载的站点 -->
+    <!-- 网址站的两态切换：当前网页 → 试抽成原生列表；当前列表 → 回到网页原页 -->
+    <string name="webhome_mode_to_native">Browse as list</string>
+    <string name="webhome_mode_to_web">Browse as web page</string>
+    <string name="webhome_extract_failed">This page can\'t be turned into a list yet — staying on the web page</string>
+    <string name="webhome_extract_retry">Failed record cleared, retrying</string>
+    <string name="web_site_entry">Web site</string>
+    <string name="web_site_entry_desc">Add a web site</string>
+    <string name="web_site_add_title">New web site</string>
+    <string name="web_site_edit_title">Web site settings</string>
+    <string name="web_site_name">Site name</string>
+    <string name="web_site_name_hint">Shown as “name | web” in the site list</string>
+    <string name="web_site_url">Site URL</string>
+    <string name="web_site_url_hint">https://…</string>
+    <string name="web_site_adblock">Ad filter</string>
+    <string name="web_site_adblock_summary">Only for this site; the global switch is untouched</string>
+    <string name="web_site_sniffer">Media sniffer</string>
+    <string name="web_site_sniffer_summary">Only for this site; the global switch is untouched</string>
+    <string name="web_site_save">Save</string>
+    <string name="web_site_delete">Delete site</string>
+    <string name="web_site_name_empty">Enter a site name</string>
+    <string name="web_site_url_empty">Enter an http/https URL</string>
+    <string name="web_site_save_failed">Failed to save this site</string>
+    <string name="web_site_push_info">Open %1$s on your phone to type the name and URL, separated by “|”</string>
+    <string name="web_site_saved">Web site added</string>
+    <string name="web_site_jump_message">\"%1$s\" is added. Jump to this site now?</string>
+    <string name="web_site_deleted">Web site deleted</string>
 </resources>

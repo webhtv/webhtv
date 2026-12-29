@@ -399,6 +399,13 @@ public final class DebugLogDialog extends BaseAlertDialog {
             lastQrUrl = "";
             refreshLanInfo();
         });
+        binding.switchLanOpen.setOnCheckedChangeListener((button, checked) -> {
+            if (ignoreSwitchCallback) return;
+            Setting.putLogOpenAccess(checked);
+            Notify.show(checked ? R.string.debug_log_lan_open_on : R.string.debug_log_lan_open_off);
+            lastQrUrl = "";
+            refreshLanInfo();
+        });
         binding.btnCopyLan.setOnClickListener(v -> copyLanUrl(lanUrl));
         binding.btnCopyTxtUrl.setOnClickListener(v -> copyLanUrl(txtLanUrl));
         binding.btnOpenBrowser.setOnClickListener(v -> openBrowser(localUrl));
@@ -738,31 +745,39 @@ public final class DebugLogDialog extends BaseAlertDialog {
         if (!isAdded() || binding == null) return;
         Server.get().start();
         localUrl = Server.get().getAddress("/debug/logs");
+        // 免授权模式：局域网地址本身就能用，不需要带令牌；两者任一可用都显示二维码与复制按钮。
+        boolean openAccess = Setting.isLogOpenAccess();
         boolean shareEnabled = DebugLogShareAccess.isEnabled();
+        boolean lanUsable = openAccess || shareEnabled;
         String token = DebugLogShareAccess.token();
         String baseLanUrl = Server.get().getAddress(false) + "/debug/logs";
-        lanUrl = shareEnabled ? baseLanUrl + "?" + DebugLogShareAccess.QUERY_PARAMETER + "=" + token : "";
-        txtLanUrl = shareEnabled ? Server.get().getAddress(false) + "/debug/logs.txt?" + DebugLogShareAccess.QUERY_PARAMETER + "=" + token : "";
+        String baseTxtUrl = Server.get().getAddress(false) + "/debug/logs.txt";
+        lanUrl = openAccess ? baseLanUrl
+                : shareEnabled ? baseLanUrl + "?" + DebugLogShareAccess.QUERY_PARAMETER + "=" + token : "";
+        txtLanUrl = openAccess ? baseTxtUrl
+                : shareEnabled ? baseTxtUrl + "?" + DebugLogShareAccess.QUERY_PARAMETER + "=" + token : "";
         ignoreSwitchCallback = true;
         binding.switchLanShare.setChecked(shareEnabled);
+        binding.switchLanOpen.setChecked(openAccess);
         ignoreSwitchCallback = false;
         long minutes = Math.max(1L, (DebugLogShareAccess.remainingMs() + 59_999L) / 60_000L);
-        binding.lanShareStatus.setText(shareEnabled
-                ? getString(R.string.debug_log_lan_share_on, minutes)
-                : getString(R.string.debug_log_lan_share_off));
-        binding.lanUrlText.setText(shareEnabled
-                ? getString(R.string.debug_log_lan_url_label, lanUrl)
-                : getString(R.string.debug_log_lan_share_off));
+        binding.lanShareStatus.setText(openAccess
+                ? getString(R.string.debug_log_lan_open_on)
+                : shareEnabled ? getString(R.string.debug_log_lan_share_on, minutes) : getString(R.string.debug_log_lan_share_off));
+        // 两个开关都关时只留「本机」地址：以前把 share_off 文案塞进局域网地址行，
+        // 和二维码旁的提示叠在一起，看着像同一句话重复了两遍。
+        binding.lanQrImage.setVisibility(lanUsable ? View.VISIBLE : View.GONE);
+        binding.lanUrlText.setVisibility(lanUsable ? View.VISIBLE : View.GONE);
+        binding.lanUrlText.setText(getString(R.string.debug_log_lan_url_label, lanUrl));
         binding.localUrlText.setText(getString(R.string.debug_log_local_url_label, localUrl));
-        binding.lanQrImage.setVisibility(shareEnabled ? View.VISIBLE : View.GONE);
-        binding.btnCopyLan.setEnabled(shareEnabled);
-        binding.btnCopyTxtUrl.setEnabled(shareEnabled);
-        if (shareEnabled && !lanUrl.equals(lastQrUrl)) {
+        binding.btnCopyLan.setEnabled(lanUsable);
+        binding.btnCopyTxtUrl.setEnabled(lanUsable);
+        if (lanUsable && !lanUrl.equals(lastQrUrl)) {
             lastQrUrl = lanUrl;
             Bitmap qr = QRCode.getLightBitmap(lanUrl, 116, 1);
             if (qr != null) binding.lanQrImage.setImageBitmap(qr);
         }
-        if (!shareEnabled) lastQrUrl = "";
+        if (!lanUsable) lastQrUrl = "";
     }
 
     private void copyLanUrl(String url) {

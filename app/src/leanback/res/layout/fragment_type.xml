@@ -5,23 +5,50 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <com.fongmi.android.tv.ui.custom.ProgressLayout
-        android:id="@+id/progressLayout"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-        <com.fongmi.android.tv.ui.custom.CustomVerticalGridView
-            android:id="@+id/recycler"
+        <!-- 本页子类/榜档那一行：目录层入口，点一项进一层新目录，层层嵌套、返回逐层退回 -->
+        <HorizontalScrollView
+            android:id="@+id/subDirScroll"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipChildren="false"
+            android:layout_height="wrap_content"
             android:clipToPadding="false"
+            android:overScrollMode="never"
             android:paddingStart="24dp"
-            android:paddingTop="16dp"
             android:paddingEnd="24dp"
-            android:paddingBottom="24dp"
-            app:focusOutEnd="true"
-            app:focusOutFront="true" />
+            android:scrollbars="none"
+            android:visibility="gone">
 
-    </com.fongmi.android.tv.ui.custom.ProgressLayout>
+            <LinearLayout
+                android:id="@+id/subDirRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <com.fongmi.android.tv.ui.custom.ProgressLayout
+            android:id="@+id/progressLayout"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <com.fongmi.android.tv.ui.custom.CustomVerticalGridView
+                android:id="@+id/recycler"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:paddingStart="24dp"
+                android:paddingTop="16dp"
+                android:paddingEnd="24dp"
+                android:paddingBottom="24dp"
+                app:focusOutEnd="true"
+                app:focusOutFront="true" />
+
+        </com.fongmi.android.tv.ui.custom.ProgressLayout>
+
+    </LinearLayout>
 </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>

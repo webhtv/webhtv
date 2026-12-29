@@ -70,6 +70,8 @@ public class HomeWebController {
     private static final int SLOW_KEY_MS = 24;
     private static final long LOAD_TIMEOUT_MS = 15000;
     private static final long EXTENSION_RELOAD_MIN_INTERVAL_MS = 5000;
+    /** 首次进站等扩展脚本装好的上限，超时就不等，直接进页面。 */
+    private static final long EXTENSION_WAIT_MS = 1500;
     private static final long MEDIA_PAUSE_LAUNCH_TIMEOUT_MS = 250;
     private static final int MAX_REMOTE_MESSAGE_BYTES = 64 * 1024;
     private static final int MAX_REMOTE_RESPONSE_BYTES = 1024 * 1024;
@@ -127,6 +129,11 @@ public class HomeWebController {
     private WebHomeThemeBridge themeBridge;
     private final float density;
     private ScriptHandler documentStartHandler;
+    private ScriptHandler sniffQueueHandler;
+    /** 等扩展脚本装好再进页面的挂起地址（只用于该站还没有可用脚本缓存的首次进站）。 */
+    private String pendingLoadUrl;
+    private String pendingLoadKey = "";
+    private final Runnable pendingLoadFlush = this::flushPendingLoad;
     private boolean remoteMessageListener;
     private String bridgeKey = "";
     private volatile String remoteBridgeOrigin = "";
@@ -552,6 +559,10 @@ public class HomeWebController {
     public boolean load(Site site, boolean force) {
         WebHomeTarget resolved = WebHomeTarget.resolve(site);
         if (site == null || resolved == null) return false;
+        // 广告拦截/扩展注入/原生嗅探都按「这个站自己的脚本开关」判定，先登记当前站点。
+        WebSiteStore.setActive(site);
+        // 网页抽取的会话就挂在这个实例上：抽取在后台 WebView 里读同一张页面，切换不回首页。
+        WebHomeExtractSession.attach(this);
         if (resolved.isManifest()) return loadManifestPage(site, resolved, WebThemePage.HOME, WebThemeRoute.EMPTY, force);
         manifestActivation = null;
         manifestRollbackInProgress = false;
@@ -630,8 +641,7 @@ public class HomeWebController {
         invalidateRemoteSession();
         webView.removeJavascriptInterface(BRIDGE);
         bridgeKey = "";
-        if (Setting.isWebHomeFullscreen()) listener.applyDefaultChrome(site);
-        else listener.setChrome(normalChrome());
+        listener.applyDefaultChrome(site);
         Server.get().start();
         int token = ++manifestLoadToken;
         int generation;
@@ -844,8 +854,7 @@ public class HomeWebController {
                 pageHost.updateContext(site, resolved, route);
             }
         }
-        if (Setting.isWebHomeFullscreen()) listener.applyDefaultChrome(site);
-        else listener.setChrome(normalChrome());
+        listener.applyDefaultChrome(site);
         Server.get().start();
         if (!configureBridge(resolved, reload)) {
             logRuntime(WebThemeRuntimeDiagnostics.Event.FALLBACK,
@@ -858,9 +867,14 @@ public class HomeWebController {
         }
         this.pageHeaders = resolved.isGlobal() ? Collections.emptyMap() : site.getHeader();
         rawAdapter = resolved.isRemoteGlobal() ? null : WebHomeRawAdapter.create(url, pageHeaders);
+        boolean waitExtensions = false;
         if (resolved.injectsSiteExtensions()) {
+            // 这个站还没有装好的脚本（首次进站、换源或设置变更后）就先等装完再 loadUrl：
+            // document-start 脚本只能在文档开始之前注册，晚一步这个文档就整篇没有广告过滤与嗅探。
+            waitExtensions = reload && WebHomeExtensionRegistry.get().get(site.getKey()).isEmpty()
+                    && WebHomeExtensionRegistry.get().willLoad(site);
             prepareExtensions(site);
-            registerDocumentStartScripts();
+            if (!waitExtensions) registerDocumentStartScripts();
         } else {
             removeDocumentStartScripts();
         }
@@ -869,7 +883,12 @@ public class HomeWebController {
             injectedExtensions.clear();
             homePage = url;
             homeIdentity = identity;
-            loadUrl(force ? reloadUrl(homePage) : homePage);
+            String requestUrl = force ? reloadUrl(homePage) : homePage;
+            if (waitExtensions) {
+                waitExtensionsThenLoad(requestUrl, site.getKey());
+            } else {
+                loadUrl(requestUrl);
+            }
         }
         show();
         return true;
@@ -902,6 +921,9 @@ public class HomeWebController {
     }
 
     private void loadUrl(String url) {
+        pendingLoadUrl = null;
+        pendingLoadKey = "";
+        if (webView != null) webView.removeCallbacks(pendingLoadFlush);
         Map<String, String> headers = pageHeaders;
         String userAgent = header(headers, HttpHeaders.USER_AGENT);
         if (!TextUtils.isEmpty(userAgent)) webView.getSettings().setUserAgentString(userAgent);
@@ -1171,33 +1193,15 @@ public class HomeWebController {
     }
 
     public void setToolbar(boolean visible) {
-        if (!Setting.isWebHomeFullscreen()) {
-            listener.setChrome(normalChrome());
-            return;
-        }
         listener.setToolbar(visible);
     }
 
     public void setChrome(JsonObject payload) {
-        if (!Setting.isWebHomeFullscreen()) {
-            listener.setChrome(normalChrome());
-            return;
-        }
         listener.setChrome(payload);
     }
 
     public void restoreChrome() {
-        if (!Setting.isWebHomeFullscreen()) {
-            listener.setChrome(normalChrome());
-            return;
-        }
         listener.restoreChrome();
-    }
-
-    private JsonObject normalChrome() {
-        JsonObject object = new JsonObject();
-        object.addProperty("mode", WebHomeChrome.NORMAL);
-        return object;
     }
 
     public String getViewportJson() {
@@ -1368,6 +1372,8 @@ public class HomeWebController {
     public void destroy() {
         if (destroyed) return;
         destroyed = true;
+        WebSiteStore.setActive(null);
+        WebHomeExtractSession.detach(this);
         bridgeReady = false;
         sdkReady = false;
         manifestLoadToken++;
@@ -1995,7 +2001,7 @@ public class HomeWebController {
                     __remote:true,
                     __session:session,
                     theme:{info:function(){return invoke('theme.info',{});}},
-                    vod:{home:function(options){return invoke('vod.home',options);},category:function(typeId,page,options){return invoke('vod.category',Object.assign({},options||{},{typeId:typeId,page:page||1}));},detail:function(options){return invoke('vod.detail',options||{});}},
+                    vod:{home:function(options){return invoke('vod.home',options);},category:function(typeId,page,options){return invoke('vod.category',Object.assign({},options||{},{typeId:typeId,page:page||1}));},detail:function(options){return invoke('vod.detail',options||{});},line:function(options){return invoke('vod.line',options||{});}},
                     favorite:{status:function(options){return invoke('favorite.status',options||{});},set:function(favorite,options){return invoke('favorite.set',Object.assign({},options||{},{favorite:favorite}));}},
                     history:{item:function(options){return invoke('history.item',options||{});}},
                     person:{open:function(personRef){return invoke('person.open',{personRef:personRef});}},
@@ -2008,7 +2014,7 @@ public class HomeWebController {
                     ui:{getViewport:function(){return invoke('ui.getViewport',{});}},
                     navigation:{back:function(){return invoke('navigation.back',{});},reload:function(){return invoke('navigation.reload',{});},openDetail:function(options){return invoke('navigation.openDetail',options||{});},openNativeDetail:function(options){return invoke('navigation.openNativeDetail',options||{});}}
                   };
-                  window.fm={vodHome:window.fongmi.vod.home,vodCategory:window.fongmi.vod.category,vodDetail:window.fongmi.vod.detail,vod:window.fongmi.player.playVod,themeInfo:window.fongmi.theme.info,openDetail:window.fongmi.navigation.openDetail,openNativeDetail:window.fongmi.navigation.openNativeDetail,favoriteStatus:window.fongmi.favorite.status,favoriteSet:window.fongmi.favorite.set,detailHistory:window.fongmi.history.item,person:window.fongmi.person,image:window.fongmi.image,recommendation:window.fongmi.recommendation,external:window.fongmi.external,episode:window.fongmi.episode,back:window.fongmi.navigation.back,reload:window.fongmi.navigation.reload,search:window.fongmi.app.search,openVod:window.fongmi.app.openVod,openSite:window.fongmi.app.openSite,openSetting:window.fongmi.app.openSetting};
+                  window.fm={vodHome:window.fongmi.vod.home,vodCategory:window.fongmi.vod.category,vodDetail:window.fongmi.vod.detail,vodLine:window.fongmi.vod.line,vod:window.fongmi.player.playVod,themeInfo:window.fongmi.theme.info,openDetail:window.fongmi.navigation.openDetail,openNativeDetail:window.fongmi.navigation.openNativeDetail,favoriteStatus:window.fongmi.favorite.status,favoriteSet:window.fongmi.favorite.set,detailHistory:window.fongmi.history.item,person:window.fongmi.person,image:window.fongmi.image,recommendation:window.fongmi.recommendation,external:window.fongmi.external,episode:window.fongmi.episode,back:window.fongmi.navigation.back,reload:window.fongmi.navigation.reload,search:window.fongmi.app.search,openVod:window.fongmi.app.openVod,openSite:window.fongmi.app.openSite,openSetting:window.fongmi.app.openSetting};
                   window.dispatchEvent(new CustomEvent('fmsdk'));
                 })();
                 """.replace("%s", session);
@@ -2018,11 +2024,33 @@ public class HomeWebController {
         String key = site.getKey();
         WebHomeExtensionRegistry.get().prepare(site, () -> {
             Site current = pageHost.site();
-            if (current == null || !key.equals(current.getKey())) return;
-            registerDocumentStartScripts();
-            injectExtensions(WebHomeExtension.RUN_AT_END);
-            webView.postDelayed(() -> injectExtensions(WebHomeExtension.RUN_AT_IDLE), 600);
+            if (current != null && key.equals(current.getKey())) {
+                registerDocumentStartScripts();
+                injectExtensions(WebHomeExtension.RUN_AT_END);
+                webView.postDelayed(() -> injectExtensions(WebHomeExtension.RUN_AT_IDLE), 600);
+            }
+            // 首次进站等脚本的：装好（或确定装不出东西）就放行，让首个文档从一开始就带脚本。
+            if (key.equals(pendingLoadKey)) flushPendingLoad();
         });
+    }
+
+    /** 装机超过预算还没回来就不等了，宁可这次少脚本，也不让页面白屏。 */
+    private void waitExtensionsThenLoad(String url, String siteKey) {
+        pendingLoadUrl = url;
+        pendingLoadKey = siteKey;
+        webView.removeCallbacks(pendingLoadFlush);
+        webView.postDelayed(pendingLoadFlush, EXTENSION_WAIT_MS);
+        SpiderDebug.log("webhome-ext", "wait extensions before load site=%s url=%s", siteKey, safeLogUrl(url));
+    }
+
+    private void flushPendingLoad() {
+        String url = pendingLoadUrl;
+        if (url == null) return;
+        pendingLoadUrl = null;
+        pendingLoadKey = "";
+        if (webView != null) webView.removeCallbacks(pendingLoadFlush);
+        SpiderDebug.log("webhome-ext", "load url=%s", safeLogUrl(url));
+        loadUrl(url);
     }
 
     /**
@@ -2030,7 +2058,7 @@ public class HomeWebController {
      * 只推送不拦截，对页面零副作用；JS 侧由 __fmNativeSniff / __fmNativeSniffQ 接收。
      */
     private void pushSniffedMedia(String url, String method, Map<String, String> requestHeaders) {
-        if (!Setting.isWebHomeSniffer()) return;
+        if (!WebSiteStore.activeSniffer(Setting.isWebHomeSniffer())) return;
         if (TextUtils.isEmpty(url) || !Sniffer.isVideoFormat(url)) return;
         // 先按请求排队，关键词命中在读取队列时判断；避免在拦截阶段漏掉随后才能判断的媒体。
         if (!sniffedUrls.add(url)) return;
@@ -2096,9 +2124,12 @@ public class HomeWebController {
      */
     private void registerSniffQueueScript() {
         if (webView == null || !isDocumentStartSupported()) return;
+        if (sniffQueueHandler != null) return;
         try {
-            WebViewCompat.addDocumentStartJavaScript(webView, "window.__fmNativeSniffQ=window.__fmNativeSniffQ||[];", Collections.singleton("*"));
+            sniffQueueHandler = WebViewCompat.addDocumentStartJavaScript(webView, "window.__fmNativeSniffQ=window.__fmNativeSniffQ||[];", Collections.singleton("*"));
+            SpiderDebug.log("webhome-sniffer", "queue script registered");
         } catch (Throwable e) {
+            sniffQueueHandler = null;
             SpiderDebug.log("webhome-sniffer", "queue script register failed error=%s", e.getMessage());
         }
     }
@@ -2130,6 +2161,14 @@ public class HomeWebController {
         } catch (Throwable e) {
             SpiderDebug.log("webhome-ext", "document-start remove failed error=%s", e.getMessage());
         }
+        if (sniffQueueHandler != null) {
+            try {
+                sniffQueueHandler.remove();
+            } catch (Throwable e) {
+                SpiderDebug.log("webhome-sniffer", "queue script remove failed error=%s", e.getMessage());
+            }
+        }
+        sniffQueueHandler = null;
         documentStartHandler = null;
         documentStartKey = "";
     }
@@ -2263,7 +2302,8 @@ public class HomeWebController {
                   const vod={
                     home:(options)=>invoke('vod.home',options||{}),
                     category:(typeId,page,options)=>invoke('vod.category',Object.assign({},options||{},{typeId,page:page||1})),
-                    detail:(options)=>invoke('vod.detail',options||{})
+                    detail:(options)=>invoke('vod.detail',options||{}),
+                    line:(options)=>invoke('vod.line',options||{})
                   };
                   const favorite={
                     status:(options)=>invoke('favorite.status',options||{}),
@@ -2341,6 +2381,7 @@ public class HomeWebController {
                     vodHome:vod.home,
                     vodCategory:vod.category,
                     vodDetail:vod.detail,
+                    vodLine:vod.line,
                     vodInline:player.playVodInline,
                     preloadArtwork:player.preloadArtwork,
                     ctrl:player.control,

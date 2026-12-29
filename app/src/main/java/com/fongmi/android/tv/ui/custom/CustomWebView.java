@@ -59,6 +59,7 @@ public class CustomWebView extends WebView implements DialogInterface.OnDismissL
     private final AtomicReference<ParseCallback> callbackRef = new AtomicReference<>();
     /** 调用方指定的嗅探正则（猫源 /msg 的 sniff 会带 rule）；为空时用默认判定。 */
     private Pattern sniff;
+    private List<String> sniffExclude;
     private LinkedHashSet<String> urls;
     private WebResourceResponse empty;
     private WebDialog dialog;
@@ -482,10 +483,47 @@ public class CustomWebView extends WebView implements DialogInterface.OnDismissL
         return this;
     }
 
+    /**
+     * 本集自带的嗅探规则（海阔 {@code video://} 的 extra）：包含匹配 + {@code *} 通配，
+     * {@code exclude} 命中的地址判为非视频。设置后只对这条播放会话生效，不碰全局。
+     */
+    public CustomWebView sniff(Pattern include, List<String> exclude) {
+        this.sniff = include;
+        this.sniffExclude = exclude;
+        return this;
+    }
+
+    /** extra.videoRules / videoExcludeRules → 正则：按包含匹配，{@code *} 代表任意字符。 */
+    public static Pattern rulePattern(List<String> rules) {
+        if (rules == null || rules.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder();
+        for (String rule : rules) {
+            if (rule == null || rule.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append('|');
+            String[] parts = rule.trim().split("\\*", -1);
+            for (int i = 0; i < parts.length; i++) {
+                if (i > 0) sb.append(".*");
+                sb.append(Pattern.quote(parts[i]));
+            }
+        }
+        if (sb.length() == 0) return null;
+        return Pattern.compile(sb.toString());
+    }
+
+    private boolean sniffExcluded(String url) {
+        if (sniffExclude == null || sniffExclude.isEmpty()) return false;
+        Pattern p = rulePattern(sniffExclude);
+        return p != null && p.matcher(url).find();
+    }
+
     private boolean isVideoFormat(String url) {
         try {
             if (!detect && url.equals(this.url)) return false;
-            if (sniff != null) return sniff.matcher(url).find();
+            if (sniff != null) {
+                // extra.videoRules 命中也可能是被 videoExcludeRules 排除掉的（如广告图、无关键帧占位）。
+                if (sniffExcluded(url)) return false;
+                return sniff.matcher(url).find();
+            }
             Spider spider = VodConfig.get().getSite(key).spider();
             if (spider.manualVideoCheck()) return spider.isVideoFormat(url);
             return Sniffer.isVideoFormat(url);

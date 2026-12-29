@@ -128,6 +128,7 @@ import com.fongmi.android.tv.player.PlaybackExperimentPolicy;
 import com.fongmi.android.tv.player.PlaybackResourceClassifier;
 import com.fongmi.android.tv.player.PlayerHelper;
 import com.fongmi.android.tv.player.PlayerManager;
+import com.fongmi.android.tv.player.QualityLineFallback;
 import com.fongmi.android.tv.player.TrickplayStore;
 import com.fongmi.android.tv.player.engine.PlayerEngine;
 import com.fongmi.android.tv.player.engine.PlaySpec;
@@ -289,7 +290,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class VideoActivity extends PlaybackActivity implements AudioMiniSession.Owner, Clock.Callback, CustomKeyDown.Listener, TrackDialog.Listener, ControlDialog.Listener, DanmakuDialog.Host, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, EpisodeGroupAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener, SubtitlePlaybackSession.Host, com.fongmi.android.tv.ui.novel.NovelReaderHost, com.fongmi.android.tv.plugin.PluginSurface.ImmersiveAware {
+public class VideoActivity extends PlaybackActivity implements com.fongmi.android.tv.plugin.hiker.HikerPlay.Refresher, AudioMiniSession.Owner, Clock.Callback, CustomKeyDown.Listener, TrackDialog.Listener, ControlDialog.Listener, DanmakuDialog.Host, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, EpisodeGroupAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, CastDialog.Listener, InfoDialog.Listener, SubtitlePlaybackSession.Host, com.fongmi.android.tv.ui.novel.NovelReaderHost, com.fongmi.android.tv.plugin.PluginSurface.ImmersiveAware {
     /**
      * 用户拖拽 seek 时加载圈的最小可见时长。
      *
@@ -406,6 +407,17 @@ private int playerContentRequestId;
 private String playerContentKey = "";
 private String playerContentFlag = "";
 private String playerContentEpisode = "";
+/**
+ * 当前这一次取流请求是否还没回来。
+ *
+ * <p>用途只有一个：同一目标（key + 线路 + 集地址完全相同）已经在解析时，不要再取消它重发一次。
+ * 规则脚本慢的时候一次解析要十几二十秒，任何一次「再来一遍」都会把在途请求作废，结果永远落不到
+ * 播放器，表现就是「一直转圈、时长 0、点播放没反应」。
+ */
+private boolean playerContentPending;
+private long playerContentStartedAt;
+/** 同一目标复用的时间窗：超过就当作上一次已经死了，允许重新发起。 */
+private static final long SAME_TARGET_REUSE_WINDOW_MS = 120_000L;
     private Result mAppliedPlayerResult;
     private final ShortDramaQueueCoordinator mShortDramaQueue = new ShortDramaQueueCoordinator();
     private PlaySpec mShortDramaQueuedSpec;
@@ -673,6 +685,8 @@ private int mAudioBackgroundRandomNonce;
     private boolean mEpisodeGridMode = Setting.getTmdbEpisodeGridMode();
     private int playerKernelSwitchRequestId;
     private int decodeSwitchRequestId;
+    /** 本次起播已经因为「音质档解不开」降了几档，见 {@link QualityLineFallback}。 */
+    private int qualityDowngradeSteps;
     private int mPendingPlayerKernel = PlayerSetting.NONE;
     private boolean decodeSwitchRefreshing;
     private int deferredFullscreenOrientation = Configuration.ORIENTATION_UNDEFINED;
@@ -1005,6 +1019,31 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private static boolean dispatchToContentHandler(Activity activity, String url, String title) {
         return com.fongmi.android.tv.content.ContentDispatcher.dispatchUrl(activity, url, title);
+    }
+
+    /**
+     * 起播「已经有详情入口」的片子，并定位到指定那一集。
+     *
+     * <p>海阔视图点某一集走的就是这里：vod_id 交给宿主 {@code detailContent} 展开成「线路 + 整页剧集」，
+     * 播放页因此有完整剧集队列——播完这一集能自动接下一集，也能选集、换线路、续播。
+     * 与 {@link #push} 的单条地址不同，push 只有一条地址，播完就停在片尾。
+     *
+     * <p>播放历史按 {@code key + vodId} 记，所以同一部片从原生列表进、从海阔视图进落在同一条历史上；
+     * 集信息记在 episodeUrl 上，不会一集一条。
+     */
+    public static void startEpisode(Activity activity, String key, String id, String name, String pic, String mark, String episodeUrl) {
+        if (activity == null || TextUtils.isEmpty(key) || TextUtils.isEmpty(id)) return;
+        Intent intent = new Intent(activity, VideoActivity.class);
+        intent.putExtra("collect", false);
+        intent.putExtra("mark", mark == null ? "" : mark);
+        intent.putExtra("name", name == null ? "" : name);
+        intent.putExtra("pic", pic == null ? "" : pic);
+        intent.putExtra("wallPic", "");
+        intent.putExtra("content", "");
+        intent.putExtra("key", key);
+        intent.putExtra("id", id);
+        putIntentPlaybackSelection(intent, "", "", episodeUrl);
+        activity.startActivity(intent);
     }
 
     public static void start(Activity activity, String key, String id, String name) {
@@ -1606,7 +1645,16 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         syncHistory();
     }
 
+    /**
+     * 起播该停在哪条线路。历史/偏好定位出线路之后，再按这个站记住的最高可用音质档压一次：
+     * 无损被封装的站不再每次都先撞一遍解不开的档（见 {@link QualityLineFallback#applyCap}）。
+     * 压档只认「同名同集数」的档位线路，定位不到就照旧用解析出的线路。
+     */
     private Flag resolveHistoryPlaybackFlag(List<Flag> flags) {
+        return QualityLineFallback.applyCap(getKey(), flags, resolveHistoryPlaybackFlagRaw(flags));
+    }
+
+    private Flag resolveHistoryPlaybackFlagRaw(List<Flag> flags) {
         if (flags == null || flags.isEmpty()) return null;
         String flagKey = mHistory == null ? "" : mHistory.getSourceBindingKey();
         String flagName = mHistory == null ? "" : mHistory.getVodFlag();
@@ -1969,6 +2017,8 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         // 引擎重建＝新引擎的第一次渲染，首帧标志必须重来，否则上一轮的首帧会替新引擎收圈。
         // 等待起点由播放器按当前片源记账（buildEngine 里已归零），宿主这边不用管。
         playbackFirstFrameRendered = false;
+        // 换内核重建＝Exo 播单里的下一项没了：短剧队列必须作废，否则播完仍屏蔽 legacy 切集。
+        if (mShortDramaQueueSessionActive || mShortDramaQueuedEpisode != null) invalidateShortDramaQueue("player-rebuild");
         setPlayerKernel();
         setDecode();
         setLut();
@@ -2158,6 +2208,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     @Override
     @SuppressLint("ClickableViewAccessibility")
     protected void initEvent() {
+        mBinding.webMode.setOnClickListener(v -> openSourcePage());
         mBinding.name.setOnClickListener(view -> onName());
         mBinding.more.setOnClickListener(view -> onMore());
         mBinding.shortDisplay.setOnClickListener(view -> onShortDisplay());
@@ -2919,6 +2970,10 @@ private void setupSeekPreview() {
      */
     private int applyHistoryPlayerKernel(String sourceUrl, boolean forcePrepare) {
         int kernel = mHistory == null ? PlayerSetting.getPlayer() : mHistory.getPlaybackPlayerOrDefault(kernelFlag());
+        // 历史只记用户的选择；这份作品在这台设备上是否跑得动由播放侧实测决定。
+        // 自动回退成功过的内核必须优先，否则每集都会把同一套解码器再失败一次。
+        int effective = player() == null ? PlayerSetting.NONE : player().effectivePlayerFor(getPlaybackKey());
+        if (effective != PlayerSetting.NONE) kernel = effective;
         // 本地 /file 代理地址正常带原后缀；若被编码/截断丢了后缀，再用当前文件名兜底判断。
         boolean legacyContainer = PlayerSetting.isLegacyContainer(sourceUrl)
                 || PlayerSetting.isLegacyContainer(getName());
@@ -3430,6 +3485,34 @@ private void setupSeekPreview() {
         mBinding.progressLayout.showEmpty();
     }
 
+    /**
+     * 网址站的原生详情页留一个「回网页看」入口：图标与位置同首页列表左下角的两态浮层。
+     * 原生列表/详情不理想、或者这一部播不了时，从这里回原站页面自己找入口，不必退回首页再切。
+     */
+    private void syncWebModeButton() {
+        if (mBinding == null || mBinding.webMode == null) return;
+        mBinding.webMode.setVisibility(TextUtils.isEmpty(sourcePageUrl()) ? View.GONE : View.VISIBLE);
+    }
+
+    /** 回网页要打开的地址：优先这一部在原站的详情页（XBPQ 的 vod_id 就是它的地址），否则回站点首页。 */
+    private String sourcePageUrl() {
+        Site site = getSite();
+        if (site == null || !com.fongmi.android.tv.web.WebExtractSpider.matches(site.getApi())) return "";
+        String id = mVod == null ? "" : mVod.getId();
+        if (id.startsWith("http://") || id.startsWith("https://")) return id;
+        return site.getHomePage();
+    }
+
+    private void openSourcePage() {
+        String url = sourcePageUrl();
+        if (TextUtils.isEmpty(url)) return;
+        try {
+            startActivity(com.fongmi.android.tv.ui.web.CatWebActivity.browserIntent(this, url, mVod == null ? "" : mVod.getName(), ""));
+        } catch (Throwable e) {
+            SpiderDebug.log("webhome-extract", "open source page failed key=%s err=%s", getKey(), e.toString());
+        }
+    }
+
     private void setDetail(Vod item) {
         if (service() == null) {
             mPendingDetailVod = item;
@@ -3442,6 +3525,7 @@ private void setupSeekPreview() {
         mSourceVodName = item.getName();
         mVod = item;
         mSourceClickLinks = com.fongmi.android.tv.ui.helper.SourceClickLinks.from(item);
+        syncWebModeButton();
         bindMetadata(item);
         item.checkPic(getPic());
         item.checkName(getName());
@@ -4136,6 +4220,9 @@ private void setupSeekPreview() {
 
     private String prepareVodEpisodeUi(Flag flag, Episode episode) {
         invalidateAutoDanmaku();
+        // 每一次新的起播都从「还没降过档」开始计数：降档次数只约束同一首歌的连续失败，
+        // 不能跟着上一首的失败一路背下去，否则换一首后连一次降档机会都不给。
+        qualityDowngradeSteps = 0;
         mPendingPlayerResult = null;
         publishPluginEpisodeContext(episode);
         mBinding.control.title.setText(getPlaybackControlTitle(episode));
@@ -4215,7 +4302,7 @@ private void setupSeekPreview() {
         // 集地址本身就是图片：直接进看图预览，不再请求 playerContent（图不需要嗅探，只会白转圈）
         if (applyPictureEpisode(flag, episode)) return;
         SpiderDebug.log("video-flow", "player start key=%s flag=%s episode=%s url=%s", getKey(), playFlag, episode.getName(), episode.getUrl());
-        beginPlayerContentRequest(getKey(), playFlag, episode.getUrl());
+        if (!beginPlayerContentRequest(getKey(), playFlag, episode.getUrl())) return;
         mPlaybackFlagKey = playbackFlagKey(flag);
         if (isOriginSession()) {
             if (!mOrigin.requestPlay(flag, episode)) {
@@ -4276,13 +4363,49 @@ private void setupSeekPreview() {
         }
     }
 
-    private void beginPlayerContentRequest(String key, String flag, String episode) {
+    /**
+     * 发起一次取流请求。
+     *
+     * <p>取流请求只有一个取消点，就在这里：同目标（key + 线路 + 集地址）已在解析中且还在时间窗内时
+     * 直接复用，不再取消重发。理由见 {@code playerContentPending}。返回 false 表示「这次没有发起新的
+     * 请求」，调用方必须就地收手，别再往下走起播流程。
+     */
+    private boolean beginPlayerContentRequest(String key, String flag, String episode) {
+        if (playerContentPending
+                && System.currentTimeMillis() - playerContentStartedAt <= SAME_TARGET_REUSE_WINDOW_MS
+                && TextUtils.equals(key, playerContentKey)
+                && TextUtils.equals(flag, playerContentFlag)
+                && TextUtils.equals(episode, playerContentEpisode)) {
+            SpiderDebug.log("video-flow", "同一目标取流在途，复用不重发 key=%s flag=%s episode=%s caller=%s",
+                    key, flag, briefForLog(episode), callerOf("beginPlayerContentRequest"));
+            return false;
+        }
         if (mViewModel != null) mViewModel.cancelPlayerContent();
         mPendingPlayerResult = null;
         invalidatePlayerContent();
         playerContentKey = key;
         playerContentFlag = flag;
         playerContentEpisode = episode;
+        playerContentPending = true;
+        playerContentStartedAt = System.currentTimeMillis();
+        return true;
+    }
+
+    /** 只给日志用：这是「谁触发了这个入口」，用来区分手指点的和内部回调自动跑的。 */
+    private static String callerOf(String self) {
+        for (StackTraceElement element : new Throwable().getStackTrace()) {
+            String method = element.getMethodName();
+            if (method.equals("callerOf") || method.equals(self)) continue;
+            String cls = element.getClassName();
+            int dot = cls.lastIndexOf('.');
+            return (dot < 0 ? cls : cls.substring(dot + 1)) + "#" + method + ":" + element.getLineNumber();
+        }
+        return "unknown";
+    }
+
+    private static String briefForLog(String text) {
+        if (text == null) return "";
+        return text.length() <= 96 ? text : text.substring(0, 96) + "…";
     }
 
     private boolean isShortDramaQueueEligible(Result result) {
@@ -4404,7 +4527,7 @@ private void setupSeekPreview() {
         mShortDramaQueuedResult = result;
         mShortDramaQueuedEpisode = target;
         player().setPlaylistPreloadDurationMs(5_000L);
-        if (SpiderDebug.isEnabled()) SpiderDebug.log("short-drama-queue", "append generation=%d index=%d kind=%s", generation, target.getIndex(), resolved.kind());
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("short-drama-queue", "append generation=%d index=%d kind=%s url=%s", generation, descriptor.index(), resolved.kind(), url);
     }
 
     private void saveShortDramaEpisodeProgress(Episode episode) {
@@ -4526,6 +4649,9 @@ private void setupSeekPreview() {
         App.removeCallbacks(mShortDramaEndedFallback);
         mShortDramaEndedFallbackScheduled = false;
         if (mViewModel != null) mViewModel.cancelPlayerContentIsolated();
+        // 这里把在途取流主动作废了，复用判据必须跟着清，否则之后同目标会被误判成「还在解析」而卡住。
+        playerContentPending = false;
+        playerContentStartedAt = 0;
         if (player() != null && player().isExo()) player().removePlaylistItemsAfterCurrent();
         mShortDramaQueue.invalidate();
         mShortDramaQueueSessionActive = false;
@@ -4539,6 +4665,8 @@ private void setupSeekPreview() {
 
     private void fallbackShortDramaQueued() {
         if (mShortDramaQueueFallbackUsed || mShortDramaQueuedEpisode == null) return;
+        // 播单已经自行切走（transition 消费了 queued）就不该再补一刀。
+        if (!mShortDramaQueue.shouldSuppressLegacyAutoAdvance()) return;
         mShortDramaQueueFallbackUsed = true;
         Episode target = mShortDramaQueuedEpisode;
         saveShortDramaEpisodeProgress(getEpisode());
@@ -4549,7 +4677,8 @@ private void setupSeekPreview() {
     private void scheduleShortDramaEndedFallback() {
         if (mShortDramaEndedFallbackScheduled) return;
         mShortDramaEndedFallbackScheduled = true;
-        App.post(mShortDramaEndedFallback, 1_500L);
+        // 引擎没重建时 Exo 播单会自己过渡，补切只在播单丢了下一项时才需要，没有等待的理由。
+        App.post(mShortDramaEndedFallback);
     }
 
     private void invalidatePlayerContent() {
@@ -4557,6 +4686,8 @@ private void setupSeekPreview() {
         playerContentRequestId++;
         playerKernelSwitchRequestId++;
         decodeSwitchRequestId++;
+        playerContentPending = false;
+        playerContentStartedAt = 0;
         playerContentKey = "";
         playerContentFlag = "";
         playerContentEpisode = "";
@@ -4572,6 +4703,25 @@ private void setupSeekPreview() {
                 && TextUtils.equals(flag, currentFlag.getFlag())
                 && currentEpisode != null
                 && TextUtils.equals(episode, currentEpisode.getUrl());
+    }
+
+    /**
+     * 这一集是否已经在解析中（且还在复用窗内）。
+     *
+     * <p>判据只看「在途请求的目标」与「现在要起播的目标」是不是同一个：key + 线路 + 集地址三样全等。
+     * 只要有一条不等，就是真的换了目标，照旧取消重发。
+     */
+    private boolean sameTargetRequestInFlight(Episode target, String why) {
+        if (!playerContentPending || target == null) return false;
+        if (System.currentTimeMillis() - playerContentStartedAt > SAME_TARGET_REUSE_WINDOW_MS) return false;
+        Flag flag = getFlag();
+        if (flag == null) return false;
+        if (!TextUtils.equals(getKey(), playerContentKey)
+                || !TextUtils.equals(flag.getFlag(), playerContentFlag)
+                || !TextUtils.equals(target.getUrl(), playerContentEpisode)) return false;
+        SpiderDebug.log("video-flow", "同一目标取流在途，跳过重来 why=%s caller=%s name=%s",
+                why, callerOf("sameTargetRequestInFlight"), target.getName());
+        return true;
     }
 
     private String playbackFlagKey(Flag flag) {
@@ -4620,6 +4770,9 @@ private void setupSeekPreview() {
 
     private void setPlayer(Result result) {
         if (result == null) return;
+        // 结果到了，这一轮取流就算收工；后面的复用判据不能还认为请求在途。
+        playerContentPending = false;
+        playerContentStartedAt = 0;
         boolean prepared = mVodEpisodeQueue.isApplying(result) || result == mApplyingOffsetPreloadResult;
         if (prepared && (service() == null || !player().isCurrentVodResult(result))) return;
         invalidateAutoDanmaku();
@@ -4989,6 +5142,11 @@ private void setupSeekPreview() {
         invalidateShortDramaQueue("line-switch");
         int position = mFlagAdapter.indexOf(item);
         Flag resolved = mFlagAdapter.get(position < 0 ? 0 : position);
+        // 用户亲手点了音质档：以用户为准，清掉「这个站降到某档」的自动记忆；
+        // 下一次真的解不开时，错误路径会重新记住当时能播的那一档。
+        if (!mProgrammaticFlagSwitch && QualityLineFallback.rank(resolved.getFlag()) > 0) {
+            QualityLineFallback.clearCap(getKey());
+        }
         boolean initialBinding = mEpisodeAdapter == null || mEpisodeAdapter.isEmpty();
         if (resolved.isSelected() && isPlaybackFlag(resolved) && !initialBinding && !hadPlayId) return;
         Flag previous = getFlag();
@@ -5060,10 +5218,18 @@ private void setupSeekPreview() {
     }
 
     private void selectEpisode(Episode item, boolean manualStart, boolean allowFullscreen) {
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("video-episode", "selectEpisode caller=%s manualStart=%b name=%s url=%s",
+                callerOf("selectEpisode"), manualStart, item == null ? null : item.getName(), item == null ? null : briefForLog(item.getUrl()));
         if (!getPlayId().isEmpty()) {
             mPendingExplicitEpisodeHistoryMatch = true;
             clearPlayId();
         } else if (allowFullscreen && !mPendingExplicitEpisodeHistoryMatch && shouldEnterFullscreen(item)) {
+            return;
+        }
+        // 点的就是正在解析的这一集：在途请求已经代表了这个目标，再取消重发起只会把它作废。
+        // 但要记住「这次是用户手动要播」，结果落地时仍按手动起播处理。
+        if (sameTargetRequestInFlight(item, "selectEpisode")) {
+            if (manualStart && player() != null) player().requestManualEpisodeStart();
             return;
         }
         invalidateShortDramaQueue("manual-episode");
@@ -5865,6 +6031,7 @@ private void setupSeekPreview() {
         // 用户显式选择的方向要压过 checkOrientation 的自动纠正：切下一集时新视频的尺寸回调
         // 会再次进来，否则「横屏视频手动转竖屏」会被当成过时状态立刻改回横屏。
         manualRotate = true;
+        SpiderDebug.log("short-drama-queue", "orient manual rotate=%s portraitVideo=%s", isRotate(), isPortraitVideo());
         setRequestedOrientation(PlaybackOrientation.getRotateOrientation(isRotate()));
     }
 
@@ -7089,6 +7256,11 @@ private void setupSeekPreview() {
     }
 
     private void onRefresh(boolean savePrevious) {
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("video-flow", "onRefresh caller=%s savePrevious=%b key=%s flag=%s episode=%s",
+                callerOf("onRefresh"), savePrevious, getKey(),
+                getFlag() == null ? null : getFlag().getFlag(),
+                getEpisode() == null ? null : briefForLog(getEpisode().getUrl()));
+        if (!mDeferFlagSwitchPlayback && sameTargetRequestInFlight(getEpisode(), "onRefresh")) return;
         if (mDeferFlagSwitchPlayback) {
             mDeferFlagSwitchPlayback = false;
             if (mViewModel != null) mViewModel.cancelPlayerContent();
@@ -7432,6 +7604,7 @@ private void setupSeekPreview() {
         mBinding.video.setLayoutParams(new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT));
         mBinding.video.bringToFront();
         setRequestedOrientation(PlaybackOrientation.getEnterFullscreenOrientation(current.isPortrait()));
+        SpiderDebug.log("short-drama-queue", "orient enter fullscreen portraitVideo=%s shortDrama=%s", current.isPortrait(), isShortDramaSession());
         mBinding.control.title.setVisibility(View.VISIBLE);
         setSizeText();
         setRotate(current.isPortrait());
@@ -8539,6 +8712,7 @@ private void setupSeekPreview() {
             if (isSmbSource() && !TextUtils.isEmpty(getName())) item.setName(getName());
             mVod = item;
         }
+        if (!partial) syncWebModeButton();
         boolean id = !partial && !item.getId().isEmpty();
         boolean pic = !item.getPic().isEmpty() && (!partial || !shouldKeepPushArtwork());
         boolean name = !item.getName().isEmpty();
@@ -10077,6 +10251,8 @@ private void setupSeekPreview() {
 
     @Override
     protected void onError(String msg) {
+        // 失败地址要在清场之前取：reset() 之后 spec 就没了，无法再判断这次失败的是不是音频文件。
+        String failedUrl = player() == null ? "" : Objects.toString(player().getUrl(), "");
         if (NovelRouter.isPictureTextError(msg)) {
             // 图文帖：跟小说同形态——只在小窗预览里显示站点给的那句说明，点小窗/集标题才进全屏阅读器。
             // 绝不在这里直接开阅读器：阅读器一返回，播放器又会拿到同一个结果、报同一个错，
@@ -10103,8 +10279,60 @@ private void setupSeekPreview() {
         // Keep the remembered kernel, but recreate its engine so the next line cannot
         // inherit a decoder/Surface failure that audio-only playback can survive.
         applyHistoryPlayerKernel(true);
+        // 音质档解不开（无损给的是酷我加密封装 .mflac）不是线路/内核问题：换引擎、重试都救不回来，
+        // 只能降到下一档音质重播同一首。这里在错误页出来之前就接管，其余错误照旧走 showError→换源。
+        if (tryQualityDowngrade(failedUrl, msg)) return;
         showError(msg);
         startFlow();
+    }
+
+    /**
+     * 音质档解不开 → 降到下一档、重播同一首。
+     *
+     * <p>判据只用两个结构信号：<b>失败地址是音频文件</b>（{@link AudioUtil#isAudioUrl}，覆盖 .mflac/.flac/.mp3…）
+     * 且<b>错误是「媒体解析失败」</b>（{@code error_play_stage_media}，即 mpv {@code unknown_format(-17)}／
+     * Exo 容器不支持那一档）。这两条同时成立说明取址没问题、是封装本身解不开——日志里
+     * 206 + Content-Length 正常、位置恒 0、时长未知，正是这个形态；
+     * 而档位线路本来就是同一首歌的不同封装，降一档就是换一个能解的封装。
+     *
+     * <p>只碰音质档位线路：{@link QualityLineFallback#lower} 对非音质线路名返回 null，
+     * 所以影视的多线路、字幕线路、解析线路都不受影响。
+     *
+     * <p>降档后会按站点记住这次能播的最高档（{@link QualityLineFallback#capTo}），
+     * 下次进这个站的音乐直接按该档起播，不再每次都先撞一遍解不开的无损。
+     */
+    private boolean tryQualityDowngrade(String failedUrl, String msg) {
+        if (qualityDowngradeSteps >= QualityLineFallback.MAX_STEPS) return false;
+        if (mFlagAdapter == null || mFlagAdapter.isEmpty() || mEpisodeAdapter == null) return false;
+        if (!TextUtils.equals(msg, getString(R.string.error_play_stage_media))) return false;
+        if (!AudioUtil.isAudioUrl(failedUrl)) return false;
+        Flag current = getFlag();
+        if (current == null) return false;
+        Flag target = QualityLineFallback.lower(mFlagAdapter.getItems(), current.getFlag());
+        if (target == null) return false;
+        // 换档后要播的必须是同一首歌：按歌名在目标档位线路里核对，核对不到就放弃降档（宁可报错也不串歌）。
+        Episode playing = getEpisode();
+        Episode song = QualityLineFallback.locate(current, playing, target);
+        if (song == null) {
+            SpiderDebug.log("playback-action", "quality downgrade skip site=%s from=%s to=%s song=%s reason=name-not-found",
+                    getKey(), current.getFlag(), target.getFlag(), playing == null ? "" : playing.getName());
+            return false;
+        }
+        qualityDowngradeSteps++;
+        QualityLineFallback.capTo(getKey(), QualityLineFallback.rank(target.getFlag()));
+        Notify.show(getString(R.string.play_quality_downgrade, target.getFlag()));
+        selectFlag(target);
+        mFlagAdapter.toggle(song);
+        setEpisodeAdapter(target.getEpisodes());
+        scrollEpisodeToSelected();
+        // 核对结果：选中的是不是刚定位的那首（同歌名）。选错就当场能看出来，不必等用户听到串歌。
+        Episode picked = getEpisode();
+        SpiderDebug.log("playback-action", "quality downgrade site=%s from=%s to=%s step=%d song=%s picked=%s same=%b url=%s",
+                getKey(), current.getFlag(), target.getFlag(), qualityDowngradeSteps,
+                song.getName(), picked == null ? "" : picked.getName(),
+                picked != null && TextUtils.equals(song.getName(), picked.getName()), failedUrl);
+        onRefresh();
+        return true;
     }
 
     @Override
@@ -10156,6 +10384,34 @@ private void setupSeekPreview() {
         if (canRevealPlaybackOnReady()) showPlaybackContent();
     }
 
+    /**
+     * 纯音频源的「能播」证据。
+     *
+     * <p>首帧那条成功记录只由 {@code onFirstFrameRendered} 给出，而播放器只认视频轨的首帧
+     * （PlayerManager 里连视频轨都没有的「首帧」不算画面）。音频书/音频电台这类没有视频轨的源
+     * 于是永远拿不到一次成功：可用性里 playFail 自己攒着、playSuccess 一直是 0，
+     * 站点列表就一直是红点——明明已经能正常出声。
+     *
+     * <p>这里只补健康记录这一条证据，不动首帧与收圈判据：音频轨在、没有视频轨、
+     * READY 且已经播过 0 秒以上，才算「能播」。有视频轨的源仍以真实首帧为准，不会提前判绿。
+     */
+    private void recordAudioPlaybackHealth() {
+        if (playHealthRecorded || playbackFirstFrameRendered) return;
+        PlayerManager manager = service() == null ? null : player();
+        if (manager == null) return;
+        if (manager.getPlaybackState() != Player.STATE_READY) return;
+        if (manager.getPosition() <= 0) return;
+        androidx.media3.common.Tracks tracks;
+        try {
+            tracks = manager.getCurrentTracks();
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (tracks == null || !tracks.containsType(C.TRACK_TYPE_AUDIO)) return;
+        if (tracks.containsType(C.TRACK_TYPE_VIDEO)) return;
+        recordPlayHealth(true, "");
+    }
+
     @Override
     protected History getPlaybackHistory() {
         return mHistory;
@@ -10198,6 +10454,7 @@ private void setupSeekPreview() {
                 break;
             case Player.STATE_ENDED:
                 if (mShortDramaQueue.shouldSuppressLegacyAutoAdvance()) {
+                    if (SpiderDebug.isEnabled()) SpiderDebug.log("short-drama-queue", "ended queued=%s fallbackUsed=%s", mShortDramaQueuedEpisode != null, mShortDramaQueueFallbackUsed);
                     scheduleShortDramaEndedFallback();
                     break;
                 }
@@ -10274,6 +10531,9 @@ private void setupSeekPreview() {
                 // 位置落到目标不等于能看见：起播的续播跳转一上来位置就等于目标，
                 // 此时画面还是黑的，圈得留着。
                 && player().hasRenderedFirstFrame()
+                // 上面那条只证明「这个片源渲染过帧」，seek 之前渲染的帧同样满足它。跳转后
+                // 画面要等目标位置的数据解码出来，这中间收圈就是「圈没了、画面还定在旧帧」。
+                && player().hasRenderedFrameSince(mSeekProgressStartedAtMs)
                 && player().getPlaybackState() == Player.STATE_READY
                 && (!player().isLoading() || player().isPlaying());
     }
@@ -10370,9 +10630,14 @@ private void setupSeekPreview() {
      * 此时首个分片可能还在路上，首帧没渲染。旧判据只看 READY 就收圈，于是出现「圈转一下
      * 就消失、画面还是黑的，一直空等到 20~60 秒的缓冲停滞看门狗超时才弹错」。
      *
-     * <p>判据的顺序：渲染过首帧就收；总时长还是 0 时一律不收（时间线没建立，画面不可能出来）；
-     * 预览位没要求播放、已播完，都不必再等帧，直接收；其余继续转圈。
-     * 兜底放行只在「引擎自认就绪、没在加载、正在播」却仍然没有帧时生效（纯音频流、渲染器故障），
+     * <p>判据的顺序：渲染过首帧、且此刻不在补缓冲就收；总时长还是 0 时一律不收（时间线没建立，
+     * 画面不可能出来）；预览位没要求播放、已播完，都不必再等帧，直接收；其余继续转圈。
+     *
+     * <p>「渲染过首帧」只证明这个片源能解码，不证明现在有画面：首帧回调常常早于 READY，
+     * 之后引擎还在 BUFFERING 等后续数据，这时收圈就是「圈先消失、画面定在那一帧不动」——
+     * 用户看到的是卡住却没有加载提示。所以 BUFFERING 期间一律不放行。
+     *
+     * <p>兜底放行只在「引擎自认就绪、没在加载、正在播」却仍然没有帧时生效（纯音频流、渲染器故障），
      * 计时由播放器按当前片源记账（{@code PlayerManager#getFirstFrameWaitElapsedMs()}）——
      * 还在 loading / buffering 就放行，正是「圈先消失、画面继续黑着」的来源。
      *
@@ -10385,7 +10650,9 @@ private void setupSeekPreview() {
         if (current == null || current.isReleased() || current.isEmpty()) return false;
         // 首帧证据来自播放器本身、且按当前媒体项记账：换片源/换内核已归零，直播（时长未知）
         // 只要引擎回报了首帧就照样收圈。宿主侧那个布尔量不参与判断。
-        if (current.hasRenderedFirstFrame()) return true;
+        // 但首帧回调可以早于 READY：那一刻引擎往往还在 BUFFERING 补后续数据，画面是定住的。
+        // 此时收圈就是「圈没了、画面不动」，所以补缓冲期间不放行，交给 READY 那一跳再收。
+        if (current.hasRenderedFirstFrame() && current.getPlaybackState() != Player.STATE_BUFFERING) return true;
         // 总时长还是 0 = 时间线都没建立，这时候不可能已经有画面；在此收圈必然黑屏空等。
         if (current.getDuration() <= 0) {
             SpiderDebug.log("playback", "reveal hold reason=no-duration state=%d loading=%b pwr=%b",
@@ -10469,6 +10736,8 @@ private void setupSeekPreview() {
     @Override
     public void onTimeChanged(long time) {
         updateNextEpisodePreload();
+        // 纯音频源没有视频首帧，可用性成功只能靠「音频轨已在推进」这条证据补（每次起播只记一次）。
+        recordAudioPlaybackHealth();
         android.util.Log.d("VideoActivity", "onTimeChanged: isOwner=" + isOwner() + " mHistory=" + (mHistory != null));
         // 控制栏可见时每秒刷新一次电量与时间（与沉浸融合模式刷新内联时间的节奏一致）。
         if (isVisible(mBinding.control.getRoot())) updateBatteryInfo();
@@ -12075,8 +12344,18 @@ private void setupSeekPreview() {
         if (!isShortDramaSession()) return;
         // 详情页里不替用户决定全屏：预览/详情拿到 READY 也不能自动跳到全屏，否则返回会直接退页。
         if (!isFullscreen()) return;
+        boolean portrait = isPortraitVideo();
+        SpiderDebug.log("short-drama-queue", "orient apply portrait=%s manualRotate=%s rotate=%s", portrait, manualRotate, isRotate());
+        // 用户手动转过方向就由他决定：这里只按当前形态还布局与手势，绝不改方向。
+        // 否则每集 READY 都会把用户转出来的方向按素材重新摆一次。
+        if (manualRotate) {
+            applyNormalFullscreenLayout();
+            syncShortDramaGesture();
+            hideControl();
+            return;
+        }
         // 旋转/铺满看画面比例，不看是不是短剧：横屏素材保持普通全屏形态。
-        if (!isPortraitVideo()) {
+        if (!portrait) {
             resetShortDramaLayout();
             return;
         }
@@ -12090,7 +12369,8 @@ private void setupSeekPreview() {
         if (!isFullscreen()) {
             setFullscreen(true);
             mBinding.video.setLayoutParams(new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT));
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT);
+            // 方向按素材宽高比定，和 enterFullscreen 同一条规则：竖屏素材才锁竖屏。
+            setRequestedOrientation(PlaybackOrientation.getEnterFullscreenOrientation(isPortraitVideo()));
             mKeyDown.resetScale();
         }
         syncShortDramaGesture();
@@ -12102,9 +12382,9 @@ private void setupSeekPreview() {
     /**
      * 手势轴向跟着呈现形态走：短剧竖屏全屏时整屏上下滑切集、长按后上下滑调亮度/音量。
      * <p>
-     * 必须由「当前是否处于短剧全屏」推导，不能在进入时置一次了事：横屏短剧允许自由旋转，
-     * 转回竖屏会走 exitFullscreen 退回内嵌小窗，此时若手势仍是短剧那套，在详情页上
-     * 竖滑就会误切集。同理换到另一部短剧时形态保持不变，标记也不该被清掉。
+     * 必须由「当前是否处于短剧全屏」推导，不能在进入时置一次了事：横屏素材在普通全屏形态下
+     * 由旋转按钮换向，退回内嵌小窗时若手势仍是短剧那套，在详情页上竖滑就会误切集。
+     * 同理换到另一部短剧时形态保持不变，标记也不该被清掉。
      */
     private void syncShortDramaGesture() {
         if (mKeyDown != null) mKeyDown.setShortDrama(isFullscreen() && isShortDramaSession() && isPortraitVideo());
@@ -12115,11 +12395,25 @@ private void setupSeekPreview() {
                 && player().getVideoWidth() > 0 && player().getVideoHeight() > 0 && player().isPortrait();
     }
 
-    /** 横屏短剧回普通全屏形态：还原画面布局比例，避免继续沿用竖屏铺满的裁切。 */
-    private void resetShortDramaLayout() {
+    /** 普通全屏形态的画面布局（不动方向）：横屏素材与用户手动转过方向时共用。 */
+    private void applyNormalFullscreenLayout() {
         mBinding.video.setLayoutParams(new RelativeLayout.LayoutParams(RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT));
         if (mKeyDown != null) mKeyDown.resetScale();
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+        // 短剧竖屏铺满的裁切要一起交还，否则横过来还是被裁过的那块画面。
+        applyResizeMode(getScale());
+    }
+
+    /**
+     * 横屏短剧全屏：回到普通全屏形态并锁定横屏。
+     *
+     * <p>这里不能用 {@code FULL_USER}：它跟随手机握持方向，竖持看横屏短剧会被摆回竖屏，
+     * 于是「从历史进入」「快进后」「切集后」都变成了强制竖屏。方向要由素材宽高比决定，
+     * 用户想改就按旋转按钮走 {@link #onRotate()}。
+     */
+    private void resetShortDramaLayout() {
+        applyNormalFullscreenLayout();
+        setRequestedOrientation(PlaybackOrientation.getEnterFullscreenOrientation(false));
+        setRotate(false);
     }
 
     private void setShortDramaScale() {
@@ -12411,6 +12705,8 @@ private void setupSeekPreview() {
 
     @Override
     protected void onResume() {
+        // 规则 refreshVideoUrl 需要找到「当前正在播的页面」，进前台即挂上、销毁即摘掉
+        com.fongmi.android.tv.plugin.hiker.HikerPlay.attach(this);
         if (mAudioMiniMode && !mAudioMiniExpanding) {
             super.onResume();
             showLastBrowser();
@@ -12566,8 +12862,63 @@ private void setupSeekPreview() {
         super.onPause();
     }
 
+    /* ---------------- 海阔规则：refreshVideoUrl ---------------- */
+
+    /**
+     * 手册 {@code refreshVideoUrl(url, reset)}：把「当前这一集」换成规则给的新地址继续播。
+     *
+     * <p>落到 {@code PlayerManager.refreshPlaybackResult}：沿用换线路/换内核那段「重建引擎、
+     * 恢复位置」的机制，但不动内核选择与解码开关。不重新解析详情、不切集、不改标题；
+     * {@code reset=true} 才从 0 开始。
+     * 规则地址里带的 {@code @headers=} 已在引擎侧剥进 headers，这里合并进 Result 头。
+     */
+    @Override
+    public boolean refreshPlayUrl(String url, java.util.Map<String, String> headers, boolean reset) {
+        if (android.text.TextUtils.isEmpty(url)) return false;
+        if (player() == null) {
+            com.github.catvod.crawler.SpiderDebug.log("hiker", "refreshVideoUrl 当前没有播放器，已忽略 url=%s", url);
+            return false;
+        }
+        final String target = url;
+        final java.util.Map<String, String> extra = headers == null
+                ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(headers);
+        final boolean fromStart = reset;
+        // 播放实例、选集状态、进度都只在主线程读，避免规则线程读到半更新的状态
+        com.fongmi.android.tv.App.post(() -> {
+            try {
+                PlayerManager manager = player();
+                com.fongmi.android.tv.bean.Flag flag = getFlag();
+                com.fongmi.android.tv.bean.Episode episode = getEpisode();
+                if (manager == null || flag == null || episode == null) {
+                    com.github.catvod.crawler.SpiderDebug.log("hiker", "refreshVideoUrl 当前没有在播的一集，已忽略 url=%s", target);
+                    return;
+                }
+                long position = fromStart ? 0 : manager.getPosition();
+                float speed = manager.getSpeed();
+                boolean repeat = manager.isRepeatOne();
+                java.util.Map<String, String> merged = new java.util.LinkedHashMap<>();
+                java.util.Map<String, String> current = manager.getHeaders();
+                if (current != null) merged.putAll(current);
+                merged.putAll(extra);
+                com.fongmi.android.tv.bean.Result result = new com.fongmi.android.tv.bean.Result();
+                result.setUrl(target);
+                result.setHeader(merged);
+                com.github.catvod.crawler.SpiderDebug.log("hiker",
+                        "refreshVideoUrl key=%s url=%s headers=%d reset=%s position=%d",
+                        getKey(), target, merged.size(), String.valueOf(fromStart), position);
+                manager.refreshPlaybackResult(result, activePlaybackKey(), buildMetadata(), isUseParse(),
+                        position, speed, repeat);
+            } catch (Throwable e) {
+                com.github.catvod.crawler.SpiderDebug.log("hiker", "refreshVideoUrl 播放器接管失败 url=%s err=%s\n%s",
+                        target, e.toString(), android.util.Log.getStackTraceString(e));
+            }
+        });
+        return true;
+    }
+
     @Override
     protected void onDestroy() {
+        com.fongmi.android.tv.plugin.hiker.HikerPlay.detach(this);
         TrickplayStore.stopBackground();
         cancelPendingSeekPreview();
         mSeekPreviewHandler.removeCallbacksAndMessages(null);
@@ -13553,6 +13904,24 @@ private void showAudioPlaylistSwitchSheet() {
             item.setBackground(audioSheetItemBackground(selected));
             root.addView(item, audioSheetTopParams(i == 0 ? 8 : 0, 50));
         }
+        // 音频站点里每档音质就是一条线路，直接在这个「切换」弹层里一起切；只有一条线路时不显示这一段。
+        // 歌单与线路是两回事：名字撞了也各自照原样列一份，不按名字去重。
+        List<Flag> lines = audioLineFlags();
+        if (lines.size() > 1) {
+            root.addView(createAudioSheetTitle(getString(R.string.player_audio_flag)), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ResUtil.dp2px(32)));
+            Flag current = getFlag();
+            for (int i = 0; i < lines.size(); i++) {
+                Flag line = lines.get(i);
+                boolean on = current != null && TextUtils.equals(current.getFlag(), line.getFlag());
+                TextView lineItem = createAudioSheetItem((on ? "✓ " : "") + line.getFlag(), () -> {
+                    dialog.dismiss();
+                    switchAudioFlag(line);
+                });
+                lineItem.setTextColor(on ? SHEET_TEXT_PRIMARY : SHEET_TEXT_SECONDARY);
+                lineItem.setBackground(audioSheetItemBackground(on));
+                root.addView(lineItem, audioSheetTopParams(i == 0 ? 8 : 0, 50));
+            }
+        }
         dialog.setContentView(root);
         showCompactPlaybackSheet(dialog);
     }
@@ -13775,6 +14144,61 @@ private void onAudioMore() {
         root.addView(createKaraokeActionGrid(dialog, true, items.toArray(new String[0]), actions.toArray(new Runnable[0]), 3), karaokeActionGridParams(10));
         dialog.setContentView(root);
         showCompactPlaybackSheet(dialog);
+    }
+
+    /** 当前影片可供切换的线路（音频站点里就是音质档位）。 */
+    private List<Flag> audioLineFlags() {
+        List<Flag> lines = new ArrayList<>();
+        if (mVod == null || mVod.getFlags() == null) return lines;
+        for (Flag flag : mVod.getFlags()) {
+            if (flag == null || TextUtils.isEmpty(flag.getFlag())) continue;
+            if (flag.getEpisodes().isEmpty()) continue;
+            lines.add(flag);
+        }
+        return lines;
+    }
+
+    /** 音频面板里换线路：保持当前这一集，按集名在新线路里找同名集，找不到就从第一集起播。 */
+    private void switchAudioFlag(Flag target) {
+        if (target == null) return;
+        Flag current = getFlag();
+        if (current != null && TextUtils.equals(current.getFlag(), target.getFlag())) return;
+        String keepName = "";
+        if (current != null) {
+            for (Episode episode : current.getEpisodes()) {
+                if (episode != null && episode.isSelected()) {
+                    keepName = Objects.toString(episode.getName(), "");
+                    break;
+                }
+            }
+        }
+        Flag resolved = target;
+        if (mFlagAdapter != null && !mFlagAdapter.isEmpty()) {
+            for (Flag item : mFlagAdapter.getItems()) {
+                if (item != null && TextUtils.equals(item.getFlag(), target.getFlag())) {
+                    resolved = item;
+                    break;
+                }
+            }
+            mFlagAdapter.setSelected(resolved);
+        }
+        setHistoryFlag(resolved);
+        // 歌单条目属于「当前线路」：换线路要在新线路上重并一次歌单，否则播放已经换了、
+        // 还开着的歌单弹层里仍是上一条线路的条目（列表点一下也不会变）。
+        // restoreActiveAudioPlaylist 同时会 setEpisodeAdapter + renderAudioQueueList，两个面板一起刷新。
+        restoreActiveAudioPlaylist();
+        setEpisodeAdapter(resolved.getEpisodes());
+        Episode pick = TextUtils.isEmpty(keepName) ? null : resolved.findByName(keepName);
+        if (pick == null || TextUtils.isEmpty(pick.getUrl())) {
+            List<Episode> items = resolved.getEpisodes();
+            pick = items.isEmpty() ? null : items.get(0);
+        }
+        if (pick == null) {
+            Notify.show(getString(R.string.player_audio_playlist_empty));
+            return;
+        }
+        if (SpiderDebug.isEnabled()) SpiderDebug.log("playback", "音频面板切线路 name=%s 集数=%d", resolved.getFlag(), resolved.getEpisodes().size());
+        onItemClick(pick);
     }
 
     private boolean canMinimizeAudio() {

@@ -24,9 +24,12 @@ import androidx.core.widget.TextViewCompat;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Class;
+import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.plugin.hiker.HikerSpider;
 import com.fongmi.android.tv.setting.SiteViewSetting;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.web.WebExtractSpider;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -71,9 +74,20 @@ public final class SiteViewDialog {
             if (holder[0] != null) holder[0].dismiss();
             show(activity, siteKey, categories, onChanged);
         };
+        // 用户点了「海阔视图」这一档：档位已经写进配置、onChanged 也已经把首页重载了，
+        // 面板由首页挂在列表区域里，这里只需收掉弹窗。以前这里会 startActivity 一个整页的
+        // 海阔视图，等于「内嵌一份 + 又开一份整页」，返回还得按两次。
+        Runnable openHiker = () -> {
+            if (holder[0] != null) holder[0].dismiss();
+        };
+        // 切回「随配置」也是「关掉就走」，不是又开一层：以前这里走 refresh（关掉后立刻重开），
+        // 选了随配置弹窗还停在原处，看着像没生效。档位已写进配置、onChanged 也已经把首页重载了。
+        Runnable close = () -> {
+            if (holder[0] != null) holder[0].dismiss();
+        };
         holder[0] = new WebHtvAlertDialogBuilder(activity, R.style.Theme_WebHTV_Dialog)
                 .setCustomTitle(buildTitle(activity))
-                .setView(wrapScrollable(activity, buildBody(activity, siteKey, categories, onChanged, refresh)))
+                .setView(wrapScrollable(activity, buildBody(activity, siteKey, categories, onChanged, refresh, openHiker, close)))
                 .setNegativeButton(R.string.dialog_negative, null)
                 .show();
         LightDialog.apply(holder[0]);
@@ -145,14 +159,16 @@ public final class SiteViewDialog {
     }
 
     private static View buildBody(Activity activity, String siteKey, @Nullable List<Class> categories,
-                                  Runnable onChanged, Runnable refresh) {
+                                  Runnable onChanged, Runnable refresh, Runnable openHiker, Runnable close) {
         Context themed = new ContextThemeWrapper(activity, R.style.Theme_WebHTV_Dialog);
-        boolean locked = SiteViewSetting.get(siteKey) == SiteViewSetting.FOLLOW_SOURCE;
+        int choice = SiteViewSetting.get(siteKey);
+        boolean hiker = choice == SiteViewSetting.HIKER;
+        boolean locked = choice == SiteViewSetting.FOLLOW_SOURCE || hiker;
 
         LinearLayout body = new LinearLayout(themed);
         body.setOrientation(LinearLayout.VERTICAL);
         body.addView(section(activity, themed, R.string.site_view_default));
-        body.addView(defaultList(activity, themed, siteKey, onChanged, refresh));
+        body.addView(defaultList(activity, themed, siteKey, onChanged, refresh, openHiker, close));
 
         List<Class> classes = classesOf(siteKey, categories);
         body.addView(section(activity, themed, R.string.site_view_by_category));
@@ -160,7 +176,8 @@ public final class SiteViewDialog {
             body.addView(note(activity, themed, R.string.site_view_no_category));
             return body;
         }
-        if (locked) body.addView(note(activity, themed, R.string.site_view_category_locked));
+        if (hiker) body.addView(note(activity, themed, R.string.site_view_hiker_category_locked));
+        else if (locked) body.addView(note(activity, themed, R.string.site_view_category_locked));
         body.addView(categoryList(activity, themed, siteKey, classes, locked, onChanged, refresh));
         return body;
     }
@@ -190,9 +207,9 @@ public final class SiteViewDialog {
     }
 
     private static ListView defaultList(Activity activity, Context themed, String siteKey,
-                                        Runnable onChanged, Runnable refresh) {
-        String[] items = activity.getResources().getStringArray(R.array.select_site_view);
-        ListView list = newList(themed, items);
+                                        Runnable onChanged, Runnable refresh, Runnable openHiker, Runnable close) {
+        String[] labels = defaultLabels(activity, siteKey);
+        ListView list = newList(themed, labels);
         list.setItemChecked(SiteViewSetting.get(siteKey), true);
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position == SiteViewSetting.CUSTOM) {
@@ -206,10 +223,46 @@ public final class SiteViewDialog {
             }
             SiteViewSetting.put(siteKey, position);
             if (onChanged != null) onChanged.run();
+            if (position == SiteViewSetting.HIKER) {
+                // 选了「海阔视图」就直接进去：这一档不是一种排版偏好，而是「用海阔视图打开这个源」。
+                openHiker.run();
+                return;
+            }
+            if (position == SiteViewSetting.FOLLOW_SOURCE) {
+                // 切回「随配置」= 收起弹窗收工：档位已写进配置、首页已经按源重载，
+                // 留在弹窗里继续改只会和刚重载的首页错位（以前这里 refresh 关掉又立刻重开）。
+                close.run();
+                return;
+            }
             refresh.run();
         });
         sizeToRows(list, Integer.MAX_VALUE);
         return list;
+    }
+
+    /**
+     * 源默认的可选档位：竖图/横图/方图/自定义，海阔小程序源再追加末位「海阔视图」。
+     *
+     * <p>顺序必须与 {@link SiteViewSetting} 的档位常量一一对应（下标即档位值），
+     * 所以「海阔视图」只能追加在最后一位，不能插在中间。
+     */
+    private static String[] defaultLabels(Activity activity, String siteKey) {
+        String[] base = activity.getResources().getStringArray(R.array.select_site_view);
+        if (!isHikerSite(siteKey)) return base;
+        String[] labels = java.util.Arrays.copyOf(base, base.length + 1);
+        labels[labels.length - 1] = activity.getString(R.string.site_view_hiker);
+        return labels;
+    }
+
+    /**
+     * 当前源是不是海阔小程序（只有这类源才有「海阔视图」这一档）。
+     *
+     * <p>网址站/WebHome 抽取站点即使 api 形态变化也一律不给这一档：它们本来就不是海阔视图渲染的。
+     */
+    private static boolean isHikerSite(String siteKey) {
+        Site site = VodConfig.get().getSite(siteKey);
+        if (site == null || WebExtractSpider.matches(site.getApi())) return false;
+        return HikerSpider.matches(site.getApi());
     }
 
     private static ListView categoryList(Activity activity, Context themed, String siteKey,

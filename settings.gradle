@@ -38,6 +38,7 @@ dependencyResolutionManagement {
 }
 
 include ':app'
+include ':hiker-core'
 include ':legado-core'
 include ':legado-rhino'
 include ':catvod'

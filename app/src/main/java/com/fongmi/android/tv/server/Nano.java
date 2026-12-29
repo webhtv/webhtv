@@ -3,9 +3,11 @@ package com.fongmi.android.tv.server;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.impl.Process;
+import com.fongmi.android.tv.server.process.Action;
 import com.fongmi.android.tv.server.process.Cache;
 import com.fongmi.android.tv.server.process.DebugLogs;
 import com.fongmi.android.tv.server.process.DriveCheck;
+import com.fongmi.android.tv.server.process.HikerProxy;
 import com.fongmi.android.tv.server.process.Local;
 import com.fongmi.android.tv.server.process.M3u8;
 import com.fongmi.android.tv.server.process.Manage;
@@ -40,6 +42,8 @@ public class Nano extends NanoHTTPD {
 
     private List<Process> process;
     private volatile Process mesh;
+    /** 明文端 /action 的分派器；不进 process 列表，因为它要读 body 里的 do 才能走授权判定。 */
+    private final Action action = new Action();
 
     public void setMesh(Process handler) {
         mesh = handler;
@@ -55,6 +59,7 @@ public class Nano extends NanoHTTPD {
         process.add(new Cache());
         process.add(new DebugLogs());
         process.add(new DriveCheck());
+        process.add(new HikerProxy());
         process.add(new Local());
         process.add(new M3u8());
         process.add(new Manage());
@@ -117,6 +122,11 @@ public class Nano extends NanoHTTPD {
                 denied.closeConnection(true);
                 return denied;
             }
+            // 「停止页面」只关管理页面本身：内核留着给 /file、/proxy、播放通道用，
+            // 但页面必须真的不可再访问，否则等于没关（内核还活着时 /m 仍会照常出界面）。
+            if (("/m".equals(url) || "/manage.html".equals(url)) && !Server.get().isManageEnabled()) {
+                return error(Response.Status.FORBIDDEN, "管理页面已关闭");
+            }
             if (meshRoute(url)) {
                 Process handler = mesh;
                 Response response = handler != null && handler.isRequest(session, url)
@@ -144,6 +154,10 @@ public class Nano extends NanoHTTPD {
                     && !com.github.catvod.utils.Path.local(url.substring(5)).isFile()) {
                 return getAssets("VodPlus/EnvFiles/T4Proxy.js");
             }
+            // 明文端 /action：判定走「局域网控制授权」的设备级判定（开关 + 已配对 + 凭据），
+            // 浏览器不带凭据时按来源地址回认已配对设备；扫码输入走的正是这条路。
+            // 判定要读 body 里的 do，所以放在 parse 之后；其余动作仍是 403。
+            if (Action.isActionPath(url)) return action.handlePlaintext(session, url, files);
             for (Process process : process) if (process.isRequest(session, url)) return process.doResponse(session, url, files);
             return getAssets(url.substring(1));
         } catch (Throwable t) {

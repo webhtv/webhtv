@@ -13,6 +13,7 @@ import com.fongmi.android.tv.bean.TmdbItem;
 import com.fongmi.android.tv.bean.TmdbPerson;
 import com.fongmi.android.tv.bean.Value;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.utils.PageTracker;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -45,6 +46,24 @@ public final class WebHomeVodContract {
     static final int MAX_DETAIL_GALLERY = 12;
     static final int MAX_DETAIL_RECOMMENDATIONS = 18;
 
+    /**
+     * 分类翻页的「到底」判定表：key 是 站点|分类|筛选，值是已加载页的内容签名。
+     *
+     * <p>为什么放在契约层：网页端的「还有下一页」原本只看站点返回的 pageCount，
+     * 而很多源把它写成固定大数甚至无限大，滚到底就会不停要下一页，拿回来的是同一批内容
+     * （表现为海报重复追加）；最后一页只剩几条、页面没铺满时，前端还会连着补请求。
+     * 判据只看「这一页的条目 id 序列是否出现过」，与站点实现无关，对所有类型都成立。
+     */
+    private static final Map<String, PageTracker> PAGE_TRACKERS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static PageTracker trackerFor(String key, int page) {
+        // 分类/筛选变了就是新的 key；同一个 key 的第一页视为重新开始，清掉旧签名。
+        if (PAGE_TRACKERS.size() > 256) PAGE_TRACKERS.clear();
+        PageTracker tracker = PAGE_TRACKERS.computeIfAbsent(key, k -> new PageTracker());
+        if (page <= 1) tracker.reset();
+        return tracker;
+    }
+
     private WebHomeVodContract() {
     }
 
@@ -70,15 +89,56 @@ public final class WebHomeVodContract {
         MappingBudget budget = new MappingBudget();
         int safePage = Math.max(1, page);
         int pageCount = Math.max(0, safeResult.getPageCount());
+        // 空页或与已加载过的某一页完全一致 = 没有下一页：pageCount 不可信的源（写死 9999 之类）
+        // 到这里就停住，前端不会再无限要下一页、也不会把同一批海报重复追加。
+        String trackerKey = (site == null ? "" : site.getKey()) + "|" + typeId + "|" + filterSignature(extend);
+        boolean end = trackerFor(trackerKey, safePage).isEnd(safeResult.getList());
         JsonObject root = base(site, isLeanback, isLandscape, suggestedColumns);
         root.add("query", query(typeId, filter, extend));
         root.addProperty("page", safePage);
-        root.addProperty("pageCount", pageCount);
-        root.addProperty("hasMore", !safeResult.getList().isEmpty() && (pageCount == 0 || pageCount > safePage));
+        root.addProperty("pageCount", end ? safePage : pageCount);
+        root.addProperty("hasMore", !end && (pageCount == 0 || pageCount > safePage));
         root.add("items", items(site, safeResult.getList(), safeResult.getStyle(Style.rect()), budget));
         root.addProperty("truncated", budget.isTruncated() || isTruncated(safeResult.getList()));
         root.add("capabilities", capabilities(safeResult));
+        // 内容源说「这一页其实是详情」时，把入口带上：前端拿到就直接打开详情，
+        // 不再先画一层海报墙（海阔规则的作品页：封面 + 选集/音质 chip + 剧集网格）。
+        String openDetail = safeResult.getOpenDetail();
+        if (openDetail != null && !openDetail.isEmpty()) root.addProperty("openDetail", openDetail);
         return root;
+    }
+
+    /** 筛选条件拼成稳定的短签名，用来区分「同一分类不同筛选」的翻页状态。 */
+    private static String filterSignature(Map<String, String> extend) {
+        if (extend == null || extend.isEmpty()) return "";
+        java.util.TreeMap<String, String> sorted = new java.util.TreeMap<>(extend);
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : sorted.entrySet()) {
+            sb.append(entry.getKey()).append('=').append(entry.getValue()).append('&');
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 一条懒加载线路的剧集：形状与详情里 {@code sources[].episodes} 完全一致，
+     * 前端拿到就直接替换这条线路的剧集列表（播放引用由同一个会话签发，播放链路不用改）。
+     */
+    public static JsonArray lineEpisodes(Site site, Vod vod, Flag flag, WebThemePlaySession session) {
+        JsonArray episodes = new JsonArray();
+        if (vod == null || flag == null || session == null) return episodes;
+        String siteKey = site == null ? "" : site.getKey();
+        for (Episode episode : flag.getEpisodes()) {
+            if (episode == null || value(episode.getUrl()).isEmpty()) continue;
+            String playRef = session.issue(siteKey, vod.getId(), flag.getFlag(), episode.getName(), episode.getUrl());
+            JsonObject item = new JsonObject();
+            item.addProperty("episodeId", playRef);
+            item.addProperty("name", limited(episode.getName(), 512));
+            item.addProperty("number", episode.getNumber());
+            item.addProperty("playRef", playRef);
+            item.addProperty("selected", false);
+            episodes.add(item);
+        }
+        return episodes;
     }
 
     public static JsonObject detail(Site site, Vod vod, WebThemePlaySession session, boolean favorite, History history,
@@ -770,8 +830,10 @@ public final class WebHomeVodContract {
 
     private static JsonArray items(Site site, List<Vod> values, Style defaultStyle, MappingBudget budget) {
         JsonArray array = new JsonArray();
-        // 一次取好按源设置的比例，逐项应用，避免每张卡片读一遍偏好。
-        float siteRatio = SiteViewSetting.getRatio(site == null ? "" : site.getKey());
+        // 网址站在网页态不套用「视图设置」：那一档只对它的原生列表生效（网页由站点整页渲染，
+        // 宿主按源设的海报比例在这里没有意义，套上去只会让网页态也跟着变形）。其它站点保持原样。
+        float siteRatio = WebSiteStore.isWebKey(site == null ? null : site.getKey())
+                ? 0f : SiteViewSetting.getRatio(site == null ? "" : site.getKey());
         for (int index = 0; index < values.size() && index < MAX_REMOTE_ITEMS
                 && array.size() < MAX_REMOTE_ITEMS; index++) {
             Vod value = values.get(index);

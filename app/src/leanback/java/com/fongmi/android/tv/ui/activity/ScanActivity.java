@@ -48,6 +48,13 @@ public class ScanActivity extends BaseActivity implements BarcodeCallback {
 
     @Override
     public void barcodeResult(BarcodeResult result) {
+        if (getIntent().getBooleanExtra("hikerRaw", false)) {
+            // 海阔规则的扫码入口：结果交回规则，不做 http 过滤
+            com.fongmi.android.tv.plugin.hiker.HikerScan.deliver(result.getText());
+            setResult(RESULT_OK);
+            finish();
+            return;
+        }
         if (!result.getText().startsWith("http")) return;
         RemoteTrustDialog.onScanResult(result.getText());
         setResult(RESULT_OK, new Intent().putExtra("address", result.getText()));

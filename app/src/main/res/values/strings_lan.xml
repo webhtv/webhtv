@@ -4,9 +4,8 @@
     <string name="lan_pairing_disabled">接收已关闭</string>
     <string name="lan_pairing_enabled">接收已开启 · 已配对 %1$d 台</string>
     <string name="lan_pairing_not_ready">安全接收尚未就绪 · 已配对 %1$d 台</string>
-    <string name="lan_pairing_policy">仅已配对设备可通过安全连接控制本机。修改设置、文件、同步和推送 APK 还需开启下方权限。关闭接收不影响设备发现。</string>
+    <string name="lan_pairing_policy">仅已配对设备可通过安全连接控制本机，读写文件、消息与管理端同样只对已配对设备开放。关闭接收不影响设备发现。</string>
     <string name="lan_pairing_toggle">开启局域网控制接收</string>
-    <string name="lan_pairing_local_write">允许配对设备改设置、传文件、同步和推 APK</string>
     <string name="lan_pairing_loading">正在读取局域网授权…</string>
     <string name="lan_pairing_preparing">安全接收尚未就绪。请稍后重试生成配对码。</string>
     <string name="lan_pairing_new_code">生成配对码</string>

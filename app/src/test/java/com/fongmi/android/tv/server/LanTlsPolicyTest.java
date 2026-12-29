@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.server;
 
+import com.fongmi.android.tv.server.process.Action;
+
 import org.junit.Test;
 
 import fi.iki.elonen.NanoHTTPD;
@@ -19,11 +21,28 @@ import static org.junit.Assert.*;
 
 public class LanTlsPolicyTest {
     @Test public void plaintextControlPathsCannotReachLegacyHandlers() {
-        for (String path : Arrays.asList("/action", "/action/old", "/actions", "/lan/pair", "/manage/action", "/manage/sync/start")) {
-            assertTrue(path, LanTlsPolicy.rejectPlaintext(path));
-        }
+        // 只有配对握手留在 TLS 端口：配对码与凭据不外发明文。
+        assertTrue(LanTlsPolicy.rejectPlaintext("/lan/pair"));
         assertFalse(LanTlsPolicy.rejectPlaintext("/local"));
         assertFalse(LanTlsPolicy.rejectPlaintext("/device"));
+        // /action 与 /manage/* 不再在这一层拦：判定统一下沉到 LanAccess / Action.handlePlaintext。
+        assertFalse(LanTlsPolicy.rejectPlaintext("/action"));
+        assertFalse(LanTlsPolicy.rejectPlaintext("/manage/action"));
+        assertFalse(LanTlsPolicy.rejectPlaintext("/manage/sync/start"));
+    }
+
+    @Test public void plaintextActionsFollowThePairingPolicy() {
+        // 动作是否「已知」只在授权内核里有一份：明文端与 HTTPS 端共用同一套判定，不再分敏感层级。
+        for (String action : Arrays.asList("push", "cast", "control", "refresh", "search", "setting", "file", "danmaku", "apk", "apk_url", "sync")) {
+            assertTrue(action, LanPeerAuthorization.knownAction(action));
+        }
+        for (String action : Arrays.asList("", null, "unknown", "SETTING")) {
+            assertFalse(String.valueOf(action), LanPeerAuthorization.knownAction(action));
+        }
+        assertTrue(Action.isActionPath("/action"));
+        assertTrue(Action.isActionPath("/action/old"));
+        assertTrue(Action.isActionPath("/actions"));
+        assertFalse(Action.isActionPath("/local"));
     }
 
     @Test public void duplicateContentLengthAndAnyTransferEncodingAreRejectedBeforeBodyRead() throws Exception {

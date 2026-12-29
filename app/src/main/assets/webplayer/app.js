@@ -13,6 +13,9 @@
     var EPISODES = '/webplayer/episodes';
     /** WebHome 站点：后端加载过滤后的网页并返回临时页面链接。 */
     var HOME = '/webplayer/home';
+    /** 海阔小程序源：网页端直接跑手机端那套 hiker-view 页面，数据走这条接口。 */
+    var API_HIKER = '/webplayer/hiker';
+    var API_HIKER_VIEW = '/webplayer/hikerview/index.html';
     var STORE_KEYS = {
         settings: 'webplayer.settings', site: 'webplayer.site', speed: 'webplayer.speed',
         handoff: 'webplayer.handoff', configKey: 'webplayer.configKey', configName: 'webplayer.configName'
@@ -145,19 +148,67 @@
     var stack = [{ view: 'list', tid: '', mode: 'list', page: 1 }];
     /** 用户按「首页」时，把返回栈整体重置到列表，而不是退回上一层详情。 */
     var pendingHome = false;
+    /**
+     * 点「首页」时要回收的历史条目数。
+     *
+     * <p>history.go(-N) 会连发 N 次 popstate。这一串返回是「回首页」这个动作造成的，
+     * 必须让父页面栈一格一格消费掉；半路被海阔视图截走，go() 剩下的回退会和补的哨兵交错，
+     * 首页就落不干净。用计数而不是 pendingHome 判：pendingHome 依赖 popstate 里 index 有效
+     * 才会被清掉，一旦某次 index 无效它就一直挂着，海阔视图的返回反而被永久禁用。
+     */
+    var homeHops = 0;
 
     function pushView(view) {
         stack.push(view);
         try { history.pushState({ i: stack.length - 1 }, ''); } catch (e) { }
     }
 
+    /**
+     * 海阔视图的返回哨兵：进去时压一条同文档历史。
+     *
+     * <p>海阔视图是整页 iframe，页面层级在后端那份页面栈里，父页面只有进入时这一条历史。
+     * 不压这条的话，浏览器一后退就退到进入网播服务之前，直接离开整个网播页。
+     */
+    var hikerGuard = 0;
+
+    function armHikerGuard() {
+        if (hikerGuard) return;
+        hikerGuard = 1;
+        try { history.pushState({ hikerGuard: 1 }, ''); } catch (e) { }
+    }
+
     window.addEventListener('popstate', function (evt) {
-        var value = evt && evt.state ? evt.state.i : undefined;
+        // 海阔视图此刻真的露在面上：这次返回属于它自己的层级（浮层→详情→列表首页），
+        // 转给 iframe 去退，然后把哨兵原地补回去，父页面栈一动不动。
+        //
+        // 判据只能是「界面现在是不是海阔视图」。不能看 evt.state：popstate 拿到的是**退到之后**
+        // 那一条的状态，而哨兵恰恰是被退掉的那一条。用它判断永远错位——退到哨兵前一条时
+        // state 里没有 hikerGuard，就被当成普通返回继续往下退，用户看到的就是
+        // 「不管多少层，一下直接离开网播页」。
+        //
+        // 也不能用 state.mode === 'hiker'：进历史/书架/直播时只把整页 iframe 收起来，mode 仍是 hiker，
+        // 那样判会把那些视图里的返回全吞掉，父页面再也退不动。
+        // homeHops：用户点了「首页」，正由 history.go(-N) 连着往回退。这一串返回属于
+        // 「回首页」这个动作，要交给父页面栈消费（并在根上把 pendingHome 用完），
+        // 半路不能被海阔视图截走，否则 go() 的剩余回退会和补的哨兵交错、首页落不干净。
+        if (homeHops > 0) {
+            homeHops--;
+        } else if (hikerVisible()) {
+            hikerGuard = 1;
+            try { history.pushState({ hikerGuard: 1 }, ''); } catch (e) { }
+            postHikerFrame({ type: 'hiker-back' });
+            return;
+        }
+        var st = evt && evt.state;
+        var value = st ? st.i : undefined;
         var index = typeof value === 'number' ? value : -1;
         if (index < 0 || index >= stack.length) return;
         stack.length = index + 1;
         if (pendingHome) {
             pendingHome = false;
+            // 已经落到根上了，回首页这件事到这里结束：剩下的跳数作废，
+            // 免得万一 go(-N) 少退了几步，把后面用户正常按的返回也当成「回首页」吞掉。
+            homeHops = 0;
             stack = [{ view: 'list', tid: '', mode: 'list', page: 1 }];
         }
         applyView();
@@ -173,7 +224,7 @@
         if (view.view !== 'read') flushReadScroll(true);
         // WebHome 是覆盖在列表上的整页 iframe；进入历史/直播/文件等其它视图时必须先让出界面，
         // 否则它一直盖在 main 上面，用户点历史只会看到空网格或原网页。
-        if (state.webhome && view.view !== 'list') hideWebHomeOverlay();
+        if (view.view !== 'list') hideWebHomeOverlay();
         if (el.reader) el.reader.hidden = view.view !== 'read';
         if (view.view === 'list') {
             closePlayer();
@@ -648,26 +699,8 @@
         if (found) saveLibrary('history', list);
     }
 
-    function isFavorite(item) {
-        var record = itemRecord(item);
-        if (!record) return false;
-        return libraryItems('favorites').some(function (one) { return one.vod_id === record.vod_id && one.__site === record.__site; });
-    }
-
-    function toggleFavorite(item) {
-        var record = itemRecord(item);
-        // 没有主键时不能假装“已取消收藏”，返回 null 让调用方明确报错。
-        if (!record) return null;
-        var list = libraryItems('favorites');
-        var index = -1;
-        list.forEach(function (one, i) { if (one.vod_id === record.vod_id && one.__site === record.__site) index = i; });
-        if (index >= 0) list.splice(index, 1); else list.unshift(record);
-        saveLibrary('favorites', list);
-        return index < 0;
-    }
-
     function openLibrary(kind) {
-        if (state.webhome) hideWebHomeOverlay();
+        hideWebHomeOverlay();
         busy(true);
         pullLibrary(kind).then(function (list) {
             busy(false);
@@ -747,7 +780,7 @@
     var readView = null;
 
     function openBooks() {
-        if (state.webhome) hideWebHomeOverlay();
+        hideWebHomeOverlay();
         busy(true);
         fetch(withToken('/webplayer/books'), { cache: 'no-store' })
                 .then(function (res) { return res.ok ? res.json() : null; })
@@ -1132,7 +1165,9 @@
         if (state.configKey) params.configKey = state.configKey;
         // 历史续播必须用“剧集”按钮的 HTML 提取，不能再用 /sniff：
         // /sniff 只返回当前播放页的一集，历史里的多集线路会被压成单集。
-        request(EPISODES, params, 90000).then(function (data) {
+        // 剧集/单集在服务端已有时限（按站点取：海阔源 130 秒，其它 40 秒），前端不再自己掐：
+        // 前端 abort 只会让用户看到失败，而后端其实已经跑完并把结果丢掉了。
+        request(EPISODES, params, 0).then(function (data) {
             var payload = data && data.play;
             if (!payload) throw new Error('没有拿到 WebHome 剧集数据');
             var groups = (payload.flags || []).map(function (flag, i) {
@@ -1230,6 +1265,9 @@
     }
 
     function busy(on) {
+        // 海阔视图是 iframe 里的 hiker-view，它自己有居中转圈（页面里的 #loading）：
+        // 父页面此时再叠一个圈，屏幕上就是两个圈。父页面的圈只管它自己发起的请求。
+        if (on && hikerVisible()) return;
         el.loading.hidden = !on;
     }
 
@@ -1498,7 +1536,7 @@
         var siteKey = view.item && view.item.__site || (state.webhome ? state.webhome.site : state.site);
         var params = { u: ep.pageUrl, site: siteKey, filter: webhomeMediaFilter() };
         if (state.configKey) params.configKey = state.configKey;
-        request(EPISODE, params, 90000).then(function (data) {
+        request(EPISODE, params, 0).then(function (data) {
             if (!data || !data.url) throw new Error('手机端没有返回媒体地址');
             if (!matchesMediaFilter(data.url, webhomeMediaFilter())) {
                 throw new Error('这一集没有匹配关键词“' + (webhomeMediaFilter() || '不限') + '”的媒体');
@@ -1680,8 +1718,35 @@
         el.detail.hidden = true;
     }
 
-    /** 暂时收起 WebHome 覆盖层，但保留 state.webhome；返回列表时 showList 会重新显示。 */
+    /** 海阔视图的显示侧：和 WebHome 共用 #webhome 容器，区别只是 iframe 里跑的是 hiker-view。 */
+    function showHikerView() {
+        if (state.mode !== 'hiker') return;
+        if (el.webhome) el.webhome.hidden = false;
+        if (el.main) el.main.hidden = true;
+        if (el.detail) el.detail.hidden = true;
+        // 只要海阔视图真的露出来了，返回就得先落在它身上：补一条哨兵。
+        armHikerGuard();
+    }
+
+    /**
+     * 海阔视图此刻是不是真的在显示。
+     *
+     * <p>不能只看 state.mode：进历史/书架/直播时只把整页 iframe 收起来，mode 仍是 hiker。
+     * 用 mode 判断的话，那些视图里的返回会被转给看不见的海阔视图，父页面栈就再也退不动了。
+     */
+    function hikerVisible() {
+        return state.mode === 'hiker' && !!el.webhome && !el.webhome.hidden && !!el.main && el.main.hidden;
+    }
+
+    /**
+     * 暂时收起覆盖层（WebHome 页面或海阔视图），但保留 state.webhome / state.hikerSite，
+     * 返回列表时 showList 会重新显示。
+     *
+     * <p>两者共用 #webhome 这一个整页 iframe：只判 state.webhome 的话，海阔视图下点
+     * 直播/书架/历史等视图明明切了、界面还停在 iframe 上（只有 position:fixed 的设置能露出来）。
+     */
     function hideWebHomeOverlay() {
+        if (!state.webhome && state.mode !== 'hiker') return;
         if (el.webhome) el.webhome.hidden = true;
         if (el.main) el.main.hidden = false;
         if (el.detail) el.detail.hidden = true;
@@ -1692,14 +1757,88 @@
             try { el.webhomeFrame.src = 'about:blank'; } catch (e) { }
             state.webhome = null;
         }
+        if (state.mode === 'hiker') {
+            // 关掉海阔视图：顺手把手机端那条会话丢掉，下次进来从首页开始。
+            try { el.webhomeFrame.src = 'about:blank'; } catch (e) { }
+            postHiker('drop');
+            // 哨兵作废：下次再进海阔视图要重新压一条，否则返回会直接穿出去。
+            hikerGuard = 0;
+        }
         if (el.webhome) el.webhome.hidden = true;
         if (el.main) el.main.hidden = false;
-        if (state.mode === 'webhome') state.mode = 'list';
+        if (el.webhome) el.webhome.classList.remove('hiker-mode');
+        if (state.mode === 'webhome' || state.mode === 'hiker') state.mode = 'list';
+    }
+
+    /**
+     * 海阔小程序源：网页端一律用海阔视图渲染，不跟随手机端的视图设置。
+     *
+     * <p>只认清单里的 hiker 标记：清单里的 api 已被改写成网关地址，拿 api 前缀判断永远为假。
+     */
+    function isHikerSite(site) {
+        return !!(site && site.key && site.hiker);
+    }
+
+    function hikerUrl(siteKey) {
+        var query = 'site=' + encodeURIComponent(siteKey);
+        if (state.configKey) query += '&configKey=' + encodeURIComponent(state.configKey);
+        // iframe 里也要能取数：令牌随页面参数带进去（浏览器禁用 Cookie 时也能用），
+        // 与 iframe 自己的同源请求一起走。
+        if (TOKEN) query += '&k=' + encodeURIComponent(TOKEN);
+        return API_HIKER_VIEW + '?' + query;
+    }
+
+    function postHiker(ac) {
+        if (!state.hikerSite) return;
+        var query = 'site=' + encodeURIComponent(state.hikerSite) + '&ac=' + encodeURIComponent(ac);
+        if (state.configKey) query += '&configKey=' + encodeURIComponent(state.configKey);
+        try {
+            fetch(withToken(API_HIKER + '?' + query), { credentials: 'same-origin', cache: 'no-store' });
+        } catch (e) {
+        }
+    }
+
+    /** 给 iframe 里的海阔视图发指令：返回/回首页都由它自己的页面栈决定，父页面别直接退。 */
+    function postHikerFrame(message) {
+        try {
+            if (el.webhomeFrame && el.webhomeFrame.contentWindow) {
+                el.webhomeFrame.contentWindow.postMessage(message, '*');
+            }
+        } catch (e) {
+        }
+    }
+
+    function openHikerView(siteKey) {
+        var site = siteOf(siteKey);
+        if (!isHikerSite(site)) {
+            hideWebHome();
+            return loadList(true);
+        }
+        closePlayer();
+        state.mode = 'hiker';
+        state.hikerSite = siteKey;
+        state.webhome = null;
+        armHikerGuard();
+        if (el.main) el.main.hidden = true;
+        if (el.webhome) {
+            el.webhome.hidden = false;
+            // 海阔视图没有网页抓取那套动作：刷新/媒体关键词/嗅探/剧集/新窗/关闭整排都不适用。
+            el.webhome.classList.add('hiker-mode');
+        }
+        if (el.webhomeTitle) el.webhomeTitle.textContent = site.name || siteKey;
+        showWebHomeMsg('');
+        // 海阔视图要在 iframe 里跑脚本、并且和父页面同源（接口走同源 fetch），
+        // 只需要这两个权限；不给弹窗/表单权限。
+        el.webhomeFrame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+        el.webhomeFrame.src = hikerUrl(siteKey);
+        return Promise.resolve();
     }
 
     function openCurrentSite() {
         var site = siteOf(state.site);
         if (isWebHomeSite(site)) return openWebHome(state.site);
+        // 海阔小程序源不看手机端的视图设置：浏览器本身就是 WebView，整页渲染更贴近小程序原样。
+        if (isHikerSite(site)) return openHikerView(state.site);
         hideWebHome();
         return loadList(true);
     }
@@ -1743,7 +1882,10 @@
         state.webhome = { site: siteKey, url: '', pageId: '', pageUrl: '', homePage: '', lastUrl: '', frameUrl: '', direct: false };
         syncWebhomeMediaFilter();
         if (el.main) el.main.hidden = true;
-        if (el.webhome) el.webhome.hidden = false;
+        if (el.webhome) {
+            el.webhome.hidden = false;
+            el.webhome.classList.remove('hiker-mode');
+        }
         if (el.webhomeTitle) el.webhomeTitle.textContent = site.name || siteKey;
         showWebHomeMsg('正在让手机端加载并过滤网页…');
         busy(true);
@@ -1847,9 +1989,65 @@
         }
     }
 
+    /** 海阔视图里点了一集：有片 id 就走详情（线路/剧集由手机端算好），否则直接用给的地址起播。 */
+    function onHikerPlay(data) {
+        var siteKey = data.site || state.hikerSite || state.site;
+        // 观测点：浏览器的海阔视图点了一集，是否真的把结果交到了外层。
+        // 网页端出问题只能靠这条日志判断是「iframe 没发」还是「外层没接着」。
+        remoteLog('hiker-play site=' + siteKey + ' vodLen=' + (data.vod ? String(data.vod).length : 0)
+            + ' url=' + (data.url ? '1' : '0') + ' name=' + (data.name || ''));
+        if (data.vod) {
+            openDetail(data.vod, siteKey, true).then(function (item) {
+                // 详情这条路要先回手机端再算一遍线路/剧集，多一个环节就多一个失败点。
+                // 取不到详情时用同一次点击里已经解析好的地址直接起播，别让用户点了没反应。
+                if (!item && data.url) {
+                    remoteLog('hiker-play 详情为空，改用直传地址起播');
+                    inlinePlay(data, siteKey);
+                }
+            });
+            return;
+        }
+        if (!data.url) {
+            showBanner('这一集没有解析出可播放的地址');
+            return;
+        }
+        inlinePlay(data, siteKey);
+    }
+
+    /** 用 hiker-play 里带的那一条地址直接起播（详情这条路走不通时的兜底）。 */
+    function inlinePlay(data, siteKey) {
+        var item = {
+            vod_id: 'hiker_inline',
+            vod_name: data.name || '',
+            vod_pic: data.pic || '',
+            __site: siteKey,
+            vod_play_from: '海阔视图',
+            vod_play_url: (data.name || '播放') + '$' + data.url
+        };
+        var groups = parseEpisodes(item);
+        if (!groups.length) {
+            showBanner('这一集没有解析出可播放的地址');
+            return;
+        }
+        play(item, groups[0], 0);
+    }
+
     function onWebHomeMessage(event) {
-        if (!state.webhome || !el.webhomeFrame || event.source !== el.webhomeFrame.contentWindow) return;
         var data = event.data;
+        // 海阔视图（iframe 里那套 hiker-view）点了一集：播放交给外层页面，
+        // 详情仍由手机端按同一条通道给（线路/剧集都在手机端算好了）。
+        if (data && data.type === 'hiker-exit') {
+            // 页面的返回键已经在根页面（canBack=false）：网页端到此为止，不退出海阔视图。
+            // 浏览器里没有"退出去还有上一级页面"这回事，退出去只会剩一片空白；
+            // 想离开请用顶部的直播/书架等按钮或重新选站。
+            remoteLog('hiker exit ignored at root site=' + (data.site || state.hikerSite || ''));
+            return;
+        }
+        if (data && data.type === 'hiker-play') {
+            onHikerPlay(data);
+            return;
+        }
+        if (!state.webhome || !el.webhomeFrame || event.source !== el.webhomeFrame.contentWindow) return;
         if (!data || data.__wpHome !== 1) return;
         if (data.type === 'log') {
             remoteLog('webhome page ' + (data.level || 'log') + ' ' +
@@ -1974,7 +2172,7 @@
         showWebHomeMsg('正在按内置剧集规则打包当前页…');
         var params = { u: url, site: siteKey };
         if (state.configKey) params.configKey = state.configKey;
-        return request(EPISODES, params, 90000).then(function (data) {
+        return request(EPISODES, params, 0).then(function (data) {
             var play = data && data.play;
             if (!play) throw new Error('后端没有返回剧集包');
             showWebHomeMsg('');
@@ -2336,17 +2534,8 @@
         content.className = 'detail-content';
         content.textContent = item.vod_content || item.vod_remarks || '';
         info.appendChild(content);
-        var fav = document.createElement('button');
-        fav.className = 'ghost';
-        fav.type = 'button';
-        fav.textContent = isFavorite(item) ? '★ 已收藏' : '☆ 收藏';
-        fav.onclick = function () {
-            var added = toggleFavorite(item);
-            if (added === null) { showBanner('这条缺少 ID，无法收藏'); return; }
-            fav.textContent = added ? '★ 已收藏' : '☆ 收藏';
-            showBanner(added ? '已加入收藏' : '已取消收藏');
-        };
-        info.appendChild(fav);
+        // 详情页不再摆收藏按钮：收藏只在 App 自己的详情页做。
+        // 网页端这一颗点了只写手机端一条记录，和海阔视图里规则自带的那颗一样，两处并存只会让人误点。
         head.appendChild(info);
         el.detail.appendChild(head);
 
@@ -2799,7 +2988,7 @@
 
     /** 直播列表来自手机端已加载的直播配置：线路 → 分组 → 频道。 */
     function openLive() {
-        if (state.webhome) hideWebHomeOverlay();
+        hideWebHomeOverlay();
         var top = topView();
         if (top && top.view === 'live') { renderLive(top); return; }
         busy(true);
@@ -3033,7 +3222,7 @@
     /* ---------------- 本地文件 ---------------- */
 
     function openFile(path) {
-        if (state.webhome) hideWebHomeOverlay();
+        hideWebHomeOverlay();
         pushView({ view: 'file', path: path || '' });
         applyView();
     }
@@ -3104,7 +3293,7 @@
     /* ---------------- SMB（只用 App 保存过的主机） ---------------- */
 
     function openSmb(host, share, path) {
-        if (state.webhome) hideWebHomeOverlay();
+        hideWebHomeOverlay();
         pushView({ view: 'smb', host: host || '', share: share || '', path: path || '' });
         applyView();
     }
@@ -4930,6 +5119,12 @@
             showWebHomeView();
             return;
         }
+        // 海阔视图同样是一整页：从直播/书架等视图回到列表时把它重新露出来，
+        // 而不是重新请求站点列表（那会让人觉得"退出去了，得刷新网页才回得来"）。
+        if (state.mode === 'hiker') {
+            showHikerView();
+            return;
+        }
         el.grid.classList.remove('text-only');
         applyStyle();
         state.tid = view.tid || '';
@@ -5171,6 +5366,21 @@
             try { history.replaceState({ i: 0 }, ''); } catch (e) { }
             return openWebHome(key);
         }
+        // 海阔小程序源：网页端一律用海阔视图渲染（不看手机端的视图设置）。
+        // 少了这一支，切过去会先走 loadList 出原生列表，要刷新或点首页才变成海阔视图。
+        if (isHikerSite(site)) {
+            state.tid = '';
+            state.folderName = '';
+            state.classes = [];
+            state.filters = {};
+            state.filterValues = {};
+            state.keyword = '';
+            state.page = 1;
+            el.searchInput.value = '';
+            stack = [{ view: 'list', tid: '', mode: 'hiker', page: 1 }];
+            try { history.replaceState({ i: 0 }, ''); } catch (e) { }
+            return openHikerView(key);
+        }
         hideWebHome();
         if (!changed) return;
         state.tid = '';
@@ -5291,13 +5501,13 @@
         }
         var word = el.searchInput.value.trim();
         if (!word) {
-            if (state.webhome) hideWebHomeOverlay();
+            hideWebHomeOverlay();
             state.mode = 'list';
             return loadList(true);
         }
         // 只要存在 WebHome 覆盖层就收起：搜索范围不是当前源时也要看到网页搜索结果，
         // 不能只依赖 applyView 对 state.mode 的判断。
-        if (state.webhome || state.mode === 'webhome') hideWebHomeOverlay();
+        hideWebHomeOverlay();
         state.mode = 'search';
         state.keyword = word;
         state.folderName = '';
@@ -5460,17 +5670,36 @@
             openWebHome(state.site);
             return;
         }
+        // 海阔源的「站点首页」就是海阔视图本身，没有可落地的网页列表首页：
+        // 点首页必须回到海阔视图，否则用户只能刷新整个网页才进得去。
+        if (isHikerSite(siteOf(state.site))) {
+            if (state.mode !== 'hiker') { openHikerView(state.site); return; }
+            // 已经在海阔视图里：交给它自己一路退回栈底，父页面不重开 iframe（否则丢当前位置）。
+            if (stack.length > 1) {
+                pendingHome = true;
+                homeHops = stack.length - 1;
+                history.go(-(stack.length - 1));
+            }
+            // 海阔视图可能正被书架/历史/直播盖着，首页必须把它露回来。
+            showHikerView();
+            postHikerFrame({ type: 'hiker-home' });
+            return;
+        }
         state.mode = 'list';
         state.tid = '';
         state.folderName = '';
         state.page = 1;
         el.searchInput.value = '';
         pendingHome = true;
+        homeHops = Math.max(0, stack.length - 1);
         if (stack.length > 1) history.go(-(stack.length - 1));
         else { pendingHome = false; closePlayer(); loadList(true); }
     };
 
     el.btnBack.onclick = function () {
+        // 海阔视图确实在眼前：它的层级在 iframe 自己的页面栈里，转给它处理。
+        // 被书架/历史/直播盖住时不能转，否则父页面栈再也退不动。
+        if (hikerVisible()) { postHikerFrame({ type: 'hiker-back' }); return; }
         if (stack.length > 1) history.back();
         else { closePlayer(); showList(topView()); }
     };

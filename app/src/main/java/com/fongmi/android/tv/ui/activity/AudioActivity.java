@@ -191,8 +191,12 @@ public class AudioActivity extends PlaybackActivity {
 
     public static boolean startIfAudio(Activity activity, String playbackKey, String siteKey, String flag, String vodName, String vodPic, List<Episode> episodes, int index, Result result, long timeout) {
         if (PlayerSetting.isImmersiveAudioMode()) return false;
-        if (!AudioUtil.isAudioSiteEnabled(siteKey)) return false;
+        // 以前这里是 isAudioSiteEnabled(siteKey) 一刀切：多模块源（聚合大全V2 音乐模块）名字里没有 [音]/[听]，
+        // 白名单永远挡在外面，.flac 明明被 AudioUtil.isAudio 认出来了，还是落到视频播放器去嗅探。
+        // 现在由 AudioUtil.shouldRouteAudio 统一判：命中音频站点整站音频；没命中但链接本身是音频文件，
+        // 只这一条进音乐播放器；用户手点关掉过的站点仍然尊重关闭。
         boolean audio = AudioUtil.isAudio(result);
+        if (!AudioUtil.shouldRouteAudio(siteKey, result)) return false;
         if (SiteApi.PUSH.equals(siteKey) && !audio) return false;
         if (!audio && (result == null || result.getUrl().isEmpty())) return false;
         String subtitle = episodes == null || episodes.isEmpty() || index < 0 || index >= episodes.size() ? "" : episodes.get(index).getDisplayName();

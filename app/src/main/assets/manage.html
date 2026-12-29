@@ -55,6 +55,7 @@
         <main class="manage-body">
             <section id="viewFiles" class="manage-view active">
                 <input type="file" id="file_uploader" onchange="onFileSelected()" multiple />
+                <input type="file" id="folder_uploader" webkitdirectory directory multiple onchange="onFolderSelected()" />
                 <div class="file-workspace">
                     <div class="file-hero">
                         <div class="file-hero-main">
@@ -63,6 +64,7 @@
                         </div>
                         <div class="file-hero-actions">
                             <button class="md-btn md-btn-filled" onclick="uploadFile()">上传文件</button>
+                            <button class="md-btn md-btn-tonal" onclick="uploadFolder()">上传目录</button>
                             <button class="md-btn md-btn-tonal" onclick="showNewFolderDialog()">新建目录</button>
                         </div>
                     </div>
@@ -463,13 +465,30 @@
             </div>
         </div>
     </div>
-    <div id="uploadTip" class="md-dialog-overlay">
+    <div id="uploadQueue" class="md-dialog-overlay">
         <div class="md-dialog">
-            <div class="md-dialog-title">确认上传？</div>
-            <div class="md-dialog-body" id="uploadTipContent"></div>
+            <div class="md-dialog-title">待上传</div>
+            <div class="md-dialog-body">
+                <div id="uploadQueueInfo">还没有选择文件</div>
+                <div id="uploadQueueList" class="upload-queue-list"></div>
+            </div>
             <div class="md-dialog-actions">
-                <button onclick="confirmUpload(0)" class="md-dialog-btn">取消</button>
-                <button onclick="confirmUpload(1)" class="md-dialog-btn">确定</button>
+                <button onclick="uploadQueueAdd()" class="md-dialog-btn">添加</button>
+                <button onclick="uploadQueueCancel()" class="md-dialog-btn">取消</button>
+                <button onclick="uploadQueueStart()" class="md-dialog-btn">上传</button>
+            </div>
+        </div>
+    </div>
+    <div id="uploadFolderName" class="md-dialog-overlay">
+        <div class="md-dialog">
+            <div class="md-dialog-title">上传到新目录</div>
+            <div class="md-dialog-body">
+                <div id="uploadFolderNameTip">已选 0 个文件</div>
+                <input id="uploadFolderNameContent" class="md-input" type="text" placeholder="请输入目录名称" />
+            </div>
+            <div class="md-dialog-actions">
+                <button onclick="confirmUploadFolderName(0)" class="md-dialog-btn">取消</button>
+                <button onclick="confirmUploadFolderName(1)" class="md-dialog-btn">确定</button>
             </div>
         </div>
     </div>
@@ -591,6 +610,6 @@
         </div>
     </div>
     <div id="warnToast"><div class="md-snackbar" id="warnToastContent"></div></div>
-    <div id="loadingToast"><div class="md-progress-wrap"><svg class="md-progress" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20"/></svg></div></div>
+    <div id="loadingToast"><div class="md-progress-wrap"><svg class="md-progress" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20"/></svg><div id="loadingText"></div></div></div>
 </body>
 </html>

@@ -36,6 +36,14 @@ public final class SiteViewSetting {
     public static final int LANDSCAPE = 2;
     public static final int SQUARE = 3;
     public static final int CUSTOM = 4;
+    /**
+     * 海阔视图：不是一种海报形态，而是「这个源整站交给海阔页面自己渲染」。
+     *
+     * <p>选中它时列表/分类/筛选/详情全部由 hiker 规则脚本自己画，宿主不再拆解规则，
+     * 所以分类级设置没有意义（对话框里整块置灰）；换回随源/竖图/横图/方图/自定义
+     * 就回到原生列表，所以它和其余档位是互斥的一组单选。
+     */
+    public static final int HIKER = 5;
 
     /** 竖图就是源默认的海报比例；横图与方图沿用 CMS 里约定的比例。 */
     private static final float PORTRAIT_RATIO = Style.rect().getRatio();
@@ -119,9 +127,21 @@ public final class SiteViewSetting {
             removeCategories(siteKey);
             return;
         }
+        if (normalize(choice) == HIKER) {
+            // 海阔视图下分类级设置不生效（整站由规则自己渲染），顺手清掉旧记录：
+            // 否则用户从「竖图 + 某分类横图」切到海阔视图再切回来，会莫名其妙变回横图。
+            update(siteKey, Integer.toString(HIKER));
+            removeCategories(siteKey);
+            return;
+        }
         // 自定义档没有比例可存，只能走 {@link #putCustom}；单独选档不该覆盖已存的自定义值。
         if (normalize(choice) == CUSTOM) return;
         update(siteKey, Integer.toString(normalize(choice)));
+    }
+
+    /** 这个源是不是「整站交给海阔页面渲染」。 */
+    public static boolean isHiker(@Nullable String siteKey) {
+        return get(siteKey) == HIKER;
     }
 
     public static void putCustom(@Nullable String siteKey, float ratio) {
@@ -136,7 +156,7 @@ public final class SiteViewSetting {
      */
     public static void putCategory(@Nullable String siteKey, @Nullable String category, int choice) {
         if (TextUtils.isEmpty(siteKey) || TextUtils.isEmpty(category)) return;
-        if (get(siteKey) == FOLLOW_SOURCE) return;
+        if (get(siteKey) == FOLLOW_SOURCE || get(siteKey) == HIKER) return;
         if (choice == INHERIT || normalize(choice) == FOLLOW_SOURCE) {
             update(categoryKey(siteKey, category), null);
             return;
@@ -148,7 +168,7 @@ public final class SiteViewSetting {
 
     public static void putCustomCategory(@Nullable String siteKey, @Nullable String category, float ratio) {
         if (TextUtils.isEmpty(siteKey) || TextUtils.isEmpty(category) || ratio <= 0) return;
-        if (get(siteKey) == FOLLOW_SOURCE) return;
+        if (get(siteKey) == FOLLOW_SOURCE || get(siteKey) == HIKER) return;
         update(categoryKey(siteKey, category), CUSTOM + ":" + String.format(Locale.US, "%.4f", clamp(ratio)));
     }
 
@@ -242,7 +262,7 @@ public final class SiteViewSetting {
     }
 
     private static int normalize(int choice) {
-        return choice >= FOLLOW_SOURCE && choice <= CUSTOM ? choice : FOLLOW_SOURCE;
+        return choice >= FOLLOW_SOURCE && choice <= HIKER ? choice : FOLLOW_SOURCE;
     }
 
     private static int choiceOf(String encoded) {
@@ -258,7 +278,7 @@ public final class SiteViewSetting {
 
     private static float ratioOf(String encoded) {
         int choice = choiceOf(encoded);
-        if (choice == FOLLOW_SOURCE) return 0;
+        if (choice == FOLLOW_SOURCE || choice == HIKER) return 0;
         if (choice != CUSTOM) return ratio(choice);
         int colon = encoded.indexOf(':');
         if (colon < 0) return 0;

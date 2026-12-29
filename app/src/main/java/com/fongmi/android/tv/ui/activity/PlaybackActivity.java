@@ -1662,8 +1662,15 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         mService.clearNavigationCallback(getNavigationCallback());
         mService.clearBinding(mBindingReplaced);
         if (hasOtherBindingOwner(mService)) return;
+        boolean keepAlive = mService.isKeepAlive();
         boolean hasConsumer = mService.hasExternalClient() || mService.hasPlayerCallback();
-        switch (PlaybackServiceReleasePolicy.decide(owner, mService.isKeepAlive(), hasConsumer)) {
+        PlaybackServiceReleasePolicy.Action action = PlaybackServiceReleasePolicy.decide(owner, keepAlive, hasConsumer);
+        // DETACH 的语义是「还有别人在用它，本页面撒手就行」。走到这里时已经确认没有其它绑定者了，
+        // 此时 owner 判 false 只可能是归属令牌失配（换集、换线路、onNewIntent 之后页面令牌与播放器
+        // 会话令牌对不上），不代表播放还有人管：再什么都不做，播放器就会连着前台服务一起留着，
+        // 退出播放页后声音继续——而这正是「偶发、重进 App 才好」的那种现象。没人用了就按无人持有收起。
+        if (action == PlaybackServiceReleasePolicy.Action.DETACH && !hasConsumer) action = PlaybackServiceReleasePolicy.Action.SUSPEND_AND_RESET;
+        switch (action) {
             case RESET_SESSION -> mService.resetSessionActivity();
             case SUSPEND_AND_RESET -> {
                 mService.suspend();
@@ -1781,6 +1788,17 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         @Override
         public void onReload(String msg) {
             if (isOwner()) PlaybackActivity.this.onReload(msg);
+        }
+
+        @Override
+        public void onPlaybackTailError(long position, long duration, int code) {
+            // 片尾拿不到尾部数据（EOF 误报）不是播放故障：按播完处理，让既有的片尾推进接住，
+            // 否则错误链会换核重建，把已经播完的这集从头再放一遍并作废短剧队列。
+            if (!isOwner()) return;
+            if (SpiderDebug.isEnabled()) {
+                SpiderDebug.log("playback-lifecycle", "tail error as ended position=%d duration=%d code=%d", position, duration, code);
+            }
+            onStateChanged(Player.STATE_ENDED);
         }
 
         @Override

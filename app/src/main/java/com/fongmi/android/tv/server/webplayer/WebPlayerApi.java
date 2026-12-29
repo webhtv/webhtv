@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.server.webplayer;
 
+import com.fongmi.android.tv.server.LanAccess;
+
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
@@ -96,6 +98,11 @@ public class WebPlayerApi implements Process {
     private static final String LIVELINK = PATH + "/livelink";
     /** 前端诊断日志：浏览器控制台用户看不到，转发到 App 日志里才拿得到。 */
     private static final String LOG = PATH + "/log";
+    /** 网页端的海阔视图：手机端那套 hiker-view 页面直接跑在浏览器里。 */
+    private static final String HIKER = PATH + "/hiker";
+    private static final String HIKER_VIEW = PATH + "/hikerview/";
+    /** 海阔视图的封面代取：浏览器直连防盗链图床一律空白，和手机端一样由本机补 UA/Referer 再给图。 */
+    private static final String HIKER_PIC = PATH + "/hikerpic";
     /** 网页端历史/收藏：存手机端，按令牌隔离，换浏览器或换访问 IP 不会丢。 */
     private static final String LIBRARY = PATH + "/library";
     /** 网页端书架：列 App 书架里的书，并按章取正文/图片（站源书现场调 playerContent）。 */
@@ -151,13 +158,19 @@ public class WebPlayerApi implements Process {
             // 静态资源不校验令牌：页面在带 k 的地址上打开后，浏览器若禁用 Cookie，
             // 至少前端脚本还能加载，接口与媒体流仍会 401 并给出明确提示。
             if (url.startsWith(ASSETS)) return asset(url.substring(ASSETS.length()));
+            // 海阔视图的页面资源：iframe 里加载，同样不校验令牌（页面脚本靠 cookie/参数拿令牌）。
+            if (url.startsWith(HIKER_VIEW)) return hikerAsset(url.substring(HIKER_VIEW.length()));
             // 临时页面用随机 pageId 做能力凭证：iframe 里跑的是站点源码，
             // 不能把令牌放进 iframe URL，也不能要求沙箱 iframe 带 Cookie。
             if (HOME_VIEW.equals(url)) return homeView(session);
             if (HOME_PAGE.equals(url)) return homePage(session);
             String token = tokenOf(session);
-            if (!WebPlayerToken.check(token)) return unauthorized();
-            REQUEST_TOKEN.set(token);
+            // 时序：本机（回环或本机网卡地址）最先放行，网播令牌判定不参与；
+            // 令牌仍优先使用链接里的，没带就回落到首选令牌，和静态资源的回落一致。
+            boolean localOrigin = LanAccess.isLocalOrigin(session.getRemoteIpAddress());
+            if (WebPlayerToken.check(token)) REQUEST_TOKEN.set(token);
+            else if (localOrigin) REQUEST_TOKEN.set(WebPlayerToken.get());
+            else return unauthorized();
             if (PATH.equals(url) || (PATH + "/").equals(url)) return page();
             if (API.equals(url)) return api(session);
             if (HOME.equals(url)) return home(session);
@@ -166,6 +179,8 @@ public class WebPlayerApi implements Process {
             if (PLAY.equals(url)) return play(session);
             if (EPISODE.equals(url)) return episode(session);
             if (LOG.equals(url)) return clientLog(session);
+            if (HIKER.equals(url)) return hiker(session);
+            if (HIKER_PIC.equals(url)) return hikerPic(session);
             if (LIBRARY.equals(url)) return library(session, files, token);
             if (FEATURES.equals(url)) return features();
             if (READ.equals(url)) return read(session);
@@ -931,6 +946,14 @@ public class WebPlayerApi implements Process {
         }
     }
 
+    private int parseInt(String value, int fallback) {
+        try {
+            return Integer.parseInt(value == null ? "" : value.trim());
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
     private double parseDouble(String value, double fallback) {
         try {
             return Double.parseDouble(value == null ? "" : value.trim());
@@ -1489,6 +1512,258 @@ public class WebPlayerApi implements Process {
         return serve("webplayer/" + name, mimeOf(name), false);
     }
 
+    /** 海阔视图的页面资源（hiker-view 那一套），文件名规则与网页端资源一致。 */
+    private Response hikerAsset(String name) {
+        if (TextUtils.isEmpty(name)) name = "index.html";
+        if (!name.matches("[A-Za-z0-9._/-]+") || name.contains("..")) {
+            SpiderDebug.log(TAG, "hiker asset rejected: %s", name);
+            return Nano.error(Response.Status.FORBIDDEN, "Forbidden");
+        }
+        return serve("hiker-view/" + name, mimeOf(name), false);
+    }
+
+    /** 每个（令牌 + 源）一份会话：网页端和海阔视图共用同一套页面栈，刷新页面不丢当前位置。 */
+    private static final java.util.Map<String, com.fongmi.android.tv.plugin.hiker.HikerPageSession> HIKER_SESSIONS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 网页端的海阔视图数据接口。
+     *
+     * <p>网页端不自己实现规则解析：这里就是手机端 {@code HikerPageSession} 的同一条通道，
+     * 页面（hiker-view）在浏览器里跑，取数与点击全回到这台手机上执行，与手机端看到的内容一致。
+     *
+     * <p>{@code ac} 取值与页面里的调用一一对应：open / state / refresh / back / more / click / change。
+     */
+    private Response hiker(IHTTPSession session) {
+        String ac = session.getParms().get("ac");
+        String siteKey = session.getParms().get("site");
+        if (TextUtils.isEmpty(siteKey)) return jsonError(Response.Status.BAD_REQUEST, "缺少源标识");
+        com.fongmi.android.tv.bean.Site site = siteOf(session, siteKey);
+        if (site == null || TextUtils.isEmpty(site.getApi())) {
+            return jsonError(Response.Status.BAD_REQUEST, "源不存在或已被移除");
+        }
+        if (!com.fongmi.android.tv.plugin.hiker.HikerSpider.matches(site.getApi())) {
+            return jsonError(Response.Status.BAD_REQUEST, "这个源不是海阔小程序");
+        }
+        String mapKey = currentToken() + "|" + siteKey;
+        com.fongmi.android.tv.plugin.hiker.HikerPageSession page = HIKER_SESSIONS.get(mapKey);
+        if (page == null) {
+            page = com.fongmi.android.tv.plugin.hiker.HikerPageSession.attach(siteKey, site.getApi());
+            HIKER_SESSIONS.put(mapKey, page);
+        }
+        try {
+            org.json.JSONObject result;
+            switch (ac == null ? "" : ac) {
+                case "open": {
+                    // 会话里还有栈（浏览器重新加载页面）就接着那一页，否则从首页开始。
+                    result = page.resume();
+                    break;
+                }
+                case "state":
+                    result = page.state();
+                    break;
+                case "refresh":
+                    result = page.refresh();
+                    break;
+                case "back":
+                    result = page.back();
+                    break;
+                case "more":
+                    result = page.more();
+                    break;
+                case "click":
+                    result = page.click(parseInt(session.getParms().get("index"), -1), session.getParms().get("value"));
+                    break;
+                case "change":
+                    result = page.change(parseInt(session.getParms().get("index"), -1), session.getParms().get("value"));
+                    break;
+                case "menu":
+                    result = page.menu(parseInt(session.getParms().get("index"), -1));
+                    break;
+                case "drop":
+                    // 浏览器关掉这一页：会话连同页面栈一起丢掉，下次进来从首页开始。
+                    HIKER_SESSIONS.remove(mapKey);
+                    com.fongmi.android.tv.plugin.hiker.HikerPageSession.release(siteKey);
+                    result = new org.json.JSONObject();
+                    result.put("ok", true);
+                    break;
+                default:
+                    return jsonError(Response.Status.BAD_REQUEST, "未知操作：" + ac);
+            }
+            // 安卓侧靠 shouldInterceptRequest 给 WebView 里的图片重发请求，浏览器没有这个钩子，
+            // 防盗链图床直连一律 403。把封面统一换成代取地址，前端拿到就是能显示的图。
+            proxyPics(result, siteKey);
+            Response response = json(result == null ? "{}" : result.toString());
+            response.addHeader("Cache-Control", "no-store");
+            return response;
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "hiker ac=%s site=%s failed: %s", ac, siteKey, e.toString());
+            return jsonError(Response.Status.INTERNAL_ERROR, "规则执行失败：" + e.getMessage());
+        }
+    }
+
+    /** 按站点 key 取源：带 configKey 时从那份站点目录里找，否则用 App 当前源。 */
+    private com.fongmi.android.tv.bean.Site siteOf(IHTTPSession session, String siteKey) {
+        try {
+            // session 为 null 是内部调用（代取封面只需要站点的 api），此时无从取 configKey，走当前源目录。
+            String configKey = session == null ? null : session.getParms().get("configKey");
+            if (!TextUtils.isEmpty(configKey)) {
+                com.fongmi.android.tv.api.config.VodSiteCatalog.Catalog catalog =
+                        com.fongmi.android.tv.api.config.VodSiteCatalog.database().load(configKey);
+                com.fongmi.android.tv.bean.Site site = catalog == null ? null : catalog.find(siteKey);
+                if (site != null) return site;
+            }
+            return com.fongmi.android.tv.api.config.VodConfig.get().getSite(siteKey);
+        } catch (Throwable e) {
+            SpiderDebug.log(TAG, "siteOf failed key=%s err=%s", siteKey, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 海阔视图封面代取：{@code ?u=<图片地址>&site=<源标识>}。
+     *
+     * <p>规则站的图床几乎都校验 UA/Referer，浏览器拿不到规则里写的那套头，直连一律 403，
+     * 网页端的海阔视图就会整屏白封面。手机端是 {@code WebViewClient.shouldInterceptRequest}
+     * 由宿主重发请求，浏览器这层没有对应钩子，只能由服务端代取。
+     *
+     * <p>请求头按海阔 {@code GlideUtil.getGlideUrl} 的语义来：UA 用规则 UA，Referer 取
+     * {@code HikerImageHeaders}（{@code @Referer=} 登记为空表示<b>不发</b> Referer，图床只放行无 Referer）。
+     */
+    private Response hikerPic(IHTTPSession session) {
+        // 封面可能带 {@code @js=} 解密脚本（AES 图床：字节流→去前 32 字符→base64→原文），
+        // 后缀整串丢给 OkHttp 会把脚本当 URL 尾串发出去、图床直接拒；必须先拆成净地址 + 脚本。
+        String raw = session.getParms().get("u");
+        if (!isHttp(raw)) return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
+        String target = com.fongmi.hiker.engine.HikerEngine.urlOfLink(raw);
+        if (!isHttp(target)) return Nano.error(Response.Status.BAD_REQUEST, "Bad url");
+        String js = com.fongmi.hiker.engine.HikerEngine.jsOfLink(raw);
+        Map<String, String> suffixHeaders = com.fongmi.hiker.engine.HikerEngine.headersOfLink(raw);
+        Request.Builder builder = new Request.Builder().url(target).get();
+        String ua = hikerUa(session.getParms().get("site"));
+        builder.header("User-Agent", TextUtils.isEmpty(ua) ? "Mozilla/5.0" : ua);
+        if (suffixHeaders != null) {
+            for (Map.Entry<String, String> entry : suffixHeaders.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                if ("User-Agent".equalsIgnoreCase(entry.getKey())) continue;
+                builder.header(entry.getKey(), entry.getValue());
+            }
+        }
+        String referer = suffixHeaders == null ? "" : suffixHeaders.get("Referer");
+        if (TextUtils.isEmpty(referer)) referer = com.fongmi.hiker.engine.HikerImageHeaders.referer(target);
+        if (!TextUtils.isEmpty(referer)) builder.header("Referer", referer);
+        okhttp3.Response upstream = null;
+        try {
+            upstream = OkHttp.client(30000).newCall(builder.build()).execute();
+            ResponseBody body = upstream.body();
+            if (!upstream.isSuccessful() || body == null) {
+                SpiderDebug.log(TAG, "hikerPic code=%s url=%s ref=%s", upstream.code(), shortUrl(target), referer);
+                upstream.close();
+                return Nano.error(Response.Status.NOT_FOUND, "Image unavailable");
+            }
+            String mime = upstream.header("Content-Type", "image/jpeg");
+            int semi = mime.indexOf(';');
+            if (semi > 0) mime = mime.substring(0, semi);
+            mime = mime.trim().toLowerCase(Locale.ROOT);
+            if (!mime.startsWith("image/") && TextUtils.isEmpty(js)) {
+                // 带 @js= 的图拿回来的本来就是密文，格式判定留到解密之后（见下）。
+                SpiderDebug.log(TAG, "hikerPic 非图片 mime=%s url=%s", mime, shortUrl(target));
+                upstream.close();
+                return Nano.error(Response.Status.NOT_FOUND, "Not an image");
+            }
+            // 加密图床：拿到的字节是密文（mime 仍是 image/jpeg），按规则自带脚本解一次原图。
+            if (!TextUtils.isEmpty(js)) {
+                byte[] source = body.bytes();
+                byte[] plain = com.fongmi.android.tv.plugin.hiker.HikerViewPanel.decodePicBytes(js, source, suffixHeaders, target);
+                if (plain != null && plain.length > 0) {
+                    SpiderDebug.log(TAG, "hikerPic 解密 url=%s len=%d->%d", shortUrl(target), source.length, plain.length);
+                    upstream.close();
+                    // 解出来的字节按字节头定格式，不信服务端 mime（密文那会儿给的 mime 没有参考价值）。
+                    String plainMime = com.fongmi.android.tv.plugin.hiker.HikerImageTranscoder.sniffMime(plain);
+                    if (plainMime.isEmpty()) plainMime = "image/jpeg";
+                    Response response = NanoHTTPD.newFixedLengthResponse(status(200),
+                            plainMime, new java.io.ByteArrayInputStream(plain), plain.length);
+                    response.addHeader("Cache-Control", "max-age=86400");
+                    return response;
+                }
+                SpiderDebug.log(TAG, "hikerPic 解密失败回退密文 url=%s len=%d", shortUrl(target), source.length);
+                upstream.close();
+                Response response = NanoHTTPD.newFixedLengthResponse(status(200),
+                        mime, new java.io.ByteArrayInputStream(source), source.length);
+                response.addHeader("Cache-Control", "max-age=86400");
+                return response;
+            }
+            // 浏览器同样不认 HEIC/HEIF（聚合听书这类字节图床的封面就是 heic），改后缀会被签名挡成 403，
+            // 只能由服务端解一次、回 JPEG。手机端同一条兜底在 HikerViewPanel.intercept 里。
+            if (com.fongmi.android.tv.plugin.hiker.HikerImageTranscoder.looksHeif(mime, target)) {
+                byte[] source = body.bytes();
+                byte[] jpeg = com.fongmi.android.tv.plugin.hiker.HikerImageTranscoder.toJpeg(source, target);
+                if (jpeg != null) {
+                    SpiderDebug.log(TAG, "hikerPic HEIC 转 JPEG url=%s len=%d->%d", shortUrl(target), source.length, jpeg.length);
+                    upstream.close();
+                    Response response = NanoHTTPD.newFixedLengthResponse(status(200),
+                            "image/jpeg", new java.io.ByteArrayInputStream(jpeg), jpeg.length);
+                    response.addHeader("Cache-Control", "max-age=86400");
+                    return response;
+                }
+            }
+            Response response = passThrough(upstream, body.byteStream(), mime);
+            response.addHeader("Cache-Control", "max-age=86400");
+            return response;
+        } catch (Throwable e) {
+            if (upstream != null) upstream.close();
+            SpiderDebug.log(TAG, "hikerPic failed url=%s err=%s", shortUrl(target), e.toString());
+            return Nano.error(Response.Status.INTERNAL_ERROR, "Image failed");
+        }
+    }
+
+    /** 规则 UA（与手机端 {@code HikerViewPanel.ruleUa} 同一条取值顺序）：header 里的优先，其次顶层 ua。 */
+    private String hikerUa(String siteKey) {
+        try {
+            if (TextUtils.isEmpty(siteKey)) return "";
+            Site site = siteOf(null, siteKey);
+            if (site == null || TextUtils.isEmpty(site.getApi())) return "";
+            org.json.JSONObject rule = com.fongmi.android.tv.plugin.hiker.HikerSiteStore.rule(
+                    com.fongmi.android.tv.plugin.hiker.HikerSpider.siteIdOf(site.getApi()));
+            if (rule == null) return "";
+            org.json.JSONObject header = rule.optJSONObject("header");
+            String ua = header == null ? "" : header.optString("User-Agent", "");
+            if (TextUtils.isEmpty(ua)) ua = rule.optString("ua", "");
+            return ua == null ? "" : ua.trim();
+        } catch (Throwable e) {
+            return "";
+        }
+    }
+
+    /** 把结果里条目的封面换成本机的代取地址，前端不用改动。 */
+    private void proxyPics(org.json.JSONObject result, String siteKey) throws org.json.JSONException {
+        if (result == null) return;
+        String token = currentToken();
+        org.json.JSONArray items = result.optJSONArray("items");
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                org.json.JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                item.put("pic", proxiedPic(item.optString("pic"), siteKey, token));
+                // 有的规则把封面写在 img 而不是 pic（聚合听书的书卡就是 {img: cover}），
+                // 只改 pic 的话浏览器仍会直连图床：403/HEIC 一律白封面。
+                String img = item.optString("img");
+                if (isHttp(img)) item.put("img", proxiedPic(img, siteKey, token));
+            }
+        }
+        // 详情/播放入口也带一张封面（{ok,vod,episode,name,pic}），同样要走代取。
+        String pic = result.optString("pic");
+        if (isHttp(pic)) result.put("pic", proxiedPic(pic, siteKey, token));
+    }
+
+    private String proxiedPic(String pic, String siteKey, String token) {
+        if (!isHttp(pic)) return pic;
+        StringBuilder sb = new StringBuilder(HIKER_PIC).append("?u=").append(URLEncoder.encode(pic, StandardCharsets.UTF_8));
+        if (!TextUtils.isEmpty(siteKey)) sb.append("&site=").append(URLEncoder.encode(siteKey, StandardCharsets.UTF_8));
+        if (!TextUtils.isEmpty(token)) sb.append("&k=").append(URLEncoder.encode(token, StandardCharsets.UTF_8));
+        return sb.toString();
+    }
+
     private Response serve(String path, String mime, boolean withCookie) {
         try {
             InputStream input = Asset.open(path);
@@ -1559,7 +1834,12 @@ public class WebPlayerApi implements Process {
         String query = cleanQuery(session.getParms());
         String target = "http://127.0.0.1:" + port + "/vod/api" + (TextUtils.isEmpty(query) ? "" : "?" + query);
         long start = System.currentTimeMillis();
-        try (okhttp3.Response upstream = OkHttp.client(60000).newCall(new Request.Builder().url(target).get().build()).execute()) {
+        // 这里的时限必须比它代理的那一层宽：站点侧的上限是 Constant.timeoutOf(siteKey)
+        // （普通站 30s、海阔源 120s）。以前写死 60s，同一个海阔源手机端能跑 120 秒、
+        // 网页端第 60 秒就被掐，前端只会看到一个失败响应。留 10 秒给本地转发与序列化。
+        long proxyTimeout = com.fongmi.android.tv.Constant.timeoutOf(requestKey) + 10_000L;
+        SpiderDebug.log(TAG, "api proxy key=%s timeout=%dms ac=%s", requestKey, proxyTimeout, ac);
+        try (okhttp3.Response upstream = OkHttp.client(proxyTimeout).newCall(new Request.Builder().url(target).get().build()).execute()) {
             ResponseBody body = upstream.body();
             String text = body == null ? "" : body.string();
             String mime = upstream.header("Content-Type", "application/json; charset=utf-8");
@@ -2817,6 +3097,11 @@ public class WebPlayerApi implements Process {
                 session.getMethod(), shortUrl(target), headerMap(headers).keySet());
         Request.Builder builder = new Request.Builder().url(target);
         applyHeaders(builder, headers);
+        // 透传分片必须是原始字节。OkHttp 只要请求里带了 Range 或自己带 Accept-Encoding，
+        // 就不会自动解压响应；上游 CDN 对 .ts 也常回 Content-Encoding: gzip，
+        // 这样 hls.js 收到的就是 gzip 字节，demux 直接报 fragParsingError（有总时长、画面不动）。
+        // 显式要 identity，下面再对仍然压缩的响应做一次兜底解压。
+        builder.header("Accept-Encoding", "identity");
         String range = session.getHeaders().get("range");
         if (!liveSource && !TextUtils.isEmpty(range)) builder.header("Range", range);
         if (session.getMethod() == NanoHTTPD.Method.HEAD) builder.head();
@@ -2833,10 +3118,26 @@ public class WebPlayerApi implements Process {
                 return Nano.error(Response.Status.INTERNAL_ERROR, "Upstream empty");
             }
             String mime = upstream.header("Content-Type", "application/octet-stream");
+            java.io.InputStream raw = body.byteStream();
+            boolean inflated = false;
+            String encoding = upstream.header("Content-Encoding", "");
+            if (!TextUtils.isEmpty(encoding)) {
+                String enc = encoding.toLowerCase(Locale.ROOT).trim();
+                if ("gzip".equals(enc)) {
+                    raw = new java.util.zip.GZIPInputStream(raw, 16384);
+                    inflated = true;
+                } else if ("deflate".equals(enc)) {
+                    raw = new java.util.zip.InflaterInputStream(raw);
+                    inflated = true;
+                } else if (!"identity".equals(enc)) {
+                    SpiderDebug.log(TAG, "stream unexpected encoding=%s target=%s", enc, shortUrl(target));
+                }
+            }
+            if (inflated) SpiderDebug.log(TAG, "stream upstream compressed encoding=%s target=%s", encoding, shortUrl(target));
             // 按内容而不是 URL 判断播放列表：有些源是 /84001?auth_key=...&.m3u8 这种
             // 不带 .m3u8 后缀的地址，Content-Type 也常常是 octet-stream，
             // 只有读头部看 #EXTM3U 才靠得住。
-            java.io.BufferedInputStream input = new java.io.BufferedInputStream(body.byteStream(), 16384);
+            java.io.BufferedInputStream input = new java.io.BufferedInputStream(raw, 16384);
             byte[] head = new byte[64];
             int read = 0;
             while (read < head.length) {
@@ -2880,7 +3181,10 @@ public class WebPlayerApi implements Process {
                     }
                 }
             };
-            return passThrough(upstream, counted, mime);
+            // -1 走 chunked：解压后的字节数已经和上游的 Content-Length 无关，
+            // 再按压缩前长度发就会永远收不满。三元里不能直接混 int 与 null，先装箱。
+            Long lengthOverride = inflated ? Long.valueOf(-1L) : null;
+            return passThrough(upstream, counted, mime, lengthOverride);
         } catch (Throwable e) {
             if (upstream != null) upstream.close();
             SpiderDebug.log(TAG, "stream failed url=%s: %s", shortUrl(target), e.getMessage());
@@ -2978,7 +3282,18 @@ public class WebPlayerApi implements Process {
     }
 
     private Response passThrough(okhttp3.Response upstream, InputStream body, String mime) {
+        return passThrough(upstream, body, mime, null);
+    }
+
+    /**
+     * @param lengthOverride 非 null 时用它当响应长度：解压过的响应不能再沿用上游的 Content-Length，
+     *                       否则浏览器按压缩前的字节数等待，永远收不满，播放器就停在「有总时长、画面不动」。
+     *                       传 -1 表示走 chunked。
+     */
+    private Response passThrough(okhttp3.Response upstream, InputStream body, String mime, Long lengthOverride) {
+        // 不用三元：Long 与 long 混在一个三元里会先对 Long 拆箱，null 就炸。
         long length = lengthOf(upstream);
+        if (lengthOverride != null) length = lengthOverride;
         InputStream input = new FilterInputStream(body) {
             @Override
             public void close() throws IOException {
@@ -3055,13 +3370,14 @@ public class WebPlayerApi implements Process {
     private String filterWebPlayerSites(String text) {
         try {
             java.util.Set<String> blocked = WebPlayerSettings.blockedSites();
-            if (blocked.isEmpty() || TextUtils.isEmpty(text)) return text;
+            if (TextUtils.isEmpty(text)) return text;
             com.google.gson.JsonElement element = com.google.gson.JsonParser.parseString(text);
             if (element == null || !element.isJsonObject()) return text;
             com.google.gson.JsonObject root = element.getAsJsonObject();
             JsonArray sites = root.getAsJsonArray("sites");
             if (sites == null) return text;
             JsonArray kept = new JsonArray();
+            int hiker = 0;
             for (int i = 0; i < sites.size(); i++) {
                 com.google.gson.JsonElement one = sites.get(i);
                 if (one == null || !one.isJsonObject()) {
@@ -3071,11 +3387,22 @@ public class WebPlayerApi implements Process {
                 com.google.gson.JsonObject site = one.getAsJsonObject();
                 String key = site.has("key") && site.get("key").isJsonPrimitive() ? site.get("key").getAsString() : "";
                 if (WebPlayerSettings.isSiteBlocked(key)) continue;
+                // 海阔小程序源在网页端一律按海阔视图渲染：浏览器本来就是 WebView，
+                // 整页渲染比网页端自己那套列表更贴近小程序原本的排版，也和手机端视图设置无关。
+                // /vod/api 的清单里 api 已被改写成网关地址，原始 hiker://site/ 前缀在那里就没了，
+                // 所以这里以清单自带的 hiker 标记为准；matches(api) 只是给直连站点镜像的配置兜底。
+                boolean isHiker = site.has("hiker") && site.get("hiker").isJsonPrimitive() && site.get("hiker").getAsBoolean();
+                String api = site.has("api") && site.get("api").isJsonPrimitive() ? site.get("api").getAsString() : "";
+                if (isHiker || com.fongmi.android.tv.plugin.hiker.HikerSpider.matches(api)) {
+                    site.addProperty("hiker", true);
+                    hiker++;
+                }
                 kept.add(site);
             }
-            if (kept.size() == sites.size()) return text;
             root.add("sites", kept);
-            SpiderDebug.log(TAG, "site filter hidden=%s keep=%s", sites.size() - kept.size(), kept.size());
+            // 打标结果必须留痕：网页端是不是走海阔视图只取决于这个标记，
+            // 少了它网页端就静默退回自己那套列表，从界面上看不出区别。
+            SpiderDebug.log(TAG, "site filter keep=%s hiker=%s hidden=%s", kept.size(), hiker, sites.size() - kept.size());
             return root.toString();
         } catch (Throwable e) {
             SpiderDebug.log(TAG, "site filter failed: %s", e.getMessage());

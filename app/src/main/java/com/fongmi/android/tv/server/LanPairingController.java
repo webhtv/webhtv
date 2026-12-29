@@ -92,6 +92,8 @@ public final class LanPairingController {
             try {
                 persist.inhibit();
                 kernel.revoke(uuid);
+                // 撤销后连来源地址一起清掉，否则那台设备的浏览器还能凭旧地址被认成已配对。
+                LanPeerStore.removeAddress(uuid);
                 persist.save(kernel.partners());
                 if (!recoveryRequired) persist.clearInhibit();
             } catch (Exception failure) {
@@ -119,7 +121,12 @@ public final class LanPairingController {
         return kernel.partners();
     }
 
-    public synchronized LanPeerAuthorization.Decision authorize(String action, String uuid, String credential, boolean sensitiveEnabled) {
-        return kernel.authorize(action, uuid, credential, sensitiveEnabled);
+    public synchronized LanPeerAuthorization.Decision authorize(String action, String uuid, String credential) {
+        return kernel.authorize(action, uuid, credential);
+    }
+
+    /** 设备级判定（不带动作），用于文件、消息、管理端这类通路。 */
+    public synchronized LanPeerAuthorization.Decision authorizeDevice(String uuid, String credential) {
+        return kernel.authorizeDevice(uuid, credential);
     }
 }

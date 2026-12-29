@@ -52,6 +52,7 @@ import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.service.DLNARendererService;
 import com.fongmi.android.tv.setting.AppBranding;
+import com.fongmi.android.tv.plugin.hiker.HikerViewPanel;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.setting.SiteViewSetting;
 import com.fongmi.android.tv.utils.Task;
@@ -83,6 +84,11 @@ import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.utils.Util;
 import com.fongmi.android.tv.web.HomeWebController;
+import com.fongmi.android.tv.web.WebHomeChrome;
+import com.fongmi.android.tv.web.WebHomeExtractMode;
+import com.fongmi.android.tv.web.WebExtractSpider;
+import com.fongmi.android.tv.web.WebSiteStore;
+import com.fongmi.android.tv.web.WebHomeChromeOptions;
 import com.github.catvod.utils.Prefers;
 import com.fongmi.android.tv.web.WebHomeViewport;
 import com.github.catvod.crawler.SpiderDebug;
@@ -104,6 +110,8 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
 
     private static final String TV_NORMAL = "tv-normal";
     private static final String TV_TOOLBAR_HIDDEN = "tv-toolbar-hidden";
+    /** 网页抽取进行中：一次只跑一份。 */
+    private boolean extracting;
     private static final String TV_OVERLAY = "tv-overlay";
     private static final String TV_FULL = "tv-full";
 
@@ -113,14 +121,16 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
     private SiteViewModel mViewModel;
     private TypeAdapter mTypeAdapter;
     private HomeWebController mWeb;
+    /** 海阔视图内嵌面板：与 WebHome 同一块 overlay 位置，布局与顶栏完全一致。 */
+    private HikerViewPanel mHiker;
     private WebView mHomeWeb;
     private Result mResult;
     private Result mHomeResult;
     private Clock mClock;
     private String webChromeMode = TV_NORMAL;
-    private String webDefaultChromeMode = TV_FULL;
     private boolean webToolbarVisible = true;
     private boolean loadingHomeCategory;
+    /** 上一次自动推进海阔视图的源 key；换源才重新自动进，退出后停在入口上不弹回。 */
     private boolean configInitStarted;
     // 手动刷新期间置真：这一轮配置重载由 refreshHome() 收口（居中转圈 + 回调 showContent()->getVideo()），
     // 不让 ConfigEvent.VOD 再发一次 HOME，否则首页会 getVideo 两遍，表现为闪一下。
@@ -239,6 +249,7 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         params.topMargin = top;
         mBinding.webOverlay.setLayoutParams(params);
     }
+
 
     private boolean constrainWebBelowToolbar() {
         return (TV_NORMAL.equals(webChromeMode) || TV_OVERLAY.equals(webChromeMode)) && isToolbarVisible();
@@ -361,6 +372,9 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         SpiderDebug.log("startup", "webview create start cost=%sms", System.currentTimeMillis() - App.time());
         mWeb = new HomeWebController(this, getHomeWeb(), this);
         mWeb.setViewport(tvViewport(webChromeMode));
+        // 经典版以前只给按钮换了图标和显隐，没接过点击：两态按钮是个死按钮。
+        mBinding.webMode.setOnClickListener(v -> toggleWebMode());
+        mBinding.webMode.setOnLongClickListener(v -> retryWebHomeExtract());
         SpiderDebug.log("startup", "webview create end cost=%sms", System.currentTimeMillis() - App.time());
     }
 
@@ -568,6 +582,15 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
     }
 
     private void getVideo(boolean forceNative) {
+        // 海阔视图：整站由规则自己渲染，经典首页这一层的分类/推荐没有意义。
+        // 判据与手机端、新版首页同一份，不看 forceNative。
+        if (com.fongmi.android.tv.plugin.hiker.HikerViewEntry.enabled(getHome().getKey())) {
+            showHikerPage(getHome());
+            return;
+        }
+        // 不是海阔源：收起海阔面板，并把 showHikerPage 封掉的列表焦点还回来。
+        hideHikerPage();
+        mBinding.recycler.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (!forceNative && getHome().hasHomePage()) {
             ensureWebView();
         }
@@ -576,10 +599,15 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
             mBinding.recycler.setVisibility(View.GONE);
             mBinding.progressLayout.showContent();
             showWebOverlay();
+            applyWebHomeBackdrop();
+            syncWebModeButton();
+            maybeExtractHome(false);
             return;
         }
         if (mWeb != null) mWeb.hide();
         hideWebOverlay();
+        applyWebHomeBackdrop();
+        syncWebModeButton();
         applyTvChrome(TV_NORMAL);
         showHomeProgress();
         mResult = Result.empty();
@@ -588,6 +616,217 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         clearRecommendRows();
         mViewModel.homeContent();
     }
+
+    /**
+     * 海阔视图：整站由规则自己渲染，经典首页这一层的分类/推荐没有意义。
+     *
+     * <p>面板直接放进 overlay，与 WebHome 是同一块位置、同一套顶栏与底部导航。
+     */
+    private void showHikerPage(Site home) {
+        boolean same = mHiker != null && TextUtils.equals(mHiker.getSiteKey(), home.getKey());
+        if (!same) {
+            destroyHikerPage(true);
+            mHiker = new HikerViewPanel(this, home.getKey(), home.getApi(), mHikerListener);
+            mBinding.hikerOverlay.removeAllViews();
+            mBinding.hikerOverlay.addView(mHiker, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+        mBinding.hikerOverlay.setVisibility(View.VISIBLE);
+        if (mWeb != null) mWeb.hide();
+        hideWebOverlay();
+        applyWebHomeBackdrop();
+        mBinding.recycler.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        mBinding.typeRecycler.setVisibility(View.GONE);
+        applyHikerChrome();
+        SpiderDebug.log("hiker", "hikerView 电视经典内嵌 key=%s", home.getKey());
+    }
+
+    private void hideHikerPage() {
+        if (mHiker == null) return;
+        mBinding.hikerOverlay.setVisibility(View.GONE);
+        // 退出海阔视图就恢复：顶栏那条带回到透明，壁纸照旧。
+        applyHikerBackdrop(false);
+        // 面板收掉后把 chrome 交回常态，后面的 WebHome / 原生列表都按 NORMAL 摆位。
+        applyTvChrome(TV_NORMAL);
+    }
+
+    private void destroyHikerPage(boolean releaseSession) {
+        applyHikerBackdrop(false);
+        if (mHiker != null) {
+            mBinding.hikerOverlay.removeAllViews();
+            mHiker.destroy(releaseSession);
+            mHiker = null;
+        }
+        mBinding.hikerOverlay.setVisibility(View.GONE);
+    }
+
+    /** WebHome 站点自己报的系统栏底色；0 表示没报，铺底色时退回宿主深浅色。 */
+    private int webHomeScrim;
+
+    private boolean isWebHomeVisible() {
+        return mWeb != null && mWeb.isVisible();
+    }
+
+    private boolean isHikerVisible() {
+        return mHiker != null && mBinding.hikerOverlay.getVisibility() == View.VISIBLE;
+    }
+
+    /** 海阔视图占的是列表区域：顶栏与底部导航照常显示（与首页其他页同一套 chrome）。 */
+    private void applyHikerChrome() {
+        applyTvChrome(TV_NORMAL);
+        syncHikerOverlayLayout();
+        applyHikerBackdrop(true);
+        if (mHiker != null && mHiker.webView() != null) mHiker.webView().requestFocus();
+    }
+
+    /**
+     * 海阔视图铺底色：电视没有状态栏也没有底部导航，会露出壁纸的只有顶栏那一条空档，
+     * 所以只把工具条那条带的背景刷成页面底色，WebView 的尺寸一点不动。
+     *
+     * <p>底色取自规则模板里写死的 {@code --bg}（{@code assets/hiker-view/style.css}：深 {@code #121212} /
+     * 浅 {@code #ffffff}），与面板的 isNight() 同一来源。换源、切视图、回原生列表就恢复透明。
+     */
+    private void applyHikerBackdrop(boolean on) {
+        applyContentBackdrop(on, 0);
+    }
+
+    /**
+     * WebHome 铺底色：和海阔视图同一条带（电视只有顶栏会露出壁纸），但底色优先取站点 chrome
+     * 自己报的 scrim——那才是它页面的底色；站点没报才退回 {@link #hikerPageBackground()}。
+     */
+    private void applyWebHomeBackdrop() {
+        applyContentBackdrop(isWebHomeVisible(), webHomeScrim);
+    }
+
+    private void applyContentBackdrop(boolean on, int scrim) {
+        int color = on ? (android.graphics.Color.alpha(scrim) != 0 ? scrim : hikerPageBackground()) : android.graphics.Color.TRANSPARENT;
+        mBinding.toolbar.setBackgroundColor(color);
+        // 顶栏的字（站点名、时钟）写死白色：浅色页面的底色是纯白，白底白字就看不见了。
+        // 按底色算出来的亮度决定墨色，不按深浅色开关猜（底色可被规则改写）；透明时回到白色。
+        boolean lightSurface = android.graphics.Color.alpha(color) != 0
+                && androidx.core.graphics.ColorUtils.calculateLuminance(color) > 0.5;
+        int ink = lightSurface ? 0xDE000000 : 0xFFFFFFFF;
+        mBinding.title.setTextColor(ink);
+        mBinding.clock.setTextColor(ink);
+    }
+
+    private int hikerPageBackground() {
+        boolean night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        return night ? 0xFF121212 : 0xFFFFFFFF;
+    }
+
+    private void syncHikerOverlayLayout() {
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) mBinding.hikerOverlay.getLayoutParams();
+        int top = constrainWebBelowToolbar() ? toolbarHeight() : 0;
+        if (params.topMargin == top) return;
+        params.topMargin = top;
+        mBinding.hikerOverlay.setLayoutParams(params);
+    }
+
+    private boolean consumeHikerBack() {
+        if (!isHikerVisible() || mHiker == null) return false;
+        mHiker.back();
+        return true;
+    }
+
+    private void onHikerExit() {
+        // 页面栈到底：这一次返回不再由海阔视图消费，走首页自己的退出流程。
+        exitHome();
+    }
+
+    private final HikerViewPanel.Listener mHikerListener = new HikerViewPanel.Listener() {
+
+        @Override
+        public com.fongmi.android.tv.plugin.hiker.HikerViewBridge.Host host() {
+            return mHikerHost;
+        }
+
+        @Override
+        public void onExitRequested() {
+            runOnUiThread(HomeClassicActivity.this::onHikerExit);
+        }
+
+        @Override
+        public boolean isNight() {
+            try {
+                return (getResources().getConfiguration().uiMode
+                        & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                        == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            } catch (Throwable e) {
+                return true;
+            }
+        }
+    };
+
+    private final com.fongmi.android.tv.plugin.hiker.HikerViewBridge.Host mHikerHost =
+            new com.fongmi.android.tv.plugin.hiker.HikerViewBridge.Host() {
+
+        @Override
+        public void onPlay(String url, org.json.JSONObject header, String name) {
+            java.util.Map<String, String> headers = new java.util.LinkedHashMap<>();
+            if (header != null) {
+                java.util.Iterator<String> it = header.keys();
+                while (it.hasNext()) {
+                    String key = it.next();
+                    headers.put(key, header.optString(key));
+                }
+            }
+            String playUrl = com.fongmi.android.tv.plugin.hiker.HikerPlay.resolve(url, headers);
+            runOnUiThread(() -> {
+                try {
+                    com.fongmi.android.tv.ui.activity.VideoActivity.push(HomeClassicActivity.this,
+                            com.fongmi.android.tv.utils.Sniffer.pushPayload(playUrl, headers, name), name);
+                } catch (Throwable e) {
+                    SpiderDebug.log("hiker", "hikerView 起播失败 url=%s err=%s",
+                            com.fongmi.android.tv.utils.Sniffer.pushUrl(url), e.toString());
+                    com.fongmi.android.tv.utils.Notify.show(R.string.hiker_view_play_failed);
+                }
+            });
+        }
+
+        @Override
+        public void onPlayVod(String vodId, String name, String pic, String episodeUrl) {
+            Site home = getHome();
+            if (home == null) return;
+            final String siteKey = home.getKey();
+            runOnUiThread(() -> {
+                try {
+                    com.fongmi.android.tv.ui.activity.VideoActivity.startEpisode(HomeClassicActivity.this, siteKey, vodId, name, pic, "", episodeUrl);
+                } catch (Throwable e) {
+                    SpiderDebug.log("hiker", "hikerView 起播失败 vod=%s episode=%s err=%s",
+                            vodId, episodeUrl, e.toString());
+                    com.fongmi.android.tv.utils.Notify.show(R.string.hiker_view_play_failed);
+                }
+            });
+        }
+
+        @Override
+        public void onMediaHeaders(org.json.JSONObject header) {
+            // 请求头由面板自己存，页面里的图片要按它去代取。
+        }
+
+        @Override
+        public void onToast(String text) {
+            if (!TextUtils.isEmpty(text)) com.fongmi.android.tv.utils.Notify.show(text);
+        }
+
+        @Override
+        public void onExternal(String url) {
+            if (TextUtils.isEmpty(url)) return;
+            try {
+                startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+            } catch (Throwable e) {
+                com.fongmi.android.tv.utils.Notify.show(R.string.hiker_view_failed);
+            }
+        }
+
+        @Override
+        public void onExit() {
+            onHikerExit();
+        }
+    };
 
     private void showWebOverlay() {
         mBinding.webOverlay.setVisibility(View.VISIBLE);
@@ -897,6 +1136,15 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
      * <p>以前这里单独拼「本地SMB」「多仓」两个固定项，现在它们已并入首页按钮目录（id 10、11），
      * 由同一份配置决定显示与顺序，菜单与按钮行不会再各说各话。
      */
+
+    /** 视图设置能不能改：普通站点一直能改；WebHome 站点只对网址站放开（其余整站由网页渲染，没有海报形态可调）。 */
+    private boolean canEditViewSetting() {
+        Site home = getHome();
+        if (home == null || TextUtils.isEmpty(home.getKey())) return false;
+        if (!WebExtractSpider.matches(home.getApi())) return true;
+        return WebSiteStore.isWebKey(home.getKey());
+    }
+
     private void showHomeMenu() {
         String[] buttons = com.fongmi.android.tv.bean.HomeButton.labels();
         boolean hasRecommend = mHomeResult != null && !mHomeResult.getList().isEmpty();
@@ -904,16 +1152,18 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         List<String> items = new ArrayList<>();
         items.add(ResUtil.getString(R.string.home_switch));
         // 「视图设置」排在「设置」按钮前；本源的按钮配置里没有设置项时补在按钮区末尾。
+        // 只对能改的源插入：WebHome 站点整站由网页渲染（除网址站），没有海报形态可调。
+        boolean showViewSetting = canEditViewSetting();
         String settingLabel = ResUtil.getString(R.string.home_setting);
         mMenuViewSettingIndex = -1;
         for (String button : buttons) {
-            if (mMenuViewSettingIndex < 0 && settingLabel.equals(button)) {
+            if (showViewSetting && mMenuViewSettingIndex < 0 && settingLabel.equals(button)) {
                 mMenuViewSettingIndex = items.size();
                 items.add(ResUtil.getString(R.string.site_view));
             }
             items.add(button);
         }
-        if (mMenuViewSettingIndex < 0) {
+        if (showViewSetting && mMenuViewSettingIndex < 0) {
             mMenuViewSettingIndex = items.size();
             items.add(ResUtil.getString(R.string.site_view));
         }
@@ -1178,7 +1428,9 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
 
     @Override
     protected void onBackInvoked() {
-        if (mWeb != null && mWeb.isVisible() && mWeb.handleBack()) {
+        if (consumeHikerBack()) {
+            return;
+        } else if (mWeb != null && mWeb.isVisible() && mWeb.handleBack()) {
             return;
         } else if (mWeb != null && mWeb.isVisible() && consumeTvFullscreenBack()) {
             return;
@@ -1249,6 +1501,97 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         mBinding.progressLayout.showContent();
         mBinding.typeRecycler.setVisibility(View.GONE);
         mBinding.recycler.setVisibility(View.GONE);
+        applyWebHomeBackdrop();
+        syncWebModeButton();
+        maybeExtractHome(false);
+    }
+
+    /** 网址站「网页 → 原生列表」：同一个 WebView 读结构，抽成走 {@code getVideo(true)}。 */
+    private void maybeExtractHome(boolean manual) {
+        Site home = getHome();
+        // 只对网址站（api 就是抽取本身）动手：配置里的其它 WebHome 站点没有抽取链路
+        if (home == null || !com.fongmi.android.tv.web.WebExtractSpider.matches(home.getApi())) return;
+        if (extracting) return;
+        if (!manual && !WebHomeExtractMode.wantNative(home.getKey())) {
+            SpiderDebug.log("webhome-extract", "skip reason=want-native-off key=%s failed=%s view=%s", home.getKey(), String.valueOf(WebHomeExtractMode.failed(home.getKey())), WebHomeExtractMode.lastView(home.getKey()));
+            return;
+        }
+        final String key = home.getKey();
+        extracting = true;
+        new Thread(() -> {
+            boolean usable = com.fongmi.android.tv.web.WebExtractSpider.probe(home);
+            runOnUiThread(() -> {
+                extracting = false;
+                Site current = getHome();
+                if (current == null || !TextUtils.equals(key, current.getKey())) return;
+                if (usable) {
+                    WebHomeExtractMode.markUsable(key);
+                    WebHomeExtractMode.setWantNative(key, true);
+                    if (mWeb != null) mWeb.hide();
+                    getVideo(true);
+                    syncWebModeButton();
+                } else {
+                    WebHomeExtractMode.markFailed(key);
+                    if (manual) Notify.show(R.string.webhome_extract_failed);
+                }
+            });
+        }, "webhome-extract").start();
+    }
+
+    /** 工具条上的两态按钮：网页→列表（试抽取）、列表→网页（原页恢复，不重新加载）。 */
+    /**
+     * 长按两态按钮：清掉这个站的「抽不成」记忆后立刻重试一次抽取（网页态才有效）。
+     * 失败记忆在 SharedPreferences 里，清缓存清不到，所以留这个显式的单站重试入口。
+     */
+    private boolean retryWebHomeExtract() {
+        Site home = getHome();
+        if (home == null || !com.fongmi.android.tv.web.WebExtractSpider.matches(home.getApi())) return false;
+        // 列表态长按不做事：吞掉这次长按，免得松手时又被当成普通点击切回网页
+        boolean webShown = mWeb != null && mBinding.webOverlay.getVisibility() == View.VISIBLE;
+        if (!webShown) return true;
+        if (extracting) return true;
+        WebHomeExtractMode.clearFailed(home.getKey());
+        com.github.catvod.crawler.SpiderDebug.log("webhome-extract", "retry key=%s manual=true", home.getKey());
+        Notify.show(R.string.webhome_extract_retry);
+        maybeExtractHome(true);
+        return true;
+    }
+
+    private void toggleWebMode() {
+        Site home = getHome();
+        // 只对网址站（api 就是抽取本身）动手：配置里的其它 WebHome 站点没有抽取链路
+        if (home == null || !com.fongmi.android.tv.web.WebExtractSpider.matches(home.getApi())) return;
+        boolean webShown = mWeb != null && mBinding.webOverlay.getVisibility() == View.VISIBLE;
+        if (webShown) {
+            maybeExtractHome(true);
+            return;
+        }
+        WebHomeExtractMode.setWantNative(home.getKey(), false);
+        if (mWeb != null && !TextUtils.isEmpty(mWeb.getCurrentUrl())) {
+            mWeb.show();
+            showWebOverlay();
+            mBinding.progressLayout.showContent();
+            mBinding.typeRecycler.setVisibility(View.GONE);
+            mBinding.recycler.setVisibility(View.GONE);
+            applyWebHomeBackdrop();
+            setTitle();
+            syncWebModeButton();
+            return;
+        }
+        getVideo(false);
+        syncWebModeButton();
+    }
+
+    private void syncWebModeButton() {
+        if (mBinding == null || mBinding.webMode == null) return;
+        Site home = getHome();
+        boolean show = home != null && com.fongmi.android.tv.web.WebExtractSpider.matches(home.getApi());
+        mBinding.webMode.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        boolean web = mBinding.webOverlay.getVisibility() == View.VISIBLE;
+        mBinding.webMode.setImageResource(web ? R.drawable.ic_web_mode_list : R.drawable.ic_web_mode_web);
+        mBinding.webMode.setContentDescription(getString(
+                web ? R.string.webhome_mode_to_native : R.string.webhome_mode_to_web));
     }
 
     @Override
@@ -1256,46 +1599,37 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         applyTvChrome(TV_NORMAL);
         if (mWeb != null) mWeb.hide();
         hideWebOverlay();
+        applyWebHomeBackdrop();
+        syncWebModeButton();
         mBinding.recycler.setVisibility(View.VISIBLE);
         getVideo(true);
     }
 
     @Override
     public void setToolbar(boolean visible) {
-        if (!Setting.isWebHomeFullscreen()) {
-            applyTvChrome(TV_NORMAL);
-            return;
-        }
-        applyTvChrome(visible ? webDefaultChromeMode : TV_TOOLBAR_HIDDEN);
+        // 全屏档取消：工具条不再收起。
+        applyTvChrome(TV_NORMAL);
     }
 
     @Override
     public void applyDefaultChrome(Site site) {
-        if (!Setting.isWebHomeFullscreen()) {
-            webDefaultChromeMode = TV_NORMAL;
-            applyTvChrome(TV_NORMAL);
-            return;
-        }
-        webDefaultChromeMode = tvDefaultMode(site == null ? "" : site.getChromeMode());
-        applyTvChrome(webDefaultChromeMode);
+        // 全屏档取消：站点给的 mode 不再决定摆位，只取它的 scrim 作页面底色。
+        webHomeScrim = site == null ? 0 : WebHomeChromeOptions.fromSite(site).topScrim;
+        applyTvChrome(TV_NORMAL);
+        applyWebHomeBackdrop();
     }
 
     @Override
     public void setChrome(JsonObject payload) {
-        if (!Setting.isWebHomeFullscreen()) {
-            applyTvChrome(TV_NORMAL);
-            return;
-        }
-        applyTvChrome(tvRuntimeMode(Json.safeString(payload, "mode")));
+        // 同上：只取 scrim，摆位恒 normal。
+        webHomeScrim = WebHomeChromeOptions.from(payload, WebHomeChrome.NORMAL).topScrim;
+        applyTvChrome(TV_NORMAL);
+        applyWebHomeBackdrop();
     }
 
     @Override
     public void restoreChrome() {
-        if (!Setting.isWebHomeFullscreen()) {
-            applyTvChrome(TV_NORMAL);
-            return;
-        }
-        applyTvChrome(webDefaultChromeMode);
+        applyTvChrome(TV_NORMAL);
     }
 
     @Override
@@ -1307,6 +1641,7 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
     public void openVod() {
         applyTvChrome(TV_NORMAL);
         if (mWeb != null) mWeb.hide();
+        applyWebHomeBackdrop();
         hideWebOverlay();
         getVideo(true);
     }
@@ -1324,22 +1659,8 @@ public class HomeClassicActivity extends BaseActivity implements CustomTitleView
         if (mWeb != null) mWeb.setViewport(tvViewport(mode));
     }
 
-    private String tvDefaultMode(String mode) {
-        return tvMode(mode, TV_FULL);
-    }
 
-    private String tvRuntimeMode(String mode) {
-        return tvMode(mode, webChromeMode);
-    }
 
-    private String tvMode(String mode, String fallback) {
-        String value = TextUtils.isEmpty(mode) ? "" : mode.trim().toLowerCase(Locale.ROOT);
-        if (TV_NORMAL.equals(value) || "normal".equals(value)) return TV_NORMAL;
-        if (TV_TOOLBAR_HIDDEN.equals(value)) return TV_TOOLBAR_HIDDEN;
-        if (TV_OVERLAY.equals(value)) return TV_OVERLAY;
-        if (TV_FULL.equals(value) || "edge".equals(value) || "immersive".equals(value)) return TV_FULL;
-        return fallback;
-    }
 
     private WebHomeViewport tvViewport(String mode) {
         return WebHomeViewport.fixed(ResUtil.dp2px(28), ResUtil.dp2px(48), ResUtil.dp2px(28), ResUtil.dp2px(48), mode);

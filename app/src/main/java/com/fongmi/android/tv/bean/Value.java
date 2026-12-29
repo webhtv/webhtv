@@ -18,6 +18,10 @@ public class Value implements Parcelable, Diffable<Value> {
     private String n;
     @SerializedName("v")
     private String v;
+    // 规则自己在页面上标出来的选中项（海阔给当前值上底色/字体色）。海阔的一排 chip 常常共用一个
+    // 基址（同一段脚本带不同参数），光按 v 比会给整排都标上选中，这时候只能用规则自己的标记。
+    @SerializedName("sel")
+    private boolean ruleSelected;
     private transient boolean selected;
 
     private Value(String v) {
@@ -59,6 +63,11 @@ public class Value implements Parcelable, Diffable<Value> {
         return selected;
     }
 
+    /** 规则自己标的选中（不是宿主按 extends 推出来的）。 */
+    public boolean isRuleSelected() {
+        return ruleSelected;
+    }
+
     public void setSelected(boolean selected) {
         this.selected = selected;
     }
@@ -72,6 +81,7 @@ public class Value implements Parcelable, Diffable<Value> {
     public Value copy() {
         Value copy = new Value(n, v);
         copy.selected = this.selected;
+        copy.ruleSelected = this.ruleSelected;
         return copy;
     }
 

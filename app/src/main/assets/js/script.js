@@ -12,21 +12,25 @@ let danmakuSize = 25;
 let dialogClosing = false;
 
 function search() {
-    doAction('search', { word: $('#keyword').val() });
+    if (!String($('#keyword').val() || '').trim()) { warnToast('請先填寫關鍵字', 2000); return; }
+    doAction('search', { word: $('#keyword').val() }, '已發送到電視');
 }
 
 function push() {
-    doAction('push', { url: $('#push_url').val() });
+    if (!String($('#push_url').val() || '').trim()) { warnToast('請先填寫推送地址', 2000); return; }
+    doAction('push', { url: $('#push_url').val() }, '已推送到電視');
 }
 
 function setting() {
-    doAction('setting', { text: $('#setting_text').val(), name: $('#setting_name').val() });
+    const text = $('#setting_text').val();
+    if (!text || !text.trim()) { warnToast('請先貼上內容', 2000); return; }
+    doAction('setting', { text, name: $('#setting_name').val() }, '已提交到電視');
 }
 
 function sendDanmaku() {
     const text = $('#danmaku_text').val().trim();
     if (!text) return;
-    doAction('danmaku', { text: `[0.0,${danmakuMode},${danmakuSize},16777215]${text}` });
+    doAction('danmaku', { text: `[0.0,${danmakuMode},${danmakuSize},16777215]${text}` }, '已發送');
     $('#danmaku_text').val('');
 }
 
@@ -54,8 +58,33 @@ function setDanmakuSize(val, label) {
     closeDialog('danmakuSizeDialog');
 }
 
-function doAction(action, kv) {
-    $.post('/action', { ...kv, do: action });
+// 服务端拒绝原因换成能照着做的中文；未收录的原文照显，便于排查。
+const DENIED_PREFIX = 'LAN action denied:';
+// 后端统一回 "LAN action denied: <原因>"，原因就取自授权内核的 Decision，逐条给出能操作的中文提示。
+const failReasons = {
+    'LAN access disabled': '電視端要開啟「局域網控制」授權',
+    'peer not authorized': '這台設備沒在電視的已配對清單裡：先在電視「局域網控制授權」裡配對這台設備',
+    'local API write disabled': '電視端要同時開啟「本地寫入」權限（推設定、推檔案、推 APK 需要）',
+    'unknown action': '電視端不認這個動作',
+    'Secure LAN transport required': '這個動作只走安全通道（HTTPS 配對端口）'
+};
+
+function reasonText(text) {
+    if (!text) return '';
+    const body = text.indexOf(DENIED_PREFIX) === 0 ? text.substring(DENIED_PREFIX.length).trim() : text.trim();
+    return failReasons[body] || body;
+}
+
+function doAction(action, kv, doneText) {
+    // 以前是 fire-and-forget：明文端口把 /action 403 掉时页面完全没反应，也看不出原因。
+    $.post('/action', { ...kv, do: action })
+        .done(function () {
+            if (doneText) warnToast(doneText, 2500);
+        })
+        .fail(function (xhr) {
+            const text = String(xhr.responseText || '').trim();
+            warnToast('提交被拒絕' + (text ? '：' + reasonText(text) : '（HTTP ' + xhr.status + '）'), 4000);
+        });
 }
 
 function openDialog(id) {
@@ -283,11 +312,11 @@ function confirmDelFile(yes) {
     });
 }
 
-function warnToast(msg) {
+function warnToast(msg, ms) {
     $('#warnToastContent').text(msg);
     $('#warnToast').show();
     if (warnToastTimer) clearTimeout(warnToastTimer);
-    warnToastTimer = setTimeout(() => { $('#warnToast').hide(); warnToastTimer = null; }, 1000);
+    warnToastTimer = setTimeout(() => { $('#warnToast').hide(); warnToastTimer = null; }, ms || 1000);
 }
 
 function showPanel(id) {
@@ -313,6 +342,7 @@ $(function () {
     $('#keyword').on('keydown', function (e) { if (e.key === 'Enter') { this.blur(); search(); } });
     $('#push_url').on('keydown', function (e) { if (e.key === 'Enter') { this.blur(); push(); } });
     $('#danmaku_text').on('keydown', function (e) { if (e.key === 'Enter') { this.blur(); sendDanmaku(); } });
-    $('#setting_name, #setting_text').on('keydown', function (e) { if (e.key === 'Enter') { this.blur(); setting(); } });
+    // setting_text 是多行文本域：回车在这里是换行，不能当作提交
+    $('#setting_name').on('keydown', function (e) { if (e.key === 'Enter') { this.blur(); setting(); } });
     $('#newFolderContent').on('keydown', function (e) { if (e.key === 'Enter') { this.blur(); confirmNewFolder(1); } });
 });

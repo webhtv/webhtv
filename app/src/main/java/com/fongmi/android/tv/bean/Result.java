@@ -42,8 +42,24 @@ public class Result implements Parcelable {
 
     private transient Auth.Context auth;
     private transient List<Episode> resolvedEpisodes;
+    /**
+     * 内容源把这一页判成「详情形态」时给的详情入口（目前只有海阔规则的页面会用）：
+     * 前端拿到就直按这个条目打开详情，不再先画一层海报墙，层级与点击本身一致。
+     * 不能加 transient：Gson 会跳过 transient 字段，这个标记就永远读不进来。
+     * 取用后由 getOpenDetail 当场清空，避免跟着 copy/缓存漂到别的请求上。
+     */
+    @SerializedName("open_detail")
+    private String openDetail;
+
     private transient boolean thunderStream;
     private transient java.io.File torrentFile;
+
+    /** 这一页是不是「详情形态」，是的话返回详情入口（vod_id），否则空串。消耗式：读完即清。 */
+    public String getOpenDetail() {
+        String value = TextUtils.isEmpty(openDetail) ? "" : openDetail;
+        openDetail = null;
+        return value;
+    }
 
     public java.io.File getTorrentFile() {
         return torrentFile;
@@ -117,6 +133,14 @@ public class Result implements Parcelable {
     @JsonAdapter(FilterAdapter.class)
     private LinkedHashMap<String, List<Filter>> filters;
 
+    /**
+     * 海阔（hiker）页面里「本页子类/榜档」那一行：不再当筛选值用，而是按**目录层**交付——
+     * 点一项就是进一层新的目录页（该层若还有子类行，再进一层），层层嵌套、返回逐层退回。
+     * 其它类型源不会写这个字段，读到的永远是空列表，不影响原有的分类栏/筛选。
+     */
+    @SerializedName("subdirs")
+    private LinkedHashMap<String, List<Class>> subdirs;
+
     @SerializedName("url")
     @JsonAdapter(UrlAdapter.class)
     private Url url;
@@ -175,8 +199,22 @@ public class Result implements Parcelable {
     private Drm drm;
     @SerializedName("timeshift")
     private Timeshift timeshift;
+    /**
+     * 本集自带的嗅探规则（海阔 video:// 的 extra：videoRules / videoExcludeRules / blockRules…）。
+     * 播放页起播时交给 WebView 嗅探器，按「本次播放」生效，不放到全局状态里。
+     */
+    @SerializedName("playerRule")
+    private String playerRule;
 
     public Result() {
+    }
+
+    public String getPlayerRule() {
+        return playerRule;
+    }
+
+    public void setPlayerRule(String playerRule) {
+        this.playerRule = playerRule;
     }
 
     @Nullable
@@ -329,6 +367,13 @@ public class Result implements Parcelable {
 
     public LinkedHashMap<String, List<Filter>> getFilters() {
         return filters == null ? new LinkedHashMap<>() : filters;
+    }
+
+    /** 这一页（这个分类）下的子类目录层：点一项就进一层新的目录页，层层嵌套、返回逐层退回。 */
+    public List<Class> getSubDirs(String typeId) {
+        if (subdirs == null || typeId == null) return java.util.Collections.emptyList();
+        List<Class> dirs = subdirs.get(typeId);
+        return dirs == null ? java.util.Collections.emptyList() : dirs;
     }
 
     public Url getUrl() {

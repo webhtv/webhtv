@@ -26,7 +26,7 @@ final class WebThemeCallRouter {
         return switch (method) {
             case "theme.info", "vod.home" -> Api.HOME;
             case "vod.category" -> Api.LIST;
-            case "vod.detail", "favorite.status", "favorite.set", "history.item",
+            case "vod.detail", "vod.line", "favorite.status", "favorite.set", "history.item",
                     "person.open", "recommendation.open", "recommendation.info",
                     "recommendation.feedback", "episode.info" -> Api.DETAIL;
             case "player.playVod" -> Api.PLAYER;

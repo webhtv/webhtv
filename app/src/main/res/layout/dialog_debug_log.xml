@@ -867,6 +867,24 @@
                         android:textColor="@color/webhtv_color_on_surface_variant"
                         android:textSize="12sp" />
 
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchLanOpen"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:focusable="true"
+                        android:text="@string/debug_log_lan_open_toggle"
+                        android:textColor="@color/webhtv_color_on_surface"
+                        android:textSize="14sp" />
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="@string/debug_log_lan_open_hint"
+                        android:textColor="@color/webhtv_color_on_surface_variant"
+                        android:textSize="12sp" />
+
                     <androidx.appcompat.widget.LinearLayoutCompat
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

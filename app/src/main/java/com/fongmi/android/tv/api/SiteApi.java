@@ -77,6 +77,13 @@ public class SiteApi {
     public static final String PUSH = "push_agent";
     /** 进详情前等在跑的 init 落完的上限，见 {@link SiteContext#awaitQuiescent}。 */
     private static final long DETAIL_QUIET_TIMEOUT_MS = 900L;
+    /**
+     * 详情缓存的结构版本：详情解析语义一变就抬这个数，让老缓存整体失效。
+     * v2：hiker 源不再把「详情页地址」当成唯一一集（那批脏缓存必须作废，否则站点恢复后仍是 1 集）。
+     * v3：详情页选集里混进封面图/收藏按钮、一集被 $ 切碎的脏数据要作废。
+     * v6：条目地址落在规则 pages 的详情页（青花瓷 erji）时改用该页规则取详情，旧的「只有 1 集原始地址」作废。
+     */
+    private static final int DETAIL_CACHE_VERSION = 6;
 
     public static final String PREPARED_TRANSPORT = "com.fongmi.android.tv.extra.PREPARED_TRANSPORT";
     private static final Pattern PIC_HEADERS = Pattern.compile("@(?:Headers|Cookie|Referer|User-Agent)=");
@@ -360,6 +367,29 @@ public class SiteApi {
         return detailContent(key, id, false);
     }
 
+    /**
+     * 懒加载线路：详情里那条线路只有名字、没有剧集时，宿主在用户切到它时来取一次。
+     *
+     * <p>只有声明了这条能力的源才会给出内容（目前是海阔规则：每条线路都要替用户点一次 chip 重跑页面）。
+     * 取不到就返回空——调用方保持「这条线路暂时没有剧集」，不要退化成报错。
+     */
+    @NonNull
+    public static Result lineContent(@NonNull String key, @NonNull String vodId, @NonNull String flag) throws Exception {
+        Site site = VodConfig.get().getSite(key);
+        if (site == null || site.isEmpty() || TextUtils.isEmpty(vodId) || TextUtils.isEmpty(flag)) return Result.empty();
+        Spider spider;
+        try {
+            spider = site.recent().spider();
+        } catch (Throwable e) {
+            SpiderDebug.log("line", "spider unavailable key=%s err=%s", key, e.toString());
+            return Result.empty();
+        }
+        String content = spider.lineContent(vodId, flag);
+        SpiderDebug.log("line", "key=%s,flag=%s,len=%d", key, flag, content == null ? 0 : content.length());
+        if (TextUtils.isEmpty(content)) return Result.empty();
+        return Result.fromJson(content);
+    }
+
     @NonNull
     public static Result detailContent(@NonNull String key, @NonNull String id, boolean refresh) throws Exception {
         SpiderDebug.log("detail", "key=%s,id=%s,refresh=%s", key, id, refresh);
@@ -462,6 +492,17 @@ public class SiteApi {
             SpiderDebug.log("detail-cache", "skip key=%s,id=%s reason=noPlayableContent", key, id);
             return;
         }
+        if (isWebPageFallback(result)) {
+            // 网页播放是「解析失败」的退化入口，不是真数据：缓存它，站点恢复后点进来仍然只有那一集。
+            SpiderDebug.log("detail-cache", "skip key=%s,id=%s reason=webPageFallback", key, id);
+            return;
+        }
+        if (com.fongmi.android.tv.plugin.hiker.HikerSpider.isPendingOnlyDetail(id)) {
+            // 海阔视图点播时递给宿主的是「那一页的剧集」，只有一条线：它不是这条内容的真实线路表。
+            // 缓存住就等于把这条内容锁成「线路1」整整一个 TTL，所以按一次性数据对待。
+            SpiderDebug.log("detail-cache", "skip key=%s,id=%s reason=pendingSingleLine", key, id);
+            return;
+        }
         if (CatWebEvent.requestedAfter(beforeSpider)) {
             SpiderDebug.log("detail-cache", "skip key=%s,id=%s reason=webOpened", key, id);
             return;
@@ -499,8 +540,21 @@ public class SiteApi {
 
     private static String detailCacheSourceKey(String key, Site site) {
         if (site == null) return key;
-        int signature = Objects.hash(site.getType(), site.getApi(), site.getExt(), site.getHeader());
+        // DETAIL_CACHE_VERSION 参与签名：解析逻辑变了就抬版本，让旧数据（比如「详情页地址被当成唯一一集」）
+        // 不再命中，而不是等用户自己去清缓存。
+        int signature = Objects.hash(site.getType(), site.getApi(), site.getExt(), site.getHeader(), DETAIL_CACHE_VERSION);
         return key + "#" + Integer.toHexString(signature);
+    }
+
+    /** hiker 源解析失败时的「网页播放」退化线路：唯一一集就是详情页本身。 */
+    private static boolean isWebPageFallback(Result result) {
+        Vod vod = result.getVod();
+        if (vod == null) return false;
+        for (Flag flag : vod.getFlags()) {
+            if (!com.fongmi.android.tv.plugin.hiker.HikerSpider.WEB_FALLBACK_LINE.equals(flag.getFlag())) continue;
+            if (flag.getEpisodes() != null && flag.getEpisodes().size() == 1) return true;
+        }
+        return false;
     }
 
     private static Result applyPushTitle(PushParser.Parsed push, Result result) {

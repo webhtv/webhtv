@@ -40,6 +40,26 @@ public final class PlaybackProgressWriter {
         return input != null && !input.isAllScope() && !input.isSiteScope() && !input.isSeasonScope();
     }
 
+    /**
+     * 本机自己调进来的写入：同步开关与「本机 API 修改」开关都只管远程设备，本机不拦。
+     *
+     * <p>时序：调用方（PlaybackProgressApi）先判来源是不是本机，是才走这三个，不先看开关。
+     */
+    public static PlaybackProgressApplyResult applyFromLocalOrigin(PlaybackProgressInput input) {
+        return applyInternal(input, PlaybackDeleteTombstoneStore.snapshot(), false);
+    }
+
+    public static PlaybackProgressBatchResult applyFromLocalOrigin(List<PlaybackProgressInput> inputs) {
+        return applyInternal(inputs, PlaybackDeleteTombstoneStore.snapshot(), false);
+    }
+
+    public static PlaybackProgressBatchResult deleteFromLocalOrigin(List<PlaybackProgressDeleteInput> inputs) {
+        PlaybackProgressBatchResult batch = new PlaybackProgressBatchResult();
+        if (inputs == null || inputs.isEmpty()) return batch;
+        for (PlaybackProgressDeleteInput input : inputs) batch.add(deleteInternal(input, null, false, false));
+        return batch;
+    }
+
     public static PlaybackProgressApplyResult applyFromLocalApi(PlaybackProgressInput input) {
         if (!ViewingRecordSyncStore.isEnabled()) return PlaybackProgressApplyResult.failed(input, "观影记录同步未开启");
         if (!ViewingRecordSyncStore.isLocalWriteEnabled()) return PlaybackProgressApplyResult.failed(input, "本机 API 修改未开启");

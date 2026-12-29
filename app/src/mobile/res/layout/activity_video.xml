@@ -948,4 +948,23 @@
             </com.fongmi.android.tv.ui.custom.FixedNestedScrollView>
         </com.fongmi.android.tv.ui.custom.ProgressLayout>
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+    <!--
+        网址站「回网页看」：图标与位置同首页列表的左下角两态浮层（半透明、16dp 边距），
+        只在网址站的原生详情里出现。原生列表/详情不理想、或者播不了时，从这里回原站页面自己找。
+    -->
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/webMode"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:layout_alignParentStart="true"
+        android:layout_margin="16dp"
+        android:alpha="0.72"
+        android:contentDescription="@string/webhome_mode_to_web"
+        android:visibility="gone"
+        app:backgroundTint="?attr/colorSecondaryContainer"
+        app:srcCompat="@drawable/ic_web_mode_web"
+        app:tint="?attr/colorOnSecondaryContainer" />
+
 </RelativeLayout>

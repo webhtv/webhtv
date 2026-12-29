@@ -19,6 +19,7 @@ import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Rule;
 import com.fongmi.android.tv.bean.Service;
 import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.plugin.hiker.HikerSiteStore;
 import com.fongmi.android.tv.plugin.idj.IdjPluginStore;
 import com.fongmi.android.tv.bean.TmdbConfig;
 import com.fongmi.android.tv.bean.Style;
@@ -826,6 +827,78 @@ public class VodConfig extends BaseConfig {
         return home == null ? new Site() : home;
     }
 
+    /**
+     * 海阔小程序导入/删除后原地刷新站点列表，不用重启 app。
+     *
+     * <p>只重算本地目录型站点里的「海阔小程序」这一段：目录扫描本身就是即时读盘，
+     * 其它来源（远端配置、json/js/py 目录、idj、pq）原样保留，避免为了一个本地导入重新拉远端配置。
+     */
+    public static void refreshHikerSites() {
+        refreshHikerSites(true);
+    }
+
+    /**
+     * @param notifyHome 重建完是否通知首页重载。导入流程传 false：导入成功要接着问「是否跳转」，
+     *                   回答之前不能重载首页——两件事落在一起时，首页一边重载、提示一边弹出，
+     *                   提示会被刷新压在下面，用户只能自己去站点栏选。
+     */
+    public static void refreshHikerSites(boolean notifyHome) {
+        get().refreshLocalSitesInternal(notifyHome);
+    }
+
+    /** 建/删网址站后原地刷新站点列表，与海阔小程序同一条路径。 */
+    public static void refreshWebSites() {
+        get().refreshLocalSitesInternal(true);
+    }
+
+    private void refreshLocalSitesInternal(boolean notifyHome) {
+        List<Site> current = sites;
+        if (current == null) return;
+        Site previousHome = home;
+        List<Site> merged = new ArrayList<>();
+        int hikerCount = 0;
+        int webCount = 0;
+        try {
+            List<Site> web = com.fongmi.android.tv.web.WebSiteStore.sites();
+            webCount = web.size();
+            merged.addAll(web);
+        } catch (Throwable e) {
+            SpiderDebug.log("config-sites", "refresh web sites fail: %s", String.valueOf(e.getMessage()));
+        }
+        if (Setting.isHikerSitesEnabled()) {
+            List<Site> hiker = new ArrayList<>();
+            try {
+                hiker.addAll(HikerSiteStore.sites());
+            } catch (Throwable e) {
+                SpiderDebug.log("config-sites", "refresh hiker sites fail: %s", String.valueOf(e.getMessage()));
+                return;
+            }
+            hikerCount = hiker.size();
+            merged.addAll(hiker);
+        }
+        for (Site site : current) {
+            String api = site == null ? null : site.getApi();
+            if (api != null && api.startsWith("hiker://site/")) continue;
+            if (site != null && com.fongmi.android.tv.web.WebSiteStore.isWebKey(site.getKey())) continue;
+            merged.add(site);
+        }
+        sites = merged;
+        String keptHome = previousHome == null ? null : previousHome.getKey();
+        Site resolved = null;
+        if (!TextUtils.isEmpty(keptHome)) {
+            for (Site site : merged) if (site != null && keptHome.equals(site.getKey())) { resolved = site; break; }
+        }
+        if (resolved == null && previousHome != null && previousHome.getApi() != null && previousHome.getApi().startsWith("hiker://site/")) {
+            resolved = merged.isEmpty() ? new Site() : merged.get(0);
+        }
+        if (resolved == null) resolved = previousHome;
+        setHome(getConfig(), resolved, false);
+        SpiderDebug.log("config-sites", "refresh local sites total=%s hiker=%s web=%s", String.valueOf(merged.size()), String.valueOf(hikerCount), String.valueOf(webCount));
+        if (!notifyHome) return;
+        ConfigEvent.vod();
+        RefreshEvent.home();
+    }
+
     public void setHome(Site site) {
         setHome(getConfig(), site, true);
         RefreshEvent.home();
@@ -871,9 +944,100 @@ public class VodConfig extends BaseConfig {
         return UrlUtil.convert(url);
     }
 
+    /** 内置 jar 在 assets 里的位置，以及它落到 tvbox/jars 后的相对地址。 */
+    private static final String XBPQ_BUILTIN_ASSET = "jars/XBPQ.jar";
+    private static final String XBPQ_BUILTIN_JAR = "./jars/XBPQ-builtin.jar";
+    /** 600KB 是正常量级；小到这个数以下的多半是下载截断的半个文件。 */
+    private static final long XBPQ_MIN_BYTES = 10 * 1024L;
+
+    /**
+     * 「可用」的 jar：存在、有起码的大小、而且开头确实是 zip（jar 就是 zip，512 字节里能见到 PK）。
+     *
+     * <p>只看 {@code exists()} 不够——上次被截断的半个文件照样存在，parseJar 一加载就整批站点归零。
+     */
+    private static boolean usableJar(File file) {
+        if (file == null || !file.isFile() || file.length() < XBPQ_MIN_BYTES) return false;
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "r")) {
+            byte[] head = new byte[512];
+            int read = raf.read(head);
+            for (int i = 0; i + 1 < read; i++) if (head[i] == 'P' && head[i + 1] == 'K') return true;
+        } catch (Throwable e) {
+            return false;
+        }
+        return false;
+    }
+
+    /**
+     * 内置 jar 兜底：把 assets 里那份复制到 tvbox/jars/XBPQ-builtin.jar。
+     *
+     * <p>为什么不用 {@code assets://} 直接加载：jar 走了本地 HTTP 服务这条唯一通路（{@link UrlUtil} 只把
+     * {@code ./}、{@code file://}、{@code assets://} 换成服务地址，而 DexClassLoader 要的是落地文件），
+     * 落在 tvbox/jars 下才和用户自己放的那份走同一条读法。
+     *
+     * <p>只在内容大小与 assets 一致时复用旧文件，升级内置 jar 后不会被旧副本顶住。
+     */
+    private static File builtinJar() {
+        File dir = new File(CLAN_ROOT + "jars");
+        File target = new File(CLAN_ROOT + "jars/XBPQ-builtin.jar");
+        File temp = new File(CLAN_ROOT + "jars/XBPQ-builtin.tmp");
+        try {
+            if (!dir.exists() && !dir.mkdirs()) return null;
+            try (java.io.InputStream in = App.get().getAssets().open(XBPQ_BUILTIN_ASSET);
+                 java.io.OutputStream out = new java.io.FileOutputStream(temp)) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            }
+            if (usableJar(target) && target.length() == temp.length()) {
+                temp.delete();
+                return target;
+            }
+            if (!temp.renameTo(target)) {
+                target.delete();
+                if (!temp.renameTo(target)) return null;
+            }
+            return usableJar(target) ? target : null;
+        } catch (Throwable e) {
+            SpiderDebug.log("config-sites", "pq builtin jar error type=%s msg=%s", e.getClass().getSimpleName(), String.valueOf(e.getMessage()));
+            temp.delete();
+            return null;
+        }
+    }
+
+    /**
+     * 网址站取数用的同一份 jar：网址站不是 PQ 文件源，但同样要跑 XBPQ，
+     * 兜底链（本地 XBPQ.jar -> 随包内置）只能有一处，所以这里开一个公开入口。
+     */
+    public static String xbpqJarUrl() {
+        return xbpqJar();
+    }
+
+    /**
+     * 当前这份 XBPQ 的指纹（文件名 + 大小 + 修改时间），给「上次这个网址站没取出数据」这类记忆用：
+     * 换了 jar（升级内置那份、或用户自己换了 ./jars/XBPQ.jar）旧结论就不再作数，自动重试一次。
+     * 只读文件属性，不 hash，别为了记一条状态去算 500KB 的 md5。
+     */
+    public static String xbpqJarStamp() {
+        File local = new File(CLAN_ROOT + "jars/XBPQ.jar");
+        if (usableJar(local)) return stamp(local);
+        File builtin = builtinJar();
+        if (usableJar(builtin)) return stamp(builtin);
+        return "";
+    }
+
+    private static String stamp(File file) {
+        return file.getName() + "/" + file.length() + "/" + file.lastModified();
+    }
+
     private static String xbpqJar() {
         File local = new File(CLAN_ROOT + "jars/XBPQ.jar");
-        if (local.exists()) return serveUrl("./jars/XBPQ.jar");
+        if (usableJar(local)) return serveUrl(XBPQ_JAR);
+        // 站点目录里没有可用的 XBPQ.jar：用内置那份，别让 PQ 站点整批归零
+        File builtin = builtinJar();
+        if (usableJar(builtin)) {
+            SpiderDebug.log("config-sites", "pq fallback reason=builtin-jar path=%s", builtin.getAbsolutePath());
+            return serveUrl(XBPQ_BUILTIN_JAR);
+        }
         SpiderDebug.log("config-sites", "pq warn reason=no-local-jar path=%s", local.getAbsolutePath());
         return null;
     }
@@ -889,11 +1053,21 @@ public class VodConfig extends BaseConfig {
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_PY)) {
             try { result.addAll(loadPySites(globalSpider)); } catch (Throwable e) { logFileSites("py", e); }
         }
+        if (Setting.isHikerSitesEnabled()) {
+            try { result.addAll(HikerSiteStore.sites()); } catch (Throwable e) { logFileSites("hiker", e); }
+        }
         if (Setting.isIdjSitesEnabled()) {
             try { result.addAll(IdjPluginStore.sites(globalSpider)); } catch (Throwable e) { logFileSites("idj", e); }
         }
         if (Setting.isSourceAllowed(Setting.SOURCE_SITES_RAW)) {
             try { result.addAll(loadRawSites(globalSpider)); } catch (Throwable e) { logFileSites("raw", e); }
+        }
+        // 网址站是用户自己在选站界面建的，数量极少，且不受 sources-json/js/py/raw 开关约束：
+        // 关掉那几类是为了屏蔽别人的文件源，不是为了屏蔽自己建的站。
+        try {
+            result.addAll(com.fongmi.android.tv.web.WebSiteStore.sites());
+        } catch (Throwable e) {
+            logFileSites("web", e);
         }
         return result;
     }
@@ -919,14 +1093,15 @@ public class VodConfig extends BaseConfig {
         }
         // jar 地址由调用方解析好传进来（本地文件走本地服务读，直读受分区存储限制）；
         // 万一为空就现算一次，仍然为空说明本地 jar 缺失，逐个文件照建但运行时会失败，留日志。
-        boolean localJar = new File(CLAN_ROOT + "jars/XBPQ.jar").exists();
+        boolean localJar = usableJar(new File(CLAN_ROOT + "jars/XBPQ.jar"));
+        boolean builtinJar = usableJar(new File(CLAN_ROOT + "jars/XBPQ-builtin.jar"));
         String jar = !TextUtils.isEmpty(globalSpider) ? globalSpider : xbpqJar();
         if (TextUtils.isEmpty(jar)) {
             // jar 地址都拿不到（本地 jar 缺失且没有全局 spider）：建出来的站点运行时也一定失败，直接留痕退出。
             SpiderDebug.log("config-sites", "pq skip reason=no-jar files=%s dir=%s", String.valueOf(files.size()), dir.getAbsolutePath());
             return result;
         }
-        SpiderDebug.log("config-sites", "pq scan files=%s dir=%s localJar=%s jar=%s", String.valueOf(files.size()), dir.getAbsolutePath(), String.valueOf(localJar), jar);
+        SpiderDebug.log("config-sites", "pq scan files=%s dir=%s localJar=%s builtinJar=%s jar=%s", String.valueOf(files.size()), dir.getAbsolutePath(), String.valueOf(localJar), String.valueOf(builtinJar), jar);
         BaseLoader.get().parseJar(jar, true);
         for (File file : files) {
             try {

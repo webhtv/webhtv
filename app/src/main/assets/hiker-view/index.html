@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <title>海阔视图</title>
+    <!-- 声明本页自带深色方案，而且必须在这里、在 style.css 之前同步执行。
+         页面底色是 #121212、正文是 #f5f5f5，全都是自己画的；但 WebView 内核只认 color-scheme：
+         没有这行声明时它把本页当成「浅色页」做自动暗化，把 .txt 的 #f5f5f5 压成 rgb(0,0,0)
+         （配色自证日志里 --fg 一直是 #f5f5f5、而 computed color 变成纯黑，就是这个）。
+         以前写在 app.js 的 setTheme 里，那时页面已经渲染完，内核早做完判断了——所以一直没起作用。
+         只在 file://（App 内）声明：网页端浏览器的行为本来就是对的，加了声明反而会变。 -->
+    <script>if (location.protocol === 'file:') {
+        document.documentElement.style.colorScheme = 'dark light';
+    }</script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- 页面自己只留一个居中转圈：标题由宿主顶栏给，返回走系统返回键，刷新没有按钮。 -->
+<div id="loading" class="hidden"></div>
+<main id="page"></main>
+<div id="sentinel"></div>
+<div id="overlay" class="hidden">
+    <section id="gallery" class="hidden">
+        <div class="bar">
+            <div id="g-title" class="bar-title">第 1 / 1 张</div>
+            <div id="g-close" class="bar-close focusable" role="button" aria-label="关闭">×</div>
+        </div>
+        <div class="stage">
+            <div class="nav left" data-dir="-1"></div>
+            <img id="g-img" alt="">
+            <div class="nav right" data-dir="1"></div>
+        </div>
+    </section>
+    <section id="reader" class="hidden">
+        <div class="bar">
+            <div id="r-title" class="bar-title">正文</div>
+            <div id="r-close" class="bar-close focusable" role="button" aria-label="关闭">×</div>
+        </div>
+        <div id="r-body" class="rich"></div>
+    </section>
+</div>
+<div id="picker" class="hidden">
+    <div class="picker-box">
+        <div class="picker-title">请选择</div>
+        <div class="picker-grid" id="picker-grid"></div>
+    </div>
+</div>
+<!-- 长按条目的菜单（本体 ArticleListFragment#onLongClick）：条目在列表里被长按后，
+     宿主给出这一条可做的动作，页面自己画一层列表式的浮层，不再走「请选择」那种网格。 -->
+<div id="menu" class="hidden">
+    <div class="menu-box">
+        <div id="menu-title" class="menu-title"></div>
+        <div id="menu-list" class="menu-list"></div>
+    </div>
+</div>
+<div id="toast"></div>
+<script src="focus.js"></script>
+<script src="render.js"></script>
+<script src="web-bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

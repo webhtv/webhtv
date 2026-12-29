@@ -15,11 +15,18 @@ import java.util.List;
 public class FilterAdapter extends RecyclerView.Adapter<FilterAdapter.ViewHolder> {
 
     private final FilterListener listener;
-    private final List<Filter> mItems;
+    private List<Filter> mItems;
 
     public FilterAdapter(FilterListener listener, List<Filter> items) {
         this.listener = listener;
         this.mItems = items;
+    }
+
+    /** 这一页重新拉过之后，选项可能整排换新（切子类时「分类」组的键不变、值全变），就地换掉。 */
+    public void setItems(List<Filter> items) {
+        if (items == null) return;
+        this.mItems = items;
+        notifyDataSetChanged();
     }
 
     @Override

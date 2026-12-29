@@ -37,8 +37,10 @@ final class LanTlsPolicy {
     }
 
     static boolean rejectPlaintext(String path) {
-        return path.startsWith(ACTION_PATH) || PAIR_PATH.equals(path)
-                || "/manage/action".equals(path) || "/manage/sync/start".equals(path);
+        // /action 与 /manage/* 都交给明文端分派，判据是「局域网控制授权」的设备级判定
+        // （已配对设备 + 凭据，或来源地址是配对时记过的地址）。
+        // /lan/pair 仍在 TLS 端口：配对码与凭据不外发明文。
+        return PAIR_PATH.equals(path);
     }
 
     static String action(List<String> values) {

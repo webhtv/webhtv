@@ -119,8 +119,12 @@ public class HomeRefreshContractTest {
                     throw new AssertionError(method);
                 });
         Action action = new Action();
-        assertTrue(action.isRequest(session, "/action"));
-        try (Response response = action.doResponse(session, "/action", Map.of())) {
+        assertTrue(Action.isActionPath("/action"));
+        // 明文 /action 进 handlePlaintext 前要先过「局域网控制授权」，这里只验 refresh 动作本身，
+        // 所以直接调执行层 doJob（参数只来自 params，不碰 session），不伪造未配对的放行。
+        java.lang.reflect.Method job = Action.class.getDeclaredMethod("doJob", String.class, Map.class, Map.class);
+        job.setAccessible(true);
+        try (Response response = (Response) job.invoke(action, params.get("do"), params, Map.of())) {
             assertEquals(200, response.getStatus().getRequestStatus());
             return new String(response.getData().readAllBytes(), StandardCharsets.UTF_8);
         }

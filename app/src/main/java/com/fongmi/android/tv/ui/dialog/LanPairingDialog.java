@@ -73,7 +73,7 @@ public final class LanPairingDialog {
         boolean enabled = controller.isEnabled();
         List<String> ids = new ArrayList<>(controller.partners().keySet());
         Collections.sort(ids);
-        return new Snapshot(enabled, LanPeerStore.isLocalWriteEnabled(), fingerprint(), Server.get().getLanError(), ids);
+        return new Snapshot(enabled, fingerprint(), Server.get().getLanError(), ids);
     }
 
     private static String fingerprint() {
@@ -102,9 +102,6 @@ public final class LanPairingDialog {
         MaterialSwitch enabled = new MaterialSwitch(context);
         enabled.setText(R.string.lan_pairing_toggle);
         content.addView(enabled);
-        MaterialSwitch writes = new MaterialSwitch(context);
-        writes.setText(R.string.lan_pairing_local_write);
-        content.addView(writes);
         MaterialButton generate = button(content, R.string.lan_pairing_new_code);
         TextView code = LanRemotePairDialog.text(content, true);
         TextView digest = LanRemotePairDialog.text(content, true);
@@ -113,7 +110,6 @@ public final class LanPairingDialog {
         // 电视端走遥控器焦点，但只加外框、不铺底色：铺浅底会把开关文字和按钮文字压住，
         // 反而比原对话框更难看清。按钮保留原有填充外观，只在聚焦时描边。
         outlineSwitch(enabled);
-        outlineSwitch(writes);
         outlineButton(generate);
         outlineButton(devices);
         outlineButton(revokeAll);
@@ -128,7 +124,6 @@ public final class LanPairingDialog {
         class Manager {
             void run(Operation operation) {
                 enabled.setEnabled(false);
-                writes.setEnabled(false);
                 generate.setEnabled(false);
                 devices.setEnabled(false);
                 revokeAll.setEnabled(false);
@@ -176,20 +171,13 @@ public final class LanPairingDialog {
             void render(Snapshot snapshot) {
                 status.setText(state(context, snapshot));
                 enabled.setOnCheckedChangeListener(null);
-                writes.setOnCheckedChangeListener(null);
                 enabled.setChecked(snapshot.enabled);
-                writes.setChecked(snapshot.localWrite);
                 enabled.setOnCheckedChangeListener((view, checked) -> run(() -> {
                     LanPeers.get().setEnabled(checked);
                     if (checked) Server.get().start();
                     return null;
                 }));
-                writes.setOnCheckedChangeListener((view, checked) -> run(() -> {
-                    LanPeerStore.setLocalWriteEnabled(checked);
-                    return null;
-                }));
                 enabled.setEnabled(true);
-                writes.setEnabled(true);
                 generate.setEnabled(snapshot.enabled);
                 devices.setText(context.getString(R.string.lan_pairing_manage, snapshot.ids.size()));
                 devices.setEnabled(!snapshot.ids.isEmpty());
@@ -320,7 +308,7 @@ public final class LanPairingDialog {
         Result run();
     }
 
-    private record Snapshot(boolean enabled, boolean localWrite, String fingerprint, String error, List<String> ids) {
+    private record Snapshot(boolean enabled, String fingerprint, String error, List<String> ids) {
     }
 
     private record Result(String code, boolean preparing, int revoked) {

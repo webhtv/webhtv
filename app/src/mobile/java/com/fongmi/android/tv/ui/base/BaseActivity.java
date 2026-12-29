@@ -166,6 +166,10 @@ public abstract class BaseActivity extends AppCompatActivity {
             videoAudioMiniPlayer.onResume();
         }
         Updater.create().resume(this);
+        if (!(this instanceof PlaybackActivity)) {
+            // 照搬 hiker：回前台看一眼剪贴板，是海阔小程序分享就问要不要导入
+            com.fongmi.android.tv.plugin.hiker.HikerClipboardWatcher.check(this);
+        }
     }
 
     protected void showLastBrowser() {

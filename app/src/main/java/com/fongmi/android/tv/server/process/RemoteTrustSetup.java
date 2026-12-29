@@ -8,6 +8,7 @@ import com.fongmi.android.tv.remote.RemoteModels.ServerCapabilities;
 import com.fongmi.android.tv.remote.RemoteModels.RemoteProfile;
 import com.fongmi.android.tv.remote.RemoteStore;
 import com.fongmi.android.tv.remote.RemoteTokens;
+import com.fongmi.android.tv.server.LanAccess;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
 import com.fongmi.android.tv.utils.Notify;
@@ -31,6 +32,8 @@ public class RemoteTrustSetup implements Process {
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
+        Response denied = LanAccess.deny(session);
+        if (denied != null) return denied;
         if (session.getMethod() == NanoHTTPD.Method.POST) return save(session.getParms());
         return page("");
     }

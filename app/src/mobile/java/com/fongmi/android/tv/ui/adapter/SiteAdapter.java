@@ -19,6 +19,7 @@ import com.fongmi.android.tv.setting.SiteBlockSetting;
 import com.fongmi.android.tv.setting.SiteOrderStore;
 import com.fongmi.android.tv.setting.SiteNameStore;
 import com.fongmi.android.tv.ui.helper.SiteDialogTheme;
+import com.fongmi.android.tv.web.WebSiteStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -62,6 +63,9 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
         boolean onSearchLongClick(Site item);
 
         boolean onChangeLongClick(Site item);
+
+        /** 网址站：打开它的设置（改名/改址、单独禁用脚本、删除）。 */
+        void onWebSiteClick(int position, Site item);
     }
 
     public SiteAdapter search(boolean search) {
@@ -93,6 +97,11 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
         addAll();
     }
 
+    /** 站点清单被外部重建后（建/删网址站）重新读一遍，地址簿与分组一并刷新。 */
+    public void reloadSites() {
+        reload();
+    }
+
     private void addAll() {
         mAllItems.addAll(SiteBlockSetting.filter(VodConfig.get().getSites(), block));
         if (Setting.isSiteHealthDialogSort()) SiteHealthStore.sortSites(mAllItems);
@@ -102,6 +111,11 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
 
     public List<Site> getItems() {
         return mItems;
+    }
+
+    /** 屏蔽开关过滤后的全部站点数（不受分组/搜索影响），面板总数要用它。 */
+    public int getTotalCount() {
+        return mAllItems.size();
     }
 
     public int getSelectedPosition() {
@@ -172,6 +186,7 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
         theme.apply(binding.text);
         theme.tint(binding.search);
         theme.tint(binding.change);
+        theme.tint(binding.webEdit);
         return new ViewHolder(binding);
     }
 
@@ -193,7 +208,9 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
         holder.binding.search.setVisibility(!block && search && singleColumn ? View.VISIBLE : View.GONE);
         holder.binding.change.setVisibility(!block && change && singleColumn ? View.VISIBLE : View.GONE);
         holder.binding.health.setVisibility(singleColumn ? View.VISIBLE : View.GONE);
-        holder.binding.delete.setVisibility(!block && (item.isFile() || item.isIdjPlugin()) && singleColumn ? View.VISIBLE : View.GONE);
+        holder.binding.delete.setVisibility(!block && (item.isFile() || item.isIdjPlugin() || item.isHikerSite()) && singleColumn ? View.VISIBLE : View.GONE);
+        // 网址站用「设置」入口而不是删除入口：它既要能改名/改址，也要能单独关掉两个脚本开关，删除收在同一个弹窗里。
+        holder.binding.webEdit.setVisibility(!block && WebSiteStore.isWebSite(item) && singleColumn ? View.VISIBLE : View.GONE);
         holder.binding.text.setOnClickListener(v -> listener.onTextClick(item));
         holder.binding.text.setOnLongClickListener(v -> {
             holder.binding.text.setSelected(true);
@@ -202,6 +219,7 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
         holder.binding.search.setOnClickListener(v -> listener.onSearchClick(position, item));
         holder.binding.change.setOnClickListener(v -> listener.onChangeClick(position, item));
         holder.binding.delete.setOnClickListener(v -> listener.onDeleteClick(position, item));
+        holder.binding.webEdit.setOnClickListener(v -> listener.onWebSiteClick(position, item));
         holder.binding.text.setOnLongClickListener(v -> listener.onTextLongClick(holder));
         holder.binding.search.setOnLongClickListener(v -> listener.onSearchLongClick(item));
         holder.binding.change.setOnLongClickListener(v -> listener.onChangeLongClick(item));

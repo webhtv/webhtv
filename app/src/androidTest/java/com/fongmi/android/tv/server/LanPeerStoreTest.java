@@ -54,7 +54,7 @@ public class LanPeerStoreTest {
         LanPeerAuthorization restarted = new LanPeerAuthorization(() -> 0);
         restarted.setEnabled(true);
         restarted.restore(LanPeerStore.load());
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, restarted.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, restarted.authorize("push", "phone-a", credential));
     }
 
     @Test
@@ -90,7 +90,7 @@ public class LanPeerStoreTest {
         Map<String, byte[]> loaded = LanPeerStore.load();
         restarted.restore(loaded);
         assertEquals(1, loaded.size());
-        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, restarted.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, restarted.authorize("push", "phone-a", credential));
     }
 
     @Test

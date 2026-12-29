@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.ui.debug;
 
+import com.fongmi.android.tv.server.LanAccess;
+
 import fi.iki.elonen.NanoHTTPD;
 
 import java.nio.charset.StandardCharsets;
@@ -83,7 +85,8 @@ public final class DebugLogShareAccess {
 
     public static boolean authorize(NanoHTTPD.IHTTPSession session) {
         if (session == null) return false;
-        if (isLoopbackAddress(session.getRemoteIpAddress())) return true;
+        // 时序：本机（回环或本机网卡地址）最先放行，15 分钟令牌判定不参与。
+        if (LanAccess.isLocalOrigin(session.getRemoteIpAddress())) return true;
         String candidate = session.getParms().get(QUERY_PARAMETER);
         if (tokenValid(candidate, System.currentTimeMillis())) return true;
         return hasValidCookie(session.getHeaders().get("cookie"));

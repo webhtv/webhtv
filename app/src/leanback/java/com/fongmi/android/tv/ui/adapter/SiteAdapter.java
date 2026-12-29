@@ -31,6 +31,7 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
     private final List<Site> allItems;
     private final List<Site> mItems;
     private final long adapterStart;
+    private RecyclerView hostRecycler;
     private boolean firstBindLogged;
     private int displayLimit = Integer.MAX_VALUE;
     private int type;
@@ -62,14 +63,47 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
         if (position < 0) return;
         mItems.remove(position);
         allItems.remove(item);
+        if (isLayouting()) {
+            // 布局期里删条目：局部移除会让 RecyclerView 用旧下标继续排布，这里排到布局之后整体刷新。
+            RecyclerView recycler = hostRecycler;
+            if (recycler != null) recycler.post(this::notifyDataSetChanged);
+            return;
+        }
         notifyItemRemoved(position);
         notifyItemRangeChanged(position, Math.max(0, getItemCount() - position));
+    }
+
+    /**
+     * 面板把列表挂上来：{@link RecyclerView} 正在算布局/滚动时不能 notify
+     * （{@code IllegalStateException: Cannot call this method while RecyclerView is computing a layout or scrolling}）。
+     *
+     * <p>TV 上这条链路是真的会踩到：删除一个站点后系统把焦点转给分组 chip，
+     * 焦点回调 {@code SiteDialog.selectGroup → filter → notifyDataSetChanged} 正好发生在
+     * RecyclerView 的 layout 里（removeDetachedView → clearFocus → requestFocus）。
+     */
+    public void attachRecycler(RecyclerView recycler) {
+        this.hostRecycler = recycler;
+    }
+
+    private boolean isLayouting() {
+        RecyclerView recycler = hostRecycler;
+        return recycler != null && recycler.isComputingLayout();
+    }
+
+    /** 普通 notifyDataSetChanged 的安全版：布局期排到布局之后，避免把刷新塞进 layout 里。 */
+    private void notifyDataSetChangedSafe() {
+        RecyclerView recycler = hostRecycler;
+        if (isLayouting()) {
+            recycler.post(this::notifyDataSetChanged);
+            return;
+        }
+        notifyDataSetChanged();
     }
 
     public void setType(int type) {
         int oldViewType = getViewType();
         this.type = type;
-        if (oldViewType != getViewType()) notifyDataSetChanged();
+        if (oldViewType != getViewType()) notifyDataSetChangedSafe();
         else notifyItemRangeChanged(0, getItemCount());
     }
 
@@ -83,7 +117,7 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
             if (matchGroup && matchKeyword) mItems.add(site);
         }
         displayLimit = Integer.MAX_VALUE;
-        notifyDataSetChanged();
+        notifyDataSetChangedSafe();
     }
 
     public void selectAll() {
@@ -173,7 +207,8 @@ public class SiteAdapter extends RecyclerView.Adapter<SiteAdapter.ViewHolder> {
     }
 
     private boolean setLongListener(Site item) {
-        if (type == 0 && (item.isFile() || item.isIdjPlugin()) && listener instanceof OnDeleteListener) {
+        // 网址站的长按也要进到这里：它复用同一个回调打开「站点设置」弹窗（见 SiteDialog.onDelete）。
+        if (type == 0 && (item.isFile() || item.isIdjPlugin() || item.isHikerSite() || com.fongmi.android.tv.web.WebSiteStore.isWebSite(item)) && listener instanceof OnDeleteListener) {
             ((OnDeleteListener) listener).onDelete(item);
             return true;
         }

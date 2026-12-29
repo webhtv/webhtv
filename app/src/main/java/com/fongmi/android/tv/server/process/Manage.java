@@ -23,6 +23,7 @@ import com.fongmi.android.tv.lanmesh.LanMeshService;
 import com.fongmi.android.tv.lanmesh.LanMeshSettings;
 import com.fongmi.android.tv.lanmesh.LanMeshSyncManager;
 import com.fongmi.android.tv.remote.RemoteStore;
+import com.fongmi.android.tv.server.LanAccess;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.service.ManageService;
@@ -78,6 +79,8 @@ public class Manage implements Process {
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
+        Response lanDenied = LanAccess.deny(session);
+        if (lanDenied != null) return lanDenied;
         try {
             ManageService.touch();
             // 先于通用 forward 拦截：带 target 的请求也不能把导入改道或跳过本机校验。

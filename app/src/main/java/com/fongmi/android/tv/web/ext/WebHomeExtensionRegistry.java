@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.web.ext;
 
+import com.fongmi.android.tv.web.WebSiteStore;
+
 import android.content.SharedPreferences;
 import android.text.TextUtils;
 
@@ -23,7 +25,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,7 +43,7 @@ public class WebHomeExtensionRegistry {
     private static final String BUILTIN_ADBLOCK_MARKER = "_FM_AD_KEYS";
     private static final String BUILTIN_SNIFFER_MARKER = "fm_sniffer_v3";
     private static final String BUILTIN_ADBLOCK_VERSION = "3.51.6";
-    private static final String BUILTIN_SNIFFER_VERSION = "3.11.0";
+    private static final String BUILTIN_SNIFFER_VERSION = "3.11.1";
 
     private final Map<String, List<WebHomeExtension>> ready;
     private final Map<String, WebHomeExtension> installed;
@@ -90,6 +91,20 @@ public class WebHomeExtensionRegistry {
             // 不清 installed/states：设置页在站点首页为空时也要能列出已加载的配置脚本。
             event("sources updated");
         }
+    }
+
+    /**
+     * 这个站点这次 prepare 会不会真的装载出脚本。
+     *
+     * <p>进页面前要据此决定「等脚本装好再 loadUrl」还是「直接进、脚本随后补」：
+     * 没有可装载的东西时不值得等。
+     */
+    public boolean willLoad(Site site) {
+        if (!Setting.isWebHomeExtension()) return false;
+        String siteKey = site == null ? "" : site.getKey();
+        boolean hasSite = !TextUtils.isEmpty(siteKey);
+        return hasGlobalSources() || WebHomeExtensionSourceStore.enabledCount() > 0
+                || (hasSite && !isEmpty(site.getExtensions())) || hasBuiltinExtensions();
     }
 
     public void prepare(Site site, Runnable callback) {
@@ -221,8 +236,11 @@ public class WebHomeExtensionRegistry {
         rememberInstalled(all);
 
         List<WebHomeExtension> matched = new ArrayList<>();
+        // 本轮之前就已经在同一站点注入成功的项：重新装载时保留它们的「已注入」状态。
+        Set<String> keepInjected = new HashSet<>();
         for (WebHomeExtension extension : dedupe(all)) {
             State state = state(extension.getId());
+            String previousKey = state.siteKey;
             state.siteKey = siteKey;
             if (!extension.matches(siteKey)) {
                 state.status = "unmatched";
@@ -230,16 +248,30 @@ public class WebHomeExtensionRegistry {
             } else if (!isExtensionEnabled(extension)) {
                 state.status = "disabled";
                 state.reason = "";
+            } else if (!extension.hasExecutableCode()) {
+                // 占位/截断的脚本（例如只剩一行注释）注入等于没注入：不注入，并把原因写进状态。
+                state.status = "skipped";
+                state.reason = "脚本仅 " + extension.getScriptSize() + " 字节，没有可执行内容（疑似占位或文件损坏）";
+                SpiderDebug.log("webhome-ext", "extension skipped id=%s bytes=%s", extension.getId(), extension.getScriptSize());
             } else {
                 matched.add(extension);
-                state.status = "matched";
-                state.reason = "";
+                boolean alreadyInjected = !TextUtils.isEmpty(siteKey) && "injected".equals(state.status)
+                        && TextUtils.equals(previousKey, siteKey);
+                if (alreadyInjected) {
+                    keepInjected.add(extension.getId());
+                } else {
+                    state.status = "matched";
+                    state.reason = "";
+                }
             }
         }
 
         List<WebHomeExtension> resolved = resolveDependencies(matched);
         for (WebHomeExtension extension : resolved) {
             State state = state(extension.getId());
+            // 同一站点在本轮已经真的注入过，就保留「已注入」：prepare 只是重新装载，
+            // 反复盖回「待注入」会让设置页永远显示一个不成立的状态。
+            if (keepInjected.contains(extension.getId())) continue;
             state.status = "ready";
             state.reason = "";
         }
@@ -304,14 +336,14 @@ public class WebHomeExtensionRegistry {
      */
     private List<WebHomeExtension> loadBuiltinExtensions(List<WebHomeExtension> configured) {
         List<WebHomeExtension> result = new ArrayList<>();
-        if (Setting.isWebHomeAdblock() && !hasConfiguredExtension(configured, BUILTIN_ADBLOCK_ID, "adblock", BUILTIN_ADBLOCK_MARKER)) {
+        if (WebSiteStore.activeAdblock(Setting.isWebHomeAdblock()) && !hasConfiguredExtension(configured, BUILTIN_ADBLOCK_MARKER)) {
             WebHomeExtension extension = WebHomeExtension.builtin(BUILTIN_ADBLOCK_ID, "WebHome 广告过滤（内置）", BUILTIN_ADBLOCK_VERSION, WebHomeExtension.RUN_AT_START, BUILTIN_ADBLOCK_ASSET);
             if (extension != null) {
                 result.add(extension);
                 SpiderDebug.log("webhome-ext", "builtin adblock used");
             }
         }
-        if (Setting.isWebHomeSniffer() && !hasConfiguredExtension(configured, BUILTIN_SNIFFER_ID, "sniffer", BUILTIN_SNIFFER_MARKER)) {
+        if (Setting.isWebHomeSniffer() && !hasConfiguredExtension(configured, BUILTIN_SNIFFER_MARKER)) {
             WebHomeExtension extension = WebHomeExtension.builtin(BUILTIN_SNIFFER_ID, "WebHome 媒体嗅探（内置）", BUILTIN_SNIFFER_VERSION, WebHomeExtension.RUN_AT_START, BUILTIN_SNIFFER_ASSET);
             if (extension != null) {
                 result.add(extension);
@@ -321,20 +353,23 @@ public class WebHomeExtensionRegistry {
         return result;
     }
 
-    private boolean hasConfiguredExtension(List<WebHomeExtension> configured, String id, String keyword, String marker) {
+    /**
+     * 配置里是否已经有一份「真的能用」的同款脚本。
+     *
+     * <p>只认脚本内容里的特征串：按 id 或文件名相同就判「已有」会把占位/截断的空壳文件算进来，
+     * 从而把能用的内置脚本顶掉（表现为配置这条路嗅探/过滤完全不生效）。
+     */
+    private boolean hasConfiguredExtension(List<WebHomeExtension> configured, String marker) {
         for (WebHomeExtension extension : configured) {
             if (extension == null) continue;
-            String extId = extension.getId() == null ? "" : extension.getId().toLowerCase(Locale.ROOT);
-            String source = extension.getSourceUrl() == null ? "" : extension.getSourceUrl().toLowerCase(Locale.ROOT);
-            if (extId.equals(id) || extId.contains(keyword)) return true;
-            if (source.contains(id) || source.contains(keyword)) return true;
+            if (!extension.hasExecutableCode()) continue;
             if (extension.containsScript(marker)) return true;
         }
         return false;
     }
 
     private boolean hasBuiltinExtensions() {
-        return Setting.isWebHomeAdblock() || Setting.isWebHomeSniffer();
+        return WebSiteStore.activeAdblock(Setting.isWebHomeAdblock()) || WebSiteStore.activeSniffer(Setting.isWebHomeSniffer());
     }
 
     private void loadElement(List<WebHomeExtension> result, JsonElement element, String siteKey, String baseUrl, boolean siteScoped, boolean defaultEnabled, Order order) {

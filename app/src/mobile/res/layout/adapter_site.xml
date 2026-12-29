@@ -51,6 +51,17 @@
         app:tint="?attr/colorPrimary" />
 
     <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/webEdit"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/web_site_edit_title"
+        android:src="@drawable/ic_site_web"
+        android:visibility="gone"
+        app:tint="?attr/colorPrimary" />
+
+    <androidx.appcompat.widget.AppCompatImageView
         android:id="@+id/delete"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

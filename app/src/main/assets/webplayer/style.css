@@ -374,7 +374,27 @@ select:focus, input:focus { border-color: var(--accent-on); }
 .player-lines { padding: 8px 12px 0; display: flex; gap: 8px; flex-wrap: wrap; overflow: auto; flex: none; max-height: 18vh; }
 .chip.group-chip { border-style: dashed; }
 
-.loading { position: fixed; right: 14px; bottom: 14px; background: var(--panel); border: 1px solid var(--line); padding: 7px 12px; border-radius: 6px; color: var(--dim); font-size: 12px; z-index: 30; }
+/* 加载中：屏幕正中一个转圈。原来是一个右下角的「加载中…」文字块，和 App 端的加载提示
+   位置不一致；现在两端都只在中间转，成功/失败这类文字反馈仍走底部 banner。 */
+.loading {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 32px;
+    height: 32px;
+    margin: -16px 0 0 -16px;
+    z-index: 30;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, .16);
+    border-top-color: var(--accent-on);
+    animation: loading-spin .8s linear infinite;
+    pointer-events: none;
+}
+
+@keyframes loading-spin {
+    to { transform: rotate(360deg); }
+}
 .link-box { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30; width: min(92%, 640px); padding: 14px 16px; border-radius: 12px; background: rgba(10, 14, 22, .94); border: 1px solid rgba(255,255,255,.14); color: #dbe3ef; font-size: 13px; }
 .link-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .link-meta { margin: 0 0 8px; color: #9fb3c8; font-size: 12px; line-height: 1.5; word-break: break-all; }
@@ -440,6 +460,9 @@ select:focus, input:focus { border-color: var(--accent-on); }
     font-weight: 600;
 }
 .webhome-actions { display: flex; gap: 6px; flex: none; }
+/* 海阔视图里没有网页抓取这套动作（刷新/m3u8/嗅探/剧集/新窗/关闭），整排隐藏。
+   标题也不用留：顶部站点按钮已经显示当前站点，占一行只白掉高度。 */
+.webhome.hiker-mode .webhome-head { display: none; }
 .webhome-actions .ghost { padding: 4px 8px; font-size: 12px; white-space: nowrap; }
 .webhome-filter { width: 96px; height: 24px; padding: 2px 6px; border: 1px solid rgba(255,255,255,.22); border-radius: 5px; background: rgba(255,255,255,.06); color: #e6edf5; font-size: 12px; outline: none; }
 .webhome-filter:focus { border-color: #5aa9ff; background: rgba(255,255,255,.1); }

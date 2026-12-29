@@ -586,30 +586,153 @@ function listFile(path = '') {
         .always(hideLoading);
 }
 
+/** 待上传列表：{file,name}，name 是相对路径（目录上传时带目录，单文件就是文件名）。可反复添加。 */
+let pendingUploads = [];
+/** 待上传列表是不是从「上传目录」进来的（决定「添加」点哪个选择器）。 */
+let uploadQueueFolder = false;
+/** 安卓上没有目录选择时，暂存「多选文件 → 放进新建目录」的文件列表。 */
+let pendingFolderName = null;
+
 function uploadFile() { if (ensureTarget()) $('#file_uploader').click(); }
-function onFileSelected() {
-    const files = $('#file_uploader')[0].files;
-    if (!files.length) return;
-    $('#uploadTipContent').text(Array.from(files).map(f => f.name).join(', '));
-    openDialog('uploadTip');
+function uploadFolder() { if (ensureTarget()) $('#folder_uploader').click(); }
+
+function collectUploads(list, folder) {
+    return Array.from(list || []).map(file => ({
+        file,
+        name: folder ? (file.webkitRelativePath || file.name) : file.name
+    }));
 }
 
-function confirmUpload(yes) {
-    closeDialog('uploadTip');
-    if (yes !== 1) return;
-    const files = $('#file_uploader')[0].files;
-    if (!files.length) return;
-    const formData = new FormData();
-    formData.append('path', currentRoot);
+function onFileSelected() {
+    const entries = collectUploads($('#file_uploader')[0].files, false);
+    // 选完立刻清空：同名文件再次选择时 onchange 不会触发，File 对象已经拿在 entries 里了。
+    $('#file_uploader').val('');
+    appendUploads(entries, false);
+}
+
+/**
+ * 系统文件选择器只能单选时的兜底：选中的文件先进入待上传列表，不立刻上传。
+ * 用户可以反复点「添加」把文件攒起来，最后一次性按顺序上传。
+ */
+function appendUploads(entries, folder) {
+    if (!entries.length) return;
+    if (!pendingUploads.length) uploadQueueFolder = folder;
+    entries.forEach(entry => pendingUploads.push(entry));
+    renderUploadQueue();
+    if (!$('#uploadQueue').is(':visible')) openDialog('uploadQueue');
+}
+
+function renderUploadQueue() {
+    $('#uploadQueueInfo').text(pendingUploads.length ? `共 ${pendingUploads.length} 个文件` : '还没有选择文件');
+    $('#uploadQueueList').html(pendingUploads.map((entry, index) => `
+        <div class="upload-queue-row">
+            <span class="upload-queue-name" title="${escHtml(entry.name)}">${escHtml(entry.name)}</span>
+            <span class="upload-queue-size">${formatFileSize(entry.file.size, false)}</span>
+            <button class="file-action" type="button" onclick="removeUpload(${index})">移除</button>
+        </div>`).join(''));
+}
+
+function removeUpload(index) {
+    pendingUploads.splice(index, 1);
+    if (!pendingUploads.length) uploadQueueFolder = false;
+    renderUploadQueue();
+}
+
+function uploadQueueAdd() {
+    $(uploadQueueFolder ? '#folder_uploader' : '#file_uploader').click();
+}
+
+function uploadQueueClear() {
+    pendingUploads = [];
+    uploadQueueFolder = false;
+    renderUploadQueue();
+}
+
+function uploadQueueCancel() {
+    uploadQueueClear();
+    closeDialog('uploadQueue');
+}
+
+function uploadQueueStart() {
+    if (!pendingUploads.length) { warnToast('还没有选择文件'); return; }
+    const entries = pendingUploads.slice();
+    uploadQueueClear();
+    closeDialog('uploadQueue');
+    uploadSequentially(entries);
+}
+
+function onFolderSelected() {
+    const entries = collectUploads($('#folder_uploader')[0].files, true);
+    $('#folder_uploader').val('');
+    if (!entries.length) return;
+    // 电脑浏览器：webkitdirectory 会带上相对路径，按原目录树进待上传列表。
+    if (entries[0].name.includes('/')) {
+        appendUploads(entries, true);
+        return;
+    }
+    // 安卓浏览器不支持选目录（webkitdirectory 被忽略，拿不到相对路径），选择器退化成多选文件。
+    // 这时不报错，改为「多选文件放进一个新建目录」：手机上多选照片/视频后填个目录名即可，同样能形成目录。
+    pendingFolderName = entries;
+    $('#uploadFolderNameTip').text(`已选 ${entries.length} 个文件，将放进新目录`);
+    $('#uploadFolderNameContent').val(defaultUploadFolderName());
+    openDialog('uploadFolderName');
+}
+
+function defaultUploadFolderName() {
+    const now = new Date();
+    const pad = value => String(value).padStart(2, '0');
+    return '上传-' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes());
+}
+
+function cleanFolderName(name) {
+    return String(name || '').replace(/[\\/]/g, '').replace(/^\s*\.+\s*/, '').trim();
+}
+
+function confirmUploadFolderName(yes) {
+    closeDialog('uploadFolderName');
+    const entries = pendingFolderName;
+    pendingFolderName = null;
+    if (yes !== 1 || !entries) return;
+    const folder = cleanFolderName($('#uploadFolderNameContent').val());
+    if (!folder) { warnToast('请输入目录名称'); return; }
+    uploadSequentially(entries.map(entry => ({ file: entry.file, name: folder + '/' + entry.file.name })));
+}
+
+/**
+ * 一个文件一条请求，逐个上传。
+ *
+ * <p>不用一条 multipart 塞多文件：NanoHTTPD 2.3.1 解析多文件时会把后续字段名追加上全局计数
+ * （files-0/files-11/files-22），后端只能靠文件名回填，任一处对不上就整批失败、且看不出是哪个文件；
+ * 单文件请求没有这层歧义，失败也能精确到文件名。整目录上传时文件名带上相对路径，
+ * 后端按目录逐级创建。</p>
+ */
+function uploadSequentially(entries) {
     const remote = mode === 'remote' && !!target;
-    if (blockOfflineRemote(remote ? '/manage/remote/upload' : '/upload', remote ? { target } : {})) return;
-    if (remote) formData.append('target', target);
-    Array.from(files).forEach((file, index) => formData.append('files-' + index, file));
+    const url = remote ? '/manage/remote/upload' : '/upload';
+    if (blockOfflineRemote(url, remote ? { target } : {})) return;
     showLoading();
-    $.ajax({ url: remote ? '/manage/remote/upload' : '/upload', type: 'post', data: formData, processData: false, contentType: false, timeout: UPLOAD_TIMEOUT })
-        .done(() => listFile(currentRoot))
-        .fail((xhr, status) => warnToast(requestError(xhr, status, '上传失败')))
-        .always(() => { $('#file_uploader').val(''); hideLoading(); });
+    let index = 0;
+    const failed = [];
+    const next = () => {
+        if (index >= entries.length) {
+            $('#loadingText').text('');
+            hideLoading();
+            if (failed.length) warnToast('上传失败 ' + failed.length + ' 个：' + failed.slice(0, 3).join('、') + (failed.length > 3 ? ' 等' : ''));
+            listFile(currentRoot);
+            return;
+        }
+        const entry = entries[index++];
+        $('#loadingText').text('上传 ' + index + '/' + entries.length + '：' + entry.name.split('/').pop());
+        const formData = new FormData();
+        formData.append('path', currentRoot);
+        if (remote) formData.append('target', target);
+        // 第三个参数是 part 的文件名：目录上传时就是带目录的相对路径，后端据此还原目录树。
+        formData.append('files-0', entry.file, entry.name);
+        $.ajax({ url, type: 'post', data: formData, processData: false, contentType: false, timeout: UPLOAD_TIMEOUT })
+            .done(() => next())
+            .fail(() => { failed.push(entry.name); next(); });
+    };
+    next();
 }
 
 function showNewFolderDialog() { if (ensureTarget()) openDialog('newFolder'); }

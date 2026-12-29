@@ -17,14 +17,6 @@
         app:showAsAction="always" />
 
     <item
-        android:id="@+id/web_home_fullscreen"
-        android:icon="@drawable/ic_control_fullscreen"
-        android:title="@string/play_fullscreen"
-        android:visible="false"
-        app:iconTint="@color/white"
-        app:showAsAction="always" />
-
-    <item
         android:id="@+id/more_actions"
         android:icon="@drawable/ic_action_more_vert"
         android:title="@string/control_other"

@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.server.process;
 
+import com.fongmi.android.tv.server.LanAccess;
+
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
@@ -40,16 +42,21 @@ public class PlaybackProgressApi implements Process {
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
         if (session.getMethod() == NanoHTTPD.Method.OPTIONS) return cors(json(Response.Status.NO_CONTENT, ""), session);
         if (session.getMethod() != NanoHTTPD.Method.POST) return cors(error(Response.Status.METHOD_NOT_ALLOWED, 405, "只支持 POST"), session);
-        if (!ViewingRecordSyncStore.isEnabled()) return cors(error(Response.Status.FORBIDDEN, 403, "观影记录同步未开启"), session);
-        if (!ViewingRecordSyncStore.isLocalWriteEnabled()) return cors(error(Response.Status.FORBIDDEN, 403, "本机 API 修改未开启"), session);
+        // 时序：先判来源。本机自己调进来不受「观影记录同步」「本机 API 修改」两个开关约束——
+        // 这两个开关是给远程设备用的；下面的写入分支按同一结论选入口。
+        boolean localOrigin = LanAccess.isLocalOrigin(session.getRemoteIpAddress());
+        if (!localOrigin) {
+            if (!ViewingRecordSyncStore.isEnabled()) return cors(error(Response.Status.FORBIDDEN, 403, "观影记录同步未开启"), session);
+            if (!ViewingRecordSyncStore.isLocalWriteEnabled()) return cors(error(Response.Status.FORBIDDEN, 403, "本机 API 修改未开启"), session);
+        }
         if (Setting.isIncognito()) return cors(error(Response.Status.FORBIDDEN, 403, "隐身模式不允许写入"), session);
         try {
             String body = readBody(session, files);
             if (TextUtils.isEmpty(body)) body = session.getParms().get("body");
             if (TextUtils.isEmpty(body)) return cors(error(Response.Status.BAD_REQUEST, 400, "请求体不能为空"), session);
-            if (url.endsWith("/delete")) return cors(deleteBatch(body), session);
-            if (url.endsWith("/batch")) return cors(writeBatch(body), session);
-            return cors(writeOne(body), session);
+            if (url.endsWith("/delete")) return cors(deleteBatch(body, localOrigin), session);
+            if (url.endsWith("/batch")) return cors(writeBatch(body, localOrigin), session);
+            return cors(writeOne(body, localOrigin), session);
         } catch (IllegalArgumentException e) {
             return cors(error(Response.Status.BAD_REQUEST, 400, e.getMessage()), session);
         } catch (Throwable e) {
@@ -86,24 +93,31 @@ public class PlaybackProgressApi implements Process {
         }
     }
 
-    private Response writeOne(String body) {
-        PlaybackProgressApplyResult result = PlaybackProgressWriter.applyFromLocalApi(PlaybackProgressInput.fromJson(body));
+    private Response writeOne(String body, boolean localOrigin) {
+        PlaybackProgressInput input = PlaybackProgressInput.fromJson(body);
+        PlaybackProgressApplyResult result = localOrigin
+                ? PlaybackProgressWriter.applyFromLocalOrigin(input)
+                : PlaybackProgressWriter.applyFromLocalApi(input);
         SpiderDebug.log("playback-progress-api", "single action=%s key=%s success=%s", result.action, result.historyKey, result.success);
         return json(result.success ? Response.Status.OK : Response.Status.BAD_REQUEST, App.gson().toJson(result));
     }
 
-    private Response writeBatch(String body) {
+    private Response writeBatch(String body, boolean localOrigin) {
         List<PlaybackProgressInput> inputs = PlaybackProgressInput.listFromJson(body);
         if (inputs.isEmpty()) return error(Response.Status.BAD_REQUEST, 400, "items不能为空");
-        PlaybackProgressBatchResult result = PlaybackProgressWriter.applyFromLocalApi(inputs);
+        PlaybackProgressBatchResult result = localOrigin
+                ? PlaybackProgressWriter.applyFromLocalOrigin(inputs)
+                : PlaybackProgressWriter.applyFromLocalApi(inputs);
         SpiderDebug.log("playback-progress-api", "batch total=%s applied=%s skipped=%s failed=%s", result.total, result.applied, result.skipped, result.failed);
         return json(Response.Status.OK, App.gson().toJson(result));
     }
 
-    private Response deleteBatch(String body) {
+    private Response deleteBatch(String body, boolean localOrigin) {
         List<PlaybackProgressDeleteInput> inputs = PlaybackProgressDeleteInput.listFromJson(body);
         if (inputs.isEmpty()) return error(Response.Status.BAD_REQUEST, 400, "items不能为空");
-        PlaybackProgressBatchResult result = PlaybackProgressWriter.deleteFromLocalApi(inputs);
+        PlaybackProgressBatchResult result = localOrigin
+                ? PlaybackProgressWriter.deleteFromLocalOrigin(inputs)
+                : PlaybackProgressWriter.deleteFromLocalApi(inputs);
         SpiderDebug.log("playback-progress-api", "delete total=%s applied=%s deleted=%s skipped=%s failed=%s", result.total, result.applied, result.deleted, result.skipped, result.failed);
         return json(Response.Status.OK, App.gson().toJson(result));
     }

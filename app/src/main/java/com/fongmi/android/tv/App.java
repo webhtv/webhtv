@@ -300,6 +300,10 @@ public class App extends Application implements Application.ActivityLifecycleCal
         // 主进程先把日志开关恢复：端口选择与绑定失败都发生在 Server.start() 里面，
         // 而 restoreEnabled() 原本排在它后面，导致启动期这批日志被整段丢弃——排查时看不到。
         if (Server.isPublicProcess()) {
+            // 已下线的「海阔视图全屏」开关：键还留在旧设备上，启动时清一次（幂等）。
+            com.fongmi.android.tv.setting.Setting.purgeHikerViewFullscreen();
+            // 已下线的「WebHome 主页全屏」开关，同上（幂等）。
+            com.fongmi.android.tv.setting.Setting.purgeWebHomeFullscreen();
             DebugLogStore.restoreEnabled();
             // 版本指纹写在服务启动之前：任何一份日志开头都自带 tag 与提交短哈希，
             // 排查时不必再靠"版本号对不对"来回确认装的是哪个包。

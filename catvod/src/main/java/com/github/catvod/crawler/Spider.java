@@ -65,6 +65,14 @@ public abstract class Spider {
         return "";
     }
 
+    /**
+     * 某一条线路的剧集：详情里只给线路名、剧集按需取时用（海阔这类每条线路都要再点一次 chip 重跑页面的规则）。
+     * 默认没有这个能力，返回空串；宿主只在详情里那条线路没有任何剧集时才会调它。
+     */
+    public String lineContent(String vodId, String flag) throws Exception {
+        return "";
+    }
+
     public String detailContent(List<String> ids) throws Exception {
         return "";
     }

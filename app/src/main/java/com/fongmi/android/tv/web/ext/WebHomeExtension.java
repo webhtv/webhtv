@@ -92,6 +92,9 @@ public class WebHomeExtension {
      * 内置扩展：脚本从 APK assets 的密文资源读取，运行时解密，不依赖网络和站点配置。
      * 外部配置里存在同 id 或同特征脚本时，注册表会跳过内置版本，让外部配置覆盖。
      */
+    /** 内置脚本不服务的站点：Nostr 站点不需要广告过滤/媒体嗅探，与外部配置的排除项保持一致。 */
+    private static final String BUILTIN_EXCLUDE_KEY = "^Nostr$";
+
     public static WebHomeExtension builtin(String id, String name, String version, String runAt, String assetPath) {
         String code = readAsset(assetPath);
         if (TextUtils.isEmpty(code)) return null;
@@ -104,8 +107,30 @@ public class WebHomeExtension {
         builder.siteScoped = false;
         builder.remote = false;
         builder.order = 0;
+        // 与外部配置同一套匹配语义：对所有站点生效，但 key 为 Nostr 的站点除外。
+        builder.cspKeyRegex = List.of(".*");
+        builder.excludeCspKeyRegex = List.of(BUILTIN_EXCLUDE_KEY);
         builder.scripts.add(code);
         return new WebHomeExtension(builder);
+    }
+
+    /**
+     * 脚本里到底有没有可执行内容：占位或截断的文件（例如只剩一行注释）不含语句标点，
+     * 注入进去等于没注入，不能让它冒充「已有脚本」。
+     */
+    public boolean hasExecutableCode() {
+        for (String script : scripts) {
+            if (script == null || script.isEmpty()) continue;
+            if (script.indexOf('{') >= 0 || script.indexOf('(') >= 0 || script.indexOf(';') >= 0 || script.indexOf('=') >= 0) return true;
+        }
+        return false;
+    }
+
+    /** 脚本总字节数（按字符计），用来在状态里说清「为什么判它无效」。 */
+    public int getScriptSize() {
+        int size = 0;
+        for (String script : scripts) if (script != null) size += script.length();
+        return size;
     }
 
     /** 外部配置里的脚本是否已经包含某个特征串，用于判断内置脚本是否需要兜底。 */

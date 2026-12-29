@@ -20,6 +20,8 @@ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
 
     private final OnClickListener listener;
     private final List<Class> mItems;
+    /** 分类栏最前面要不要补一个「推荐」：站点自己给了首页内容（有 list）时才有意义。 */
+    private boolean homeEnabled = true;
 
     public TypeAdapter(OnClickListener listener) {
         this.listener = listener;
@@ -38,6 +40,19 @@ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
         return type;
     }
 
+    /**
+     * 分类栏首项「推荐」的开关。
+     *
+     * <p>它存在的意义是让「规则只给分类、首页内容单列」的站能回到首页那一屏；海阔这类
+     * 由脚本自己 push 分类的源，首页内容本来就挂在它自己的分类下（第一项通常就叫
+     * 「精选推荐」），再补一个「推荐」就是宿主凭空多造一个分类，和站点自己的分类并排出现。
+     *
+     * @param enabled false 时不再插入首项，分类栏就是规则给的那几项
+     */
+    public void setHomeEnabled(boolean enabled) {
+        this.homeEnabled = enabled;
+    }
+
     public void clear() {
         setItems(Result.empty());
     }
@@ -45,7 +60,7 @@ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
     public void setItems(Result result) {
         mItems.clear();
         mItems.addAll(result.getTypes());
-        if (!result.getList().isEmpty()) mItems.add(0, home());
+        if (homeEnabled && !result.getList().isEmpty()) mItems.add(0, home());
         selectItem(0);
         notifyDataSetChanged();
     }

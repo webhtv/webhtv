@@ -157,6 +157,36 @@ public class LocalFileEndpointBoundaryTest {
 
         assertEquals("inner", Files.readString(new File(root, "docs/中文/inner.srt").toPath()));
     }
+
+    /** 整目录上传：浏览器把 webkitRelativePath（dir/sub/x）当文件名送来，后端要逐级建目录。 */
+    @Test
+    public void uploadingARelativePathCreatesTheFolderTree() throws Exception {
+        File nested = files.newFile("nested.srt");
+        Files.write(nested.toPath(), "deep".getBytes(StandardCharsets.UTF_8));
+
+        local.doResponse(session(Map.of("upload", "MyDir/sub/a.srt", "path", "docs")), "/upload",
+                files(Map.of("upload", nested.getAbsolutePath())));
+
+        assertEquals("deep", Files.readString(new File(root, "docs/MyDir/sub/a.srt").toPath()));
+    }
+
+    /** 目录树里的 zip 是用户自己的文件，不能当上传包摊开（只有直接选中的顶层 zip 才解包）。 */
+    @Test
+    public void nestedZipInsideAFolderUploadIsStoredAsAFile() throws Exception {
+        File archive = files.newFile("pack.zip");
+        try (java.util.zip.ZipOutputStream output = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(archive))) {
+            output.putNextEntry(new java.util.zip.ZipEntry("inner.srt"));
+            output.write("inner".getBytes(StandardCharsets.UTF_8));
+            output.closeEntry();
+        }
+
+        local.doResponse(session(Map.of("upload", "MyDir/pack.zip", "path", "docs")), "/upload",
+                files(Map.of("upload", archive.getAbsolutePath())));
+
+        assertTrue("nested zip must stay a file", new File(root, "docs/MyDir/pack.zip").isFile());
+        assertFalse("nested zip must not be extracted", new File(root, "docs/MyDir/inner.srt").exists());
+    }
+
     private static IHTTPSession session(Map<String, String> parms) {
         Map<String, String> headers = new HashMap<>();
         return (IHTTPSession) Proxy.newProxyInstance(

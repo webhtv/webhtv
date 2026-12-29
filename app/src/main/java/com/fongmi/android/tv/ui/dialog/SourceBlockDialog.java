@@ -29,7 +29,7 @@ public class SourceBlockDialog {
 
     public static void show(Context context, Callback callback) {
         int[] sources = Setting.SOURCE_ALL;
-        String[] names = new String[sources.length + 2];
+        String[] names = new String[sources.length + 3];
         String[] blockedNames = {
                 context.getString(R.string.source_vod_url),
                 context.getString(R.string.source_live_url),
@@ -40,14 +40,18 @@ public class SourceBlockDialog {
                 context.getString(R.string.source_lives_file)
         };
         for (int i = 0; i < blockedNames.length; i++) names[i] = blockedNames[i];
-        // 末两项同样「勾选=屏蔽」，但独立存 idj_*（取反），不进来源屏蔽掩码
-        final int idjIndex = sources.length;
-        final int adultIndex = sources.length + 1;
+        // 末三项同样「勾选=屏蔽」，独立存 hiker_*/idj_*（取反），不进来源屏蔽掩码；
+        // 顺序固定为「海阔小程序 → idj 插件站点 → idj 成人插件」，成人项仍随 idj 勾选压灰。
+        final int hikerIndex = sources.length;
+        final int idjIndex = sources.length + 1;
+        final int adultIndex = sources.length + 2;
+        names[hikerIndex] = context.getString(R.string.source_hiker_sites);
         names[idjIndex] = context.getString(R.string.source_idj_sites);
         names[adultIndex] = context.getString(R.string.source_idj_adult);
         int mask = Setting.getSourceBlockMask();
         boolean[] checked = new boolean[names.length];
         for (int i = 0; i < sources.length; i++) checked[i] = (mask & sources[i]) != 0;
+        checked[hikerIndex] = !Setting.isHikerSitesEnabled();
         checked[idjIndex] = !Setting.isIdjSitesEnabled();
         checked[adultIndex] = !Setting.isIdjAdultAllowed();
 
@@ -91,6 +95,7 @@ public class SourceBlockDialog {
                     int newMask = 0;
                     for (int i = 0; i < sources.length; i++) if (checked[i]) newMask |= sources[i];
                     Setting.putSourceBlockMask(newMask);
+                    Setting.putHikerSitesEnabled(!checked[hikerIndex]);
                     Setting.putIdjSitesEnabled(!checked[idjIndex]);
                     Setting.putIdjAdultAllowed(!checked[adultIndex]);
                     if (callback != null) callback.onConfirm();

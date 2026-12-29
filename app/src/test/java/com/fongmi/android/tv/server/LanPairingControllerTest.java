@@ -106,7 +106,7 @@ public class LanPairingControllerTest {
 
         LanPairingController restarted = controller(memory);
         assertTrue(restarted.isEnabled());
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, restarted.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, restarted.authorize("push", "phone-a", credential));
     }
 
     @Test
@@ -120,7 +120,7 @@ public class LanPairingControllerTest {
         assertFalse(controller.revoke("phone-a"));
 
         LanPairingController restarted = controller(memory);
-        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, restarted.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, restarted.authorize("push", "phone-a", credential));
     }
 
     @Test
@@ -130,9 +130,9 @@ public class LanPairingControllerTest {
         controller.setEnabled(true);
         String credential = controller.pair("phone-a", controller.issuePairingCode());
         controller.setEnabled(false);
-        assertEquals(LanPeerAuthorization.Decision.DISABLED, controller.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.DISABLED, controller.authorize("push", "phone-a", credential));
         controller.setEnabled(true);
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, controller.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, controller.authorize("push", "phone-a", credential));
         assertEquals(1, controller.partners().size());
     }
 
@@ -186,7 +186,7 @@ public class LanPairingControllerTest {
         memory.failWrites = true;
         org.junit.Assert.assertThrows(IllegalStateException.class,
                 () -> controller.pair("phone-a", controller.issuePairingCode()));
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, controller.authorize("push", "phone-a", old, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, controller.authorize("push", "phone-a", old));
     }
 
     @Test
@@ -202,7 +202,7 @@ public class LanPairingControllerTest {
         assertFalse(controller.isEnabled());
         assertFalse(memory.enabled);
         assertEquals(LanPeerAuthorization.Decision.DISABLED,
-                controller(memory).authorize("push", "phone-a", credential, false));
+                controller(memory).authorize("push", "phone-a", credential));
     }
 
     @Test
@@ -245,7 +245,7 @@ public class LanPairingControllerTest {
         LanPairingController restarted = controller(memory);
         assertFalse(restarted.isEnabled());
         assertNull(restarted.issuePairingCode());
-        assertEquals(LanPeerAuthorization.Decision.DISABLED, restarted.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.DISABLED, restarted.authorize("push", "phone-a", credential));
         assertTrue(restarted.partners().isEmpty());
 
         memory.failToggle = false;
@@ -255,7 +255,7 @@ public class LanPairingControllerTest {
         restarted.setEnabled(true);
         LanPairingController recovered = controller(memory);
         assertTrue(recovered.isEnabled());
-        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, recovered.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, recovered.authorize("push", "phone-a", credential));
     }
 
     @Test
@@ -267,7 +267,7 @@ public class LanPairingControllerTest {
         live.setEnabled(false);
         LanPairingController restarted = controller(memory);
         restarted.setEnabled(true);
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, restarted.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, restarted.authorize("push", "phone-a", credential));
         memory.failToggle = true;
         org.junit.Assert.assertThrows(IllegalStateException.class, () -> restarted.setEnabled(false));
         assertFalse(controller(memory).isEnabled());
@@ -310,7 +310,7 @@ public class LanPairingControllerTest {
             assertEquals("", memory.sealedRegistry);
             LanPairingController recovered = controller(memory);
             assertTrue(recovered.isEnabled());
-            assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, recovered.authorize("push", "phone-a", credential, false));
+            assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, recovered.authorize("push", "phone-a", credential));
             assertNotNull(recovered.issuePairingCode());
         }
     }

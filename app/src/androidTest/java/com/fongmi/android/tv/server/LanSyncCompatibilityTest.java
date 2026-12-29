@@ -35,7 +35,7 @@ public class LanSyncCompatibilityTest {
         LanPeers.reset();LanSenderCredentialStore.reset();Server.get().start();long until=SystemClock.elapsedRealtime()+15000;
         while(Server.get().getLanPort()==0&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(50);assertTrue(Server.get().getLanPort()>0);
         base="http://127.0.0.1:"+(Server.get().getLanPort()-LanTlsPolicy.PORT_OFFSET);id=Device.identityUuid();pin=Server.get().getLanFingerprint();
-        LanPeers.get().setEnabled(true);assertTrue(LanClient.pair(base,id,pin,LanPeers.get().issuePairingCode()).success());LanPeerStore.setLocalWriteEnabled(true);
+        LanPeers.get().setEnabled(true);assertTrue(LanClient.pair(base,id,pin,LanPeers.get().issuePairingCode()).success());
     }
     @After public void tearDown() throws Exception {
         if (testDb == null) return;
@@ -54,14 +54,13 @@ public class LanSyncCompatibilityTest {
         try(okhttp3.Response response=pinned().newCall(new Request.Builder().url(tls(LanSyncProtocol.CAPABILITIES_PATH)).headers(headers()).post(RequestBody.create(new byte[0],MediaType.get("text/plain"))).build()).execute()){assertEquals(405,response.code());}
         try(okhttp3.Response response=pinned().newCall(new Request.Builder().url(tls(LanSyncProtocol.CAPABILITIES_PATH)).build()).execute()){assertEquals(403,response.code());}
     }
-    @Test public void unknownIdentityAndLocalWriteDisabledNeverRevealCapabilities()throws Exception{
+    @Test public void unknownIdentityAndRevokedDeviceNeverRevealCapabilities()throws Exception{
         okhttp3.HttpUrl url=tls(LanSyncProtocol.CAPABILITIES_PATH);
         try(okhttp3.Response response=pinned().newCall(new Request.Builder().url(url).headers(Headers.of(LanClientHeaders.of("other-device","A".repeat(43)))).build()).execute()){assertEquals(403,response.code());}
-        LanPeerStore.setLocalWriteEnabled(false);try(okhttp3.Response response=LanClient.newCapabilitiesCall(timeouts,base,id).execute()){assertEquals(403,response.code());}
+        LanPeers.get().revoke(id);try(okhttp3.Response response=LanClient.newCapabilitiesCall(timeouts,base,id).execute()){assertEquals(403,response.code());}
     }
-    @Test public void pausedMappingBodyRechecksRevocationAndLocalWriteBeforeCapture() throws Exception {
+    @Test public void pausedMappingBodyRechecksRevocationBeforeCapture() throws Exception {
         for(boolean revoke : new boolean[]{true,false}) {
-            LanPeerStore.setLocalWriteEnabled(true);
             String sender="paused-mapping-"+revoke;
             String credential=LanPeers.get().pair(sender,LanPeers.get().issuePairingCode());assertNotNull(credential);
             var capture=new LanSyncProtocol.MappingCapture(sender,()->true);
@@ -87,14 +86,14 @@ public class LanSyncCompatibilityTest {
                     String headers="POST /action?do=sync&mode=1&type=keep&force=false HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: "+bytes.length+"\r\n"+LanActionGate.HEADER_DEVICE+": "+sender+"\r\n"+LanActionGate.HEADER_CREDENTIAL+": "+credential+"\r\n\r\n";
                     socket.getOutputStream().write(headers.getBytes(java.nio.charset.StandardCharsets.US_ASCII));socket.getOutputStream().write(bytes,0,split);socket.getOutputStream().flush();
                     assertTrue("production handler must authorize and reach paused parseBody",parsing.await(4,java.util.concurrent.TimeUnit.SECONDS));
-                    if(revoke)assertTrue(LanPeers.get().revoke(sender));else LanPeerStore.setLocalWriteEnabled(false);
+                    if(revoke)assertTrue(LanPeers.get().revoke(sender));else LanPeers.get().setEnabled(false);
                     socket.getOutputStream().write(bytes,split,bytes.length-split);socket.getOutputStream().flush();
                     var reader=new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream(),java.nio.charset.StandardCharsets.US_ASCII));
                     assertTrue("authorization revoked while reading body must deny",reader.readLine().contains("403"));
                 }
                 org.junit.Assert.assertThrows(LanSyncProtocol.ProtocolException.class,capture::result);
                 assertEquals(0,testDb.getHistoryDao().findAll().size());assertEquals(0,testDb.getKeepDao().findAll().size());
-            } finally {listener.stop();handler.stop();LanPeerStore.setLocalWriteEnabled(true);}
+            } finally {listener.stop();handler.stop();}
         }
     }
 

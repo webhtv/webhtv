@@ -57,6 +57,15 @@
     </style>
 
     <style name="Theme.App" parent="Theme.Base" />
+    <!-- 海阔视图专用主题：唯一目的是关掉系统的强制深色（force dark）。
+         targetSdk=28 的应用默认允许系统强制深色，WebView 里的页面会被逐元素反色，
+         表现就是「深色模式下简介/线路/选集的字变黑」而 CSS 里的颜色其实是白的。
+         这个属性是 API 29 起提供、专门给 targetSdk<29 的应用关掉该行为的开关，
+         低版本系统忽略它，不影响原有外观。 -->
+    <style name="Theme.HikerView" parent="Theme.App">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
 
     <style name="Theme.Crash" parent="Theme.Base">
         <item name="android:windowBackground">@color/grey_800</item>

@@ -1162,6 +1162,35 @@
       }
       function selectSource(sourceId) {
         if (app.pending) return;
+        // 这条线路只有名字、没有剧集（源按需给）：和网页一样，切到它才取一次。
+        // 取回来直接替换这条线路的剧集列表，再按常规切线路。
+        var api = nativeApi();
+        var source = array(app.state.sources).filter(function (item) {
+          return text(item && item.sourceId) === text(sourceId);
+        })[0];
+        var items = source && Array.isArray(source.episodes) ? source.episodes : [];
+        var loadLine = !api ? null : (typeof api.vodLine === 'function' ? api.vodLine
+          : (api.vod && typeof api.vod.line === 'function' ? api.vod.line : null));
+        if (source && !items.length && loadLine) {
+          setPending(true);
+          loadLine({ sourceId: text(sourceId) }).then(function (data) {
+            var loaded = data && Array.isArray(data.episodes) ? data.episodes : [];
+            if (loaded.length) source.episodes = loaded;
+            setPending(false);
+            if (!loaded.length) {
+              toast('这条线路暂时取不到剧集');
+              return;
+            }
+            if (!w.EclipseDetailState.selectSource(app.state, sourceId)) return;
+            renderLines();
+            renderEpisodes();
+            focusByData('data-source-id', app.state.sourceId);
+          }).catch(function (error) {
+            setPending(false);
+            toast(error && error.message ? error.message : '线路载入失败');
+          });
+          return;
+        }
         if (!w.EclipseDetailState.selectSource(app.state, sourceId)) return;
         renderLines();
         renderEpisodes();

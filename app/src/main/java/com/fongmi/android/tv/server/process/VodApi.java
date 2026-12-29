@@ -566,6 +566,9 @@ public class VodApi implements Process {
                 item.addProperty("searchable", site.isSearchable() ? 1 : 0);
                 item.addProperty("quickSearch", site.isQuickSearch() ? 1 : 0);
                 item.addProperty("filterable", 1);
+                // 这个站点是海阔小程序源。网页端要据此走海阔视图整页渲染，而不是自己那套列表；
+                // 上面那行 api 指向的是本网关，原始前缀在这里已经看不到了，所以必须显式带出去。
+                if (site.getApi() != null && site.getApi().startsWith("hiker://site/")) item.addProperty("hiker", true);
                 // WebHome 站点不走视频列表，网页端需要知道它应该打开网页首页。
                 item.addProperty("webHome", site.hasHomePage());
                 if (site.hasHomePage()) item.addProperty("homePage", site.getHomePage());

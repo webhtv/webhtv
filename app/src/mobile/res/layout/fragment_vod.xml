@@ -99,6 +99,18 @@
         android:focusableInTouchMode="true"
         android:visibility="gone" />
 
+    <!--
+        海阔视图的内嵌容器：与 homeWeb 同位置、同尺寸，一次只显示一个。
+        以前海阔源只能先显示占位卡再跳到另一个整页 Activity，列表区域被整块换掉，
+        来回跳的割裂感就是这么来的；现在它就是列表区域里的一块 View。
+    -->
+    <FrameLayout
+        android:id="@+id/hikerView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginTop="?attr/actionBarSize"
+        android:visibility="gone" />
+
     <include
         android:id="@+id/progress"
         layout="@layout/view_progress"
@@ -121,10 +133,30 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <!--
+        网址站两态切换：浮在列表区域左下角，与右下角的筛选漏斗同一档尺寸/半透明/边距，
+        右上角会盖住网页自己的功能区，所以改放左边。网页态显示「列表」、列表态显示「地球」，
+        只在网址站上出现。
+    -->
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/webMode"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:alpha="0.72"
+        android:layout_margin="16dp"
+        android:visibility="gone"
+        app:backgroundTint="?attr/colorSecondaryContainer"
+        app:layout_anchor="@id/pager"
+        app:layout_anchorGravity="start|bottom"
+        app:layout_behavior="com.fongmi.android.tv.ui.custom.CustomFabBehavior"
+        app:srcCompat="@drawable/ic_web_mode_list"
+        app:tint="?attr/colorOnSecondaryContainer" />
+
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/filter"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:alpha="0.72"
         android:layout_margin="16dp"
         android:visibility="gone"
         app:backgroundTint="?attr/colorSecondaryContainer"
@@ -139,6 +171,7 @@
         android:id="@+id/link"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:alpha="0.72"
         android:layout_margin="16dp"
         app:backgroundTint="?attr/colorSecondaryContainer"
         app:layout_anchor="@id/pager"
@@ -152,6 +185,7 @@
         android:id="@+id/top"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:alpha="0.72"
         android:layout_margin="16dp"
         android:tag="top"
         android:visibility="invisible"

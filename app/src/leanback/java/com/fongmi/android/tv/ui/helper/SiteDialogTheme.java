@@ -49,6 +49,14 @@ public final class SiteDialogTheme {
         button.setBackground(groupButton(button.getContext(), tokens));
     }
 
+    /** 动作列里的文本按钮（如「网址站」）与图标按钮同一套前景色与焦点底色。 */
+    public static void applyTextAction(TextView action) {
+        if (action == null) return;
+        ThemeTokens tokens = ThemeController.current();
+        action.setTextColor(textColors(tokens));
+        action.setBackground(actionBackground(action.getContext(), tokens));
+    }
+
     public static void applyAction(ImageView action) {
         if (action == null) return;
         ThemeTokens tokens = ThemeController.current();

@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.server.process;
 
+import com.fongmi.android.tv.server.LanAccess;
+
 import android.app.Activity;
 import android.content.Context;
 import android.media.AudioManager;
@@ -69,23 +71,12 @@ public class Voice implements Process {
      * <p>局域网接收关闭时，配对设备的令牌一律不认（等于把外部语音入口关掉），但本机回环不受影响。
      */
     private boolean authorized(IHTTPSession session, Map<String, String> params) {
-        if (isLoopback(session)) return true;
+        // 时序：本机（回环或本机网卡地址）最先放行，令牌判定不参与。
+        if (LanAccess.isLocalOrigin(session.getRemoteIpAddress())) return true;
         String device = params.get("device");
         String token = params.get("token");
         if (!TextUtils.isEmpty(device) && LanPeers.get().isEnabled() && VoiceDeviceTokens.matches(device, token)) return true;
         return ServerToken.matches(token);
-    }
-
-    /** 只接受 IP 字面量，避免主机名经 DNS 解析拿到回环权限。 */
-    private static boolean isLoopback(IHTTPSession session) {
-        String address = session.getRemoteIpAddress();
-        if (address == null) return false;
-        if (!address.matches("[0-9A-Fa-f:.\\[\\]]+")) return false;
-        try {
-            return java.net.InetAddress.getByName(address).isLoopbackAddress();
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     /**

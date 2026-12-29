@@ -417,6 +417,15 @@ public class Site implements Parcelable {
         return isIdjPlugin() ? getKey().substring(4) : "";
     }
 
+    /** 海阔小程序站点：key 形如 HIKER_&lt;规则id&gt;，由 HikerSiteStore 生成。 */
+    public boolean isHikerSite() {
+        return getKey() != null && getKey().startsWith("HIKER_") && getKey().length() > 6;
+    }
+
+    public String getHikerSiteId() {
+        return isHikerSite() ? getKey().substring(6) : "";
+    }
+
     public String getFileType() {
         if (!isFile()) return "";
         String raw = getKey().substring(0, getKey().length() - 5);

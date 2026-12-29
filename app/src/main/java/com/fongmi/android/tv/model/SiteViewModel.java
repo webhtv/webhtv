@@ -220,7 +220,7 @@ public class SiteViewModel extends ViewModel {
         if (old != null) old.cancel(true);
         String siteKey = site == null ? "" : site.getKey();
         FluentFuture<Result> future = FluentFuture.from(Task.executor().submit(() -> homeLoader.load(site)))
-                .withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+                .withTimeout(Constant.timeoutOf(siteKey), TimeUnit.MILLISECONDS, Task.scheduler());
         futures.put(TaskType.RESULT, future);
         future.addCallback(Task.callback(
                 value -> {
@@ -252,7 +252,7 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void categoryContent(String key, String tid, String page, boolean filter, HashMap<String, String> extend) {
-        execute(TaskType.RESULT, result, () -> SiteApi.categoryContent(key, tid, page, filter, extend), null, null, true);
+        execute(TaskType.RESULT, result, () -> SiteApi.categoryContent(key, tid, page, filter, extend), null, null, true, Constant.timeoutOf(key));
     }
 
     public void action(String key, String act) {
@@ -264,7 +264,7 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void detailContent(String key, String id, boolean refresh) {
-        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id, refresh), null, null, true);
+        execute(TaskType.RESULT, result, () -> SiteApi.detailContent(key, id, refresh), null, null, true, Constant.timeoutOf(key));
     }
 
     public void cancelDetailContent() {
@@ -598,7 +598,7 @@ public class SiteViewModel extends ViewModel {
                 call = submitTimed(executor, () -> {
                     SiteApi.prepareSpider(site);
                     return null;
-                }, SearchTask.create(site, keyword, quick), Constant.TIMEOUT_SEARCH, startedAt);
+                }, SearchTask.create(site, keyword, quick), Constant.timeoutOf(site.getKey(), Constant.TIMEOUT_SEARCH), startedAt);
             } catch (RejectedExecutionException e) {
                 // 与 onCleared()/换代 的竞态：执行器已终止，这个源按"没出结果"记账即可。
                 SpiderDebug.log("search", "source rejected site=%s", site.getName());
@@ -661,12 +661,24 @@ public class SiteViewModel extends ViewModel {
 
     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
                          Consumer<Result> onSuccess, Consumer<Throwable> onError, boolean guardDelivery) {
-        execute(type, liveData, callable, onSuccess, onError, new AtomicLong(0), guardDelivery);
+        execute(type, liveData, callable, onSuccess, onError, new AtomicLong(0), guardDelivery, Constant.TIMEOUT_VOD);
+    }
+
+    private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
+                         Consumer<Result> onSuccess, Consumer<Throwable> onError, boolean guardDelivery,
+                         long timeoutMs) {
+        execute(type, liveData, callable, onSuccess, onError, new AtomicLong(0), guardDelivery, timeoutMs);
     }
 
     private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
                          Consumer<Result> onSuccess, Consumer<Throwable> onError, AtomicLong startedAt,
                          boolean guardDelivery) {
+        execute(type, liveData, callable, onSuccess, onError, startedAt, guardDelivery, Constant.TIMEOUT_VOD);
+    }
+
+    private void execute(TaskType type, MutableLiveData<Result> liveData, Callable<Result> callable,
+                         Consumer<Result> onSuccess, Consumer<Throwable> onError, AtomicLong startedAt,
+                         boolean guardDelivery, long timeoutMs) {
         if (cleared) return;
         AtomicInteger taskId = Objects.requireNonNull(taskIds.get(type));
         int currentId = taskId.incrementAndGet();
@@ -676,7 +688,7 @@ public class SiteViewModel extends ViewModel {
         FluentFuture<Result> future;
         TimedCall call;
         try {
-            call = submitTimed(executor, null, callable, Constant.TIMEOUT_VOD, startedAt);
+            call = submitTimed(executor, null, callable, timeoutMs, startedAt);
             future = call.future;
         } catch (RejectedExecutionException e) {
             // 与 onCleared() 的竞态窗口：执行器已终止，本次请求作废即可。

@@ -1,0 +1,252 @@
+package com.fongmi.android.tv.plugin.hiker;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import com.fongmi.android.tv.App;
+import com.github.catvod.crawler.SpiderDebug;
+
+import java.io.ByteArrayInputStream;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 海阔 {@code fetchCodeByWebView} / {@code executeWebRule} 的无窗口 WebView 实现。
+ *
+ * <p>与 {@code WebHomeHeadlessCapture} 同思路（Application Context 建不挂窗口的 WebView，
+ * 主线程跑、调用线程阻塞等待），区别是本类要按海阔的选项工作：自定义 header、blockRules
+ * 拦截、以及「反复执行 JS 直到返回非空」的 executeWebRule 语义。
+ */
+final class HikerWebCapture {
+
+    private static final String TAG = "hiker-web";
+    private static final int VIRTUAL_WIDTH = 1080;
+    private static final int VIRTUAL_HEIGHT = 1920;
+    private static final String HTML_SCRIPT =
+            "(function(){var d=document.documentElement;return d?d.outerHTML:'';})()";
+
+    private HikerWebCapture() {
+    }
+
+    static String html(String url, Map<String, String> headers, List<String> blockRules, long timeoutMs, String checkJs) {
+        Session session = new Session(url, headers, blockRules, timeoutMs);
+        try {
+            if (!session.open()) return "";
+            if (!TextUtils.isEmpty(checkJs)) {
+                String checked = session.eval(checkJs);
+                // 手册：checkJs 返回空就表示还没就绪，继续等到超时
+                long deadline = System.currentTimeMillis() + Math.max(1000L, timeoutMs);
+                while (TextUtils.isEmpty(checked) && System.currentTimeMillis() < deadline) {
+                    sleep(250L);
+                    checked = session.eval(checkJs);
+                }
+                if (TextUtils.isEmpty(checked)) {
+                    SpiderDebug.log(TAG, "checkJs 超时，放弃取源码 url=%s", safe(url));
+                    return "";
+                }
+            }
+            return session.eval(HTML_SCRIPT);
+        } finally {
+            session.close();
+        }
+    }
+
+    static String eval(String url, Map<String, String> headers, List<String> blockRules, long timeoutMs, String js, long intervalMs) {
+        Session session = new Session(url, headers, blockRules, timeoutMs);
+        try {
+            if (!session.open()) return "";
+            long interval = intervalMs > 0 ? intervalMs : 250L;
+            long deadline = System.currentTimeMillis() + Math.max(1000L, timeoutMs);
+            while (System.currentTimeMillis() < deadline) {
+                String value = session.eval(js);
+                if (!TextUtils.isEmpty(value)) return value;
+                sleep(interval);
+            }
+            SpiderDebug.log(TAG, "executeWebRule 超时 url=%s", safe(url));
+            return "";
+        } finally {
+            session.close();
+        }
+    }
+
+    private static String safe(String url) {
+        return url == null ? "" : (url.length() > 120 ? url.substring(0, 120) : url);
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 一次页面会话：建 WebView、加载、执行 JS、销毁。 */
+    private static final class Session {
+
+        private final String url;
+        private final Map<String, String> headers;
+        private final List<String> blockRules;
+        private final long timeoutMs;
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        private final CountDownLatch loaded = new CountDownLatch(1);
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private WebView webView;
+
+        Session(String url, Map<String, String> headers, List<String> blockRules, long timeoutMs) {
+            this.url = url;
+            this.headers = headers;
+            this.blockRules = blockRules;
+            this.timeoutMs = timeoutMs > 0 ? timeoutMs : 30000L;
+        }
+
+        boolean open() {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                SpiderDebug.log(TAG, "拒绝在主线程加载 url=%s", safe(url));
+                return false;
+            }
+            App.post(() -> {
+                try {
+                    Context context = App.get();
+                    if (context == null) throw new IllegalStateException("no application context");
+                    webView = new WebView(context.getApplicationContext());
+                    webView.measure(android.view.View.MeasureSpec.makeMeasureSpec(VIRTUAL_WIDTH, android.view.View.MeasureSpec.EXACTLY),
+                            android.view.View.MeasureSpec.makeMeasureSpec(VIRTUAL_HEIGHT, android.view.View.MeasureSpec.EXACTLY));
+                    webView.layout(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT);
+                    configure(webView);
+                    if (headers == null || headers.isEmpty()) webView.loadUrl(url);
+                    else webView.loadUrl(url, headers);
+                    SpiderDebug.log(TAG, "load url=%s headers=%d blocks=%d", safe(url),
+                            headers == null ? 0 : headers.size(), blockRules == null ? 0 : blockRules.size());
+                } catch (Throwable e) {
+                    SpiderDebug.log(TAG, "create failed url=%s error=%s", safe(url), e.toString());
+                    loaded.countDown();
+                }
+            });
+            try {
+                if (!loaded.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+                    SpiderDebug.log(TAG, "加载超时 url=%s", safe(url));
+                    return false;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            return true;
+        }
+
+        @SuppressLint("SetJavaScriptEnabled")
+        private void configure(WebView view) {
+            WebSettings settings = view.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setDomStorageEnabled(true);
+            settings.setDatabaseEnabled(true);
+            settings.setLoadWithOverviewMode(true);
+            settings.setUseWideViewPort(true);
+            settings.setBlockNetworkImage(true);
+            settings.setMediaPlaybackRequiresUserGesture(false);
+            view.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                    return false;
+                }
+
+                @Override
+                public void onPageFinished(WebView v, String loadedUrl) {
+                    // 手册默认等页面 DOM 稳定再取，这里留一点渲染时间
+                    handler.postDelayed(loaded::countDown, 900L);
+                }
+
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                    if (blocked(request == null ? null : request.getUrl() == null ? null : request.getUrl().toString())) {
+                        return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                    }
+                    return null;
+                }
+            });
+        }
+
+        private boolean blocked(String target) {
+            if (TextUtils.isEmpty(target) || blockRules == null || blockRules.isEmpty()) return false;
+            for (String rule : blockRules) {
+                if (!TextUtils.isEmpty(rule) && target.contains(rule)) return true;
+            }
+            return false;
+        }
+
+        /** 在页面里同步求值（调用线程阻塞，主线程回调）。 */
+        String eval(String script) {
+            if (TextUtils.isEmpty(script)) return "";
+            final AtomicReference<String> holder = new AtomicReference<>("");
+            final CountDownLatch done = new CountDownLatch(1);
+            final String wrapped = "(function(){try{var r=(" + script + ");"
+                    + "return (typeof r==='string')?r:JSON.stringify(r);}catch(e){return '';}})()";
+            handler.post(() -> {
+                WebView view = webView;
+                if (view == null || closed.get()) {
+                    done.countDown();
+                    return;
+                }
+                try {
+                    view.evaluateJavascript(wrapped, value -> {
+                        holder.set(decode(value));
+                        done.countDown();
+                    });
+                } catch (Throwable e) {
+                    SpiderDebug.log(TAG, "eval failed: %s", e.toString());
+                    done.countDown();
+                }
+            });
+            try {
+                done.await(Math.min(timeoutMs, 15000L), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return holder.get();
+        }
+
+        /** evaluateJavascript 回调给的是 JSON 字面量："abc" / null / 数字。 */
+        private String decode(String raw) {
+            if (raw == null) return "";
+            String value = raw.trim();
+            if (value.isEmpty() || "null".equals(value) || "undefined".equals(value)) return "";
+            if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+                try {
+                    return new org.json.JSONArray("[" + value + "]").getString(0);
+                } catch (Throwable e) {
+                    return value.substring(1, value.length() - 1);
+                }
+            }
+            return value;
+        }
+
+        void close() {
+            if (!closed.compareAndSet(false, true)) return;
+            handler.post(() -> {
+                WebView view = webView;
+                webView = null;
+                if (view == null) return;
+                try {
+                    view.stopLoading();
+                    view.loadUrl("about:blank");
+                    view.destroy();
+                } catch (Throwable e) {
+                    SpiderDebug.log(TAG, "destroy failed: %s", e.toString());
+                }
+            });
+        }
+    }
+}

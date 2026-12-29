@@ -19,6 +19,12 @@
     <application>
 
 
+        <!--
+            首页不声明 uiMode：深浅色切换要让系统重建这个 Activity。
+            声明了 uiMode，AppCompat 就跳过它自己的重建（它按「清单已声明 = 页面自己处理」来判），
+            而 onCreate 里 setTheme + DayNight 资源换表只有在重建时才重新生效 —— 于是「跟随系统」
+            切换后页面一直是旧配色，刷新也没用，只能杀进程重启。
+        -->
         <activity
             android:name=".ui.activity.HomeActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"

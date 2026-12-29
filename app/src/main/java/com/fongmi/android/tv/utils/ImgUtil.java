@@ -25,6 +25,7 @@ import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.impl.CustomTarget;
+import com.fongmi.hiker.engine.HikerImageHeaders;
 import com.github.catvod.utils.Json;
 import com.google.common.net.HttpHeaders;
 
@@ -138,34 +139,61 @@ public class ImgUtil {
     }
 
     public static Object getUrl(String url) {
-        String param = null;
+        if (TextUtils.isEmpty(url)) return null;
+        // 8.83 GlideUtil 的顺序：#originalSize# 先剥，再看是不是本机文件，最后才处理请求头后缀。
+        url = com.fongmi.hiker.engine.HikerEngine.stripImageFlags(url);
+        if (url.startsWith("hiker://files/")) {
+            // 本机图片：给 file://<绝对路径>，别再走 UrlUtil.convert（那会把 file:// 改写成本机服务地址）
+            try {
+                String local = com.fongmi.hiker.engine.HikerEngine.localImageUrl(url);
+                if (!TextUtils.isEmpty(local)) return local;
+            } catch (Throwable e) {
+                com.github.catvod.crawler.SpiderDebug.log("hiker", "本机图片地址转换失败 url=%s err=%s", url, e.toString());
+            }
+        }
         url = UrlUtil.convert(url);
         if (url.startsWith("data:")) return url;
+        // 海阔规则的图片写法：地址后缀 @headers={…} / @js=(input)=>{…}
+        // 这类图要走带解密脚本的下载器，否则只会拿到被加密的字节
+        if (url.contains("@js=") || url.contains("@headers=")) {
+            try {
+                String clean = com.fongmi.hiker.engine.HikerEngine.urlOfLink(url);
+                java.util.Map<String, String> extra = com.fongmi.hiker.engine.HikerEngine.headersOfLink(url);
+                String js = com.fongmi.hiker.engine.HikerEngine.jsOfLink(url);
+                if (!TextUtils.isEmpty(clean) && (!TextUtils.isEmpty(js) || !extra.isEmpty())) {
+                    return new HikerImageModel(clean, extra, js);
+                }
+            } catch (Throwable e) {
+                com.github.catvod.crawler.SpiderDebug.log("hiker", "解析图片后缀失败 url=%s err=%s", url, e.toString());
+            }
+        }
         boolean hasReferer = false;
         LazyHeaders.Builder builder = new LazyHeaders.Builder();
-        if (url.contains("@Headers=")) hasReferer |= addHeader(builder, param = url.split("@Headers=")[1].split("@")[0]);
-        if (url.contains("@Cookie=")) builder.addHeader(HttpHeaders.COOKIE, param = url.split("@Cookie=")[1].split("@")[0]);
-        if (url.contains("@Referer=")) {
-            builder.addHeader(HttpHeaders.REFERER, param = url.split("@Referer=")[1].split("@")[0]);
-            hasReferer = true;
+        // 地址后缀统一交给 HikerEngine 解析（海阔 getGlideUrl 那套）：@headers={…}、
+        // @Cookie=、@User-Agent=、@Referer= 四种写法一次拆完，不再在这里各写一套 split。
+        java.util.Map<String, String> suffixHeaders = com.fongmi.hiker.engine.HikerEngine.headersOfLink(url);
+        for (java.util.Map.Entry<String, String> entry : suffixHeaders.entrySet()) {
+            String key = UrlUtil.fixHeader(entry.getKey());
+            boolean isReferer = ImageHeaderPolicy.isReferer(key);
+            if (isReferer) hasReferer = true;
+            // `@Referer=` 值为空是「明确不带 Referer」，不能真的发一个空头出去
+            if (TextUtils.isEmpty(entry.getValue())) continue;
+            builder.addHeader(key, entry.getValue());
         }
-        if (url.contains("@User-Agent=")) builder.addHeader(HttpHeaders.USER_AGENT, param = url.split("@User-Agent=")[1].split("@")[0]);
+        url = com.fongmi.hiker.engine.HikerEngine.urlOfLink(url);
         int directive = ImageHeaderPolicy.firstDirective(url);
         url = directive < 0 ? url : url.substring(0, directive);
+        // 海阔规则图的请求头：hiker 侧剥掉地址后缀时把「这张图要什么 Referer」登记在 HikerImageHeaders。
+        // 登记为空串表示规则明确写 `@Referer=`（要的就是不带 Referer），也必须算作「已有决定」，
+        // 不能被后面豆瓣兜底顶掉。别的站点/插件不在表里，这里查不到就等于没这回事。
+        String hikerReferer = HikerImageHeaders.referer(url);
+        if (hikerReferer != null) {
+            if (!TextUtils.isEmpty(hikerReferer)) builder.addHeader(HttpHeaders.REFERER, hikerReferer);
+            hasReferer = true;
+        }
         String referer = ImageHeaderPolicy.doubanImageReferer(url, hasReferer);
         if (!TextUtils.isEmpty(referer)) builder.addHeader(HttpHeaders.REFERER, referer);
         return TextUtils.isEmpty(url) ? null : new GlideUrl(url, builder.build());
-    }
-
-    private static boolean addHeader(LazyHeaders.Builder builder, String header) {
-        boolean hasReferer = false;
-        Map<String, String> map = Json.toMap(Json.parse(header));
-        for (Map.Entry<String, String> entry : map.entrySet()) {
-            String key = UrlUtil.fixHeader(entry.getKey());
-            if (ImageHeaderPolicy.isReferer(key)) hasReferer = true;
-            builder.addHeader(key, entry.getValue());
-        }
-        return hasReferer;
     }
 
     private static Drawable getTextDrawable(String text) {

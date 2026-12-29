@@ -9,6 +9,7 @@ import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.player.extractor.Force;
+import com.fongmi.android.tv.player.extractor.Ftps;
 import com.fongmi.android.tv.player.extractor.JianPian;
 import com.fongmi.android.tv.player.extractor.MpdEdlResolver;
 import com.fongmi.android.tv.player.extractor.MpdSanitizer;
@@ -45,6 +46,7 @@ public class Source {
         extractors = new ArrayList<>();
         extractors.add(new Force());
         extractors.add(new JianPian());
+        extractors.add(new Ftps());
         extractors.add(new Push());
         extractors.add(new Strm());
         extractors.add(thunder);

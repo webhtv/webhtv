@@ -110,6 +110,7 @@
     <string name="play_ready">準備播放：<xliff:g name="name">%s</xliff:g></string>
     <string name="play_switch_flag">正在切換線路至「<xliff:g name="name">%s</xliff:g>」</string>
     <string name="play_switch_site">正在切換站源至「<xliff:g name="name">%s</xliff:g>」</string>
+    <string name="play_quality_downgrade">這一檔解不開，已降到「<xliff:g name="name">%s</xliff:g>」</string>
     <string name="play_switch_parse">正在切换解析至「<xliff:g name="name">%s</xliff:g>」</string>
     <string name="play_night_mode">夜間護眼</string>
     <string name="night_mode_off">護眼關閉</string>
@@ -1665,6 +1666,7 @@
     <string name="site_dialog_title">選擇站點</string>
     <string name="site_dialog_title_action">管理站點</string>
     <string name="site_dialog_count">共 %1$d 個站點</string>
+    <string name="site_dialog_count_partial">顯示 %1$d / 共 %2$d 個站點</string>
     <string name="site_group_all">全部</string>
     <string name="site_group_sort_desc">%1$s，長按拖動排序</string>
     <string name="site_group_sort_tv_desc">%1$s，長按確定鍵排序</string>
@@ -1931,6 +1933,10 @@
     <string name="debug_log_lan_share_toggle">允許局域網查看 15 分鐘</string>
     <string name="debug_log_lan_share_on">一次性私密連結還剩 %1$d 分鐘；可隨時關閉立即撤銷。</string>
     <string name="debug_log_lan_share_off">預設關閉；啟用後產生短時隨機連結，只有掃碼使用者可查看。</string>
+    <string name="debug_log_lan_open_toggle">免授權存取（局域網內直接開啟，不限 15 分鐘）</string>
+    <string name="debug_log_lan_open_hint">預設關閉。開啟後同局域網任何裝置都能直接開啟日誌頁，不需要 15 分鐘令牌；電視不好操作時方便，但頁面會暴露完整日誌。</string>
+    <string name="debug_log_lan_open_on">免授權存取已開啟（局域網內任何裝置都能直接開啟日誌頁）</string>
+    <string name="debug_log_lan_open_off">免授權存取已關閉</string>
     <string name="debug_log_qr_desc">局域網調試日誌二維碼</string>
     <string name="debug_log_lan_qr_hint">手機掃碼或在同一局域網電腦瀏覽器開啟下方地址，可隨時查看即時日誌並下載 TXT / 診斷 ZIP，無需重新開關。</string>
     <string name="debug_log_lan_url_label">局域網：%1$s</string>
@@ -3067,6 +3073,16 @@
     <string name="site_view_custom">自訂比例</string>
     <string name="site_view_custom_hint">x 或 x:y，如 2 表示 2:1</string>
     <string name="site_view_custom_invalid">請輸入如 2 或 2:1 的比例，範圍 0.1~4</string>
+    <string name="site_view_hiker">海闊視圖</string>
+    <string name="site_view_hiker_category_locked">海闊視圖下整站由海闊頁面自己渲染，分類設定不生效；改選任一形態即回到原生列表</string>
+    <string name="hiker_view_title">海闊視圖</string>
+    <string name="hiker_view_loading">載入中…</string>
+    <string name="hiker_view_failed">規則腳本沒有給出頁面內容</string>
+    <string name="hiker_view_retry">重新載入</string>
+    <string name="hiker_view_play_failed">這一集沒有解析出可播放的位址</string>
+    <string name="hiker_view_entry_desc">這個源在「視圖設定」裡選了海闊視圖：頁面由規則自己渲染，不再走原生清單。</string>
+    <string name="hiker_view_entry_action">進入海闊視圖</string>
+    <string name="hiker_view_exit">再按一次返回鍵離開海闊視圖</string>
 
     <string name="node_title">正在準備貓源</string>
     <string name="node_prepare">準備中…</string>
@@ -3321,6 +3337,7 @@
 <string name="source_sites_py">資料夾：/tvbox/sites-py/</string>
 <string name="source_sites_raw">資料夾：/tvbox/sites/ </string>
 <string name="source_lives_file">資料夾：/tvbox/lives/ </string>
+<string name="source_hiker_sites">海闊小程式</string>
 <string name="setting_default_launch">默認啟動</string>
 <string name="setting_title_lines">標題換行</string>
 <string name="setting_site_delete_title">刪除文件站點</string>
@@ -3556,4 +3573,65 @@
     <string name="reader_shelf_type_local">本機</string>
     <string name="reader_shelf_type_legado">書源</string>
     <string name="reader_shelf_type_site">站源</string>
+<string name="hiker_import_entry">匯入海闊小程式</string>
+<string name="hiker_import_title">海闊小程式</string>
+<string name="hiker_import_file">從檔案匯入（json / txt / 小程式包）</string>
+<string name="hiker_import_paste">貼上口令或規則 JSON</string>
+<string name="hiker_import_clipboard">從剪貼簿匯入</string>
+<string name="hiker_import_manage">管理已匯入規則</string>
+<string name="hiker_import_hint">貼上口令（雲口令 / 分享口令），或直接貼上規則 JSON</string>
+<string name="hiker_import_done">已匯入 %1$d 條規則</string>
+<string name="hiker_import_failed">匯入失敗</string>
+<string name="hiker_import_none">還沒有匯入任何規則</string>
+<string name="hiker_import_clipboard_empty">剪貼簿裡沒有可匯入的內容</string>
+<string name="hiker_import_scan">掃碼匯入</string>
+<string name="hiker_import_scan_title">掃碼匯入</string>
+<string name="hiker_import_scan_hint">用手機掃下方二維碼開啟網頁，把分享口令貼到「配置」欄後點確定，匯入會自動完成。</string>
+<string name="hiker_import_delete_title">刪除規則</string>
+<string name="hiker_import_delete_message">確定刪除「%1$s」？它的 JS 外掛會一起刪掉，此操作不可恢復。</string>
+<string name="hiker_import_deleted">已刪除「%1$s」</string>
+<string name="hiker_import_count">已匯入 %1$d 條</string>
+    <string name="hiker_export">匯出海闊小程式</string>
+    <string name="hiker_export_title">匯出小程式</string>
+    <string name="hiker_export_copy">複製分享口令（貼到海闊即用）</string>
+    <string name="hiker_export_file">儲存小程式包（.zip）</string>
+    <string name="hiker_export_share_file">儲存分享檔案（.txt）</string>
+    <string name="hiker_export_copied">分享口令已複製</string>
+    <string name="hiker_export_done">已匯出到 %1$s</string>
+    <string name="hiker_export_failed">匯出失敗</string>
+    <string name="hiker_import_jump_title">切換到該站點</string>
+    <string name="hiker_import_jump_message">「%1$s」已匯入，是否跳轉到該站點？</string>
+    <string name="hiker_import_jump_positive">跳轉</string>
+<string name="hiker_clipboard_title">偵測到海闊小程式</string>
+<string name="hiker_clipboard_message">剪貼簿裡有「%1$s」，要現在匯入嗎？</string>
+    <string name="hiker_clipboard_cloud_message">剪貼簿裡有海闊小程式口令，要現在匯入嗎？</string>
+<string name="hiker_clipboard_import">匯入</string>
+
+    <!-- 網址站：選擇站點介面裡使用者自建的、整站交給 WebHome 載入的站點 -->
+    <!-- 網址站兩態切換（繁體） -->
+    <string name="webhome_mode_to_native">切換為列表</string>
+    <string name="webhome_mode_to_web">切換為網頁</string>
+    <string name="webhome_extract_failed">這一頁暫時抽取不成列表，留在網頁</string>
+    <string name="webhome_extract_retry">已清除失敗記錄，重新抽取</string>
+    <string name="web_site_entry">網址站</string>
+    <string name="web_site_entry_desc">新增網址站</string>
+    <string name="web_site_add_title">新增網址站</string>
+    <string name="web_site_edit_title">網址站設定</string>
+    <string name="web_site_name">站點名稱</string>
+    <string name="web_site_name_hint">列表裡顯示為「名稱 | web」</string>
+    <string name="web_site_url">網址</string>
+    <string name="web_site_url_hint">https://…</string>
+    <string name="web_site_adblock">廣告過濾</string>
+    <string name="web_site_adblock_summary">只對這個站生效，不改全域設定</string>
+    <string name="web_site_sniffer">嗅探腳本</string>
+    <string name="web_site_sniffer_summary">只對這個站生效，不改全域設定</string>
+    <string name="web_site_save">儲存</string>
+    <string name="web_site_delete">刪除站點</string>
+    <string name="web_site_name_empty">請填寫站點名稱</string>
+    <string name="web_site_url_empty">請填寫 http/https 開頭的網址</string>
+    <string name="web_site_save_failed">這個站點沒有儲存成功</string>
+    <string name="web_site_push_info">手機開啟 %1$s 填寫名稱和網址，用「|」隔開</string>
+    <string name="web_site_saved">已新增網址站</string>
+    <string name="web_site_jump_message">「%1$s」已建好，是否跳轉到該站點？</string>
+    <string name="web_site_deleted">已刪除網址站</string>
 </resources>

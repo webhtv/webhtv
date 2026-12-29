@@ -186,6 +186,23 @@ public class SiteHealthReportSourceTest {
     }
 
     @Test
+    public void playbackHealthCountsAudioOnlyPlaybackAsSuccess() throws Exception {
+        // 纯音频（音频书/电台）没有视频轨就不会有首帧，成功只能由「音频轨已在推进」这条证据补。
+        String leanback = read(sourcePath("leanback", "java").resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java")));
+        String mobile = read(sourcePath("mobile", "java").resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java")));
+
+        for (String source : new String[] {leanback, mobile}) {
+            String audio = methodBody(source, "private void recordAudioPlaybackHealth()");
+            assertTrue(audio.contains("recordPlayHealth(true, \"\")"));
+            assertTrue(audio.contains("C.TRACK_TYPE_AUDIO"));
+            assertTrue("有视频轨的源必须仍以真实首帧为准", audio.contains("if (tracks.containsType(C.TRACK_TYPE_VIDEO)) return;"));
+            assertTrue("已记账后不重复记", audio.contains("if (playHealthRecorded || playbackFirstFrameRendered) return;"));
+            String tick = methodBody(source, "public void onTimeChanged(long time)");
+            assertTrue(tick.contains("recordAudioPlaybackHealth()"));
+        }
+    }
+
+    @Test
     public void playbackHealthRecordsTerminalErrorsAndReloadFailures() throws Exception {
         String leanback = read(sourcePath("leanback", "java").resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java")));
         String mobile = read(sourcePath("mobile", "java").resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java")));

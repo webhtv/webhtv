@@ -286,6 +286,34 @@ public class ParseJob implements ParseCallback {
         else if (fatal) onParseError();
     }
 
+    /**
+     * 把这一集自带的嗅探规则交给 WebView（海阔 {@code video://} 的 extra）。
+     *
+     * <p>规则形如 {@code {videoRules:['videoType=1','video*m3u*.ts'], videoExcludeRules:['?url=']}}，
+     * 手册说「包含匹配、{@code *} 代表任意字符」。以前宿主只有一套固定正则，这类规则给的
+     * 自定义嗅探完全无效——现在按本次播放会话生效，不放全局。
+     */
+    private void applyPlayerRule(CustomWebView view) {
+        if (view == null) return;
+        String rule = result == null ? null : result.getPlayerRule();
+        if (rule == null || rule.trim().isEmpty()) return;
+        try {
+            com.alibaba.fastjson.JSONObject json = com.alibaba.fastjson.JSONObject.parseObject(rule);
+            if (json == null) return;
+            java.util.List<String> include = json.getJSONArray("videoRules") == null ? null
+                    : json.getJSONArray("videoRules").toJavaList(String.class);
+            java.util.List<String> exclude = json.getJSONArray("videoExcludeRules") == null ? null
+                    : json.getJSONArray("videoExcludeRules").toJavaList(String.class);
+            java.util.regex.Pattern pattern = CustomWebView.rulePattern(include);
+            if (pattern == null && (exclude == null || exclude.isEmpty())) return;
+            view.sniff(pattern, exclude);
+            com.github.catvod.crawler.SpiderDebug.log("hiker", "嗅探用本集规则 include=%s exclude=%s",
+                    include == null ? 0 : include.size(), exclude == null ? 0 : exclude.size());
+        } catch (Throwable e) {
+            com.github.catvod.crawler.SpiderDebug.log("hiker", "本集嗅探规则解析失败 err=%s", e.toString());
+        }
+    }
+
     private void checkResult(Result result) {
         result.setHeader(parse.getHeader());
         if (result.getUrl().isEmpty()) onParseError();
@@ -325,7 +353,9 @@ public class ParseJob implements ParseCallback {
         } else {
             App.post(() -> {
                 try {
-                    CustomWebView view = CustomWebView.create(App.get()).start(key, from, headers, url, click, callback, !url.contains("player/?url="));
+                    CustomWebView view = CustomWebView.create(App.get());
+                    applyPlayerRule(view);
+                    view.start(key, from, headers, url, click, callback, !url.contains("player/?url="));
                     webViews.add(view);
                     future.complete(view);
                 } catch (Throwable e) {

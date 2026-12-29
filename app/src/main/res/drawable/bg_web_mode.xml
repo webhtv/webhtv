@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 右上角两态按钮底板：半透明圆，让下面的海报透上来；描边更淡，两种底色都不糊 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#66000000" />
+    <stroke android:width="1dp" android:color="#26FFFFFF" />
+</shape>

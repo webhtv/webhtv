@@ -51,6 +51,13 @@ public class ScanActivity extends BaseActivity implements BarcodeCallback {
     public void barcodeResult(BarcodeResult result) {
         String text = result.getText();
         if (text == null) return;
+        if (getIntent().getBooleanExtra("hikerRaw", false)) {
+            // 海阔规则的扫码入口：结果交回规则，不走远程配对/只认 http 的那套过滤
+            com.fongmi.android.tv.plugin.hiker.HikerScan.deliver(text);
+            setResult(RESULT_OK);
+            finish();
+            return;
+        }
         if (getIntent().getBooleanExtra("meshPairing", false)) {
             if (LanMeshDialog.onScanResult(text)) {
                 setResult(RESULT_OK);

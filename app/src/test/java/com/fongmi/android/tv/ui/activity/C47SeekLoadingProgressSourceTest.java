@@ -34,6 +34,26 @@ public class C47SeekLoadingProgressSourceTest {
         }
     }
 
+    /**
+     * 收圈的证据必须是「这一刻有画面」，不是「这个片源曾经渲染过帧」。
+     *
+     * <p>症状：起播、快进时圈一闪就没了，画面却定在原处；真卡的时候反倒看不到圈。
+     * 现场日志：{@code progress: hide caller=showPlaybackContent state=2 loading=true firstFrame=true}
+     * ——state=2 就是 BUFFERING，还在补数据，却凭上一次渲染过的首帧把圈收掉了。
+     */
+    @Test
+    public void theRevealGateNeverClosesDuringBufferingOrWithoutAFreshFrame() throws Exception {
+        for (String path : SOURCES) {
+            String source = read(path);
+            String reveal = bodyToBrace(source, "private boolean canRevealPlaybackOnReady()");
+            assertTrue(path + " must not reveal on a stale first frame while the player is buffering",
+                    reveal.contains("current.hasRenderedFirstFrame() && current.getPlaybackState() != Player.STATE_BUFFERING"));
+            String gate = bodyToBrace(source, "private boolean canHideLocalSeekProgress()");
+            assertTrue(path + " must require a frame rendered after this seek started",
+                    gate.contains("player().hasRenderedFrameSince(mSeekProgressStartedAtMs)"));
+        }
+    }
+
     @Test
     public void seekWindowOpensBeforeShowingProgress() throws Exception {
         for (String path : SOURCES) {

@@ -28,7 +28,7 @@ public class LanPeerAuthorizationTest {
 
     @Test
     public void receivingAndPairingAreOffByDefault() {
-        assertEquals(DISABLED, authorization.authorize("push", "phone-a", null, true));
+        assertEquals(DISABLED, authorization.authorize("push", "phone-a", null));
         assertNull(authorization.issuePairingCode());
         assertNull(authorization.pair("phone-a", "12345678"));
     }
@@ -39,10 +39,10 @@ public class LanPeerAuthorizationTest {
         String first = pair("phone-a");
         String second = pair("phone-b");
         assertEquals(43, first.length());
-        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", null, false));
-        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-b", first, false));
-        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", second, false));
-        assertEquals(ALLOW, authorization.authorize("push", "phone-a", first, false));
+        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", null));
+        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-b", first));
+        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", second));
+        assertEquals(ALLOW, authorization.authorize("push", "phone-a", first));
     }
 
     @Test
@@ -50,20 +50,32 @@ public class LanPeerAuthorizationTest {
         authorization.setEnabled(true);
         String credential = pair("phone-a");
         for (String action : List.of("push", "cast", "control", "refresh", "search", "danmaku")) {
-            assertEquals(action, UNAUTHORIZED, authorization.authorize(action, "phone-a", null, false));
-            assertEquals(action, ALLOW, authorization.authorize(action, "phone-a", credential, false));
+            assertEquals(action, UNAUTHORIZED, authorization.authorize(action, "phone-a", null));
+            assertEquals(action, ALLOW, authorization.authorize(action, "phone-a", credential));
         }
     }
 
     @Test
-    public void sensitiveActionsNeedBothPairingAndTheLocalPermission() {
+    public void pairedDeviceIsEnoughForEveryAction() {
+        // 授权只听「哪台设备」：已配对 + 凭据匹配就通，推设置/推文件/推 APK 不再有第二道门。
         authorization.setEnabled(true);
         String credential = pair("phone-a");
-        for (String action : List.of("file", "sync", "apk", "apk_url", "setting")) {
-            assertEquals(action, UNAUTHORIZED, authorization.authorize(action, "phone-a", null, true));
-            assertEquals(action, SENSITIVE_DISABLED, authorization.authorize(action, "phone-a", credential, false));
-            assertEquals(action, ALLOW, authorization.authorize(action, "phone-a", credential, true));
+        for (String action : List.of("file", "sync", "apk", "apk_url", "setting", "push", "danmaku")) {
+            assertEquals(action, UNAUTHORIZED, authorization.authorize(action, "phone-a", null));
+            assertEquals(action, ALLOW, authorization.authorize(action, "phone-a", credential));
         }
+    }
+
+    @Test
+    public void deviceLevelCheckOnlyLooksAtPairing() {
+        // 文件、消息、管理端这类通路按设备判定：不看动作，只看开关与配对凭据。
+        LanPeerAuthorization off = new LanPeerAuthorization(() -> 0L);
+        assertEquals(DISABLED, off.authorizeDevice("phone-a", "any-credential-of-43-characters-length-0000000"));
+        authorization.setEnabled(true);
+        String credential = pair("phone-a");
+        assertEquals(UNAUTHORIZED, authorization.authorizeDevice("phone-a", null));
+        assertEquals(UNAUTHORIZED, authorization.authorizeDevice("phone-b", credential));
+        assertEquals(ALLOW, authorization.authorizeDevice("phone-a", credential));
     }
 
     @Test
@@ -71,9 +83,9 @@ public class LanPeerAuthorizationTest {
         authorization.setEnabled(true);
         String credential = pair("phone-a");
         for (String unknown : List.of("", " push", "PUSH", "future_action")) {
-            assertEquals(UNKNOWN_ACTION, authorization.authorize(unknown, "phone-a", credential, true));
+            assertEquals(UNKNOWN_ACTION, authorization.authorize(unknown, "phone-a", credential));
         }
-        assertEquals(UNKNOWN_ACTION, authorization.authorize(null, "phone-a", credential, true));
+        assertEquals(UNKNOWN_ACTION, authorization.authorize(null, "phone-a", credential));
         assertEquals(400, UNKNOWN_ACTION.statusCode());
         for (LanPeerAuthorization.Decision denial : List.of(DISABLED, UNAUTHORIZED, SENSITIVE_DISABLED)) {
             assertEquals(403, denial.statusCode());
@@ -88,7 +100,7 @@ public class LanPeerAuthorizationTest {
         assertTrue(code.matches("[0-9]{8}"));
         elapsed.set(119_999);
         assertNotNull(authorization.pair("phone-a", code));
-        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", code, false));
+        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", code));
         assertNull(authorization.pair("phone-b", code));
 
         String nextCode = authorization.issuePairingCode();
@@ -123,16 +135,16 @@ public class LanPeerAuthorizationTest {
         String old = pair("phone-a");
         String other = pair("phone-b");
         String replacement = pair("phone-a");
-        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", old, false));
-        assertEquals(ALLOW, authorization.authorize("push", "phone-a", replacement, false));
+        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", old));
+        assertEquals(ALLOW, authorization.authorize("push", "phone-a", replacement));
         authorization.setEnabled(false);
-        assertEquals(DISABLED, authorization.authorize("push", "phone-a", replacement, false));
+        assertEquals(DISABLED, authorization.authorize("push", "phone-a", replacement));
         authorization.setEnabled(true);
-        assertEquals(ALLOW, authorization.authorize("push", "phone-a", replacement, false));
+        assertEquals(ALLOW, authorization.authorize("push", "phone-a", replacement));
         assertTrue(authorization.revoke("phone-a"));
         assertFalse(authorization.revoke("phone-a"));
-        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", replacement, false));
-        assertEquals(ALLOW, authorization.authorize("push", "phone-b", other, false));
+        assertEquals(UNAUTHORIZED, authorization.authorize("push", "phone-a", replacement));
+        assertEquals(ALLOW, authorization.authorize("push", "phone-b", other));
     }
 
     @Test
@@ -192,8 +204,8 @@ public class LanPeerAuthorizationTest {
         assertEquals(64, kernel.partners().size());
         String replacement = kernel.pair("phone-0", kernel.issuePairingCode());
         assertNotNull(replacement);
-        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, kernel.authorize("push", "phone-0", first, false));
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, kernel.authorize("push", "phone-0", replacement, false));
+        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, kernel.authorize("push", "phone-0", first));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, kernel.authorize("push", "phone-0", replacement));
     }
 
 }

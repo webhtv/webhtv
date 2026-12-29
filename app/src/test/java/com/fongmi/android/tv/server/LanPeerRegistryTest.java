@@ -34,9 +34,9 @@ public class LanPeerRegistryTest {
         String encoded = LanPeerRegistry.encode(first.partners());
 
         LanPeerAuthorization second = kernel();
-        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, second.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, second.authorize("push", "phone-a", credential));
         second.restore(LanPeerRegistry.decode(encoded));
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, second.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, second.authorize("push", "phone-a", credential));
     }
 
     @Test
@@ -92,7 +92,7 @@ public class LanPeerRegistryTest {
         oversized.put("phone-a", kernel.partners().get("phone-a"));
         kernel.restore(oversized);
         assertTrue(kernel.partners().size() <= LanPeerRegistry.MAX_PARTNERS);
-        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, kernel.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, kernel.authorize("push", "phone-a", credential));
 
         kernel.restore(Map.of("phone-b", new byte[16]));
         assertFalse(kernel.partners().containsKey("phone-b"));
@@ -126,7 +126,7 @@ public class LanPeerRegistryTest {
         LanPeerAuthorization kernel = kernel();
         String credential = pair(kernel, "phone-a");
         kernel.restore(Map.of());
-        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, kernel.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.UNAUTHORIZED, kernel.authorize("push", "phone-a", credential));
         pair(kernel, "phone-a");
         kernel.restore(null);
         assertTrue(kernel.partners().isEmpty());
@@ -146,9 +146,9 @@ public class LanPeerRegistryTest {
         Map<String, byte[]> exported = kernel.partners();
         kernel.restore(exported);
         java.util.Arrays.fill(exported.get("phone-a"), (byte) 0);
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, kernel.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, kernel.authorize("push", "phone-a", credential));
         java.util.Arrays.fill(kernel.partners().get("phone-a"), (byte) 0);
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, kernel.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, kernel.authorize("push", "phone-a", credential));
     }
 
     @Test

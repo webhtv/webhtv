@@ -960,6 +960,21 @@
       }
 
       function applyCategory(data, request) {
+        // 内容源把这一页判成「详情形态」（海阔规则的作品页：封面 + 选集/音质 chip + 剧集网格）时，
+        // 直接打开详情页，不再先画一层海报墙：返回键仍回到上一层列表，层级和点击本身一致。
+        // 名称与封面取同一响应里唯一的那条条目，前端已经拿到，不必再让详情请求补。
+        if (data && text(data.openDetail) && state.native && w.fm && typeof w.fm.openDetail === 'function') {
+          var first = asArray(data.items)[0] || {};
+          openItem({
+            vodId: text(data.openDetail),
+            name: text(first.name),
+            pic: text(first.pic),
+            content: text(first.content),
+            remarks: text(first.remarks),
+            siteKey: state.source && state.source.key
+          });
+          return true;
+        }
         var pageItems = asArray(data && data.items);
         var queryTypeId = data && data.query ? text(data.query.typeId) : request.typeId;
         var duplicate = null;

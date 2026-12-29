@@ -193,10 +193,29 @@
                 android:focusable="true"
                 android:focusableInTouchMode="true"
                 android:nextFocusUp="@id/change"
-                android:nextFocusDown="@id/cancel"
+                android:nextFocusDown="@id/webSite"
                 android:padding="8dp"
                 android:src="@drawable/ic_site_select"
                 app:tint="?attr/colorOnSurfaceVariant" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/webSite"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/selector_site_action"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:gravity="center"
+                android:minWidth="40dp"
+                android:nextFocusUp="@id/select"
+                android:nextFocusDown="@id/cancel"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:text="@string/web_site_entry"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                android:textSize="13sp" />
 
             <androidx.appcompat.widget.AppCompatImageView
                 android:id="@+id/cancel"
@@ -206,7 +225,7 @@
                 android:background="@drawable/selector_site_action"
                 android:focusable="true"
                 android:focusableInTouchMode="true"
-                android:nextFocusUp="@id/select"
+                android:nextFocusUp="@id/webSite"
                 android:nextFocusDown="@id/mode"
                 android:padding="8dp"
                 android:src="@drawable/ic_site_cancel"

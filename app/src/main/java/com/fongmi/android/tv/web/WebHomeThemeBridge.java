@@ -13,6 +13,8 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Episode;
+import com.github.catvod.crawler.SpiderDebug;
+import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Result;
@@ -77,6 +79,7 @@ final class WebHomeThemeBridge {
             case LIST -> vodCategory(payload, context, active);
             case DETAIL -> switch (method) {
                 case "vod.detail" -> vodDetail(payload, context, active);
+                case "vod.line" -> vodLine(payload, context, active);
                 case "favorite.status" -> favoriteStatus(payload, context);
                 case "favorite.set" -> favoriteSet(payload, context, active);
                 case "history.item" -> historyItem(payload, context);
@@ -216,6 +219,51 @@ final class WebHomeThemeBridge {
             postIfActive(active, () -> controller.setDetailVodIfCurrent(context.runtime, detailVod, playSession));
         }
         return result;
+    }
+
+    /**
+     * 懒加载线路：详情里这条线路只有名字（剧集为空），用户切到它时来取一次，取到就交回剧集列表。
+     *
+     * <p>为什么不在详情里一次枚举完：海阔规则里每条线路都要替用户点一次 chip 才出一页剧集，
+     * 十几条线路就是十几次取页；和网页一样「点哪条取哪条」，详情才能秒开。
+     */
+    private String vodLine(JsonObject payload, CallContext context, BooleanSupplier active) throws Exception {
+        Site site = activeSite(payload, context);
+        WebThemeRoute route = activeDetailRoute(payload, context);
+        String sourceId = limited(Json.safeString(payload, "sourceId"), 64);
+        Vod vod = context.detailVod;
+        if (vod == null) throw new IllegalStateException("详情还没加载");
+        int index = sourceIndex(sourceId);
+        if (index < 0 || index >= vod.getFlags().size()) throw new IllegalArgumentException("未知线路");
+        Flag flag = vod.getFlags().get(index);
+        if (flag.getEpisodes().isEmpty()) {
+            Result line = SiteApi.lineContent(site.getKey(), route.getVodId(), flag.getFlag());
+            requireActive(active);
+            Vod loaded = line.getList().isEmpty() ? null : line.getVod();
+            Flag fresh = loaded == null || loaded.getFlags().isEmpty() ? null : loaded.getFlags().get(0);
+            if (fresh != null && !fresh.getEpisodes().isEmpty()) {
+                flag.getEpisodes().addAll(fresh.getEpisodes());
+                SpiderDebug.log("webhome", "懒加载线路已取回 name=%s episodes=%d", flag.getFlag(),
+                        flag.getEpisodes().size());
+            } else {
+                SpiderDebug.log("webhome", "懒加载线路取不到剧集 name=%s", flag.getFlag());
+            }
+        }
+        JsonObject response = new JsonObject();
+        response.addProperty("sourceId", sourceId);
+        response.add("episodes", WebHomeVodContract.lineEpisodes(site, vod, flag, context.playSession));
+        if (context.isV2()) context.accessSession.protectDetail(response);
+        return response.toString();
+    }
+
+    /** "line-3" → 3；解析不出来返回 -1。 */
+    private int sourceIndex(String sourceId) {
+        if (TextUtils.isEmpty(sourceId) || !sourceId.startsWith("line-")) return -1;
+        try {
+            return Integer.parseInt(sourceId.substring("line-".length()));
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     private String favoriteStatus(JsonObject payload, CallContext context) {

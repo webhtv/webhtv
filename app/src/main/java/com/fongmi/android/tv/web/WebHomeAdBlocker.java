@@ -436,7 +436,7 @@ public class WebHomeAdBlocker {
      * 之前把 Setting 一律移除，①②被混为一谈，① 场景下 Java 仍在拦。
      */
     private boolean[] cfgFor(String pageUrl) {
-        if (!Setting.isWebHomeAdblock()) return PASS_ALL;
+        if (!WebSiteStore.activeAdblock(Setting.isWebHomeAdblock())) return PASS_ALL;
         boolean[] global = new boolean[]{jsEnabled, jsBlockAllCrossNav, jsAllowCrossNav, jsBlockNavJump};
         // ★ v3.49：只有当前处于「仅本站」作用域，站点覆盖才参与判定。
         //   「全局」作用域下若仍优先站点表，JS 改全局（含关总开关）
@@ -678,7 +678,7 @@ public class WebHomeAdBlocker {
      *   手势弹窗                   → 仅当 App 显式勾选「严格弹窗拦截」时才拦
      */
     public boolean shouldBlockPopupByGesture(String pageUrl, boolean isUserGesture) {
-        if (!Setting.isWebHomeAdblock()) return false;
+        if (!WebSiteStore.activeAdblock(Setting.isWebHomeAdblock())) return false;
         boolean[] cfg = cfgFor(pageUrl);
         if (!cfg[0]) return false;
         if (isUserGesture) return Setting.isWebHomeAdblockPopup();

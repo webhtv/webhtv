@@ -65,7 +65,7 @@ public class LanPeerPersistTest {
 
         LanPeerAuthorization afterRestart = kernel();
         afterRestart.restore(persist.load());
-        assertEquals(LanPeerAuthorization.Decision.ALLOW, afterRestart.authorize("push", "phone-a", credential, false));
+        assertEquals(LanPeerAuthorization.Decision.ALLOW, afterRestart.authorize("push", "phone-a", credential));
     }
 
     @Test

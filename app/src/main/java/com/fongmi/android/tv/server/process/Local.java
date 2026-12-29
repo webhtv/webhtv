@@ -4,6 +4,7 @@ import static fi.iki.elonen.NanoHTTPD.MIME_PLAINTEXT;
 import static fi.iki.elonen.NanoHTTPD.getMimeTypeForFile;
 import static fi.iki.elonen.NanoHTTPD.newFixedLengthResponse;
 
+import com.fongmi.android.tv.server.LanAccess;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.utils.FileUtil;
@@ -38,6 +39,8 @@ public class Local implements Process {
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
+        Response denied = LanAccess.deny(session);
+        if (denied != null) return denied;
         if (url.startsWith("/file")) return getFile(session, url);
         if (url.startsWith("/upload")) return upload(session.getParms(), files);
         if (url.startsWith("/newFolder")) return newFolder(session.getParms());
@@ -112,10 +115,12 @@ public class Local implements Process {
         try {
             File folder = uploadFolder(params.get("path"));
             for (String k : files.keySet()) {
-                File target = contained(folder, params.get(k), "file name");
+                // 上传名允许带相对目录（整目录上传时浏览器给的 webkitRelativePath 就是 dir/sub/x.jpg），
+                // 逐级建目录后落到目标里；顶层 zip 仍按包解压，目录里的 zip 当普通文件存。
+                File target = relative(folder, params.get(k), "file name");
                 File temp = new File(files.get(k));
-                if (target.getName().toLowerCase().endsWith(".zip")) SafeZip.extractInto(temp, folder);
-                else Path.copy(temp, target);
+                if (isTopLevelArchive(target, folder)) SafeZip.extractInto(temp, folder);
+                else copyStrict(temp, target);
             }
             return Nano.ok();
         } catch (Exception e) {
@@ -149,6 +154,55 @@ public class Local implements Process {
         File folder = contained(Path.root(), path, "path");
         if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Cannot create upload folder");
         return folder;
+    }
+
+    /**
+     * 上传文件名的相对路径写法：{@code a/b/c.txt} 逐级建目录，任何一段越界一律拒绝。
+     * 目录上传时浏览器会把整棵树按相对路径送来，只靠 {@link #contained} 虽然也能拦住越界，
+     * 但它允许 {@code a/../b} 这种绕路写法，这里按段判更直白。
+     */
+    private static File relative(File folder, String name, String label) throws IOException {
+        if (name == null) throw new IOException("Missing " + label);
+        String value = name.replace('\\', '/').replace("\u0000", "").trim();
+        while (value.startsWith("/")) value = value.substring(1);
+        if (value.isEmpty()) throw new IOException("Missing " + label);
+        String[] parts = value.split("/");
+        File canonicalFolder = folder.getCanonicalFile();
+        File dir = canonicalFolder;
+        for (int i = 0; i < parts.length - 1; i++) {
+            if (isUnsafeSegment(parts[i])) throw new IOException(label + " escapes the shared root");
+            dir = new File(dir, parts[i]);
+        }
+        String last = parts[parts.length - 1];
+        if (isUnsafeSegment(last)) throw new IOException(label + " escapes the shared root");
+        if (!canonicalFolder.equals(dir.getCanonicalFile()) && !dir.getCanonicalFile().toPath().startsWith(canonicalFolder.toPath())) {
+            throw new IOException(label + " escapes the shared root");
+        }
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("Cannot create upload folder");
+        return new File(dir, last).getCanonicalFile();
+    }
+
+    private static boolean isUnsafeSegment(String part) {
+        return part.isEmpty() || ".".equals(part) || "..".equals(part);
+    }
+
+    /** 顶层（直接放在目标目录下）的 zip 走解包，目录树里的 zip 当普通文件存，避免把用户文件意外摊开。 */
+    private static boolean isTopLevelArchive(File target, File folder) throws IOException {
+        if (!target.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) return false;
+        File parent = target.getParentFile();
+        return parent != null && parent.getCanonicalFile().equals(folder.getCanonicalFile());
+    }
+
+    /** 不用 Path.copy：它把 IOException 吞掉，写失败也会回“OK”，网页端只能看到成功。 */
+    private static void copyStrict(File temp, File target) throws IOException {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory())
+            throw new IOException("Cannot create folder: " + parent.getName());
+        try (InputStream input = new FileInputStream(temp); java.io.OutputStream output = new java.io.FileOutputStream(target)) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+        }
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.server.process;
 
+import com.fongmi.android.tv.server.LanAccess;
+
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
@@ -34,24 +36,35 @@ public class DebugLogs implements Process {
 
     @Override
     public boolean isRequest(IHTTPSession session, String url) {
-        return url.startsWith("/debug/diagnose") || url.startsWith("/debug/diag/") || url.startsWith("/debug/logs") || url.startsWith("/debug/mpd") || url.startsWith("/debug/stream") || url.startsWith("/debug/clear") || url.startsWith("/debug/enable") || url.startsWith("/debug/disable");
+        return url.startsWith("/debug/diagnose") || url.startsWith("/debug/diag/") || url.startsWith("/debug/logs") || url.startsWith("/debug/mpd") || url.startsWith("/debug/stream") || url.startsWith("/debug/clear") || url.startsWith("/debug/enable") || url.startsWith("/debug/disable") || url.startsWith("/debug/open") || url.startsWith("/debug/close");
     }
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
+        // 免授权模式（用户在应用内打开的持久开关）：电视出故障时可在电脑/手机上直接打开本页，不必先生成 15 分钟令牌。
+        boolean openAccess = Setting.isLogOpenAccess();
         boolean sharePage = "/debug/logs".equals(url) && session.getMethod() == NanoHTTPD.Method.GET
                 && DebugLogShareAccess.tokenValid(session.getParms().get(DebugLogShareAccess.QUERY_PARAMETER), System.currentTimeMillis());
-        if (isShareProtected(url) && !DebugLogStore.isCrashSession()
-                && !DebugLogShareAccess.isLoopbackAddress(session.getRemoteIpAddress())
+        if (isShareProtected(url) && !openAccess && !DebugLogStore.isCrashSession()
+                && !LanAccess.isLocalOrigin(session.getRemoteIpAddress())
                 && !sharePage && !DebugLogShareAccess.authorize(session)) {
             return noCache(NanoHTTPD.newFixedLengthResponse(Response.Status.FORBIDDEN, NanoHTTPD.MIME_PLAINTEXT,
-                    "局域网日志访问已关闭或已过期，请在应用内重新授权 15 分钟"), null);
+                    "局域网日志访问已关闭或已过期，请在应用内重新授权 15 分钟，或在应用内开启「免授权访问」"), null);
         }
         if (url.startsWith("/debug/diagnose")) return diagnose();
         if (url.startsWith("/debug/diag/")) return diagnosticAction(session, url, files);
-        if (url.startsWith("/debug/enable") || url.startsWith("/debug/disable") || url.startsWith("/debug/clear")) {
+        if (url.startsWith("/debug/enable") || url.startsWith("/debug/disable") || url.startsWith("/debug/clear")
+                || url.startsWith("/debug/open") || url.startsWith("/debug/close")) {
             Response rejection = controlRequestError(session);
             if (rejection != null) return rejection;
+        }
+        if (url.startsWith("/debug/open")) {
+            Setting.putLogOpenAccess(true);
+            return noCache(NanoHTTPD.newFixedLengthResponse(Response.Status.REDIRECT, NanoHTTPD.MIME_HTML, ""), "/debug/logs");
+        }
+        if (url.startsWith("/debug/close")) {
+            Setting.putLogOpenAccess(false);
+            return noCache(NanoHTTPD.newFixedLengthResponse(Response.Status.REDIRECT, NanoHTTPD.MIME_HTML, ""), "/debug/logs");
         }
         if (url.startsWith("/debug/enable")) {
             Setting.putDebugLog(true);
@@ -96,7 +109,8 @@ public class DebugLogs implements Process {
         return url.startsWith("/debug/diagnose") || url.startsWith("/debug/diag/") || url.startsWith("/debug/logs")
                 || url.startsWith("/debug/mpd") || url.startsWith("/debug/stream")
                 || url.startsWith("/debug/clear") || url.startsWith("/debug/enable")
-                || url.startsWith("/debug/disable");
+                || url.startsWith("/debug/disable") || url.startsWith("/debug/open")
+                || url.startsWith("/debug/close");
     }
 
     private Response download() {
@@ -250,8 +264,16 @@ public class DebugLogs implements Process {
         boolean enabled = DebugLogStore.isEnabled();
         boolean temporary = DebugLogStore.isCrashSessionTemporary();
         String status = temporary ? "崩溃会话 · 自动开启" : enabled ? "记录中" : "已关闭";
+        boolean openAccess = Setting.isLogOpenAccess();
         String clear = "<button id=\"clear\" class=\"danger\" data-debug-action=\"/debug/clear\" aria-label=\"清空日志\">清空</button>";
+        // 顶部工具栏不再放「免授权」按钮：它挤在标题那一排，把「调试日志」挤成一团；
+        // 免授权改由客户端调试日志弹窗里那个常驻开关控制（Setting.log_open_access，持久化）。
         String banner = temporary ? "<p class=\"crash-banner\">崩溃会话日志：崩溃界面自动开启，重启后恢复原设置；仅在本界面存活期间可下载。</p>" : "";
+        // 网页里不放「开关」：免授权访问的开关只在 App 调试日志弹窗里（常驻、持久化）。
+        // 这里只保留一条状态说明，让人知道这一页为什么不用令牌就能打开。
+        String accessBanner = openAccess
+                ? "<p class=\"crash-banner\">免授权访问已开启：同一局域网内任何设备都能直接打开本页并下载日志。关闭请回 App 的调试日志弹窗。</p>"
+                : "";
         return "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
                 + "<title>调试日志</title><style>" + css() + "</style></head><body>"
@@ -260,6 +282,7 @@ public class DebugLogs implements Process {
                 + "<div id=\"search-panel\" class=\"search-panel\" hidden><input id=\"filter\" type=\"search\" aria-label=\"搜索日志\" placeholder=\"搜索日志关键词\"><button id=\"search-hide\">收起</button></div>"
                 + "<div class=\"category-row\"><nav class=\"tabs\" aria-label=\"日志分类\"><button class=\"chip on\" data-mode=\"all\" aria-pressed=\"true\">全部</button><button class=\"chip\" data-mode=\"diagnostic\">音视频诊断</button><button class=\"chip\" data-mode=\"console\">Console</button><button class=\"chip\" data-mode=\"player\">播放</button><button class=\"chip\" data-mode=\"proxy\">代理</button><button class=\"chip\" data-mode=\"webhome\">WebHome</button><button class=\"chip\" data-mode=\"webview\">WebView</button><button class=\"chip\" data-mode=\"api\">站源</button><button class=\"chip\" data-mode=\"pan\">网盘</button><button class=\"chip\" data-mode=\"server\">服务</button><button class=\"chip\" data-mode=\"sync\">同步</button><button class=\"chip\" data-mode=\"startup\">启动</button><button class=\"chip\" data-mode=\"error\">错误</button></nav><button id=\"search-toggle\" aria-expanded=\"false\" aria-controls=\"search-panel\">搜索</button></div></header>"
                 + banner
+                + accessBanner
                 + "<div id=\"logs\" class=\"logs\"></div><pre id=\"raw\" class=\"fallback\">" + logs + "</pre></main>"
                 + diagnosticHtml(localUrl, lanUrl, xbpqUrl, enabled, temporary)
                 + "<button id=\"topBtn\" class=\"backtop\" type=\"button\" aria-label=\"回到顶部\" title=\"回到顶部\">↑ 顶部</button>"

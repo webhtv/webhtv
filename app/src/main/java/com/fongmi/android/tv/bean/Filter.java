@@ -70,6 +70,32 @@ public class Filter implements Parcelable {
         return v;
     }
 
+    /**
+     * 打选中态：有当前生效值就按它标，同时对规则自己标了底色的那一项也标上。
+     *
+     * <p>海阔的 chip 常共用同一个基址（{@code hiker://empty#noHistory#@rule=…} 靠参数区分），
+     * 只按 v 比会把整排都判成选中 —— 那一排是「首页/分类/榜单」这种 tab 时尤其明显，
+     * 用户看到的是「刷新之后选中态全乱了」。
+     */
+    public void markSelected(String v) {
+        // 规则标了底色就以规则为准：新一页回来时，规则记得「现在选的是哪一项」，
+        // 而 extends 里可能还留着被规则重置掉的旧维度（点地区后类型被重置回全部）。
+        // 规则标的选中项必须「只有一个」才算选中态：一项以上说明那是规则给整排上的配色
+        // （影视的 电影/剧集/综艺/动漫 全带底色），照着标就会整排都是选中。
+        int ruleOn = 0;
+        for (Value item : getValue()) if (item.isRuleSelected()) ruleOn++;
+        boolean hasRule = ruleOn == 1;
+        boolean any = false;
+        for (Value item : getValue()) {
+            boolean on = hasRule ? item.isRuleSelected() : (!TextUtils.isEmpty(v) && item.equals(Value.create(v)));
+            item.setSelected(on);
+            any |= on;
+        }
+        if (any) return;
+        // 规则没标、extends 里也没有能对上的值：保留「全部/第一项」作为选中，别让整组空着。
+        if (!getValue().isEmpty()) getValue().get(0).setSelected(true);
+    }
+
     public Filter check() {
         Iterables.removeIf(getValue(), Predicates.isNull());
         return this;

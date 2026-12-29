@@ -82,7 +82,7 @@ public class LanPairingEndpointTest {
         assertEquals(200, result.status());
         assertFalse(result.body().isEmpty());
         assertEquals(LanPeerAuthorization.Decision.ALLOW,
-                controller.authorize("push", "phone-a", result.body(), false));
+                controller.authorize("push", "phone-a", result.body()));
     }
 
     @Test

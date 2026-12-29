@@ -14,31 +14,23 @@ public final class WebHomeChromeOptions {
     public static final String STYLE_AUTO = "auto";
     public static final String STYLE_LIGHT = "light";
     public static final String STYLE_DARK = "dark";
-    public static final String RESTORE_NONE = "none";
-    public static final String RESTORE_NATIVE = "native";
 
     public final String mode;
     public final String statusBarStyle;
     public final String navigationBarStyle;
-    public final String restoreAffordance;
     public final int topScrim;
     public final int bottomScrim;
 
-    private WebHomeChromeOptions(String mode, String statusBarStyle, String navigationBarStyle, String restoreAffordance, int topScrim, int bottomScrim) {
+    private WebHomeChromeOptions(String mode, String statusBarStyle, String navigationBarStyle, int topScrim, int bottomScrim) {
         this.mode = mode;
         this.statusBarStyle = normalizeStyle(statusBarStyle);
         this.navigationBarStyle = normalizeStyle(navigationBarStyle);
-        this.restoreAffordance = TextUtils.isEmpty(restoreAffordance) ? STYLE_AUTO : restoreAffordance.trim().toLowerCase(Locale.ROOT);
         this.topScrim = topScrim;
         this.bottomScrim = bottomScrim;
     }
 
     public static WebHomeChromeOptions normal() {
-        return new WebHomeChromeOptions(WebHomeChrome.NORMAL, STYLE_AUTO, STYLE_AUTO, STYLE_AUTO, Color.TRANSPARENT, Color.TRANSPARENT);
-    }
-
-    public static WebHomeChromeOptions legacyImmersive() {
-        return new WebHomeChromeOptions(WebHomeChrome.IMMERSIVE, STYLE_AUTO, STYLE_AUTO, RESTORE_NATIVE, Color.TRANSPARENT, Color.TRANSPARENT);
+        return new WebHomeChromeOptions(WebHomeChrome.NORMAL, STYLE_AUTO, STYLE_AUTO, Color.TRANSPARENT, Color.TRANSPARENT);
     }
 
     public static WebHomeChromeOptions fromSite(Site site) {
@@ -52,10 +44,9 @@ public final class WebHomeChromeOptions {
         String mode = WebHomeChrome.normalize(Json.safeString(object, "mode"), fallbackMode);
         String status = Json.safeString(object, "statusBarStyle");
         String navigation = Json.safeString(object, "navigationBarStyle");
-        String restore = Json.safeString(object, "restoreAffordance");
         int topScrim = scrim(object, "top");
         int bottomScrim = scrim(object, "bottom");
-        return new WebHomeChromeOptions(mode, status, navigation, restore, topScrim, bottomScrim);
+        return new WebHomeChromeOptions(mode, status, navigation, topScrim, bottomScrim);
     }
 
     private static int scrim(JsonObject object, String key) {
@@ -75,5 +66,16 @@ public final class WebHomeChromeOptions {
     private static String normalizeStyle(String style) {
         String value = TextUtils.isEmpty(style) ? STYLE_AUTO : style.trim().toLowerCase(Locale.ROOT);
         return STYLE_LIGHT.equals(value) || STYLE_DARK.equals(value) ? value : STYLE_AUTO;
+    }
+
+    /**
+     * 只换 chrome 模式，其余（站点自己声明的系统栏底色、图标深浅）原样。
+     *
+     * <p>WebHome 的「全屏」档已经取消：站点下发的 edge/immersive 一律规整成 normal，
+     * 但它随手下发的 {@code statusBarStyle}/{@code scrim} 仍是它对自己页面底色的描述，
+     * 要留着给铺底色用（站点 scrim 优先，没给才用宿主深浅色）。
+     */
+    public WebHomeChromeOptions withMode(String newMode) {
+        return new WebHomeChromeOptions(newMode, statusBarStyle, navigationBarStyle, topScrim, bottomScrim);
     }
 }

@@ -336,11 +336,27 @@ public class Vod implements Parcelable, Diffable<Vod> {
         return getStyle() != null ? getStyle() : style != null ? style : Style.rect();
     }
 
+    /**
+     * 剧集还没取的线路名（详情里只给名字）。只有海阔这类「一条线路要再跑一次页面」的规则会带，
+     * 其他源不带这个字段，行为与以前完全一致。
+     */
+    @SerializedName("lazy_lines")
+    private List<String> lazyLines;
+
     public Vod setFlags() {
         String[] playUrls = getPlayUrl().split("\\$\\$\\$");
         String[] playFlags = getPlayFrom().split("\\$\\$\\$");
         if (!getFlags().isEmpty()) for (Flag item : getFlags()) item.setEpisodes(item.getUrls());
-        else IntStream.range(0, playFlags.length).filter(i -> !playFlags[i].trim().isEmpty() && i < playUrls.length && !TextUtils.isEmpty(playUrls[i])).mapToObj(i -> Flag.create(playFlags[i].trim(), playUrls[i])).forEach(getFlags()::add);
+        else {
+            IntStream.range(0, playFlags.length).filter(i -> !playFlags[i].trim().isEmpty() && i < playUrls.length && !TextUtils.isEmpty(playUrls[i])).mapToObj(i -> Flag.create(playFlags[i].trim(), playUrls[i])).forEach(getFlags()::add);
+            // 剧集按需取的线路（只有海阔这类规则会给 lazy_lines）：详情里先只挂线路名、剧集留空，
+            // 用户切到它时宿主再取一次。别的源没有这个字段，走的完全是上面那条老路。
+            if (lazyLines != null) for (String name : lazyLines) {
+                String flag = name == null ? "" : name.trim();
+                if (flag.isEmpty()) continue;
+                getFlags().add(Flag.create(flag));
+            }
+        }
         return this;
     }
 
