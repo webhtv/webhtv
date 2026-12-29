@@ -362,9 +362,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private void onWebHomeFullscreen() {
         if (!Setting.isWebHomeFullscreen()) return;
         if (mWeb == null || !mWeb.isVisible()) return;
-        JsonObject payload = new JsonObject();
-        payload.addProperty("mode", WebHomeChrome.EDGE);
-        setChrome(payload);
+        HomeActivity activity = homeActivity();
+        if (activity != null) activity.enterWebHomeFullscreen();
     }
 
     private void updateToolbarMenu() {

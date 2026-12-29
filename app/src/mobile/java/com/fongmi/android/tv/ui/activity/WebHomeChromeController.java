@@ -14,19 +14,20 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
-import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.databinding.ActivityHomeBinding;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.utils.Util;
 import com.fongmi.android.tv.web.WebHomeChrome;
 import com.fongmi.android.tv.web.WebHomeChromeOptions;
 import com.fongmi.android.tv.web.WebHomeViewport;
+import com.github.catvod.utils.Json;
 import com.google.gson.JsonObject;
 
 final class WebHomeChromeController {
 
     private static final String STATE_MODE = "webHomeChromeMode";
     private static final String STATE_PREVIOUS_MODE = "webHomeChromePreviousMode";
+    private static final String STATE_PAGE_INSETS = "webHomePageInsets";
 
     interface Host {
 
@@ -46,6 +47,7 @@ final class WebHomeChromeController {
     private WebHomeViewport viewport;
     private String mode;
     private String previousMode;
+    private boolean pageHandlesInsets;
     private int safeBottomMax;
 
     WebHomeChromeController(HomeActivity activity, ActivityHomeBinding binding, Host host, Bundle savedInstanceState, JsonObject startupChrome) {
@@ -58,10 +60,12 @@ final class WebHomeChromeController {
             this.previousMode = WebHomeChrome.NORMAL;
             this.options = WebHomeChromeOptions.normal();
         } else if (savedInstanceState == null && startupChrome != null) {
+            this.pageHandlesInsets = requestsFusion(startupChrome);
             this.options = WebHomeChromeOptions.from(startupChrome, WebHomeChrome.EDGE);
             this.mode = WebHomeChrome.normalize(options.mode, WebHomeChrome.EDGE);
             this.previousMode = WebHomeChrome.IMMERSIVE.equals(mode) ? WebHomeChrome.NORMAL : mode;
         } else {
+            this.pageHandlesInsets = savedInstanceState != null && savedInstanceState.getBoolean(STATE_PAGE_INSETS);
             this.mode = savedInstanceState == null ? WebHomeChrome.NORMAL : WebHomeChrome.normalize(savedInstanceState.getString(STATE_MODE), WebHomeChrome.NORMAL);
             this.previousMode = savedInstanceState == null ? WebHomeChrome.NORMAL : WebHomeChrome.normalize(savedInstanceState.getString(STATE_PREVIOUS_MODE), WebHomeChrome.NORMAL);
             this.options = WebHomeChromeOptions.from(null, mode);
@@ -85,18 +89,27 @@ final class WebHomeChromeController {
     void save(Bundle outState) {
         outState.putString(STATE_MODE, mode);
         outState.putString(STATE_PREVIOUS_MODE, previousMode);
+        outState.putBoolean(STATE_PAGE_INSETS, pageHandlesInsets);
     }
 
-    void applyDefault(Site site) {
-        apply(WebHomeChromeOptions.fromSite(site));
+    private static boolean requestsFusion(JsonObject chrome) {
+        return WebHomeChrome.EDGE.equalsIgnoreCase(Json.safeString(chrome, "mode"));
     }
 
     void applyDefault(JsonObject chrome) {
+        pageHandlesInsets = requestsFusion(chrome);
         apply(WebHomeChromeOptions.from(chrome, WebHomeChrome.EDGE));
     }
 
     void setChrome(JsonObject payload) {
+        if (requestsFusion(payload)) pageHandlesInsets = true;
         apply(WebHomeChromeOptions.from(payload, mode));
+    }
+
+    void enterFullscreen() {
+        // The native menu hides app chrome; unlike an explicit web request it does not opt into drawing behind bars.
+        pageHandlesInsets = false;
+        apply(WebHomeChromeOptions.from(null, WebHomeChrome.EDGE));
     }
 
     void setLegacyToolbar(boolean visible) {
@@ -174,14 +187,19 @@ final class WebHomeChromeController {
         activity.getWindow().setAttributes(params);
     }
 
+    private boolean useNativeInsets() {
+        return WebHomeChrome.EDGE.equals(effectiveMode()) && !pageHandlesInsets;
+    }
+
     private void applyLayout() {
         boolean active = isActive();
         boolean normal = !active || WebHomeChrome.NORMAL.equals(mode);
         binding.navigation.setVisibility(normal ? View.VISIBLE : View.GONE);
         WebHomeViewport current = buildViewport();
-        int top = normal ? current.getSafeTop() : 0;
+        boolean inset = useNativeInsets();
+        int top = normal || inset ? current.getSafeTop() : 0;
         int bottom = normal ? current.getSafeBottom() : 0;
-        binding.container.setPadding(0, top, 0, 0);
+        binding.container.setPadding(inset ? current.getSafeLeft() : 0, top, inset ? current.getSafeRight() : 0, inset ? current.getSafeBottom() : 0);
         binding.navigation.setPadding(0, 0, 0, bottom);
         ViewGroup.LayoutParams params = binding.navigation.getLayoutParams();
         int height = navigationBaseHeight + bottom;
@@ -197,6 +215,7 @@ final class WebHomeChromeController {
 
     private void dispatchViewport() {
         viewport = buildViewport();
+        if (useNativeInsets()) viewport = viewport.insetByContainer();
         host.onWebHomeViewportChanged(viewport);
     }
 

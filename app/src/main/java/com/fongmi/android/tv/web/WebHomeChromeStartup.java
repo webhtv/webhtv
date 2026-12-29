@@ -16,6 +16,7 @@ public final class WebHomeChromeStartup {
     private static final String KEY_HOME_KEY = "web_home_startup_home_key";
     private static final String KEY_CHROME = "web_home_startup_chrome";
     private static final String KEY_USER = "web_home_startup_user_chrome";
+    private static final String KEY_EXPLICIT_EDGE = "web_home_startup_explicit_edge";
 
     private WebHomeChromeStartup() {
     }
@@ -25,6 +26,8 @@ public final class WebHomeChromeStartup {
         if (!matches(config)) return null;
         JsonObject object = parse(Prefers.getString(KEY_CHROME));
         String mode = WebHomeChrome.normalize(Json.safeString(object, "mode"), WebHomeChrome.EDGE);
+        // Older site caches wrote "edge" even when the site requested no mode.
+        if (WebHomeChrome.EDGE.equals(mode) && !Prefers.getBoolean(KEY_USER) && !Prefers.getBoolean(KEY_EXPLICIT_EDGE)) object.remove("mode");
         return WebHomeChrome.hidesNativeChrome(mode) ? object : null;
     }
 
@@ -38,7 +41,7 @@ public final class WebHomeChromeStartup {
             return;
         }
         if (matches(config) && Prefers.getBoolean(KEY_USER)) return;
-        save(config, site, chromeFromSite(site), false);
+        save(config, site, site.getWebHomeChrome(), false);
     }
 
     public static void remember(Config config, Site site, JsonObject chrome) {
@@ -50,7 +53,7 @@ public final class WebHomeChromeStartup {
         JsonObject object = chrome.deepCopy();
         String mode = WebHomeChrome.normalize(Json.safeString(object, "mode"), WebHomeChrome.EDGE);
         if (!WebHomeChrome.NORMAL.equals(mode) && !WebHomeChrome.EDGE.equals(mode)) return;
-        object.addProperty("mode", mode);
+        // A style-only update must not turn the fallback mode into a page opt-in.
         save(config, site, object, true);
     }
 
@@ -58,14 +61,7 @@ public final class WebHomeChromeStartup {
         if (!Setting.isWebHomeFullscreen()) return normal();
         if (site == null) return new JsonObject();
         if (matches(config) && Prefers.getBoolean(KEY_USER)) return parse(Prefers.getString(KEY_CHROME));
-        return chromeFromSite(site);
-    }
-
-    private static JsonObject chromeFromSite(Site site) {
-        JsonObject object = site.getWebHomeChrome();
-        String mode = WebHomeChrome.normalize(site.getChromeMode(), WebHomeChrome.EDGE);
-        if (!object.has("mode")) object.addProperty("mode", mode);
-        return object;
+        return site.getWebHomeChrome();
     }
 
     private static JsonObject normal() {
@@ -75,12 +71,12 @@ public final class WebHomeChromeStartup {
     }
 
     private static void save(Config config, Site site, JsonObject object, boolean user) {
-        if (!object.has("mode")) object.addProperty("mode", WebHomeChrome.EDGE);
         object.remove("startup");
         Prefers.put(KEY_CONFIG_URL, config.getUrl());
         Prefers.put(KEY_HOME_KEY, site.getKey());
         Prefers.put(KEY_CHROME, object.toString());
         Prefers.put(KEY_USER, user);
+        Prefers.put(KEY_EXPLICIT_EDGE, WebHomeChrome.EDGE.equalsIgnoreCase(Json.safeString(object, "mode")));
     }
 
     private static boolean matches(Config config) {
@@ -103,5 +99,6 @@ public final class WebHomeChromeStartup {
         Prefers.remove(KEY_HOME_KEY);
         Prefers.remove(KEY_CHROME);
         Prefers.remove(KEY_USER);
+        Prefers.remove(KEY_EXPLICIT_EDGE);
     }
 }

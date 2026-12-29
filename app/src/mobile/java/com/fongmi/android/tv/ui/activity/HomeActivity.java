@@ -305,6 +305,10 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         if (mChrome != null) mChrome.applyDefault(WebHomeChromeStartup.resolve(VodConfig.get().getConfig(), site));
     }
 
+    public void enterWebHomeFullscreen() {
+        if (mChrome != null) mChrome.enterFullscreen();
+    }
+
     public void setWebHomeChrome(JsonObject payload) {
         if (!Setting.isWebHomeFullscreen()) {
             if (mChrome != null) mChrome.setChrome(normalWebHomeChrome());

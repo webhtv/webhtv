@@ -63,6 +63,12 @@ public final class WebHomeViewport {
         return new WebHomeViewport(safeTop, safeRight, safeBottom, safeLeft, safeBottomMax, gestureLeft, gestureRight, gestureBottom, statusBarHeight, navigationBarHeight, keyboardBottom, mode, hidden);
     }
 
+    /** Report only the space still overlapping the WebView after native padding. */
+    public WebHomeViewport insetByContainer() {
+        return new WebHomeViewport(0, 0, 0, 0, 0, Math.max(0, gestureLeft - safeLeft), Math.max(0, gestureRight - safeRight),
+                Math.max(0, gestureBottom - safeBottom), 0, 0, keyboardBottom, chromeMode, systemBarsHidden);
+    }
+
     public int getSafeTop() {
         return safeTop;
     }
