@@ -3,6 +3,7 @@ package com.fongmi.android.tv.bean;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.BuildConfig;
+import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.update.OciArtifact;
 import com.fongmi.android.tv.utils.AppVersion;
 
@@ -23,6 +24,7 @@ public class Update {
     public String sha256;
     public OciArtifact oci;
     public int code;
+    public int databaseVersion;
     public long size;
 
     public static Update empty(String channel) {
@@ -40,7 +42,8 @@ public class Update {
     }
 
     public boolean hasUpdate() {
-        if (!hasManifest()) return false;
+        // A newer build can still contain an older database (especially across channels).
+        if (!hasManifest() || databaseVersion < AppDatabase.VERSION) return false;
         return code != BuildConfig.VERSION_CODE || !AppVersion.isCurrent(name);
     }
 

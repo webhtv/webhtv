@@ -230,6 +230,7 @@ public class Updater implements UpdateTransfer.Callback, UpdateListener {
             update.notes = normalizeText(object.optString("notes"));
             update.channel = object.optString("channel", channel);
             update.code = object.optInt("code");
+            update.databaseVersion = object.optInt("databaseVersion");
             update.apk = object.optString("apk");
             update.size = object.optLong("size");
             update.sha256 = object.optString("sha256");

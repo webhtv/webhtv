@@ -70,6 +70,12 @@ jobs:
         with:
           python-version: "3.10"
 
+      - name: Check Room compatibility with both release channels
+        id: room
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_release_room_schema.py'
+          python3 scripts/check_release_room_schema.py >> "$GITHUB_OUTPUT"
+
       - name: Verify bundled MPV native assets
         run: bash scripts/verify_mpv_native_assets.sh --require-elf
 
@@ -82,13 +88,17 @@ jobs:
         run: |
           sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
 
-      - name: Run WebSocket danmaku tests
+      - name: Run danmaku and update compatibility tests
         run: |
           chmod +x ./gradlew
           ./gradlew \
             :app:testMobileArm64_v8aDebugUnitTest \
             --tests 'com.fongmi.android.tv.player.danmaku.*' \
+            --tests 'com.fongmi.android.tv.bean.UpdateDatabaseTest' \
             --no-daemon
+
+      - name: Verify Room generated the checked-in schema
+        run: git diff --exit-code -- app/schemas/com.fongmi.android.tv.db.AppDatabase
 
       - name: Resolve release tag
         id: meta
@@ -270,6 +280,7 @@ jobs:
                   "desc": f"{tag} - ${{ steps.meta.outputs.short_sha }}",
                   "channel": "${{ steps.meta.outputs.channel }}",
                   "code": int("${{ steps.meta.outputs.version_code }}"),
+                  "databaseVersion": int("${{ steps.room.outputs.database_version }}"),
                   "apk": f"{release_download_base}/{base}.apk",
                   "size": len(content),
                   "sha256": hashlib.sha256(content).hexdigest(),
