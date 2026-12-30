@@ -470,6 +470,8 @@ prepare_sources() {
   git -C "$deps/ffmpeg" apply "$FFMPEG_DIAGNOSTICS_PATCH"
   git -C "$deps/ffmpeg" apply --check "$FFMPEG_AVS3_MEDIACODEC_PATCH"
   git -C "$deps/ffmpeg" apply "$FFMPEG_AVS3_MEDIACODEC_PATCH"
+  git -C "$deps/ffmpeg" apply --check "$ROOT/third_party/patches/ffmpeg-hevc-sao-neon.patch"
+  git -C "$deps/ffmpeg" apply "$ROOT/third_party/patches/ffmpeg-hevc-sao-neon.patch"
   grep -Fq 'WebHTV hardware audio MediaCodec decoder:' "$deps/ffmpeg/libavcodec/mediacodecdec_common.c" || \
     die "FFmpeg hardware audio MediaCodec marker is absent"
   checkout_repo FreeType "$FREETYPE2_REPO" "$FREETYPE2_COMMIT" "$deps/freetype2" "$FREETYPE2_SUBMODULES"

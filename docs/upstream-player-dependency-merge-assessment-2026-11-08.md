@@ -1,5 +1,7 @@
 # FongMi/TV 新提交合入评估（2026-11-08）
 
+- [P-HEVC-20261230：MPV ARM64 HEVC Main10 边缘滤波优化](P-HEVC-20261230-arm64-sao.md)。
+
 - [C-WAIT-20261228：网络点播起播等待](C-WAIT-20261228-vod-startup.md)。
 
 - [C-CAPTION-20261228：普通字幕透明底与系统无障碍样式](C-CAPTION-20261228-transparent-default.md)。

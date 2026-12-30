@@ -2,6 +2,13 @@
 
 本文是 WebHTV 重新生成 `libmpv.so` 及其 FFmpeg 依赖的权威说明。
 
+## 2026-12-30 P-HEVC-20261230：只更新 ARM64 的 HEVC Main10 SAO edge
+
+1. 沿用 `third_party/mpv-native-lock.json`：FFmpeg `177f090e0503b7e013922ca903bde14b1c375f18`、NDK 29.0.14206865、API 24。在 `ffmpeg-avs3-mediacodec.patch` 之后应用 `third_party/patches/ffmpeg-hevc-sao-neon.patch`（SHA-256 `5f8389fdc8aff02509b432bea6d2cffcd850bfee2634f3921c6b79893f86b471`）。源自 FongMi/FFmpeg `6ce72d7d1b3fc03850fb07df8ac6443e92825e56`，只取 HEVC 10-bit 两个内核及其声明/注册。五项偏移按 8+2 字节读取；不替换 h26x 头文件、不引入 VVC/12-bit 分发。
+2. 常规复建：`bash scripts/build_mpv_native.sh --abi arm64-v8a --jobs 6`（不加 `--install`）。在 `build/mpv-native/output/arm64-v8a` 核验重命名、strip 后的 `libmvcodec.so`，只更新同名 ARM64 资产。已经按锁准备依赖、已应用全部补丁时可在构建脚本环境中跑 `bash buildall.sh -n --arch arm64 ffmpeg`，仍须经 `patch_dynamic_names` 和 NDK `llvm-strip --strip-unneeded`，不能直接复制原 `libavcodec.so`。
+3. `ff=build/mpv-native/mpv-android/buildscripts/deps/ffmpeg`；`bash scripts/test_hevc_sao_neon.sh "$ff" "$ff/_build_arm64" "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" "$SERIAL"`。显式传入 ARM64 设备序列号。验证 20,736 组像素、边界和分发；耗时为滤波微基准。执行 `LC_ALL=C bash scripts/verify_mpv_native_assets.sh --require-elf`，再检查 APK、加载路径与同片逐帧输出。
+4. 本次 ARM64 资产 SHA-256 `49760caa1c4d76de0597c8cc78008392364b12b3a12997930fde3fa5f563b1e6`；ARMv7 未变。各主机的绝对编译路径可能导致不同散列；版本、功能和符号验证不能省略。来源、构建差异及测试范围见 [验收记录](../docs/P-HEVC-20261230-arm64-sao.md)。
+
 2026-09-17 C-AVS3 MediaCodec：`ffmpeg-avs3-mediacodec.patch` 接在FFmpeg diagnostics补丁后，加入 `avs3_mediacodec` / `video/avs3`，将raw/av3c序列配置交给现有MediaCodec会话。显式硬件上下文与hardware-only查询均为必需，无NDK按MIME绕过筛选的兜底；设备不支持时不自动软解，软件后端保留。正式FFmpeg override显式启用并校验该decoder，日常Debug/Release直接打包已提交资产。仅更新两ARM codec，其他18个MPV库保持；依赖锁定revision、JNI/渲染/HPM与Exo制品不变。两ABI/16KB/导出、9项Java检查和手机JNI/NDK无硬件拒绝已通过；AVS3硬件实际出帧/profile兼容/性能仍需目标设备验收。精确制品、补丁哈希、原始结果与回滚见 [C-AVS3 MediaCodec](../docs/C-AVS3-video-decoding.md#mpv-avs3-mediacodec2026-09-17)。
 
 2026-09-17 C-AVS3 高级档次：在原有 uavs3d 之外，加入固定 HPM 15.0 `0c7ac42edfac6d18b92b58a5ef43bca58526ca7a` 的 `0x32` 软件后端，由 `build_avs3_native.sh` 强制调用 `build_hpm_native.sh`，按 MPV 自有 NDK29/ABI 独立静态链接。HPM 内部符号统一隔离，ARM SIMD 使用固定 SSE2NEON；输入、分配、错误、时间戳与 flush 由适配层管理。只更新两 ABI codec，保留其他 MPV/FEL/字幕库；硬解模式不自动切软件。原 HPM 许可证限定标准开发、测试与推广，原文与 SSE2NEON MIT 许可随 nextlib AAR/APK 提供，本地构建成功不代表已取得对外商业分发授权。具体已验收范围、性能与未验收项以 [C-AVS3 当前记录](../docs/C-AVS3-video-decoding.md) 为准。
