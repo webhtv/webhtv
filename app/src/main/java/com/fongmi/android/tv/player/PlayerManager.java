@@ -7836,11 +7836,16 @@ public class PlayerManager implements ParseCallback {
                 SystemClock.elapsedRealtime(), nativeMpv.observedVideoRecoveryPositionMs(),
                 timing.outputDroppedFrames(), timing.avSyncSeconds(),
                 timing.contentFrameRate(), timing.displayFrameRate());
-        if (action == MpvDv5PlaybackPolicy.Action.STOP_DRIFT) {
+        if (action == MpvDv5PlaybackPolicy.Action.CATCH_UP) {
+            boolean applied = nativeMpv.tryDv5DecoderCatchUp();
             PlaybackTrace.log("dv5-output", playbackTrace.current(),
-                    "software overload vo=%s outputDrops=%d avSyncMs=%d", vo,
+                    "software catch-up result=%s vo=%s outputDrops=%d avSyncMs=%d",
+                    applied ? "applied" : "not-applied", vo, timing.outputDroppedFrames(),
+                    Math.round(timing.avSyncSeconds() * 1000));
+        } else if (action == MpvDv5PlaybackPolicy.Action.WARN_DRIFT) {
+            PlaybackTrace.log("dv5-output", playbackTrace.current(),
+                    "software overload continuing vo=%s outputDrops=%d avSyncMs=%d", vo,
                     timing.outputDroppedFrames(), Math.round(timing.avSyncSeconds() * 1000));
-            reportDv5Error(R.string.error_play_dv5_overload);
         } else if (action == MpvDv5PlaybackPolicy.Action.WARN_DROPS) {
             PlaybackTrace.log("dv5-output", playbackTrace.current(),
                     "heavy drops vo=%s outputDrops=%d avSyncMs=%d", vo,

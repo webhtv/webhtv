@@ -1744,6 +1744,21 @@ public final class MpvPlayer extends SimpleBasePlayer implements MPVLib.EventObs
 
     public long observedVideoRecoveryPositionMs() { return cachedPositionMs; }
 
+    /** Let mpv discard late decoder frames for this file only, without changing A/V delay. */
+    public boolean tryDv5DecoderCatchUp() {
+        if (!initialized || nativeContextOwner != this || released || stopping || !fileLoaded
+                || !playbackRestarted || !isPlayingInternal() || recoveryNativePaused || cachedNativeSeeking
+                || seekPositionState.hasTarget() || vodQueue != null || committedVodQueue != null
+                || !config.performanceOptionsPriority()
+                || !PlaybackPerformanceSetting.isAuto(PlayerSetting.MPV, PlaybackPerformanceCatalog.MPV_FRAME_DROP)
+                || !PlaybackPerformanceSetting.isAuto(PlayerSetting.MPV, PlaybackPerformanceCatalog.MPV_SYNC)
+                || !"vo".equals(config.extraOptions().get("framedrop"))
+                || !"audio".equals(config.extraOptions().get("video-sync"))
+                || !"vo".equals(stringProperty("options/framedrop", ""))
+                || !"audio".equals(stringProperty("options/video-sync", ""))) return false;
+        return setRuntimeStringChecked("file-local-options/framedrop", "decoder+vo");
+    }
+
     public boolean hasMissingVideoOutput() {
         return mediaItem != null && fileLoaded && playbackRestarted && !released && !stopping && !eofReached
                 && vodQueue == null && cachedPositionMs > 0 && isPlayingInternal() && !cachedNativeSeeking && !seekPositionState.hasTarget()

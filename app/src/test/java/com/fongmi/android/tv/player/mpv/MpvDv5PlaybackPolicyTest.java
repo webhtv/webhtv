@@ -82,15 +82,83 @@ public class MpvDv5PlaybackPolicyTest {
     }
 
     @Test
+    public void nopAn00SlowVideoClockRequestsCatchUpEvenWithoutOutputDrops() {
+        // After the seek: relative wall time, time-pos and avsync, rounded to milliseconds.
+        long[][] observed = {
+                {0, 1210667, 700}, {5035, 1214167, 2316}, {10077, 1217550, 3978},
+                {15107, 1220633, 5862}, {20152, 1223833, 7756}, {25206, 1227167, 9490},
+                {30246, 1230233, 11350}, {35290, 1232267, 14460}, {40340, 1234717, 17041},
+                {45385, 1237200, 19607}, {50417, 1240000, 21838}, {55486, 1243117, 23814},
+                {60559, 1246017, 25940}, {65618, 1248833, 28215}, {70684, 1251383, 30665},
+                {75740, 1253900, 33214}, {80787, 1256167, 36076}, {85837, 1258617, 38643},
+                {90879, 1261183, 41128}, {95944, 1263783, 43565}, {100984, 1265767, 46605},
+                {101895, 1266100, 47207}
+        };
+        for (long[] row : observed) {
+            Action expected = switch ((int) row[0]) {
+                case 10077 -> Action.CATCH_UP;
+                case 25206 -> Action.WARN_DRIFT;
+                default -> Action.NONE;
+            };
+            assertEquals("wall ms=" + row[0], expected,
+                    policy.evaluate(1, 0, row[0], row[1], 0, row[2] / 1000d, 60, 60));
+        }
+    }
+
+    @Test
+    public void zeroDropsRequirePositiveGrowingLagAndMatchingLostVideoTime() {
+        for (double skew : new double[]{0.05, 2.0, -2.0, 6.0}) {
+            policy.beginItem();
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 0, 0, 0, 0, 60, 60));
+            // Normal progress despite skew, or a slow clock unrelated to the direction/size of skew.
+            long progress = skew == 2.0 ? 5000 : 3000;
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 5000, progress, 0, skew, 60, 60));
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 10000, 2 * progress, 0, 2 * skew, 60, 60));
+        }
+    }
+
+    @Test
+    public void staleCountsOrInterruptedProgressDoNotTriggerCatchUp() {
+        for (long counter : new long[]{-1, 0}) {
+            policy.beginItem();
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 0, 0, 10, 0, 60, 60));
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 5000, 3000, 10, 2, 60, 60));
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 10000, 6000, counter, 4, 60, 60));
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 15000, 9000, 20, 6, 60, 60));
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 20000, 9000, 20, 8, 60, 60));
+            assertEquals(Action.NONE, policy.evaluate(1, 0, 25000, 12000, 20, 10, 60, 60));
+        }
+    }
+
+    @Test
+    public void recoveryAndSeekDoNotRearmCatchUpButNextItemDoes() {
+        assertEquals(Action.NONE, policy.evaluate(1, 0, 0, 0, 0, 0, 60, 60));
+        assertEquals(Action.NONE, policy.evaluate(1, 0, 5000, 3000, 0, 2, 60, 60));
+        assertEquals(Action.NONE, policy.evaluate(1, 1, 10000, 100000, 0, 0, 60, 60));
+        assertEquals(Action.NONE, policy.evaluate(1, 1, 15000, 103000, 0, 2, 60, 60));
+        assertEquals(Action.CATCH_UP, policy.evaluate(1, 1, 20000, 106000, 0, 4, 60, 60));
+        assertEquals(Action.NONE, policy.evaluate(1, 1, 25000, 111000, 0, 0.1, 60, 60));
+        assertEquals(Action.NONE, policy.evaluate(1, 1, 30000, 116000, 0, 0.1, 60, 60));
+        policy.reset();
+        assertEquals(Action.NONE, policy.evaluate(2, 0, 35000, 120000, 0, 0, 60, 60));
+        assertEquals(Action.NONE, policy.evaluate(2, 0, 40000, 123000, 0, 2, 60, 60));
+        assertEquals(Action.WARN_DRIFT, policy.evaluate(2, 0, 45000, 126000, 0, 4, 60, 60));
+        policy.beginItem();
+        assertEquals(Action.NONE, policy.evaluate(3, 0, 0, 0, 0, 0, 60, 60));
+        assertEquals(Action.NONE, policy.evaluate(3, 0, 5000, 3000, 0, 2, 60, 60));
+        assertEquals(Action.CATCH_UP, policy.evaluate(3, 0, 10000, 6000, 0, 4, 60, 60));
+    }
+
+    @Test
     public void slowVideoClockDoesNotHideSustainedDriftOn5561() {
         // Relative wall times, media positions and counters after the gpu-next rebuild.
         assertFalse(overloaded(1, 0, 0, 6485, 141, 2.255));
         assertFalse(overloaded(1, 0, 5277, 8563, 250, 5.406));
-        assertTrue(overloaded(1, 0, 10608, 11000, 379, 7.963));
+        assertEquals(Action.CATCH_UP, policy.evaluate(1, 0, 10608, 11000, 379, 7.963, 60, 0));
     }
 
     @Test
-    public void synchronized5561RetryWarnsOnceAndDoesNotBlockLaterDriftProtection() {
+    public void synchronized5561RetryWarnsOnceAndDoesNotHideLaterDrift() {
         assertEquals(Action.NONE, policy.evaluate(1, 0, 0, 51580, 162, 0, 60, 0));
         assertEquals(Action.NONE, policy.evaluate(1, 0, 6692, 58112, 484, 0.126, 60, 0));
         assertEquals(Action.WARN_DROPS, policy.evaluate(1, 0, 11796, 63175, 746, 0.024, 60, 0));
@@ -100,7 +168,7 @@ public class MpvDv5PlaybackPolicyTest {
         assertEquals(Action.NONE, heavyDrops(1));
         assertEquals(Action.NONE, heavyDrops(2));
         assertEquals(Action.NONE, policy.evaluate(2, 0, 15000, 15000, 750, 2, 60, 0));
-        assertEquals(Action.STOP_DRIFT, policy.evaluate(2, 0, 20000, 20000, 1000, 3, 60, 0));
+        assertEquals(Action.WARN_DRIFT, policy.evaluate(2, 0, 20000, 20000, 1000, 3, 60, 0));
         policy.beginItem();
         assertEquals(Action.NONE, heavyDrops(0));
         assertEquals(Action.NONE, heavyDrops(1));
@@ -153,7 +221,7 @@ public class MpvDv5PlaybackPolicyTest {
     private boolean overloaded(int preparation, long interruption, long time, long position,
                                long dropped, double skew) {
         return policy.evaluate(preparation, interruption, time, position, dropped, skew, 60, 0)
-                == Action.STOP_DRIFT;
+                == Action.WARN_DRIFT;
     }
 
     @Test
@@ -162,12 +230,12 @@ public class MpvDv5PlaybackPolicyTest {
             policy.beginItem();
             assertEquals(Action.NONE, policy.evaluate(1, 0, 0, 0, 0, -1, fps, 0));
             assertEquals(Action.NONE, policy.evaluate(1, 0, 5000, 2000, 220, -3, fps, 0));
-            assertEquals(Action.STOP_DRIFT, policy.evaluate(1, 0, 10000, 4000, 440, -4, fps, 0));
+            assertEquals(Action.WARN_DRIFT, policy.evaluate(1, 0, 10000, 4000, 440, -4, fps, 0));
         }
     }
 
     @Test
-    public void slowProgressWithSteadyDelayOrReversingDriftDoesNotStop() {
+    public void slowProgressWithSteadyDelayOrReversingDriftDoesNotWarn() {
         assertEquals(Action.NONE, policy.evaluate(1, 0, 0, 0, 0, 0, 60, 60));
         assertEquals(Action.NONE, policy.evaluate(1, 0, 5000, 2000, 100, 4, 60, 60));
         assertEquals(Action.NONE, policy.evaluate(1, 0, 10000, 4000, 200, -6, 60, 60));
