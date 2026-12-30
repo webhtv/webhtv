@@ -134,6 +134,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     private PiP mPiP;
     private boolean liveMenuRendered;
     private Boolean embeddedUiMode;
+    private final Runnable openChannelGuide = this::openChannelGuide;
     private Channel lastLineClickChannel;
     private CustomTarget<Drawable> mArtworkTarget;
     private long lastLineClickTime;
@@ -796,6 +797,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     }
 
     private void hideUI(boolean syncPosition) {
+        App.removeCallbacks(openChannelGuide);
         if (isEmbeddedLiveUi()) {
             keepLiveMenuVisible();
             if (syncPosition) setPosition();
@@ -822,13 +824,29 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
         hideEpg();
     }
 
-    private void showEpg(Channel item) {
-        if (isEmbeddedLiveUi()) return;
-        if (mChannel == null || mChannel.getData(mViewModel.getZoneId()).getList().isEmpty() || mEpgDataAdapter.getItemCount() == 0 || !mChannel.equals(item) || !mChannel.getGroup().equals(mGroup)) return;
-        scrollToPosition(mBinding.epgData, item.getData(mViewModel.getZoneId()).getSelected());
+    private void openChannelGuide() {
+        if (!mBinding.channel.isShown() || isEmbeddedLiveUi()) return;
+        if (!showEpg()) dismissChannelMenu();
+    }
+
+    private void dismissChannelMenu() {
+        hideUI();
+        hideControl();
+        hideInfo();
+    }
+
+    private boolean showEpg() {
+        if (isEmbeddedLiveUi() || mChannel == null || mGroup == null || !mGroup.equals(mChannel.getGroup())) return false;
+        Epg epg = mChannel.getData(mViewModel.getZoneId());
+        if (epg.getList().isEmpty()) return false;
+        // A channel switch can leave the previous guide in the adapter until the next EPG update.
+        mEpgDataAdapter.addAll(epg.getList());
+        setWidth(epg);
+        scrollToPosition(mBinding.epgData, epg.getSelected());
         mBinding.epgData.setVisibility(View.VISIBLE);
         mBinding.channel.setVisibility(View.GONE);
         mBinding.group.setVisibility(View.GONE);
+        return true;
     }
 
     private void hideEpg() {
@@ -843,8 +861,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     private void keepLiveMenuVisible() {
         mBinding.recycler.setVisibility(View.VISIBLE);
-        mBinding.group.setVisibility(View.VISIBLE);
-        mBinding.channel.setVisibility(View.VISIBLE);
+        hideEpg();
     }
 
     private void showProgress() {
@@ -982,6 +999,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     @Override
     public void onItemClick(Group item) {
+        App.removeCallbacks(openChannelGuide);
         mGroupAdapter.setSelected(mGroup = item);
         mChannelAdapter.addAll(item.getChannel(), getCurrentChannelPosition(item));
         scrollToChannelPosition(Math.max(item.getPosition(), 0));
@@ -1003,16 +1021,16 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
     }
 
     private void selectChannel(Channel item, boolean syncPosition) {
-        if (item.isSelected() && mChannel != null && mChannel.equals(item) && mChannel.getGroup().equals(mGroup) && isLineDoubleClick(item)) {
+        App.removeCallbacks(openChannelGuide);
+        boolean current = item.isSelected() && mChannel != null && mChannel.equals(item) && mGroup != null && mGroup.equals(mChannel.getGroup());
+        if (current && isLineDoubleClick(item)) {
             showLineDialog(item);
-        } else if (!item.getData(mViewModel.getZoneId()).getList().isEmpty() && item.isSelected() && mChannel != null && mChannel.equals(item) && mChannel.getGroup().equals(mGroup)) {
-            if (!isEmbeddedLiveUi()) {
-                hideUI();
-                hideControl();
-                hideInfo();
-                return;
-            }
-            showEpg(item);
+        } else if (current && !syncPosition && !isEmbeddedLiveUi()) {
+            // Leave the row visible for a second tap only when there are lines to choose from.
+            if (item.isOnly()) openChannelGuide();
+            else App.post(openChannelGuide, ViewConfiguration.getDoubleTapTimeout());
+        } else if (current && !item.getData(mViewModel.getZoneId()).getList().isEmpty()) {
+            if (!isEmbeddedLiveUi()) dismissChannelMenu();
         } else if (mGroup != null) {
             mGroup.setPosition(mChannelAdapter.setSelected(item.group(mGroup)));
             mChannel = item;
@@ -1170,7 +1188,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
         setMetadata();
         if (pendingShowEpg) {
             pendingShowEpg = false;
-            showEpg(mChannel);
+            showEpg();
         }
         if (pendingShowProgram) {
             pendingShowProgram = false;
@@ -2104,6 +2122,7 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     @Override
     protected void onStop() {
+        App.removeCallbacks(openChannelGuide);
         cancelSeekPreview();
         super.onStop();
         if (mOsd != null) mOsd.stop();
@@ -2112,11 +2131,14 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
 
     @Override
     protected void onBackInvoked() {
-        if (isLock()) {
+        if (isLock()) return;
+        App.removeCallbacks(openChannelGuide);
+        if (!isEmbeddedLiveUi() && mBinding.epgData.isShown()) {
+            hideEpg();
+            mBinding.channel.requestFocus();
             return;
-        } else {
-            onBack();
         }
+        onBack();
     }
 
     @Override
