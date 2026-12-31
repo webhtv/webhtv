@@ -119,6 +119,8 @@ public final class LanPeerAuthorization {
 
     /** 设备级判定：只看开关与配对凭据，不看动作；文件、消息、管理端这类通路用这一条。 */
     public synchronized Decision authorizeDevice(String uuid, String credential) {
+        // 免授权开关开着：设备级判定直接放行（任意来源、有无凭据），只有关掉才回到配对判据。
+        if (com.fongmi.android.tv.setting.Setting.isLanFreeAccess()) return Decision.ALLOW;
         if (!enabled) return Decision.DISABLED;
         if (!isValidDeviceId(uuid) || credential == null || credential.length() != CREDENTIAL_LENGTH) return Decision.UNAUTHORIZED;
         byte[] expected = paired.get(uuid);

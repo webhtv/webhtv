@@ -136,6 +136,17 @@ public class ArticleListRule implements Serializable, Cloneable {
         if (env == null) env = new java.util.HashMap<>();
         env.put(key, value == null ? "" : value);
     }
+    /**
+     * 运行期上下文整份拷过去。
+     *
+     * <p>{@code env} 标了 {@code @JSONField(serialize=false)}，fastjson 深拷贝（{@code HikerSpider.pageScopedCopy}）
+     * 复制出来的规则里这份上下文是空的，脚本里读 {@code MY_CLASS_NAME}/关键词的那几条就取空。
+     * 复制规则时显式带过去，行为与本页那一份一致。
+     */
+    public void copyEnvFrom(ArticleListRule other) {
+        if (other == null || other.env == null) return;
+        this.env = new java.util.HashMap<>(other.env);
+    }
     public int getPage() { return page < 1 ? 1 : page; }
     public void setPage(int page) { this.page = page < 1 ? 1 : page; }
     public String getStorage() { return storage; }

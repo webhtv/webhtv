@@ -351,6 +351,8 @@ body.ui-visible .reading-status-bar { bottom:0; }
 #reader.comic-mode .comic-img-wrap .comic-img { width:100%; display:block; margin:0; }
 #reader.comic-mode .comic-img-label { position:absolute; bottom:12px; right:12px; background:rgba(0,0,0,0.65); color:var(--reader-color-50); font-size:12px; padding:3px 10px; border-radius:12px; pointer-events:none; backdrop-filter:blur(4px); }
 #reader.comic-mode .comic-loading-hint { text-align:center; padding:30px; color:rgba(255,255,255,0.5); font-size:14px; }
+/* 下一话接上时的一行章节名：只是分隔提示，不占一屏、不带按钮，让「无感」是真的无感 */
+#reader.comic-mode .comic-chapter-divider { width:100%; text-align:center; padding:18px 12px; color:rgba(255,255,255,0.55); font-size:13px; letter-spacing:1px; border-top:1px solid rgba(255,255,255,0.08); border-bottom:1px solid rgba(255,255,255,0.08); background:rgba(255,255,255,0.03); }
 #reader.comic-mode .comic-chapter-nav { padding:24px; text-align:center; }
 #reader.comic-mode .comic-chapter-nav button { background:rgba(255,255,255,0.15); color:var(--reader-color-50); border:1px solid rgba(255,255,255,0.2); padding:10px 28px; border-radius:20px; font-size:14px; cursor:pointer; margin:0 8px; }
 #reader.comic-mode .comic-chapter-nav button:active { background:rgba(255,255,255,0.3); }
@@ -373,7 +375,10 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
 #reader.comic-mode .comic-tap-right { right:0; }
 /* 上下滚动模式 */
 #reader.comic-mode .comic-scroll { display:flex; flex-direction:column; align-items:center; padding-bottom:140px; }
-#reader.comic-mode .comic-scroll .comic-img-wrap { position:relative; width:100%; line-height:0; }
+/* 占位高度：图还没去取（只解可视区，见 observeComicImage）时也得把版面撑开，
+   否则整列图高度都是 0、观察器一次就把所有图判成「在视口里」，等于没做按需。 */
+#reader.comic-mode .comic-scroll .comic-img-wrap { position:relative; width:100%; line-height:0; min-height:70vh; }
+#reader.comic-mode .comic-scroll .comic-img-wrap.comic-img-ready { min-height:0; }
 #reader.comic-mode .comic-scroll .comic-img { width:100%; display:block; }
 #reader.comic-mode .comic-scroll .comic-img-label { position:absolute; bottom:10px; right:10px; top:auto; background:rgba(0,0,0,0.6); color:var(--reader-color-50); font-size:12px; padding:2px 8px; border-radius:10px; pointer-events:none; }
 /* 漫画底部毛玻璃控制栏（影视+风格） */
@@ -473,6 +478,17 @@ body.comic-active .chapter-drawer .drawer-tab-content { color:var(--reader-color
     text-indent:2em; margin:0 0 0.5em; font-size:18px; line-height:1.9; color:var(--fg);
     word-break:break-all; font-family:var(--reader-font);
     user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
+}
+/* 插图段：独占一页、居中、按页内可用高度缩放。
+   用 100vh 减掉页内上下的栏高来限高（而不是等图加载完再量）：图还没加载时高度是 0，
+   量不出溢出，图一加载就把页撑破、被页的 overflow:hidden 裁掉半张。 */
+.page-viewport .page p.pic {
+    text-indent:0; text-align:center; margin:0;
+}
+.page-viewport .page p.pic img {
+    max-width:100%; width:auto; height:auto; display:block; margin:0 auto;
+    max-height:calc(100vh - var(--page-pad-top, 52px) - var(--page-pad-bottom, 28px) - 12px);
+    object-fit:contain; border-radius:8px;
 }
 /* 仿真卷角：翻开的页角折痕阴影 */
 .curl-fold {
@@ -857,11 +873,22 @@ function hideUI(){
     closeAllPanels();
 }
 function toggleUI(){ if(uiVisible) hideUI(); else showUI(); }
+/* 漫画底部工具栏：和小说那两条工具栏一样是「一层浮层」，默认收起（进入漫画不再自动弹出来，
+   否则整块底部被它压住还找不到怎么关）。OK / 点一下中点出，返回键先收它、再谈退出。 */
+function comicBarShown(){
+    var bar = $('comicBottomBar');
+    return !!(bar && bar.classList.contains('show'));
+}
+function showComicBar(){
+    $('comicBottomBar').classList.add('show');
+}
+function hideComicBar(){
+    closeAllPanels();
+    $('comicBottomBar').classList.remove('show');
+}
 function toggleUIForKind(){
     if(document.body.classList.contains('comic-active')){
-        var bar = $('comicBottomBar');
-        if(bar.classList.contains('show')){ bar.classList.remove('show'); $('comicSettingPanel').classList.remove('show'); closeAllPanels(); }
-        else { bar.classList.add('show'); }
+        if(comicBarShown()) hideComicBar(); else showComicBar();
     } else {
         toggleUI();
     }
@@ -875,11 +902,16 @@ function closeAllPanels(){
     $('panelMask').classList.remove('show');
     tvFocus(null);
 }
-function hasOpenOverlay(){
+function hasOpenPanels(){
     var open = ['settingPanel','ttsPanel','autoScrollPanel','comicSettingPanel'].some(function(id){
         return $(id) && $(id).classList.contains('show');
     });
     return open || $('chapterDrawer').classList.contains('show') || $('panelMask').classList.contains('show');
+}
+/* 浮层判据要连漫画底部工具栏一起算：它在屏幕上就是一层，方向键必须交给页面自己的焦点链，
+   否则遥控器会一边滚漫画一边挪不到工具栏上。 */
+function hasOpenOverlay(){
+    return hasOpenPanels() || comicBarShown();
 }
 /* ---------- 原生遥控键桥接（电视端） ---------- */
 /* 面板/抽屉/遮罩的显隐全部由 class 变化驱动，这里用 MutationObserver 统一上报，
@@ -894,7 +926,7 @@ function readerNotifyOverlay(){
 (function(){
     if(!window.MutationObserver) return;
     var obs = new MutationObserver(readerNotifyOverlay);
-    ['settingPanel','ttsPanel','autoScrollPanel','comicSettingPanel','chapterDrawer','panelMask'].forEach(function(id){
+    ['settingPanel','ttsPanel','autoScrollPanel','comicSettingPanel','comicBottomBar','chapterDrawer','panelMask'].forEach(function(id){
         var el = $(id);
         if(el) obs.observe(el, {attributes:true, attributeFilter:['class']});
     });
@@ -913,6 +945,7 @@ function tvOverlayRoots(){
         var el = $(ids[i]);
         if(el && el.classList.contains('show')) return [el];
     }
+    if(typeof comicBarShown === 'function' && comicBarShown()) return [$('comicBottomBar')];
     if(typeof uiVisible !== 'undefined' && uiVisible){
         // 上下两条工具栏是一层：只收下栏会漏掉右上角的朗读/收藏/换源/书签，焦点永远上不去。
         var bars = [$('topBar'), $('bottomBar')].filter(function(bar){
@@ -1060,11 +1093,46 @@ window.__readerTvNav = function(code){
     if(target) tvFocus(target);
 };
 
-window.__readerTvChapter = function(){ openDrawer('chapter'); };
+window.__readerTvChapter = function(){
+    // 漫画：OK 先出底部工具栏（目录/自动滚动/设置都在里面），不再一下跳进目录抽屉。
+    // 出来就把焦点放在「目录」上：进漫画第一件事通常就是翻目录，别先停在进度条上。
+    if(DATA.kind === 2){ showComicBar(); tvFocusPreferred($('comicChapterBtn')); return; }
+    openDrawer('chapter');
+};
 window.__readerTvSettings = function(){ if(!uiVisible) showUI(); };
-window.__readerTvPrev = function(){ pagePrev(); };
-window.__readerTvNext = function(){ pageNext(); };
-window.__readerTvFont = function(delta){ fontSize += (delta || 0); applyFontSize(); };
+window.__readerTvPrev = function(){
+    if(DATA.kind === 2){ comicMode === 'h' ? comicFlip(-1) : comicTvChapter(-1); return; }
+    pagePrev();
+};
+window.__readerTvNext = function(){
+    if(DATA.kind === 2){ comicMode === 'h' ? comicFlip(1) : comicTvChapter(1); return; }
+    pageNext();
+};
+// 上下键：漫画「上下」形态一次翻一档＝一整屏（下到底接下一话、上到顶接上一话，都是无感接上），
+// 「左右」形态当上/下一章用；其它类型仍然是字号加减。
+window.__readerTvFont = function(delta){
+    if(DATA.kind === 2){
+        if(comicMode === 'h') comicTvChapter(delta > 0 ? -1 : 1);
+        else comicTvScroll(-(delta || 0));
+        return;
+    }
+    fontSize += (delta || 0);
+    applyFontSize();
+};
+/** 遥控上下键滚动一档＝一整屏（跟手指滑一屏一致）：下到底接下一话，上到顶接上一话。 */
+function comicTvScroll(dir){
+    var step = window.innerHeight;
+    window.scrollBy(0, dir > 0 ? step : -step);
+    if(dir > 0) maybeAppendNextComic();
+    else maybePrependPrevComic(true);
+}
+/** 遥控左右键在「上下」形态下切上一章/下一章。 */
+function comicTvChapter(dir){
+    if(!DATA.chapters || !DATA.chapters.length) return;
+    if(DATA.current + dir < 0){ showToast('已是第一章'); return; }
+    if(DATA.current + dir > DATA.chapters.length - 1){ showToast('已到最终章'); return; }
+    goChapter(DATA.current + dir);
+}
 window.__readerCloseOverlay = function(){ closeAllPanels(); };
 /**
  * 直接开读：不打开语音朗读面板，用上次的音源/音色从当前页起始段落读起。
@@ -1093,7 +1161,8 @@ window.__readerTvQuickTts = function(){
 };
 
 function readerHandleBack(){
-    if(hasOpenOverlay()){ closeAllPanels(); return true; }
+    if(hasOpenPanels()){ closeAllPanels(); return true; }
+    if(comicBarShown()){ hideComicBar(); return true; }
     if(uiVisible){ hideUI(); return true; }
     return false;
 }
@@ -1118,7 +1187,8 @@ function showPanel(id){
 $('panelMask').addEventListener('click', function(){ closeAllPanels(); });
 /* ---------- 顶部栏 ---------- */
 $('btnBack').addEventListener('click', function(){
-    if(hasOpenOverlay()){ closeAllPanels(); return; }
+    if(hasOpenPanels()){ closeAllPanels(); return; }
+    if(comicBarShown()){ hideComicBar(); return; }
     if(window.AndroidReader && AndroidReader.back) AndroidReader.back();
     else if(window.history && history.length > 0) history.back();
 });
@@ -1528,6 +1598,13 @@ $('readingStatusBar').addEventListener('click', function(e){
 
 /* ---------- 正文点击（中间呼出/左右翻页） ---------- */
 var swipeConsumed = false;   // 本次触摸已作为滑动翻页处理，抑制随后触发的 click
+/**
+ * 长按加书签的计时器。触摸处理器里每个分支都会先 clearTimeout(pressTimer)，
+ * 所以它必须在首次触摸之前就有值：以前这里没有声明，第一次触碰就抛
+ * ReferenceError（clearTimeout 读到未声明的标识符），后面的翻页/手势收尾全被跳过，
+ * 表现为「点了没反应、滑完状态还留着」。声明为 null 后 clearTimeout(null) 是空操作。
+ */
+var pressTimer = null;
 $('reader').addEventListener('click', function(e){
     if(swipeConsumed){ swipeConsumed = false; return; }
     if(e.target.closest('.pill-opt') || e.target.closest('button') || e.target.closest('a')) return;
@@ -1583,7 +1660,12 @@ function parseParagraphs(){
             // 只去掉首尾的普通空白，不能连带去掉篇首的全角缩进（JS 的 \s 包含 U+3000，
             // 用 trim() 会把 Legado 给的「　　」缩进一起吃掉，段落就顶格了）。
             var t = trimSpaceKeepIndent(raw);
-            if(!t) continue;
+            if(!t){
+                // 只有一个 <img> 的段：文字为空但**不能被跳过**（跳过就是插图整张消失）。
+                // 单独成段（pic:true）是分页要的信息：图不能按字符切，只能整张放一页并按页高缩放。
+                if(el.querySelector && el.querySelector('img')) out.push({ text: '', html: el.innerHTML, indent: 'legado', pic: true });
+                continue;
+            }
             if(t.indexOf('\n') >= 0 && !el.querySelector('img')){
                 raw.split('\n').forEach(function(line){
                     line = line.trim();
@@ -1725,6 +1807,18 @@ function renderPaged(){
 
     for(var i = 0; i < blocks.length; i++){
         var block = blocks[i];
+        if(block.pic){
+            // 插图：整张占一页（图上不能按字符续排，混在文字页里会被页底裁掉一半）。
+            // 每张图都另起一页，所以上一条文字就算还放得下也不跟图同居一页。
+            if(page) page = null;
+            startPage(i);
+            var pic = createParagraph(block.text, block.html, false, i, block.indent);
+            pic.classList.add('pic');
+            page.appendChild(pic);
+            pageHasText = true;
+            page = null;
+            continue;
+        }
         if(!page) startPage(i);
         var p = createParagraph(block.text, block.html, false, i, block.indent);
         page.appendChild(p);
@@ -2910,6 +3004,44 @@ function __injectReader(data){
 }
 function __updateChapter(data){
     novelChapterLoading = false;
+    // 漫画上下滚动「上到顶接上一话」：插到列首，不重渲染、不动视线
+    if(comicPrependLoading){
+        if(data && data.kind === 2 && data.images && data.images.length && prependComicChapter(data)){
+            if(switchWatchdog){ clearTimeout(switchWatchdog); switchWatchdog = null; }
+            switchingChapter = false;
+            return;
+        }
+        comicPrependLoading = false;
+    }
+    // 漫画左右翻页「左键到头接上一话」：并进图集头部，停在上一话最后一张
+    if(comicPrependLoadingH){
+        if(data && data.kind === 2 && data.images && data.images.length && prependComicChapterH(data)){
+            if(switchWatchdog){ clearTimeout(switchWatchdog); switchWatchdog = null; }
+            switchingChapter = false;
+            return;
+        }
+        comicPrependLoadingH = false;
+    }
+    // 漫画左右翻页「右键到头接下一话」：并进图集，停在下一话第一张
+    if(comicAppendLoadingH){
+        if(data && data.kind === 2 && data.images && data.images.length && appendComicChapterH(data)){
+            if(switchWatchdog){ clearTimeout(switchWatchdog); switchWatchdog = null; }
+            switchingChapter = false;
+            return;
+        }
+        comicAppendLoadingH = false;
+    }
+    // 漫画上下滚动：「滚到底接下一话」的静默追加。追加成功就原地接着看，
+    // 不重渲染（重渲染会把滚动位置甩回顶部，那一下就是「翻页」的感觉）。
+    if(comicChapterAppendLoading){
+        if(data && data.kind === 2 && data.images && data.images.length && appendComicChapter(data)){
+            if(switchWatchdog){ clearTimeout(switchWatchdog); switchWatchdog = null; }
+            switchingChapter = false;
+            return;
+        }
+        // 取不到/内容类型不符：清标记，按普通切章继续走
+        comicChapterAppendLoading = false;
+    }
     // 上下模式无缝衔接：静默加载的章节直接追加到正文末尾，不重渲染、不跳转
     if(novelAppendLoading){
         novelAppendLoading = false;
@@ -3138,19 +3270,30 @@ function appendNovelChapter(data){
 }
 /* ===== 漫画：影视+ 独立阅读器 ===== */
 var comicIdx = 0, comicLoading = false;
-var comicMode = getSet('reader_comicMode', 'v'); // 'h' 左右翻页 / 'v' 上下滚动
+// 两种形态都保留：'v' 上下拼接连续滚动（默认）、'h' 左右翻页。
+// 默认 'v'：漫画单张常是一整条长图，按屏翻页会把它切碎；要看页翻的在「⚙ 设置 → 翻页方向」切。
+var comicMode = getSet('reader_comicMode', 'v');
 var comicTransH = getSet('reader_comicTransH', 'full'); // 分界图高度 full/half
 var comicCur = 0, comicTotal = 0;
 var comicImages = [];
 var comicAutoTimer = null;
 var comicTouchX = 0, comicTouchY = 0, comicSwiping = false;
+// 可视区附近的图才真正去取/解密：漫画每张都要跑一遍规则的 Bitmap 重排脚本，整批一起解
+// 在真机上就是内存峰值和长时间空白。这里用观察器按「距视口 1.5 屏」放行，滚到哪解到哪。
+var comicObserver = null;
+
+var comicActive = false;
 
 function setComicActive(on){
+    var was = comicActive;
+    comicActive = on;
     document.body.classList.toggle('comic-active', on);
     if(on){
         $('topBar').classList.remove('show');
         $('bottomBar').classList.remove('show');
-        $('comicBottomBar').classList.add('show');
+        // 工具栏默认收起：进漫画先看图，OK/点按中点再叫出来。
+        // 只在「从外面进漫画」时收：切形态/换章也会重画这一页，那时收起用户刚叫出来的工具栏很别扭。
+        if(!was) $('comicBottomBar').classList.remove('show');
         closeAllPanels();
     } else {
         stopComicAuto();
@@ -3162,6 +3305,8 @@ function setComicActive(on){
 function renderComic(){
     comicIdx = 0; comicLoading = false;
     comicCur = 0; comicTotal = 0; comicImages = [];
+    if(comicObserver){ comicObserver.disconnect(); comicObserver = null; }
+    resetComicAppend(DATA.current);
     setComicActive(true);
     var r = $('reader');
     r.innerHTML = '';
@@ -3185,10 +3330,9 @@ function renderComic(){
         img.alt = '';
         wrap.appendChild(img);
         stage.appendChild(wrap);
-        // 预加载全部
-        for(var i = 0; i < comicTotal; i++){
-            (function(src){ var im = new Image(); im.src = src; comicImages.push(im); })(DATA.images[i]);
-        }
+        // 左右翻页也按「只解可视区」来：不预取全部，翻到哪张才取那张 + 前后各一张。
+        // 一话十几张、每张都要跑一遍规则的重排脚本，进来就全解在真机上是白等也白占内存。
+        for(var i = 0; i < comicTotal; i++) comicImages.push(null);
         bindComicTouch(stage);
         var left = document.createElement('div'); left.className = 'comic-tap-left'; left.textContent = '‹';
         var right = document.createElement('div'); right.className = 'comic-tap-right'; right.textContent = '›';
@@ -3200,6 +3344,7 @@ function renderComic(){
         sc.className = 'comic-scroll';
         sc.id = 'comicScroll';
         stage.appendChild(sc);
+        bindComicTapOnly(stage);
         loadMoreComic();
     }
     refreshComicMode();
@@ -3208,7 +3353,18 @@ function renderComic(){
 
 function comicFlip(dir){
     var i = comicCur + dir;
-    if(i < 0 || i >= comicTotal){ showToast(i < 0 ? '已是第一页' : '已是最后一页'); return; }
+    if(i >= comicTotal){
+        // 到头直接接下一话：右键一路按下去不停顿，接上的是下一话的第一张
+        if(maybeAppendNextComicH()) return;
+        showToast('已是最后一页');
+        return;
+    }
+    if(i < 0){
+        // 第一页再往左：接上一话，停在上一话最后一张
+        if(maybePrependPrevComicH()) return;
+        showToast('已是第一页');
+        return;
+    }
     comicShowPage(i);
 }
 
@@ -3217,11 +3373,24 @@ function comicShowPage(i){
     var img = $('comicPageImg');
     if(img){
         img.src = DATA.images[i];
-        if(i + 1 < comicTotal && comicImages[i+1]) comicImages[i+1].src = DATA.images[i+1];
-        if(i - 1 >= 0 && comicImages[i-1]) comicImages[i-1].src = DATA.images[i-1];
+        // 前后各取两张：单张漫画图常有一两兆，取一张要几秒，只预取一张时第二页仍然在等；
+        // 再远的等翻到再取（再多会跟当前页抢同一条带宽）。
+        prefetchComicPage(i + 1);
+        prefetchComicPage(i + 2);
+        prefetchComicPage(i - 1);
+        prefetchComicPage(i - 2);
     }
     updateComicInfo();
     reportProgress();
+}
+
+/** 左右翻页形态下的单页预取（每张只取一次）。 */
+function prefetchComicPage(k){
+    if(k < 0 || k >= comicTotal) return;
+    if(comicImages[k]) return;
+    var im = new Image();
+    im.src = DATA.images[k];
+    comicImages[k] = im;
 }
 
 function bindComicTouch(stage){
@@ -3239,6 +3408,10 @@ function bindComicTouch(stage){
         if(dx > 10 || dy > 10) moved = true;
     }, {passive:true});
     stage.addEventListener('touchend', function(e){
+        // 触摸端的 touchend 后面系统还会补一次 click：这里处理过就压掉那一次，
+        // 否则中间区点一下会「叫出又收起」，看着像点不动。
+        suppressClick = true;
+        setTimeout(function(){ suppressClick = false; }, 400);
         var dx = e.changedTouches[0].clientX - startX;
         var dy = e.changedTouches[0].clientY - startY;
         var adx = Math.abs(dx), ady = Math.abs(dy);
@@ -3260,12 +3433,32 @@ function bindComicTouch(stage){
     // 鼠标/特殊环境兜底：点击翻页，滑动后400ms内抑制（避免与触摸重复）
     stage.addEventListener('click', function(e){
         if(suppressClick){ e.preventDefault(); e.stopPropagation(); return; }
+        // 舞台自己处理完就到此为止：漫画的「点按」语义（左中右分区）只有这一份实现，
+        // 再冒泡到 #reader 的正文点击里会被当成小说那样再切一次工具栏，
+        // 两次 toggle 正好抵消 —— 手机上单击看起来「点了没反应」。
+        e.stopPropagation();
         var w = window.innerWidth;
         var x = e.clientX;
         if(x < w * 0.3){ comicFlip(-1); }
         else if(x > w * 0.7){ comicFlip(1); }
         else { toggleUIForKind(); }
     }, {passive:false});
+}
+
+/** 「上下滚动」形态：滑动归原生滚动，纯点按才当成「叫出/收起工具栏」，跟左右翻页形态的
+    左中右分区点击不冲突（那种形态由 bindComicTouch 管）。
+    只认 click：触摸端的 touchend 后面系统还会补一次 click，两处都处理就会连切两次（等于没反应），
+    而滚动时浏览器本来就不会发 click，正好把「点一下」和「滑一屏」分开。 */
+function bindComicTapOnly(stage){
+    stage.addEventListener('click', function(e){
+        // 页内自己的按钮（上一话/下一话等）点完会冒泡上来，别顺手把工具栏也切一下。
+        var t = e.target;
+        if(t && t.closest && t.closest('button, a, input, select, .comic-chapter-nav')) return;
+        // 同上：点按只在这里收口，不要再冒泡给 #reader 的正文点击（那会让工具栏开了又关）。
+        e.stopPropagation();
+        if(hasOpenPanels()){ closeAllPanels(); return; }
+        toggleUIForKind();
+    });
 }
 
 function updateComicInfo(){
@@ -3285,20 +3478,7 @@ function loadMoreComic(){
     if(!sc){ comicLoading = false; return; }
     var oldHint = sc.querySelector('.comic-loading-hint');
     if(oldHint) oldHint.remove();
-    for(var i = comicIdx; i < end; i++){
-        var wrap = document.createElement('div');
-        wrap.className = 'comic-img-wrap';
-        var img = new Image();
-        img.className = 'comic-img';
-        img.src = DATA.images[i];
-        img.loading = 'lazy';
-        wrap.appendChild(img);
-        var label = document.createElement('div');
-        label.className = 'comic-img-label';
-        label.textContent = (i + 1) + ' / ' + DATA.images.length;
-        wrap.appendChild(label);
-        sc.appendChild(wrap);
-    }
+    for(var i = comicIdx; i < end; i++) appendComicPic(sc, DATA.images[i], i + 1, DATA.images.length);
     comicIdx = end;
     comicLoading = false;
     updateComicInfo();
@@ -3310,6 +3490,138 @@ function loadMoreComic(){
     } else {
         appendComicChapterNav();
     }
+}
+
+/**
+ * 可视区附近才解密：漫画每张图都要跑一遍规则的 Bitmap 重排脚本（切条乱序再拼回来），
+ * 整批一起解就是真机上一段长时间空白 + 内存峰值。这里按「距视口 1.5 屏」放行，滚到哪解到哪。
+ */
+function observeComicImage(img){
+    if(!img) return;
+    if(!('IntersectionObserver' in window)){ loadComicImage(img); return; }
+    if(!comicObserver){
+        comicObserver = new IntersectionObserver(function(entries){
+            for(var k = 0; k < entries.length; k++) if(entries[k].isIntersecting) loadComicImage(entries[k].target);
+        }, {root: null, rootMargin: '150% 0px 150% 0px', threshold: 0});
+    }
+    comicObserver.observe(img);
+}
+
+/** 把这张图的地址真正交给 img（触发取图 + 解密），只做一次。 */
+function loadComicImage(img){
+    if(!img || img.getAttribute('data-loaded') === '1') return;
+    var src = img.getAttribute('data-src');
+    if(!src) return;
+    img.setAttribute('data-loaded', '1');
+    // 图拿到就把占位高度撤掉，让版面按真实高度接上（comic-img-wrap 的 min-height 就是为了
+    // 「还没取图时也能量出这一格），否则整列塌成 0 高、观察器会一次放行全部。
+    // 向上接了上一话以后，视口上方那一格高度从占位变成真实高度会把整列往下顶，
+    // 视线就跳了：按「这一格涨了多少」把滚动位置等量补回来，看的内容原地不动。
+    var wrap = img.parentNode;
+    var hBefore = 0, topBefore = 0;
+    try { hBefore = wrap.offsetHeight; topBefore = wrap.getBoundingClientRect().top + window.scrollY; } catch(e){}
+    img.onload = function(){
+        var w = img.parentNode;
+        if(w && w.classList) w.classList.add('comic-img-ready');
+        try {
+            var hAfter = w.offsetHeight;
+            var above = w.getBoundingClientRect().top + window.scrollY + hAfter <= window.scrollY + 1;
+            if(above && hAfter !== hBefore) window.scrollBy(0, hAfter - hBefore);
+        } catch(e){}
+        if(typeof updateComicInfo === 'function') updateComicInfo();
+    };
+    img.src = src;
+    if(comicObserver) comicObserver.unobserve(img);
+}
+
+/** 造一格漫画图（只记地址，可视区到了再取）；追加和「向上接上一话」共用。 */
+function makeComicPicWrap(src, seq, total){
+    var wrap = document.createElement('div');
+    wrap.className = 'comic-img-wrap';
+    var img = new Image();
+    img.className = 'comic-img';
+    img.setAttribute('data-src', src);
+    wrap.appendChild(img);
+    var label = document.createElement('div');
+    label.className = 'comic-img-label';
+    label.textContent = seq + ' / ' + total;
+    wrap.appendChild(label);
+    observeComicImage(img);
+    return wrap;
+}
+
+/** 往滚动容器末尾加一格图（只记地址，可视区到了再取）。 */
+function appendComicPic(sc, src, seq, total){
+    var wrap = makeComicPicWrap(src, seq, total);
+    sc.appendChild(wrap);
+    return wrap;
+}
+
+/* ===== 漫画：滚到底自动接下一话（静默追加，不跳转、不重渲染） ===== */
+var comicChapterAppendLoading = false;  // 正在后台取下一话的图
+var comicAppendChapterIndex = 0;        // 已接到的章节下标
+var comicPrependLoading = false;        // 正在后台取上一话的图
+var comicPrependChapterIndex = 0;       // 已往前接到的章节下标
+var comicAppendLoadingH = false;        // 左右形态：正接下一话
+var comicPrependLoadingH = false;        // 左右形态：正接上一话
+var comicTopArmed = false;              // 手滑形态：本轮打开这一列后是否已真正往下看过
+
+/** 换章（重渲染）时把追加游标对齐到当前章。 */
+function resetComicAppend(index){
+    comicChapterAppendLoading = false;
+    comicPrependLoading = false;
+    comicAppendLoadingH = false;
+    comicPrependLoadingH = false;
+    comicTopArmed = false;
+    var i = parseInt(index, 10);
+    if(isNaN(i) || i < 0) i = 0;
+    comicAppendChapterIndex = i;
+    comicPrependChapterIndex = i;
+}
+
+/**
+ * 滚到「还剩不到一屏」时才去取下一话：漫画一话动辄十几张、每张都要跑一遍解密脚本，
+ * 提前取就是白发一堆请求；等同屏快见底再接，用户始终看不到空白。
+ */
+function maybeAppendNextComic(){
+    if(comicMode !== 'v') return;
+    if(comicChapterAppendLoading) return;
+    if(!DATA.chapters || !DATA.chapters.length) return;
+    var next = comicAppendChapterIndex + 1;
+    if(next >= DATA.chapters.length) return;
+    if(window.innerHeight + window.scrollY < document.body.scrollHeight - window.innerHeight * 0.75) return;
+    comicChapterAppendLoading = true;
+    AndroidReader.loadChapter(DATA.chapters[next].url);
+}
+
+/** 把下一话的图接到当前这一列末尾：不换容器、不动滚动位置，视觉上就是接着往下看。 */
+function appendComicChapter(data){
+    if(!data || !data.images || !data.images.length) return false;
+    var sc = $('comicScroll');
+    if(!sc) return false;
+    comicChapterAppendLoading = false;
+    comicAppendChapterIndex = comicAppendChapterIndex + 1;
+    DATA.current = comicAppendChapterIndex;
+    // 上一话末尾的「继续滚动加载」提示 / 章末导航要摘掉，追加完再补到新的末尾
+    var hint = sc.querySelector('.comic-loading-hint'); if(hint) hint.remove();
+    var nav = sc.querySelector('.comic-chapter-nav'); if(nav) nav.remove();
+    var divider = document.createElement('div');
+    divider.className = 'comic-chapter-divider';
+    divider.textContent = (DATA.chapters[comicAppendChapterIndex] || {}).name || ('第 ' + (comicAppendChapterIndex + 1) + ' 话');
+    sc.appendChild(divider);
+    for(var i = 0; i < data.images.length; i++) appendComicPic(sc, data.images[i], i + 1, data.images.length);
+    // 总图集与游标一起并进 DATA.images：seek / 进度 / 后续 loadMoreComic 都以它为准，
+    // 只改 DOM 不改这份数据，滚动条百分比和「继续加载」都会算错。
+    DATA.images = DATA.images.concat(data.images);
+    comicTotal = DATA.images.length;
+    comicIdx = DATA.images.length;
+    setTitle(DATA.chapters[comicAppendChapterIndex] ? DATA.chapters[comicAppendChapterIndex].name : DATA.title);
+    renderChapterListFull();
+    updateComicInfo();
+    reportProgress();
+    // 接上以后底部仍然要有「上一章/下一章」的落点（下一话自动追加前，这就是这一话的结尾）
+    appendComicChapterNav();
+    return true;
 }
 
 function appendComicChapterNav(){
@@ -3327,6 +3639,112 @@ function appendComicChapterNav(){
     if(DATA.current > 0) nav.appendChild(prevBtn);
     if(DATA.current < DATA.chapters.length - 1) nav.appendChild(nextBtn);
     sc.appendChild(nav);
+}
+
+/* ===== 漫画：上到顶自动接上一话（插到列首，视线不动） ===== */
+/**
+ * 上键（或手滑回到顶）翻到这一列最上面再去取上一话：只认「已经贴到顶部」，早取就是白发一堆解密请求。
+ * fromKey = 遥控上键，明确要往上翻；手滑则必须先真正往下看过一段（comicTopArmed），
+ * 否则刚打开这一话 scrollY 本来就是 0，会一进来就把上一话取回来。
+ */
+function maybePrependPrevComic(fromKey){
+    if(comicMode !== 'v') return;
+    if(comicPrependLoading) return;
+    if(!fromKey && !comicTopArmed) return;
+    if(window.scrollY > window.innerHeight * 0.25) return;
+    if(!DATA.chapters || !DATA.chapters.length) return;
+    var prev = comicPrependChapterIndex - 1;
+    if(prev < 0) return;
+    comicPrependLoading = true;
+    AndroidReader.loadChapter(DATA.chapters[prev].url);
+}
+
+/** 把上一话的图插到这一列最前面，并按插进去的高度把滚动位置等量下移：视线保持不动。 */
+function prependComicChapter(data){
+    if(!data || !data.images || !data.images.length) return false;
+    var sc = $('comicScroll');
+    if(!sc) return false;
+    comicPrependLoading = false;
+    comicPrependChapterIndex = comicPrependChapterIndex - 1;
+    var name = (DATA.chapters[comicPrependChapterIndex] || {}).name || ('第 ' + (comicPrependChapterIndex + 1) + ' 话');
+    var frag = document.createDocumentFragment();
+    var divider = document.createElement('div');
+    divider.className = 'comic-chapter-divider';
+    divider.textContent = name;
+    frag.appendChild(divider);
+    for(var i = 0; i < data.images.length; i++) frag.appendChild(makeComicPicWrap(data.images[i], i + 1, data.images.length));
+    var hBefore = document.body.scrollHeight;
+    sc.insertBefore(frag, sc.firstChild);
+    window.scrollBy(0, document.body.scrollHeight - hBefore);
+    // 头部并进 n 张：comicIdx 记的是「DATA.images 从头上已经在列里的张数」，同样要加 n，
+    // 否则后面 loadMoreComic 会把插到前面的那几张又追加一遍。
+    DATA.images = data.images.concat(DATA.images);
+    comicIdx = comicIdx + data.images.length;
+    comicTotal = DATA.images.length;
+    setTitle(name);
+    renderChapterListFull();
+    updateComicInfo();
+    reportProgress();
+    return true;
+}
+
+/* ===== 漫画：左右形态右键按到最后一页，自动接下一话（静默并进，停在下一话第一张） ===== */
+function maybeAppendNextComicH(){
+    if(comicMode !== 'h') return false;
+    if(comicAppendLoadingH) return true;   // 已经在取，连按不重复发
+    if(!DATA.chapters || !DATA.chapters.length) return false;
+    var next = comicAppendChapterIndex + 1;
+    if(next >= DATA.chapters.length) return false;
+    comicAppendLoadingH = true;
+    AndroidReader.loadChapter(DATA.chapters[next].url);
+    return true;
+}
+
+function appendComicChapterH(data){
+    if(!data || !data.images || !data.images.length) return false;
+    comicAppendLoadingH = false;
+    var firstNew = comicTotal;                       // 新章第一张在合并后的下标
+    for(var i = 0; i < data.images.length; i++) comicImages.push(null);
+    DATA.images = DATA.images.concat(data.images);
+    comicTotal = DATA.images.length;
+    comicAppendChapterIndex = comicAppendChapterIndex + 1;
+    DATA.current = comicAppendChapterIndex;
+    setTitle((DATA.chapters[comicAppendChapterIndex] || {}).name || DATA.title);
+    renderChapterListFull();
+    comicShowPage(firstNew);
+    return true;
+}
+
+/* ===== 漫画：左右形态左键按到第一页，自动接上一话（停在上一话最后一张） ===== */
+function maybePrependPrevComicH(){
+    if(comicMode !== 'h') return false;
+    if(comicPrependLoadingH) return true;   // 已经在取，连按不重复发
+    if(!DATA.chapters || !DATA.chapters.length) return false;
+    var prev = comicPrependChapterIndex - 1;
+    if(prev < 0) return false;
+    comicPrependLoadingH = true;
+    AndroidReader.loadChapter(DATA.chapters[prev].url);
+    return true;
+}
+
+function prependComicChapterH(data){
+    if(!data || !data.images || !data.images.length) return false;
+    comicPrependLoadingH = false;
+    comicPrependChapterIndex = comicPrependChapterIndex - 1;
+    // 图集从头上并进上一话：comicImages 是按下标索引的，前面同样要补齐占位，否则后面
+    // prefetchComicPage 会按错位的下标去取图。
+    var nl = [];
+    for(var i = 0; i < data.images.length; i++) nl.push(null);
+    comicImages = nl.concat(comicImages);
+    DATA.images = data.images.concat(DATA.images);
+    comicTotal = DATA.images.length;
+    // 停在这一话的最后一张（也就是接上去的那张）：此刻显示的就是上一话的末页，
+    // 章节指针、标题、进度落点都要跟着落到上一话，否则退出后再进来会回到错的那一话。
+    DATA.current = comicPrependChapterIndex;
+    setTitle((DATA.chapters[DATA.current] || {}).name || DATA.title);
+    renderChapterListFull();
+    comicShowPage(data.images.length - 1);
+    return true;
 }
 
 /* ---------- 漫画底部控制栏 ---------- */
@@ -3369,7 +3787,7 @@ function stopComicAuto(){
 /* ---------- 漫画设置面板 ---------- */
 qsa('.comic-dir-opt').forEach(function(x){
     x.addEventListener('click', function(){
-        comicMode = x.dataset.dir;
+        comicMode = x.dataset.dir === 'h' ? 'h' : 'v';
         putSet('reader_comicMode', comicMode);
         renderComic();
         showToast(comicMode === 'h' ? '已切换为左右翻页' : '已切换为上下滚动');
@@ -3742,10 +4160,16 @@ window.addEventListener('scroll', function(){
 });
 // 漫画/PDF滚动加载（不需要方向检测）
 window.addEventListener('scroll', function(){
-    if(window.innerHeight + window.scrollY >= document.body.scrollHeight - 800){
-        if(DATA.kind === 3) renderPdfMore();
-        else if(DATA.kind === 2) loadMoreComic();
+    if(DATA.kind !== 2){ 
+        if(window.innerHeight + window.scrollY >= document.body.scrollHeight - 800 && DATA.kind === 3) renderPdfMore();
+        return;
     }
+    // 手滑形态也认「贴到顶就接上一话」，但要先真正往下看过一段再回到顶才算
+    if(window.scrollY > window.innerHeight * 0.5) comicTopArmed = true;
+    if(window.innerHeight + window.scrollY >= document.body.scrollHeight - 800){
+        loadMoreComic(); maybeAppendNextComic();
+    }
+    if(comicMode === 'v' && comicTopArmed && window.scrollY <= window.innerHeight * 0.25) maybePrependPrevComic(false);
 });
 // 小说：上下模式提前预加载无缝衔接；分页模式滚到底部跳转
 var _lastScrollY = 0;

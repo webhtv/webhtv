@@ -178,11 +178,29 @@ public final class PlayListParser {
             }
         }
         String[] rows = text.split("\\r?\\n");
+        if (text.startsWith("@lazyRule=") && !hasNamedEpisodeRow(rows)) {
+            // 整段就是一段点击脚本：脚本里的换行是排版，不是「一行一集」的分隔。
+            // 以前按换行拆（胖大AV 日志实证 lines=1 episodes=8），拼出来的地址是
+            // 「@lazyRule=.js:((…)=>{#第2集$var domain = …」——脚本被 #第N集$ 劈开，
+            // 播放时 Rhino 报「不允许的字符：#」，这一集必然取不到流。
+            // 一行一集的多集列表不受影响：那种每行都以「集名$」开头，见 hasNamedEpisodeRow。
+            addEpisode(episodes, "", text);
+            return episodes;
+        }
         for (String row : rows) {
             if (TextUtils.isEmpty(row) || TextUtils.isEmpty(row.trim())) continue;
             addLine(episodes, row.trim());
         }
         return episodes;
+    }
+
+    /** 多行里只要有一行是「短名$…」，这段就是一行一集的多集列表，不能整段当一条脚本。 */
+    private static boolean hasNamedEpisodeRow(String[] rows) {
+        for (String row : rows) {
+            int dollar = row.indexOf('$');
+            if (dollar > 0 && isPlainEpisodeName(row.substring(0, dollar))) return true;
+        }
+        return false;
     }
 
     /** 单行 {@code 名字$地址}；同一行里用 {@code #} 拼多集的也按多集拆。 */

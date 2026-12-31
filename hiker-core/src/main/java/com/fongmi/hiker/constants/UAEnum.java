@@ -8,8 +8,11 @@ package com.fongmi.hiker.constants;
 
 public enum UAEnum {
     AUTO("auto", "自动提取（不建议使用）", ""),
-    MOBILE("mobile", "移动端（mobile、Android）", "Mozilla/5.0 (Linux; Android 11; Mi 10 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/88.0.4324.152 Mobile Safari/537.36"),
-    PC("pc", "电脑端（pc、Windows）", "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/49.0.2623.87 Safari/537.36");
+    // UA 字符串按海阔视界 8.83 本体 UAEnum 原值（反编译核对过）：站点侧按 UA 做风控/分流时，
+    // 宿主拿一套多年前的旧 UA 去请求，会跟本体走到不同分支——实测有站对移动 UA 直接回
+    // Cloudflare 挑战页（跳出「Just a moment」HTML，解析出来是空），本体同源却正常。
+    MOBILE("mobile", "移动端（mobile、Android）", "Mozilla/5.0 (Linux; Android 15; 2407FRK8EC Build/AP3A.240617.008; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.6613.127 Mobile Safari/537.36"),
+    PC("pc", "电脑端（pc、Windows）", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
 
     UAEnum(String code, String name, String content) {
         this.code = code;

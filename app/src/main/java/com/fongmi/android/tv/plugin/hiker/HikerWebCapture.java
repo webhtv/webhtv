@@ -34,6 +34,12 @@ final class HikerWebCapture {
     private static final String TAG = "hiker-web";
     private static final int VIRTUAL_WIDTH = 1080;
     private static final int VIRTUAL_HEIGHT = 1920;
+    /** 页面里补上的海阔宿主函数：_getUrls 取「这一趟加载里出现过的媒体地址」，fy_bridge_app.log 收日志。 */
+    private static final String SESSION_HELPERS =
+            "window._getUrls=function(){try{return JSON.parse(window.HikerSniff.urls());}catch(e){return [];}};"
+                    + "window.fy_bridge_app=window.fy_bridge_app||{log:function(m){try{window.HikerSniff.log(String(m));}catch(e){}}};";
+    /** 算「媒体地址」的口径：网页播放器的音频/视频流，不认图片脚本这些。 */
+    private static final String MEDIA_PATTERN = "(?i).*\\.(m4a|mp4|m3u8|mp3|flv|ts|aac|webm)(\\?.*)?$";
     private static final String HTML_SCRIPT =
             "(function(){var d=document.documentElement;return d?d.outerHTML:'';})()";
 
@@ -81,6 +87,60 @@ final class HikerWebCapture {
         }
     }
 
+    /**
+     * 海阔的 {@code x5Rule://地址@脚本}：在内置 WebView 里打开页面，把脚本跑在该页上下文，
+     * 脚本用 {@code _getUrls()} 从「网页这一趟加载里出现过的媒体地址」里挑一个交回来。
+     *
+     * <p>规则里长这样（蜻蜓FM）：{@code x5Rule:///programs/123@(() => { var urls = _getUrls();
+     * … return urls[i].replace('?skipl=1','') + '#isMusic=true#' })()}。
+     * 页面本身没有可直接播放的地址，地址是网页播放器加载音频时才出现的，
+     * 所以必须一边加载一边把媒体请求记下来，再交给脚本挑。
+     *
+     * <p>{@code blockRules} 仍然生效：规则自己写了 {@code qtfm.*.m4a} 这种「别让它自己播」的规则，
+     * 拦截的是响应体，记地址这一步照做——被拦下的地址正是脚本要挑的那个。
+     */
+    static String evalWithSniff(String url, Map<String, String> headers, List<String> blockRules, long timeoutMs, String js) {
+        if (TextUtils.isEmpty(js)) return "";
+        Session session = new Session(url, headers, blockRules, timeoutMs);
+        try {
+            if (!session.open()) return "";
+            // _getUrls / fy_bridge_app 是海阔 X5 页面里的宿主函数，规则脚本直接调；
+            // 少了它们脚本第一句就抛错，返回空，界面只剩一句「没有可播放的地址」。
+            session.evalRaw(SESSION_HELPERS);
+            long deadline = System.currentTimeMillis() + Math.max(2000L, timeoutMs);
+            while (System.currentTimeMillis() < deadline) {
+                String value = pickUrl(session.eval(js));
+                if (!TextUtils.isEmpty(value)) return value;
+                sleep(250L);
+            }
+            SpiderDebug.log(TAG, "x5Rule 超时 url=%s 抓到媒体地址 %d 条", safe(url), session.sniffed.size());
+            return "";
+        } finally {
+            session.close();
+        }
+    }
+
+    /**
+     * 脚本的返回值可能是一条地址，也可能是一组地址（{@code _getUrls()} 原样返回）。
+     * 取第一条 http 地址；不是地址就当没取到，继续等页面加载出播放器。
+     */
+    private static String pickUrl(String value) {
+        if (TextUtils.isEmpty(value)) return "";
+        String text = value.trim();
+        if (text.startsWith("[")) {
+            try {
+                org.json.JSONArray array = new org.json.JSONArray(text);
+                for (int i = 0; i < array.length(); i++) {
+                    String item = pickUrl(array.optString(i, ""));
+                    if (!TextUtils.isEmpty(item)) return item;
+                }
+            } catch (Throwable ignored) {
+            }
+            return "";
+        }
+        return text.startsWith("http") ? text : "";
+    }
+
     private static String safe(String url) {
         return url == null ? "" : (url.length() > 120 ? url.substring(0, 120) : url);
     }
@@ -103,6 +163,8 @@ final class HikerWebCapture {
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final CountDownLatch loaded = new CountDownLatch(1);
         private final AtomicBoolean closed = new AtomicBoolean(false);
+        /** 这一趟加载里出现过的媒体地址（x5Rule 的脚本从里面挑）。 */
+        final java.util.List<String> sniffed = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         private WebView webView;
 
         Session(String url, Map<String, String> headers, List<String> blockRules, long timeoutMs) {
@@ -157,6 +219,8 @@ final class HikerWebCapture {
             settings.setUseWideViewPort(true);
             settings.setBlockNetworkImage(true);
             settings.setMediaPlaybackRequiresUserGesture(false);
+            // 页面里的脚本要能把「抓到的媒体地址」取回去（_getUrls），只能走 JS 桥
+            view.addJavascriptInterface(new Bridge(), "HikerSniff");
             view.setWebViewClient(new WebViewClient() {
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
@@ -171,12 +235,40 @@ final class HikerWebCapture {
 
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
-                    if (blocked(request == null ? null : request.getUrl() == null ? null : request.getUrl().toString())) {
+                    String asked = request == null || request.getUrl() == null ? null : request.getUrl().toString();
+                    recordMedia(asked);
+                    if (blocked(asked)) {
                         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                     }
                     return null;
                 }
             });
+        }
+
+        /** 记一条媒体地址：只记不拦，同一地址只留一条（页面会用 range 反复请求同一个流）。 */
+        private void recordMedia(String target) {
+            if (TextUtils.isEmpty(target)) return;
+            if (!target.matches(MEDIA_PATTERN)) return;
+            if (sniffed.contains(target)) return;
+            sniffed.add(target);
+            SpiderDebug.log(TAG, "抓到媒体地址 %s", target.length() > 160 ? target.substring(0, 160) + "…" : target);
+        }
+
+        /** 页面脚本取媒体地址 / 打日志的桥。方法名与 SESSION_HELPERS 里的调用一一对应。 */
+        private final class Bridge {
+
+            @android.webkit.JavascriptInterface
+            public String urls() {
+                synchronized (sniffed) {
+                    return new org.json.JSONArray(new java.util.ArrayList<>(sniffed)).toString();
+                }
+            }
+
+            @android.webkit.JavascriptInterface
+            public void log(String message) {
+                if (TextUtils.isEmpty(message)) return;
+                SpiderDebug.log(TAG, "页面 log %s", message.length() > 500 ? message.substring(0, 500) : message);
+            }
         }
 
         private boolean blocked(String target) {
@@ -219,6 +311,20 @@ final class HikerWebCapture {
         }
 
         /** evaluateJavascript 回调给的是 JSON 字面量："abc" / null / 数字。 */
+        /** 直接求值一段脚本（不是表达式）：用来先把 SESSION_HELPERS 这类「定义函数」的脚本补进页面。 */
+        void evalRaw(String script) {
+            if (TextUtils.isEmpty(script)) return;
+            handler.post(() -> {
+                WebView view = webView;
+                if (view == null || closed.get()) return;
+                try {
+                    view.evaluateJavascript(script, null);
+                } catch (Throwable e) {
+                    SpiderDebug.log(TAG, "evalRaw failed: %s", e.toString());
+                }
+            });
+        }
+
         private String decode(String raw) {
             if (raw == null) return "";
             String value = raw.trim();

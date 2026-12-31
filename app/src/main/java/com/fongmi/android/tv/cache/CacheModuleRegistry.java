@@ -120,10 +120,13 @@ public final class CacheModuleRegistry {
                 // 快进预览的取帧缓存也归在图片缓存口径下：与海报、SMB 缩略图一起统计和清理，
                 // 目录内 64MB / 7 天的上限由 SeekPreviewFrameCache 自管，且不受清理开关影响。
                 // ffmpeg 抽出来的 trickplay 缩略图同样归在这里，256MB / 30 天由 TrickplayStore 自管。
+                // 规则图（海阔漫画/图集）的解密明文缓存也归在图片缓存口径下：与海报、SMB 缩略图、
+                // 快进预览帧、trickplay 一起统计和清理，目录内 200MB / 160MB 淘汰线由 HikerPicCache 自管。
                 module(CacheModuleId.GLIDE, CacheGroup.MEDIA, List.of(
                         CacheRoot.tree(new File(cache, "image_manager_disk_cache")),
                         CacheRoot.tree(new File(cache, SmbThumbnailCache.DIR)),
                         CacheRoot.tree(new File(cache, SeekPreviewFrameCache.DIR)),
+                        CacheRoot.tree(new File(cache, com.fongmi.android.tv.plugin.hiker.HikerPicCache.DISK_DIR)),
                         CacheRoot.tree(new File(cache, TrickplayStore.DIR))
                 ), CacheCleanability.OWNER_MANAGED, CacheEvictionPolicy.OWNER_MANAGED, false, true, true, false),
                 module(CacheModuleId.PLUGIN_SCRIPTS, CacheGroup.PLUGIN, List.of(

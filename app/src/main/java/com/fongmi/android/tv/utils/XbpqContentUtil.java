@@ -31,10 +31,16 @@ public class XbpqContentUtil {
             if (element == null || !element.isJsonPrimitive()) continue;
             JsonPrimitive primitive = element.getAsJsonPrimitive();
             if (!primitive.isString()) continue;
-            String url = PictureUtil.stripHeaders(primitive.getAsString());
-            if (url.isEmpty()) continue;
-            if (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("file://")) continue;
-            images.add(url);
+            String raw = primitive.getAsString() == null ? "" : primitive.getAsString().trim();
+            if (raw.isEmpty()) continue;
+            // stripHeaders 只用来「判定这一项是不是图片地址」（它会顺手解开 b64: 载荷），
+            // 但交出去的必须是原始那一串：漫画图的地址后面挂着 @js= 解密脚本（图是按行打乱的密文），
+            // 按 stripHeaders 的结果交出去，脚本就丢了，阅读器只能显示错位的乱码图。
+            String head = PictureUtil.stripHeaders(raw);
+            if (head.isEmpty()) continue;
+            if (!head.startsWith("http://") && !head.startsWith("https://") && !head.startsWith("file://")) continue;
+            boolean rawIsUrl = raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("file://");
+            images.add(rawIsUrl ? raw : head);
         }
         return images;
     }

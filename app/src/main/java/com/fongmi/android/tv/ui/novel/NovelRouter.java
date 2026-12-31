@@ -158,6 +158,32 @@ public final class NovelRouter {
         // 刚关闭 / 属于已关阅读器的在途切章：都是返回后残留的回调，不再拉起
         if (shouldSuppressRelaunch()) return false;
 
+        return launch(ctx, kind, result, siteKey, flag, vodId, vodName, vodPic, currentEpisode, chapters);
+    }
+
+    /**
+     * 详情页小窗「封面模式」点开时的入口：确定是阅读器路由就直接重新拉起，不再过
+     * {@link #guardInlinePlay} 里那套「阅读器已在前台 / 刚关闭就抑制」的判断。
+     *
+     * <p>那条抑制判断是为「播放器刚要起播」准备的，用在这里会把「用户明确点了一下小窗」
+     * 吞掉；而这里拿到的 Result 当初就是走阅读器路由进的门，重复拉起不会错。
+     * 不命中阅读器路由时返回 false，调用方保持原样。
+     */
+    public static boolean openReaderAgain(Context ctx, Result result,
+                                          String siteKey, String flag,
+                                          String vodId, String vodName, String vodPic,
+                                          Episode currentEpisode, List<Episode> chapters) {
+        if (ctx == null || result == null) return false;
+        int kind = readerUrlKind(result);
+        if (kind == 0) kind = kindBySiteRule(siteKey, result);
+        if (kind == 0) return false;
+        return launch(ctx, kind, result, siteKey, flag, vodId, vodName, vodPic, currentEpisode, chapters);
+    }
+
+    /** 真正把阅读器拉起来：kind 已确定，payload/章节/缓存键在这里一次性组装。 */
+    private static boolean launch(Context ctx, int kind, Result result, String siteKey, String flag,
+                                  String vodId, String vodName, String vodPic,
+                                  Episode currentEpisode, List<Episode> chapters) {
         if (ctx instanceof NovelReaderHost) setHost((NovelReaderHost) ctx);
 
         String payload = readerPayload(result);
@@ -181,6 +207,60 @@ public final class NovelRouter {
         it.putExtra(WebReaderActivity.EXTRA_INDEX, index);
         ctx.startActivity(it);
         return true;
+    }
+
+    /* ---------------- 海阔视图：正文（小说）交给宿主阅读器 ---------------- */
+
+    /**
+     * 海阔视图里点开一章正文时拉起宿主的阅读器（reader.html），与原生视图走同一个页面。
+     *
+     * <p>{@code launch} 由 {@code HikerPageSession.readerLaunch} 组好：书籍身份（vod_id / siteKey / 线路名）、
+     * 这一页的章节表、点开的是第几章、正文。有了书身份，书架、历史、目录、进度、翻章全都能用；
+     * 以前正文只在页面浮层里渲染，海阔视图读书等于另一套东西。
+     *
+     * @return 拉起成功返回 true
+     */
+    public static boolean openHikerReader(Context ctx, org.json.JSONObject launch) {
+        if (ctx == null || launch == null) return false;
+        String text = launch.optString("text", "");
+        String siteKey = launch.optString("siteKey", "");
+        String vodId = launch.optString("vod", "");
+        if (TextUtils.isEmpty(text) || TextUtils.isEmpty(siteKey) || TextUtils.isEmpty(vodId)) {
+            SpiderDebug.log("hiker", "hikerView 正文进阅读器缺字段 text=%d site=%s vod=%s",
+                    text.length(), briefKey(siteKey), briefKey(vodId));
+            return false;
+        }
+        ArrayList<Episode> chapters = new ArrayList<>();
+        org.json.JSONArray rows = launch.optJSONArray("chapters");
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            org.json.JSONObject one = rows.optJSONObject(i);
+            if (one == null) continue;
+            String url = one.optString("u", "");
+            if (TextUtils.isEmpty(url)) continue;
+            String name = one.optString("n", "");
+            chapters.add(Episode.create(TextUtils.isEmpty(name) ? "第" + (chapters.size() + 1) + "章" : name, url));
+        }
+        if (chapters.isEmpty()) return false;
+        int index = Math.max(0, Math.min(chapters.size() - 1, launch.optInt("index", 0)));
+        Intent it = new Intent(ctx, WebReaderActivity.class);
+        it.putExtra(WebReaderActivity.EXTRA_KIND, 1);
+        it.putExtra(WebReaderActivity.EXTRA_CACHE_KEY, WebReaderActivity.cacheLargeData(text, chapters));
+        it.putExtra(WebReaderActivity.EXTRA_SITE_KEY, pureSiteKey(siteKey));
+        it.putExtra(WebReaderActivity.EXTRA_FLAG, launch.optString("flag", ""));
+        it.putExtra(WebReaderActivity.EXTRA_VOD_ID, vodId);
+        it.putExtra(WebReaderActivity.EXTRA_VOD_NAME, launch.optString("title", ""));
+        it.putExtra(WebReaderActivity.EXTRA_VOD_PIC, launch.optString("pic", ""));
+        it.putExtra(WebReaderActivity.EXTRA_INDEX, index);
+        SpiderDebug.log("hiker", "hikerView 正文进阅读器 site=%s vod=%s chapters=%d index=%d flag=%s len=%d",
+                siteKey, briefKey(vodId), chapters.size(), index, launch.optString("flag", ""), text.length());
+        ctx.startActivity(it);
+        return true;
+    }
+
+    /** 日志里只留短标识：vod_id 是整串 base64 的详情地址，原样打会把日志撑爆。 */
+    private static String briefKey(String value) {
+        if (value == null) return "";
+        return value.length() <= 48 ? value : value.substring(0, 48) + "…";
     }
 
     /* ---------------- 图文帖：站点只回一句「本帖为图文」时按小说形态预览 ---------------- */
@@ -240,12 +320,32 @@ public final class NovelRouter {
         // XBPQ 小说：正文直接放在 content（不是 novel:// 前缀，也没有 url）
         String xbpq = com.fongmi.android.tv.utils.XbpqContentUtil.novelText(r);
         if (notEmpty(xbpq)) return xbpq;
+        // 漫画：content 是图片地址数组（XBPQ 与海阔规则都这么交），归一成阅读器的 pics:// 协议。
+        String comic = comicPayload(r);
+        if (notEmpty(comic)) return comic;
         if (notEmpty(r.getMsg())) return r.getMsg();
         Map<String, String> header = r.getHeader();
         if (header != null) {
             for (String v : header.values()) if (notEmpty(v)) return v;
         }
         return null;
+    }
+
+    /**
+     * content 是图片地址数组时，归一成阅读器的 {@code pics://} 载荷（没有图片返回 null）。
+     *
+     * <p>XBPQ 的漫画 spider 与海阔 {@code type=cartoon} 规则都用这个字段交图：原生播放页原来只认
+     * url/play_url，图片数组落在 content 里没人接——detail 出了章节、点播放却提示「播放地址加载失败」。
+     */
+    private static String comicPayload(Result r) {
+        java.util.List<String> images = com.fongmi.android.tv.utils.XbpqContentUtil.comicImages(r);
+        if (images.isEmpty()) return null;
+        StringBuilder sb = new StringBuilder("pics://");
+        for (int i = 0; i < images.size(); i++) {
+            if (i > 0) sb.append("&&");
+            sb.append(images.get(i));
+        }
+        return sb.toString();
     }
 
     private static boolean isReaderPrefix(String s) {
@@ -256,8 +356,9 @@ public final class NovelRouter {
     /** 判定 play_url 协议类型：0=非阅读/普通视频；1=novel:// 小说；2=pics:///manga:// 漫画。 */
     public static int readerUrlKind(Result r) {
         if (r == null) return 0;
-        // XBPQ 小说正文没有协议前缀，按 content 判定（漫画数组不走这里，由播放页的看图链路接管）
+        // XBPQ 小说正文没有协议前缀，按 content 判定；漫画的图片数组同样按 content 判定（kind=2）
         if (notEmpty(com.fongmi.android.tv.utils.XbpqContentUtil.novelText(r))) return 1;
+        if (notEmpty(comicPayload(r))) return 2;
         String u = readerPayload(r);
         if (u == null) return 0;
         u = u.trim();

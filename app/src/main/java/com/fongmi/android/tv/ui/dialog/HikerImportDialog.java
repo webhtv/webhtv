@@ -121,14 +121,10 @@ public final class HikerImportDialog {
         new LabFileBrowserDialog(activity, false, path -> {
             SpiderDebug.log(TAG, "import file picked path=%s", path);
             if (TextUtils.isEmpty(path)) return;
-            try {
-                java.util.List<String> ids = HikerSiteStore.importFile(new File(path));
-                Notify.show(String.format(activity.getString(R.string.hiker_import_done), ids.size()));
-                afterImport(activity, ids, callback);
-            } catch (Throwable e) {
-                SpiderDebug.log(TAG, "import file fail path=%s msg=%s", path, e.getMessage());
-                Notify.show(activity.getString(R.string.hiker_import_failed) + "：" + e.getMessage());
-            }
+            runImport(activity, false, "file", () -> HikerSiteStore.importFile(new File(path)), outcome -> {
+                reportImport(activity, "file", outcome);
+                if (outcome.error == null && !outcome.ids.isEmpty()) afterImport(activity, outcome.ids, callback);
+            });
         }).show();
     }
 
@@ -141,7 +137,9 @@ public final class HikerImportDialog {
     private static void importFiles(Activity activity, java.util.List<String> paths, Callback callback) {
         SpiderDebug.log(TAG, "import files multi count=%d", paths == null ? 0 : paths.size());
         if (paths == null || paths.isEmpty()) return;
-        new Thread(() -> {
+        // 批量：同名冲突时第一个弹框带「全部覆盖/全部跳过」，选完后这一批不再逐条问；
+        // 单条失败或被跳过都只影响那一条，后面的文件继续导。
+        runImport(activity, true, "files-multi", () -> {
             java.util.List<String> ids = new java.util.ArrayList<>();
             int failed = 0;
             String firstError = null;
@@ -154,20 +152,16 @@ public final class HikerImportDialog {
                     SpiderDebug.log(TAG, "import files multi 第 %d/%d 个失败 path=%s msg=%s", failed, paths.size(), path, e.getMessage());
                 }
             }
-            final java.util.List<String> result = ids;
-            final int failCount = failed;
-            final String error = firstError;
-            activity.runOnUiThread(() -> {
-                if (result.isEmpty()) {
-                    Notify.show(activity.getString(R.string.hiker_import_failed) + "：" + (TextUtils.isEmpty(error) ? "没有解析出任何规则" : error));
-                    return;
-                }
-                String message = String.format(activity.getString(R.string.hiker_import_done), result.size());
-                if (failCount > 0) message += "，另有 " + failCount + " 个文件导入失败";
-                Notify.show(message);
-                afterImport(activity, result, callback);
-            });
-        }, "hiker-import-files").start();
+            SpiderDebug.log(TAG, "import files multi 文件=%d 失败=%d", paths.size(), failed);
+            // 一份都没导进来才算失败：跳过的条数由 skipped() 带出去，不能当成解析失败
+            if (ids.isEmpty() && failed > 0 && HikerSiteStore.skipped() == 0) {
+                throw new IllegalArgumentException(TextUtils.isEmpty(firstError) ? "没有解析出任何规则" : firstError);
+            }
+            return ids;
+        }, outcome -> {
+            reportImport(activity, "files-multi", outcome);
+            if (outcome.error == null && !outcome.ids.isEmpty()) afterImport(activity, outcome.ids, callback);
+        });
     }
 
     /** 批量导入目录：目录里的 zip/txt/json 全部导一遍。 */
@@ -176,23 +170,10 @@ public final class HikerImportDialog {
         new LabFileBrowserDialog(activity, true, dir -> {
             SpiderDebug.log(TAG, "import dir picked path=%s", dir);
             if (TextUtils.isEmpty(dir)) return;
-            new Thread(() -> {
-                String message;
-                java.util.List<String> ids = null;
-                try {
-                    ids = HikerSiteStore.importDir(new File(dir));
-                    message = String.format(activity.getString(R.string.hiker_import_done), ids.size());
-                } catch (Throwable e) {
-                    SpiderDebug.log(TAG, "import dir fail path=%s msg=%s", dir, e.getMessage());
-                    message = activity.getString(R.string.hiker_import_failed) + "：" + e.getMessage();
-                }
-                final java.util.List<String> result = ids;
-                final String text = message;
-                activity.runOnUiThread(() -> {
-                    Notify.show(text);
-                    if (result != null && !result.isEmpty()) afterImport(activity, result, callback);
-                });
-            }, "hiker-import-dir").start();
+            runImport(activity, true, "dir", () -> HikerSiteStore.importDir(new File(dir)), outcome -> {
+                reportImport(activity, "dir", outcome);
+                if (outcome.error == null && !outcome.ids.isEmpty()) afterImport(activity, outcome.ids, callback);
+            });
         }).show();
     }
 
@@ -384,30 +365,23 @@ public final class HikerImportDialog {
             }, "hiker-cloud-import").start();
             return;
         }
-        try {
-            java.util.List<String> ids = HikerSiteStore.importText(text);
-            SpiderDebug.log(TAG, "import text ok count=%d first=%s", ids.size(), ids.isEmpty() ? "" : ids.get(0));
-            Notify.show(String.format(activity.getString(R.string.hiker_import_done), ids.size()));
-            afterImport(activity, ids, callback);
-        } catch (Throwable e) {
-            SpiderDebug.log(TAG, "import text fail msg=%s", e.getMessage());
-            String reason = TextUtils.isEmpty(e.getMessage()) ? "规则内容无法识别" : e.getMessage();
-            Notify.show(activity.getString(R.string.hiker_import_failed) + "：" + reason);
-        }
+        // 解析口令、写规则都在后台线程做：一是别卡住界面，二是「同名已存在」要弹框询问，
+        // 询问要在后台线程等主线程的回答，留在 UI 线程调就会自己等自己。
+        // 粘贴的是一串合集口令（一次带多份规则）时按批量处理，询问里才给得出「全部覆盖/全部跳过」。
+        int pasteCount = HikerSiteStore.pasteCount(text);
+        SpiderDebug.log(TAG, "import text pastes=%d", pasteCount);
+        runImport(activity, pasteCount > 1, "text", () -> HikerSiteStore.importText(text), outcome -> {
+            reportImport(activity, "text", outcome);
+            if (outcome.error == null && !outcome.ids.isEmpty()) afterImport(activity, outcome.ids, callback);
+        });
     }
 
     /** 多份规则内容一次导完：合并 id，提示总数，只做一次收尾（重建列表 + 问是否跳转）。 */
     private static void importContents(Activity activity, java.util.List<String> contents, Callback callback) {
-        try {
-            java.util.List<String> ids = HikerSiteStore.importTexts(contents);
-            SpiderDebug.log(TAG, "import text ok count=%d 份数=%d", ids.size(), contents.size());
-            Notify.show(String.format(activity.getString(R.string.hiker_import_done), ids.size()));
-            afterImport(activity, ids, callback);
-        } catch (Throwable e) {
-            SpiderDebug.log(TAG, "import text fail msg=%s", e.getMessage());
-            String reason = TextUtils.isEmpty(e.getMessage()) ? "规则内容无法识别" : e.getMessage();
-            Notify.show(activity.getString(R.string.hiker_import_failed) + "：" + reason);
-        }
+        runImport(activity, true, "contents", () -> HikerSiteStore.importTexts(contents), outcome -> {
+            reportImport(activity, "contents", outcome);
+            if (outcome.error == null && !outcome.ids.isEmpty()) afterImport(activity, outcome.ids, callback);
+        });
     }
 
     private static String clipboardText(Context context) {
@@ -873,10 +847,164 @@ public final class HikerImportDialog {
         }, "hiker-export").start();
     }
 
+    // ---------------------------------------------------------------- 导入：同名覆盖一律先问
+
+    /** 一次导入要干的活（在后台线程跑）。 */
+    private interface ImportJob {
+        java.util.List<String> run() throws Throwable;
+    }
+
+    /** 一次导入的结果：成功 id、失败原因、被用户跳过（同名已存在）的条数。 */
+    private static final class ImportOutcome {
+        final java.util.List<String> ids = new java.util.ArrayList<>();
+        Throwable error;
+        int skipped;
+    }
+
+    /**
+     * 在后台线程执行导入，期间「同名小程序已存在」一律先弹框问，绝不静默覆盖。
+     *
+     * <p>批量入口（多选文件、目录、一贴多条口令）额外给「全部覆盖 / 全部跳过」，选完后这一批不再逐条问；
+     * 单条选择「跳过」只影响这一条，循环照常往下走 —— 批量导入不因为某一条被跳过而中断。
+     *
+     * <p>询问钩子是 {@link HikerSiteStore} 上的静态钩子，装完必须在 finally 里卸掉（否则后面的调用方
+     * 会拿到一个指向已经关掉的对话框的钩子）。
+     */
+    private static void runImport(Activity activity, boolean batch, String tag, ImportJob job, java.util.function.Consumer<ImportOutcome> done) {
+        final ConflictPrompt prompt = new ConflictPrompt(activity, batch);
+        HikerSiteStore.resetSkipped();
+        HikerSiteStore.setConflictHandler(prompt);
+        new Thread(() -> {
+            ImportOutcome outcome = new ImportOutcome();
+            try {
+                java.util.List<String> ids = job.run();
+                if (ids != null) outcome.ids.addAll(ids);
+            } catch (Throwable e) {
+                outcome.error = e;
+            } finally {
+                outcome.skipped = HikerSiteStore.skipped();
+                HikerSiteStore.setConflictHandler(null);
+            }
+            SpiderDebug.log(TAG, "import run tag=%s ids=%d skipped=%d error=%s", tag, outcome.ids.size(), outcome.skipped, outcome.error == null ? "" : outcome.error.getMessage());
+            activity.runOnUiThread(() -> {
+                if (activity.isFinishing()) return;
+                done.accept(outcome);
+            });
+        }, "hiker-import").start();
+    }
+
+    /** 导入结果的统一文案：成功条数 + 被跳过的条数（跳过的原因写清楚，别让人以为没导进来）。 */
+    private static String importSummary(Activity activity, int ids, int skipped) {
+        String text = String.format(activity.getString(R.string.hiker_import_done), ids);
+        if (skipped > 0) text += "，跳过 " + skipped + " 条（同名已存在）";
+        return text;
+    }
+
+    /** 成功 / 失败都给结果；一条也没导进来但确实跳过过时，不能报「导入失败」。 */
+    private static void reportImport(Activity activity, String tag, ImportOutcome outcome) {
+        if (outcome.error != null) {
+            String reason = TextUtils.isEmpty(outcome.error.getMessage()) ? "规则内容无法识别" : outcome.error.getMessage();
+            SpiderDebug.log(TAG, "import %s fail msg=%s", tag, reason);
+            Notify.show(activity.getString(R.string.hiker_import_failed) + "：" + reason);
+            return;
+        }
+        SpiderDebug.log(TAG, "import %s ok ids=%d skipped=%d", tag, outcome.ids.size(), outcome.skipped);
+        Notify.show(importSummary(activity, outcome.ids.size(), outcome.skipped));
+    }
+
+    /** 同名已存在的询问：单条给「覆盖 / 跳过」，批量再加「全部覆盖 / 全部跳过（本批）」。 */
+    private static final class ConflictPrompt implements HikerSiteStore.ConflictHandler {
+
+        private static final int ASK_COVER = 0;
+        private static final int ASK_SKIP = 1;
+        private static final int ASK_ALL_COVER = 2;
+        private static final int ASK_ALL_SKIP = 3;
+
+        private final Activity activity;
+        private final boolean batch;
+        private int batchDecision = -1;
+
+        ConflictPrompt(Activity activity, boolean batch) {
+            this.activity = activity;
+            this.batch = batch;
+        }
+
+        @Override
+        public int decide(String id, String title, String existingTitle) {
+            int picked = batchDecision >= 0 ? -1 : ask(title, existingTitle);
+            int result;
+            if (batchDecision >= 0) {
+                result = batchDecision;
+            } else {
+                result = (picked == ASK_COVER || picked == ASK_ALL_COVER) ? DECIDE_OVERWRITE : DECIDE_SKIP;
+                if (batch && picked >= ASK_ALL_COVER) batchDecision = result;
+            }
+            SpiderDebug.log(TAG, "import conflict decide id=%s batch=%s picked=%d result=%s", id, batch, picked, result == DECIDE_OVERWRITE ? "overwrite" : "skip");
+            return result;
+        }
+
+        /** 后台线程在这里等着：弹框要回主线程，结果靠 latch 传回来。返回 -1 表示对话框被取消（按跳过处理）。 */
+        private int ask(String title, String existingTitle) {
+            if (activity == null || activity.isFinishing()) {
+                // 界面已经没了：宁可不写，也不替用户决定覆盖
+                SpiderDebug.log(TAG, "import conflict ask skip reason=activity-gone title=%s", title);
+                return ASK_SKIP;
+            }
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final java.util.concurrent.atomic.AtomicInteger picked = new java.util.concurrent.atomic.AtomicInteger(-1);
+            // 「跳过」排第一项：电视遥控器默认焦点落在第一项，误按一次确定最多是「这条没导入」，
+            // 而不是「把用户已有的那条覆盖掉」。顺序与常量语义靠 pickMap 对齐。
+            final CharSequence[] items = batch
+                    ? new CharSequence[]{"跳过这一条", "覆盖这一条", "全部跳过（本次导入）", "全部覆盖（本次导入）"}
+                    : new CharSequence[]{"跳过", "覆盖"};
+            final int[] pickMap = batch
+                    ? new int[]{ASK_SKIP, ASK_COVER, ASK_ALL_SKIP, ASK_ALL_COVER}
+                    : new int[]{ASK_SKIP, ASK_COVER};
+            final String name = TextUtils.isEmpty(title) ? existingTitle : title;
+            activity.runOnUiThread(() -> {
+                try {
+                    String message = "「" + name + "」已经在了";
+                    if (!TextUtils.isEmpty(existingTitle) && !TextUtils.equals(existingTitle, title)) message += "（现有：" + existingTitle + "）";
+                    message += "，要用这次导入的内容覆盖它吗？";
+                    androidx.appcompat.app.AlertDialog dialog = new WebHtvAlertDialogBuilder(activity)
+                            .setTitle("同名小程序已存在")
+                            .setMessage(message)
+                            .setItems(items, (d, which) -> picked.set(which >= 0 && which < pickMap.length ? pickMap[which] : ASK_SKIP))
+                            .setNegativeButton(R.string.dialog_negative, (d, which) -> picked.set(ASK_SKIP))
+                            .show();
+                    // 点外部/返回键收回也按「跳过」：一定要把后台线程放出来，不能让它一直等
+                    dialog.setOnDismissListener(d -> latch.countDown());
+                } catch (Throwable e) {
+                    SpiderDebug.log(TAG, "import conflict ask fail title=%s msg=%s", title, e.getMessage());
+                    latch.countDown();
+                }
+            });
+            try {
+                if (!latch.await(180, java.util.concurrent.TimeUnit.SECONDS)) {
+                    SpiderDebug.log(TAG, "import conflict ask timeout title=%s", title);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return picked.get();
+        }
+    }
+
+    /**
+     * 剪贴板自动识别到的口令：与手点导入走同一套（含同名覆盖询问），成功后由调用方记 mark。
+     */
+    public static void importClipboard(Activity activity, java.util.List<String> contents, Runnable onSuccess) {
+        if (activity == null || contents == null || contents.isEmpty()) return;
+        runImport(activity, true, "clipboard", () -> HikerSiteStore.importTexts(contents), outcome -> {
+            reportImport(activity, "clipboard", outcome);
+            if (outcome.error != null || outcome.ids.isEmpty()) return;
+            if (onSuccess != null) onSuccess.run();
+            afterImport(activity, outcome.ids, null);
+        });
+    }
+
     /**
      * 导入成功后问一句「是否跳转到该站点」，确认后把它设为首页源（等价海阔里点进刚导入的小程序）。
-     *
-     * <p>只在「刚好导入一条」时问：一次导入多个时没有默认目标，替用户挑第一条属于猜。
      * 站点从刷新后的站点列表里按 key 取，拿不到对象就不问（宁可不跳，也不能把 home 指到一个不在列表里的站点）。
      */
     /** @return 是否真的弹了询问（没弹时调用方要自己补一次首页刷新）。 */

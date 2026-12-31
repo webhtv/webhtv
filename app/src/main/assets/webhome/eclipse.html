@@ -802,6 +802,18 @@
             var choices = d.createElement('div');
             var list = asArray(filter.values);
             var j;
+            // 这一组到底按什么标选中：
+            //   ① 用户点过这一组（state.extend 里有值、而且能在当前选项里对上）→ 按用户点的那一项标，
+            //      点完立刻生效，不用等接口回来；
+            //   ② 否则按内容源给的 selected 标 —— 那是规则自己表态的「当前值」（海阔给 chip 上底色的那一项），
+            //      没有它，进分类页时整排都是灰的，看起来就是「筛选没有选中态」。
+            // 以前只有 ①，且 ② 被限死成「extend 里没这个键才算」，而宿主那边 selected 恒为 false，
+            // 所以两种情况下都标不出任何一项。
+            var current = typeof state.extend[filter.key] === 'undefined' ? null : text(state.extend[filter.key]);
+            var currentMatched = false;
+            for (j = 0; j < list.length; j += 1) {
+              if (current !== null && text(list[j].value) === current) { currentMatched = true; break; }
+            }
             row.className = 'filter-row';
             label.className = 'filter-label';
             label.textContent = filter.name || filter.key;
@@ -809,7 +821,7 @@
             for (j = 0; j < list.length; j += 1) {
               (function (choice, choiceIndex) {
                 var value = text(choice.value);
-                var selected = text(state.extend[filter.key]) === value || (typeof state.extend[filter.key] === 'undefined' && !!choice.selected);
+                var selected = currentMatched ? value === current : !!choice.selected;
                 var button = d.createElement('button');
                 button.type = 'button';
                 button.className = 'filter-chip' + (selected ? ' active' : '');

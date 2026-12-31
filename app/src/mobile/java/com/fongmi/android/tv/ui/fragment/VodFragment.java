@@ -834,6 +834,14 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         }
 
         @Override
+        public void onRead(org.json.JSONObject launch) {
+            // 正文（小说）交给宿主阅读器：书架、目录、进度、翻章都在那边，与原生视图同一个页面。
+            final android.app.Activity activity = getActivity();
+            if (activity == null || launch == null) return;
+            activity.runOnUiThread(() -> com.fongmi.android.tv.ui.novel.NovelRouter.openHikerReader(activity, launch));
+        }
+
+        @Override
         public void onMediaHeaders(org.json.JSONObject header) {
             // 请求头由面板自己存（页面里的图片要按它去代取），这里不用做别的。
         }

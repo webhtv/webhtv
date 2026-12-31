@@ -48,14 +48,32 @@ public class ScanTask {
         Server.get().start();
         Task.execute(() -> {
             if (stopped) return;
-            List<String> localIps = getLocalIps();
-            List<String> localUrls = getLocalUrls(localIps);
-            List<Device> devices = Device.getAll().stream().filter(device -> device.isApp() && !Device.get().equals(device)).toList();
-            List<String> bases = getBase(localIps);
-            List<String> urls = new ArrayList<>(getUrl(bases, PORT_START));
-            run(devices, urls, true, localUrls);
-            run(List.of(), getUrl(bases, PORT_START + 1, PORT_END), false, localUrls);
+            scanInternal();
         });
+    }
+
+    /**
+     * 只扫同网设备，不顺手把本机服务拉起来。
+     *
+     * <p>「局域网控制授权 · 发起配对」用这一条：本机是发起方，自己开不开接收与这次配对无关，
+     * 开接收是用户的显式动作（开关），不能因为点了一次「发起配对」被悄悄打开。
+     */
+    public void startScanOnly() {
+        if (stopped) return;
+        Task.execute(() -> {
+            if (stopped) return;
+            scanInternal();
+        });
+    }
+
+    private void scanInternal() {
+        List<String> localIps = getLocalIps();
+        List<String> localUrls = getLocalUrls(localIps);
+        List<Device> devices = Device.getAll().stream().filter(device -> device.isApp() && !Device.get().equals(device)).toList();
+        List<String> bases = getBase(localIps);
+        List<String> urls = new ArrayList<>(getUrl(bases, PORT_START));
+        run(devices, urls, true, localUrls);
+        run(List.of(), getUrl(bases, PORT_START + 1, PORT_END), false, localUrls);
     }
 
     public void start(String url) {

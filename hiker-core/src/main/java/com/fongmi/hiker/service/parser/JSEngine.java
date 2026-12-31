@@ -1,5 +1,6 @@
 package com.fongmi.hiker.service.parser;
 
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -20,6 +21,7 @@ import com.fongmi.hiker.engine.HikerEngine;
 import com.fongmi.hiker.model.MovieRule;
 import com.fongmi.hiker.ui.home.model.ArticleList;
 import com.fongmi.hiker.ui.home.model.ArticleListRule;
+import com.fongmi.hiker.ui.home.model.ArticleListPageRule;
 import com.fongmi.hiker.utils.FileUtil;
 import com.fongmi.hiker.utils.HttpParser;
 import com.fongmi.hiker.utils.M3u8Utils;
@@ -109,6 +111,28 @@ public class JSEngine {
     private String allFunctions = "";
     private volatile static JSEngine engine;
     private Map<String, String> varMap = new HashMap<>();
+    /**
+     * 页面变量（{@code putVar}/{@code getVar}）在 {@link #varMap} 里的键前缀。
+     *
+     * <p>本体这两套变量活在不同地方：{@code putMyVar/getMyVar} 是小程序变量（键为 {@code 规则名@名字}，
+     * 进程内常驻），{@code putVar/getVar} 是**页面变量**，挂在列表窗口上，窗口一关就没了。
+     * 宿主是长进程、又只有一张表，页面变量不带前缀就只能一直留在表里：上一页写的「当前展开的栏目」
+     * （故事会的 {@code item}）、页码、状态全被下一页读到，重进站点还带着上次的深页状态。
+     * 加前缀之后，{@link #resetPageVars()} 能按前缀一次性清干净，{@code putMyVar} 那一套完全不受影响。
+     */
+    private static final String PAGE_VAR_PREFIX = "pv:";
+
+    /**
+     * 小程序变量（{@code putMyVar}/{@code getMyVar}）在 {@link #varMap} 里的键前缀。
+     *
+     * <p>两套变量必须在表里分开命名空间：页面变量按「新窗口」清空（{@code resetPageVars}），
+     * 小程序变量是站点级的、跨页常驻，一条都不能被清。之前两套共用 {@code pv:}，
+     * 规则在首页 {@code putMyVar('vodhost', …)} 存下取流域名，进分类（新开一层）时被
+     * 「清页面变量」一起清掉，条目/播放脚本再 {@code getMyVar('vodhost')} 就拿到 undefined，
+     * 拼出来的地址是 {@code undefined/videos/…}（真机日志：探色视频 22:52 分类页 12 条全这样）。
+     */
+    private static final String MY_VAR_PREFIX = "mv:";
+
     /** 「源码复用」作用域内的请求缓存（方法+地址+body+头 → 响应正文）；null 表示没开。 */
     private Map<String, String> sourceReuse;
     private int sourceReuseHits;
@@ -150,12 +174,56 @@ public class JSEngine {
                 // 手册 help_js.json 列出的域内对象：应用名、storage0（存 JSON）、window0（atob/btoa）、
                 // _base64（字节编解码）、config/initConfig（规则配置）、http（ajax 风格封装）。
                 "\n var MY_NAME = '海阔视界';" +
-                "\n var storage0 = { putMyVar: putMyVar, getMyVar: getMyVar, putVar: putVar, getVar: getVar," +
-                " setItem: setItem, getItem: getItem, setPublicItem: setPublicItem, getPublicItem: getPublicItem };" +
+                // 8.83 的 storage0 不是原生函数直连，而是 plugin.js 里的一层 JSON 包装（第 280-354 行）：
+                //   toJsonStr(v)：非字符串先 JSON.stringify 再交给 windows.*（存进去的永远是文本）
+                //   toJsonObj(a)：取回来的文本若以 {…} 或 […] 包裹就先 JSON.parse 还原成对象/数组
+                // 直连原生 getMyVar 会把存的 JSON 文本原样交回脚本：规则写
+                // storage0.putMyVar('lists', [[…]]) 之后再 storage0.getMyVar('lists')[页] 取到的是
+                // 字符串下标（"[")，再 .map 就报「无法调用 undefined 的方法 map」——BestJav 选集整页失败
+                // 就是这条。所以这一层必须按本体在 JS 侧补齐，读写口径与 8.83 一致。
+                "\n function __hkToJsonStr(v) { if (v == null) { v = ''; } if ($.type(v) !== 'string') { v = JSON.stringify(v); } return v; }" +
+                "\n function __hkToJsonObj(v) {" +
+                "\n   if (v == null || $.type(v) !== 'string' || v.length < 2) { return v; }" +
+                "\n   var a = v.charAt(0), b = v.charAt(v.length - 1);" +
+                "\n   if ((a === '{' && b === '}') || (a === '[' && b === ']')) { try { return JSON.parse(v); } catch (e) {} }" +
+                "\n   return v;" +
+                "\n }" +
+                "\n var storage0 = {" +
+                "\n   putMyVar: function (k, v) { putMyVar(k, __hkToJsonStr(v)); }," +
+                "\n   getMyVar: function (k, d) { return __hkToJsonObj(getMyVar(k, __hkToJsonStr(d))); }," +
+                "\n   putVar: function (k, v) { putVar(k, __hkToJsonStr(v)); }," +
+                "\n   getVar: function (k, d) { return __hkToJsonObj(getVar(k, __hkToJsonStr(d))); }," +
+                "\n   setItem: function (k, v) { setItem(k, __hkToJsonStr(v)); }," +
+                "\n   getItem: function (k, d) { return __hkToJsonObj(getItem(k, __hkToJsonStr(d))); }," +
+                "\n   setPublicItem: function (k, v) { setPublicItem(k, __hkToJsonStr(v)); }," +
+                "\n   getPublicItem: function (k, d) { return __hkToJsonObj(getPublicItem(k, __hkToJsonStr(d))); }" +
+                "\n };" +
                 "\n var window0 = { atob: atob, btoa: btoa };" +
                 // 8.83 的 plugin.js 把 console 直接映射到宿主 log；规则里 console.log 用得很多，
                 // 没有这个对象就是「找不到对象 console」，整页失败。
                 "\n var console = { log: log, info: log, warn: log, error: log, debug: log, clear: function () {} };" +
+                // 规则上下文栈：宿主函数表里带 ruleTitleKey 的包装函数一律取 __hkTicket()。
+                // 平常栈是空的，取到的就是本页 MY_TICKET；用 $.require("hiker://page/x?rule=T") 载入的
+                // 子页面模块在求值/被调用期间会压入 T —— 这就是手册里「?rule= 指定这个子页面属于哪条规则」。
+                // 没有这一层，模块里的 getMyVar('remoteUrl') 会读调用方那页的规则（日志实证：
+                // 轻合集点开合集条目时读成了动态子规则「故事会♢」的变量，取到空串 → 数据列表为空）。
+                "\n var __hkTicketStack = [];" +
+                // 取 MY_TICKET 要能防住「前言阶段还没有它」：plug-in（Hikerurl.js）在页面前言里就会
+                // 调 getMyVar('$:extend')，那一刻 MY_TICKET 的 const 还没求值，直接读会抛 ReferenceError，
+                // 被插件自己的 try/catch 吞掉（现在仍然按空串处理，与本条改动前的外部表现一致）。
+                "\n function __hkTicket() {" +
+                "\n   if (__hkTicketStack.length) return __hkTicketStack[__hkTicketStack.length - 1];" +
+                "\n   try { return MY_TICKET; } catch (e) { return ''; }" +
+                "\n }" +
+                "\n function __hkWrapTicket(v, t) {" +
+                "\n   function wrap(fn) { return function () { __hkTicketStack.push(t);" +
+                "\n     try { return fn.apply(this, arguments); } finally { __hkTicketStack.pop(); } }; }" +
+                "\n   if (typeof v === 'function') return wrap(v);" +
+                "\n   if (v && typeof v === 'object') {" +
+                "\n     for (var k in v) { try { if (typeof v[k] === 'function') v[k] = wrap(v[k]); } catch (e) {} }" +
+                "\n   }" +
+                "\n   return v;" +
+                "\n }" +
                 // 手册里的 _base64 就是 android.util.Base64 本体（v6 的 $、plugin.js、探色这类解密脚本
                 // 都直接点 _base64.NO_WRAP / _base64.decode / _base64.encodeToString）。原来给的是只有几个
                 // 常量的小对象，点 decode 就「找不到函数」。取不到类时才回落常量表（那时脚本只能读常量）。
@@ -168,6 +236,11 @@ public class JSEngine {
                 // 宿主侧已有同名兼容类，这里把类对象挂成同名全局，脚本才点得到方法。
                 // 取不到类就留 null（规则里 typeof 判断不会炸，比整个前言 eval 失败强）。
                 "\n var FileUtil = null, java = Packages.java;" +
+                // 8.83 的图片/解密脚本常直接点顶层包名：crypto-java.js 的 android.util.Base64、
+                // 漫画 deimg 的 android.graphics.Bitmap/Canvas 与 java.io.*。Rhino 的隐式导入表
+                // 只保证 java/javax/org/com/edu/net 这几个，android 不在里面；缺了这一句，
+                // 脚本第一行取类就 ReferenceError，整段解密会被 catch 成「解不出来」。
+                "\n var android = Packages.android;" +
                 "\n try { FileUtil = Packages.com.example.hikerview.utils.FileUtil; } catch (__fuer) {}" +
                 "\n var config = {};" +
                 "\n function initConfig(o) {" +
@@ -333,9 +406,25 @@ public class JSEngine {
     }
 
     public String evalJS(String jsStr, String input, boolean decodeConflict, Object rule) {
+        return evalJS(jsStr, input, decodeConflict, rule, null);
+    }
+
+    /**
+     * 同 {@link #evalJS(String, String, boolean, Object)}，但 {@code MY_URL} 单独给值。
+     *
+     * <p>只在「脚本挂载地址不是真实网址」时才用得上：{@code hiker://empty#noLoading#@lazyRule=…}
+     * 这类伪地址拿去当相对地址的基准（{@code CommonParser.joinUrl}）会拼出 {@code http://#noLoading#/…}
+     * 这种废地址，宿主解析出来的封面/播放地址就全废了。这时 MY_URL 取规则的站内根地址，
+     * 也就是这段 HTML 真正所在的那个站。伪地址本身仍作为 {@code input} 传下去（脚本可能读它）。
+     */
+    public String evalJS(String jsStr, String input, boolean decodeConflict, Object rule, String myUrl) {
         //运行js = allFunctions + js
         String ru = jsStr.contains("const my_rule = '") ? "" : getMyRule(rule);
-        String js = getMyInput(input) + ru + getMyType("eval") + getMyPage(1) + getMyEnv(null) + getMyCallbackKey(HikerEnv.uuid());
+        // MY_URL/MY_HOME 必须跟着脚本一起注入：宿主函数表（allFunctions）里带 urlKey 的包装函数
+        // 第一句就是 {@code param = param || MY_URL}（pd/pdfa 的第三参数、getUrl、getHome、getParam），
+        // 缺了它，点击脚本里任何一次 {@code pd(data, 规则)} 都会在包装函数内部抛 ReferenceError，
+        // 而且报的是「行数 786」（函数表里的行），界面上只剩一个解析失败弹窗，看不出是哪条脚本。
+        String js = getMyInput(input) + getMyUrl(myUrl != null ? myUrl : input) + ru + getMyType("eval") + getMyPage(1) + getMyEnv(null) + getMyCallbackKey(HikerEnv.uuid());
         if (decodeConflict) {
             js = js + StringUtil.decodeConflictStr(jsStr);
         } else {
@@ -350,7 +439,14 @@ public class JSEngine {
             
             ScriptableObject.putProperty(scope, "javaContext", org.mozilla.javascript.Context.javaToJS(this, scope));//配置属性 javaContext:当前类JSEngine的上下文
             ScriptableObject.putProperty(scope, "javaLoader", org.mozilla.javascript.Context.javaToJS(clazz.getClassLoader(), scope));//配置属性 javaLoader:当前类的JSEngine的类加载器
-            Object re = rhino.evaluateString(scope, js, clazz.getSimpleName(), 1, null);
+            Object re;
+            try {
+                re = rhino.evaluateString(scope, js, clazz.getSimpleName(), 1, null);
+            } finally {
+                // 点击脚本（@lazyRule）改写 MY_RULE 之后，宿主紧接着要按改写后的规则重算本页，
+                // 所以回写必须在这一步之前完成（叠在求值的 finally 里，抛错也照样回写）。
+                syncMyRule(scope);
+            }
             if (re instanceof String) {
                 return (String) re;
             } else if (re instanceof Undefined) {
@@ -413,6 +509,7 @@ public class JSEngine {
 
     private void runScript(String js, String callbackKey, boolean isCustomCatchError) {
         String runJSStr = allFunctions + "\n" + getReplaceJS(js);//运行js = allFunctions + js
+        // 这次求值要回写哪条规则：由拼脚本时的 getMyRule 登记，这里取走（取走即清，避免串到下一次）。
         org.mozilla.javascript.Context rhino = org.mozilla.javascript.Context.enter();
         initRhino(rhino);
         try {
@@ -421,7 +518,12 @@ public class JSEngine {
             
             ScriptableObject.putProperty(scope, "javaContext", org.mozilla.javascript.Context.javaToJS(this, scope));//配置属性 javaContext:当前类JSEngine的上下文
             ScriptableObject.putProperty(scope, "javaLoader", org.mozilla.javascript.Context.javaToJS(clazz.getClassLoader(), scope));//配置属性 javaLoader:当前类的JSEngine的类加载器
-            rhino.evaluateString(scope, runJSStr, clazz.getSimpleName(), 1, null);
+            try {
+                rhino.evaluateString(scope, runJSStr, clazz.getSimpleName(), 1, null);
+            } finally {
+                // 脚本中途抛错也要回写：本体里赋值是即时生效的，前面写进去的字段照样算数。
+                syncMyRule(scope);
+            }
         } catch (Exception e) {
             if (!isCustomCatchError) {
                 setError("JS编译出错：" + e.getMessage(), callbackKey, new JSONObject());
@@ -495,6 +597,244 @@ public class JSEngine {
         return "var " + name + " = '" + Utils.escapeJavaScriptString(value == null ? "" : value) + "';\n";
     }
 
+    /**
+     * 「这段脚本要回写哪条规则」：{@link #getMyRule} 拼脚本时按一次性的 {@code __MYRULE_ID} 登记，
+     * 求值结束时 {@link #syncMyRule} 按脚本里那个 id 取回并清掉。
+     *
+     * <p>为什么不用 ThreadLocal 记「当前这条」：拼脚本和求值不一定在同一层紧挨着
+     * （脚本先拼好交给引擎、中间可能又拼了别的规则的 prelude），ThreadLocal 只带「最后一次」，
+     * 会串到别的规则上。id 跟着脚本走，串不了；脚本嵌套求值（{@code require} 另一页）时
+     * 每段脚本也各回各的规则。
+     *
+     * <p>规则对象本身也不走 JS 全局（脚本能拿到它就成了第二条写路径），只回传这份 JSON 副本。
+     */
+    private static final java.util.Map<String, ArticleListRule> LIVE_RULES =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 规则标题 → 进程里活着的那条规则对象（最近一次下发过的）。
+     *
+     * <p>给 {@code getItem/setItem/clearItem} 兜底用：合集类规则（轻合集把子规则拼出来的那种，
+     * 例如「故事会♢」）只活在内存里，从来不在小程序落库清单里，
+     * {@code HikerHost.rules().jsonByTitle(标题)} 永远查不到它，
+     * 于是它的 preRule 写 {@code setItem('fontsize', ...)} 被静默丢掉、{@code getItem} 永远拿默认值。
+     * 本体这条规则的 storage 就挂在规则对象上，这里按标题找回同一个对象，算是等价实现。
+     */
+    private static final java.util.Map<String, ArticleListRule> LIVE_RULE_BY_TITLE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 规则对象「属性名 → setter」，一条规则只反射一次（每次求值都反射 40 个方法太贵）。 */
+    private static final java.util.Map<String, Method> RULE_SETTERS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile boolean RULE_SETTERS_READY;
+
+    private static void ensureRuleSetters() {
+        if (RULE_SETTERS_READY) return;
+        synchronized (JSEngine.class) {
+            if (RULE_SETTERS_READY) return;
+            for (Method method : ArticleListRule.class.getMethods()) {
+                String name = method.getName();
+                if (!name.startsWith("set") || name.length() <= 3) continue;
+                if (method.getParameterTypes().length != 1) continue;
+                String prop = name.substring(3);
+                if (prop.isEmpty()) continue;
+                String field = Character.toLowerCase(prop.charAt(0)) + prop.substring(1);
+                RULE_SETTERS.put(field, method);
+            }
+            RULE_SETTERS_READY = true;
+        }
+    }
+
+    /**
+     * 把脚本改写过的 {@code MY_RULE} 交回宿主规则对象（8.83：MY_RULE 就是那条规则本身）。
+     *
+     * <p>比对口径：以本次下发的那份 JSON 为基准，逐字段比 JSON 文本，只写回**真改过**的字段。
+     * 这样脚本里常见的 {@code Object.assign({}, MY_RULE)}／{@code MY_RULE.pageList = …} 都成立，
+     * 而「只是读了一遍」的字段不会被无意义地重写（写回会覆盖宿主上更完整的对象，例如 pageList 里的对象）。
+     * 基准里没有、跑完也不见了的字段（脚本 {@code delete MY_RULE.xxx}）按清空处理。
+     */
+    private void syncMyRule(Scriptable scope) {
+        if (scope == null) return;
+        ArticleListRule rule = null;
+        try {
+            Object idObj = ScriptableObject.getProperty(scope, "__MYRULE_ID");
+            String id = idObj == null || idObj == Undefined.instance ? "" : Context.toString(idObj);
+            if (id.isEmpty()) return;
+            rule = LIVE_RULES.remove(id);
+            if (rule == null) return;
+            Object obj = ScriptableObject.getProperty(scope, "__MYRULE_OBJ");
+            Object seedObj = ScriptableObject.getProperty(scope, "__MYRULE_SEED");
+            if (!(obj instanceof Scriptable)) return;
+            String seedJson = String.valueOf(Context.toString(seedObj));
+            String nowJson = stringifyScriptable(scope, obj);
+            if (TextUtils.isEmpty(nowJson)) return;
+            JSONObject seed = JSON.parseObject(seedJson);
+            if (seed == null) {
+                // 基准取不出来就不能回写：没有基准时每个字段都会被当成「改过」，
+                // 整对象覆盖一遍反而会把宿主上更完整的对象（pageList/params）写坏。
+                HikerLog.w("MY_RULE 回写跳过（基准解析失败） rule=%s", rule.getTitle());
+                return;
+            }
+            JSONObject now = JSON.parseObject(nowJson);
+            if (now == null) return;
+            ensureRuleSetters();
+            int changed = 0;
+            String changedKeys = "";
+            for (java.util.Map.Entry<String, Object> entry : now.entrySet()) {
+                String key = entry.getKey();
+                Object value = entry.getValue();
+                String nowText = JSON.toJSONString(value);
+                Object old = seed.get(key);
+                String oldText = old == null ? null : JSON.toJSONString(old);
+                if (nowText.equals(oldText)) continue;
+                if (applyRuleField(rule, key, value)) {
+                    changed++;
+                    changedKeys = changedKeys + key + " ";
+                }
+            }
+            for (String key : seed.keySet()) {
+                if (now.containsKey(key)) continue;
+                if (applyRuleField(rule, key, null)) {
+                    changed++;
+                    changedKeys = changedKeys + "-" + key + " ";
+                }
+            }
+            if (changed > 0) {
+                HikerLog.d("MY_RULE 回写 rule=%s 字段=%d %s url=%s", rule.getTitle(), changed,
+                        changedKeys.trim(), rule.getUrl());
+            }
+        } catch (Throwable e) {
+            // 回写失败不能牵连这一页：脚本自己的读写已经在它那次求值里生效过了。
+            HikerLog.w("MY_RULE 回写失败 rule=%s err=%s", rule == null ? "" : rule.getTitle(), e.toString());
+        }
+    }
+
+    /** 单个字段写回：只认宿主规则上真实存在的 setter，认不出的字段留在脚本那份对象里不管。 */
+    private boolean applyRuleField(ArticleListRule rule, String key, Object value) {
+        if (key == null) return false;
+        if ("title".equals(key) && isPageModuleRule(rule)) {
+            // 页面模块规则的 title 不回写。本体里 MY_RULE 是脚本侧那份对象，不会覆盖 Java 规则；
+            // 而 title 决定下一次求值的 MY_TICKET —— 也就是 putMyVar/getMyVar 的存储作用域。
+            // 合集类规则（藏书阁）的页面脚本会把 MY_RULE.title 改成子站（故事会♢）：
+            // 一旦写回，下一轮本页脚本里的 getMyVar('myCollection') 就去子站名下去找，
+            // 拿到空串 → require("hiker://page/dataLoad?rule=") 规则名是空 → 解析失败弹窗。
+            // 页面自己的 title 由脚本在每次求值里从 MY_PARAMS.RULE 重新赋值，不靠这条回写。
+            HikerLog.d("title 不回写（页面模块规则）title=%s url=%s", String.valueOf(value), rule.getUrl());
+            return false;
+        }
+        Method setter = RULE_SETTERS.get(key);
+        if (setter == null) return false;
+        try {
+            Class<?> type = setter.getParameterTypes()[0];
+            if (value == null) {
+                // 脚本 delete 掉一个字段：只有字符串字段能表达「清空」，数字/列表维持原值。
+                if (type == String.class) setter.invoke(rule, (Object) null);
+                else return false;
+                return true;
+            }
+            if (type == String.class) {
+                Object text = value instanceof String ? value : JSON.toJSONString(value);
+                String text2 = String.valueOf(text);
+                if ("url".equals(key)) text2 = urlKeepingLinkOptions(rule.getUrl(), text2);
+                setter.invoke(rule, text2);
+            } else if (type == int.class || type == Integer.class) {
+                if (!(value instanceof Number)) return false;
+                setter.invoke(rule, ((Number) value).intValue());
+            } else if (type == long.class || type == Long.class) {
+                if (!(value instanceof Number)) return false;
+                setter.invoke(rule, ((Number) value).longValue());
+            } else if (java.util.List.class.isAssignableFrom(type)) {
+                setter.invoke(rule, JSON.parseArray(JSON.toJSONString(value), ArticleListPageRule.class));
+            } else {
+                return false;
+            }
+            return true;
+        } catch (Throwable e) {
+            HikerLog.w("MY_RULE 回写字段失败 key=%s err=%s", key, e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * 这条规则是不是「跑一个页面模块」而不是「抓一个网页」。
+     *
+     * <p>判据只看规则地址：{@code hiker://page/xxx} 这类模块（合集派生页、dataLoad/frameLoad）
+     * 的 title 是模块身份、是 {@code putMyVar/getMyVar} 的作用域键；真网页规则
+     * （http/https）的 title 是页面自己声明的展示名，写回没有副作用，保持原样。
+     */
+    private static boolean isPageModuleRule(ArticleListRule rule) {
+        String url = rule == null || rule.getUrl() == null ? "" : rule.getUrl().trim();
+        if (url.isEmpty()) return false;
+        int scheme = url.indexOf("://");
+        if (scheme <= 0) return false;
+        return !url.regionMatches(true, 0, "http", 0, 4);
+    }
+
+    /**
+     * url 回写时把「怎么抓这一页」一起带上：{@code ;GET;UTF-8;{User-Agent@…}} 这一段是请求方式/编码/头表，
+     * 不是地址内容。页面脚本换地址（合集类规则每层都换）只给纯地址，后缀就丢了 ——
+     * 日志实证：同一张 list.php，带后缀 84872 字节，不带后缀只有 6871 字节（站点按 UA 回不同内容）。
+     * 本体里这份后缀属于「入口链接」，由页面规则在用 paramHandle 手工继承，宿主不补就只能靠规则自觉。
+     */
+    private static String urlKeepingLinkOptions(String currentUrl, String newUrl) {
+        if (TextUtils.isEmpty(newUrl) || TextUtils.isEmpty(currentUrl)) return newUrl;
+        try {
+            com.fongmi.hiker.utils.LinkOptions cur = com.fongmi.hiker.utils.LinkOptions.parse(currentUrl);
+            if (!cur.hasOptions || TextUtils.isEmpty(cur.tail)) return newUrl;
+            com.fongmi.hiker.utils.LinkOptions next = com.fongmi.hiker.utils.LinkOptions.parse(newUrl);
+            if (next.hasOptions) return newUrl;
+            String lower = newUrl.toLowerCase();
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) return newUrl;
+            if (newUrl.indexOf(';') >= 0) return newUrl;   // 地址自带分号，别硬拼
+            // 什么时候才继承：后缀里有规则显式声明的头表（{User-Agent@…} 这类「怎么抓」），
+            // 或者新旧地址同一个 host。跨站又没头表的后缀可能属于别的接口，硬拼会带错 UA/编码。
+            boolean declared = cur.tail.indexOf('{') >= 0;
+            if (!declared && !sameHost(currentUrl, newUrl)) {
+                HikerLog.d("url 回写不继承后缀（跨站且无头表）tail=%s new=%s", cur.tail, newUrl);
+                return newUrl;
+            }
+            HikerLog.d("url 回写继承链接后缀 声明头表=%b tail=%s", declared, cur.tail);
+            return newUrl + cur.tail;
+        } catch (Throwable e) {
+            return newUrl;
+        }
+    }
+
+    /** 两个地址是不是同一个 host（协议与端口不比：站点常在 http/https、默认端口之间换）。 */
+    private static boolean sameHost(String a, String b) {
+        try {
+            java.net.URI one = java.net.URI.create(a.trim());
+            java.net.URI two = java.net.URI.create(b.trim());
+            String h1 = one.getHost();
+            String h2 = two.getHost();
+            return h1 != null && h2 != null && h1.equalsIgnoreCase(h2);
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** 用引擎自己的 JSON.stringify 取脚本那份对象的文本（规则对象可能是 NativeObject/NativeArray 组合）。 */
+    private static String stringifyScriptable(Scriptable scope, Object obj) {
+        Context cx = Context.getCurrentContext();
+        if (cx == null) return "";
+        Object text = NativeJSON.stringify(cx, scope, obj, null, null);
+        if (text == null || text == Undefined.instance) return "";
+        return Context.toString(text);
+    }
+
+    /**
+     * 8.83 的 {@code MY_RULE} 是宿主里那条规则对象本身（活对象），不是副本：
+     * 规则用 {@code MY_RULE.url = …}／{@code Object.assign(MY_RULE, …)} 改写它之后，
+     * 宿主紧接着读 {@code rule.getUrl()/getFind_rule()} 拿到的是**改后的值**——
+     * 藏书阁的 frameLoad 就是靠这一点把「这一期」换成「这一类的文章列表」，
+     * 故事会的分类 chip 用 {@code Object.assign(MY_RULE, {title,url,pages,pageList})} 换一页。
+     *
+     * <p>宿主以前发的是 {@code JSON.parse(my_rule)} 的副本，脚本写进去的值脚本自己能读、
+     * 宿主读不到，于是点完 chip 重算本页拿到的还是旧地址：页面纹丝不动，看着就是「点了没反应」。
+     * 这里按本体的语义补一条回写通道：脚本跑完之后把 {@code MY_RULE} 的最终 JSON 交回 Java
+     * （{@link #syncMyRule}），逐字段比对最初下发的那份副本，只把**真改过的字段**写回同一个规则对象。
+     * 用「跑完回写」而不是「字段级代理」，是因为规则对 MY_RULE 用的是整对象操作
+     * （{@code Object.assign}／{@code delete}／{@code JSON.stringify}），只有真对象才全部成立。
+     */
     public static String getMyRule(Object rule) {
         String ruleTitle = "";
         String displayName = null;
@@ -505,8 +845,27 @@ public class JSEngine {
             ruleTitle = ((MovieRule) rule).getTitle();
             displayName = ((MovieRule) rule).getDisplayName();
         }
-        return "const my_rule = '" + Utils.escapeJavaScriptString(JSON.toJSONString(rule, JSONPreFilter.getSimpleFilter()))
-                + "';\n const MY_RULE = JSON.parse(my_rule);\n " +
+        String ruleJson = Utils.escapeJavaScriptString(JSON.toJSONString(rule, JSONPreFilter.getSimpleFilter()));
+        // 回写只在 ArticleListRule 上做：视频侧（MovieRule）的 MY_RULE 保持原样，
+        // 那里没有「改写规则再重算本页」的写法，多一条通道只会多一处回归面。
+        String liveBind = "";
+        if (rule instanceof ArticleListRule) {
+            // 交回 Java 的两样东西：最初下发的那份 JSON（比对基准）与脚本跑完时的 MY_RULE 本体。
+            // 规则对象本身不走 JS 全局（脚本能改它就成了第二条写路径），由紧跟着的那次求值带着。
+            String liveId = java.util.UUID.randomUUID().toString();
+            if (LIVE_RULES.size() > 64) LIVE_RULES.clear();   // 漏登记的兜底，不让它无限长
+            LIVE_RULES.put(liveId, (ArticleListRule) rule);
+            if (StringUtil.isNotEmpty(ruleTitle)) {
+                if (LIVE_RULE_BY_TITLE.size() > 128) LIVE_RULE_BY_TITLE.clear();
+                LIVE_RULE_BY_TITLE.put(ruleTitle, (ArticleListRule) rule);
+            }
+            liveBind = "var __MYRULE_ID = '" + liveId + "';\n"
+                    + "var __MYRULE_SEED = '" + ruleJson + "';\n"
+                    + "var __MYRULE_OBJ = MY_RULE;\n";
+        }
+        return "const my_rule = '" + ruleJson
+                + "';\n const MY_RULE = JSON.parse(my_rule);\n "
+                + liveBind +
                 (StringUtil.isNotEmpty(displayName) ? "const _displayName = '" + Utils.escapeJavaScriptString(displayName) + "';\n" : "") +
                 "const MY_TICKET = '"
                 + Utils.escapeJavaScriptString(generateTicket(ruleTitle)) + "';\n"
@@ -652,14 +1011,17 @@ public class JSEngine {
             val = "";
         }
         if (!(res instanceof String)) {
-            return (String) val;
+            return varText(val);
         }
         String name = (String) res;
-        if (varMap.containsKey(name)) {
-            HikerLog.d("getVar: " + name + "===" + varMap.get(name));
-            return varMap.get(name);
+        String key = PAGE_VAR_PREFIX + name;
+        if (varMap.containsKey(key)) {
+            // 变量常是整页 HTML（规则把列表源码存进变量），原文落日志就是几万字、几十段：
+            // 只留开头和总长度，既能看出是谁读的、也能看出值有多大。
+            HikerLog.d("getVar: %s===%s", name, briefVar(varMap.get(key)));
+            return varMap.get(key);
         }
-        return (String) val;
+        return varText(val);
     }
 
     private boolean isUndefined(Object input) {
@@ -677,10 +1039,7 @@ public class JSEngine {
     public void putVar(@Parameter("o") Object o, @Parameter("o2") Object o2) {
         Object res = argsNativeObjectAdjust(o);
         Object oo2 = argsNativeObjectAdjust(o2);
-        if (oo2 != null && !isUndefined(oo2) && res instanceof String) {
-            if (!(oo2 instanceof String)) {
-                oo2 = JSON.toJSONString(oo2);
-            }
+        if (res instanceof String) {
             putVar2(res, oo2);
             return;
         }
@@ -688,7 +1047,9 @@ public class JSEngine {
             return;
         }
         JSONObject map = (JSONObject) res;
-        varMap.put(map.getString("key"), map.getString("value"));
+        String key = map.getString("key");
+        if (StringUtil.isEmpty(key)) return;
+        varMap.put(PAGE_VAR_PREFIX + key, map.getString("value"));
     }
 
     /**
@@ -770,7 +1131,7 @@ public class JSEngine {
             return;
         }
         String str = (String) oo1;
-        varMap.remove(str);
+        varMap.remove(PAGE_VAR_PREFIX + str);
     }
 
     @JSAnnotation
@@ -780,18 +1141,15 @@ public class JSEngine {
         if (!(oo1 instanceof String)) {
             return;
         }
-        if (!(oo2 instanceof String)) {
-            oo2 = JSON.toJSONString(oo2);
-        }
         String str = (String) oo1;
         if (StringUtil.isEmpty(str)) {
             return;
         }
-        String code = (String) oo2;
+        String code = varText(oo2);
         // 变量被谁改掉要留痕：规则脚本常拿 putMyVar 当页面状态（分类 id、页码），
         // 出问题时只看到「点了分类内容没变」，无法判断是自己点错了还是别处又把它写回去了。
         // 只在值真的变化时记一条，不刷屏。
-        String previous = varMap.put(str, code);
+        String previous = varMap.put(PAGE_VAR_PREFIX + str, code);
         if (!code.equals(previous)) {
             HikerLog.d("putVar change %s: %s -> %s", str,
                     previous == null ? "(未设置)" : briefVar(previous), briefVar(code));
@@ -1059,6 +1417,13 @@ public class JSEngine {
             return;
         }
         try {
+            // 手册：分类结果对象可以带 class / filters（本体首页就是按它们出顶部标签与筛选条的）。
+            // 以前这里只取 data，两个键被丢掉，宿主只能从 chip 行倒推，倒推结果和规则给的那份对不上。
+            // 把整份对象留给宿主：有声明就用，没有才回退到倒推。
+            JSONObject declared = (JSONObject) res;
+            if (declared.containsKey("class") || declared.containsKey("filters")) {
+                com.fongmi.hiker.engine.HikerEngine.setDeclaredHome(declared);
+            }
             JSONArray array = ((JSONObject) res).getJSONArray("data");
             if (array == null) array = new JSONArray();
             if (terminal) {
@@ -1098,7 +1463,7 @@ public class JSEngine {
     }
 
     @JSAnnotation
-    public void confirm(@Parameter("ev") Object o) {
+    public void confirm(@Parameter("ev") Object o, @Parameter("ruleTitleKey") Object r) {
         Object obj = argsNativeObjectAdjust(o);
         HikerHost.UiBridge ui = HikerHost.ui();
         if (!(obj instanceof JSONObject)) {
@@ -1109,9 +1474,17 @@ public class JSEngine {
             HikerLog.w("confirm：宿主未接界面桥，已忽略");
             return;
         }
-        String payload = ((JSONObject) obj).toString();
-        HikerLog.d("confirm %s", preview(payload));
-        ui.confirm(payload);
+        // 确认框的两个回调是 js 字符串，点完必须带「这条规则」的上下文再跑一次
+        // （本体 ArticleListIsland.confirm 就是 evalJS(getMyRule(rule)+js)）。
+        // 不带规则上下文时 MY_TICKET 是空串、shim 又把 ruleTitleKey 强制成 MY_TICKET，
+        // 回调里的 setItem('up…','1') 就写不进这条规则的私有存储：对话框每次重绘都再弹一次。
+        // 规则名跟 payload 一起递给宿主，宿主点按钮时按它把上下文接回去。
+        JSONObject payload = (JSONObject) obj;
+        String ruleTitle = getRuleTitle(getString(r));
+        if (StringUtil.isNotEmpty(ruleTitle)) payload.put("_ruleTitle", ruleTitle);
+        String text = payload.toString();
+        HikerLog.d("confirm %s", preview(text));
+        ui.confirm(text);
     }
 
     public List<String> getMethodList() {
@@ -1121,7 +1494,7 @@ public class JSEngine {
     @JSAnnotation(returnType = ReturnType.STRING)
     public String request(@Parameter("url") String url, @Parameter("options") Object options, @Parameter("ruleKey") Object ruleKey) {
         Object op = generateRequestOptions(options);
-        return fetch(url, op, ruleKey);
+        return text(fetch(url, op, ruleKey));
     }
 
     private Object generateRequestOptions(Object options) {
@@ -1197,15 +1570,15 @@ public class JSEngine {
     }
 
     public String fetchWithHeaders(String url, Object options, Object ruleKey) {
-        return fetch(url, generateHeadersOptions(options), ruleKey);
+        return text(fetch(url, generateHeadersOptions(options), ruleKey));
     }
 
     public String fetchOnlyHeaders(String url, Object options, Object ruleKey) {
-        return fetch(url, generateOnlyHeadersOptions(options), ruleKey);
+        return text(fetch(url, generateOnlyHeadersOptions(options), ruleKey));
     }
 
     public String fetchWithHeadersInterceptor(String url, Object options, Object ruleKey, HttpHelper.HeadersInterceptor interceptor) {
-        return fetch0(url, generateHeadersOptions(options), ruleKey, interceptor);
+        return text(fetch0(url, generateHeadersOptions(options), ruleKey, interceptor));
     }
 
     @JSAnnotation(returnType = ReturnType.STRING)
@@ -1234,22 +1607,33 @@ public class JSEngine {
         if (isUndefined(options)) {
             options = null;
         }
-        Map<String, Object> op = null;
-        if (options != null) {
-            op = HttpHelper.generatePostOps((Map<String, Object>) options);
-        }
+        // 本体 post(url) 不带 options 时也会生成 POST 选项（generatePostOps(null) → method=POST），
+        // 以前宿主这里留空，post 退化成 GET，站点只接受 POST 时直接拿不到数据。
+        Map<String, Object> op = HttpHelper.generatePostOps(
+                options == null ? null : (Map<String, Object>) options);
         if (request) {
-            return fetch(url, generateRequestOptions(op), ruleKey);
+            return text(fetch(url, generateRequestOptions(op), ruleKey));
         }
-        return fetch(url, op, ruleKey);
+        return text(fetch(url, op, ruleKey));
     }
 
+    /**
+     * 手册 $.fetch：本体对 {@code options.inputStream == true} 时返回 InputStream，
+     * 因此这个入口的返回类型是 Object（字符串仍是字符串）。
+     * 本体 JS 包装层对 STRING 类型做了 {@code retStr instanceof java.io.InputStream} 的特判，
+     * 否则流会被 {@code retStr + ''} 变成 "[object …]"——这里同样在 getFunctionStr 里补上。
+     */
     @JSAnnotation(returnType = ReturnType.STRING)
-    public String fetch(@Parameter("url") String url, @Parameter("options") Object options, @Parameter("ruleKey") Object ruleKey) {
+    public Object fetch(@Parameter("url") String url, @Parameter("options") Object options, @Parameter("ruleKey") Object ruleKey) {
         return fetch0(url, options, ruleKey, null);
     }
 
-    private String fetch0(@Parameter("url") String url, @Parameter("options") Object options,
+    /** 文本口径：拿不到字符串（例如 inputStream 出来的流）就是空串，给 fetchWith* / post 系列用。 */
+    private static String text(Object result) {
+        return result instanceof String ? (String) result : "";
+    }
+
+    private Object fetch0(@Parameter("url") String url, @Parameter("options") Object options,
                           @Parameter("ruleKey") Object ruleKey, HttpHelper.HeadersInterceptor headersInterceptor) {
         try {
             if (StringUtil.isEmpty(url)) {
@@ -1276,15 +1660,18 @@ public class JSEngine {
                     }
                 }
             }
-            String result = HttpHelper.fetch(target, op, headers -> {
+            Object result = HttpHelper.fetchObject(target, op, headers -> {
                 storeCookie(target, headers);
                 return headersInterceptor == null || headersInterceptor.intercept(headers);
-            }, (path, toHex) -> {
+            }, (path, toHex, inputStream) -> {
                 Object rule = argsNativeObjectAdjust(ruleKey);
-                return fetchByHiker(path, rule, toHex);
+                return fetchByHiker(path, rule, toHex, inputStream);
             });
             // 失败（空串）不缓存：让规则自己的兜底请求有机会真去抓一次。
-            if (reuseKey != null && !StringUtil.isEmpty(result)) sourceReuse.put(reuseKey, result);
+            // 流（inputStream）不缓存：流是一次性的，复用给第二次调用只会读到已消费的空内容。
+            if (reuseKey != null && result instanceof String && !StringUtil.isEmpty((String) result)) {
+                sourceReuse.put(reuseKey, (String) result);
+            }
             return result;
         } catch (Throwable e) {
             HikerLog.e(e);
@@ -1424,7 +1811,7 @@ public class JSEngine {
                 op = (Map) argsNativeObjectAdjust(options);
             }
             op.put("withHeaders", true);
-            String result = fetch(url, op, ruleKey);
+            String result = text(fetch(url, op, ruleKey));
             JSONObject jsonObject = JSON.parseObject(result);
             if (jsonObject.containsKey("headers")) {
                 JSONObject jsonObject1 = jsonObject.getJSONObject("headers");
@@ -1612,7 +1999,7 @@ public class JSEngine {
                             paramCheck.append("param").append(i).append(" = my_rule;\n");
                             break;
                         case "ruleTitleKey":
-                            paramCheck.append("param").append(i).append(" = MY_TICKET;\n");
+                            paramCheck.append("param").append(i).append(" = __hkTicket();\n");
                             break;
                         case "typeKey":
                             paramCheck.append("param").append(i).append(" = MY_TYPE;\n");
@@ -1628,7 +2015,11 @@ public class JSEngine {
                     }
                     int defaultInt = parameter.defaultInt();
                     if (defaultInt >= 0) {
-                        paramCheck.append("param").append(i).append(" = ").append("param").append(i).append(" || ").append(defaultInt).append(";\n");
+                        // 与本体一致：paramN = paramN != null ? paramN : defaultInt。
+                        // 用 `||` 会把规则显式传的 0 顶成默认值（readFile/saveFile 的 mode=0 就是明文语义），
+                        // 那样规则写 mode:0 等于没写。
+                        paramCheck.append("param").append(i).append(" = param").append(i)
+                                .append(" != null ? param").append(i).append(" : ").append(defaultInt).append(";\n");
                     }
                 }
             }
@@ -1641,10 +2032,15 @@ public class JSEngine {
         String functionStr = "";
         if (type == ReturnType.STRING) {
             //返回字符串
+            // 与本体一致的例外：fetch(url,{inputStream:true}) 交回来的是 InputStream，
+            // 必须原样交给脚本（否则 retStr + '' 会把它变成 "[object …]"）。
             functionStr = String.format(
                     " function %s(%s){\n" +
                             paramCheck.toString() +
                             "    var retStr = method_%s.invoke(javaContext%s);\n" +
+                            "    try {\n" +
+                            "       if(retStr instanceof java.io.InputStream) return retStr;\n" +
+                            "    } catch(e){}\n" +
                             "    return retStr == null ? retStr : retStr + '';\n" +
                             " }\n", functionName, paramsNameString, functionName, paramsNameInvokeString);
         } else if (type == ReturnType.JSON) {
@@ -1704,8 +2100,11 @@ public class JSEngine {
 
     /**
      * 照搬 hiker 的 require 语义：hiker://page/xx 取当前规则 pages 里 path 相同的那条 JS，
-     * 其它 hiker://files / assets / 本地文件取文件内容，http 地址直接抓取源码，
-     * 最后都用 JS 的 eval（由注解注入 evalKey）执行，返回值就是 eval 的完成值（规则常写成 $.exports = xxx）。
+     * 其它 hiker://files / assets / 本地文件取文件内容，http 地址直接抓取源码。
+     *
+     * <p>取到代码之后按本体的模块语义执行（{@link #loadModule}：函数作用域 + 同一次脚本内缓存 +
+     * {@code $.exports} 借出归还），不是把模块体直接 eval 进当前作用域 —— 后者会让模块顶层的
+     * {@code const} 声明在同一个作用域里出现两次，第二次 require 直接抛「重新声明了常量」。
      */
     @JSAnnotation(returnType = ReturnType.OBJECT)
     public Object require(@Parameter("c") Object c, @Parameter("options") Object options,
@@ -1715,6 +2114,9 @@ public class JSEngine {
         if (StringUtil.isEmpty(url)) throw new Exception("require 地址为空");
         String code;
         boolean pageRequire = url.startsWith("hiker://page/") || url.indexOf("://") < 0;
+        // 本体的缓存键是 require.resolve 之后的绝对地址：裸名一律解析成 hiker://page/名字，
+        // 所以 $.require('hxc') 与 $.require('hiker://page/hxc') 是同一个模块、同一份缓存。
+        String moduleId = url.indexOf("://") < 0 ? "hiker://page/" + url : url;
         if (url.startsWith("hiker://page/")) {
             // 页面不存在时本体并不抛给脚本：fetchByHiker 里 catch 住 ParseException 之后 return ""，
             // 脚本拿到的是空串（falsy），自己按「没有这页」处理。这里必须一样——抛出会让脚本
@@ -1727,7 +2129,7 @@ public class JSEngine {
             Map<String, Object> op = null;
             Object adjusted = argsNativeObjectAdjust(options);
             if (adjusted instanceof Map) op = (Map<String, Object>) adjusted;
-            code = HttpHelper.fetch(url, op, null, (path, toHex) -> false);
+            code = HttpHelper.fetch(url, op, null, (path, toHex, stream) -> false);
         } else if (url.indexOf("://") < 0) {
             // 手册「$.require」：支持不写 hiker://page/，直接传子页面名称。
             // 规则里大量写成 $.require("gz70").home()，按地址处理会直接抛「地址不支持」，
@@ -1736,29 +2138,134 @@ public class JSEngine {
         } else {
             throw new Exception("require 地址不支持：" + url);
         }
+        if (StringUtil.isEmpty(code) && url.indexOf("://") < 0 && url.indexOf('?') < 0 && url.indexOf('#') < 0) {
+            // 手册「全局模块引用」：{@code require('a')} 与 {@code requirejs('a')} 等价，加载
+            // libs/a.js（「一次加载全局生效」）。所以裸名要先按子页面找，找不到再按全局模块找。
+            // 日志实证：𝐉𝐌𝐂𝐨𝐦𝐢𝐜 的 csdown/deimg 里写着 {@code require('crypto')}，
+            // 宿主只认子页面 → 空串 → 解密脚本拿不到 crypto，漫画图就只能是白框。
+            // 只在这个名字真的有 libs 文件时才接管：没有文件仍旧走「没有这页」返回空串（本体语义不变）。
+            String lib = "hiker://files/libs/" + (url.endsWith(".js") ? url : url + ".js");
+            Object fetched = fetchByHiker(lib, null, false);
+            String libCode = fetched instanceof String ? (String) fetched : "";
+            if (StringUtil.isNotEmpty(libCode)) {
+                HikerLog.d("require 子页面未命中，按全局模块加载 %s", lib);
+                if (libCode.startsWith("js:")) libCode = libCode.substring(3);
+                return loadModule(obj, lib, libCode);
+            }
+            HikerLog.w("require 子页面与全局模块都没有：%s（libs 里无同名文件）", url);
+        }
         if (StringUtil.isEmpty(code)) {
             // 与本体一致：取不到就是空串，交给脚本按「没有这页」处理，宿主不抛也不塞 undefined。
             HikerLog.w("require 取不到页面内容，按空串返回 url=%s", url);
             return "";
         }
         if (code.startsWith("js:")) code = code.substring(3);
-        // 手册「$工具」：页面可以用 $.exports 导出模块，$.require 拿到的就是它；
-        // 没导出时仍然返回 eval 完成值（老规则的写法）。
-        Object result = evalWithEvalFunction(obj, code);
-        Object exports = evalWithEvalFunction(obj,
-                "(function(){ try { return ($ && $.exports && Object.keys($.exports).length > 0) ? $.exports : null; } catch (e) { return null; } })()");
-        // 页面脚本靠 $.exports 导出模块，规则再用 $.require(...).成员(...) 点它。导出成空、
-        // 或根本没走 $.exports（只留下 eval 完成值）时，点成员会抛错，而规则普遍用
-        // try{…}catch(e){} 吞掉，界面上只表现为「轮播/组件降级」。留一条键名日志，
-        // 才能一眼看出缺哪个成员，而不是靠猜。
-        if (url.startsWith("hiker://page/")) {
-            Object keys = evalWithEvalFunction(obj,
-                    "(function(){ try { return ($ && $.exports) ? Object.keys($.exports).join(',') : ''; } catch (e) { return ''; } })()");
-            HikerLog.d("require exports url=%s keys=%s exports=%s", url,
-                    keys == null ? "" : String.valueOf(keys),
-                    exports == null ? "none" : exports.getClass().getSimpleName());
+        return loadModule(obj, moduleId, code, moduleRuleTitle(moduleId));
+    }
+
+    /**
+     * 子页面模块自己属于哪条规则：{@code hiker://page/xx?rule=T} 里的 T。
+     *
+     * <p>模块跑起来时，{@code getMyVar/putMyVar/getItem/…} 的 {@code ruleTitleKey} 一律被包装函数
+     * 顶成「当前规则上下文」（{@code __hkTicket()}），默认就是**调用方那页**的规则名。
+     * 于是一个「挂在 A 规则 pages 表里、被 B 规则的页面 require 过来」的模块会去读 B@变量，
+     * 而不是 A@变量。日志实证（📙藏书阁的轻合集）：点开合集条目时，点击脚本 require 的是
+     * {@code dataLoad?rule=📙藏书阁}，模块里的 {@code getMyVar('remoteUrl')} 却落在当前页规则
+     * 「故事会♢」上 → 取到空 → md5('') 当模块名 → 列表为空 → {@code RULE.pages} 抛 TypeError。
+     * 本体里子页面模块带的是它自己那条规则的环境，这里把 {@code ?rule=} 取出来单独压栈。
+     */
+    private static String moduleRuleTitle(String moduleId) {
+        if (moduleId == null || !moduleId.startsWith("hiker://page/")) return "";
+        int at = moduleId.indexOf("?rule=");
+        if (at < 0) return "";
+        String title = moduleId.substring(at + "?rule=".length());
+        int end = title.indexOf('&');
+        if (end >= 0) title = title.substring(0, end);
+        try {
+            title = java.net.URLDecoder.decode(title, "UTF-8");
+        } catch (Throwable ignored) {
         }
-        return exports != null ? exports : result;
+        return title == null ? "" : title;
+    }
+
+    /**
+     * 本体 Hikerurl.js 里 {@code $require} 的模块语义（{@code Module.prototype.load}）。
+     *
+     * <p>它把模块体装进一个函数里执行，所以模块顶层写的 {@code const xxx = {…}} 只是这个函数的局部绑定，
+     * 重复 require 也不会「重新声明了常量」；而我们以前是拿 JS 的 {@code eval} 直接在当前脚本作用域里跑
+     * 模块体，同一段脚本里第二次 {@code $.require('hxc')}（规则大量写成
+     * {@code eval($.require('hxc').rely($.require('hxc').aes))}）就会把 {@code const hxc}
+     * 在同一作用域里声明两遍 —— 报错行正是模块第一行，规则解析失败只剩一个红框。
+     *
+     * <p>本体用 {@code new Function(...)}，我们改用「函数内的 eval」：作用域同样隔离，但还能拿到 eval
+     * 的完成值。规则里有不少页面的写法是「最后一个表达式就是返回值」（结尾写 {@code {...}} 或
+     * {@code (()=>{...})()}），它们不写 {@code $.exports}；用 {@code new Function} 跑会把完成值丢掉，
+     * 这些页面就返回一个空对象（实测表现为「某条规则所有分类都没数据」）。
+     *
+     * <p>同时照搬 {@code Module._cache}：同一次脚本执行里同一个 id 只跑一次模块体，导出同一份对象
+     * （本体 {@code require.resolve} 把裸名解析成 {@code hiker://page/名字}，那一份地址就是缓存键）。
+     * 缓存挂在脚本作用域上，脚本换个 scope（宿主每次 runScript/evalJS 都是新 scope）就是新的一份，
+     * 与本体「缓存活在今回这个 JS 作用域里」一致。
+     *
+     * <p>导出规则也照本体：执行前把 {@code $.exports} 指向本模块的 exports，执行后若模块写了
+     * {@code $.exports} 就认它，然后把 {@code $.exports} 还回去（不能把调用方的 {@code $.exports} 冲掉）。
+     * 老规则没写 {@code $.exports} 时，退回取函数完成值——比本体宽松一点，不改变已有规则的用法。
+     */
+    private Object loadModule(Object evalObj, String id, String code) throws Exception {
+        return loadModule(evalObj, id, code, "");
+    }
+
+    private Object loadModule(Object evalObj, String id, String code, String moduleRule) throws Exception {
+        String ticket = StringUtil.isEmpty(moduleRule) ? "" : Utils.escapeJavaScriptString(moduleRule);
+        boolean scoped = !ticket.isEmpty();
+        String wrapper = "(function(){"
+                + "var __key=" + JSON.toJSONString(id == null ? "" : id) + ";"
+                // 模块自己的规则名（{@code ?rule=T}）。模块体「属于 T」这件事必须在求值期间压进
+                // __hkTicketStack：宿主函数表的 ruleTitleKey 一律取 __hkTicket()，
+                // 导出函数被调用时也在栈里，所以 getMyVar/getItem 落在这条规则上（本体的模块语义）。
+                + (scoped ? "var __ticket='" + ticket + "';" : "")
+                + "var __cache=(typeof _hikerModules==='undefined')?(_hikerModules={}):_hikerModules;"
+                + "if(Object.prototype.hasOwnProperty.call(__cache,__key))return __cache[__key];"
+                + "var __m={exports:{}};"
+                + "var __ref=$.exports;"
+                + "var __own=__m.exports;"
+                + "$.exports=__own;"
+                + "var __ret;"
+                + "try{"
+                + (scoped ? "__hkTicketStack.push(__ticket);" : "")
+                // 模块体装进函数作用域执行（本体用 new Function），但用「函数内的 eval」跑，
+                // 这样既能拿到 eval 的完成值（规则里有大量「最后一个表达式就是返回值」的写法，
+                // 它们不写 $.exports，丢了完成值就是拿到一个空对象），又不会把模块顶层的
+                // const/var 泄漏到本页脚本作用域去撞「重新声明了常量」。
+                + "var __run=function(module,exports,__filename){"
+                + "return eval(" + JSON.toJSONString(code) + ");"
+                + "};"
+                + "__ret=__run.call(__own,__m,__own,__key);"
+                + "if($.exports!==__own&&__m.exports===__own)__m.exports=$.exports;"
+                + "}finally{$.exports=__ref;" + (scoped ? "__hkTicketStack.pop();" : "") + "}"
+                + "var __out=__m.exports;"
+                // 「完成值就是返回值」只在模块**一个导出都没写**时成立：模块若写了
+                //  {@code $.exports.X = ...}（探色、含羞草这类都这么写），最后一条语句是个赋值表达式，
+                //  它的完成值就是被赋的那个值（一个函数/数组）。以前不看导出就把它顶掉，
+                //  {@code $.require("Cate")} 拿到的是函数本身，规则接着写的是 {@code .Cate(...)}，
+                //  于是整页脚本在那一行抛 TypeError（日志：在对象 function Cate(list, n, d, col) 中找不到函数 Cate），
+                //  首页直接 0 条 → 所有分类无数据、海阔视图「规则脚本没有给出页面内容」。
+                + "if(__out===__own&&!Object.keys(__own).length&&__ret!==undefined&&__ret!==null)__out=__ret;"
+                // 导出函数（{@code $.exports = function(){…}} 这类模块的主体）被调用时也在栈上：
+                // 包装一层，调用期间压入本模块的规则名，模块里的 getMyVar/getItem 才落在这条规则上。
+                + (scoped ? "__out=__hkWrapTicket(__out,__ticket);" : "")
+                + "__cache[__key]=__out;"
+                + "return __out;"
+                + "})()";
+        try {
+            Object out = evalWithEvalFunction(evalObj, wrapper);
+            HikerLog.d("require 模块载入 url=%s 类型=%s", id,
+                    out == null ? "none" : out.getClass().getSimpleName());
+            return out;
+        } catch (Exception e) {
+            HikerLog.w("require 模块执行失败 url=%s err=%s", id, describeError(e));
+            throw e;
+        }
     }
 
     /** 在 JS 的 eval 上执行代码（拿完成值，不落全局作用域）。 */
@@ -1901,6 +2408,15 @@ public class JSEngine {
     }
 
     private Object fetchByHiker(String url, Object rule, boolean toHex) {
+        return fetchByHiker(url, rule, toHex, false);
+    }
+
+    /**
+     * 本体 {@code fetchByHiker(url, rule, toHex, inputStream)}：
+     * 本地文件在 {@code inputStream} 时先返回 FileInputStream（顺序也是先流、后 hex、最后文本），
+     * hiker://page 与 assets 依然给字符串（本体同样忽略 stream 旗标）。
+     */
+    private Object fetchByHiker(String url, Object rule, boolean toHex, boolean inputStream) {
         if (url.startsWith("hiker://page/")) {
             // 对应 hiker PageParser.parsePageRule：页面规则以 JSON 返回（{rule, name, path, col_type}），
             // 规则里普遍写 JSON.parse(fetch('hiker://page/xx')).rule，返回裸代码会直接抛 JSON 解析错误。
@@ -1909,9 +2425,22 @@ public class JSEngine {
         if (url.startsWith("hiker://files/") || url.startsWith("file://")) {
             String filePath = getFilePath(url);
             File file = new File(filePath);
-            if (!file.exists()) return "";
+            if (!file.exists()) {
+                // 规则普遍先 fetch 模块文件再 eval，文件不存在时只能拿到空串，看上去就是「页面没数据」。
+                // 打印解析后的真实路径，才能区分「没下载」和「下到别的地方」。
+                HikerLog.w("fetch 本地文件不存在 url=%s path=%s", url, filePath);
+                return "";
+            }
+            if (inputStream) return FileUtil.fileToInputStream(filePath);
             if (toHex) return StringUtil.bytesToHexString(HikerFiles.bytesOf(filePath));
-            return HikerFiles.read(filePath);
+            // 与本体 fetchByHiker 一致：走 fileToString(file, null, true)，即「公开读」，
+            // 私有目录（rules/files）里的文件对 fetch 也不可见，非 .js/.json 走编码探测。
+            String text = fileToString(file, null, true);
+            if (StringUtil.isEmpty(text) && file.length() > 0) {
+                HikerLog.w("fetch 本地文件读成空串 path=%s size=%d（文件落在私有区或被当成二进制）",
+                        filePath, file.length());
+            }
+            return text;
         }
         if (url.startsWith("hiker://assets/")) return HikerEnv.assetString(url.substring("hiker://assets/".length()));
         // hiker://empty 等私有协议由 JS 侧自行处理；这里返回 false 让 fetch 正常发请求
@@ -1922,16 +2451,76 @@ public class JSEngine {
         return HikerFiles.path(filePath);
     }
 
+    /**
+     * hiker 的「私有文件根」：本体是 {@code rootDir/rules/files/}（JSEngine.getFilesDir），
+     * 对应到本宿主的虚拟路径就是 {@code hiker://files/rules/files/}。
+     *
+     * <p>这里以前错接成公开根 {@code HikerEnv.filesRoot()} 本身，于是 stringToFile / fileToString
+     * 里那条「私有目录不许公开读写」的守卫把整片 {@code hiker://files} 都判成私有区：
+     * 任何 {@code writeFile('hiker://files/…')} 都被静默丢弃（不落盘、不打日志），
+     * 规则「存模块/缓存」写了等于没写，随后 require/fetch 读回空串，页面就没数据。
+     * 本体能把公开区和私有区分开，靠的正是私有根是 {@code files} 下的 {@code rules/files} 子目录。
+     */
     public static String getFilesDir() {
-        return HikerEnv.filesRoot().getAbsolutePath() + File.separator;
+        return new File(HikerEnv.filesRoot(), "rules" + File.separator + "files").getAbsolutePath() + File.separator;
     }
 
+    /** JS 插件根：本体 {@code rootDir/rules/js/}，本宿主 {@code hiker://files/rules/js/}。 */
     public static String getJsDir() {
-        return new File(HikerEnv.rulesRoot(), "js").getAbsolutePath() + File.separator;
+        return new File(HikerEnv.filesRoot(), "rules" + File.separator + "js").getAbsolutePath() + File.separator;
     }
 
+    /**
+     * 与本体 inJsDir 一致：只拦插件目录里「带扩展名」或 {@code global} 开头的文件，
+     * 不是把插件目录里所有文件都当禁写——本体允许规则写无扩展名的临时文件进去。
+     */
     public static boolean inJsDir(String path) {
-        return path != null && path.contains(getJsDir());
+        if (path == null || !path.contains(getJsDir())) return false;
+        String name = com.fongmi.hiker.utils.FileUtil.getName(new File(path).getName());
+        return name.contains(".") || name.startsWith("global");
+    }
+
+    /**
+     * 规则私有文件（saveFile/readFile/fileExist/deleteFile 的短名写法）的真实落点。
+     *
+     * <p>私有根修正到 {@code rules/files} 之前，这些文件落在公开根的 {@code <filesRoot>/<标题>/} 下；
+     * 读取时若新位置没有、老位置有，就地把老文件搬到新位置，既保住规则已存的登录态/令牌，
+     * 也不留下两条并存的路径。
+     */
+    private File privateFile(String rule, String name) {
+        File target = new File(getFilesDir() + rule + File.separator + name);
+        File legacy = new File(HikerEnv.filesRoot(), rule + File.separator + name);
+        // 只在「老位置确实是规则私有文件区」时才搬：老位置若落在公开的 rules/（插件/公开数据）下，
+        // 说明那是别的规则公开写的东西，不能抢过来当自己的私有文件。
+        String publicRules = new File(HikerEnv.filesRoot(), "rules").getAbsolutePath() + File.separator;
+        if (!target.exists() && legacy.isFile() && !legacy.getAbsolutePath().startsWith(publicRules)) {
+            File parent = target.getParentFile();
+            try {
+                if (parent != null && !parent.exists() && !parent.mkdirs()) return target;
+                if (!legacy.renameTo(target)) {
+                    HikerLog.w("私有文件迁移失败 %s -> %s", legacy.getAbsolutePath(), target.getAbsolutePath());
+                }
+            } catch (Throwable e) {
+                HikerLog.w("私有文件迁移异常 %s", e.toString());
+            }
+        }
+        return target;
+    }
+
+    /** 本体 getIntValue(obj)：缺省 1；{@code mode} 入参语义就是「1=AES、0=明文」。 */
+    private boolean modeEncrypt(Object mode) {
+        Object value = argsNativeObjectAdjust(mode);
+        int result = 1;
+        if (value instanceof Number) {
+            result = ((Number) value).intValue();
+        } else if (value instanceof String) {
+            try {
+                result = Integer.parseInt(((String) value).trim());
+            } catch (Throwable ignored) {
+                result = 1;
+            }
+        }
+        return result == 1;
     }
 
     private String getString(Object input) {
@@ -1940,6 +2529,30 @@ public class JSEngine {
             return (String) res;
         }
         return null;
+    }
+
+    /**
+     * 8.83 {@code plugin.js} 的 {@code toJsonStr(obj)}：JS 值 → 文本的唯一口径。
+     *
+     * <p>本体的 {@code putVar/putMyVar/setItem/setPublicItem} 都在 plugin.js 里被这层包过：
+     * <pre>
+     * function toJsonStr(obj){ if (obj == null) { obj = ''; }
+     *   if ($.type(obj) !== "string") { obj = JSON.stringify(obj); } return obj; }
+     * </pre>
+     * 宿主没有注入 plugin.js（规则调用的名字在宿主侧同名直连原生），所以这层语义必须在这里实现，
+     * 否则走的是原生那条路：{@code JSON.toJSONString(Double 0.0)} → {@code "0.0"}。
+     * 后果已经现过形：规则 {@code putMyVar("线路", 0)} 存成 {@code "0.0"}，紧接的
+     * {@code lists[getMyVar("线路")]} 取到 undefined，再 {@code .map} 就报
+     * 「无法调用 undefined 的方法 map」，整段选集渲染直接死掉（日志里 {@code putVar change … 0.0}）。
+     *
+     * <p>口径：{@code null/undefined → ""}；字符串原样；其余按 JS {@code JSON.stringify} 写
+     * （整数值不带 {@code .0}，对象/数组按 JSON）。
+     */
+    private String varText(Object value) {
+        Object raw = argsNativeObjectAdjust(value);
+        if (raw == null || Undefined.isUndefined(raw)) return "";
+        if (raw instanceof String) return (String) raw;
+        return HttpHelper.jsonText(raw);
     }
 
     private String tryGetString(Object input) throws Exception {
@@ -2010,7 +2623,7 @@ public class JSEngine {
         if (!(res instanceof String)) {
             return "";
         }
-        return getVar(rule + "@" + res, defaultVal);
+        return getMyVarValue(rule + "@" + res, defaultVal);
     }
 
     @JSAnnotation
@@ -2020,7 +2633,7 @@ public class JSEngine {
         if (!(res instanceof String)) {
             return;
         }
-        putVar2(rule + "@" + res, o2);
+        putMyVarValue(rule + "@" + res, o2);
     }
 
     @JSAnnotation
@@ -2030,7 +2643,31 @@ public class JSEngine {
         if (!(res instanceof String)) {
             return;
         }
-        varMap.remove(rule + "@" + res);
+        varMap.remove(MY_VAR_PREFIX + rule + "@" + res);
+    }
+
+    /** 小程序变量的读：与 {@link #getVar} 同语义，只换键前缀；没有就返回调用方给的默认值。 */
+    private String getMyVarValue(String name, Object defaultValue) {
+        Object val = defaultValue;
+        if (val == null || isUndefined(val)) val = "";
+        String key = MY_VAR_PREFIX + name;
+        if (varMap.containsKey(key)) {
+            HikerLog.d("getMyVar: %s===%s", name, briefVar(varMap.get(key)));
+            return varMap.get(key);
+        }
+        return varText(val);
+    }
+
+    /** 小程序变量的写：与 {@link #putVar2} 同语义，只换键前缀；值变了才留一条变更日志。 */
+    private void putMyVarValue(String name, Object value) {
+        if (StringUtil.isEmpty(name)) return;
+        String code = varText(argsNativeObjectAdjust(value));
+        String key = MY_VAR_PREFIX + name;
+        String previous = varMap.put(key, code);
+        if (!code.equals(previous)) {
+            HikerLog.d("putMyVar change %s: %s -> %s", name,
+                    previous == null ? "(未设置)" : briefVar(previous), briefVar(code));
+        }
     }
 
     @JSAnnotation
@@ -2355,8 +2992,7 @@ public class JSEngine {
         if (StringUtil.isNotEmpty(path) && !"undefined".equalsIgnoreCase(path)) {
             String rule = getRuleTitle(getString(r));
             if (StringUtil.isNotEmpty(rule) && !path.contains(File.separator)) {
-                path = getFilesDir() + rule + File.separator + path;
-                return new File(path).exists() ? "true" : "false";
+                return privateFile(rule, path).exists() ? "true" : "false";
             }
             path = FileUtil.getExistFilePath(path);
             if (path != null) {
@@ -2374,7 +3010,7 @@ public class JSEngine {
         }
         JSONArray jsonArray = (JSONArray) res;
         return JSON.toJSONString(batchExecute(jsonArray, ruleKey, (index, url, options, ruleKey1) ->
-                fetch(url, options, ruleKey1)));
+                text(fetch(url, options, ruleKey1))));
     }
 
     @JSAnnotation(returnType = ReturnType.VOID, alias = "be")
@@ -2633,8 +3269,11 @@ public class JSEngine {
     }
 
     @JSAnnotation
-    public void writeFile(@Parameter("filePath") String filePath, @Parameter("content") String content) {
-        stringToFile(content, getFilePath(filePath), null);
+    public void writeFile(@Parameter("filePath") String filePath, @Parameter("content") String content,
+                          @Parameter(defaultInt = 1, value = "mode") Object mode) {
+        // 本体 writeFile(filePath, content, mode)：公开写，mode 只在有规则私有根时才有意义，
+        // 这里照本体把 mode 传下去（公开写那段不读它），保证签名与入参位次完全一致。
+        stringToFile(content, getFilePath(filePath), null, modeEncrypt(mode));
     }
 
     @JSAnnotation(returnType = ReturnType.STRING)
@@ -2643,30 +3282,33 @@ public class JSEngine {
     }
 
     @JSAnnotation
-    public void saveFile(@Parameter("filePath") String filePath, @Parameter("content") String content, @Parameter("ruleTitleKey") Object r) {
+    public void saveFile(@Parameter("filePath") String filePath, @Parameter("content") String content,
+                         @Parameter(defaultInt = 1, value = "mode") Object mode,
+                         @Parameter("ruleTitleKey") Object r) {
         String rule = getRuleTitle(getString(r));
+        boolean encrypt = modeEncrypt(mode);
         if (filePath.startsWith("hiker://files/")) {
-            stringToFile(content, getFilePath(filePath), null);
+            stringToFile(content, getFilePath(filePath), null, encrypt);
             return;
         }
         String[] split = filePath.split(File.separator);
         filePath = split[split.length - 1];
-        filePath = getFilesDir() + rule + File.separator + filePath;
-        stringToFile(content, filePath, rule);
+        stringToFile(content, privateFile(rule, filePath).getAbsolutePath(), rule, encrypt);
     }
 
     @JSAnnotation(returnType = ReturnType.STRING)
-    public String readFile(@Parameter("filePath") String filePath, @Parameter("ruleTitleKey") Object r) {
+    public String readFile(@Parameter("filePath") String filePath,
+                           @Parameter(defaultInt = 1, value = "mode") Object mode,
+                           @Parameter("ruleTitleKey") Object r) {
         String rule = getRuleTitle(getString(r));
+        boolean decrypt = modeEncrypt(mode);
         if (filePath.contains(File.separator)) {
             //公开读
-            return fileToString(new File(getFilePath(filePath)), null);
+            return fileToString(new File(getFilePath(filePath)), null, decrypt);
         }
         //私有读
         String[] split = filePath.split(File.separator);
-        filePath = split[split.length - 1];
-        filePath = getFilesDir() + rule + File.separator + filePath;
-        return fileToString(new File(filePath), rule);
+        return fileToString(privateFile(rule, split[split.length - 1]), rule, decrypt);
     }
 
     @JSAnnotation
@@ -2680,17 +3322,20 @@ public class JSEngine {
             }
         }
         String[] split = filePath.split(File.separator);
-        filePath = split[split.length - 1];
-        filePath = getFilesDir() + rule + File.separator + filePath;
-        File file = new File(filePath);
+        File file = privateFile(rule, split[split.length - 1]);
         if (file.exists()) {
             //noinspection ResultOfMethodCallIgnored
             file.delete();
         }
     }
 
-    private String fileToString(File file, String rule) {
-        if (!file.exists()) return "";
+    /**
+     * 读文件，口径与本体 {@code fileToString(File, ruleTitle, decrypt)} 对齐：
+     * 二进制类扩展名直接当不可读；有规则私有根时 {@code decrypt=false} 明文读、{@code true} 走 AES；
+     * 公开读时私有根下的文件返回空串（私有区不可公开读）。
+     */
+    private String fileToString(File file, String rule, boolean decrypt) {
+        if (file == null || !file.exists()) return "";
         String path = file.getAbsolutePath();
         if (path.endsWith(".zip") || path.endsWith(".db") || path.endsWith(".apk")
                 || path.endsWith(".mp4") || path.endsWith(".png") || path.endsWith(".jpg")
@@ -2698,47 +3343,73 @@ public class JSEngine {
             return "";
         }
         if (StringUtil.isNotEmpty(rule)) {
+            if (!decrypt) return getContentByCharsetDetect(path);
             String key = getItemNow("i--", "", rule);
             if (StringUtil.isNotEmpty(key)) {
                 return aesDecode(key, FileUtil.fileToString(path));
             }
-        } else {
-            String filesDir = getFilesDir();
-            if (path.contains(filesDir)) {
-                return "";
-            }
+        } else if (path.contains(getFilesDir())) {
+            return "";
         }
-        return FileUtil.fileToString(path);
+        return getContentByCharsetDetect(path);
     }
 
-    private void stringToFile(String content, String path, String rule) {
+    /** 本体 getContentByCharsetDetect：脚本/JSON 按 UTF-8 直读，其它文本按编码探测读。 */
+    private String getContentByCharsetDetect(String path) {
+        if (path.endsWith(".js") || path.endsWith(".json")) return FileUtil.fileToString(path);
+        return FileUtil.getContentByCharsetDetect(path);
+    }
+
+    /**
+     * 写文件，口径与本体 {@code stringToFile(content, path, ruleTitle, encrypt)} 对齐：
+     * 二进制类扩展名不写；有规则私有根时 {@code encrypt=false} 明文写、{@code true} 走 AES；
+     * 公开写只拦私有根与 JS 插件目录，其余路径照写。
+     */
+    private void stringToFile(String content, String path, String rule, boolean encrypt) {
         try {
+            if (StringUtil.isEmpty(path)) {
+                HikerLog.w("写文件被丢弃：路径为空");
+                return;
+            }
             if (path.endsWith(".zip") || path.endsWith(".db") || path.endsWith(".apk")
                     || path.endsWith(".mp4") || path.endsWith(".png") || path.endsWith(".jpg")
                     || path.contains(File.separator + "backup" + File.separator)) {
+                HikerLog.w("写文件被丢弃：二进制/备份类路径不写 path=%s", path);
                 return;
             }
             if (StringUtil.isNotEmpty(rule)) {
+                if (!encrypt) {
+                    writeAndLog(content, path, "私有明文");
+                    return;
+                }
                 String defaultKey = String.valueOf(System.currentTimeMillis());
                 String key = getItemNow("i--", defaultKey, rule);
                 if (StringUtil.isNotEmpty(key)) {
                     if (defaultKey.equals(key)) {
                         setItemNow("i--", defaultKey, rule);
                     }
-                    FileUtil.stringToFile(aesEncode(key, content), path);
+                    writeAndLog(aesEncode(key, content), path, "私有加密");
                     return;
                 }
-            } else {
-                String filesDir = getFilesDir();
-                if (path.contains(filesDir) || inJsDir(path)) {
-                    //私有文件目录或者JS插件目录且文件名包含点的不允许写入
-                    return;
-                }
+            } else if (path.contains(getFilesDir()) || inJsDir(path)) {
+                //私有文件目录、或 JS 插件目录下带扩展名/global 的文件不允许公开写。
+                // 这条守卫以前静默 return，规则「存模块/缓存」写了等于没写，排查时无从下手，所以必须留痕。
+                HikerLog.w("写文件被拒：私有区/插件区不接受公开写 path=%s bytes=%d", path,
+                        content == null ? 0 : content.length());
+                return;
             }
-            FileUtil.stringToFile(content, path);
+            writeAndLog(content, path, "公开");
         } catch (IOException e) {
-            e.printStackTrace();
+            HikerLog.w("写文件失败 %s：%s", path, e.toString());
         }
+    }
+
+    /** 真正落盘：写完回读一次大小，只认磁盘上的结果，不相信「调了就当写了」。 */
+    private void writeAndLog(String content, String path, String kind) throws IOException {
+        FileUtil.stringToFile(content, path);
+        File file = new File(path);
+        HikerLog.d("写文件 %s file=%s bytes=%d exists=%s size=%d", kind, path,
+                content == null ? 0 : content.length(), String.valueOf(file.exists()), file.length());
     }
 
     // ---------------- 条目增删改查（手册「动态刷新界面元素」） ----------------
@@ -2747,12 +3418,27 @@ public class JSEngine {
 
     private final java.util.List<ArticleList> pageItems = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
     private Runnable pageItemsPublish;
+    /**
+     * 这张条目表属于哪条规则（规则名，空串表示还没登记主人）。
+     *
+     * <p>引擎是进程级单例，条目表也只有一份：手机上一边刷着 A 站、网播那边同时在开 B 站时，
+     * 后一次解析会把表整个换掉。宿主拿「表变了」当「脚本改了本页」，就会把 A 站的条目
+     * 塞进 B 站的页面里（日志实证：B 站详情页 45 条，点一话后重绘成 66 条 A 站的首页条目，
+     * 且这份错位跟着页面栈留下来，两个站来回切都一样，重启才干净）。
+     * 所以表必须带主人：取值方要能证明「这表就是我这一页的」。
+     */
+    private volatile String pageItemsOwner = "";
 
     /** 由解析桥在把结果交给页面前调用，登记本页条目表与回推方式。 */
     public void setPageItems(java.util.List<ArticleList> items, Runnable publish) {
+        setPageItems(items, publish, "");
+    }
+
+    public void setPageItems(java.util.List<ArticleList> items, Runnable publish, String owner) {
         pageItems.clear();
         if (items != null) pageItems.addAll(items);
         pageItemsPublish = publish;
+        pageItemsOwner = owner == null ? "" : owner;
     }
 
     /** 本页条目表的一份快照（宿主侧取结果时用同一个对象顺序）。 */
@@ -2760,6 +3446,21 @@ public class JSEngine {
         synchronized (pageItems) {
             return new java.util.ArrayList<>(pageItems);
         }
+    }
+
+    /** 这张表现在归谁（规则名，未登记时为空串）。 */
+    public String pageItemsOwner() {
+        return pageItemsOwner;
+    }
+
+    /**
+     * 只在表确实属于 {@code owner} 这条规则的时候给出快照；主人对不上返回 {@code null}。
+     * 宿主判断「脚本改没改本页」必须走这个入口，否则读到的是别人的页。
+     */
+    public java.util.List<ArticleList> getPageItemsIfOwner(String owner) {
+        String want = owner == null ? "" : owner;
+        if (!want.equals(pageItemsOwner)) return null;
+        return getPageItems();
     }
 
     private void publishPageItems() {
@@ -3015,9 +3716,13 @@ public class JSEngine {
     // 展开态这类 UI 状态时用的都是固定 key（河豚就是 desc），于是上一部片展开过，下一部片的
     // 第一次点击会按存储认为「已经是展开态」而去执行收起——表现就是点一下只闪一下、第二次才好。
     //
-    // 这里按页面身份再加一层作用域：详情页（有 vodId）读写走内存作用域，键是「规则 + 影片」；
+    // 这里按页面身份再加一层作用域：详情页（有 vodId）读写先走内存作用域，键是「规则 + 影片」；
     // 列表页不加作用域，仍是原来的规则级存储，跨会话照旧保留（分类选择这类状态本来就该记住）。
     // 详情页作用域只在内存、随会话释放：UI 状态跨会话记住没有意义，还会把 storage 越堆越大。
+    //
+    // 读是「叠加层」语义：本页写过就用本页的，没写过回落到规则级（本体 getItem 就是规则级全局），
+    // 只有本页 clearItem 过的键才按墓碑挡住回落。规则在首页 setItem('host')、详情页 getItem('host')
+    // 这种写法全靠这条回落，否则详情页拼出 "null/album?id=…"，整页取不到数据。
     private static final ThreadLocal<String> STORAGE_SCOPE = new ThreadLocal<>();
 
     private static final java.util.Map<String, java.util.HashMap<String, String>> SCOPE_ITEMS = new java.util.HashMap<>();
@@ -3044,13 +3749,19 @@ public class JSEngine {
 
     private static final java.util.Set<String> SCOPE_MISS_LOGGED = new java.util.HashSet<>();
 
+    /**
+     * 作用域里的「墓碑」：这个键在本页被 clearItem 过，读它必须给出调用方的默认值，
+     * 也不能再去回落到规则级那份（否则 clear 等于没做）。
+     */
+    private static final String SCOPE_CLEARED = "\u0000cleared";
+
     private void logScopeMiss(String scope, String key) {
         String k = scope + "|" + key;
         boolean first;
         synchronized (SCOPE_MISS_LOGGED) {
             first = SCOPE_MISS_LOGGED.add(k);
         }
-        if (first) HikerLog.d("getItem 页面作用域未命中，按默认值 scope=%s key=%s", scope, key);
+        if (first) HikerLog.d("getItem 页面作用域未命中，回落规则级 scope=%s key=%s", scope, key);
     }
 
     private String scopedGet(String key) {
@@ -3058,7 +3769,19 @@ public class JSEngine {
         if (StringUtil.isEmpty(scope) || StringUtil.isEmpty(key)) return null;
         synchronized (SCOPE_ITEMS) {
             java.util.HashMap<String, String> map = SCOPE_ITEMS.get(scope);
-            return map == null ? null : map.get(key);
+            if (map == null) return null;
+            String value = map.get(key);
+            return SCOPE_CLEARED.equals(value) ? null : value;
+        }
+    }
+
+    /** 这个键在本页作用域里被清过（墓碑），读它要按「没存过」处理且不回落。 */
+    private boolean scopedCleared(String key) {
+        String scope = storageScope();
+        if (StringUtil.isEmpty(scope) || StringUtil.isEmpty(key)) return false;
+        synchronized (SCOPE_ITEMS) {
+            java.util.HashMap<String, String> map = SCOPE_ITEMS.get(scope);
+            return map != null && SCOPE_CLEARED.equals(map.get(key));
         }
     }
 
@@ -3076,6 +3799,21 @@ public class JSEngine {
         HikerLog.d("setItem 页面作用域 scope=%s key=%s", scope, key);
     }
 
+    /** 在作用域里清键：删本页那份、立墓碑，规则级那份一律不动（那是别的页面/别的片的）。 */
+    private void scopedClear(String key) {
+        String scope = storageScope();
+        if (StringUtil.isEmpty(scope) || StringUtil.isEmpty(key)) return;
+        synchronized (SCOPE_ITEMS) {
+            java.util.HashMap<String, String> map = SCOPE_ITEMS.get(scope);
+            if (map == null) {
+                map = new java.util.HashMap<>();
+                SCOPE_ITEMS.put(scope, map);
+            }
+            map.put(key, SCOPE_CLEARED);
+        }
+        HikerLog.d("clearItem 页面作用域 scope=%s key=%s", scope, key);
+    }
+
     /** 释放某个前缀下的全部页面作用域（离开这个源/这部片时调用，避免内存里越攒越多）。 */
     public static void releaseStorageScope(String prefix) {
         if (StringUtil.isEmpty(prefix)) return;
@@ -3086,19 +3824,31 @@ public class JSEngine {
                 if (k != null && k.startsWith(prefix)) it.remove();
             }
         }
+        // 「未命中已记过」的标记跟着作用域一起清：不然日志去重表会随浏览的影片数量一直涨，
+        // 而且重新进同一部片时再也看不到这条诊断（每次只想要一条，不是永远只要一条）。
+        synchronized (SCOPE_MISS_LOGGED) {
+            SCOPE_MISS_LOGGED.removeIf(k -> k != null && k.startsWith(prefix));
+        }
     }
 
     // ---------------- 规则级 storage（$.getItem / $.setItem / $.clearItem） ----------------
 
     private String getItemNow(String key, String defaultValue, String r) {
         String scope = storageScope();
-        if (StringUtil.isNotEmpty(scope)) {
-            // 详情页是一个独立作用域：命中就看这部片自己的值，没命中就是「这部片还没存过」，
-            // 直接返回调用方给的默认值。这里不能回落到规则级——规则级里可能还留着上一步
-            // 写进去的页面状态（desc=1 这种），一回落第一次点击又按「已展开」去执行收起。
+        if (StringUtil.isNotEmpty(scope) && StringUtil.isNotEmpty(key)) {
+            // 详情页作用域是「叠加层」，不是「隔离舱」：本页写过这个键就看本页的值（这一层保证
+            // 同一部片内 desc 这类 UI 状态不被别的片影响）；本页没写过就回落到规则级 storage。
+            //
+            // 以前这里没命中直接返回默认值，等于让详情页「看不见规则自己在首页存的东西」：
+            // 规则普遍先 setItem('host', 域名) / setItem('img_host', 图床)，详情页再
+            // getItem('host') 拼取数地址，回落一断就拼出 "null/album?id=…"，取数必失败
+            // （漫画规则 erji() 就是这么死在「详情页没有内容」上的）。本体 getItem 本来就是
+            // 规则级全局，没有详情页作用域——叠加层才是与本体一致的语义。
             String scoped = scopedGet(key);
             if (scoped != null) return scoped;
-            if (StringUtil.isNotEmpty(key)) logScopeMiss(scope, key);
+            if (scopedCleared(key)) return defaultValue;
+            logScopeMiss(scope, key);
+        } else if (StringUtil.isNotEmpty(key) && StringUtil.isEmpty(r)) {
             return defaultValue;
         }
         if (StringUtil.isNotEmpty(key) && StringUtil.isNotEmpty(r)) {
@@ -3109,6 +3859,11 @@ public class JSEngine {
                 // getItem 的第二个参数就是「没存过时的值」。这里以前返回空串，规则里
                 // `let now = getItem('now','推荐期刊')` 会拿到 ''，后面的分类分支全不成立，
                 // 列表就只剩控件条目（期刊杂志这类规则的空列表就是这个原因）。
+                //
+                // 先看「内存里活着的那条规则」：合集拼出来的子规则不在落库清单里，
+                // 它的 storage 只在内存对象上（本体也是这个语义），查到才算有存储可用。
+                ArticleListRule live = liveRuleByTitle(r);
+                if (live != null) return getItemFromStorage(key, defaultValue, live.getStorage());
                 HikerLog.w("getItem 找不到规则「%s」，用默认值：%s", r, defaultValue);
                 return defaultValue;
             }
@@ -3117,11 +3872,26 @@ public class JSEngine {
         return defaultValue;
     }
 
+    /** 按标题取内存里活着的规则对象（只认 ArticleListRule：storage 在它上面）。 */
+    private static ArticleListRule liveRuleByTitle(String title) {
+        if (StringUtil.isEmpty(title)) return null;
+        return LIVE_RULE_BY_TITLE.get(title);
+    }
+
     private String getItemFromRuleJson(String key, String defaultValue, String ruleJson) {
         try {
             JSONObject rule = JSON.parseObject(ruleJson);
             String storage = rule == null ? null : rule.getString("storage");
-            if (StringUtil.isEmpty(storage)) return defaultValue;
+            return getItemFromStorage(key, defaultValue, storage);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+        return defaultValue;
+    }
+
+    private String getItemFromStorage(String key, String defaultValue, String storage) {
+        if (StringUtil.isEmpty(storage)) return defaultValue;
+        try {
             JSONObject jsonObject = JSON.parseObject(storage);
             if (jsonObject != null && jsonObject.containsKey(key)) {
                 return jsonObject.getString(key);
@@ -3139,12 +3909,19 @@ public class JSEngine {
             return;
         }
         HikerHost.RuleBridge bridge = HikerHost.rules();
-        if (bridge == null) {
-            HikerLog.w("setItem 无宿主实现，已忽略 rule=%s key=%s", r, key);
-            return;
-        }
-        String ruleJson = bridge.jsonByTitle(r);
+        String ruleJson = bridge == null ? null : bridge.jsonByTitle(r);
         if (ruleJson == null) {
+            // 内存里活着的规则（合集子规则）是唯一的存储位置：丢掉写入等于规则的状态永远存不下来
+            // （故事会♢ 的 preRule 就是 setItem('fontsize', …)，丢了之后正文 textSize 只能是 NaN）。
+            ArticleListRule live = liveRuleByTitle(r);
+            if (live != null) {
+                setItemToLiveRule(live, key, value, r);
+                return;
+            }
+            if (bridge == null) {
+                HikerLog.w("setItem 无宿主实现，已忽略 rule=%s key=%s", r, key);
+                return;
+            }
             HikerLog.w("setItem 找不到规则「%s」", r);
             return;
         }
@@ -3152,6 +3929,14 @@ public class JSEngine {
             JSONObject storage;
             JSONObject rule = JSON.parseObject(ruleJson);
             String old = rule.getString("storage");
+            // 本体的容量守卫（setItemNow）：storage 总内容超 1MB、或键/值单项超 512K 就抛，
+            // 规则会看到明确的异常而不是「写进去了但其实被拒」。阈值与文案都照抄本体。
+            if (old != null && old.getBytes().length > 1048576) {
+                throw new RuntimeException("私有存储内容过大（1MB），无法继续使用setItem写入");
+            }
+            if ((value != null && value.getBytes().length > 524288) || key.getBytes().length > 524288) {
+                throw new RuntimeException("内容过大（512K），无法使用setItem写入");
+            }
             storage = StringUtil.isEmpty(old) ? new JSONObject() : JSON.parseObject(old);
             storage.put(key, value);
             if (bridge.saveStorage(r, storage.toJSONString())) {
@@ -3159,6 +3944,31 @@ public class JSEngine {
             }
         } catch (Exception e) {
             HikerLog.e(e, "setItem 失败 rule=%s key=%s", r, key);
+        }
+    }
+
+    /**
+     * 写内存里那条规则的 storage（合集子规则用）。
+     *
+     * <p>口径与落库那条完全一致：容量守卫照抄本体、storage 存的是 JSON 文本；
+     * 区别只是落点在这个规则对象上，不出进程——与本体「storage 挂在规则对象上」一致。
+     */
+    private void setItemToLiveRule(ArticleListRule rule, String key, String value, String r) {
+        try {
+            String old = rule.getStorage();
+            if (old != null && old.getBytes().length > 1048576) {
+                throw new RuntimeException("私有存储内容过大（1MB），无法继续使用setItem写入");
+            }
+            if ((value != null && value.getBytes().length > 524288) || key.getBytes().length > 524288) {
+                throw new RuntimeException("内容过大（512K），无法使用setItem写入");
+            }
+            JSONObject storage = StringUtil.isEmpty(old) ? new JSONObject() : JSON.parseObject(old);
+            if (storage == null) storage = new JSONObject();
+            storage.put(key, value);
+            rule.setStorage(storage.toJSONString());
+            HikerLog.d("setItem ok(内存规则) rule=%s key=%s", r, key);
+        } catch (Exception e) {
+            HikerLog.e(e, "setItem 失败(内存规则) rule=%s key=%s", r, key);
         }
     }
 
@@ -3176,22 +3986,30 @@ public class JSEngine {
         String r = getRuleTitle(getString(rule));
         if (StringUtil.isEmpty(key) || StringUtil.isEmpty(r)) return;
         if (StringUtil.isNotEmpty(storageScope())) {
-            // 详情页作用域里的键只在内存里，清它不能顺带去动规则级那份。
-            String scope = storageScope();
-            synchronized (SCOPE_ITEMS) {
-                java.util.HashMap<String, String> map = SCOPE_ITEMS.get(scope);
-                if (map != null) map.remove(key);
-            }
-            HikerLog.d("clearItem 页面作用域 scope=%s key=%s", scope, key);
+            // 详情页作用域里清键只清本页那份并立墓碑：规则级那份是别的页面（首页存 host/img_host）
+            // 写的公共状态，清它会把同一个规则的其它片一起弄坏。
+            scopedClear(key);
             return;
         }
         HikerHost.RuleBridge bridge = HikerHost.rules();
-        if (bridge == null) {
-            HikerLog.w("clearItem 无宿主实现，已忽略");
+        String ruleJson = bridge == null ? null : bridge.jsonByTitle(r);
+        if (ruleJson == null) {
+            // 合集子规则只活在内存里，清键也只能清它那份（与 setItem 同一条兜底）。
+            ArticleListRule live = liveRuleByTitle(r);
+            if (live == null) return;
+            try {
+                String old = live.getStorage();
+                if (StringUtil.isEmpty(old)) return;
+                JSONObject storage = JSON.parseObject(old);
+                if (storage == null) return;
+                storage.remove(key);
+                live.setStorage(storage.toJSONString());
+                HikerLog.d("clearItem ok(内存规则) rule=%s key=%s", r, key);
+            } catch (Exception e) {
+                HikerLog.e(e, "clearItem 失败(内存规则) rule=%s key=%s", r, key);
+            }
             return;
         }
-        String ruleJson = bridge.jsonByTitle(r);
-        if (ruleJson == null) return;
         try {
             JSONObject rule1 = JSON.parseObject(ruleJson);
             String old = rule1.getString("storage");
@@ -3207,7 +4025,7 @@ public class JSEngine {
     @JSAnnotation
     public void setItem(@Parameter("key") Object k1, @Parameter("v") Object v, @Parameter("ruleTitleKey") Object rule) throws Exception {
         String key = tryGetString(k1);
-        String value = tryGetString(v);
+        String value = varText(v);
         String r = getRuleTitle(getString(rule));
         setItemNow(key, value, r);
     }
@@ -3698,28 +4516,105 @@ public class JSEngine {
     }
 
     // —— 公开存储：对所有规则可见，删规则也不清（手册「公开存储和读取」）——
+    // 与本体同一份存储：getFilePath("hiker://files/rules/_item00.json") 这个文件，
+    // 直接 FileUtil.stringToFile / fileToString 读写（本体也不经 stringToFile 的私有/公开守卫），
+    // 表体就是一张 {key: value} 的 JSON。以前宿主存在 SharedPreferences（hiker_public@ 前缀），
+    // 文件里还没有内容时先把老值迁过来，迁完清掉，之后一切以文件为准。
+
+    private static final String PUBLIC_ITEM_URL = "hiker://files/rules/_item00.json";
+    private static final Object PUBLIC_ITEM_LOCK = new Object();
+
+    private JSONObject readPublicItemTable() {
+        String path = getFilePath(PUBLIC_ITEM_URL);
+        String content = new File(path).exists() ? FileUtil.fileToString(path) : "";
+        if (StringUtil.isEmpty(content)) content = migratePublicItemToFile(path);
+        if (StringUtil.isEmpty(content)) return new JSONObject();
+        try {
+            JSONObject table = JSON.parseObject(content);
+            return table == null ? new JSONObject() : table;
+        } catch (Throwable e) {
+            HikerLog.w("公共条目表损坏，按空表处理 %s：%s", path, e.toString());
+            return new JSONObject();
+        }
+    }
+
+    private void writePublicItemTable(JSONObject table) {
+        String path = getFilePath(PUBLIC_ITEM_URL);
+        try {
+            FileUtil.stringToFile(table.toJSONString(), path);
+        } catch (Throwable e) {
+            HikerLog.e(e, "公共条目表写入失败 %s", path);
+        }
+    }
+
+    /** 老 prefs 里的 hiker_public@ 条目迁进 _item00.json（迁移完就把老键删掉，免得两处不一致）。 */
+    private String migratePublicItemToFile(String path) {
+        SharedPreferences prefs = HikerEnv.prefs();
+        Map<String, ?> all;
+        try {
+            if (prefs == null) return "";
+            all = prefs.getAll();
+        } catch (Throwable e) {
+            return "";
+        }
+        if (all == null) return "";
+        JSONObject table = new JSONObject();
+        List<String> old = new ArrayList<>();
+        for (Map.Entry<String, ?> entry : all.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || !key.startsWith(KEY_PUBLIC_PREFIX)) continue;
+            Object value = entry.getValue();
+            table.put(key.substring(KEY_PUBLIC_PREFIX.length()), value == null ? "" : String.valueOf(value));
+            old.add(key);
+        }
+        if (table.isEmpty()) return "";
+        try {
+            FileUtil.stringToFile(table.toJSONString(), path);
+        } catch (Throwable e) {
+            HikerLog.e(e, "公共条目迁移写入失败 %s", path);
+            return "";
+        }
+        SharedPreferences.Editor editor = HikerEnv.prefs() == null ? null : HikerEnv.prefs().edit();
+        if (editor != null) {
+            for (String key : old) editor.remove(key);
+            editor.apply();
+        }
+        HikerLog.d("公共条目迁移 %d 条 → %s", old.size(), path);
+        return table.toJSONString();
+    }
 
     @JSAnnotation
     public void setPublicItem(@Parameter("key") Object k, @Parameter("value") Object v) {
         String key = getString(k);
         if (StringUtil.isEmpty(key)) return;
-        String value = getString(v);
-        HikerEnv.kvPut(KEY_PUBLIC_PREFIX + key, value == null ? "" : value);
+        String value = varText(v);
+        synchronized (PUBLIC_ITEM_LOCK) {
+            JSONObject table = readPublicItemTable();
+            table.put(key, value == null ? "" : value);
+            writePublicItemTable(table);
+        }
     }
 
     @JSAnnotation(returnType = ReturnType.STRING)
     public String getPublicItem(@Parameter("key") Object k, @Parameter("def") Object def) {
         String key = getString(k);
-        String fallback = getString(def);
+        String fallback = varText(def);
         if (StringUtil.isEmpty(key)) return fallback == null ? "" : fallback;
-        return HikerEnv.kvGet(KEY_PUBLIC_PREFIX + key, fallback == null ? "" : fallback);
+        synchronized (PUBLIC_ITEM_LOCK) {
+            String value = readPublicItemTable().getString(key);
+            return value == null ? (fallback == null ? "" : fallback) : value;
+        }
     }
 
     @JSAnnotation
     public void clearPublicItem(@Parameter("key") Object k) {
         String key = getString(k);
         if (StringUtil.isEmpty(key)) return;
-        HikerEnv.kvPut(KEY_PUBLIC_PREFIX + key, "");
+        synchronized (PUBLIC_ITEM_LOCK) {
+            JSONObject table = readPublicItemTable();
+            table.remove(key);
+            writePublicItemTable(table);
+        }
     }
 
     /** 修改页面附加参数（手册「修改页面附加参数」）。 */
@@ -3796,12 +4691,13 @@ public class JSEngine {
 
     /** 配合 fetch(url, {toHex:true}) 把 16 进制落成二进制文件。 */
     @JSAnnotation
-    public void writeHexFile(@Parameter("path") Object p, @Parameter("hex") Object h) {
-        String path = getString(p);
+    public void writeHexFile(@Parameter("filePath") Object p, @Parameter("content") Object h) {
+        String path = getFilePath(getString(p));
         byte[] bytes = hexToByteArray(getString(h));
-        if (StringUtil.isEmpty(path) || bytes == null) return;
+        // 与本体一致：私有根、JS 插件目录下的文件不允许规则用 hex 方式改写
+        if (StringUtil.isEmpty(path) || bytes == null || path.contains(getFilesDir()) || inJsDir(path)) return;
         try {
-            File file = new File(getFilePath(path));
+            File file = new File(path);
             File parent = file.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
             java.io.FileOutputStream out = new java.io.FileOutputStream(file);
@@ -3856,7 +4752,7 @@ public class JSEngine {
         try {
             java.util.Map<String, Object> op = new java.util.HashMap<>();
             op.put("toHex", true);
-            String hex = fetch(url, op, ruleKey);
+            String hex = text(fetch(url, op, ruleKey));
             String base64 = hexToBase64(hex);
             if (StringUtil.isEmpty(base64)) return "";
             String lower = url.toLowerCase();
@@ -4249,22 +5145,52 @@ public class JSEngine {
             // 页面域内对象。原来这段独立作用域只有函数表，$ 与 _base64 都不存在，
             // 探色视频那种 @js= 脚本第一句就抛「$ 未定义」，捕获后按原图返回 → 封面全是加密字节。
             // 这里按页面前言里同名的两个对象补上（$ 只需要 require/exports，够资产用）。
-            String env = "var $ = { exports: {}, hiker: { MY_TITLE: undefined, MY_RULE: undefined } };\n"
-                    + "try { $.require = require; } catch (e) {}\n"
+            // 8.83 图片解密脚本有两种写法：
+            // 1) 只要字节：{@code function(input){…}}（探色这类 CryptoUtil 解密）；
+            // 2) 要规则上下文：{@code $.hiker.MY_TITLE = "规则名"; ((picUrl)=>{ … $.require("deimg?rule="+MY_TITLE)(picUrl, input) })("地址")}
+            //    —— 漫画规则的逐张解密就是这样，脚本里点得到的是「裸名 MY_TITLE」。
+            // 所以 $.hiker 不能是个死对象：用存取器把它接到作用域里的同名变量上，
+            // 赋值 {@code $.hiker.MY_TITLE = "…"} 就等于给裸名 MY_TITLE 赋值，脚本后半段才读得到。
+            String env = "var MY_TITLE = '', MY_RULE = {}, MY_URL = '', MY_HOME = '', MY_TYPE = 'image', MY_PAGE = 1;\n"
+                    + "var MY_NAME = '海阔视界';\n"
                     + "var _base64; try { _base64 = Packages.android.util.Base64; } catch (e) {"
                     + "_base64 = { DEFAULT: 0, NO_PADDING: 1, NO_WRAP: 2, CRLF: 4, URL_SAFE: 8 }; }\n"
-                    + "var MY_NAME = '海阔视界';\n"
+                    // 函数表（allFunctions）里的宿主函数是包装函数，函数体第一句就读页面级全局：
+                    // require 读 MY_TICKET、setError/setResult 读 CALLBACK_KEY、fetch 读 MY_URL…
+                    // 这份独立作用域原来只有 $ 和 _base64，包装函数一被调用就 ReferenceError。
+                    // 探色封面全失败就是这条：$.require(...) 进函数体读 MY_TICKET → 抛错 →
+                    // 又被 getReplaceJS 的 catch(e){setError(e)} 接管 → setError 自己读 CALLBACK_KEY
+                    // 再抛一次，日志里只剩「CALLBACK_KEY 未定义」，真正的错误被彻底盖掉。
+                    // 所以页面级全局必须补齐，且解密脚本不能再套 getReplaceJS（下面直接执行 js）。
+                    + "var CALLBACK_KEY = '', MY_TICKET = '', my_rule = '';\n"
                     // crypto-java.js 里直接写 com.example.hikerview.utils.FileUtil 与 android.util.Base64。
                     // 这两个顶层包名在 Rhino 的隐式导入表里并不保证有，缺了第一句取类就 ReferenceError，
                     // 整段解密被 catch 掉当失败。这里显式把包对象挂上，类是 Packages 里点出来的。
-                    + "var com = Packages.com, android = Packages.android, javax = Packages.javax;\n";
-            Object re = rhino.evaluateString(scope, allFunctions + "\n" + env + getReplaceJS(js), "image-decode", 1, null);
+                    // 漫画的逐张解密脚本还直接点 android.graphics.* 与 java.io.*（重排打乱的图），同一套取类。
+                    + "var com = Packages.com, android = Packages.android, javax = Packages.javax;\n"
+                    // 8.83 图片解密脚本有两种写法：
+                    // 1) 只要字节：function(input){…}（探色这类 CryptoUtil 解密）；
+                    // 2) 要规则上下文：$.hiker.MY_TITLE = "规则名"; ((picUrl)=>{ … $.require("deimg?rule="+MY_TITLE)(picUrl, input) })("地址")
+                    //    —— 漫画规则的逐张解密就是这样，脚本里点得到的是「裸名 MY_TITLE」。
+                    // 所以 $.hiker 不能是死对象：存取器接在上面的全局变量上，
+                    // 赋值 $.hiker.MY_TITLE = "…" 就等于给裸名 MY_TITLE 赋值，后半段才读得到。
+                    + "var $ = (function () {\n"
+                    + "  var hiker = {};\n"
+                    + "  Object.defineProperty(hiker, 'MY_TITLE', { enumerable: true, get: function () { return MY_TITLE; }, set: function (v) { MY_TITLE = v; } });\n"
+                    + "  Object.defineProperty(hiker, 'MY_NAME', { enumerable: true, get: function () { return MY_NAME; }, set: function (v) { MY_NAME = v; } });\n"
+                    + "  Object.defineProperty(hiker, 'MY_URL', { enumerable: true, get: function () { return MY_URL; }, set: function (v) { MY_URL = v; } });\n"
+                    + "  Object.defineProperty(hiker, 'MY_RULE', { enumerable: true, get: function () { return MY_RULE; }, set: function (v) { MY_RULE = v; } });\n"
+                    + "  var dollar = { exports: {}, hiker: hiker };\n"
+                    + "  try { dollar.require = require; } catch (e) {}\n"
+                    + "  return dollar;\n"
+                    + "})();\n";
+            Object re = rhino.evaluateString(scope, allFunctions + "\n" + env + js, "image-decode", 1, null);
             // 脚本返回的是 Java 对象（InputStream/byte[]）时，Rhino 交回来的是 NativeJavaObject 包装，
             // 不是原类型本身。原来直接 instanceof 判，包装一层就判不中，于是「解出来的图」被当失败
             // 丢掉、回落密文——探色那类 @js= 封面即使解对了也显示不出来。先拆包装再判类型。
             if (re instanceof org.mozilla.javascript.Wrapper) re = ((org.mozilla.javascript.Wrapper) re).unwrap();
-            if (re instanceof java.io.InputStream) return re;
-            if (re instanceof byte[]) return new ByteArrayInputStream((byte[]) re);
+            if (re instanceof java.io.InputStream) return sniffImage((java.io.InputStream) re);
+            if (re instanceof byte[]) return sniffImage(new ByteArrayInputStream((byte[]) re));
             HikerLog.w("图片解密返回的不是字节流，按原图使用：%s", re == null ? "null" : re.getClass().getName());
             return new ByteArrayInputStream(raw);
         } catch (Throwable e) {
@@ -4273,6 +5199,43 @@ public class JSEngine {
         } finally {
             org.mozilla.javascript.Context.exit();
         }
+    }
+
+    /**
+     * 解密结果先预读一小段魔数再交出去：解出来仍是密文时，日志就能直接指认「这一层解的不是图片」，
+     * 不必再从下游「跳过非图片数据」倒推是哪一层出的错。只预读 4 个字节，读完复位，流内容不受影响。
+     */
+    private static java.io.InputStream sniffImage(java.io.InputStream input) {
+        if (input == null) return null;
+        try {
+            java.io.BufferedInputStream stream = new java.io.BufferedInputStream(input, 64);
+            stream.mark(16);
+            byte[] head = new byte[4];
+            int read = 0;
+            while (read < head.length) {
+                int n = stream.read(head, read, head.length - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            stream.reset();
+            HikerLog.d("图片解密结果 %s", describeMagic(head, read));
+            return stream;
+        } catch (Throwable e) {
+            HikerLog.w("图片解密结果预读失败：%s", e.toString());
+            return input;
+        }
+    }
+
+    private static String describeMagic(byte[] head, int length) {
+        if (length <= 0) return "empty";
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < length; i++) text.append(String.format("%02x", head[i]));
+        String hex = text.toString();
+        if (hex.startsWith("ffd8ff")) return "jpeg " + hex;
+        if (hex.startsWith("89504e47")) return "png " + hex;
+        if (hex.startsWith("47494638")) return "gif " + hex;
+        if (hex.startsWith("52494646")) return "riff " + hex;
+        return "unknown " + hex;
     }
 
     @JSAnnotation(returnType = ReturnType.VOID)
@@ -4305,8 +5268,46 @@ public class JSEngine {
      * 手册：确认框/选择框里的回调代码「无法直接引用当前 js 内的变量和方法」，要用新作用域跑；
      * 跑出来的字符串通常是 hiker 动作链接（如 toast://），交给宿主执行。
      */
-    public void runCallbackJs(String code, Object input) {
+    /**
+     * 带规则上下文执行回调 js：确认框/下拉选择的 confirm、cancel、js 都是规则给的片段，
+     * 点完要按「这条规则」跑（本体 ArticleListIsland.confirm 是 {@code evalJS(getMyRule(rule)+js)}）。
+     *
+     * <p>关键是 MY_TICKET：shim 把 {@code @Parameter("ruleTitleKey")} 一律强制成 MY_TICKET，
+     * 回调里 {@code setItem('up'+version,'1')} 的规则键就是它。没有上下文时这个键是空串，
+     * setItem/setItemNow 直接返回、什么都没写，于是「确定」按了等于没按，对话框每次重绘再弹。
+     */
+    public void runCallbackJsForRule(String code, String ruleTitle) {
         if (StringUtil.isEmpty(code)) return;
+        ArticleListRule rule = null;
+        HikerHost.RuleBridge bridge = HikerHost.rules();
+        if (bridge != null && StringUtil.isNotEmpty(ruleTitle)) {
+            String json = bridge.jsonByTitle(ruleTitle);
+            if (StringUtil.isNotEmpty(json)) {
+                try {
+                    rule = JSON.parseObject(json, ArticleListRule.class);
+                } catch (Throwable e) {
+                    HikerLog.w("回调 js 解析规则失败 title=%s err=%s", ruleTitle, e.getMessage());
+                }
+            }
+        }
+        if (rule == null) {
+            HikerLog.w("回调 js 没有规则上下文，按无规则执行 title=%s", ruleTitle);
+            runCallbackJs(code, null);
+            return;
+        }
+        String result;
+        try {
+            result = evalJS(code, "", true, rule);
+        } catch (Throwable e) {
+            HikerLog.w("回调 js 执行失败 title=%s err=%s", ruleTitle, describeError(e));
+            return;
+        }
+        HikerLog.d("回调 js 完成 title=%s ret=%s", ruleTitle, preview(result));
+        if (StringUtil.isEmpty(result) || "undefined".equals(result)) return;
+        runAction(result);
+    }
+
+    public void runCallbackJs(String code, Object input) {
         String js = input == null ? code : "var input = " + JSON.toJSONString(input) + ";\n" + code;
         String result;
         try {
@@ -4403,7 +5404,7 @@ public class JSEngine {
     /** 海阔 {@code fetchPC}：和 {@code fetch} 一样，只是没指定 UA 时按 PC UA 发。 */
     @JSAnnotation(returnType = ReturnType.STRING)
     public String fetchPC(@Parameter("url") String url, @Parameter("options") Object options, @Parameter("ruleKey") Object ruleKey) {
-        return fetch(url, withPcUa(options), ruleKey);
+        return text(fetch(url, withPcUa(options), ruleKey));
     }
 
     /** 海阔 {@code postPC}：POST 版 {@link #fetchPC}。 */
@@ -4466,17 +5467,57 @@ public class JSEngine {
     @JSAnnotation(returnType = ReturnType.VOID)
     public void clearVarByRule(@Parameter("ruleTitle") Object o) {
         Object v = argsNativeObjectAdjust(o);
-        String rule = v == null ? "" : String.valueOf(v).trim();
+        clearRuleVars(v == null ? "" : String.valueOf(v));
+    }
+
+    /**
+     * 宿主 Java 侧的同一动作：清掉某条规则的那批变量。
+     *
+     * <p>本体这些变量只活在进程内（{@code varMap} 是引擎单例里的 HashMap，进程重启即丢），
+     * 宿主进程一直活着，重进站点时规则还按上次翻到的深页渲染，那一页常常不带分类行。
+     * 所以进站首页时按本体「刚启动」的口径把这些状态清掉，从第 1 页、默认分类开始。
+     */
+    public void clearRuleVars(String ruleTitle) {
+        String rule = ruleTitle == null ? "" : ruleTitle.trim();
         if (rule.isEmpty()) return;
-        String prefix = rule + "@";
+        // 键实际形如 mv:规则名@名字 / pv:规则名@名字，前缀必须带上命名空间才算数：
+        // 以前只比 "规则名@"，一条都匹配不上，规则调 clearVarByRule 等于空跑。
+        String myPrefix = MY_VAR_PREFIX + rule + "@";
+        String pagePrefix = PAGE_VAR_PREFIX + rule + "@";
+        int removed = 0;
         synchronized (varMap) {
             java.util.Iterator<String> it = varMap.keySet().iterator();
             while (it.hasNext()) {
                 String key = it.next();
-                if (key != null && key.startsWith(prefix)) it.remove();
+                if (key != null && (key.startsWith(myPrefix) || key.startsWith(pagePrefix))) {
+                    it.remove();
+                    removed++;
+                }
             }
         }
-        HikerLog.d("clearVarByRule prefix=%s 剩余=%d", prefix, varMap.size());
+        HikerLog.d("clearVarByRule prefix=%s 清掉=%d 剩余=%d", myPrefix, removed, varMap.size());
+    }
+
+    /**
+     * 清掉页面变量（{@code putVar/getVar} 那一套，见 {@link #PAGE_VAR_PREFIX}）。
+     *
+     * <p>本体里这些变量挂在列表窗口上，窗口一关就失效；宿主进程一直活着、只有一张表，
+     * 不清的话上一页写下的状态会跟着进下一层和下一次进站。典型症状：报刊规则用
+     * {@code putVar('item', 栏目)} + {@code refreshPage()} 做「展开/收起」，上次点开的栏目留在表里，
+     * 下次点进同一期时页面一进来就把那个栏目展开，条目只剩它下面的一两篇，看着像「只剩一条」。
+     *
+     * <p>调用时机只有「新窗口」：进站首页、视图打开一页、宿主新开一层列表（第 1 页且没有筛选中继）。
+     * 翻页、筛选/栏目重跑都属于同一页，不能清。
+     */
+    public void resetPageVars() {
+        synchronized (varMap) {
+            java.util.Iterator<String> it = varMap.keySet().iterator();
+            while (it.hasNext()) {
+                String key = it.next();
+                if (key != null && key.startsWith(PAGE_VAR_PREFIX)) it.remove();
+            }
+        }
+        HikerLog.d("resetPageVars 剩余=%d", varMap.size());
     }
 
     /**

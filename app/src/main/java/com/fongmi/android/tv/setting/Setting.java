@@ -841,6 +841,19 @@ public class Setting {
         Prefers.put("log_open_access", open);
     }
 
+    /**
+     * 局域网控制「免授权访问」：开启后任意来源地址、带不带凭据一律放行，等于把配对这道门整块关掉。
+     *
+     * <p>默认开启：刚装好就想用手机控电视的人不该先过一遍配对。关闭后恢复原判定（只认已配对设备）。
+     */
+    public static boolean isLanFreeAccess() {
+        return Prefers.getBoolean("lan_free_access", true);
+    }
+
+    public static void putLanFreeAccess(boolean free) {
+        Prefers.put("lan_free_access", free);
+    }
+
     public static void logDebugEnvironment(String reason) {
         boolean hardwareAccelerated = (App.get().getApplicationInfo().flags & ApplicationInfo.FLAG_HARDWARE_ACCELERATED) != 0;
         DebugLogStore.event(new com.github.catvod.crawler.diagnostics.DiagnosticEvent("env.device", "none", "process", 0, 0)

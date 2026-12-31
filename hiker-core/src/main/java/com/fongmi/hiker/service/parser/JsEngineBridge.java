@@ -52,8 +52,15 @@ public class JsEngineBridge {
                 }
                 // 把本页条目表登记给引擎：updateItem / addItemAfter / deleteItem 这些
                 // 「动态刷新界面元素」接口操作的就是这份表，改完按整表回推给列表。
-                JSEngine.getInstance().setPageItems(data, () ->
-                        callback.bindArrayToView(HomeActionEnum.ARTICLE_LIST_NEW, JSEngine.getInstance().getPageItems()));
+                // 主人 = 规则名：单例引擎里只有一份条目表，不带主人就分不清
+                // 「本页脚本改了条目」和「另一个站/另一条规则的解析把表换了」。
+                // 只认规则名不带页面地址：同一页的宿主与解析桥拿到的地址写法不一致，带上会误判成别人的表。
+                String owner = rule == null || rule.getTitle() == null ? "" : rule.getTitle();
+                JSEngine.getInstance().setPageItems(data, () -> {
+                    // 回推时表已经被别的页换掉就别推：推上去的是别人的条目（串站就是这么发生的）。
+                    java.util.List<ArticleList> now = JSEngine.getInstance().getPageItemsIfOwner(owner);
+                    if (now != null) callback.bindArrayToView(HomeActionEnum.ARTICLE_LIST_NEW, now);
+                }, owner);
                 callback.bindArrayToView(newLoad ? HomeActionEnum.ARTICLE_LIST_NEW : HomeActionEnum.ARTICLE_LIST, data);
             }
 

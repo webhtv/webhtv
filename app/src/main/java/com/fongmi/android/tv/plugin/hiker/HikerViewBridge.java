@@ -45,6 +45,12 @@ public class HikerViewBridge {
         /** 图集/正文这类「不走播放器」的内容：它带的请求头要给看图、正文里的图片用上。 */
         void onMediaHeaders(JSONObject header);
 
+        /**
+         * 正文（小说）交给宿主阅读器：{@code launch} 是页面会话组好的启动数据
+         * （书籍身份、章节表、定位下标、线路名、正文），实现方拉起 reader.html 即可。
+         */
+        void onRead(JSONObject launch);
+
         void onToast(String text);
 
         void onExternal(String url);
@@ -107,6 +113,12 @@ public class HikerViewBridge {
                 result = error("规则执行失败：" + e.getMessage());
             }
             String vod = result.optString("vod");
+            // 正文（小说）：不交给播放器、也不交给页面浮层，交给宿主阅读器（书架/目录/进度都在那里）。
+            if (result.optBoolean("ok") && result.optBoolean("read")) {
+                host.onRead(result);
+                deliver(requestId, playing());
+                return;
+            }
             if (result.optBoolean("ok") && !TextUtils.isEmpty(vod)) {
                 // 定位这一集用的是「条目地址」（episodeUrl），不是集名：播放页只按 episode.getUrl() 匹配。
                 host.onPlayVod(vod, result.optString("name"), result.optString("pic"),

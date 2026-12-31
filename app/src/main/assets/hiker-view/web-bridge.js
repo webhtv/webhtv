@@ -103,7 +103,10 @@
                     name: result.name || '',
                     pic: result.pic || '',
                     episode: result.episode || '',
-                    header: result.header || null
+                    header: result.header || null,
+                    // 本集自带的嗅探规则（video:// 的 videoRules/videoExcludeRules）：
+                    // 外层要靠它去嗅探，漏传等于规则给的挑地址条件不生效。
+                    playerRule: result.playerRule || ''
                 }, '*');
             }
         } catch (e) {

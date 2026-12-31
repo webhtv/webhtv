@@ -63,6 +63,9 @@ public final class HikerUi implements HikerHost.UiBridge {
         String content = stringOf(object, "content");
         String confirmJs = stringOf(object, "confirm");
         String cancelJs = stringOf(object, "cancel");
+        // 回调 js 自带的那份规则名（引擎按 MY_TICKET 填进去的）：按钮点完必须带它跑，
+        // 否则回调里的 setItem 拿不到规则、写不进私有存储，对话框会一直再弹。
+        String ruleTitle = stringOf(object, "_ruleTitle");
         App.post(() -> {
             Activity activity = activity();
             if (activity == null || activity.isFinishing()) {
@@ -72,8 +75,8 @@ public final class HikerUi implements HikerHost.UiBridge {
             new WebHtvAlertDialogBuilder(activity)
                     .setTitle(TextUtils.isEmpty(title) ? "提示" : title)
                     .setMessage(content)
-                    .setPositiveButton(android.R.string.ok, (d, w) -> run(confirmJs))
-                    .setNegativeButton(android.R.string.cancel, (d, w) -> run(cancelJs))
+                    .setPositiveButton(android.R.string.ok, (d, w) -> run(confirmJs, ruleTitle))
+                    .setNegativeButton(android.R.string.cancel, (d, w) -> run(cancelJs, ruleTitle))
                     .show();
         });
     }
@@ -205,11 +208,48 @@ public final class HikerUi implements HikerHost.UiBridge {
             return true;
         }
         if (value.startsWith("javascript:")) {
-            SpiderDebug.log(TAG, "javascript: 动作需要网页上下文，已记录：%s", safe(value));
-            return false;
+            // 海阔的「在网页里执行这段 JS」：正文类规则全靠它（网易新闻、每日一文都是
+            // document.write(文章 HTML)）。以前这里只记一条日志返回 false，用户看到的就是
+            // 「这条地址无法识别」。现在交给内置 WebView 执行，正文与正文里的视频都在真网页里跑。
+            return openWebScript(value, "");
         }
         SpiderDebug.log(TAG, "未识别的动作链接：%s", safe(value));
         return false;
+    }
+
+    /** 用内置浏览器打开一个网页（海阔的网页块 {@code x5_webview_single} / {@code x5://}）。 */
+    public static boolean openWebPage(String url, String title) {
+        if (TextUtils.isEmpty(url)) return false;
+        App.post(() -> {
+            Activity activity = activity();
+            if (activity == null || activity.isFinishing()) {
+                SpiderDebug.log(TAG, "网页地址没有可用界面，已忽略：%s", safe(url));
+                return;
+            }
+            com.fongmi.android.tv.ui.web.GameWebActivity.start(activity, url, title, null, null);
+        });
+        SpiderDebug.log(TAG, "网页块交内置浏览器 url=%s title=%s", safe(url), title);
+        return true;
+    }
+
+    /**
+     * 在宿主的网页容器里执行一段网页脚本（海阔 {@code javascript:…} 动作）。
+     *
+     * <p>放在这里而不是各视图各写一份：原生列表的动作卡（{@code HikerSpider.action}）与
+     * 海阔视图（{@code HikerPageSession.route}）走的是同一套口径。
+     */
+    public static boolean openWebScript(String script, String title) {
+        if (TextUtils.isEmpty(script)) return false;
+        App.post(() -> {
+            Activity activity = activity();
+            if (activity == null || activity.isFinishing()) {
+                SpiderDebug.log(TAG, "javascript: 动作没有可用界面，已忽略：%s", safe(script));
+                return;
+            }
+            com.fongmi.android.tv.ui.web.GameWebActivity.startScript(activity, script, title);
+        });
+        SpiderDebug.log(TAG, "javascript: 动作交内置网页执行 len=%d title=%s", script.length(), title);
+        return true;
     }
 
     private static void copy(String text) {
@@ -238,6 +278,15 @@ public final class HikerUi implements HikerHost.UiBridge {
     private void run(String js) {
         if (TextUtils.isEmpty(js)) return;
         JSEngine.getInstance().runCallbackJs(js, null);
+    }
+
+    private void run(String js, String ruleTitle) {
+        if (TextUtils.isEmpty(js)) return;
+        if (TextUtils.isEmpty(ruleTitle)) {
+            JSEngine.getInstance().runCallbackJs(js, null);
+            return;
+        }
+        JSEngine.getInstance().runCallbackJsForRule(js, ruleTitle);
     }
 
     private static JsonObject parse(String json) {

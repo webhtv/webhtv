@@ -12,6 +12,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -26,7 +27,6 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -39,8 +39,6 @@ final class WebPageLiveResolver {
     private static final String TAG = "WebPageLive";
     private static final String DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-    private static final Pattern MEDIA = Pattern.compile(
-            "https?://[^\\s\"']+\\.(?:m3u8|flv|mp4|ts)(?:\\?[^\\s\"']*)?", Pattern.CASE_INSENSITIVE);
     private static final Pattern PAGE_UA = Pattern.compile("^webview://", Pattern.CASE_INSENSITIVE);
 
     private WebPageLiveResolver() {
@@ -72,9 +70,33 @@ final class WebPageLiveResolver {
     /** 关键词过滤：空值不限制，# 分隔多个关键词，! 开头为排除项，先排除再匹配。 */
     static Map<String, String> resolve(Context context, String target, long timeoutMs, String siteKey,
             String mediaFilter, boolean useOverlay) throws Exception {
+        return resolve(context, target, timeoutMs, siteKey, mediaFilter, useOverlay, null, null, null);
+    }
+
+    /**
+     * 带「本集请求头」与「规则嗅探条件」的入口（海阔 {@code video://} 的 extra + playerContent 算出的头）。
+     *
+     * <p>原生那边由 {@code ParseJob.applyPlayerRule} 把 videoRules / videoExcludeRules 交给 WebView，
+     * 并把本集 header 一起带进页面请求。网页端以前这两样都没有：UA 固定成桌面 UA、Cookie 只看
+     * CookieManager、规则给的包含/排除条件完全不生效，于是同一集手机端能嗅到真地址、网页端嗅不到。
+     *
+     * @param episodeHeaders 这一集的 UA / Referer / Cookie；页面加载与最终结果头都以它为准
+     * @param include        videoRules 编译出的包含正则，null 表示不限制
+     * @param exclude        videoExcludeRules 编译出的排除正则，命中的地址判为非视频
+     */
+    static Map<String, String> resolve(Context context, String target, long timeoutMs, String siteKey,
+            String mediaFilter, boolean useOverlay, Map<String, String> episodeHeaders,
+            Pattern include, Pattern exclude) throws Exception {
         if (useOverlay && !hasOverlayPermission(context)) throw new IllegalStateException("OVERLAY_PERMISSION_REQUIRED");
         String page = pageUrl(target);
         if (!page.startsWith("http")) throw new IllegalArgumentException("webview 频道地址无效");
+        final Map<String, String> extra = episodeHeaders == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(episodeHeaders);
+        final String ua = headerValue(extra, "User-Agent");
+        final String finalUa = TextUtils.isEmpty(ua) ? DESKTOP_UA : ua;
+        // loadUrl 的附加头不能带 Cookie：这条头 WebView 会忽略，还可能让主请求被判非法。
+        // Cookie 一律走 CookieManager，先按本集给的值写进对应域，再加载页面。
+        final Map<String, String> loadHeaders = new LinkedHashMap<>();
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<String> media = new AtomicReference<>();
         AtomicReference<WebView> viewRef = new AtomicReference<>();
@@ -93,17 +115,31 @@ final class WebPageLiveResolver {
                 settings.setDomStorageEnabled(true);
                 settings.setMediaPlaybackRequiresUserGesture(false);
                 settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-                settings.setUserAgentString(DESKTOP_UA);
+                settings.setUserAgentString(finalUa);
+                // 规则给了 Cookie 就先写进 CookieManager：WebView 只在 CookieManager 里取 Cookie，
+                // loadUrl 的附加头带不上它。逐条写，整串写进去会被当成一个畸形 cookie。
+                String cookie = headerValue(extra, "Cookie");
+                if (!TextUtils.isEmpty(cookie)) {
+                    int count = 0;
+                    for (String pair : cookie.split(";")) {
+                        String one = pair == null ? "" : pair.trim();
+                        if (one.isEmpty()) continue;
+                        try {
+                            CookieManager.getInstance().setCookie(page, one);
+                            count++;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    SpiderDebug.log(TAG, "cookie applied page=%s count=%d", shorten(page), count);
+                }
                 // 嗅探只靠请求拦截和资源时间线，不注入站点扩展脚本，避免白等脚本执行。
                 view.setWebViewClient(new WebViewClient() {
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView webView, WebResourceRequest request) {
                         String url = request == null || request.getUrl() == null ? "" : request.getUrl().toString();
-                        String candidate = mediaCandidate(url);
-                        if (!MediaKeywordFilter.matches(candidate, mediaFilter)) candidate = "";
+                        String candidate = acceptCandidate(url, mediaFilter, include, exclude);
                         if (!candidate.isEmpty() && media.compareAndSet(null, candidate)) {
-                            url = candidate;
-                            SpiderDebug.log(TAG, "captured %s", shorten(url));
+                            SpiderDebug.log(TAG, "captured %s", shorten(candidate));
                             latch.countDown();
                             // 截住媒体本体：页面只需要把地址发出来，不用真的把流灌进 WebView。
                             return new WebResourceResponse("text/plain", "utf-8",
@@ -117,15 +153,29 @@ final class WebPageLiveResolver {
                         // 有些页面把播放地址放在脚本变量里、或用 fetch 拉 JSON，请求拦截不一定命中，
                         // 页面加载完再从资源时间线里捞一遍。
                         webView.evaluateJavascript(timelineScript(mediaFilter), value -> {
-                                    String found = unquote(value);
-                                    if (!found.isEmpty() && media.compareAndSet(null, found)) {
-                                        SpiderDebug.log(TAG, "found in timeline %s", shorten(found));
-                                        latch.countDown();
+                                    // 时间线一律把所有候选捞回来，再按同一套规则条件逐条判：
+                                    // 只认脚本里的第一条会把规则排除掉的地址当成结果交出去。
+                                    for (String one : parseJsArray(value)) {
+                                        String candidate = acceptCandidate(one, mediaFilter, include, exclude);
+                                        if (candidate.isEmpty()) continue;
+                                        if (media.compareAndSet(null, candidate)) {
+                                            SpiderDebug.log(TAG, "found in timeline %s", shorten(candidate));
+                                            latch.countDown();
+                                            return;
+                                        }
                                     }
                                 });
                     }
                 });
-                view.loadUrl(page);
+                for (Map.Entry<String, String> entry : extra.entrySet()) {
+                    String name = entry.getKey() == null ? "" : entry.getKey().trim();
+                    String value = entry.getValue() == null ? "" : entry.getValue().trim();
+                    if (name.isEmpty() || value.isEmpty()) continue;
+                    if (name.equalsIgnoreCase("Cookie")) continue;
+                    loadHeaders.put(name, value);
+                }
+                if (loadHeaders.isEmpty()) view.loadUrl(page);
+                else view.loadUrl(page, loadHeaders);
             } catch (Throwable e) {
                 SpiderDebug.log(TAG, "webview init failed: %s", e.getMessage());
                 latch.countDown();
@@ -147,32 +197,101 @@ final class WebPageLiveResolver {
         if (mediaUrl == null || mediaUrl.isEmpty()) {
             throw new IllegalStateException(done ? "页面里没找到媒体地址" : "解析网页直播超时（" + timeoutMs / 1000 + " 秒）");
         }
-        Map<String, String> result = headersFor(page, mediaUrl);
+        Map<String, String> result = headersFor(page, mediaUrl, extra);
         result.put("__media", mediaUrl);
         return result;
     }
 
-    private static Map<String, String> headersFor(String page, String mediaUrl) {
+    private static Map<String, String> headersFor(String page, String mediaUrl, Map<String, String> extra) {
         Map<String, String> headers = new LinkedHashMap<>();
-        String cookie = null;
-        try { cookie = CookieManager.getInstance().getCookie(mediaUrl); } catch (Throwable ignored) { }
-        if (cookie == null || cookie.isEmpty()) {
-            try { cookie = CookieManager.getInstance().getCookie(page); } catch (Throwable ignored) { }
+        // 规则给的头优先：这一集的 Referer/Cookie/UA 是站点针对它专门算出来的，
+        // 缺了直接 403，而 WL 的 Cookie 是页面自己发的、与规则口径可能不一致。
+        if (extra != null && !extra.isEmpty()) {
+            for (Map.Entry<String, String> entry : extra.entrySet()) {
+                String key = entry.getKey() == null ? "" : entry.getKey().trim();
+                String value = entry.getValue() == null ? "" : entry.getValue().trim();
+                if (key.isEmpty() || value.isEmpty()) continue;
+                headers.put(key, value);
+            }
         }
-        if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
-        headers.put("Referer", page);
-        headers.put("User-Agent", DESKTOP_UA);
+        String cookie = null;
+        if (!hasHeader(headers, "Cookie")) {
+            try { cookie = CookieManager.getInstance().getCookie(mediaUrl); } catch (Throwable ignored) { }
+            if (cookie == null || cookie.isEmpty()) {
+                try { cookie = CookieManager.getInstance().getCookie(page); } catch (Throwable ignored) { }
+            }
+            if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
+        }
+        if (!hasHeader(headers, "Referer")) headers.put("Referer", page);
+        if (!hasHeader(headers, "User-Agent")) headers.put("User-Agent", DESKTOP_UA);
         // 部分 CDN 会同时校验 Origin/Accept；WebView 原请求带的这几个头一并补上。
-        try {
-            android.net.Uri uri = android.net.Uri.parse(page);
-            String host = uri.getHost();
-            if (host != null && !host.isEmpty()) headers.put("Origin", uri.getScheme() + "://" + host);
-        } catch (Throwable ignored) { }
-        headers.put("Accept", "*/*");
-        headers.put("Accept-Language", "zh-CN,zh;q=0.9");
+        if (!hasHeader(headers, "Origin")) {
+            try {
+                android.net.Uri uri = android.net.Uri.parse(page);
+                String host = uri.getHost();
+                if (host != null && !host.isEmpty()) headers.put("Origin", uri.getScheme() + "://" + host);
+            } catch (Throwable ignored) { }
+        }
+        if (!hasHeader(headers, "Accept")) headers.put("Accept", "*/*");
+        if (!hasHeader(headers, "Accept-Language")) headers.put("Accept-Language", "zh-CN,zh;q=0.9");
         SpiderDebug.log(TAG, "headers page=%s media=%s keys=%s cookieLen=%s",
                 shorten(page), shorten(mediaUrl), headers.keySet(), cookie == null ? 0 : cookie.length());
         return headers;
+    }
+
+    private static boolean hasHeader(Map<String, String> headers, String name) {
+        for (String key : headers.keySet()) {
+            if (key != null && key.equalsIgnoreCase(name)) return true;
+        }
+        return false;
+    }
+
+    private static String headerValue(Map<String, String> headers, String name) {
+        if (headers == null || headers.isEmpty() || name == null) return "";
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) continue;
+            if (entry.getKey().trim().equalsIgnoreCase(name)) return entry.getValue().trim();
+        }
+        return "";
+    }
+
+    /**
+     * 这条地址能不能当媒体交出去：规则排除 → 规则包含 → 网页端关键词，三层都过才认。
+     *
+     * <p>顺序对齐原生 {@code CustomWebView.isVideoFormat}：带上 videoRules 时，
+     * 「是否视频」由规则说了算，宿主那套扩展名判定不再参与，否则规则明确要的地址会被判非视频。
+     */
+    private static String acceptCandidate(String url, String mediaFilter, Pattern include, Pattern exclude) {
+        if (url == null || url.isEmpty()) return "";
+        if (exclude != null && exclude.matcher(url).find()) return "";
+        String candidate = mediaCandidate(url);
+        if (candidate.isEmpty()) return "";
+        if (include != null) return include.matcher(url).find() ? candidate : "";
+        return MediaKeywordFilter.matches(candidate, mediaFilter) ? candidate : "";
+    }
+
+    /** evaluateJavascript 取回来的是 JSON 字符串字面量，里面才是数组文本，解两层。 */
+    private static java.util.List<String> parseJsArray(String value) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (value == null) return out;
+        String text = value.trim();
+        if (text.isEmpty() || "null".equals(text) || "[]".equals(text)) return out;
+        if (text.startsWith("\"")) {
+            try {
+                text = com.google.gson.JsonParser.parseString(text).getAsString();
+            } catch (Throwable e) {
+                return out;
+            }
+        }
+        try {
+            com.google.gson.JsonArray array = com.google.gson.JsonParser.parseString(text).getAsJsonArray();
+            for (int i = 0; i < array.size(); i++) {
+                String one = array.get(i).getAsString();
+                if (one != null && !one.isEmpty()) out.add(one);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private static String mediaCandidate(String url) {
@@ -211,18 +330,14 @@ final class WebPageLiveResolver {
         return "";
     }
 
-    private static String unquote(String value) {
-        if (value == null || value.equals("null") || value.isEmpty()) return "";
-        String text = value;
-        if (text.startsWith("\"") && text.endsWith("\"") && text.length() > 2) text = text.substring(1, text.length() - 1);
-        Matcher matcher = MEDIA.matcher(text.replace("\\u0026", "&").replace("\\/", "/"));
-        return matcher.find() ? matcher.group(0) : "";
-    }
-
     private static String shorten(String url) {
         return url.length() <= 80 ? url : url.substring(0, 80) + "…";
     }
 
+    /**
+     * 资源时间线里捞媒体地址：一次交回全部候选（JSON 数组），由 Java 侧按同一套规则挑。
+     * 只交第一条会让「规则排除掉的那条」占住结果位，规则给 include 时尤其明显。
+     */
     private static String timelineScript(String mediaFilter) {
         String filter = new com.google.gson.JsonPrimitive(MediaKeywordFilter.normalize(mediaFilter)).toString();
         return "(function(){var r=performance.getEntriesByType('resource')||[];var f=" + filter + ";"
@@ -232,7 +347,7 @@ final class WebPageLiveResolver {
                 + "if(!parts.length)return true;var l=n.toLowerCase(),i,p,x,has=false;"
                 + "for(i=0;i<parts.length;i++){p=parts[i];if(p.charAt(0)==='!'){x=p.slice(1).trim();if(x&&l.indexOf(x)>=0)return false;}}"
                 + "for(i=0;i<parts.length;i++){p=parts[i];if(p.charAt(0)==='!')continue;has=true;if(l.indexOf(p)>=0)return true;}"
-                + "return !has;});return u.length?u[0]:''})()";
+                + "return !has;});return JSON.stringify(u)})()";
     }
 
     static boolean hasOverlayPermission(Context context) {

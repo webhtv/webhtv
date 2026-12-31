@@ -31,14 +31,27 @@ public final class LinkOptions {
     /** POST 时从 query 搬到 body 的参数串；GET 时为空串。 */
     public final String body;
     public final boolean hasOptions;
+    /**
+     * 后缀原文（从第一个 {@code ;} 起到末尾，含分号），没有后缀时为空串。
+     *
+     * <p>用来把「请求方式 / 编码 / 头表」原样搬到另一个地址上：这些是<b>怎么抓这一页</b>，
+     * 不是地址自己的内容。页面脚本换地址（合集类规则每层都换）时必须继承，
+     * 丢了就等于用默认 UA 抓，站点按 UA 回不同内容。
+     */
+    public final String tail;
 
     private LinkOptions(String url, String method, String charset, Map<String, String> headers, String body, boolean hasOptions) {
+        this(url, method, charset, headers, body, hasOptions, "");
+    }
+
+    private LinkOptions(String url, String method, String charset, Map<String, String> headers, String body, boolean hasOptions, String tail) {
         this.url = url;
         this.method = method;
         this.charset = charset;
         this.headers = headers;
         this.body = body;
         this.hasOptions = hasOptions;
+        this.tail = tail == null ? "" : tail;
     }
 
     private static LinkOptions plain(String url) {
@@ -101,7 +114,8 @@ public final class LinkOptions {
             }
         }
         if (headers == null) headers = Collections.emptyMap();
-        return new LinkOptions(url, method == null ? "GET" : method, charset, new LinkedHashMap<>(headers), body, true);
+        return new LinkOptions(url, method == null ? "GET" : method, charset, new LinkedHashMap<>(headers), body, true,
+                text.substring(cut));
     }
 
     private static boolean isHttp(String text) {

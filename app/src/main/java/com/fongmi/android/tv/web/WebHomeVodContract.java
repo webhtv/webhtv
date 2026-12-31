@@ -804,6 +804,14 @@ public final class WebHomeVodContract {
     }
 
     private static JsonObject filter(Filter filter, MappingBudget budget) {
+        // 选中态只在 {@link Filter#markSelected} 这一处判一次，判完再映射出去：
+        // 组内只有一项被规则标了选中 → 标它；没有规则标记 → 标该组第一项（TVBox 接口源的
+        // 「全部/默认」就排在第一项）。以前这一位永远 false，而网页筛选条只能靠它，
+        // 于是所有源的筛选条都没有选中态（海阔源还能靠页面上的 sel 兜一把，其它源一项都不亮）。
+        // 传空串：这里拿不到请求里的 extends，用户刚点的那一项交给前端按 extend 值自己标。
+        // check() 先把 null 项剔掉：markSelected 会对每一项取规则标记，留着 null 就是一次 NPE。
+        filter.check();
+        filter.markSelected("");
         JsonObject object = new JsonObject();
         object.addProperty("key", limited(filter.getKey(), 64));
         object.addProperty("name", limited(filter.getName(), 256));
@@ -822,7 +830,9 @@ public final class WebHomeVodContract {
             JsonObject item = new JsonObject();
             item.addProperty("name", limited(value.getN(), 512));
             item.addProperty("value", limited(value.getV(), 512));
-            item.addProperty("selected", value.isSelected());
+            // markSelected 已经把「规则标的选中」并进了 selected，但与一下规则标记仍然保留：
+            // markSelected 在「整排都带底色=配色」时按组级判断不认，单项上这个标记就是证据。
+            item.addProperty("selected", value.isSelected() || value.isRuleSelected());
             if (!budget.add(values, item)) break;
         }
         return object;

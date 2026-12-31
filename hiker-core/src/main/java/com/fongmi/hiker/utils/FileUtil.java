@@ -16,7 +16,8 @@ import java.nio.file.Files;
  * 文件工具（对齐 hiker {@code utils/FileUtil} 里 JSEngine 用到的那几个方法）。
  *
  * <p>hiker 版本靠 {@code SettingConfig.rootDir} 定位 hiker://files，这里换成
- * {@link HikerFiles#path}，落点与站点目录一致（{@code <hiker 根>/files}）。
+ * {@link HikerFiles#path}，落点与站点目录一致（{@code <hiker 根>/files}）；规则私有区是这棵树下的
+ * {@code rules/files} 子目录（对应本体 {@code rootDir/rules/files}）。
  * 其余方法（大小统计、列表等）JSEngine 用不到，不搬。
  */
 public final class FileUtil {
@@ -53,6 +54,28 @@ public final class FileUtil {
         }
     }
 
+    /**
+     * 本体 {@code FileUtil.getContentByCharsetDetect}：先按 UTF-8 严格解码，
+     * 解不通再按 GB18030 解（中文站常见），都不行时退回宽松 UTF-8。
+     * 之前这里只有 UTF-8 硬读，非 UTF-8 的文本文件会被读成一堆 U+FFFD。
+     */
+    public static String getContentByCharsetDetect(String path) {
+        byte[] bytes = fileToBytes(path);
+        if (bytes.length == 0) return "";
+        try {
+            java.nio.charset.CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+            return decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        } catch (Throwable e) {
+            try {
+                return new String(bytes, "GB18030");
+            } catch (Throwable ignored) {
+                return new String(bytes, StandardCharsets.UTF_8);
+            }
+        }
+    }
+
     public static void stringToFile(String content, String path) throws IOException {
         if (TextUtils.isEmpty(path)) throw new IOException("路径为空");
         File file = new File(path);
@@ -71,6 +94,20 @@ public final class FileUtil {
         } catch (Throwable e) {
             HikerLog.e(e, "读文件失败 %s", path);
             return new byte[0];
+        }
+    }
+
+    /**
+     * 本体 {@code FileUtil.fileToInputStream}：给 {@code fetch(file, {inputStream:true})} 用。
+     * 文件不存在/打不开返回 null（本体同样吞异常返回 null，脚本会收到 null 而不是字符串）。
+     */
+    public static java.io.InputStream fileToInputStream(String path) {
+        if (TextUtils.isEmpty(path)) return null;
+        try {
+            return new FileInputStream(path);
+        } catch (Throwable e) {
+            HikerLog.w("文件流打开失败 %s %s", path, String.valueOf(e.getMessage()));
+            return null;
         }
     }
 

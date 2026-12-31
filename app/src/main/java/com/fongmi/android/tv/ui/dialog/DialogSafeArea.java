@@ -90,6 +90,12 @@ final class DialogSafeArea {
         return activity == null ? ResUtil.getScreenHeight(context) : height(activity, null);
     }
 
+    /** Bar-safe height for a context that may not be an Activity, measured for the given dialog window. */
+    static int height(Context context, Window window) {
+        Activity activity = activityOf(context);
+        return activity == null ? ResUtil.getScreenHeight(context) : height(activity, window);
+    }
+
     /**
      * Re-runs {@code resize} whenever the system-bar insets change, so a window sized before the
      * platform reported its insets - or before a rotation - converges on the bar-safe area instead

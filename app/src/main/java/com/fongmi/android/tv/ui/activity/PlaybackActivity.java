@@ -109,6 +109,18 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private boolean bound;
     private boolean stop;
     private boolean lock;
+    /**
+     * 覆盖层（相关作品开新详情页）让出播放器后的恢复快照。
+     *
+     * <p>让出时服务照样会被 {@code PlaybackServiceReleasePolicy} 判成「还有人持有」，走到
+     * {@code SUSPEND_AND_RESET}：服务活着、播放器活着，但媒体被 stop + clearMediaItems 清空。
+     * 回到本页时既不会自动续播，也没有任何「把本页这一集放回去」的动作，于是本页只剩一个空引擎：
+     * 画面黑、点播放落到 {@code checkPlay -> onRefresh} 的重取流分支上，退出时又因为会话令牌
+     * 早已不是本页那一份而只剩控制器兜底。所以让出前把 key 与位置记下来，回来时按快照重建会话。
+     */
+    private boolean overlayRestorePending;
+    private long overlayRestorePositionMs;
+    private String overlayRestoreKey;
     private int render = -1;
     private int videoRotation;
     private boolean rotationEngaged;
@@ -217,10 +229,17 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
      * 前台通知，避免退出被迟到的会话状态吞掉。控制器只保留为「服务不可用」时的兜底。
      */
     protected void stopPlayback() {
+        clearOverlayRestore();
         if (mService == null) {
+            // 控制器是异步连上的、可能为空，单靠它兜不住「退出后声音还在」。
+            // 服务引用丢了就直接按「无人持有即收」的静态通道收一遍——只在真的退出时收，
+            // 换形态/换集这类页内调用不碰别人正在放的会话。
+            logPlaybackExit("stop-no-service", "fallback=controller+releaseIfUnowned");
             if (mController != null) mController.stop();
+            if (isFinishing() || isDestroyed() || isPlaybackExiting()) PlaybackService.releaseIfUnowned(this);
             return;
         }
+        logPlaybackExit("stop", "");
         if (hasOtherBindingOwner(mService)) return;
         if (isOwner()) mService.shutdown();
         else mService.suspend();
@@ -327,9 +346,16 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         int state = active.getPlaybackState();
         boolean shouldResume = active.isPlaying() || (active.getPlayWhenReady() && (state == Player.STATE_BUFFERING || state == Player.STATE_READY));
         if (!shouldResume) return false;
+        // 位置必须在暂停之前取：暂停后引擎会把 position 冻在最后渲染的那一帧，但清空媒体后归零。
+        long position = Math.max(0, manager.getPosition());
+        String key = activePlaybackKey();
         if (mController != null) mController.pause();
         else manager.pause();
+        overlayRestorePending = true;
+        overlayRestorePositionMs = position;
+        overlayRestoreKey = key;
         syncKeepScreenOn();
+        logPlaybackExit("overlay-pause", "owner=true position=" + position + " key=" + key);
         return true;
     }
 
@@ -343,6 +369,55 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         if (mController != null) mController.play();
         else manager.play();
         syncKeepScreenOn();
+    }
+
+    /**
+     * 本页让出播放器后是否需要一个「按快照重建本页会话」的动作。
+     *
+     * <p>判据三条任一成立即需要：播放器被释放、播放器里没有媒体（覆盖层退出时被
+     * {@code suspend -> stopAndClear} 清空）、或播放器里的会话已经不是本页让出时那一份。
+     * 只在真的发生让出（{@link #pauseForOverlayPlayback()} 返回 true）之后才可能为真。
+     */
+    protected final boolean needsOverlayRestore() {
+        if (!overlayRestorePending) return false;
+        if (isFinishing() || isDestroyed() || isPlaybackExiting()) return false;
+        PlayerManager manager = player();
+        if (manager == null || manager.isReleased() || manager.isEmpty()) return true;
+        return !PlaybackOwnershipKeys.sameSession(overlayRestoreKey, manager.getKey());
+    }
+
+    /** 快照位置：恢复会话时从这一集的原位置停住，等用户自己点播放。 */
+    protected final long overlayRestorePositionMs() {
+        return overlayRestorePositionMs;
+    }
+
+    protected final void clearOverlayRestore() {
+        overlayRestorePending = false;
+        overlayRestorePositionMs = 0;
+        overlayRestoreKey = null;
+    }
+
+    /** 子类覆写：用当前线路与选集重新取流，起播走 {@link #startPlayer} 的快照分支。 */
+    protected void onOverlayRestoreRequired() {
+    }
+
+    /**
+     * 退出/让出播放器的判定日志。
+     *
+     * <p>只在事件发生的那一次写一行，进的是普通日志缓冲（用户清空日志即一起清掉），
+     * 不做任何周期性或常驻输出，避免清空之后又自己冒出来。
+     */
+    protected final void logPlaybackExit(String stage, String detail) {
+        PlayerManager manager = player();
+        android.util.Log.d("playback-exit", stage
+                + " owner=" + isOwner()
+                + " bindingOwner=" + (mService != null && mService.isBindingOwner(mBindingReplaced))
+                + " otherOwner=" + hasOtherBindingOwner(mService)
+                + " serviceRunning=" + (mService != null)
+                + " released=" + (manager == null || manager.isReleased())
+                + " empty=" + (manager == null || manager.isEmpty())
+                + " key=" + (manager == null || manager.isReleased() ? "null" : manager.getKey())
+                + " " + detail);
     }
 
     protected boolean isIdle() {
@@ -1238,16 +1313,28 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
             onError(result.getMsg());
         } else if (result.getRealUrl().isEmpty()) {
             onError(ResUtil.getString(R.string.error_play_url));
-        } else if (result.needParse() || useParse) {
-            preparedPlaybackKey = null;
-            pinnedPlaybackKey = key;
-            attachSurface();
-            player().parse(key, result, useParse, metadata, shouldAutoPlay(), startPositionMs);
         } else {
-            preparedPlaybackKey = null;
-            pinnedPlaybackKey = key;
-            attachSurface();
-            player().start(PlaySpec.from(result, key, metadata), timeout, shouldAutoPlay(), startPositionMs);
+            // 覆盖层返回后的恢复：同一会话的这一次起播按快照来——不自动播、停在让出时那一集的原位置，
+            // 等用户自己点播放。快照只消费一次，其它任何起播（换集、换线路、自动连播）不受影响。
+            boolean restore = overlayRestorePending && PlaybackOwnershipKeys.sameSession(overlayRestoreKey, key);
+            long position = restore && startPositionMs == C.TIME_UNSET ? overlayRestorePositionMs : startPositionMs;
+            boolean autoPlay = shouldAutoPlay();
+            if (restore) {
+                autoPlay = false;
+                clearOverlayRestore();
+                logPlaybackExit("overlay-restore", "position=" + position + " key=" + key);
+            }
+            if (result.needParse() || useParse) {
+                preparedPlaybackKey = null;
+                pinnedPlaybackKey = key;
+                attachSurface();
+                player().parse(key, result, useParse, metadata, autoPlay, position);
+            } else {
+                preparedPlaybackKey = null;
+                pinnedPlaybackKey = key;
+                attachSurface();
+                player().start(PlaySpec.from(result, key, metadata), timeout, autoPlay, position);
+            }
         }
         syncKeepScreenOn();
     }
@@ -1670,6 +1757,8 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         // 会话令牌对不上），不代表播放还有人管：再什么都不做，播放器就会连着前台服务一起留着，
         // 退出播放页后声音继续——而这正是「偶发、重进 App 才好」的那种现象。没人用了就按无人持有收起。
         if (action == PlaybackServiceReleasePolicy.Action.DETACH && !hasConsumer) action = PlaybackServiceReleasePolicy.Action.SUSPEND_AND_RESET;
+        logPlaybackExit("destroy-release", "ownerArg=" + owner
+                + " keepAlive=" + keepAlive + " consumer=" + hasConsumer + " action=" + action);
         switch (action) {
             case RESET_SESSION -> mService.resetSessionActivity();
             case SUSPEND_AND_RESET -> {
@@ -2098,11 +2187,14 @@ public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
     public void onServiceDisconnected(ComponentName name) {
         if (SpiderDebug.isEnabled()) SpiderDebug.log("playback-lifecycle", "service disconnected name=%s %s", name, lifecycleState());
         serviceInitialized = false;
+        // 服务已死，本次连接随之失效；bound 不复位的话 onResume 里的重绑永远进不去。
+        bound = false;
         releaseController();
         getSeekView().setProgressPlayer(null);
         if (player() != null) player().setDurationFallback(null);
         mService = null;
         preparedPlaybackKey = null;
+        logPlaybackExit("service-disconnected", "name=" + name);
     }
 
     @Override
@@ -2116,6 +2208,11 @@ public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
     @Override
     protected void onResume() {
         super.onResume();
+        // 服务可能在上层播放页退出时被停掉（stopSelf 后连接会一直挂着 bound=true），
+        // 此后本页再也绑不回来，播放器就成了死的。失联即重绑。
+        if (mService == null && !bound && !isFinishing() && shouldBindPlaybackService()) {
+            bindPlaybackService();
+        }
         if (mService != null && !mService.isBindingOwner(mBindingReplaced) && !hasOtherBindingOwner(mService)) {
             activateService();
         }
@@ -2133,6 +2230,11 @@ public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
         }
         syncKeepScreenOn();
         PluginHostEvents.playbackResume(this);
+        // 覆盖层（相关作品开新详情页）让出过播放器：回到本页时按快照重建本页会话，停在原位置不自动播。
+        if (needsOverlayRestore()) {
+            logPlaybackExit("overlay-return", "restore-needed");
+            onOverlayRestoreRequired();
+        }
     }
 
     @Override

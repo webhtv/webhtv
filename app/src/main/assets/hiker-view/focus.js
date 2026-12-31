@@ -79,7 +79,14 @@
     function focusables() {
         // 富文本里的链接同样要能被遥控选中：简介的「展开」在规则里就是 <a href>，
         // 它不带你自己的 .focusable 类，不单独收进来就永远拿不到焦点。
-        var nodes = document.querySelectorAll('.focusable, button, input, textarea, .rich a[href]');
+        //
+        // tv-generic：这份脚本也被注入到普通网页（内置 WebView 打开的海阔网页块）。那些页面
+        // 没有 .focusable / .chips 这些结构，只认 button/input 等于没有焦点可用，
+        // 所以带这个标记时把普通 <a href> 一起收进来；海阔视图的页面不带标记，行为一字不变。
+        var generic = document.documentElement.classList.contains('tv-generic');
+        var nodes = document.querySelectorAll(generic
+            ? '.focusable, button, input, textarea, select, a[href], [tabindex]'
+            : '.focusable, button, input, textarea, .rich a[href]');
         var out = [];
         for (var i = 0; i < nodes.length; i++) if (isShown(nodes[i])) out.push(nodes[i]);
         return out;

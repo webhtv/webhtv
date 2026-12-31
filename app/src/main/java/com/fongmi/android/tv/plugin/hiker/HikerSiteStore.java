@@ -44,6 +44,44 @@ public final class HikerSiteStore {
     private static final String T_HOME_URL = "home_rule_url";
     private static final String MARK = "￥";
 
+    /**
+     * 导入时遇到「同名已存在」的询问钩子。
+     *
+     * <p>没装钩子的调用方（脚本回灌、内部复用）保持原来的直接覆盖；装了钩子就一定先问，
+     * 绝不静默覆盖用户已有的那条小程序。返回 {@link #DECIDE_SKIP} 只跳过这一条，
+     * 批量导入的后续条目照常继续（由调用方循环保证，不在这里中断）。
+     */
+    public interface ConflictHandler {
+        int DECIDE_OVERWRITE = 0;
+        int DECIDE_SKIP = 1;
+
+        /**
+         * @param id            即将写入的站点目录名
+         * @param title         这次导入的规则标题
+         * @param existingTitle 现有那条规则的标题（读不出来时为空串）
+         * @return {@link #DECIDE_OVERWRITE} 覆盖，{@link #DECIDE_SKIP} 跳过
+         */
+        int decide(String id, String title, String existingTitle);
+    }
+
+    private static volatile ConflictHandler conflictHandler;
+
+    /** 本次导入的「跳过」条数：全是同名跳过时不能当成「解析失败」报错，调用方据此区分。 */
+    private static final java.util.concurrent.atomic.AtomicInteger SKIPPED = new java.util.concurrent.atomic.AtomicInteger();
+
+    public static void setConflictHandler(ConflictHandler handler) {
+        conflictHandler = handler;
+    }
+
+    /** 开始一次导入前清零；导入结束后读 {@link #skipped()} 拿本次跳过的条数。 */
+    public static void resetSkipped() {
+        SKIPPED.set(0);
+    }
+
+    public static int skipped() {
+        return SKIPPED.get();
+    }
+
     private HikerSiteStore() {
     }
 
@@ -131,6 +169,22 @@ public final class HikerSiteStore {
         return new File(root(), id);
     }
 
+    /**
+     * 首页分类栏缓存（与 rule.json 同目录的 {@code home.json}）。
+     *
+     * <p>用来记住这条规则上一次给出的 class/filters。规则自己把页码存在变量里、重进站点时
+     * 直接从深页渲染，那一页往往不带分类行，宿主每次重建界面就会把顶部标签整条丢掉；
+     * 本体的顶部分类栏是首页面自带的数组，不会因为翻页消失，所以这里把上一次那份留着顶上。
+     */
+    public static JSONObject homeCache(String id) {
+        return readJson(new File(dirOf(id == null ? "" : id), "home.json"));
+    }
+
+    public static void saveHomeCache(String id, JSONObject json) {
+        if (json == null || json.length() == 0) return;
+        writeRule(new File(dirOf(id == null ? "" : id), "home.json"), json);
+    }
+
     /** 规则原文（未做任何改写）。读坏时用 .bak 顶上并恢复主文件。 */
     public static JSONObject rule(String id) {
         String key = id == null ? "" : id;
@@ -165,8 +219,8 @@ public final class HikerSiteStore {
         } else {
             ids = importAny(text, 0);
         }
-        if (ids.isEmpty()) throw new IllegalArgumentException("没有解析出任何规则");
-        SpiderDebug.log(TAG, "importText ok count=%d first=%s", ids.size(), ids.get(0));
+        if (ids.isEmpty() && skipped() == 0) throw new IllegalArgumentException("没有解析出任何规则");
+        SpiderDebug.log(TAG, "importText ok count=%d skipped=%d", ids.size(), skipped());
         return ids;
     }
 
@@ -217,8 +271,8 @@ public final class HikerSiteStore {
                 SpiderDebug.log(TAG, "批量导入第 %d/%d 份失败 msg=%s", i + 1, total, e.getMessage());
             }
         }
-        SpiderDebug.log(TAG, "批量导入 份数=%d 成功规则=%d 失败=%d", total, ids.size(), failed);
-        if (ids.isEmpty()) {
+        SpiderDebug.log(TAG, "批量导入 份数=%d 成功规则=%d 失败=%d 跳过=%d", total, ids.size(), failed, skipped());
+        if (ids.isEmpty() && skipped() == 0) {
             throw new IllegalArgumentException(TextUtils.isEmpty(firstError) ? "没有解析出任何规则" : firstError);
         }
         return ids;
@@ -300,16 +354,22 @@ public final class HikerSiteStore {
         String text = payload.trim();
         if (text.startsWith("[")) {
             JSONArray array = new JSONArray(text);
+            int valid = 0;
             for (int i = 0; i < array.length(); i++) {
                 JSONObject json = array.optJSONObject(i);
-                if (json != null && isRule(json)) ids.add(save(json));
+                if (json == null || !isRule(json)) continue;
+                valid++;
+                String id = save(json);
+                if (id != null) ids.add(id);
             }
-            if (ids.isEmpty()) throw new IllegalArgumentException("合集里没有可导入的小程序规则");
+            // 合集里全是「同名已存在」被用户跳过时，不是解析失败，不能报错（跳过的条数由 skipped() 给）。
+            if (ids.isEmpty() && valid == 0) throw new IllegalArgumentException("合集里没有可导入的小程序规则");
             return ids;
         }
         JSONObject json = new JSONObject(text);
         if (!isRule(json)) throw new IllegalArgumentException("不是有效的海阔规则（缺少 url / find_rule）");
-        ids.add(save(json));
+        String id = save(json);
+        if (id != null) ids.add(id);
         return ids;
     }
 
@@ -524,14 +584,15 @@ public final class HikerSiteStore {
                 }
             }
         }
-        SpiderDebug.log(TAG, "批量导入目录 dir=%s 文件=%d 成功规则=%d 失败=%d", dir.getAbsolutePath(), total, ids.size(), failed);
+        SpiderDebug.log(TAG, "批量导入目录 dir=%s 文件=%d 成功规则=%d 失败=%d 跳过=%d", dir.getAbsolutePath(), total, ids.size(), failed, skipped());
         if (total == 0) throw new IllegalArgumentException("这个目录里没有可导入的 zip/txt/json 文件");
-        if (ids.isEmpty()) throw new IllegalArgumentException("没有解析出任何规则");
+        if (ids.isEmpty() && skipped() == 0) throw new IllegalArgumentException("没有解析出任何规则");
         return ids;
     }
 
     private static List<String> importZip(File file) throws Exception {
         List<String> ids = new ArrayList<>();
+        boolean skippedOne = false;
         try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(file)) {
             java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
@@ -543,11 +604,19 @@ public final class HikerSiteStore {
                     try {
                         JSONObject json = new JSONObject(new String(data, StandardCharsets.UTF_8));
                         if (json.has("url") || json.has("find_rule")) {
-                            ids.add(save(json));
+                            String id = save(json);
+                            if (id == null) skippedOne = true;
+                            else ids.add(id);
                             continue;
                         }
                     } catch (Throwable ignored) {
                     }
+                }
+                if (skippedOne) {
+                    // 用户选择保留已有的那条：这个包里剩下的插件/模块文件也不再落盘，
+                    // 否则会留下一个没有规则指向的孤儿目录。
+                    SpiderDebug.log(TAG, "importZip 规则被跳过，不再安装包内文件 name=%s", name);
+                    continue;
                 }
                 // 非规则文件（JS 插件/模块）挂到同名站点目录下
                 String id = safeId(com.github.catvod.utils.Util.md5(name));
@@ -560,14 +629,44 @@ public final class HikerSiteStore {
     }
 
     private static String save(JSONObject json) throws Exception {
+        // 导入把 storage 丢掉：本体分享出去的规则 JSON 本来就没有 storage（见 JSONPreFilter.getShareFilter），
+        // 保留它等于把发送方的私有状态搬进来——最典型的是「今天已更新」这类时间戳，
+        // 会让接收方的 preRule 一整天都不去下载模块，表现为该源一直无数据。
+        if (json.has("storage")) {
+            Object dropped = json.opt("storage");
+            json.remove("storage");
+            SpiderDebug.log(TAG, "导入丢弃 storage title=%s len=%d", json.optString("title"),
+                    dropped == null ? 0 : String.valueOf(dropped).length());
+        }
         String title = json.optString("title");
         String id = safeId(TextUtils.isEmpty(title) ? com.github.catvod.utils.Util.md5(json.toString()) : title);
         File dir = dirOf(id);
+        // 同名已存在：不静默覆盖，交给上层（导入界面）问一次。没有装钩子的调用方（脚本、导出回灌等）
+        // 保持原来的覆盖语义，不被这次改动牵连。
+        ConflictHandler handler = conflictHandler;
+        File target = new File(dir, "rule.json");
+        if (target.exists() && handler != null) {
+            String existing = existingTitle(target);
+            int decide = handler.decide(id, title, existing);
+            boolean skip = decide == ConflictHandler.DECIDE_SKIP;
+            SpiderDebug.log(TAG, "import conflict id=%s title=%s existing=%s action=%s", id, title, existing, skip ? "skip" : "overwrite");
+            if (skip) {
+                SKIPPED.incrementAndGet();
+                return null;
+            }
+        }
         if (!dir.exists() && !dir.mkdirs()) throw new IllegalArgumentException("无法创建目录");
-        if (!writeRule(new File(dir, "rule.json"), json)) throw new IllegalArgumentException("规则写入失败（磁盘空间或权限问题）");
+        if (!writeRule(target, json)) throw new IllegalArgumentException("规则写入失败（磁盘空间或权限问题）");
         SpiderDebug.log(TAG, "save id=%s title=%s class=%s url=%s dir=%s", id, title,
                 json.optString("class_name"), json.optString("url"), dir.getAbsolutePath());
         return id;
+    }
+
+    /** 已存在的那条规则标题：给确认框显示「要覆盖的是哪个」，读不出来就用 id 顶着。 */
+    private static String existingTitle(File file) {
+        JSONObject old = readJson(file);
+        String title = old == null ? "" : old.optString("title").trim();
+        return TextUtils.isEmpty(title) ? "" : title;
     }
 
     /**
@@ -588,6 +687,32 @@ public final class HikerSiteStore {
             result.add(new String[]{item.getName(), title});
         }
         return result;
+    }
+
+    /**
+     * 导出用的规则 JSON：按本体 {@code JSONPreFilter.getShareFilter()} 的排除名单去掉私有字段。
+     *
+     * <p>排除名单只认 hiker-core 那一份（filter0 + storage + pageList），这里不另起一份清单，
+     * 免得下次本体加一项又漏。装的是 {@code org.json.JSONObject}，fastjson 的
+     * {@code SimplePropertyPreFilter} 走不进 Map 序列化，所以按键遍历自己过滤一遍。
+     */
+    private static JSONObject shareJson(JSONObject json) {
+        if (json == null) return new JSONObject();
+        java.util.Set<String> excludes = com.fongmi.hiker.constants.JSONPreFilter.getShareFilter().getExcludes();
+        JSONObject copy = new JSONObject();
+        java.util.Iterator<String> keys = json.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (excludes.contains(key)) continue;
+            try {
+                copy.put(key, json.opt(key));
+            } catch (Exception e) {
+                // org.json 的 put 声明了受检异常；这里键值都来自源对象，出错只可能是键非法，
+                // 记一条日志后跳过该字段，不让整份导出因为一个字段失败。
+                SpiderDebug.log(TAG, "shareJson 复制字段失败 key=%s msg=%s", key, e.getMessage());
+            }
+        }
+        return copy;
     }
 
     /** 导出成海阔的分享口令（{@code rule://…￥home_rule￥<JSON>}）：海阔本体粘进导入即可用。 */
@@ -625,7 +750,7 @@ public final class HikerSiteStore {
         if (out.exists() && !out.delete()) throw new IllegalArgumentException("旧的导出文件删不掉");
         File source = dirOf(id);
         try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(out))) {
-            writeEntry(zip, "rule.json", json.toString(2).getBytes(StandardCharsets.UTF_8));
+            writeEntry(zip, "rule.json", shareJson(json).toString(2).getBytes(StandardCharsets.UTF_8));
             File[] files = source.listFiles();
             if (files != null) {
                 Arrays.sort(files, Comparator.comparing(File::getName));
@@ -702,7 +827,7 @@ public final class HikerSiteStore {
         if (json == null || json.length() == 0) return "";
         String title = json.optString("title").trim();
         if (TextUtils.isEmpty(title)) title = id == null ? "" : id;
-        String body = Base64.getEncoder().encodeToString(json.toString().getBytes(StandardCharsets.UTF_8));
+        String body = Base64.getEncoder().encodeToString(shareJson(json).toString().getBytes(StandardCharsets.UTF_8));
         return "海阔视界规则分享，当前分享的是：小程序" + MARK + T_HOME_V2 + MARK
                 + "base64://@" + title + "@" + body;
     }

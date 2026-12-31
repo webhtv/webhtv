@@ -54,9 +54,11 @@ public final class HikerImageModel {
         return (url + "|" + js).hashCode();
     }
 
-    /** 磁盘缓存键：地址 + 脚本（同一地址换脚本就是另一张图）。 */
+    /** 磁盘缓存键：地址 + 脚本（同一地址换脚本就是另一张图）。
+     *  {@code v2} 是解密能力的版本标记：v1 时期 @js= 走的是「失败就回落原始字节」的老路，
+     *  那些密文结果已经被 Glide 当成功图片写进磁盘缓存，只看 url+脚本 会一直命中脏缓存。 */
     @Override
     public String toString() {
-        return url + "#js=" + js.hashCode();
+        return "v2#" + url + "#js=" + js.hashCode();
     }
 }

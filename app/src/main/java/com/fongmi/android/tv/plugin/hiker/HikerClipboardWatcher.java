@@ -177,24 +177,16 @@ public final class HikerClipboardWatcher {
     /**
      * 导入一份或多份规则内容。
      *
-     * <p>云剪贴板批量分享时一次贴好几条口令，换回来的就是好几份规则：逐份导入后合并 id，
-     * 提示里给的是「一共导进来多少个」，与单条导入同一个收尾（重建站点列表 → 问是否跳转）。
+     * <p>云剪贴板批量分享时一次贴好几条口令，换回来的就是好几份规则。这里不再自己写一遍导入 + 提示，
+     * 统一交给 {@link HikerImportDialog#importClipboard}：那条路径和手点导入完全一致（含「同名已存在」
+     * 的覆盖询问、跳过计数、成败提示与收尾），只是成功后由本类记 mark。
      */
     private static void importNow(Activity activity, java.util.List<String> contents, String mark) {
-        try {
-            java.util.List<String> ids = HikerSiteStore.importTexts(contents);
+        HikerImportDialog.importClipboard(activity, contents, () -> {
             // 只有真的导进来了才记 mark：导入失败（网络、口令不完整）下次还得再问一遍
             Prefers.put(KEY_HANDLED, mark);
-            SpiderDebug.log(TAG, "clipboard import ok count=%d 份数=%d", ids.size(), contents.size());
-            Notify.show(String.format(activity.getString(R.string.hiker_import_done), ids.size()));
-            // 与设置里的导入入口同一个收尾：先重建站点列表，再问是否跳转，回答后才刷新首页
-            HikerImportDialog.afterImport(activity, ids, null);
-        } catch (Throwable e) {
-            SpiderDebug.log(TAG, "clipboard import failed: %s", e.getMessage());
-            // 无论成功失败都要给出结果，失败时把原因写清楚
-            String reason = TextUtils.isEmpty(e.getMessage()) ? "规则内容无法识别" : e.getMessage();
-            Notify.show("导入失败：" + reason);
-        }
+            SpiderDebug.log(TAG, "clipboard import mark=%s", mark);
+        });
     }
 
     private static String clipboard(Context context) {

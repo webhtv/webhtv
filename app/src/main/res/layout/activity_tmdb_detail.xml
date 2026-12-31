@@ -567,6 +567,39 @@
                             android:orientation="horizontal" />
                     </HorizontalScrollView>
 
+                    <!-- 相关作品：源在详情里给了 vod_relates 就显示，位置在线路上方（与原生详情页同一套口径）。
+                         超出一屏时右侧出现「更多」格，点开整份列出。 -->
+                    <LinearLayout
+                        android:id="@+id/relateBar"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="22dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/relateList"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:clipToPadding="false"
+                            android:scrollbars="none" />
+
+                        <androidx.appcompat.widget.AppCompatImageView
+                            android:id="@+id/relateMore"
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="8dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="更多"
+                            android:focusable="true"
+                            android:focusableInTouchMode="true"
+                            android:padding="9dp"
+                            android:src="@drawable/ic_site_grid"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
                     <LinearLayout
                         android:id="@+id/flagHeader"
                         android:layout_width="match_parent"
@@ -1614,6 +1647,14 @@
                 android:visibility="gone" />
 
         </FrameLayout>
+
+        <!-- 预览小窗的「封面模式」：小说/漫画线路不喂给播放器，小窗改成显示作品封面，
+             点小窗进阅读器。压在加载圈与详情控制层之上，只在这一模式下可见。 -->
+        <com.fongmi.android.tv.ui.custom.PictureView
+            android:id="@+id/inlineCover"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
 
         <com.fongmi.android.tv.ui.custom.LutQuickPanel
             android:id="@+id/lutQuick"

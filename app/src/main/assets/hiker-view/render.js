@@ -258,13 +258,37 @@
         return out;
     }
 
+    /**
+     * 还原标题里的 HTML 实体。规则常用 {@code &nbsp;} 当缩进（期刊目录的「&nbsp;&nbsp;&nbsp;&nbsp;· 篇名」），
+     * 纯文本路径只做 HTML 转义、不还原实体，界面上显示的就是字面量「&nbsp;」（用户看到的杂乱字母）。
+     * 带标签的文本走 DOMParser，那边本来就会解码，这里只补纯文本一路。
+     */
+    function decodeEntities(text) {
+        var t = String(text == null ? '' : text);
+        if (t.indexOf('&') < 0) return t;
+        return t.replace(/&nbsp;/g, ' ').replace(/&ensp;/g, ' ').replace(/&emsp;/g, ' ')
+            .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            .replace(/&ldquo;/g, '\u201c').replace(/&rdquo;/g, '\u201d')
+            .replace(/&hellip;/g, '\u2026').replace(/&mdash;/g, '\u2014')
+            .replace(/&#x([0-9a-fA-F]+);/g, function (all, hex) {
+                var code = parseInt(hex, 16);
+                return isFinite(code) ? String.fromCodePoint(code) : all;
+            })
+            .replace(/&#(\d+);/g, function (all, dec) {
+                var code = parseInt(dec, 10);
+                return isFinite(code) ? String.fromCodePoint(code) : all;
+            })
+            .replace(/&amp;/g, '&');
+    }
+
     /** 海阔的文本约定：标记区间着色 + 按白名单解析内嵌的排版标签。 */
     function colorize(text) {
         var raw = spanText(text);
         if (!raw) return '';
         if (raw.indexOf('<') < 0) {
             // 没有标签就按纯文本走，省掉建 DOM 的开销（列表里绝大多数条目都是这种）。
-            return esc(raw)
+            return esc(decodeEntities(raw))
                 .replace(/“([^”]{0,80})”/g, '<span class="c-red">$1</span>')
                 .replace(/‘([^’]{0,80})’/g, '<span class="c-orange">$1</span>');
         }
@@ -280,7 +304,7 @@
 
     /** 去掉标签与标记后的可见文字（判断空 chip / 空标题用）。 */
     function plainText(html) {
-        return spanText(html).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+        return decodeEntities(spanText(html)).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
     }
 
     function extraOf(item) {
@@ -756,10 +780,29 @@
     function x5(item, url) {
         var desc = String((item && item.desc) || '');
         var height = '240px';
+        // fill：这块网页要铺多高，交给 fitX5 按真实可视区算（见下）。
+        // 关键点：这里不能只用 CSS 的 vh。vh 等于「布局视口」的高度，而 WebView 的布局视口和
+        // 真正可见的那块区域并不总是同一个数（缩放过、或页面上还挂着别的栏，就会差一截）。
+        // 只信 vh 的结果是：网页块按 100vh 铺，屏幕上却只占一大半，下面留一截空白
+        // （藏书阁「全网热搜」就是这么露出来的：内容出来了，底部空着）。
+        var fill = '';
+        var minus = 0;
         var screenMinus = /screen\s*-\s*(\d+)/i.exec(desc);
-        if (screenMinus) height = 'calc(100vh - ' + screenMinus[1] + 'px)';
-        else if (/screen/i.test(desc)) height = '100vh';
-        else if (/video/i.test(desc)) height = '56.25vw';
+        if (screenMinus) {
+            fill = 'screen';
+            minus = parseInt(screenMinus[1], 10) || 0;
+            height = 'calc(100vh - ' + minus + 'px)';
+        } else if (/screen/i.test(desc)) {
+            fill = 'screen';
+            height = '100vh';
+        }
+        // 「float&&100%」是网页块铺满窗口的意思（藏书阁的「全网热搜」就是这么写的）。
+        // 以前掉进下面的 px 兜底，被读成 100px —— 一块只有一百像素高的网页，看着像没打开。
+        // 这里的窗口就是视图本身（WebView 已经在顶栏下面），没有页内顶栏要扣，不减去 96。
+        else if (/float/i.test(desc)) {
+            fill = 'float';
+            height = '100vh';
+        } else if (/video/i.test(desc)) height = '56.25vw';
         else if (/auto/i.test(desc)) height = '70vh';
         else {
             var px = /(\d{2,4})/.exec(desc);
@@ -769,8 +812,35 @@
             return '<div class="card"><div class="name">' + colorize((item && item.title) || '网页块') + '</div>' +
                 '<div class="desc">该网页块没有可直接打开的地址</div></div>';
         }
-        return '<iframe class="x5" src="' + esc(url) + '" style="height:' + height + '" ' +
+        return '<iframe class="x5" src="' + esc(url) + '" data-fill="' + fill + '" data-minus="' + minus +
+            '" style="height:' + height + '" ' +
             'referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>';
+    }
+
+    /**
+     * 网页块按「真实可视区」定高。
+     *
+     * <p>取 visualViewport 的高度（就是屏幕上真正看得见的那块，CSS 像素），取不到再退
+     * innerHeight/clientHeight。写入的是绝对像素，所以缩放、可视区变化都不会再让它算错一截。
+     */
+    function fitX5(root) {
+        var host = root || document;
+        if (!host || !host.querySelectorAll) return;
+        var box = host.querySelectorAll('iframe.x5[data-fill]');
+        if (!box || !box.length) return;
+        var vv = window.visualViewport;
+        var viewH = (vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 0;
+        if (!viewH) return;
+        for (var i = 0; i < box.length; i++) {
+            var el = box[i];
+            var mode = el.getAttribute('data-fill') || '';
+            if (!mode) continue;
+            var minus = parseInt(el.getAttribute('data-minus') || '0', 10);
+            if (isNaN(minus) || minus < 0) minus = 0;
+            var h = Math.round(viewH - minus);
+            if (h < 160) h = 160;
+            el.style.height = h + 'px';
+        }
     }
 
     function inputBox(item, index, extra, title, tv) {
@@ -1057,9 +1127,11 @@
 
     global.HikerRender = {
         render: render,
+        fitX5: fitX5,
         typeOf: typeOf,
         esc: esc,
         colorize: colorize,
+        decodeEntities: decodeEntities,
         spanText: spanText,
         overflowOf: overflowOf,
         extraOf: extraOf

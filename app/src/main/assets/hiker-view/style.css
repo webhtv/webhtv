@@ -948,33 +948,39 @@ html.tv-mode .rich a[href]:focus {
     cursor: pointer;
 }
 
+/* 看图：一列图竖向连续滚动（本体 PictureListActivity 就是竖向列表），每张按屏宽铺满、上下相接。 */
 .stage {
     position: relative;
     flex: 1;
     min-height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    background: #000;
 }
 
-.stage img {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
+#g-list {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+#g-list .g-img {
     display: block;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    /* 还没去取的那几张（只解可视区）：先按一屏高占位，整列才有高度可滚，
+       否则高度全是 0、观察器会一次放行全部图。取到图后撤掉占位。 */
+    min-height: 60vh;
+    background: #000;
 }
 
-.stage .nav {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 28%;
-    z-index: 2;
-    cursor: pointer;
+#g-list .g-img.g-img-ready {
+    min-height: 0;
 }
-
-.stage .nav.left { left: 0; }
-.stage .nav.right { right: 0; }
 
 #reader .rich {
     flex: 1;

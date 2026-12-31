@@ -268,7 +268,10 @@
         }
         if (result.toast) {
             toast(result.toast);
-            return;
+            // 只弹提示的响应就到此为止；带上条目的是「提示 + 重绘本页」
+            // （规则写成 putVar(...)；；refreshPage(false)；；return 'toast://已展开 …'），
+            // 提示要弹，这一页也要照常渲染，否则界面停在旧内容上。
+            if (!result.items) return;
         }
         if (result.external) {
             HOST && HOST.action('external', result.external);
@@ -302,6 +305,8 @@
         if (!append) page.innerHTML = '';
         if (list.length) {
             page.insertAdjacentHTML('beforeend', global.HikerRender.render(list, state.tv));
+            // 网页块（x5）铺多高只能按真实可视区算，插入后立刻定一次高，别让 100vh 算小一截。
+            global.HikerRender.fitX5(page);
             // 取证：详情页每种 col_type 各占几列决定了「一行放几个」。排版对不上时，
             // 光看截图分不清是第一行少了一条、还是类型本来就是混的，这里把真实序列落一条日志。
             // 带上每条的前几个字：顶部海报/简介整块没出来时，要靠它分清「条目没下发」还是「画不出来」。
@@ -480,7 +485,8 @@
     var overlay = document.getElementById('overlay');
     var gallery = document.getElementById('gallery');
     var reader = document.getElementById('reader');
-    var gImg = document.getElementById('g-img');
+    var gStage = document.getElementById('g-stage');
+    var gList = document.getElementById('g-list');
     var gTitle = document.getElementById('g-title');
     var rTitle = document.getElementById('r-title');
     var rBody = document.getElementById('r-body');
@@ -488,22 +494,142 @@
     var rClose = document.getElementById('r-close');
     var pics = [];
     var picIndex = 0;
+    var picObserver = null;
     var lastFocus = null;
     /** 打开图集的那一条在列表里的下标：最后一张继续下滑就是「下一集」（hiker 的多图模式行为）。 */
     var galleryIndex = -1;
 
-    function showPic(step) {
-        if (!pics.length) return;
-        picIndex = Math.max(0, Math.min(pics.length - 1, picIndex + step));
-        gImg.src = pics[picIndex];
-        gTitle.textContent = '第 ' + (picIndex + 1) + ' / ' + pics.length + ' 张';
-        // 预取前后各一张，翻图不要等
-        [picIndex - 1, picIndex + 1].forEach(function (i) {
-            if (i >= 0 && i < pics.length) {
-                var img = new Image();
-                img.src = pics[i];
-            }
+    /**
+     * 图集是一列铺满屏宽、上下相接地排下来的图（本体看图页就是竖向列表），
+     * 不再是「一张一屏、左右翻页」——漫画单张常常是一整段长条，按屏翻会把它切碎。
+     *
+     * 所有图一次性挂进列表，靠 {@code loading=lazy} 让浏览器按可视区取图；标题上的
+     * 「第 x / y 张」由滚动位置反推，所以竖向滚动时计数也是对的。
+     */
+    function renderPics() {
+        gList.innerHTML = '';
+        picObserver = null;
+        pics.forEach(function (src, i) {
+            var img = new Image();
+            img.className = 'g-img';
+            img.decoding = 'async';
+            img.setAttribute('data-i', String(i));
+            img.setAttribute('data-src', src);
+            img.onload = function () {
+                img.classList.add('g-img-ready');
+            };
+            gList.appendChild(img);
+            observePic(img);
         });
+    }
+
+    /**
+     * 只解可视区那几张：漫画每张都要跑一遍规则的解密脚本（切条乱序再拼回来），
+     * 一屏之外就先不去取，滚到跟前再放行。未取图的格子由 CSS 的 min-height 撑开，
+     * 否则整列高度为 0，观察器会一次把所有图都判成「可见」。
+     */
+    function observePic(img) {
+        if (!('IntersectionObserver' in window)) {
+            img.src = img.getAttribute('data-src') || '';
+            return;
+        }
+        if (!picObserver) {
+            picObserver = new IntersectionObserver(function (entries) {
+                entries.forEach(function (en) {
+                    if (!en.isIntersecting) return;
+                    var el = en.target;
+                    if (el.getAttribute('data-loaded') === '1') return;
+                    el.setAttribute('data-loaded', '1');
+                    el.src = el.getAttribute('data-src') || '';
+                    picObserver.unobserve(el);
+                });
+            }, {root: gStage, rootMargin: '150% 0px 150% 0px', threshold: 0});
+        }
+        picObserver.observe(img);
+    }
+
+    /**
+     * 往这一列末尾续上新的一批图（下一话）：同一列、同一个滚动位置，视觉上就是接着往下看。
+     */
+    function appendPics(list) {
+        var start = pics.length;
+        list.forEach(function (src, i) {
+            if (!src) return;
+            pics.push(src);
+            var img = new Image();
+            img.className = 'g-img';
+            img.decoding = 'async';
+            img.setAttribute('data-i', String(start + i));
+            img.setAttribute('data-src', src);
+            img.onload = function () {
+                img.classList.add('g-img-ready');
+            };
+            gList.appendChild(img);
+            observePic(img);
+        });
+        updatePicTitle();
+    }
+
+    /**
+     * 滚到快见底就静默取下一话，接着往下拼 —— 用户不用按一下、也不用等一屏空白。
+     * 取回的不是图集（变成播放/列表）就什么都不做，把选择权留给用户手动下滑。
+     */
+    var galleryAppending = false;
+
+    function maybeAppendGallery() {
+        if (!pics.length || galleryIndex < 0 || galleryAppending) return;
+        if (gStage.scrollTop + gStage.clientHeight < gStage.scrollHeight - gStage.clientHeight * 0.6) return;
+        galleryAppending = true;
+        call('click', {index: galleryIndex + 1, value: ''}).then(function (result) {
+            galleryAppending = false;
+            if (result && result.pics && result.pics.length) {
+                galleryIndex = galleryIndex + 1;
+                appendPics(result.pics);
+                gTitle.textContent = '第 ' + (picIndex + 1) + ' / ' + pics.length + ' 张';
+                return;
+            }
+            updatePicTitle();
+        }).catch(function () {
+            galleryAppending = false;
+            updatePicTitle();
+        });
+    }
+
+    function updatePicTitle() {
+        gTitle.textContent = '第 ' + (picIndex + 1) + ' / ' + pics.length + ' 张';
+    }
+
+    /** 滚到第 i 张：按元素在列表里的实际高度定位，图片还没量出高度时等一次加载。 */
+    function scrollToPic(i) {
+        if (!pics.length) return;
+        picIndex = Math.max(0, Math.min(pics.length - 1, i));
+        var el = gList.children[picIndex];
+        if (!el) return;
+        if (el.offsetHeight > 0) gStage.scrollTop = el.offsetTop;
+        else el.addEventListener('load', function () {
+            if (parseInt(el.getAttribute('data-i'), 10) === picIndex) gStage.scrollTop = el.offsetTop;
+        }, {once: true});
+        updatePicTitle();
+    }
+
+    /** 视口顶端落在哪张图上，就是「第几张」：滚动后按这个刷计数。 */
+    function syncPicIndex() {
+        var top = gStage.scrollTop + 1;
+        var kids = gList.children;
+        for (var i = 0; i < kids.length; i++) {
+            var box = kids[i];
+            if (box.offsetTop + box.offsetHeight > top) {
+                if (i !== picIndex) {
+                    picIndex = i;
+                    updatePicTitle();
+                }
+                return;
+            }
+        }
+    }
+
+    function atBottom() {
+        return gStage.scrollTop + gStage.clientHeight >= gStage.scrollHeight - 8;
     }
 
     function openGallery(result) {
@@ -520,7 +646,9 @@
         reader.classList.add('hidden');
         picIndex = 0;
         galleryIndex = typeof result.index === 'number' ? result.index : -1;
-        showPic(0);
+        renderPics();
+        gStage.scrollTop = 0;
+        updatePicTitle();
         global.HikerFocus.trap = galleryKeys;
         try {
             gClose.focus({preventScroll: true});
@@ -549,7 +677,8 @@
         overlay.classList.add('hidden');
         gallery.classList.add('hidden');
         reader.classList.add('hidden');
-        gImg.removeAttribute('src');
+        gList.innerHTML = '';
+        gStage.scrollTop = 0;
         rBody.innerHTML = '';
         pics = [];
         picIndex = 0;
@@ -562,37 +691,46 @@
         lastFocus = null;
     }
 
+    /**
+     * 看图浮层的按键：上下就是滚这一列图（连续滚动，不再一张一屏），
+     * 滚到底还往下才是「下一话」；左右直接跳到上一张/下一张。
+     */
     function galleryKeys(key, event) {
         event.preventDefault();
-        if (key === 'Left') showPic(-1);
-        else if (key === 'Right') showPic(1);
-        else if (key === 'Down') nextEpisode();
-        else if (key === 'Up') showPic(-1);
-        else if (key === 'Escape' || key === 'Backspace' || key === 'Enter') closeOverlay();
+        var step = Math.max(160, gStage.clientHeight * 0.85);
+        if (key === 'Down') {
+            if (atBottom()) nextEpisode();
+            else gStage.scrollBy(0, step);
+        } else if (key === 'Up') {
+            gStage.scrollBy(0, -step);
+        } else if (key === 'Right') {
+            scrollToPic(picIndex + 1);
+        } else if (key === 'Left') {
+            scrollToPic(picIndex - 1);
+        } else if (key === 'Escape' || key === 'Backspace' || key === 'Enter') closeOverlay();
+        setTimeout(syncPicIndex, 260);
     }
 
     /**
-     * 多图模式翻到最后一张再往下就是下一集：直接拿列表里的下一条重新取内容，
-     * 还是图集就留在浮层里接着翻，变成播放就交回播放链路。
+     * 多图模式到最后一张再往下就是下一集：取回来的还是图集就「接着往下拼」（不换容器、不回顶部），
+     * 变成播放/列表才交回播放链路。与滚动到底的静默追加共用同一条路径。
      */
     function nextEpisode() {
-        if (picIndex < pics.length - 1) {
-            showPic(1);
-            return;
-        }
-        if (galleryIndex < 0) return;
+        if (galleryIndex < 0 || galleryAppending) return;
+        galleryAppending = true;
         setBusy(true, '正在取下一集…');
         call('click', {index: galleryIndex + 1, value: ''}).then(function (result) {
+            galleryAppending = false;
             setBusy(false);
             if (result && result.pics && result.pics.length) {
-                var keep = lastFocus;
-                openGallery(result);
-                lastFocus = keep;
+                galleryIndex = galleryIndex + 1;
+                appendPics(result.pics);
                 return;
             }
             closeOverlay();
             renderState(result, false);
         }).catch(function (e) {
+            galleryAppending = false;
             setBusy(false);
             toast('取下一集失败：' + e.message);
         });
@@ -612,23 +750,23 @@
     function bindOverlay() {
         gClose.addEventListener('click', closeOverlay);
         rClose.addEventListener('click', closeOverlay);
-        var stage = gallery.querySelector('.stage');
-        stage.addEventListener('click', function (event) {
-            var nav = event.target.closest('.nav');
-            if (nav) showPic(parseInt(nav.getAttribute('data-dir'), 10) || 1);
-        });
-        // 手机上左右滑
+        // 竖向滚动本身交给浏览器（连续、带惯性）；这里只管计数跟手 + 快见底就静默接下一话。
+        gStage.addEventListener('scroll', function () {
+            syncPicIndex();
+            maybeAppendGallery();
+        }, {passive: true});
+        // 手机上左右滑 = 上一张 / 下一张；已经滚到底再往上顶才是「下一话」。
         var startX = 0;
         var startY = 0;
-        stage.addEventListener('touchstart', function (event) {
+        gStage.addEventListener('touchstart', function (event) {
             startX = event.touches[0].clientX;
             startY = event.touches[0].clientY;
         }, {passive: true});
-        stage.addEventListener('touchend', function (event) {
+        gStage.addEventListener('touchend', function (event) {
             var dx = event.changedTouches[0].clientX - startX;
             var dy = event.changedTouches[0].clientY - startY;
-            if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) showPic(dx < 0 ? 1 : -1);
-            else if (dy < -64 && Math.abs(dy) > Math.abs(dx)) nextEpisode();
+            if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) scrollToPic(picIndex + (dx < 0 ? 1 : -1));
+            else if (dy < -64 && Math.abs(dy) > Math.abs(dx) && atBottom()) nextEpisode();
         }, {passive: true});
     }
 
@@ -852,7 +990,15 @@
         }
         measureChips();
         measureNativeIntro();
+        // 可视区变了（转屏、键盘收起、地址栏收放），网页块高度要跟着重定一次。
+        global.HikerRender.fitX5(document);
     });
+    // 部分 WebView 只更新 visualViewport 不派发 window.resize，单靠上面那条会漏。
+    if (window.visualViewport && window.visualViewport.addEventListener) {
+        window.visualViewport.addEventListener('resize', function () {
+            global.HikerRender.fitX5(document);
+        });
+    }
     window.addEventListener('load', function () { measureChips(); measureNativeIntro(); });
 
     function watchPaging() {
@@ -876,6 +1022,7 @@
         if (!state.items.length) return;
         var y = window.scrollY;
         page.innerHTML = global.HikerRender.render(state.items, state.tv);
+        global.HikerRender.fitX5(page);
         measureChips();
         measureNativeIntro();
         window.scrollTo(0, y);

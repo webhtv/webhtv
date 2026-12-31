@@ -40,6 +40,7 @@ import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Util;
 
 import java.io.IOException;
+import java.util.ArrayList;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -58,6 +59,8 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     private CastVideo video;
     private boolean historyReady;
     private boolean fm;
+    /** 只选一台设备来发起配对：不投屏、不要求带着片子，选中后按需走配对流程。 */
+    private boolean pairing;
     private String historyName;
     private boolean sending;
     private Call castCall;
@@ -120,6 +123,17 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
         return this;
     }
 
+    /**
+     * 「局域网控制授权 · 发起配对」用这一个：同一个设备扫描框，只是选中设备不投屏，而是走配对。
+     *
+     * <p>投屏这条路必须既有片子又有 history 才能发（{@code historyReady}），配对不需要任何播放内容；
+     * 所以这里只是换掉「选中之后做什么」，扫描、列表、刷新全部复用同一套。
+     */
+    public CastDialog pairing() {
+        this.pairing = true;
+        return this;
+    }
+
     public void show(FragmentActivity activity) {
         for (Fragment f : activity.getSupportFragmentManager().getFragments()) if (f instanceof CastDialog) return;
         show(activity.getSupportFragmentManager(), null);
@@ -132,9 +146,11 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     @Override
     protected void initView() {
-        binding.scan.setVisibility(fm ? View.VISIBLE : View.GONE);
+        binding.scan.setVisibility(fm && !pairing ? View.VISIBLE : View.GONE);
         DLNACastManager.get().init(requireActivity());
-        DLNACastManager.get().setDeviceListener(this);
+        // 配对只对「装了本 app 且在运行」的设备有意义（要 uuid 与证书指纹），DLNA 设备没有配对概念，
+        // 所以配对模式下不挂 DLNA 监听，列表里只留 App 设备。
+        DLNACastManager.get().setDeviceListener(pairing ? null : this);
         setRecyclerView();
         getDevice();
     }
@@ -157,6 +173,13 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     }
 
     private void getDevice() {
+        if (pairing) {
+            // 配对列表只放「装了本 app 且在运行」的设备：这类设备只能由同网扫描的 /device 应答得到，
+            // 设备库里的旧条目可能是已经退出的机器，所以这里不预填、扫到谁列谁。
+            adapter.setItems(new ArrayList<>(), this::setRecyclerVisible);
+            scanTask.startScanOnly();
+            return;
+        }
         adapter.setItems(Device.getAll(), () -> {
             adapter.sort(DLNACastManager.get().getRegistered(), this::setRecyclerVisible);
             if (adapter.getItemCount() == 0) onRefresh();
@@ -169,6 +192,12 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     }
 
     private void onRefresh() {
+        // 配对模式下刷新＝重新扫一遍同网 App 设备；投屏那条会先 Device.delete() 清库，
+        // 对「发起配对」来说等于把已经扫到的设备全删掉再等一轮，没必要。
+        if (pairing) {
+            adapter.clear(scanTask::startScanOnly);
+            return;
+        }
         adapter.clear(() -> {
             Device.delete();
             if (fm) scanTask.start();
@@ -185,7 +214,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     @Override
     public void onDeviceAdded(Device device) {
-        if (binding == null) return;
+        if (binding == null || pairing) return;
         binding.recycler.setVisibility(View.VISIBLE);
         adapter.sort(device);
     }
@@ -197,7 +226,7 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
 
     @Override
     public void onFind(Device device) {
-        if (binding == null) return;
+        if (binding == null || (pairing && !device.isApp())) return;
         binding.recycler.setVisibility(View.VISIBLE);
         adapter.sort(device);
     }
@@ -205,6 +234,22 @@ public class CastDialog extends BaseBottomSheetDialog implements DeviceAdapter.O
     @Override
     public void onItemClick(Device item) {
         if (sending || binding == null) return;
+        if (pairing) {
+            // 配对是 App 之间的事（要 uuid 和证书指纹）：DLNA 设备不参与，直接说明。
+            if (item.isDLNA()) {
+                Notify.show(R.string.lan_pairing_dlna_not_needed);
+                return;
+            }
+            Device target = LanRemotePairDialog.snapshot(item);
+            DialogDeviceBinding current = binding;
+            LanRemotePairDialog.withPairing(requireActivity(), target, () -> binding == current,
+                    () -> {
+                        Notify.show(R.string.lan_pairing_pair_done);
+                        if (binding == current) dismiss();
+                    },
+                    () -> {});
+            return;
+        }
         if (item.isDLNA()) {
             if (video == null || TextUtils.isEmpty(video.url())) {
                 Notify.show(R.string.cast_not_ready);

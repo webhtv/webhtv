@@ -392,6 +392,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private TmdbDetailModeController modeController;
     private com.fongmi.android.tv.ui.dialog.TmdbEpisodeMatchDialog.Session manualEpisodeSession;
     private Vod vod;
+    private com.fongmi.android.tv.ui.adapter.RelateAdapter relateAdapter;
     private String sourceVodName;
     private History history;
     private OriginHistoryPlayback mOrigin;
@@ -498,6 +499,12 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     private final Runnable inlineKeySeekEnd = this::onInlineKeySeekEnd;
     private Result pendingInlineResult;
     private Result currentInlineResult;
+    // 小说/图集线路接管小窗时，小窗不显示播放器（播放器已被清空，只剩一个转圈），改显示作品封面；
+    // 点小窗按同一条路由再进阅读器，所以这里要留住当初那个 Result 与它的选集上下文。
+    private boolean inlineCoverMode;
+    private Result inlineCoverResult;
+    private Episode inlineCoverEpisode;
+    private String inlineCoverFlagKey = "";
     // playerPanel 已提升到 root 层，全屏切换只调整 LayoutParams，不再 reparent
     private View detailControlRoot;
     private View detailActionRoot;
@@ -1883,6 +1890,11 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private boolean onInlineTouch(View view, MotionEvent event) {
+        // 封面模式：播放器不在跑，手势表没有意义；抬手当一次「点开小窗」。
+        if (inlineCoverMode) {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) openReaderFromCover();
+            return true;
+        }
         if (!isInlinePlayerMode() || inlineGestureDetector == null) return false;
         inlineGestureDetector.onTouchEvent(event);
         return true;
@@ -2104,6 +2116,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void onInlinePanelConfirm() {
+        if (openReaderFromCover()) return;
         if (!isInlinePlayerMode()) return;
         if (isLock() && inlineFullscreen) {
             showInlineControls(true, false);
@@ -4588,6 +4601,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         bindRatings();
         bindOverview();
         bindSource();
+        bindRelates();
         bindFlags();
         loadRelatedVideosForCurrentContext();
         bindTmdbSection();
@@ -5401,6 +5415,70 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         return layout != null && layout.getLineCount() >= 5 && layout.getEllipsisCount(layout.getLineCount() - 1) > 0;
     }
 
+    /**
+     * 相关作品：源在详情里给了 vod_relates（与 vod_play_from 同级）就画在线路上方。
+     *
+     * <p>TMDB 模式下这排同样要显示——数据是源给的，跟 TMDB 有没有匹配无关；源不给就整行 GONE，
+     * 页面跟没有这个功能时一模一样。每格用小图标 + 自己的名字，点了开新的一层详情页。
+     */
+    private void bindRelates() {
+        List<Vod> relates = vod == null ? java.util.Collections.<Vod>emptyList() : vod.getRelates();
+        boolean has = relates != null && !relates.isEmpty();
+        binding.relateBar.setVisibility(has ? View.VISIBLE : View.GONE);
+        if (!has) {
+            binding.relateMore.setVisibility(View.GONE);
+            if (relateAdapter != null) relateAdapter.clear();
+            return;
+        }
+        if (relateAdapter == null) {
+            relateAdapter = new com.fongmi.android.tv.ui.adapter.RelateAdapter(this::onRelateClick);
+            binding.relateList.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+            binding.relateList.setAdapter(relateAdapter);
+            // 共用布局里的「更多」图标带着 focusableInTouchMode：触屏端要摘掉，否则第一次点击只挪焦点。
+            binding.relateMore.setFocusable(Util.isLeanback());
+            binding.relateMore.setFocusableInTouchMode(false);
+            binding.relateMore.setOnClickListener(v -> com.fongmi.android.tv.ui.dialog.RelateGridDialog.show(this, relateAdapter.getItems(), vod == null ? "" : vod.getId(), this::onRelateClick));
+        }
+        relateAdapter.addAll(relates, vod == null ? "" : vod.getId());
+        binding.relateList.post(() -> {
+            if (binding == null) return;
+            binding.relateMore.setVisibility(binding.relateList.canScrollHorizontally(1) ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    private void onRelateClick(Vod item) {
+        if (item == null || TextUtils.isEmpty(item.getId())) return;
+        // 开新层之前先把本页停住：后台播放默认开启时被盖住的实例会继续出声，上层已经是另一条详情，
+        // 会形成两层同时在放。只暂停，不自动恢复——返回后由用户自己点播放。
+        pauseForOverlayPlayback();
+        if (item.isFolder()) {
+            openRelateFolder(item);
+            return;
+        }
+        // 开新的一层详情页，保持当前详情模式；返回键天然一层层退。
+        SpiderDebug.log("tmdb-detail-flow", "relate open key=%s from=%s to=%s name=%s", getKey(), vod == null ? "" : vod.getId(), item.getId(), item.getName());
+        TmdbDetailActivity.start(this, getKey(), item.getId(), item.getName(), item.getPic(), item.getRemarks(), null, getDetailMode());
+    }
+
+    /**
+     * folder 类关联条目是二级目录，要走原生列表页；这两个页面在 leanback / mobile 两个 source set 里，
+     * main 只能按类名反射调用（与其它 main 内跨端调用同样的做法）。
+     */
+    private void openRelateFolder(Vod item) {
+        com.fongmi.android.tv.bean.Class type = new com.fongmi.android.tv.bean.Class();
+        type.setTypeId(item.getId());
+        type.setTypeName(item.getName());
+        type.setTypeFlag("1");
+        Result result = Result.type(App.gson().toJson(type));
+        String clazz = Util.isLeanback() ? "com.fongmi.android.tv.ui.activity.VodActivity" : "com.fongmi.android.tv.ui.activity.FolderActivity";
+        try {
+            Class.forName(clazz).getMethod("start", android.app.Activity.class, String.class, Result.class).invoke(null, this, getKey(), result);
+        } catch (Throwable e) {
+            SpiderDebug.log("tmdb-detail-flow", "relate folder open failed clazz=%s error=%s", clazz, e);
+            Notify.show("目录打开失败");
+        }
+    }
+
     private void bindSource() {
         boolean hasFlags = vod != null && vod.getFlags() != null && !vod.getFlags().isEmpty();
         binding.flagHeader.setVisibility(hasFlags ? View.VISIBLE : View.GONE);
@@ -5446,6 +5524,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 resetEpisodeRange();
                 renderFlagSelection();
                 renderEpisodes();
+                // 这条线路只有名字、剧集留空（海阔长篇的章节分段）：切到它时才去取这一段。
+                resolveLazyFlag(flag);
                 refreshSeasonSourceRoutes();
                 if (modeController.isFusionMode()) onPlay();
             });
@@ -5454,6 +5534,45 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         bindSeasonSourceRoutes(routeGeneration);
         renderFlagSelection();
         renderEpisodes();
+    }
+
+    /**
+     * 懒加载线路：详情里这条线路只有名字（剧集为空），用户切到它时才向源取一次。
+     *
+     * <p>海阔的长篇把章节切成「1-50 / 51-100…」若干段，每段是详情页上那排 chip 的一段，
+     * 取一段就要替用户点一次 chip 重跑一次页面。十几段在详情里一次枚举完就是十几秒白屏，
+     * 所以详情只给线路名，取哪段由用户决定。
+     */
+    private void resolveLazyFlag(Flag flag) {
+        if (flag == null || flag.getEpisodes() == null || !flag.getEpisodes().isEmpty()) return;
+        String key = getKeyText();
+        String vodId = getIdText();
+        String name = flag.getFlag();
+        if (TextUtils.isEmpty(key) || TextUtils.isEmpty(vodId) || TextUtils.isEmpty(name)) return;
+        int generation = loadGeneration;
+        detailTasks.submit(() -> {
+            Result line;
+            try {
+                line = SiteApi.lineContent(key, vodId, name);
+            } catch (Throwable e) {
+                com.github.catvod.crawler.SpiderDebug.log("tmdb-detail-flag", "懒加载线路失败 name=%s err=%s", name, e.toString());
+                return;
+            }
+            Vod loaded = line == null || line.getList().isEmpty() ? null : line.getVod();
+            Flag fresh = loaded == null || loaded.getFlags().isEmpty() ? null : loaded.getFlags().get(0);
+            if (fresh == null || fresh.getEpisodes() == null || fresh.getEpisodes().isEmpty()) {
+                com.github.catvod.crawler.SpiderDebug.log("tmdb-detail-flag", "懒加载线路取不到剧集 name=%s", name);
+                return;
+            }
+            List<Episode> episodes = new ArrayList<>(fresh.getEpisodes());
+            com.github.catvod.crawler.SpiderDebug.log("tmdb-detail-flag", "懒加载线路已取回 name=%s episodes=%d", name, episodes.size());
+            runOnAliveUi(() -> {
+                if (generation != loadGeneration) return;
+                if (flag.getEpisodes() != null && !flag.getEpisodes().isEmpty()) return;
+                flag.getEpisodes().addAll(episodes);
+                if (selectedFlag == flag) renderEpisodes();
+            });
+        });
     }
 
     private void bindSeasonSourceRoutes(int routeGeneration) {
@@ -8391,6 +8510,20 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         playInline(C.TIME_UNSET, "", "");
     }
 
+    /**
+     * 覆盖层（相关作品开新详情页）返回后恢复本页内联会话。
+     *
+     * <p>上层详情页起播顶掉本页会话、上层退出又把它清空（{@code SUSPEND_AND_RESET}），回到本页
+     * 只剩空引擎：内联播放区黑、点播放没有可用的会话。这里按当前选中集重新取流，起播由
+     * {@code startPlayer} 的快照分支收口——不自动播、停在让出时那一集的原位置。
+     */
+    @Override
+    protected void onOverlayRestoreRequired() {
+        if (selectedFlag == null || selectedEpisode == null) return;
+        if (TextUtils.isEmpty(selectedEpisode.getUrl())) return;
+        playInline(overlayRestorePositionMs(), "", "");
+    }
+
     @Override
     protected Vod getReaderVod() {
         // TV 内联播放路径把当前 Vod（含章节列表）交给阅读器路由
@@ -8481,6 +8614,80 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         updateInlineButtons(false);
     }
 
+    /**
+     * 小说/图集线路接管小窗：把「加载中」换成作品封面。
+     *
+     * <p>拦截命中后播放器已被 {@link #stopInlinePlayerForReload()} 清空，但视图态没有任何人切换，
+     * 小窗就停在转圈（连网速层一起）。这里做三件事：关掉加载层、把小窗切到封面、把本次 Result
+     * 与选集上下文留住，供点开小窗时再进阅读器。
+     */
+    private void showInlineCover(Result result) {
+        inlineCoverMode = true;
+        inlineCoverResult = result;
+        inlineCoverEpisode = selectedEpisode;
+        inlineCoverFlagKey = selectedFlag == null ? "" : selectedSeasonFlagKey();
+        if (binding == null) return;
+        detailPlayerActive = true;
+        binding.playerLoading.removeCallbacks(inlineLoadingSpeedRefresh);
+        binding.playerLoading.setVisibility(View.GONE);
+        binding.playerLoadingTraffic.setText("");
+        binding.playerError.setVisibility(View.GONE);
+        hideInlineControls();
+        binding.playerPanel.setVisibility(View.VISIBLE);
+        binding.playerPanelSpacer.setVisibility(View.VISIBLE);
+        // 焦点还留在小窗卡片上（遥控器进门的位置不变），封面自己不抢焦点，
+        // 否则电视端按确认键时事件会落到封面这一层。
+        binding.inlineCover.setFocusable(false);
+        binding.inlineCover.setClickable(false);
+        binding.inlineCover.setVisibility(View.VISIBLE);
+        binding.inlineCover.bindCover(vod == null ? "" : vod.getPic(), null, vod == null ? "" : vod.getName());
+        updateInlineLoading();
+    }
+
+    /** 收掉封面模式（起播、退出播放、或路由不再接手时都要走这里，否则封面会盖住播放器）。 */
+    private void hideInlineCover() {
+        if (!inlineCoverMode) return;
+        inlineCoverMode = false;
+        inlineCoverResult = null;
+        inlineCoverEpisode = null;
+        inlineCoverFlagKey = "";
+        if (binding == null) return;
+        binding.inlineCover.setVisibility(View.GONE);
+    }
+
+    /**
+     * 封面模式下点小窗 / 按确认键：回到阅读器。
+     *
+     * <p>选集没变就直接用留住的那个 Result 重新拉起阅读器（不过解析，不再重取详情）；
+     * 选集变了说明用户点了别的集，交给正常起播那条路走。
+     */
+    private boolean openReaderFromCover() {
+        if (!inlineCoverMode) return false;
+        String flagKey = selectedFlag == null ? "" : selectedSeasonFlagKey();
+        boolean sameSelection = inlineCoverResult != null
+                && TextUtils.equals(inlineCoverFlagKey, flagKey)
+                && (selectedEpisode == null || selectedEpisode.equals(inlineCoverEpisode));
+        if (!sameSelection) {
+            hideInlineCover();
+            if (isInlinePlayerMode()) playInline();
+            return true;
+        }
+        boolean opened = NovelRouter.openReaderAgain(this, inlineCoverResult,
+                getKeyText(),
+                selectedFlag == null ? "" : selectedFlag.getFlag(),
+                vod == null ? "" : vod.getId(),
+                vod == null ? "" : vod.getName(),
+                vod == null ? "" : vod.getPic(),
+                selectedEpisode,
+                selectedFlag == null ? null : selectedFlag.getEpisodes());
+        if (!opened) {
+            // 路由没接手（规则缓存已失效等）：把播放器交回去，按正常起播继续，不让小窗停在封面。
+            hideInlineCover();
+            if (isInlinePlayerMode()) playInline();
+        }
+        return true;
+    }
+
     private void startInlinePlayer(Result result) {
         startInlinePlayer(result, C.TIME_UNSET);
     }
@@ -8502,8 +8709,10 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
                 selectedEpisode,
                 selectedFlag == null ? null : selectedFlag.getEpisodes())) {
             stopInlinePlayerForReload();
+            showInlineCover(result);
             return;
         }
+        hideInlineCover();
         currentInlineResult = result;
         useParse = result.shouldUseParse();
         if (result.hasPosition() && history != null) history.setPosition(result.getPosition());
@@ -9194,7 +9403,8 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
     }
 
     private void updateInlineLoading() {
-        boolean loading = inlinePlaybackPending || (player() != null && !isPaused() && !player().isPlaying() && player().isLoading());
+        // 封面模式下播放器已被清空，任何残留的「加载中」判断都不该再把转圈挂出来。
+        boolean loading = !inlineCoverMode && (inlinePlaybackPending || (player() != null && !isPaused() && !player().isPlaying() && player().isLoading()));
         binding.playerLoading.removeCallbacks(inlineLoadingSpeedRefresh);
         binding.playerLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
         if (loading && inlinePauseInfo) hideInlinePauseInfo();
@@ -11362,6 +11572,7 @@ public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.
         }
         binding.playerError.setVisibility(View.GONE);
         updateInlineDisplayPanel();
+        hideInlineCover();
         binding.playerPanel.setVisibility(View.GONE);
         binding.playerPanelSpacer.setVisibility(View.GONE); // 同步隐藏 spacer
         inlineStarted = false;

@@ -41,6 +41,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.LinearLayoutCompat;
+import androidx.core.widget.NestedScrollView;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
@@ -164,6 +165,8 @@ import com.fongmi.android.tv.subtitle.SubtitlePlaybackSession;
 import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
 import com.fongmi.android.tv.ui.adapter.EpisodeGroupAdapter;
 import com.fongmi.android.tv.ui.adapter.FlagAdapter;
+import com.fongmi.android.tv.ui.adapter.RelateAdapter;
+import com.fongmi.android.tv.ui.dialog.RelateGridDialog;
 import com.fongmi.android.tv.ui.adapter.ParseAdapter;
 import com.fongmi.android.tv.ui.adapter.QualityAdapter;
 import com.fongmi.android.tv.ui.adapter.QuickAdapter;
@@ -518,6 +521,7 @@ private int mAudioBackgroundRandomNonce;
     private LinearLayout mCustomPortraitButtonRow;
     private SiteViewModel mViewModel;
     private FlagAdapter mFlagAdapter;
+    private RelateAdapter mRelateAdapter;
     private VodPlayerUiController mPlayerUi;
     private PlayerOsdController mOsd;
     private final IntroSkipPlayback mIntroSkipPlayback = new IntroSkipPlayback();
@@ -722,6 +726,10 @@ private int mAudioBackgroundRandomNonce;
     private boolean followingActionPending;
     private long playerStartTime;
     private com.fongmi.android.tv.ui.custom.PictureView mPictureView;
+    // 漫画交出去之后小窗显示的是「作品封面」，点它要回到阅读器：留住抬起阅读器所需的上下文。
+    private Result mComicResult;
+    private List<Episode> mComicChapters;
+    private int mComicPosition = -1;
     private com.fongmi.android.tv.ui.custom.NovelPreviewView mNovelView;
     private Result mNovelResult;
     private List<Episode> mNovelEpisodes;
@@ -1612,8 +1620,31 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         return Objects.toString(getIntent().getStringExtra("key"), "");
     }
 
+    /** 诊断用：把详情线路表摊成「名字(集数)」串，确认按需线路是否真的挂到了详情/播放页。 */
+    private static String flagNames(List<Flag> flags) {
+        StringBuilder sb = new StringBuilder();
+        for (Flag flag : flags) {
+            if (flag == null) continue;
+            List<Episode> episodes = flag.getEpisodes();
+            sb.append(sb.length() == 0 ? "" : "/").append(flag.getFlag())
+                    .append('(').append(episodes == null ? "null" : episodes.size()).append(')');
+        }
+        return sb.toString();
+    }
+
     private String getId() {
         return Objects.toString(getIntent().getStringExtra("id"), "");
+    }
+
+    /**
+     * 历史/位置缓存落库用的 vodId：一律取 mHistory 自己那条的 id。
+     *
+     * <p>换季时 {@code onNewIntent} 已经把 Intent 换成新季 id，此时再用 {@link #getId()} 去 put
+     * 位置缓存，旧季的进度就会被写到新季头上（两季互相串味）。正常流程两者相同，只有换季期间不同。
+     */
+    private String historyVodId() {
+        String id = mHistory == null ? "" : mHistory.getVodId();
+        return TextUtils.isEmpty(id) ? getId() : id;
     }
 
     private String getHistoryKey() {
@@ -2465,11 +2496,75 @@ private void setupSeekPreview() {
         return ResUtil.dp2px(EPISODE_CARD_HEIGHT_DP + EPISODE_CARD_VERTICAL_MARGIN_DP);
     }
 
+    /** 相关作品/季行：只有响应里给了 vod_relates 才画，源不给就整行 GONE（老样子）。 */
+    private void bindRelates(Vod item) {
+        if (mRelateAdapter == null) return;
+        java.util.List<Vod> relates = item == null ? java.util.Collections.<Vod>emptyList() : item.getRelates();
+        mRelateAdapter.addAll(relates, getId());
+        boolean has = !relates.isEmpty();
+        mBinding.relateBar.setVisibility(has ? View.VISIBLE : View.GONE);
+        mBinding.relateMore.setVisibility(View.GONE);
+        if (has) {
+            updateRelateMore();
+        }
+        SpiderDebug.log("video-flow", "relates id=%s count=%d visible=%s", getId(), relates.size(), has);
+    }
+
+    /** 相关作品超出一屏才露「更多」：图标单独占一格，不压在名字上面。 */
+    private void updateRelateMore() {
+        // 触屏端不参与焦点：这个图标跟着一行 chip 走，留 focusable 会多出一圈焦点框/来回走位。
+        mBinding.relateMore.setFocusable(com.fongmi.android.tv.utils.Util.isLeanback());
+        mBinding.relate.post(() -> {
+            boolean more = mRelateAdapter != null && !mRelateAdapter.isEmpty()
+                && mBinding.relate.canScrollHorizontally(1);
+            mBinding.relateMore.setVisibility(more ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    private void onRelateClick(Vod item) {
+        if (item == null) return;
+        // 开新层之前先把本页停住：本页若正在放音（内嵌/预览），被盖住后按默认的后台播放策略会继续出声，
+        // 上层却已经是另一条详情，等于两层同时在放。只暂停，不自动恢复——返回后由用户自己点播放。
+        pauseForOverlayPlayback();
+        // folder：进下一层目录（与列表卡 vod_tag=folder 同一出口）；其余：就地换片，重取详情。
+        if (item.isFolder()) openRelateFolder(item);
+        else switchRelate(item);
+    }
+
+    /** 二级目录：拿 vod_id 当 typeId、type_flag=1，走列表页那套逐层下潜，返回键自然退回本页。 */
+    private void openRelateFolder(Vod item) {
+        com.fongmi.android.tv.bean.Class type = new com.fongmi.android.tv.bean.Class();
+        type.setTypeId(item.getId());
+        type.setTypeName(item.getName());
+        type.setTypeFlag("1");
+        SpiderDebug.log("video-flow", "relate folder key=%s id=%s name=%s", getKey(), item.getId(), item.getName());
+        FolderActivity.start(this, getKey(), Result.type(App.gson().toJson(type)));
+    }
+
+    /**
+     * 就地换季：不新开页面，把新 vod_id/名字塞回本页 Intent 后走同一套 onNewIntent 收口，
+     * 旧季进度先存，随后重新取详情并重绑线路与选集。
+     */
+    /**
+     * 非 folder 的关联条目：开一个新的详情页（同站、新条目），不在本页原地刷。
+     *
+     * <p>原地刷要按两下才有反应，退的时候还得靠内存栈补一层，层数感也不对；
+     * 开新页后返回键天然一层层退，跟列表进详情是同一种手感。
+     */
+    private void switchRelate(Vod item) {
+        SpiderDebug.log("video-flow", "relate open key=%s from=%s to=%s name=%s", getKey(), getId(), item.getId(), item.getName());
+        VideoActivity.start(this, getKey(), item.getId(), item.getName(), item.getPic());
+    }
+
     private void setRecyclerView() {
         mBinding.flag.setHasFixedSize(true);
         mBinding.flag.setItemAnimator(null);
         mBinding.flag.addItemDecoration(new SpaceItemDecoration(8));
         mBinding.flag.setAdapter(mFlagAdapter = new FlagAdapter(this));
+        mBinding.relate.setLayoutManager(new LinearLayoutManager(this, RecyclerView.HORIZONTAL, false));
+        mBinding.relate.addItemDecoration(new SpaceItemDecoration(8));
+        mBinding.relate.setAdapter(mRelateAdapter = new RelateAdapter(this::onRelateClick));
+        mBinding.relateMore.setOnClickListener(v -> RelateGridDialog.show(this, mRelateAdapter.getItems(), getId(), this::onRelateClick));
         mBinding.quick.setAdapter(mQuickAdapter = new QuickAdapter(this));
         if (mBinding.tmdbPersonalTmdbRecommendations != null) {
             mBinding.tmdbPersonalTmdbRecommendations.setHasFixedSize(true);
@@ -3588,6 +3683,8 @@ private void setupSeekPreview() {
         mBinding.name.setVisibility(View.VISIBLE);
         if (mMetadataMatchButton != null) mMetadataMatchButton.setVisibility(metadataEligible() ? View.VISIBLE : View.GONE);
         mFlagAdapter.addAll(item.getFlags());
+        SpiderDebug.log("detail-flags", "ui=mobile 线路=%d 名称=%s", item.getFlags().size(), flagNames(item.getFlags()));
+        bindRelates(item);
         App.removeCallbacks(mR4);
         if (!checkHistory(item)) return;
         VodPlaybackController.restoreTorrentSelection(item.getFlags(), mHistory.getFlag(), getPlayId());
@@ -4542,7 +4639,7 @@ private void setupSeekPreview() {
         if (!TextUtils.isEmpty(cacheName) && !skipEpisodePositionCache()) {
             long savedPosition = position > 0 ? position : mHistory.getPosition();
             long savedDuration = duration > 0 ? duration : mHistory.getDuration();
-            EpisodePositionCache.get().put(getKey(), getId(), getFlag().getFlag(), cacheName,
+            EpisodePositionCache.get().put(getKey(), historyVodId(), getFlag().getFlag(), cacheName,
                     savedPosition, savedDuration);
         }
     }
@@ -4838,28 +4935,101 @@ private void setupSeekPreview() {
         searchAutoDanmaku(result, danmakuManager, beforeTrace);
     }
 
-    /** XBPQ 漫画内容：内容本身就是一串整页图片，按图集处理（第 1 张起，可全屏翻页）。 */
+    /** XBPQ 漫画内容：内容本身就是一串整页图片，按漫画阅读器（上下拼接长图）打开。 */
     private boolean applyXbpqComic(Result result) {
         List<String> images = com.fongmi.android.tv.utils.XbpqContentUtil.comicImages(result);
         if (images.isEmpty()) return false;
-        List<Episode> items = new ArrayList<>();
-        for (int i = 0; i < images.size(); i++) items.add(Episode.create(String.format(Locale.ROOT, "图%d", i + 1), images.get(i)));
-        mPictureEpisodes = items;
-        int remembered = PictureViewerActivity.rememberedIndex(getKey(), getFlag() == null ? "" : getFlag().getFlag(),
-                mHistory == null ? "" : mHistory.getVodName());
-        mPictureIndex = remembered >= 0 && remembered < images.size() ? remembered : 0;
-        mPictureTotal = images.size();
-        mPictureUrl = images.get(mPictureIndex);
-        mPictureHeaders = new HashMap<>();
-        if (result.getHeader() != null) mPictureHeaders.putAll(result.getHeader());
-        mPictureHeaders.putAll(PictureUtil.inlineHeaders(mPictureUrl));
+        // 注意：这里只「图集地址到手」，图还可能是 @js= 加密的整串（解密失败就是白图），
+        // 所以不记可用度 —— 漫画的「能看」证据统一由漫画阅读器渲染成功那一处给。
+        // 图片数组是阅读内容（海阔 type=cartoon / XBPQ 漫画）：直接进阅读器的漫画模式。
+        // 阅读器里所有页按屏宽铺满、上下首尾相接排成一列连续滚动，滚到底再下滑就是下一话。
+        // 以前走「小窗预览 + 横向翻页看图」那一套，两个硬伤都在这条路上：
+        // 看图页是一张一屏（漫画单张常是一整条长图，被切成一屏一张就没法连着看）；
+        // 小窗又把 «地址 + @js= 解密脚本» 整串当 URL 去请求，站点必回 404（表现为「这张图没加载出来」）。
+        List<Episode> chapters = getCurrentEpisodeItems();
+        int position = Math.max(getSelectedEpisodePosition(chapters), 0);
+        if (NovelRouter.handleResult(this, getHistoryKey(), getKey(), getFlag() == null ? "" : getFlag().getFlag(),
+                mHistory == null ? "" : mHistory.getVodName(), mHistory == null ? "" : mHistory.getVodPic(),
+                chapters, position, result)) {
+            // 交出去之后小窗必须换形态：播放器已被 stopPlayback 清空，而画面区如果只留一页黑，
+            // 顶层那个加载圈（转圈 + KB/s）就没有任何人负责收——看上去正是「小窗还是视频播放器」。
+            String name = chapters != null && position >= 0 && position < chapters.size() ? chapters.get(position).getDisplayName() : "";
+            enterComicPreview(images, result, name, chapters, position);
+            SpiderDebug.log("picture", "xbpq comic 交漫画阅读器 count=%d chapter=%d", images.size(), position + 1);
+            return true;
+        }
+        // 阅读器不肯接（例如它刚从这一页关掉、正在压制重复拉起）：同样退回图集小窗，至少能看到第一张。
+        enterComicPreview(images, result, "", chapters, position);
+        SpiderDebug.log("picture", "xbpq comic fallback images=%d chapter=%d", images.size(), position + 1);
+        return true;
+    }
+
+    /**
+     * 漫画内容交出去（阅读器接了，或阅读器不肯接）之后，小窗统一换成「作品封面」。
+     *
+     * <p>两条路都要走这里，是因为两条路的共同前提都是「播放器已被清空」：此时画面区没有任何
+     * 内容，加载圈也不会自己收，于是小窗看起来仍是视频播放器在缓冲。这里一次性把播放器、
+     * 加载圈、错误层全都收掉，铺上作品封面，并把这一次的解析结果留住——点封面重新进阅读器。
+     */
+    private void enterComicPreview(List<String> images, Result result, String name, List<Episode> chapters, int position) {
+        if (mBinding == null) return;
+        mComicResult = result;
+        mComicChapters = chapters == null ? null : new ArrayList<>(chapters);
+        mComicPosition = chapters == null || position < 0 || position >= chapters.size() ? -1 : position;
         if (mViewModel != null) mViewModel.cancelPlayerContent();
         invalidatePlayerContent();
         mBinding.swipeLayout.setRefreshing(false);
         stopPlayback();
-        enterPictureMode(mPictureUrl, mPictureHeaders, items.get(mPictureIndex).getDisplayName(), mPictureIndex, mPictureTotal);
-        SpiderDebug.log("picture", "xbpq comic count=%d url=%s", mPictureTotal, mPictureUrl);
-        return true;
+        // stopPlayback 之后仍可能有只剩空的 BUFFERING 回调要把圈亮回来，所以先切形态再收圈
+        enterComicCoverMode();
+        hideProgress();
+        hideError();
+        SpiderDebug.log("picture", "comic cover name=%s images=%d chapter=%d", name, images == null ? 0 : images.size(), mComicPosition + 1);
+    }
+
+    /**
+     * 漫画小窗的封面形态：显示作品封面（不是图集里的一页，所以不带「第 x/y 张」），
+     * 点封面重新进阅读器 —— 与电视端详情页小窗封面同一语义。
+     *
+     * <p>封面取不到时只留标题、不留转圈（取图链路失败会自己把进度收掉）。
+     */
+    private void enterComicCoverMode() {
+        String cover = mHistory == null ? "" : mHistory.getVodPic();
+        // 封面不是图集里的一页：清掉图集字段，免得「阅读器拒接」时拿上一部作品的页去开全屏看图
+        mPictureUrl = "";
+        mPictureEpisodes = null;
+        if (mPictureView == null) {
+            mPictureView = new com.fongmi.android.tv.ui.custom.PictureView(this);
+            mPictureView.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            mPictureView.setOnClickListener(v -> {
+                // 这一层是漫画封面：点它回阅读器；只有普通图集形态才进全屏看图
+                if (mComicResult != null && reopenComicReader()) return;
+                openPictureFullscreen();
+            });
+            mBinding.video.addView(mPictureView);
+        }
+        mPictureView.setVisibility(View.VISIBLE);
+        mBinding.exo.setVisibility(View.INVISIBLE);
+        mBinding.widget.getRoot().setVisibility(View.INVISIBLE);
+        mBinding.control.getRoot().setVisibility(View.GONE);
+        mBinding.progress.getRoot().setVisibility(View.GONE);
+        mBinding.osd.getRoot().setVisibility(View.GONE);
+        mPictureView.bindCover(cover, null, mHistory == null ? "" : mHistory.getVodName());
+        if (mPiP != null) mPiP.disableAutoEnter(this);
+    }
+
+    /** 点封面回阅读器：不解析、不重取详情，用当初那份结果重新拉起（与电视端封面点击同一套）。 */
+    private boolean reopenComicReader() {
+        Result result = mComicResult;
+        if (result == null) return false;
+        List<Episode> chapters = mComicChapters != null ? mComicChapters : getCurrentEpisodeItems();
+        Episode current = chapters == null || mComicPosition < 0 || mComicPosition >= chapters.size() ? null : chapters.get(mComicPosition);
+        boolean opened = NovelRouter.openReaderAgain(this, result, getKey(),
+                getFlag() == null ? "" : getFlag().getFlag(), getId(),
+                mHistory == null ? "" : mHistory.getVodName(), mHistory == null ? "" : mHistory.getVodPic(),
+                current, chapters);
+        SpiderDebug.log("picture", "comic cover click opened=%s", opened);
+        return opened;
     }
 
     /**
@@ -4884,6 +5054,9 @@ private void setupSeekPreview() {
         mBinding.swipeLayout.setRefreshing(false);
         stopPlayback();
         enterNovelPreviewMode(name);
+        // 正文真的到手了：阅读类源（站名含「小说」「阅读」）不进播放器、永远等不到首帧，
+        // 这里补一条「能读」的可用证据，否则一次播放失败就能把站点列表锁成红点。
+        SiteHealthStore.recordSiteRead(getKey());
         SpiderDebug.log("picture", "novel preview index=%d/%d chars=%d", mNovelIndex + 1, mNovelTotal, text.length());
         return true;
     }
@@ -5022,6 +5195,10 @@ private void setupSeekPreview() {
         mBinding.exo.setVisibility(View.VISIBLE);
         mBinding.widget.getRoot().setVisibility(View.VISIBLE);
         mPictureUrl = "";
+        // 离开封面形态：漫画上下文一起清掉，免得后面点小窗又拉起阅读器
+        mComicResult = null;
+        mComicChapters = null;
+        mComicPosition = -1;
         if (mPiP != null) mPiP.restoreAutoEnter(this);
     }
 
@@ -5134,14 +5311,21 @@ private void setupSeekPreview() {
     @Override
     public void onItemClick(Flag item) {
         if (item == null || mFlagAdapter.isEmpty()) return;
+        int position = mFlagAdapter.indexOf(item);
+        Flag resolved = mFlagAdapter.get(position < 0 ? 0 : position);
+        // 海阔「懒加载线路」：详情里这条线路只有名字、剧集留空，切到它时才向站点取这一段。
+        // 不取就直接绑空选集 —— 点 chip 什么都不会发生、列表也不换段（原生视图以前漏掉了这段取数）。
+        // 放在最前面：取数是异步的，别先把 playId / 短剧队列这些状态改一遍再等结果。
+        if (com.fongmi.android.tv.plugin.hiker.HikerLazyFlag.needsFetch(getKey(), resolved)) {
+            fetchLazyFlag(resolved);
+            return;
+        }
         boolean hadPlayId = !getPlayId().isEmpty();
         if (hadPlayId) {
             clearPlayId();
             mPendingExplicitEpisodeHistoryMatch = false;
         }
         invalidateShortDramaQueue("line-switch");
-        int position = mFlagAdapter.indexOf(item);
-        Flag resolved = mFlagAdapter.get(position < 0 ? 0 : position);
         // 用户亲手点了音质档：以用户为准，清掉「这个站降到某档」的自动记忆；
         // 下一次真的解不开时，错误路径会重新记住当时能播的那一档。
         if (!mProgrammaticFlagSwitch && QualityLineFallback.rank(resolved.getFlag()) > 0) {
@@ -5165,6 +5349,35 @@ private void setupSeekPreview() {
         else if (deferFlagSwitch && !episodeChanged) onRefresh();
         loadTmdbRelatedVideosForCurrentEpisode();
         mDeferFlagSwitchPlayback = false;
+    }
+
+    /**
+     * 取一条「只有名字」的线路的剧集，取回后重走一遍正常的切线路流程。
+     *
+     * <p>取不到就留在原线路并说明原因：宁可告诉用户「这条线路没取到」，也不要把选集清空。
+     */
+    private void fetchLazyFlag(Flag flag) {
+        final String key = getKey();
+        final String vodId = getId();
+        final String name = flag.getFlag();
+        SpiderDebug.log("hiker", "lazy flag fetch ui=mobile site=%s flag=%s", key, name);
+        com.fongmi.android.tv.plugin.hiker.HikerLazyFlag.fetch(key, vodId, flag, (target, episodes, error) -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (episodes == null || episodes.isEmpty()) {
+                SpiderDebug.log("hiker", "lazy flag failed ui=mobile site=%s flag=%s err=%s", key, name, error);
+                Notify.show("这条线路没有取到剧集");
+                return;
+            }
+            List<Episode> mine = target.getEpisodes();
+            if (mine == null) {
+                SpiderDebug.log("hiker", "lazy flag 无处回填 ui=mobile site=%s flag=%s episodes=%d", key, name, episodes.size());
+                return;
+            }
+            mine.clear();
+            mine.addAll(episodes);
+            SpiderDebug.log("hiker", "lazy flag loaded ui=mobile site=%s flag=%s episodes=%d", key, name, mine.size());
+            onItemClick(target);
+        });
     }
 
     private void selectFlag(Flag item) {
@@ -5203,6 +5416,11 @@ private void setupSeekPreview() {
         // 预览小窗里点集标题：只有「点的就是当前选中那一集」（焦点已经在它上面）才直接进全屏；
         // 点其它集仍然只是在小窗里切换，并把焦点移过去。否则一次点击跳两级，还会因为选中集
         // 尚未切换而永远停在前一张。
+        if (mComicResult != null && item != null && item.isSelected()) {
+            // 漫画封面形态：点当前话就是「回阅读器」，没有图集可翻
+            reopenComicReader();
+            return;
+        }
         if ((isPictureMode() || isNovelPreviewMode()) && item != null && item.isSelected()) {
             if (isNovelPreviewMode()) openNovelFullscreen();
             else openPictureFullscreen();
@@ -7297,6 +7515,28 @@ private void setupSeekPreview() {
         if (flag != null && episode != null) getPlayer(flag, episode, flag == targetFlag && episode == targetEpisode ? prepared : null);
     }
 
+    /**
+     * 覆盖层（相关作品开新详情页）返回后的会话恢复。
+     *
+     * <p>上层详情页起播会顶掉本页会话，上层退出时本页还在绑着，服务按
+     * {@code SUSPEND_AND_RESET} 把媒体停掉清空——回到本页就只剩一个空引擎：黑屏、点播放落到
+     * {@code onRefresh} 的重取流分支，退出时又没有本页的会话可以停。这里按当前线路与选集重新
+     * 取流，起播由 {@code startPlayer} 的快照分支收口：不自动播、停在让出时那一集的原位置。
+     *
+     * <p>必须先把「同目标取流在途」的门闩拆掉（{@code invalidatePlayerContent}），
+     * 否则 {@code beginPlayerContentRequest} 会以复用为由直接返回，恢复变成空动作。
+     */
+    @Override
+    protected void onOverlayRestoreRequired() {
+        Flag flag = getFlag();
+        Episode episode = getEpisode();
+        if (flag == null || episode == null) return;
+        if (TextUtils.isEmpty(episode.getUrl())) return;
+        if (mViewModel != null) mViewModel.cancelPlayerContent();
+        invalidatePlayerContent();
+        getPlayer(flag, episode, null);
+    }
+
     private boolean onResetToggle() {
         Setting.putReset(Math.abs(Setting.getReset() - 1));
         mBinding.control.action.reset.setText(ResUtil.getStringArray(R.array.select_reset)[Setting.getReset()]);
@@ -7714,6 +7954,14 @@ private void setupSeekPreview() {
     private void showProgress() {
         logProgressVisibility("show");
         if (mAudioStageVisible) {
+            hideProgress();
+            hideError();
+            return;
+        }
+        // 图集 / 正文接管小窗时画面区根本没有播放器：这里再亮圈就是「圈一直转、画面上没有任何东西」，
+        // 用户看到的就是「小窗还是视频播放器」。这两个形态自己的收圈由 enterPictureMode /
+        // enterNovelPreviewMode 负责，这里坚绝不亮。
+        if (isPictureMode() || isNovelPreviewMode()) {
             hideProgress();
             hideError();
             return;
@@ -8481,7 +8729,7 @@ private void setupSeekPreview() {
                 if (!TextUtils.isEmpty(cacheName) && !skipEpisodePositionCache()) {
                     EpisodePositionCache.get().put(
                         getKey(),
-                        getId(),
+                        historyVodId(),
                         getFlag().getFlag(),
                         cacheName,
                         player().getPosition(),
@@ -8538,7 +8786,7 @@ private void setupSeekPreview() {
             if (!tmdbHistoryResumePending) {
                 String cacheName = getCurrentHistoryEpisodeCacheName();
                 if (!TextUtils.isEmpty(cacheName) && !skipEpisodePositionCache()) {
-                    EpisodePositionCache.get().put(getKey(), getId(), getFlag().getFlag(), cacheName,
+                    EpisodePositionCache.get().put(getKey(), historyVodId(), getFlag().getFlag(), cacheName,
                             player().getPosition(), player().getDuration());
                 }
                 updatePlaybackHistoryPosition();
@@ -11064,7 +11312,7 @@ private void setupSeekPreview() {
         String cacheName = getCurrentHistoryEpisodeCacheName();
         if (!TextUtils.isEmpty(cacheName) && !skipEpisodePositionCache()) {
             // 位置写 0 而不是删记录：删了会被「保存进度」用旧的播放器位置再写回来。
-            EpisodePositionCache.get().put(getKey(), getId(), flag.getFlag(), cacheName, 0, mHistory.getDuration());
+            EpisodePositionCache.get().put(getKey(), historyVodId(), flag.getFlag(), cacheName, 0, mHistory.getDuration());
             Task.execute(() -> EpisodePositionCache.get().save());
         }
         mHistory.setPosition(0);
@@ -13841,8 +14089,15 @@ private View createAudioPlaylistHeader(BottomSheetDialog dialog) {
             dialog.dismiss();
             showAudioQueueSheet(getAudioStageTitle(), AUDIO_QUEUE_TAB_SEARCH, true);
         }), audioSheetMiniButtonParams(58, false));
-        row.addView(createAudioSheetMiniButton(getString(R.string.player_audio_playlist_switch), false, this::showAudioPlaylistSwitchSheet), audioSheetMiniButtonParams(58, true));
-        row.addView(createAudioSheetMiniButton(getString(R.string.player_audio_playlist_create), false, this::showAudioPlaylistCreateSheet), audioSheetMiniButtonParams(54, true));
+        // 先关掉队列弹层再开：两层叠在一起时，上面这层的内容会压到下层列表上，看着像「线路被遮住、点不到」。
+        row.addView(createAudioSheetMiniButton(getString(R.string.player_audio_playlist_switch), false, () -> {
+            dialog.dismiss();
+            showAudioPlaylistSwitchSheet();
+        }), audioSheetMiniButtonParams(58, true));
+        row.addView(createAudioSheetMiniButton(getString(R.string.player_audio_playlist_create), false, () -> {
+            dialog.dismiss();
+            showAudioPlaylistCreateSheet();
+        }), audioSheetMiniButtonParams(54, true));
         return row;
     }
 
@@ -13886,6 +14141,10 @@ private void showAudioPlaylistSwitchSheet() {
         BottomSheetDialog dialog = createAudioSheet();
         LinearLayout root = createAudioSheetRoot();
         root.addView(createAudioSheetTitle(getString(R.string.player_audio_playlist_switch)), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ResUtil.dp2px(32)));
+        // 歌单与线路都可能很长（聚合听书这类整本切 30 段的源）。列表必须能滚：不滚的话弹层在屏幕底部被裁，
+        // 后几段线路看得见、却滚不到也点不到。
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
         AudioPlaylistStore.Playlist active = AudioPlaylistStore.active();
         List<AudioPlaylistStore.Playlist> playlists = AudioPlaylistStore.list();
         for (int i = 0; i < playlists.size(); i++) {
@@ -13902,28 +14161,41 @@ private void showAudioPlaylistSwitchSheet() {
             boolean selected = TextUtils.equals(active.id, playlist.id);
             item.setTextColor(selected ? SHEET_TEXT_PRIMARY : SHEET_TEXT_SECONDARY);
             item.setBackground(audioSheetItemBackground(selected));
-            root.addView(item, audioSheetTopParams(i == 0 ? 8 : 0, 50));
+            body.addView(item, audioSheetTopParams(i == 0 ? 8 : 0, 50));
         }
         // 音频站点里每档音质就是一条线路，直接在这个「切换」弹层里一起切；只有一条线路时不显示这一段。
         // 歌单与线路是两回事：名字撞了也各自照原样列一份，不按名字去重。
         List<Flag> lines = audioLineFlags();
         if (lines.size() > 1) {
-            root.addView(createAudioSheetTitle(getString(R.string.player_audio_flag)), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ResUtil.dp2px(32)));
+            // tag 用 hiker：它归「内核设备」类别，用户不勾「播放流程」也照样落盘。
+            SpiderDebug.log("hiker", "音频面板线路候选 ui=mobile site=%s 总数=%d 名称=%s", getKey(), lines.size(), flagNames(lines));
+            body.addView(createAudioSheetTitle(getString(R.string.player_audio_flag)), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ResUtil.dp2px(32)));
             Flag current = getFlag();
             for (int i = 0; i < lines.size(); i++) {
                 Flag line = lines.get(i);
                 boolean on = current != null && TextUtils.equals(current.getFlag(), line.getFlag());
                 TextView lineItem = createAudioSheetItem((on ? "✓ " : "") + line.getFlag(), () -> {
                     dialog.dismiss();
-                    switchAudioFlag(line);
+                    // 待取数的分段线路先取这一段，取回后再走正常切线路流程（保持当前集名）。
+                    if (com.fongmi.android.tv.plugin.hiker.HikerLazyFlag.needsFetch(getKey(), line)) fetchAudioLazyFlag(line);
+                    else switchAudioFlag(line);
                 });
                 lineItem.setTextColor(on ? SHEET_TEXT_PRIMARY : SHEET_TEXT_SECONDARY);
                 lineItem.setBackground(audioSheetItemBackground(on));
-                root.addView(lineItem, audioSheetTopParams(i == 0 ? 8 : 0, 50));
+                body.addView(lineItem, audioSheetTopParams(i == 0 ? 8 : 0, 50));
             }
         }
+        // 必须是 NestedScrollView：ScrollView 不参与嵌套滚动，列表停在某处时向下的手势会被
+        // BottomSheetBehavior 直接接走（整张弹层收缩），得先上滑让列表动起来才抢得回滚动。
+        NestedScrollView list = new NestedScrollView(this);
+        list.setClipToPadding(false);
+        list.setFillViewport(false);
+        list.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.max(ResUtil.dp2px(180), (int) (ResUtil.getScreenHeight() * 0.46f))));
         dialog.setContentView(root);
-        showCompactPlaybackSheet(dialog);
+        // 这一层是纯浏览列表：不让它跟着手势收缩，否则列表滚到头时一次下拉就把整张弹层带下去了。
+        showCompactPlaybackSheet(dialog, false);
     }
 
 private void showAudioPlaylistCreateSheet() {
@@ -14146,16 +14418,55 @@ private void onAudioMore() {
         showCompactPlaybackSheet(dialog);
     }
 
-    /** 当前影片可供切换的线路（音频站点里就是音质档位）。 */
+    /**
+     * 当前影片可供切换的线路（音频站点里就是音质档位）。
+     *
+     * <p>海阔「懒加载线路」也必须在这里：聚合听书这类把整本切「1-50 / 51-100 …」的源，
+     * 当前段以外的分段起播时剧集是空的，要点开才向站点取这一段。以前统一按 episodes 非空过滤，
+     * 这种源就只剩当前段一条，下面的「线路」整段都不渲染——音频播放器里根本换不了段。
+     */
     private List<Flag> audioLineFlags() {
         List<Flag> lines = new ArrayList<>();
         if (mVod == null || mVod.getFlags() == null) return lines;
         for (Flag flag : mVod.getFlags()) {
             if (flag == null || TextUtils.isEmpty(flag.getFlag())) continue;
-            if (flag.getEpisodes().isEmpty()) continue;
-            lines.add(flag);
+            if (!flag.getEpisodes().isEmpty()) {
+                lines.add(flag);
+            } else if (com.fongmi.android.tv.plugin.hiker.HikerLazyFlag.needsFetch(getKey(), flag)) {
+                // 只有确实「待取数」的分段线路才放行：其它源的空线路照旧不列，不改变原有行为。
+                lines.add(flag);
+            }
         }
         return lines;
+    }
+
+    /**
+     * 音频面板里切到一条「还没取数」的分段线路：先向站点取这一段，回填后再按正常切线路流程走。
+     *
+     * <p>取不到留在原线路并说明原因：宁可说「这条线路没取到」，也不要把选集清空。
+     */
+    private void fetchAudioLazyFlag(Flag flag) {
+        final String key = getKey();
+        final String vodId = getId();
+        final String name = flag.getFlag();
+        SpiderDebug.log("hiker", "音频面板取懒加载线路 ui=mobile site=%s flag=%s", key, name);
+        com.fongmi.android.tv.plugin.hiker.HikerLazyFlag.fetch(key, vodId, flag, (target, episodes, error) -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (episodes == null || episodes.isEmpty()) {
+                SpiderDebug.log("hiker", "音频面板懒加载线路失败 ui=mobile site=%s flag=%s err=%s", key, name, error);
+                Notify.show("这条线路没有取到剧集");
+                return;
+            }
+            List<Episode> mine = target.getEpisodes();
+            if (mine == null) {
+                SpiderDebug.log("hiker", "音频面板懒加载线路无处回填 ui=mobile site=%s flag=%s", key, name);
+                return;
+            }
+            mine.clear();
+            mine.addAll(episodes);
+            SpiderDebug.log("hiker", "音频面板懒加载线路取回 ui=mobile site=%s flag=%s 集数=%d", key, name, mine.size());
+            switchAudioFlag(target);
+        });
     }
 
     /** 音频面板里换线路：保持当前这一集，按集名在新线路里找同名集，找不到就从第一集起播。 */

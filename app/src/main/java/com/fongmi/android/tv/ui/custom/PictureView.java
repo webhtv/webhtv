@@ -77,6 +77,7 @@ public class PictureView extends FrameLayout {
     /** 绑定一张图；index 从 0 起，total 为这条线路的张数。 */
     public void bind(String url, Map<String, String> headers, String name, int index, int total) {
         showLoading();
+        caption.setVisibility(VISIBLE);
         caption.setText(describe(name, index, total));
         Glide.with(this).clear(image);
         final int target = Math.max(ResUtil.getScreenWidth(), ResUtil.getScreenHeight());
@@ -92,6 +93,33 @@ public class PictureView extends FrameLayout {
             public void onError(String reason) {
                 progress.setVisibility(GONE);
                 caption.setText(R.string.picture_viewer_error);
+            }
+        });
+    }
+
+    /**
+     * 绑定一张「封面」：与 {@link #bind} 同一条取图链路，但不带「第 x / y 张」计数。
+     *
+     * <p>播放页小窗在小说/漫画线路上显示作品封面时用这个：那是封面不是图集里的一页，
+     * 标上页码会让人以为能翻。
+     */
+    public void bindCover(String url, Map<String, String> headers, String name) {
+        showLoading();
+        caption.setText(TextUtils.isEmpty(name) ? "" : name);
+        caption.setVisibility(TextUtils.isEmpty(name) ? GONE : VISIBLE);
+        Glide.with(this).clear(image);
+        final int target = Math.max(ResUtil.getScreenWidth(), ResUtil.getScreenHeight());
+        PictureLoader.load(url, headers, target, image, new PictureLoader.Callback() {
+            @Override
+            public void onSuccess(android.graphics.Bitmap bitmap) {
+                progress.setVisibility(GONE);
+                image.setImageBitmap(bitmap);
+            }
+
+            @Override
+            public void onError(String reason) {
+                progress.setVisibility(GONE);
+                // 封面取不到不报错文案：小窗还在下面露着播放器，一行红色英文比没有图更吵。
             }
         });
     }

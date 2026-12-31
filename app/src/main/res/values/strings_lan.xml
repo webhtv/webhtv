@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="lan_pairing_entry">局域网控制授权</string>
+    <string name="lan_free_toggle">免授权访问（任意设备一律放行）</string>
     <string name="lan_pairing_disabled">接收已关闭</string>
+    <string name="lan_free_active">免授权访问</string>
     <string name="lan_pairing_enabled">接收已开启 · 已配对 %1$d 台</string>
     <string name="lan_pairing_not_ready">安全接收尚未就绪 · 已配对 %1$d 台</string>
     <string name="lan_pairing_policy">仅已配对设备可通过安全连接控制本机，读写文件、消息与管理端同样只对已配对设备开放。关闭接收不影响设备发现。</string>
@@ -9,6 +11,13 @@
     <string name="lan_pairing_loading">正在读取局域网授权…</string>
     <string name="lan_pairing_preparing">安全接收尚未就绪。请稍后重试生成配对码。</string>
     <string name="lan_pairing_new_code">生成配对码</string>
+    <string name="lan_pairing_pair_device">发起配对</string>
+    <string name="lan_pairing_pair_scanning">正在扫描同一局域网内的设备…</string>
+    <string name="lan_pairing_pair_pick">选择要发起配对的设备</string>
+    <string name="lan_pairing_pair_no_device">没有发现可配对的设备。请确认对方已开启局域网控制接收、与本次操作在同一局域网，并且还没有配对过。</string>
+    <string name="lan_pairing_pair_done">配对完成，现在可以正常控制了。</string>
+    <string name="lan_pairing_dlna_not_needed">这台是 DLNA 设备，不需要配对；直接在投屏里选它即可。</string>
+    <string name="lan_pairing_pair_unavailable">当前版本无法打开设备列表，请重试。</string>
     <string name="lan_pairing_code">配对码：%1$s（2 分钟内有效，只能使用一次）</string>
     <string name="lan_pairing_fingerprint">接收端证书指纹（SHA-256）：\n%1$s</string>
     <string name="lan_pairing_manage">管理已配对设备（%1$d）</string>

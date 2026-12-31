@@ -55,6 +55,8 @@ public final class LanAccess {
         // 这些来源在设备上只可能是本机自己，不需要配对，也不受接收开关影响。
         String address = session.getRemoteIpAddress();
         if (isLocalOrigin(address)) return null;
+        // 免授权开关开着：本机之外照样放行，不看是否配对、也不要求带凭据。
+        if (com.fongmi.android.tv.setting.Setting.isLanFreeAccess()) return null;
         LanPairingController controller = LanPeers.get();
         if (!controller.isEnabled()) return LanActionGate.decide(LanPeerAuthorization.Decision.DISABLED);
         String device = LanActionGate.header(session.getHeaders(), LanActionGate.HEADER_DEVICE);

@@ -10,6 +10,7 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.utils.Task;
+import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Prefers;
 import com.google.gson.reflect.TypeToken;
 
@@ -49,8 +50,9 @@ public class SiteHealthStore {
 
     public static void recordSearch(Site site, boolean success, int count, long cost, String error) {
         if (skip(site)) return;
+        Health traced;
         synchronized (SiteHealthStore.class) {
-            Health health = get(site.getKey());
+            Health health = traced = get(site.getKey());
             health.updatedAt = System.currentTimeMillis();
             health.lastSearchCost = Math.max(0, cost);
             health.lastSearchCount = Math.max(0, count);
@@ -70,12 +72,14 @@ public class SiteHealthStore {
             }
             markDirty();
         }
+        trace("SEARCH", site.getKey(), success, traced);
     }
 
     public static void recordDetail(String key, boolean success, long cost, String error) {
         if (skip(key)) return;
+        Health traced;
         synchronized (SiteHealthStore.class) {
-            Health health = get(key);
+            Health health = traced = get(key);
             health.updatedAt = System.currentTimeMillis();
             health.lastDetailCost = Math.max(0, cost);
             if (success) {
@@ -89,12 +93,14 @@ public class SiteHealthStore {
             }
             markDirty();
         }
+        trace("DETAIL", key, success, traced);
     }
 
     public static void recordParse(String key, boolean success, long cost, String error) {
         if (skip(key)) return;
+        Health traced;
         synchronized (SiteHealthStore.class) {
-            Health health = get(key);
+            Health health = traced = get(key);
             health.updatedAt = System.currentTimeMillis();
             health.lastParseCost = Math.max(0, cost);
             if (success) {
@@ -108,22 +114,26 @@ public class SiteHealthStore {
             }
             markDirty();
         }
+        trace("PARSE", key, success, traced);
     }
 
     public static void recordPlayAttempt(String key) {
         if (skip(key)) return;
+        Health traced;
         synchronized (SiteHealthStore.class) {
-            Health health = get(key);
+            Health health = traced = get(key);
             health.playAttempts++;
             health.updatedAt = System.currentTimeMillis();
             markDirty();
         }
+        trace("PLAY_ATTEMPT", key, false, traced);
     }
 
     public static void recordPlay(String key, boolean success, String error) {
         if (skip(key)) return;
+        Health traced;
         synchronized (SiteHealthStore.class) {
-            Health health = get(key);
+            Health health = traced = get(key);
             health.updatedAt = System.currentTimeMillis();
             if (success) {
                 health.playSuccess++;
@@ -136,12 +146,60 @@ public class SiteHealthStore {
             }
             markDirty();
         }
+        trace("PLAY", key, success, traced);
+    }
+
+    /**
+     * 阅读类源「能正常阅读」也算一次可用（记成播放成功）。
+     *
+     * <p>这类源本身不进视频播放器：正文由阅读器接管，首帧永远不会来，playSuccess 一直是 0；
+     * 而失败在打分里是 ×5 权重（{@code Health.score()}），一次播放失败就能把分数压到 -20 以下，
+     * 于是「明明能读」的源在站点列表里永远是红点、且永远不会自愈。
+     *
+     * <p>只按站名收口：站名含「小说」或「阅读」才记，视频/漫画/图文源的颜色判定与原来完全一致。
+     * 取证点在「正文真的到手」的两处入口（原生阅读预览、书架阅读器首章）。
+     */
+    public static void recordSiteRead(String siteKey) {
+        if (skip(siteKey)) return;
+        if (!isReadSite(siteKey)) return;
+        recordPlay(siteKey, true, "");
+    }
+
+    /**
+     * 漫画源「能浏览漫画」也算一次可用（记成播放成功）。
+     *
+     * <p>漫画同样不进视频播放器：内容是一串图片地址，交给看图/漫画阅读器接管，首帧永远等不到。
+     * 这里**不看站名**（漫画源叫什么都有），但证据只认「漫画阅读器真把这一话渲染出来了」——
+     * 「图集地址到手」不算：地址后面挂着 {@code @js=} 解密脚本，解密失败就是一堆白图。
+     */
+    public static void recordComicRead(String siteKey) {
+        if (skip(siteKey)) return;
+        SpiderDebug.log("health", "漫画可读证据 key=%s", siteKey);
+        recordPlay(siteKey, true, "");
+    }
+
+    /**
+     * 站名里带「小说」「阅读」就按阅读类源看待。
+     *
+     * <p>两个名字都看：配置里的 {@code name} 与用户重命名后的 {@code displayName}，
+     * 任一命中即算——只认一个的话，用户在站点列表里改过名字的源就漏掉了。
+     */
+    public static boolean isReadSite(String siteKey) {
+        if (TextUtils.isEmpty(siteKey)) return false;
+        Site site = VodConfig.get().getSite(siteKey);
+        String raw = site.getName();
+        String display = site.getDisplayName();
+        boolean read = raw.contains("小说") || raw.contains("阅读")
+                || display.contains("小说") || display.contains("阅读");
+        SpiderDebug.log("health", "阅读类源判定 key=%s name=%s 显示名=%s 阅读=%b", siteKey, raw, display, read);
+        return read;
     }
 
     private static void recordProtocol(String key, ProtocolStage stage, boolean success, int count, long cost, String error) {
         if (skip(key)) return;
+        Health traced;
         synchronized (SiteHealthStore.class) {
-            Health health = get(key);
+            Health health = traced = get(key);
             health.updatedAt = System.currentTimeMillis();
             boolean home = stage == ProtocolStage.HOME;
             if (home) {
@@ -181,6 +239,7 @@ public class SiteHealthStore {
             }
             markDirty();
         }
+        trace(stage.name(), key, success, traced);
     }
 
     private enum ProtocolStage { HOME, CATEGORY }
@@ -248,10 +307,39 @@ public class SiteHealthStore {
 
     public static int getColor(Site site) {
         Status status = getStatus(site);
+        // 只在「不是绿的」时候出诊断：站点列表逐项绑定会刷屏，绿点没有可查的东西。
+        if (status != Status.GOOD && SpiderDebug.isEnabled()) {
+            String key = site == null ? "" : site.getKey();
+            Health health = TextUtils.isEmpty(key) ? null : find(key);
+            SpiderDebug.log("health", "取色 site=%s status=%s %s", key, status, health == null ? "样本=无" : describe(key, health));
+        }
         if (status == Status.GOOD) return COLOR_GOOD;
         if (status == Status.WARN) return COLOR_WARN;
         if (status == Status.BAD) return COLOR_BAD;
         return COLOR_UNKNOWN;
+    }
+
+    /** 每条健康记录落一条快照，用来回答「这个源为什么红/黄」——计数、分数、判据都摊开写。 */
+    private static void trace(String stage, String key, boolean ok, Health health) {
+        if (health == null || !SpiderDebug.isEnabled()) return;
+        SpiderDebug.log("health", "记录 stage=%s key=%s ok=%b %s", stage, key, ok, describe(key, health));
+    }
+
+    private static String describe(String siteKey, Health health) {
+        double adPenalty = calculateAdPenalty(siteKey);
+        int success = health.homeSuccess + health.categorySuccess + health.searchSuccess + health.detailSuccess * 2 + health.playSuccess * 5;
+        int fail = health.homeFail + health.categoryFail + health.searchFail + health.detailFail * 2 + health.playFail * 5;
+        return String.format(Locale.ROOT,
+                "score=%.2f adPenalty=%.2f status=%s 权重(成功=%d 失败=%d) home=%d/%d空%d 耗时%dms cat=%d/%d空%d 耗时%dms search=%d/%d(末次条数%d 耗时%dms) detail=%d/%d 耗时%dms parse=%d/%d 耗时%dms play=%d/%d 尝试%d homeErr=%s catErr=%s searchErr=%s detailErr=%s parseErr=%s playErr=%s",
+                health.score() - adPenalty, adPenalty, health.status(adPenalty), success, fail,
+                health.homeSuccess, health.homeFail, health.homeEmpty, health.lastHomeCost,
+                health.categorySuccess, health.categoryFail, health.categoryEmpty, health.lastCategoryCost,
+                health.searchSuccess, health.searchFail, health.lastSearchCount, health.lastSearchCost,
+                health.detailSuccess, health.detailFail, health.lastDetailCost,
+                health.parseSuccess, health.parseFail, health.lastParseCost,
+                health.playSuccess, health.playFail, health.playAttempts,
+                health.lastHomeError, health.lastCategoryError, health.lastSearchError,
+                health.lastDetailError, health.lastParseError, health.lastPlayError);
     }
 
     public static void flush() {

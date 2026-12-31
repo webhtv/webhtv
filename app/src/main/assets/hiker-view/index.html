@@ -26,10 +26,9 @@
             <div id="g-title" class="bar-title">第 1 / 1 张</div>
             <div id="g-close" class="bar-close focusable" role="button" aria-label="关闭">×</div>
         </div>
-        <div class="stage">
-            <div class="nav left" data-dir="-1"></div>
-            <img id="g-img" alt="">
-            <div class="nav right" data-dir="1"></div>
+        <!-- 连环画式看图：所有图按宽度铺满、上下首尾相接地排成一列，竖向连续滚动（与本体看图列表一致） -->
+        <div id="g-stage" class="stage">
+            <div id="g-list"></div>
         </div>
     </section>
     <section id="reader" class="hidden">

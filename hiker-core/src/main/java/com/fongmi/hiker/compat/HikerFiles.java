@@ -11,8 +11,13 @@ import java.nio.file.Files;
 /**
  * hiker://files 虚拟路径的真实落点。
  *
- * <p>hiker 原实现落在 App 外部私有目录的 <root>/rules/files/；这里同构映射到
- * HikerEnv.rulesRoot()/files/，所以小程序包解包后的 js/资源直接可用。
+ * <p>本体 {@code hiker://files/<x>} 落在 {@code rootDir/<x>}；这里同构映射到
+ * {@code HikerEnv.filesRoot()/<x>}（即 {@code <hiker 根>/files/<x>}），所以规则写的
+ * {@code hiker://files/rules/xxx/y.js} 与小程序包解包后的 js/资源都在这棵树下。
+ *
+ * <p>注意分区：{@code rules/files} 是规则私有区（本体 JSEngine.getFilesDir 就在这里），
+ * 公开区与私有区必须在同一棵树下但不同子目录，否则 JSEngine 的「私有区不许公开读写」守卫
+ * 会把整片 hiker://files 都判成私有区（规则公开写全部被静默丢弃）。
  */
 public final class HikerFiles {
 

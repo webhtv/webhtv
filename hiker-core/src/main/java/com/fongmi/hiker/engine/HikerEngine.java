@@ -5,6 +5,8 @@ import android.text.TextUtils;
 
 import com.fongmi.hiker.compat.HikerEnv;
 import com.fongmi.hiker.compat.HikerLog;
+import com.fongmi.hiker.model.MovieRule;
+import com.fongmi.hiker.service.parser.CommonParser;
 import com.fongmi.hiker.service.parser.HomeParser;
 import com.fongmi.hiker.service.parser.JSEngine;
 import com.fongmi.hiker.service.parser.HttpHelper;
@@ -14,7 +16,12 @@ import com.fongmi.hiker.ui.home.enums.HomeActionEnum;
 import com.fongmi.hiker.ui.home.model.ArticleList;
 import com.fongmi.hiker.ui.home.model.ArticleListPageRule;
 import com.fongmi.hiker.ui.home.model.ArticleListRule;
+import com.fongmi.hiker.utils.HttpParser;
 import com.fongmi.hiker.utils.StringUtil;
+
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -68,6 +75,33 @@ public final class HikerEngine {
     private HikerEngine() {
     }
 
+    /**
+     * 规则在首页返回体里自己声明的 {@code class}/{@code filters}，原样留给宿主。
+     *
+     * <p>海阔手册的分类结果是一个对象：{@code {"class":[…],"filters":{…},"data":[…]}}。宿主以前
+     * 只取 {@code data}，把 {@code class} 与 {@code filters} 丢掉、再从条目里的 chip 行倒推，
+     * 于是「顶部标签」和「筛选条」永远不是规则给的那一份——规则已经把每个分类的筛选项写好了，
+     * 倒推出来的自然对不上。这里把整份对象留一份，由宿主优先使用，规则没给时才回退到倒推。
+     */
+    private static volatile String declaredHomeJson;
+
+    /** 记录本次首页规则声明了什么（{@code callBackHomePage} 里调用）。 */
+    public static void setDeclaredHome(com.alibaba.fastjson.JSONObject value) {
+        declaredHomeJson = value == null ? null : value.toJSONString();
+    }
+
+    /**
+     * 取走并清空上一次记录，避免把上一页的分类/筛选带到下一次请求；没有声明返回 {@code null}。
+     *
+     * <p>交接给宿主的是一段 JSON 文本，不是解析后的对象：hiker-core 用 fastjson，宿主模块用
+     * {@code org.json}，两边对象不通用；同时也避免把跨模块的对象生命周期绑在核心引擎上。
+     */
+    public static String takeDeclaredHome() {
+        String value = declaredHomeJson;
+        declaredHomeJson = null;
+        return value;
+    }
+
     public static void init(Context context) {
         HikerEnv.init(context);
     }
@@ -93,6 +127,36 @@ public final class HikerEngine {
         }
     }
 
+    /**
+     * 进站初始化：把这条规则写在变量表里的运行期状态清掉（页码、当前分类、当前线路…）。
+     *
+     * <p>本体这些变量只在内存里（{@code varMap} 是引擎单例的 HashMap），进程一重启就没了，所以每次
+     * 打开小程序都从第 1 页、默认分类开始。宿主是长进程，不清的话重进站点会直接落到上次翻到的深页，
+     * 而那一页通常不带分类行，顶部标签就整条消失（原生列表和海阔视图一起）。
+     */
+    public static void resetRuleVars(ArticleListRule rule) {
+        if (rule == null || StringUtil.isEmpty(rule.getTitle())) return;
+        try {
+            JSEngine.getInstance().clearRuleVars(rule.getTitle());
+        } catch (Throwable e) {
+            HikerLog.w("resetRuleVars 失败 %s：%s", rule.getTitle(), e.getMessage());
+        }
+    }
+
+    /**
+     * 新窗口初始化：清掉页面变量（{@code putVar/getVar}）。
+     *
+     * <p>与 {@link #resetRuleVars} 配套：那一份清的是小程序变量（{@code putMyVar}），这一份清的是
+     * 页面变量。本体两者都挂在窗口上，窗口关了都没了；宿主只有一张进程级变量表，进站/开新页时要分别清。
+     */
+    public static void resetPageVars() {
+        try {
+            JSEngine.getInstance().resetPageVars();
+        } catch (Throwable e) {
+            HikerLog.w("resetPageVars 失败：%s", e.getMessage());
+        }
+    }
+
     private static List<ArticleList> parse(ArticleListRule rule, String url, String findRule, String type) {
         boolean search = "search".equals(type);
         List<ArticleList> empty = new ArrayList<>();
@@ -103,6 +167,8 @@ public final class HikerEngine {
         // 替换后的地址继续传下去，页面脚本里的 MY_URL / MY_HOME 拿到的也是替换后地址。
         // 这里照此处理；fetch() 里那次替换对已替换过的地址不会再命中（old 已不在串里），是幂等的兜底。
         if (StringUtil.isNotEmpty(rule.getProxy())) target = proxyUrl(target, rule.getProxy());
+        // 地址上的 .js: 先算出来再往下走：页面脚本里的 MY_URL / 详情页拼接 / 缓存键都该是算完的真地址
+        target = evalUrlScript(target, rule);
         // hiker 里「首页由子规则拼出来」的规则（url=hiker://empty##…）根本不需要网络：
         // 它们靠 find_rule 里的 request('hiker://page/xx') 读 pages 表，抓不到 html 也必须继续解析。
         // 新页面开始解析：上一页绑定的定时任务全部作废（手册：任务绑定当前显示页面）
@@ -136,7 +202,7 @@ public final class HikerEngine {
         HikerLog.d("%s start id=%s jsRule=%s page=%d paramsLen=%d htmlLen=%d", type, rule.getTitle(),
                 StringUtil.isEmpty(findRule) ? "" : findRule.substring(0, Math.min(24, findRule.length())),
                 rule.getPage(), rule.getParams() == null ? 0 : rule.getParams().length(), html.length());
-        if (jsRule) return runPageJs(search, target, rule, findRule, html);
+        if (jsRule) return runPageJs(search, target, rule, findRule, html, localOnly);
 
         final CountDownLatch latch = new CountDownLatch(1);
         final List<ArticleList> holder = new ArrayList<>();
@@ -169,17 +235,43 @@ public final class HikerEngine {
     }
 
     /** 页面 JS 解析（首页/搜索共用一个回调；两者的差别只在 MY_TYPE 与 MY_KEYWORD 注入）。 */
-    private static List<ArticleList> runPageJs(boolean search, String target, ArticleListRule rule, String findRule, String html) {
+    private static List<ArticleList> runPageJs(boolean search, String target, ArticleListRule rule, String findRule,
+                                              String html, boolean localOnly) {
         List<ArticleList> result = new ArrayList<>();
+        String curTarget = target;
+        String curFind = findRule;
+        String curHtml = html;
         // 手册里 refreshPage 就是「重算本页」：宿主没有那个界面可以重刷，等价做法是把这次页面脚本
         // 立即再跑一遍（规则常在第一轮取 cookie / 打时间戳，第二轮才出列表）。最多补两轮，防死循环。
         for (int round = 0; round <= MAX_REFRESH_RERUN; round++) {
-            result = runPageJsOnce(search, target, rule, findRule, html, round);
+            result = runPageJsOnce(search, curTarget, rule, curFind, curHtml, round);
             if (!result.isEmpty()) return result;
             if (!lastRunRefreshed) return result;
             HikerLog.d("%s页面脚本调用 refreshPage，重跑第 %d 次 rule=%s", search ? "搜索" : "首页", round + 1, rule.getTitle());
+            // refreshPage 之前脚本常已把 MY_RULE 改成了另一页（换分类/换「这一期」，8.83 里那是活对象）：
+            // 重跑必须按改后的规则重算地址与解析脚本，否则拿旧 html 再跑一遍只会原样再空一遍。
+            // 搜索的重跑仍用搜索那段的脚本与地址（规则对象上的 url/find_rule 是首页那一套，不能串过来）。
+            String nextFind = search || StringUtil.isEmpty(rule.getFind_rule()) ? curFind : rule.getFind_rule();
+            String nextTarget = search ? curTarget : nextPageTarget(rule, curTarget);
+            if (!TextUtils.equals(nextTarget, curTarget)) {
+                boolean pseudo = isPseudoPageUrl(nextTarget);
+                curHtml = localOnly || pseudo ? "" : fetch(rule, nextTarget);
+                HikerLog.d("%s refreshPage 后按规则新地址重新取页 rule=%s url=%s htmlLen=%d",
+                        search ? "搜索" : "首页", rule.getTitle(), nextTarget, curHtml.length());
+                curTarget = nextTarget;
+            }
+            curFind = nextFind;
         }
         return result;
+    }
+
+    /** refreshPage 重跑用的地址：规则对象上的 url 经 proxy / {@code .js:} 处理，空则沿用原地址。 */
+    private static String nextPageTarget(ArticleListRule rule, String fallback) {
+        String url = rule == null ? "" : rule.getUrl();
+        if (StringUtil.isEmpty(url)) return fallback;
+        if (StringUtil.isNotEmpty(rule.getProxy())) url = proxyUrl(url, rule.getProxy());
+        url = evalUrlScript(url, rule);
+        return StringUtil.isEmpty(url) ? fallback : url;
     }
 
     /** 上一轮页面脚本是不是靠 refreshPage 提前结束的（而不是正常回调了空列表）。 */
@@ -287,6 +379,9 @@ public final class HikerEngine {
      * 这里按 {@link com.fongmi.hiker.constants.UAEnum} 换成正真的 UA，auto 不带头。
      */
     public static String fetch(ArticleListRule rule, String url) {
+        // 手册「url链接用JS处理」：地址本身可以挂 .js: 表达式，真正要抓的地址是脚本的返回值。
+        // 必须先算地址再谈别的：算出来的地址才是要抓的那一张页，缓存键也要按它算。
+        url = evalUrlScript(url, rule);
         String ua = com.fongmi.hiker.constants.UAEnum.getByCode(rule.getUa()).getContent();
         // 海阔 ArticleListModel/SearchModel：抓取前先按规则 proxy 表改写地址（镜像域名替换）
         if (rule != null && StringUtil.isNotEmpty(rule.getProxy())) {
@@ -316,7 +411,7 @@ public final class HikerEngine {
      */
     private static String fetchText(String url, ArticleListRule rule) {
         if (TextUtils.isEmpty(url)) return "";
-        String target = url;
+        String target = evalUrlScript(url, rule);
         Map<String, Object> op = new HashMap<>();
         try {
             Map<String, String> headers = new HashMap<>();
@@ -333,7 +428,7 @@ public final class HikerEngine {
         }
         long start = System.currentTimeMillis();
         try {
-            String text = HttpHelper.fetch(target, op, null, (path, toHex) -> false);
+            String text = HttpHelper.fetch(target, op, null, (path, toHex, stream) -> false);
             HikerLog.d("fetchText url=%s len=%d cost=%dms", target, text == null ? 0 : text.length(), System.currentTimeMillis() - start);
             return text == null ? "" : text;
         } catch (Throwable e) {
@@ -357,14 +452,14 @@ public final class HikerEngine {
         }
         long start = System.currentTimeMillis();
         HikerLog.d("fetch start url=%s ua=%s", url, StringUtil.isEmpty(ua) ? "auto" : rule.getUa());
-        String html = HttpHelper.fetch(url, op, null, (path, toHex) -> false);
+        String html = HttpHelper.fetch(url, op, null, (path, toHex, stream) -> false);
         HikerLog.d("fetch done url=%s len=%d cost=%dms", url, html == null ? 0 : html.length(), System.currentTimeMillis() - start);
         return html;
     }
 
     /** 页面按 WebView 载入取源码（webview:// 前缀），失败不抛异常，返回空串交给调用方按“没抓到页面”处理。 */
     private static String fetchByWebView(ArticleListRule rule, String raw) {
-        String target = stripLinkOptions(raw);
+        String target = stripLinkOptions(evalUrlScript(raw, rule));
         Map<String, String> headers = new HashMap<>();
         String ua = com.fongmi.hiker.constants.UAEnum.getByCode(rule.getUa()).getContent();
         if (StringUtil.isNotEmpty(ua)) headers.put("User-Agent", ua);
@@ -432,6 +527,35 @@ public final class HikerEngine {
      * {@code hiker://page/text#fullTheme#readTheme#}，通配只吃掉第一对（{@code #fullTheme#}），
      * 剩下 {@code textreadTheme#}，页面表里就再也找不到 {@code text} 这一页了。
      */
+    /**
+     * 宿主标记以外的那部分地址：{@code hiker://empty#noLoading##noRecordHistory#} → {@code hiker://empty}。
+     *
+     * <p>判「这条 chip 属于哪一层」时用：标记段是渲染指令，不代表「点它去哪一份页面」，
+     * 同一排 chip 的选中项与非选中项标记本来就不同，按原文比会把一整排劈成两层。
+     */
+    public static String stripPathTags(String path) {
+        return clearPathTag(path);
+    }
+
+    /**
+     * {@code hiker://empty} 后面挂的是不是「真正载荷」而不是宿主标记。
+     *
+     * <p>海阔里 {@code hiker://empty} 有两种语义，必须靠载荷分开：
+     * <ul>
+     *   <li>光壳 + 标记（{@code hiker://empty#noLoading##noHistory#}）：选中态 chip、占位按钮，
+     *       点了只重绘本页，不是内容；</li>
+     *   <li>伪地址承载详情参数（{@code hiker://empty##3669552}）：点它要打开详情页，
+     *       规则的 detail 脚本从 {@code MY_URL} 的 {@code ##} 后面取 id（17K小说 的书卡就是这样）。</li>
+     * </ul>
+     * 判据是「清掉已知标记后还剩不剩东西」，不看具体字符含义——标记表以外的都是载荷。
+     */
+    public static boolean isEmptyUrlPayload(String url) {
+        if (TextUtils.isEmpty(url) || !url.startsWith("hiker://empty")) return false;
+        String rest = clearPathTag(url).replaceFirst("^hiker://empty", "");
+        rest = rest.replaceAll("[#?&]", " ").trim();
+        return !rest.isEmpty();
+    }
+
     private static String clearPathTag(String path) {
         if (TextUtils.isEmpty(path)) return path;
         String out = path;
@@ -780,6 +904,16 @@ public final class HikerEngine {
      * 后续页面重算才读得到。{@code rule} 传 null 时退回旧行为（无规则变量域）。
      */
     public static String lazyRule(String js, String url, ArticleListRule rule) {
+        return lazyRule(js, url, rule, null);
+    }
+
+    /**
+     * 同 {@link #lazyRule(String, String, ArticleListRule)}，可另给 {@code MY_URL}：
+     * 点击脚本挂在 {@code hiker://empty#noLoading#} 这类伪地址上时，脚本里的 {@code pd(data, 规则)}
+     * 需要一个真实的站内根地址才拼得出封面地址（见 {@link JSEngine#evalJS(String, String, boolean, Object, String)}）。
+     * {@code url} 仍原样交给「动态解析」分支取页面，不受影响。
+     */
+    public static String lazyRule(String js, String url, ArticleListRule rule, String myUrl) {
         if (TextUtils.isEmpty(js)) return "";
         // 海阔的 $.lazyRule / URL 里的 @lazyRule= 生成的写法固定是 ".js:" + IIFE，
         // 手册里的 LazyRuleParser 也是先判 ".js:" 再判 "js:"，两处都要剥；
@@ -789,40 +923,16 @@ public final class HikerEngine {
             code = code.substring(4);
         } else if (code.startsWith("js:")) {
             code = code.substring(3);
-        } else if (code.startsWith("Text.js:")) {
-            // 手册里的 DOM 规则前缀：{@code Text.js:<表达式>} = 取 base 页面的正文当输入，
-            // 再把 <表达式> 当 JS 跑一遍（CommonParser.getUrl 的 Text 分支）。
-            // 站点用它把详情页 JSON 拼成播放地址，例如
-            // …/videoplay/123@lazyRule=Text.js:"http://x/index.m3u8?m3u8="+JSON.parse(input).rescont.videopath
-            // 只认 js:/.js: 的话这类地址一律解析成空 → 落到嗅探 → 播不了。
-            String expr = js.substring("Text.js:".length());
-            String text = fetchText(url, rule);
-            if (TextUtils.isEmpty(text)) {
-                HikerLog.e("lazyRule Text.js 取不到页面正文：%s", url);
-                return "";
-            }
-            try {
-                String result = JSEngine.getInstance().evalJS(expr, text, rule);
-                if (TextUtils.isEmpty(result) || "undefined".equalsIgnoreCase(result)) return "";
-                String out = result.trim();
-                // 规则里的写法常是 @lazyRule=Text.js:"…"+JSON.parse(input).x+";get;UTF-8;{…}"
-                // 末尾那个引号属于 JS 字符串的结尾，会跟着结果一起出来，不剥掉的话
-                // 地址末尾的 ;{头表} 解析不出来（getHeaders 要求以 } 结尾），播放器也认不出直链。
-                while (out.endsWith("\"") || out.endsWith("'")) out = out.substring(0, out.length() - 1).trim();
-                return out;
-            } catch (Throwable e) {
-                HikerLog.e("lazyRule Text.js 表达式执行失败：%s", e.getMessage());
-                return "";
-            }
-        } else if (code.startsWith("Text.") || code.startsWith("Html.") || code.contains(".js:")) {
-            // Text.xxx / Attr… 是 DOM 选择器规则，作用在网页节点上；宿主这里没有节点树，
-            // 只能记日志说明不支持，不要静默返回空让人以为站点坏了。
-            HikerLog.e("lazyRule 暂不支持这种规则前缀，已忽略：%s", js.length() > 60 ? js.substring(0, 60) : js);
-            return "";
+        } else {
+            // 8.83 LazyRuleParser.parse 只有这两条 JS 前缀，其余一律走「动态解析」：
+            // 取 base 页面源码，再把这一串当 DOM 规则逐层走到属性。原来宿主把所有非 js: 的
+            // 内容都塞进 JS 引擎，老规则写的 {@code body&&#video_img&&src} 会直接撞
+            // 「不允许的字符：#」→ 返回空 → 播放落到 WebView 嗅探（闻到广告/别的流）。
+            return dynamicParse(js, url, rule);
         }
         long started = System.currentTimeMillis();
         try {
-            String result = JSEngine.getInstance().evalJS(code, url == null ? "" : url, rule);
+            String result = JSEngine.getInstance().evalJS(code, url == null ? "" : url, true, rule, myUrl);
             long cost = System.currentTimeMillis() - started;
             if (cost >= 3000L) {
                 // 慢脚本是「点开转圈很久」的唯一线索：规则自己的网络请求都写在这段脚本里，
@@ -836,6 +946,118 @@ public final class HikerEngine {
         } catch (Throwable e) {
             HikerLog.e("lazyRule 执行失败（耗时 %dms，脚本 %s）：%s",
                     System.currentTimeMillis() - started, briefScript(code), describeError(e));
+            return "";
+        }
+    }
+
+    /**
+     * 8.83 手册「url链接用JS处理」：链接本身可以挂 {@code .js:} 表达式，
+     * 形如 {@code http://a.com/list.php?fy=**.js:input+'&&p=2'}，真正要抓的地址是脚本的返回值。
+     *
+     * <p>口径（与轻合集类规则自带的 {@code runCode} 一致，也就是本体实现）：以第一个 ASCII
+     * {@code ;} 切出「地址段」和「{@code ;method;charset;{头表}} 尾巴」，地址段里按第一个
+     * {@code .js:} 切成 {@code input} 与脚本，脚本返回值就是新地址；返回值里还挂着 {@code .js:}
+     * 就继续算（手册里的链式写法）。脚本内要写分号一律用全角 {@code ；；}——本体正是靠这个
+     * 规避与尾巴的冲突，所以「第一个 ASCII ; 就是尾巴起点」是安全口径。
+     *
+     * <p>不算的两种：没有 {@code .js:} 的地址；以及 {@code @lazyRule=}/{@code @rule=}/{@code @js=}
+     * 等后缀里出现的 {@code .js:}（那是取值脚本，归 {@link #lazyRule} 那套）。
+     */
+    public static String evalUrlScript(String url, ArticleListRule rule) {
+        if (TextUtils.isEmpty(url) || !url.contains(".js:")) return url;
+        int scriptAt = url.indexOf(".js:");
+        // 后缀范围内的 .js: 是取值脚本，不动
+        if (scriptAt > suffixStart(url)) return url;
+        int cut = url.indexOf(';');
+        String head = cut < 0 ? url : url.substring(0, cut);
+        String tail = cut < 0 ? "" : url.substring(cut);
+        if (!head.contains(".js:")) return url;
+        String current = head;
+        for (int round = 0; round < 5 && current.contains(".js:"); round++) {
+            int at = current.indexOf(".js:");
+            // 交给脚本的 input 要先去掉宿主标记：轻合集规则里的 indexUrl 是
+            // {@code JSON.parse(param.split('###')[1])}，标记不清掉就是 {@code #noHistory##noRecordHistory}
+            // 打头，split('###') 出来带一个前导 #，JSON.parse 直接爆（本体也是先 clearTag 再算地址）。
+            String input = clearPathTag(current.substring(0, at));
+            String code = current.substring(at + ".js:".length());
+            long started = System.currentTimeMillis();
+            String out = "";
+            try {
+                out = com.fongmi.hiker.service.parser.JSEngine.getInstance().evalJS(code, input, true, rule);
+            } catch (Throwable e) {
+                HikerLog.e("地址上的 .js: 执行失败（地址段 %s，脚本 %s）：%s",
+                        input, briefScript(code), describeError(e));
+            }
+            if (TextUtils.isEmpty(out) || "undefined".equalsIgnoreCase(out) || "null".equalsIgnoreCase(out)) {
+                // 算不出新地址就退回地址段本身：至少还是一个能请求的地址（带着脚本去抓必然是 404/残页）
+                HikerLog.w("地址上的 .js: 没有算出新地址，按地址段抓取 url=%s 脚本=%s", input, briefScript(code));
+                return input + tail;
+            }
+            HikerLog.d("地址上的 .js: %s → %s（%dms）", input, out.trim(), System.currentTimeMillis() - started);
+            current = out.trim();
+        }
+        return current + tail;
+    }
+
+    /**
+     * 8.83 {@code LazyRuleParser} 的「动态解析」分支：{@code @lazyRule=} 后面不是 {@code .js:}/{@code js:} 时，
+     * 先按 base 地址取一次页面源码，再把这串当 DOM 解析规则逐层走下去取属性。
+     *
+     * <p>本体 {@code LazyRuleParser.AnonymousClass1} 的写法（照抄，不另设口径）：
+     * <pre>
+     * HttpParser.parseSearchUrlForHtml(base)                       // base 里已含 ;code;charset;{头表}
+     * Document doc = Jsoup.parse(html)
+     * split = rule.split("&amp;&amp;")
+     * if (split.length != 1) e = CommonParser.getTrueElement(split[0], doc)
+     * for (i = 1; i &lt; split.length - 1; i++) e = CommonParser.getTrueElement(split[i], e)
+     * movieRule.baseUrl = getBaseUrl(base); movieRule.chapterUrl = base
+     * return CommonParser.getUrl(e, split[last], movieRule, base)
+     * </pre>
+     *
+     * <p>典型写法 {@code body&&#video_img&&src}（老版 5.x 规则沿用），最后一层还可能是
+     * {@code Text} / {@code Html} / {@code Attr…} / {@code xxx.js:表达式}，{@link CommonParser#getUrl}
+     * 已经照本体实现全了，这里不重复判一次。
+     */
+    private static String dynamicParse(String rule, String baseUrl, ArticleListRule ruleCtx) {
+        if (TextUtils.isEmpty(rule)) return "";
+        // 本体 LazyRuleParser.clearLazyTag：只摘 #noLoading#，其余标记交给 HttpParser 剥。
+        String pageUrl = baseUrl == null ? "" : baseUrl.replace("#noLoading#", "");
+        if (TextUtils.isEmpty(pageUrl)) {
+            HikerLog.e("lazyRule 动态解析没有 base 页面：%s", briefScript(rule));
+            return "";
+        }
+        long started = System.currentTimeMillis();
+        String html = fetchText(pageUrl, ruleCtx);
+        if (TextUtils.isEmpty(html)) {
+            HikerLog.e("lazyRule 动态解析取不到页面（耗时 %dms）：%s", System.currentTimeMillis() - started, briefScript(pageUrl));
+            return "";
+        }
+        try {
+            String realBase = HttpParser.getRealUrlFilterHeaders(pageUrl);
+            if (TextUtils.isEmpty(realBase)) realBase = pageUrl;
+            Document doc = Jsoup.parse(html);
+            String[] parts = rule.split("&&");
+            Element element = parts.length == 1 ? doc : CommonParser.getTrueElement(parts[0], doc);
+            for (int i = 1; i < parts.length - 1; i++) {
+                element = CommonParser.getTrueElement(parts[i], element);
+            }
+            MovieRule movieRule = new MovieRule();
+            movieRule.setBaseUrl(StringUtil.getBaseUrl(realBase));
+            movieRule.setChapterUrl(realBase);
+            String out = CommonParser.getUrl(element, parts[parts.length - 1], movieRule, realBase);
+            long cost = System.currentTimeMillis() - started;
+            if (TextUtils.isEmpty(out) || "null".equalsIgnoreCase(out)) {
+                HikerLog.e("lazyRule 动态解析没取到值（耗时 %dms，页面 %dB，规则 %s）",
+                        cost, html.length(), briefScript(rule));
+                return "";
+            }
+            HikerLog.d("lazyRule 动态解析 耗时 %dms 页面 %dB 规则 %s → %s",
+                    cost, html.length(), briefScript(rule), briefScript(out));
+            return out.trim();
+        } catch (Throwable e) {
+            // 规则本身写错（选择器断链、属性不存在）不能静默：这里是唯一能看清「动态解析为什么没出地址」的地方。
+            HikerLog.e("lazyRule 动态解析失败（耗时 %dms，规则 %s）：%s",
+                    System.currentTimeMillis() - started, briefScript(rule), describeError(e));
             return "";
         }
     }
@@ -873,9 +1095,14 @@ public final class HikerEngine {
         if (at < 0) return false;
         String base = url.substring(0, at);
         String ruleJs = url.substring(at + "@rule=".length());
-        // @rule= 这条脚本自己指向「一个页面」时，它渲染出来的就是一层列表（顺丰 的分类入口就是这样：
-        // hiker://empty##fypage@rule=js:$.require("hiker://page/video")），按目录处理。
-        if (ruleJs.contains("hiker://page/") || ruleJs.contains("fypage")) return true;
+        // 带分页语义的才是一层目录：脚本里出现 fypage，或地址本身就带 fypage（演员/标签/分类这类
+        // 「这个人的所有作品」页）。顺丰的分类入口就是 hiker://empty##fypage@rule=js:…
+        //
+        // 以前这里还认「脚本里出现 hiker://page/」，把「require 一个模块」当成了「渲染一层页面」：
+        // 凡是 `$.require('hiker://page/Apollo').videoParse(MY_URL)` 这种「取模块解析这一页」的写法
+        // 全被判成目录，点海报就多出一层二级列表（列表第一条又是它自己），详情永远进不去。
+        // hiker://page/ 只是模块存放路径，不是页面类型，不能当判据。
+        if (ruleJs.contains("fypage") || base.contains("fypage")) return true;
         // 只有一种写法能确定是「用参数进详情」：hiker://empty?<参数>@rule=…
         // 它没有页面地址，参数就是详情入参（4K影视 的 vod_id / bt 都是），@rule 是详情脚本。
         if (base.startsWith("hiker://empty?")) {

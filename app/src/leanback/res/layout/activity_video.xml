@@ -950,6 +950,42 @@
                     android:paddingEnd="24dp" />
             </HorizontalScrollView>
 
+            <!-- 相关作品（季）：源给了 vod_relates 才出现，位置在线路上方。
+                 超出一屏时右侧多一个「更多」格，点开整份网格显示。 -->
+            <androidx.appcompat.widget.LinearLayoutCompat
+                android:id="@+id/relateBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone"
+                tools:visibility="visible">
+
+                <androidx.leanback.widget.HorizontalGridView
+                    android:id="@+id/relate"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:paddingStart="24dp"
+                    android:paddingEnd="8dp" />
+
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/relateMore"
+                    android:layout_width="56dp"
+                    android:layout_height="56dp"
+                    android:layout_marginEnd="24dp"
+                    android:background="@drawable/selector_video_item"
+                    android:contentDescription="更多"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:padding="14dp"
+                    android:src="@drawable/ic_site_grid"
+                    android:visibility="gone" />
+            </androidx.appcompat.widget.LinearLayoutCompat>
+
             <!-- 线路选择 -->
             <androidx.leanback.widget.HorizontalGridView
                 android:id="@+id/flag"

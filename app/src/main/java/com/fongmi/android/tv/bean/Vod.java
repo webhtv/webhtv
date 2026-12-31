@@ -25,8 +25,10 @@ import org.simpleframework.xml.Root;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.IntStream;
 
 @Root(strict = false)
@@ -70,6 +72,15 @@ public class Vod implements Parcelable, Diffable<Vod> {
     private String vodPlayId;
     @SerializedName("vod_tag")
     private String vodTag;
+    /**
+     * 季/关联条目：格式与分类那套一致（{@code vod_id/vod_name/vod_tag/vod_remarks}）。
+     *
+     * <p>{@code vod_tag=folder} 的项是**二级目录**（进去再列一层），没有 folder 的项点了
+     * **就地重取详情**：同一详情页换片名/简介/线路/选集，不新开一页。
+     * 源不提供这个字段时列表为空，详情页与以前完全一样（季行不创建、不占焦点）。
+     */
+    @SerializedName("vod_relates")
+    private List<Vod> vodRelates;
     @SerializedName("action")
     private String action;
     @SerializedName("tmdb")
@@ -115,6 +126,7 @@ public class Vod implements Parcelable, Diffable<Vod> {
         this.cate = in.readParcelable(Cate.class.getClassLoader());
         this.style = in.readParcelable(Style.class.getClassLoader());
         this.vodFlags = in.createTypedArrayList(Flag.CREATOR);
+        this.vodRelates = in.createTypedArrayList(Vod.CREATOR);
         this.site = in.readParcelable(Site.class.getClassLoader());
     }
 
@@ -316,6 +328,15 @@ public class Vod implements Parcelable, Diffable<Vod> {
         return "folder".equals(getTag()) || getCate() != null;
     }
 
+    /** 季/关联条目；没有就是空表（详情页据此决定要不要画季行）。 */
+    public List<Vod> getRelates() {
+        return vodRelates == null ? new ArrayList<>() : vodRelates;
+    }
+
+    public void setRelates(List<Vod> relates) {
+        this.vodRelates = relates;
+    }
+
     public boolean isAction() {
         return !getAction().isEmpty();
     }
@@ -346,18 +367,33 @@ public class Vod implements Parcelable, Diffable<Vod> {
     public Vod setFlags() {
         String[] playUrls = getPlayUrl().split("\\$\\$\\$");
         String[] playFlags = getPlayFrom().split("\\$\\$\\$");
-        if (!getFlags().isEmpty()) for (Flag item : getFlags()) item.setEpisodes(item.getUrls());
-        else {
+        if (!getFlags().isEmpty()) {
+            // 只按 urls 表重建「地址表还在」的线路。urls 为空的是「剧集按需取」的占位线路
+            // （lazy_lines 挂上来的），它本来就没有地址表；用空串去重建会让 setEpisodes("")
+            // 给它塞一条空地址的「01」，占位线路就从「待取」变成「已有一条废集」，
+            // 切到它时宿主不再去取（见 HikerLazyFlag.needsFetch），点一下什么都不会发生。
+            for (Flag item : getFlags()) if (!TextUtils.isEmpty(item.getUrls())) item.setEpisodes(item.getUrls());
+        } else {
             IntStream.range(0, playFlags.length).filter(i -> !playFlags[i].trim().isEmpty() && i < playUrls.length && !TextUtils.isEmpty(playUrls[i])).mapToObj(i -> Flag.create(playFlags[i].trim(), playUrls[i])).forEach(getFlags()::add);
-            // 剧集按需取的线路（只有海阔这类规则会给 lazy_lines）：详情里先只挂线路名、剧集留空，
-            // 用户切到它时宿主再取一次。别的源没有这个字段，走的完全是上面那条老路。
-            if (lazyLines != null) for (String name : lazyLines) {
-                String flag = name == null ? "" : name.trim();
-                if (flag.isEmpty()) continue;
-                getFlags().add(Flag.create(flag));
-            }
         }
+        // 剧集按需取的线路（只有海阔这类规则会给 lazy_lines）：详情里先只挂线路名、剧集留空，
+        // 用户切到它时宿主再取一次。别的源没有这个字段，走的完全是上面那条老路。
+        // 单独一段、按名字去重：setFlags 会被调用多次（getVod 一次、SiteApi 再一次、缓存命中再一次），
+        // 挂在 if/else 里面就会出现「第一次调用时线路表已经建好 → 按需线路永远不挂」。
+        appendLazyFlags();
         return this;
+    }
+
+    /** 把 lazy_lines 里还没挂上去的线路名按「只给名字、剧集留空」补到线路表末尾（幂等）。 */
+    private void appendLazyFlags() {
+        if (lazyLines == null || lazyLines.isEmpty()) return;
+        Set<String> exists = new HashSet<>();
+        for (Flag item : getFlags()) if (item != null && !TextUtils.isEmpty(item.getFlag())) exists.add(item.getFlag().trim());
+        for (String name : lazyLines) {
+            String flag = name == null ? "" : name.trim();
+            if (flag.isEmpty() || !exists.add(flag)) continue;
+            getFlags().add(Flag.create(flag));
+        }
     }
 
     public Vod trans() {
@@ -419,6 +455,7 @@ public class Vod implements Parcelable, Diffable<Vod> {
         dest.writeParcelable(this.cate, flags);
         dest.writeParcelable(this.style, flags);
         dest.writeTypedList(this.vodFlags);
+        dest.writeTypedList(this.vodRelates);
         dest.writeParcelable(this.site, flags);
     }
 

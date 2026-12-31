@@ -69,13 +69,28 @@ public class HikerViewPanel extends FrameLayout implements HikerViewBridge.Host 
     /**
      * 同一张图（不是同一个站）短时间内的失败记忆时长。
      *
-     * <p>不按站拉黑：连不上多数是网络抖动或站点一时抽风，把整个站封掉等于替用户判了死刑，
-     * 而这个站其它图本来可能是好的。只记「这张图刚才没取到」，避免同一屏里反复重试同一张，
-     * 过了这段时间（或整页重载）照常再试。
+     * <p>这一层只记「这张图刚才没取到」，避免同一屏里反复重试同一张；过了这段时间（或整页重载）
+     * 照常再试。它不决定站点能否显示，真正的取舍由下面的站级熔断负责。
      */
     private static final long IMAGE_FAIL_TTL_MS = 45_000L;
     /** 同一张图最多试几轮（每轮内部还有一次重试）：挡住死链把并发槽占住。 */
     private static final int IMAGE_MAX_TRY = 2;
+    /**
+     * 站级熔断：同一个站连续这么多次「连都连不上」，判定为「从当前网络根本连不通这个站」。
+     *
+     * <p>此后这个站的图不再由宿主代取（代取意味着每张图先白等一整个 connect 超时，再交回
+     * WebView 重新请求一次，一屏 30 张图排队下来就是一分钟起步），直接交回 WebView 用浏览器
+     * 自己的连接栈取。它只决定「这一张要不要宿主代取」，不决定能不能显示——图仍然照常显示。
+     * 与 {@link #IMAGE_FAIL_TTL_MS} 的区别：那一条按图记，这一条按站记且有时限。
+     */
+    private static final int HOST_FAIL_TRIGGER = 2;
+    /** 站级熔断冷却时长：到期后重新给这个站一次代取机会（换网络、站点恢复都可能发生）。 */
+    private static final long HOST_COOLDOWN_MS = 60_000L;
+    /** 站级连续超时计数（host → {次数}）与冷却截止时刻（host → 解冻时间戳）。 */
+    private static final Map<String, int[]> HOST_TIMEOUTS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, Long> HOST_COOLDOWN = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 图片代取的连接超时。只覆盖连接阶段：连不上就该立刻交回 WebView，不在这里等网络。 */
+    private static final int CONNECT_TIMEOUT_SEC = 6;
     private static volatile OkHttpClient http;
 
     /**
@@ -93,7 +108,9 @@ public class HikerViewPanel extends FrameLayout implements HikerViewBridge.Host 
         synchronized (HikerViewPanel.class) {
             if (http == null) {
                 http = com.github.catvod.net.OkHttp.client().newBuilder()
-                        .connectTimeout(12, TimeUnit.SECONDS)
+                        // 图片这一层只是「顺手替 WebView 补个 UA/Referer 并缓存一份」，连不上时
+                        // WebView 自己还能取；所以连接阶段不留 12 秒：等这么久等于替浏览器把首屏拖死。
+                        .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
                         .readTimeout(20, TimeUnit.SECONDS)
                         // 图片站常见 302 换主机，宿主那份默认关着重定向，这里要放开
                         .followRedirects(true)
@@ -406,25 +423,7 @@ public class HikerViewPanel extends FrameLayout implements HikerViewBridge.Host 
      * 两条取图路径都走这里，免得同一套解密在两处各写一遍。解不出来返回 {@code null}，调用方回退密文。
      */
     public static byte[] decodePicBytes(String js, byte[] raw, Map<String, String> headers, String url) {
-        if (TextUtils.isEmpty(js) || raw == null) return null;
-        try {
-            Object out = com.fongmi.hiker.service.parser.JSEngine.getInstance()
-                    .decodeImage(js, new ByteArrayInputStream(raw), headers);
-            if (out instanceof InputStream) {
-                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-                byte[] chunk = new byte[8192];
-                int read;
-                while ((read = ((InputStream) out).read(chunk)) != -1) buffer.write(chunk, 0, read);
-                return buffer.size() > 0 ? buffer.toByteArray() : null;
-            }
-            if (out instanceof byte[]) return ((byte[]) out).length > 0 ? (byte[]) out : null;
-            SpiderDebug.log(TAG, "图片解密返回类型不认识 type=%s url=%s",
-                    out == null ? "null" : out.getClass().getSimpleName(), url);
-            return null;
-        } catch (Throwable e) {
-            SpiderDebug.log(TAG, "图片解密失败 url=%s err=%s", url, e.toString());
-            return null;
-        }
+        return com.fongmi.android.tv.utils.HikerPicDecode.decode(js, raw, headers, url);
     }
 
     private byte[] fetch(String url, String[] mimeOut, Map<String, String> extraHeaders) {
@@ -437,9 +436,14 @@ public class HikerViewPanel extends FrameLayout implements HikerViewBridge.Host 
      */
     private byte[] fetch(String url, String[] mimeOut, Map<String, String> extraHeaders, boolean allowCipher) {
         String host = hostOf(url);
-        // 只记这一张图：短时间内别重试同一张（避免一屏里反复撞同一张死链），
-        // 但绝不因为几张图取不到就把这个站拉黑——连不上可能就是网络抖动，
-        // 同一站别的图（甚至是同一张图过一会儿）都还能出。
+        // 站级熔断：这个站刚被判定为「连不通」，并且还在冷却期 —— 不再代取，直接交回 WebView。
+        // 这里返回 null 的语义是「这一张宿主不给字节」，WebView 会用自己的连接栈去请求，图照样显示。
+        if (hostInCooldown(host)) {
+            SpiderDebug.log(TAG, "hikerView 图片站在冷却中，本张直接交回 WebView host=%s url=%s", host, url);
+            return null;
+        }
+        // 只记这一张图：短时间内别重试同一张（避免一屏里反复撞同一张死链）。
+        // 这一层永远只针对单张图，不做任何站级判断；站不通由上面的限时熔断处理，两者互不替代。
         long[] fail = imageFails.get(url);
         if (fail != null) {
             long age = System.currentTimeMillis() - fail[0];
@@ -492,12 +496,17 @@ public class HikerViewPanel extends FrameLayout implements HikerViewBridge.Host 
                         continue;
                     }
                     imageFails.remove(url);
+                    hostRecovered(host);
                     return bytes;
                 } catch (Throwable e) {
                     last = e;
                     // 连都连不上（connect/read 超时）说明是整站连不通，不是单张图的问题：
-                    // 重试只会让后面排队的图再等一轮，直接把该站拉黑，剩下的全交回 WebView。
-                    if (e instanceof java.net.SocketTimeoutException) deadHost = true;
+                    // 这张不再重试，并把站级连续超时次数加一；连续几次都这样就把这个站熔断一段时间，
+                    // 剩下的图全部直接交回 WebView —— 不再一张一张地白等一整个 connect 超时。
+                    if (e instanceof java.net.SocketTimeoutException) {
+                        deadHost = true;
+                        hostTimedOut(host);
+                    }
                 }
             }
             long[] prev = imageFails.get(url);
@@ -515,6 +524,41 @@ public class HikerViewPanel extends FrameLayout implements HikerViewBridge.Host 
             return null;
         } finally {
             if (acquired) IMAGE_SLOTS.release();
+        }
+    }
+
+    /** 这个站是否处在熔断冷却期（冷却到期后就自动失效，不需要谁去清理）。 */
+    private static boolean hostInCooldown(String host) {
+        if (host.isEmpty()) return false;
+        Long until = HOST_COOLDOWN.get(host);
+        if (until == null) return false;
+        if (System.currentTimeMillis() < until) return true;
+        HOST_COOLDOWN.remove(host);
+        HOST_TIMEOUTS.remove(host);
+        return false;
+    }
+
+    /** 记一次站级连接超时；连续到阈値就把这个站熔断一段时间。 */
+    private static void hostTimedOut(String host) {
+        if (host.isEmpty()) return;
+        int[] box = HOST_TIMEOUTS.computeIfAbsent(host, key -> new int[1]);
+        int count;
+        synchronized (box) {
+            count = ++box[0];
+        }
+        if (count < HOST_FAIL_TRIGGER) return;
+        long until = System.currentTimeMillis() + HOST_COOLDOWN_MS;
+        HOST_COOLDOWN.put(host, until);
+        SpiderDebug.log(TAG, "hikerView 图片站熔断 host=%s 连续超时=%d 冷却=%dms 期间全部交回 WebView",
+                host, count, HOST_COOLDOWN_MS);
+    }
+
+    /** 这个站取到图了：把连续超时计数清零，并从熔断名单里移除。 */
+    private static void hostRecovered(String host) {
+        if (host.isEmpty()) return;
+        HOST_TIMEOUTS.remove(host);
+        if (HOST_COOLDOWN.remove(host) != null) {
+            SpiderDebug.log(TAG, "hikerView 图片站恢复 host=%s 恢复正常代取", host);
         }
     }
 
@@ -773,8 +817,13 @@ public class HikerViewPanel extends FrameLayout implements HikerViewBridge.Host 
     }
 
     @Override
-    public void onMediaHeaders(JSONObject header) {
-        Map<String, String> headers = new LinkedHashMap<>();
+    public void onRead(JSONObject launch) {
+        HikerViewBridge.Host host = listener == null ? null : listener.host();
+        if (host != null) host.onRead(launch);
+    }
+
+    @Override
+    public void onMediaHeaders(JSONObject header) {        Map<String, String> headers = new LinkedHashMap<>();
         if (header != null) {
             java.util.Iterator<String> it = header.keys();
             while (it.hasNext()) {

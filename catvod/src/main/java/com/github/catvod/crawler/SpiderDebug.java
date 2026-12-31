@@ -96,6 +96,19 @@ public class SpiderDebug {
     }
 
     /**
+     * 关键记录：标记为 critical 后不参与日志缓冲的普通淘汰（缓冲满时先淘汰普通条目），
+     * 导出日志时一定还在。用来留「失败原因」这类必须能事后取证的结论——
+     * 普通记录的保留窗口只覆盖最近十几秒，失败发生在用户抓日志之前就已经被冲掉了。
+     */
+    public static void critical(String tag, String msg, Object... args) {
+        if (TextUtils.isEmpty(msg)) return;
+        if (!DebugLogStore.acceptsTag(tag)) return;
+        String message = format(msg, args);
+        emit(tag, "[ERROR] ", message, true);
+        if (logcatMirror) Logger.t(safeTag(tag)).e(DiagnosticText.clean(message).text());
+    }
+
+    /**
      * 一条消息 = 一条记录，换行原样保留在消息里；只有整段贴上来超过 {@link #CHUNK_CHARS} 的
      * 大块内容（整页 HTML、整段 JSON）才按字数切成带编号的若干条。
      *
