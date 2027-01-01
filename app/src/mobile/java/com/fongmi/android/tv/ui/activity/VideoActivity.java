@@ -6598,6 +6598,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
                 mClock.setCallback(this);
                 if (mPendingKaraokeResult == null) mKaraokeResultShown = false;
                 recordPlayHealth(true, "");
+                hideError();
                 hideProgress();
                 checkControl();
                 refreshLyrics();
@@ -6618,6 +6619,7 @@ public class VideoActivity extends PlaybackActivity implements AudioMiniSession.
 
     @Override
     protected void onPlayingChanged(boolean isPlaying) {
+        if (isPlaying) hideError();
         updateAudioMiniPlayer();
         debugPlaybackControl("playingChanged=" + isPlaying);
         debugLyricsLoop("playingChanged=" + isPlaying, true);
