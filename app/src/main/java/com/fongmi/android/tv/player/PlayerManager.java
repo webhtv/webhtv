@@ -1397,6 +1397,8 @@ public class PlayerManager implements ParseCallback {
     }
 
     public String getDecodeText() {
+        if (player instanceof MpvPlayer mpv && mpv.isUsingRememberedTsSoftware())
+            return ResUtil.getStringArray(R.array.select_decode)[PlayerEngine.SOFT];
         return engine.getDecodeText();
     }
 
@@ -2198,14 +2200,23 @@ public class PlayerManager implements ParseCallback {
         if (engine != null) engine.restoreVideoTrack();
     }
 
-    public void toggleDecode() {
-        if (player instanceof MpvPlayer nativeMpv) nativeMpv.forgetTsRecovery();
+    private void beginManualDecodeSwitch(String reason, String key) {
+        // Only a manual restart of this auto-selected TS gets the normal network VOD window.
+        boolean tsVod = player instanceof MpvPlayer mpv && mpv.hasAutomaticallySelectedTsProgram()
+                && !timeshift.isActive() && spec != null && spec.getTimeshift() == null
+                && PlaybackStartupPolicy.isVodRequest(key) && key.equals(spec.getKey());
+        if (player instanceof MpvPlayer mpv) mpv.forgetTsRecovery();
         mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
+        beginPlaybackTrace(reason);
+        vodStartupPending = tsVod;
+    }
+
+    public void toggleDecode() {
+        beginManualDecodeSwitch("switch-decode", spec == null ? null : spec.getKey());
         int next = isHardDecode() ? PlayerEngine.SOFT : PlayerEngine.HARD;
         boolean resetVideoSurface = playerType == PlayerSetting.EXO && next == PlayerEngine.HARD;
         hardDecodeSwitchRetryArmed = next == PlayerEngine.HARD;
-        beginPlaybackTrace("switch-decode");
         engine.setDecode(next);
         if (engine instanceof ExoPlayerEngine exo) {
             exo.prepareFrameSchedulingForNextPlayback();
@@ -2303,11 +2314,8 @@ public class PlayerManager implements ParseCallback {
 
     public void switchDecode(PlaySpec freshSpec, long position, float speed, boolean repeat) {
         if (engine == null || player == null || freshSpec == null) return;
+        beginManualDecodeSwitch("switch-decode-fresh", freshSpec.getKey());
         timeshift.clear();
-        if (player instanceof MpvPlayer nativeMpv) nativeMpv.forgetTsRecovery();
-        mpvSoftwareFallback.manualSelection();
-        beginIjkRuntimeManualOverride();
-        beginPlaybackTrace("switch-decode-fresh");
         int next = isHardDecode() ? PlayerEngine.SOFT : PlayerEngine.HARD;
         boolean resetVideoSurface = playerType == PlayerSetting.EXO && next == PlayerEngine.HARD;
         boolean wasPlayWhenReady = player.getPlayWhenReady();
@@ -2332,11 +2340,8 @@ public class PlayerManager implements ParseCallback {
 
     public void switchDecode(Result result, String key, MediaMetadata metadata, boolean useParse, long position, float speed, boolean repeat) {
         if (engine == null || player == null || result == null || result.hasMsg() || result.getRealUrl().isEmpty()) return;
+        beginManualDecodeSwitch("switch-decode-result", key);
         timeshift.clear();
-        if (player instanceof MpvPlayer nativeMpv) nativeMpv.forgetTsRecovery();
-        mpvSoftwareFallback.manualSelection();
-        beginIjkRuntimeManualOverride();
-        beginPlaybackTrace("switch-decode-result");
         int next = isHardDecode() ? PlayerEngine.SOFT : PlayerEngine.HARD;
         boolean resetVideoSurface = playerType == PlayerSetting.EXO && next == PlayerEngine.HARD;
         boolean wasPlayWhenReady = player.getPlayWhenReady();

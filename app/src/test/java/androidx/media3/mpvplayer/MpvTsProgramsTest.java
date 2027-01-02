@@ -256,6 +256,25 @@ public class MpvTsProgramsTest {
         assertEquals("start=4.000", commands.get(1).get(4));
     }
 
+    @Test public void manualDecodeForgetKeepsCurrentFileOverrideUntilReplacement() throws Exception {
+        MpvTsRecovery.remember(ID, choice(), SystemClock.elapsedRealtime());
+        var player = openSample(63_685, 0, config().build());
+        player.bindTsRecovery(ID, null);
+        probeSample(player, SAMPLE);
+        player.eventPropertyNode("track-list", UNKNOWN_VIDEO);
+        assertOnlyLoad("edition=2,start=63.685,hwdec=no");
+        player.forgetTsRecovery();
+        assertFalse(MpvTsRecovery.matches(ID, choice(), SystemClock.elapsedRealtime()));
+        assertTrue(player.isUsingRememberedTsSoftware());
+        assertTrue(player.hasAutomaticallySelectedTsProgram());
+        var next = openSample(63_685, 0, config().build());
+        next.bindTsRecovery(ID, null);
+        probeSample(next, SAMPLE);
+        next.eventPropertyNode("track-list", UNKNOWN_VIDEO);
+        assertOnlyLoad("edition=2,start=63.685");
+        assertFalse(next.isUsingRememberedTsSoftware());
+    }
+
     @Test public void manualProgramChoiceForgetsRememberedSoftware() throws Exception {
         MpvTsRecovery.remember(ID, choice(), SystemClock.elapsedRealtime());
         var player = openSample(63_685, 0, config().build());
