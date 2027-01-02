@@ -73,6 +73,8 @@
     <string name="play_track_video">Video</string>
     <string name="play_track_disable_subtitle">Subtitle off</string>
     <string name="play_track_disable_secondary_subtitle">Secondary subtitle off</string>
+    <string name="play_ts_programs">Programs</string>
+    <string name="play_ts_program">Program %1$d  %2$s</string>
     <string name="play_track_secondary_subtitle">Secondary</string>
     <string name="play_track_primary_subtitle">Main</string>
     <string name="offset_text">Text offset</string>

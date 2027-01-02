@@ -71,6 +71,8 @@
     <string name="play_track_video">視軌</string>
     <string name="play_track_disable_subtitle">關閉字幕</string>
     <string name="play_track_disable_secondary_subtitle">關閉第二字幕</string>
+    <string name="play_ts_programs">節目</string>
+    <string name="play_ts_program">節目 %1$d  %2$s</string>
     <string name="play_track_secondary_subtitle">第二字幕</string>
     <string name="play_track_primary_subtitle">主字幕</string>
     <string name="offset_text">字幕偏移</string>

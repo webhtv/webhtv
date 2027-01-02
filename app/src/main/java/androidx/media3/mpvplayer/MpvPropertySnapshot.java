@@ -19,6 +19,8 @@ final class MpvPropertySnapshot {
     private final Map<String, Object> values = new HashMap<>();
     private TrackList tracks = TrackList.empty();
     private long generation;
+    private List<MpvTsPrograms.Program> programs = List.of();
+    private boolean programChosen;
     record DiagnosticValue(Object value, long generation, long updatedAtMs, String status) {}
     record DiagnosticSnapshot(long generation, Map<String, DiagnosticValue> values, Map<String, Integer> registrations,
                               TrackList tracks, boolean tracksObserved, long lateEvents, long nodeErrors) {}
@@ -142,6 +144,11 @@ final class MpvPropertySnapshot {
 
     synchronized void beginFile(long nextGeneration) {
         generation = nextGeneration;
+        programs = List.of();
+        programChosen = false;
+        values.remove("file-format");
+        values.remove("current-edition");
+        values.remove("seekable");
         tracks = TrackList.empty();
         // Option observations can stay unchanged across a new file. File data cannot.
         values.keySet().removeIf(key -> key.startsWith("current-tracks/")
@@ -156,7 +163,9 @@ final class MpvPropertySnapshot {
 
     synchronized boolean update(long eventGeneration, String property, Object value) {
         if (eventGeneration != generation) return false;
-        if (property.equals("track-list")) {
+        if (property.equals("edition-list")) {
+            programs = value instanceof String json ? MpvTsPrograms.parse(json) : List.of();
+        } else if (property.equals("track-list")) {
             tracks = value instanceof TrackList list ? list : TrackList.empty();
         } else if (value == null) {
             values.remove(property);
@@ -164,6 +173,25 @@ final class MpvPropertySnapshot {
             values.put(property, value);
         }
         return true;
+    }
+
+    synchronized List<MpvTsPrograms.Program> programs(long expectedGeneration) {
+        if (generation != expectedGeneration || !"mpegts".equals(values.get("file-format"))
+                || !Boolean.TRUE.equals(flag("seekable"))) return List.of();
+        Integer current = integer("current-edition");
+        return current != null && current >= 0 && current < programs.size() ? programs : List.of();
+    }
+
+    synchronized int autoProgram(long expectedGeneration) {
+        if (programChosen || programs(expectedGeneration).isEmpty()
+                || !"auto".equals(string("options/edition"))) return -1;
+        int index = MpvTsPrograms.alternative(programs, integer("current-edition"), tracks);
+        if (index >= 0) programChosen = true;
+        return index;
+    }
+
+    synchronized void noteProgramChoice() {
+        programChosen = true;
     }
 
     synchronized void acceptedWrite(String property, Object value) {
