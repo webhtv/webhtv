@@ -1401,7 +1401,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public boolean isHardDecode() {
-        return engine.isHard();
+        return engine.isHard() && !(player instanceof MpvPlayer mpv && mpv.isUsingRememberedTsSoftware());
     }
 
     public String getPlayerText() {
@@ -2199,9 +2199,10 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void toggleDecode() {
+        if (player instanceof MpvPlayer nativeMpv) nativeMpv.forgetTsRecovery();
         mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
-        int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
+        int next = isHardDecode() ? PlayerEngine.SOFT : PlayerEngine.HARD;
         boolean resetVideoSurface = playerType == PlayerSetting.EXO && next == PlayerEngine.HARD;
         hardDecodeSwitchRetryArmed = next == PlayerEngine.HARD;
         beginPlaybackTrace("switch-decode");
@@ -2303,10 +2304,11 @@ public class PlayerManager implements ParseCallback {
     public void switchDecode(PlaySpec freshSpec, long position, float speed, boolean repeat) {
         if (engine == null || player == null || freshSpec == null) return;
         timeshift.clear();
+        if (player instanceof MpvPlayer nativeMpv) nativeMpv.forgetTsRecovery();
         mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-fresh");
-        int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
+        int next = isHardDecode() ? PlayerEngine.SOFT : PlayerEngine.HARD;
         boolean resetVideoSurface = playerType == PlayerSetting.EXO && next == PlayerEngine.HARD;
         boolean wasPlayWhenReady = player.getPlayWhenReady();
         prepareSeq++;
@@ -2331,10 +2333,11 @@ public class PlayerManager implements ParseCallback {
     public void switchDecode(Result result, String key, MediaMetadata metadata, boolean useParse, long position, float speed, boolean repeat) {
         if (engine == null || player == null || result == null || result.hasMsg() || result.getRealUrl().isEmpty()) return;
         timeshift.clear();
+        if (player instanceof MpvPlayer nativeMpv) nativeMpv.forgetTsRecovery();
         mpvSoftwareFallback.manualSelection();
         beginIjkRuntimeManualOverride();
         beginPlaybackTrace("switch-decode-result");
-        int next = engine.isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD;
+        int next = isHardDecode() ? PlayerEngine.SOFT : PlayerEngine.HARD;
         boolean resetVideoSurface = playerType == PlayerSetting.EXO && next == PlayerEngine.HARD;
         boolean wasPlayWhenReady = player.getPlayWhenReady();
         prepareSeq++;
@@ -5715,6 +5718,12 @@ public class PlayerManager implements ParseCallback {
             callback.onReload(RELOAD_PREPARED_REFUSED);
             return true;
         }
+        boolean retryTsVod = "video-decode-software-once".equals(reason)
+                && player instanceof MpvPlayer previous && previous.hasAutomaticallySelectedTsProgram()
+                && !timeshift.isActive() && switchRefresh == null && PlaybackStartupPolicy.isVodRequest(spec.getKey());
+        MpvPlayer.TsRetry retry = retryTsVod ? ((MpvPlayer) player).tsRetry() : null;
+        long prepareTimeout = retryTsVod ? PlaybackStartupPolicy.prepareTimeoutMs(
+                Constant.TIMEOUT_PLAY, true, Uri.parse(spec.getUrl()).getScheme()) : Constant.TIMEOUT_PLAY;
         long position = MpvSoftwareFallbackPolicy.resumePositionMs(
                 player.getCurrentPosition(), pendingInitialStartPositionMs);
         pendingInitialStartPositionMs = C.TIME_UNSET;
@@ -5738,12 +5747,17 @@ public class PlayerManager implements ParseCallback {
         applyMpvAutoInitialControl();
         playbackTrace.mark(PlaybackTrace.Stage.PREPARE, "player=" + playerType + " decode=" + engine.getDecode() + " mpv-output=" + reason);
         if (SpiderDebug.isEnabled()) SpiderDebug.log("mpv-output", "rebuild reason=%s directOverride=%s position=%d play=%s speed=%s repeat=%s spec=%s", reason, effectiveSurfaceDirectOverride, position, wasPlayWhenReady, speed, repeat, debugSpec());
-        engine.start(spec.checkUa(), position, wasPlayWhenReady);
+        if (prepareTimeout != Constant.TIMEOUT_PLAY) {
+            vodStartupPending = true;
+            PlaybackTrace.log("mpv-ts", playbackTrace.current(), "action=software-prepare timeoutMs=%d", prepareTimeout);
+        }
+        if (retry != null) mpv.startTsRecovery(spec.checkUa(), position, wasPlayWhenReady, retry);
+        else engine.start(spec.checkUa(), position, wasPlayWhenReady);
         scheduleMpvAutoOutputEvaluation();
         startNativeAudioSession(wasPlayWhenReady);
         if (speed != 1f) setSpeed(speed);
         setRepeatOne(repeat);
-        App.post(runnable, Constant.TIMEOUT_PLAY);
+        if (prepareTimeout == Constant.TIMEOUT_PLAY || vodStartupPending) App.post(runnable, prepareTimeout);
         return true;
     }
 

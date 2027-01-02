@@ -92,6 +92,17 @@ public class Result implements Parcelable {
         this.auth = auth;
     }
 
+    // Ephemeral identity of the selected episode, never part of the serialized source result.
+    private transient String tsPlaybackSource;
+
+    public String getTsPlaybackSource() {
+        return tsPlaybackSource;
+    }
+
+    public void setTsPlaybackSource(String source) {
+        tsPlaybackSource = source;
+    }
+
     private transient com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata inputDiagnostics;
 
     public com.fongmi.android.tv.player.PlaybackInputDiagnostics.Metadata getInputDiagnostics() {

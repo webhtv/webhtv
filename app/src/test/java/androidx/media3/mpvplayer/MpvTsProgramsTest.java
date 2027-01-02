@@ -1,10 +1,12 @@
 package androidx.media3.mpvplayer;
 
 import android.app.Application;
+import android.os.SystemClock;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 
+import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -20,6 +22,11 @@ import static org.junit.Assert.*;
         shadows = {MpvHlsAdRecoveryTest.Native.class, MpvHlsAdRecoveryTest.Options.class,
                 MpvHlsAdRecoveryTest.Settings.class})
 public class MpvTsProgramsTest {
+    private static final String URI = "http://127.0.0.1:1234/sample.ts";
+    private static final String ID = MpvTsRecovery.identity(MpvTsRecovery.source("site", "line", "episode"),
+            "history", URI, null, "config");
+    private static final String OTHER_ID = MpvTsRecovery.identity(MpvTsRecovery.source("site", "other", "episode"),
+            "history", URI, null, "config");
     private static final String SAMPLE = """
             [{"id":0,"title":"J2 (h264)"},
              {"id":1,"title":"Interactive Information Channel (h264)"},
@@ -125,16 +132,24 @@ public class MpvTsProgramsTest {
         field.set(player, value);
     }
 
-    private static MpvPlayer loadSample(long positionMs, int result) throws Exception {
+    private static MpvPlayerConfig.Builder config() {
+        return MpvPlayerConfig.builder(RuntimeEnvironment.getApplication());
+    }
+
+    private static MpvPlayer openSample(long positionMs, int result, MpvPlayerConfig config) throws Exception {
         var context = RuntimeEnvironment.getApplication();
         com.github.catvod.Init.set(context);
         MpvHlsAdRecoveryTest.Native.commands.clear();
+        MpvHlsAdRecoveryTest.Native.writes.clear();
         MpvHlsAdRecoveryTest.Native.loadResult = result;
-        var player = new MpvPlayer(context, MpvPlayerConfig.builder(context).build());
-        String uri = "http://127.0.0.1:1234/sample.ts";
-        player.setMediaItem(MediaItem.fromUri(uri), positionMs);
+        var player = new MpvPlayer(context, config);
+        player.setMediaItem(MediaItem.fromUri(URI), positionMs);
         set(player, "initialized", true);
-        set(player, "currentPlayableUri", uri);
+        set(player, "currentPlayableUri", URI);
+        return player;
+    }
+
+    private static void probeSample(MpvPlayer player, String programs) throws Exception {
         set(player, "cachedDurationMs", 19_313_000L);
         set(player, "fileLoaded", true);
         set(player, "loadStarted", true);
@@ -143,9 +158,145 @@ public class MpvTsProgramsTest {
         player.eventProperty("seekable", true);
         player.eventProperty("current-edition", 0L);
         player.eventProperty("options/edition", "auto");
-        player.eventPropertyNode("edition-list", SAMPLE);
+        player.eventPropertyNode("edition-list", programs);
+    }
+
+    private static MpvPlayer loadSample(long positionMs, int result) throws Exception {
+        var player = openSample(positionMs, result, config().build());
+        probeSample(player, SAMPLE);
         player.eventPropertyNode("track-list", UNKNOWN_VIDEO);
         return player;
+    }
+
+    // Enter the actual first load after native initialization and surface setup.
+    private static void startPrepared(MpvPlayer player) throws Exception {
+        var field = MpvPlayer.class.getDeclaredField("mediaReplacementCoordinator");
+        field.setAccessible(true);
+        var coordinator = (MpvMediaReplacementCoordinator) field.get(player);
+        var start = MpvPlayer.class.getDeclaredMethod("startPreparedMedia", long.class);
+        start.setAccessible(true);
+        start.invoke(player, coordinator.generation());
+    }
+
+    private static MpvTsRecovery.Choice choice() {
+        return new MpvTsRecovery.Choice(2, MpvTsPrograms.parse(SAMPLE));
+    }
+
+    private static void assertOnlyLoad(String options) {
+        var commands = MpvHlsAdRecoveryTest.Native.commands;
+        assertEquals(1, commands.size());
+        assertEquals(List.of("loadfile", URI, "replace", "-1", options), commands.get(0));
+    }
+
+    @After public void forgetSample() {
+        MpvTsRecovery.forget(ID);
+        MpvTsRecovery.forget(OTHER_ID);
+    }
+
+    @Test public void softwareRetryStartsAtConfirmedEditionAndPositionWithoutProbingAgain() throws Exception {
+        var player = openSample(63_685, 0, config().hwdec("no").build());
+        player.bindTsRecovery(ID, new MpvPlayer.TsRetry(ID, choice()));
+        startPrepared(player);
+        assertOnlyLoad("edition=2,start=63.685");
+        assertTrue(player.hasAutomaticallySelectedTsProgram());
+        assertFalse(player.isUsingRememberedTsSoftware());
+        probeSample(player, SAMPLE);
+        player.eventPropertyNode("track-list", UNKNOWN_VIDEO);
+        assertOnlyLoad("edition=2,start=63.685");
+        assertFalse(MpvTsRecovery.matches(ID, choice(), SystemClock.elapsedRealtime()));
+    }
+
+    @Test public void retryRequiresSameIdentityValidChoiceAndRequestedSoftware() throws Exception {
+        var retry = new MpvPlayer.TsRetry(ID, choice());
+        var hardware = openSample(63_685, 0, config().build());
+        hardware.bindTsRecovery(ID, retry);
+        startPrepared(hardware);
+        assertOnlyLoad("start=63.685");
+        assertFalse(hardware.hasAutomaticallySelectedTsProgram());
+        for (var invalid : List.of(new MpvPlayer.TsRetry(OTHER_ID, choice()),
+                new MpvPlayer.TsRetry(ID, new MpvTsRecovery.Choice(3, choice().programs())))) {
+            var player = openSample(63_685, 0, config().hwdec("no").build());
+            player.bindTsRecovery(ID, invalid);
+            startPrepared(player);
+            assertOnlyLoad("start=63.685");
+            assertFalse(player.hasAutomaticallySelectedTsProgram());
+        }
+    }
+
+    @Test public void rejectedDirectRetryReportsErrorWithoutLoadingDefaultEdition() throws Exception {
+        var player = openSample(63_685, -12, config().hwdec("no").build());
+        player.bindTsRecovery(ID, new MpvPlayer.TsRetry(ID, choice()));
+        startPrepared(player);
+        assertOnlyLoad("edition=2,start=63.685");
+        assertNotNull(player.getPlayerError());
+        assertEquals(Player.STATE_IDLE, player.getPlaybackState());
+    }
+
+    @Test public void rememberedSoftwareIsFileLocalAndReplacementStartsClean() throws Exception {
+        MpvTsRecovery.remember(ID, choice(), SystemClock.elapsedRealtime());
+        var player = openSample(63_685, 0, config().build());
+        player.bindTsRecovery(ID, null);
+        probeSample(player, SAMPLE);
+        assertTrue(MpvHlsAdRecoveryTest.Native.commands.isEmpty());
+        player.eventPropertyNode("track-list", UNKNOWN_VIDEO);
+        assertOnlyLoad("edition=2,start=63.685,hwdec=no");
+        assertTrue(player.isUsingRememberedTsSoftware());
+        assertTrue(player.hasAutomaticallySelectedTsProgram());
+        assertTrue(player.decoderOptionsForNextItem().isEmpty());
+        assertFalse(MpvHlsAdRecoveryTest.Native.writes.stream().anyMatch(s -> s.startsWith("hwdec=")));
+
+        player.setMediaItem(MediaItem.fromUri(URI + "?next"), 4_000);
+        assertFalse(player.isUsingRememberedTsSoftware());
+        assertFalse(player.hasAutomaticallySelectedTsProgram());
+        set(player, "initialized", true);
+        set(player, "currentPlayableUri", URI + "?next");
+        startPrepared(player);
+        var commands = MpvHlsAdRecoveryTest.Native.commands;
+        assertEquals(2, commands.size());
+        assertEquals("start=4.000", commands.get(1).get(4));
+    }
+
+    @Test public void manualProgramChoiceForgetsRememberedSoftware() throws Exception {
+        MpvTsRecovery.remember(ID, choice(), SystemClock.elapsedRealtime());
+        var player = openSample(63_685, 0, config().build());
+        player.bindTsRecovery(ID, null);
+        probeSample(player, SAMPLE);
+        assertTrue(player.selectTsProgram(player.getTsPrograms().get(1)));
+        assertOnlyLoad("edition=1,start=63.685");
+        assertFalse(player.hasAutomaticallySelectedTsProgram());
+        assertFalse(MpvTsRecovery.matches(ID, choice(), SystemClock.elapsedRealtime()));
+    }
+
+    @Test public void changedIdentityOrProgramTableDoesNotReuseRememberedSoftware() throws Exception {
+        MpvTsRecovery.remember(ID, choice(), SystemClock.elapsedRealtime());
+        var other = openSample(63_685, 0, config().build());
+        other.bindTsRecovery(OTHER_ID, null);
+        probeSample(other, SAMPLE);
+        other.eventPropertyNode("track-list", UNKNOWN_VIDEO);
+        assertOnlyLoad("edition=2,start=63.685");
+        assertFalse(other.isUsingRememberedTsSoftware());
+        assertTrue(MpvTsRecovery.matches(ID, choice(), SystemClock.elapsedRealtime()));
+
+        var changed = openSample(63_685, 0, config().build());
+        changed.bindTsRecovery(ID, null);
+        probeSample(changed, SAMPLE.replace("J2", "Different service"));
+        changed.eventPropertyNode("track-list", UNKNOWN_VIDEO);
+        assertOnlyLoad("edition=2,start=63.685");
+        assertFalse(changed.isUsingRememberedTsSoftware());
+        assertFalse(MpvTsRecovery.matches(ID, choice(), SystemClock.elapsedRealtime()));
+    }
+
+    @Test public void rememberedSoftwareRespectsDecoderOutputAndFallbackSettings() throws Exception {
+        MpvTsRecovery.remember(ID, choice(), SystemClock.elapsedRealtime());
+        for (var settings : List.of(config().hwdec("no"), config().vo("mediacodec_embed"),
+                config().option("hwdec-software-fallback", "no"))) {
+            var player = openSample(63_685, 0, settings.build());
+            player.bindTsRecovery(ID, null);
+            probeSample(player, SAMPLE);
+            player.eventPropertyNode("track-list", UNKNOWN_VIDEO);
+            assertOnlyLoad("edition=2,start=63.685");
+            assertFalse(player.isUsingRememberedTsSoftware());
+        }
     }
 
     @Test public void reopensOnceWithResumeAndIgnoresOldDecoderFailure() throws Exception {

@@ -374,7 +374,12 @@ public class SiteViewModel extends ViewModel {
                 }
                 int type = PlayerSetting.getPlayer();
                 Result next = cached == null || prepared != null ? null : cached.continueTorrent(key, flag, id);
-                if (next == null) return SiteApi.resolvePlayer(source, key, flag, id, type, prepared);
+                if (next == null) {
+                    Result resolved = SiteApi.resolvePlayer(source, key, flag, id, type, prepared);
+                    if (resolved != null && prepared == null)
+                        resolved.setTsPlaybackSource(androidx.media3.mpvplayer.MpvTsRecovery.source(key, flag, id));
+                    return resolved;
+                }
                 Source.get().prepareVodPlayback(source);
                 next.setUrl(Source.get().resolve(source, next, id, type, true));
                 return next;

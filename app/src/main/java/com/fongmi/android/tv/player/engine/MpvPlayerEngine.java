@@ -14,6 +14,7 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.mpvplayer.MpvPlayer;
+import androidx.media3.mpvplayer.MpvTsRecovery;
 import androidx.media3.mpvplayer.MpvPlayerConfig;
 import androidx.annotation.Nullable;
 
@@ -266,10 +267,26 @@ public class MpvPlayerEngine implements PlayerEngine {
 
     @Override
     public void start(PlaySpec spec, long position, boolean playWhenReady) {
-        start(spec, position, playWhenReady, null);
+        start(spec, position, playWhenReady, null, null);
     }
 
-    private void start(PlaySpec spec, long position, boolean playWhenReady, @Nullable MediaItem preparedItem) {
+    public void startTsRecovery(PlaySpec spec, long position, boolean playWhenReady, MpvPlayer.TsRetry retry) {
+        start(spec, position, playWhenReady, null, retry);
+    }
+
+    private String tsIdentity(PlaySpec spec) {
+        var result = spec.getParseResult();
+        if (result == null || result.getTsPlaybackSource() == null || spec.getTimeshift() != null
+                || spec.getDrm() != null || isDv7FelRequested() || isDv7FelOutputEnabled()
+                || !PlaybackPerformanceSetting.isDecoderFallbackEnabled()) return null;
+        var file = MpvConfigStore.configFile();
+        String config = MpvPerformanceSetting.getHwdecOption() + "/" + MpvPerformanceSetting.getOutputMode()
+                + "/" + MpvPerformanceSetting.isPerformancePriority() + "/" + file.lastModified() + "/" + file.length();
+        return MpvTsRecovery.identity(result.getTsPlaybackSource(), spec.getKey(), spec.getUrl(), spec.getHeaders(), config);
+    }
+
+    private void start(PlaySpec spec, long position, boolean playWhenReady, @Nullable MediaItem preparedItem,
+                       @Nullable MpvPlayer.TsRetry retry) {
         cancelProtectedVod();
         if (com.fongmi.android.tv.api.SiteApi.usesPreparedTransport(spec.getParseResult()) && !hasProtectedVodLease(spec)) {
             player.refuseUnleasedPreparedVod();
@@ -293,6 +310,8 @@ public class MpvPlayerEngine implements PlayerEngine {
         var transport = vodOwnership.active != null && vodOwnership.active.spec() == spec
                 && vodOwnership.active.lease() instanceof androidx.media3.mpvplayer.VodMpvQueueTransport lease ? lease : null;
         player.bindCommittedVodAdTimeline(transport);
+        if (preparedItem == null && transport == null && (decode == HARD || retry != null))
+            player.bindTsRecovery(tsIdentity(spec), retry);
         player.prepare();
         if (playWhenReady) player.play();
         else player.pause();
@@ -339,7 +358,7 @@ public class MpvPlayerEngine implements PlayerEngine {
         if (!acceptedTransport.beginLocalProxyTransition() || !acceptedTransport.activateLocalProxy()) return VodAdvanceResult.REJECTED;
         vodOwnership.advance(reserved, player::cancelProtectedVod, () -> {
             if (player.usePreparedVodDecoderOptions()) decode = HARD;
-            start(next, Math.max(0L, startPositionMs), true, item);
+            start(next, Math.max(0L, startPositionMs), true, item, null);
         }, player::failPreparedVodStart);
         return VodAdvanceResult.STARTED;
     }
